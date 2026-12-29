@@ -88,22 +88,23 @@ That's for your account only. The commands come from the packages `desktop-file-
 
 ## Opening something
 
-Choose Open… in the File menu (Ctrl+O, or Cmd+O on a Mac), or drop a file on the window. For a Logic 2
-export, choose Open a folder…. The app takes [what the Open page
-takes](viewer.md#opening-a-recording), and converts a capture first. A few things are different:
+Press Ctrl+O (Cmd+O on a Mac), or drop a file on the window. Open another…, under the name of a recording
+you have open, does the same. For a Logic 2 export, press Open a folder… in an empty tab. The app takes
+[what the Open page takes](viewer.md#opening-a-recording), and converts a capture first. A few things are
+different:
 
-- **What you opened last** is under Open recent, and in the window while nothing's open. It has the last
-  ten. An address with a `?` in it isn't kept, because that part can hold a password.
+- **What you opened last** is listed in an empty tab, which Ctrl+T gives you. It has the last ten. An
+  address with a `?` in it isn't kept, because that part can hold a password.
 - **A recording you've had open before opens as you left it:** the stretch, the channels you hid or
   moved, the cursors, your decoders and persistence views, and the panel. Reset the view to how it was
-  saved, in the View menu, undoes all that, and the same entry then brings it back.
+  saved, under the recording's name, undoes all that, and the same entry then brings it back.
 - **Notes beside a recording open with it.** You only choose `capture.tickwave`, and the app finds
   `capture.annotations.toml` next to it. That's its sidecar, a text file of notes and decoders. Open
-  annotations from a file… takes another one.
+  annotations from a file…, under the recording's name, takes another one.
 - **A recording you drop opens in a tab.** On the page, dropping it on the recording you have adds it to
   that one. Here [Add a recording to this one…](#merging-recordings) does that. Drop a sidecar, and it
   opens on the recording in front.
-- **An address** goes in Open an address… (Ctrl+L). It has to be a recording's. If
+- **An address** goes in Open an address…, in an empty tab (Ctrl+L). It has to be a recording's. If
   there's a sidecar, give its address too, because the app doesn't look for one. You only download
   the parts you look at, if the server can send parts of a file.
 
@@ -126,7 +127,7 @@ On a Mac, press Control for the two with Tab, and Cmd for the others.
 Start the app again without a file, and your tabs are back. Each one behind opens when you go to it. With
 several windows, you get the tabs of the one you closed last.
 
-For two recordings side by side, choose New window and open the other one there.
+For two recordings side by side, press Ctrl+N and open the other one there.
 
 Open a recording from your file manager or a terminal, and it goes to the window that has it open
 already. If none has, an empty window takes it, or else it gets a tab in the window you used last. It also
@@ -135,7 +136,7 @@ gets a tab of its own if the file or its notes have changed on your disk since y
 ### A recording that's still being written
 
 Open a `.tickwave` file while a program is still recording into it. You see what there is so far, and the
-end moves along as more comes. The bottom row says "Following".
+end moves along as more comes. The right end of the strip at the top says "Following".
 
 - **Move or zoom, and the view stays where you put it.** Press End, or Live beside the time axis, to
   follow the end again.
@@ -146,8 +147,8 @@ end moves along as more comes. The bottom row says "Following".
 - **When it's finished, you have the finished recording.** It opens in place of the one you were
   following, on the same stretch, with your cursors, notes and decoders.
 
-If nothing comes for ten seconds, the row says so. Whatever was writing it may have crashed. Press Repair
-a copy… beside that, and you get a finished recording of what there is, such as
+If nothing comes for ten seconds, a box beside the recording's name says so. Whatever was writing it may
+have crashed. Press Repair a copy… in the box, and you get a finished recording of what there is, such as
 `capture-repaired.tickwave`. Yours stays as it is.
 
 The app only follows a file on your disk, not one at an address or in a zip.
@@ -176,37 +177,37 @@ app has to be beside `tickwave`, or on your `PATH`.
 
 ## Where things are
 
-Two buttons down the right edge open a panel beside the plot:
+The recording's name is at the top left, beside the drawing of the whole recording. Press it for how long
+that is, which program made the file, and what it was made from. All details has the rest of what the file says.
 
-| Button | What's in it |
-|---|---|
-| Channels | which rows show. For a capture, their names, units and times |
-| Recording | how long it is, what it was captured with, and where it came from |
+Under that is what you can do with the recording, as on the Open page: open another, add one to it, export
+it, take a picture of it, or change the [settings](#settings). What you can't do right now is there too,
+with why. In a small window, scroll for the rest.
 
-Press the button again to close the panel, and drag the panel's edge to make it wider. In a small window it
-goes under the plot, or over it.
+Under the name, Note [writes a note](#saving-your-notes), and Send it, the arrow out of a box beside it,
+[sends the recording](#sending-a-recording).
+
+Channels, among those, opens a panel beside the plot: which rows show and, for a capture, their names,
+units and times. Drag the panel's edge to make it wider. In a small window it goes under the plot, or over
+it. The × at its top closes it.
 
 The decoders and your notes are at the foot, under the plot. Press one for its list. What you click there,
 or on the plot, shows on a card beside the list. If the window is too narrow for both, the card takes the
 list's place, and the arrow at its top brings the list back. Drag the bar over them to give them more room.
 
-If you know the Open page, this is where its controls are:
+What the app has to say stands in a box beside the name, over the plot: what's still loading, what went
+wrong, where a copy went. If there's something you can do about it, the button for that is in the box.
+The × puts the box away.
 
-| On the Open page | In the app |
-|---|---|
-| + Row, for a decoder | Decoders |
-| the last button beside the strip | View, which has the zoom too, and the [settings](#settings) |
-| Save a picture of this window, under the recording's name | File. A PNG has the rows that the window shows, so make the window taller for more. Name it `.svg` for an SVG, which has them all |
-| Export as VCD or sigrok…, under the recording's name | File, then Export as VCD or sigrok… |
-| + Row, for a hidden channel | Channels |
-| Note | notes, at the foot: New… for a new one, or click a note and press the pencil |
-| the recording's name | Recording |
-| Take names and decoders from a recording…, under the capture's name | File, then Take names and decoders from a recording… |
-| Save, and Shape again under the recording's name | the right end of the bottom row |
-| the day and night switch | the [settings](#settings). It follows your desktop until you choose Day or Night |
+Save a picture of this window… gives you a PNG of the rows that the window shows, so make the window taller
+for more. Name it `.svg` for an SVG, which has them all.
+
+If you know the Open page, its day and night switch is in the [settings](#settings) here. The app follows
+your desktop until you choose Day or Night.
 
 [The keys](viewer.md#keys) are the same, except that Decoders has no tabs to go through, and that End
-follows a recording that's being written. Home and End also work if you haven't clicked in the plot. Press F1, and the app lists every key it has. Alt+F, Alt+V and Alt+H open the menus.
+follows a recording that's being written. Home and End also work if you haven't clicked in the plot. Press
+F1, and the app lists every key it has.
 
 ## Right-clicking
 
@@ -231,7 +232,7 @@ Channels.
   was read from.
 - **Save A to B as a recording…** writes that stretch to a file of its own, [with its notes and
   decoders](converter.md#cutting-a-part-out-of-a-recording). The recording you have open stays as it
-  is. It's in the File menu too.
+  is.
 - **Copy for a page** gives you the HTML that shows it on [a page of your own](../../web/README.md#the-elements).
   Put the recording beside the page, and the sidecar if yours is a separate file. A page shows what's in
   those files, so save your notes and decoders first.
@@ -241,8 +242,9 @@ Channels.
 
 ## Settings
 
-Press Ctrl+, or choose Settings… in the View menu. What you change there takes effect as you press it, in
-every tab, and it's still so the next time you start the app.
+Press Ctrl+, or choose Settings… under the recording's name. What you change there takes effect as you
+press it, in every tab, and it's still so the next time you start the app. They stay open while you use
+the plot, so you can try one. Press Ctrl+, again to close them.
 
 | Setting | What you can choose |
 |---|---|
@@ -261,8 +263,8 @@ the list stays decoded, and the line under that says how much of it.
 ## What the page doesn't have
 
 - **[Set up a persistence view](#setting-up-a-persistence-view)** without writing it in a sidecar.
-- **Hide a channel.** Untick it in Channels, or [right-click it](#right-clicking). A line over the
-  plot says how many are hidden. If you then save, the recording opens that way for others too, and
+- **Hide a channel.** Untick it in Channels, or [right-click it](#right-clicking). Beside + Row
+  it says how many are hidden. If you then save, the recording opens that way for others too, and
   they can still bring the channel back.
 - **See where you are.** If the recording has an analog channel, all of it is drawn small under the
   rows, with the part you're looking at marked. Drag along it to move, or drag an end of the mark to
@@ -298,10 +300,12 @@ you don't save, they're still there next time, on this computer. One you've only
 
 ## Saving your notes
 
-Press Note on the card of what you've selected, or New… over the list of notes, and you write one [as on
-the page](viewer.md#editing-annotations): cursors A and B are its two ends. On a note's own card, the pencil
-changes it and the bin takes it out. Once you've changed something, there's a Save button at the right end
-of the bottom row, and Ctrl+S does the same. It writes to your disk. Where depends on where the notes are:
+Press Note, under the recording's name or on the card of what you've selected, and you write one [as on the
+page](viewer.md#editing-annotations): cursors A and B are its two ends. Press it again to let the note go. On
+a note's own card, the pencil changes it and the bin takes it out. A note that [an agent
+wrote](converter.md#letting-an-agent-write-notes) has the bin too, and leaves the agent's file when you next
+save. Once you've changed something, there's a Save button beside the recording's name, and Ctrl+S does the
+same. It writes to your disk. Where depends on where the notes are:
 
 | Your notes are | Save writes |
 |---|---|
@@ -312,10 +316,11 @@ of the bottom row, and Ctrl+S does the same. It writes to your disk. Where depen
 The channels in your file stay as they were captured. Save also keeps the stretch you have on the
 screen, the order of the rows and which channels are hidden, and the recording opens that way for
 whoever you send it to. For the whole of it, press Home before you save. You can save those without
-writing a note, and the app doesn't ask about them when you close it.
+writing a note, by Ctrl+S or Save how it opens, under the recording's name. The app doesn't ask about them
+when you close it.
 
-If you close a tab or the window before you've saved, the app asks. Discard changes…, beside Save, takes
-you back to the last save.
+If you close a tab or the window before you've saved, the app asks. To go back to the last save, press the
+arrow on Save and choose Discard the changes. That puts back the decoders and the persistence views too.
 
 The list goes by time, and the file keeps an order of its own. To move a note in the file, click it and
 press Alt+↑ or Alt+↓.
@@ -327,12 +332,30 @@ file to only has them if you save.
 If another program changed the notes on your disk in the meantime, Save says they "changed on disk",
 and doesn't write over them. Save yours as a copy, as below, and open the file again.
 
-The File menu has more ways:
+There are more ways to save:
 
 - **Save the notes and decoders on their own…** puts them in a sidecar, for a page that keeps the two
-  apart. Save writes that file from then on.
-- **Save a copy of the recording with the notes…** leaves the file you opened as it is.
-- **Save A to B as a recording…** does too, and the new file only has the stretch.
+  apart. Save writes that file from then on. It's behind the arrow on Save, or under the recording's name
+  while there's nothing to save.
+- **Save a copy of the recording with the notes…**, behind the arrow on Save, leaves the file you opened as
+  it is. [Send](#sending-a-recording) makes the same copy.
+- **Save A to B as a recording…** does too, and the new file only has the stretch. It's the scissors between
+  the flags of A and B, and in what a right-click there gives you.
+
+If agents wrote some of the notes, Agents' notes too is behind the arrow as well. Without its tick, the first
+two leave those notes out. They stay in your own recording, and Save keeps them there.
+
+## Sending a recording
+
+Press Send it, under the recording's name:
+
+- **The file** has your notes and decoders in it, whether you've saved them or not. The recording you have
+  open stays as it is. If you've added nothing, the new file is the one you opened, byte for byte. To send it
+  without the notes that agents wrote, take the tick off Agents' notes too.
+- **A link to this window** opens the recording on the Open page, at the stretch you have on screen. It only
+  works for a recording you opened from an address. What you haven't put at that address doesn't go along.
+- **Copy for a page and Open in the browser** are the two [a right-click has](#right-clicking), for all that's
+  on screen.
 
 ## Naming and trimming a capture
 
@@ -342,14 +365,13 @@ list: Rename… to its name, and on an analog row, Add a sensor's reading from i
 sensor](converter.md#a-current-a-power-or-a-difference).
 
 Save asks where the recording should go, and offers the capture's own folder. The recording then
-opens in place of the capture, and Save becomes Shape again, which takes you back to the list as you
-left it. If you've added notes to the recording since, they aren't on the capture, so the app asks
-first.
+opens in place of the capture. Shape again, under its name, takes you back to the list as you left it. If
+you've added notes to the recording since, they aren't on the capture, so the app asks first.
 
 ## Merging recordings
 
-Add a recording to this one…, in the File menu, puts another recording or another capture on the same
-time axis. For a Logic 2 export, choose Add a Logic 2 export to this one…. You line them up [as on the
+Add a recording to this one…, under the recording's name, puts another recording or another capture on the
+same time axis. For a Logic 2 export, choose Add a Logic 2 export to this one…. You line them up [as on the
 page](converter.md#adding-another-capture), and Save asks where the merged recording should go. [What
 comes along](converter.md#what-comes-along) says what happens to each one's notes.
 
@@ -362,8 +384,8 @@ comes along](converter.md#what-comes-along) says what happens to each one's note
 
 ## When something won't open
 
-The reason is in red at the bottom. If it doesn't fit there, a box shows all of it. [When a
-recording won't open or convert](viewer.md#when-a-recording-wont-open-or-convert) says what to do
+The reason is in a box beside the recording's name, or in the middle of a tab that has nothing open.
+[When a recording won't open or convert](viewer.md#when-a-recording-wont-open-or-convert) says what to do
 about each one. These are the app's own:
 
 - **"… is a tickwave recording cut off before its end, or still being written."** If it's at an address
@@ -386,7 +408,7 @@ page](viewer.md#asking-an-agent-about-what-you-see) says more about it, and [the
 page](converter.md#reading-what-a-viewer-shows) has the command.
 
 It can only look, and another user of the computer gets no answer. From the first time a program asks,
-an eye stays on the toolbar until you close the app.
+an eye stays beside the recording's name until you close the app. Press it for when one last did.
 
 ## What it keeps on your disk
 
@@ -397,8 +419,9 @@ an eye stays on the toolbar until you close the app.
 | Windows | `%APPDATA%\tickwave` | `%LOCALAPPDATA%\tickwave` |
 
 Your settings are what you chose [there](#settings), the list of what you opened last, the tabs you have
-open, and how you left the last hundred recordings. Clear the list, at the end of Open recent, empties the first and the last. The last has
-no file names in it. The app knows a recording by what's in it, so a copy opens as you left the first one.
+open, and how you left the last hundred recordings. Clear the list, under what you opened last in an empty
+tab, empties the first and the last. The last has no file names in it. The app knows a recording by what's
+in it, so a copy opens as you left the first one.
 
 The temporary files are a capture's recording until you save it, what the app unzipped, a recording from a
 server that only sends it whole, which can be up to 1 GiB, and a copy of a recording that's still being

@@ -13,7 +13,7 @@ use escapement_tickwave_view::persistence::Persistence;
 
 use super::super::names;
 use super::super::overview::{LANE, OVER, STRIP};
-use super::super::{Frame, Graph, Memory, Overview, Shown};
+use super::super::{Corner, Frame, Graph, Memory, Overview, Shown};
 use super::controls::{Areas, Persist};
 use super::{Laid, Of, Table, draw_axis, draw_rows, draw_rule, fold_is, grid, stretched};
 use crate::column::{self, Placed};
@@ -664,6 +664,7 @@ impl Graph<'_> {
         });
         shown.plot = across;
         shown.ground = layout.ground();
+        shown.corner = Corner::of(layout);
         shown.settle();
         shown.persistence = Some(folded);
         memory.shown = Some(shown);

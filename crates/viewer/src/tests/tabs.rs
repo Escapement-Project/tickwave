@@ -5,7 +5,7 @@ use eframe::egui::{Event, Key, Modifiers, PointerButton, pos2};
 use escapement_tickwave_egui::view::format::annotations::persistence::Edge;
 
 use super::carrying::{capture, edit, lay, note};
-use super::menus::{WIDE, after, find, tapped};
+use super::entries::{WIDE, after, find, tapped};
 use super::*;
 use crate::handed::Given;
 use crate::reopened::{Reopened, TABS};

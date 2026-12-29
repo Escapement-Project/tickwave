@@ -1,4 +1,4 @@
-//! A capture converted as it opened, while it is shaped: the list in the Channels tab that
+//! A capture converted as it opened, while it is shaped: the list in the channels' panel that
 //! describes it, as the Open page's form does, and what the conversion found. The list and the view
 //! edit one shape: a channel's move and trim in its Time fields, its name as typed, whether it is
 //! taken, and its row's place. The list's fields are what Save converts the capture with. A merge
@@ -215,6 +215,8 @@ pub struct Listed {
     pub shown: Vec<(usize, bool)>,
     /// The channel whose menu was asked for, and where.
     pub menu: Option<(usize, egui::Pos2)>,
+    /// The panel's cross was pressed.
+    pub shut: bool,
 }
 
 /// A channel's row that says only whether it shows.
@@ -1074,8 +1076,8 @@ impl Shaping {
         &self.name
     }
 
-    /// The list, in the Channels tab: under a head with the capture's name, Take none or Take all,
-    /// what the capture offers and what the reader left out, a
+    /// The list, in the channels' panel: under a head with the capture's name, Take none or Take all,
+    /// and the panel's cross, what the capture offers and what the reader left out, a
     /// row a channel, a merge's under a head row a recording, those of the `others`, the form for a
     /// channel worked out from a capture's, the rate where the capture records none, Title, and
     /// Encoding; and at its foot what the conversion found. It takes nothing unless `idle`.
@@ -1089,6 +1091,7 @@ impl Shaping {
         let mut listed = Listed::default();
         let name = self.name.clone();
         look::head(ui, &name, None, |ui| {
+            listed.shut = look::cross(ui, palette);
             ui.add_enabled_ui(idle, |ui| {
                 listed.taken = self.take_all(ui);
             });

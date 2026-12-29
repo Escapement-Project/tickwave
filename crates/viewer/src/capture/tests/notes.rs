@@ -41,7 +41,7 @@ fn what_reading_left_out_is_counted_and_listed() {
     let cases = [
         (
             "unavailable.tickwave",
-            "3 left out of the annotations",
+            "3 left out ▾",
             &[
                 "verge/z: starts at or past the length, 100000",
                 "verge/a: names channel \"V\", which this version can't read",
@@ -50,32 +50,21 @@ fn what_reading_left_out_is_counted_and_listed() {
         ),
         (
             "later.bundle.tickwave",
-            "1 left out of the annotations",
+            "1 left out ▾",
             &[
                 "the TOML file: \"tickwave-annotations/1.9\" is newer than this reader, \
                  which leaves out chart",
             ][..],
         ),
     ];
-    for (name, line, listed) in cases {
+    for (name, count, listed) in cases {
         if !generated(name) {
             continue;
         }
         let mut capture = Scene::open(fixture(name), None, egui::vec2(1600.0, 900.0));
-        assert_eq!(
-            capture.navigating.left_out_line(),
-            None,
-            "{name} before the catalog"
-        );
         capture.catalogued();
-        assert_eq!(
-            capture.navigating.left_out_line().as_deref(),
-            Some(line),
-            "{name}"
-        );
         capture.shelf.open(Some(List::Notes));
-        let count = line.split(' ').next().unwrap();
-        capture.press(&format!("{count} left out ▾"));
+        capture.press(count);
         let labels = heard(&capture.whole(vec![]));
         let shown: Vec<&String> = (labels.iter())
             .filter(|l| listed.contains(&l.as_str()))

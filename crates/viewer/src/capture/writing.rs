@@ -481,7 +481,8 @@ impl Capture {
         }
     }
 
-    fn in_view(&self) -> Range<i64> {
+    /// The window in ticks.
+    pub fn in_view(&self) -> Range<i64> {
         (self.state.window).resolve(Some(&(0..self.length)), None)
     }
 

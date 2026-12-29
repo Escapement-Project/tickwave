@@ -4,7 +4,7 @@ use crate::capture_list::{Shaping, said};
 use crate::merge::Merging;
 use crate::save::Written;
 
-/// What a capture shown is, which says what its bar and its list hold and what Save writes.
+/// What a capture shown is, which says what its list holds and what Save writes.
 pub enum Stage {
     /// A recording, as it was opened.
     Recording,

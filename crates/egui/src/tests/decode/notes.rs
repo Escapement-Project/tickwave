@@ -7,7 +7,7 @@ use super::shelf::{drawn, heading, items};
 use super::*;
 use crate::WrittenNote;
 use crate::shelf::{
-    Asks, FormAsk, List, Note, NoteCard, NoteForm, Notes, Shelf, Writes, Writing, Written,
+    Asks, By, FormAsk, List, Note, NoteCard, NoteForm, Notes, Shelf, Writes, Writing, Written,
 };
 use egui::accesskit::Role;
 use egui::{Id, Key, Modifiers};
@@ -27,8 +27,8 @@ struct Host {
     rows: Vec<Note>,
     chosen: Option<usize>,
     figures: Vec<(usize, String)>,
-    /// The notes a program wrote.
-    generated: Vec<usize>,
+    /// The notes that somebody else than the reader wrote.
+    by: Vec<(usize, By)>,
     form: Option<NoteForm>,
     /// What was asked of the form, and to have written.
     asked: Vec<FormAsk>,
@@ -92,7 +92,7 @@ fn noted(size: egui::Vec2) -> H {
         rows,
         chosen: None,
         figures: vec![],
-        generated: vec![],
+        by: vec![],
         form: None,
         asked: vec![],
         writes: vec![],
@@ -137,7 +137,7 @@ fn draw(ui: &mut egui::Ui, v: &mut Host) {
         text: Some("Why it matters".into()),
         figures: vec![("id".into(), format!("note-{n}"))],
         channels: vec![0],
-        generated: v.generated.contains(&n),
+        by: (v.by.iter().find(|(of, _)| *of == n)).map_or(By::Reader, |&(_, by)| by),
         off: None,
     });
     let notes = Notes {
@@ -280,11 +280,11 @@ fn a_notes_arrows_go_through_those_of_its_kind() {
 }
 
 /// Its words, its figure and what else there is to know of it, and what the reader can do with it:
-/// one a program wrote is written about, not changed.
+/// one a program wrote is written about, not changed, and an agent's can go.
 #[test]
 fn a_notes_card_says_it_all_and_offers_what_can_be_done() {
     let mut h = noted(egui::vec2(1000.0, 1100.0));
-    h.state_mut().generated = vec![5];
+    h.state_mut().by = vec![(0, By::Agent), (5, By::Program)];
     choose(&mut h, 2);
     let said = drawn(&h).join("|");
     for words in ["SWCLK 4 MHz", "Why it matters", "note-2"] {
@@ -297,7 +297,13 @@ fn a_notes_card_says_it_all_and_offers_what_can_be_done() {
     assert!(h.query_by_label("Change the note").is_none());
     assert!(h.query_by_label("Remove the note").is_none());
     press(&mut h, "Note");
-    let writes = [Writes::Change, Writes::Remove, Writes::AboutNote];
+    let mut writes = vec![Writes::Change, Writes::Remove, Writes::AboutNote];
+    assert_eq!(h.state().writes, writes);
+    choose(&mut h, 0);
+    assert!(h.query_by_label("Change the note").is_none());
+    press(&mut h, "Note");
+    press(&mut h, "Remove the note");
+    writes.extend([Writes::AboutNote, Writes::Remove]);
     assert_eq!(h.state().writes, writes);
     // As a question whether to remove it was answered with no.
     choose(&mut h, 2);

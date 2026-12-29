@@ -1,19 +1,16 @@
 //! The app's own keys, beside the views' (`escapement_tickwave_egui::keys`): the two tables are
-//! every key there is, which the Keys window and the menus read.
+//! every key there is, which the Keys window and what names a key read.
 
 use eframe::egui::Key;
-pub use escapement_tickwave_egui::keys::{FORM, ITS_MENU, KEYS as VIEWS, LIST, MENU, Place};
+pub use escapement_tickwave_egui::keys::{FORM, ITS_MENU, KEYS as VIEWS, LIST, Place};
 use escapement_tickwave_egui::keys::{Keys, Press, Table};
 
 /// Whatever has the focus.
 pub const ANYWHERE: Place = Place("Anywhere");
-pub const HELP: Place = Place("The Keys, About and Settings windows");
+pub const HELP: Place = Place("The Keys and About windows");
 /// The row of the recordings open.
 pub const TABS: Place = Place("The tabs over the recording");
-/// The strip that opens the panel.
-pub const SIDE: Place = Place("The tabs at the right");
-/// The panel they open.
-pub const TAB: Place = Place("A tab's panel");
+pub const CHANNELS: Place = Place("The channels' panel");
 
 pub const OPEN: Press = Press::Command(Key::O);
 /// The desktop's open-location key.
@@ -107,11 +104,6 @@ pub static APP: Table = Table(&[
     },
     Keys {
         place: ANYWHERE,
-        presses: &[Press::Alt(Key::F), Press::Alt(Key::V), Press::Alt(Key::H)],
-        does: "open the File, the View or the Help menu",
-    },
-    Keys {
-        place: ANYWHERE,
         presses: &[EVERY],
         does: "list every key",
     },
@@ -156,11 +148,6 @@ pub static APP: Table = Table(&[
         does: "go to the tab before, the next one",
     },
     Keys {
-        place: MENU,
-        presses: &[Press::Key(Key::ArrowLeft), Press::Key(Key::ArrowRight)],
-        does: "from File, View or Help, go to the menu beside it; into and out of Open recent",
-    },
-    Keys {
         place: HELP,
         presses: &[
             Press::Key(Key::ArrowUp),
@@ -178,17 +165,7 @@ pub static APP: Table = Table(&[
         does: "close it",
     },
     Keys {
-        place: SIDE,
-        presses: &[Press::Key(Key::ArrowUp), Press::Key(Key::ArrowDown)],
-        does: "go to the tab above, below",
-    },
-    Keys {
-        place: SIDE,
-        presses: &[Press::Key(Key::Home), Press::Key(Key::End)],
-        does: "go to the first tab, the last",
-    },
-    Keys {
-        place: TAB,
+        place: CHANNELS,
         presses: &[Press::Key(Key::Escape)],
         does: "go back to the plot",
     },

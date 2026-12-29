@@ -1,7 +1,6 @@
 //! A capture converted as it opens: every capture fixture shows what the same conversion opened by
-//! its path shows, and has the CLI's content (testdata/import/converted.json); the toolbar says
-//! each pass and Cancel stops it, leaving what was shown and no spool; the refusals; the list and
-//! the bar.
+//! its path shows, and has the CLI's content (testdata/import/converted.json); each pass is
+//! said and Cancel stops it, leaving what was shown and no spool; the refusals; and the list.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -299,10 +298,10 @@ fn a_zipped_capture_converts_as_its_files_would() {
     }
 }
 
-/// A conversion says each pass on the toolbar's line as it starts, a live region, with Cancel
-/// where Stop stands for an address, and the toolbar's controls stay where they were. Cancel puts
-/// it away: the recording shown before stays, the toolbar says nothing of it, and once its worker
-/// ends no spool file is left. A second conversion then runs as the first did.
+/// A conversion says each pass beside the recording's name as it starts, a live region, with Cancel
+/// where Stop stands for an address, and nothing else moves. Cancel puts it away: the recording shown
+/// before stays, nothing is said of it, and once its worker ends no spool file is left. A second
+/// conversion then runs as the first did.
 #[test]
 fn cancel_leaves_what_was_shown_and_no_spool() {
     let ctx = desktop_context();
@@ -315,22 +314,17 @@ fn cancel_leaves_what_was_shown_and_no_spool() {
     crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
     dropping(&mut app, &ctx, &[data().join("saleae/swd50-cut")]);
     let said = "Checking the export's edges";
-    let during = run_until(&mut app, &ctx, SIZE, "the first pass", |_| {
+    run_until(&mut app, &ctx, SIZE, "the first pass", |_| {
         gate.reached.load(std::sync::atomic::Ordering::Relaxed) > 0
     });
-    let during = if during.iter().any(|(l, _)| l == said) {
-        during
-    } else {
-        quiet(&mut app, &ctx)
-    };
+    let during = comes(&mut app, &ctx, said);
     let at = |nodes: &[(String, egui::Rect)], l: &str| {
         (nodes.iter())
             .find(|(s, _)| s == l)
             .unwrap_or_else(|| panic!("{l} in {nodes:?}"))
             .1
     };
-    at(&during, said);
-    for control in ["File", "View", "Channels"] {
+    for control in ["energy.tickwave", "Close energy.tickwave"] {
         assert_eq!(
             at(&during, control),
             at(&before, control),
@@ -890,7 +884,7 @@ fn the_window_flag_takes_a_span_from_before_0() {
 }
 
 /// `--persistence` names a table beside `--at`, and only with a capture; an open asked for one
-/// shows it, and one the sidecar lacks opens at the rows, the toolbar's line saying so.
+/// shows it, and one the sidecar lacks opens at the rows, which is said.
 #[test]
 fn the_persistence_flag_opens_showing_its_table_or_says_it_is_missing() {
     use clap::Parser as _;
@@ -950,7 +944,7 @@ fn the_persistence_flag_opens_showing_its_table_or_says_it_is_missing() {
 }
 
 /// A sidecar dropped over a capture showing a table reads over it: the table stays where the new
-/// sidecar declares it, and where it doesn't the rows show and the toolbar's line says why.
+/// sidecar declares it, and where it doesn't the rows show and why is said.
 #[test]
 fn a_sidecar_dropped_over_a_table_keeps_it_where_it_still_has_it() {
     let ctx = desktop_context();
@@ -995,7 +989,7 @@ fn a_sidecar_dropped_over_a_table_keeps_it_where_it_still_has_it() {
 }
 
 /// The foot's entry says what the view of the sidecar dropped is of, and its own word again once
-/// another without one takes that one's place. The menus stay where they were.
+/// another without one takes that one's place. The name stays where it was.
 #[test]
 fn the_foot_follows_the_sidecars_views() {
     let ctx = desktop_context();
@@ -1019,14 +1013,15 @@ fn the_foot_follows_the_sidecars_views() {
         sidecar("tabled.annotations.toml", tables),
     );
     let last = |nodes: &[(String, egui::Rect)]| {
-        (nodes.iter().find(|(l, _)| l == "Help"))
+        (nodes.iter().find(|(l, _)| l == "overlaid"))
             .map(|(_, r)| *r)
-            .expect("the menus' last")
+            .expect("the name")
     };
     let says = |nodes: &[(String, egui::Rect)], word: &str| nodes.iter().any(|(l, _)| l == word);
     let shown = Capture::open(&ctx, recording.clone(), Some(bare.clone())).unwrap();
     let mut app = app(Some(shown));
-    let nodes = run_until(&mut app, &ctx, SIZE, "drawn", |_| true);
+    (0..2).for_each(|_| drop(quiet(&mut app, &ctx)));
+    let nodes = quiet(&mut app, &ctx);
     let at = last(&nodes);
     assert!(says(&nodes, "persistence") && !says(&nodes, "EN changes"));
     for (dropped, word, not) in [
@@ -1037,7 +1032,8 @@ fn the_foot_follows_the_sidecars_views() {
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
             app.tab.opening.is_none()
         });
-        let nodes = run_until(&mut app, &ctx, SIZE, "drawn", |_| true);
+        (0..2).for_each(|_| drop(quiet(&mut app, &ctx)));
+        let nodes = quiet(&mut app, &ctx);
         assert!(says(&nodes, word) && !says(&nodes, not), "{word}");
         assert_eq!(last(&nodes), at);
     }

@@ -10,20 +10,20 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use escapement_tickwave_files::{Original, Update, held};
-use escapement_tickwave_format::annotations::{Checked, generator_source, line_id};
+use escapement_tickwave_format::annotations::{Checked, generator_source};
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::edit::{self, Fields, Op};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::writer::{generator_file, generator_file_name};
-use escapement_tickwave_import::sidecar::is_beside;
+use escapement_tickwave_import::sidecar::{AGENT, is_agents, is_beside, line_of, with_line};
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::input::needs_recording;
 use crate::recording::read_footer;
 use crate::sidecar::{
-    AGENT, Note, SidecarFiles, is_agents, no_note, note_in, read_sidecar, reported,
-    resolve_bundled, resolve_files, sidecar_beside,
+    Note, SidecarFiles, no_note, note_in, read_sidecar, reported, resolve_bundled, resolve_files,
+    sidecar_beside,
 };
 use crate::window::Place;
 use crate::words::{annotations, as_argument, json, quoted, shown, there_are};
@@ -439,22 +439,6 @@ impl Serialize for Line<'_> {
         let others = (self.0.iter()).filter(|(key, _)| !KEYS.contains(&key.as_str()));
         s.collect_map(known.chain(others))
     }
-}
-
-/// `text` with its line `at`, counted from 0, in the place of the one there: "" takes that out.
-fn with_line(text: &str, at: usize, line: &str) -> String {
-    (text.split_inclusive('\n').enumerate())
-        .map(|(k, old)| if k == at { line } else { old })
-        .collect()
-}
-
-/// The line of a generator's file `text` that has the note `id`, its first line not among them, by its
-/// place and as it reads.
-fn line_of<'t>(text: &'t str, id: &str) -> Option<(usize, &'t str)> {
-    (text.split_inclusive('\n').enumerate())
-        .filter(|(_, line)| !line.trim().is_empty())
-        .skip(1)
-        .find(|(_, line)| line_id(line).as_deref() == Some(id))
 }
 
 /// A note's keys to set, or with None to take out. Not its `values`, which are set one by one.
