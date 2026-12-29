@@ -57,6 +57,12 @@ pub struct Pause {
     pauses: (i64, i64),
 }
 
+impl Pause {
+    pub fn shortest(&self) -> i64 {
+        self.pauses.0
+    }
+}
+
 /// The widest step from one class to the next, past the shortest three quarters of the lengths. A
 /// stretch has more lengths in it than pauses beside it, so a clock that is high for a hundredth of
 /// its period has no pauses.

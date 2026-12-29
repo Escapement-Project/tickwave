@@ -1,0 +1,107 @@
+{
+  "about": "Which pulses are unlike the rest by how long they last. Expected: `odd`, each as [length, from]. With a `grid`, how the window's pulses lie in it: `dots`, line by line from the longest down, `_` a low pulse, `^` a high one, `x` both, `!` one unlike the rest; and what the scale's `marks` say, one for each decade.",
+  "tests": [
+    {
+      "name": "a clock with one short half-period in it: that one, and the long one after it",
+      "channels": {"CLK": {"from": 100, "wave": [[10, 250, 250], 39, 461, [10, 250, 250]]}},
+      "expect": {"CLK": {"odd": [[39, 5100], [461, 5139]]}}
+    },
+    {
+      "name": "under twenty pulses of a level say nothing",
+      "channels": {"CLK": {"from": 100, "wave": [[9, 250, 250], 39, 250, [9, 250, 250]]}},
+      "expect": {"CLK": {"odd": []}}
+    },
+    {
+      "name": "levels are held apart: a high pulse as long as the low ones is odd",
+      "channels": {"PWM": {"from": 0, "wave": [[30, 100, 900], 900, 900, [30, 100, 900]]}},
+      "expect": {"PWM": {"odd": [[900, 30000]]}}
+    },
+    {
+      "name": "a length within an eighth of the usual ones isn't odd, and one past that is: shorter",
+      "channels": {"A": {"from": 0, "wave": [[60, 1000, 500], 1120, 500, 880, 500]}},
+      "expect": {"A": {"odd": [[880, 91620]]}}
+    },
+    {
+      "name": "and longer",
+      "channels": {"A": {"from": 0, "wave": [[60, 1000, 500], 1125, 500, 893, 500]}},
+      "expect": {"A": {"odd": [[1125, 90000]]}}
+    },
+    {
+      "name": "two ticks more are as usual however short the pulses are",
+      "channels": {"A": {"from": 0, "wave": [[40, 2, 50], 4, 50, [40, 2, 50]]}},
+      "expect": {"A": {"odd": []}}
+    },
+    {
+      "name": "and three are not",
+      "channels": {"A": {"from": 0, "wave": [[40, 2, 50], 5, 50, [40, 2, 50]]}},
+      "expect": {"A": {"odd": [[5, 2080]]}}
+    },
+    {
+      "name": "where every length is another, none is odd",
+      "channels": {"KEY": {"from": 0, "wave": [
+        1000, 5000, 1300, 6500, 1700, 8500, 2200, 11000, 2900, 14500, 3800, 19000, 5000, 25000, 6500, 32000, 8500, 42000, 11000, 55000,
+        14500, 71000, 19000, 92000, 25000, 120000, 32000, 156000, 42000, 203000, 55000, 264000, 71000, 343000, 92000, 446000, 120000, 580000, 156000, 754000, 203000, 980000, 264000, 1274000]}},
+      "expect": {"KEY": {"odd": []}}
+    },
+    {
+      "name": "pauses that come again and again are usual",
+      "channels": {"SCL": {"from": 0, "wave": [[15, [30, 100, 100], 100, 20000]]}},
+      "expect": {"SCL": {"odd": []}}
+    },
+    {
+      "name": "one of them that is longer isn't",
+      "channels": {"SCL": {"from": 0, "wave": [[7, [30, 100, 100], 100, 20000], [30, 100, 100], 100, 70000, [7, [30, 100, 100], 100, 20000]]}},
+      "expect": {"SCL": {"odd": [[70000, 188800]]}}
+    },
+    {
+      "name": "a pause that comes once is odd",
+      "channels": {"SCL": {"from": 0, "wave": [[100, 100, 100], 100, 70000, [100, 100, 100]]}},
+      "expect": {"SCL": {"odd": [[70000, 20100]]}}
+    },
+    {
+      "name": "pauses that all differ are each as usual as the next",
+      "channels": {"SCL": {"from": 0, "wave": [[30, 100, 100], 100, 20000, [30, 100, 100], 100, 31000, [30, 100, 100], 100, 47000, [30, 100, 100], 100, 90000, [30, 100, 100]]}},
+      "expect": {"SCL": {"odd": []}}
+    },
+    {
+      "name": "on a line of bits, a rare multiple is a multiple, and a spike in a bit makes three that aren't",
+      "channels": {"TX": {"from": 0, "starts": "high", "wave": [
+        [40, 87, 174, 261, 87, 348, 174, 87, 87], 87, 783, 87, 87, 110, 3, 148, 87, [40, 87, 174, 261, 87, 348, 174, 87, 87]]}},
+      "expect": {"TX": {"odd": [[110, 53244], [3, 53354], [148, 53357]]}}
+    },
+    {
+      "name": "its rests are held against each other, and where they all differ none is odd",
+      "channels": {"TX": {"from": 0, "starts": "high", "wave": [
+        [40, 87, 174, 261, 87, 348, 783, 87, 87], 87, 1220, [4, 87, 87], 87, 1330, [4, 87, 87], 87, 1480, [4, 87, 87], 87, 1650, [4, 87, 87],
+        87, 1830, [4, 87, 87], 87, 2010, [4, 87, 87], 87, 2220, [4, 87, 87]]}},
+      "expect": {"TX": {"odd": []}}
+    },
+    {
+      "name": "over a hundred would tell nothing apart: only the rarest are odd",
+      "channels": {"A": {"from": 0, "wave": [[10000, 100, 100], [80, 250, 100], [60, 500, 100], 1000, 100, [10000, 100, 100]]}},
+      "expect": {"A": {"odd": [[1000, 2064000]]}}
+    },
+    {
+      "name": "nothing is said of a pulse that lost samples cut",
+      "channels": {"A": {"from": 5000, "wave": [[30, 20, 30], 20, {"lost": [40, 7000, 60], "then": "high"}, 30, [30, 20, 30]]}},
+      "expect": {"A": {"odd": []}}
+    },
+    {
+      "name": "each pulse is a dot where it begins, on one scale for the whole recording",
+      "channels": {"PWM": {"from": 1000, "wave": [[30, 100, 900], 10, 990, [29, 100, 900]]}},
+      "grid": {"window": [27000, 37000], "across": 20, "down": 5},
+      "expect": {"PWM": {"odd": [[10, 31000]], "marks": ["10 ns", "100 ns"], "dots": [
+        "_._._._._._._._._._.",
+        "....................",
+        "^.^.^.^...^.^.^.^.^.",
+        "....................",
+        "........!..........."]}}
+    },
+    {
+      "name": "two edges at one tick are a pulse as long as one, on a scale of a decade at least",
+      "channels": {"A": {"from": 0, "wave": [[30, 5, 5], 0, 5, [30, 5, 5]]}},
+      "grid": {"window": [290, 310], "across": 4, "down": 3},
+      "expect": {"A": {"odd": [[0, 300]], "marks": ["1 ns"], "dots": ["^__^", "....", "..!."]}}
+    }
+  ]
+}
