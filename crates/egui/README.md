@@ -911,7 +911,8 @@ own decoder has decoded past them, the wire's first, and a lane stacked on it ke
 until then. A window the pass hasn't reached yet is decoded from its own start, and draws pale with
 dashed outlines until the pass gets there, its analysis's paint on the wire too: each `DecodedPaint`
 says whether its window is provisional. Checkpoints take at most 64 MiB, unless `DecodeOptions` says
-otherwise.
+otherwise. After a change of the analyses, each lane draws what it drew before until it has decoded
+the window, or for 250 ms (`DecodeOptions::keeps_drawn`).
 
 On a row of more than one lane, an item keeps its lane from frame to frame while it stays in the
 window, and one coming into view takes the first lane free. Where the window turns from provisional

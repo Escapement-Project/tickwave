@@ -499,6 +499,10 @@ drag it. What the file will be called is a field at the upper left, and the titl
 the encoding are behind the arrow there. The panel beside the plot is gone, with its lists of channels,
 and the plot has its room.
 
+When you change a decoder in the native viewer, its rows, the item on the card and the marks of its errors
+stay on screen until the new ones are there. They were gone for a moment. For Rust hosts, that's
+`DecodeOptions::keeps_drawn`.
+
 For Rust hosts, `Graph::taking` makes the rows such a table, with room for fields of your own. `sheet` has
 `Sheet::keeps`, for one that stays open while what it's about is dragged.
 
