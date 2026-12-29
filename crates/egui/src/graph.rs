@@ -1862,11 +1862,11 @@ impl<'a> Graph<'a> {
                     && let Some(o) = overlaid.iter().find(|o| o.traces[0].0 == i)
                 {
                     let set = self.state.height(Kept::of(overlays, o));
-                    return Sized::overlaid(set, least, self.needs(o, (label_row, figure_row)));
+                    return Sized::needing(set, least, self.needs(o, (label_row, figure_row)));
                 }
                 let set = |c: usize| self.state.heights.get(&c).copied();
                 match r {
-                    Row::Trace(i) => Sized::new(true, set(traces[i]), least),
+                    Row::Trace(i) => Sized::needing(set(traces[i]), least, self.words(label_row)),
                     Row::Lane(k) => {
                         let c = self.lanes[k];
                         let row = Sized::new(false, set(c), least);

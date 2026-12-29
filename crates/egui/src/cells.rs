@@ -234,6 +234,11 @@ pub(crate) fn rows(
         lines[place] = y;
         let reading = moment.and_then(|m| probe::said_at(f, channel, m.tick));
         if let Some(says) = says {
+            let right = match r {
+                Row::Trace(i) => draw::lower_figure(painter, f, i)
+                    .map_or(right, |figure| right.min(figure - GAP)),
+                _ => right,
+            };
             let given = Given {
                 rect,
                 y,

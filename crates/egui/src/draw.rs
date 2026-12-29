@@ -46,6 +46,8 @@ pub(crate) const SWATCH_GAP: f32 = 5.0;
 const ROLE_GAP: f32 = 12.0;
 /// How much smaller than the readings a scale's figures are beside a name with its reading.
 pub(crate) const SMALLER: f32 = 1.5;
+/// How far a scale's figures end left of the plot.
+const FIGURES_OFF: f32 = 6.0;
 /// How far a handle's focus ring reaches into a row.
 const HANDLE_CLEAR: f32 = 4.0;
 /// The opacity of the surface over the part of a channel a trim leaves out, as the web view's.
@@ -1833,14 +1835,11 @@ fn scale_labels(f: &Frame, painter: &egui::Painter, i: usize, labels: &mut Vec<L
     let (l, p, row) = (f.layout, f.palette, &f.traces[i]);
     let hair = Stroke::new(1.0, p.hair);
     let rect = row.rect;
-    let right = l.gutter.right() - 6.0;
+    let right = l.gutter.right() - FIGURES_OFF;
     let read = (f.read.as_ref()).is_some_and(|r| r.row == Row::Trace(i));
     let ink = if read { p.ink } else { p.ink_2 };
     let mut name = None;
-    let mut figures = p.figures.clone();
-    if l.column.is_some() {
-        figures.size -= SMALLER;
-    }
+    let figures = scale_font(f);
     if let Some(o) = l.overlaid_of(i) {
         if l.column.is_none() {
             overlay_key(
@@ -1905,6 +1904,24 @@ fn scale_labels(f: &Frame, painter: &egui::Painter, i: usize, labels: &mut Vec<L
             ));
         }
     }
+}
+
+/// The font of a scale's figures.
+fn scale_font(f: &Frame) -> FontId {
+    let mut font = f.palette.figures.clone();
+    if f.layout.column.is_some() {
+        font.size -= SMALLER;
+    }
+    font
+}
+
+/// Where the lower figure of trace `i`'s scale starts, whose row has no other trace.
+pub(crate) fn lower_figure(painter: &egui::Painter, f: &Frame, i: usize) -> Option<f32> {
+    let row = &f.traces[i];
+    let m = row.marks?;
+    let (_, lower) = format_marks(m.top, m.bottom, m.place, f.facts.unit(row.channel))?;
+    let wide = text_width(painter, f.palette, &lower, &scale_font(f));
+    Some(f.layout.gutter.right() - FIGURES_OFF - wide)
 }
 
 /// The top of a label `height` tall, wanted at `top`, moved to the nearer side of the `name` it

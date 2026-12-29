@@ -12,6 +12,8 @@ use crate::cells::{FIELD, ROOM_AT, RowSays};
 const BAND: f32 = 32.0;
 /// The least height of a digital row there.
 pub(super) const TAKEN_LANE: f32 = 34.0;
+/// Between the words under an analog row's fields and its edge: the handle, with the ring round it.
+const OFF_EDGE: f32 = 5.0;
 /// Between a row's room and the plot.
 const ROOM_END: f32 = 8.0;
 /// How far the dots of a band are apart, how large each is, and how opaque, at rest and lit.
@@ -77,6 +79,12 @@ impl<'a> Graph<'a> {
         self.column.get_or_insert_default();
         self.taking = Some(taking);
         self
+    }
+
+    /// What an analog row's words need of its height: a line `line` tall over the host's fields and
+    /// one under them.
+    pub(super) fn words(&self, line: f32) -> f32 {
+        (self.taking).map_or(0.0, |_| FIELD + 2.0 * (line + OFF_EDGE))
     }
 
     /// How tall a group's head band is.
