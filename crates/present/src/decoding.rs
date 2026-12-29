@@ -3182,61 +3182,69 @@ impl Running {
                 Ok(()) => *refused = None,
                 Err(why) => *refused = Some(why.to_owned()),
             },
-            Change::Edit(k, inputs, settings) => {
-                let def = self.host.definition(self.lanes[k].id);
-                for (port, channel) in &inputs {
-                    let Some(decl) = def.ports.iter().find(|p| p.name == port.as_str()) else {
-                        *refused = Some(format!("{} has no port {port}", def.name));
-                        return None;
-                    };
-                    match channel {
-                        Some(c) if !self.channels.contains(c) => {
-                            *refused = Some(format!("the recording has no channel {c}"));
-                            return None;
-                        }
-                        None if !decl.optional => {
-                            *refused = Some(format!("{port} needs a channel"));
-                            return None;
-                        }
-                        _ => {}
-                    }
+            Change::Edit(k, inputs, settings) => match self.rewired(k, inputs, settings, recipe) {
+                Ok(to) => {
+                    *refused = None;
+                    return Some(to);
                 }
-                // Every port as the change leaves it, as lines go from one count to another together.
-                let id = self.host.name(self.lanes[k].id);
-                let was = recipe.analyses.iter().find(|a| a.id == id);
-                let wrong = def.wrong_lines(|p| {
-                    let moved = inputs.iter().rev().find(|(n, _)| p.name == n.as_str());
-                    match moved {
-                        Some((_, channel)) => channel.is_some(),
-                        None => was.is_some_and(|a| a.channel(&p.name).is_some()),
-                    }
-                });
-                if let Some(wrong) = wrong {
-                    *refused = Some(wrong.to_string());
-                    return None;
-                }
-                *refused = None;
-                let tick = self.host.settings(self.lanes[k].id).tick();
-                let mut to = recipe.clone();
-                if let Some(a) = to.analyses.iter_mut().find(|a| a.id == id) {
-                    for (port, channel) in inputs {
-                        let at = a.inputs.iter().position(|(n, _)| *n == port);
-                        match (at, channel) {
-                            (Some(at), Some(c)) => a.inputs[at].1 = recipe::Input::Channel(c),
-                            (Some(at), None) => drop(a.inputs.remove(at)),
-                            (None, Some(c)) => a.inputs.push((port, recipe::Input::Channel(c))),
-                            (None, None) => {}
-                        }
-                    }
-                    // Only where the form gave them: a port alone keeps the settings as they are.
-                    if !settings.is_empty() {
-                        a.settings = not_default(def, settings, tick);
-                    }
-                }
-                return Some(to);
-            }
+                Err(why) => *refused = Some(why),
+            },
         }
         None
+    }
+
+    /// `recipe` with analysis `k`'s ports on `inputs` and with `settings`, for the host to bind
+    /// afresh, or why it can't be.
+    fn rewired(
+        &self,
+        k: usize,
+        inputs: Vec<(String, Option<String>)>,
+        settings: Vec<(String, Setting)>,
+        recipe: &Recipe,
+    ) -> Result<Recipe, String> {
+        let def = self.host.definition(self.lanes[k].id);
+        for (port, channel) in &inputs {
+            let decl = (def.ports.iter().find(|p| p.name == port.as_str()))
+                .ok_or_else(|| format!("{} has no port {port}", def.name))?;
+            match channel {
+                Some(c) if !self.channels.contains(c) => {
+                    return Err(format!("the recording has no channel {c}"));
+                }
+                None if !decl.optional => return Err(format!("{port} needs a channel")),
+                _ => {}
+            }
+        }
+        // Every port as the change leaves it, as lines go from one count to another together.
+        let id = self.host.name(self.lanes[k].id);
+        let was = recipe.analyses.iter().find(|a| a.id == id);
+        let wrong = def.wrong_lines(|p| {
+            let moved = inputs.iter().rev().find(|(n, _)| p.name == n.as_str());
+            match moved {
+                Some((_, channel)) => channel.is_some(),
+                None => was.is_some_and(|a| a.channel(&p.name).is_some()),
+            }
+        });
+        if let Some(wrong) = wrong {
+            return Err(wrong.to_string());
+        }
+        let tick = self.host.settings(self.lanes[k].id).tick();
+        let mut to = recipe.clone();
+        if let Some(a) = to.analyses.iter_mut().find(|a| a.id == id) {
+            for (port, channel) in inputs {
+                let at = a.inputs.iter().position(|(n, _)| *n == port);
+                match (at, channel) {
+                    (Some(at), Some(c)) => a.inputs[at].1 = recipe::Input::Channel(c),
+                    (Some(at), None) => drop(a.inputs.remove(at)),
+                    (None, Some(c)) => a.inputs.push((port, recipe::Input::Channel(c))),
+                    (None, None) => {}
+                }
+            }
+            // Only where the form gave them: a port alone keeps the settings as they are.
+            if !settings.is_empty() {
+                a.settings = not_default(def, settings, tick);
+            }
+        }
+        Ok(to)
     }
 
     /// Takes recipe `to` in place of `recipe`, the analyses as the reader has them, every table in
