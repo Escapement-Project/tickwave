@@ -33,6 +33,7 @@ mod recut;
 mod render;
 mod repair;
 mod sidecar;
+mod skill;
 mod trim;
 mod verify;
 mod viewing;
@@ -96,6 +97,7 @@ Examples:
   tickwave recut live.tickwave -o compact.tickwave
   tickwave open capture.tickwave
   tickwave viewing
+  tickwave skill --install
 
 `tickwave <COMMAND> --help` says all a command does, and its options.";
 
@@ -109,11 +111,11 @@ Examples:
 struct Cli {
     #[command(subcommand)]
     command: Command,
-    /// The most to decode from a block of any kind, in MiB. One that needs more is refused.
+    /// The most MiB to decode from a block.
     #[arg(long, global = true, default_value_t = 64, value_name = "MIB")]
     max_decoded_mib: u16,
-    /// Say more on standard error: the time and level of each line, and of a recording made, its
-    /// blocks, its content id and how long it took.
+    /// Say more on standard error: each line's time, and the blocks and content id of a recording
+    /// made.
     #[arg(short, long, global = true)]
     verbose: bool,
 }
@@ -375,6 +377,13 @@ enum Command {
     /// recording open in it; and 4 that this program may not look, as in a sandbox, which doesn't
     /// say that none is open. Any other problem exits with status 1.
     Viewing(ViewingArgs),
+    /// Print the skills for coding agents, or install them.
+    ///
+    /// A skill is a text that tells an agent how to go about something with tickwave: which command
+    /// answers what, in which order, and what not to conclude. Alone, it lists them with what each is
+    /// for. They're those of this version, and nothing is fetched. After an update, install them again:
+    /// that replaces the ones it wrote before.
+    Skill(SkillArgs),
 }
 
 #[derive(Args)]
@@ -464,6 +473,18 @@ struct MeasureArgs {
     /// <https://escapement-project.github.io/tickwave/docs/answers.html>
     #[arg(long)]
     json: bool,
+}
+
+#[derive(Args)]
+struct SkillArgs {
+    /// The one to print, or to install alone.
+    #[arg(value_parser = skill::names())]
+    name: Option<String>,
+    /// Write them where agents look for skills: `.agents/skills` in your home folder, for every
+    /// project, or in FOLDER, for the project there. If there's a `.claude` folder too, they also go
+    /// into its `skills`, where Claude Code looks.
+    #[arg(long, value_name = "FOLDER", num_args = 0..=1, require_equals = true)]
+    install: Option<Option<PathBuf>>,
 }
 
 #[derive(Args)]
@@ -574,8 +595,8 @@ struct DecodeArgs {
     )]
     decoders: Vec<String>,
     /// A recipe: a TOML file of `[[decode]]` tables, each naming a decoder and the channels or
-    /// the analysis it reads. Without it, -d or --sidecar, the tables of the sidecar bundled in
-    /// the recording.
+    /// the analysis it reads. Without it, -d or --sidecar, the tables of the sidecar beside the
+    /// recording, `<name>.annotations.toml`, or else of the one it bundles.
     #[arg(long, conflicts_with = "sidecar")]
     recipe: Option<PathBuf>,
     /// A sidecar's hand-written TOML file, whose `[[decode]]` tables to run. Its includes are
@@ -1531,6 +1552,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
         ),
         Command::Open(args) => open::run(args),
         Command::Viewing(args) => viewing::run(&args),
+        Command::Skill(args) => skill::run(&args),
     }
 }
 

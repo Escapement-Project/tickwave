@@ -199,6 +199,38 @@ fn annotations_check_json_gives_each_annotation_resolved_with_every_field() {
     );
 }
 
+/// The plain check runs no decoder, and says so where the sidecar has any.
+#[test]
+fn a_plain_check_says_that_it_tried_no_decoder() {
+    let dir = tempfile::tempdir().unwrap();
+    let recording = dir.path().join("read.tickwave");
+    std::fs::copy("../../web/fixtures/identify-swd.tickwave", &recording).unwrap();
+    let table = |id: &str| {
+        format!(
+            "\n[[decode]]\nid = \"{id}\"\ndecoder = \"nope\"\nversion = 1\n\
+             inputs = {{ SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }}\n"
+        )
+    };
+    let check = |tables: &str| {
+        let id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
+        let head = format!("format = \"tickwave-annotations/1.1\"\nrecording_id = \"{id}\"\n");
+        let text = head + tables;
+        std::fs::write(dir.path().join("read.annotations.toml"), text).unwrap();
+        let check = [
+            "annotations".as_ref(),
+            "check".as_ref(),
+            recording.as_os_str(),
+        ];
+        let (ok, _, err) = tickwave(&check);
+        assert!(ok, "{err}");
+        err
+    };
+    assert!(!check("").contains("tried"));
+    assert!(check(&table("a")).contains("its decoder wasn't tried: --decode finds"));
+    let two = check(&(table("a") + &table("b")));
+    assert!(two.contains("its 2 decoders weren't tried: "), "{two}");
+}
+
 /// A 1.1 sidecar's alias of a decoded item checks without a decode: `--json` gives it at its place,
 /// with its `ref` and its own fields, and no span, channels or measure.
 #[test]

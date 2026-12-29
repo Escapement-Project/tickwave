@@ -285,6 +285,10 @@ where you see it in the viewer. `change` and `remove` do the same for a note it 
 have a file of their own, and what you wrote stays as it was.
 `tickwave bundle` leaves an agent's notes out unless you give `--agent-notes`.
 
+`tickwave skill --install` puts two skills where a coding agent looks for them. One is on putting a
+recording on a web page, the other on getting one from a Saleae analyser. The commands' own `--help`
+does for the rest.
+
 `look`, `edges`, `measure`, `render` and `export` take a place in a recording in more ways: `--at 8.6ms
 --around -1us..1us` for what's either side of it, `--window 8ms..` with an end left out, and `@reset`
 for where a note is, from the sidecar beside the recording or the one inside it. `tickwave info` says
@@ -697,7 +701,7 @@ crate has `merge::trim`.
 and `render` do, and so does `tickwave-viewer`. The first two took it as a second path, and the
 others as `--annotations`. `tickwave` refuses the old way with the option to type. Without
 `--sidecar`, `bundle` and `annotations check` take `<name>.annotations.toml` beside the recording, as
-`open` does.
+`open` does. `decode` looks for it there too, before the one inside the recording.
 
 `tickwave decode` says when its channel or settings look wrong: where a decoder finds nothing on a
 line with edges, and where a quarter or more of a UART's bytes have framing errors. It names the

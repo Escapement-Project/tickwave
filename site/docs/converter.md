@@ -781,6 +781,26 @@ own then, and open the recording again. After that, an agent's notes don't get i
 `change` and `remove` leave a note that you wrote alone, unless they're given `--hand-written`. A
 note that wouldn't check, such as one past the end of the recording, isn't written.
 
+## Teaching an agent to use tickwave
+
+An agent finds its own way in the commands from their `--help`. Where that isn't enough, tickwave has
+[skills](https://agentskills.io) for it, short instructions that an agent reads once a task calls for
+them:
+
+| Skill | What it's for |
+|---|---|
+| `tickwave-embed` | putting a recording on a web page |
+| `tickwave-logic-mso` | getting a recording from a Saleae analyser: in a script, or from a `.sal` file or an export |
+
+```sh
+tickwave skill --install
+```
+
+That puts them in your home folder, in `.agents/skills`, for every project. If you have a `.claude`
+folder there, they go into it too, for Claude Code. To have them in one project only, name its folder,
+as in `--install=.`. When you update tickwave, install them again. `tickwave skill tickwave-embed`
+prints one, if you want to read it first.
+
 ## Describing a recording
 
 `tickwave info` says what's in a recording, or in a capture:
@@ -913,8 +933,8 @@ tickwave decode identify-swd.tickwave --recipe swd.toml
 ```
 
 A sidecar has the same tables, so you can copy them from one to the other. Without `-d` or
-`--recipe`, `decode` runs those in the recording's own sidecar, if that's bundled in it, or in the
-one you name with `--sidecar`.
+`--recipe`, `decode` runs those in the sidecar beside the recording, or else in the one inside it, or
+in the one you name with `--sidecar`.
 
 The settings are the ones `tickwave decoders` lists. A choice goes in quotes, and so does a time,
 with its unit:
@@ -942,9 +962,9 @@ tickwave decode capture.tickwave --record
 capture.tickwave: decode record of 2 analyses, 0 checkpoints, 230 bytes, in 0.0 s
 ```
 
-It runs the decoders the recording has in it, and changes the file itself, or writes a copy if you
-give it `-o`. If you saved the recording from the Open page with your decoders added, it has them.
-If they're in a sidecar beside it, name that with `--sidecar`.
+It runs the decoders in the sidecar beside the recording, or else those the recording has in it, and
+changes the file itself, or writes a copy if you give it `-o`. If you saved the recording from the
+Open page with your decoders added, it has them.
 
 Do this last. Bundling, merging, repairing and re-cutting a recording all drop its record. If you
 change the decoders, or get a newer tickwave, the record may not fit any more, and a view then
@@ -991,9 +1011,9 @@ That doesn't count as a problem.
 
 ### Checking what a sidecar decodes
 
-The plain check doesn't run the decoders. If your sidecar has any, add `--decode`, which also finds
-a decoder that tickwave doesn't have, a setting it doesn't take, or a name you gave to a decoded
-item that isn't there.
+The plain check doesn't run the decoders, and says so if your sidecar has any. Add `--decode` then. It
+also finds a decoder that tickwave doesn't have, a setting it doesn't take, or a name you gave to a
+decoded item that isn't there.
 
 If your page cites a [decoded item](viewer.md#citing-a-decoded-item) directly, check that with
 `--cite`, once for each. The sidecar has to have the decoders in it. This one has the two from [the

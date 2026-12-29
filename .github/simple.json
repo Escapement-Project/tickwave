@@ -95,7 +95,7 @@
   ]
  },
  "long": {
-  "crates/cli/src/annotations.rs check_annotations": 90,
+  "crates/cli/src/annotations.rs check_annotations": 84,
   "crates/cli/src/annotations.rs check_decoded": 108,
   "crates/cli/src/chart.rs charts": 81,
   "crates/cli/src/decode.rs line": 107,

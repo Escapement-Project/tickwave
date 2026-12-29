@@ -104,20 +104,8 @@ pub fn check_annotations(
         }
     };
     if json {
-        // An alias of a decoded item has its `ref` and no span until a decode resolves it
-        // (ANNOTATIONS.md, "Resolved annotations").
-        let mut list = resolved
-            .annotations
-            .iter()
-            .map(serde_json::to_value)
-            .collect::<serde_json::Result<Vec<_>>>()?;
-        for (at, alias) in &resolved.pending {
-            let mut alias = serde_json::to_value(alias)?;
-            alias["source"] = serde_json::Value::Null;
-            list.insert((*at).min(list.len()), alias);
-        }
         let tables = (!persistence.is_empty()).then_some(&checked[..]);
-        let printed = check_json(list, None, tables)?;
+        let printed = check_json(undecoded(&resolved)?, None, tables)?;
         writeln!(out, "{}", serde_json::to_string_pretty(&printed)?)?;
     } else {
         let all = &resolved.annotations;
@@ -134,6 +122,10 @@ pub fn check_annotations(
             annotations(all.len() as u64),
             all.len() - generated
         );
+        let (analyses, _) = annotations::analyses(&files[0].1, &included(&files), &head.header);
+        if let Some(untried) = untried(analyses.len()) {
+            info!(target: TARGET, "{}: {untried}", sidecar.display());
+        }
         if !checked.is_empty() {
             info!(target: TARGET, "{}: {}", sidecar.display(), tables_checked(checked.len()));
         }
@@ -146,6 +138,32 @@ pub fn check_annotations(
         1 => bail!("1 problem"),
         n => bail!("{n} problems"),
     }
+}
+
+/// `resolved`'s annotations as `--json` prints them without a decode. An alias of a decoded item has
+/// its `ref` and no span until one resolves it (ANNOTATIONS.md, "Resolved annotations").
+fn undecoded(resolved: &annotations::Checked) -> Result<Vec<serde_json::Value>> {
+    let mut list = (resolved.annotations.iter())
+        .map(serde_json::to_value)
+        .collect::<serde_json::Result<Vec<_>>>()?;
+    for (at, alias) in &resolved.pending {
+        let mut alias = serde_json::to_value(alias)?;
+        alias["source"] = serde_json::Value::Null;
+        list.insert((*at).min(list.len()), alias);
+    }
+    Ok(list)
+}
+
+/// That `n` decoders weren't looked at, which "all check" would leave unsaid.
+fn untried(n: usize) -> Option<String> {
+    let its = match n {
+        0 => return None,
+        1 => "its decoder wasn't".to_owned(),
+        n => format!("its {n} decoders weren't"),
+    };
+    Some(format!(
+        "{its} tried: --decode finds one that isn't there or a setting it doesn't take"
+    ))
 }
 
 /// `n` persistence tables found an occurrence of each anchor in.
