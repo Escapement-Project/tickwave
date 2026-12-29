@@ -231,12 +231,17 @@ def sal(path, form, names=None):
             {"analog_0": "CLK", "analog_1": "analog_1", "digital_0": "CLK_digital"}
             | {"digital_1": "digital_1"},
         ),
-        # It has a row for each of the 16 a Logic can have, and holds five.
+        # Named in Logic 2 itself. Each has rows for channels it doesn't hold.
         (
-            "logic8-digital",
-            {"Channel 0": "not held", "Channel 4": "SDA"},
-            {"digital_3": "digital_3", "digital_4": "SDA"}
-            | {f"digital_{k}": f"digital_{k}" for k in [5, 6, 7]},
+            "logic8-named",
+            None,
+            {f"digital_{k}": f"digital_{k}" for k in range(3, 8)} | {"digital_4": "SWCLK test"},
+        ),
+        (
+            "mso-named",
+            None,
+            {f"digital_{p}_{k}": f"digital_{p}_{k}" for p in [3, 4] for k in range(4)}
+            | {"digital_3_1": "SWDIO test"},
         ),
     ],
 )
@@ -266,7 +271,7 @@ def test_a_sal_is_converted_whole_or_by_the_channels_named(capture, tmp_path, mo
 
 
 def test_a_logic_8s_sal_gives_the_rate_its_export_doesnt(tmp_path):
-    path = sal(tmp_path / "a.sal", "logic8-digital")
+    path = sal(tmp_path / "a.sal", "logic8-named")
     made.write_saleae(tmp_path / "digital_3.bin", [1_234_567 / 50e6], end=0.1)
     capture = automation.Capture({"digital_3": tmp_path / "digital_3.bin"})
     manager = Manager({str(path): capture})
@@ -277,7 +282,7 @@ def test_a_logic_8s_sal_gives_the_rate_its_export_doesnt(tmp_path):
 
 
 def test_a_sal_that_cant_be_converted_isnt_loaded(tmp_path):
-    path = sal(tmp_path / "a.sal", "logic8-digital")
+    path = sal(tmp_path / "a.sal", "logic8-named")
     with pytest.raises(tickwave.NotFound, match="has no channel 'digital_0'; it has digital_3, dig"):
         tickwave.saleae.convert(Manager({}), path, tmp_path / "a.tickwave", {"digital_0": "SCL"})
     (tmp_path / "a.tickwave").write_text("the evidence")

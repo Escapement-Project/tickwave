@@ -73,7 +73,7 @@
    },
    {
     "id": "00000000-0000-0000-0000-000000000003",
-    "height": 100,
+    "height": 74,
     "isMarkedHidden": false,
     "type": "channel",
     "name": "Channel 3",
@@ -85,10 +85,10 @@
    },
    {
     "id": "00000000-0000-0000-0000-000000000004",
-    "height": 100,
+    "height": 74,
     "isMarkedHidden": false,
     "type": "channel",
-    "name": "Channel 4",
+    "name": "SWCLK test",
     "channel": {
      "category": "legacy",
      "type": "Digital",
@@ -97,7 +97,7 @@
    },
    {
     "id": "00000000-0000-0000-0000-000000000005",
-    "height": 100,
+    "height": 74,
     "isMarkedHidden": false,
     "type": "channel",
     "name": "Channel 5",
@@ -109,7 +109,7 @@
    },
    {
     "id": "00000000-0000-0000-0000-000000000006",
-    "height": 100,
+    "height": 74,
     "isMarkedHidden": false,
     "type": "channel",
     "name": "Channel 6",
@@ -121,7 +121,7 @@
    },
    {
     "id": "00000000-0000-0000-0000-000000000007",
-    "height": 100,
+    "height": 74,
     "isMarkedHidden": false,
     "type": "channel",
     "name": "Channel 7",
@@ -196,7 +196,7 @@
     "height": 100,
     "isMarkedHidden": false,
     "type": "channel",
-    "name": "Channel 4",
+    "name": "SWCLK test",
     "channel": {
      "category": "legacy",
      "type": "Analog",
@@ -256,7 +256,7 @@
  "binData": [
   {
    "dataId": {
-    "value": "10000000000000000001/digital/3"
+    "value": "Logic8/Digital/3"
    },
    "category": "legacy",
    "type": "Digital",
@@ -265,7 +265,7 @@
   },
   {
    "dataId": {
-    "value": "10000000000000000001/digital/4"
+    "value": "Logic8/Digital/4"
    },
    "category": "legacy",
    "type": "Digital",
@@ -274,7 +274,7 @@
   },
   {
    "dataId": {
-    "value": "10000000000000000001/digital/5"
+    "value": "Logic8/Digital/5"
    },
    "category": "legacy",
    "type": "Digital",
@@ -283,7 +283,7 @@
   },
   {
    "dataId": {
-    "value": "10000000000000000001/digital/6"
+    "value": "Logic8/Digital/6"
    },
    "category": "legacy",
    "type": "Digital",
@@ -292,7 +292,7 @@
   },
   {
    "dataId": {
-    "value": "10000000000000000001/digital/7"
+    "value": "Logic8/Digital/7"
    },
    "category": "legacy",
    "type": "Digital",

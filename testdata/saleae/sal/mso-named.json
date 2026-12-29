@@ -1,0 +1,347 @@
+{
+ "version": 22,
+ "data": {
+  "msoDevice": {
+   "deviceId": "10000000000000000001",
+   "isDemoDevice": false,
+   "deviceName": "Logic MSO",
+   "savedInstruments": [
+    {
+     "type": "scope",
+     "portIndex": 0
+    },
+    {
+     "type": "DigitalProbe",
+     "portIndex": 3
+    },
+    {
+     "type": "DigitalProbe",
+     "portIndex": 4
+    }
+   ]
+  },
+  "msoSettings": {
+   "instruments": [
+    {
+     "type": "scope",
+     "portIndex": 0,
+     "triggerSampleRate": 1000000000,
+     "triggerSampleRatePriority": "sampleRate",
+     "continuousSampleRate": 1000000,
+     "channels": [
+      {
+       "analogEnabled": false,
+       "digitalEnabled": false
+      },
+      {
+       "analogEnabled": false,
+       "digitalEnabled": false
+      }
+     ]
+    },
+    {
+     "type": "smartCable",
+     "portIndex": 3,
+     "channels": [
+      {
+       "enabled": true
+      },
+      {
+       "enabled": true
+      },
+      {
+       "enabled": true
+      },
+      {
+       "enabled": true
+      }
+     ]
+    },
+    {
+     "type": "smartCable",
+     "portIndex": 4,
+     "channels": [
+      {
+       "enabled": true
+      },
+      {
+       "enabled": true
+      },
+      {
+       "enabled": true
+      },
+      {
+       "enabled": true
+      }
+     ]
+    }
+   ]
+  },
+  "rowsSettings": [
+   {
+    "id": "00000000-0000-0000-0000-000000000000",
+    "height": 42,
+    "isMarkedHidden": false,
+    "type": "channel",
+    "name": "Channel 3.0",
+    "channel": {
+     "instrumentType": "LogicAnalyzer",
+     "instrumentPort": 3,
+     "category": "mso",
+     "instrumentChannel": 0,
+     "type": "Digital"
+    }
+   },
+   {
+    "id": "00000000-0000-0000-0000-000000000001",
+    "height": 42,
+    "isMarkedHidden": false,
+    "type": "channel",
+    "name": "SWDIO test",
+    "channel": {
+     "instrumentType": "LogicAnalyzer",
+     "instrumentPort": 3,
+     "category": "mso",
+     "instrumentChannel": 1,
+     "type": "Digital"
+    }
+   },
+   {
+    "id": "00000000-0000-0000-0000-000000000002",
+    "height": 42,
+    "isMarkedHidden": false,
+    "type": "channel",
+    "name": "Channel 3.2",
+    "channel": {
+     "instrumentType": "LogicAnalyzer",
+     "instrumentPort": 3,
+     "category": "mso",
+     "instrumentChannel": 2,
+     "type": "Digital"
+    }
+   },
+   {
+    "id": "00000000-0000-0000-0000-000000000003",
+    "height": 42,
+    "isMarkedHidden": false,
+    "type": "channel",
+    "name": "Channel 3.3",
+    "channel": {
+     "instrumentType": "LogicAnalyzer",
+     "instrumentPort": 3,
+     "category": "mso",
+     "instrumentChannel": 3,
+     "type": "Digital"
+    }
+   },
+   {
+    "id": "00000000-0000-0000-0000-000000000004",
+    "height": 42,
+    "isMarkedHidden": false,
+    "type": "channel",
+    "name": "Channel 4.0",
+    "channel": {
+     "instrumentType": "LogicAnalyzer",
+     "instrumentPort": 4,
+     "category": "mso",
+     "instrumentChannel": 0,
+     "type": "Digital"
+    }
+   },
+   {
+    "id": "00000000-0000-0000-0000-000000000005",
+    "height": 42,
+    "isMarkedHidden": false,
+    "type": "channel",
+    "name": "Channel 4.1",
+    "channel": {
+     "instrumentType": "LogicAnalyzer",
+     "instrumentPort": 4,
+     "category": "mso",
+     "instrumentChannel": 1,
+     "type": "Digital"
+    }
+   },
+   {
+    "id": "00000000-0000-0000-0000-000000000006",
+    "height": 42,
+    "isMarkedHidden": false,
+    "type": "channel",
+    "name": "Channel 4.2",
+    "channel": {
+     "instrumentType": "LogicAnalyzer",
+     "instrumentPort": 4,
+     "category": "mso",
+     "instrumentChannel": 2,
+     "type": "Digital"
+    }
+   },
+   {
+    "id": "00000000-0000-0000-0000-000000000007",
+    "height": 42,
+    "isMarkedHidden": false,
+    "type": "channel",
+    "name": "Channel 4.3",
+    "channel": {
+     "instrumentType": "LogicAnalyzer",
+     "instrumentPort": 4,
+     "category": "mso",
+     "instrumentChannel": 3,
+     "type": "Digital"
+    }
+   },
+   {
+    "id": "00000000-0000-0000-0000-000000000008",
+    "height": 100,
+    "isMarkedHidden": false,
+    "type": "channel",
+    "name": "Channel 1",
+    "channel": {
+     "instrumentType": "Oscilloscope",
+     "instrumentPort": 0,
+     "category": "mso",
+     "instrumentChannel": 0,
+     "type": "Digital"
+    }
+   },
+   {
+    "id": "00000000-0000-0000-0000-000000000009",
+    "height": 400,
+    "isMarkedHidden": false,
+    "type": "channel",
+    "name": "Channel 1",
+    "channel": {
+     "category": "mso",
+     "instrumentType": "Oscilloscope",
+     "instrumentChannel": 0,
+     "type": "Analog",
+     "instrumentPort": 0
+    },
+    "analogScalePerPixel": 0.026455026455026454,
+    "analogViewportCenterValue": 0,
+    "analogUnit": "V"
+   },
+   {
+    "id": "00000000-0000-0000-0000-000000000010",
+    "height": 100,
+    "isMarkedHidden": false,
+    "type": "channel",
+    "name": "Channel 2",
+    "channel": {
+     "instrumentType": "Oscilloscope",
+     "instrumentPort": 0,
+     "category": "mso",
+     "instrumentChannel": 1,
+     "type": "Digital"
+    }
+   },
+   {
+    "id": "00000000-0000-0000-0000-000000000011",
+    "height": 400,
+    "isMarkedHidden": false,
+    "type": "channel",
+    "name": "Channel 2",
+    "channel": {
+     "category": "mso",
+     "instrumentType": "Oscilloscope",
+     "instrumentChannel": 1,
+     "type": "Analog",
+     "instrumentPort": 0
+    },
+    "analogScalePerPixel": 0.026455026455026454,
+    "analogViewportCenterValue": 0,
+    "analogUnit": "V"
+   }
+  ]
+ },
+ "binData": [
+  {
+   "dataId": {
+    "value": "load/0/3digital/0"
+   },
+   "instrumentType": "LogicAnalyzer",
+   "instrumentPort": 3,
+   "category": "mso",
+   "instrumentChannel": 0,
+   "type": "Digital",
+   "file": "./instrument-3-digital-0.bin"
+  },
+  {
+   "dataId": {
+    "value": "load/0/3digital/1"
+   },
+   "instrumentType": "LogicAnalyzer",
+   "instrumentPort": 3,
+   "category": "mso",
+   "instrumentChannel": 1,
+   "type": "Digital",
+   "file": "./instrument-3-digital-1.bin"
+  },
+  {
+   "dataId": {
+    "value": "load/0/3digital/2"
+   },
+   "instrumentType": "LogicAnalyzer",
+   "instrumentPort": 3,
+   "category": "mso",
+   "instrumentChannel": 2,
+   "type": "Digital",
+   "file": "./instrument-3-digital-2.bin"
+  },
+  {
+   "dataId": {
+    "value": "load/0/3digital/3"
+   },
+   "instrumentType": "LogicAnalyzer",
+   "instrumentPort": 3,
+   "category": "mso",
+   "instrumentChannel": 3,
+   "type": "Digital",
+   "file": "./instrument-3-digital-3.bin"
+  },
+  {
+   "dataId": {
+    "value": "load/0/4digital/0"
+   },
+   "instrumentType": "LogicAnalyzer",
+   "instrumentPort": 4,
+   "category": "mso",
+   "instrumentChannel": 0,
+   "type": "Digital",
+   "file": "./instrument-4-digital-0.bin"
+  },
+  {
+   "dataId": {
+    "value": "load/0/4digital/1"
+   },
+   "instrumentType": "LogicAnalyzer",
+   "instrumentPort": 4,
+   "category": "mso",
+   "instrumentChannel": 1,
+   "type": "Digital",
+   "file": "./instrument-4-digital-1.bin"
+  },
+  {
+   "dataId": {
+    "value": "load/0/4digital/2"
+   },
+   "instrumentType": "LogicAnalyzer",
+   "instrumentPort": 4,
+   "category": "mso",
+   "instrumentChannel": 2,
+   "type": "Digital",
+   "file": "./instrument-4-digital-2.bin"
+  },
+  {
+   "dataId": {
+    "value": "load/0/4digital/3"
+   },
+   "instrumentType": "LogicAnalyzer",
+   "instrumentPort": 4,
+   "category": "mso",
+   "instrumentChannel": 3,
+   "type": "Digital",
+   "file": "./instrument-4-digital-3.bin"
+  }
+ ]
+}
