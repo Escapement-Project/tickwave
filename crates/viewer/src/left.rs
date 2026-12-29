@@ -14,6 +14,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::side::Tab;
+use crate::tabs::TabId;
 
 /// Beside the settings, which are read at each start and held short.
 pub const LEFT_OFF: &str = "tickwave-viewer-left-off.json";
@@ -111,6 +112,15 @@ pub struct Leaving {
     pub now: Left,
     /// As the file had it when this window last read or wrote it.
     pub had: Left,
+}
+
+/// What the file has of recording `id` since the tab `by` wrote it. Another tab with the same recording
+/// hasn't seen that: it finds it in the file as another window does, and isn't written over it.
+#[derive(Clone, Debug)]
+pub struct Wrote {
+    pub by: TabId,
+    pub id: String,
+    pub left: Left,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -263,8 +273,10 @@ pub struct Memory {
     file: Option<PathBuf>,
     /// When to look next whether there is something to write, in input time.
     due: f64,
-    /// A write under way, of the recording with this id.
-    writing: Option<(String, JoinHandle<Option<Left>>)>,
+    /// A write under way, of a tab's recording with this id.
+    writing: Option<(TabId, String, JoinHandle<Option<Left>>)>,
+    /// The tab last written.
+    last: Option<TabId>,
 }
 
 impl Memory {
@@ -279,11 +291,11 @@ impl Memory {
         self.file.as_deref()
     }
 
-    /// Waits for a write under way, so that no older state lands on a newer one: the recording's id,
-    /// and what the file has of it now.
-    pub fn wait(&mut self) -> Option<(String, Left)> {
-        let (id, writing) = self.writing.take()?;
-        Some((id, writing.join().ok()??))
+    /// Waits for a write under way, so that no older state lands on a newer one.
+    pub fn wait(&mut self) -> Option<Wrote> {
+        let (by, id, writing) = self.writing.take()?;
+        let left = writing.join().ok()??;
+        Some(Wrote { by, id, left })
     }
 
     /// Writes how a recording stands, and gives what the file has of it now; none where it couldn't
@@ -292,9 +304,14 @@ impl Memory {
         keep(self.file.as_deref()?, leaving).ok()
     }
 
-    /// Writes how the recording open stands, on a worker, where it's time to: at most once in
-    /// `EVERY`, for a crash to lose little. Called each frame. `leaving` gives how it stands.
-    pub fn keep_up(&mut self, ctx: &Context, leaving: impl FnOnce() -> Option<Leaving>) {
+    /// Writes how a tab's recording stands, on a worker, where it's time to: at most once in `EVERY`,
+    /// for a crash to lose little. Called each frame. `leaving` gives the tab's that is next after the
+    /// one last written.
+    pub fn keep_up(
+        &mut self,
+        ctx: &Context,
+        leaving: impl FnOnce(Option<TabId>) -> Option<(TabId, Leaving)>,
+    ) {
         let Some(file) = self.file.clone() else {
             return;
         };
@@ -304,19 +321,23 @@ impl Memory {
             return;
         }
         self.due = now + EVERY;
-        let Some(leaving) = leaving().filter(|l| l.now != l.had && self.writing.is_none()) else {
+        if self.writing.is_some() {
+            return;
+        }
+        let Some((by, leaving)) = leaving(self.last).filter(|(_, l)| l.now != l.had) else {
             return;
         };
+        self.last = Some(by);
         let id = leaving.id.clone();
         let writing = std::thread::Builder::new()
             .name("tickwave left off".into())
             .spawn(move || keep(&file, &leaving).ok());
-        self.writing = writing.ok().map(|writing| (id, writing));
+        self.writing = writing.ok().map(|writing| (by, id, writing));
     }
 
     /// What a write under way left in the file, once it has ended.
-    pub fn written(&mut self) -> Option<(String, Left)> {
-        let ended = (self.writing.as_ref()).is_some_and(|(_, writing)| writing.is_finished());
+    pub fn written(&mut self) -> Option<Wrote> {
+        let ended = (self.writing.as_ref()).is_some_and(|(.., writing)| writing.is_finished());
         ended.then(|| self.wait()).flatten()
     }
 
@@ -573,13 +594,14 @@ mod tests {
                 ..Default::default()
             };
             let out = ctx.run_ui(input, |ui| {
-                memory.keep_up(ui.ctx(), || Some(leaving("a", now.clone(), had.clone())));
+                let leaving = leaving("a", now.clone(), had.clone());
+                memory.keep_up(ui.ctx(), |_| Some((TabId::default(), leaving)));
             });
             let root = &out.viewport_output[&eframe::egui::ViewportId::ROOT];
             let again = root.repaint_delay.as_secs_f64();
             out.drop_without_applying_deltas();
-            if let Some((_, left)) = memory.wait() {
-                had = left;
+            if let Some(wrote) = memory.wait() {
+                had = wrote.left;
             }
             (open(&path, "a"), again)
         };

@@ -15,7 +15,7 @@ use crate::folders::filename;
 use crate::handed::Given;
 use crate::http;
 use crate::jobs::{landed, start};
-use crate::left::{self, Left, Memory};
+use crate::left::{self, Memory, Wrote};
 use crate::recent::Recent;
 use crate::settings::{Settings, settings_problem};
 use crate::side;
@@ -55,8 +55,8 @@ pub struct Shared {
     pub recent: Recent,
     /// Where the reader left off in the recordings opened last.
     pub left: Memory,
-    /// What the file it's in has of a recording since a write that another's tab waited for.
-    pub written: Vec<(String, Left)>,
+    /// What a tab wrote there that another waited for, for it to hear.
+    pub written: Vec<Wrote>,
 }
 
 /// What a tab was asked to open.

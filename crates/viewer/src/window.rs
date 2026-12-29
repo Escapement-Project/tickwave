@@ -197,22 +197,27 @@ impl App {
         self.behind.count() - 1
     }
 
-    /// Has where the reader left off kept, for each recording open, and tells them what the file has.
+    /// Has where the reader left off kept, for each recording open, and tells the tab that wrote it what
+    /// the file has.
     pub(crate) fn keep_up(&mut self, ctx: &Context) {
         let mut written = std::mem::take(&mut self.shared.written);
         written.extend(self.shared.left.written());
-        for (id, left) in written {
-            for tab in self.behind.row_mut(&mut self.tab) {
-                if let Some(capture) = &mut tab.capture {
-                    capture.kept_as(&id, left.clone());
-                }
+        for wrote in written {
+            let tab = (self.behind.row_mut(&mut self.tab)).find(|tab| tab.id == wrote.by);
+            if let Some(capture) = tab.and_then(|tab| tab.capture.as_mut()) {
+                capture.kept_as(&wrote.id, wrote.left);
             }
         }
         let (behind, front) = (&self.behind, &self.tab);
-        self.shared.left.keep_up(ctx, || {
-            (behind.row(front))
-                .filter_map(|tab| tab.capture.as_ref()?.leaving())
-                .find(|leaving| leaving.now != leaving.had)
+        self.shared.left.keep_up(ctx, |last| {
+            let row: Vec<_> = behind.row(front).collect();
+            // One whose write is refused each time leaves the others their turn.
+            let last = row.iter().position(|tab| Some(tab.id) == last);
+            let (before, after) = row.split_at(last.map_or(0, |k| k + 1));
+            after.iter().chain(before).find_map(|tab| {
+                let leaving = tab.capture.as_ref()?.leaving()?;
+                (leaving.now != leaving.had).then_some((tab.id, leaving))
+            })
         });
     }
 

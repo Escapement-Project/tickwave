@@ -81,9 +81,7 @@ impl Tab {
     /// Keeps where the reader left off in the recording open, for it to open so again. Whether the
     /// file has it, the decoders with it.
     pub fn keep_left(&mut self, shared: &mut Shared) -> bool {
-        if let Some((id, left)) = shared.left.wait() {
-            shared.written.push((id, left));
-        }
+        shared.written.extend(shared.left.wait());
         self.told(shared);
         let Some(capture) = &mut self.capture else {
             return false;
@@ -120,12 +118,14 @@ impl Tab {
         !asks
     }
 
-    /// Takes in what the file has of its recording since a write.
+    /// Takes in what the file has of its recording since it was written.
     fn told(&mut self, shared: &mut Shared) {
         let Some(capture) = &mut self.capture else {
             return;
         };
-        (shared.written).retain(|(id, left)| !capture.kept_as(id, left.clone()));
+        let own = self.id;
+        (shared.written)
+            .retain(|wrote| wrote.by != own || !capture.kept_as(&wrote.id, wrote.left.clone()));
     }
 
     /// Clears the list of recent ones, and where the reader left off in each recording: the one open

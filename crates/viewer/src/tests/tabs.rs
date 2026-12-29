@@ -278,6 +278,87 @@ fn where_the_reader_left_off_is_kept_in_every_tab() {
     }
 }
 
+/// A window with identify-swd in two tabs, `one` and `two`, and energy in a third. What's left is kept
+/// in the file given.
+fn twins() -> (Context, App, tempfile::TempDir, PathBuf) {
+    let copies = copies(&[
+        (THREE[2], "one.tickwave"),
+        (THREE[2], "two.tickwave"),
+        (THREE[0], "three.tickwave"),
+    ]);
+    let kept = copies.path().join("left.json");
+    let ctx = desktop_context();
+    let mut app = app(None);
+    app.shared.left = Memory::new(Some(kept.clone()));
+    for name in ["one.tickwave", "two.tickwave", "three.tickwave"] {
+        let dropped = copies.path().join(name);
+        frame(&mut app, &ctx, vec![], false, Some(&dropped)).drop_without_applying_deltas();
+        run_until(&mut app, &ctx, SIZE, name, |app| app.tab.opening.is_none());
+    }
+    (ctx, app, copies, kept)
+}
+
+fn adds(app: &mut App, ctx: &Context, tab: usize, decoder: &str) {
+    app.tabs_do(ctx, Do::Show(tab));
+    super::left::add_decoder(app, ctx, decoder);
+}
+
+/// One recording in two tabs, with a decoder added in each that isn't saved. What's written of the
+/// first while both are open isn't written over for the second, so the window asks about that one
+/// before it closes. Refused each time, it doesn't keep a third tab waiting.
+#[test]
+fn one_recording_in_two_tabs_loses_neithers_decoder() {
+    let (ctx, mut app, _copies, kept) = twins();
+    let file = || std::fs::read_to_string(&kept).unwrap_or_default();
+    // A frame is a sixtieth of a second, and a write comes every ten.
+    let frames = |app: &mut App, done: &dyn Fn() -> bool| {
+        (0..1500).any(|_| {
+            quiet(app, &ctx);
+            app.keep_up(&ctx);
+            done()
+        })
+    };
+    adds(&mut app, &ctx, 0, "SWD, SWCLK SWDIO");
+    let has_first = || file().contains(r#""decoder": "swd""#);
+    assert!(frames(&mut app, &has_first), "{}", file());
+    adds(&mut app, &ctx, 1, "Clock");
+    app.tabs_do(&ctx, Do::Show(2));
+    app.tab.capture.as_mut().unwrap().set_window(1_000..9_000);
+    let has_third = || file().contains(r#""start": 1000"#);
+    assert!(frames(&mut app, &has_third), "{}", file());
+    frames(&mut app, &|| false);
+    assert!(has_first() && !file().contains("clock"), "{}", file());
+
+    let told = commands(frame(&mut app, &ctx, vec![], true, None));
+    assert!(told.contains(&egui::ViewportCommand::CancelClose));
+    assert_eq!(row(&app), "one [two] three");
+    assert!(asked(&mut app, &ctx).is_some());
+}
+
+/// The same while the second's is being written: the first waits for that, and isn't told of it as of
+/// its own.
+#[test]
+fn a_tab_that_waits_for_anothers_write_isnt_told_of_it() {
+    let (ctx, mut app, _copies, kept) = twins();
+    adds(&mut app, &ctx, 0, "SWD, SWCLK SWDIO");
+    adds(&mut app, &ctx, 1, "Clock");
+    std::fs::remove_file(&kept).unwrap_or_default();
+    app.shared.left = Memory::new(Some(kept.clone()));
+    let two = (
+        app.tab.id,
+        app.tab.capture.as_ref().unwrap().leaving().unwrap(),
+    );
+    app.shared.left.keep_up(&ctx, |_| Some(two));
+    let row = app.behind.row_mut(&mut app.tab);
+    let asks: Vec<bool> = row.map(|tab| tab.asks_to_close(&mut app.shared)).collect();
+    assert_eq!(asks, [true, false, false]);
+    let file = std::fs::read_to_string(&kept).unwrap();
+    assert!(
+        file.contains("clock") && !file.contains(r#""decoder": "swd""#),
+        "{file}"
+    );
+}
+
 /// The next window opens the last one's tabs, in their order. The one that was in front opens, and
 /// each other once it comes there, with the sidecar it had, or says there that it's gone. An empty
 /// one isn't kept, and neither is an address that may hold a secret.
