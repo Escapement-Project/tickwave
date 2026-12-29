@@ -198,7 +198,12 @@ export type Edit =
    * `channels`: every one where none are listed, those the file shows where not given. The errors
    * expected by their words, and kinds of them, each `<analysis>/<kind>`: none where none are
    * listed, those the file has where not given. */
-  | ({ op: "view" } & ViewTable);
+  | ({ op: "view" } & ViewTable)
+  /** The file's `[[persistence]]` tables become these, each keeping what it doesn't give. */
+  | { op: "persistence"; tables: readonly LaidTable[] };
+
+/** A `[[persistence]]` table's fields as the module writes them, null for one that goes. */
+export type LaidTable = Readonly<Record<string, unknown>>;
 
 /** A file's `[view]` table, as its text has it. */
 export interface ViewTable {
