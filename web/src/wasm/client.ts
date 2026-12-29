@@ -5,6 +5,7 @@ import { declaredFromCore, fromCore, NONE_DECLARED, type Analysis, type CoreAnno
 import { fileNameOf } from "../names.ts";
 import type { Role } from "../roles.ts";
 import type { PairsAsk, PairsPast, PairsRead, PairsReading } from "../pairs.ts";
+import type { DotsAsk, LengthDots, Pulse, PulseAsk } from "../render/lengths.ts";
 import type { Cycles, CyclesAsk } from "../readouts.ts";
 import type { BundledRead, Loader } from "../registry.ts";
 import { aborted, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "../source.ts";
@@ -181,6 +182,16 @@ export class WasmSource implements Source {
       under: (times) => call<Float64Array | null>({ op: "pairsUnder", key, pairs, times }),
       close: () => void call({ op: "pairsClose", key, pairs }).catch(() => {}),
     };
+  }
+
+  async lengthDots(channel: number, ask: DotsAsk, signal?: AbortSignal): Promise<LengthDots | null> {
+    await this.#open();
+    return call<LengthDots | null>({ op: "lengthDots", key: this.#key, channel, ask }, signal);
+  }
+
+  async pulseNear(channel: number, ask: PulseAsk): Promise<Pulse | null> {
+    await this.#open();
+    return call<Pulse | null>({ op: "pulseNear", key: this.#key, channel, ask });
   }
 
   async statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {

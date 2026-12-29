@@ -14,6 +14,8 @@ import { DRAG_PX } from "./base.ts";
 import type { Capture } from "./capture.ts";
 import { el, scroller } from "./dom.ts";
 import type { KeptHead } from "./kept-head.ts";
+import { icon } from "./icons.ts";
+import type { LengthRows } from "./length-rows.ts";
 import { listOf, type Block, type Listed } from "./listing.ts";
 import type { RowPlace } from "./row-place.ts";
 
@@ -30,17 +32,22 @@ export const ROWS_CSS = `.row-name { position: absolute; left: 0; width: 100%; h
 .row-name > .row-grip:hover, .row-name > .row-grip:focus-visible, .row-name > .row-grip.dragging { opacity: 1; }
 .row-name > .row-grip.dragging { cursor: grabbing; }
 .row-name > .row-grip[aria-disabled=true] { visibility: hidden; }
+.row-name > .row-out { width: 20px; height: 22px; margin-top: -11px; display: grid; place-items: center; cursor: pointer; color: var(--ink-2, GrayText); }
+.row-name > .row-out .ic { width: 12px; height: 12px; }
 .row-name > .fold { width: 20px; height: 22px; margin-top: -11px; cursor: pointer; color: var(--ink, CanvasText); display: grid; place-items: center; }
 .row-name > .fold svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .row-name > .fold[aria-expanded=true] svg { transform: rotate(90deg); }
 .row-name > .name { height: 20px; margin-top: -10px; }
 .row-name > button.name { cursor: pointer; }
-.row-name > .fold:hover, .row-name > button.name:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+.row-name > .row-out:hover, .row-name > .fold:hover, .row-name > button.name:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .row-name > .row-reading { height: 18px; margin-top: -9px; line-height: 18px; color: var(--ink, CanvasText); text-align: right; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; pointer-events: none; contain: strict; }
 .row-name > .row-reading.two { height: 32px; margin-top: -16px; line-height: 16px; white-space: pre; }
 .row-name > button:focus-visible { outline-offset: -2px; }
-@media (pointer: coarse) { .row-name > .row-grip { width: 18px; left: 0; padding: 4.5px 4px; } }
+@media (pointer: coarse) {
+  .row-name > .row-grip { width: 18px; left: 0; padding: 4.5px 4px; }
+  .row-name > .row-out { height: 36px; margin-top: -18px; }
+}
 @media print { .row-name { display: none; } }
 `;
 
@@ -67,6 +74,8 @@ export interface RowsHost {
   ordered(channel: number): void;
   /** Drops down what sets up analysis `k`, or the channel, at `opener`, the name in its row. */
   edit(row: { readonly analysis: number } | { readonly channel: number }, opener: () => HTMLElement): void;
+  /** The rows of how long each pulse lasts. */
+  lengths(): LengthRows;
   /** What stays in sight over the rows. */
   readonly head: KeptHead;
   /** The mouse or pen over the plot, in its coordinates. */
@@ -79,6 +88,8 @@ interface Cell {
   readonly box: HTMLElement;
   /** None where the view is for reading. */
   readonly grip: HTMLButtonElement | null;
+  /** Takes the row away: of how long each pulse lasts, before its words. */
+  readonly out: HTMLButtonElement | null;
   readonly fold: HTMLButtonElement;
   readonly button: HTMLButtonElement;
   readonly name: HTMLElement;
@@ -170,6 +181,7 @@ export class RowsList {
       analyses: this.#host.analyses(),
       order: this.#moving?.order ?? this.#order,
       kept: this.#keeps ? this.#kept : new Set(),
+      lengths: this.#host.lengths().channels,
       shut: this.#host.capture()?.shut ?? new Set(),
       open: this.#open,
       cited: this.#cited,
@@ -397,8 +409,13 @@ export class RowsList {
   }
 
   #fill(cell: Cell, first: boolean, list: RowList, width: number): void {
-    const { box, grip, fold, button, name, reading, line } = cell;
+    const { box, grip, out, fold, button, name, reading, line } = cell;
     const { row } = line;
+    if (out && row.kind === "lengths") {
+      const of = this.#host.plot.shownName(this.#host.info()!.channels[row.of]);
+      out.style.left = `${nameX(line) - 20}px`;
+      out.setAttribute("aria-label", `Take away the row of how long ${of}'s pulses last`);
+    }
     const part = row.kind === "decoder" ? "row-name track-name" : "row-name";
     if (box.className !== part) {
       box.setAttribute("part", (box.className = part));
@@ -440,7 +457,7 @@ export class RowsList {
     const wide = names || list.band > 0 ? Math.min(end - x, this.#host.plot.nameWidth(line.name) + 8) : end - x;
     Object.assign(over.style, { left: `${x - 4}px`, width: `${Math.max(0, wide)}px` });
     const whole = line.beside ? `${line.name}, ${line.beside}` : line.name;
-    over.title = row.kind === "decoder" ? `${whole}${article ? "" : ": its ports and settings"}${this.#recorded(row.analysis)}` : sets ? `${whole}: its scale and place` : whole;
+    if (!out) over.title = row.kind === "decoder" ? `${whole}${article ? "" : ": its ports and settings"}${this.#recorded(row.analysis)}` : sets ? `${whole}: its scale and place` : whole;
     if (names) button.setAttribute("aria-label", line.name);
     if (sets) button.setAttribute("aria-haspopup", "dialog");
     else button.removeAttribute("aria-haspopup");
@@ -455,7 +472,9 @@ export class RowsList {
       b.setAttribute("part", `button ${part}`);
       return b;
     };
-    const grip = this.#host.article() ? null : control("row-grip", "row-grip");
+    const { row } = line;
+    const out = row.kind === "lengths" ? control("row-out", "row-out") : null;
+    const grip = this.#host.article() || out ? null : control("row-grip", "row-grip");
     const fold = control("fold", "fold-button");
     fold.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
     const button = control("name", "track-name-button");
@@ -465,8 +484,16 @@ export class RowsList {
     reading.setAttribute("aria-hidden", "true");
     reading.append("");
     reading.setAttribute("part", "row-reading");
-    box.append(...(grip ? [grip] : []), fold, button, name, reading);
-    const cell: Cell = { box, grip, fold, button, name, reading, line };
+    if (out && row.kind === "lengths") {
+      out.title = "Take this row away";
+      out.append(icon("close"));
+      out.addEventListener("click", () => {
+        this.#host.lengths().show(row.of, false);
+        this.#host.plotBox.focus({ preventScroll: true });
+      });
+    }
+    box.append(...(grip ?? out ? [(grip ?? out)!] : []), fold, button, name, reading);
+    const cell: Cell = { box, grip, out, fold, button, name, reading, line };
     const { plotBox } = this.#host;
     // The plot's own handlers pan, measure and zoom: none of that on a row's controls.
     for (const b of box.querySelectorAll("button")) {
@@ -582,10 +609,21 @@ export class RowsList {
   /** The controls where the frame drew their rows, on their way to their places. */
   follow(): void {
     const { plot } = this.#host;
-    for (const { box, line } of this.#cells.values()) {
+    for (const { box, line, name } of this.#cells.values()) {
+      if (line.row.kind === "lengths") this.#tell(name, line.row.of);
       const top = `${(plot.drawnTop(line.id) ?? line.top) + nameMiddle(line, plot.list?.band ?? 0, plot.keyed.has(line.id))}px`;
       if (box.style.top !== top) box.style.top = top;
     }
+  }
+
+  /** What the row of `channel`'s pulse lengths shows, for a reader who can't see it. */
+  #tell(name: HTMLElement, channel: number): void {
+    const { plot } = this.#host;
+    const odd = plot.lengths.get(channel)?.dots?.odd ?? 0;
+    const says = `How long each pulse of ${plot.shownName(this.#host.info()!.channels[channel])} lasts${odd > 0 ? `, ${odd} here unlike the rest` : ""}`;
+    if (name.ariaLabel === says) return;
+    name.removeAttribute("aria-hidden");
+    Object.assign(name, { role: "img", ariaLabel: says, title: says });
   }
 
   // Readings ------------------------------------------------------------------------------------
@@ -658,7 +696,7 @@ export class RowsList {
       if (!reads || reads.length === 1) return reads?.[0] ?? null;
       return plot.list!.band > 0 || plot.given.has(row.channel) ? reads.join(" to ") : height >= TWO_AT ? `${reads[1]}\n${reads[0]}` : null;
     }
-    if (row.kind === "more") return null;
+    if (row.kind === "more" || row.kind === "lengths") return null;
     const items = plot.decoded.answers[row.analysis]?.lane.items ?? [];
     if (row.kind === "bits") {
       for (const item of items) for (const part of item.start <= tick && tick < item.end ? item.parts : []) if (part.start <= tick && tick < part.end) return part.texts[0] || null;

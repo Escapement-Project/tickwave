@@ -48,6 +48,7 @@ import { MeasureList } from "./measure-list.ts";
 import { OpenLink } from "./open-link.ts";
 import { Over, OVER_HTML } from "./over.ts";
 import { PlotMenus, type PlotMenusHost } from "./plot-menus.ts";
+import { LengthRows, type RowSpot } from "./length-rows.ts";
 import { RowHandles } from "./row-handles.ts";
 import { RowSetup } from "./row-setup.ts";
 import { RowsList } from "./rows-list.ts";
@@ -131,7 +132,7 @@ interface Drag {
   readonly id: number;
   readonly x: number;
   readonly y: number;
-  readonly area: "row" | "axis" | "lane" | "track" | "none";
+  readonly area: Hit["area"];
   /** Held with Shift: on the plot, it sets A and B as a drag on the time axis does. */
   readonly sets: boolean;
   readonly row: number;
@@ -255,6 +256,7 @@ export class TickwaveView extends TickwaveElement {
   readonly #plotBox: HTMLElement;
   readonly #editor: ShapingEditor;
   readonly #prober: Prober;
+  readonly #lengths: LengthRows;
   readonly #over: Over;
   readonly #flags: Flags;
   /** Where the view has been in this recording. */
@@ -480,6 +482,7 @@ export class TickwaveView extends TickwaveElement {
         this.#tools?.corner.follow();
         this.#tools?.ends.follow();
         this.#rows.follow();
+        this.#lengths.follow();
         this.#under.follow();
         this.#decoding.placeSelected();
         this.#head.draw();
@@ -523,6 +526,16 @@ export class TickwaveView extends TickwaveElement {
       fail: (e) => this.fail(e),
       recovered: (m) => this.forgetProblem(m),
     });
+    this.#lengths = new LengthRows({
+      plot: this.#plot,
+      loaded: () => this.#loaded,
+      layout: () => this.#layout(true),
+      found: () => {
+        const p = this.#prober.pointer;
+        if (p) this.#hover(p.x, p.y);
+        this.#prober.probe();
+      },
+    });
     this.#rows = new RowsList({
       plot: this.#plot,
       plotBox: this.#plotBox,
@@ -541,6 +554,7 @@ export class TickwaveView extends TickwaveElement {
         if ("analysis" in row) setup?.decoders.openEdit(row.analysis, opener);
         else setup?.openChannel(row.channel, opener);
       },
+      lengths: () => this.#lengths,
       head: this.#head,
       pointer: () => this.#prober.pointer,
       layout: () => this.#layout(true),
@@ -583,6 +597,13 @@ export class TickwaveView extends TickwaveElement {
       hoverStop: () => {
         const track = trackUnder(this.#hoverStop);
         return track && { ...track, said: this.#hoverStop!.said };
+      },
+      hoverPulse: () => {
+        const [found, said] = [this.#lengths.found, this.#lengths.says];
+        const line = this.#plot.layout?.lines.find(({ row }) => row.kind === "lengths" && row.of === found?.channel);
+        if (!found || !said || !line) return null;
+        const { y, ring } = found.pulse;
+        return { top: line.top + (this.#plot.list?.band ?? 0) + y - ring, height: 2 * ring, said };
       },
       hoverNote: () => {
         const l = this.#plot.layout;
@@ -1600,6 +1621,7 @@ export class TickwaveView extends TickwaveElement {
   #forget(): void {
     this.#decoding.selectItem(null);
     this.#rows.forget();
+    this.#lengths.forget();
     this.#tools?.stands.forget();
     this.#folds.forget();
     this.#trail = new Trail();
@@ -2305,6 +2327,7 @@ export class TickwaveView extends TickwaveElement {
     await this.#plot.whenSettled();
     await this.#decoding.whole;
     await this.#persistence.settled();
+    if (await this.#lengths.settled()) await this.#plot.whenSettled();
   }
 
   /** What the view can do, for its corner's menu, or the page's sheet. */
@@ -2341,6 +2364,7 @@ export class TickwaveView extends TickwaveElement {
       persistence: this.persistence,
       ...this.#hidden.stand,
       ...this.#rows.stand,
+      lengths: this.#lengths.stand,
       heights: [...heights],
       overlays: [...overlayHeights],
       ranges: this.#valuesFit ? [] : [...ranges],
@@ -2352,7 +2376,7 @@ export class TickwaveView extends TickwaveElement {
     const stored = this.#loaded?.annotations.declared.view;
     const [first, last] = [stored?.start ?? this.#start(), stored?.end ?? this.#extent()];
     const window = first <= this.#start() && last >= this.#extent() ? null : this.#clamped({ start: first, end: last });
-    return { window, channels: null, persistence: null, shown: [], hid: [], open: [], order: null, kept: [], heights: [], overlays: [], ranges: [], mine: false };
+    return { window, channels: null, persistence: null, shown: [], hid: [], open: [], order: null, kept: [], lengths: [], heights: [], overlays: [], ranges: [], mine: false };
   }
 
   /** How the view is to stand once its recording is in. */
@@ -2380,6 +2404,7 @@ export class TickwaveView extends TickwaveElement {
     put(overlayHeights, to.overlays);
     if (!this.#valuesFit) put(ranges, to.ranges);
     this.#rows.stand = to;
+    this.#lengths.stand = to.lengths;
     this.#layout(true);
     this.#go(to.window ?? { start: this.#start(), end: this.#extent() }, true);
     if (to.mine !== mine) void this.#decoding.readerChange((d) => d.useRecordingAll(!to.mine));
@@ -2533,6 +2558,7 @@ export class TickwaveView extends TickwaveElement {
       plot: this.#plot,
       rows: this.#rows,
       hidden: this.#hidden,
+      lengths: this.#lengths,
       decoding: this.#decoding,
       loaded: () => this.#loaded,
       rename: (c) => this.#tools!.capture.rename(c),
@@ -2625,6 +2651,7 @@ export class TickwaveView extends TickwaveElement {
     this.#prober.hide();
     this.#rows.read();
     this.#hoverBox = null;
+    this.#lengths.point(null);
     this.#hoverColumn = this.#hoverStop = null;
     this.#decoding.placeWash();
     this.#decoding.hover(null);
@@ -3308,6 +3335,7 @@ export class TickwaveView extends TickwaveElement {
       // row's edges.
       else if ((hit.area === "lane" || p.y >= l.height) && inPlot) this.#placeCursorAt(Math.round(this.#plot.tickAt(p.x)), e.pointerType === "touch");
       else if (hit.area === "row" && inPlot) this.#placeCursor(p.x, hit.row, e.pointerType === "touch");
+      else if (hit.area === "lengths" && inPlot) void this.#pressPulse({ channel: hit.channel, ...p }, e.pointerType === "touch");
       else if (hit.area === "track" && hit.box) {
         const { box } = hit;
         this.#leaving(() => {
@@ -3476,7 +3504,9 @@ export class TickwaveView extends TickwaveElement {
     this.#hoverBox = box;
     const said = hit.area === "track" && !box && !column ? this.#decoding.stoppedAt(hit.analysis, x) : null;
     this.#hoverStop = said !== null && hit.area === "track" ? { analysis: hit.analysis, said } : null;
-    this.#plotBox.style.cursor = cursor ? "ew-resize" : note || box ? "pointer" : column ? "zoom-in" : hit.area === "axis" ? "col-resize" : "";
+    const onDots = hit.area === "lengths" && x >= this.#plot.layout!.plotLeft && !cursor;
+    this.#lengths.point(onDots ? { channel: hit.channel, x, y } : null);
+    this.#plotBox.style.cursor = cursor ? "ew-resize" : note || box || this.#lengths.found ? "pointer" : column ? "zoom-in" : hit.area === "axis" ? "col-resize" : "";
     const was = this.#decoding.hoverItem;
     const item = box && { analysis: box.analysis, key: box.key, start: box.start };
     const wasColumn = this.#hoverColumn;
@@ -3548,6 +3578,14 @@ export class TickwaveView extends TickwaveElement {
    * pointer is on, or off the rows, of any. */
   #stretchEnd(x: number, on: { readonly area: Hit["area"]; readonly row?: number }): Snapped {
     return this.#snapped(this.#inside(x), on.area === "row" ? [this.#plot.trackOf(on.row ?? -1)] : this.#plot.drawn);
+  }
+
+  /** Sets A and B on the edges of the pulse whose dot was pressed at `spot`. */
+  async #pressPulse(spot: RowSpot, finger: boolean): Promise<void> {
+    const pulse = await this.#lengths.pulseAt(spot, finger);
+    if (!pulse) return;
+    this.#along = spot.channel;
+    this.#setStretch({ a: pulse.from, b: pulse.to });
   }
 
   /** Has A stand where drag `d` began, and B at `x`. */

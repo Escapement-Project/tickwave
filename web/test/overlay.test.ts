@@ -22,6 +22,7 @@ const palette = (night: boolean): Palette => ({
   attention: "",
   fault: "",
   faultFill: "",
+  attentionFill: "",
   trace: "trace",
   night,
   fontText: "",

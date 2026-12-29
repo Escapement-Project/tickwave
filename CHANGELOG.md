@@ -327,9 +327,9 @@ comes. `--level-of BUSY` has them in two rows, those that begin with BUSY low an
 `tickwave render --lengths LOG` draws a row under a channel with a dot for each of its pulses: where it
 starts, and how long it lasts. In a long capture of a busy line, a single bad pulse stands out in
 orange, with how long it is beside it. `tickwave look` suggests that picture where a channel's pulses
-stand out. In the native viewer, right-click a channel to give it such a row. Point at a dot to read how
-long its pulse is, and click it to put A and B on the pulse's two ends. For Rust hosts, `Graph::lengths`
-draws the rows that a `Lengths` holds.
+stand out. In both viewers, right-click a channel to give it such a row. Point at a dot to read how long
+its pulse is, and click it to put A and B on the pulse's two ends. For Rust hosts, `Graph::lengths` draws the
+rows that a `Lengths` holds, and `look::DotRow` is what both viewers draw them by.
 
 `tickwave annotations add` lets a program, such as a coding agent, put a note in a recording's sidecar,
 where you see it in the viewer. `change` and `remove` do the same for a note it wrote. An agent's notes

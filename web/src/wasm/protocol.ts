@@ -2,6 +2,7 @@
 
 import type { PairsAsk } from "../pairs.ts";
 import type { CyclesAsk } from "../readouts.ts";
+import type { DotsAsk, PulseAsk } from "../render/lengths.ts";
 
 /** The first read of a recording's head, unless the page configures another (FORMAT.md). */
 export const FIRST_READ = 32 * 1024;
@@ -23,6 +24,8 @@ export type Request =
   | { id: number; op: "pairsPast"; key: string; pairs: number; floor: number; ceil: number }
   | { id: number; op: "pairsUnder"; key: string; pairs: number; times: Float64Array }
   | { id: number; op: "pairsClose"; key: string; pairs: number }
+  | { id: number; op: "lengthDots"; key: string; channel: number; ask: DotsAsk }
+  | { id: number; op: "pulseNear"; key: string; channel: number; ask: PulseAsk }
   | { id: number; op: "statistics"; key: string; channel: number; start: number; end: number; atMost: number }
   | { id: number; op: "swings"; key: string; channel: number; levels: readonly [string, string]; start: number; end: number; atMost: number }
   /** How a level typed for a channel reads, or null where it is none. */

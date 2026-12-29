@@ -9,6 +9,7 @@
 // back from the axis, but for a channel that states them (`sourceTicks`).
 
 import type { PairsAsk, PairsReading } from "./pairs.ts";
+import type { DotsAsk, LengthDots, Pulse, PulseAsk } from "./render/lengths.ts";
 import { cyclesOf, type Cycles, type CyclesAsk, type GapEnd, type SourceEdges } from "./readouts.ts";
 import { lowerBound } from "./search.ts";
 
@@ -977,6 +978,14 @@ export interface Source {
    * `ask.shape` stands for any move of this source's own. A source without it, one put together of
    * several recordings, can't give them. */
   pairs?(ask: PairsAsk): Promise<PairsReading>;
+
+  /** A digital channel's pulses as dots by how long each lasts, or null where it has none. The first ask
+   * goes over all of the channel, for which of them are unlike the rest. A source without it is as one
+   * without `pairs`. */
+  lengthDots?(channel: number, ask: DotsAsk, signal?: AbortSignal): Promise<LengthDots | null>;
+
+  /** The pulse whose dot is nearest to a place in such a row, or null where none is near. */
+  pulseNear?(channel: number, ask: PulseAsk): Promise<Pulse | null>;
 
   /** An analog channel's statistics over [start, end), worked out where its samples are read, so
    * none of them comes back to the caller. It reads at most `atMost` samples: a channel whose

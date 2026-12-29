@@ -149,6 +149,11 @@ fn wave(v: &Value, seed: u64, leader: Option<&Wave>) -> Wave {
 /// A recording of `test`'s channels, at 1 GHz, that ends 1,000 ticks after the last item. A channel
 /// that gives its `ticks` has a source of its own with that many a nanosecond.
 pub fn recording(test: &Value) -> Vec<u8> {
+    recording_in(test, WriteOptions::default())
+}
+
+/// `recording`, written as `options` say.
+pub fn recording_in(test: &Value, options: WriteOptions) -> Vec<u8> {
     let described = test["channels"].as_object().unwrap();
     let mut drawn: Vec<(&String, i64, Wave)> = Vec::new();
     for (i, (name, v)) in described.iter().enumerate() {
@@ -184,7 +189,7 @@ pub fn recording(test: &Value) -> Vec<u8> {
     let source = |r: &i64| SourceHeader::new(SourceFormat::Other("test".into()), ghz(*r));
     let sources = rates.iter().map(source).collect();
     let declaration = Declaration::new(ghz(rates[0]), declared.collect(), sources);
-    let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
+    let mut w = Writer::new(declaration, options).unwrap();
     for (c, (_, _, wave)) in drawn.iter().enumerate() {
         write(&mut w, c, wave);
     }

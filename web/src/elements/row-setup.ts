@@ -6,12 +6,13 @@ import { loadDecoders, rank } from "../decode/client.ts";
 import type { Plot } from "../render/plot.ts";
 import type { Channel } from "../source.ts";
 import type { Loaded } from "./base.ts";
-import { ChannelForm, ONLY_ROW, TAKE_OUT, fitWords, type ChannelRow } from "./channel-form.ts";
+import { ChannelForm, ONLY_ROW, TAKE_OUT, fitWords, lengthsWords, type ChannelRow } from "./channel-form.ts";
 import { DecoderSheet } from "./decoders.ts";
 import type { Decoding } from "./decoding.ts";
 import { el } from "./dom.ts";
 import type { Hidden } from "./hidden.ts";
 import { icon } from "./icons.ts";
+import type { LengthRows } from "./length-rows.ts";
 import type { MenuItem } from "./menu.ts";
 import type { RowsList } from "./rows-list.ts";
 import type { Entry } from "./sheet.ts";
@@ -21,6 +22,7 @@ export interface RowSetupHost {
   readonly plot: Plot;
   readonly rows: RowsList;
   readonly hidden: Hidden;
+  readonly lengths: LengthRows;
   readonly decoding: Decoding;
   loaded(): Loaded | null;
   /** What has the reader name channel `c`, where the page writes the names; else null. */
@@ -120,13 +122,14 @@ export class RowSetup {
   #rowOf(c: number): ChannelRow | null {
     const at = this.#rowAt(c);
     if (at < 0) return null;
-    const { plot, rows, hidden } = this.#host;
+    const { plot, rows, hidden, lengths } = this.#host;
     const channels = this.#channelsOf(at);
     return {
       name: plot.rowName(plot.layout!.rows[at]),
       channels,
       zoomed: this.#host.zoomed(at),
       fit: (on) => this.#host.fit(this.#rowAt(c), on),
+      lengths: channels.length === 1 && lengths.can(c) ? { on: lengths.channels.has(c), show: (on) => lengths.show(c, on) } : null,
       place: rows.placeOf({ channel: c }),
       hide: channels.length < plot.tracks.length ? () => hidden.hide(...channels.map((x) => x.name)) : null,
       // The overlay of a row that several share names each.
@@ -144,6 +147,8 @@ export class RowSetup {
     const rename = this.#host.rename(index);
     if (rename) items.push({ label: "Rename…", run: rename });
     if (r.zoomed !== null) items.push({ label: fitWords(r.zoomed), run: () => r.fit(!r.zoomed) });
+    const { lengths } = r;
+    if (lengths) items.push({ label: lengthsWords(lengths.on), run: () => lengths.show(!lengths.on) });
     if (rename === null) items.push({ label: "Hide it", title: "+ Row brings it back", disabled: hide === null, why: ONLY_ROW, run: () => hide!() });
     if (r.remove) items.push({ ...TAKE_OUT, run: r.remove });
     return items.map((item, i) => (i === 0 ? { ...item, of: r.name } : item));

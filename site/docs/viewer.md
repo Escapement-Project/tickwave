@@ -121,6 +121,14 @@ every zoom and in every recording, so you can compare two captures by eye.
 A pulse that stands alone stays a line, however short it is. So a flag raised once in an hour shows
 even with the whole hour on the screen.
 
+### The one pulse that's wrong
+
+One short pulse among millions is hard to find by zooming. Press a digital channel's name, or right-click
+its row, and choose A row of how long each pulse lasts. You get [a dot for each
+pulse](render.md#how-long-the-pulses-last), the longer ones higher up, and those unlike the rest are orange,
+with how long they are beside them. Point at a dot to read its pulse, and click it to put cursors A and B on
+the pulse's two ends. The × before the row's name takes the row away.
+
 ## Measuring
 
 ### Between two points

@@ -9,6 +9,7 @@
 //! measured across lost samples, nor before a channel's first edge or after its last.
 
 mod beside;
+mod dot_row;
 mod edges;
 mod extra;
 mod follows;
@@ -23,10 +24,11 @@ mod swings;
 mod unit;
 
 pub use beside::{Beside, Place, beside};
+pub use dot_row::{DotRow, LengthLabel};
 pub use edges::{Edges, Unseen};
 pub use extra::ExtraEdge;
 pub use follows::{After, Follows};
-pub use lasts::{Dots, Lasts, Scale, Spot};
+pub use lasts::{Counted, Dots, Grid, Lasts, Scale, Spot};
 pub use lengths::{Class, Figures, Lengths};
 pub use levels::{Analog, Between, Burst, Bursts, Level};
 pub use pieces::{Piece, pieces, pulses};

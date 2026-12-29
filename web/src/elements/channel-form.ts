@@ -16,6 +16,8 @@ export interface ChannelRow {
   readonly zoomed: boolean | null;
   /** Fits its scale to what the window shows, or puts it back. */
   fit(on: boolean): void;
+  /** Its row of how long each pulse lasts; null for one that can have none. */
+  readonly lengths: { readonly on: boolean; show(on: boolean): void } | null;
   readonly place: RowPlace | null;
   /** Null for the last row. */
   readonly hide: (() => void) | null;
@@ -42,6 +44,8 @@ export const ONLY_ROW = "the only row";
 export const TAKE_OUT = { label: "Take it out", title: "It's worked out from other channels, which stay as they are" } as const;
 
 export const fitWords = (zoomed: boolean): string => (zoomed ? "Back to the whole scale" : "Fit its values to the window");
+
+export const lengthsWords = (on: boolean): string => `${on ? "Take away the" : "A"} row of how long each pulse lasts`;
 
 export const CHANNEL_FORM_CSS = `
 .channel-dialog { width: 300px; }
@@ -125,6 +129,10 @@ export class ChannelForm {
     putEntries(this.#entries, [
       row.zoomed === null ? [] : [{ id: "row-fit", icon: "scale", label: fitWords(row.zoomed), run: () => {
         row.fit(!row.zoomed);
+        again();
+      } }],
+      row.lengths === null ? [] : [{ id: "row-lengths", icon: "lengths", label: lengthsWords(row.lengths.on), run: () => {
+        row.lengths!.show(!row.lengths!.on);
         again();
       } }],
       [
