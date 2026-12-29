@@ -1806,7 +1806,7 @@ fn a_parts_bits_show_where_every_cell_holds_a_digits_ink_and_a_px() {
 #[test]
 fn a_parts_fill_takes_its_drivers_look_as_a_role_paint_does() {
     // roles.ts's `roleLook`: the page's token for the role, else the colour the sidecar declares
-    // for it, else the first role the trace's colour and every later one ink. SWD's roles, none
+    // for it, else the first role without one the trace's colour and every later one ink. SWD's roles, none
     // declared, in the decoder's order: probe, the first, takes the trace's series.
     let swd = std::fs::read_to_string(root().join(SWD_DECODED)).unwrap();
     let drawn = |sidecar: &str| {
@@ -1845,14 +1845,14 @@ fn a_parts_fill_takes_its_drivers_look_as_a_role_paint_does() {
     let at = |k: [usize; 3]| k.map(|k| (format!("f-driver{k}"), "0.18".to_owned()));
     assert_eq!(parts(&out), at([0, 2, 1]));
     // The target declared, in a colour of its own by day and by night: it comes first, and the
-    // probe after it takes ink.
+    // probe after it keeps the trace's.
     let out = drawn(&format!(
         "{swd}\n[[role]]\nname = \"target\"\ncolour = [\"#aa0000\", \"#550000\"]\n"
     ));
     for rule in [
         ".f-driver0{fill:var(--tickwave-role-target,#aa0000)}",
         ".f-driver0{fill:var(--tickwave-role-target,#550000)}",
-        ".f-driver1{fill:var(--tickwave-role-probe,var(--ink,#11171d))}",
+        ".f-driver1{fill:var(--tickwave-role-probe,var(--series-verge,#0f8a6c))}",
     ] {
         assert!(out.contains(rule), "{rule}");
     }

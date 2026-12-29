@@ -139,8 +139,8 @@ run, a role the sidecar declares wins by name, with its label, colour and dash, 
 problem. A decoder's role that the sidecar doesn't declare takes what a declaration of its name
 alone would give: its name as its label, its colour by its place, and a solid line. The sidecar's
 roles come first, in their order, then the decoders' others, in the order of the `[[decode]]` tables
-and each decoder's own. The first role takes the trace's colour, so a page that declares its roles
-keeps it.
+and each decoder's own. The first role without a colour of its own takes the trace's colour, so a page
+that declares its roles keeps it.
 
 Each field of a role's look comes from the first of these that gives it:
 
@@ -148,8 +148,8 @@ Each field of a role's look comes from the first of these that gives it:
    or an egui host's `Palette::roles`. A host's weight or dash outside the bounds a declaration's
    is held to is left to the declaration, and a host can make a dashed role solid.
 2. The role's declaration.
-3. For the colour alone, the role's place in the order of declarations: the first role takes the
-   trace's colour, and the rest ink. A role that neither gives a dash is solid.
+3. For the colour alone, the role's place in the order of declarations: the first one that declares no
+   colour takes the trace's, and the rest ink. A role that neither gives a dash is solid.
 
 A declared colour takes the host's face: its day colour by day, and its night colour by night.
 

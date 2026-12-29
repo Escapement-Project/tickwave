@@ -1505,6 +1505,10 @@ a capture again and left its old sidecar beside it, a merge carried the annotati
 times, and the merged recording passed its check. Check the annotations of a merge you made that
 way.
 
+Declare a role with a colour of its own, and the others keep theirs. The trace's colour goes to the first
+role that declares none, where it went to the first in the list alone, and a decoder's `probe` turned to
+ink behind a role that you had added.
+
 A merge carries the roles that a hand-written sidecar declares where a generated annotation paints
 with one, and keeps the order the sidecar includes its files in. It leaves out a generated
 annotation that breaks a rule in its own recording, and names it with the reason, where it dropped a
