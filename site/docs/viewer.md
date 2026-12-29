@@ -504,7 +504,9 @@ from your computer. Those stay in your browser, and nothing is uploaded.
 - **A zip** of any of these opens as the files would. The folders in it don't matter, but no two
   files can have the same name. If it holds several recordings, you get a list of them to choose
   from, each with its length and how many channels it has.
-- **An address** has to be on a site that lets other sites read its files. GitHub Pages does.
+- **An address** has to be on a site that lets other sites read its files. GitHub Pages does. The last
+  few you opened are under Opened before, which only your browser keeps. Clear the list there forgets
+  them.
 
 To open another, press the recording's name and choose Open another…. The one you have stays until
 the next one opens. If it came from a list, you get the list again.

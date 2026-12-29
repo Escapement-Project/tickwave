@@ -6,7 +6,8 @@ import { SMALL } from "../web/src/elements/small-recording.ts";
 import { formatBrief } from "../web/src/readouts.ts";
 import { readingStep } from "../web/src/source.ts";
 
-const draw = (TickwaveView as unknown as { [SMALL](src: string, width: number, height: number): Promise<string | null> })[SMALL];
+/** What `smallRecording` gives. */
+export const draw = (TickwaveView as unknown as { [SMALL](src: string, width: number, height: number): Promise<string | null> })[SMALL];
 
 /** How far out of sight a recording is read, CSS px. */
 const NEAR = "200px";

@@ -125,7 +125,7 @@
   </div>
   <div id="pick" class="says" hidden>
     <h1 id="pick-title" class="asks"></h1>
-    <ul id="pick-list"></ul>
+    <ul id="pick-list" class="ones"></ul>
   </div>
   <section id="attached" class="says" aria-labelledby="attached-title" hidden>
     <h1 id="attached-title">Open <span id="attached-name"></span></h1>
@@ -154,6 +154,10 @@
     <input id="annotations" name="annotations" type="text" inputmode="url" spellcheck="false" aria-label="Its sidecar's address, if it has one" placeholder="https://example.org/capture.annotations.toml">
   </details>
 </form>
+<section id="recent" class="recent" aria-labelledby="recent-title" hidden>
+  <p><span id="recent-title">Opened before</span> <button id="forget" type="button" class="link">Clear the list</button></p>
+  <ul id="recent-list" class="ones"></ul>
+</section>
 <div id="examples" class="tries" role="group" aria-label="To try it">
   <a class="try" href="?src=fixtures/identify-swd.tickwave&amp;annotations=fixtures/identify-swd.annotations.toml" data-src="fixtures/identify-swd.tickwave"><i class="small"></i><b>A debug probe starting an SWD session</b><span class="quiet"></span></a>
   <a class="try" href="?src=fixtures/session50-cut.tickwave" data-src="fixtures/session50-cut.tickwave"><i class="small"></i><b>An SWD bus on a mixed-signal analyser's analog inputs</b><span class="quiet"></span></a>

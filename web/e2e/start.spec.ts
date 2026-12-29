@@ -289,6 +289,82 @@ test("a GitHub attachment's address given over a recording shows its steps, and 
   expect(new URL(page.url()).searchParams.get("src")).toBe("fixtures/session50-cut.tickwave");
 });
 
+const opened = (page: Page) => page.locator("#recent-list b");
+const atAddress = (src: string, annotations = "") => `${PAGE}?${new URLSearchParams({ src, ...(annotations && { annotations }) })}`;
+/** Opens the recording at `src` and waits until the page has kept it. */
+async function openAt(page: Page, src: string, annotations = ""): Promise<void> {
+  await page.goto(atAddress(src, annotations));
+  await expect.poll(() => page.evaluate(() => (JSON.parse(localStorage.getItem("tickwave-recent") ?? "[]") as { src: string }[])[0]?.src)).toBe(src);
+}
+
+test("recordings opened by their addresses are listed the next time, the last first, and open with their sidecars; nothing is read for the list", async ({ page }) => {
+  await openAt(page, "/fixtures/identify-swd.4k.tickwave", "/fixtures/identify-swd.annotations.toml");
+  for (const f of ["uart", "energy", "spi", "energy", "i2c"]) await openAt(page, `/fixtures/${f}.tickwave`);
+  // The one that is open isn't listed.
+  await another(page);
+  await expect(opened(page)).toHaveText(["energy.tickwave", "spi.tickwave", "uart.tickwave"]);
+  await openAt(page, "/fixtures/identify-swd.4k.tickwave", "/fixtures/identify-swd.annotations.toml");
+  const read: string[] = [];
+  page.on("request", (r) => void (r.url().includes("/fixtures/") && read.push(basename(r.url()))));
+  await page.goto(PAGE);
+  await expect(opened(page)).toHaveText(["identify-swd.4k.tickwave", "i2c.tickwave", "energy.tickwave"]);
+  await expect(page.locator("#recent-list .quiet").last()).toHaveText("30.0 ms, 6 channels");
+  await expect(page.locator("#recent-list .small.drawn")).toHaveCount(3);
+  await expect(page.locator("#examples .drawn")).toHaveCount(2);
+  expect(read.filter((f) => !/^(identify-swd|session50-cut)\.tickwave$/.test(f))).toEqual([]);
+  await opened(page).first().click();
+  await expect(name(page)).toHaveText("identify-swd.4k");
+  await expect(page.locator("tickwave-view")).toHaveAttribute("annotations", "/fixtures/identify-swd.annotations.toml");
+  expect(new URL(page.url()).searchParams.get("src")).toBe("/fixtures/identify-swd.4k.tickwave");
+});
+
+test("one listed that is gone says so over what is open, and Clear the list forgets them all", async ({ page }) => {
+  await page.route("**/fixtures/gone.tickwave", (route) => route.fulfill({ path: "fixtures/uart.tickwave" }));
+  await openAt(page, "/fixtures/gone.tickwave");
+  await page.unroute("**/fixtures/gone.tickwave");
+  await openAt(page, "/fixtures/energy.tickwave");
+  await another(page);
+  await opened(page).click();
+  await expect(refused(page)).toContainText("There's no file at ");
+  await page.getByRole("button", { name: "Clear the list" }).click();
+  await expect(page.locator("#recent")).toBeHidden();
+  await expect(start(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(name(page)).toHaveText("A synthetic energy capture");
+  await page.goto(PAGE);
+  await expect(page.locator("#examples")).toBeVisible();
+  await expect(page.locator("#recent")).toBeHidden();
+});
+
+test("the list has no example, no file from this computer and nothing tickwave open serves, and one that can't be read is empty", async ({ page }) => {
+  const recent = page.locator("#recent");
+  await page.addInitScript(() => addEventListener("tickwave-ready", (e) => (e.target as HTMLElement).classList.add("ready"), true));
+  /** What is kept of the one that is open, once its picture would have been drawn. */
+  const keptOf = async (called: string) => {
+    await expect(name(page)).toHaveText(called);
+    return page.locator("tickwave-view.ready").evaluate(async (v) => {
+      const drawn = (customElements.get("tickwave-view") as unknown as Record<symbol, (src: string, width: number, height: number) => Promise<string>>)[Symbol.for("tickwave-view/small/1")];
+      // Twice, as the first can overtake the page's own.
+      for (let i = 0; i < 2; i++) await drawn(v.getAttribute("src")!, 600, 200);
+      return localStorage.getItem("tickwave-recent");
+    });
+  };
+  await page.goto(LINKED);
+  expect(await keptOf("session50-cut")).toBeNull();
+  await page.locator("#files").setInputFiles("fixtures/energy.tickwave");
+  expect(await keptOf("A synthetic energy capture")).toBeNull();
+  await page.goto(`${atAddress("/fixtures/uart.tickwave")}&local`);
+  expect(await keptOf("uart")).toBeNull();
+  await openAt(page, "/fixtures/uart.tickwave");
+  await page.goto(PAGE);
+  for (const [stored, listed] of [["{", 0], ["{}", 0], ['[null, 7, {"src": "a.tickwave"}, {"src": "b.tickwave", "annotations": null, "name": "b", "facts": "1 s", "picture": null}]', 1]] as const) {
+    await page.evaluate((s) => localStorage.setItem("tickwave-recent", s), stored);
+    await page.reload();
+    await expect(page.locator("#examples .drawn"), stored).toHaveCount(2);
+    await expect(recent.locator("li"), stored).toHaveCount(listed);
+  }
+});
+
 test("by the keyboard alone: files, an address, an example, and one of a set", async ({ page }) => {
   await page.goto(PAGE);
   await start(page).focus();

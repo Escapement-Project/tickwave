@@ -105,6 +105,9 @@ downloaded whole only then. If it can't be repaired, the page says why.
 A folder or a `.zip` with several recordings lists them, each with a small trace, its length and how many
 channels it has. Open another… shows the list again.
 
+The Open page lists the last few recordings you opened from an address, each with a small trace. Only your
+browser keeps that list, and Clear the list forgets it.
+
 A file dropped on a recording that you opened from an address opens. Nothing happened before.
 
 On the Open page, a recording takes the whole window once it's open. The corner at the upper left has

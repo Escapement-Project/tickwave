@@ -14,6 +14,7 @@ import { ChannelSheet } from "./channel-sheet.ts";
 import { copyOf, mended, upTo, type Mended } from "./cut-off.ts";
 import { explanation, failureOf } from "./explain.ts";
 import { chosen, dropped, inFolder } from "./chosen.ts";
+import { remember } from "./recent.ts";
 import { Start, type OneOf, type Refusal } from "./start.ts";
 import { NO_HAND, RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, taken, type CaptureFiles } from "./files.ts";
 import { linkQuery, stretch, type Linked } from "../web/src/link.ts";
@@ -299,6 +300,7 @@ function openPage(): void {
     view.addEventListener(
       "tickwave-ready",
       () => {
+        if (link && !local) void remember(src, annotations, calledAt(src, name), info);
         // In one step, and not under a press: a button that moves away before the release loses it.
         // Nor from what the corner has dropped down, which shuts as the focus leaves it.
         if (token !== opened || corner.open || document.documentElement.matches(":active")) return;

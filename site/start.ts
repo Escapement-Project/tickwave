@@ -1,13 +1,14 @@
 // The page's start: one place to drop or choose a capture or a recording, or to give an address, with
-// examples under it. The place says why something didn't open, lists the recordings of a set, and has
-// the steps for a GitHub attachment. With nothing open it is the page. Else it lies over what is
+// those opened before and examples under it. The place says why something didn't open, lists the
+// recordings of a set, and has the steps for a GitHub attachment. With nothing open it is the page. Else it lies over what is
 // open, which stays as it is until something takes its place.
 
 import { icon } from "../web/src/elements/icons.ts";
 import { chosen, dropped, inFolder } from "./chosen.ts";
 import { linesOf, splitMenu } from "./corner.ts";
 import { LOGIC2_OWN, pickTitle } from "./files.ts";
-import { brief, sketch } from "./small.ts";
+import { forget, recents } from "./recent.ts";
+import { brief, ink, sketch } from "./small.ts";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const root = document.documentElement;
@@ -82,6 +83,12 @@ export class Start {
     for (const a of byId("examples").querySelectorAll<HTMLElement>(".try")) {
       sketch(a.querySelector<HTMLElement>(".small")!, a.dataset.src!, (info) => info && (a.querySelector(".quiet")!.textContent = brief(info)));
     }
+    byId("forget").addEventListener("click", () => {
+      forget();
+      this.#recents();
+      this.#el.focus({ preventScroll: true });
+    });
+    this.#recents();
   }
 
   get #address(): [HTMLInputElement, HTMLInputElement] {
@@ -150,20 +157,26 @@ export class Start {
     this.#put("attached", byId("attached-link"));
   }
 
+  /** Lists the recordings opened by their addresses before, but not the one that is open. */
+  #recents(): void {
+    const open = this.#host.open() && new URLSearchParams(location.search).get("src");
+    const rows = recents(open).map(({ src, annotations, name, facts, picture }) => {
+      const { li, small, facts: said } = rowOf(name, () => this.#host.address(src, annotations));
+      said.textContent = facts;
+      if (picture) ink(small, picture);
+      return li;
+    });
+    byId("recent").hidden = rows.length === 0;
+    byId("recent-list").replaceChildren(...rows);
+  }
+
   #row({ file, src, sidecar }: OneOf): HTMLElement {
-    const row = document.createElement("button");
-    row.type = "button";
-    const small = Object.assign(document.createElement("i"), { className: "small" });
-    const facts = Object.assign(document.createElement("span"), { className: "quiet", textContent: "\u00a0" });
-    row.append(small, Object.assign(document.createElement("b"), { textContent: file.name }), facts);
-    const beside = sidecar.length > 0 ? ", with its annotations" : "";
-    sketch(small, src, (info, e) => (facts.textContent = info ? brief(info) + beside : (e as Error).name === "TickwaveUnfinished" ? "Cut off before its end" : "It doesn't open"));
-    row.addEventListener("click", () => {
+    const { li, small, facts } = rowOf(file.name, () => {
       if (this.#host.open()?.file === file) this.back();
       else this.#host.take([file, ...sidecar], null);
     });
-    const li = document.createElement("li");
-    li.append(row);
+    const beside = sidecar.length > 0 ? ", with its annotations" : "";
+    sketch(small, src, (info, e) => (facts.textContent = info ? brief(info) + beside : (e as Error).name === "TickwaveUnfinished" ? "Cut off before its end" : "It doesn't open"));
     return li;
   }
 
@@ -182,6 +195,7 @@ export class Start {
     this.#back.hidden = !listed && open === null;
     this.#back.replaceChildren(icon("back"), listed ? "Back to the list" : `Back to ${open?.name ?? ""}`);
     [...byId("pick-list").querySelectorAll("button")].forEach((b, i) => b.setAttribute("aria-current", String(this.#set[i].file === open?.file)));
+    this.#recents();
     this.#el.scrollTop = 0;
     focus.focus({ preventScroll: true });
   }
@@ -215,4 +229,15 @@ export class Start {
       void dropped(e.dataTransfer!).then(({ files, folder }) => this.#host.take(files, folder));
     });
   }
+}
+
+/** A row of a list of recordings: `name` by its traces, over its facts, and what a press does. */
+function rowOf(name: string, press: () => void): { li: HTMLElement; small: HTMLElement; facts: HTMLElement } {
+  const row = Object.assign(document.createElement("button"), { type: "button", onclick: press });
+  const small = Object.assign(document.createElement("i"), { className: "small" });
+  const facts = Object.assign(document.createElement("span"), { className: "quiet", textContent: "\u00a0" });
+  row.append(small, Object.assign(document.createElement("b"), { textContent: name }), facts);
+  const li = document.createElement("li");
+  li.append(row);
+  return { li, small, facts };
 }
