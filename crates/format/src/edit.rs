@@ -11,13 +11,13 @@
 //! One more sets how a view of the recording starts, in the `[view]` table, and another adds a
 //! generator's file to `include`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use serde::Deserialize;
 use serde_json::Map;
 use toml_edit::{
-    Array, ArrayOfTables, Document, DocumentMut, InlineTable, Item, Key, Table, Value,
+    Array, ArrayOfTables, Document, DocumentMut, InlineTable, Item, Key, Table, TableLike, Value,
 };
 
 use crate::annotations::view::KEYS;
@@ -25,8 +25,8 @@ use crate::annotations::{Analysis, FORMAT, Input, Time, minor, persistence};
 
 /// The fields the editor manages, in the order a new table writes them: ANNOTATIONS.md's, where
 /// `ref` follows `id`.
-const MANAGED: [&str; 10] = [
-    "id", "ref", "start", "end", "channels", "label", "kind", "text", "paint", "measure",
+const MANAGED: [&str; 11] = [
+    "id", "ref", "start", "end", "channels", "label", "kind", "text", "paint", "measure", "values",
 ];
 
 /// One edit, as the page sends it in JSON. An index is a position in the file's
@@ -122,6 +122,8 @@ pub struct Fields {
     pub text: Option<String>,
     pub paint: Option<String>,
     pub measure: Option<MeasureField>,
+    /// Figures by name, unchecked: the resolver says whether each is one.
+    pub values: Option<BTreeMap<String, String>>,
     #[serde(rename = "ref")]
     pub target: Option<String>,
 }
@@ -198,7 +200,7 @@ fn time(t: &Time) -> Value {
 impl Fields {
     /// What takes the annotation of fields `was` to these, as `Op::Change` has it: the fields to
     /// set, and the names of those to remove. A form shows a text left out and an empty one alike,
-    /// and channels in no order, so neither is a change from the other.
+    /// no figures and none given too, and channels in no order, so none is a change from the other.
     pub fn changes_from(&self, was: &Fields) -> (Fields, Vec<String>) {
         fn take<T: Clone>(
             name: &str,
@@ -232,6 +234,8 @@ impl Fields {
         set.start = take("start", &self.start, self.start == was.start, r);
         set.end = take("end", &self.end, self.end == was.end, r);
         set.measure = take("measure", &self.measure, self.measure == was.measure, r);
+        let same = self.values.iter().flatten().eq(was.values.iter().flatten());
+        set.values = take("values", &self.values, same, r);
         (set, remove)
     }
 
@@ -257,6 +261,10 @@ impl Fields {
                     t.insert("what", m.what.as_str().into());
                     Value::InlineTable(t)
                 }),
+            ),
+            (
+                "values",
+                (self.values.as_ref()).map(|v| Value::InlineTable(v.iter().collect())),
             ),
         ];
         MANAGED
@@ -1053,7 +1061,10 @@ fn set(table: &mut Table, keys: &[&str], given: &[(&str, Value)], goes: impl Fn(
             if same(item, value) {
                 continue;
             }
-            let mut value = value.clone();
+            let mut value = match (item.as_table_like(), value) {
+                (Some(old), Value::InlineTable(new)) => Value::InlineTable(in_order(new, old)),
+                _ => value.clone(),
+            };
             let was_value = match item.as_value() {
                 Some(old) => {
                     *value.decor_mut() = old.decor().clone();
@@ -1082,6 +1093,14 @@ fn set(table: &mut Table, keys: &[&str], given: &[(&str, Value)], goes: impl Fn(
             table.insert_formatted(&k, item);
         }
     }
+}
+
+/// `new` with the keys that `old` has too first, in its order.
+fn in_order(new: &InlineTable, old: &dyn TableLike) -> InlineTable {
+    let mut keys: Vec<&str> = new.iter().map(|(k, _)| k).collect();
+    // Keys that `old` lacks stay in the order given, after those it has.
+    keys.sort_by_key(|k| old.iter().position(|(o, _)| o == *k).unwrap_or(usize::MAX));
+    keys.into_iter().map(|k| (k, new[k].clone())).collect()
 }
 
 /// Whether `old` holds the value `new`, however it is written.
