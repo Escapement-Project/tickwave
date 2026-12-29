@@ -163,7 +163,7 @@ test("a view's persistence view lets its fold go with it, and folds again under 
   await view.locator(".plot").focus();
   await page.keyboard.press("ArrowUp");
   await settled(view);
-  const before = await drawn(view, ".persistence canvas");
+  const before = await drawn(view, ".persistence > canvas");
   const folds = await sent("persist");
   await takeOff(view);
   await expect.poll(() => sent("close"), GONE).toHaveLength(1);
@@ -171,7 +171,7 @@ test("a view's persistence view lets its fold go with it, and folds again under 
   await putBack(page);
   await expect.poll(async () => (await sent("persist")).length, GONE).toBe(folds.length + 1);
   await settled(view);
-  expect(await drawn(view, ".persistence canvas")).toBe(before);
+  expect(await drawn(view, ".persistence > canvas")).toBe(before);
 });
 
 test("an inset's persistence view lets its fold and its decode go with it, and is drawn again", async ({ page }) => {
@@ -179,7 +179,7 @@ test("an inset's persistence view lets its fold and its decode go with it, and i
   const inset = await open(page, `inset.html?src=${BUNDLE}&persistence=transfers`, "#i");
   await expect.poll(() => sent("persist"), GONE).toHaveLength(1);
   await settled(inset);
-  const before = await drawn(inset, ".persistence canvas");
+  const before = await drawn(inset, ".persistence > canvas");
   const folds = await sent("persist");
   await takeOff(inset);
   await expect.poll(() => sent("close"), GONE).toEqual(await sent("bind"));
@@ -187,5 +187,5 @@ test("an inset's persistence view lets its fold and its decode go with it, and i
   await putBack(page);
   await expect.poll(() => sent("persist"), GONE).toHaveLength(2);
   await settled(inset);
-  expect(await drawn(inset, ".persistence canvas")).toBe(before);
+  expect(await drawn(inset, ".persistence > canvas")).toBe(before);
 });

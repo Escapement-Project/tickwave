@@ -328,13 +328,15 @@ test("a finger brings the window to where it taps, and scrolls the page from the
   await context.close();
 });
 
-test("a persistence view leaves the strip nothing to take hold of", async ({ page }) => {
+test("a persistence view that no reader sets up leaves the strip nothing to take hold of", async ({ page }) => {
   await page.goto(`${VIEW}?open&editor&src=fixtures/persistence.bundle.tickwave`);
   const view = page.locator("#v");
   await settled(view);
+  await view.evaluate((v) => (v as unknown as { selection: Window }).selection = { start: 1000, end: 9000 });
+  await expect(view.locator("[data-cursor=b]")).toBeVisible();
   await view.evaluate((v) => (v as unknown as { persistence: string }).persistence = (v as unknown as { persistences: { id: string }[] }).persistences[0].id);
   await settled(view);
-  const strip = view.getByRole("slider", { name: "Window in the whole capture" });
+  const strip = view.getByRole("slider", { name: "The part of the recording looked at" });
   const before = await shown(view);
   await page.mouse.click(...(await along(strip, 0.8)));
   // End would move nothing where the window is all there is.
@@ -342,7 +344,9 @@ test("a persistence view leaves the strip nothing to take hold of", async ({ pag
   await page.waitForTimeout(300);
   expect(await shown(view)).toEqual(before);
   await expect(view.getByRole("button", { name: "Fit the window around each occurrence" })).toBeVisible();
-  await expect(view.locator(".flags")).toBeHidden();
+  // The timeline's A and B aren't the view's.
+  await expect(view.locator("[data-cursor=a]")).toBeHidden();
+  await expect(view.locator("[data-cursor=b]")).toBeHidden();
 });
 
 test("a persistence view's plot has the timeline's edges, and the strip stands on them while it shows and after", async ({ page }) => {
@@ -360,7 +364,7 @@ test("a persistence view's plot has the timeline's edges, and the strip stands o
   await show(0);
   /** The longest line across the persistence view's canvas: a level, over all of its plot. */
   const plot = await view.evaluate((v) => {
-    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".persistence canvas")!;
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".persistence > canvas")!;
     const { left, width } = c.getBoundingClientRect();
     const { data } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
     let best = [0, 0];

@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { MemorySource, type MemoryRecording } from "../src/memory-source.ts";
 import { cyclesOf, ONE, type CyclesAsk } from "../src/readouts.ts";
 import { ShapedSource, shaped } from "../src/shaped-source.ts";
+import { ALIKE } from "../src/two-clocks.ts";
 import { channelStart, type DigitalChannel, type RecordingInfo, type Source } from "../src/source.ts";
 import { periodsOf } from "./sorted-periods.ts";
 import { ratio, runTable, statsRow } from "./tables.ts";
@@ -91,7 +92,7 @@ test("a digital channel moved takes its gaps with it: the ticks it lost are its 
       { kind: "digital", name: "DATA", end: 1_000, start: 0, gaps: [{ from: 300, to: 400, level: 0 }] },
     ],
   };
-  const out = shaped(info, [-150, 0]);
+  const out = shaped(info, [-150, 0].map((align) => ({ align, stretch: ALIKE })));
   const gaps = out.channels.map((c) => (c.kind === "digital" ? c.gaps : null));
   assert.deepEqual(gaps, [[{ from: 150, to: 250, level: 1 }], [{ from: 300, to: 400, level: 0 }]]);
 });

@@ -830,9 +830,9 @@ async function spi(page: Page, f: (name: string) => string): Promise<void> {
   }
 }
 
-/** The viewer's persistence views (site/docs/viewer.md, "Persistence views"): the doc's table, in a
- * sidecar of the SWD example, gone to from the view's foot and zoomed into, as a clip; then
- * the whole window, folded, with the pointer reading a pixel. */
+/** The viewer's persistence views (site/docs/viewer.md, "Persistence views"): one set up on the SWD
+ * example from the view's foot, zoomed into and held to part of the recording, as a clip; then the
+ * doc's own table, in a sidecar of the example, folded, with the pointer reading a pixel. */
 async function persistenceViews(page: Page, f: (name: string, ext?: string) => string): Promise<void> {
   const doc = readFileSync(join(web, "..", "site", "docs", "viewer.md"), "utf8");
   const table = /^## Persistence views$[\s\S]*?^```toml\n([\s\S]*?)^```$/m.exec(doc)?.[1];
@@ -846,25 +846,23 @@ async function persistenceViews(page: Page, f: (name: string, ext?: string) => s
     join(scratch, "persistence.annotations.toml"),
     `format = "tickwave-annotations/1.3"\nrecording = "identify-swd.tickwave"\nrecording_id = "${IDENTIFY_SWD_ID}"\n\n${table}`,
   );
-  const view = await openPage(page, "src=scratch/identify-swd.tickwave&annotations=scratch/persistence.annotations.toml");
+  let view = await openPage(page, "src=scratch/identify-swd.tickwave");
   await settled(view);
-  const fold = view.locator('[part~="foot-button"][data-key="persistence"]');
-  await fold.waitFor();
-  const key = view.locator('[part="key"]');
   const complete = async () => {
     await page.waitForFunction((v) => /^share of [\d,]+ occurrences$/.test(v.shadowRoot!.querySelector<HTMLElement>('[part="key"] > span')?.title ?? ""), await view.elementHandle(), { timeout: 30_000 });
     await settled(view);
   };
 
-  // The foot's entry pressed, the view folding in the timeline's place, then a zoom in
-  // about the rise at 0, which stretches what it showed and folds again.
+  // The foot's entry pressed, the view folding in the timeline's place, SWDIO given a row, a zoom in
+  // about the rise at 0, and then the strip's end, brought in to between the two bursts.
   await page.evaluate(() => scrollTo(0, 0));
   await unfocus(page);
   await hintGone(page);
-  const height = (await boxOf(view.locator(".plot"))).height;
+  const fold = view.locator('[part~="foot-button"][data-key="persistence"]');
   const region = async () => {
     const v = await boxOf(page.locator("#view"));
-    return { x: v.x, y: v.y, width: v.width, height: Math.min(v.height, VIEWPORT.height - v.y) };
+    // With the height that the second row takes.
+    return { x: v.x, y: v.y, width: v.width, height: Math.min(v.height + 34, VIEWPORT.height - v.y) };
   };
   await clip(page, region, f("persistence-open", "mp4"), async () => {
     const t = await boxOf(fold);
@@ -874,10 +872,25 @@ async function persistenceViews(page: Page, f: (name: string, ext?: string) => s
     await fold.click();
     await complete();
     await page.waitForTimeout(600);
-    const plot = await boxOf(view.locator(".persistence"));
-    // The rise at 0 lies a quarter of the way along the window, -500 ns to 1.5 µs, which starts
-    // past the names column.
-    const [x, y] = [plot.x + plot.width * 0.28, plot.y + plot.height * 0.4];
+    const rises = await fold.innerText();
+    const add = view.locator('[part~="lay-row"]');
+    const pointed = async (what: Locator) => {
+      const b = await boxOf(what);
+      await page.mouse.move(b.x + Math.min(b.width / 2, 40), b.y + b.height / 2, { steps: 14 });
+      await page.waitForTimeout(200);
+    };
+    await pointed(add);
+    await add.click();
+    const channel = view.locator('[part="lay-dialog"]').getByRole("button", { name: "SWDIO" });
+    await channel.waitFor();
+    await page.waitForTimeout(500);
+    await pointed(channel);
+    await channel.click();
+    await complete();
+    await page.waitForTimeout(400);
+    const [plot, strip] = [await boxOf(view.locator(".persistence")), await boxOf(view.locator('[part="strip"]'))];
+    // The rise at 0 lies a fifth of the way along the window, which starts past the names column.
+    const [x, y] = [strip.x + strip.width * 0.2, plot.y + plot.height * 0.5];
     await page.mouse.move(x, y, { steps: 16 });
     await page.keyboard.down("Control");
     for (let i = 0; i < 6; i++) {
@@ -887,40 +900,50 @@ async function persistenceViews(page: Page, f: (name: string, ext?: string) => s
     await page.keyboard.up("Control");
     await page.waitForTimeout(400);
     await complete();
-    await page.mouse.move(x + 40, y + 200, { steps: 8 });
+    const end = [strip.x + strip.width - 1, strip.y + strip.height / 2] as const;
+    await page.mouse.move(...end, { steps: 16 });
+    await page.mouse.down();
+    await page.mouse.move(strip.x + strip.width * 0.7315, end[1], { steps: 30 });
+    await page.mouse.up();
+    await complete();
+    if ((await fold.innerText()) === rises) fail(`the strip's window leaves the foot at "${rises}"`);
+    await page.waitForTimeout(400);
   });
-  if ((await view.getAttribute("persistence")) !== id) fail(`the foot's entry sets the view's persistence to ${await view.getAttribute("persistence")}`);
-  if ((await boxOf(view.locator(".plot"))).height !== height) fail("the plot's height changes as the persistence view takes the timeline's place");
-  const shown = await view.locator(".folds .which").innerText();
-  if (shown !== label) fail(`over the plot stands "${shown}", not "${label}"`);
+  const set = await view.locator(".lays select:visible").evaluateAll((all) => all.map((e) => (e as HTMLSelectElement).selectedOptions[0].text));
+  if (set.join(" of ") !== "every rise of SWCLK") fail(`the foot opens a persistence view of ${set.join(" of ")}`);
+
+  // The doc's table by the doc's link, the pointer on SWCLK's high level after its
+  // usual fall, where only the occurrences whose next fall comes late pass.
+  view = await openPage(page, `src=scratch/identify-swd.tickwave&annotations=scratch/persistence.annotations.toml&persistence=${id}`);
+  await complete();
+  const named = await fold.innerText();
+  if (!named.includes(label)) fail(`the foot says "${named}", not "${label}"`);
   await page.locator("#send").click();
   const shared = new URL((await page.locator("#share").getAttribute("href"))!).searchParams.get("persistence");
   await page.keyboard.press("Escape");
   if (shared !== id) fail(`the link to share names persistence ${shared}`);
-
-  // The whole window again, from the button beside the strip, folded; the pointer on SWCLK's high level after its
-  // usual fall, where only the occurrences whose next fall comes late pass.
-  await view.getByRole("button", { name: "Fit the window around each occurrence" }).click();
-  await complete();
+  const key = view.locator('[part="key"]');
   const count = (await key.locator(".counted > span").first().innerText()).trim();
   if (!doc.includes(`1 to ${count}`)) fail(`the viewer's doc doesn't quote the key, from 1 to ${count}`);
   await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
   await unfocus(page);
   await hintGone(page);
   const reading = view.locator('.persistence [part="reading"]');
-  const plot = await boxOf(view.locator(".persistence"));
+  const [plot, line] = [await boxOf(view.locator(".persistence")), await boxOf(view.locator(".folds"))];
+  const [top, bottom] = [line.y + line.height, plot.y + plot.height];
+  const readAt = async (x: number, y: number) => {
+    await page.mouse.move(x, y);
+    await page.waitForTimeout(40);
+    return (await reading.isVisible()) ? (await reading.innerText()).trim() : "";
+  };
+  // The high level, a line as thin as a device pixel, where every occurrence is on it.
+  let y = top + 0.5 / SCALE;
+  while (y < bottom && !/, 100\.0\s%$/u.test(await readAt(plot.x + plot.width * 0.5, y))) y += 1 / SCALE;
   let read = "";
-  for (let x = plot.x + plot.width * 0.55; x < plot.x + plot.width * 0.8 && !read; x += 4) {
-    for (let y = plot.y + 4; y < plot.y + plot.height * 0.3; y += 2) {
-      await page.mouse.move(x, y);
-      await page.waitForTimeout(40);
-      const text = (await reading.isVisible()) ? (await reading.innerText()).trim() : "";
-      const share = /, ([\d.]+)\s%$/u.exec(text)?.[1];
-      if (share && Number(share) > 2 && Number(share) < 50) {
-        read = text;
-        break;
-      }
-    }
+  for (let x = plot.x + plot.width * 0.6; x < plot.x + plot.width * 0.8 && !read; x += 4) {
+    const text = await readAt(x, y);
+    const share = Number(/, ([\d.]+)\s%$/u.exec(text)?.[1]);
+    if (share > 2 && share < 50) read = text;
   }
   if (!/^\+[\d.]+\s[µn]s from the anchor · [\d,]+ of [\d,]+ occurrences, [\d.]+\s%$/u.test(read)) fail(`no pixel on SWCLK past its fall reads as a share of the occurrences: "${read}"`);
   // The figure's alt text quotes it, with plain spaces.

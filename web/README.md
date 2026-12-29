@@ -494,9 +494,10 @@ one, name the file `.png`. [Rendering a figure](../site/docs/render.md) has the 
   title and facts into the page](#the-title-and-the-facts), and an inset is nothing at all. You can
   put a link to the recording in a `<noscript>` beside it.
 - **On paper.** An open view prints its title and facts, and its plot on white, laid out for the width
-  of the paper. A closed one prints its title and facts alone. An inset prints as it stands, scaled to the
-  paper. If your page has a dark face of its own, give its light colours to `[data-face="day"]`, and a view
-  prints in those.
+  of the paper. Over a persistence view stand what it's of and how many occurrences its shades count. A
+  closed view prints its title and facts alone, and an inset prints as it stands, scaled to the paper. If
+  your page has a dark face of its own, give its light colours to `[data-face="day"]`, and a view prints in
+  those.
 - **Later on.** A page keeps the version whose address it names, so it goes on working as you left it.
   Before you move it to a newer one, read "What to change when you update" in the
   [changelog](../CHANGELOG.md).
@@ -965,8 +966,9 @@ give it.
   `track-name-button`; `decoder-dialog`, `decoder-dialog-find` and `decoder-dialog-options`; and
   `channel-dialog`, what a channel's name opens.
 - **A persistence view**: `persistence-select`, the dropdown over the plot where the sidecar has
-  several, `key`, what its shades stand for, and `readout`, its figures under the plot, with its
-  `clear-button`.
+  several, and `key`, what its shades stand for. On the Open page: `persistence-which`,
+  `persistence-edge` and `persistence-what`, the dropdowns of its sentence, `lay-row`, the button under
+  its rows, and `lay-dialog`, the list that opens.
 - **Buttons and menus**: every button is a `button`, and every ⋯ a `menu-button` and its list a
   `menu`. A ⋯ and its list also have a name for their place: `corner-menu-button` and `corner-menu`,
   or `cursor-tools-menu-button` and `cursor-tools-menu`. The menu that a right click opens is the
@@ -988,7 +990,7 @@ document.getElementById("swd").setWindow("317.8 ms", "318.0 ms");
 ```
 
 React, Vue and the like can write the attributes as they stand in the tables above. `shape`,
-`aligns`, `recipe` and `selectedItem` can be set in any order with another `src`, and are for that
+`aligns`, `clocks`, `recipe` and `selectedItem` can be set in any order with another `src`, and are for that
 recording. Preact writes an empty text where you give null, and an empty `recipe` or
 `annotationsText` takes every decoder or note away. Leave those two out instead.
 
@@ -1020,6 +1022,7 @@ in these tables:
 | `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its shelf, brings it into sight as far as the screen holds it, from its top, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
+| `hold(name)` | holds group `name` at an edge in sight that it shares with another group, the one nearest the middle of the window, or at the middle where it shares none. From then on its band stretches it from there. A group that's held is let go: its clock runs as the others do again, and the place it was held at stays where it is |
 | `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window and the card of what's selected included, no alias's item is still being derived from the decode record, and each `<tickwave-ref>` on the view has been told where the item it cites stands. It waits for a `src`, `annotations` or `annotationsText` just set, and while a read that failed waits to go out again. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed. While the view is closed, or its recording can't be read, it doesn't resolve |
 | `tickAt(clientX)` | the tick under a point in the window, or null before the view has drawn |
 | `open` | whether the view is open; setting it opens or closes it |
@@ -1033,6 +1036,7 @@ in these tables:
 | `shape` | each channel's shape, by its name: `offset`, the ticks it is moved by, and `keep`, the part of its own data kept (`{from, to}` in its ticks before the move), or null for all of it. A group's alignment is not in the offset. Setting it moves and trims the channels it names, each move landing on whole ticks of the channel's source as a grip's does (`shaping`). Nothing changes the recording |
 | `groups` | channels that belong together, such as the recordings of a merge: `[{name, channels}]`, the channels by name. Each group's rows sit under a head row with its name. While the view shapes, a channel's grip moves its row only among its own group's rows |
 | `aligns` | each group's alignment, by its name: the ticks all its channels are moved by, later when positive, on top of each channel's own offset. Setting it moves the groups it names |
+| `clocks` | the groups that are held, by name, as two recordings whose clocks don't run alike are lined up: each `{stretch, pins}`, `stretch` how many times as long its ticks are, as `{num, den}`, and `pins` where it's held and where it was stretched from last, in its ticks as recorded. Setting it stretches the groups it names, and null lets one go. Only a merge's preview (`previewMerge`) can be stretched |
 | `names` | the name each channel shows under, by its recorded name: `{recorded: shown}`, as the Open page sets it while a reader types a new name. The names column, the summary's facts, what's measured from A to B, the controls' accessible names and the decoder dialog's channel choices give it. Everything else keeps the recorded name: the recording, `shape`, `groups`, `channels`, the sidecar's annotations and the events, but for `tickwave-summary`, which gives the facts as shown, and `tickwave-persistences`, whose labels name channels as shown. A name left empty, or the recorded one, shows the recorded name. Setting `shape` leaves it |
 | `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads; with no `annotations`, the includes are the recording's bundled files. The view redraws the annotations and keeps its place and its cursors. Its `[[decode]]` tables bind the decode again where they differ from those it decodes; a page can write each `tickwave-recipe` back into the text as it fires, and a change's tables bind nothing, even where the text comes after the reader's next change. Other errors expected in its `[view]` table (`expected`, `expected_kinds`) are taken without binding again. With `shaping`, the annotation lane then shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
 | `summary` | the recording's own `title` and `facts`, the facts as one line, and `matches`: whether the text the page wrote matches them. Null until the view has read what they need. The title is whole here, where the view shows its first 1,000 characters |
@@ -1054,7 +1058,7 @@ in these tables:
 | `tickwave-item` | an item is selected, by a click, a list or `selectedItem`, or the selection cleared: the `selectedItem`. The view fires the event once more with the same citation when it finds the selected item's end. A cut leaves the end null and fires no second event. A handler that acts only on a new selection can compare citations. Null where `selectedItem` was set to a citation the decode can't find, even where it was already null |
 | `tickwave-decode` | the view's decode binds, `decoders` changes, or every pass has finished: the `decoders` |
 | `tickwave-recipe` | the reader adds, changes or removes a decoder in the decoder dialog, or switches its settings from the view's ⋯ or a reference's line (`<tickwave-ref>`, below): `{recipe}`, the view's `recipe` as it stands. Not where the change was refused |
-| `tickwave-shape` | the reader moves, trims or reorders a channel, or moves a group: `{shape, aligns, channels, change, channel}`: the whole `shape` and `aligns`, the rows' names in order, what changed (`"move"`, `"trim"`, `"order"` or `"align"`), and the channel's name, null where every channel was trimmed to A and B, or `group` and its name for `"align"` |
+| `tickwave-shape` | the reader moves, trims or reorders a channel, or moves, holds or stretches a group: `{shape, aligns, clocks, channels, change, channel}`: the whole `shape`, `aligns` and `clocks`, the rows' names in order, what changed (`"move"`, `"trim"`, `"order"` or `"align"`), and the channel's name, null where every channel was trimmed to A and B, or `group` and its name for `"align"` |
 | `tickwave-ready` | the view has first drawn: `{height}` |
 | `tickwave-summary` | the view has the footer, and any stored view the facts wait on, and has compared the page's title and facts with it: the `summary`. Again if the page slots other text |
 | `tickwave-error` | something failed: `{message, error}`. The view also shows it, and logs it to the console |
@@ -1075,7 +1079,7 @@ of it shows. `sweeping` says whether the sweep is playing.
 | `loadDecoders(module)` | loads the decoders of a WASM module, a `Blob` or its bytes, for every recording the page decodes until it closes: a sidecar's tables may name them, and Add decoder… offers them. Resolves to their names, once each recording shown has them. One of a name loaded before takes its place. Rejects with why the module gives none |
 | `registerLoader(loader)` | reads recordings at the URLs `loader.accepts`, asked before the loaders registered earlier |
 | `recordingInfo(src)` | what a recording holds, from its footer: title, length, channels, size, content id |
-| `previewMerge(inputs)` | several recordings on one time axis, as `tickwave merge` would put them: `inputs` is `[{src, stem}]`, each with its file's name without the extension. Resolves to `{src, merged}`: a `src` a view draws, and the preview, whose `mergedInfo` gives each channel's name (a later recording's clashing name takes its stem, as `stem/name`), `origin(channel)` the recording it comes from, and `ratios` the merged ticks in one of each recording's, as `{num, den}`. The preview ticks at the least common multiple of the recordings' rates, or at the fastest of them where the multiple has a term past 2^53, as `tickwave merge` does. Every recording starts at tick 0; a view moves them with `aligns` |
+| `previewMerge(inputs)` | several recordings on one time axis, as `tickwave merge` would put them: `inputs` is `[{src, stem}]`, each with its file's name without the extension. Resolves to `{src, merged}`: a `src` a view draws, and the preview, whose `mergedInfo` gives each channel's name (a later recording's clashing name takes its stem, as `stem/name`), `origin(channel)` the recording it comes from, and `ratios` the merged ticks in one of each recording's, as `{num, den}`. The preview ticks at the least common multiple of the recordings' rates, or at the fastest of them where the multiple has a term past 2^53, as `tickwave merge` does. Every recording starts at tick 0; a view moves them with `aligns`, and stretches them with `clocks` |
 | `resolveSidecar(src, text, annotations)` | the annotations of a sidecar whose hand-written file is `text`, checked against the recording as `tickwave annotations check` checks them. Its includes are read beside `annotations`, the sidecar's address; when that is null, from the files registered with the recording, else from the files the recording bundles. An include none of them holds is a problem. Rejects with every problem, one a line |
 | `readSidecar(src, text, annotations)` | as `resolveSidecar`, resolving to `{annotations, roles, view}`: the annotations, the roles the sidecar declares in their order, and its stored view, in ticks, or null |
 | `bundledSidecar(src)` | the hand-written file of the sidecar the recording bundles, `{name, text}`, or null where it bundles none: what a page that edits the recording's sidecar starts from. Handed back with no address, to `readSidecar` or `annotationsText`, its includes are read from the same bundle |
@@ -1445,7 +1449,8 @@ channels, the decoders' settings and the keys. In a view under 640 pixels wide t
 over the strip, and has no forward. Back goes to where the view last rested for half a second or so,
 and Backspace does the same with the view focused, as Shift+Backspace goes forward. They move the
 window only, not the cursors, the item selected or the rows. In a persistence view (below), the
-strip stays on the timeline's whole recording and takes no press.
+strip still has the whole recording, and its window is the part the view looks at. On the Open page you
+can drag it. Anywhere else it takes no press.
 
 ### Cursors, and what's from A to B
 
@@ -1987,27 +1992,29 @@ occurrences that pass through it. `persistence` names one by its id, and the vie
 of the timeline, at the timeline's height, so nothing under the view moves. A table taller than that
 grows the view to the table's own height, and the view keeps it. The timeline's parts stay where
 they are, hidden, and so does the shelf. The foot stays in sight, with an entry that goes to the
-persistence view and back. Where the sidecar has several, a dropdown over the plot chooses which.
+persistence view and back. The view's label stands over the plot, or, without one, what it's taken at,
+as "Every rise of SCL". Where the sidecar has several, a dropdown there chooses which.
 Removing `persistence` gives the timeline back as it was, with its window and cursors. An id the
 sidecar doesn't have, or a table it leaves out, leaves the timeline shown, and the view's notice and
 a `tickwave-error` say why. Another `src` or `annotations` stops the fold, and the view folds the
 table again from the new recording once its sidecar is in. No attribute declares a persistence view.
 The sidecar does, so a recording downloaded with its sidecar shows the same view wherever it's
-opened.
+opened. The controls that [set one up](../site/docs/viewer.md#setting-one-up) are the Open page's, which
+writes them into the sidecar.
 
 The view folds the table's occurrences in the decode worker (Starting up, above), in the order they come
 in the recording, and draws each image the worker sends, so the view grows denser while the key
 counts up. As decoding does, it needs the recording as a `.tickwave` file, by its address or from
 the reader's computer. Each digital trace takes a row of its own, and every other trace one row, at
-the place of the first, laid out as an overlaid row: its label, a key of each trace's line and name,
-and its scale's marks. Each trace's colour and dash are an overlaid trace's (above). The time axis
+the place of the first, laid out as an overlaid row: each trace's line and name, and its scale's
+marks. Each trace's colour and dash are an overlaid trace's (above). The time axis
 runs from the anchor, and a rule across the rows marks 0. A pixel's shade runs on a log scale, from
 a fifth of the trace's colour for one occurrence to the whole of it for all of them. A change of the
 page's face shades the fold again in its colours, with nothing folded again, and a change of the
 plot's width folds again at the new width.
 
-The key stands over the plot, at its right, a part for each anchor: each of its traces' swatches,
-shading from one occurrence to all of them, between 1 and how many are folded so far. On hover it
+The key stands over the plot, at its right, or under the label where there isn't the room, a part for
+each anchor: each of its traces' swatches, shading from one occurrence to all of them, between 1 and how many are folded so far. On hover it
 says "share of 4,096 so far, of 18,330" while the fold grows, and "share of 18,330 occurrences" once
 it's complete. It says "no occurrence in its span", or "no occurrence in the recording" for a table
 without `span`, where there's none. Its figures are tabular and it's as wide as its widest form, so
@@ -2018,6 +2025,9 @@ kind, the key says why, and so do the notice and a `tickwave-error`. An anchor o
 version can't read says "no occurrence: E is unavailable to this version", and a trace on one takes
 no row and draws nothing, and has a part of its own after the anchors', "V unavailable to this
 version". The traces after it keep their colours and dashes, by their places in the table.
+
+Where there's nothing to draw, those words stand in the middle of the plot instead of in the key. If the
+recording is slow to come, they are "reading the recording" until there's a first image.
 
 The fold reads the recording as converted. So while `shaping` has any channel moved or trimmed, it
 refuses, as above, in the words "it folds the capture as converted: Save the capture to fold its
@@ -2030,18 +2040,19 @@ how many of the occurrences passed through that pixel, with their share, as "+55
 anchor · 296 of 7,643 occurrences, 3.9 %".
 
 The view's gestures and keys are the timeline's, inside the table's window around each occurrence:
-it zooms in as close as the timeline does, and no further out or along than that window. A zoom or a
-move draws the last image moved and stretched at once, then folds again once the gesture ends, or
+it zooms in as close as the timeline does, and no further out or along than that window. On the Open
+page, it goes past it, as far as 12 of the usual times between two occurrences before each and 24
+after. A zoom or a move draws the last image moved and stretched at once, then folds again once the gesture ends, or
 once the wheel and the keys have rested for 150 ms. Home, and the button beside the strip, which is
 "Fit the window around each occurrence" while a table shows, show that whole window, with each
 analog trace's whole range. Zoom in and Zoom out step about the middle. A click or a tap on a row
 places cursor A, then B, at the time there, with no snap to an edge. Enter places them at the middle
 of the view, and Shift+Enter places B there, or A where none is placed. A drag along the time axis,
-or a Shift-drag on the plot, selects a span, and Escape or Clear clears them all. The readout under
-the view gives A and B from the anchor and B − A, and the span's start and end from the anchor and
-its duration. After a tap places A, it says the next tap places B. These cursors and the selection
-are the persistence view's own: `cursors`, `selection` and `window`, and their events, keep the
-timeline's. The analog row's scale takes an overlaid row's gestures and keys. A double click or
+or a Shift-drag on the plot, sets A where it began and B where it ended. A and B have the timeline's
+flags, which give their times from the anchor and how far apart they are, and Escape takes them away.
+After a tap places A, the plot says the next tap places B. These cursors are the persistence view's own: `cursors`,
+`selection` and `window`, and their events, keep the timeline's. The analog row's scale takes an
+overlaid row's gestures and keys. A double click or
 Enter fits it to the values the fold has met in the window, and a range set there folds again. The
 plot's accessible name names the table and gives the key's words as a fold starts and again as it
 ends, not each count between, and the keys.
@@ -2059,6 +2070,11 @@ of it lands on another group's within 6 pixels as it moves and within 24 when it
 is held. It says the group's alignment beside the pointer. Held at the plot's edge, or past it, it scrolls the
 window that way at a plot's width a second.
 
+A group that is held (`hold`, `clocks`) stretches instead: the place it's held at stays, and what is under
+the pointer goes with it. It lands on edges as before, on none nearer that place than half of the way to
+the pointer, as they say little of how far a clock is off. The stretch stops at a tenth either way. A line
+down the rows, and a dot on the strip, stand where it's held and where it was stretched from last.
+
 A channel's own move, by its grip, its keys or `shape`, lands on a whole number of its source's
 ticks, as Save writes it. In a merge, a slower recording's tick spans several of the axis's; a
 capture's channels, whose source ticks with the axis, take any tick. A group's alignment takes any
@@ -2066,7 +2082,7 @@ tick.
 
 An annotation on one channel is drawn moved with it. Decoders read the channels moved, as the plot
 draws them. Once the moves settle, as a grip is let go or its arrow key released, or as `shape`,
-`aligns` or `shaping` is set, the decode binds again in place where they changed, never during a
+`aligns`, `clocks` or `shaping` is set, the decode binds again in place where they changed, never during a
 drag: the shelf, the dialog and the decoders as set stay. An item's citation follows its channels'
 ticks, so an item selected on a moved channel goes, and the shelf says why. A persistence view
 refuses while any channel is moved or trimmed (above).
@@ -2159,7 +2175,7 @@ With `persistence`, the inset shows that persistence view in place of its annota
 shows it (above), and the annotation comes back once the attribute goes. The table's label, or its
 traces' channel names, takes the caption's place, and its key the roles' key's, while the
 annotation's text and its measure hide. The inset doesn't sweep, as the fold grows in the
-sweep's place. It has no readout, so no cursors. The left and right arrow keys
+sweep's place. It has no cursors. The left and right arrow keys
 move along the window, the up and down arrows or plus and minus zoom, and Home goes back to the
 window shown first, with each analog trace's whole range. The inset is then one Tab stop, a group
 named as a view's plot is, and a click on its plot opens nothing. Open, at the end of the line under

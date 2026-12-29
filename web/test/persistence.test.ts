@@ -1,12 +1,12 @@
-// Persistence views' rows, shade and words, the key's, the pointer readout's and the readout's under
-// the plot, the most pixels a fold counts and the pixel ratio its grid takes under that bound, and
-// where the anchor's rule goes, held to testdata/view/persistence.json's `rows`, `shade`, `words`,
-// `readout`, `limits` and `rule` rows, which the Rust view core's tests read too. The file's other
-// groups are format's and the view core's alone. Then the window a table shows at a fixed scale.
+// Persistence views' rows, shade and words, the key's and the pointer readout's, the most pixels a
+// fold counts and the pixel ratio its grid takes under that bound, and where the anchor's rule goes,
+// held to testdata/view/persistence.json's `rows`, `shade`, `words`, `limits` and `rule` rows, which
+// the Rust view core's tests read too. The file's other groups are format's and the view core's
+// alone. Then the window a table shows at a fixed scale.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { anchorRule, foldRatio, keyWords, PIXELS_AT_MOST, places, readingWords, readoutWords, rows, shade, unavailableWords, unreadableWords, windowAtScale } from "../src/persistence.ts";
+import { anchorRule, foldRatio, keyWords, PIXELS_AT_MOST, places, readingWords, rows, shade, unavailableWords, unreadableWords, windowAtScale } from "../src/persistence.ts";
 import { ratio, runTable } from "./tables.ts";
 
 const ONE = { num: 1, den: 1 };
@@ -21,7 +21,6 @@ runTable(
     unreadable_words: (a) => unreadableWords(a.name),
     unavailable_words: (a) => unavailableWords(a.name),
     reading_words: (a) => readingWords(a.from_anchor, ratio(a.timebase), a.step ? ratio(a.step) : ONE, a.count, a.folded),
-    readout_words: (a) => readoutWords(a.a, a.b, a.selection, ratio(a.timebase), a.step ? ratio(a.step) : ONE),
     pixels_at_most: () => PIXELS_AT_MOST,
     fold_ratio: (a) => {
       // A grid of `width` by `height` CSS pixels at a ratio: its columns and its rows.
@@ -30,7 +29,7 @@ runTable(
     },
     anchor_rule: (a) => anchorRule(a.window[0], a.window[1], a.left, a.right),
   },
-  ["rows", "shade", "words", "readout", "limits", "rule"],
+  ["rows", "shade", "words", "limits", "rule"],
 );
 
 test("a window at a fixed scale is centred on the anchor where around holds it, slid inside around where it doesn't, and around where around is shorter", () => {

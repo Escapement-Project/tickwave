@@ -19,7 +19,7 @@ export type { Annotation, Declared, RawAnnotation, Measure, Sidecar, StoredView 
 export type * from "./source.ts";
 export type { Cycles, CyclesAsk, PeriodStats } from "./readouts.ts";
 export { TickwaveInset, TickwaveRef, TickwaveView };
-export type { ChannelGroup, ChannelShape, Summary } from "./elements/view.ts";
+export type { ChannelGroup, ChannelShape, GroupClock, Summary } from "./elements/view.ts";
 
 registerLoader(tickwaveLoader);
 Object.assign(TickwaveView, { [SMALL]: smallRecording });

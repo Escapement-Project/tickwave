@@ -6,7 +6,7 @@
 // alignment. Nothing is resampled: every edge and sample keeps its tick, mapped.
 
 import type { Cycles, CyclesAsk } from "./readouts.ts";
-import { channelStart, cut, cyclesIn, firstAt, listedOnAxis, mapOf, mulDivFloor, placed, tickOf, type Channel, type DigitalChannel, type Edges, type Gap, type Overview, type Ratio, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "./source.ts";
+import { channelStart, cut, cyclesIn, firstAt, listedOnAxis, mapOf, mulDivFloor, placed, product, tickOf, type Channel, type DigitalChannel, type Edges, type Gap, type Overview, type Ratio, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "./source.ts";
 
 export interface MergeInput {
   readonly source: Source;
@@ -61,14 +61,6 @@ function quotient(a: Ratio, b: Ratio): Ratio {
   const [n, d] = [BigInt(a.num) * BigInt(b.den), BigInt(a.den) * BigInt(b.num)];
   const g = gcd(n, d);
   if (n / g > SAFE || d / g > SAFE) throw new RangeError(`${a.num}/${a.den} over ${b.num}/${b.den} has a term past 2^53`);
-  return { num: Number(n / g), den: Number(d / g) };
-}
-
-/** `a × b` in lowest terms, exactly. */
-function product(a: Ratio, b: Ratio): Ratio {
-  const [n, d] = [BigInt(a.num) * BigInt(b.num), BigInt(a.den) * BigInt(b.den)];
-  const g = gcd(n, d);
-  if (n / g > SAFE || d / g > SAFE) throw new RangeError(`${a.num}/${a.den} times ${b.num}/${b.den} has a term past 2^53`);
   return { num: Number(n / g), den: Number(d / g) };
 }
 

@@ -811,7 +811,7 @@ test("Save gives one file with the notes in it, as tickwave bundle writes it, on
   const saver = page.locator("#save");
   await expect(saver).toBeHidden();
   await noteAtA(page, "Since");
-  await expect(saver).toHaveAttribute("title", "Save the notes, the decoders and how it opens in demo-logic.tickwave");
+  await expect(saver).toHaveAttribute("title", "Save the notes, the decoders, the persistence views and how it opens in demo-logic.tickwave");
   await expect(page.locator("#name")).toHaveClass(/unsaved/);
   // The sidecar saved on its own leaves nothing to save; the file sent has it in it.
   const since = await downloadedSidecar(page);

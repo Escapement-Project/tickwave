@@ -8,6 +8,7 @@ use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::Window;
 use escapement_tickwave_egui::view::ChannelKind;
 use escapement_tickwave_egui::view::format::annotations::Persistence;
+use escapement_tickwave_present::persistence::renamed;
 
 use super::Capture;
 use super::off::WRITING;
@@ -268,7 +269,7 @@ impl Capture {
         let decoders = self.decoders_by_saved_name().decode;
         let decoder = |id: &str| decoders.iter().any(|d| d.id == id);
         (tables.iter())
-            .filter_map(|table| carry::named(table, channel, decoder))
+            .filter_map(|table| renamed(table, channel, decoder))
             .collect()
     }
 

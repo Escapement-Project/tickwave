@@ -518,8 +518,8 @@ scissors there trim every channel to A to B, and put it back when pressed again,
 selection" is gone. Move and Select are gone from the toolbar. While you trim one channel, the end you
 drag says what it keeps.
 
-In a persistence view too, a drag sets cursors A and B at its two ends. It selected a span of its own beside
-them.
+In a persistence view too, in both viewers, a drag sets cursors A and B at its two ends. It selected a span
+of its own beside them.
 
 Measure there, or M, lists what every channel does from A to B over the foot, so the rows keep their width.
 It has the figures of the Measure tab, which is gone, and those of the web viewer's list: how many rises a
@@ -581,12 +581,16 @@ channel's own row has. Chips narrow the list by kind, or errors by what they say
 it to what's on screen. What you select shows beside the list. What a UART or a memory read says is there
 as lines, or as one text.
 
-The native viewer sets up persistence views, where you had to write one in a sidecar. Press persistence
-at the foot, and every rise of the clock lies over the others. A sentence on the plot says what's laid over
-the others, and its dropdowns take another edge, another channel, or a kind of decoded item or note. Or
-right-click an edge, an item or a note, and choose Lay every … over the others. The view has rows of its
-own, the strip's window says which part of the recording it looks at, and Save puts it in with your notes.
-Persistence has gone from the end of the toolbar.
+Both viewers set up persistence views, where you had to write one in a sidecar. Press persistence at the
+foot, and every rise of the clock lies over the others. A sentence on the plot says what's laid over the
+others, and its dropdowns take another edge, another channel, or a kind of decoded item or note. Or
+right-click an edge, an item or a note, and choose Lay every … over the others; on a touch screen, a row's
+own sheet has it. The view has rows of its own, the strip's window says which part of the recording it looks
+at, and Save puts it in with your notes. Persistence has gone from the end of the native viewer's toolbar.
+
+On your own pages, a persistence view has its label over the plot, or else what is laid over itself, as
+"Every rise of SCL". While there is nothing to draw yet, the plot says why. Cursors A and B have the plot's
+flags in it, so its parts `readout` and `clear-button` are gone.
 
 For hosts of the egui renderer, `Lays` holds the persistence views that a reader sets up. `Graph::lays`
 draws the one that shows, `Shelf::lays` puts their entry at the foot, and `Lays::entry` offers one in a
@@ -774,6 +778,10 @@ On paper, an open view is its plot on white, laid out for the paper's width, fro
 page prints the recording's name and the stretch over it, and nothing else of the page. An inset has the
 colours the browser prints the page in. From a dark page the traces printed white on white, and the right
 of a wide plot was cut off.
+
+A persistence view prints the same way. Over its plot stand what it's of, how many occurrences it counts
+and what its shades stand for, and the Open page adds the part of the recording it looks at. If you
+print before its picture is there, the sheet says why. In an inset its shades take the paper's colours too.
 
 Once you trim a capture, both viewers say how much of it Save writes. Recording details say
 where in its capture a trimmed recording starts, as its own times start at 0.
@@ -964,6 +972,11 @@ clock channel of its own.
 
 `tickwave render` draws a recording with the sidecar beside it, as `tickwave open` shows it, and says
 so. It left the sidecar out unless you gave `--sidecar`.
+
+On the Open page, two captures whose clocks drift apart can be lined up at both ends. Line one up at an
+event that both have, press Hold it here, and drag it at another event: it stretches from where you held
+it, and says how far its clock is off. Save writes that into the recording, as `tickwave merge --stretch`
+does. On your own pages, a view's `clocks` and `hold(name)` do the same for a group of channels.
 
 `tickwave merge` and both viewers say how many decoders, overlays and persistence views of each
 recording a merge leaves out.

@@ -25,6 +25,7 @@ import type {
   ItemAt,
   ItemKey,
   Keeps,
+  LaidDecoder,
   LaneAnswer,
   ListAsk,
   ListPage,
@@ -359,6 +360,11 @@ export class Decoding {
 
   setNames(names: Readonly<Record<string, string>>): Promise<Analyses> {
     return call({ op: "names", key: this.key, names });
+  }
+
+  /** Each decoder with what it has found so far, for a persistence view to be taken at. */
+  laid(): Promise<readonly LaidDecoder[]> {
+    return call({ op: "laid", key: this.key });
   }
 
   fetched(): Promise<Fetched> {
