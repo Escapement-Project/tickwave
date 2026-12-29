@@ -60,7 +60,7 @@ mod tests {
     use escapement_tickwave_format::writer::{Finish, Writer};
 
     use super::*;
-    use crate::recording::read_footer;
+    use crate::input::read_footer;
 
     /// A recut whose last `consume` leaves bytes in the output: the finish's tail holds them, so
     /// the copy holds them once and reads back.

@@ -149,7 +149,7 @@ impl Described {
 
     fn of_sheet(sheet: &csv::Sheet) -> Self {
         Self {
-            channels: sheet.channels().collect(),
+            channels: offered(&sheet.recording()),
             skipped: sheet.skipped().to_vec(),
             notes: sheet.ended().map(ends_early).collect(),
             rate_missing: false,

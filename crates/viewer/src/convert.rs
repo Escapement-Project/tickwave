@@ -22,7 +22,7 @@ use crate::files::{CaptureFiles, Kind};
 use crate::source::{self, Item, Source};
 use crate::spool;
 
-/// How far a conversion has got, which the toolbar's line says, and the flag Cancel sets.
+/// How far a conversion has got, and the flag Cancel sets.
 pub struct Progress {
     ctx: egui::Context,
     stop: Arc<AtomicBool>,
@@ -56,7 +56,7 @@ impl Progress {
         self.stop.store(true, Ordering::Relaxed);
     }
 
-    /// What the toolbar's line says: the pass under way and, once it has taken items, how many of
+    /// What is said of it: the pass under way and, once it has taken items, how many of
     /// how many; "Starting" before the first pass.
     pub fn line(&self) -> String {
         let pass = self.pass.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -286,7 +286,7 @@ mod tests {
 
     use super::Progress;
 
-    /// The toolbar's line: "Starting", then each pass in the Open page's words, with how far it
+    /// "Starting", then each pass in the Open page's words, with how far it
     /// has got once it has taken items, counted afresh for each pass.
     #[test]
     fn the_line_says_each_pass_and_how_far_it_has_got() {

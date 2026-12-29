@@ -1,20 +1,27 @@
 //! A capture's errors, as the whole recording over the rows and a decoder's counted row mark them.
 
 use escapement_tickwave_present::decoding::{Common, Hit, Running, SearchFor};
+use std::time::{Duration, Instant};
 
 /// Where the errors found so far are, in axis ticks, in order. A decode that takes another's place,
 /// as a growing recording is read again, looks for them from the start, and so does one whose
 /// reader takes back that they expect some: past where it has come, the marks are those found
 /// before.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Errors {
+pub(crate) struct Errors {
     of: Option<Of>,
     pub all: Vec<i64>,
     /// Each lane's own.
     pub lanes: Vec<Vec<i64>>,
+    /// The analysis each of `lanes` is of.
+    names: Vec<String>,
     /// How far the recording has been looked through; None once it is, or where nothing looks.
     pub searched: Option<i64>,
     before: Option<Before>,
+    /// When the decoders were changed since, and how long what was drawn before goes on being
+    /// (`DecodeOptions::keeps_drawn`): none stands once the search has them all again or that is
+    /// over.
+    changed: Option<(Instant, Duration)>,
 }
 
 /// The run they are of, how many it had found, how far it had come, and what was expected then.
@@ -34,9 +41,41 @@ struct Before {
 }
 
 impl Errors {
+    /// The decoders are changed now: what was found stands for `most` at most.
+    pub(super) fn change(&mut self, most: Duration) {
+        self.changed = Some((Instant::now(), most));
+    }
+
+    /// Puts what was found where `r`, bound since, has the analyses it was found in: a lane's place
+    /// is another one's now where one before it went.
+    pub(super) fn move_to(&mut self, r: &Running) {
+        let mut was: Vec<(String, Vec<i64>)> =
+            (self.names.drain(..)).zip(self.lanes.drain(..)).collect();
+        for lane in &r.lanes {
+            let name = r.host.name(lane.id);
+            let at = was.iter().position(|(n, _)| n == name);
+            self.lanes
+                .push(at.map_or(vec![], |at| was.swap_remove(at).1));
+            self.names.push(name.to_owned());
+        }
+        self.sort_all();
+    }
+
+    fn sort_all(&mut self) {
+        self.all = self.lanes.concat();
+        self.all.sort_unstable();
+    }
+
     /// Takes in what `r`, run `run`, has found since.
     pub(super) fn take_in(&mut self, r: &Running, run: u64) {
-        let Some(e) = r.search(SearchFor::Errors) else {
+        let search = r.search(SearchFor::Errors);
+        if let Some((since, most)) = self.changed {
+            if since.elapsed() < most && search.is_none_or(|e| !e.over()) {
+                return;
+            }
+            *self = Self::default();
+        }
+        let Some(e) = search else {
             return;
         };
         let (count, mut through) = (e.count(), e.through());
@@ -73,9 +112,11 @@ impl Errors {
             }
             through = before.to;
         }
-        self.all = lanes.concat();
-        self.all.sort_unstable();
         self.lanes = lanes;
+        self.names = (r.lanes.iter())
+            .map(|l| r.host.name(l.id).to_owned())
+            .collect();
+        self.sort_all();
         self.of = Some(Of {
             run,
             count,

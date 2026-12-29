@@ -18,7 +18,7 @@ use tracing::info;
 use crate::TARGET;
 use crate::convert::{report_notes, report_rate, report_skipped};
 use crate::progress::Bars;
-use crate::recording::{is_recording, read_footer};
+use crate::recording::{footer_of, is_recording};
 use crate::words::quoted;
 
 /// A recording's bytes: its file, or those a capture was converted to.
@@ -128,6 +128,15 @@ pub fn open_at(path: &Path, level: i32) -> Result<(Data, u64, Footer)> {
     let len = bytes.len() as u64;
     let footer = Footer::parse(&bytes, len).with_context(|| reading(path))?;
     Ok((Data::Memory(Cursor::new(bytes)), len, footer))
+}
+
+/// The recording at `path`, open, its length, and its footer, read from its end. A capture there is
+/// refused with the command that converts it.
+pub fn read_footer(path: &Path) -> Result<(fs::File, u64, Footer)> {
+    needs_recording(path, READS_RECORDINGS)?;
+    let mut file = fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
+    let (len, footer) = footer_of(&mut file, path)?;
+    Ok((file, len, footer))
 }
 
 /// Why a command that has no better reason needs a recording.

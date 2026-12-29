@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_egui::view::format::header::Header;
-use escapement_tickwave_egui::view::format::mapping::Mapping;
+use escapement_tickwave_egui::view::format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_import::merge;
 
@@ -50,6 +50,8 @@ pub struct Input {
     /// Its ticks a second, and the ticks of it one tick of its finest source spans, once read.
     pub timebase: Ratio,
     pub step: Ratio,
+    /// How many times as long the merge has its ticks, where its clock doesn't run as the others' do.
+    pub stretch: Ratio,
 }
 
 impl Input {
@@ -72,6 +74,7 @@ impl Input {
             added: Vec::new(),
             timebase: Ratio::ONE,
             step: Ratio::ONE,
+            stretch: Ratio::ONE,
         }
     }
 
@@ -106,6 +109,14 @@ impl Input {
         Ok(loaded.sidecar?.map(|s| s.bundle_files(s.hand.clone())))
     }
 
+    /// What the merge does to it: its stretch, where it has one.
+    fn stretched(&self) -> merge::InputSettings {
+        merge::InputSettings {
+            stretch: stretch_setting(self.stretch),
+            ..merge::InputSettings::default()
+        }
+    }
+
     /// The recording read, its timebase and step taken from it.
     fn check(&mut self) -> Result<merge::Input, merge::Error> {
         let read = self.read()?;
@@ -117,6 +128,12 @@ impl Input {
         );
         Ok(read)
     }
+}
+
+/// A stretch as the merge's settings take it, None for one of none.
+pub fn stretch_setting(stretch: Ratio) -> Option<String> {
+    let (n, d) = (stretch.num(), stretch.den());
+    (n != d).then(|| format!("{n}/{d}"))
 }
 
 /// A recording's file name without .tickwave, in any case.
@@ -131,8 +148,8 @@ pub fn stem_of(name: &str) -> String {
 
 /// A channel of a merged recording: its name in the merge, the recording it came from, its name
 /// there, and whether it is derived from others; its source's ticks a second and the merged ticks
-/// one of them spans, None for a derived one or a merge that states no sources; and where its
-/// source's ticks lie in the recording it came from, None for a derived one.
+/// one of them spans before its recording is stretched, None for a derived one or a merge that states
+/// no sources; and where its source's ticks lie in the recording it came from, None for a derived one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Channel {
     pub name: String,
@@ -159,11 +176,11 @@ impl Merging {
     }
 }
 
-/// Each channel of the merge `header` describes, as it came from the recordings `read`: a stored
-/// channel's recording is the one whose run of sources holds its source, and each takes the next
-/// of that recording's channels, as the merge takes every channel of each in order; a derived
-/// one's is its first operand's.
-fn channels(read: &[merge::Input], header: &Header) -> Vec<Channel> {
+/// Each channel of the merge of `inputs` that `header` describes, as it came from the recordings
+/// `read`: a stored channel's recording is the one whose run of sources holds its source, and each
+/// takes the next of that recording's channels, as the merge takes every channel of each in order; a
+/// derived one's is its first operand's.
+fn channels(inputs: &[Input], read: &[merge::Input], header: &Header) -> Vec<Channel> {
     let firsts: Vec<usize> = (read.iter())
         .scan(0, |at, r| {
             let first = *at;
@@ -180,13 +197,19 @@ fn channels(read: &[merge::Input], header: &Header) -> Vec<Channel> {
         let mapping = read[input].mapping(stored[input]);
         stored[input] += 1;
         let s = c.source as usize;
+        // The merge states each source stretched.
+        let step = |m: Ratio| {
+            let stretch = inputs[input].stretch;
+            let back = Ratio::new(stretch.den(), stretch.num())?;
+            axis_ratio(back, m, Ratio::ONE)
+        };
         out.push(Channel {
             name: c.name.clone(),
             input,
             own: own.map_or_else(|| c.name.clone(), |o| o.name.clone()),
             derived: false,
             source: (header.sources.get(s))
-                .and_then(|source| Some((source.timebase, header.m(s)?))),
+                .and_then(|source| Some((source.timebase, step(header.m(s)?)?))),
             mapping,
         });
     }
@@ -220,6 +243,16 @@ pub struct Adding {
 }
 
 impl Adding {
+    /// `inputs` alone.
+    pub fn of(inputs: Vec<Input>) -> Self {
+        Self {
+            inputs,
+            recordings: Vec::new(),
+            capture: None,
+            items: Vec::new(),
+        }
+    }
+
     /// The merged recording's name, without .tickwave.
     pub fn name(&self) -> String {
         let added = (self.recordings.iter()).map(|(r, _)| stem_of(&self.items[*r].name));
@@ -281,6 +314,7 @@ pub fn add(
     let settings = merge::Settings {
         level: PREVIEW_LEVEL,
         stem: name.clone(),
+        inputs: inputs.iter().map(Input::stretched).collect(),
         ..merge::Settings::default()
     };
     let open = || inputs.iter().map(Input::read).collect();
@@ -296,7 +330,7 @@ pub fn add(
         name: format!("{name}.tickwave"),
         beside,
     }));
-    let channels = channels(&read, &merged.header);
+    let channels = channels(&inputs, &read, &merged.header);
     Ok((source, Merging { inputs, channels }))
 }
 
@@ -304,6 +338,7 @@ pub fn add(
 mod tests {
     use std::ops::Range;
 
+    use escapement_tickwave_egui::Clock;
     use escapement_tickwave_egui::view::shape::ChannelShape;
     use escapement_tickwave_egui::view::{Cache, Recording};
     use escapement_tickwave_format::encode::{Options, encode};
@@ -384,8 +419,10 @@ mod tests {
     /// A merge's trims reach the decode where Save cuts, at any merged tick: over rates that share
     /// a multiple, and rates whose multiple is past 2^53, which merge at the fastest one, a tick of
     /// the slower spanning part of a tick more than one of the merge's; and of each, recordings
-    /// whole, recordings trimmed and moved before, and a merge merged again. The ticks as the bars
-    /// have them aren't Save's for many, so the landing is what makes them so.
+    /// whole, recordings trimmed and moved before, and a merge merged again; and each with neither, the
+    /// one or the other stretched. The ticks as the bars have them aren't Save's for many, so the
+    /// landing is what makes them so. Of a recording whose ticks are made shorter, two can lie on one of
+    /// the merge's, which then says no more than that it's one of them.
     #[test]
     fn a_merges_trims_land_where_save_cuts() {
         let dir = tempfile::tempdir().unwrap();
@@ -441,17 +478,33 @@ mod tests {
             state ^= state >> 27;
             from + (state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 8) as i64 % (to - from)
         };
-        for (what, files, multiple) in cases {
+        let stretched = |n, d| Ratio::new(n, d).unwrap();
+        let stretches = [
+            [Ratio::ONE; 2],
+            [Ratio::ONE, stretched(101, 100)],
+            [stretched(9, 10), Ratio::ONE],
+        ];
+        for ((what, files, multiple), stretches) in
+            (cases.iter()).flat_map(|case| stretches.map(|s| (case, s)))
+        {
+            let what = format!("{what}, stretched {stretches:?}");
             let mut inputs = Vec::new();
             for (k, file) in files.iter().enumerate() {
-                let name = format!("{what} {k}.tickwave");
+                let name = format!("{k}.tickwave");
                 let path = dir.path().join(&name);
                 std::fs::write(&path, file).unwrap();
                 let input = Input::named(&name, stem_of(&name), Source::File(path), None, &inputs);
                 inputs.push(input);
             }
             let read: Vec<merge::Input> = inputs.iter_mut().map(|i| i.check().unwrap()).collect();
-            let file = merged(&inputs, &merge::Settings::default()).unwrap();
+            for (input, stretch) in inputs.iter_mut().zip(stretches) {
+                input.stretch = stretch;
+            }
+            let as_held = merge::Settings {
+                inputs: inputs.iter().map(Input::stretched).collect(),
+                ..merge::Settings::default()
+            };
+            let file = merged(&inputs, &as_held).unwrap();
             let open =
                 |file: Vec<u8>| Recording::open(Arc::new(file), Cache::new(1 << 24)).unwrap();
             let header = |file: &[u8]| {
@@ -459,14 +512,14 @@ mod tests {
                     .unwrap()
                     .header
             };
-            let channels = channels(&read, &header(&file));
+            let channels = channels(&inputs, &read, &header(&file));
             let preview = open(file);
             let tb = preview.timebase();
             let whole_multiple = inputs.iter().all(|i| {
                 let ticks = u128::from(tb.num()) * u128::from(i.timebase.den());
                 ticks % (u128::from(tb.den()) * u128::from(i.timebase.num())) == 0
             });
-            assert_eq!(whole_multiple, multiple, "{what}: the axis's rate");
+            assert_eq!(whole_multiple, *multiple, "{what}: the axis's rate");
             let n = preview.channels().len();
             let known: Vec<_> = (0..n)
                 .map(|c| preview.known(c).ok().map(|k| k.start()..k.end()))
@@ -478,7 +531,17 @@ mod tests {
                     inputs: inputs.clone(),
                     channels: channels.clone(),
                 };
-                Shaping::merging(merging, "m".into(), infos, known.clone(), &mappings, tb)
+                let mut list = Shaping::merging(merging, "m", infos, known.clone(), &mappings, tb);
+                let of = |g: usize| (0..n).filter(|&c| channels[c].input == g).collect();
+                list.shape
+                    .set_groups((0..2).map(|g| (g.to_string(), of(g))).collect());
+                list.set_clocks(infos, &vec![Ratio::ONE; n]);
+                for (g, stretch) in stretches.into_iter().enumerate() {
+                    let pins = vec![0];
+                    list.shape.set_clock(g, Some(Clock { stretch, pins }));
+                }
+                assert!(list.shape.is_read(), "{what}");
+                list
             };
             let (mut held, mut apart) = (0, 0);
             for _ in 0..60 {
@@ -504,7 +567,14 @@ mod tests {
                     .map(|c| c.shaping.kept.unwrap())
                     .map(|k| k.from..k.to)
                     .collect();
-                assert_eq!(trims(&list.as_saved()), kept, "{what}");
+                let shorter = stretches.iter().any(|s| s.num() < s.den());
+                for (saved, kept) in trims(&list.as_saved()).iter().zip(&kept) {
+                    let off = saved.start.abs_diff(kept.start) + saved.end.abs_diff(kept.end);
+                    assert!(
+                        off <= 2 * u64::from(shorter),
+                        "{what}: {saved:?} for {kept:?}"
+                    );
+                }
                 let as_drawn = trims(&list.shape.shaped());
                 apart += as_drawn.iter().zip(&kept).filter(|(a, b)| a != b).count();
                 held += n;

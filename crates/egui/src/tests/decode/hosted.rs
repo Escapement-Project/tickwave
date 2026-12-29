@@ -248,8 +248,8 @@ fn a_hosts_list_of_the_decoders_names_what_each_reads_and_opens_its_settings() {
     let settings = h.state().decode.settings().expect("bound");
     assert_eq!(settings.switch, "Use the recording's settings");
     assert!(!settings.can_switch, "the recording's already");
-    assert!(h.query_by_label("Save").is_none());
+    assert!(!crate::tests::form_open(&h));
     h.state_mut().settings = true;
     h.run_steps(3);
-    assert!(h.query_by_label("Save").is_some(), "SWD's dialog");
+    assert!(crate::tests::form_open(&h), "SWD's form");
 }

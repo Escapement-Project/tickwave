@@ -78,7 +78,7 @@ fn recording(dir: &tempfile::TempDir, wires: &[(&str, Vec<i64>)], length: i64) -
 /// The capture with a shelf as tall as this list wants.
 fn opened(path: PathBuf) -> Scene {
     let mut scene = Scene::open(path, None, SIZE);
-    scene.panel.shelf = Some(420.0);
+    scene.tall = Some(420.0);
     scene.until("the view", |s| s.viewer_answered() && !s.viewer_busy());
     scene
 }
@@ -896,12 +896,12 @@ fn a_recording_still_written_has_its_pairs_read_again() {
     let source = super::Source::File(recorder.path.clone());
     let mut scene = Scene {
         capture: Capture::open_or_follow(&ctx, source, None, dir.path()).unwrap(),
-        menus: Menus::default(),
-        panel: Size::default(),
+        over: Over::default(),
+        tall: None,
         ctx,
         size: SIZE,
     };
-    scene.panel.shelf = Some(420.0);
+    scene.tall = Some(420.0);
     scene.until("what there is of it", |s| s.length() == Some(2_000_000));
     scene.press(FOOT_ENTRY);
     until(&mut scene, "all 999");

@@ -235,7 +235,7 @@ export class Prober {
     const same = o === m || (o !== null && m !== null && (Object.keys(m) as (keyof PulseMark)[]).every((k) => o[k] === m[k]));
     if (!same) {
       this.#plot.pulseMark = m;
-      this.#plot.invalidate();
+      this.#plot.mark();
     }
     this.#plot.pointMarks = (r?.kind === "text" && r.points) || [];
     this.#show(r);

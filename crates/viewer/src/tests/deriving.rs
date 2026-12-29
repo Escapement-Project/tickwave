@@ -1,4 +1,4 @@
-//! A channel worked out from a capture's own, added in the form under the list: the capture is
+//! A channel worked out from a capture's own, added in the form that `+ Row` drops down: the capture is
 //! converted again and shown with it as it stood, its names, shape, window, notes and rows kept;
 //! what can't be worked out is said in the form; Remove takes one off; and Save writes what the
 //! command line writes.
@@ -12,7 +12,7 @@ use escapement_tickwave_format::times::Time;
 
 use super::converting::{data, settled};
 use super::saving::{problem, saved};
-use super::shaping::{focus_where, key, node, nodes};
+use super::shaping::{control, key, nodes, press_own, typing as typed};
 use super::*;
 use crate::testing::Gate;
 
@@ -28,27 +28,10 @@ fn shaped(to: &Path) -> (Context, App) {
     (ctx, app)
 }
 
-/// `pressed` on the control labelled `label`, the keyboard's focus taken there with Tab: the list's
-/// rows past its height take no click.
-fn keyed(app: &mut App, ctx: &Context, label: &str, pressed: egui::Key) {
-    focus_where(app, ctx, label, |l| l == label);
-    for events in [vec![key(pressed)], vec![]] {
-        frame(app, ctx, events, false, None).drop_without_applying_deltas();
-    }
-}
-
-/// `text` typed into the field labelled `label`, the keyboard's focus taken there with Tab and
-/// left there.
-fn typed(app: &mut App, ctx: &Context, label: &str, text: &str) {
-    focus_where(app, ctx, label, |l| l == label);
-    let all = egui::Event::Key {
-        key: egui::Key::A,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::COMMAND,
-    };
-    for events in [vec![all], vec![egui::Event::Text(text.into())]] {
+/// Enter in the field labelled `label`.
+fn enter(app: &mut App, ctx: &Context, label: &str) {
+    control(app, ctx, label);
+    for events in [vec![key(egui::Key::Enter)], vec![]] {
         frame(app, ctx, events, false, None).drop_without_applying_deltas();
     }
 }
@@ -63,12 +46,15 @@ fn list(app: &mut App) -> &mut crate::capture_list::Shaping {
         .unwrap()
 }
 
-/// The names of the channels in the view, a row each, as the reader sees them.
+/// The names of the channels taken, as the reader sees them, in the order of the rows.
 fn rows(app: &App) -> Vec<String> {
     let capture = app.tab.capture.as_ref().unwrap();
-    let names = capture.stage.shaping().unwrap().names();
+    let list = capture.stage.shaping().unwrap();
+    let typed = list.names();
+    let own = |c: usize| (capture.viewer()).recording(|r| r.channels()[c].name.clone());
     (capture.rows().into_iter())
-        .map(|c| (names.iter().find(|(n, _)| *n == c)).map_or("?".into(), |(_, n)| n.clone()))
+        .filter(|&c| list.taken(c) != Some(false))
+        .map(|c| (typed.iter().find(|(n, _)| *n == c)).map_or_else(|| own(c), |(_, n)| n.clone()))
         .collect()
 }
 
@@ -89,15 +75,19 @@ fn sensor(app: &mut App, ctx: &Context, name: &str) {
     ask(app, ctx, name, "VI");
 }
 
+/// The form for one, opened.
+fn form(app: &mut App, ctx: &Context) {
+    press(app, ctx, "+ Row");
+    press(app, ctx, "A channel worked out from others…");
+    for _ in 0..3 {
+        quiet(app, ctx);
+    }
+}
+
 fn ask(app: &mut App, ctx: &Context, name: &str, from: &str) {
-    keyed(
-        app,
-        ctx,
-        "Add a channel worked out from these",
-        egui::Key::Enter,
-    );
+    form(app, ctx);
     let first = focused(app, ctx);
-    assert_eq!(first.as_deref(), Some("What"), "the form's first control");
+    assert_eq!(first.as_deref(), Some("Its output"), "the form's focus");
     choose(app, ctx, "From", from);
     typed(app, ctx, "Its output", "100 mV");
     typed(app, ctx, "a reading of", "1 mA");
@@ -117,10 +107,16 @@ fn focused(app: &mut App, ctx: &Context) -> Option<String> {
 
 /// `option` chosen in the dropdown labelled `label`.
 fn choose(app: &mut App, ctx: &Context, label: &str, option: &str) {
-    keyed(app, ctx, label, egui::Key::Enter);
+    let of = |nodes: Vec<crate::testing::Node>| {
+        let named = nodes.into_iter().filter(|n| n.label == option);
+        named.map(|n| n.rect).collect::<Vec<_>>()
+    };
+    let before = of(nodes(app, ctx));
+    control(app, ctx, label);
+    let after = of(nodes(app, ctx));
     // Not a row's name, which can read as the option does.
-    let at = node(&nodes(app, ctx), option).rect.center();
-    click(app, ctx, at);
+    let new = after.iter().find(|at| !before.contains(at));
+    click(app, ctx, new.unwrap_or_else(|| panic!("{option}")).center());
     quiet(app, ctx);
 }
 
@@ -157,7 +153,7 @@ fn a_channel_added_joins_the_capture_as_it_stands() {
     assert_eq!(rows(&app), ["VDD", "VI", "digital_4_0"]);
 
     sensor(&mut app, &ctx, "I");
-    keyed(&mut app, &ctx, "Name", egui::Key::Enter);
+    enter(&mut app, &ctx, "Name");
     added(&mut app, &ctx);
     assert_eq!(rows(&app), ["VDD", "VI", "I", "digital_4_0"]);
     let capture = app.tab.capture.as_ref().unwrap();
@@ -165,27 +161,26 @@ fn a_channel_added_joins_the_capture_as_it_stands() {
     assert!(capture.carried().is_some(), "the note, read or not");
     let shape = &list(&mut app).shape;
     assert_eq!((shape.offset(vi), shape.keep(vi)), (1000, Some(keep)));
-    let nodes = run_until(&mut app, &ctx, SIZE, "the document", read);
+    run_until(&mut app, &ctx, SIZE, "the document", read);
     let document = app.tab.capture.as_ref().unwrap().document();
     assert_eq!(document.map(|d| d.notes()), Some(1), "the note");
-    let says = "from VI: 100 mV is 1 mA, 0 at 3 mV";
-    assert!(nodes.iter().any(|(l, _)| l == says), "{nodes:?}");
+    let of = |app: &mut App, from: &str| {
+        press_own(app, &ctx, "I");
+        let says = format!("from {from}: 100 mV is 1 mA, 0 at 3 mV");
+        let nodes = quiet(app, &ctx);
+        assert!(nodes.iter().any(|(l, _)| *l == says), "{nodes:?}");
+        press_own(app, &ctx, "I");
+    };
+    of(&mut app, "VI");
     typed(&mut app, &ctx, "Name for analog_1", "VSENSE");
-    let nodes = quiet(&mut app, &ctx);
-    let says = "from VSENSE: 100 mV is 1 mA, 0 at 3 mV";
-    assert!(nodes.iter().any(|(l, _)| l == says), "{nodes:?}");
+    of(&mut app, "VSENSE");
 
-    keyed(
-        &mut app,
-        &ctx,
-        "Add a channel worked out from these",
-        egui::Key::Enter,
-    );
+    form(&mut app, &ctx);
     choose(&mut app, &ctx, "What", "Power");
     choose(&mut app, &ctx, "Voltage", "VDD");
     choose(&mut app, &ctx, "Current", "I");
     typed(&mut app, &ctx, "Name", "P");
-    keyed(&mut app, &ctx, "Add", egui::Key::Enter);
+    press(&mut app, &ctx, "Add");
     added(&mut app, &ctx);
     assert_eq!(rows(&app), ["VDD", "P", "VSENSE", "I", "digital_4_0"]);
 
@@ -194,7 +189,7 @@ fn a_channel_added_joins_the_capture_as_it_stands() {
     let shape = &mut list(&mut app).shape;
     shape.set_offset(vi, 0);
     shape.set_keep(vi, None);
-    press(&mut app, &ctx, "Save session50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     let shown = app.tab.capture.as_ref().unwrap();
     let units: Vec<(String, String)> = (shown.viewer()).recording(|r| {
@@ -218,13 +213,13 @@ fn save_writes_what_adding_converted() {
     settled(&mut app, &ctx, "the conversion");
     for (name, from) in [("D", "analog_1"), ("I", "analog_1")] {
         ask(&mut app, &ctx, name, from);
-        keyed(&mut app, &ctx, "Name", egui::Key::Enter);
+        enter(&mut app, &ctx, "Name");
         added(&mut app, &ctx);
     }
     assert!(app.tab.capture.as_ref().unwrap().capture_changed());
     let gate = Gate::shut();
     crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
-    press(&mut app, &ctx, "Save session50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     assert_eq!(gate.reached.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
@@ -236,31 +231,32 @@ fn the_form_says_why_and_remove_takes_one_off() {
     let dir = tempfile::tempdir().unwrap();
     let (ctx, mut app) = shaped(&dir.path().join("x.tickwave"));
     sensor(&mut app, &ctx, "VDD");
-    keyed(&mut app, &ctx, "Add", egui::Key::Enter);
+    press(&mut app, &ctx, "Add");
     let nodes = quiet(&mut app, &ctx);
     let says = "VDD: there are two channels by this name";
     assert!(nodes.iter().any(|(l, _)| l == says), "{nodes:?}");
     assert!(app.tab.opening.is_none(), "nothing converted");
     typed(&mut app, &ctx, "Name", "I");
-    keyed(&mut app, &ctx, "Add", egui::Key::Enter);
+    press(&mut app, &ctx, "Add");
     added(&mut app, &ctx);
 
-    keyed(
-        &mut app,
-        &ctx,
-        "Add a channel worked out from these",
-        egui::Key::Enter,
-    );
+    form(&mut app, &ctx);
     choose(&mut app, &ctx, "What", "Power");
     choose(&mut app, &ctx, "Current", "I");
     typed(&mut app, &ctx, "Name", "P");
-    keyed(&mut app, &ctx, "Add", egui::Key::Enter);
+    press(&mut app, &ctx, "Add");
     added(&mut app, &ctx);
-    keyed(&mut app, &ctx, "Remove I", egui::Key::Enter);
+    let remove = |app: &mut App, name: &str| {
+        press_own(app, &ctx, name);
+        press(app, &ctx, &format!("Remove {name}"));
+    };
+    remove(&mut app, "I");
     let refused = "P is worked out from I: remove it first.";
     assert_eq!(problem(&app).as_deref(), Some(refused));
-    keyed(&mut app, &ctx, "Remove P", egui::Key::Enter);
-    keyed(&mut app, &ctx, "Remove I", egui::Key::Enter);
+    // Its sheet stays open, to say it beside.
+    press_own(&mut app, &ctx, "I");
+    remove(&mut app, "P");
+    remove(&mut app, "I");
     assert_eq!(problem(&app), None);
     assert_eq!(rows(&app), ["VDD", "VI", "digital_4_0"]);
 }
@@ -274,7 +270,7 @@ fn a_note_made_while_it_converts_stays() {
     let begin = |app: &mut App| {
         let gate = Gate::shut();
         crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
-        keyed(app, &ctx, "Name", egui::Key::Enter);
+        enter(app, &ctx, "Name");
         until(app, &ctx, "the conversion begun", |app| {
             app.tab.opening.is_some()
         });
@@ -282,6 +278,7 @@ fn a_note_made_while_it_converts_stays() {
     };
     sensor(&mut app, &ctx, "I");
     let gate = begin(&mut app);
+    comes(&mut app, &ctx, "Cancel");
     press(&mut app, &ctx, "Cancel");
     gate.open();
     assert!(app.tab.opening.is_none());
@@ -335,11 +332,11 @@ fn a_merge_takes_an_added_channel_as_the_list_has_it() {
     let (ctx, mut app) = shaped(&to);
     for name in ["I", "SPARE"] {
         sensor(&mut app, &ctx, name);
-        keyed(&mut app, &ctx, "Name", egui::Key::Enter);
+        enter(&mut app, &ctx, "Name");
         added(&mut app, &ctx);
     }
     typed(&mut app, &ctx, "Name for I", "AMPS");
-    keyed(&mut app, &ctx, "Take SPARE", egui::Key::Space);
+    press(&mut app, &ctx, "Take SPARE");
     let before = rows(&app);
     assert_eq!(before, ["VDD", "VI", "AMPS", "digital_4_0"]);
 
@@ -356,7 +353,7 @@ fn a_merge_takes_an_added_channel_as_the_list_has_it() {
     merged.sort();
     let all = ["AMPS", "SWCLK", "SWDIO", "VDD", "VI", "digital_4_0"];
     assert_eq!(merged, all);
-    press(&mut app, &ctx, "Save session50-cut+identify-swd.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     let header = Footer::parse_file(&std::fs::read(&to).unwrap())
         .unwrap()
@@ -364,14 +361,9 @@ fn a_merge_takes_an_added_channel_as_the_list_has_it() {
     let derived: Vec<&str> = header.derived.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(derived, ["AMPS"]);
 
-    press(&mut app, &ctx, "Shape again");
+    in_sheet(&mut app, &ctx, "Shape again");
     settled(&mut app, &ctx, "the merge again");
-    keyed(
-        &mut app,
-        &ctx,
-        "Remove identify-swd.tickwave",
-        egui::Key::Enter,
-    );
+    press(&mut app, &ctx, "Remove identify-swd.tickwave");
     settled(&mut app, &ctx, "the capture alone");
     assert_eq!(rows(&app), before);
 }

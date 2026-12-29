@@ -1,5 +1,5 @@
-//! What can't be done with a capture as it is, and why: the menus and the shelf show each of these
-//! off, with its reason.
+//! What can't be done with a capture as it is, and why: the sheet its name drops down and the
+//! shelf show each of these off, with its reason.
 
 use super::{Capture, Stage};
 use crate::annotation_edit::{Document, Editing, HELD, NOTHING_TO_SAVE};
@@ -21,12 +21,13 @@ const SET_A_AND_B: &str = "Set A and B first: drag along the time axis";
 const FROM_ITS_FILE: &str =
     "A stretch is saved from a recording's file: download this one, then open it";
 const NO_CHANNEL: &str = "Choose a channel to display first";
-const SAVING: &str = "It's being saved";
+pub const SAVING: &str = "It's being saved";
+pub const OPENING: &str = "Something is still opening";
 const IN_A_VIEW: &str = "Go back to the timeline first";
-const BY_ADDRESS: &str =
+pub const BY_ADDRESS: &str =
     "A recording opened by its address can't be merged: download it, then open the file";
 pub(super) const WRITING: &str = "Add the note you're writing first, or drop it";
-pub(super) const UNREAD: &str = "The notes are being read";
+pub const UNREAD: &str = "The notes are being read";
 const UNREADABLE: &str = "The notes couldn't be read: a new note says why";
 
 /// What the window offers to do with a capture.
@@ -44,6 +45,8 @@ pub enum Offer {
     NewNote,
     /// Save the notes elsewhere.
     CopyNotes,
+    /// Put what isn't saved back.
+    Discard,
     /// Save the stretch from A to B as a recording.
     Trim,
     /// Write it in another format.
@@ -75,7 +78,11 @@ impl Stage {
                 _ => None,
             },
             Stage::Followed(_) => match offer {
-                Offer::Annotate | Offer::NewNote | Offer::Picture | Offer::Cite => None,
+                Offer::Annotate
+                | Offer::NewNote
+                | Offer::Discard
+                | Offer::Picture
+                | Offer::Cite => None,
                 Offer::SetUp => Some(NO_SETUP),
                 Offer::OpenNotes => Some(UNFINISHED_SIDECAR),
                 Offer::Add
@@ -88,9 +95,11 @@ impl Stage {
             Stage::Shaped(list) if list.merged().is_some() => match offer {
                 Offer::Add | Offer::Picture => None,
                 Offer::SetUp => Some(NO_SETUP),
-                Offer::OpenNotes | Offer::Annotate | Offer::NewNote | Offer::CopyNotes => {
-                    Some(MERGE_UNEDITED)
-                }
+                Offer::OpenNotes
+                | Offer::Annotate
+                | Offer::NewNote
+                | Offer::CopyNotes
+                | Offer::Discard => Some(MERGE_UNEDITED),
                 Offer::Trim => Some(TRIM_FIRST),
                 Offer::Export | Offer::GoBack | Offer::Cite | Offer::Browse => Some(UNSAVED),
             },
@@ -99,7 +108,7 @@ impl Stage {
                     None
                 }
                 Offer::OpenNotes => Some(CAPTURE_SIDECAR),
-                Offer::CopyNotes => Some(HELD),
+                Offer::CopyNotes | Offer::Discard => Some(HELD),
                 Offer::Trim => Some(TRIM_FIRST),
                 Offer::Export | Offer::GoBack | Offer::Cite | Offer::Browse => Some(UNSAVED),
             },
@@ -121,11 +130,13 @@ impl Capture {
             Offer::Trim if matches!(self.source, Source::Url(_)) => Some(FROM_ITS_FILE),
             Offer::Trim if self.stretch().is_none() => Some(SET_A_AND_B),
             Offer::CopyNotes | Offer::Trim if self.unfinished() => Some(WRITING),
-            Offer::CopyNotes | Offer::Trim => match (notes, &self.annotating.editing) {
-                (Some(notes), _) => notes.occupied(),
-                (None, Editing::Failed(_)) => Some(UNREADABLE),
-                (None, _) => Some(UNREAD),
-            },
+            Offer::CopyNotes | Offer::Trim | Offer::Discard => {
+                match (notes, &self.annotating.editing) {
+                    (Some(notes), _) => notes.occupied(),
+                    (None, Editing::Failed(_)) => Some(UNREADABLE),
+                    (None, _) => Some(UNREAD),
+                }
+            }
             Offer::Export => self.rows.none().then_some(NO_CHANNEL),
             Offer::Picture => self.nothing_shown().then_some(NO_CHANNEL),
             Offer::GoBack => (self.unchanged() && self.before.is_none()).then_some(NOTHING_DIFFERS),

@@ -489,7 +489,7 @@ impl Drawing<'_> {
         }
         let k = b.found.analysis;
         let src = r.source(k, stretch);
-        let summaries = r.summaries_of(k).map(|s| (s.items(), r.summary_reach(k)));
+        let summaries = r.summaries_drawn(k).map(|(s, reach)| (s.items(), reach));
         draw(
             of(src.items, src.density, an.map)
                 .settled(src.settled)

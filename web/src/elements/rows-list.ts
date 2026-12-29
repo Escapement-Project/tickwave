@@ -707,7 +707,7 @@ export class RowsList {
     }
     if (taken.size === plot.readings.size && [...taken].every(([id, w]) => plot.readings.get(id) === w)) return;
     plot.readings = taken;
-    plot.invalidate();
+    plot.mark();
   }
 
   /** The widths readings take, by their text with every digit a 0: figures are tabular. */

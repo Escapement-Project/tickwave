@@ -45,7 +45,7 @@ function plot(window: [number, number], src: Source) {
     hit: () => ({ area: "row", row: 0 }),
     tickAt: (x: number) => x,
     markFits: () => ({ width: false, period: false }),
-    invalidate: () => {},
+    mark: () => {},
   };
   return p;
 }
@@ -170,7 +170,7 @@ function readings(channel: Channel, tile: Tile, per: number, ticks: number[]): (
     hit: () => ({ area: "row", row: 0 }),
     tickAt: (x: number) => x * per,
     markFits: () => ({ width: false, period: false }),
-    invalidate: () => {},
+    mark: () => {},
   };
   let shown: Probed | null = null;
   const probe = new Prober(p as never, () => ({ source: source({ now: true }), info }), (r) => (shown = r));

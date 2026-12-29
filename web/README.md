@@ -494,9 +494,10 @@ one, name the file `.png`. [Rendering a figure](../site/docs/render.md) has the 
   title and facts into the page](#the-title-and-the-facts), and an inset is nothing at all. You can
   put a link to the recording in a `<noscript>` beside it.
 - **On paper.** An open view prints its title and facts, and its plot on white, laid out for the width
-  of the paper. A closed one prints its title and facts alone. An inset prints as it stands, scaled to the
-  paper. If your page has a dark face of its own, give its light colours to `[data-face="day"]`, and a view
-  prints in those.
+  of the paper. Over a persistence view stand what it's of and how many occurrences its shades count. A
+  closed view prints its title and facts alone, and an inset prints as it stands, scaled to the paper. If
+  your page has a dark face of its own, give its light colours to `[data-face="day"]`, and a view prints in
+  those.
 - **Later on.** A page keeps the version whose address it names, so it goes on working as you left it.
   Before you move it to a newer one, read "What to change when you update" in the
   [changelog](../CHANGELOG.md).

@@ -1,4 +1,4 @@
-//! The rows and their order, the View menu, and the keys and the wheel over the plot.
+//! The rows and their order, what puts the view back, and the keys and the wheel over the plot.
 
 use super::*;
 
@@ -90,15 +90,14 @@ channels = ["DIO0", "I", "range"]
     );
 }
 
-/// Channels this version can't read are lanes, shown with the rest, and the Channels menu
-/// lists them apart.
+/// Channels this version can't read are lanes, shown with the rest.
 #[test]
-fn unavailable_channels_are_lanes_the_channels_menu_lists() {
+fn unavailable_channels_are_lanes() {
     let recording = PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../web/fixtures/unavailable.tickwave"
     ));
-    let mut capture = Scene::open(recording, None, egui::vec2(1000.0, 700.0));
+    let capture = Scene::open(recording, None, egui::vec2(1000.0, 700.0));
     let names = |capture: &Capture, of: &[usize]| -> Vec<String> {
         of.iter()
             .map(|&c| capture.channels[c].name.clone())
@@ -108,36 +107,12 @@ fn unavailable_channels_are_lanes_the_channels_menu_lists() {
         names(&capture, &capture.rows.lanes),
         ["V", "D", "E", "P", "Q"]
     );
-    let nodes = capture.whole(vec![]);
-    let (_, menu) = (nodes.iter())
-        .find(|(l, _)| l == "Channels")
-        .expect("the Channels menu");
-    capture.click(menu.center());
-    let nodes = capture.whole(vec![]);
-    let top = |label: &str| {
-        (nodes.iter())
-            .find(|(l, _)| l == label)
-            .map(|(_, r)| r.top())
-            .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
-    };
-    let from_top = [
-        "Digital lanes",
-        "D",
-        "Unavailable to this version",
-        "V",
-        "E",
-        "P",
-        "Q",
-    ];
-    let tops: Vec<f32> = from_top.iter().map(|l| top(l)).collect();
-    assert!(tops.is_sorted(), "{from_top:?} at {tops:?}");
 }
 
-/// The Channels menu lists a stored view's traces in its order, then those it hides by index,
-/// and its lanes the same way: energy viewed as P, DIO0, I and under_range, hiding V and
-/// range.
+/// The rows are in a stored view's order, and `+ Row` lists what it hides by index: energy viewed as P,
+/// DIO0, I and under_range, hiding V and range.
 #[test]
-fn the_channels_menu_lists_a_stored_views_order_then_the_channels_it_hides() {
+fn the_rows_are_in_a_stored_views_order_and_what_it_hides_is_under_add_row() {
     let dir = tempfile::tempdir().unwrap();
     let sidecar = dir.path().join("view.toml");
     fs::write(
@@ -169,57 +144,43 @@ channels = ["P", "DIO0", "I", "under_range"]
     );
     let nodes = capture.whole(vec![]);
     at(&nodes, "2 channels hidden");
-    capture.click(at(&nodes, "Channels").center());
+    capture.press("+ Row");
     let nodes = capture.whole(vec![]);
-    let from_top = [
-        "Analog and derived traces",
-        "P",
-        "I",
-        "V",
-        "Digital lanes",
-        "DIO0",
-        "under_range",
-        "range",
-    ];
-    let tops: Vec<f32> = from_top.iter().map(|l| at(&nodes, l).top()).collect();
-    assert!(tops.is_sorted(), "{from_top:?} at {tops:?}");
+    assert!(at(&nodes, "V, hidden now").top() < at(&nodes, "range, hidden now").top());
 }
 
-/// The line over the plot says how many channels are hidden, beside what it says of the decode
-/// record; once they show again it says nothing and keeps its row, so the plot stays where it is.
+/// Beside "+ Row" stands how many channels are hidden; the plot stays where it is as they come and
+/// go, as only the rows' own room changes.
 #[test]
-fn the_line_over_the_plot_counts_the_channels_hidden() {
+fn how_many_channels_are_hidden_stands_beside_a_new_row() {
     let mut capture = Scene::energy(egui::vec2(1000.0, 700.0));
     let said = |nodes: &[(String, egui::Rect)]| {
-        let mut said = nodes
-            .iter()
-            .map(|(l, _)| l)
-            .filter(|l| l.ends_with(" hidden"));
+        let mut said = nodes.iter().filter(|(l, _)| l.ends_with(" hidden"));
         said.next().cloned()
     };
-    // The plot's own top: the rows in it slide for a while after others come or go.
     let plot = |nodes: &[(String, egui::Rect)]| {
         let mut plots = nodes.iter().filter(|(l, _)| l.starts_with("Plot."));
         plots.next().expect("the plot").1.top()
     };
     let nodes = capture.whole(vec![]);
     assert_eq!(said(&nodes), None);
-    let (traces, lanes) = (capture.rows.traces.clone(), capture.rows.lanes.clone());
     capture.rows.lanes.remove(0);
     let one = capture.whole(vec![]);
-    assert_eq!(said(&one).as_deref(), Some("1 channel hidden"));
+    let (words, place) = said(&one).expect("how many");
+    assert_eq!(words, "1 channel hidden");
+    let row = *at(&one, "+ Row");
+    assert!(place.left() > row.right() && place.y_range().contains(row.center().y));
     let i = (capture.channels.iter())
         .position(|c| c.name == "I")
         .unwrap();
+    let hidden = capture.rows.traces.len();
     capture.rows.traces.retain(|t| t.channel == i);
     let more = capture.whole(vec![]);
-    let hidden = traces.len();
-    assert_eq!(said(&more), Some(format!("{hidden} channels hidden")));
-    (capture.rows.traces, capture.rows.lanes) = (traces, lanes);
-    let shown = capture.whole(vec![]);
-    assert_eq!(said(&shown), None);
-    assert!(plot(&more) > plot(&nodes), "the line has a row");
-    assert_eq!(plot(&shown), plot(&more), "the line keeps its row");
+    assert_eq!(
+        said(&more).map(|s| s.0),
+        Some(format!("{hidden} channels hidden"))
+    );
+    assert_eq!(plot(&more), plot(&nodes));
 }
 
 /// Home, with nothing in the graph focused, shows the whole capture and each trace's whole
@@ -249,7 +210,7 @@ fn home_fits_the_capture_unless_a_text_field_has_the_focus() {
             } else {
                 edit.surrender_focus();
             }
-            capture.show(ui, &palette, 0.0);
+            capture.show(ui, &palette, 0.0, true);
             capture.home(ui.ctx());
         })
         .drop_without_applying_deltas();
@@ -268,50 +229,6 @@ fn home_fits_the_capture_unless_a_text_field_has_the_focus() {
         ys.iter().all(|y| *y == Y::Whole),
         "each trace's whole range: {ys:?}"
     );
-}
-
-/// The View menu's items do what their keys do on the plot: Zoom in zooms the window by 1.6
-/// about its middle, and Fit the whole capture shows it whole, each trace at its whole range.
-#[test]
-fn the_view_menus_items_do_what_their_keys_do() {
-    let mut capture = Scene::energy(egui::vec2(1000.0, 700.0));
-    capture.view_item("Zoom in");
-    let Window::At(w) = capture.state.window.clone() else {
-        panic!("zoomed in: {:?}", capture.state.window);
-    };
-    let by = (1920000 - 480000) as f64 / (w.end - w.start) as f64;
-    assert!((by / 1.6 - 1.0).abs() < 1e-6, "in by {by}");
-    assert!(
-        (w.start + w.end - 480000 - 1920000).abs() <= 2,
-        "about the middle: {w:?}"
-    );
-    capture.rows.traces.iter_mut().for_each(|t| t.y = Y::Fit);
-    capture.view_item("Fit the whole capture");
-    assert_eq!(capture.state.window, ViewState::default().window);
-    assert!(capture.rows.traces.iter().all(|t| t.y == Y::Whole));
-}
-
-/// In the desktop face the app wears, the View menu's shortcuts draw their arrows in the font
-/// a button lays them out in; egui's own fonts don't.
-#[test]
-fn the_view_menus_shortcuts_draw_in_the_desktop_face() {
-    let drawn = |ctx: &egui::Context| {
-        ctx.run_ui(egui::RawInput::default(), |_| {})
-            .drop_without_applying_deltas();
-        let font = egui::TextStyle::Button.resolve(&ctx.global_style());
-        VIEW.iter().all(|&(_, key)| {
-            ctx.fonts_mut(|f| {
-                f.has_glyphs(
-                    &font,
-                    &escapement_tickwave_egui::keys::Press::Key(key).text(ctx),
-                )
-            })
-        })
-    };
-    let ctx = egui::Context::default();
-    assert!(!drawn(&ctx), "egui's own fonts draw ↑ and ↓");
-    escapement_tickwave_desktop::install(&ctx);
-    assert!(drawn(&ctx));
 }
 
 /// The value scales among the nodes a frame gave.
@@ -353,7 +270,7 @@ channels = ["I", "range", "under_range", "DIO0"]
                 ..Default::default()
             };
             ctx.run_ui(input, |ui| {
-                capture.show(ui, &palette, 0.0);
+                capture.show(ui, &palette, 0.0, true);
                 capture.home(ui.ctx());
                 escapement_tickwave_desktop::focus_ring(ui.ctx());
             })
@@ -413,63 +330,39 @@ channels = ["I", "range", "under_range", "DIO0"]
     }
 }
 
-/// File → Recording details shows the Open page's rows for the recording under the plot
-/// (testdata/view/facts.json holds them to site/facts.ts), and pressed again, hides them.
+/// The recording's name drops down what it is and pressed again puts it away, the first facts in
+/// sight and the rest, the Open page's rows (testdata/view/facts.json holds both to site/facts.ts),
+/// once asked for.
 #[test]
-fn the_recording_tab_shows_the_open_pages_rows_and_hides_them_again() {
-    let mut capture = Scene::open(
+fn the_name_drops_down_what_the_recording_is() {
+    let mut scene = Scene::open(
         fixture("identify-swd.tickwave"),
         None,
-        egui::vec2(1000.0, 600.0),
+        egui::vec2(1000.0, 800.0),
     );
-    let rows = |nodes: &[(String, egui::Rect)]| {
-        [
-            "identify-swd.tickwave",
-            "Length",
-            "523.583100\u{a0}ms",
-            "Size",
-            "4.6\u{a0}KiB",
-        ]
-        .iter()
-        .filter(|said| nodes.iter().any(|(l, _)| l == *said))
-        .count()
+    scene.quiet();
+    let shows = |scene: &mut Scene, said: &[&str]| {
+        let nodes = scene.whole(vec![]);
+        let has = |said: &&&str| nodes.iter().any(|(l, _)| l == **said);
+        said.iter().filter(has).count()
     };
-    assert_eq!(rows(&capture.whole(vec![])), 0, "closed at first");
-    capture.choose("View", "Recording");
-    let nodes = capture.whole(vec![]);
-    assert_eq!(rows(&nodes), 5, "{nodes:?}");
-    // Beside the plot, which keeps the rest of the window.
-    let plot = (nodes.iter())
-        .find(|(l, _)| l.starts_with("Plot."))
-        .unwrap()
-        .1;
-    assert!(at(&nodes, "Length").left() > plot.right(), "{nodes:?}");
-    capture.choose("View", "Recording");
-    assert_eq!(rows(&capture.whole(vec![])), 0, "closed again");
-}
-
-/// The details' figures are set in the figures font, their words in the body's.
-#[test]
-fn the_details_figures_are_in_figures() {
-    let ctx = egui::Context::default();
-    let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
-    let figures = |label| {
-        let mut font = None;
-        ctx.run_ui(egui::RawInput::default(), |ui| {
-            let job =
-                egui::WidgetText::from(super::super::panel::detail(label, "1\u{a0}ns", &palette))
-                    .into_layout_job(ui.style(), egui::FontSelection::Default, egui::Align::LEFT);
-            font = Some(job.sections[0].format.font_id.clone());
-        })
-        .drop_without_applying_deltas();
-        font == Some(palette.figures.clone())
+    let brief = ["Length", "523.583100\u{a0}ms", "Notes", "Resolution"];
+    let rest = ["Size", "4.6\u{a0}KiB", "Read by programs"];
+    assert_eq!(shows(&mut scene, &brief), 0, "shut at first");
+    let plot = |scene: &mut Scene| {
+        let nodes = scene.whole(vec![]);
+        nodes.into_iter().find(|(l, _)| l.starts_with("Plot."))
     };
-    for label in ["Length", "One tick", "Size", "Content id"] {
-        assert!(figures(label), "{label}");
-    }
-    for label in ["Recording", "Channels", "From", "Converted by"] {
-        assert!(!figures(label), "{label}");
-    }
+    let was = plot(&mut scene);
+    scene.press("identify-swd");
+    assert_eq!(shows(&mut scene, &brief), brief.len());
+    assert_eq!(shows(&mut scene, &rest), 0, "not asked for");
+    assert_eq!(plot(&mut scene), was, "it lies over the plot");
+    scene.press("All details");
+    scene.whole(vec![]);
+    assert_eq!(shows(&mut scene, &rest), rest.len());
+    scene.press("identify-swd");
+    assert_eq!(shows(&mut scene, &brief), 0, "away again");
 }
 
 /// The setting that keeps analog rows fitted fits every trace to the values in view, and keeps it so: Fit the
@@ -478,7 +371,7 @@ fn the_details_figures_are_in_figures() {
 /// until the reader moves it, and the wheel over a scale zooms its values again.
 #[test]
 fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
-    let mut capture = Scene::energy(egui::vec2(1000.0, 400.0));
+    let mut capture = Scene::energy(egui::vec2(1000.0, 358.0));
     // One trace, so the rows run past the window and the wheel has them to scroll.
     capture.rows.traces.truncate(1);
     capture.rows.traces[0].y = Y::Fixed {
@@ -492,7 +385,7 @@ fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
     };
     capture.heed(&settings);
     assert!(fitted(&capture), "{:?}", capture.rows.traces);
-    capture.view_item("Fit the whole capture");
+    capture.plot_key(egui::Key::Home);
     assert_eq!(capture.state.window, ViewState::default().window);
     assert!(fitted(&capture), "Fit the whole capture");
     capture.state.window = Window::At(480000..1920000);
@@ -576,7 +469,7 @@ fn an_overlaid_rows_menu_is_by_channel() {
 }
 
 /// A value scale the reader clicked has the focus, and Home shows its channel's whole range
-/// there: the toolbar's Home, drawn before the capture, leaves it the key.
+/// there: the whole recording's, beside the strip, leaves it the key.
 #[test]
 fn home_on_a_focused_value_scale_is_the_scales() {
     let mut capture = Scene::energy(egui::vec2(1000.0, 700.0));
@@ -601,7 +494,7 @@ fn home_on_a_focused_value_scale_is_the_scales() {
 /// leaves; over the plot it zooms time and moves no row.
 #[test]
 fn the_wheel_over_a_lanes_name_scrolls_the_rows_and_over_a_scale_or_the_plot_zooms() {
-    let size = egui::vec2(1000.0, 440.0);
+    let size = egui::vec2(1000.0, 352.0);
     let mut capture = Scene::energy(size);
     // One trace, so the first lane's name is in sight under its scale, the rows still running
     // past the window.

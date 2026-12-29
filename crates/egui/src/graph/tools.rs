@@ -213,8 +213,7 @@ impl Graph<'_> {
                 ..Tool::of(does, Mark::Scissors, "Save A to B as a recording…")
             });
         }
-        let last = memory.last_trim.as_ref().map(LastTrim::change);
-        let trimmed = last == Some(ShapeChange::TrimmedAll);
+        let trimmed = memory.last_trim.as_ref().is_some_and(LastTrim::to_stretch);
         let title = "Keep only A to B of every channel";
         Some(Tool {
             undoes: trimmed.then_some("Put back what each channel kept"),
@@ -370,7 +369,8 @@ impl Graph<'_> {
             let wide = widths.map(|w| w + BETWEEN).sum::<f32>() - BETWEEN;
             // Where the flags fill the lane, that mark stands left of it, in the names' column.
             let aside = || {
-                let left = across.min - CLEAR - wide;
+                let keeps = self.overview.as_ref().map_or(0.0, |o| o.keeps);
+                let left = across.min - keeps.max(CLEAR) - wide;
                 let room = form == Form::Alone && left >= overview::button_left(layout, 3);
                 room.then_some((left, layout.strip?.center().y))
             };
@@ -426,7 +426,7 @@ impl Graph<'_> {
     }
 
     /// Draws the cursors, `lit` the one the pointer is on or drags, and what stands beside their
-    /// flags.
+    /// flags. Under them, where groups are held.
     pub(super) fn paint_cursors(
         &self,
         ui: &Ui,
@@ -435,6 +435,7 @@ impl Graph<'_> {
         lit: Option<usize>,
         beside: &Beside,
     ) {
+        self.paint_pins(ui, frame.layout, view);
         let clock = (frame.facts.timebase, frame.facts.step);
         if let Some(cursors) = &self.cursors {
             let length = beside.shown.is_none();

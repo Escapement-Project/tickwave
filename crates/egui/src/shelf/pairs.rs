@@ -391,8 +391,8 @@ impl Pairs {
         let pressed =
             |i: &egui::InputState| i.pointer.latest_pos().filter(|_| i.pointer.any_click());
         let on = (ui.input(pressed)).filter(|at| at.x <= shown.plot.end);
-        let row = on.and_then(|at| shown.channels.iter().find(|(_, y)| y.contains(at.y)));
-        self.pointed = row.map(|(c, _)| *c).or(self.pointed);
+        let row = on.and_then(|at| shown.channel_at(at.y));
+        self.pointed = row.or(self.pointed);
     }
 
     /// Asks for the first wire's periods where nothing was asked yet.

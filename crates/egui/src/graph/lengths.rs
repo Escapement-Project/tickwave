@@ -68,7 +68,9 @@ pub(super) fn show(
     f: &draw::Frame<'_>,
 ) -> Option<Piece> {
     let (mut shut, mut taken, mut on) = (None, None, false);
-    for (&channel, &rect) in f.lanes.iter().zip(&f.layout.under) {
+    let whole = ui.clip_rect();
+    for (k, (&channel, &rect)) in f.lanes.iter().zip(&f.layout.under).enumerate() {
+        ui.set_clip_rect(f.layout.seen_of(Row::Under(k)).intersect(whole));
         if !rect.intersects(ui.clip_rect()) {
             continue;
         }
@@ -106,6 +108,7 @@ pub(super) fn show(
             read(&r, f, (rect, of), pointed, &pulse, viewer);
         }
     }
+    ui.set_clip_rect(whole);
     if !on {
         lengths.pointed = None;
     }

@@ -8,10 +8,10 @@ use super::converting::data;
 use super::shaping::{tick, type_into};
 use super::*;
 use crate::asked::READ;
-use crate::capture::panel::READ_BY;
+use crate::corner::about::READ_BY;
 
 /// The app of `ctx` listening in a folder of its own.
-fn listening(ctx: &Context, app: &mut App) -> (tempfile::TempDir, Places) {
+pub(super) fn listening(ctx: &Context, app: &mut App) -> (tempfile::TempDir, Places) {
     let dir = tempfile::tempdir().unwrap();
     // On Windows the last part of the path alone tells it from another test's.
     let name = dir.path().file_name().unwrap();
@@ -30,7 +30,7 @@ fn asked(app: &mut App, ctx: &Context, places: &Places) -> Found {
 }
 
 /// The one view in the one answer.
-fn seen(app: &mut App, ctx: &Context, places: &Places) -> Viewing {
+pub(super) fn seen(app: &mut App, ctx: &Context, places: &Places) -> Viewing {
     let mut found = asked(app, ctx, places);
     assert_eq!((found.replies.len(), found.silent.len()), (1, 0));
     let mut reply = found.replies.remove(0);
@@ -184,14 +184,22 @@ fn being_asked_changes_nothing() {
     assert_eq!(files(), on_disk);
 }
 
-/// The toolbar's mark and the details' row say a program has read the viewer, from when one first
-/// has. The mark has its room from the start, so no control moves as it comes.
+/// The eye beside the recording's name and the details' row say a program has read the viewer, from
+/// when one first has. The eye has its room from the start, so no control moves as it comes; pressed,
+/// it says so in a sheet, in place of the one that was open.
 #[test]
 fn the_reader_is_told_that_a_program_read_it() {
     let (_copies, ctx, mut app) = shown(false);
     let (_dir, places) = listening(&ctx, &mut app);
-    from_menu(&mut app, &ctx, "View", "Recording");
-    let before = quiet(&mut app, &ctx);
+    press(&mut app, &ctx, "identify-swd");
+    press(&mut app, &ctx, "All details");
+    // The sheet goes up as they unfold in it.
+    let mut before = quiet(&mut app, &ctx);
+    let still = (0..100).any(|_| {
+        let next = quiet(&mut app, &ctx);
+        std::mem::replace(&mut before, next.clone()) == next
+    });
+    assert!(still, "the sheet never lay still: {before:?}");
     let has = |nodes: &[(String, egui::Rect)], start: &str| {
         nodes.iter().any(|(l, _)| l.starts_with(start))
     };
@@ -204,14 +212,16 @@ fn the_reader_is_told_that_a_program_read_it() {
     let place = |nodes: &[(String, egui::Rect)], label: &str| {
         (nodes.iter().find(|(l, _)| l == label)).map(|(_, rect)| *rect)
     };
-    for label in ["File", "View", "Channels", "find"] {
+    for label in ["identify-swd", "Forward again", "All details", "find"] {
         assert!(place(&before, label).is_some(), "{label}");
         assert_eq!(place(&before, label), place(&after, label), "{label}");
     }
-    let mark = |nodes: &[(String, egui::Rect)]| {
-        (nodes.iter().find(|(l, _)| l.starts_with(READ))).map(|(_, rect)| rect.size())
-    };
-    assert_eq!(mark(&after).map(|s| s.x), Some(12.0));
+    let (said, eye) = after.iter().find(|(l, _)| l.starts_with(READ)).unwrap();
+    assert_eq!(eye.size(), egui::Vec2::splat(28.0));
+    click(&mut app, &ctx, eye.center());
+    let read = quiet(&mut app, &ctx);
+    assert!(has(&read, "Read by a program") && !has(&read, "All details"));
+    assert_eq!(read.iter().filter(|(l, _)| l == said).count(), 2);
 }
 
 /// Where the viewer can't listen, the details say so and why.
@@ -223,9 +233,9 @@ fn a_viewer_that_cant_listen_says_why() {
     std::fs::write(&file, "").unwrap();
     app.asking.start(&ctx, Places::only(&file)).unwrap();
     until(&mut app, &ctx, "refused", |app| {
-        app.asking.line().starts_with("They can't")
+        app.asking.read().line.starts_with("They can't")
     });
-    assert!(app.asking.line().contains(file.to_str().unwrap()));
+    assert!(app.asking.read().line.contains(file.to_str().unwrap()));
 }
 
 /// A capture not saved is told by the files it came from, with each channel's name as typed, its
@@ -238,7 +248,7 @@ fn a_capture_not_saved_is_told_by_its_files() {
     let (ctx, mut app) = super::carrying::shaped(&source, &to);
     let (_dir, places) = listening(&ctx, &mut app);
     type_into(&mut app, &ctx, "Name for analog_0", "supply");
-    press(&mut app, &ctx, "Time of analog_0");
+    super::shaping::press_own(&mut app, &ctx, "analog_0");
     type_into(&mut app, &ctx, "Move analog_0 by", "-40 ns");
     type_into(&mut app, &ctx, "Keep analog_0 from", "10 µs");
     edit(&mut app, &ctx, note(0, "here", (100, 200), &[]));
@@ -267,7 +277,7 @@ fn a_capture_not_saved_is_told_by_its_files() {
     );
     assert_eq!(shown.unsaved_notes, 1);
 
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     let shown = seen(&mut app, &ctx, &places);
     assert!(shown.recording.saved && shown.recording.made_of.is_empty());

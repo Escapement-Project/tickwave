@@ -293,9 +293,9 @@ impl<'a> Track<'a> {
         self
     }
 
-    /// The analysis's summary items (`Running::summaries_of`) and their reach
-    /// (`Running::summary_reach`): where the track draws density, its rows of summary kinds draw
-    /// these, where few enough meet the window (`summary_rows`).
+    /// The analysis's summary items and their reach (`Running::summaries_drawn`): where the track
+    /// draws density, its rows of summary kinds draw these, where few enough meet the window
+    /// (`summary_rows`).
     pub fn summaries(
         mut self,
         summaries: Option<(&'a std::collections::BTreeMap<Id, Item>, present::Reach)>,

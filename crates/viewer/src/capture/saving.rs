@@ -58,8 +58,8 @@ impl Saving {
 }
 
 impl Capture {
-    /// Whether the shaped capture or merge can be saved as the list stands; where it can't, the
-    /// row at the foot says why.
+    /// Whether the shaped capture or merge can be saved as the list stands; where it can't, why is
+    /// said.
     pub fn save_check(&mut self) -> bool {
         let Some(shaping) = self.stage.shaping_mut() else {
             return false;
@@ -71,23 +71,24 @@ impl Capture {
         match checked {
             Ok(()) => true,
             Err(why) => {
-                shaping.problem = Some(why);
+                shaping.cannot_save(why);
                 false
             }
         }
     }
 
-    /// Where Save offers to write: where it last wrote, else where the converted capture stands,
-    /// `<stem>.tickwave` beside the capture; a merge's, its recordings' stems joined by `+` beside
-    /// the first.
+    /// Where Save offers to write: where it last wrote, else beside the capture, or a merge's first
+    /// recording, by the name it's to have.
     pub fn save_destination(&self) -> PathBuf {
-        (self.stage.shaping())
-            .and_then(|s| s.last.clone())
-            .unwrap_or_else(|| self.path())
+        let at = self.path();
+        match self.stage.shaping() {
+            Some(shaping) => shaping.destination(at),
+            None => at,
+        }
     }
 
-    /// Saves the shaped capture or merge to `destination` on a worker; where the list can't be
-    /// saved, the row at the foot says why.
+    /// Saves the shaped capture or merge to `destination` on a worker, or says why the list can't be
+    /// saved.
     pub fn start_save(&mut self, ctx: &egui::Context, destination: PathBuf) {
         let Some(plan) = self.plan(destination) else {
             return;
@@ -148,7 +149,7 @@ impl Capture {
     }
 
     /// The recording a Save under way wrote, opened, and what the Save found, once it's done. Where
-    /// it wrote is where the next Save offers. One that failed says why in the row at the foot.
+    /// it wrote is where the next Save offers. One that failed says why.
     pub fn poll_save(&mut self) -> Option<(Capture, Written)> {
         let done = self.saving.as_ref()?.result.poll()?;
         let destination = self.saving.take()?.destination;
@@ -159,7 +160,7 @@ impl Capture {
         };
         match done.unwrap_or_else(stopped) {
             Ok(written) => {
-                shaping.last = Some(destination);
+                shaping.saved_to(destination);
                 Some(written)
             }
             Err(why) => {

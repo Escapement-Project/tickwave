@@ -1,7 +1,6 @@
 //! A capture converted as it opens: every capture fixture shows what the same conversion opened by
-//! its path shows, and has the CLI's content (testdata/import/converted.json); the toolbar says
-//! each pass and Cancel stops it, leaving what was shown and no spool; the refusals; the list and
-//! the bar.
+//! its path shows, and has the CLI's content (testdata/import/converted.json); each pass is
+//! said and Cancel stops it, leaving what was shown and no spool; the refusals; and the list.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,7 +14,7 @@ use super::*;
 use crate::testing::Gate;
 
 /// A conversion's progress nobody watches.
-struct Quiet;
+pub(super) struct Quiet;
 
 impl Progress for Quiet {
     fn start(&self, _: Pass<'_>, _: u64) -> Step {
@@ -299,10 +298,10 @@ fn a_zipped_capture_converts_as_its_files_would() {
     }
 }
 
-/// A conversion says each pass on the toolbar's line as it starts, a live region, with Cancel
-/// where Stop stands for an address, and the toolbar's controls stay where they were. Cancel puts
-/// it away: the recording shown before stays, the toolbar says nothing of it, and once its worker
-/// ends no spool file is left. A second conversion then runs as the first did.
+/// A conversion says each pass beside the recording's name as it starts, a live region, with Cancel
+/// where Stop stands for an address, and nothing else moves. Cancel puts it away: the recording shown
+/// before stays, nothing is said of it, and once its worker ends no spool file is left. A second
+/// conversion then runs as the first did.
 #[test]
 fn cancel_leaves_what_was_shown_and_no_spool() {
     let ctx = desktop_context();
@@ -315,22 +314,17 @@ fn cancel_leaves_what_was_shown_and_no_spool() {
     crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
     dropping(&mut app, &ctx, &[data().join("saleae/swd50-cut")]);
     let said = "Checking the export's edges";
-    let during = run_until(&mut app, &ctx, SIZE, "the first pass", |_| {
+    run_until(&mut app, &ctx, SIZE, "the first pass", |_| {
         gate.reached.load(std::sync::atomic::Ordering::Relaxed) > 0
     });
-    let during = if during.iter().any(|(l, _)| l == said) {
-        during
-    } else {
-        quiet(&mut app, &ctx)
-    };
+    let during = comes(&mut app, &ctx, said);
     let at = |nodes: &[(String, egui::Rect)], l: &str| {
         (nodes.iter())
             .find(|(s, _)| s == l)
             .unwrap_or_else(|| panic!("{l} in {nodes:?}"))
             .1
     };
-    at(&during, said);
-    for control in ["File", "View", "Channels"] {
+    for control in ["energy.tickwave", "Close energy.tickwave"] {
         assert_eq!(
             at(&during, control),
             at(&before, control),
@@ -441,10 +435,10 @@ fn what_cant_convert_says_why() {
     }
 }
 
-/// The list under the view says what the capture is and offers, an analog channel with no unit
-/// and what the reader left out among it, each a live region, and a row a channel with its
-/// place in the capture; a version 0 export offers its sample rate's field, a version 1 export
-/// doesn't. Take none takes none, and Take all, in its place, every one again.
+/// The lines under the rows say what the capture is and offers, an analog channel with no unit
+/// and what the reader left out among it, each a live region, and a channel has its fields at its
+/// row. The tick over them takes none, and then every one again. A version 0 export is asked its
+/// sample rate, in the sheet beside its name, a version 1 export isn't.
 #[test]
 fn the_list_describes_the_capture() {
     let ctx = desktop_context();
@@ -494,7 +488,6 @@ fn the_list_describes_the_capture() {
         "Name for A1",
         "Unit for A1",
         "Take D10",
-        "digital",
     ] {
         assert!(said(l), "{l}");
     }
@@ -514,16 +507,13 @@ fn the_list_describes_the_capture() {
         ticked
     };
     assert_eq!(taken(&mut app), [true; 4]);
-    let before = quiet(&mut app, &ctx);
-    let none = before.iter().find(|(l, _)| l == "Take none").unwrap().1;
-    press(&mut app, &ctx, "Take none");
+    press(&mut app, &ctx, "4 of 4 kept");
     assert_eq!(taken(&mut app), [false; 4]);
-    let after = quiet(&mut app, &ctx);
-    let all = after.iter().find(|(l, _)| l == "Take all").unwrap().1;
-    assert_eq!(all, none, "Take all stands where Take none was");
-    press(&mut app, &ctx, "Take all");
+    press(&mut app, &ctx, "0 of 4 kept");
     assert_eq!(taken(&mut app), [true; 4]);
-
+    press(&mut app, &ctx, "Take A1");
+    press(&mut app, &ctx, "3 of 4 kept");
+    assert_eq!(taken(&mut app), [true; 4], "some of them, then all");
     let dir = tempfile::tempdir().unwrap();
     let v0 = dir.path().join("identify-swd");
     v0_copy(&data().join("saleae/identify-swd"), &v0);
@@ -531,13 +521,26 @@ fn the_list_describes_the_capture() {
         let mut shown = super::app(None);
         dropping(&mut shown, &ctx, std::slice::from_ref(&export));
         let nodes = settled(&mut shown, &ctx, "the export");
+        let asked = nodes.iter().any(|(l, _)| l == "Give it…");
+        assert_eq!(asked, rate, "{export:?}: {nodes:?}");
+        press_name(&mut shown, &ctx);
+        let nodes = settled(&mut shown, &ctx, "its sheet");
         let field = nodes.iter().any(|(l, _)| l == "Sample rate");
         assert_eq!(field, rate, "{export:?}: {nodes:?}");
+        if !rate {
+            continue;
+        }
+        press_name(&mut shown, &ctx);
+        press(&mut shown, &ctx, "Give it…");
+        settled(&mut shown, &ctx, "its sheet, for the rate");
+        let nodes = super::shaping::nodes(&mut shown, &ctx);
+        let focused = nodes.iter().find(|n| n.focused).map(|n| &*n.label);
+        assert_eq!(focused, Some("Sample rate"));
     }
 }
 
-/// In the capture is as wide as its widest row, a channel's own name and its facts, so every
-/// row's Name field stands in one column.
+/// The channels' own names get as much room as the longest of them, so every row's field for a name
+/// stands in one column.
 #[test]
 fn every_rows_name_field_stands_in_one_column() {
     let ctx = desktop_context();
@@ -796,8 +799,8 @@ fn a_stored_capture_converts_from_its_place_in_the_zip() {
 
 /// Every capture testdata/import/described.json describes, dropped on the window, lists what
 /// import describes: a row a channel it offers, in its order, what it left out and why and what
-/// its notes say, in the page's words, and the sample rate's field only where the capture records
-/// no rate.
+/// its notes say, in the page's words, and it is asked for a sample rate only where the capture
+/// records none.
 #[test]
 fn every_capture_lists_what_import_describes() {
     let ctx = desktop_context();
@@ -841,7 +844,6 @@ fn every_capture_lists_what_import_describes() {
         let expect = &case["expect"];
         let mut rows: Vec<(f32, &str)> = (nodes.iter())
             .filter_map(|(l, r)| l.strip_prefix("Take ").map(|n| (r.top(), n)))
-            .filter(|(_, n)| *n != "none" && *n != "all")
             .collect();
         rows.sort_by(|a, b| a.0.total_cmp(&b.0));
         let rows: Vec<&str> = rows.into_iter().map(|(_, n)| n).collect();
@@ -863,12 +865,8 @@ fn every_capture_lists_what_import_describes() {
             crate::capture_words::beside_facts(&skipped, &notes),
             "{name}"
         );
-        let rate = nodes.iter().any(|(l, _)| l == "Sample rate");
-        assert_eq!(
-            rate,
-            expect["rateMissing"] == true,
-            "{name}: the rate's field"
-        );
+        let asked = nodes.iter().any(|(l, _)| l == "Give it…");
+        assert_eq!(asked, expect["rateMissing"] == true, "{name}: the rate");
     }
 }
 
@@ -890,7 +888,7 @@ fn the_window_flag_takes_a_span_from_before_0() {
 }
 
 /// `--persistence` names a table beside `--at`, and only with a capture; an open asked for one
-/// shows it, and one the sidecar lacks opens at the rows, the toolbar's line saying so.
+/// shows it, and one the sidecar lacks opens at the rows, which is said.
 #[test]
 fn the_persistence_flag_opens_showing_its_table_or_says_it_is_missing() {
     use clap::Parser as _;
@@ -950,7 +948,7 @@ fn the_persistence_flag_opens_showing_its_table_or_says_it_is_missing() {
 }
 
 /// A sidecar dropped over a capture showing a table reads over it: the table stays where the new
-/// sidecar declares it, and where it doesn't the rows show and the toolbar's line says why.
+/// sidecar declares it, and where it doesn't the rows show and why is said.
 #[test]
 fn a_sidecar_dropped_over_a_table_keeps_it_where_it_still_has_it() {
     let ctx = desktop_context();
@@ -995,7 +993,7 @@ fn a_sidecar_dropped_over_a_table_keeps_it_where_it_still_has_it() {
 }
 
 /// The foot's entry says what the view of the sidecar dropped is of, and its own word again once
-/// another without one takes that one's place. The menus stay where they were.
+/// another without one takes that one's place. The name stays where it was.
 #[test]
 fn the_foot_follows_the_sidecars_views() {
     let ctx = desktop_context();
@@ -1019,14 +1017,15 @@ fn the_foot_follows_the_sidecars_views() {
         sidecar("tabled.annotations.toml", tables),
     );
     let last = |nodes: &[(String, egui::Rect)]| {
-        (nodes.iter().find(|(l, _)| l == "Help"))
+        (nodes.iter().find(|(l, _)| l == "overlaid"))
             .map(|(_, r)| *r)
-            .expect("the menus' last")
+            .expect("the name")
     };
     let says = |nodes: &[(String, egui::Rect)], word: &str| nodes.iter().any(|(l, _)| l == word);
     let shown = Capture::open(&ctx, recording.clone(), Some(bare.clone())).unwrap();
     let mut app = app(Some(shown));
-    let nodes = run_until(&mut app, &ctx, SIZE, "drawn", |_| true);
+    (0..2).for_each(|_| drop(quiet(&mut app, &ctx)));
+    let nodes = quiet(&mut app, &ctx);
     let at = last(&nodes);
     assert!(says(&nodes, "persistence") && !says(&nodes, "EN changes"));
     for (dropped, word, not) in [
@@ -1037,7 +1036,8 @@ fn the_foot_follows_the_sidecars_views() {
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
             app.tab.opening.is_none()
         });
-        let nodes = run_until(&mut app, &ctx, SIZE, "drawn", |_| true);
+        (0..2).for_each(|_| drop(quiet(&mut app, &ctx)));
+        let nodes = quiet(&mut app, &ctx);
         assert!(says(&nodes, word) && !says(&nodes, not), "{word}");
         assert_eq!(last(&nodes), at);
     }

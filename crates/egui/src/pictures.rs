@@ -1,0 +1,137 @@
+//! Small traces beside a form's fields: each of one channel, over a stretch of the recording.
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use egui::{Id, Rect, Ui};
+use escapement_tickwave_view::Drawn;
+
+use crate::palette::Palette;
+use crate::small::{Look, Read};
+use crate::viewer::{Pending, PictureAsk, PictureOf, PictureRead, Viewer};
+
+/// The recording and the moves traces were read with (`Viewer::read_as`).
+type ReadAs = (u64, u64, Vec<(usize, i64)>);
+
+/// The traces of one form, which its host keeps while the form is open. The viewer's own thread
+/// reads them, all of a frame's in one go: one that isn't read yet has its room, and one whose
+/// stretch changed goes on drawing the one before.
+#[derive(Default)]
+pub struct Pictures {
+    of: Option<ReadAs>,
+    held: HashMap<Id, Picture>,
+    pending: Option<Pending<Vec<PictureRead>>>,
+    pass: u64,
+}
+
+impl std::fmt::Debug for Pictures {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pictures").finish_non_exhaustive()
+    }
+}
+
+struct Picture {
+    wants: PictureOf,
+    read: Option<Drawable>,
+    pass: u64,
+}
+
+struct Drawable {
+    of: PictureOf,
+    read: Read,
+    look: Option<Look>,
+    /// The least and greatest value over the stretch.
+    reach: Option<(f64, f64)>,
+}
+
+impl Pictures {
+    /// Draws what `channel` of `viewer` did over `stretch` in `rect`, as the trace `id` of the form.
+    /// An analog one reaches from its least value there to its greatest, which are returned.
+    pub fn draw(
+        &mut self,
+        ui: &Ui,
+        (id, rect): (Id, Rect),
+        viewer: &Viewer,
+        (channel, stretch): (usize, Range<i64>),
+        p: &Palette,
+    ) -> Option<(f64, f64)> {
+        self.begin(ui.ctx().cumulative_pass_nr(), viewer);
+        let columns = (rect.width() * ui.ctx().pixels_per_point()).round();
+        let wants = PictureOf {
+            channel,
+            stretch,
+            columns: columns.max(1.0) as u32,
+        };
+        let held = self.held.entry(id).or_insert_with(|| Picture {
+            wants: wants.clone(),
+            read: None,
+            pass: self.pass,
+        });
+        held.pass = self.pass;
+        held.read.take_if(|r| r.of.channel != channel);
+        if held.wants != wants {
+            held.wants = wants;
+        }
+        if held.missing() && self.pending.is_none() {
+            ui.ctx().request_repaint();
+        }
+        let drawn = held.read.as_mut()?;
+        if Look::takes(&mut drawn.look, ui, rect, (None, p)) {
+            drawn.read.drawn = None;
+        }
+        if let Some(look) = &drawn.look {
+            let clip = ui.clip_rect().intersect(rect);
+            let shapes = drawn
+                .read
+                .shapes(ui, rect, look, viewer.recording(|r| r.timebase()));
+            ui.painter().with_clip_rect(clip).extend(shapes);
+        }
+        drawn.reach
+    }
+
+    /// The first of a pass takes in what was read, and asks for what the pass before lacked.
+    fn begin(&mut self, pass: u64, viewer: &Viewer) {
+        if self.pass == pass {
+            return;
+        }
+        let last = std::mem::replace(&mut self.pass, pass);
+        self.held.retain(|_, held| held.pass == last);
+        let of = viewer.read_as();
+        if self.of.as_ref() != Some(&of) {
+            (self.of, self.pending) = (Some(of), None);
+            self.held.values_mut().for_each(|held| held.read = None);
+        }
+        if let Some(read) = self.pending.as_ref().and_then(Pending::poll) {
+            self.pending = None;
+            for (id, of, answer) in read.into_iter().flatten() {
+                let held = self.held.get_mut(&id);
+                let Some(held) = held.filter(|h| h.wants.channel == of.channel) else {
+                    continue;
+                };
+                let reach = match answer.as_ref().and_then(|a| a.channels.first()) {
+                    Some(Drawn::Analog { fit, .. }) => *fit,
+                    _ => None,
+                };
+                held.read = Some(Drawable {
+                    of,
+                    read: Read::of(answer),
+                    look: None,
+                    reach,
+                });
+            }
+        }
+        let missing = self.held.iter().filter(|(_, held)| held.missing());
+        let wants: Vec<_> = missing
+            .map(|(id, held)| (*id, held.wants.clone()))
+            .collect();
+        if !wants.is_empty() && self.pending.is_none() {
+            self.pending = Some(viewer.aside(PictureAsk(wants)));
+        }
+    }
+}
+
+impl Picture {
+    fn missing(&self) -> bool {
+        self.read.as_ref().is_none_or(|r| r.of != self.wants)
+    }
+}

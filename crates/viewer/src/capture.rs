@@ -1,6 +1,7 @@
 mod add_row;
 mod annotating;
-mod channels;
+mod beside;
+pub mod body;
 mod decoding;
 mod folding;
 mod followed;
@@ -12,20 +13,22 @@ mod measures;
 mod navigating;
 mod noted;
 mod off;
-pub mod panel;
 mod readout;
-mod right_click;
+pub mod right_click;
 mod rows;
 mod saving;
+pub mod sending;
 mod shelved;
 mod showing;
 mod stage;
+mod taking;
 mod writing;
 
 use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::SystemTime;
 
 use eframe::egui;
@@ -44,16 +47,18 @@ use escapement_tickwave_present::trail::Trail;
 use escapement_tickwave_render::{Ask, Unfold};
 
 use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
+use self::beside::Beside;
 use self::decoding::Decoding;
 use self::folding::Folding;
-pub use self::followed::{FOLLOWING, GROWING, QUIET, QUIET_SHORT};
-pub use self::left::AS_SAVED;
+pub use self::followed::QUIET;
 use self::left::Stored;
 use self::made::Again;
 use self::navigating::Navigating;
 #[cfg(test)]
-pub use self::off::{CAPTURE_SIDECAR, MERGE_UNEDITED, UNFINISHED, UNFINISHED_SIDECAR};
-pub use self::off::{NO_SETUP, Offer, Saves};
+pub use self::off::{
+    BY_ADDRESS, CAPTURE_SIDECAR, MERGE_UNEDITED, SAVING, UNFINISHED, UNFINISHED_SIDECAR,
+};
+pub use self::off::{NO_SETUP, OPENING, Offer, Saves, UNREAD};
 use self::right_click::RightClick;
 use self::rows::Rows;
 use self::saving::Saving;
@@ -69,6 +74,7 @@ use crate::explain::Failure;
 use crate::export_form;
 use crate::facts;
 use crate::figure::{Figure, Shows};
+use crate::folders::filename;
 use crate::keys;
 use crate::left::Left;
 use crate::look;
@@ -76,24 +82,15 @@ use crate::merge::{Input, Merging, stem_of};
 use crate::navigation::{self, OpenAt};
 use crate::picture::Picture;
 use crate::preferences::Held;
+use crate::said::{Listed, Said};
 use crate::settings::Settings;
-use crate::side::{MARGIN, Tab, Tabs};
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
 
-/// Seconds of input time an open, or the plot's data, may take before the toolbar says it is
+/// Seconds of input time an open, or the plot's data, may take before the window says it is
 /// still loading: the web's `STALL_MS`.
 pub const STALL: f64 = 5.0;
-/// The least of the rows that a panel under the plot leaves in sight.
-const ROWS_LEAST: f32 = 160.0;
-/// The View menu's entries that each do what a key of the plot does.
-pub const VIEW: [(&str, egui::Key); 3] = [
-    ("Fit the whole capture", egui::Key::Home),
-    ("Zoom in", egui::Key::ArrowUp),
-    ("Zoom out", egui::Key::ArrowDown),
-];
-/// The Fit entry's words while a persistence view shows: the web view's.
-const FIT_AROUND: &str = "Fit the window around each occurrence";
+pub const STILL_LOADING: &str = "Still loading after 5 s.";
 
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
@@ -113,16 +110,21 @@ pub struct Capture {
     /// The windows the plot has shown.
     trail: Trail,
     cursors: Cursors,
-    tabs: Tabs,
+    /// How tall what stands under the rows is, as last drawn, and the button there.
+    under_rows: f32,
+    adds_from: Option<egui::Response>,
+    /// Why no other recording can join this one now, and whether the reader asked for one, from a
+    /// folder where true.
+    joins_off: Option<&'static str>,
+    joins: Option<bool>,
+    corner: Option<Beside>,
+    /// How much of its lane's right end the window draws in.
+    lane_taken: f32,
     shelf: ShelfState,
     /// Where the rows scroll to as they are next drawn, and the row that comes into sight.
     scroll: Option<f32>,
     reveal: Option<Reveal>,
     revealed: Option<Revealed>,
-    /// The focus was in the panel as the last frame ended.
-    in_panel: bool,
-    /// The least height a panel under the plot leaves it, as last drawn.
-    keeps: f32,
     right_click: RightClick,
     timebase: Ratio,
     cursor_step: Ratio,
@@ -146,7 +148,7 @@ pub struct Capture {
     /// How the reader had it before `go_back` put it back as it was saved.
     before: Option<Left>,
     length: i64,
-    /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
+    /// Home, pressed for the plot with the focus elsewhere, which the graph takes as it next draws.
     pub press: Option<egui::Key>,
     pub picture: Picture,
     /// The export's form, while it is open.
@@ -157,8 +159,8 @@ pub struct Capture {
     fitted: bool,
     /// What the wheel does over the plot (`heed`).
     wheel: Wheel,
-    /// The recording's details, a label and a value a row, worked out as it opened.
-    details: Vec<(String, String)>,
+    /// What it is, as it opened, and as it has grown since.
+    described: facts::Described,
     /// What the graph drew last, for the timing log: the window, each trace's value range and
     /// where the plot lies.
     #[cfg(feature = "figures")]
@@ -193,8 +195,6 @@ impl Opened {
 
 /// What `Capture::show` drew.
 struct Drawn {
-    /// The graph, where there is one.
-    plot: Option<egui::Response>,
     shown: Shown,
     /// What takes the focus from the shelf.
     focus: egui::Id,
@@ -210,7 +210,7 @@ fn figures_of(shown: &Shown, rect: egui::Rect) -> String {
         let _ = write!(out, " {lo}..{hi}");
     }
     // The strip and the axis are over the first row.
-    let top = rect.top() + shown.rows.first().map_or(0.0, |(_, row)| row.min);
+    let top = rect.top() + shown.rows.first().map_or(0.0, |(_, row)| row.at.min);
     let (p, foot) = (&shown.plot, rect.bottom());
     let _ = write!(out, " ; {} {} {top} {foot}", p.start, p.end);
     out
@@ -411,7 +411,7 @@ impl Capture {
 
         let (tables, recipe, decode_problem) = viewer.recording(decoders_of);
         let name = opened.source.name();
-        let details = viewer.recording(|r| facts::rows(&facts::describe(r, &name, opened.size)));
+        let described = viewer.recording(|r| facts::describe(r, &name, opened.size));
         let (length, timebase, cursor_step, steps) = viewer.recording(|r| {
             let timebase = r.timebase();
             let steps = (0..r.channels().len())
@@ -435,13 +435,16 @@ impl Capture {
             state,
             trail: Trail::default(),
             cursors: Cursors::default(),
-            tabs: Tabs::default(),
+            under_rows: add_row::TALL,
+            adds_from: None,
+            joins_off: None,
+            joins: None,
+            corner: None,
+            lane_taken: 0.0,
             shelf: ShelfState::default(),
             scroll: None,
             reveal: None,
             revealed: None,
-            in_panel: false,
-            keeps: ROWS_LEAST,
             right_click: RightClick::default(),
             timebase,
             cursor_step,
@@ -463,7 +466,7 @@ impl Capture {
             last_trim: None,
             fitted: false,
             wheel: Wheel::Zooms,
-            details,
+            described,
             #[cfg(feature = "figures")]
             drawn: String::new(),
         };
@@ -550,6 +553,7 @@ impl Capture {
                     aliases,
                     &tables,
                 );
+                self.folding.stand(None);
             }
             Some(Landed::Saved {
                 sidecar,
@@ -603,6 +607,8 @@ impl Capture {
         }
         let text = annotations::recipe_text(&recipe.to_tables());
         self.decoding.recipe = recipe;
+        // It was of the tables that these take the place of.
+        self.decoding.problem = None;
         self.write_recipe(ctx, text);
     }
 
@@ -689,13 +695,6 @@ impl Capture {
         })
     }
 
-    /// The document's save state, where it says anything: "Changes not saved" and the like.
-    #[cfg(test)]
-    pub fn save_state(&self) -> Option<String> {
-        let state = self.annotating.editing.document()?.state();
-        (!state.is_empty()).then_some(state)
-    }
-
     /// Where the recording stands among the files: its file's path, or its name in its zip's
     /// folder; an address's name alone. Its sidecar goes beside it.
     pub fn path(&self) -> PathBuf {
@@ -718,9 +717,9 @@ impl Capture {
     /// What it was opened as: a file's name, a capture's before it's converted, or a merge's.
     pub fn name(&self) -> String {
         let shaping = self.stage.shaping();
-        match shaping.map(|shaping| (shaping.first(), &shaping.recording)) {
+        match shaping.map(|shaping| (shaping.first(), shaping)) {
             Some((Some(first), _)) => first.name.clone(),
-            Some((None, recording)) => recording.clone(),
+            Some((None, merging)) => merging.recording(),
             None => self.source.name(),
         }
     }
@@ -866,32 +865,61 @@ impl Capture {
         }
     }
 
-    /// The status at the foot where no problem shows: what the navigation is under way with, else
-    /// where a copy of the notes went, or their save state while there are changes not saved, why
-    /// the decoders' change didn't go into the sidecar, or, by the list of notes, where they were
-    /// saved; what Save stored of how the recording opens, while it stands so; else what reading the
-    /// annotations left out, or what a conversion found.
-    pub fn status_line(&self) -> Option<String> {
-        let notes = self.annotating.editing.document().and_then(|d| {
-            let says = d.changed() || d.unwritten().is_some() || self.lists_notes();
-            let state = Some(d.state()).filter(|state| says && !state.is_empty());
-            let opens = d.opens_so().filter(|_| !self.opens_otherwise());
-            d.notice().map(str::to_owned).or(opens).or(state)
-        });
-        (self.navigating.status())
-            .or_else(|| self.unread())
-            .or(notes)
-            .or_else(|| self.navigating.left_out_line())
-            .or_else(|| self.found())
+    /// What there is to say of it at input time `now`, what comes first of it first: what went
+    /// wrong, what is under way, where a copy of the notes went, why the decoders' change didn't go
+    /// into the sidecar, that nothing more is written of a recording, and what a conversion found.
+    pub fn says(&self, now: f64) -> Vec<Said> {
+        let notes = self.annotating.editing.document();
+        let under_way = [
+            self.save_line(),
+            (self.stalled(now)).then(|| STILL_LOADING.to_owned()),
+            self.navigating.status(),
+            self.unread(),
+        ];
+        let copied = notes.and_then(Document::notice).map(str::to_owned);
+        let unwritten = notes.and_then(Document::unwritten).map(str::to_owned);
+        let quiet = self.following_says().filter(|&says| says == QUIET);
+        (self.failure().map(Said::Problem).into_iter())
+            .chain(under_way.into_iter().flatten().map(Said::UnderWay))
+            .chain(copied.map(Said::Notice))
+            .chain(unwritten.map(Said::Problem))
+            .chain(quiet.map(|says| Said::Notice(says.into())))
+            .chain(self.found().map(Said::Notice))
+            .collect()
+    }
+
+    /// What the last Save wrote, and how the recording opens since, while nothing has changed.
+    pub fn saved(&self) -> Option<String> {
+        if self.unsaved() {
+            return None;
+        }
+        let notes = self.annotating.editing.document();
+        let written = matches!(self.stage, Stage::Saved(_));
+        (notes.and_then(|d| d.last_saved(!self.opens_otherwise())))
+            .or_else(|| written.then(|| format!("Saved {}", self.name())))
+    }
+
+    /// Where Save puts the notes, the decoders and how it opens, after those words.
+    pub fn saves_to(&self) -> String {
+        match (self.annotating.own_sidecar(), self.source.file()) {
+            (Some((sidecar, true)), Some(recording))
+                if sidecar.path.parent() == recording.parent() =>
+            {
+                format!("to {}, beside the recording", filename(&sidecar.path))
+            }
+            (Some((sidecar, true)), _) => format!("to {}", filename(&sidecar.path)),
+            (Some((sidecar, false)), _) => format!("as {}", filename(&sidecar.path)),
+            (None, Some(recording)) => format!("in {}", filename(recording)),
+            (None, None) => format!("as {}", self.name()),
+        }
     }
 
     /// What a conversion or a merge found.
     fn found(&self) -> Option<String> {
         match &self.stage {
             Stage::Recording | Stage::Followed(_) => None,
-            // The list says it itself.
-            Stage::Shaped(_) if self.tabs.open == Some(Tab::Channels) => None,
-            Stage::Shaped(shaping) => shaping.found(),
+            // It's said under the rows.
+            Stage::Shaped(_) => None,
             Stage::Saved(saved) => saved.found(),
         }
     }
@@ -913,37 +941,13 @@ impl Capture {
         (waits && reads).then(|| "Reading the sidecar…".to_owned())
     }
 
-    /// The View menu's entries that press a key of the plot, each with its words.
-    pub fn view_entries(&self) -> [(&'static str, egui::Key); 3] {
-        VIEW.map(|(words, key)| match (key, self.folding.shown()) {
-            (egui::Key::Home, Some(_)) => (FIT_AROUND, key),
-            _ => (words, key),
-        })
-    }
-
-    /// The notes have changes that a Save of their own writes: a capture's go into the recording
-    /// its own Save writes.
-    pub fn notes_changed(&self) -> bool {
-        let changed = |d: &Document| d.changed() && !d.held();
-        (self.annotating.editing.document()).is_some_and(changed)
-    }
-
-    /// Whether the notes' changes can be put back now.
-    pub fn discards(&self) -> bool {
-        self.notes_changed()
-            && self
-                .annotating
-                .editing
-                .document()
-                .is_some_and(Document::idle)
-    }
-
-    /// Asks whether to put the notes and the decoders back as they were last saved.
+    /// Asks whether to put the notes, the decoders and the persistence views back as they were last
+    /// saved.
     pub fn ask_discard(&mut self) {
         self.leave_form(Then::Discard);
     }
 
-    /// Has the notes read, where nothing has: the File menu, which saves them elsewhere.
+    /// Has the notes read, where nothing has: for what saves them elsewhere, or adds to them.
     pub fn read_notes(&mut self, ctx: &egui::Context) {
         if self.off(Offer::Annotate).is_none() && matches!(self.annotating.editing, Editing::Idle) {
             self.open_document(ctx);
@@ -993,10 +997,9 @@ impl Capture {
         self.stage.shaping().map(Shaping::table_fields)
     }
 
-    /// Shapes the merge this recording previews, as `merging` merged it: the list a head row a
-    /// recording, the graph a head band a recording, the rows grouped by recording, and the
-    /// list's `fields` as they were. Reads where each channel's data lies, so it belongs off the
-    /// frame.
+    /// Shapes the merge this recording previews, as `merging` merged it: the graph has a band a
+    /// recording over its rows, and the list its `fields` as they were. Reads where each channel's
+    /// data lies, so it belongs off the frame.
     pub fn start_merging(&mut self, merging: Merging, fields: Option<TableFields>) {
         let index = |name: &str| self.channels.iter().position(|c| c.name == name);
         let groups: Vec<(String, Vec<usize>)> = (merging.inputs.iter().enumerate())
@@ -1013,19 +1016,39 @@ impl Capture {
         self.order_first(groups.iter().flat_map(|(_, cs)| cs.clone()).collect());
         let mut shaping = Shaping::merging(
             merging,
-            self.source.name(),
+            &self.source.name(),
             &self.channels,
             self.spans(),
             &self.mappings(),
             self.timebase,
         );
         shaping.shape.set_groups(groups);
-        shaping.shape.set_steps(self.steps.clone());
-        self.stage = Stage::Shaped(Box::new(shaping));
-        self.tabs.show(Tab::Channels);
+        shaping.set_clocks(&self.channels, &self.steps);
+        self.shape(shaping);
         if let Some(fields) = fields {
             self.restore_fields(fields);
         }
+    }
+
+    /// Has the rows be `shaping`'s table.
+    fn shape(&mut self, mut shaping: Shaping) {
+        shaping.edges = self.edges();
+        for c in (0..self.channels.len()).filter(|&c| !shaping.holds(c)) {
+            self.rows.set(c, false);
+        }
+        self.stage = Stage::Shaped(Box::new(shaping));
+    }
+
+    /// How many edges each digital channel has, which its index counts.
+    fn edges(&self) -> Vec<Option<u64>> {
+        let digital = |c: &ChannelInfo| c.kind == ChannelKind::Digital;
+        let going = AtomicBool::new(false);
+        let count = |r: &Recording, c| r.edge_count(c, 0, r.length(), &going).ok();
+        let each = self.channels.iter().enumerate();
+        (self.viewer).recording(|r| {
+            each.map(|(c, of)| count(r, c).filter(|_| digital(of)))
+                .collect()
+        })
     }
 
     /// Puts the rows of `first` first in a recording just opened, whose traces' scales are as they start.
@@ -1036,24 +1059,10 @@ impl Capture {
         self.rows = Rows::new(&self.channels, order, &shown, self.rows.scale);
     }
 
-    /// `fields`, kept from another list, on this one: each channel shown as its row is taken.
+    /// `fields`, kept from another list, on this one.
     pub fn restore_fields(&mut self, fields: TableFields) {
-        let Some(shaping) = self.stage.shaping_mut() else {
-            return;
-        };
-        for (channel, taken) in shaping.restore_fields(&fields) {
-            self.rows.set(channel, taken);
-        }
-        self.show_derived();
-    }
-
-    /// A merge's derived channels shown while both their operands' rows are taken, as the Open page
-    /// shows them, and any with a row of its own while that is taken.
-    fn show_derived(&mut self) {
-        for channel in 0..self.channels.len() {
-            if matches!(self.channels[channel].kind, ChannelKind::Derived { .. }) {
-                self.rows.set(channel, self.saves(channel));
-            }
+        if let Some(shaping) = self.stage.shaping_mut() {
+            shaping.restore_fields(&fields);
         }
     }
 
@@ -1082,8 +1091,7 @@ impl Capture {
         let shaping = Shaping::new(first, &self.channels, spans, self.timebase, begin_s);
         // One worked out from others stands under the first of them, as in the list.
         self.order_first(shaping.order());
-        self.stage = Stage::Shaped(Box::new(shaping));
-        self.tabs.show(Tab::Channels);
+        self.shape(shaping);
     }
 
     /// `op` applied to the annotation document, once it is read: false while it isn't, or while a
@@ -1130,22 +1138,26 @@ impl Capture {
         })
     }
 
-    /// Stands as `shown` does, the same capture this was converted again from to add a channel:
-    /// its list and shape, the rows' order, heights and scales, the window and the cursors.
+    /// Stands as `shown` does, the same capture this was converted again from to add a channel, or the
+    /// same merge made again: its list and shape, the rows' order, heights and scales, the window and
+    /// the cursors.
     pub fn take_over(&mut self, ctx: &egui::Context, shown: &mut Capture) {
-        let (Some(shaping), Some(was)) = (self.stage.shaping_mut(), shown.stage.shaping()) else {
+        let (Some(shaping), Some(was)) = (self.stage.shaping_mut(), shown.stage.shaping_mut())
+        else {
             return;
         };
-        let taken = shaping.take_over(was);
+        shaping.take_over(was);
+        let listed = shaping.order();
         let now = |c: usize| {
             let name = &shown.channels.get(c)?.name;
             self.channels.iter().position(|i| i.name == *name)
         };
-        let rest = (0..self.channels.len()).filter(|c| !taken.iter().any(|(t, _)| t == c));
-        let order = taken.iter().map(|&(c, _)| c).chain(rest).collect();
-        let shows: Vec<usize> = (taken.iter())
-            .filter_map(|&(c, taken)| taken.then_some(c))
-            .collect();
+        // One added shows, and one that the reader hid stays hidden.
+        let hidden: Vec<usize> = (shown.hidden().into_iter()).filter_map(now).collect();
+        let shows = listed.iter().copied().filter(|c| !hidden.contains(c));
+        let shows: Vec<usize> = shows.collect();
+        let rest = (0..self.channels.len()).filter(|c| !listed.contains(c));
+        let order = listed.iter().copied().chain(rest).collect();
         let mut rows = Rows::new(&self.channels, order, &shows, self.rows.scale);
         for was in &shown.rows.traces {
             let trace = (rows.traces.iter_mut()).find(|t| Some(t.channel) == now(was.channel));
@@ -1160,6 +1172,7 @@ impl Capture {
         self.state.heights = heights;
         self.rows = rows;
         self.cursors = std::mem::take(&mut shown.cursors);
+        self.trail = std::mem::take(&mut shown.trail);
         self.carry_view(shown);
         self.carry_views(shown);
         let was = &mut shown.annotating;
@@ -1229,18 +1242,17 @@ impl Capture {
         }
     }
 
-    /// Has the panel and the shelf as `shown` was left with them, its decoders opened, and the
+    /// Has the shelf as `shown` was left with it, its decoders opened, and the
     /// errors expected that were there, as it gives this capture its place.
     pub fn carry_view(&mut self, shown: &Capture) {
-        self.tabs = shown.tabs;
         self.shelf.carry(&shown.shelf);
         self.decoding.open(shown.decoding.opened().to_vec());
         self.decoding.expect(shown.decoding.expected().to_vec());
     }
 
-    /// The recording's title, or its file's name where it has none: the details' first row.
+    /// The recording's title, or its file's name where it has none.
     pub fn title(&self) -> &str {
-        (self.details.first()).map_or("", |(_, title)| title.as_str())
+        self.described.called()
     }
 
     /// Does as the reader has it in the settings, which are of every recording: before each frame that
@@ -1340,9 +1352,20 @@ impl Capture {
         self.annotating.refuse(&mut opened.annotating)
     }
 
-    /// The box of the sidecar's problems, where it has any, until closed.
-    pub fn sidecar_problems(&mut self, ui: &mut egui::Ui) {
-        self.annotating.show_problems(ui);
+    /// The sidecar's problems, where it has any, until they are put away.
+    pub fn sidecar_problems(&self) -> Option<Listed<'_>> {
+        let problems = self.annotating.problems.as_ref().filter(|p| p.shown)?;
+        Some(Listed {
+            lead: problems.lead,
+            lines: &problems.lines,
+            at: problems.path.display().to_string(),
+        })
+    }
+
+    pub fn put_problems_away(&mut self) {
+        if let Some(problems) = &mut self.annotating.problems {
+            problems.shown = false;
+        }
     }
 
     #[cfg(test)]
@@ -1367,7 +1390,7 @@ impl Capture {
         (self.decoding.decode.as_mut()).is_some_and(|(_, state)| state.take_module_asked())
     }
 
-    /// Says in the decoder dialog what came of the module named `file`.
+    /// Has the decoders' sheet say what came of the module named `file`.
     pub fn module_loaded(&mut self, file: &str, gave: Result<Vec<String>, String>) {
         if let Some((_, state)) = &mut self.decoding.decode {
             state.module_loaded(file, gave);
@@ -1403,9 +1426,12 @@ impl Capture {
     }
 
     /// Draws the rows in `ui`, as though it reached `covered` points further down, where the shelf
-    /// lies over them: they stand where they stood as that comes and goes.
-    fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, covered: f32) -> Drawn {
+    /// lies over them: they stand where they stood as that comes and goes. The fields of what is shaped
+    /// take changes while `idle`.
+    fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, covered: f32, idle: bool) -> Drawn {
         self.watch_busy(ui.ctx());
+        self.shaping_sheets(ui.ctx(), palette, idle);
+        self.decoders_sheet(ui.ctx(), palette, idle);
         if let Some(shaping) = self.stage.shaping() {
             self.decoding
                 .take_shape(ui.ctx(), shaping, self.channels.len());
@@ -1415,19 +1441,16 @@ impl Capture {
         if self.nothing_shown() {
             self.cursors.poll();
             let window = (self.state.window).resolve(Some(&(0..self.length)), None);
-            let across = ui.available_rect_before_wrap().x_range();
+            let at = ui.available_rect_before_wrap();
+            let across = at.x_range();
+            self.corner.get_or_insert_with(|| Beside::alone(at));
             return Drawn {
-                plot: None,
                 shown: Shown::new(window, across.min..across.max),
                 focus: self.no_rows(ui, palette),
             };
         }
         let folded = self.folding.shown().is_some();
-        let whole = ui.available_height();
-        let hidden = if folded { 0 } else { self.hidden().len() };
-        self.decoding.record_line(ui, palette, hidden);
         let view = ui.available_height().max(0.0);
-        let around = whole - ui.available_height() + 2.0 * MARGIN;
         let ground = ui.painter().add(egui::Shape::Noop);
         // The graph takes the wheel over its plot for time, unless the reader has it scroll the rows;
         // over the names column it does that (`scroll_rows`), and so does the scrollbar.
@@ -1439,28 +1462,30 @@ impl Capture {
         if let Some(offset) = self.scroll.take() {
             area = area.vertical_scroll_offset(offset);
         }
-        let adds = if folded { 0.0 } else { add_row::TALL };
+        let adds = if folded { 0.0 } else { self.under_rows };
         let height = (view + covered - adds).max(0.0);
         let plot = area.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let response = self.graph(ui, palette, (height, around + adds), press);
-            if !folded {
-                let line = egui::vec2(ui.available_width(), add_row::TALL);
-                let layout = egui::Layout::left_to_right(egui::Align::Center);
-                ui.allocate_ui_with_layout(line, layout, |ui| self.add_row(ui, palette));
+            let (response, shown) = self.graph(ui, palette, height, press);
+            if let Some(shown) = &shown {
+                self.fields_at_rows(ui, palette, (&response, shown), idle);
             }
-            response
+            if !folded {
+                self.under_rows(ui, palette, idle);
+            }
+            (response, shown)
         });
         let (response, shown) = plot.inner;
         let mut drawn = response.rect;
         if let Some(shown) = &shown {
-            let foot = plot.inner_rect.bottom();
-            // A persistence view's ends at its plot.
-            let foot = if folded {
-                shown.ground.bottom().min(foot)
-            } else {
-                foot
+            // A persistence view's ends at its plot, and what is said of a capture that is shaped lies
+            // under its rows, from side to side.
+            let foot = match (folded, self.stage.shaping()) {
+                (true, _) => shown.ground.bottom(),
+                (false, Some(_)) => drawn.bottom(),
+                (false, None) => f32::INFINITY,
             };
+            let foot = foot.min(plot.inner_rect.bottom());
             let at = shown.ground.with_max_y(foot);
             ui.painter().set(ground, look::sheet(palette, at));
             self.covered(
@@ -1483,27 +1508,31 @@ impl Capture {
         Drawn {
             focus: response.id,
             shown: shown.unwrap_or_else(|| Shown::new(window(), across.min..across.max)),
-            plot: Some(response),
         }
     }
 
-    /// The graph, `height` tall, with `around` points round it that aren't its own, and what it drew.
+    /// The graph, `height` tall, and what it drew.
     fn graph(
         &mut self,
         ui: &mut egui::Ui,
         palette: &Palette,
-        (height, around): (f32, f32),
+        height: f32,
         press: Option<egui::Key>,
     ) -> (egui::Response, Option<Shown>) {
+        let away = self.rows.take_out(&self.left_out());
+        let table = self.takes();
+        let wider = (self.stage.shaping()).map_or(0.0, |shaping| shaping.wider(ui, palette));
         let mut overview = Overview::default();
         overview.leads = self.trail.leads();
         overview.says = self.end_says();
         overview.listed = self.shelf.marks();
+        overview.keeps = self.lane_taken;
         let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
         let names: Vec<(usize, &str)> = typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
         let has_trace = !self.rows.traces.is_empty();
         let written = self.annotating.writing.as_ref().map(Writing::plotted);
         let (tools, cuts) = (self.tools(), std::mem::take(&mut self.right_click.cuts));
+        let (order, kept) = self.rows.drawn();
         let mut graph = Graph::traces(
             &self.viewer,
             &mut self.state,
@@ -1511,8 +1540,9 @@ impl Capture {
             &mut self.rows.traces,
         )
         .lanes(&self.rows.lanes)
-        .order(&self.rows.order)
+        .order(&order)
         .names_column(true)
+        .kept(kept)
         .overview(overview)
         .cursors(&mut self.cursors)
         .press(press)
@@ -1527,6 +1557,12 @@ impl Capture {
         .grips(!self.picture.next())
         .follow_zoomed(false);
         if let Some(shaping) = self.stage.shaping_mut() {
+            // Each channel's own row, whatever its recording lays over another.
+            graph = graph.overlays(Some(&[]));
+            if let Some((taken, says)) = &table {
+                let taking = shaping.taking(ui.ctx(), taken, says);
+                graph = graph.taking(taking).gutter(taking::NAMES + wider);
+            }
             graph = graph.shaping(&mut shaping.shape).names(&names);
         }
         graph = graph.lanes_fill(height).reaches(height);
@@ -1544,17 +1580,24 @@ impl Capture {
             }
         }
         graph = graph.writing(written);
-        self.keeps = around + graph.round_rows(ui.ctx()) + ROWS_LEAST;
         let response = if let Some((decode, state)) = &mut self.decoding.decode {
             ui.add(graph.decoded(decode, state).shelved())
         } else {
             ui.add(graph)
         };
+        self.rows.put_back(away);
         self.right_clicked(&response);
-        let shown = Graph::shown(&response);
+        let shown = self.drew_graph(ui, &response);
+        (response, shown)
+    }
+
+    /// Follows the graph just drawn: what it shows, and what the reader did on it.
+    fn drew_graph(&mut self, ui: &mut egui::Ui, response: &egui::Response) -> Option<Shown> {
+        let shown = Graph::shown(response);
         self.folding.folded = shown.as_ref().and_then(|s| s.persistence.clone());
         self.last_trim = shown.as_ref().and_then(|s| s.last_trim);
         if let Some(shown) = &shown {
+            self.lies_beside(ui.ctx(), shown);
             scroll_rows(ui, shown);
             self.drew(ui.ctx(), shown);
             #[cfg(feature = "figures")]
@@ -1562,7 +1605,7 @@ impl Capture {
                 self.drawn = figures_of(shown, response.rect);
             }
         }
-        (response, shown)
+        shown
     }
 
     /// Follows what the reader did on the graph `shown` drew.
@@ -1603,10 +1646,16 @@ impl Capture {
         let shows = match self.folding.lays.table() {
             Some(table) => Shows::Persistence(Box::new(table.clone())),
             None => {
-                let names = self.stage.shaping().map(Shaping::names).unwrap_or_default();
+                let shaping = self.stage.shaping();
+                let names = shaping.map(Shaping::names).unwrap_or_default();
+                let away = self.left_out();
+                let (drawn, _) = self.rows.drawn();
+                let shows = |c: &usize| self.rows.shows(*c) && !away.contains(c);
+                let drawn = drawn.into_iter().filter(shows);
                 let heights = shown.rows.iter();
-                let heights = heights.filter_map(|(c, y)| Some(((*c)?, f64::from(y.span()))));
-                let ask = Ask::new(shown.window.clone(), self.rows.shown().collect())
+                let heights = heights.filter_map(|(c, y)| Some(((*c)?, f64::from(y.at.span()))));
+                let ask = Ask::new(shown.window.clone(), drawn.collect())
+                    .overlays(shaping.map(|_| Vec::new()))
                     .unfold(Unfold::Only(self.decoding.opened().to_vec()))
                     .as_window()
                     .cursors(self.cursors.ticks())

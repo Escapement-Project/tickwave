@@ -124,10 +124,4 @@ impl Navigating {
         }
         self.target.as_ref().map(|_| READING.into())
     }
-
-    /// "3 left out of the annotations", once the catalog is read and it left any out.
-    pub(super) fn left_out_line(&self) -> Option<String> {
-        let n = self.navigation.left_out().len();
-        (n > 0).then(|| navigation::left_out_words(n))
-    }
 }

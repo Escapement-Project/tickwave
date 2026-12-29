@@ -225,7 +225,7 @@ pub(crate) mod tests {
     use clap::Parser;
 
     use super::*;
-    use crate::recording::read_footer;
+    use crate::input::read_footer;
     use crate::tests::rewritten;
     use crate::verify::verify_file;
     use crate::{Cli, Command};

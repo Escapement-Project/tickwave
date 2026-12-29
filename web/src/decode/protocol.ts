@@ -359,8 +359,9 @@ export type DecodePush =
   | { push: "failed"; key: string; name: string; message: string; again: boolean }
   /** Every read `failed` told of with `again` has landed since, or is wanted no more. */
   | { push: "recovered"; key: string }
-  /** Fold `key`'s image as it grows, at most every 100 ms and once when it can go no further: its
-   * grid's pixels shaded, transferred, null for a grid of none; and where it stands. */
+  /** Fold `key`'s image as it grows, at most every 100 ms and once when it can go no further: each
+   * trace's pixels of the grid shaded, one trace under the other in the table's order, transferred,
+   * null for a grid of none; and where it stands. */
   | ({ push: "persisted"; key: string; bitmap: ImageBitmap | null } & PersistState);
 
 /** An analysis's answer as the worker posts it: an item that was in the answer posted before it is

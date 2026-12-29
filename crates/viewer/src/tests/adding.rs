@@ -2,8 +2,8 @@
 //! does. The preview is `tickwave merge`'s recording with every channel of each (merged.json),
 //! with no annotations; each recording is named in the merge as the page names it; a capture
 //! converts whole first; Cancel leaves what was shown and no spool; what can't be added says why,
-//! leaving what was shown. Add sits on the toolbar after Open's controls, off where nothing can
-//! take another, and Edit is off on a merge being made, saying why.
+//! leaving what was shown. Add stands in what `+ Row` lists, off where nothing can take another,
+//! and what edits notes is off on a merge being made, saying why.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -16,7 +16,9 @@ use escapement_tickwave_format::model::{
 use serde_json::Value;
 
 use super::converting::{data, settled};
+use super::shaping::node;
 use super::*;
+use crate::capture::{BY_ADDRESS, SAVING};
 use crate::testing::Gate;
 
 /// The app showing the recording at `path`, settled.
@@ -348,9 +350,9 @@ fn what_cant_be_added_says_why() {
     }
 }
 
-/// An Add says each pass on the toolbar's line, a capture's conversion's then the merge's, with
-/// Cancel; Cancel puts it away, leaving what was shown, the toolbar saying nothing of it, and no
-/// spool once its worker ends. Then an Add runs as the first would have.
+/// An Add says each pass beside the recording's name, a capture's conversion's then the merge's, with
+/// Cancel; Cancel puts it away, leaving what was shown, nothing said of it, and no spool once its
+/// worker ends. Then an Add runs as the first would have.
 #[test]
 fn a_cancelled_add_leaves_what_was_shown() {
     let ctx = desktop_context();
@@ -374,11 +376,7 @@ fn a_cancelled_add_leaves_what_was_shown() {
         run_until(&mut app, &ctx, SIZE, "the first pass", |_| {
             gate.reached.load(Ordering::Relaxed) > 0
         });
-        let during = quiet(&mut app, &ctx);
-        assert!(
-            during.iter().any(|(l, _)| l == said),
-            "{said} in {during:?}"
-        );
+        comes(&mut app, &ctx, said);
         press(&mut app, &ctx, "Cancel");
         assert!(app.tab.opening.is_none(), "put away");
         let after = quiet(&mut app, &ctx);
@@ -407,27 +405,30 @@ fn a_cancelled_add_leaves_what_was_shown() {
     }
 }
 
-/// Add a recording to this one… is off with nothing shown and on a recording read by its address, on for one
-/// from this computer; off while Save converts a capture. With annotations not saved, it asks first
-/// in Open's words, and Keep editing adds nothing.
+/// Add a recording to this one… is off on a recording read by its address, on for one from this
+/// computer; off while Save converts a capture. With annotations not saved, it asks first in Open's
+/// words, and Keep editing adds nothing.
 #[test]
 fn a_recording_is_added_to_one_of_this_computer_and_asks_where_it_loses_notes() {
     let ctx = desktop_context();
     let off = |app: &mut App| {
-        press(app, &ctx, "File");
+        press(app, &ctx, "+ Row");
+        // Its first frame only measures it.
+        quiet(app, &ctx);
         let out = frame(app, &ctx, vec![], false, None);
         let nodes = crate::testing::nodes_of(&out);
         out.drop_without_applying_deltas();
-        press(app, &ctx, "File");
+        press(app, &ctx, "+ Row");
         [
             "Add a recording to this one…",
             "Add a Logic 2 export to this one…",
         ]
-        .map(|entry| nodes.iter().find(|n| n.label == entry).unwrap().off)
+        .map(|entry| node(&nodes, entry))
+        .map(|n| n.off.then(|| n.says.clone()))
     };
-    assert_eq!(off(&mut app(None)), [true; 2], "nothing shown");
+    let why = |why: &str| Some(why.to_owned());
     let here = crate::testing::fixture("identify-swd.tickwave");
-    assert_eq!(off(&mut showing(&ctx, &here)), [false; 2], "a file");
+    assert_eq!(off(&mut showing(&ctx, &here)), [None, None], "a file");
     let server = site(vec![(
         "identify-swd.tickwave".into(),
         crate::testing::fixture_bytes("identify-swd.tickwave"),
@@ -441,7 +442,11 @@ fn a_recording_is_added_to_one_of_this_computer_and_asks_where_it_loses_notes() 
         OpenAt::default(),
     );
     settled(&mut linked, &ctx, "the address");
-    assert_eq!(off(&mut linked), [true; 2], "an address");
+    assert_eq!(
+        off(&mut linked),
+        [why(BY_ADDRESS), why(BY_ADDRESS)],
+        "an address"
+    );
 
     // Off while Save converts a capture shaped.
     let mut shaped = app(None);
@@ -452,17 +457,23 @@ fn a_recording_is_added_to_one_of_this_computer_and_asks_where_it_loses_notes() 
     crate::testing::set_save_to(&ctx, to.path().join("saved.tickwave"));
     let gate = Gate::shut();
     crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
-    press(&mut shaped, &ctx, "Save swd50-cut.tickwave");
+    press(&mut shaped, &ctx, "Save");
     run_until(&mut shaped, &ctx, SIZE, "the Save's first pass", |_| {
         gate.reached.load(Ordering::Relaxed) > 0
     });
-    assert_eq!(off(&mut shaped), [true; 2], "while Save runs");
+    assert_eq!(
+        off(&mut shaped),
+        [why(SAVING), why(SAVING)],
+        "while Save runs"
+    );
+    comes(&mut shaped, &ctx, "Cancel");
     press(&mut shaped, &ctx, "Cancel");
     gate.open();
-    assert_eq!(off(&mut shaped), [false; 2], "once Save is cancelled");
+    assert_eq!(off(&mut shaped), [None, None], "once Save is cancelled");
 
     let (_dir, ctx, mut app) = shown(true);
-    from_menu(&mut app, &ctx, "File", "Add a recording to this one…");
+    press(&mut app, &ctx, "+ Row");
+    press(&mut app, &ctx, "Add a recording to this one…");
     assert!(matches!(
         app.tab.leaving,
         Some(Leave::Open(Next::Add { folder: false }))

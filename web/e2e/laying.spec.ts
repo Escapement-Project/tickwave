@@ -291,6 +291,76 @@ test("rows come from + Row and go by their ×, never the last one, and what is c
   expect(said + readFileSync(join(dir, "laid.svg"), "utf8")).toContain(n.toLocaleString("en-US"));
 });
 
+const ANALOG = `${PAGE}?src=../../fixtures/persistence-analog.bundle.tickwave&persistence=rails`;
+
+test("each trace of a row that several share goes by its own ×", async ({ page }) => {
+  await page.goto(ANALOG);
+  const view = viewOf(page);
+  for (const [name, left] of [["V3", ["V5", "EN", "V1"]], ["V5", ["EN", "V1"]]] as const) {
+    await cross(view, name).click();
+    await expect.poll(() => crosses(view).evaluateAll((a) => a.map((b) => b.getAttribute("title")))).toEqual(left.map((n) => `Take the row of ${n} away`));
+  }
+});
+
+test("a trace taken out of a row that others share is gone from it at once, before the rest is folded anew", async ({ page }) => {
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, m: { op?: string }, ...rest: unknown[]) {
+      if (m.op === "persist" && "deaf" in window) return;
+      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
+    } as Worker["postMessage"];
+  });
+  await page.goto(ANALOG);
+  const view = viewOf(page);
+  await expect(crosses(view)).toHaveCount(4);
+  await settled(view);
+  // The lines across the last third of the plot, where nothing steps, a dashed trace's too: the rows of
+  // pixels that have ink in a third of it.
+  const lines = () =>
+    view.locator(".persistence > canvas").evaluate((c) => {
+      const { width, height } = c as HTMLCanvasElement;
+      const { data } = (c as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, width, height);
+      const inked = Array.from({ length: height }, (_, y) => {
+        let n = 0;
+        for (let x = Math.ceil((2 * width) / 3); x < width; x++) if (data[4 * (y * width + x) + 3] > 40) n++;
+        return n > width / 9;
+      });
+      return inked.filter((on, y) => on && !inked[y - 1]).length;
+    });
+  const all = await lines();
+  await page.evaluate(() => void Object.assign(window, { deaf: true }));
+  await cross(view, "V3").click();
+  await expect(crosses(view)).toHaveCount(3);
+  await expect.poll(lines).toBe(all - 1);
+});
+
+test("a saved view is folded once as it opens, though what sets it up comes in after it shows", async ({ page }) => {
+  const sidecar = join(dir, "once.annotations.toml");
+  writeFileSync(sidecar, `${DECODED.split("[[")[0]}[[persistence]]
+id = "SWCLK-falls"
+anchor = "SWCLK:fall"
+around = "-400ns..1600ns"
+span = "0ns..400ms"
+traces = [{ channel = "SWCLK" }, { channel = "SWDIO" }]
+`);
+  await page.addInitScript(() => {
+    const folds: unknown[] = [];
+    Object.assign(window, { folds });
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, m: { op?: string }, ...rest: unknown[]) {
+      if (m.op === "persist") folds.push(m);
+      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
+    } as Worker["postMessage"];
+  });
+  const view = await open(page, SWD, sidecar);
+  await foot(view).click();
+  // The dropdowns of its sentence are what sets it up.
+  await expect(choice(view, "edge")).toHaveValue("fall");
+  await expect(crosses(view)).toHaveCount(2);
+  await settled(view);
+  expect(await page.evaluate(() => (window as unknown as { folds: unknown[] }).folds.length)).toBe(1);
+});
+
 test("the strip moves the part of the recording that a view looks at, and its figures count that part; a view opened with A and B set looks from one to the other", async ({ page }) => {
   let view = await laid(page);
   const [whole, box] = [await count(view), strip(view)];
@@ -484,7 +554,8 @@ test("a view of a decoded kind fills as the decoding goes on, and the picture it
   await settled(view);
   expect(await sentence(view)).toBe("At every SWD transfer");
 
-  // Each frame of a drag has a picture: more than the lines it stands on.
+  // Each frame of a drag has a picture, if of few transfers as they are first counted: more than the
+  // lines it stands on, which are a three hundredth of the ink of all of them.
   const inked = page.evaluate(() => new Promise<number[]>((done) => {
     const canvas = document.querySelector("#stage tickwave-view")!.shadowRoot!.querySelector<HTMLCanvasElement>(".persistence > canvas")!;
     const each: number[] = [];
@@ -499,7 +570,7 @@ test("a view of a decoded kind fills as the decoding goes on, and the picture it
   await drag(page, await at(strip(view), 0, 20), await at(strip(view), 0.5, 20));
   await drag(page, await at(strip(view), 0.75, 20), await at(strip(view), 0.6, 20));
   const each = await inked;
-  expect(Math.min(...each), String(each)).toBeGreaterThan(each[0] / 2);
+  expect(Math.min(...each), String(each)).toBeGreaterThan(each[0] / 150);
 });
 
 test("a view in a page's text has its label or its sentence and the key, with nothing to change it by", async ({ page }) => {

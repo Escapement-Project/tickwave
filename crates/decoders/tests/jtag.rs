@@ -10,7 +10,7 @@ use escapement_tickwave_decode::{
     KindId, Out, Refusal, Setting, Source, Span, Status, Tick, Val, Value, name,
 };
 use escapement_tickwave_decoders::jtag::{self, TdoEdge};
-use escapement_tickwave_decoders::{adiv5, jtagdp, swd};
+use escapement_tickwave_decoders::{adiv5, jtagdp, swd, tap};
 
 fn byte_bits(bytes: &[u8]) -> Vec<bool> {
     (bytes.iter())
@@ -182,10 +182,10 @@ const SCANS: [KindId; 2] = [jtag::IR_SCAN, jtag::DR_SCAN];
 fn five_tms_highs_reach_reset_from_anywhere() {
     let mut set = 0xFFFF;
     for _ in 0..5 {
-        set = jtag::step(set, true);
+        set = tap::step(set, true);
     }
     assert_eq!(set, 1, "Test-Logic-Reset alone");
-    assert_ne!(jtag::step(0xFFFF, false).count_ones(), 1);
+    assert_ne!(tap::step(0xFFFF, false).count_ones(), 1);
 }
 
 #[test]

@@ -18,7 +18,6 @@ use crate::jobs::{landed, start};
 use crate::left::{self, Memory, Wrote};
 use crate::recent::Recent;
 use crate::settings::{Settings, settings_problem};
-use crate::side;
 use crate::source::Item;
 use crate::tabs::TabId;
 
@@ -33,13 +32,13 @@ pub struct Shared {
     kept: Settings,
     /// The file they are kept in; without one they last until the window closes.
     file: Option<PathBuf>,
-    /// The size of the panel beside the capture.
-    pub size: side::Size,
+    /// How tall the shelf is, where the reader set it: one for every tab.
+    pub shelf: Option<f32>,
     /// The decoders any recording's tables may name: those built in, and those of the modules
     /// loaded since the window opened.
     pub registry: Arc<Registry>,
-    /// A module loading: for the tab that asked, by its file's name.
-    loading: Option<(TabId, String, Pending<Loaded>)>,
+    /// A module loading, by its file's name.
+    loading: Option<(String, Pending<Loaded>)>,
     /// Where a zip's deflated files are unzipped to: the user's cache folder's `tickwave`.
     pub spools: PathBuf,
     /// Open an address…'s form, while it shows.
@@ -80,10 +79,9 @@ impl Shared {
         left: Memory,
         spools: PathBuf,
     ) -> Self {
-        let shelf = settings.shelf_height.map(|h| h as f32);
         Self {
             palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
-            size: side::Size::new(settings.panel_width as f32, shelf),
+            shelf: settings.shelf_height.map(|h| h as f32),
             kept: settings.clone(),
             file,
             settings,
@@ -140,7 +138,7 @@ impl Shared {
     }
 
     /// Loads the module at `path` on a worker, for `poll_module`; or says why it can't.
-    pub fn load_module(&mut self, ctx: &Context, by: TabId, path: PathBuf) -> Option<String> {
+    pub fn load_module(&mut self, ctx: &Context, path: PathBuf) -> Option<String> {
         let name = filename(&path);
         let started = Pending::spawn(ctx, "tickwave module", move || {
             let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
@@ -150,13 +148,13 @@ impl Shared {
             escapement_tickwave_external::load(&bytes, Arc::new(hear)).map_err(|e| e.to_string())
         });
         let started = started.map_err(|why| format!("Could not load {name}: {why}"));
-        start(&mut self.loading, started.map(|result| (by, name, result)))
+        start(&mut self.loading, started.map(|result| (name, result)))
     }
 
     /// The decoders of a module that has loaded join the others, for each capture open and each
-    /// opened after it: the tab that asked, the module's name, and theirs, or why it gave none.
-    pub fn poll_module(&mut self) -> Option<(TabId, String, Result<Vec<String>, String>)> {
-        let ((by, name, _), loaded) = landed(&mut self.loading, |(_, _, loading)| loading)?;
+    /// opened after it: the module's name, and theirs, or why it gave none.
+    pub fn poll_module(&mut self) -> Option<(String, Result<Vec<String>, String>)> {
+        let ((name, _), loaded) = landed(&mut self.loading, |(_, loading)| loading)?;
         let loaded = loaded.unwrap_or_else(|Stopped| Err("its loader stopped".into()));
         let gave = loaded.map(|decoders| {
             let names = (decoders.iter())
@@ -165,7 +163,7 @@ impl Shared {
             escapement_tickwave_external::put(Arc::make_mut(&mut self.registry), decoders);
             names
         });
-        Some((by, name, gave))
+        Some((name, gave))
     }
 
     /// Lets go of what stopped being served; why, where the command failed.

@@ -428,7 +428,7 @@ fn a_view_calls_a_decoder_as_it_is_named_now() {
     h.state().decode.write_values(Notation::Binary);
     h.run_steps(3);
     assert_eq!(says(&h, "SWD"), (true, true, true));
-    h.state_mut().decoded.dialog.change = Some(Change::Name(0, Some("Debug port".into())));
+    h.state_mut().decoded.decoders.change = Some(Change::Name(0, Some("Debug port".into())));
     h.run_steps(3);
     assert_eq!(says(&h, "Debug port"), (true, true, true));
     assert_eq!(full(&mut h).anchors[0].folded, folded);

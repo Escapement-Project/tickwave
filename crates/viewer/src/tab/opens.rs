@@ -232,7 +232,7 @@ impl Tab {
     }
 
     /// Converts the capture `chosen` names among `items` on a worker as the open under way, and
-    /// opens it, the toolbar saying how far each pass has got.
+    /// opens it, saying how far each pass has got.
     pub fn convert(
         &mut self,
         shared: &mut Shared,
@@ -271,9 +271,9 @@ impl Tab {
         });
     }
 
-    /// Shows `opened`, the shown capture converted again to add a channel, as the shown one
-    /// stands. Where its notes or decoders changed since the conversion began with `hand`, it is
-    /// opened again with those first.
+    /// Shows `opened`, the shown capture converted again to add a channel, or the shown merge made again,
+    /// as the shown one stands, unless Save has been done with that since. Where its notes or decoders
+    /// changed since the conversion began with `hand`, it is opened again with those first.
     pub fn place_again(
         &mut self,
         shared: &mut Shared,
@@ -281,7 +281,8 @@ impl Tab {
         mut opened: Capture,
         hand: Option<String>,
     ) {
-        let Some(shown) = &mut self.capture else {
+        let shown = self.capture.as_mut();
+        let Some(shown) = shown.filter(|c| c.stage.shaping().is_some()) else {
             return;
         };
         let carrying = shown.carried();
@@ -320,13 +321,7 @@ impl Tab {
         }
         inputs.remove(k);
         if inputs.len() >= 2 {
-            let adding = merge::Adding {
-                inputs,
-                recordings: Vec::new(),
-                capture: None,
-                items: Vec::new(),
-            };
-            return self.merge(shared, ctx, adding, fields);
+            return self.merge(shared, ctx, merge::Adding::of(inputs), fields);
         }
         let Some(last) = inputs.pop() else { return };
         let what = Opens {
@@ -339,9 +334,23 @@ impl Tab {
         });
     }
 
-    /// Merges what `adding` merges on a worker as the open under way, the toolbar saying how far
-    /// each pass has got; Cancel puts it away and leaves what is shown. The merge's list has
-    /// `fields`.
+    /// Merges the recordings of the merge shown again, each stretched as its clock is held, to stand as
+    /// that does.
+    pub fn merge_again(&mut self, shared: &mut Shared, ctx: &Context) {
+        let Some(shown) = &self.capture else { return };
+        let Some(merging) = shown.stage.merging() else {
+            return;
+        };
+        let adding = merge::Adding::of(merging.inputs.clone());
+        let what = Opens {
+            again: Some(None),
+            ..Opens::default()
+        };
+        self.merge_as(shared, ctx, what, adding, shown.table_fields());
+    }
+
+    /// Merges what `adding` merges on a worker as the open under way, saying how far each pass has got;
+    /// Cancel puts it away and leaves what is shown. The merge's list has `fields`.
     pub fn merge(
         &mut self,
         shared: &mut Shared,
@@ -349,11 +358,22 @@ impl Tab {
         adding: merge::Adding,
         fields: Option<TableFields>,
     ) {
+        self.merge_as(shared, ctx, Opens::default(), adding, fields);
+    }
+
+    fn merge_as(
+        &mut self,
+        shared: &mut Shared,
+        ctx: &Context,
+        what: Opens,
+        adding: merge::Adding,
+        fields: Option<TableFields>,
+    ) {
         let (spools, progress) = (shared.spools.clone(), Progress::new(ctx));
         let what = Opens {
             name: format!("{}.tickwave", adding.name()),
             converting: Some(Converting(Arc::clone(&progress))),
-            ..Opens::default()
+            ..what
         };
         self.begin(shared, ctx, what, move |ctx, cancelled, _| {
             made::merged(ctx, adding, fields, &spools, &progress, cancelled)

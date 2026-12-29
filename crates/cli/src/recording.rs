@@ -8,17 +8,6 @@ use anyhow::{Context, Result, bail};
 use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
 use escapement_tickwave_format::header::MAGIC;
 
-use crate::input::{READS_RECORDINGS, needs_recording};
-
-/// The recording at `path`, open, its length, and its footer, read from its end. A capture there is
-/// refused with the command that converts it.
-pub fn read_footer(path: &Path) -> Result<(fs::File, u64, Footer)> {
-    needs_recording(path, READS_RECORDINGS)?;
-    let mut file = fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
-    let (len, footer) = footer_of(&mut file, path)?;
-    Ok((file, len, footer))
-}
-
 /// The length of the recording open as `file`, and its footer. A failure names it `path`.
 pub fn footer_of(file: &mut fs::File, path: &Path) -> Result<(u64, Footer)> {
     let len = file.metadata()?.len();
@@ -37,6 +26,16 @@ pub fn footer_of(file: &mut fs::File, path: &Path) -> Result<(u64, Footer)> {
             ),
             Err(e) => return Err(e).with_context(|| format!("parsing {}", path.display())),
         }
+    }
+}
+
+/// Reads `len` bytes of `file` from `at`.
+pub fn fetch(file: &mut (impl Read + Seek)) -> impl FnMut(u64, u32) -> Result<Vec<u8>> + '_ {
+    |at, len| {
+        let mut bytes = vec![0; len as usize];
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut bytes)?;
+        Ok(bytes)
     }
 }
 
