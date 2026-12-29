@@ -699,7 +699,7 @@ tickwave measure testdata/look/relay.tickwave LOG --after RELAY:edge --json
 ```
 
 ```json
-{"format":"tickwave-answer/1","tickwave":"0.3.0","command":"measure","recording":{"name":"relay.tickwave","content_id":"blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6","ticks_per_second":[1000000000,1],"length":142894399},"asked":{"channel":"LOG","edge":"edge","after":{"channel":"RELAY","edge":"edge"},"between":null,"span":[0,142894399]}}
+{"format":"tickwave-answer/1","tickwave":"0.3.0","command":"measure","recording":{"name":"relay.tickwave","content_id":"blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6","ticks_per_second":[1000000000,1],"length":142894399},"asked":{"channel":"LOG","edge":"edge","after":{"channel":"RELAY","edge":"edge"},"between":null,"level_of":null,"span":[0,142894399]}}
 {"count":8,"least":700,"p5":700,"median":700,"p95":700,"most":700,"mean":700,"mixed":false,"exact":true,"lengths":[{"count":8,"least":700,"most":700,"median":700,"total":5600,"first":10714461}]}
 {"closing":{"rows":1,"of":1,"left_out":{"no_partner":6567,"not_followed":0,"cut_off":1},"two_sources":false,"channels":[{"name":"LOG","edge":"edge","edges":6576,"known":[0,142894399],"unknown":{"count":0,"ticks":0,"samples":0,"first":[]}},{"name":"RELAY","edge":"edge","edges":8,"known":[0,142894399],"unknown":{"count":0,"ticks":0,"samples":0,"first":[]}}]}}
 ```
@@ -717,12 +717,16 @@ The first line, after [what every answer has](#what-every-answer-has):
 | `asked.between.low` | number | the lower one |
 | `asked.between.high` | number | the higher one |
 | `asked.between.unit` | string | the channel's unit, which both are in |
+| `asked.level_of` | string or null | the channel you gave with `--level-of`, or `null` without it |
 
-There's one row, or four with `--between`, which come in the order of the values of `goes`:
+There's one row, or four with `--between`, which come in the order of the values of `goes`. With
+`--level-of` there's one for low and one for high, and then one for those where the level isn't known, if
+there are any:
 
 | Key | Type | What it says |
 | --- | --- | --- |
 | `goes` | `"rise"`, `"fall"`, `"low_and_back"` or `"high_and_back"`, or missing | which way the channel goes. The last two are those that left one value and came back without reaching the other. It's only there with `--between` |
+| `level` | boolean, null or missing | the level of the `--level-of` channel where each of them begins, just before the edge it's timed from: `true` for high, `null` where it isn't known. It's only there with `--level-of` |
 | `count` | integer | how many times it was measured. It can be 0 |
 | `least` | length or null | the shortest. This and the five after it are `null` if `count` is 0 |
 | `p5` | length or null | nine tenths of them or more lie from here to `p95`. A twentieth is left out at each end |
@@ -748,10 +752,11 @@ The last line has one key, `closing`. Its value is an object with these:
 | `left_out.not_followed` | integer or missing | edges of the `--after` channel that have another of them before the next of the channel's. It's only there with `--after` |
 | `left_out.cut_off` | integer | edges whose partner may lie in a gap, or, with `--after`, outside the span. With `--between`, those with a gap on the way |
 | `two_sources` | boolean | `true` if two instruments recorded the channels and a merge lined them up. The lengths are then only as good as that, and always whole ticks but for `mean` |
-| `channels` | list of objects | the channel you asked for, then the one you gave with `--after` |
+| `channels` | list of objects | the channel you asked for, then the one you gave with `--after`, then the one with `--level-of` |
 | `channels[].name` | string | its name |
-| `channels[].edge` | `"rise"`, `"fall"` or `"edge"`, or missing | which of its edges were measured. It's missing with `--between` |
-| `channels[].edges` | integer or missing | how many of those it has in the span. It's missing with `--between` |
+| `channels[].edge` | `"rise"`, `"fall"` or `"edge"`, or missing | which of its edges were measured. It's missing with `--between`, and for the `--level-of` channel |
+| `channels[].edges` | integer or missing | how many of those it has in the span. It's missing where `edge` is |
+| `channels[].starts` | boolean, null or missing | the level at the start of the span, `true` for high, or `null` if it isn't known there. It's only there for the `--level-of` channel |
 | `channels[].samples` | integer or missing | how many samples start in the span. This and the three after it are only there with `--between` |
 | `channels[].every` | length or missing | how long it is from one sample to the next |
 | `channels[].least` | number, null or missing | the lowest value, or `null` if there are no samples |

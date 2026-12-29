@@ -138,7 +138,7 @@ impl<W: Write> Form for Text<W> {
     }
 }
 
-fn says(level: Option<bool>) -> &'static str {
+pub fn says(level: Option<bool>) -> &'static str {
     match level {
         Some(true) => "high",
         Some(false) => "low",

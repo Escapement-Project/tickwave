@@ -1,10 +1,9 @@
-//! The lanes of notes over the rows: each annotation as a bracket over its span or a tick at its
+//! The lane of notes over the rows: each annotation as a bracket over its span or a tick at its
 //! point, with its label where `notes::layout` finds it room, drawn as the web view draws it
-//! (plot.ts's `#drawLane`). A view keeps three sub-lanes over all its rows, so that nothing moves
-//! under a reader who pans; a figure is still, so its notes lie over the first row they are about,
-//! in as few sub-lanes as they need. The view crate lays the window's page out as a view asks for
-//! it (`MarkerQuery::notes`); a decode's aliases of decoded items join it at their anchors, dashed
-//! in the attention ink where the item is missing.
+//! (plot.ts's `#drawLane`). A view keeps its sub-lanes whatever it shows, so that nothing moves under
+//! a reader who pans; a figure is still, so it has as few as its notes need. The view crate lays the
+//! window's page out as a view asks for it (`MarkerQuery::notes`); a decode's aliases of decoded items
+//! join it at their anchors, dashed in the attention ink where the item is missing.
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -46,47 +45,45 @@ struct Taken {
     look: Look,
 }
 
-/// The lane of the notes about row `row`, laid out over the plot: how each draws, and where it
-/// lies in CSS px.
+/// The lane of notes, laid out over the plot: how each draws, and where it lies in CSS px.
+#[derive(Default)]
 pub(crate) struct Lane {
-    pub row: usize,
     sub_lanes: usize,
     looks: Vec<Look>,
     out: Vec<NoteOut>,
 }
 
 impl Lane {
-    /// Its sub-lanes, and two px over and under them.
+    /// Its sub-lanes, and two px over and under them; nothing without a note.
     pub fn height(&self) -> f64 {
-        self.sub_lanes as f64 * ROW + 4.0
+        match self.out.is_empty() {
+            true => 0.0,
+            false => self.sub_lanes as f64 * ROW + 4.0,
+        }
     }
 }
 
-/// The lanes over `rows`, each the names of its channels: of the annotation `of` and those inside
-/// it where a figure is one's, else of those a view takes over `window`. A note lies over the first
-/// row that holds a channel of its, one on every channel over them all; a row no note is about has
-/// no lane.
+/// The lane over rows that draw `channels`: of the annotation `of` and those inside it where a figure
+/// is one's, else of those a view takes over `window`.
 pub(crate) fn lay_out(
     rec: &Recording,
     of: Option<&Of>,
-    rows: &[Vec<&str>],
+    channels: Vec<String>,
     window: &Range<i64>,
     l: &Layout,
     aliases: &[Aliased],
     text: &Text,
-) -> Result<Vec<Lane>, Error> {
+) -> Result<Lane, Error> {
     // A bundle that doesn't read places no note, as a view's lane places none.
     if rec.load_markers().is_err() {
-        return Ok(vec![]);
+        return Ok(Lane::default());
     }
-    let channels: Vec<String> = (rows.iter().flatten()).map(|c| (*c).to_owned()).collect();
     let mut taken = match of {
         Some(of) => inside(rec, &channels, of),
         None => {
-            let sub_lanes = SUB_LANES * rows.len().max(1);
             let width = across(l);
-            let lane = NoteLane::new(channels.clone(), width, sub_lanes);
-            let page = rec.try_notes(window.clone(), &lane, sub_lanes * (width as usize + 3))?;
+            let lane = NoteLane::new(channels.clone(), width, SUB_LANES);
+            let page = rec.try_notes(window.clone(), &lane, SUB_LANES * (width as usize + 3))?;
             page.entries
         }
     }
@@ -112,16 +109,7 @@ pub(crate) fn lay_out(
     taken.sort_by(|a, b| {
         notes::by_time(&a.annotation, &b.annotation).then(a.arrival.cmp(&b.arrival))
     });
-    let mut by_row: Vec<Vec<Taken>> = Vec::new();
-    by_row.resize_with(rows.len().max(1), Vec::new);
-    for t in taken {
-        let about = |r: &Vec<&str>| (t.annotation.channels.iter()).any(|c| r.contains(&c.as_str()));
-        by_row[rows.iter().position(about).unwrap_or(0)].push(t);
-    }
-    Ok((by_row.iter().enumerate())
-        .map(|(row, taken)| place(row, taken, window, l, text))
-        .filter(|lane| !lane.out.is_empty())
-        .collect())
+    Ok(place(&taken, window, l, text))
 }
 
 /// The annotation `of`, and where it has a span the ones wholly inside it that a lane over
@@ -156,9 +144,9 @@ fn across(l: &Layout) -> u32 {
     (l.right - l.left).round().max(1.0) as u32
 }
 
-/// `taken`, in the lane's order, laid out over `l`'s plot for row `row`: in the fewest sub-lanes
-/// that give each note the place and the label it has in `SUB_LANES`.
-fn place(row: usize, taken: &[Taken], window: &Range<i64>, l: &Layout, text: &Text) -> Lane {
+/// `taken`, in the lane's order, laid out over `l`'s plot: in the fewest sub-lanes that give each note
+/// the place and the label it has in `SUB_LANES`.
+fn place(taken: &[Taken], window: &Range<i64>, l: &Layout, text: &Text) -> Lane {
     let width = across(l);
     let texts: Vec<String> = taken.iter().map(|t| notes::text(&t.annotation)).collect();
     let ins: Vec<NoteIn<'_>> = (taken.iter().zip(&texts))
@@ -194,7 +182,6 @@ fn place(row: usize, taken: &[Taken], window: &Range<i64>, l: &Layout, text: &Te
         (o.left, o.right) = (on(o.left), on(o.right));
     }
     Lane {
-        row,
         sub_lanes,
         looks: taken.iter().map(|t| t.look).collect(),
         out,

@@ -5,7 +5,7 @@ capture, the file your logic analyser saved. The picture is for a paper, a slide
 the recording itself can't go. If your readers should be able to look around in it, [put the
 recording in the page](../../web/README.md#the-elements).
 
-![tickwave render's drawing of the SWD transfer swd/transfer/23510, SWCLK and SWDIO over the SWD track: the transfers row holds "Read AP 0x0C: OK, 0x24770011", the parts row Request, OK and "Data and parity", the WAIT runs row the end of the run before it, and the bits row the request as 0x9F, then the data's bits, each part filled by who drives it; the time axis from 25 µs to 70 µs](img/render/transfer-day.webp)
+![tickwave render's drawing of the SWD transfer swd/transfer/23510, under a time axis from 25 µs to 70 µs: SWCLK, SWDIO, and joined to them the SWD row, which holds "Read AP 0x0C: OK, 0x24770011"; under that the bits row, the request as 0x9F, then the data's bits](img/render/transfer-day.webp)
 
 ```sh
 tickwave render swd-wait-runs.tickwave -d swd \
@@ -45,13 +45,18 @@ want a quick picture of what's on your screen, the viewer [saves one](viewer.md#
 A note or an item gets some room around it, 6% of its length on each side.
 
 **The channels.** `--channel SWDIO` draws only that one. Give it once for each channel you want, in
-the order you want them. Without it you get the ones the viewer would show.
+the order you want them. The wires of one decoder stay together, over the decoder's own row. Without
+it you get the ones the viewer would show.
 
 **The notes and the decoders.** They're drawn, whether they're inside the recording or in a sidecar,
 the text file that can go beside it. `render` takes the one that's named after the recording, such as
 `capture.annotations.toml` for `capture.tickwave`, and says so. Name any other with `--sidecar`. A
 decoder can also come from `-d`, in place of any the recording has, but not together with
 `--sidecar`.
+
+**A time, or the time between two.** `--cursor 377.2ms` draws a line there, with the time over it. Give
+it twice to mark a stretch, and the figure says how long it is. It takes a note too: `--cursor
+@the-first-read` marks where that one starts.
 
 The picture is as tall as its rows need, so to make it shorter, take channels out.
 
@@ -77,7 +82,7 @@ An SVG is sharp at any zoom, and has its fonts inside, so it loads nothing else.
 doesn't take SVGs, name the file `.png`. A PNG has two pixels for each CSS pixel, or as many as you
 say with `--scale`, so give its width in the page too: `<img src="figure.png" width="720">`. A PNG
 is also the smaller file if the figure has analog channels. The one of [the supply
-rails](#analog-channels) is 285 KB as an SVG and 19 KB as a PNG.
+rails](#analog-channels) is 297 KB as an SVG and 20 KB as a PNG.
 
 If you'd like a click on the picture to open the recording, [Elements has the line to
 write](../../web/README.md#where-scripts-arent-allowed).
@@ -105,16 +110,16 @@ tickwave render identify-swd.tickwave -d swd \
 ```
 
 Give the width your journal's column has, and put the picture in at its own size. In LaTeX that's
-`\includegraphics{figure.png}`, with no width. The names then print at 9 pt and the times under them
-at 8.25 pt. If you scale the picture, you scale the type too.
+`\includegraphics{figure.png}`, with no width. The names then print at 9.75 pt and the times at
+8.25 pt. If you scale the picture, you scale the type too.
 
 It has 300 dots to the inch. If the journal wants more, add `--dpi 600`.
 
 Use a PNG here. Browsers read the fonts inside an SVG, but Typst, Inkscape and `rsvg-convert` leave
 them out and set the text in one of your system's.
 
-A box whose label doesn't fit is left empty, and there isn't much room in 85 mm. Draw a shorter
-stretch, or let the figure go over both columns with `--width 170mm`.
+A box whose label fits neither in it nor beside it is left empty, and there isn't much room in 85 mm.
+Draw a shorter stretch, or let the figure go over both columns with `--width 170mm`.
 
 ## On a slide
 
@@ -137,13 +142,19 @@ then, so add `--face night` if that's dark.
 
 Name the decoders with `-d`, one after the other, as [`tickwave
 decode`](converter.md#decoding-a-recording) takes them. Each reads the one before it, as in `-d swd
--d adiv5`. [The decoders](decoders.md) says what each one needs. Here's the whole of the recording
-at the top, with `-d swd`:
+-d adiv5`. [The decoders](decoders.md) says what each one needs.
 
-![tickwave render's drawing of the whole of swd-wait-runs.tickwave, 1.04 ms: SWCLK shaded as a busy lane, SWDIO's bursts, and the SWD track's rows, the transfers labelled AP or DP where those fit and bare where they don't, the WAIT runs row holding the run of 40 as "Read AP 0x0C: 40 WAIT in 600 µs, then OK", and the bits row's parts filled by who drives them, too narrow to show their values; the time axis from 0.1 ms to 1.0 ms](img/render/whole-day.webp)
+Each has one row, the one you'd see in the viewer. If something went wrong there, it's marked in red,
+with what it was where the words fit. `--unfold swd` draws the decoder's other rows too, as if you'd
+opened it in the viewer, and `--unfold all` does that for every decoder. Here's the whole of the
+recording at the top, with `-d swd --unfold swd`:
 
-The narrower a box is, the shorter its label, so a figure says more over a shorter stretch. If even
-the boxes don't fit, the row is shaded, as it is in the viewer.
+![tickwave render's drawing of the whole of swd-wait-runs.tickwave, 1.04 ms: SWCLK shaded as a busy lane, SWDIO's bursts, and SWD's rows. In the first, the transfers are labelled AP or DP where that fits, and one has a red foot. Under it are parts, after ack, and errors with that one again; WAIT runs, holding the run of 40 as "Read AP 0x0C: 40 WAIT in 600 µs, then OK"; and bits, too narrow to show their values](img/render/whole-day.webp)
+
+The transfer with the red foot is a write that the chip answered with a FAULT.
+
+The narrower a box is, the shorter its label, so a figure says more over a shorter stretch. A label
+that doesn't fit goes beside its box, if there's room before the next. If even the boxes don't fit, the row is shaded, as it is in the viewer.
 
 `render` decodes the whole recording before it draws, even for a short stretch. For a long capture
 that takes a while, so [keep what the decoders found in the
@@ -161,7 +172,7 @@ large voltage, add `--values fit`, and it shows only the range that's in your st
 If a sidecar puts [several channels in one row](viewer.md#channels-in-one-row), a figure does too.
 Here three supply rails share a scale, and a load's current and power have one each:
 
-![tickwave render's drawing of overlaid.tickwave, the whole 40 ms: the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the annotation "The load is on" from 10 ms to 25 ms, over the row it's about; that row, I / P, its key I and P, each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a lane of its own; and the time axis from 5 ms to 35 ms](img/render/rails-day.webp)
+![tickwave render's drawing of overlaid.tickwave, the whole 40 ms: under a time axis from 5 ms to 35 ms, the annotation "The load is on" from 10 ms to 25 ms; the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the row I / P, its key I and P, each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; and EN in a row of its own](img/render/rails-day.webp)
 
 ```sh
 tickwave render overlaid.tickwave --width 720 -o rails.svg
@@ -177,7 +188,7 @@ In a long capture of a busy line, one bad pulse is far too narrow to see. `--len
 row under a channel, with a dot for each of its pulses: where it starts, and how long it lasts. In
 this one, a relay puts a short spike on a serial line each time it switches:
 
-![tickwave render's drawing of relay.tickwave, the whole 143 ms: LOG's 16 bursts, shaded; under it the lengths row, with marks at 1 µs, 10 µs, 100 µs and 1 ms, the usual pulses in lines from 9 µs to 52 µs under each burst, the pauses between bursts as a dot each at 3 ms, and eight lone dots at 300 ns; RELAY, whose eight edges are right under those dots; FAN, shaded all the way; and the time axis from 20 ms to 120 ms](img/render/lengths-day.webp)
+![tickwave render's drawing of relay.tickwave, the whole 143 ms: LOG's 16 bursts, shaded; under it the lengths row, with marks at 1 µs, 10 µs, 100 µs and 1 ms, the usual pulses in lines from 9 µs to 52 µs under each burst, the pauses between bursts as a dot each at 3 ms, and eight lone dots at 300 ns; RELAY, whose eight edges are right under those dots; and FAN, shaded all the way. The time axis over them runs from 20 ms to 120 ms](img/render/lengths-day.webp)
 
 ```sh
 tickwave render relay.tickwave --lengths LOG --width 720 -o lengths.svg
@@ -259,7 +270,7 @@ as the viewer does.
 
 ## Where next
 
-- [The viewer](viewer.md): what each row, track and shade means.
+- [The viewer](viewer.md): what each row and shade means.
 - [The converter](converter.md): everything else the command does.
 - [Elements](../../web/README.md#the-elements): the recording itself in your page.
 - [Sidecar](../../ANNOTATIONS.md): notes, decoders, shared rows and persistence views, if you write

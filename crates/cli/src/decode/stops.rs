@@ -405,7 +405,7 @@ fn a_current_record_and_a_stop_are_tickwaves_fault() {
     assert_eq!(status, check::BROKEN_RECORD_EXIT);
 }
 
-/// The picture shades each track from the stop to the window's edge, and says nothing of a stop the
+/// The picture shades each decoder's row from the stop to the window's edge, and says nothing of a stop the
 /// window ends before.
 #[test]
 fn a_render_shades_what_comes_after_a_stop() {
@@ -422,7 +422,7 @@ fn a_render_shades_what_comes_after_a_stop() {
         let stops: Vec<String> = d.stops(window.end).iter().map(|s| s.to_string()).collect();
         let ask = Ask::new(window, vec![0]).width(1000.0);
         let scene = render_with(&rec, &ask, Some(d), &never, &|_, _, _| {}).unwrap();
-        // Each over a track's whole height, from this x at two device pixels to a CSS one.
+        // Each over a row's whole height, from this x at two device pixels to a CSS one.
         let wash = |l: &str| {
             let of_x = l.strip_prefix("<rect x=\"")?.split('"').next()?;
             let washed = l.contains("class=\"f-ink\" fill-opacity=\"0.12\"");
@@ -431,8 +431,8 @@ fn a_render_shades_what_comes_after_a_stop() {
         let washes: Vec<f64> = scene.svg().unwrap().lines().filter_map(wash).collect();
         (stops.len(), washes)
     };
-    // The plot is 944 px wide, from 46.
-    let from = 2.0 * (46.0 + 944.0 * (STOP - 2000) as f64 / 2000.0);
+    // The plot is 864 px wide, from 126.
+    let from = 2.0 * (126.0 + 864.0 * (STOP - 2000) as f64 / 2000.0);
     assert_eq!(washes(&registry::<true>(), 2000..4000), (1, vec![from; 2]));
     assert_eq!(washes(&registry::<true>(), 1000..2000), (0, vec![]));
     assert_eq!(washes(&registry::<false>(), 2000..4000), (0, vec![]));

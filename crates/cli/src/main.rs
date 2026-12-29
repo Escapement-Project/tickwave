@@ -64,7 +64,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 
-use window::{NotedWindow, Place, Window};
+use window::{At, NotedWindow, Place, Window};
 
 /// The most `--block-kib` takes: the writer's largest block size target, in KiB.
 const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
@@ -170,9 +170,10 @@ enum Command {
     ///
     /// CHANNEL alone is timed from each rise to the next, as a clock's periods are, and CHANNEL:fall
     /// from fall to fall. With --after, each of the channel's edges is timed from the other channel's
-    /// edge before it: the two are a pair where no other edge of either kind lies between them. With --between, an analog channel is timed from its last sample
-    /// at one value to its first at the other. One that turns back on the way is counted apart, with how
-    /// far it got.
+    /// edge before it: the two are a pair where no other edge of either kind lies between them. With
+    /// --level-of, those that begin with a third channel low are told apart from those that begin with it
+    /// high. With --between, an analog channel is timed from its last sample at one value to its first at
+    /// the other. One that turns back on the way is counted apart, with how far it got.
     ///
     /// It says how many lengths there are, the shortest, the median and the longest, from where to
     /// where the middle nine tenths of them lie, and the mean of them all, pauses with them. Where no
@@ -275,10 +276,10 @@ enum Command {
     },
     /// Draw a window of a recording as an SVG or a PNG.
     ///
-    /// It's drawn as the web view draws it: its channels in rows on one time axis, overlaid where
-    /// its sidecar overlays them, its annotations in a lane over the rows, and under them the
-    /// tracks of any decode its sidecar's [[decode]] tables give. The decode runs to the
-    /// recording's end first, from its decode record where that is current. An SVG follows its
+    /// It's drawn as the web view draws it: its channels in rows under one time axis, overlaid where
+    /// its sidecar overlays them, its annotations in a lane over them, and each decoder its sidecar's
+    /// [[decode]] tables give in a row under its wires, with what went wrong in red. The decode runs
+    /// to the recording's end first, from its decode record where that is current. An SVG follows its
     /// reader's day or night, and keeps its text as text.
     ///
     /// Where no window is given, it's the span the recording's stored view opens at (its sidecar's
@@ -452,6 +453,10 @@ struct MeasureArgs {
         allow_hyphen_values = true
     )]
     between: Option<measure::Between>,
+    /// Tell them apart by the level this digital channel has where each begins: just before the edge it
+    /// is timed from. One that changes at the very same time changes after it.
+    #[arg(long, value_name = "CHANNEL", conflicts_with = "between")]
+    level_of: Option<String>,
     /// Print it as JSON, an object a line: the question, each row, and last the `closing`, which only
     /// a whole answer has. Its times are in the recording's ticks. Its keys:
     /// <https://escapement-project.github.io/tickwave/docs/answers.html>
@@ -636,7 +641,7 @@ struct DecodeArgs {
 struct RenderArgs {
     /// The recording, or a capture to convert first.
     recording: PathBuf,
-    /// A decoder to draw the track of, in place of those the sidecar's [[decode]] tables give, as
+    /// A decoder to draw, in place of those the sidecar's [[decode]] tables give, as
     /// `tickwave decode` takes one, such as `uart:line=D0,baud=115200`. Give it once for each.
     #[arg(
         short,
@@ -664,8 +669,8 @@ struct RenderArgs {
     /// `<name>.annotations.toml` beside a recording if it exists.
     #[arg(long)]
     sidecar: Option<PathBuf>,
-    /// A channel to draw, by name. Give it once for each, in the order they draw. Without it,
-    /// the channels the recording's stored view shows, else every channel. An annotation's own
+    /// A channel to draw, by name. Give it once for each, in the order they draw, but for those a
+    /// decoder reads, which stand together over it. Without it, the channels the recording's stored view shows, else every channel. An annotation's own
     /// channels don't choose them, as they don't choose an inset's.
     #[arg(long = "channel", value_name = "NAME")]
     channels: Vec<String>,
@@ -675,9 +680,24 @@ struct RenderArgs {
     lengths: Vec<String>,
     /// The width the image is shown at: in CSS px, such as 720, or on paper in millimetres, such
     /// as 85mm. Names, axis labels and how crowded a channel reads are decided at it. On paper a
-    /// name is set at 9 pt and an axis label at 8.25 pt, whatever the width.
+    /// name is set at 9.75 pt and an axis label at 8.25 pt, whatever the width.
     #[arg(long, value_name = "PX|MMmm", default_value = "960", value_parser = render::parse_width)]
     width: render::Width,
+    /// Draw every row of a decoder and its bits, by its ID, such as i2c, or of all of them with
+    /// `all`. Give it once for each. Without it a decoder has one row, the one that stands for it
+    /// in a viewer until it's opened there. Where --annotation gives a decoded item, that item's
+    /// own row and bits are drawn whatever this says.
+    #[arg(long, value_name = "ID|all")]
+    unfold: Vec<String>,
+    /// Mark a time in the window, such as 377.2ms, or where the note @ID starts: a line down the
+    /// rows, with the time over it. Give it twice for A and B, and how long it is between them.
+    #[arg(
+        long = "cursor",
+        value_name = "TIME|@ID",
+        value_parser = At::read,
+        allow_hyphen_values = true
+    )]
+    cursors: Vec<At>,
     /// Draw each channel in a row of its own, though the recording's sidecar overlays some of
     /// them in one.
     #[arg(long)]
@@ -733,7 +753,8 @@ struct RenderArgs {
         long,
         value_name = "ID",
         conflicts_with_all = [
-            "window", "at", "annotation", "channels", "lengths", "no_overlays", "values", "oversample"
+            "window", "at", "annotation", "channels", "lengths", "unfold", "cursors", "no_overlays",
+            "values", "oversample"
         ]
     )]
     persistence: Option<String>,

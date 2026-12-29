@@ -425,8 +425,12 @@ impl Running {
     /// span (`DecodeOptions::tally_within`) counts no error outside it, so none is found there
     /// without a decode record.
     pub fn find_errors(&mut self) {
-        let all = 0..self.recording.length();
-        self.look(SearchFor::Errors, Question::Errors, None, all, vec![]);
+        self.find_errors_in(0..self.recording.length());
+    }
+
+    /// `find_errors`, of those that lie in `axis` alone.
+    pub fn find_errors_in(&mut self, axis: Range<i64>) {
+        self.look(SearchFor::Errors, Question::Errors, None, axis, vec![]);
     }
 
     /// A search for `rows` over `axis`, and the items that their labels name: what the List has of a
