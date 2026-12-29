@@ -17,7 +17,7 @@ use super::adding::showing;
 use super::converting::settled;
 use super::merging::merging;
 use super::*;
-use crate::keys::{ANYWHERE, APP, HELP, SIDE, TAB, TABS};
+use crate::keys::{ANYWHERE, APP, CHANNELS, HELP, TABS};
 
 /// The app with one place's keys to try, the focus there.
 struct Scene {
@@ -402,7 +402,7 @@ fn scene(place: Place, press: Press) -> Scene {
                 scene.send(event(Press::Command(Key::Plus)));
             }
             match press {
-                Press::Key(Key::Enter | Key::Space) => scene.at(a(Role::Tab, "Channels")),
+                Press::Key(Key::Enter | Key::Space) => scene.at(a(Role::Button, "identify-swd")),
                 crate::keys::FORWARD => {
                     scene.press_key(Key::Backspace);
                     scene
@@ -466,7 +466,7 @@ fn scene(place: Place, press: Press) -> Scene {
         }
         places::VIEW => swd(),
         places::SHELF_ANY => {
-            let mut scene = Scene::listing("swd").at(a(Role::Button, "File"));
+            let mut scene = Scene::listing("swd").at(a(Role::Button, "identify-swd"));
             scene.press_key(Key::N);
             scene.press_key(Key::N);
             scene
@@ -479,6 +479,8 @@ fn scene(place: Place, press: Press) -> Scene {
         places::NOTES => Scene::notes(press),
         places::TEXT => {
             let mut scene = Scene::listing("uart");
+            // Too low for all its lines.
+            scene.app.shared.size.shelf = Some(160.0);
             scene.click(a(Role::Button, "As text"));
             let mut scene = scene.at(any("Lines"));
             scene.press_key(Key::ArrowDown);
@@ -508,7 +510,10 @@ fn scene(place: Place, press: Press) -> Scene {
             scene
         }
         places::MENU => {
-            let mut scene = swd().at(a(Role::Button, "View"));
+            let mut scene = swd();
+            scene.capture().channels_open = true;
+            scene.click(a(Role::CheckBox, "SWCLK"));
+            let mut scene = scene.at(a(Role::Button, "+ Row"));
             scene.press_key(Key::Enter);
             scene.press_key(Key::ArrowDown);
             scene
@@ -533,16 +538,9 @@ fn scene(place: Place, press: Press) -> Scene {
             scene.send(Event::Text("nowhere".into()));
             scene
         }
-        SIDE => {
-            let mut scene = swd().at(a(Role::Tab, "Channels"));
-            if !matches!(press, Press::Key(Key::ArrowDown | Key::End)) {
-                scene.press_key(Key::ArrowDown);
-            }
-            scene
-        }
-        TAB => {
+        CHANNELS => {
             let mut scene = swd();
-            scene.click(a(Role::Tab, "Channels"));
+            scene.capture().channels_open = true;
             scene.at(a(Role::CheckBox, "SWCLK"))
         }
         places::TIME => {

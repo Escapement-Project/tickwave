@@ -326,7 +326,7 @@ impl<'a> Graph<'a> {
         let mut shown = memory.shown.take().unwrap_or_else(|| {
             Shown::new(self.state.window.resolve(None, self.now), across.clone())
         });
-        shown.plot = across;
+        (shown.plot, shown.corner) = (across, None);
         shown.scales = (scale.iter())
             .filter(|_| self.values)
             .map(|(_, r, _)| *r)

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use escapement_tickwave_format::annotations::{self, Annotation, Included};
 use escapement_tickwave_format::edit::Fields;
 use escapement_tickwave_format::header::Header;
+use escapement_tickwave_import::sidecar;
 
 /// Built on a worker with each change.
 #[derive(Default)]
@@ -14,6 +15,8 @@ pub struct List {
     places: HashMap<String, usize>,
     /// The generated ones, for a note that names one.
     pub generated: Vec<Annotation>,
+    /// How many of those agents wrote.
+    pub agents: usize,
 }
 
 impl List {
@@ -45,7 +48,17 @@ impl List {
         {
             places.entry(id.to_owned()).or_insert(at);
         }
-        Self { places, generated }
+        let agents = generated.iter().filter(|a| Self::is_agents(a)).count();
+        Self {
+            places,
+            generated,
+            agents,
+        }
+    }
+
+    /// Whether an agent wrote `note`.
+    pub fn is_agents(note: &Annotation) -> bool {
+        note.source.as_deref().is_some_and(sidecar::is_agents)
     }
 
     pub fn place(&self, id: &str) -> Option<usize> {

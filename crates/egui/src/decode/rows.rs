@@ -17,7 +17,7 @@ use egui::{
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{Item, KindId, Schema};
 use escapement_tickwave_present as present;
-use escapement_tickwave_present::decoding::{Lane, Running, Wrongs};
+use escapement_tickwave_present::decoding::{Lane, Origin, Running, Wrongs};
 use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, tops};
 use escapement_tickwave_present::wrong::Wrong;
 use std::ops::Range;
@@ -479,7 +479,7 @@ pub(super) fn names(
                     fold(ui, p, cell, listed.inset, who, naming, open);
                 }
                 if naming.named {
-                    settings(ui, p, at, who, dialog);
+                    settings(ui, p, at, who, &settings_says(r, k), dialog);
                 } else if was_cut {
                     cells::whole_name(ui, at, ("tickwave decoder", who.0), name);
                 }
@@ -548,13 +548,24 @@ fn fold(
     cells::chevron(ui.painter(), rect.center(), is_open, p.ink);
 }
 
+/// What the name of decoder `k` says on hover: what it opens, and where the decode record doesn't
+/// give the decoder whole, what it gives of it and how far its pass is.
+fn settings_says(r: &Running, k: usize) -> String {
+    let mut says = format!("{}: its ports and settings", r.lanes[k].name);
+    if r.origin(k) != Origin::Record {
+        says += &format!("\n{}\n{}", r.recorded_plainly(k), r.pass_says(k));
+    }
+    says
+}
+
 /// The name of the decoder `name`, its analysis `id`, over the text at `at`: a button for its
-/// settings.
+/// settings, which `says` so on hover.
 fn settings(
     ui: &mut Ui,
     p: &Palette,
     at: Rect,
     (id, name): (&str, &str),
+    says: &str,
     dialog: &mut DialogState,
 ) {
     let base = ui.make_persistent_id(("tickwave track name", id));
@@ -565,7 +576,7 @@ fn settings(
         ui.painter().rect_filled(n.rect, 4.0, p.wash);
     }
     ring(ui, p, &n);
-    let n = n.on_hover_text(format!("{name}: its ports and settings"));
+    let n = n.on_hover_text(says);
     if n.clicked() {
         dialog.edit(id, base);
     }

@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align, Button, Id, Layout, OpenUrl, Popup, PopupKind, Pos2, SetOpenCommand, Ui,
+    self, Align, Button, Context, Id, Layout, OpenUrl, Popup, PopupKind, Pos2, SetOpenCommand, Ui,
 };
 use escapement_tickwave_decode::recipe::{Analysis, Input, Recipe};
 use escapement_tickwave_egui::controls::menu_item;
@@ -25,7 +25,6 @@ use crate::keys::{self, VIEWS};
 use crate::markup::Files;
 use crate::navigation;
 use crate::row::{entry, told};
-use crate::side::Tab;
 use crate::sidecar::Sidecar;
 use crate::source::Source;
 
@@ -60,9 +59,9 @@ pub(super) enum On {
 
 /// How what is shown opens in the browser, and what the page is without there.
 #[derive(Clone, Debug)]
-pub(super) struct ToBrowser {
-    pub(super) way: Way,
-    pub(super) without: Option<&'static str>,
+pub struct ToBrowser {
+    pub way: Way,
+    pub without: Option<&'static str>,
 }
 
 /// A menu asked for: where, and on what. `row` is the row's under it: its channel, an overlaid
@@ -368,7 +367,7 @@ impl Capture {
 
     /// What the window shows, as a page can show it. It has the notes and the decoders as saved, so
     /// the selected item is left out where they'd give another.
-    pub(super) fn to_browser(&self) -> Result<ToBrowser, &'static str> {
+    pub fn to_browser(&self) -> Result<ToBrowser, &'static str> {
         if let Some(why) = self.off(Offer::Browse) {
             return Err(why);
         }
@@ -455,14 +454,9 @@ impl Capture {
         }
         self.note_entry(ui, || About::Stretch(span.clone(), vec![]));
         self.read_notes(ui.ctx());
-        let off = self.off(Offer::Cite);
-        let without = self.editing_changed().then_some(WITHOUT_UNSAVED);
+        let (off, without) = (self.off(Offer::Cite), self.page_without());
         if entry(ui, "Copy for a page", None, without, off) {
-            let names: Vec<_> = (self.rows.shown())
-                .map(|c| self.channels[c].name.as_str())
-                .collect();
-            let markup = self.files().view(span.clone(), &names);
-            ui.ctx().copy_text(markup);
+            ui.ctx().copy_text(self.page_view(span.clone()));
         }
         // What the scissors beside A and B do.
         if self.stage.shaping().is_some() {
@@ -482,11 +476,27 @@ impl Capture {
         if entry(ui, "Open in the browser", None, without, off)
             && let Ok(ToBrowser { way, .. }) = browser
         {
-            match way {
-                Way::Link(url) => ui.ctx().open_url(OpenUrl::new_tab(url)),
-                Way::Command(serve) => self.right_click.serve = Some(serve),
-            }
+            self.browse(ui.ctx(), way);
         }
+    }
+
+    /// Opens it `way` in the browser.
+    pub fn browse(&mut self, ctx: &Context, way: Way) {
+        match way {
+            Way::Link(url) => ctx.open_url(OpenUrl::new_tab(url)),
+            Way::Command(serve) => self.right_click.serve = Some(serve),
+        }
+    }
+
+    /// The markup that shows `span` in a page, with the rows there are.
+    pub fn page_view(&self, span: Range<i64>) -> String {
+        let shown = self.rows.shown().map(|c| self.channels[c].name.as_str());
+        self.files().view(span, &shown.collect::<Vec<_>>())
+    }
+
+    /// What such a page is without.
+    pub fn page_without(&self) -> Option<&'static str> {
+        self.editing_changed().then_some(WITHOUT_UNSAVED)
     }
 
     /// "Note this…", which opens the form on a note `about` it.
@@ -526,12 +536,12 @@ impl Capture {
         if let Some(shaping) = self.stage.shaping_mut() {
             if shaping.lists(channel) && menu_item(ui, idle, Button::new("Rename…")) {
                 shaping.rename(channel);
-                self.tabs.show(Tab::Channels);
+                self.channels_open = true;
             }
             let reading = Button::new("Add a sensor's reading from it…");
             if shaping.reads(channel) && menu_item(ui, idle, reading) {
                 shaping.add_reading(channel);
-                self.tabs.show(Tab::Channels);
+                self.channels_open = true;
             }
         }
         if analog(self.channels[channel].kind) {

@@ -48,7 +48,7 @@ impl Set {
         )
     }
 
-    /// The list under the toolbar: the web's lead, a row a recording, "with its annotations" where
+    /// The list over the recording: the web's lead, a row a recording, "with its annotations" where
     /// it has its own sidecar, and Close. It stays while recordings open from it, and takes nothing
     /// unless `idle`.
     pub fn show(&self, ui: &mut Ui, idle: bool, pressed: &mut Vec<Command>) {

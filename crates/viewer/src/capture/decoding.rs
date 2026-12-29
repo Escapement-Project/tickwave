@@ -10,7 +10,7 @@ use escapement_tickwave_egui::view::format::annotations::Analysis;
 use escapement_tickwave_egui::view::shape::ChannelShape;
 use escapement_tickwave_egui::view::{Cache, Recording};
 use escapement_tickwave_egui::{
-    BindFailure, Decode, DecodeOptions, DecodeState, Expected, Palette, Progress, Reached,
+    BindFailure, Decode, DecodeOptions, DecodeState, Expected, Progress, Reached,
 };
 
 use super::annotating::Viewed;
@@ -63,9 +63,6 @@ pub(super) struct Decoding {
     pub(super) expect_saved: Vec<Expected>,
     /// Those the document has, or is to have once it's read.
     pub(super) expect_written: Vec<Expected>,
-    /// The decode's record line has been shown: its row stays until another decode starts, so
-    /// nothing moves under the reader as it comes and goes.
-    record_shown: bool,
     /// The decoders as last bound or written into the document: a change the reader makes in
     /// the decoder dialog differs from it, and goes into the document's `[[decode]]` tables.
     pub(super) recipe: Recipe,
@@ -272,7 +269,6 @@ impl Decoding {
         state.open(self.opened().to_vec());
         state.expect(self.expected().to_vec());
         self.decode = Some((decode, state));
-        self.record_shown = false;
     }
 
     /// Binds the decode again in place (`Decode::restart`): its opener reads the sidecar and the
@@ -344,66 +340,4 @@ impl Decoding {
             self.start(ctx, source, viewed, bound);
         }
     }
-
-    /// The decode record line, as the web view's: why the decode record doesn't give every
-    /// analysis and how far the pass has come, in plain words, with the record's own words as its
-    /// hover text. At its other end, how many channels are `hidden`, where any are.
-    pub(super) fn record_line(&mut self, ui: &mut egui::Ui, palette: &Palette, hidden: usize) {
-        let line = self.decode.as_ref().and_then(|(d, _)| d.record_line());
-        self.record_shown |= line.is_some() || hidden > 0;
-        if !self.record_shown {
-            return;
-        }
-        // The tallest there: its words, a figure or a control.
-        let height = (ui.text_style_height(&egui::TextStyle::Body))
-            .max(ui.fonts_mut(|fonts| fonts.row_height(&palette.figures)))
-            .max(ui.spacing().interact_size.y);
-        let layout = egui::Layout::right_to_left(egui::Align::Center);
-        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), layout, |ui| {
-            ui.set_min_size(egui::vec2(ui.available_width(), height));
-            if hidden > 0 {
-                let said = format!(
-                    "{hidden} channel{} hidden",
-                    if hidden == 1 { "" } else { "s" }
-                );
-                ui.weak(said)
-                    .on_hover_text("+ Row, under the last name, shows them");
-            }
-            let layout = egui::Layout::left_to_right(egui::Align::Center);
-            ui.with_layout(layout, |ui| {
-                if let Some(line) = line {
-                    let job = record_job(&line.said, ui, palette);
-                    ui.add(egui::Label::new(job).truncate())
-                        .on_hover_text(line.worker);
-                }
-            });
-        });
-    }
-}
-
-/// The record line's words, its share decoded in the figures font, as the web sets it in tabular
-/// figures.
-pub(super) fn record_job(said: &str, ui: &egui::Ui, palette: &Palette) -> egui::text::LayoutJob {
-    let color = ui.visuals().weak_text_color();
-    let body = egui::TextStyle::Body.resolve(ui.style());
-    let format = |font| egui::TextFormat {
-        valign: egui::Align::Center,
-        ..egui::TextFormat::simple(font, color)
-    };
-    let mut job = egui::text::LayoutJob::default();
-    let share = said.find(" %").and_then(|at| {
-        let from = said[..at]
-            .trim_end_matches(|c: char| c.is_ascii_digit())
-            .len();
-        (from < at).then_some((from, at + " %".len()))
-    });
-    match share {
-        Some((from, to)) => {
-            job.append(&said[..from], 0.0, format(body.clone()));
-            job.append(&said[from..to], 0.0, format(palette.figures.clone()));
-            job.append(&said[to..], 0.0, format(body));
-        }
-        None => job.append(said, 0.0, format(body)),
-    }
-    job
 }

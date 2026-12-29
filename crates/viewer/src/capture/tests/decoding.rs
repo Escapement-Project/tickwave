@@ -6,7 +6,6 @@ use escapement_tickwave_decode::recipe::{Entry, Recipe};
 use escapement_tickwave_egui::{Look, Progress};
 
 use super::*;
-use crate::capture::decoding::record_job;
 use crate::testing::Recorder;
 
 /// An alias of a decoded item added in the editor resolves: the decode binds again in place,
@@ -176,7 +175,7 @@ fn a_decoder_added_in_the_dialog_goes_into_the_sidecar() {
     assert_eq!(capture.decoding.starts, starts, "not started again");
     let (decode, _) = capture.decoding.decode.as_ref().unwrap();
     assert_eq!(decode.recipe(), capture.decoding.recipe);
-    assert_eq!(capture.save_state().as_deref(), Some("Changes not saved"));
+    assert!(capture.unsaved());
 }
 
 /// A decoder this viewer lacks is left out and named, and the rest decode. A change in the dialog
@@ -229,14 +228,14 @@ fn a_decoders_change_is_refused_where_it_would_drop_a_broken_table() {
     capture.add_swd();
     let says = "The decoders' change can't go into the sidecar: decode \"broken\": input \"SWCLK\": \
                 no channel \"NOPE\"";
-    capture.until("refused", |c| c.status_line().as_deref() == Some(says));
+    capture.until("refused", |c| c.line().as_deref() == Some(says));
     let doc = capture.annotating.editing.document().unwrap();
     assert_eq!(doc.text(), text);
 }
 
 /// Decoders that can't be written as tables are refused as a change the file can't take:
-/// the sidecar is read first, nothing is written, and with the editor closed the toolbar says
-/// why. No recipe fails `recipe_text` (every setting is a bool, a whole number, a string, a
+/// the sidecar is read first, nothing is written, and with the editor closed why is said.
+/// No recipe fails `recipe_text` (every setting is a bool, a whole number, a string, a
 /// list of whole numbers or a finite decimal), so the refusal is handed in as the capture
 /// hands it on.
 #[test]
@@ -252,11 +251,11 @@ fn decoders_that_cant_be_written_say_why() {
     let says = "The decoders' change can't go into the sidecar: the recipe: a value TOML \
                 can't hold";
     let t = Instant::now();
-    while capture.status_line().as_deref() != Some(says) {
+    while capture.line().as_deref() != Some(says) {
         assert!(
             t.elapsed() < Duration::from_secs(20),
             "{:?}",
-            capture.status_line()
+            capture.line()
         );
         capture.whole(vec![]);
         std::thread::sleep(Duration::from_millis(2));
@@ -279,8 +278,7 @@ fn discarding_a_decoder_change_puts_the_decoders_back() {
     capture.add_swd();
     capture.until("the tables written", |c| c.unsaved());
     capture.annotations();
-    capture.press("Discard changes…");
-    capture.press("Discard changes");
+    capture.discard();
     capture.landed();
     for _ in 0..30 {
         capture.whole(vec![]);
@@ -376,13 +374,13 @@ fn a_decoders_change_the_sidecar_cant_take_says_so() {
     let t = Instant::now();
     let line = loop {
         capture.whole(vec![]);
-        if let Some(line) = capture.status_line().filter(|l| l.starts_with(lead)) {
+        if let Some(line) = capture.line().filter(|l| l.starts_with(lead)) {
             break line;
         }
         assert!(
             t.elapsed() < Duration::from_secs(20),
             "{:?}",
-            capture.status_line()
+            capture.line()
         );
         std::thread::sleep(Duration::from_millis(2));
     };
@@ -465,9 +463,8 @@ fn add_decoder_with_no_decode_opens_the_dialog_in_one_press() {
     assert!(nodes.iter().all(|(l, _)| l != "Clock"), "{nodes:?}");
 }
 
-/// identify-swd with its decoders and no decode record: the line above the plot says so in
-/// plain words, the record's own as its hover text, and keeps its row once the decode lets go
-/// of the file, so the graph doesn't move; with no decoder there is no row.
+/// identify-swd with its decoders and no decode record: the sheet of its name says so in plain
+/// words, the record's own as its hover text, until the decode lets go of the file.
 #[test]
 fn the_record_line_says_why_the_decode_runs_from_the_start() {
     let dir = tempfile::tempdir().unwrap();
@@ -478,13 +475,6 @@ fn the_record_line_says_why_the_decode_runs_from_the_start() {
         s.interaction.tooltip_delay = 0.0;
         s.interaction.show_tooltips_only_when_still = false;
     });
-    let size = egui::vec2(1400.0, 900.0);
-    let mut bare = Scene::new(&ctx, recording.clone(), None, size);
-    let top = |nodes: &[(String, egui::Rect)]| {
-        let plot = nodes.iter().find(|(l, _)| l.starts_with("Plot."));
-        plot.expect("the plot").1.top()
-    };
-    let unrecorded = top(&bare.whole(vec![]));
     fs::write(
         sidecar::beside(&recording),
         format!(
@@ -496,74 +486,37 @@ id = "wire"
 decoder = "swd"
 version = 1
 inputs = {{ SWCLK = "SWCLK", SWDIO = "SWDIO" }}
-
-[[decode]]
-id = "adi"
-decoder = "adiv5"
-version = 1
-inputs = {{ transfers = {{ analysis = "wire" }} }}
-
-[[decode]]
-id = "mem"
-decoder = "mem-ap"
-version = 1
-inputs = {{ accesses = {{ analysis = "adi" }} }}
 "#
         ),
     )
     .unwrap();
-    let mut capture = Scene::new(&ctx, recording, None, size);
+    let mut capture = Scene::new(&ctx, recording, None, egui::vec2(1400.0, 900.0));
     let said = "Decoded from the start, as the recording has no decode record";
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let nodes = loop {
-        let nodes = capture.whole(vec![]);
-        if nodes.iter().any(|(l, _)| l == said) {
-            break nodes;
-        }
-        assert!(Instant::now() < deadline, "no record line in {nodes:?}");
-        std::thread::sleep(Duration::from_millis(10));
+    // It says how far it is until then.
+    capture.until("the decode done", |c| {
+        c.decoded_from().is_some_and(|line| line.said == said)
+    });
+    capture.quiet();
+    let says = |scene: &mut Scene| {
+        let nodes = scene.whole(vec![]);
+        nodes.into_iter().find(|(l, _)| l == said).map(|n| n.1)
     };
-    let recorded = top(&nodes);
-    assert!(recorded > unrecorded, "{recorded} under {unrecorded}");
-    let line = *at(&nodes, said);
+    assert_eq!(says(&mut capture), None, "not over the plot");
+    capture.press("capture");
+    capture.whole(vec![]);
+    let line = says(&mut capture).expect("in the sheet");
     capture.whole(vec![egui::Event::PointerMoved(line.center())]);
+    // Past the moment after a press in which nothing says more.
+    for _ in 0..10 {
+        capture.whole(vec![]);
+    }
     let hovered = capture.whole(vec![]);
     at(&hovered, "decode record: none; decoded");
     capture.decoding.decode.as_ref().unwrap().0.release();
-    let released = capture.whole(vec![]);
-    assert!(!released.iter().any(|(l, _)| l == said));
-    assert_eq!(top(&released), recorded);
-    // A decode with no analyses has no line, and the last decode's row goes with it.
-    capture.decode_with(&ctx, Recipe::default());
-    assert_eq!(top(&capture.whole(vec![])), unrecorded);
+    assert_eq!(says(&mut capture), None);
 }
 
-/// The record line's share decoded is set in the figures font, and the rest in words.
-#[test]
-fn the_record_lines_share_is_in_figures() {
-    let ctx = egui::Context::default();
-    let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
-    let said = "Decoding from the start, 37 %, as the recording has no decode record";
-    let mut sections = vec![];
-    ctx.run_ui(egui::RawInput::default(), |ui| {
-        let job = record_job(said, ui, &palette);
-        sections = (job.sections.iter())
-            .map(|s| (s.byte_range.start.0..s.byte_range.end.0, &s.format.font_id))
-            .map(|(range, font)| (said[range].to_owned(), *font == palette.figures))
-            .collect();
-    })
-    .drop_without_applying_deltas();
-    assert_eq!(
-        sections,
-        [
-            ("Decoding from the start, ".to_owned(), false),
-            ("37 %".into(), true),
-            (", as the recording has no decode record".into(), false),
-        ]
-    );
-}
-
-/// A sidecar's table whose decoder a module gives is left out, and the toolbar says why, until the
+/// A sidecar's table whose decoder a module gives is left out, which is said with why, until the
 /// decoders the window has loaded are given to the capture: it decodes then, with nothing changed in
 /// the document.
 #[test]
@@ -598,7 +551,7 @@ fn a_table_a_modules_decoder_reads_decodes_once_the_window_has_it() {
         matches!(decode.0.progress(), Progress::Running(lanes) if lanes.len() == 1)
     });
     assert_eq!(capture.failure(), None);
-    assert_eq!(capture.save_state(), None, "nothing written");
+    assert!(!capture.unsaved(), "nothing written");
 }
 
 /// The reader's decoders read on in a finished recording with the sidecar it has, which the one

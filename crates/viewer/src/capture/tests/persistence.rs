@@ -135,8 +135,7 @@ fn a_view_taken_away_comes_back_by_undo() {
     assert!(!scene.says("EN rises: taken away"));
 }
 
-/// Zoomed in, a view goes back to the window its table gives by the View menu's Fit entry, which
-/// says what it does there.
+/// Zoomed in, a view goes back to the window its table gives by Home.
 #[test]
 fn a_view_fits_what_its_table_gives() {
     let dir = tempfile::tempdir().unwrap();
@@ -144,10 +143,10 @@ fn a_view_fits_what_its_table_gives() {
     scene.catalogued();
     scene.folding.show_table(Some("en".into()));
     folded_whole(&mut scene);
-    scene.view_item("Zoom in");
+    scene.plot_key(egui::Key::ArrowUp);
     let zoomed = scene.folding.folded.as_ref().unwrap().window.clone();
     assert!(zoomed.end - zoomed.start < 6000, "{zoomed:?}");
-    scene.view_item(FIT_AROUND);
+    scene.plot_key(egui::Key::Home);
     scene.until("the window its table gives", |s| {
         (s.folding.folded.as_ref()).is_some_and(|f| f.window == (-2000..4000))
     });
@@ -216,7 +215,7 @@ fn no_note_is_written_while_a_view_shows() {
 }
 
 /// A capture asked for a table by `--persistence` shows it; one the sidecar lacks shows the
-/// rows, and the toolbar's line says why. With no channel chosen, the table shows all the same.
+/// rows, and says why. With no channel chosen, the table shows all the same.
 #[test]
 fn the_flag_shows_a_table_or_says_the_sidecar_lacks_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -283,7 +282,7 @@ fn a_sidecar_without_the_shown_table_goes_back_to_the_rows_and_says_so() {
     };
     shown.folding.lays.lay(&edge(Edge::Fall), None);
     folded_whole(&mut shown);
-    shown.view_item("Zoom in");
+    shown.plot_key(egui::Key::ArrowUp);
     let around = folded_whole(&mut shown).window;
     dropped.carry_views(&shown);
     assert_eq!(dropped.failure(), None);
@@ -317,7 +316,7 @@ fn an_svg_has_the_persistence_view_shown() {
     folded_whole(&mut scene);
     let shown = svg(&mut scene);
     assert!(folded(&shown) && !rails(&shown));
-    scene.view_item("Zoom in");
+    scene.plot_key(egui::Key::ArrowUp);
     folded_whole(&mut scene);
     let nearer = svg(&mut scene);
     assert!(folded(&nearer) && nearer != shown);
@@ -351,20 +350,20 @@ fn a_view_set_up_is_saved_and_opens_the_same() {
     scene.folding.lays.lay(&falls, None);
     folded_whole(&mut scene);
     assert_eq!(scene.to_save(), nothing, "only opened");
-    scene.view_item("Zoom in");
+    scene.plot_key(egui::Key::ArrowUp);
     assert_eq!(scene.to_save(), Ok(Saves::Notes));
     scene.folding.show_table(None);
     scene.place_cursors([3_000, 30_000]);
     let stretch = scene.stretch();
     scene.folding.lays.lay(&falls, stretch);
     let part = folded_whole(&mut scene);
-    scene.view_item("Zoom in");
+    scene.plot_key(egui::Key::ArrowUp);
     scene.folding.show_table(Some("EN-falls".into()));
     let zoomed = folded_whole(&mut scene);
-    scene.choose("File", "Save");
+    scene.press("Save");
     scene.until("the save", |s| s.to_save() == nothing);
     let said = "Saved tabled.annotations.toml. It keeps your persistence views.";
-    assert!(scene.says(said), "{:?}", scene.status_line());
+    assert_eq!(scene.saved().as_deref(), Some(said));
     let saved = fs::read_to_string(&sidecar).unwrap();
     assert!(saved.starts_with(before.trim_end()), "{saved}");
 
@@ -385,7 +384,26 @@ fn a_view_set_up_is_saved_and_opens_the_same() {
         again.press("Take this view away");
     }
     assert_eq!(again.to_save(), Ok(Saves::Notes));
-    again.choose("File", "Save");
+    again.press("Save");
     again.until("the save", |s| s.to_save() == nothing);
     assert_eq!(fs::read_to_string(&sidecar).unwrap(), before);
+}
+
+/// Views changed alone are something to save, and discarding puts them back.
+#[test]
+fn discarding_puts_changed_views_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = tabled(dir.path());
+    scene.catalogued();
+    let nothing = Err(annotation_edit::NOTHING_TO_SAVE);
+    scene.folding.show_table(Some("en".into()));
+    let was = folded_whole(&mut scene).window;
+    scene.plot_key(egui::Key::ArrowUp);
+    assert_ne!(folded_whole(&mut scene).window, was);
+    assert!(scene.editing_changed());
+    scene.discard();
+    scene.until("the discard", |s| s.to_save() == nothing);
+    assert!(!scene.editing_changed());
+    scene.folding.show_table(Some("en".into()));
+    assert_eq!(folded_whole(&mut scene).window, was);
 }

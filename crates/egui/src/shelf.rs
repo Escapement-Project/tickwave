@@ -70,7 +70,7 @@ use pairs::{Does, Pairs};
 use rows::Key as RowKey;
 use table::{On, Table};
 
-pub use notes::{Note, NoteCard, Notes, Writes};
+pub use notes::{By, Note, NoteCard, Notes, Writes};
 pub(crate) use rows::Told;
 pub use writing::{FormAsk, Named, NoteForm, Writing, Written};
 

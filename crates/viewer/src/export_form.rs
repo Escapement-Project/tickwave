@@ -92,7 +92,7 @@ pub struct Form {
     saved: bool,
     /// The control that takes the focus as the form is next drawn.
     focus: Option<Control>,
-    /// The menu's button, which takes the focus once the form has closed.
+    /// What the sheet with its entry drops down from, which takes the focus once the form has closed.
     opener: egui::Id,
     closed: bool,
 }
