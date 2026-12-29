@@ -298,8 +298,9 @@ comes. `--level-of BUSY` has them in two rows, those that begin with BUSY low an
 `tickwave viewing` ends with the commands that ask more of what you've selected.
 
 `tickwave render --lengths LOG` draws a row under a channel with a dot for each of its pulses: where it
-starts, and how long it lasts. In a long capture of a busy line, a single bad pulse shows below the
-rest. `tickwave look` suggests that picture where a channel's pulses stand out.
+starts, and how long it lasts. In a long capture of a busy line, a single bad pulse stands out in
+orange, with how long it is beside it. `tickwave look` suggests that picture where a channel's pulses
+stand out.
 
 `tickwave annotations add` lets a program, such as a coding agent, put a note in a recording's sidecar,
 where you see it in the viewer. `change` and `remove` do the same for a note it wrote. An agent's notes

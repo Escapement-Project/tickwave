@@ -68,13 +68,14 @@ pub(crate) struct Stroke<'a> {
 
 /// The roles a render draws with: none of them may be one the reader's contrast setting changes
 /// (tokens.rs holds it to that).
-pub(crate) const ROLES: [&str; 8] = [
+pub(crate) const ROLES: [&str; 9] = [
     "surface",
     "ink",
     "ink-2",
     "hair",
     "rule",
     "attention-ink",
+    "attention-fill",
     "fault-ink",
     "fault-fill",
 ];

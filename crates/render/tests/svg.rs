@@ -2546,3 +2546,57 @@ fn a_viewers_rows_are_drawn_as_it_has_them() {
             .any(|t| t.0 == "SWCLK SWDIO")
     );
 }
+
+/// Each spike that the relay puts on the line stands out in the row of pulse lengths, with the two
+/// pulses it makes of the bit it falls in, and says how long it is.
+#[test]
+fn a_pulse_unlike_the_rest_stands_out_and_says_how_long_it_is() {
+    let rec = open("testdata/look/relay.tickwave");
+    let log = channels(&rec, &["LOG"]);
+    let ask = Ask::new(0..rec.length(), log.clone())
+        .width(720.0)
+        .lengths(log);
+    let out = svg(&rec, &ask);
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let paths = |class: &str| -> Vec<String> {
+        let of =
+            |n: &roxmltree::Node| n.has_tag_name("path") && n.attribute("class") == Some(class);
+        let of = doc.descendants().filter(of);
+        of.map(|n| n.attribute("d").unwrap().to_owned()).collect()
+    };
+    let [odd] = &paths("f-attention-fill")[..] else {
+        panic!("{:?}", paths("f-attention-fill"));
+    };
+    // Each circle begins at its right.
+    let at: Vec<(f64, f64)> = (odd.split('M').skip(1))
+        .map(|circle| {
+            let (x, y) = circle.split_once('a').unwrap().0.split_once(' ').unwrap();
+            (x.parse::<f64>().unwrap() - 7.0, y.parse().unwrap())
+        })
+        .collect();
+    let lowest = at.iter().map(|p| p.1).fold(0.0, f64::max);
+    let spikes: Vec<f64> = at.iter().filter(|p| p.1 == lowest).map(|p| p.0).collect();
+    assert_eq!((spikes.len(), at.len()), (8, 24));
+    let (left, right) = plot_edges(&doc);
+    let first = left + (right - left) * 10_715_161.0 / rec.length() as f64;
+    assert!((spikes[0] - first).abs() <= 3.0, "{} at {first}", spikes[0]);
+    let says = texts(&doc, "f-ink f500");
+    let says: Vec<_> = (says.iter())
+        .map(|(says, x, _)| (says.replace('\u{a0}', " "), *x))
+        .collect();
+    // Where the plot ends there's no room at the last one's right.
+    let expected: Vec<_> = (spikes[..7].iter())
+        .map(|x| ("300 ns".to_owned(), x + 15.0))
+        .collect();
+    assert_eq!(says.len(), 7, "{says:?}");
+    for ((words, x), (is, near)) in says.iter().zip(&expected) {
+        assert!(
+            words == is && (x - near).abs() <= 3.0,
+            "{words} at {x}, not {near}"
+        );
+    }
+    assert!(
+        !paths("f-trace").is_empty() && !paths("f-ink-2").is_empty(),
+        "high and low"
+    );
+}
