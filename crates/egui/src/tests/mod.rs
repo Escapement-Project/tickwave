@@ -45,6 +45,7 @@ mod stops;
 mod stretch;
 mod strip;
 mod tail;
+mod taking;
 mod tools;
 mod viewer;
 
@@ -681,12 +682,22 @@ pub struct Host {
     pub shape: Option<crate::ShapeState>,
     /// The names the rows show channels under (`Graph::names`).
     pub names: Vec<(usize, &'static str)>,
+    /// What is taken of a recording that isn't saved, where a test asks for it (`Graph::taking`).
+    pub taking: Option<Taken>,
     /// What each frame's grips, bars and keys changed of the shape, in order.
     pub shape_changes: Vec<crate::ShapeChange>,
     /// The persistence view drawn in place of the rows, by its table's id (`Graph::persistence`).
     pub persistence: Option<&'static str>,
     /// Where the graph drew in the last frame.
     pub rect: egui::Rect,
+}
+
+/// What a test host's `Graph::taking` is given.
+#[derive(Default)]
+pub struct Taken {
+    pub channels: Vec<usize>,
+    pub says: Vec<crate::RowSays>,
+    pub cut: Option<usize>,
 }
 
 /// What a test host's `Graph::overview` is given.
@@ -784,6 +795,7 @@ pub fn harness_sized(
         frame: None,
         shape: None,
         names: Vec::new(),
+        taking: None,
         shape_changes: Vec::new(),
         persistence: None,
         rect: egui::Rect::NOTHING,
@@ -905,6 +917,13 @@ pub fn harness_sized(
             }
             if !host.names.is_empty() {
                 graph = graph.names(&host.names);
+            }
+            if let Some(taken) = &host.taking {
+                graph = graph.taking(crate::Taking {
+                    channels: &taken.channels,
+                    says: &taken.says,
+                    cut: taken.cut,
+                });
             }
             #[cfg(feature = "decode")]
             if let Some(item) = host.frame.take() {

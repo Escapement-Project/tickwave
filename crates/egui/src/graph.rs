@@ -41,6 +41,7 @@ mod lengths;
 pub(crate) mod overview;
 mod persistence;
 mod shaping;
+mod taking;
 mod tools;
 
 pub(crate) use self::column::HeldRows;
@@ -49,6 +50,7 @@ pub use self::flags::typed_tick;
 #[cfg(feature = "decode")]
 pub(crate) use self::flags::{says_wrong, select_all};
 pub use self::overview::{Corner, Goes, Overview};
+pub use self::taking::{HeadRoom, Rooms, Taking};
 pub use self::tools::{CursorTool, CursorTools};
 
 #[cfg(test)]
@@ -228,6 +230,8 @@ pub struct Graph<'a> {
     overlays: Option<&'a [Overlay]>,
     /// The moves and kept spans the rows draw at (`shaping`).
     shape: Option<&'a mut ShapeState>,
+    /// What a host takes of a recording that isn't saved, by the rows (`taking`).
+    taking: Option<Taking<'a>>,
     /// The names the rows show channels under, by channel (`names`).
     names: &'a [(usize, &'a str)],
     /// The persistence view drawn in place of the rows, by its table's id (`persistence`).
@@ -319,6 +323,7 @@ impl<'a> Graph<'a> {
             note_rules: false,
             overlays: None,
             shape: None,
+            taking: None,
             names: &[],
             persistence: None,
             #[cfg(feature = "decode")]
@@ -941,6 +946,8 @@ pub struct Shown {
     pub ground: Rect,
     /// Where a host can draw beside the strip, with `Graph::overview`.
     pub corner: Option<Corner>,
+    /// Where a host stands what it has at the rows, with `Graph::taking`.
+    pub rooms: Option<Rooms>,
     /// The columns the lanes were drawn in, from the answer held; none before one has come. A
     /// track bins its density in them, so a bin lies under the column it counts.
     pub grid: Option<Grid>,
@@ -1065,6 +1072,7 @@ impl Shown {
             picture: Rect::NOTHING,
             ground: Rect::NOTHING,
             corner: None,
+            rooms: None,
             grid: None,
             reading: None,
             cursor_span: None,
@@ -1531,7 +1539,7 @@ impl<'a> Graph<'a> {
         let height = self.height_of(ui, &plan);
         let width = ui.available_width().max(gutter + 40.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        let banded = HEAD * plan.heads.len() as f32;
+        let banded = self.band() * plan.heads.len() as f32;
         let down = self.down(rect, ui.clip_rect(), &plan, banded);
         let plot = Rect::from_x_y_ranges(rect.left() + gutter..=rect.right() - bar, down.plot);
         let across = |top: f32, height: f32| {
@@ -1594,12 +1602,17 @@ impl<'a> Graph<'a> {
             under: vec![Rect::NOTHING; self.lanes.len()],
             heads: Vec::new(),
         };
-        for (place, (&r, &h)) in plan.order.iter().zip(heights).enumerate() {
-            if let Some(&(_, group)) = plan.heads.iter().find(|&&(p, _)| p == place) {
-                let rect = across(top, HEAD).with_min_x(left);
+        let band = self.band();
+        let mut heads = plan.heads.iter().peekable();
+        let mut head = |rows: &mut RowRects, top: &mut f32, row: usize| {
+            while let Some(&(place, group)) = heads.next_if(|h| h.0 <= row) {
+                let rect = across(*top, band).with_min_x(left);
                 rows.heads.push(Head { group, place, rect });
-                top += HEAD;
+                *top += band;
             }
+        };
+        for (place, (&r, &h)) in plan.order.iter().zip(heights).enumerate() {
+            head(&mut rows, &mut top, place);
             let row = across(top, h);
             match r {
                 Row::Trace(i) => match plan.overlaid.iter().find(|o| o.traces[0].0 == i) {
@@ -1612,6 +1625,7 @@ impl<'a> Graph<'a> {
             }
             top += h;
         }
+        head(&mut rows, &mut top, plan.order.len());
         rows
     }
 
@@ -1809,9 +1823,13 @@ impl<'a> Graph<'a> {
                     Row::Lane(k) => {
                         let c = self.lanes[k];
                         let row = Sized::new(false, set(c), least);
-                        match keys.iter().find(|(k, _)| *k == c) {
-                            Some((_, n)) => row.keyed((1 + n) as f32 * label_row + 6.0),
-                            None => row,
+                        let lines = keys.iter().find(|(k, _)| *k == c).map(|k| k.1 as f32);
+                        match (self.taking, lines) {
+                            (None, None) => row,
+                            (None, Some(n)) => row.keyed((1.0 + n) * label_row + 6.0),
+                            (Some(_), n) => {
+                                row.keyed(taking::TAKEN_LANE + n.unwrap_or(0.0) * label_row)
+                            }
                         }
                     }
                     Row::Held(k) => {
@@ -1830,7 +1848,7 @@ impl<'a> Graph<'a> {
         };
         let heads = self.headed(&order, &traces);
         let (over, strip) = (self.over(), self.strip());
-        let around = over + strip + band + HEAD * heads.len() as f32 + AXIS_HEIGHT + key;
+        let around = over + strip + band + self.band() * heads.len() as f32 + AXIS_HEIGHT + key;
         let least = around + rows::least(&sized, self.fixed());
         let grows = self.lanes_fill.map(|height| height - around);
         if let Some(room) = grows {
@@ -1880,6 +1898,7 @@ impl<'a> Graph<'a> {
             }
             above = g;
         }
+        self.with_empty(&mut heads, shape.groups().len(), order.len());
         heads
     }
 
@@ -3248,10 +3267,8 @@ impl Widget for Graph<'_> {
             .and_then(|(l, p)| l.at(p));
         let paints = held.as_ref().map_or(&[][..], |h| &h.answer.markers.paints);
         let roles = self.roles(&facts);
-        let fades = self
-            .shape
-            .as_deref()
-            .map_or_else(Vec::new, ShapeState::kept);
+        let fades = (self.shape.as_deref()).map_or_else(Vec::new, ShapeState::kept);
+        let pale = self.left_out();
         let painted = memory.column.painted.clone();
         let stretch = apart(ticks);
         #[cfg(feature = "decode")]
@@ -3284,6 +3301,7 @@ impl Widget for Graph<'_> {
             overlays: self.overlays_in(&facts),
             shifts: &shifts,
             fades: &fades,
+            pale: &pale,
             names: self.names,
             painted: &painted,
             item: (self.column.as_ref()).and_then(|c| c.at.as_ref()?.span.as_ref()),
@@ -3307,7 +3325,7 @@ impl Widget for Graph<'_> {
             probe::LaidOut::of(ui, probed, word, self.palette)
         });
         drawn.read = (probed.as_ref().zip(laid.as_ref())).map(|(r, laid)| r.on_row(!laid.tall));
-        let held_rows = self.paint_rows(ui, rows, &drawn, hover, &grips);
+        let mut named = self.paint_rows(ui, rows, &drawn, hover, &grips);
         #[cfg(feature = "decode")]
         let pulse = lengths.and_then(|l| {
             clipped(ui, rows, |ui| {
@@ -3358,7 +3376,7 @@ impl Widget for Graph<'_> {
             rows_moved,
             goes,
             shape_change: shape_change.or(beside.trimmed),
-            held: held_rows,
+            held: named.held.take(),
             last_trim: memory.last_trim.as_ref().map(shaping::LastTrim::change),
             channels: self.channel_rows(&layout),
             marks: ticks,
@@ -3373,6 +3391,7 @@ impl Widget for Graph<'_> {
             traces: traces.iter().map(|r| (r.channel, r.y)).collect(),
             ground: layout.ground(),
             corner: Corner::of(&layout),
+            rooms: self.rooms(id, &layout, &named),
             picture: self.picture(&layout, notes.as_ref()),
             grid: held.as_ref().map(|h| h.answer.grid),
             window: view.window.clone(),
