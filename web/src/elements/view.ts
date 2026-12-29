@@ -1491,7 +1491,7 @@ export class TickwaveView extends TickwaveElement {
       selection: selection && wholeTicks(selection),
       item: item && { citation: item.citation, label: item.label, start: item.start, end: item.end },
       cursors: wholeMarks(this.cursors),
-      channels: this.#plot.tracks.map((t) => t.channel.name),
+      channels: this.#rows.shown,
       // Until the decoders are bound, the tables they are to run.
       tables: analyses?.tables ?? l.annotations.decode.analyses,
       stopped: Object.fromEntries(analyses?.leftOut.map((why, k) => [analyses.leftOutIds[k], why]) ?? []),
@@ -2282,7 +2282,6 @@ export class TickwaveView extends TickwaveElement {
     if (!this.#loaded || !tools) return null;
     const { writer } = tools;
     const a = this.#decoding.decode?.analyses ?? null;
-    const { start, end } = this.#plot.target;
     return {
       // A capture's channels, its moves and its trims are what is to be saved.
       reset: this.shaping ? null : tools.stands.entry(),
@@ -2296,7 +2295,7 @@ export class TickwaveView extends TickwaveElement {
         disabled: !a || (!a.differs && !a.mine) || (!a.recordingTables && !a.mine),
         run: () => void this.#decoding.readerChange((d) => d.useRecordingAll(!a!.mine)),
       },
-      page: this.#forPage(Math.floor(start), Math.ceil(end)),
+      page: this.#forPage(this.#plot.target),
       keys: { label: "Keys", keys: "?", run: () => tools.keys.press(back) },
     };
   }
@@ -2345,14 +2344,14 @@ export class TickwaveView extends TickwaveElement {
     if (to.mine !== mine) void this.#decoding.readerChange((d) => d.useRecordingAll(!to.mine));
   }
 
-  /** The view as another page can show it, from `start` to `end`, for the clipboard. */
-  #forPage(start: number, end: number): MenuItem {
+  /** The view as another page can show it, on the ticks of `start` to `end`, for the clipboard. */
+  #forPage({ start, end }: { start: number; end: number }): MenuItem {
     return {
       label: "Copy for a page",
       title: "As a view of the recording that opens on it, with the rows shown",
       disabled: this.shaping || isMergePreview(this.#loaded!.src),
       why: "save it as a recording first",
-      run: () => this.#copy(viewForPage(this.#filesNamed(), [start, end], this.#plot.tracks.map((t) => t.channel.name))),
+      run: () => this.#copy(viewForPage(this.#filesNamed(), [Math.floor(start), Math.ceil(end)], this.#rows.shown)),
     };
   }
 
@@ -2528,6 +2527,7 @@ export class TickwaveView extends TickwaveElement {
         included: async (name, text) => (await includedBy({ name, text }, this.#sidecarFiles(this.#loaded!.src), new AbortController().signal)).files,
         note: () => ({ may: writer.can, on: writer.on, can: this.#persistence.id === null }),
         pressNote: () => (writer.on ? writer.leave() : writer.write()),
+        opens: () => (this.#loaded && this.#annotated ? { shown: this.#rows.shown, window: wholeTicks(this.#plot.target), stored: this.#loaded.annotations.declared.view } : null),
       }),
       shelf,
       setup,
@@ -2985,7 +2985,7 @@ export class TickwaveView extends TickwaveElement {
       return [
         { label: "Zoom to it", run: () => this.#go(this.#around(s.start, s.end, info.length), true) },
         ...(writer?.can ? [{ label: "Note this…", run: () => writer.write() }] : []),
-        this.#forPage(s.start, s.end),
+        this.#forPage(s),
         ...(trim ? [entryOf(trim)] : fileless ? [{ label: SAVE_STRETCH.title, disabled: true, why: fileless, run() {} }] : []),
       ];
     };

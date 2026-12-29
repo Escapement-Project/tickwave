@@ -597,6 +597,10 @@ button beside "Edit annotations" used to give the sidecar alone, and the native 
 beside the recording. The sidecar on its own is in the menu beside Save, or in the native viewer's File menu. There, notes
 you opened from a sidecar's file still go back to that file.
 
+On the Open page, Save also keeps the stretch on screen, the order of the rows and which channels are
+hidden, and the recording opens that way for whoever you send it to. Save how it opens, under the
+recording's name, saves only those. The page doesn't ask about them when you leave.
+
 On the Open page, the wheel over the plot zooms without a click first, and over a channel's value
 scale it zooms the values. Over a digital channel's name it scrolls the page. For page authors,
 `wheel="zoom"` on a view does the same. Without it, a view in an article leaves the wheel to the

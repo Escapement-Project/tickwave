@@ -477,9 +477,14 @@ beside the recording's name. What it gives you depends on where the recording ca
 
 | You opened | Save gives you |
 |---|---|
-| a capture, or a recording from this computer | one `.tickwave` file with everything in it, which opens on the stretch you have on the screen |
+| a capture, or a recording from this computer | one `.tickwave` file with everything in it |
 | a link | your notes and decoders in a sidecar, a file of their own |
 | [`tickwave open`](converter.md#opening-a-recording) | the sidecar, written beside the recording |
+
+Save also keeps the stretch you have on the screen, the order of the rows and which channels are
+hidden, and the recording opens that way for whoever you send it to. For the whole of it, press Home
+before you save. To save only those, choose Save how it opens under the recording's name. The page
+doesn't ask about them when you leave.
 
 The ▾ beside it has Discard the changes, which puts back what you last saved. For a recording from
 this computer it can also save the notes and decoders on their own, for a page that keeps the two

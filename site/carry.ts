@@ -2,8 +2,9 @@
 // carried into the sidecar of the recording Save writes from it. Apart from the page, so tests run it
 // without the elements.
 
-import type { Analysis } from "../web/src/annotations.ts";
+import type { Analysis, StoredView } from "../web/src/annotations.ts";
 import type { Fields } from "../web/src/convert/protocol.ts";
+import type { RecordingInfo } from "../web/src/source.ts";
 import { timeText } from "./editor-fields.ts";
 
 /** A hand-written note on the capture, with its ticks: those of the channel's own data where it is
@@ -59,6 +60,10 @@ export interface Carried {
   readonly decoders: number;
 }
 
+/** A recording's own axis. */
+export const axisOf = ({ timebase, sources, length }: Pick<RecordingInfo, "timebase" | "sources" | "length">): Saved["to"] =>
+  ({ timebase, origin: sources?.[0]?.origin ?? 0, beginS: sources?.[0]?.begin_s ?? 0, length });
+
 /** Ticks `t` of timebase `from` as ticks of timebase `to`, exactly, rounded to the nearest with
  * halves away from zero. */
 export function rescale(t: number, from: Axis["timebase"], to: Axis["timebase"]): number {
@@ -87,6 +92,14 @@ export function windowIn([start, end]: readonly [number, number], from: Axis, to
   return a >= b || (a === 0 && b === to.length) ? null : [a, b];
 }
 
+/** How a view stands: the channels it shows, in its rows' order, by their names in the recording Save
+ * writes, and its window on the axis `from`, null for all of it. */
+export interface Standing {
+  readonly shown: readonly string[];
+  readonly window: readonly [number, number] | null;
+  readonly from: Axis;
+}
+
 /** How a recording opens, as its sidecar's `[view]` table stores it: `channels` empty for every one. */
 export interface Opening {
   channels: string[];
@@ -94,19 +107,46 @@ export interface Opening {
   end?: string | number;
 }
 
-/**
- * How the recording `to`, of the channels it `holds`, opens as a view stood that `shown` some, by
- * their names in it, on `window` of the axis `from`, null for all of it; and what Save says of that.
- * Null both where it opens so with nothing stored.
- */
-export function opening(shown: readonly string[], window: readonly [number, number] | null, from: Axis | null, to: Saved["to"], holds: readonly string[]): { view: Opening | null; said: string | null } {
-  const channels = shown.filter((c) => holds.includes(c));
+const alike = (a: readonly unknown[] | null, b: readonly unknown[] | null) => JSON.stringify(a) === JSON.stringify(b);
+
+/** `now` as a recording `to` of the channels it `holds` stores it: no channels for every one in its
+ * order, and no window for all of it. */
+function storing(now: Standing, to: Saved["to"], holds: readonly string[]): { channels: string[]; window: [number, number] | null } {
+  const channels = now.shown.filter((c) => holds.includes(c));
+  return { channels: alike(channels, holds) ? [] : channels, window: now.window && windowIn(now.window, now.from, to) };
+}
+
+const viewOf = (channels: string[], on: readonly [number, number] | null, { timebase }: Axis): Opening => ({ channels, ...(on && { start: timeText(on[0], timebase), end: timeText(on[1], timebase) }) });
+
+/** What Save says of how a recording of the channels it `holds` opens; null where it opens as any
+ * other. */
+function opensText(channels: readonly string[], window: boolean, holds: readonly string[]): string | null {
   const hidden = channels.length === 0 ? 0 : holds.length - channels.length;
-  const on = window && from && windowIn(window, from, to);
-  if (!on && hidden === 0) return { view: null, said: null };
-  const view: Opening = { channels: hidden > 0 ? channels : [], ...(on && { start: timeText(on[0], to.timebase), end: timeText(on[1], to.timebase) }) };
-  const without = `with ${hidden} channel${hidden === 1 ? "" : "s"} hidden`;
-  return { view, said: `It opens ${[on && "on the window shown", hidden > 0 && without].filter(Boolean).join(", ")}.` };
+  const how = [window && "on the window shown", hidden > 0 && `with ${hidden} channel${hidden === 1 ? "" : "s"} hidden`].filter(Boolean);
+  return how.length > 0 ? `It opens ${how.join(", ")}.` : null;
+}
+
+/**
+ * How the recording `to` just written, of the channels it `holds`, opens as a view stood; and what
+ * Save says of that. Null both where it opens so with nothing stored. Its channels are in an order of
+ * their own, which isn't stored where all of them show.
+ */
+export function opening(now: Standing, to: Saved["to"], holds: readonly string[]): { view: Opening | null; said: string | null } {
+  const { channels, window } = storing(now, to, holds);
+  const some = channels.length === holds.length ? [] : channels;
+  const said = opensText(some, window !== null, holds);
+  return { view: said === null ? null : viewOf(some, window, to), said };
+}
+
+/** How the recording `to`, of the channels it `holds`, opens as a view stands now, in place of how
+ * its sidecar has it open, `stored`; and what Save says of that. Null where it opens so already. */
+export function keptIn(stored: StoredView | null, now: Standing, to: Saved["to"], holds: readonly string[]): { view: Opening; said: string } | null {
+  const was = storing({ shown: stored?.channels ?? holds, window: [stored?.start ?? 0, stored?.end ?? to.length], from: to }, to, holds);
+  const { channels, window } = storing(now, to, holds);
+  if (alike(channels, was.channels) && alike(window, was.window)) return null;
+  const said = opensText(channels, window !== null, holds);
+  const ordered = channels.length === holds.length;
+  return { view: viewOf(channels, window, to), said: ordered ? `${said?.slice(0, -1).concat(",") ?? "It opens"} with the rows in this order.` : (said ?? "It opens on all of it.") };
 }
 
 /**

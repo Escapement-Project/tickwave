@@ -3,6 +3,7 @@
 
 import type { ValueRange } from "../render/scale.ts";
 import type { MenuItem } from "./menu.ts";
+import { wholeTicks } from "./showing.ts";
 
 export interface Stand {
   /** In ticks; null for all of it. */
@@ -27,6 +28,9 @@ export interface Stand {
   readonly mine: boolean;
 }
 
+/** Two that are one say the same: a window is saved in whole ticks. */
+const said = (s: Stand) => JSON.stringify({ ...s, window: s.window && wholeTicks(s.window) });
+
 export interface StandsHost {
   now(): Stand;
   saved(): Stand;
@@ -49,7 +53,7 @@ export class Stands {
   /** The entry that goes from the one to the other, in the native viewer's words. */
   entry(): MenuItem {
     const [now, saved, had] = [this.#host.now(), this.#host.saved(), this.#had];
-    const differs = JSON.stringify(now) !== JSON.stringify(saved);
+    const differs = said(now) !== said(saved);
     if (had && !differs) {
       return {
         label: "Go back to how I had the view",

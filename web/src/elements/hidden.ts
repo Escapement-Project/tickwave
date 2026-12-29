@@ -39,7 +39,9 @@ export class Hidden {
   }
 
   get stand(): { readonly shown: readonly string[]; readonly hid: readonly string[] } {
-    return { shown: [...this.#back].sort(), hid: [...this.#hid].sort() };
+    // The stored view can be another since, which has them so itself.
+    const stored = this.#host.stored();
+    return { shown: this.back.sort(), hid: [...this.#hid].filter((name) => !stored.includes(name)).sort() };
   }
 
   /** Taken as it is: the view is laid out by what sets the rest of its stand. */

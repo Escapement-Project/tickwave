@@ -9,6 +9,7 @@ import { ICON_CSS, icon } from "../web/src/elements/icons.ts";
 import { keepBy } from "../web/src/elements/keep-by.ts";
 import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
 import type { PageRows } from "../web/src/elements/row-setup.ts";
+import { axisOf, keptIn } from "./carry.ts";
 import { briefFacts, recordingFacts } from "./facts.ts";
 import { SHEET_CSS, Sheet, closeButton, putEntries, type Entry } from "../web/src/elements/sheet.ts";
 
@@ -181,6 +182,15 @@ export class RecordingCorner {
   /** How many notes the view has, in words. */
   get notes(): string {
     return this.#view?.notes() ?? "0";
+  }
+
+  /** How the recording is to open as the view stands, in place of how its sidecar has it, and what
+   * Save says of that; null where it opens so already, or that isn't read yet. */
+  get opens(): ReturnType<typeof keptIn> {
+    const [info, at] = [this.#info, this.#view?.opens()];
+    if (!info || !at) return null;
+    const axis = axisOf(info);
+    return keptIn(at.stored, { shown: at.shown, window: at.window, from: axis }, axis, info.channels.map((c) => c.name));
   }
 
   async included(name: string, hand: string): Promise<File[]> {
