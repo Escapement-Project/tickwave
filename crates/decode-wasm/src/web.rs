@@ -7,10 +7,11 @@ use crate::bytes::{Fetch, Held, KEEP_AT_LEAST, KEEP_AT_MOST};
 use crate::persist::Persist;
 use crate::session::list::Ask;
 use crate::session::{BindWith, Key, Narrowed, Placed, Session, Shaped, Window};
+use escapement_tickwave_decode::Notation;
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_external::put;
-use escapement_tickwave_present::decoding::SearchFor;
+use escapement_tickwave_present::decoding::{LIST_ITEMS_AT_MOST, SearchFor};
 use escapement_tickwave_present::find::{self, Query};
 use escapement_tickwave_view::Cache;
 use escapement_tickwave_view::format::annotations::Pending;
@@ -160,6 +161,15 @@ fn read_span(span: &str) -> Result<std::ops::Range<i64>, JsError> {
     Ok(a as i64..b as i64)
 }
 
+fn read_notation(values: &str) -> Result<Notation, JsError> {
+    Ok(match values {
+        "hex" => Notation::Hex,
+        "decimal" => Notation::Decimal,
+        "binary" => Notation::Binary,
+        _ => return Err(err(format!("no way to write values is called {values}"))),
+    })
+}
+
 /// `shape`, a JSON array of `{channel, by, keep}` (`Shaped`).
 fn read_shape(shape: &str) -> Result<Vec<Shaped>, JsError> {
     serde_json::from_str(shape).map_err(|e| err(format!("the shape: {e}")))
@@ -215,7 +225,8 @@ impl DecodeSession {
     /// sidecar's generators' names, which an analysis a reader adds doesn't take. `shape` reads the
     /// recording with channels moved and trimmed, as `setShape` takes it. The tables may name any
     /// of `decoders`. `expected` are the errors a reader expects, as another session's `expected`
-    /// gave them.
+    /// gave them. Values are written as `setValues` takes it, and a list holds `list_at_most` items at
+    /// most, or as many as it does where nobody says.
     pub fn bind(
         file: &DecodeFile,
         tables: &str,
@@ -225,6 +236,8 @@ impl DecodeSession {
         shape: &str,
         decoders: &Decoders,
         expected: &str,
+        values: &str,
+        list_at_most: Option<f64>,
     ) -> Result<DecodeSession, JsError> {
         let tables: Vec<escapement_tickwave_view::format::annotations::Analysis> =
             serde_json::from_str(tables).map_err(|e| err(format!("the tables: {e}")))?;
@@ -240,6 +253,8 @@ impl DecodeSession {
             shape: read_shape(shape)?,
             registry: decoders.registry.clone(),
             expected: serde_json::from_str(expected).map_err(err)?,
+            values: read_notation(values)?,
+            list_at_most: list_at_most.map_or(LIST_ITEMS_AT_MOST, |items| items as u64),
             ..BindWith::default()
         };
         let s = Session::bind_with(Arc::clone(&file.held), &tables, aliases, with).map_err(err)?;
@@ -264,6 +279,34 @@ impl DecodeSession {
     #[wasm_bindgen(js_name = setDecoders)]
     pub fn set_decoders(&mut self, decoders: &Decoders) -> Result<(), JsError> {
         self.s.set_registry(decoders.registry.clone()).map_err(err)
+    }
+
+    /// How values are written that a decoder says no notation of: "hex", "decimal" or "binary"
+    /// (`Session::write_values`).
+    #[wasm_bindgen(js_name = setValues)]
+    pub fn set_values(&mut self, values: &str) -> Result<(), JsError> {
+        self.s.write_values(read_notation(values)?);
+        Ok(())
+    }
+
+    /// The most items a list holds (`Session::set_list_at_most`).
+    #[wasm_bindgen(js_name = setListAtMost)]
+    pub fn set_list_at_most(&mut self, items: f64) {
+        self.s.set_list_at_most(items as u64);
+    }
+
+    /// What stays decoded of the list of `analysis`, by its id, or of the longest, while `from..to` is in
+    /// sight (`Session::list_keeps`).
+    #[wasm_bindgen(js_name = listKeeps)]
+    pub fn list_keeps(
+        &self,
+        analysis: Option<String>,
+        from: f64,
+        to: f64,
+        columns: usize,
+    ) -> String {
+        let window = from.floor() as i64..to.ceil() as i64;
+        (self.s.list_keeps(analysis.as_deref(), &window, columns)).to_string()
     }
 
     /// The name the page shows each channel under, a JSON object by recorded name

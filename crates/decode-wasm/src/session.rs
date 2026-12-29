@@ -9,8 +9,8 @@ use self::lane::Over;
 use crate::bytes::Held;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::{
-    AnalysisId, Decimal, ElementType, Id, Item, KindDecl, KindId, ReadError, Schema, SeqId,
-    Setting, SettingDecl, SettingType, Tick, citation,
+    AnalysisId, Decimal, ElementType, Id, Item, KindDecl, KindId, Notation, ReadError, Schema,
+    SeqId, Setting, SettingDecl, SettingType, Tick, citation,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
@@ -70,6 +70,8 @@ pub struct BindWith {
     pub ladders: bool,
     /// The most items a span the List decodes for itself may hold (`DecodeOptions::list_at_most`).
     pub list_at_most: u64,
+    /// How values are written that a decoder says no notation of (`Running::write_values`).
+    pub values: Notation,
     /// The most bytes a find or the errors fetch for a piece, where it can read as little: the
     /// first of them then come soon, and a window's fetch shares the line with little of it.
     pub find_bytes: u64,
@@ -91,6 +93,7 @@ impl Default for BindWith {
             cache: Cache::new(CACHE),
             ladders: true,
             list_at_most: LIST_ITEMS_AT_MOST,
+            values: Notation::Hex,
             find_bytes: FIND_BYTES,
             generators: vec![],
             shape: vec![],
@@ -1038,6 +1041,17 @@ impl Session {
         self.running.find_matches(query, k.flatten(), axis, notes);
     }
 
+    /// Has values written as `how` from now on (`Running::write_values`). A find goes by the words shown,
+    /// so it begins again.
+    pub fn write_values(&mut self, how: Notation) {
+        if std::mem::replace(&mut self.with.values, how) == how {
+            return;
+        }
+        self.running.write_values(how);
+        self.begun[SearchFor::Find as usize] += 1;
+        self.look();
+    }
+
     /// Finds every error of the capture (`Running::find_errors`), behind the window, the List and
     /// the find. It reads what the worker has fetched for it, as a find does, and goes on over any
     /// change of the decode.
@@ -1934,7 +1948,7 @@ fn bound(
         }
         Ok(Arc::new(recording.shaped(&channels)?))
     };
-    Running::bind_aliased(
+    let mut running = Running::bind_aliased(
         &open,
         registry,
         recipe,
@@ -1947,7 +1961,9 @@ fn bound(
         },
         Some(aliases.to_vec()),
         with.generators.clone(),
-    )
+    )?;
+    running.write_values(with.values);
+    Ok(running)
 }
 
 /// Each row of `schema` as a view lists it: its first lane, its lanes, its name and the bits row

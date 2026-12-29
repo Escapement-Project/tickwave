@@ -24,6 +24,7 @@ import type {
   GroupKey,
   ItemAt,
   ItemKey,
+  Keeps,
   LaneAnswer,
   ListAsk,
   ListPage,
@@ -42,6 +43,7 @@ import type {
   Stretch,
   TextPage,
   TypedOf,
+  Values,
 } from "./protocol.ts";
 
 let worker: Worker | null = null;
@@ -123,6 +125,9 @@ export interface BindOptions {
   readonly errors?: boolean;
   /** The errors a reader expects, as `expect` gave them. */
   readonly expected?: Expected;
+  /** As `setValues` and `setListAtMost` have them: hex, and as many items as the worker sees fit. */
+  readonly values?: Values;
+  readonly listAtMost?: number;
   readonly signal?: AbortSignal;
 }
 
@@ -283,6 +288,23 @@ export class Decoding {
   /** A reader expects the errors `all` and no others. */
   expectOnly(all: Expected): Promise<Expected> {
     return call({ op: "expectOnly", key: this.key, all });
+  }
+
+  /** Has values written as `values` where their decoder says nothing of how: the window comes again in
+   * those words, before this resolves where the last one asked for was answered. */
+  setValues(values: Values): Promise<null> {
+    return call({ op: "values", key: this.key, values });
+  }
+
+  /** Has a list hold `items` at most: one there may be gone, or ask for another part. */
+  setListAtMost(items: number): Promise<null> {
+    return call({ op: "listAtMost", key: this.key, items });
+  }
+
+  /** What stays decoded of the list of `analysis`, by its id, or of the longest, while `window` is in
+   * sight; null where nothing is decoded. */
+  keeps(analysis: string | null, window: readonly [number, number], columns: number): Promise<Keeps | null> {
+    return call({ op: "keeps", key: this.key, analysis, window, columns });
   }
 
   /** Where each row of the list `of` starts, in their order, and then where each ends. */

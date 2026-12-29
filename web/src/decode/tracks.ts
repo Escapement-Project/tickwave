@@ -28,6 +28,7 @@ import {
   type GroupKey,
   type ItemAt,
   type ItemKey,
+  type Keeps,
   type LaneAnswer,
   type ListAsk,
   type ListPage,
@@ -43,6 +44,7 @@ import {
   type Selected,
   type Stretch,
   type TextPage,
+  type Values,
 } from "./protocol.ts";
 
 /** The most windows a citation's item is looked for in, each the decode's answer to the last. */
@@ -696,6 +698,28 @@ export class ViewDecode {
   async expectOnly(all: Expected): Promise<Expected | null> {
     await this.ready;
     return this.#decoding ? this.#decoding.expectOnly(all) : null;
+  }
+
+  /** Values are written otherwise: every answer from here on is in those words, the window's first. */
+  async setValues(values: Values): Promise<void> {
+    if (!this.#decoding) return;
+    this.#changes++;
+    try {
+      await this.#decoding.setValues(values);
+    } finally {
+      this.#changes--;
+      this.#hooks.changed();
+    }
+  }
+
+  async setListAtMost(items: number): Promise<void> {
+    await this.#decoding?.setListAtMost(items);
+  }
+
+  /** What stays decoded of the list of `analysis`, or of the longest, while `window` is in sight; null
+   * before the bind, and with nothing decoded. */
+  keeps(analysis: string | null, window: readonly [number, number], columns: number): Promise<Keeps | null> {
+    return this.#decoding ? this.#decoding.keeps(analysis, window, columns) : Promise.resolve(null);
   }
 
   /** Where each row of the list `of` starts, in their order, and then where each ends. */

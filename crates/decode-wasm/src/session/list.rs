@@ -6,7 +6,7 @@
 //! never of others than it has.
 
 use super::{Key, STRETCH_ROWS, Session, joined, row_json, spans};
-use escapement_tickwave_decode::{Item, KindId, Store};
+use escapement_tickwave_decode::{Item, KindId, Schema, Store};
 use escapement_tickwave_present::decoding::{Had, Listing, NO_SUCH_ANALYSIS, rows_in};
 use escapement_tickwave_present::find::RowsOf;
 use escapement_tickwave_present::{Index, Line, Lines, Row, Shown, wrapped};
@@ -64,8 +64,11 @@ pub(super) struct Part {
     stretch: OnceCell<[i64; 2]>,
 }
 
-/// All of a list's rows, being read for a file of them.
+/// All of a list's rows, being read for a file of them. It writes every one as it began to: a change of
+/// how values are written leaves it.
 pub(super) struct Whole {
+    lane: usize,
+    schema: Schema,
     hidden: Vec<KindId>,
     kinds: bool,
     lines: Option<Lines<'static>>,
@@ -153,6 +156,35 @@ impl Session {
         };
         let first = first.min(r.rows_held(rows, of).saturating_sub(ask.seen));
         first..first + ask.seen
+    }
+
+    /// Has a list hold so many items at most from now on. One that may hold too many then is let go, and
+    /// the page asks for it again.
+    pub fn set_list_at_most(&mut self, items: u64) {
+        self.with.list_at_most = items;
+        self.running.set_list_at_most(items);
+        if self.running.listed().is_none() {
+            (self.listed, self.behind) = (None, None);
+        }
+    }
+
+    /// What stays decoded of the list of the analysis `id` while `window` is in sight, or without one of
+    /// that with the most rows: `{analysis, all, rows, at, columns}`, as `Keeps` has them. Null with no
+    /// analysis to list.
+    pub fn list_keeps(&self, id: Option<&str>, window: &Range<i64>, columns: usize) -> Json {
+        let r = &self.running;
+        let longest = || (0..r.lanes.len()).max_by_key(|&k| r.list_keeps(k, window, 0).all);
+        let Some(k) = id.and_then(|id| self.place(id)).or_else(longest) else {
+            return Json::Null;
+        };
+        let keeps = r.list_keeps(k, window, columns);
+        json!({
+            "analysis": k,
+            "all": keeps.all,
+            "rows": keeps.rows,
+            "at": [keeps.at.start, keeps.at.end],
+            "columns": keeps.columns,
+        })
     }
 
     /// The bytes decoding what `ask` asks for reads that the file doesn't hold yet, as `plan` gives
@@ -461,6 +493,8 @@ impl Session {
         let schema = &self.running.lanes[part.lane()].schema;
         let kind = part.rows.kinds.first().filter(|_| part.lines);
         self.whole = Some(Whole {
+            lane: part.lane(),
+            schema: schema.clone(),
             hidden: part.hidden.clone(),
             kinds: part.kinds(),
             lines: kind.and_then(|&kind| Lines::held(schema, kind)),
@@ -486,7 +520,7 @@ impl Session {
             return Json::Null;
         };
         let r = &self.running;
-        let Some(lane) = self.listed.as_ref().and_then(|p| r.lanes.get(p.lane())) else {
+        let Some(lane) = r.lanes.get(whole.lane) else {
             return Json::Null;
         };
         let tb = r.recording.timebase();
@@ -504,11 +538,11 @@ impl Session {
             ended.iter().map(line).collect()
         } else {
             let mut index = Index::default();
-            index.step(&store, &lane.schema, lane.reads.is_some(), usize::MAX);
+            index.step(&store, &whole.schema, lane.reads.is_some(), usize::MAX);
             let shown = index.shown(&whole.hidden, false);
             let items = store.items();
             let row = |id| {
-                let (schema, labels, map) = (&lane.schema, &lane.labels, &lane.map);
+                let (schema, labels, map) = (&whole.schema, &lane.labels, &lane.map);
                 let row = Row::of(schema, labels, items, items.get(id)?, map, tb, whole.kinds);
                 Some(row.tabbed() + "\n")
             };

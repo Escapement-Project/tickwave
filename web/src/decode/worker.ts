@@ -35,6 +35,7 @@ import {
   type SessionLane,
   type PersistState,
   type ItemAt,
+  type Keeps,
   type ListPage,
   type Listed,
   type MomentAnswer,
@@ -652,7 +653,7 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
   const o = await over(r, m, signal, async (store, shared) => {
     late.length = 0;
     const make = () =>
-      DecodeSession.bind(store.file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? []), loadedDecoders(), JSON.stringify(m.expected ?? []));
+      DecodeSession.bind(store.file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? []), loadedDecoders(), JSON.stringify(m.expected ?? []), m.values ?? "hex", m.listAtMost);
     const session = await called(r, store, make, signal);
     try {
       // The aliases' derives start at the first step: their plan comes first, a round for each
@@ -1289,6 +1290,23 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       push(o, false, true);
       step(o);
       return JSON.parse(o.session.expected()) as Expected;
+    }
+    case "values": {
+      const o = await opened(m.key);
+      o.session.setValues(m.values);
+      o.refresh = true;
+      push(o, false, true);
+      step(o);
+      return null;
+    }
+    case "listAtMost": {
+      const o = await opened(m.key);
+      o.session.setListAtMost(m.items);
+      return null;
+    }
+    case "keeps": {
+      const o = await opened(m.key);
+      return JSON.parse(o.session.listKeeps(m.analysis ?? undefined, m.window[0], m.window[1], m.columns)) as Keeps | null;
     }
     case "spans": {
       const o = await opened(m.key);

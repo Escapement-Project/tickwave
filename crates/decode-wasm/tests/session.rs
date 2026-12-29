@@ -3,9 +3,9 @@
 //! --record` writes it: binding, the open's two rounds, a window's plan and answer, the panel's
 //! queries, a reader's changes, aliases, and a read that fails.
 
-use escapement_tickwave_decode::Setting;
 use escapement_tickwave_decode::recipe::{self, Recipe};
 use escapement_tickwave_decode::record::{self, Options};
+use escapement_tickwave_decode::{Notation, Setting};
 use escapement_tickwave_decode_wasm::bytes::{Fetch, Held};
 use escapement_tickwave_decode_wasm::session::list::{Ask, Near, Shows};
 use escapement_tickwave_decode_wasm::session::{
@@ -4651,6 +4651,110 @@ fn a_sight_that_leaves_the_rows_there_are_does_not_wait_for_many() {
     let (its, at) = (&s.listing()["at"], &far["at"]);
     assert!(its[0].as_i64() > at[0].as_i64(), "{its} in {at}");
     assert!(its[1].as_i64() < at[1].as_i64(), "{its} in {at}");
+}
+
+/// What may be held goes for the list there is: with less it is let go and comes back a part, with more
+/// it has all its rows, and `list_keeps` said so before. A decode bound again keeps to it.
+#[test]
+fn a_list_holds_what_the_session_is_told_it_may() {
+    let hidden: Vec<u16> = (1..32).collect();
+    let ask = listing(0, &hidden, all_of_it(), Near::Row(1500));
+    let mut s = with_room(u64::MAX);
+    let window = MIDDLE;
+    let every = s.list_keeps(Some("wire"), &window, 0)["all"]
+        .as_u64()
+        .unwrap();
+    for (items, whole) in [(400, false), (u64::MAX, true)] {
+        s.set_list_at_most(items);
+        if !whole {
+            assert_eq!(s.listing(), Value::Null);
+        }
+        for again in [false, true] {
+            if again {
+                s.set_shape(vec![]).unwrap();
+                passed(&mut s);
+            }
+            let at = lists(&mut s, &ask);
+            assert_eq!(at["whole"], whole, "{items}: {at}");
+            let keeps = s.list_keeps(Some("wire"), &window, 40);
+            assert_eq!(keeps["all"], every);
+            assert_eq!(keeps["rows"] == every, whole, "{keeps}");
+            // One in the bucket at a column's edge is in both.
+            let columns = keeps["columns"].as_array().unwrap().iter();
+            let sum = columns.map(|n| n.as_u64().unwrap()).sum::<u64>();
+            assert!((every..every + 40).contains(&sum), "{sum}");
+        }
+    }
+    // Of none that is named, the longest.
+    let clock = json!({"id": "clock", "decoder": "clock", "version": 1, "label": null, "inputs": {"clock": "SWCLK"}, "settings": {}});
+    assert_eq!(s.change(&json!({"add": [clock]})), Ok(true));
+    let up = json!({"move": {"analysis": "clock", "to": 0}});
+    assert_eq!(s.change(&up), Ok(true));
+    s.set_shape(vec![]).unwrap();
+    passed(&mut s);
+    let of = |id| s.list_keeps(id, &window, 0);
+    let [clock, wire] = ["clock", "wire"].map(|id| of(Some(id)));
+    assert!(clock["all"].as_u64() < wire["all"].as_u64(), "{clock}");
+    assert_eq!(
+        (&clock["analysis"], &wire["analysis"]),
+        (&json!(0), &json!(1))
+    );
+    assert_eq!(of(None), wire);
+}
+
+/// Values are written as the reader has them in the rows of the list, in the items drawn and in what is
+/// selected, and a find goes by them; in a decode bound again too, and in one bound so.
+#[test]
+fn values_are_written_as_the_reader_has_them() {
+    let of = |s: &mut Session| {
+        s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+        let drawn = json!(settled_answer(s)).to_string();
+        lists(s, &listing(0, &[], MIDDLE, Near::Row(0)));
+        let rows = rows_there(s);
+        let key: Key = serde_json::from_value(rows[5]["key"].clone()).unwrap();
+        let card = json!(s.select(0, key)).to_string();
+        [drawn, json!(rows).to_string(), card]
+    };
+    let (_, held) = served(synthetic(2000, false));
+    let bind = |values| {
+        let with = BindWith {
+            values,
+            ..BindWith::default()
+        };
+        Session::bind_with(Arc::clone(&held), &tables(SYNTHETIC), vec![], with).unwrap()
+    };
+    let mut s = bind(Notation::Hex);
+    passed(&mut s);
+    for text in of(&mut s) {
+        assert!(text.contains("0x"), "{text}");
+    }
+    let typed = "0x";
+    let finds = |s: &mut Session| {
+        while s.search(Find)["over"] == false {
+            settle(s, Session::search_waits);
+            if s.search_waits() {
+                let plan = s.search_plan().unwrap();
+                read_on(s, &plan);
+            }
+        }
+        s.search(Find)["found"].as_u64()
+    };
+    s.find(Some("wire"), None, typed, vec![]);
+    assert!(finds(&mut s) > Some(0));
+    let begun = s.search(Find)["n"].as_u64();
+    s.write_values(Notation::Decimal);
+    assert_eq!(finds(&mut s), Some(0));
+    assert_ne!(s.search(Find)["n"].as_u64(), begun);
+    let decimal = of(&mut s);
+    for text in &decimal {
+        assert!(!text.contains("0x"), "{text}");
+    }
+    s.set_shape(vec![]).unwrap();
+    passed(&mut s);
+    assert_eq!(of(&mut s), decimal);
+    let mut other = bind(Notation::Decimal);
+    passed(&mut other);
+    assert_eq!(of(&mut other), decimal);
 }
 
 /// Read through for a file, a long list has every row that one decoded whole has, as the page
