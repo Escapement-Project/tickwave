@@ -67,6 +67,16 @@ pub struct Dots {
     pub odd: Vec<Piece>,
 }
 
+/// A place in a row whose window is `across` wide, and that is `tall` from its longest pulses to its
+/// shortest, all in one unit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub across: f64,
+    pub tall: f64,
+    /// From the row's left and from its top.
+    pub at: (f64, f64),
+}
+
 impl Dots {
     pub const LOW: u8 = 1;
     pub const HIGH: u8 = 2;
@@ -197,6 +207,32 @@ impl Lasts {
             }
         })?;
         Ok(dots)
+    }
+
+    /// The pulse among those that begin in `window` whose dot is nearest to `spot`, and `reach` from it
+    /// at most.
+    pub fn near(
+        &self,
+        rec: &Recording,
+        window: &Range<i64>,
+        (spot, reach): (&Spot, f64),
+        scale: &Scale,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Piece>, Error> {
+        let each = (window.end - window.start).max(1) as f64 / spot.across;
+        let (x, y) = spot.at;
+        let tick = |x: f64| window.start.saturating_add((x * each).floor() as i64);
+        let from = tick(x - reach).max(window.start);
+        let to = tick(x + reach).saturating_add(1).min(window.end);
+        let mut nearest: Option<(f64, Piece)> = None;
+        pulses(rec, self.channel, &(from..to.max(from)), cancel, |p| {
+            let across = (p.from.axis - window.start) as f64 / each - x;
+            let far = across.hypot(self.down(p, scale) * spot.tall - y);
+            if far <= reach && nearest.is_none_or(|(least, _)| far < least) {
+                nearest = Some((far, *p));
+            }
+        })?;
+        Ok(nearest.map(|(_, p)| p))
     }
 
     /// How far down a row on `scale` the dot of `p` is: 0 at its top, 1 at its foot.

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_look::{
-    Analog, Back, Beside, Channel, Class, Digital, Dots, Lasts, Lengths, Look, Place, Unseen,
+    Analog, Back, Beside, Channel, Class, Digital, Dots, Lasts, Lengths, Look, Place, Spot, Unseen,
     beside, look, pulses, swings,
 };
 use escapement_tickwave_view::{Cache, Recording};
@@ -159,6 +159,22 @@ fn pulses_unlike_the_rest_by_how_long_they_last() {
                 let size = (int(&grid["across"]) as f64, int(&grid["down"]) as usize);
                 let dots = lasts.dots(rec, &window, size, &scale, &cancel).unwrap();
                 said["dots"] = drawn_dots(&dots);
+                let near = grid.get("near").map(|places| {
+                    let of = |p: &Value| {
+                        let at = [0, 1, 2].map(|k| p[k].as_f64().unwrap());
+                        let spot = Spot {
+                            across: size.0,
+                            tall: (size.1 - 1) as f64,
+                            at: (at[0], at[1]),
+                        };
+                        let near = lasts.near(rec, &window, (&spot, at[2]), &scale, &cancel);
+                        near.unwrap().map(|p| json!([p.length(), p.from.axis]))
+                    };
+                    list(places).iter().map(of).collect::<Value>()
+                });
+                if let Some(near) = near {
+                    said["near"] = near;
+                }
                 let marks = scale.labels(0.0);
                 said["marks"] = marks.map(|(_, says)| says.replace('\u{a0}', " ")).collect();
             }

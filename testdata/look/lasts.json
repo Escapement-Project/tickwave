@@ -1,5 +1,5 @@
 {
-  "about": "Which pulses are unlike the rest by how long they last. Expected: `odd`, each as [length, from]. With a `grid`, how the window's pulses lie in it: `dots`, line by line from the longest down, `_` a low pulse, `^` a high one, `x` both, `!` one unlike the rest; and what the scale's `marks` say, one for each decade.",
+  "about": "Which pulses are unlike the rest by how long they last. Expected: `odd`, each as [length, from]. With a `grid`, how the window's pulses lie in it: `dots`, line by line from the longest down, `_` a low pulse, `^` a high one, `x` both, `!` one unlike the rest; what the scale's `marks` say, one for each decade; and for each place of `near`, [across, down, how far from it at most] in cells, the pulse whose dot is nearest, or null.",
   "tests": [
     {
       "name": "a clock with one short half-period in it: that one, and the long one after it",
@@ -89,8 +89,10 @@
     {
       "name": "each pulse is a dot where it begins, on one scale for the whole recording",
       "channels": {"PWM": {"from": 1000, "wave": [[30, 100, 900], 10, 990, [29, 100, 900]]}},
-      "grid": {"window": [27000, 37000], "across": 20, "down": 5},
-      "expect": {"PWM": {"odd": [[10, 31000]], "marks": ["10 ns", "100 ns"], "dots": [
+      "grid": {"window": [27000, 37000], "across": 20, "down": 5,
+        "near": [[8.6, 3.9, 1], [7, 1, 1.5], [7, 1, 1], [0, 2, 1], [19.9, 0.2, 0.5]]},
+      "expect": {"PWM": {"odd": [[10, 31000]], "marks": ["10 ns", "100 ns"],
+        "near": [[10, 31000], [900, 30100], null, [100, 27000], null], "dots": [
         "_._._._._._._._._._.",
         "....................",
         "^.^.^.^...^.^.^.^.^.",
