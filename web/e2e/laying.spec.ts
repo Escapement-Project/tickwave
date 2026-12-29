@@ -495,7 +495,8 @@ test("a view of a decoded kind fills as the decoding goes on, and the picture it
   await settled(view);
   expect(await sentence(view)).toBe("At every SWD transfer");
 
-  // Each frame of a drag has a picture: more than the lines it stands on.
+  // Each frame of a drag has a picture, if of few transfers as they are first counted: more than the
+  // lines it stands on, which are a three hundredth of the ink of all of them.
   const inked = page.evaluate(() => new Promise<number[]>((done) => {
     const canvas = document.querySelector("#stage tickwave-view")!.shadowRoot!.querySelector<HTMLCanvasElement>(".persistence > canvas")!;
     const each: number[] = [];
@@ -510,7 +511,7 @@ test("a view of a decoded kind fills as the decoding goes on, and the picture it
   await drag(page, await at(strip(view), 0, 20), await at(strip(view), 0.5, 20));
   await drag(page, await at(strip(view), 0.75, 20), await at(strip(view), 0.6, 20));
   const each = await inked;
-  expect(Math.min(...each), String(each)).toBeGreaterThan(each[0] / 2);
+  expect(Math.min(...each), String(each)).toBeGreaterThan(each[0] / 150);
 });
 
 test("a view in a page's text has its label or its sentence and the key, with nothing to change it by", async ({ page }) => {
