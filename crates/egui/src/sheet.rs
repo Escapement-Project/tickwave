@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use egui::{
-    Area, Context, CornerRadius, FontId, Frame, Galley, Id, Key, LayerId, Margin, Modifiers, Order,
-    Popup, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextStyle,
-    TextWrapMode, Ui, UiBuilder, WidgetInfo, WidgetText, pos2, vec2,
+    Align2, Area, Context, CornerRadius, FontId, Frame, Galley, Id, Key, LayerId, Margin,
+    Modifiers, Order, Popup, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke,
+    StrokeKind, TextStyle, TextWrapMode, Ui, UiBuilder, WidgetInfo, WidgetText, pos2, vec2,
 };
 
 use crate::Palette;
@@ -35,7 +35,7 @@ const OFF: f32 = 0.45;
 /// Where a sheet stands by what it drops down from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stands {
-    /// Under it, from its left edge.
+    /// Under it, from its left edge, or over it where there is more room there.
     Under,
     /// Right of it, from its top.
     Beside,
@@ -51,7 +51,18 @@ pub struct Sheet<'a> {
     wide: f32,
     lasts: bool,
     with: Option<Id>,
+    keeps: &'a [Rect],
+    but: &'a [Rect],
+    undoes: bool,
     back: Option<Id>,
+}
+
+/// What is kept of a sheet from its last frame.
+#[derive(Clone, Copy)]
+struct Last {
+    pass: u64,
+    /// The focus was in it: egui drops that at Escape before the sheet can read it.
+    focus: bool,
 }
 
 /// What shuts a sheet, and whether the focus goes back to its control.
@@ -72,6 +83,9 @@ impl<'a> Sheet<'a> {
             wide: 340.0,
             lasts: false,
             with: None,
+            keeps: &[],
+            but: &[],
+            undoes: false,
             back: None,
         }
     }
@@ -100,6 +114,20 @@ impl<'a> Sheet<'a> {
         self
     }
 
+    /// A press at these places, or the focus going there, leaves it open, too: what it is about, as
+    /// the bars on the plot for the times it names. What is all in one of `but` shuts it all the same.
+    pub fn keeps(mut self, places: &'a [Rect], but: &'a [Rect]) -> Self {
+        (self.keeps, self.but) = (places, but);
+        self
+    }
+
+    /// Escape is first for what is at the places it `keeps`: always while the pointer drags there, and
+    /// where `undoes`, as it has something to put back, unless the focus is in the sheet.
+    pub fn undoes(mut self, undoes: bool) -> Self {
+        self.undoes = undoes;
+        self
+    }
+
     /// What has the focus back as it shuts, where a key opened it from there: not its control.
     pub fn back(mut self, to: Option<Id>) -> Self {
         self.back = to;
@@ -117,17 +145,17 @@ impl<'a> Sheet<'a> {
         add: impl FnOnce(&mut Ui) -> R,
     ) -> Option<R> {
         let pass = ctx.cumulative_pass_nr();
-        let last = ctx.data(|d| d.get_temp::<u64>(self.id));
-        let opens = last.is_none_or(|last| last + 1 < pass);
+        let last = ctx.data(|d| d.get_temp::<Last>(self.id));
+        let last = last.filter(|last| last.pass + 1 >= pass);
+        let opens = last.is_none();
         if !*open {
             // The host has shut it, with the focus in it.
-            if !opens && self.focused(ctx).is_some_and(|layer| layer.id == self.id) {
+            if !opens && self.has_focus(ctx) {
                 self.give_back(ctx);
             }
             return None;
         }
-        ctx.data_mut(|d| d.insert_temp(self.id, pass));
-        if let Some(shuts) = (!opens).then(|| self.shuts(ctx)).flatten() {
+        if let Some(shuts) = last.and_then(|last| self.shuts(ctx, last)) {
             *open = false;
             if matches!(shuts, Shuts::Back) {
                 self.give_back(ctx);
@@ -135,9 +163,10 @@ impl<'a> Sheet<'a> {
             ctx.request_repaint();
             return None;
         }
-        let (at, room) = self.place(ctx.content_rect());
+        let (at, corner, room) = self.place(ctx.content_rect());
         let shown = Area::new(self.id)
             .order(Order::Middle)
+            .pivot(corner)
             .fixed_pos(at)
             .movable(false)
             .constrain(false)
@@ -159,6 +188,8 @@ impl<'a> Sheet<'a> {
                     })
                     .inner
             });
+        let focus = self.has_focus(ctx);
+        ctx.data_mut(|d| d.insert_temp(self.id, Last { pass, focus }));
         if shown.response.should_close() {
             *open = false;
             self.give_back(ctx);
@@ -172,12 +203,23 @@ impl<'a> Sheet<'a> {
         ctx.memory_mut(|m| m.request_focus(to));
     }
 
-    /// The layer of what has the focus, where that is still laid out.
-    fn focused(&self, ctx: &Context) -> Option<LayerId> {
+    /// Whether what is at `at` leaves it open.
+    fn kept(&self, at: Rect) -> bool {
+        // Drawn on whole pixels, it may reach out of its room by less than one.
+        let but = |k: &Rect| k.expand(1.0).contains_rect(at);
+        self.keeps.iter().any(|k| k.contains(at.center())) && !self.but.iter().any(but)
+    }
+
+    fn has_focus(&self, ctx: &Context) -> bool {
+        self.focused(ctx).is_some_and(|(on, _)| on.id == self.id)
+    }
+
+    /// The layer of what has the focus and where it lies, where that is still laid out.
+    fn focused(&self, ctx: &Context) -> Option<(LayerId, Rect)> {
         let id = ctx.memory(egui::Memory::focused)?;
         ctx.viewport(|v| {
             let last = || v.prev_pass.widgets.get(id);
-            (v.this_pass.widgets.get(id).or_else(last)).map(|w| w.layer_id)
+            (v.this_pass.widgets.get(id).or_else(last)).map(|w| (w.layer_id, w.rect))
         })
     }
 
@@ -242,29 +284,37 @@ impl<'a> Sheet<'a> {
             .inner
     }
 
-    /// Its top left corner in `window`, and the size it can have there: moved to the left where it
-    /// is too wide for its place, and up where that is too low.
-    fn place(&self, window: Rect) -> (Pos2, egui::Vec2) {
+    /// Where it stands in `window`, by which of its corners, and the size it can have there: moved
+    /// to the left where it is too wide for its place, and up where that is too low.
+    fn place(&self, window: Rect) -> (Pos2, Align2, egui::Vec2) {
         let window = window.shrink(APART);
         let wide = self.wide.min(window.width());
-        let at = match self.stands {
-            Stands::Under => self.at.left_bottom() + vec2(0.0, APART),
-            Stands::Beside => self.at.right_top() + vec2(APART, 0.0),
-        };
+        let across = |x: f32| x.min(window.right() - wide).max(window.left());
         let least = LEAST.min(window.height());
-        let x = at.x.min(window.right() - wide).max(window.left());
-        let y = at.y.min(window.bottom() - least).max(window.top());
-        (pos2(x, y), vec2(wide, window.bottom() - y))
+        let (x, y) = match self.stands {
+            Stands::Under => (self.at.left(), self.at.bottom() + APART),
+            Stands::Beside => (self.at.right() + APART, self.at.top()),
+        };
+        let (under, over) = (window.bottom() - y, self.at.top() - APART - window.top());
+        if self.stands == Stands::Under && under < least && over > under {
+            let at = pos2(across(x), window.top() + over);
+            return (at, Align2::LEFT_BOTTOM, vec2(wide, over));
+        }
+        let y = y.min(window.bottom() - least).max(window.top());
+        let room = vec2(wide, window.bottom() - y);
+        (pos2(across(x), y), Align2::LEFT_TOP, room)
     }
 
     /// What the reader did this frame that shuts it. A list open over it, or a dialog, has the
     /// press and the key for itself.
-    fn shuts(&self, ctx: &Context) -> Option<Shuts> {
+    fn shuts(&self, ctx: &Context, last: Last) -> Option<Shuts> {
         if ctx.memory(|m| m.top_modal_layer().is_some()) {
             return None;
         }
         let escape = |i: &mut egui::InputState| i.consume_key(Modifiers::NONE, Key::Escape);
-        if !Popup::is_any_open(ctx) && ctx.input_mut(escape) {
+        let drags = !self.keeps.is_empty() && ctx.input(|i| i.pointer.any_down());
+        let theirs = drags || (self.undoes && !last.focus);
+        if !theirs && !Popup::is_any_open(ctx) && ctx.input_mut(escape) {
             return Some(Shuts::Back);
         }
         if self.lasts {
@@ -276,12 +326,14 @@ impl<'a> Sheet<'a> {
         let pressed = ctx.input(|i| (i.pointer.any_pressed()).then(|| i.pointer.interact_pos()));
         if let Some(at) = pressed.flatten()
             && !self.by.rect.contains(at)
+            && !self.kept(Rect::from_pos(at))
             && !ctx.layer_id_at(at).is_some_and(ours)
         {
             return Some(Shuts::Away);
         }
         let on_control = ctx.memory(|m| m.has_focus(self.by.id));
-        let left = !on_control && self.focused(ctx).is_some_and(|layer| !ours(layer));
+        let left = |(on, at): (LayerId, Rect)| !ours(on) && !self.kept(at);
+        let left = !on_control && self.focused(ctx).is_some_and(left);
         left.then_some(Shuts::Away)
     }
 }

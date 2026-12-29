@@ -1158,8 +1158,9 @@ for the one it's for.
 `sheet` drops a sheet down from a control of yours, over the graph: a `Sheet` with a title and what you
 lay out in it, and `Entry`s in a `group` under a line for what can be done, each with its drawing from
 `icons`, its key, and why it can't be pressed where it can't. The control shuts it again, as do its
-cross, Escape, and a press or the focus going elsewhere, unless it `lasts`. Show it before the graph in
-the frame, or the graph takes the Escape.
+cross, Escape, and a press or the focus going elsewhere, unless it `lasts` or that lies in what it
+`keeps`, as the graph's plot for a sheet on one of its rows. Show it before the graph in the frame, or
+the graph takes the Escape.
 
 The filtered list is yours to use behind a button of your own, from `pick`: `pick::pick` draws
 the button a `Pick` describes and, while it is open, the field and the `Choice`s that match what is

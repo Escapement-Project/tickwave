@@ -19,6 +19,14 @@ struct Host {
     stands: Stands,
     /// Where its control lies.
     at: Pos2,
+    /// Whether what lies under it is what it is about.
+    keeps: bool,
+    /// But for this.
+    but: Vec<Rect>,
+    /// Whether that has something to put back.
+    undoes: bool,
+    /// How many times Escape was left to it.
+    escapes: usize,
     /// How many lines it holds.
     lines: usize,
     off: Option<&'static str>,
@@ -51,6 +59,9 @@ fn ui(ui: &mut egui::Ui, h: &mut Host) {
     let other = put(ui, Pos2::new(10.0, 560.0), "Other");
     h.other += usize::from(other.clicked());
     let sheet = sheet.back(h.back.then_some(other.id));
+    let about = [other.rect];
+    let sheet = sheet.keeps(if h.keeps { &about } else { &[] }, &h.but);
+    let sheet = sheet.undoes(h.undoes);
     sheet.show(ui.ctx(), &p, &mut h.open, |ui| {
         ui.menu_button("Which", |ui| ui.label("This one"));
         (0..h.lines).for_each(|k| drop(ui.label(format!("Line {k}"))));
@@ -61,6 +72,7 @@ fn ui(ui: &mut egui::Ui, h: &mut Host) {
             Entry::new(Mark::Channel, "Channels").on(true).show(ui, &p);
         });
     });
+    h.escapes += usize::from(ui.input(|i| i.key_pressed(Key::Escape)));
 }
 
 fn shown() -> Harness<'static, Host> {
@@ -70,6 +82,10 @@ fn shown() -> Harness<'static, Host> {
         back: false,
         stands: Stands::Beside,
         at: Pos2::new(10.0, 10.0),
+        keeps: false,
+        but: Vec::new(),
+        undoes: false,
+        escapes: 0,
         lines: 2,
         off: None,
         waits: false,
@@ -182,6 +198,63 @@ fn a_press_elsewhere_shuts_it() {
     assert_eq!(sheet(&h), None);
 }
 
+/// One about something elsewhere in the window stays open while the reader is at that, but for what the
+/// host takes out of it: a control there shuts it only where it lies whole in what is taken out.
+#[test]
+fn what_it_is_about_leaves_it_open() {
+    // How much of what it is about is taken out of it.
+    for (keeps, but) in [(false, 0.0), (true, 0.0), (true, 1.0), (true, 0.4)] {
+        for keys in [false, true] {
+            let mut h = shown();
+            h.state_mut().keeps = keeps;
+            let at = h.get_by_label("Other").rect();
+            let out = Rect::from_min_size(at.min, at.size() * but);
+            h.state_mut().but = Vec::from_iter((but > 0.0).then_some(out));
+            press(&mut h, "Opener");
+            match keys {
+                true => h.get_by_label("Other").focus(),
+                false => press_at(&mut h, at.center()),
+            }
+            h.run_steps(3);
+            let case = format!("keeps {keeps}, but {but} of it, by the keys {keys}");
+            assert_eq!(sheet(&h).is_some(), keeps && but < 1.0, "{case}");
+        }
+    }
+}
+
+/// Escape is first for what it is about while the pointer drags there, and where that has something to
+/// put back; not where the focus is in the sheet, nor with nothing to put back.
+#[test]
+fn escape_is_first_for_what_it_is_about() {
+    for (undoes, inside, drags, theirs) in [
+        (false, false, false, false),
+        (true, false, false, true),
+        (true, true, false, false),
+        (false, true, true, true),
+    ] {
+        let mut h = shown();
+        h.state_mut().keeps = true;
+        h.state_mut().undoes = undoes;
+        press(&mut h, "Opener");
+        let at = h.get_by_label("Other").rect().center();
+        if !inside {
+            h.get_by_label("Other").focus();
+            h.run_steps(2);
+        }
+        if drags {
+            h.hover_at(at);
+            h.step();
+            h.drag_at(at);
+            h.step();
+        }
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+        let case = format!("undoes {undoes}, focus inside {inside}, drags {drags}");
+        assert_eq!(sheet(&h).is_some(), theirs, "{case}");
+        assert_eq!(h.state().escapes, usize::from(theirs), "{case}");
+    }
+}
+
 /// What comes into it while it's open has the room it would have had as it opened.
 #[test]
 fn it_grows_with_what_it_holds() {
@@ -275,7 +348,8 @@ fn an_entry_that_waits_moves_nothing() {
 }
 
 /// It stands under or beside what it drops from, all of it in the window: further left where that is
-/// too narrow, further up where it's too low, and what is too long for it scrolls under the title.
+/// too narrow, further up or over its control where it's too low, and what is too long for it scrolls
+/// under the title.
 #[test]
 fn it_stands_by_its_control_in_the_window() {
     let window = Rect::from_min_size(Pos2::ZERO, Vec2::splat(600.0));
@@ -293,6 +367,8 @@ fn it_stands_by_its_control_in_the_window() {
     assert!((340.0..343.0).contains(&sheet.width()), "{sheet:?}");
     let (sheet, by, _) = stood(Stands::Under, [10.0, 10.0], 2);
     assert_eq!((sheet.left(), sheet.top()), (by.left(), by.bottom() + 8.0));
+    let (sheet, by, _) = stood(Stands::Under, [10.0, 500.0], 2);
+    assert_eq!((sheet.left(), sheet.bottom()), (by.left(), by.top() - 8.0));
     for (at, lines) in [([500.0, 10.0], 2), ([10.0, 500.0], 60)] {
         for stands in [Stands::Under, Stands::Beside] {
             let (sheet, _, h) = stood(stands, at, lines);
