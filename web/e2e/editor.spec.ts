@@ -9,8 +9,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { facts, sendFile } from "./corner.ts";
 import { notesBeside } from "./lists.ts";
-import { channel, editNote, ends, figureIs, figureName, figures, form, id, kind, label, noteButton, press, put, text, typeEnd, wrong } from "./note.ts";
+import { asks, channel, editNote, ends, figureIs, figureName, figures, form, id, kind, label, looks, newRole, noteButton, press, put, text, typeEnd, wrong } from "./note.ts";
 import { flag } from "./measures.ts";
+import { fromPageMenu } from "./menus.ts";
+import { watchKeys, wireKey } from "./rows.ts";
 import { details } from "./shelf.ts";
 
 const SITE = "/dist/site/";
@@ -60,6 +62,15 @@ async function laneLabel(page: Page, view: Locator): Promise<[number, number]> {
   expect(y).toBeLessThan(box.y + 40);
   return [x, y];
 }
+
+/** Whether the plot has a pixel of `[r, g, b]`. */
+const drawn = (view: Locator, rgb: readonly number[]) =>
+  view.evaluate((v, rgb) => {
+    const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
+    const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+    for (let o = 0; o < data.length; o += 4) if (rgb.every((c, i) => data[o + i] === c)) return true;
+    return false;
+  }, rgb);
 
 /** The sidecar as Save gives it, for a recording by its address. */
 async function download(page: Page): Promise<{ name: string; text: string }> {
@@ -356,6 +367,72 @@ test("the form offers the roles the sidecar declares; an id that breaks a rule i
   await expect(press(view, "paint target")).toHaveAttribute("aria-pressed", "true");
   await put(view);
   await expect.poll(() => handed(view)).toContain('paint = "target"');
+});
+
+test("a role named on the form draws the wire as the note is written, and is in the file with the note it paints; Discard takes both", async ({ page }) => {
+  await watchKeys(page);
+  await page.goto(IDENTIFY);
+  const view = await viewReady(page);
+  await select(page, view, 0.3, 0.5);
+  await noteButton(view).click();
+  await label(view).fill("The bootloader answers");
+  await channel(view, "SWCLK").check();
+  await press(view, "more").click();
+  await press(view, "paint target").click();
+  await press(view, "new-role").click();
+  // It takes the place of the one pressed.
+  await expect(press(view, "paint target")).toHaveAttribute("aria-pressed", "false");
+  await expect(newRole(view)).toBeFocused();
+  await newRole(view).fill("The bootloader");
+  const [green, blue] = [[0x0f, 0x8a, 0x6c], [0x2a, 0x78, 0xd6]];
+  await expect.poll(() => drawn(view, green)).toBe(true);
+  await looks(view).and(view.getByLabel("blue, dashed 6 3")).check();
+  await expect.poll(() => drawn(view, blue)).toBe(true);
+  expect(await drawn(view, green)).toBe(false);
+  await put(view);
+  const file = (await handed(view))!;
+  const role = '\n[[role]]\nname = "the_bootloader"\nlabel = "The bootloader"\ncolour = ["#2a78d6", "#3987e5"]\ndash = [6, 3]\n';
+  expect(file).toContain(role);
+  expect(file).toMatch(/channels = \["SWCLK"\]\nlabel = "The bootloader answers"\npaint = "the_bootloader"\n/);
+  await expect.poll(() => drawn(view, blue)).toBe(true);
+  await expect.poll(() => wireKey(view, "SWCLK")).toEqual([{ label: "The bootloader", stroke: "#2a78d6", width: 1.5, dash: [9, 4.5] }]);
+  // The next note has it to choose, and its look comes last of those a new one can have.
+  await noteButton(view).click();
+  await press(view, "more").click();
+  await expect(press(view, "paint the_bootloader")).toHaveText("The bootloader");
+  await press(view, "new-role").click();
+  await expect(looks(view).last()).toHaveAccessibleName(/, dashed 6 3$/);
+  await newRole(view).press("Escape");
+  await asks(view).getByRole("button", { name: "Drop it" }).click();
+  page.once("dialog", (d) => void d.accept());
+  await fromPageMenu(page, "stage", "Discard the changes");
+  await expect.poll(() => handed(view)).toBe(SIDECAR);
+  await expect.poll(() => wireKey(view, "SWCLK")).toEqual([]);
+});
+
+test("a role with no name, or one there already, is refused at its name; + pressed again adds none, and the role pressed before is back", async ({ page }) => {
+  await page.goto(IDENTIFY);
+  const view = await viewReady(page);
+  await editNote(page, view, "attach");
+  await press(view, "more").click();
+  await press(view, "paint target").click();
+  await press(view, "new-role").click();
+  const said = form(view).locator(".new-role .wrong");
+  for (const [typed, why] of [["  ", "Say who it is"], ["Probe Drives", "probe drives is there already"]]) {
+    await newRole(view).fill(typed);
+    await expect(said).toBeEmpty();
+    await press(view, "add").focus();
+    await press(view, "add").click();
+    await expect(newRole(view)).toBeFocused();
+    await expect(said).toHaveText(why);
+  }
+  expect(await handed(view)).toBe(SIDECAR);
+  await press(view, "new-role").click();
+  await expect(newRole(view)).toBeHidden();
+  await expect(press(view, "paint target")).toHaveAttribute("aria-pressed", "true");
+  await put(view);
+  await expect.poll(() => handed(view)).toContain('paint = "target"');
+  expect(await handed(view)).not.toContain("[[role]]");
 });
 
 // Every field an annotation has, as a hand might write it, in a file of a later minor version, and

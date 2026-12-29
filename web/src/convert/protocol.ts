@@ -203,7 +203,9 @@ export type Edit =
   | ({ op: "view" } & ViewTable)
   /** The file's `[[persistence]]` tables become these, each keeping what it doesn't give. */
   | { op: "persistence"; tables: readonly LaidTable[] }
-  | ({ op: "overlay" } & OverlayEdit);
+  | ({ op: "overlay" } & OverlayEdit)
+  /** The fields given of the `[[role]]` table of their `name`, or of a new one. */
+  | { op: "role"; fields: { name: string; label?: string; colour?: readonly [day: string, night: string]; dash?: readonly number[] } };
 
 /** A `[[persistence]]` table's fields as the module writes them, null for one that goes. */
 export type LaidTable = Readonly<Record<string, unknown>>;

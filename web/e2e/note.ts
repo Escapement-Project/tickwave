@@ -6,7 +6,7 @@ import { notesBeside } from "./lists.ts";
 import { details } from "./shelf.ts";
 
 /** The part of the form a reader presses, by its key: add, cancel, more, names, yes, no, `paint
- * <role>`, `figure <what>`. */
+ * <role>`, new-role, `figure <what>`. */
 export const press = (view: Locator, key: string) => details(view).locator(`.of-form [data-key="${key}"]`);
 export const form = (view: Locator) => details(view).locator(".what.of-form");
 export const label = (view: Locator) => form(view).getByLabel("What happens here");
@@ -18,6 +18,9 @@ export const channel = (view: Locator, name: string) => form(view).getByRole("ch
 export const figures = (view: Locator) => form(view).locator(".stated > div");
 export const figureName = (line: Locator) => line.getByLabel("The figure's name");
 export const figureIs = (line: Locator) => line.getByLabel("What it is");
+/** Who the role is that the note adds, and the looks to choose its own from. */
+export const newRole = (view: Locator) => form(view).getByLabel("Who it is");
+export const looks = (view: Locator) => form(view).getByRole("radiogroup", { name: "How it is drawn" }).getByRole("radio");
 /** Why the note isn't taken, or what is asked before it is let go. */
 export const wrong = (view: Locator) => details(view).locator(".of-form [role=alert]");
 export const asks = (view: Locator) => details(view).locator(".ask:visible");

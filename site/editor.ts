@@ -16,6 +16,7 @@ import { join, split } from "../web/src/one-row.ts";
 import { expectedAs } from "../web/src/expected.ts";
 import { fileNameOf } from "../web/src/names.ts";
 import { formatInterval } from "../web/src/readouts.ts";
+import type { Role } from "../web/src/roles.ts";
 import { readingStep } from "../web/src/source.ts";
 import { CHANGING } from "../web/src/elements/changing.ts";
 import { WRITING, type WrittenNote } from "../web/src/elements/writing.ts";
@@ -325,7 +326,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   }
 
   /** Applies `edit`, as `attempt` does: null, else why it can't be made, as lines. */
-  async function change(edit: () => Edit | null): Promise<string[] | null> {
+  async function change(edit: () => Edit | readonly Edit[] | null): Promise<string[] | null> {
     if (!(await read())) return [unread];
     const refused = await take(attempt(edit));
     if (!refused) return null;
@@ -503,6 +504,11 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     return out;
   }
 
+  /** The edit that has the file declare `role`. */
+  function added({ name, label, colour, dash }: Role): Edit {
+    return { op: "role", fields: { name, ...(label !== name && { label }), ...(colour && { colour: [colour.day, colour.night] }), ...(dash && { dash }) } };
+  }
+
   /** What the reader made of note `was`, as an edit of it: the fields to set, and those to take
    * out. The rest stay as the file has them. */
   function changes(was: WrittenNote, note: WrittenNote): { fields: Partial<Fields>; remove: string[] } {
@@ -515,9 +521,10 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     measure: (id) => hand[placeOf(id)]?.measure ?? null,
     put: (note, was) =>
       change(() => {
-        if (!was) return { op: "insert", index: hand.length, fields: fields(note) };
-        const index = placeOf(was.id);
-        return index < 0 ? null : { op: "change", index, ...changes(was, note) };
+        const index = was ? placeOf(was.id) : hand.length;
+        if (index < 0) return null;
+        const written: Edit = was ? { op: "change", index, ...changes(was, note) } : { op: "insert", index, fields: fields(note) };
+        return note.role ? [added(note.role), written] : written;
       }),
     removes: (id) => sidecar.whole === true && isAgents(id.split("/")[0]),
     // No id that a person gives has a "/".

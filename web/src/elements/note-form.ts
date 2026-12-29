@@ -9,6 +9,7 @@ import { Ask, ASK_CSS } from "./ask.ts";
 import { el } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { NoteFigures, NOTE_FIGURES_CSS } from "./note-figures.ts";
+import { NoteRole, NOTE_ROLE_CSS } from "./note-role.ts";
 import type { WrittenNote } from "./writing.ts";
 
 /** What a note can name, and what it takes from it then. */
@@ -29,7 +30,7 @@ export interface NoteFormHost {
   /** The recording's channels, by their names in it and as they're shown. */
   channels(): readonly { readonly name: string; readonly says: string; readonly digital: boolean }[];
   roles(): readonly Role[];
-  look(role: string): { readonly look: Look; readonly line: number } | null;
+  look(role: string | Role): { readonly look: Look; readonly line: number } | null;
   /** The kinds the notes there are have. */
   kinds(): readonly string[];
   /** The ids that are taken, its own aside. */
@@ -78,7 +79,7 @@ export const NOTE_FORM_CSS = `
 .card .of-form .chip:is(:focus-visible, :has(input:focus-visible)) { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: 2px; }
 /* A line in a role's colour is read on the card's ground, on a chip that is pressed too. */
 .card .of-form .chip svg { box-sizing: content-box; border-radius: 3px; }
-.card .of-form .chip[aria-pressed=true] svg { background: var(--page, Canvas); padding: 2px; margin: -2px; }
+.card .of-form .chip[aria-pressed=true] svg:not(.ic) { background: var(--page, Canvas); padding: 2px; margin: -2px; }
 .card .of-form .kind { width: 160px; height: 26px; font-size: 13px; }
 .card .of-form .more { display: inline-flex; align-items: center; gap: 3px; height: 26px; min-height: 0; padding: 0 8px 0 4px; font-size: 13px; background: none; border-color: transparent; }
 .card .of-form .f { display: grid; gap: 4px; min-width: 0; }
@@ -107,7 +108,7 @@ export const NOTE_FORM_CSS = `
 .narrow .card .of-form .kind { width: 100%; height: 40px; }
 .narrow .card .of-form .more, .narrow .card .of-form .id { height: 40px; }
 .narrow .card .of-form select { height: 36px; }
-${NOTE_FIGURES_CSS}${ASK_CSS}`;
+${NOTE_FIGURES_CSS}${NOTE_ROLE_CSS}${ASK_CSS}`;
 
 export class NoteForm {
   /** Its two halves, which stand where the card's do. */
@@ -134,6 +135,8 @@ export class NoteForm {
   readonly #on: ReadonlyMap<string, HTMLInputElement>;
   readonly #naming: HTMLButtonElement;
   readonly #paint = el("div", "f");
+  /** The role it adds, in place of `#painted` while that is on. */
+  readonly #role: NoteRole;
   readonly #figures = el("div", "f");
   readonly #wire = el("select", null);
   readonly #stated: NoteFigures;
@@ -193,6 +196,7 @@ export class NoteForm {
         return [what, { chip, says }];
       }),
     );
+    this.#role = new NoteRole(host, () => this.#paints(this.#painted, !this.#role.on), () => this.#wrote());
     this.#stated = new NoteFigures(note.values, () => this.#wrote());
     this.#fill(note);
     this.what.append(this.fields, this.#rest);
@@ -233,6 +237,7 @@ export class NoteForm {
     const n = this.#named ? this.#names : null;
     const [start, end] = n ? [n.start, n.end] : this.#host.ends();
     const wire = this.#wire.value;
+    const { role } = this.#role;
     const measures = this.#measured !== "" && end !== null && !n?.measures;
     return {
       id: this.#id.value.trim() || this.#idFrom(),
@@ -242,7 +247,8 @@ export class NoteForm {
       label: this.#label.value.trim(),
       kind: this.#kind.value.trim(),
       text: this.#text.value.trim(),
-      paint: this.#painted,
+      paint: role?.name ?? this.#painted,
+      role,
       measure: measures ? { channel: wire, what: this.#measured } : null,
       values: this.#stated.values,
       ref: n?.ref ?? null,
@@ -274,8 +280,8 @@ export class NoteForm {
       this.#wrong.textContent = "Write what happens here first";
       return this.focus();
     }
-    const twice = this.#stated.twice();
-    if (twice) return this.#at(twice);
+    const unready = this.#role.unready() ?? this.#stated.twice();
+    if (unready) return this.#at(unready);
     this.#host.put();
   }
 
@@ -390,19 +396,15 @@ export class NoteForm {
     const own = note.paint !== "" && !roles.some((r) => r.name === note.paint) ? [{ name: note.paint, label: note.paint }] : [];
     const chips = el("div", "chips");
     for (const { name, label } of [...roles, ...own]) {
-      const c = button(label || name, `paint ${name}`, () => {
-        this.#painted = this.#painted === name ? "" : name;
-        this.#sayPaint();
-        this.#host.changed();
-      });
+      const c = button(label || name, `paint ${name}`, () => this.#paints(this.#pressed === name ? "" : name, false));
       c.className = "chip";
       c.dataset.paint = name;
       const look = this.#host.look(name);
       if (look) c.prepend(swatch(look.look, look.line));
       chips.append(c);
     }
-    this.#paint.append(el("span", "quiet"), chips);
-    this.#paint.hidden = chips.childElementCount === 0;
+    chips.append(this.#role.chip);
+    this.#paint.append(el("span", "quiet"), chips, this.#role.el);
     const wires = this.#host.channels().filter((c) => c.digital);
     this.#wire.setAttribute("aria-label", "Of which wire");
     this.#wire.append(...wires.map((c) => new Option(c.says, c.name)));
@@ -488,11 +490,25 @@ export class NoteForm {
     this.#figuresChanged();
   }
 
+  /** Which of the roles there are drives the wires; "" for none of them. */
+  get #pressed(): string {
+    return this.#role.on ? "" : this.#painted;
+  }
+
+  /** Role `name` drives the wires, "" for nobody it says, or one that is `added` does in its place. */
+  #paints(name: string, added: boolean): void {
+    this.#painted = name;
+    this.#role.on = added;
+    this.#sayPaint();
+    this.#host.changed();
+    if (added) this.#role.focus();
+  }
+
   #sayPaint(): void {
     const on = this.#channels();
     const says = this.#host.channels().filter((c) => on.includes(c.name)).map((c) => c.says);
     this.#paint.firstElementChild!.textContent = says.length === 0 ? "who drives the wires" : `who drives ${says.join(", ")}`;
-    for (const c of this.#paint.querySelectorAll<HTMLButtonElement>(".chip")) c.setAttribute("aria-pressed", String(c.dataset.paint === this.#painted));
+    for (const c of this.#paint.querySelectorAll<HTMLButtonElement>("[data-paint]")) c.setAttribute("aria-pressed", String(c.dataset.paint === this.#pressed));
   }
 
   #measure(what: string): void {
