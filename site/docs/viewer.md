@@ -237,6 +237,9 @@ To show somebody what you see, for example in a forum post, press the recording'
 Save a picture of this window. You get a PNG of the plot with your cursors, the notes and every
 track. For a picture of another width, use [`tickwave render`](render.md).
 
+To have the window on paper, choose Print there. The sheet has the recording's name, the stretch you see
+and the plot, dark on white.
+
 In the native viewer, choose Save a picture… from the File menu. If the name you give ends in `.svg`,
 you get an SVG, which stays sharp at any size. It has all your rows, those you'd have to scroll to as
 well, folded, ordered and scaled as you have them. On the page, `tickwave render` is the way to one.

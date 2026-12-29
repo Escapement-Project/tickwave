@@ -11,6 +11,7 @@ import { ICON_CSS, icon } from "../web/src/elements/icons.ts";
 import { keepBy } from "../web/src/elements/keep-by.ts";
 import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
 import type { PageRows } from "../web/src/elements/row-setup.ts";
+import { formatInterval } from "../web/src/readouts.ts";
 import { axisOf, keptIn } from "./carry.ts";
 import { DecodedToo, type Bundle } from "./decoded.ts";
 import { briefFacts, recordingFacts } from "./facts.ts";
@@ -131,6 +132,7 @@ export class RecordingCorner {
       e.preventDefault();
       this.#openSettings();
     });
+    addEventListener("beforeprint", () => this.#toPaper());
     this.#name.addEventListener("click", () => this.about.toggle());
     this.#as.addEventListener("input", () => host.named());
     this.#as.addEventListener("keydown", (e) => {
@@ -377,6 +379,17 @@ export class RecordingCorner {
   follow(): void {
     if (this.#sending.open) this.#fillSend();
     this.#settings.follow();
+  }
+
+  /** What a print says over the plot: the recording's name, and which stretch of it that is. */
+  #toPaper(): void {
+    const [info, window] = [this.#info, this.#shown?.window];
+    byId("paper-name").textContent = byId("shown-name").textContent;
+    if (!info || !window || this.#shown?.persistence) return void (byId("paper-stretch").textContent = "");
+    const { start, end } = window;
+    const time = (tick: number, of = end - start) => formatInterval(Math.round(tick), info.timebase, { num: Math.max(1, Math.round(of / 1000)), den: 1 });
+    const all = time(info.length, info.length);
+    byId("paper-stretch").textContent = start <= 0 && end >= info.length ? `All of it, ${all}` : `${time(start)} to ${time(end)}, of ${all}`;
   }
 
   /** The settings, or away with them, and the focus back where it was. */

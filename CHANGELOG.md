@@ -726,8 +726,10 @@ On a page, a click or a drag on the plot puts away the line of keys it shows whe
 On a dark page, what's behind the decoder dialog and the export form is dimmed, where it was brightened. The
 field over the list of decoders to add says what it finds.
 
-On paper, a view or an inset has the colours the browser prints the page in, and fits the paper's
-width. From a dark page the traces printed white on white, and the right of a wide plot was cut off.
+On paper, an open view is its plot on white, laid out for the paper's width, from a dark page too. The Open
+page prints the recording's name and the stretch over it, and nothing else of the page. An inset has the
+colours the browser prints the page in. From a dark page the traces printed white on white, and the right
+of a wide plot was cut off.
 
 Where the window is narrow, the native viewer puts the buttons at the bottom on a line of their own,
 where its edge cut the last one off.

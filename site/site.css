@@ -328,7 +328,17 @@ main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px va
   .opened tickwave-view { --tickwave-toolbar-top: 0px; min-width: 0; }
   .side { box-sizing: border-box; width: clamp(360px, 32vw, 520px); overflow: auto; background: var(--surface); border: solid var(--hair); border-width: 0 0 0 1px; }
 }
-@media print { .opened main.wrap { height: auto; } .opened #view, .opened .side { overflow: visible; } .told { display: none !important; } }
+/* On paper, an opened recording is its name, the stretch and the plot (web/src/elements/view.ts). */
+#paper { display: none; }
+@media print {
+  .opened { --page: #fff; }
+  .opened :is(header, footer, .side, .told) { display: none !important; }
+  .opened #paper { display: block; margin: 0 0 14px; color: #000; }
+  #paper h1 { margin: 0; font-size: 20px; line-height: 26px; }
+  #paper p { margin: 2px 0 0; font: 500 13px/18px var(--font-figures); }
+  .opened main.wrap { display: block; height: auto; max-width: none; padding: 0; }
+  .opened #view { overflow: visible; border: 0; }
+}
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 18px; max-width: none; font-size: 15px; margin: 0 0 16px; }
 .facts dt { color: var(--ink-2); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
