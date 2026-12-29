@@ -1,0 +1,145 @@
+// What a reader sets rows up with in a view with the full tools: `+ Row` under them and what it
+// drops down, a decoder's sheet at its name (decoders.ts), and in a recording that is saved a
+// channel's (channel-form.ts).
+
+import { loadDecoders, rank } from "../decode/client.ts";
+import type { Plot } from "../render/plot.ts";
+import type { Channel } from "../source.ts";
+import type { Loaded } from "./base.ts";
+import { ChannelForm, ONLY_ROW, fitWords, type ChannelRow } from "./channel-form.ts";
+import { DecoderSheet } from "./decoders.ts";
+import type { Decoding } from "./decoding.ts";
+import { el } from "./dom.ts";
+import type { Hidden } from "./hidden.ts";
+import { icon } from "./icons.ts";
+import type { MenuItem } from "./menu.ts";
+import type { RowsList } from "./rows-list.ts";
+import type { Entry } from "./sheet.ts";
+
+export interface RowSetupHost {
+  readonly root: ShadowRoot;
+  readonly plot: Plot;
+  readonly rows: RowsList;
+  readonly hidden: Hidden;
+  readonly decoding: Decoding;
+  loaded(): Loaded | null;
+  /** What has the reader name channel `c`, where the page writes the names; else null. */
+  rename(c: number): (() => void) | null;
+  /** The whole recording, in ticks. */
+  whole(): readonly [number, number];
+  /** Whether row `row`'s scale is less than the whole; null where the reader can't set it. */
+  zoomed(row: number): boolean | null;
+  fit(row: number, on: boolean): void;
+  fail(e: unknown): void;
+}
+
+/** The rows a page can add. */
+export interface PageRows {
+  /** The focus goes back to `opener` once what one of them opens is shut. */
+  entries(opener: HTMLElement): readonly Entry[];
+  /** Puts away what one of them opened; false where nothing is open. */
+  shut(): boolean;
+}
+
+export class RowSetup {
+  readonly addRow = el("button", "add-row", "Row");
+  readonly decoders: DecoderSheet;
+  readonly #channel: ChannelForm;
+  readonly #host: RowSetupHost;
+  page: PageRows | null = null;
+
+  constructor(host: RowSetupHost) {
+    this.#host = host;
+    const { plot, decoding, rows, hidden } = host;
+    const pictured = () => {
+      const l = host.loaded();
+      return l && plot.palette && { source: l.source, info: l.info, palette: plot.palette };
+    };
+    this.decoders = new DecoderSheet({
+      decoding: () => ({ analyses: decoding.decode?.analyses ?? null, aliases: decoding.decode?.aliases ?? null, progress: decoding.decode?.progress ?? [] }),
+      change: (c) => decoding.readerChange((d) => d.change(c)),
+      cannot: () => decoding.cannot,
+      rank,
+      load: loadDecoders,
+      names: () => plot.shownNames,
+      hidden: () => hidden.names,
+      show: (...names) => hidden.show(...names),
+      more: () => this.page?.entries(this.addRow) ?? [],
+      tabled: (id) => decoding.decode?.tabled.has(id) === true,
+      pictured,
+      window: () => [Math.floor(plot.target.start), Math.ceil(plot.target.end)],
+      place: (k) => rows.placeOf({ analysis: k }),
+      recording: () => host.loaded()?.source ?? null,
+      fail: (e) => host.fail(e),
+    });
+    this.#channel = new ChannelForm({
+      row: (c) => this.#rowOf(c),
+      shownName: (c) => plot.shownName(c),
+      edges: async (c) => {
+        const l = host.loaded()!;
+        return (await l.source.edgeCount?.(l.info.channels.indexOf(c), ...host.whole())) ?? null;
+      },
+      pictured,
+      whole: () => host.whole(),
+      fail: (e) => host.fail(e),
+    });
+    const { addRow } = this;
+    addRow.type = "button";
+    const said = { part: "button add-row", title: "A decoder, a hidden channel, or another row", "aria-haspopup": "dialog", "aria-expanded": "false" };
+    for (const [name, value] of Object.entries(said)) addRow.setAttribute(name, value);
+    addRow.prepend(icon("plus"));
+    addRow.addEventListener("click", () => {
+      if (!this.page?.shut()) decoding.addRow(() => addRow);
+    });
+    host.root.append(this.decoders.el, this.#channel.el);
+  }
+
+  /** Drops down the sheet of channel `c`, or puts it away. */
+  openChannel(c: number, opener: () => HTMLElement): void {
+    this.#channel.toggle(c, opener);
+  }
+
+  /** The rows are laid out again, or the window moved. */
+  follow(): void {
+    this.decoders.follow();
+    this.#channel.refresh();
+  }
+
+  #rowAt(c: number): number {
+    return this.#host.plot.layout?.rows.findIndex((r) => r.track.index === c || r.overlay?.traces.some((t) => t.track.index === c)) ?? -1;
+  }
+
+  #channelsOf(row: number): readonly Channel[] {
+    const r = this.#host.plot.layout!.rows[row];
+    return r.overlay ? r.overlay.traces.map((t) => t.track.channel) : [r.track.channel];
+  }
+
+  #rowOf(c: number): ChannelRow | null {
+    const at = this.#rowAt(c);
+    if (at < 0) return null;
+    const { plot, rows, hidden } = this.#host;
+    const channels = this.#channelsOf(at);
+    return {
+      name: plot.rowName(plot.layout!.rows[at]),
+      channels,
+      zoomed: this.#host.zoomed(at),
+      fit: (on) => this.#host.fit(this.#rowAt(c), on),
+      place: rows.placeOf({ channel: c }),
+      hide: channels.length < plot.tracks.length ? () => hidden.hide(...channels.map((x) => x.name)) : null,
+    };
+  }
+
+  /** What a right click on row `row` of the plot has, under the row's name. */
+  menuOf(row: number): readonly MenuItem[] {
+    const { index } = this.#host.plot.layout!.rows[row].track;
+    const r = this.#rowOf(index);
+    if (!r) return [];
+    const { hide } = r;
+    const items: MenuItem[] = [];
+    const rename = this.#host.rename(index);
+    if (rename) items.push({ label: "Rename…", run: rename });
+    if (r.zoomed !== null) items.push({ label: fitWords(r.zoomed), run: () => r.fit(!r.zoomed) });
+    if (rename === null) items.push({ label: "Hide it", title: "+ Row brings it back", disabled: hide === null, why: ONLY_ROW, run: () => hide!() });
+    return items.map((item, i) => (i === 0 ? { ...item, of: r.name } : item));
+  }
+}

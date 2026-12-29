@@ -7,6 +7,7 @@ import type { Box } from "../render/decoded.ts";
 import { AXIS_HEIGHT } from "../render/marks.ts";
 import { swatchLength } from "../render/overlay.ts";
 import { KEY_SWATCH, type Plot } from "../render/plot.ts";
+import type { KeptHead } from "./kept-head.ts";
 
 /** A trace's look in an overlaid row's reading. */
 type TraceLook = NonNullable<Extract<Probed, { kind: "text" }>["traces"]>[number];
@@ -23,8 +24,8 @@ export interface LabelHost {
   readonly plot: Plot;
   readonly plotBox: HTMLElement;
   readonly root: ShadowRoot;
-  /** How far down the plot its axis and lane are kept in sight over the rows. */
-  headAt(): number;
+  /** What stays in sight over the rows. */
+  readonly head: KeptHead;
   /** Where the pointer is in the plot's box, as the prober has it; and forgetting it. */
   pointer(): { x: number; y: number } | null;
   forgetPointer(): void;
@@ -174,10 +175,11 @@ export class PointerLabel {
     const [w, h] = [box.offsetWidth, box.offsetHeight];
     const [left, right] = [Math.max(l.plotLeft, v.left), Math.min(l.plotRight, v.right)];
     const x = Math.max(left, Math.min(right - w, p.x - w / 2));
-    const kept = this.#host.headAt();
-    // Clear of the axis kept over the rows, where there is room under it.
-    const fits = (y: number) => y >= (kept > 0 ? Math.max(v.top, kept + l.rowsTop) : v.top) && y + h <= v.bottom;
-    const [above, below] = [item.top - LABEL_GAP - h, item.top + item.height + LABEL_GAP];
+    const { at: kept, foot } = this.#host.head;
+    // Clear of what is kept over the rows, where there is room under it.
+    const fits = (y: number) => y >= (kept > 0 ? Math.max(v.top, kept + foot) : v.top) && y + h <= v.bottom;
+    const top = this.#host.head.seen(item.top);
+    const [above, below] = [top - LABEL_GAP - h, top + item.height + LABEL_GAP];
     const y = [above, below].find(fits) ?? kept + l.axisTop + AXIS_HEIGHT / 2 - h / 2;
     putAt(box, x, Math.max(v.top, Math.min(v.bottom - h, y)));
   }
@@ -206,20 +208,23 @@ export class PointerLabel {
       this.#host.plot.tallRow = isTall ? row : null;
       this.#host.plot.invalidate();
     }
-    const [visible, kept] = [this.#visible(), this.#host.headAt()];
+    const { head } = this.#host;
+    const [visible, kept, by] = [this.#visible(), head.at, head.seen(r.top) - r.top];
+    // Under one that is kept in sight, whose place among the rows is over them all.
+    const top = by > 0 ? kept : l.rows[0].top;
     const where = place({
       size,
       one,
-      pointer: p,
-      row: r,
+      pointer: { x: p.x, y: p.y + by },
+      row: { top: r.top + by, height: r.height },
       tall: isTall,
-      rows: { top: l.rows[0].top, bottom: last.top + last.height, count: l.rows.length },
+      rows: { top, bottom: last.top + last.height, count: l.rows.length },
       plot: { left: l.plotLeft, right: l.plotRight, height: l.height },
       axis: { top: kept + l.axisTop, bottom: kept + l.axisTop + AXIS_HEIGHT },
-      // Inside a tall row, clear of the axis kept over it.
-      visible: isTall && kept > 0 ? { ...visible, top: Math.max(visible.top, kept + l.rowsTop) } : visible,
+      // Inside a tall row, clear of what is kept over it.
+      visible: isTall && kept > 0 && by === 0 ? { ...visible, top: Math.max(visible.top, kept + head.foot) } : visible,
       under: span ? (span.x0 + span.x1) / 2 : null,
-      trace: (x0, x1) => this.#host.plot.traceSpans(row, x0, x1),
+      trace: (x0, x1) => this.#host.plot.traceSpans(row, x0, x1).map(([a, b]) => [a + by, b + by] as const),
     });
     if (where.one) this.#fill(box, lines, true, traces);
     putAt(box, where.x, where.y);

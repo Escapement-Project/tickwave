@@ -1,0 +1,30 @@
+{
+  "about": "What a channel worked out from others takes, on the sheet the Open page's + Row opens: for a current, a power or a difference, the word at each input and the channels it can be, by their keys in the capture's order; and a shunt's resistance times its amplifier's gain, as exact as they are typed.",
+  "source": "site/derive.ts",
+  "tests": [
+    {
+      "name": "inputs_of: the channels a current, a power and a difference can be worked out from",
+      "rows": [
+        {"fn": "inputs_of", "args": {"make": "current", "of": [{"key": "a0", "name": "VDD", "unit": "V", "added": false}, {"key": "a1", "name": "VSENSE", "unit": "mV", "added": false}, {"key": "a2", "name": "X", "unit": "", "added": false}, {"key": "a3", "name": "ICC", "unit": "mA", "added": false}, {"key": "I", "name": "I", "unit": "mA", "added": true}, {"key": "U", "name": "Light", "unit": "lx", "added": true}]}, "expect": [["Sensor", ["a0", "a1", "a2"]]], "note": "Not from what is a current already, nor from a channel worked out here."},
+        {"fn": "inputs_of", "args": {"make": "power", "of": [{"key": "a0", "name": "VDD", "unit": "V", "added": false}, {"key": "a1", "name": "VSENSE", "unit": "mV", "added": false}, {"key": "a2", "name": "X", "unit": "", "added": false}, {"key": "a3", "name": "ICC", "unit": "mA", "added": false}, {"key": "I", "name": "I", "unit": "mA", "added": true}, {"key": "U", "name": "Light", "unit": "lx", "added": true}]}, "expect": [["Voltage", ["a0", "a1", "a2"]], ["Current", ["a2", "a3", "I"]]], "note": "A current worked out here can be a factor; a channel without a unit can be either."},
+        {"fn": "inputs_of", "args": {"make": "power", "of": [{"key": "a0", "name": "VDD", "unit": "V", "added": false}]}, "expect": [["Voltage", ["a0"]], ["Current", []]], "note": "No current yet: one is worked out first."},
+        {"fn": "inputs_of", "args": {"make": "difference", "of": [{"key": "a0", "name": "VDD", "unit": "V", "added": false}, {"key": "a1", "name": "VSENSE", "unit": "mV", "added": false}, {"key": "a2", "name": "X", "unit": "", "added": false}, {"key": "a3", "name": "ICC", "unit": "mA", "added": false}, {"key": "I", "name": "I", "unit": "mA", "added": true}, {"key": "U", "name": "Light", "unit": "lx", "added": true}]}, "expect": [["This", ["a0", "a1", "a2", "a3"]], ["less", ["a0", "a1", "a2", "a3"]]], "note": "Of the capture's own channels, whatever their units: the conversion says where two don't go together."}
+      ]
+    },
+    {
+      "name": "product: a shunt times its gain, exactly",
+      "rows": [
+        {"fn": "product", "args": {"a": "0.1", "b": "50"}, "expect": "5", "note": "No zeros left after the point."},
+        {"fn": "product", "args": {"a": "0.1", "b": "0.2"}, "expect": "0.02", "note": "Not 0.020000000000000004."},
+        {"fn": "product", "args": {"a": "100", "b": "10"}, "expect": "1000", "note": "Zeros before the point stay."},
+        {"fn": "product", "args": {"a": "0,25", "b": "4"}, "expect": "1", "note": "A comma for the point."},
+        {"fn": "product", "args": {"a": ".5", "b": "1"}, "expect": "0.5", "note": "Without the 0 before it."},
+        {"fn": "product", "args": {"a": "0.00000000000000000001", "b": "3"}, "expect": "0.00000000000000000003", "note": "Finer than a double's digits at 1."},
+        {"fn": "product", "args": {"a": "0", "b": "50"}, "expect": null, "note": "Over 0, or there is nothing to divide by."},
+        {"fn": "product", "args": {"a": "", "b": "50"}, "expect": null, "note": "Nothing typed."},
+        {"fn": "product", "args": {"a": "-1", "b": "50"}, "expect": null, "note": "Not below 0."},
+        {"fn": "product", "args": {"a": "0.1 Ω", "b": "50"}, "expect": null, "note": "The figure alone."}
+      ]
+    }
+  ]
+}

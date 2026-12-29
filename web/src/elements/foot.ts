@@ -62,8 +62,8 @@ export const FOOT_CSS = `
     repeating-linear-gradient(-45deg, var(--rule, GrayText) 0 2px, transparent 2px 5px); }
 .foot button.grows${PRESSED}::after { background: linear-gradient(var(--page, Canvas) 0 0) 0 0 / var(--done, 0%) 100% no-repeat,
     repeating-linear-gradient(-45deg, var(--rule, GrayText) 0 2px, transparent 2px 5px); }
-.foot.close kbd { display: none; }
-.foot.close .entry > * { padding: 0 7px 0 6px; }
+.foot.closer kbd { display: none; }
+.foot.closer .entry > * { padding: 0 7px 0 6px; }
 /* Under its count, each name takes less of the line, which the buttons share. */
 .foot.under { height: 58px; padding: 0; gap: 0; }
 .foot.under .entry { flex: 1 0 auto; height: 100%; justify-items: stretch; }
@@ -192,10 +192,10 @@ export class Foot {
     this.#fitted = now;
     const at = this.el.scrollLeft;
     const over = () => this.el.scrollWidth > this.el.clientWidth;
-    classList.remove("close", "under", "scrolls");
+    classList.remove("closer", "under", "scrolls");
     classList.toggle("under", narrow);
-    if (over() && !narrow) classList.add("close");
-    if (over()) classList.replace("close", "under");
+    if (over() && !narrow) classList.add("closer");
+    if (over()) classList.replace("closer", "under");
     if (over()) classList.add("scrolls");
     if (at > 0) this.el.scrollLeft = at;
     fade(this.el);

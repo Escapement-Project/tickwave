@@ -23,6 +23,7 @@ export const LOGIC2_OWN =
 const DSVIEW = /\.dsl$/i;
 const dsviewOwn = (name: string) =>
   `tickwave doesn't read DSView's own .dsl files. In DSView, open ${name}, choose File, then Export, and open the .csv or .vcd file it writes. If someone sent you ${name}, ask them for that file.`;
+export const NO_HAND = "Choose the annotations' .toml file: the .jsonl files only go along with it.";
 export const SIDECAR_ALONE = "Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.";
 
 /** A recording of the set, by its place in it, with its own sidecar's hand-written file. */

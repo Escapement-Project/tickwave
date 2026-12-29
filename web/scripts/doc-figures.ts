@@ -98,6 +98,21 @@ async function hintGone(page: Page): Promise<void> {
   await page.waitForFunction(() => [...document.querySelectorAll("tickwave-view")].every((v) => !v.shadowRoot?.querySelector(".hint.shown")), undefined, { timeout: 10_000 });
 }
 
+/** Types `words` in the list of what can be added, and waits for what matches them. */
+async function find(dialog: Locator, words: string): Promise<void> {
+  await dialog.locator("input.find").fill(words);
+  await dialog.locator("[role=option] .matched").first().waitFor();
+}
+
+/** What adds the decoder whose form `dialog` shows. */
+const putOn = (dialog: Locator): Locator => dialog.getByRole("button", { name: "Put it on", exact: true });
+
+/** Shuts the decoder dialog, which takes what was typed in it. */
+async function shut(dialog: Locator): Promise<void> {
+  await dialog.getByRole("button", { name: "Shut", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+}
+
 /** A still of `target`, or of the box around every element of a list, `pad` pixels wider each way,
  * as lossless WebP. The page is at its top and the viewport as tall as the figure's foot needs, so
  * nothing sticky lands in it. With `keep`, the page stays as it is, the focus, the pointer and what
@@ -272,19 +287,19 @@ async function gettingStarted(page: Page, face: Face): Promise<void> {
 
   // Row, "swd" typed: SWD, and the stack.
   await view.locator('[part~="add-row"]').click();
-  const dialog = view.locator("dialog.decoder-dialog");
-  await dialog.locator("input.find").fill("swd");
+  const dialog = view.locator(".decoder-dialog");
+  await find(dialog, "swd");
   const offered = await dialog.locator("[role=option] .label").allTextContents();
   if (!offered.includes("SWD") || !offered.includes("SWD, ADIv5, MEM-AP")) fail(`"swd" offers ${JSON.stringify(offered)}`);
   await still(page, dialog, f("add"));
 
   // The stack's form: its inputs on SWCLK and SWDIO, each channel with its edges.
   await dialog.locator("[role=option]").filter({ has: page.locator(".label", { hasText: /^SWD, ADIv5, MEM-AP$/ }) }).click();
-  const save = dialog.getByRole("button", { name: "Save", exact: true });
-  await save.waitFor();
+  const put = putOn(dialog);
+  await put.waitFor();
   await page.waitForTimeout(200);
   await still(page, dialog, f("form"));
-  await save.click();
+  await put.click();
   await decoded(view);
   await page.mouse.move(5, 5);
   await still(page, viewer, f("decoded"));
@@ -504,10 +519,10 @@ async function viewer(page: Page, face: Face): Promise<void> {
   // roles SWD paints, which stand by SWDIO's name.
   view = await openPage(page, "src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml");
   await view.locator('[part~="add-row"]').click();
-  const dialog = view.locator("dialog.decoder-dialog");
-  await dialog.locator("input.find").fill("swd");
+  const dialog = view.locator(".decoder-dialog");
+  await find(dialog, "swd");
   await dialog.locator("[role=option]").filter({ has: page.locator(".label", { hasText: /^SWD$/ }) }).click();
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await putOn(dialog).click();
   await decoded(view);
   await setWindow(view, 377_090_000, 377_145_000);
   await settled(view);
@@ -516,17 +531,17 @@ async function viewer(page: Page, face: Face): Promise<void> {
   // The SWD track's dialog, from its name.
   await view.locator(".track-name > button.name").and(view.getByRole("button", { name: "SWD", exact: true })).click();
   await dialog.waitFor();
-  for (const b of ["Reset", "Cancel", "Save"]) if ((await dialog.getByRole("button", { name: b, exact: true }).count()) !== 1) fail(`the track's dialog has no ${b}`);
+  for (const b of ["Keep it at the top", "Take it off"]) if ((await dialog.getByRole("button", { name: b, exact: true }).count()) !== 1) fail(`the track's dialog has no ${b}`);
   const said = await dialog.innerText();
-  for (const word of ["swd decoder", "decode record", "decoded", "SWCLK", "SWDIO", "default"]) if (!said.includes(word)) fail(`the track's dialog doesn't say "${word}"`);
+  for (const word of ["decoded", "SWCLK", "SWDIO", "default", "More"]) if (!said.includes(word)) fail(`the track's dialog doesn't say "${word}"`);
   await still(page, dialog, f("dialog"));
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await shut(dialog);
 
   // ADIv5 added on SWD, and SWD's list: the foot's entries, the window, and the kinds.
   await view.locator('[part~="add-row"]').click();
-  await dialog.locator("input.find").fill("adiv5");
+  await find(dialog, "adiv5");
   await dialog.locator("[role=option]").filter({ hasText: /^ADIv5 on SWD$/ }).click();
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await putOn(dialog).click();
   await decoded(view);
   const names = await view.locator('[part~="foot-button"][data-key^="decoder "] .name').allInnerTexts();
   if (names.join() !== "SWD,ADIv5") fail(`the foot's decoders are ${JSON.stringify(names)}, not SWD and ADIv5`);
@@ -653,15 +668,15 @@ async function uart(page: Page, f: (name: string) => string): Promise<void> {
   writeFileSync(join(scratch, "uart.tickwave"), readFileSync(join(web, "fixtures", "uart.tickwave")));
   let view = await openPage(page, "src=scratch/uart.tickwave");
   await view.locator('[part~="add-row"]').click();
-  const dialog = view.locator("dialog.decoder-dialog");
-  await dialog.locator("input.find").fill("uart");
+  const dialog = view.locator(".decoder-dialog");
+  await find(dialog, "uart");
   const options = dialog.locator("[role=option]");
   await options.nth(2).waitFor({ state: "detached" });
   const offered = await options.locator(".label, .aside").allTextContents();
   if (offered.join("|") !== "UART, both directions|2 decoders|UART") fail(`"uart" offers ${JSON.stringify(offered)}`);
   await options.first().click();
   for (const c of ["TX", "RX"]) if ((await dialog.getByRole("combobox", { name: `UART ${c}: line`, exact: true }).inputValue()) !== c) fail(`the preset's ${c} doesn't start on the channel ${c}`);
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await putOn(dialog).click();
   await decoded(view);
 
   /** Changes the settings of UART `c` in its dialog. */
@@ -671,8 +686,7 @@ async function uart(page: Page, f: (name: string) => string): Promise<void> {
     await dialog.waitFor();
     await dialog.getByLabel("Baud rate", { exact: true }).fill(rate);
     await dialog.getByLabel("Measure the baud rate", { exact: true }).setChecked(measure);
-    await dialog.getByRole("button", { name: "Save", exact: true }).click();
-    await dialog.waitFor({ state: "hidden" });
+    await shut(dialog);
     await decoded(view);
   };
   await says(view, "uart-tx/rate/100000", "115,200 baud, given");
@@ -730,12 +744,11 @@ async function i2c(page: Page, f: (name: string) => string): Promise<void> {
   writeFileSync(join(scratch, "i2c.tickwave"), readFileSync(join(web, "fixtures", "i2c.tickwave")));
   const view = await openPage(page, "src=scratch/i2c.tickwave");
   await view.locator('[part~="add-row"]').click();
-  const dialog = view.locator("dialog.decoder-dialog");
-  await dialog.locator("input.find").fill("i2c");
+  const dialog = view.locator(".decoder-dialog");
+  await find(dialog, "i2c");
   await dialog.locator("[role=option]").filter({ has: page.locator(".label", { hasText: /^I2C$/ }) }).click();
   for (const c of ["SCL", "SDA"]) if ((await dialog.getByRole("combobox", { name: `I2C: ${c}`, exact: true }).inputValue()) !== c) fail(`I2C's ${c} doesn't start on the channel ${c}`);
-  const save = dialog.getByRole("button", { name: "Save", exact: true });
-  await save.click();
+  await putOn(dialog).click();
   await decoded(view);
 
   // What the doc says of the figures: the read's two transfers and its last byte, then the notes.
@@ -757,8 +770,7 @@ async function i2c(page: Page, f: (name: string) => string): Promise<void> {
     await deselect(view);
     await view.locator(".track-name > button.name").click();
     await dialog.getByLabel("Ignore pulses shorter than", { exact: true }).fill(time);
-    await save.click();
-    await dialog.waitFor({ state: "hidden" });
+    await shut(dialog);
     await decoded(view);
   };
   await pulses("0 ns");
@@ -781,14 +793,13 @@ async function spi(page: Page, f: (name: string) => string): Promise<void> {
   writeFileSync(join(scratch, "spi.tickwave"), readFileSync(join(web, "fixtures", "spi.tickwave")));
   const view = await openPage(page, "src=scratch/spi.tickwave");
   await view.locator('[part~="add-row"]').click();
-  const dialog = view.locator("dialog.decoder-dialog");
-  await dialog.locator("input.find").fill("spi");
+  const dialog = view.locator(".decoder-dialog");
+  await find(dialog, "spi");
   await dialog.locator("[role=option]").filter({ has: page.locator(".label", { hasText: /^SPI$/ }) }).click();
   const lines = dialog.getByRole("combobox", { name: "Data lines", exact: true });
   if ((await lines.inputValue()) !== "4") fail(`SPI's form starts on ${await lines.inputValue()} data lines, not 4`);
   await still(page, dialog, f("spi-form"));
-  const save = dialog.getByRole("button", { name: "Save", exact: true });
-  await save.click();
+  await putOn(dialog).click();
   await decoded(view);
 
   await says(view, "spi/transaction/10000", "0x9F, 4 bytes");
@@ -798,15 +809,13 @@ async function spi(page: Page, f: (name: string) => string): Promise<void> {
   await deselect(view);
   await view.locator(".track-name > button.name").click();
   await dialog.getByRole("combobox", { name: "Mode", exact: true }).selectOption("1");
-  await save.click();
-  await dialog.waitFor({ state: "hidden" });
+  await shut(dialog);
   await decoded(view);
   await says(view, "spi/mode/10000", "Mode 1, given; the data fits mode 0");
   await deselect(view);
   await view.locator(".track-name > button.name").click();
   await dialog.getByRole("combobox", { name: "Mode", exact: true }).selectOption("measured");
-  await save.click();
-  await dialog.waitFor({ state: "hidden" });
+  await shut(dialog);
   await decoded(view);
   await listLines(view, "spi", "lines of miso");
   quoted("lines of miso");
@@ -1022,8 +1031,9 @@ async function workedExample(page: Page, face: Face): Promise<void> {
 
   // The cJTAG track's dialog: decoded from the record.
   await cjtagName.click();
-  const dialog = view.locator("dialog.decoder-dialog");
+  const dialog = view.locator(".decoder-dialog");
   await dialog.waitFor();
+  await dialog.locator("summary").click();
   if (!(await dialog.innerText()).includes("From the recording's decode record.")) fail(`the cJTAG dialog says "${await dialog.innerText()}"`);
   const tdo = dialog.getByLabel("Least TDO element");
   if ((await tdo.inputValue()).replace(/\s/g, " ") !== "50 ns") fail(`Least TDO element reads "${await tdo.inputValue()}", not the sidecar's 50 ns`);
@@ -1032,7 +1042,7 @@ async function workedExample(page: Page, face: Face): Promise<void> {
   // Least TDO element at 100 ns changes only who drives: the chain keeps the record's checkpoints,
   // so the window draws exact at once, and the pass from the start gives the counts.
   await tdo.fill("100 ns");
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await shut(dialog);
   await page.waitForFunction((v) => (v as unknown as { decoders: { from: string }[] }).decoders.some((d) => d.from !== "record"), await view.elementHandle());
   await settled(view);
   const checkFrame = async () => {
@@ -1045,12 +1055,12 @@ async function workedExample(page: Page, face: Face): Promise<void> {
   if (!why?.startsWith("decode record: checkpoints only, ")) fail(`after the change, cJTAG's result comes from "${why}"`);
   await cjtagName.click();
   await dialog.waitFor();
+  await dialog.locator("details").evaluate((d) => void ((d as HTMLDetailsElement).open = true));
   const says = (await dialog.innerText()).replace(/\s+/g, " ");
   for (const quote of ["Its items from the decode record, its counts from the pass", "cjtag/tdo/28412491210 current, from the decode record"]) {
     if (!says.includes(quote)) fail(`after the change, the cJTAG dialog says "${says}"`);
   }
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await dialog.waitFor({ state: "hidden" });
+  await shut(dialog);
   await page.waitForTimeout(300);
   const [record, going] = await recorded();
   if (record !== "Its items from the decode record, its counts from the pass, as the decode record was made for other settings.") fail(`cJTAG's name says "${record}" on hover`);
@@ -1180,10 +1190,9 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
   view = page.locator("#v");
   await decoded(view);
   await view.locator(".track-name > button.name").and(view.getByRole("button", { name: "SWD", exact: true })).click();
-  const dialog = view.locator("dialog.decoder-dialog");
+  const dialog = view.locator(".decoder-dialog");
   await dialog.getByLabel("Turnaround cycles").fill("2");
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await dialog.waitFor({ state: "hidden" });
+  await shut(dialog);
   await decoded(view);
   await unfocus(page);
   const ref = page.locator("#r");

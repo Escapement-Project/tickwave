@@ -24,6 +24,8 @@ export interface MenuItem {
   readonly why?: string;
   /** Said on hover: more of what it does. */
   readonly title?: string;
+  /** What it and those after it are of, said over it, where that isn't what the menu is of. */
+  readonly of?: string;
   run(): void;
 }
 
@@ -40,6 +42,7 @@ export const MENU_CSS = `
 .menu-list .keys, .menu-list .why { color: var(--ink-2, GrayText); }
 .menu-list .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .menu-list .of { padding: 3px 8px 5px; max-width: 26em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.menu-list [role=menuitem] + .of { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--hair, GrayText); }
 .menu-button { min-width: 30px; letter-spacing: 1px; }
 `;
 
@@ -169,7 +172,8 @@ export class Menu extends Popover {
 
   protected fill(): void {
     this.#runs.clear();
-    this.#entries = this.#items().map((item) => {
+    const items = this.#items();
+    this.#entries = items.map((item) => {
       const e = el("div", null);
       e.setAttribute("role", "menuitem");
       e.tabIndex = -1;
@@ -195,10 +199,13 @@ export class Menu extends Popover {
       return e;
     });
     const of = this.#of();
-    const head = el("div", "of", of ?? "");
-    head.title = head.textContent!;
-    head.setAttribute("aria-hidden", "true");
-    this.list.replaceChildren(...(of === null ? [] : [head]), ...this.#entries);
+    const head = (words: string) => {
+      const h = el("div", "of", words);
+      h.title = words;
+      h.setAttribute("aria-hidden", "true");
+      return h;
+    };
+    this.list.replaceChildren(...(of === null ? [] : [head(of)]), ...this.#entries.flatMap((e, i) => (items[i].of === undefined ? [e] : [head(items[i].of), e])));
     if (of !== null) this.list.setAttribute("aria-label", of);
   }
 

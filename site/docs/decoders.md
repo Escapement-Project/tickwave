@@ -188,7 +188,7 @@ One decoder reads one line. For both directions you add two, each with its own t
 2. Type the line's Baud rate, which starts at 115,200, or tick Measure the baud rate.
 3. The format starts at 8 data bits, no parity and 1 stop bit. Change what your line does
    differently. If it idles low, as it does at an RS-232 connector, tick Inverted line.
-4. Press Save.
+4. Press Put it on.
 
 Here TX is partway through a line of text, and RX answers "ok?", then "go on":
 
@@ -390,7 +390,7 @@ One decoder reads the whole bus, both directions at once, and flash on 4 or 8 da
    leave the other at none. A three-wire bus's one data line goes on MOSI.
 3. Data lines starts at 2, 4 or 8, as many as the recording has channels for. MOSI is IO0, and MISO
    is IO1.
-4. Press Save. Leave the settings as they are to begin with.
+4. Press Put it on. Leave the settings as they are to begin with.
 
 ![SPI's form. SCK and CS are on their channels, Data lines is at 4, and "MOSI, IO0", "MISO, IO1", IO2 and IO3 are on IO0 to IO3. Under them are the settings Mode, Lines used together, Bits in a word, Least significant bit first and Select is active high, each at its default](img/decoders/spi-form-day.webp)
 
@@ -492,7 +492,7 @@ gap, and all you get is "Clock session". Raise Gap between bursts to a few of it
 If your bus isn't in the table, somebody may have written a decoder for it. It comes as a WASM
 module, a file that ends in `.wasm`:
 
-1. Press + Row, and then Load a module… under the list.
+1. Press + Row, and then A decoder from a module… under the list.
 2. Choose the file. Its decoders are now at the top of the list, each with the name of whoever made
    it in front, such as `example/one-wire`.
 3. Add one as you'd add any other.

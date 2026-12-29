@@ -6,9 +6,9 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { about, entry, fromName } from "./corner.ts";
+import { fromName } from "./corner.ts";
 import { notesBeside } from "./lists.ts";
-import { openTimes } from "./menus.ts";
+import { addingRow, fromRow, openTimes } from "./menus.ts";
 import { addNote } from "./note.ts";
 import { tickwaveCommand } from "../test/cli.ts";
 
@@ -26,29 +26,33 @@ async function open(page: Page): Promise<void> {
 
 const row = (page: Page, source: string) => page.locator(`.take-row[data-source="${source}"]`);
 const name = (page: Page, source: string, to: string) => row(page, source).locator("input.name").fill(to);
-const ADDING = "Add a channel worked out from these…";
-const adding = (page: Page) => fromName(page, ADDING);
+const ADDING = "A channel worked out from others…";
+const adding = (page: Page) => fromRow(page.locator("tickwave-view"), ADDING);
 /** What the sheet of channel `source` says it is, opened at its row. */
 async function saysOf(page: Page, source: string): Promise<Locator> {
   await openTimes(page, source);
   return page.locator("#channel");
 }
 const form = (page: Page) => page.locator("#derive");
+/** The greatest and the least of what the sheet's figures come to, as it draws them. */
+const reach = (page: Page) => form(page).locator(".out:not(.stale) .reach span");
 const shown = (page: Page) => page.locator("tickwave-view").evaluate((v) => v.getAttribute("channels"));
 
 /** The form filled for a sensor on VSENSE that gives 100 mV for each milliamp, and 3 mV for none. */
 async function amps(page: Page, as = "I"): Promise<void> {
   await adding(page);
-  await form(page).getByLabel("From").selectOption({ label: "VSENSE" });
+  await form(page).getByLabel("Sensor").selectOption({ label: "VSENSE" });
+  const byOutput = form(page).getByRole("button", { name: "By what its output stands for" });
+  if (await byOutput.isVisible()) await byOutput.click();
   await form(page).getByLabel("Its output").fill("100 mV");
-  await form(page).getByLabel("a reading of").fill("1 mA");
+  await form(page).getByLabel("is a reading of").fill("1 mA");
   await form(page).getByLabel("Output at 0").fill("3 mV");
   await form(page).getByLabel("Name").fill(as);
 }
 
 /** Add pressed, and the capture shown again with the channel in it. */
 async function added(page: Page, as: string): Promise<void> {
-  await form(page).getByRole("button", { name: "Add" }).click();
+  await form(page).getByRole("button", { name: "Add the row" }).click();
   await expect(row(page, as)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("#save")).toBeFocused({ timeout: 30_000 });
   await expect(form(page)).toBeHidden();
@@ -90,9 +94,9 @@ test("a power takes the current just added, which can't go before it", async ({ 
   await amps(page);
   await added(page, "I");
   await adding(page);
-  await form(page).getByLabel("What").selectOption("power");
+  await form(page).getByRole("button", { name: "Power" }).click();
   await form(page).getByLabel("Voltage").selectOption({ label: "VDD" });
-  await form(page).getByLabel("Current").selectOption({ label: "I" });
+  await form(page).getByRole("combobox", { name: "Current" }).selectOption({ label: "I" });
   await form(page).getByLabel("Name").fill("P");
   await added(page, "P");
   await expect(row(page, "P").locator(".unit")).toHaveText("W");
@@ -121,6 +125,60 @@ test("figures that don't make a channel are refused beside them, and nothing con
   await expect(form(page).getByLabel("Its output")).toHaveValue("100 mA");
 });
 
+/** Whether the picture of what the figures come to has anything drawn on it. */
+const drawn = (page: Page) =>
+  form(page).locator('[data-field="result"]').evaluate((c) => {
+    const { width, height } = c as HTMLCanvasElement;
+    return width > 0 && (c as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, width, height).data.some((v) => v !== 0);
+  });
+
+test("what a sensor's figures come to is drawn with its greatest and least before it's added, by its shunt and gain, and again as they change", async ({ page }) => {
+  await open(page);
+  await adding(page);
+  const f = form(page);
+  // The channel a sensor is likely on comes chosen; without its shunt there is nothing to draw.
+  await expect(f.getByLabel("Sensor").locator("option:checked")).toHaveText("VSENSE");
+  expect(await drawn(page)).toBe(false);
+  // VSENSE goes from -2.025 V to 5.533 V: over 0.5 Ω and 10 times, 5 V an amp.
+  await f.getByLabel("Shunt, Ω").fill("0.5");
+  await f.getByLabel("Gain").fill("10");
+  await expect(reach(page)).toHaveText(["1.1066\u00a0A", "−405.0\u00a0mA"], { timeout: 30_000 });
+  await expect.poll(() => drawn(page)).toBe(true);
+  await f.getByLabel("At no current, mV").fill("500");
+  await expect(reach(page)).toHaveText(["1.0066\u00a0A", "−505.0\u00a0mA"], { timeout: 30_000 });
+  // Shut and opened again, it's drawn afresh: in the page's colours as they are by then.
+  const ink = () => form(page).locator('[data-field="result"]').evaluate((c) => {
+    const { width, height } = c as HTMLCanvasElement;
+    const { data } = (c as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, width, height);
+    const at = data.findIndex((v, i) => i % 4 === 3 && v === 255);
+    return at < 0 ? null : data[at - 3] > 128 ? "light" : "dark";
+  });
+  await expect.poll(ink).toBe("dark");
+  await page.keyboard.press("Escape");
+  await expect(f).toBeHidden();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await adding(page);
+  await expect.poll(ink, { timeout: 30_000 }).toBe("light");
+  await expect(reach(page)).toHaveText(["1.0066\u00a0A", "−505.0\u00a0mA"]);
+  // Nothing has changed in the capture meanwhile.
+  await expect(row(page, "I")).toHaveCount(0);
+  await added(page, "I");
+  await expect(await saysOf(page, "I")).toContainText("from VSENSE: 5 mV is 1 mA, 0 at 500 mV");
+});
+
+test("a power before there's a current says so, and goes to work one out", async ({ page }) => {
+  await open(page);
+  await adding(page);
+  const f = form(page);
+  await f.getByRole("button", { name: "Power" }).click();
+  await expect(f.getByLabel("Voltage").locator("option:checked")).toHaveText("VDD");
+  await f.getByRole("button", { name: "Add the row" }).click();
+  await expect(f.getByRole("alert")).toHaveText("There's no channel for Current.");
+  await f.getByRole("button", { name: "Work one out first" }).click();
+  await expect(f.getByRole("button", { name: "Current" })).toHaveAttribute("aria-pressed", "true");
+  await expect(f.getByLabel("Shunt, Ω")).toBeVisible();
+});
+
 test("the window, a trim, a note and a decoder stay as a channel is added", async ({ page }) => {
   test.setTimeout(120_000);
   await open(page);
@@ -147,12 +205,14 @@ test("the window, a trim, a note and a decoder stay as a channel is added", asyn
 /** Add pressed, with the conversion it starts held at its worker's script: `go` answers that. */
 async function heldAdding(page: Page): Promise<(how: "continue" | "abort") => Promise<void>> {
   await amps(page);
+  // What it comes to is drawn first, by a worker of its own.
+  await expect(reach(page)).toHaveCount(2, { timeout: 30_000 });
   // The first worker works out the unit; the second converts.
   let asked = 0;
   let arrived!: (r: Route) => void;
   const held = new Promise<Route>((done) => (arrived = done));
   await page.route("**/tickwave-convert-worker.js", (r) => (++asked === 2 ? arrived(r) : r.continue()));
-  await form(page).getByRole("button", { name: "Add" }).click();
+  await form(page).getByRole("button", { name: "Add the row" }).click();
   const r = await held;
   return (how) => r[how]();
 }
@@ -232,7 +292,7 @@ test("a capture without voltages offers nothing to work out", async ({ page }) =
   await page.goto("/dist/site/open.html");
   await page.locator("#files").setInputFiles(join(REPO, "testdata/import/demo-logic.vcd"));
   await expect(page.locator("#save")).toBeFocused({ timeout: 30_000 });
-  await about(page);
-  await expect(entry(page, "Take names and decoders from a recording…")).toBeVisible();
-  await expect(entry(page, ADDING)).toHaveCount(0);
+  const rows = await addingRow(page.locator("tickwave-view"));
+  await expect(rows.getByRole("button", { name: "Add a recording to this one…" })).toBeVisible();
+  await expect(rows.getByRole("button", { name: ADDING })).toHaveCount(0);
 });

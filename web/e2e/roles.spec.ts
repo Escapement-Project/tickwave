@@ -7,7 +7,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { layout, partRows } from "../test/layout.ts";
-import { fromMenu, menuButton, menuItems } from "./menus.ts";
+import { addingRow, menuButton, menuItems, rowSheet } from "./menus.ts";
 import { watchKeys, wireKey } from "./rows.ts";
 
 const ROLES = "fixtures/roles.annotations.toml";
@@ -51,7 +51,7 @@ test("a sidecar's stored view sets the channels, the span and the trace's colour
   await expect.poll(() => wireKey(view, "SWDIO")).toEqual(DECLARED);
 });
 
-test("the channels a stored view hides show from the menu, under its own, and hide again, the window staying where it is", async ({ page }) => {
+test("the channels a stored view hides come back from + Row, under its own, and hide again at their names, the window staying where it is", async ({ page }) => {
   const toml = `${readFileSync("fixtures/identify-swd.annotations.toml", "utf8")}\n[view]\nchannels = ["SWDIO"]\nstart = "377.09 ms"\nend = "377.25 ms"\n`;
   await page.route("**/fixtures/stored.annotations.toml", (route) => route.fulfill({ contentType: "text/plain", body: toml }));
   await page.goto("/e2e/pages/view.html?open&editor&annotations=fixtures/stored.annotations.toml");
@@ -61,17 +61,20 @@ test("the channels a stored view hides show from the menu, under its own, and hi
   const height = () => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect().height);
   const one = await height();
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_100_000, 377_200_000));
-  await fromMenu(view, "corner", "Show 1 hidden channel");
+  await (await addingRow(view)).getByRole("option", { name: /^SWCLK/ }).click();
   await expect.poll(height).toBeGreaterThan(one);
   expect(await window_(view)).toEqual({ start: 377_100_000, end: 377_200_000 });
-  await fromMenu(view, "corner", "Hide it again");
+  await (await rowSheet(view, "SWCLK")).getByRole("button", { name: "Hide it" }).click();
   await expect.poll(height).toBe(one);
   expect(await window_(view)).toEqual({ start: 377_100_000, end: 377_200_000 });
   // Those the page's own attribute leaves out aren't the recording's to show.
   await view.evaluate((v) => v.setAttribute("channels", "SWDIO"));
   await menuButton(view, "corner").click();
   await expect(menuItems(view, "corner").filter({ hasText: "Keys" })).toBeVisible();
-  await expect(menuItems(view, "corner").filter({ hasText: "hidden" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  const rows = await addingRow(view);
+  await expect(rows.getByRole("option").first()).toBeVisible();
+  await expect(rows.getByRole("option").filter({ hasText: "hidden now" })).toHaveCount(0);
 });
 
 test("a wire's roles stand under its name, or beside it on a phone and in an article, each by its label where that has room", async ({ page }) => {

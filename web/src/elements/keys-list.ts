@@ -22,7 +22,7 @@ const keys = (): readonly (readonly [string, string])[] => [
   ["?", "These keys"],
 ];
 
-// Its look is the decoder dialog's (DIALOG_CSS).
+// Over `DIALOG_CSS`.
 export const KEYS_CSS = `
 .keys-dialog { width: min(31em, calc(100vw - 32px)); }
 .keys-dialog .title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 15px; }
@@ -59,7 +59,7 @@ export class KeysList {
 
 /** Opens it; pressed there again, `?` shuts it. `closed` is told once it has gone. */
 function open(into: ShadowRoot, closed: () => void): () => void {
-  const dialog = el("dialog", "decoder-dialog keys-dialog");
+  const dialog = el("dialog", "modal keys-dialog");
   dialog.setAttribute("part", "keys-dialog");
   dialog.setAttribute("aria-label", "Keys");
   const close = () => {

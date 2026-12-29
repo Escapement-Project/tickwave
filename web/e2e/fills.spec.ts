@@ -82,32 +82,36 @@ test("a crowded row its notes split into stretches puts and draws each line widt
   const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   // A resize as the page settles draws in the next frame, which isn't the pointer's.
   await frames();
-  // One draw's puts into a strip and draws from one, a pointer onto a row drawing it.
+  // Each draw's puts into a strip and draws from one onto the plot, which it clears first.
   await page.evaluate(() => {
-    const n = { puts: 0, images: 0, draws: 0 };
-    const P = CanvasRenderingContext2D.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
-    for (const [name, key] of [
-      ["putImageData", "puts"],
-      ["drawImage", "images"],
-      ["clearRect", "draws"],
+    const draws: { puts: number; images: number }[] = ((window as unknown as { e2eDraws: object }).e2eDraws = []);
+    const P = CanvasRenderingContext2D.prototype as unknown as Record<string, (this: CanvasRenderingContext2D, ...a: unknown[]) => unknown>;
+    const plots = (c: CanvasRenderingContext2D) => c.canvas.className === "drawing";
+    for (const [name, count] of [
+      ["clearRect", (c: CanvasRenderingContext2D) => void (plots(c) && draws.push({ puts: 0, images: 0 }))],
+      ["putImageData", () => void (draws.length > 0 && draws.at(-1)!.puts++)],
+      ["drawImage", (c: CanvasRenderingContext2D) => void (plots(c) && draws.length > 0 && draws.at(-1)!.images++)],
     ] as const) {
       const f = P[name];
-      P[name] = function (this: unknown, ...a: unknown[]) {
-        n[key]++;
+      P[name] = function (...a) {
+        count(this);
         return f.apply(this, a);
       };
     }
-    (window as unknown as { e2eCounts: typeof n }).e2eCounts = n;
   });
+  // A pointer onto a row draws it.
   const box = (await view.locator(".plot").boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + (await rowMiddle(view, null)));
   await frames();
-  const n = await page.evaluate(() => (window as unknown as { e2eCounts: { puts: number; images: number; draws: number } }).e2eCounts);
-  expect(n.draws).toBe(1);
+  const draws = await page.evaluate(() => (window as unknown as { e2eDraws: { puts: number; images: number }[] }).e2eDraws);
+  expect(draws).not.toEqual([]);
   // Two rows, each at two line widths at most: four sets of fills, put once each, and each drawn
   // as its band and its two rails.
-  expect(n.puts).toBeLessThanOrEqual(4);
-  expect(n.images).toBe(3 * n.puts);
+  for (const { puts, images } of draws) {
+    expect(puts).toBeGreaterThan(0);
+    expect(puts).toBeLessThanOrEqual(4);
+    expect(images).toBe(3 * puts);
+  }
   // Not vacuous: dozens of stretches take turns along SWDIO, the target's painted taller.
   const spans = (await columns(page, 1)).map((c) => painted(c).join());
   expect(spans.filter((span, x) => x > 0 && span !== spans[x - 1]).length).toBeGreaterThan(24);

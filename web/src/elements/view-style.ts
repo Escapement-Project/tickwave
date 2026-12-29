@@ -4,12 +4,14 @@ import { printCss, readingCss, SCALE_CSS } from "./base.ts";
 import { UNDER_CSS } from "./card-shelf.ts";
 import { CAPTURE_CSS } from "./capture.ts";
 import { CORNER_CSS } from "./corner.ts";
-import { DIALOG_CSS } from "./decoders.ts";
+import { DECODERS_CSS } from "./decoders.ts";
+import { DIALOG_CSS } from "./dialog.ts";
 import { DECODING_CSS } from "./decoding.ts";
 import { ENDS_CSS } from "./trim-ends.ts";
 import { FILE_FORM_CSS } from "./file-form.ts";
 import { FOLDS_CSS } from "./folds.ts";
 import { KEYS_CSS } from "./keys-list.ts";
+import { SHEET_CSS } from "./sheet.ts";
 import { OVER_CSS } from "./over.ts";
 import { ROW_HANDLES_CSS } from "./row-handles.ts";
 import { ROWS_CSS } from "./rows-list.ts";
@@ -18,6 +20,8 @@ import { MENU_CSS } from "./menu.ts";
 import { SUMMARY_CSS } from "./summary-style.ts";
 import { PERSISTENCE_CSS } from "./persistence.ts";
 import { STRIP_CSS } from "./strip.ts";
+import { CHANNEL_FORM_CSS } from "./channel-form.ts";
+import { KEPT_CSS } from "./kept-head.ts";
 import { GRIP_PX } from "./shaping.ts";
 
 /** What `+ Row` takes under the rows, its margins with it. */
@@ -47,14 +51,7 @@ ${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; m
 .further button:hover { background: linear-gradient(var(--wash, transparent) 0 0) var(--raised, Canvas); }
 .plot { position: relative; flex: 1 0 auto; touch-action: pan-y; cursor: crosshair; }
 .plot.persisting { flex-shrink: 1; min-height: 0; }
-/* A copy of the time axis and the notes' lane, which stay in sight while the rows scroll, in the view
-   or with the page. */
-.kept-axis { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
-.kept-axis canvas { position: sticky; top: 0; box-shadow: 0 1px 0 var(--hair, GrayText); }
-/* The plot's focus ring, where it would lie under the copy. */
-.plot:focus-visible > .kept-axis canvas { box-shadow: 0 1px 0 var(--hair, GrayText), inset 0 var(--focus-width, 2px) var(--ink, CanvasText),
-  inset var(--focus-width, 2px) 0 var(--ink, CanvasText), inset calc(-1 * var(--focus-width, 2px)) 0 var(--ink, CanvasText); }
-.plot:focus-visible { outline-offset: -2px; border-radius: 4px; }
+${KEPT_CSS}.plot:focus-visible { outline-offset: -2px; border-radius: 4px; }
 .plot.panning { cursor: grabbing; }
 canvas { display: block; }
 .lane-says { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -76,7 +73,7 @@ canvas { display: block; }
 .hint.shown { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .hint { transition: none; } }
 ${printCss(".stage", ".plot")}
-@media print { .hint, .kept-axis, .further { display: none; } .plot:focus-visible { outline: none; } .scroll.capped { overflow: visible; max-height: none !important; } }
+@media print { .hint, .kept-axis, .kept-rows > div, .further { display: none; } .plot:focus-visible { outline: none; } .scroll.capped { overflow: visible; max-height: none !important; } }
 ${readingCss(".reading")}
 .reading { z-index: 3; }
 ${ROWS_CSS}.reading .more { color: var(--ink-2, GrayText); }
@@ -104,7 +101,6 @@ export const TOOLS_CSS = `
 .add-row { flex: none; align-self: start; display: flex; align-items: center; gap: 6px; box-sizing: border-box; height: ${ADD_ROW - 8}px; margin: 4px 0 4px 12px; padding: 0 10px 0 7px;
   border: 1px solid var(--rule, GrayText); border-radius: 6px; background: none; color: var(--ink, CanvasText); font: inherit; font-size: 13px; cursor: pointer; }
 .add-row:hover { background: var(--wash, transparent); }
-.add-row:disabled { opacity: .5; cursor: default; }
 @media print { .add-row { display: none; } }
 ${ROW_HANDLES_CSS}.grip { position: absolute; left: 4px; width: ${GRIP_PX}px; cursor: grab; touch-action: none; border-radius: 4px; }
 /* Three dots a row, in the middle of it, so each row's grip stands apart from the next. */
@@ -133,4 +129,4 @@ ${ROW_HANDLES_CSS}.grip { position: absolute; left: 4px; width: ${GRIP_PX}px; cu
 .trim:hover::after, .trim:focus-visible::after, .trim.dragging::after { opacity: 1; }
 .trim:focus-visible { outline: none; }
 ${STRIP_CSS}${ENDS_CSS}${CAPTURE_CSS}${CORNER_CSS}${SHELF_CSS}
-${DIALOG_CSS}${FILE_FORM_CSS}${KEYS_CSS}`;
+${DIALOG_CSS}${FILE_FORM_CSS}${KEYS_CSS}${SHEET_CSS}${DECODERS_CSS}${CHANNEL_FORM_CSS}`;

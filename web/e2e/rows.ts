@@ -38,7 +38,7 @@ export async function traceMiddle(view: Locator, name: string | null, nth = 0): 
 export function rowNames(view: Locator): Promise<string[]> {
   return view.evaluate((v) =>
     [...v.shadowRoot!.querySelectorAll<HTMLElement>('[part~="row-name"]')]
-      .map((r) => [parseFloat(r.style.top), r.querySelector<HTMLElement>(".name:not([hidden])")!.title.replace(/: its ports and settings[^]*$|\n[^]*$/, "")] as const)
+      .map((r) => [parseFloat(r.style.top), r.querySelector<HTMLElement>(".name:not([hidden])")!.title.replace(/: its (ports and settings|scale and place)[^]*$|\n[^]*$/, "")] as const)
       .sort(([a], [b]) => a - b)
       .map(([, name]) => name),
   );

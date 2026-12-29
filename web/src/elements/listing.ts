@@ -29,6 +29,10 @@ export interface Listing {
   readonly analyses: Analyses | null;
   /** The channels in the order the reader moved them to, by name. */
   readonly order: readonly string[] | null;
+  /** The channels whose rows stay at the top, by name. */
+  readonly kept: ReadonlySet<string>;
+  /** The groups whose rows are put away, by name: their heads stay. */
+  readonly shut: ReadonlySet<string>;
   /** The analyses open, by id. */
   readonly open: ReadonlySet<string>;
   /** The item a page cites, by its analysis's id and its row's first lane; `all` once the reader
@@ -48,6 +52,8 @@ export interface Listing {
 export interface Block {
   readonly channels: readonly number[];
   readonly group: string | undefined;
+  /** It stays at the top, before every other. */
+  readonly kept: boolean;
 }
 
 export interface Listed {
@@ -82,7 +88,10 @@ export function listOf(from: Listing): Listed {
     const a = decoders[k];
     return { over: a.reads === null ? null : turn.indexOf(a.reads), wires: wires[k].map((w) => placeOf.get(w)!), bits: a.listed.map(([, , , bits]) => bits), lead: a.lead };
   });
-  const tops = topsOf(channels.length, table);
+  const all = topsOf(channels.length, table);
+  const isKept = (top: Top) => wiresOf(top, table).some((w) => from.kept.has(names[channels[w]]));
+  const kept = from.kept.size > 0 ? all.filter(isKept) : [];
+  const tops = kept.length > 0 ? [...kept, ...all.filter((top) => !kept.includes(top))] : all;
   const citedAt = cited ? turn.findIndex((k) => decoders[k].id === cited.analysis) : -1;
   const row = citedAt < 0 ? -1 : decoders[turn[citedAt]].listed.findIndex(([lane]) => lane === cited!.lane);
   const hidden = new Set(channels.flatMap((c, i) => (from.channels.has(c) ? [] : [i])));
@@ -93,14 +102,15 @@ export function listOf(from: Listing): Listed {
     cited: row >= 0 && !cited!.all ? { analysis: citedAt, row } : null,
   };
   const rowsIn = (top: Top, open: OpenRows) => rowsOf(top, table, open).map((r) => named(r, channels, turn));
+  const groupOf = (top: Top) => from.groups.get(channels[wiresOf(top, table)[0]]);
   const rows = tops.flatMap((top, of): ListRow[] => {
+    if (from.shut.has(groupOf(top) ?? "")) return [];
     const own = rowsIn(top, open);
     const citing = "group" in top && top.group.includes(citedAt) && row >= 0;
     if (citing && cited!.all) own.push({ kind: "more", analyses: [], wires: [] });
     return own.map((r) => listed(from, r, { of, top, own, reads: wires, citing: citing ? turn[citedAt] : -1, flat: open.cited !== null && citing }));
   });
   const wide = from.width >= BESIDE_AT;
-  const groupOf = (top: Top) => from.groups.get(channels[wiresOf(top, table)[0]]);
   const heads = tops.flatMap((top, of) => {
     const group = groupOf(top);
     const first = wiresOf(top, table)[0];
@@ -113,9 +123,10 @@ export function listOf(from: Listing): Listed {
       heads: new Map(heads),
       column: !wide ? OVER_COLUMN : from.given !== null ? WIDE.column + from.given : from.view >= WIDE.at ? WIDE.column : COLUMN,
       band: wide ? 0 : from.given !== null ? GIVEN_BAND : BAND,
+      kept: kept.length,
       moving: null,
     },
-    blocks: tops.map((top) => ({ channels: wiresOf(top, table).map((w) => channels[w]), group: groupOf(top) })),
+    blocks: tops.map((top, of) => ({ channels: wiresOf(top, table).map((w) => channels[w]), group: groupOf(top), kept: of < kept.length })),
   };
 }
 

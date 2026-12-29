@@ -2,7 +2,7 @@
 // the span kept of it and its unit; or for one worked out here, from what, and its Remove. While it
 // is open the channel has ends of its own to drag in the view.
 
-import { Sheet } from "./sheet.ts";
+import { Sheet } from "../web/src/elements/sheet.ts";
 import type { Row } from "./taking.ts";
 
 export interface ChannelSheetHost {

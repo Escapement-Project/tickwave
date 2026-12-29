@@ -285,10 +285,10 @@ test.describe("the viewer", () => {
     await expect.poll(options).toEqual(["rises", "transfers"]);
     await fold.click();
     expect(await told()).toEqual([["rises", "transfers"]]);
-    // SWD removed: the sidecar would no longer check, so it keeps the decoder.
+    // SWD taken off: the sidecar would no longer check, so it keeps the decoder.
     await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
     await view.getByRole("button", { name: "SWD", exact: true }).click();
-    await view.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
+    await view.getByRole("dialog").getByRole("button", { name: "Take it off", exact: true }).click();
     await expect(page.locator("#problem")).toHaveText(`The decoders' change can't go into the sidecar: persistence 2 ("transfers"): anchor "wire/transfer": no analysis "wire"`);
     expect(await view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText)).toContain('id = "wire"');
     expect(await options()).toEqual(["rises", "transfers"]);
@@ -1646,11 +1646,11 @@ test.describe("the Open page as a viewer", () => {
     await addNote(view, "Mine");
     await expect(noted(view)).toHaveText(String(+IDENTIFY_NOTES + 1));
     await view.locator('[part~="add-row"]').click();
-    const form = view.locator("dialog.decoder-dialog");
+    const form = view.locator(".decoder-dialog");
     await form.locator("input.find").fill("clock");
     await form.locator("[role=option]").first().click();
     await form.locator("select").first().selectOption({ index: 1 });
-    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await form.getByRole("button", { name: "Put it on", exact: true }).click();
     await expect.poll(decoders).toEqual(["clock"]);
     await fromPageMenu(page, "stage", "Discard the changes");
     expect(asked).toEqual(["The annotations have changes that aren't saved. Discard the changes and lose them?"]);
@@ -1675,9 +1675,9 @@ test.describe("the Open page as a viewer", () => {
     await expect.poll(bauds).toEqual([115_200]);
     const set = async (baud: string) => {
       await view.locator(".track-name > button.name").and(view.getByRole("button", { name: "UART", exact: true })).click();
-      const form = view.locator("dialog.decoder-dialog");
+      const form = view.locator(".decoder-dialog");
       await form.getByRole("textbox", { name: "Baud rate", exact: true }).fill(baud);
-      await form.getByRole("button", { name: "Save", exact: true }).click();
+      await form.getByRole("button", { name: "Shut", exact: true }).click();
     };
     await set("57600");
     await expect.poll(bauds).toEqual([57_600]);
