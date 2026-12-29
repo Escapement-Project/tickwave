@@ -325,6 +325,8 @@ answer is of the last snapshot given, unless `Viewer::failure` says why not. `Vi
 why the last query or snapshot failed. A query's failure stays until a query's answer lands, a retry
 under way included, so a host can show it as a notice. `Viewer::recording` reads the recording
 itself, for what it says of the whole capture: samples lost, gaps, sources and markers.
+With the `decode` feature, `Viewer::valued` words a value of a channel as the card does, with its unit
+and only the digits its samples carry.
 
 `Viewer::annotate` reads the recording's annotations from a sidecar in place of those it has, or,
 given None, the ones the file bundles. It opens the recording again over the same file and cache:

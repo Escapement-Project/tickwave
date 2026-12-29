@@ -434,7 +434,7 @@ where the shortest and the longest period start, in `source_min_at` and `source_
 
 In the native viewer, a right click opens a menu for what's under the pointer. Something decoded can
 be copied, by what it says or by its citation. That and what's from A to B can start a note, and a note can be
-edited. A channel can be renamed, fitted or hidden, and a sensor's reading added from it. In the lists,
+edited. A channel can be renamed, fitted or hidden, and a current worked out from it. In the lists,
 the Menu key and Shift+F10 open it.
 
 Copy for a page, in the same menu, gives the HTML that shows a decoded item, a note or what's from A to B on a
@@ -512,6 +512,10 @@ your channels first, another recording, and a decoder from a module. A decoder's
 name, over the plot, which you can still use. There's a small trace beside each wire, and a change counts as
 soon as you make it, so Save, Cancel and Reset are gone. Switch between the recording's settings and yours at
 the top, and give the decoder a name of its own.
+
+In the native viewer too, a current, a power or a difference is drawn as you type, over the whole capture and
+with its smallest and largest value, before you add it. For Rust hosts, `Viewer::valued` words a value
+of a channel with its unit, to the digits its samples carry.
 
 Press a channel's name in the native viewer for what you can do with its row: fit its scale to what the
 window shows, see how long each pulse lasts, lay its edges over one another, move it or hide it. All of
@@ -734,11 +738,10 @@ channel each cursor was put on an edge of.
 
 Volts from a sensor can show as what the sensor measures. Say that 100 mV stands for 1 mA, and the
 recording has the current as a channel of its own, in amps, beside the volts as captured. On the Open
-page it's A channel worked out from others…, under + Row, in the native viewer Add a channel worked out
-from these, under the list of a capture's channels, and in `tickwave convert` it's `--sensor`. `--power`
-and `--difference`, and the same form, multiply a voltage by a current and take one channel from
-another. A recording with a sensor's reading states format 1.1: tickwave 0.3 opens it and shows its
-other channels, but not that one. For Rust hosts, `import::derive` has the rules, `import`'s `Settings`
+page and in the native viewer it's A channel worked out from others…, under + Row, and in `tickwave
+convert` it's `--sensor`. `--power` and `--difference`, and the same form, multiply a voltage by a current
+and take one channel from another. A recording with a sensor's reading states format 1.1: tickwave 0.3
+opens it and shows its other channels, but not that one. For Rust hosts, `import::derive` has the rules, `import`'s `Settings`
 takes `derived`, `merge::worked` adds such channels to a finished recording, `header::Derived` has `scale` and `multiply_scaled`, `Reader::version` gives a file's
 version, `Op` has `Scale`, and `Product` has variants for a scaled channel.
 

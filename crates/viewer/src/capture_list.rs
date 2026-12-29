@@ -10,6 +10,7 @@ mod heads;
 mod rows;
 mod sheet;
 mod storing;
+mod worked_out;
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -37,7 +38,6 @@ use crate::capture_words::{
 };
 use crate::carry::Kept;
 use crate::convert::{Adding, First};
-use crate::derive_form;
 use crate::folders::filename;
 use crate::merge::{Merging, stem_of};
 use crate::merge_settings::{Landing, MergingInput, MergingRow, merge_settings};
@@ -108,6 +108,12 @@ impl Row {
             typed
         }
     }
+
+    /// The unit typed for it, where that isn't the one the capture gives it.
+    fn typed_unit(&self) -> Option<&str> {
+        let typed = self.unit.trim();
+        Some(typed).filter(|u| !u.is_empty() && *u != self.own_unit)
+    }
 }
 
 /// What the view takes of a recording's setup the list took.
@@ -166,8 +172,6 @@ pub struct Shaping {
     heads: Vec<Head>,
     /// Where the last Save wrote, which the next offers.
     pub last: Option<PathBuf>,
-    /// The form for a channel worked out from the capture's.
-    deriving: derive_form::Form,
     /// The channel whose name takes the focus as the rows are next drawn.
     naming: Option<usize>,
     /// The channel whose sheet is open, at its row.
@@ -546,7 +550,6 @@ impl Shaping {
             of,
             heads: Vec::new(),
             last: None,
-            deriving: Default::default(),
             naming: None,
             opened: None,
             storing: None,
@@ -638,10 +641,7 @@ impl Shaping {
         let meta = meta_of(&self.rest.meta)?;
         let units = (taken.iter().zip(&channels))
             .filter(|(r, _)| r.analog)
-            .filter_map(|(r, (_, to))| {
-                let u = r.unit.trim();
-                (!u.is_empty() && u != r.own_unit).then(|| (to.clone(), u.to_owned()))
-            })
+            .filter_map(|(r, (_, to))| Some((to.clone(), r.typed_unit()?.to_owned())))
             .collect();
         let (mut offsets, mut keeps) = (Vec::new(), Vec::new());
         let tb = self.timebase;
@@ -715,8 +715,7 @@ impl Shaping {
         }
         let units = (self.rows.iter())
             .filter(|r| r.derived.is_none() && r.analog)
-            .filter(|r| !r.unit.trim().is_empty() && r.unit.trim() != r.own_unit)
-            .map(|r| (r.source.clone(), r.unit.trim().to_owned()))
+            .filter_map(|r| Some((r.source.clone(), r.typed_unit()?.to_owned())))
             .collect();
         Ok(Adding { units, derived })
     }
@@ -1278,40 +1277,6 @@ impl Shaping {
         self.naming = Some(channel);
     }
 
-    /// Whether the form can work a sensor's reading out from `channel`.
-    pub fn reads(&self, channel: usize) -> bool {
-        self.reading_key(channel).is_some()
-    }
-
-    /// Opens the form for a sensor's reading from `channel`.
-    pub fn add_reading(&mut self, channel: usize) {
-        if let Some(key) = self.reading_key(channel) {
-            self.deriving.sensor(key);
-        }
-    }
-
-    fn reading_key(&self, channel: usize) -> Option<String> {
-        let row = self.rows.iter().find(|r| r.channel == channel)?;
-        let offered = self.choices();
-        let choice = (offered.into_iter()).find(|c| c.key == row.source && !c.added)?;
-        Some(choice.key)
-    }
-
-    /// The channels the form works from: the capture's analog ones, and the readings added, which
-    /// a power takes. None for a merge's list, or a capture with no analog channel.
-    fn choices(&self) -> Vec<derive_form::Choice> {
-        let from = |r: &&Row| r.input.is_none() && r.analog;
-        let reading = |d: &Derive| matches!(d.rule, derive::Rule::Sensor { .. });
-        (self.rows.iter().filter(from))
-            .filter(|r| r.derived.as_ref().is_none_or(reading))
-            .map(|r| derive_form::Choice {
-                key: r.source.clone(),
-                name: self.named(&r.source),
-                added: r.derived.is_some(),
-            })
-            .collect()
-    }
-
     /// Takes row `r`, a channel worked out from others, off the list, unless another is worked out
     /// from it. The channel it was.
     fn take_away(&mut self, r: usize) -> Option<usize> {
@@ -1344,38 +1309,6 @@ impl Shaping {
         self.on_heads(&mut ui, p, rooms, names);
         self.fields(&mut ui, p, (rooms, all, names), &mut asked);
         asked
-    }
-
-    /// Whether it can have a channel worked out from the capture's.
-    pub fn derives(&self) -> bool {
-        !self.choices().is_empty()
-    }
-
-    /// Opens the form for one.
-    pub fn derive(&mut self) {
-        self.deriving.open();
-    }
-
-    /// The form while it is open, in a sheet that `by` drops down, `idle` where it takes one.
-    pub fn show_deriving(
-        &mut self,
-        ctx: &egui::Context,
-        p: &Palette,
-        by: &egui::Response,
-        idle: bool,
-    ) {
-        let choices = self.choices();
-        let asked = self.deriving.show(ctx, p, by, (&choices, idle));
-        let Some(asked) = asked else {
-            return;
-        };
-        match self.adding(asked) {
-            Ok(adding) => {
-                self.deriving = Default::default();
-                self.asked = Some(Asked::Add(adding));
-            }
-            Err(why) => self.deriving.problem = Some(why),
-        }
     }
 }
 

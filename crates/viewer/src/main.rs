@@ -13,8 +13,8 @@ mod carry;
 mod command;
 mod convert;
 mod corner;
-mod derive_form;
 mod dialog;
+mod drawn;
 mod empty;
 mod explain;
 mod export_form;
@@ -64,6 +64,7 @@ mod testing;
 mod told;
 mod unzipping;
 mod window;
+mod worked_out;
 
 use std::path::PathBuf;
 use std::time::SystemTime;

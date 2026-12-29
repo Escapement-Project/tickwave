@@ -27,6 +27,6 @@ pub fn links(ui: &mut Ui, p: &Palette, pressed: &mut Vec<Command>) {
     }
 }
 
-pub fn link(ui: &mut Ui, p: &Palette, words: &str) -> Response {
-    ui.add(Link::new(RichText::new(words).color(p.ink).underline()))
+pub fn link(ui: &mut Ui, p: &Palette, words: impl Into<RichText>) -> Response {
+    ui.add(Link::new(words.into().color(p.ink).underline()))
 }

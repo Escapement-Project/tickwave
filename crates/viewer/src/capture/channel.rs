@@ -125,9 +125,11 @@ impl Capture {
             if shaping.lists(channel) && menu_item(ui, idle, Button::new("Rename…")) {
                 shaping.rename(channel);
             }
-            let reading = Button::new("Add a sensor's reading from it…");
-            if shaping.reads(channel) && menu_item(ui, idle, reading) {
-                shaping.add_reading(channel);
+            let current = Button::new("Work out a current from it…");
+            if let Some(key) = shaping.sensor(channel)
+                && menu_item(ui, idle, current)
+            {
+                self.works.sheet.current_from(key);
             }
         }
         for entry in row.is.entries().into_iter().flatten() {

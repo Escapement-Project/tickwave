@@ -302,6 +302,7 @@ impl Tab {
             });
         }
         opened.place = shown.place.take();
+        opened.works.sheet = shown.works.sheet.carried();
         opened.take_over(ctx, shown);
         self.place(shared, opened, false);
     }
@@ -454,6 +455,7 @@ impl Tab {
     /// sidecar.
     pub fn place(&mut self, shared: &mut Shared, mut opened: Capture, over: bool) {
         opened.heed(&shared.settings);
+        opened.works.spools.clone_from(&shared.spools);
         // Another capture starts at the rows, as it opens; the same with another sidecar keeps its
         // persistence views and what is open.
         if let Some(shown) = self.capture.as_ref().filter(|_| over) {

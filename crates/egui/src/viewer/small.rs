@@ -5,7 +5,8 @@ use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_view::columns::State;
 use escapement_tickwave_view::probe::value_at;
-use escapement_tickwave_view::{Answer, Drawn, Error, Query, Recording};
+use escapement_tickwave_view::readouts::format_value;
+use escapement_tickwave_view::{Answer, ChannelInfo, Drawn, Error, Query, Recording, Resolution};
 
 use super::Slot;
 use super::aside::{self, Aside, part};
@@ -123,4 +124,11 @@ fn level(answer: &Answer, at: i64) -> At {
         Some(State::Busy | State::Rise | State::Fall) => At::Edges,
         Some(State::None) | None => At::Nothing,
     }
+}
+
+/// Value `v` of the analog `channel`, to the digits it carries.
+pub(crate) fn valued(channel: &ChannelInfo, v: f64) -> Option<String> {
+    let step = channel.resolution.map(Resolution::step);
+    let digits = channel.significant.map(u32::from);
+    format_value(v, step, &channel.unit, digits)
 }

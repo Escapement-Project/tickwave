@@ -499,8 +499,8 @@ fn an_svg_has_the_capture_as_it_is_shaped() {
 }
 
 /// A right click on a row, or on the channel's own name at it, opens a menu: Rename… puts the reader
-/// in its Name with the name there to type over, and the reading opens the form with the channel
-/// chosen, its output to type. "Hide it" takes the row away, and Save writes the channel all the same.
+/// in its Name with the name there to type over, and the current opens its sheet with the channel
+/// chosen, its shunt to type. "Hide it" takes the row away, and Save writes the channel all the same.
 #[test]
 fn a_right_click_on_a_row_does_what_the_list_does() {
     let (ctx, mut app) = shaped();
@@ -513,7 +513,7 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
         }
         let items = [
             "Rename…",
-            "Add a sensor's reading from it…",
+            "Work out a current from it…",
             "Fit its values to the window",
             "Hide it",
         ];
@@ -533,7 +533,7 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
         offered,
         [
             "Rename…",
-            "Add a sensor's reading from it…",
+            "Work out a current from it…",
             "Fit its values to the window",
             "Hide it"
         ]
@@ -564,12 +564,13 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
     }
 
     menu(&mut app, "Move VBUS,");
-    press(&mut app, &ctx, "Add a sensor's reading from it…");
+    press(&mut app, &ctx, "Work out a current from it…");
     quiet(&mut app, &ctx);
-    typed(&mut app, "50 mV");
+    quiet(&mut app, &ctx);
+    typed(&mut app, "0.5");
     let seen = nodes(&mut app, &ctx);
-    assert_eq!(node(&seen, "Its output").value, "50 mV");
-    assert_eq!(node(&seen, "From").value, "VBUS");
+    assert_eq!(node(&seen, "Shunt, Ω").value, "0.5");
+    assert_eq!(node(&seen, "Sensor").value, "VBUS");
 
     assert_eq!(menu(&mut app, "Move digital_4_0,"), ["Rename…", "Hide it"]);
     press(&mut app, &ctx, "Hide it");

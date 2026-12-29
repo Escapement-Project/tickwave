@@ -23,6 +23,7 @@ mod shelved;
 mod showing;
 mod stage;
 mod taking;
+mod worked_out;
 mod writing;
 
 use std::borrow::Cow;
@@ -67,6 +68,7 @@ use self::saving::Saving;
 use self::shelved::{Reveal, Revealed};
 pub use self::showing::Showing;
 pub use self::stage::{Saved, Stage};
+use self::worked_out::Works;
 use self::writing::{Then, Writing};
 use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed};
 use crate::capture_list::{Shaping, TableFields, TakenSetup};
@@ -115,6 +117,8 @@ pub struct Capture {
     /// How tall what stands under the rows is, as last drawn, and the button there.
     under_rows: f32,
     adds_from: Option<egui::Response>,
+    /// The channels worked out from others here.
+    pub works: Works,
     /// Why no other recording can join this one now, and whether the reader asked for one, from a
     /// folder where true.
     joins_off: Option<&'static str>,
@@ -440,6 +444,7 @@ impl Capture {
             cursors: Cursors::default(),
             under_rows: add_row::TALL,
             adds_from: None,
+            works: Works::default(),
             joins_off: None,
             joins: None,
             corner: None,
@@ -1435,6 +1440,7 @@ impl Capture {
     fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, covered: f32, idle: bool) -> Drawn {
         self.watch_busy(ui.ctx());
         self.shaping_sheets(ui.ctx(), palette, idle);
+        self.worked_out_sheet(ui.ctx(), palette, idle);
         self.decoders_sheet(ui.ctx(), palette, idle);
         self.channel_sheet(ui.ctx(), palette);
         if let Some(shaping) = self.stage.shaping() {
