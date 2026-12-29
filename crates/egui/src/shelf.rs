@@ -427,6 +427,13 @@ impl ShelfState {
         (self.open == Some(List::Cursors)).then(|| self.table.waits())
     }
 
+    /// Whether the list A to B reads figures or small traces, and whether it reads or has read any
+    /// rises and falls.
+    #[cfg(test)]
+    pub(crate) fn reading(&self) -> (bool, bool) {
+        self.table.reading()
+    }
+
     /// Goes on as `was` was left, for a recording that takes another's place: its list as narrowed
     /// and scrolled there, and a note of the host's at the right.
     pub fn carry(&mut self, was: &ShelfState) {

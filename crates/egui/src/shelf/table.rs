@@ -602,6 +602,13 @@ impl Table {
         self.quick.is_some() || self.totals.is_some() || self.slopes.is_some()
     }
 
+    /// Whether figures or small traces are being read, and whether any rises and falls are or were.
+    #[cfg(test)]
+    pub fn reading(&self) -> (bool, bool) {
+        let timed = self.slopes.is_some() || self.lines.iter().any(|line| line.swings.is_some());
+        (self.quick.is_some() || self.totals.is_some(), timed)
+    }
+
     /// Whether the recording has grown since a figure was read.
     fn behind(&self) -> bool {
         let behind = |line: &Line| line.read.as_ref().is_some_and(|got| got.at != self.grown.1);
