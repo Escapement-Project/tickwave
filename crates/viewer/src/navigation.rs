@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 use escapement_tickwave_desktop::{Pending, Stopped};
-use escapement_tickwave_egui::shelf::Note;
+use escapement_tickwave_egui::shelf::{By, Note};
 use escapement_tickwave_egui::view::format::annotations::{Citation, Measure};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::notes::text;
@@ -784,9 +784,12 @@ pub struct Selected<'a> {
 }
 
 impl Selected<'_> {
-    /// A program wrote it, which writes it again each time it runs.
-    pub fn generated(&self) -> bool {
-        self.about.iter().any(|(what, _)| *what == WRITER)
+    /// Who wrote it.
+    pub fn by(&self) -> By {
+        match self.about.iter().find(|(what, _)| *what == WRITER) {
+            Some(_) => By::Program,
+            None => By::Reader,
+        }
     }
 }
 

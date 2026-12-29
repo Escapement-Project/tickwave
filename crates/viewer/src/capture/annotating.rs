@@ -168,7 +168,7 @@ impl Annotating {
                 .filter_map(|(what, says)| Some((what.to_owned(), says?)))
                 .collect(),
             channels: shown.channels.iter().filter_map(place).collect(),
-            generated: shown.generated(),
+            by: shown.by(),
             off,
         }
     }

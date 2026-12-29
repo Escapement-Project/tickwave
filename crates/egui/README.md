@@ -988,7 +988,8 @@ decode, draw a `Shelf` yourself. `ShelfState::room` divides the view's height be
 the graph goes in `Room::above`, with `DecodedGraph::shelved` where it has decoders, and
 `Shelf::show` draws the rest after it. `Shelf::notes` takes your notes as rows and the card of the one
 chosen, and the `Asks` it returns say what the reader wants of you: to go to a note, to write one, or to
-bring a row the shelf covers into sight.
+bring a row the shelf covers into sight. `NoteCard::by` says who wrote it, and so what its card offers: the
+reader's own can be changed and removed, an agent's removed, and a program's neither, as it writes that again.
 An open shelf covers the lowest rows, and the others stay where they were. `ShelfState::marks` has the times
 of the rows listed, for `Graph::overview`.
 

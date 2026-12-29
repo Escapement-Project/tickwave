@@ -56,10 +56,21 @@ pub struct NoteCard {
     pub figures: Vec<(String, String)>,
     /// The channels it is on, by their places in the recording.
     pub channels: Vec<usize>,
-    /// What wrote it does so again: a reader writes one about it, and can't change it.
-    pub generated: bool,
+    pub by: By,
     /// Why the reader can't write now, as `Notes::may_write` has it.
     pub off: Option<&'static str>,
+}
+
+/// Who wrote a note, and with it what a reader can do with that one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum By {
+    /// The reader, who changes it and removes it.
+    #[default]
+    Reader,
+    /// A program, which writes it again each time it runs: a reader writes one about it.
+    Program,
+    /// A program that wrote it once, as an agent does: a reader writes one about it, or removes it.
+    Agent,
 }
 
 /// What a reader wants to write.
