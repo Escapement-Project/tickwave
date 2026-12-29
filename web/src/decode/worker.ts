@@ -43,6 +43,7 @@ import {
   type RowsRead,
   type Progress,
   type Ranked,
+  type LaidDecoder,
   type RecordLine,
   type Stretch,
   type TextPage,
@@ -1398,6 +1399,8 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       o.session.setNames(JSON.stringify(m.names));
       return JSON.parse((o.pushed.analyses = o.session.analyses())) as Analyses;
     }
+    case "laid":
+      return JSON.parse((await opened(m.key)).session.laid()) as LaidDecoder[];
     case "fetched": {
       const o = await opened(m.key);
       return {

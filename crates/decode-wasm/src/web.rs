@@ -322,6 +322,11 @@ impl DecodeSession {
         self.s.progress().to_string()
     }
 
+    /// Each decoder as a persistence view may be taken at what it decodes (`Running::laid`).
+    pub fn laid(&self) -> String {
+        serde_json::json!(self.s.running().laid()).to_string()
+    }
+
     #[wasm_bindgen(js_name = recordLine)]
     pub fn record_line(&self) -> String {
         self.s.record_line_said().to_string()
