@@ -96,8 +96,8 @@ different:
 - **What you opened last** is listed in an empty tab, which Ctrl+T gives you. It has the last ten. An
   address with a `?` in it isn't kept, because that part can hold a password.
 - **A recording you've had open before opens as you left it:** the stretch, the channels you hid or
-  moved, the cursors, your decoders and persistence views, and the panel. Reset the view to how it was
-  saved, under the recording's name, undoes all that, and the same entry then brings it back.
+  moved, the cursors, and your decoders and persistence views. Reset the view to how it was saved, under
+  the recording's name, undoes all that, and the same entry then brings it back.
 - **Notes beside a recording open with it.** You only choose `capture.tickwave`, and the app finds
   `capture.annotations.toml` next to it. That's its sidecar, a text file of notes and decoders. Open
   annotations from a file…, under the recording's name, takes another one.
@@ -187,10 +187,6 @@ with why. In a small window, scroll for the rest.
 Under the name, Note [writes a note](#saving-your-notes), and Send it, the arrow out of a box beside it,
 [sends the recording](#sending-a-recording).
 
-Channels, among those, opens a panel beside the plot: which rows show and, for a capture, their names,
-units and times. Drag the panel's edge to make it wider. In a small window it goes under the plot, or over
-it. The × at its top closes it.
-
 The decoders and your notes are at the foot, under the plot. Press one for its list. What you click there,
 or on the plot, shows on a card beside the list. If the window is too narrow for both, the card takes the
 list's place, and the arrow at its top brings the list back. Drag the bar over them to give them more room.
@@ -218,8 +214,7 @@ F1, and the app lists every key it has.
 | what's from A to B | Zoom to it, Note this…, Save A to B as a recording…, Copy for a page, Open in the browser |
 | a channel | Hide, for an analog one Fit its values, and for a digital one Lay every … over the others and A row of how long each pulse lasts. A capture you haven't saved yet has more, such as Rename… |
 
-In the lists, the Menu key and Shift+F10 open it too. For a channel, so does the ⋯ beside its name in
-Channels.
+In the lists, the Menu key and Shift+F10 open it too.
 
 - **Lay every rise of SCL over the others** opens [a persistence view](#setting-up-a-persistence-view)
   of the edge nearest the pointer, and has a small picture of it. On something decoded it's every one of
@@ -263,9 +258,9 @@ the list stays decoded, and the line under that says how much of it.
 ## What the page doesn't have
 
 - **[Set up a persistence view](#setting-up-a-persistence-view)** without writing it in a sidecar.
-- **Hide a channel.** Untick it in Channels, or [right-click it](#right-clicking). Beside + Row
-  it says how many are hidden. If you then save, the recording opens that way for others too, and
-  they can still bring the channel back.
+- **Hide a channel.** [Right-click it](#right-clicking), and choose Hide. Beside + Row it says how
+  many are hidden, and + Row brings one back. If you then save, the recording opens that way for
+  others too, and they can do the same.
 - **See where you are.** If the recording has an analog channel, all of it is drawn small under the
   rows, with the part you're looking at marked. Drag along it to move, or drag an end of the mark to
   zoom.
@@ -359,14 +354,22 @@ Press Send it, under the recording's name:
 
 ## Naming and trimming a capture
 
-A capture opens with a list of its channels beside the plot. You name, move and trim them [as on the
-page](converter.md#converting-in-a-browser). A right-click on a row takes you to its place in the
-list: Rename… to its name, and on an analog row, Add a sensor's reading from it… to [the form for a
+You set a capture up in its own rows, [as on the page](converter.md#converting-in-a-browser). Each has
+a tick to leave the channel out and a field for its name, and an analog one has a field for its unit.
+Enter goes on to the next name. Press the name the channel has in the capture for the rest of it: how
+far it's moved, and what's kept of it.
+
+The name at the top left is what the file will be called, and you can type another. The arrow beside it
+has the title, the sample rate and how hard the file is packed. What the app left out of the capture, or
+worked out for itself, is said under the rows.
+
+A right-click on a row has Rename…, which takes you to its name. On an analog row it also has Add a
+sensor's reading from it…, which opens [the form for a
 sensor](converter.md#a-current-a-power-or-a-difference).
 
 Save asks where the recording should go, and offers the capture's own folder. The recording then
-opens in place of the capture. Shape again, under its name, takes you back to the list as you left it. If
-you've added notes to the recording since, they aren't on the capture, so the app asks first.
+opens in place of the capture. Shape again, under its name, takes you back to the capture as you set it
+up. If you've added notes to the recording since, they aren't on the capture, so the app asks first.
 
 ## Merging recordings
 
