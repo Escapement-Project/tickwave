@@ -158,9 +158,13 @@ export class ViewDecode {
   #around: Range | null = null;
   #reached: Waiter | null = null;
   readonly ready: Promise<Bound | null>;
+  /** The ids of the recording's tables, as it was bound: a page writes a reader's decoders into the
+   * sidecar's text as they're added. */
+  readonly tabled: ReadonlySet<string>;
 
   constructor(target: DecodeTarget, tables: readonly Analysis[], aliases: readonly Waiting[], hooks: DecodeHooks, options: BindOptions = {}) {
     this.#hooks = hooks;
+    this.tabled = new Set(tables.map((t) => t.id));
     const modules = loadedModules();
     this.ready = withTail(target).then((t) => Decoding.bind(t, tables, aliases, (p) => this.#push(p), { ...options, signal: this.#stop.signal })).then(
       (d) => {

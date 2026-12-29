@@ -4,7 +4,8 @@
 // in its own row (shaping.ts).
 
 import type { Plot } from "../render/plot.ts";
-import type { Loaded } from "./base.ts";
+import { DRAG_PX, type Loaded } from "./base.ts";
+import { SmallCapture, type CapturePictures } from "./capture-pictures.ts";
 import { el } from "./dom.ts";
 import type { ShapingEditor } from "./shaping.ts";
 
@@ -16,7 +17,8 @@ export const CAPTURE: unique symbol = Symbol.for("tickwave-view/capture/1");
 export interface CaptureOwn {
   /** In the names' column, by the channel's name in the recording. */
   readonly rows: ReadonlyMap<string, HTMLElement>;
-  /** In the band over a group's rows, by the group's name. */
+  /** Across the band over a group's rows, by the group's name. The band drags the group, under a field
+   * of the page's too, where that lets a press through until it has the focus. */
   readonly heads: ReadonlyMap<string, HTMLElement>;
   /** Over the names, beside the time axis. */
   readonly all: HTMLElement;
@@ -24,30 +26,39 @@ export interface CaptureOwn {
   readonly under: HTMLElement;
   /** What long names add to the names' column, CSS px. */
   readonly wider: number;
+  /** Has the reader type another name for channel `name` in its row. */
+  rename(name: string): void;
 }
 
 export interface CaptureView {
   /** The channels taken: the others are drawn pale, and what is kept is what these keep. */
   take(names: ReadonlySet<string>): void;
+  /** The groups whose rows are put away under their heads. */
+  fold(names: ReadonlySet<string>): void;
   /** The channel whose own ends stand in its row, null for none. */
   cut(name: string | null): void;
   /** How many edges the digital channel `name` has, null where its recording can't say. */
   edges(name: string): Promise<number | null>;
+  readonly pictures: CapturePictures;
 }
 
 /** The height of a group's head band with the page's fields in it, and without. */
-const HEAD_PX = 30;
+const HEAD_PX = 32;
 const HEADS_PX = 22;
 
 export const CAPTURE_CSS = `.row-name > slot { display: block; left: 16px; }
 .making .grip { left: 2px; width: 12px; }
+/* A recording's band across the plot, which moves all of it. */
+.making .grip.head { left: var(--column, 0px); right: 10px; width: auto; box-sizing: border-box; border: solid var(--hair, GrayText); border-width: 1px 0; border-radius: 0; touch-action: pan-y; }
+.making .grip.head::after { inset: 0; height: auto; margin: 0; opacity: .45; background: radial-gradient(circle, var(--ink-2, GrayText) .8px, transparent 1.1px) 0 0 / 5px 5px; }
+.making .grip.head:is(:hover, .dragging)::after { opacity: .8; }
 /* Save clear of the strip's first end. */
 .making:not(.narrow) .corner .file { padding-right: 16px; }
 .narrow .row-name > slot { left: 10px; }
 /* A digital row's reading takes the place of its count of edges, an analog one's stands under its fields. */
 .row-name[data-given] > .row-reading.says { z-index: 1; min-width: 76px; background: var(--surface, Canvas); }
 .row-name[data-given=analog] > .row-reading { margin: 16px 58px 0 0; min-width: 0; background: none; }
-.group-head { position: absolute; z-index: 1; display: flex; align-items: center; padding-left: 8px; background: var(--surface, Canvas); }
+.group-head { position: absolute; z-index: 1; display: block; left: 0; right: 10px; pointer-events: none; }
 .capture-all { position: absolute; left: 0; top: 100%; width: var(--column); height: 24px; box-sizing: border-box; padding-left: 16px; display: flex; align-items: center; }
 .narrow .capture-all, .viewer.persisting :is(.capture-all, .capture-foot > slot, .capture-past) { display: none; }
 .capture-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; }
@@ -72,9 +83,11 @@ export interface CaptureHost {
   loaded(): Loaded | null;
   settled(): Promise<unknown>;
   layout(): void;
+  fail(e: unknown): void;
 }
 
 export class Capture implements CaptureView {
+  readonly pictures: CapturePictures;
   readonly #host: CaptureHost;
   readonly #foot = el("div", "capture-foot");
   readonly #past = el("div", "capture-past");
@@ -84,16 +97,51 @@ export class Capture implements CaptureView {
   #heads = new Map<string, HTMLSlotElement>();
   #others: readonly HTMLElement[] = [];
   #taken: ReadonlySet<string> = new Set();
+  #shut: ReadonlySet<string> = new Set();
   /** The height of what stands under the rows, `+ Row` with it. */
   #under = 0;
 
   constructor(host: CaptureHost) {
     this.#host = host;
+    this.pictures = new SmallCapture(() => {
+      const [l, { palette }] = [host.loaded(), host.plot];
+      return l && palette && { source: l.source, info: l.info, palette };
+    }, (e) => host.fail(e));
+    this.#fieldsOnBands();
     this.#sized = new ResizeObserver(() => {
       const height = this.#foot.offsetHeight + this.#past.offsetHeight;
       if (height === this.#under) return;
       this.#under = height;
       host.layout();
+    });
+  }
+
+  /** A press on a field the page has over a group's band is the band's, to drag it from there too;
+   * let go with nothing moved, it is the field's. Enter there gives the focus to the band, whose
+   * arrows go on from what was typed. */
+  #fieldsOnBands(): void {
+    const { plotBox } = this.#host;
+    let [x, y, on, was] = [0, 0, null as HTMLInputElement | null, ""];
+    plotBox.addEventListener("pointerdown", (e) => {
+      [x, y, on] = [e.clientX, e.clientY, null];
+      if (!(e.target as Element).matches(".grip.head")) return;
+      const labels = [...(this.#own?.heads.values() ?? [])].flatMap((head) => [...head.querySelectorAll("label")]);
+      const at = labels.find((f) => {
+        const r = f.getBoundingClientRect();
+        return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+      });
+      on = at?.querySelector("input") ?? null;
+      was = on?.value ?? "";
+    }, true);
+    plotBox.addEventListener("click", (e) => {
+      if (on?.value === was && Math.hypot(e.clientX - x, e.clientY - y) <= DRAG_PX) on.select();
+      on = null;
+    });
+    plotBox.addEventListener("keydown", (e) => {
+      const head = e.key === "Enter" && !e.isComposing ? [...(this.#own?.heads ?? [])].find(([, head]) => head.contains(e.target as Node)) : undefined;
+      if (!head || !(e.target instanceof HTMLInputElement)) return;
+      e.preventDefault();
+      plotBox.querySelector<HTMLElement>(`.grip.head[data-group="${CSS.escape(head[0])}"]`)?.focus();
     });
   }
 
@@ -156,6 +204,16 @@ export class Capture implements CaptureView {
     this.#paled();
   }
 
+  fold(names: ReadonlySet<string>): void {
+    this.#shut = names;
+    this.#host.layout();
+  }
+
+  /** The groups whose rows are put away. */
+  get shut(): ReadonlySet<string> {
+    return this.#shut;
+  }
+
   cut(name: string | null): void {
     this.#host.editor.cut = name === null ? null : this.#index(name);
   }
@@ -180,7 +238,14 @@ export class Capture implements CaptureView {
     plot.given = those((name) => this.#own!.rows.has(name));
     plot.pale = those((name) => !this.#taken.has(name));
     plot.headHeight = this.#own ? HEAD_PX : HEADS_PX;
+    plot.headsGiven = this.#own !== null;
     plot.invalidate();
+  }
+
+  /** Has channel `c` named otherwise, null where the page has no field for its name. */
+  rename(c: number): (() => void) | null {
+    const name = this.#host.loaded()?.info.channels[c].name;
+    return name !== undefined && this.#own?.rows.has(name) ? () => this.#own?.rename(name) : null;
   }
 
   /** What stands at channel `c`'s row. */
@@ -195,6 +260,7 @@ export class Capture implements CaptureView {
     const l = plot.layout;
     if (!this.#own || !l) return;
     this.#paled();
+    plotBox.style.setProperty("--column", `${l.plotLeft}px`);
     for (const [name, s] of this.#heads) {
       const h = l.heads.find((h) => h.group === name);
       if (!h) {
@@ -202,9 +268,12 @@ export class Capture implements CaptureView {
         continue;
       }
       if (s.parentNode !== plotBox) plotBox.append(s);
-      Object.assign(s.style, { top: `${h.top}px`, height: `${h.height}px`, ...(plot.list!.band > 0 ? { left: "16px", right: "10px" } : { left: `${l.plotLeft}px`, right: "" }) });
+      Object.assign(s.style, { top: `${h.top}px`, height: `${h.height}px` });
     }
     const drawn = new Set(l.rows.map((r) => r.track.channel.name));
+    // Those of a group that is shut are put away, not left over.
+    const { channels } = this.#host.loaded()!.info;
+    for (const [i, group] of plot.groups) if (this.#shut.has(group)) drawn.add(channels[i].name);
     const past = [...this.#rows].flatMap(([name, s]) => (drawn.has(name) ? [] : [s]));
     if (past.length !== this.#past.childElementCount || past.some((s, i) => s !== this.#past.children[i])) this.#past.replaceChildren(...past);
   }

@@ -276,14 +276,27 @@ Each row says how many edges the channel has, so you can see which ones never mo
 the rows takes all of them, or none.
 
 The rest is under the ▾ beside the recording's name: the title, and under Encoding how hard the file
-is packed and facts of your own. For [a sensor, a power or a
-difference](#a-current-a-power-or-a-difference), choose Add a channel worked out from these… there.
-If an export doesn't say its sample rate, a line under the rows tells you, and Give it… leads to the
-field for it. You can leave that empty to have it worked out.
+is packed and facts of your own. If an export doesn't say its sample rate, a line under the rows tells
+you, and Give it… leads to the field for it. You can leave that empty to have it worked out.
 
 Type what the file should be called in the corner, and press Save. It's written with the same code
 as the command has in it, and opens in place of the capture. Shape again, under the recording's
 name, takes you back to the capture with your settings as they were.
+
+### Working out a current in the view
+
+For [a sensor, a power or a difference](#a-current-a-power-or-a-difference), press + Row, under the
+last row's name, and choose A channel worked out from others….
+
+1. Press what you want: Current, Power or Difference.
+2. Choose the channel or the two it's worked out from.
+3. For a current, give the shunt's resistance and the amplifier's gain, as they stand in the drawing.
+   If you know what the sensor's output stands for instead, press By what its output stands for.
+4. Look at the trace under them. It's the result over the whole capture, with its smallest and its
+   largest value, so a wrong gain shows before you go on.
+5. Give it a name, and press Add the row.
+
+It takes a row like any other. To change it, press Remove at its name and work it out again.
 
 ### Moving and trimming in the view
 
@@ -323,9 +336,13 @@ items their names once you've saved.
 
 Press the capture's name and choose Add a recording to this one…, or drop the file on the view. A
 folder has an entry of its own, Add a Logic 2 export to this one…. Both are then on the same time
-axis, each under a line of its own. Drag the grip there to line it up with the first, or type a time
-in Aligned by. Remove, in the same line, takes it out again. Save then [merges](#merging-recordings)
-them. If you want a decoder on the result, save first, because the page decodes one file at a time.
+axis, each under a line with its name. + Row has both entries too.
+
+Drag that line sideways to line the capture up with the first. It moves all of its channels, and
+catches on edges as a single one does. You can also type the time in the line, such as +184.9123 ms.
+The chevron before the name folds the capture's rows away, and the × after it takes the capture out
+again. Save then [merges](#merging-recordings) them. If you want a decoder on the result, save first,
+because the page decodes one file at a time.
 
 ### Large captures
 

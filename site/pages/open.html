@@ -50,19 +50,37 @@
   <p class="links"><a href="docs/viewer.html" target="_blank" rel="noopener">Documentation</a> <a href="./" target="_blank" rel="noopener">About tickwave</a></p>
 </div>
 <div id="another" class="pop wide" role="dialog" aria-label="Open another" tabindex="-1" hidden><div class="top"><h2>Open another</h2></div></div>
-<div id="derive" class="pop" role="dialog" aria-labelledby="derive-title" tabindex="-1" hidden>
-  <div class="top"><h2 id="derive-title">A channel worked out from these</h2></div>
-  <div class="fields">
-    <label>What<select data-field="what"><option value="sensor">A sensor's reading</option><option value="power">Power</option><option value="difference">A difference</option></select></label>
-    <label><span data-field="a-label">From</span><select data-field="a"></select></label>
-    <label data-for="power difference"><span data-field="b-label"></span><select data-field="b"></select></label>
-    <label data-for="sensor">Its output<input data-field="output" type="text" placeholder="100 mV" spellcheck="false" autocomplete="off"></label>
-    <label data-for="sensor">is a reading of<input data-field="reading" type="text" placeholder="1 mA" spellcheck="false" autocomplete="off"></label>
-    <label data-for="sensor">Output at 0<input data-field="zero" type="text" placeholder="0 V" spellcheck="false" autocomplete="off"></label>
-    <label>Name<input data-field="name" type="text" spellcheck="false" autocomplete="off"></label>
-    <p data-field="problem" class="problem" role="alert" hidden></p>
-    <button data-field="add" type="button" class="button">Add</button>
+<div id="derive" class="pop worked" role="dialog" aria-labelledby="derive-title" tabindex="-1" hidden>
+  <div class="top"><h2 id="derive-title">Worked out from others</h2></div>
+  <div class="makes" role="group" aria-label="What to work out">
+    <button type="button" data-make="current" aria-pressed="true"><svg viewBox="0 0 84 40" class="drawn" aria-hidden="true"><path d="M2 24h20l3-7 6 14 6-14 6 14 3-7h30"/><path d="M27 17V8M41 17V8" class="less"/><path d="M58 24h20M72 18l7 6-7 6"/></svg>Current</button>
+    <button type="button" data-make="power" aria-pressed="false"><svg viewBox="0 0 84 40" class="drawn" aria-hidden="true"><path d="M4 12h12l4-5 5 9 5-6h10"/><path d="M4 32h14v-8h10v8h12"/><path d="M50 18l8 8M58 18l-8 8" class="less"/><path d="M66 32h4V14h8v18h4"/></svg>Power</button>
+    <button type="button" data-make="difference" aria-pressed="false"><svg viewBox="0 0 84 40" class="drawn" aria-hidden="true"><path d="M4 10h26l4 5h12l4-5h28"/><path d="M4 32h26l4-5h12l4 5h28"/><path d="M14 14v14M11 17l3-3 3 3M11 25l3 3 3-3M66 14v14M63 17l3-3 3 3M63 25l3 3 3-3" class="less"/></svg>Difference</button>
   </div>
+  <div class="ins">
+    <div class="in"><label for="derive-a">Sensor</label><select id="derive-a"></select><canvas aria-hidden="true"></canvas></div>
+    <div class="in"><label for="derive-b">Current</label><select id="derive-b"></select><canvas aria-hidden="true"></canvas><button type="button" class="link" data-field="first" hidden>Work one out first</button></div>
+  </div>
+  <div class="circuit" data-field="circuit">
+    <div class="swap">
+      <div data-by="shunt">
+        <svg viewBox="0 0 320 52" class="drawn" aria-hidden="true"><path d="M4 38h52l5-10 10 20 10-20 10 20 10-20 5 10h34"/><path d="M58 38V12h96M104 38V24h50" class="less"/><path d="M154 2v32l42-16z"/><path d="M196 18h70M259 13l8 5-8 5" class="less"/></svg>
+        <label>Shunt, Ω<input data-field="shunt" type="text" inputmode="decimal" placeholder="0.5" spellcheck="false" autocomplete="off"></label>
+        <label>Gain<input data-field="gain" type="text" inputmode="decimal" placeholder="1" spellcheck="false" autocomplete="off"></label>
+        <label>At no current, mV<input data-field="zero" type="text" inputmode="decimal" placeholder="0" spellcheck="false" autocomplete="off"></label>
+      </div>
+      <div data-by="output" class="off">
+        <svg viewBox="0 0 320 52" class="drawn" aria-hidden="true"><path d="M44 18h52M89 13l8 5-8 5" class="less"/><rect x="104" y="4" width="72" height="28" rx="4"/><path d="M118 24l12-6 10 3 20-11"/><path d="M176 18h70M239 13l8 5-8 5" class="less"/></svg>
+        <label>Its output<input data-field="output" type="text" placeholder="100 mV" spellcheck="false" autocomplete="off"></label>
+        <label>is a reading of<input data-field="reading" type="text" placeholder="1 mA" spellcheck="false" autocomplete="off"></label>
+        <label>Output at 0<input data-field="at-zero" type="text" placeholder="0 V" spellcheck="false" autocomplete="off"></label>
+      </div>
+    </div>
+    <button type="button" class="link" data-field="by">By what its output stands for</button>
+  </div>
+  <div class="out" data-field="out"><canvas data-field="result" aria-hidden="true"></canvas><div class="reach" data-field="reach"></div></div>
+  <p data-field="problem" class="problem" role="alert" hidden></p>
+  <div class="end"><label>Name<input data-field="name" type="text" spellcheck="false" autocomplete="off"></label><button data-field="add" type="button" class="button primary">Add the row</button></div>
 </div>
 <div id="channel" class="pop" role="dialog" aria-labelledby="channel-name" tabindex="-1" hidden>
   <div class="top"><h2 id="channel-name"></h2></div>
@@ -89,7 +107,7 @@
   </div>
   <div id="send-more" class="entries"></div>
 </div>
-<input id="add-files" type="file" multiple hidden aria-label="Add a recording to this one"><input id="add-folder" type="file" webkitdirectory hidden aria-label="Add a Logic 2 export to this one"><input id="setup-files" type="file" multiple accept=".tickwave,.toml,.jsonl" hidden aria-label="Take names and decoders from a recording">
+<input id="add-files" type="file" multiple hidden aria-label="Add a recording to this one"><input id="add-folder" type="file" webkitdirectory hidden aria-label="Add a Logic 2 export to this one"><input id="notes-files" type="file" multiple accept=".toml,.jsonl" hidden aria-label="Open annotations from a file"><input id="setup-files" type="file" multiple accept=".tickwave,.toml,.jsonl" hidden aria-label="Take names and decoders from a recording">
 
 <fieldset id="pick" class="pick" hidden>
   <legend id="pick-title"></legend>

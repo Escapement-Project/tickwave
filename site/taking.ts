@@ -6,8 +6,10 @@
 import type { ChannelShape } from "tickwave";
 import type { Derive } from "../web/src/convert/protocol.ts";
 import type { CaptureOwn } from "../web/src/elements/capture.ts";
+import { icon } from "../web/src/elements/icons.ts";
+import { closeButton } from "../web/src/elements/sheet.ts";
 import type { Ratio } from "../web/src/source.ts";
-import { alignLabel, channelAbout, count, edgesSaid, keptSaid, movedSaid, removeLabel, ticksOf, timeOf } from "./capture.ts";
+import { alignLabel, channelAbout, count, edgesSaid, foldLabel, keptSaid, movedSaid, removeLabel, ticksOf, timeOf } from "./capture.ts";
 import { derivedAbout, operands, renamed } from "./derive.ts";
 
 /** A channel to take. */
@@ -62,6 +64,8 @@ export interface TakingHost {
   aligned(head: Head): void;
   open(row: Row): void;
   remove(input: number): void;
+  /** The recordings whose rows are put away under their heads. */
+  folded(names: ReadonlySet<string>): void;
 }
 
 /** What the fields say, to put back in rows made anew. */
@@ -98,6 +102,7 @@ export class Taking {
   /** By a row's key: its edges, and its move in words. */
   readonly #edges = new Map<string, number>();
   readonly #moved = new Map<string, string>();
+  readonly folded = new Set<string>();
 
   /** `under` stands under the rows. */
   constructor(under: HTMLElement, host: TakingHost) {
@@ -131,6 +136,7 @@ export class Taking {
     this.#edges.clear();
     this.#moved.clear();
     this.#rows = channels.map((c) => this.#row(c, null));
+    for (const name of this.folded) if (!heads.includes(name)) this.folded.delete(name);
     this.#heads = heads.map((name, k) => this.#head(name, k));
     this.#count();
   }
@@ -180,7 +186,15 @@ export class Taking {
     const longest = Math.ceil(Math.max(0, ...rows.map((r) => g.measureText(r.own).width)));
     const wide = Math.min(OWN.most, Math.max(OWN.least, longest));
     for (const r of rows) r.el.style.setProperty("--own", `${wide}px`);
-    return { rows: new Map(rows.map((r) => [r.key, r.el])), heads: new Map(this.#heads.map((h) => [h.name, h.el])), all: this.#all, under: this.#under, wider: wide - OWN.least };
+    return { rows: new Map(rows.map((r) => [r.key, r.el])), heads: new Map(this.#heads.map((h) => [h.name, h.el])), all: this.#all, under: this.#under, wider: wide - OWN.least, rename: (name) => this.#rename(name) };
+  }
+
+  /** Has the reader type another name for channel `key`. */
+  #rename(key: string): void {
+    const name = this.row(key)?.name;
+    name?.scrollIntoView({ block: "nearest" });
+    name?.focus();
+    name?.select();
   }
 
   /** In the order of `keys`, a merge's under their recordings. */
@@ -213,9 +227,9 @@ export class Taking {
     }
   }
 
-  /** The heads' fields from the view's alignments. */
+  /** The fields of the heads that `aligns` names, from the view's alignments. */
   fillAligns(aligns: Record<string, number>, tb: Ratio): void {
-    for (const h of this.#heads) h.align.value = aligns[h.name] ? timeOf(aligns[h.name], tb) : "";
+    for (const h of this.#heads) if (h.name in aligns) aligned(h.align, aligns[h.name] === 0 ? "" : timeOf(aligns[h.name], tb));
   }
 
   /** What `row`'s times say, or null where one reads as none: that one is marked. */
@@ -228,7 +242,7 @@ export class Taking {
   /** Times go as times with a unit: a tick count means another time on another axis. */
   fields(tb: Ratio | null): Fields {
     const time = (f: HTMLInputElement) => {
-      const t = tb && ticksOf(f.value, tb);
+      const t = tb && ticksOf(plain(f), tb);
       return t === null || Number.isNaN(t) || !tb ? f.value : timeOf(t, tb);
     };
     return {
@@ -246,7 +260,7 @@ export class Taking {
       if (r.typedUnit) r.typedUnit.value = f.unit;
       if (r.times) for (const [i, el] of timesOf(r.times).entries()) el.value = f.times[i] ?? "";
     }
-    for (const h of this.#heads) h.align.value = saved.aligns.get(h.name) ?? "";
+    for (const h of this.#heads) aligned(h.align, saved.aligns.get(h.name) ?? "");
     this.#count();
   }
 
@@ -335,22 +349,46 @@ export class Taking {
 
   #head(name: string, k: number): Head {
     const el = make("div", "take-head");
+    const fold = make("button", "fold", { type: "button", title: name });
+    fold.setAttribute("aria-label", foldLabel(name));
+    fold.setAttribute("aria-expanded", String(!this.folded.has(name)));
+    fold.append(icon("right"), make("b", "", { textContent: name }));
+    fold.addEventListener("click", () => {
+      if (!this.folded.delete(name)) this.folded.add(name);
+      fold.setAttribute("aria-expanded", String(!this.folded.has(name)));
+      this.#host.folded(this.folded);
+    });
+    const remove = closeButton(() => this.#host.remove(k));
+    Object.assign(remove, { title: "Take it out", ariaLabel: removeLabel(name) });
+    const who = make("div", "who");
+    who.append(fold, remove);
+    // On the band that drags it, whose press goes through the mark.
     const align = field("align", alignLabel(name), "0");
-    const label = make("label", "");
-    label.append("Aligned by ", align);
-    const remove = make("button", "button", { type: "button", textContent: "Remove" });
-    remove.setAttribute("aria-label", removeLabel(name));
-    remove.addEventListener("click", () => this.#host.remove(k));
-    el.append(make("b", "", { textContent: name, title: name }), label, remove);
+    align.title = "Drag the band, or type how far to move it";
+    aligned(align, "");
+    const by = make("label", "by");
+    by.append(icon("move"), align);
+    el.append(who, by);
     const head: Head = { name, el, align };
     align.addEventListener("change", () => this.#host.aligned(head));
     return head;
   }
 }
 
+/** The least room for an alignment, in figures, so the band's own holds its place as one is dragged. */
+const ALIGN_CH = 14;
+
+function aligned(f: HTMLInputElement, value: string): void {
+  f.value = /^\d/.test(value) ? `+${value}` : value;
+  f.style.width = `${Math.max(ALIGN_CH, f.value.length)}ch`;
+}
+
+/** What field `f` says, without the + an alignment is shown with. */
+const plain = (f: HTMLInputElement) => f.value.trim().replace(/^\+/, "");
+
 /** The ticks field `f` says, null for an empty one, NaN for one that says none, which is marked. */
 export function read(f: HTMLInputElement, tb: Ratio): number | null {
-  const ticks = ticksOf(f.value, tb);
+  const ticks = ticksOf(plain(f), tb);
   f.setAttribute("aria-invalid", String(Number.isNaN(ticks)));
   return ticks;
 }

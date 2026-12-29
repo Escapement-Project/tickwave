@@ -40,6 +40,8 @@ export interface ListsHost {
    * read; `back` gives the focus back. */
   menu(of: ItemOf, at: Point, back: () => void): void;
   menuAt(item: ItemAt, at: Point, back: () => void): void;
+  /** Opens that of note `id`. */
+  noteMenu(id: string, at: Point, back: () => void): void;
   /** Has the errors of group `of` expected, or no more. */
   expect(of: GroupKey, expects: boolean): void;
   goToNote(id: string): void;
@@ -207,7 +209,18 @@ const markOf = (a: AnalysisInfo | undefined): IconName => (a ? decoderIcon(a.dec
 function noteRow(host: ListsHost, a: Annotation): Row {
   const time = host.time(a.start);
   const words = noteText(a) || a.text?.trim() || a.id;
-  return { icon: "notes", time, kind: null, words, marked: false, said: `${time}  note  ${words}`, start: a.start, end: a.end ?? a.start, pick: () => host.goToNote(a.id) };
+  return {
+    icon: "notes",
+    time,
+    kind: null,
+    words,
+    marked: false,
+    said: `${time}  note  ${words}`,
+    start: a.start,
+    end: a.end ?? a.start,
+    pick: () => host.goToNote(a.id),
+    menu: (where, back) => host.noteMenu(a.id, where, back),
+  };
 }
 
 /** A note as a find's rows are copied, its columns `Row::tabbed`'s. */

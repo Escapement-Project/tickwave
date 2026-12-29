@@ -241,10 +241,10 @@ test("over a recording with nothing to decode the foot has the find and the time
   expect(at!.y).toBeGreaterThanOrEqual(last!.y + last!.height - 1);
   expect(Math.abs(at!.x - last!.x)).toBeLessThan(40);
   await add.click();
-  const d = view.locator("dialog.decoder-dialog");
+  const d = view.locator(".decoder-dialog");
   await d.locator("input.find").fill("swd");
   await d.locator("[role=option]").filter({ has: page.locator(".label", { hasText: /^SWD$/ }) }).click();
-  await d.getByRole("button", { name: "Save", exact: true }).click();
+  await d.getByRole("button", { name: "Put it on", exact: true }).click();
   await expect(d).toBeHidden();
   await expect.poll(() => view.evaluate((v) => (v as unknown as Viewer).decoders.map((d) => d.decoder))).toEqual(["swd"]);
   await expect.poll(() => entries(view), { timeout: 20_000 }).toEqual(["find", "0 errors", "175 SWD", "time between two wires"]);
@@ -256,10 +256,10 @@ test("+ Row brings back a hidden channel, named before the decoders", async ({ p
   const view = await open(page, `src=${PLAIN}&annotations=fixtures/stored.annotations.toml`);
   expect(await rowNames(view)).toEqual(["SWDIO"]);
   await view.locator('[part~="add-row"]').click();
-  const options = view.locator("dialog.decoder-dialog [role=option]");
+  const options = view.locator(".decoder-dialog [role=option]");
   await expect(options.first()).toContainText("SWCLK");
   await options.first().click();
-  await expect(view.locator("dialog.decoder-dialog")).toBeHidden();
+  await expect(view.locator(".decoder-dialog")).toBeHidden();
   await expect.poll(() => rowNames(view)).toEqual(["SWDIO", "SWCLK"]);
 });
 
@@ -863,7 +863,7 @@ test("a list answered while its view is hidden shows its rows once it shows agai
 for (const [what, start] of [
   ["the list of decoders opened and put away", async (page: Page, view: Locator) => {
     await view.locator('[part~="add-row"]').click();
-    await expect(view.locator("dialog.decoder-dialog input.find")).toBeFocused();
+    await expect(view.locator(".decoder-dialog input.find")).toBeFocused();
     await page.keyboard.press("Escape");
   }],
   ["a recipe refused", async (_: Page, view: Locator) => {

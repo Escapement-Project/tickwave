@@ -14,10 +14,11 @@ import { sameKey, countedAt, stoppedAt, NOTHING_DECODED, type Box, type Picked }
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, Expected, GroupKey, ItemAt, RecordLine, Selected, Shape } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
 import { isMergePreview } from "../merge-preview.ts";
-import type { DecoderDialog } from "./decoders.ts";
+import type { DecoderSheet } from "./decoders.ts";
 import { scroller } from "./dom.ts";
 import { NoteMoment, type NoteSpan } from "./note-moment.ts";
 import type { Under } from "./card-shelf.ts";
+import type { KeptHead } from "./kept-head.ts";
 import type { Shelf } from "./shelf.ts";
 import type { DecoderState, SelectedItem } from "./view.ts";
 
@@ -29,7 +30,7 @@ const DETAILS_BELOW = "The item's details are below";
 const GONE = "The change leaves no such item here.";
 
 /** The view's CSS for what the decoding draws over and beside the plot. */
-export const DECODING_CSS = `.column-wash, .item-wash, .cell-wash, .figure-wash { position: absolute; left: 0; top: 0; width: 1px; pointer-events: none; transform-origin: 0 0; will-change: transform; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
+export const DECODING_CSS = `.column-wash, .item-wash, .cell-wash, .figure-wash, .kept-wash { position: absolute; left: 0; top: 0; width: 1px; pointer-events: none; transform-origin: 0 0; will-change: transform; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
 .box-wash { position: absolute; left: 0; top: 0; pointer-events: none; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
 .outline { position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; will-change: transform; border: 2px solid var(--ink, CanvasText); }
 .outline.open { border-right: 0; }
@@ -45,10 +46,11 @@ export interface DecodingHost {
   readonly element: HTMLElement;
   readonly root: ShadowRoot;
   readonly plot: Plot;
+  readonly head: KeptHead;
   /** What stands under the rows. */
   under(): Under;
   /** What shows and changes the decoders where the view has the full tools. */
-  tools(): { readonly shelf: Shelf; readonly dialog: DecoderDialog } | null;
+  tools(): { readonly shelf: Shelf; readonly setup: { readonly decoders: DecoderSheet } } | null;
   loaded(): Loaded | null;
   /** The same, while it is the recording the attributes name. */
   current(): Loaded | null;
@@ -123,26 +125,26 @@ const POINT_PX = 9;
  * pixel wide, placed and stretched by its transform alone, so it lays nothing out and paints
  * nothing. */
 class Wash {
-  readonly #el: HTMLElement;
+  readonly el: HTMLElement;
   readonly #plot: Plot;
   /** Its transform and height as last written. */
   #at = "";
   #height = -1;
 
   constructor(el: HTMLElement, plot: Plot) {
-    [this.#el, this.#plot] = [el, plot];
+    [this.el, this.#plot] = [el, plot];
   }
 
   /** Over ticks `stretch` as the plot draws them now, or none, from `top` on, `height` high, and
    * about its middle where it is narrower than `least`. */
   place(stretch: readonly [number, number] | null, top: number, height: number, least = 1): void {
-    const el = this.#el;
+    const { el } = this;
     const l = this.#plot.layout;
     const [a, b] = stretch && l ? stretch.map((t) => this.#plot.xAt(t)) : [0, 0];
     const x0 = a - Math.floor(Math.max(0, least - (b - a)) / 2);
     const x1 = stretch && l ? Math.max(b, x0 + least) : 0;
     const [from, to] = l ? [Math.max(l.plotLeft, x0), Math.min(l.plotRight, x1)] : [0, 0];
-    if (to <= from) {
+    if (to <= from || height <= 0) {
       if (!el.hidden) el.hidden = true;
       return;
     }
@@ -150,6 +152,29 @@ class Wash {
     const at = `translate(${from}px, ${top}px) scaleX(${to - from})`;
     if (at !== this.#at) el.style.transform = this.#at = at;
     if (height !== this.#height) el.style.height = `${(this.#height = height)}px`;
+  }
+}
+
+/** A wash down all rows: over the rows kept at the top one of its own, where they stay. */
+class RowsWash {
+  readonly #rest: Wash;
+  readonly #kept: Wash;
+  readonly #plot: Plot;
+  readonly #head: KeptHead;
+
+  constructor(el: HTMLElement, plot: Plot, head: KeptHead) {
+    [this.#plot, this.#head] = [plot, head];
+    this.#rest = new Wash(el, plot);
+    const kept = Object.assign(document.createElement("div"), { className: "kept-wash", hidden: true, ariaHidden: "true" });
+    this.#kept = new Wash(kept, plot);
+    head.rows.append(kept);
+  }
+
+  place(stretch: readonly [number, number] | null, least = 1): void {
+    const l = this.#plot.layout;
+    const foot = Math.max(this.#head.foot, l?.rowsTop ?? 0);
+    this.#kept.place(stretch, l?.rowsTop ?? 0, foot - (l?.rowsTop ?? 0), least);
+    this.#rest.place(stretch, foot, (l?.height ?? 0) - foot, least);
   }
 }
 
@@ -161,10 +186,10 @@ export class Decoding {
   readonly #columnWash: Wash;
   /** The washes down all rows over the item selected, and over the stretch one of its cells was read
    * from. */
-  readonly #itemWash: Wash;
-  readonly #cellWash: Wash;
+  readonly #itemWash: RowsWash;
+  readonly #cellWash: RowsWash;
   /** The wash over where a figure pressed in the list A to B is. */
-  readonly #figureWash: Wash;
+  readonly #figureWash: RowsWash;
   #figureAt: readonly [number, number] | null = null;
   #cellAt: readonly [number, number] | null = null;
   /** The wash over the box under the pointer, an element over the plot as the column's is, so
@@ -226,8 +251,10 @@ export class Decoding {
     this.#host = host;
     this.#root = host.root;
     this.#plot = host.plot;
-    const wash = (of: string) => new Wash(this.#root.querySelector(of)!, this.#plot);
-    [this.#columnWash, this.#itemWash, this.#cellWash, this.#figureWash] = [wash(".column-wash"), wash(".item-wash"), wash(".cell-wash"), wash(".figure-wash")];
+    const mark = (of: string) => this.#root.querySelector<HTMLElement>(of)!;
+    const down = (of: string) => new RowsWash(mark(of), this.#plot, host.head);
+    this.#columnWash = new Wash(mark(".column-wash"), this.#plot);
+    [this.#itemWash, this.#cellWash, this.#figureWash] = [down(".item-wash"), down(".cell-wash"), down(".figure-wash")];
     this.#boxWash = this.#root.querySelector(".box-wash")!;
     this.#outline = this.#root.querySelector(".outline")!;
     this.#plot.trackSource = {
@@ -251,8 +278,8 @@ export class Decoding {
     return this.#host.tools()?.shelf;
   }
 
-  get #dialog(): DecoderDialog | undefined {
-    return this.#host.tools()?.dialog;
+  get #sheet(): DecoderSheet | undefined {
+    return this.#host.tools()?.setup.decoders;
   }
 
   /** The decode bound, if any. */
@@ -351,7 +378,7 @@ export class Decoding {
       progressed: () => {
         if (this.#decode !== decode) return;
         this.#shelf?.progressed();
-        this.#dialog?.refresh();
+        this.#sheet?.refresh();
         this.#host.progressed();
         if (decode.errors?.ticks === plot.decoded.errors) return;
         plot.decoded = { ...plot.decoded, errors: decode.errors?.ticks };
@@ -417,7 +444,7 @@ export class Decoding {
     this.#tracksOf(decode, changed);
     void this.#reselect(decode);
     this.noted.stale();
-    this.#dialog?.refresh();
+    this.#sheet?.refresh();
     this.#host.emit("tickwave-decode", this.decoders);
     this.#host.decodersChanged();
     for (const w of this.#watchers) w();
@@ -434,14 +461,14 @@ export class Decoding {
 
   /** The view's shape has settled (`ShapingHost.shapeSettled`): where it differs from the one the
    * decode reads with, it binds again in place over the recording moved and trimmed as the view
-   * shows it. The shelf, the dialog and the record line stay, and the selection is read again
+   * shows it. The shelf, the sheets and the record line stay, and the selection is read again
    * (`decoders` hook, `#reselect`): an item on a moved channel goes, as its id moves with it, and
    * so does one the trims leave out. */
   shapeSettled(): void {
     void this.#applyShape();
   }
 
-  /** The view shows its channels under other names: what the decoder dialog can add starts its
+  /** The view shows its channels under other names: what `+ Row` can add starts its
    * ports by them. */
   namesChanged(): void {
     void this.#applyNames();
@@ -456,7 +483,7 @@ export class Decoding {
       if (this.#decode === decode && !isAbort(e)) this.#host.fail(e);
       return;
     }
-    if (this.#decode === decode) this.#dialog?.refresh();
+    if (this.#decode === decode) this.#sheet?.refresh();
   }
 
   async #applyShape(): Promise<void> {
@@ -549,7 +576,7 @@ export class Decoding {
       this.#plot.invalidate();
       this.#shelf?.stepsChanged();
     }
-    this.#dialog?.refresh();
+    this.#sheet?.refresh();
     for (const w of this.#watchers) w();
   }
 
@@ -624,8 +651,8 @@ export class Decoding {
     }
   }
 
-  /** A reader's change, from the decoder dialog or a track's name: fires `tickwave-recipe` once
-   * made. One refused changes nothing; the dialog says why of a change it sent. Nor does one of an
+  /** A reader's change, from a decoder's form or a track's name: fires `tickwave-recipe` once
+   * made. One refused changes nothing; the form says why of a change it sent. Nor does one of an
    * analysis gone meanwhile, as where Remove is pressed again before the first press is answered.
    * The shelf keeps its place on screen: the page scrolls by what a track added grew above it. */
   readerChange(make: (d: ViewDecode) => Promise<boolean>): Promise<void> {
@@ -751,16 +778,13 @@ export class Decoding {
     return isMergePreview(src) ? "save the merge first" : "not for this recording";
   }
 
-  /** "Add decoder…": the decoder dialog on the list of what can be added, the focus going back to
-   * `back` once it closes. Over a recording with nothing decoded, it binds a decode of no tables
-   * first, where there is none. */
-  async addDecoder(back: () => HTMLElement | null): Promise<void> {
+  /** `+ Row`: the sheet on the list of what can be added, the focus going back to `back` once it
+   * shuts. Over a recording with nothing decoded, it binds a decode of no tables meanwhile, which has
+   * the decoders to offer. */
+  addRow(back: () => HTMLElement): void {
+    this.#sheet?.openAdd(back);
     const l = this.#host.loaded();
-    if (!l) return;
-    this.#bareDecode(l);
-    const decode = this.#decode;
-    if (!decode || !(await decode.ready) || this.#decode !== decode) return;
-    this.#dialog?.openAdd(back);
+    if (l && this.cannot === null && this.#sheet?.open) this.#bareDecode(l);
   }
 
   /** Clears the selection, or selects the item in `box`, which stays where it is drawn: where the
@@ -1256,6 +1280,7 @@ export class Decoding {
       return;
     }
     if (el.hidden) el.hidden = false;
+    this.#host.head.hold(el, b.y0);
     const at = `${b.x0} ${b.y0} ${b.x1 - b.x0} ${b.y1 - b.y0}`;
     if (at === this.#boxWashAt) return;
     this.#boxWashAt = at;
@@ -1266,6 +1291,7 @@ export class Decoding {
   placeWash(): void {
     const c = this.#host.hoverColumn();
     const track = c && this.#plot.trackAt(c.analysis);
+    if (track) this.#host.head.hold(this.#columnWash.el, track.top);
     this.#columnWash.place(track ? [c.start, c.end] : null, track?.top ?? 0, track?.height ?? 0);
   }
 
@@ -1287,13 +1313,11 @@ export class Decoding {
   placeSelected(): void {
     const [s, p] = [this.#under.noted ? null : this.#selectedFull, this.#host.pair()];
     const on: readonly [number, number] | null = p ? [p.start, p.end] : s && [s.start, s.frameEnd];
-    const l = this.#plot.layout;
     const { start, end } = this.#plot.view;
     const whole = on && on[0] <= start && on[1] >= end;
-    const height = l ? l.height - l.rowsTop : 0;
-    this.#itemWash.place(whole ? null : on, l?.rowsTop ?? 0, height, p ? POINT_PX : 1);
-    this.#cellWash.place(on ? this.#cellAt : null, l?.rowsTop ?? 0, height);
-    this.#figureWash.place(this.#figureAt, l?.rowsTop ?? 0, height, POINT_PX);
+    this.#itemWash.place(whole ? null : on, p ? POINT_PX : 1);
+    this.#cellWash.place(on ? this.#cellAt : null);
+    this.#figureWash.place(this.#figureAt, POINT_PX);
     this.#placeOutline();
   }
 
@@ -1304,6 +1328,7 @@ export class Decoding {
     const item = this.#plot.selectedItem;
     const b = item && this.#plot.boxOf(item);
     const box = b?.outline ? { x: b.x0, y: b.y0, width: b.x1 - b.x0, height: b.y1 - b.y0, open: b.outline === "open" } : item && !b ? this.#plot.countedAt(item) : null;
+    if (box) this.#host.head.hold(el, box.y);
     const at = box ? Object.values(box).join(" ") : "";
     if (at === this.#outlineAt) return;
     this.#outlineAt = at;

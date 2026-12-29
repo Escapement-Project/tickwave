@@ -403,6 +403,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
         return index < 0 ? null : { op: "change", index, ...changes(was, note) };
       }),
     remove: (id) => change(() => (placeOf(id) < 0 ? null : { op: "remove", index: placeOf(id) })),
+    added: (id) => placeOf(id) >= 0 && !savedHolds.notes.some((n) => n.id === id),
   });
 
   on(view, "tickwave-recipe" as keyof HTMLElementEventMap, ((e: CustomEvent<{ recipe: string | null }>) => {

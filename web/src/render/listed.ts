@@ -35,6 +35,8 @@ export interface RowList {
   readonly column: number;
   /** The height of the line over each row that its name stands in; 0 for names beside the rows. */
   readonly band: number;
+  /** How many of the places, from the first, stay in sight as the others scroll. */
+  readonly kept: number;
   /** What the reader is moving, by its place (`ListRow.of`), drawn faded. */
   readonly moving: number | null;
 }
@@ -61,24 +63,35 @@ export interface Sized {
 }
 
 /** `list`'s rows from `top` on, each as high as `sized` says or, for those of the folded list,
- * with its share of `spare`; `above` gives the room over the first row of what stands at a place.
- * Only the first that end by `tallest`, one at least. */
-export function placed(list: RowList, top: number, room: number | null, tallest: number, sized: (row: ViewRow) => Sized, above: (of: number) => number): ListLine[] {
+ * with its share of `room`, and where the bands of its `heads` stand, each `head` high, by their
+ * places. Only the first rows that end by `tallest`, one at least. */
+export function placed(list: RowList, top: number, room: number | null, tallest: number, sized: (row: ViewRow) => Sized, head: number): { readonly lines: ListLine[]; readonly heads: ReadonlyMap<number, number> } {
   const folded = list.folded.map(sized);
-  const heads = list.rows.reduce((sum, r, i) => sum + (list.rows[i - 1]?.of === r.of ? 0 : above(r.of)), 0);
-  const taken = folded.reduce((sum, s) => sum + s.height + list.band, heads);
+  const taken = folded.reduce((sum, s) => sum + s.height + list.band, list.heads.size * head);
   const shared = grown(folded.map((s) => s.height), folded.map((s) => s.most), room === null ? 0 : Math.max(0, room - taken));
   const heights = new Map(list.folded.map((row, i) => [rowId(row), shared[i]]));
   const lines: ListLine[] = [];
-  for (const [i, r] of list.rows.entries()) {
-    if (list.rows[i - 1]?.of !== r.of) top += above(r.of);
+  const heads = new Map<number, number>();
+  // A group that is shut has its band and no rows.
+  const waiting = [...list.heads.keys()].sort((a, b) => a - b);
+  const headsBy = (of: number) => {
+    for (; waiting.length > 0 && waiting[0] <= of; top += head) heads.set(waiting.shift()!, top);
+  };
+  for (const r of list.rows) {
+    const under = top;
+    headsBy(r.of);
     const id = rowId(r.row);
     const height = list.band + (heights.get(id) ?? sized(r.row).height);
-    if (lines.length > 0 && top + height > tallest) break;
+    if (lines.length > 0 && top + height > tallest) {
+      // Nor has a band a row under it there.
+      for (const [of, at] of heads) if (at >= under) heads.delete(of);
+      return { lines, heads };
+    }
     lines.push({ ...r, id, top, height });
     top += height;
   }
-  return lines;
+  headsBy(Infinity);
+  return { lines, heads };
 }
 
 /** The names column's places, in CSS pixels from the left: a row's grip, the control that folds it,

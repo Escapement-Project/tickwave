@@ -77,10 +77,14 @@ screen, a finger moving up or down scrolls the page.
 
 To put a row somewhere else, drag it by the dots before its name.
 
+A row's name opens what you can do with it. Keep it at the top holds it there while the others scroll,
+so you can keep a chip select or a clock in sight. Hide it takes a channel out of the way, and a right
+click on the row has that too.
+
 A recording can open on one stretch, or with some of its channels hidden, because [whoever made it
 set it up that way](../../ANNOTATIONS.md#the-stored-view). Home shows the rest of the time. For the
-rest of the channels, press the recording's name and choose Show 2 hidden channels, or however many
-there are. To bring back only one, press + Row under the last row's name and choose it.
+rest of the channels, press + Row, under the last row's name. Those that are hidden are at the top of
+its list, one by one and all together.
 
 ## Reading a channel
 
@@ -260,10 +264,12 @@ there from the start.
 ### Adding a decoder
 
 1. Press + Row, under the last row's name, and type part of your bus's name. The list has decoders,
-   and stacks of several that build on each other, such as "SWD, ADIv5, MEM-AP".
+   and stacks of several that build on each other, such as "SWD, ADIv5, MEM-AP". Those that fit your
+   channels come first.
 2. Choose one, and check that each input is on the right channel. The form starts on the channels
-   with matching names, and says beside each channel how many edges it has.
-3. Press Save.
+   with matching names. It draws a small trace of each, and its list says how many edges they have.
+3. If you have several of the same kind, give it a Name of its own, such as Debug console.
+4. Press Put it on.
 
 [Getting started](getting-started.md#read-the-bus) has pictures of each step.
 
@@ -375,14 +381,17 @@ Click the decoder's name, at the left of its track, to open its form:
 
 ![The SWD track's dialog: "swd decoder, version 1", "From the pass, as the recording has no decode record.", the items decoded, the inputs SWCLK and SWDIO each on its channel with its edges, and two settings, Turnaround cycles and Overrun detection, each with its default and what it does, over Reset, Cancel and Save](img/viewer/dialog-day.webp)
 
-Each setting has its default and what it does beside it. Change what you need and press Save, and
-the capture is decoded again. Reset puts the defaults back.
+Each setting has its default under it. What they do is under More, with where the decoder's items come
+from. A change counts as soon as you make it, and for one you type, once you press Enter or leave the
+field. The capture is then decoded again. If the decoder can't take what you typed, the form says why.
 
-Remove, in the same form, takes the decoder away, with any that read it.
+Take it off, in the same form, takes the decoder away, with any that read it.
 
 Your changes last until you reload the page. To keep them, [save the recording or its
-sidecar](#keeping-your-notes). Use the recording's settings, under the recording's name, goes back
-to what the recording came with, and Use my settings brings yours back after that.
+sidecar](#keeping-your-notes). If the decoder came with the recording, press "the recording's" at the
+top of its form to see what it finds with the settings it came with, and "yours" to go back to your
+own. Use the recording's settings, under the recording's name, does that for all of them at once, and
+Use my settings brings yours back after that.
 
 ### Citing a decoded item
 
@@ -443,7 +452,8 @@ kind, such as fault, so that ‹ and › go from it to the next of its kind. Mor
 Cancel leaves everything as it was. So does Escape, but if you've written something, it asks first.
 
 To change a note, click it in the plot, or find it in the notes at the foot, and press the pencil on
-its card. The bin beside that takes the note out. To change the order they have in the file, choose
+its card. The bin beside that takes the note out. A right click on a note has Edit… too, and copies its
+id or a phrase that shows it in a page. To change the order they have in the file, choose
 Order the notes in the file under the recording's name, and press the arrows beside a note.
 
 Notes that a program wrote can't be changed here, because it would write over them the next time it
@@ -489,7 +499,8 @@ from your computer. Those stay in your browser, and nothing is uploaded.
 
 You can drop another file on the page at any time, or press the recording's name and Open another….
 To put a second capture on the same time axis as the one you have, choose Add a recording to this
-one… there, and line them up by hand.
+one… there, and line them up by hand. If you opened a recording without its sidecar, choose Open
+annotations from a file… there.
 
 ## Sending a recording to somebody
 

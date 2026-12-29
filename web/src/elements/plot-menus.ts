@@ -1,0 +1,110 @@
+// The menu that a right click, the menu's key and a long press open on the plot: of the item or the
+// note there, else of A to B where the point lies between them, and with the full tools of the row
+// under it.
+
+import { noteText, type Annotation } from "../annotations.ts";
+import type { ItemAt, Selected } from "../decode/protocol.ts";
+import type { Picked } from "../render/decoded.ts";
+import type { Plot } from "../render/plot.ts";
+import { isAbort } from "../source.ts";
+import { forPage, itemOf, ItemMenu, type ItemMenuHost } from "./item-menu.ts";
+import { ContextMenu, placeAt, type MenuItem, type Point } from "./menu.ts";
+
+export interface PlotMenusHost extends ItemMenuHost {
+  plot(): Plot;
+  readonly plotBox: HTMLElement;
+  readonly root: ShadowRoot;
+  /** What the decode says of an item known by its place alone. */
+  select(item: Pick<ItemAt, "analysis" | "key">): Promise<Selected | null>;
+  /** The item or the note's id selected, which a key's menu is of. */
+  picked(): Picked | string | null;
+  note(id: string): Annotation | null;
+  /** Opens note `id` to be changed; null where the reader can't. */
+  edit(): ((id: string) => void) | null;
+  /** Whether note `id` is only in the page yet. */
+  added(id: string): boolean;
+  /** From A to B, how long that is, and what can be done with it; null where nothing takes it. */
+  stretch(): { readonly start: number; readonly end: number; readonly lasts: string; items(): readonly MenuItem[] } | null;
+  /** What row `row` has, under its name; nothing where the view is for reading. */
+  row(row: number): readonly MenuItem[];
+  /** The plot's own place of a point on screen: over what is kept in sight, of what that shows. */
+  local(at: Point): Point;
+  /** The menu opens under a finger, whose press is no other gesture. */
+  taken(): void;
+  fail(e: unknown): void;
+}
+
+export class PlotMenus {
+  readonly #host: PlotMenusHost;
+  readonly item: ItemMenu;
+  readonly #menu: ContextMenu;
+
+  constructor(host: PlotMenusHost) {
+    this.#host = host;
+    this.item = new ItemMenu(host);
+    this.#menu = new ContextMenu("What is here", () => host.boundary());
+    host.root.append(this.item.list, this.#menu.list);
+  }
+
+  /** Whether there is one at a point on screen, or for a key of what is selected: opened. */
+  open(at: Point | null): boolean {
+    const { plotBox } = this.#host;
+    const plot = this.#host.plot();
+    const from = plotBox.getBoundingClientRect();
+    const on = at && this.#host.local(at);
+    const hit = on && plot.layout ? plot.hit(on.x, on.y) : null;
+    const picked = at ? (hit?.area === "track" ? hit.box : hit?.area === "lane" ? (hit.note?.id ?? null) : null) : this.#host.picked();
+    const stretch = picked === null ? this.#stretchAt(on && on.x) : null;
+    const row = hit?.area === "row" ? this.#host.row(hit.row) : [];
+    if (picked === null && !stretch && row.length === 0) return false;
+    this.#host.taken();
+    const back = () => plotBox.focus({ preventScroll: true });
+    if (typeof picked === "string") this.ofNote(picked, at ?? placeAt(plotBox), back);
+    else if (picked) {
+      const drawn = at ? null : plot.boxOf(picked);
+      void this.ofItem(picked, at ?? (drawn ? { x: from.left + Math.max(0, drawn.x0), y: from.top + drawn.y1 } : placeAt(plotBox)), back);
+    } else {
+      const [of, items] = stretch ? [`A to B, ${stretch.lasts}`, [...stretch.items(), ...row]] : [row[0].of!, row.map(({ of: _, ...item }) => item)];
+      this.#menu.openAt(at ?? placeAt(plotBox), of, items, back);
+    }
+    return true;
+  }
+
+  /** That of an item known by its place alone, once the decode has said what it is. */
+  async ofItem(item: Pick<ItemAt, "analysis" | "key">, at: Point, back: () => void): Promise<void> {
+    try {
+      const s = await this.#host.select(item);
+      if (s) this.item.open(itemOf(s), at, back);
+    } catch (e) {
+      if (!isAbort(e)) this.#host.fail(e);
+    }
+  }
+
+  ofNote(id: string, at: Point, back: () => void): void {
+    const h = this.#host;
+    const note = h.note(id);
+    if (!note) return;
+    const edit = h.edit();
+    const heading = noteText(note) || id;
+    this.#menu.openAt(at, heading, [
+      ...(edit ? [{ label: "Edit…", run: () => edit(id) }] : []),
+      { label: "Copy its id", run: () => h.copy(id) },
+      {
+        label: "Copy for a page",
+        title: "As a phrase that shows the note beside a page's text",
+        disabled: h.added(id),
+        why: "Save the notes first",
+        run: () => h.copy(forPage(h.files(), id, heading)),
+      },
+    ], back);
+  }
+
+  /** A to B, where the plot's `x` lies between them, or for a key null. */
+  #stretchAt(x: number | null): ReturnType<PlotMenusHost["stretch"]> {
+    const plot = this.#host.plot();
+    const s = plot.layout ? this.#host.stretch() : null;
+    if (!s || x === null) return s;
+    const { plotLeft, plotRight } = plot.layout!;
+    return x >= plotLeft && x <= plotRight && x >= plot.xAt(s.start) && x <= plot.xAt(s.end) ? s : null;
+  }
+}

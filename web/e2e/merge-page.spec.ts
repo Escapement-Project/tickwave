@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { about, entry as inName, factsSay, fromName } from "./corner.ts";
-import { openTimes } from "./menus.ts";
+import { addingRow, openTimes } from "./menus.ts";
 import { list, openList, says, tool } from "./shelf.ts";
 import { addNote } from "./note.ts";
 import { tickwaveCommand } from "../test/cli.ts";
@@ -124,9 +124,10 @@ test("a merge opens on the window its view showed, its first recording aligned, 
 
 test("a merge says that it decodes and pairs its edges once saved, and the recording saved does both", async ({ page }) => {
   const view = await merging(page);
-  const row = view.locator('[part~="add-row"]');
-  await expect(row).toBeDisabled();
-  await expect(row).toHaveAttribute("title", /save the merge first/);
+  const rows = await addingRow(view);
+  await expect(rows.locator(".options")).toHaveText("Decoders: save the merge first");
+  await expect(rows.getByRole("button", { name: "A decoder from a module…" })).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
   await openList(view, "pairs");
   await expect(list(view)).toContainText("Save the merge first, then pair its edges.");
   await expect(list(view).locator(".spread")).toBeHidden();
@@ -135,9 +136,8 @@ test("a merge says that it decodes and pairs its edges once saved, and the recor
   await drawn(view);
   await openList(view, "pairs");
   await expect.poll(() => says(view)).toMatch(/^all [\d,]+$/);
-  await expect(row).toBeEnabled();
-  await row.click();
-  await expect(view.locator("dialog.decoder-dialog")).toBeVisible();
+  await expect((await addingRow(view)).getByRole("option").first()).toBeVisible();
+  await expect(rows.locator(".options")).not.toContainText("save the merge first");
 });
 
 test("an alignment that doesn't read marks its field aria-invalid=\"true\"; put right, \"false\"", async ({ page }) => {
@@ -160,8 +160,7 @@ test("Remove takes a recording out, and with one left the page shows it alone", 
   await drawn(view);
   await expect(view).not.toHaveAttribute("shaping");
   await factsSay(page, "Recording", "identify-swd.tickwave");
-  await about(page);
-  await expect(inName(page, "Add a recording to this one…")).toBeVisible();
+  await expect((await addingRow(view)).getByRole("button", { name: "Add a recording to this one…" })).toBeVisible();
 });
 
 test("a capture added converts whole first, and a capture being shaped takes a recording", async ({ page }) => {
@@ -391,13 +390,15 @@ test("a recording's grip snaps it onto the other's edges when let go within 24 p
   const head = view.locator('.grip.head[aria-label^="Move copy.tickwave,"]');
   await head.scrollIntoViewIfNeeded();
   const b = (await head.boundingBox())!;
-  const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
-  /** Drags the grip `dx` px sideways, with Alt held where `alt`, and lets go where `release`. */
-  const drag = async (dx: number, alt = false, release = true) => {
+  // Beside the alignment in the band's middle.
+  const [x, y] = [b.x + b.width / 4, b.y + b.height / 2];
+  /** Drags the band `dx` px sideways from `from`, with Alt held where `alt`, and lets go where
+   * `release`. */
+  const drag = async (dx: number, alt = false, release = true, from = x) => {
     if (alt) await page.keyboard.down("Alt");
-    await page.mouse.move(x, y);
+    await page.mouse.move(from, y);
     await page.mouse.down();
-    await page.mouse.move(x + dx, y, { steps: 6 });
+    await page.mouse.move(from + dx, y, { steps: 6 });
     if (!release) return;
     await page.mouse.up();
     if (alt) await page.keyboard.up("Alt");
@@ -424,12 +425,12 @@ test("a recording's grip snaps it onto the other's edges when let go within 24 p
   await drag(40);
   const perPx = moving / 15;
   expect(Math.abs((await aligned()) - 40 * perPx)).toBeLessThan(2 * perPx);
-  // The grip lies past the plot's left edge: dragged left of there and held, it moves the recording
-  // by the pixels dragged and no further, and the window stays.
+  // Taken hold of at the plot's left edge and dragged past it, it moves the recording by the pixels
+  // dragged and no further, and the window stays.
   const start = () => view.evaluate((v) => (v as unknown as { window: { start: number } }).window.start);
   await view.evaluate((v) => void ((v as unknown as Grouped).aligns = { "copy.tickwave": 0 }));
   const held = await start();
-  await drag(-46, true, false);
+  await drag(-46, true, false, b.x + 4);
   await page.waitForTimeout(500);
   expect(await start()).toBe(held);
   await page.mouse.up();

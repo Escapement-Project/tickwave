@@ -88,6 +88,11 @@ export class Writer implements NoteWriting {
     return this.#page !== null;
   }
 
+  /** Whether note `id` is only on the page yet. */
+  added(id: string): boolean {
+    return this.#page?.added(id) === true;
+  }
+
   /** Whether one is being written. */
   get on(): boolean {
     return this.#form !== null;

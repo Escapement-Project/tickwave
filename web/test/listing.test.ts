@@ -46,6 +46,8 @@ const listing = (over: Partial<Listing> = {}): Listing => ({
   given: null,
   order: null,
   open: new Set(),
+  kept: new Set(),
+  shut: new Set(),
   cited: null,
   wires: false,
   width: 1000,
@@ -85,6 +87,23 @@ test("the reader moves a decoder with its wires and what stands on it, a hidden 
   const { blocks } = listOf(listing({ channels: channels(0, 1, 2) }));
   assert.deepEqual(blocks.map((b) => b.channels), [[0, 2, 3], [1]]);
   assert.deepEqual(said(listing({ order: ["LED", "CLK", "OUT", "IN"] }))[0], "lamp");
+});
+
+test("what is kept at the top comes before the rest, whole, and is counted apart", () => {
+  const from = listOf(listing({ kept: new Set(["LED"]) }));
+  assert.deepEqual([from.list.rows.map((r) => r.name).at(0), from.list.kept], ["lamp", 1]);
+  assert.deepEqual(from.blocks.map((b) => [b.channels, b.kept]), [[[1], true], [[0, 2, 3], false]]);
+  // A decoder's wire keeps its decoder, and what stands on it.
+  const { list } = listOf(listing({ order: ["LED", "CLK", "OUT", "IN"], kept: new Set(["OUT"]) }));
+  assert.deepEqual([list.rows.at(-1)?.name, list.kept], ["lamp", 1]);
+  assert.equal(listOf(listing()).list.kept, 0);
+});
+
+test("a group that is put away keeps its head and loses its rows", () => {
+  const groups = new Map([[0, "a"], [1, "b"], [2, "a"], [3, "a"]]);
+  const from = (shut: string[]) => listOf(listing({ analyses: null, groups, order: ["CLK", "OUT", "IN", "LED"], shut: new Set(shut) })).list;
+  assert.deepEqual([from([]).rows.length, [...from([]).heads.values()].map((h) => h.group)], [4, ["a", "b"]]);
+  assert.deepEqual([from(["a"]).rows.map((r) => r.name), [...from(["a"]).heads.values()].map((h) => h.group)], [["lamp"], ["a", "b"]]);
 });
 
 test("an open decoder leaves the shut rows' list as it was, which the rows' heights are shared by", () => {

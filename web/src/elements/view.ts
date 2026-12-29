@@ -28,35 +28,37 @@ import { includedBy, type SidecarShown } from "../convert/trim.ts";
 import { isMergePreview } from "../merge-preview.ts";
 import { isRegistered, registeredName, registeredSidecar, WasmSource } from "../wasm/client.ts";
 import { sameKey, type Box, type Picked } from "../render/decoded.ts";
-import type { AliasState, ItemAt, Selected } from "../decode/protocol.ts";
-import { loadDecoders, rank } from "../decode/client.ts";
+import type { AliasState, Selected } from "../decode/protocol.ts";
 import { CHANGING } from "./changing.ts";
 import type { NoteOf, NoteShown } from "./card.ts";
 import { Capture, CAPTURE, type CaptureOwn, type CaptureView } from "./capture.ts";
 import { CardShelf, type CardShelfHost, type Under } from "./card-shelf.ts";
 import { Corner, CORNER, type CornerEntries, type CornerOwn, type CornerView } from "./corner.ts";
-import { DecoderDialog } from "./decoders.ts";
 import { Decoding } from "./decoding.ts";
 import { deepActiveElement, download, el, scroller } from "./dom.ts";
 import { Ends } from "./trim-ends.ts";
 import { openExport } from "./export.ts";
 import { Folds } from "./folds.ts";
-import { icon, type IconName } from "./icons.ts";
+import { Hidden } from "./hidden.ts";
+import type { IconName } from "./icons.ts";
 import { KeysList } from "./keys-list.ts";
 import { PointerLabel } from "./label.ts";
 import { entryOf, Flags, type FlagTool } from "./flags.ts";
 import { MeasureList } from "./measure-list.ts";
 import { OpenLink } from "./open-link.ts";
 import { Over, OVER_HTML } from "./over.ts";
+import { PlotMenus, type PlotMenusHost } from "./plot-menus.ts";
 import { RowHandles } from "./row-handles.ts";
+import { RowSetup } from "./row-setup.ts";
 import { RowsList } from "./rows-list.ts";
 import type { PairShown } from "./pair-list.ts";
 import { Selecting, type SelectingHost } from "./selecting.ts";
 import { Shelf } from "./shelf.ts";
 import { SHOWING, wholeMarks, wholeTicks, type Showing } from "./showing.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
-import { addressOf, itemOf, ItemMenu, viewForPage } from "./item-menu.ts";
-import { asksForMenu, ContextMenu, placeAt, type MenuItem, type Point } from "./menu.ts";
+import { addressOf, viewForPage } from "./item-menu.ts";
+import { KeptHead } from "./kept-head.ts";
+import { asksForMenu, type MenuItem, type Point } from "./menu.ts";
 import type { Colour } from "../roles.ts";
 import { Trail, type Window } from "../trail.ts";
 import { shownExtent, shownStart, summaryFacts } from "../summary.ts";
@@ -195,7 +197,7 @@ interface Tools {
   readonly strip: Strip;
   readonly corner: Corner;
   readonly shelf: Shelf;
-  readonly dialog: DecoderDialog;
+  readonly setup: RowSetup;
   readonly writer: Writer;
   readonly keys: KeysList;
   /** How the reader had the view before a reset. */
@@ -203,7 +205,6 @@ interface Tools {
   readonly handles: RowHandles;
   readonly capture: Capture;
   readonly ends: Ends;
-  readonly addRow: HTMLButtonElement;
 }
 
 /** What the strip marks of a decode not searched for errors. */
@@ -256,7 +257,6 @@ export class TickwaveView extends TickwaveElement {
   readonly #label: PointerLabel;
   /** What tells the page of A and B: with the full tools, the list of what each channel does too. */
   #marks: Pick<MeasureList, "clear" | "follow" | "rest" | "render">;
-  readonly #stretchMenu: ContextMenu;
   #loaded: Loaded | null = null;
   #loading: Promise<Loaded | null> | null = null;
   /** The recording's load expected annotations, so their lane keeps its room for it. */
@@ -328,8 +328,15 @@ export class TickwaveView extends TickwaveElement {
    * collapsed view read of it, or a load's sidecar declared. Settled once that read is done,
    * failed or not; the facts wait for it. */
   #storedRead: { key: string; view: StoredView | null; settled: boolean } | null = null;
-  /** The channels the stored view leaves out that the reader shows, under those it shows. */
-  #broughtBack: ReadonlySet<string> = new Set();
+  /** The channels with no row, the stored view's and the reader's. */
+  readonly #hidden = new Hidden({
+    all: () => {
+      const given = parseChannels(this.getAttribute("channels"));
+      return (this.#loaded?.info.channels ?? []).map((c) => c.name).filter((name) => given?.includes(name) !== false);
+    },
+    stored: () => this.#leftOut(),
+    changed: (shown) => this.#hiddenChanged(shown),
+  });
   /** The box the pointer is on. */
   #hoverBox: Box | null = null;
   /** The column a crowded track counts under the pointer, which a click zooms in on: its analysis,
@@ -340,7 +347,7 @@ export class TickwaveView extends TickwaveElement {
   /** What stands under the rows: the card alone, or with the full tools the shelf. */
   #under: Under;
   #tools: Tools | null = null;
-  readonly #itemMenu: ItemMenu;
+  readonly #menus: PlotMenus;
   /** The persistence views beside the timeline. */
   readonly #folds = new Folds({
     tables: () => this.#loaded?.annotations.declared.persistences ?? [],
@@ -365,14 +372,13 @@ export class TickwaveView extends TickwaveElement {
   #rowSet = "";
   /** The mismatches between the page's summary and the recording's, warned of once each. */
   #warned = new Set<string>();
-  /** What the plot's rows scroll in, and its axis and lane kept in sight over them. */
+  /** What the plot's rows scroll in, and what is kept in sight over them. */
   #scroll!: HTMLElement;
   readonly #further: HTMLElement;
   /** Where the rows stood when the shelf opened, and where the view last put them since; and how far
    * the page was scrolled for it, and to where. */
   #stood: { readonly at: number; put: number; readonly by: number; readonly page: number } | null = null;
-  #head!: HTMLElement;
-  readonly #headCanvas = document.createElement("canvas");
+  readonly #head: KeptHead;
   #rows!: RowsList;
   /** The channels the view opened with, in their order: another gives the rows theirs. */
   #channelsKey = "";
@@ -408,21 +414,44 @@ export class TickwaveView extends TickwaveElement {
     this.#viewer = this.root.querySelector(".viewer")!;
     this.#plotBox = this.root.querySelector(".plot")!;
     this.#scroll = this.root.querySelector(".scroll")!;
-    this.#head = this.root.querySelector(".kept-axis")!;
+    this.#head = new KeptHead(this.root.querySelector(".kept-axis")!, {
+      plot: () => this.#plot,
+      plotBox: this.#plotBox,
+      scroll: this.#scroll,
+      viewer: this.#viewer,
+      open: () => this.open,
+      over: (kept) => this.#over.keep(kept),
+      overEnds: () => this.#over.el.getBoundingClientRect().bottom,
+    });
     this.#further = this.root.querySelector(".further")!;
     this.#marks = new Selecting(this.#selecting());
     this.#under = new CardShelf(this.#cardHost());
     this.#further.after(this.#under.el);
-    this.#itemMenu = new ItemMenu({
+    this.#menus = new PlotMenus({
+      plotBox: this.#plotBox,
+      root: this.root,
+      plot: () => this.#plot,
       boundary: () => this.#viewer,
       copy: (text) => this.#copy(text),
       frame: (at) => at.start !== null && void this.#decoding.select(at, false).then(() => this.#decoding.frame(at.start!, at.frameEnd ?? at.start!)),
       expect: () => this.#tools && ((of, expects) => void this.#decoding.expect(of, expects)),
       files: () => this.#filesNamed(),
       inSidecar: (id) => this.#loaded?.annotations.decode.analyses.some((a) => a.id === id) === true,
+      select: (item) => this.#decoding.decode?.select(item.analysis, item.key) ?? Promise.resolve(null),
+      picked: () => (this.#under.noted ? this.#plot.focus : this.#plot.selectedItem),
+      note: (id) => this.#noteAt(id),
+      edit: () => (this.#tools?.writer.can ? (id) => this.#tools!.writer.edit(id) : null),
+      added: (id) => this.#tools?.writer.added(id) === true,
+      stretch: () => this.#stretch(),
+      row: (row) => this.#tools?.setup.menuOf(row) ?? [],
+      local: (at) => this.#local({ clientX: at.x, clientY: at.y }),
+      // A finger that rested for it selects nothing as it leaves.
+      taken: () => {
+        this.#drag = null;
+        this.#plotBox.classList.remove("panning");
+      },
+      fail: (e) => this.fail(e),
     });
-    this.#stretchMenu = new ContextMenu("A to B", () => this.#viewer);
-    this.root.append(this.#itemMenu.list, this.#stretchMenu.list);
     this.#plot = new Plot(this.root.querySelector<HTMLCanvasElement>("canvas.drawing")!, {
       axis: true,
       lanes: 3,
@@ -440,13 +469,14 @@ export class TickwaveView extends TickwaveElement {
         this.#followFit();
         this.#over.follow();
         this.#tools?.strip.follow();
+        this.#tools?.setup.follow();
         this.#flags.follow();
         this.#tools?.corner.follow();
         this.#tools?.ends.follow();
         this.#rows.follow();
         this.#under.follow();
         this.#decoding.placeSelected();
-        this.#drawHead();
+        this.#head.draw();
         this.#rise();
         this.#drawn();
         this.#rehover();
@@ -458,6 +488,7 @@ export class TickwaveView extends TickwaveElement {
       element: this,
       root: this.root,
       plot: this.#plot,
+      head: this.#head,
       under: () => this.#under,
       tools: () => this.#tools,
       loaded: () => this.#loaded,
@@ -496,7 +527,12 @@ export class TickwaveView extends TickwaveElement {
       channels: () => this.getAttribute("channels"),
       setChannels: (names) => this.setAttribute("channels", names),
       ordered: (channel) => this.#editor.ordered(channel),
-      edit: (k, back) => this.#tools?.dialog.openEdit(k, back),
+      edit: (row, opener) => {
+        const setup = this.#tools?.setup;
+        if ("analysis" in row) setup?.decoders.openEdit(row.analysis, opener);
+        else setup?.openChannel(row.channel, opener);
+      },
+      head: this.#head,
       pointer: () => this.#prober.pointer,
       layout: () => this.#layout(true),
     });
@@ -528,7 +564,7 @@ export class TickwaveView extends TickwaveElement {
     this.#label = new PointerLabel({
       plot: this.#plot,
       plotBox: this.#plotBox,
-      headAt: () => this.#headAt(),
+      head: this.#head,
       root: this.root,
       pointer: () => this.#prober.pointer,
       forgetPointer: () => (this.#prober.pointer = null),
@@ -548,7 +584,7 @@ export class TickwaveView extends TickwaveElement {
         const time = (t: number) => formatInterval(t, info.timebase, readingStep(info));
         const when = a.end !== null && a.end > a.start ? `${time(a.start)} to ${time(a.end)}` : time(a.start);
         const words = noteText(a);
-        return { top: l.laneTop + this.#headAt(), height: l.laneHeight, said: words ? `${when} · ${words}` : when, text: a.text?.trim() || null };
+        return { top: l.laneTop, height: l.laneHeight, said: words ? `${when} · ${words}` : when, text: a.text?.trim() || null };
       },
     });
     this.#prober = new Prober(
@@ -828,7 +864,7 @@ export class TickwaveView extends TickwaveElement {
     if (shown.size === was.size && [...shown].every(([k, n]) => was.get(k) === n)) return;
     this.#plot.shownNames = shown;
     this.#renderSummary();
-    this.#tools?.dialog.refresh();
+    this.#tools?.setup.decoders.refresh();
     this.#decoding.namesChanged();
     if (!this.#loaded) return;
     if (this.#annotated) this.tellPersistences(this.persistences);
@@ -1099,19 +1135,17 @@ export class TickwaveView extends TickwaveElement {
 
   /** The channels the recording's stored view leaves out, in the recording's order. None where the
    * page's `channels` attribute chose: what that leaves out is the page's to say. */
-  #hidden(): string[] {
+  #leftOut(): string[] {
     const l = this.#loaded;
     const stored = l?.annotations.declared.view?.channels;
     if (!l || !stored || parseChannels(this.getAttribute("channels")) !== null) return [];
     return l.info.channels.map((c) => c.name).filter((name) => !stored.includes(name));
   }
 
-  /** Shows `names` of the channels the stored view hides beside those shown already, the last of
-   * them in sight, or with none, hides them all again: the window stays. */
-  #bringBack(...names: string[]): void {
-    this.#broughtBack = new Set(names.length > 0 ? [...this.#broughtBack, ...names] : []);
+  /** Other channels have rows, `shown` the last of them that came back: in sight. */
+  #hiddenChanged(shown: string | null): void {
     this.update();
-    const last = this.#loaded?.info.channels.findIndex((c) => c.name === names.at(-1)) ?? -1;
+    const last = this.#loaded?.info.channels.findIndex((c) => c.name === shown) ?? -1;
     if (last >= 0) this.#rows.show(last);
   }
 
@@ -1272,11 +1306,11 @@ export class TickwaveView extends TickwaveElement {
     if (!l) return;
     this.#renderSummary();
     this.#labelPlot();
-    if (l.src.href !== this.#shownSrc) this.#broughtBack = new Set();
+    if (l.src.href !== this.#shownSrc) this.#hidden.forget();
     const opened = channelIndices(l.info, this.#channelsOpened(l.annotations.declared.view));
     for (const m of opened.missing) this.fail(new Error(`no channel ${m}`));
-    const added = channelIndices(l.info, this.#hidden().filter((name) => this.#broughtBack.has(name))).indices;
-    const indices = [...opened.indices, ...added];
+    const added = channelIndices(l.info, this.#hidden.back).indices;
+    const indices = [...opened.indices.filter((i) => !this.#hidden.has(l.info.channels[i].name)), ...added];
     const channelsKey = `${l.src.href}\n${opened.indices.join(" ")}`;
     if (channelsKey !== this.#channelsKey) this.#rows.reordered();
     this.#channelsKey = channelsKey;
@@ -1417,8 +1451,9 @@ export class TickwaveView extends TickwaveElement {
   }
 
   [CORNER](own: CornerOwn | null): CornerView {
-    const { corner } = this.#fullTools();
+    const { corner, setup } = this.#fullTools();
     corner.take(own);
+    setup.page = own?.rows ?? null;
     return corner.view;
   }
 
@@ -1525,45 +1560,10 @@ export class TickwaveView extends TickwaveElement {
     if (this.#scrolledFrame) return;
     this.#scrolledFrame = requestAnimationFrame(() => {
       this.#scrolledFrame = 0;
-      this.#placeHead();
+      this.#head.place();
       this.#sayFurther();
     });
   };
-
-  /** Shows the copy of the axis and the lane while the rows can pass under it: at the top of what
-   * scrolls them, under the strip where that is the page. */
-  #placeHead(): void {
-    const { classList, scrollHeight, clientHeight } = this.#scroll;
-    const within = classList.contains("capped");
-    this.#headCanvas.style.top = `${this.#over.keep(this.open && !within)}px`;
-    const under = within ? scrollHeight > clientHeight + 1 : this.#plotBox.getBoundingClientRect().top < this.#over.el.getBoundingClientRect().bottom - 0.5;
-    const shown = this.open && under;
-    if (shown === !this.#head.hidden) return;
-    this.#head.hidden = !shown;
-    this.#head.replaceChildren(...(shown ? [this.#headCanvas] : []));
-    this.#drawHead();
-  }
-
-  /** Copies the axis and the lane off the plot, whose frame has just drawn them. */
-  #drawHead(): void {
-    const l = this.#plot.layout;
-    if (this.#head.hidden || !l) return;
-    const from = this.#plot.canvas;
-    const to = this.#headCanvas;
-    const scale = from.width / l.width;
-    const height = Math.round(l.rowsTop * scale);
-    if (to.width !== from.width || to.height !== height) {
-      Object.assign(to, { width: from.width, height });
-      Object.assign(to.style, { width: `${l.width}px`, height: `${l.rowsTop}px`, backgroundColor: getComputedStyle(this.#viewer).backgroundColor });
-    } else to.getContext("2d")!.clearRect(0, 0, to.width, to.height);
-    if (height > 0 && from.width > 0) to.getContext("2d")!.drawImage(from, 0, 0, from.width, height, 0, 0, from.width, height);
-  }
-
-  /** How far down the plot the axis and the lane are kept in sight; 0 where they stand. */
-  #headAt(): number {
-    if (this.#head.hidden) return 0;
-    return Math.max(0, this.#headCanvas.getBoundingClientRect().top - this.#plotBox.getBoundingClientRect().top);
-  }
 
   /** Whether the view is for reading, as in a page's article: it hasn't the full tools. */
   get #article(): boolean {
@@ -1635,7 +1635,6 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.list = this.#rows.list(this.#size.width, this.#viewer.clientWidth);
     const narrow = (this.#plot.list?.band ?? 0) > 0;
     const tools = this.#tools;
-    if (tools) Object.assign(tools.addRow, { disabled: this.#decoding.cannot !== null, title: this.#decoding.cannot ?? "A decoder, or a hidden channel" });
     this.#over.room(this.#article, narrow);
     this.#viewer.classList.toggle("narrow", narrow);
     this.#viewer.classList.toggle("in-article", this.#article);
@@ -1647,8 +1646,7 @@ export class TickwaveView extends TickwaveElement {
     this.#over.place(l.plotLeft, l.plotRight, getComputedStyle(this.#viewer).backgroundColor, this.#flags);
     tools?.strip.stand();
     this.#limit(l.height + this.#underRows, given ?? 0);
-    this.#scroll.style.setProperty("--strip", `${l.rowsTop}px`);
-    this.#placeHead();
+    this.#head.laid(this.#plot.list!.kept);
     this.#describeLane();
     tools?.handles.place();
     this.#rows.place();
@@ -1721,7 +1719,7 @@ export class TickwaveView extends TickwaveElement {
     if (!l) return;
     this.#limit(l.height + this.#underRows, this.#given ?? 0);
     this.#size = { ...this.#size, height: this.#scroll.clientHeight + this.#under.height, shelf: this.#under.height };
-    this.#placeHead();
+    this.#head.place();
   }
 
   /** Has what stands over the foot change as `make` has it. The rows stay where they are, and once it
@@ -1792,8 +1790,12 @@ export class TickwaveView extends TickwaveElement {
       if (!s) {
         s = this.#scale(i);
         this.#scales[i] = s;
-        // Under the row handles, which come later.
-        this.#plotBox.insertBefore(s, this.#plotBox.querySelector(".hint"));
+      }
+      const kept = r.line !== undefined && this.#head.holds(r.line.of);
+      // Under the row handles, which come later.
+      if (s.parentNode !== (kept ? this.#head.rows : this.#plotBox)) {
+        if (kept) this.#head.rows.append(s);
+        else this.#plotBox.insertBefore(s, this.#plotBox.querySelector(".hint"));
       }
       s.style.top = `${r.top}px`;
       s.style.height = `${r.height}px`;
@@ -2270,8 +2272,6 @@ export class TickwaveView extends TickwaveElement {
     if (!this.#loaded || !tools) return null;
     const { writer } = tools;
     const a = this.#decoding.decode?.analyses ?? null;
-    const all = this.#hidden();
-    const hidden = all.length - this.#broughtBack.size;
     const { start, end } = this.#plot.target;
     return {
       // A capture's channels, its moves and its trims are what is to be saved.
@@ -2280,10 +2280,6 @@ export class TickwaveView extends TickwaveElement {
         ? { label: "Write a note", title: "From A to B where they are set", disabled: this.#persistence.id !== null, run: () => writer.write() } : null,
       picture: { label: "Save a picture of this window", title: "The plot as it stands, as a PNG", run: () => void this.#savePicture() },
       export: this.hasAttribute("download") ? { label: "Export as VCD or sigrok…", ...this.#exports(back) } : null,
-      hidden: all.length === 0 ? null : {
-        label: hidden === 0 ? `Hide ${all.length === 1 ? "it" : "them"} again` : `Show ${hidden} hidden channel${hidden === 1 ? "" : "s"}`,
-        run: () => this.#bringBack(...(hidden === 0 ? [] : all)),
-      },
       settings: {
         label: a?.mine ? "Use my settings" : "Use the recording's settings",
         // A recording without tables has no settings of its own to go back to.
@@ -2303,7 +2299,7 @@ export class TickwaveView extends TickwaveElement {
       window: target.start <= this.#start() && target.end >= this.#extent() ? null : { ...target },
       channels: this.getAttribute("channels"),
       persistence: this.persistence,
-      shown: [...this.#broughtBack].sort(),
+      ...this.#hidden.stand,
       ...this.#rows.stand,
       heights: [...heights],
       overlays: [...overlayHeights],
@@ -2316,7 +2312,7 @@ export class TickwaveView extends TickwaveElement {
     const stored = this.#loaded?.annotations.declared.view;
     const [first, last] = [stored?.start ?? this.#start(), stored?.end ?? this.#extent()];
     const window = first <= this.#start() && last >= this.#extent() ? null : this.#clamped({ start: first, end: last });
-    return { window, channels: null, persistence: null, shown: [], open: [], order: null, heights: [], overlays: [], ranges: [], mine: false };
+    return { window, channels: null, persistence: null, shown: [], hid: [], open: [], order: null, kept: [], heights: [], overlays: [], ranges: [], mine: false };
   }
 
   #standAt(to: Stand): void {
@@ -2324,7 +2320,7 @@ export class TickwaveView extends TickwaveElement {
     const { mine } = this.#standNow();
     this.reflect("channels", to.channels);
     this.persistence = to.persistence;
-    this.#broughtBack = new Set(to.shown);
+    this.#hidden.stand = to;
     this.update();
     const put = <V>(map: Map<number, V>, of: readonly (readonly [number, V])[]) => {
       map.clear();
@@ -2482,23 +2478,20 @@ export class TickwaveView extends TickwaveElement {
     const shelf = this.#makeShelf(marks);
     this.#under.el.replaceWith(shelf.el, shelf.foot.el);
     [this.#marks, this.#under] = [marks, shelf];
-    const dialog = new DecoderDialog({
-      decoding: () => ({ analyses: this.#decoding.decode?.analyses ?? null, aliases: this.#decoding.decode?.aliases ?? null, progress: this.#decoding.decode?.progress ?? [] }),
-      change: (c) => this.#decoding.readerChange((d) => d.change(c)),
-      rank: (typed, choices) => rank(typed, choices),
-      load: (module) => loadDecoders(module),
-      names: () => this.#plot.shownNames,
-      hidden: () => this.#hidden().filter((name) => !this.#broughtBack.has(name)),
-      show: (name) => this.#bringBack(name),
+    const setup = new RowSetup({
+      root: this.root,
+      plot: this.#plot,
+      rows: this.#rows,
+      hidden: this.#hidden,
+      decoding: this.#decoding,
+      loaded: () => this.#loaded,
+      rename: (c) => this.#tools!.capture.rename(c),
+      whole: () => [this.#start(), this.#extent()],
+      zoomed: (row) => (this.#valuesFit || !this.#plot.rowTraces(row) ? null : this.#zoomedIn(row) !== null),
+      fit: (row, on) => (on ? this.#fitScale(row) : this.#setRanges(row, null)),
+      fail: (e) => this.fail(e),
     });
-    this.root.append(dialog.el);
-    const addRow = el("button", "add-row", "Row");
-    addRow.type = "button";
-    addRow.setAttribute("part", "button add-row");
-    addRow.setAttribute("aria-haspopup", "dialog");
-    addRow.prepend(icon("plus"));
-    addRow.addEventListener("click", () => void this.#decoding.addDecoder(() => addRow));
-    this.#scroll.append(addRow);
+    this.#scroll.append(setup.addRow);
     const writer = this.#makeWriter(shelf);
     const strip = this.#makeStrip(shelf);
     const [editor, info] = [this.#editor, () => this.#loaded?.info ?? null];
@@ -2506,13 +2499,14 @@ export class TickwaveView extends TickwaveElement {
       plot: this.#plot,
       plotBox: this.#plotBox,
       scroll: this.#scroll,
-      addRow,
+      addRow: setup.addRow,
       over: this.#over.el,
       editor,
       left: () => this.#left(),
       loaded: () => this.#loaded,
       settled: () => this.settled(),
       layout: () => this.#layout(true),
+      fail: (e) => this.fail(e),
     });
     this.#tools = {
       strip,
@@ -2526,14 +2520,13 @@ export class TickwaveView extends TickwaveElement {
         pressNote: () => (writer.on ? writer.leave() : writer.write()),
       }),
       shelf,
-      dialog,
+      setup,
       writer,
       keys: new KeysList(this.root),
       stands: new Stands({ now: () => this.#standNow(), saved: () => this.#standSaved(), stand: (to) => this.#standAt(to) }),
-      handles: new RowHandles({ plot: this.#plot, plotBox: this.#plotBox, layout: () => this.#layout(true), hideProbe: () => this.#prober.hide() }),
+      handles: new RowHandles({ plot: this.#plot, plotBox: this.#plotBox, head: this.#head, layout: () => this.#layout(true), hideProbe: () => this.#prober.hide() }),
       capture,
       ends: new Ends(this.#over, { plot: this.#plot, editor, strip, capture, info, whole: () => ({ start: this.#start(), end: this.#extent() }) }),
-      addRow,
     };
     this.#rows.remake();
     if (this.#loaded) {
@@ -2607,7 +2600,8 @@ export class TickwaveView extends TickwaveElement {
       notesOn: (s) => this.#notesOn(s),
       readsOf: (id) => this.#readsOf(id),
       openNote: (id) => this.#openNote(id),
-      menu: (of, at, back) => this.#itemMenu.open(of, at, back),
+      menu: (of, at, back) => this.#menus.item.open(of, at, back),
+      noteMenu: (id, at, back) => this.#menus.ofNote(id, at, back),
       back: () => this.#plotBox.focus({ preventScroll: true }),
       letGo: () => this.#letGo(),
       changing: (make, pressed) => this.#changing(make, pressed),
@@ -2673,10 +2667,10 @@ export class TickwaveView extends TickwaveElement {
       goToTime: (tick) => this.#goToTime(tick),
       goToChannel: (channel) => {
         const { name } = info()!.channels[channel];
-        if (this.#hidden().includes(name)) this.#bringBack(name);
+        if (this.#hidden.has(name)) this.#hidden.show(name);
         else this.#rows.show(channel);
       },
-      setUp: (analysis, back) => this.#tools?.dialog.openEdit(analysis, back),
+      setUp: (analysis, back) => this.#tools?.setup.decoders.openEdit(analysis, () => back() ?? this.#plotBox),
       marksName: () => (this.selection ? "A to B" : this.#plot.cursors.a !== null ? "At A" : null),
       pairs: {
         loaded: () => this.#loaded,
@@ -2703,7 +2697,7 @@ export class TickwaveView extends TickwaveElement {
       measured: (start, end) => this.#ends(start, end),
       expect: (of, expects) => void this.#decoding.expect(of, expects),
       noteShown: (of) => this.#decoding.noteShown(of),
-      menuAt: (item, at, back) => void this.#menuAt(item, at, back),
+      menuAt: (item, at, back) => void this.#menus.ofItem(item, at, back),
       copy: (text) => this.#copy(text),
       step: (which) => void (shelf.noted ? this.#stepNote(which === "next" ? 1 : -1) : this.#decoding.stepItem(which)),
       canStep: (which) => (shelf.noted ? this.#noteBeside(which === "next" ? 1 : -1) !== undefined : this.#decoding.canStep(which)),
@@ -2850,16 +2844,6 @@ export class TickwaveView extends TickwaveElement {
     return c?.kind === "digital" ? measureReading(what, await sourceEdges(source, at, c, start, end), info.timebase) : null;
   }
 
-  /** Opens the menu of an item known by its place alone, once the decode has said what it is. */
-  async #menuAt(item: Pick<ItemAt, "analysis" | "key">, at: Point, back: () => void): Promise<void> {
-    try {
-      const s = await this.#decoding.decode?.select(item.analysis, item.key);
-      if (s) this.#itemMenu.open(itemOf(s), at, back);
-    } catch (e) {
-      if (!isAbort(e)) this.fail(e);
-    }
-  }
-
   /** The recording, and its sidecar where that isn't in it, as another page can name them: by their
    * addresses, and a file opened here by its name. */
   #filesNamed(): { readonly src: string; readonly annotations: string | null } {
@@ -2897,11 +2881,9 @@ export class TickwaveView extends TickwaveElement {
     return this.getAttribute("wheel") === "zoom";
   }
 
-  #local(e: PointerEvent | WheelEvent | MouseEvent): { x: number; y: number } {
+  #local(e: { readonly clientX: number; readonly clientY: number }): Point {
     const r = this.#plotBox.getBoundingClientRect();
-    const [x, y, head] = [e.clientX - r.left, e.clientY - r.top, this.#headAt()];
-    const onHead = head > 0 && y >= head && y < head + this.#plot.layout!.rowsTop;
-    return { x, y: onHead ? y - head : y };
+    return { x: e.clientX - r.left, y: this.#head.local(e.clientY - r.top) };
   }
 
   /** Has `tick` in the middle: a window too wide for that closes in on it, as far as a fiftieth of
@@ -2947,7 +2929,7 @@ export class TickwaveView extends TickwaveElement {
 
   /** The keys that work anywhere in the open view but in a field. */
   #viewerKey(e: KeyboardEvent): void {
-    const typing = (e.target as Element).closest("input, textarea, select, [contenteditable]");
+    const typing = (e.target as Element).closest("input, textarea, select, [contenteditable], [role=dialog]");
     if (browserKey(e) || e.defaultPrevented || typing) return;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (this.#anyKey(key)) return e.preventDefault();
@@ -2978,52 +2960,27 @@ export class TickwaveView extends TickwaveElement {
   readonly #onPageKey = (e: KeyboardEvent) => {
     const on = e.composedPath()[0];
     if (!this.open || e.defaultPrevented || browserKey(e)) return;
-    if (on instanceof Element && on.closest("input, textarea, select, [contenteditable], dialog")) return;
+    if (on instanceof Element && on.closest("input, textarea, select, [contenteditable], dialog, [role=dialog]")) return;
     if (this.#anyKey(e.key)) e.preventDefault();
   };
 
-  /** The menu of the item whose box is at a point on screen, or for a key of the one selected; else
-   * that of A to B, where the point lies between them. */
-  #menuOnPlot(at: Point | null): boolean {
-    const box = this.#plotBox;
-    const from = box.getBoundingClientRect();
-    const hit = at && this.#plot.layout ? this.#plot.hit(at.x - from.left, at.y - from.top) : null;
-    const item = at ? (hit?.area === "track" ? hit.box : null) : this.#under.noted ? null : this.#plot.selectedItem;
-    const stretch = item ? null : this.#stretchAt(at && at.x - from.left);
-    if (!item && !stretch) return false;
-    // A finger that rested for it selects nothing as it leaves.
-    this.#drag = null;
-    box.classList.remove("panning");
-    const back = () => box.focus({ preventScroll: true });
-    if (!item) {
-      this.#menuOfStretch(stretch!, at ?? placeAt(box), back);
-      return true;
-    }
-    const drawn = at ? null : this.#plot.boxOf(item);
-    void this.#menuAt(item, at ?? (drawn ? { x: from.left + Math.max(0, drawn.x0), y: from.top + drawn.y1 } : placeAt(box)), back);
-    return true;
-  }
-
-  /** A to B, where the plot's `x` lies between them, or null for a key. */
-  #stretchAt(x: number | null): { readonly start: number; readonly end: number } | null {
-    const s = this.#persistence.id === null && this.#plot.layout ? this.selection : null;
-    if (!s || x === null) return s;
-    const { plotLeft, plotRight } = this.#plot.layout!;
-    const inside = x >= plotLeft && x <= plotRight && x >= this.#plot.xAt(s.start) && x <= this.#plot.xAt(s.end);
-    return inside ? s : null;
-  }
-
-  #menuOfStretch({ start, end }: { readonly start: number; readonly end: number }, at: Point, back: () => void): void {
-    const { info } = this.#loaded!;
-    const writer = this.#tools?.writer;
-    const trim = this.#flagTools().find((t) => t.key === "trim");
-    const fileless = this.#tools && this.hasAttribute("download") && !trim ? this.#fileless(this.#loaded!) : null;
-    this.#stretchMenu.openAt(at, `A to B, ${formatInterval(end - start, info.timebase, readingStep(info))}`, [
-      { label: "Zoom to it", run: () => this.#go(this.#around(start, end, info.length), true) },
-      ...(writer?.can ? [{ label: "Note this…", run: () => writer.write() }] : []),
-      this.#forPage(start, end),
-      ...(trim ? [entryOf(trim)] : fileless ? [{ label: SAVE_STRETCH.title, disabled: true, why: fileless, run() {} }] : []),
-    ], back);
+  /** From A to B, and what its menu has; null where either is unset, and over a persistence view. */
+  #stretch(): ReturnType<PlotMenusHost["stretch"]> {
+    const [l, s] = [this.#loaded, this.#persistence.id === null ? this.selection : null];
+    if (!l || !s) return null;
+    const { info } = l;
+    const items = (): MenuItem[] => {
+      const writer = this.#tools?.writer;
+      const trim = this.#flagTools().find((t) => t.key === "trim");
+      const fileless = this.#tools && this.hasAttribute("download") && !trim ? this.#fileless(l) : null;
+      return [
+        { label: "Zoom to it", run: () => this.#go(this.#around(s.start, s.end, info.length), true) },
+        ...(writer?.can ? [{ label: "Note this…", run: () => writer.write() }] : []),
+        this.#forPage(s.start, s.end),
+        ...(trim ? [entryOf(trim)] : fileless ? [{ label: SAVE_STRETCH.title, disabled: true, why: fileless, run() {} }] : []),
+      ];
+    };
+    return { ...s, lasts: formatInterval(s.end - s.start, info.timebase, readingStep(info)), items };
   }
 
   /** What stands beside the cursors' flags. */
@@ -3147,7 +3104,7 @@ export class TickwaveView extends TickwaveElement {
 
   #listen(): void {
     const box = this.#plotBox;
-    asksForMenu(box, (at) => this.#menuOnPlot(at));
+    asksForMenu(box, (at) => this.#menus.open(at));
     // In the capture phase: a press on a scale or a handle counts as one in the plot.
     const pressed = (e: PointerEvent) => {
       this.#wheelZooms ||= e.pointerType !== "touch";
