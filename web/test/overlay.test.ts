@@ -18,6 +18,7 @@ const palette = (night: boolean): Palette => ({
   hair: "",
   rule: "",
   page: "",
+  surface: "",
   wash: "",
   attention: "",
   fault: "",

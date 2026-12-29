@@ -2,6 +2,7 @@
 // the worker and Node's host (scripts/node-convert.ts) both send.
 
 import type { Analysis } from "../annotations.ts";
+import type { OverlayEdit } from "../one-row.ts";
 
 export type SourceKind = "saleae" | "sigrok" | "vcd" | "csv";
 
@@ -200,7 +201,8 @@ export type Edit =
    * listed, those the file has where not given. */
   | ({ op: "view" } & ViewTable)
   /** The file's `[[persistence]]` tables become these, each keeping what it doesn't give. */
-  | { op: "persistence"; tables: readonly LaidTable[] };
+  | { op: "persistence"; tables: readonly LaidTable[] }
+  | ({ op: "overlay" } & OverlayEdit);
 
 /** A `[[persistence]]` table's fields as the module writes them, null for one that goes. */
 export type LaidTable = Readonly<Record<string, unknown>>;

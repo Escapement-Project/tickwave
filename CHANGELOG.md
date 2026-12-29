@@ -331,6 +331,12 @@ stand out. In both viewers, right-click a channel to give it such a row. Point a
 its pulse is, and click it to put A and B on the pulse's two ends. For Rust hosts, `Graph::lengths` draws the
 rows that a `Lengths` holds, and `look::DotRow` is what both viewers draw them by.
 
+On the Open page, put several analog channels in one row: take a row by its grip and let it go over the
+middle of another. Channels in the same unit share a scale, and the others keep their own, the second
+one's at the row's right. Each has its name on a line of its own, with a × that gives it its row back. Save
+keeps the rows in the sidecar, where you had to write them by hand. A row like that is a little taller
+than it was where its names need the room.
+
 `tickwave annotations add` lets a program, such as a coding agent, put a note in a recording's sidecar,
 where you see it in the viewer. `change` and `remove` do the same for a note it wrote. An agent's notes
 have a file of their own, and what you wrote stays as it was.

@@ -42,6 +42,10 @@ export interface NoteWriter {
   expects(all: Expected): Promise<boolean>;
   /** Whether note `id` is only on the page yet, in no file another page could read. */
   added(id: string): boolean;
+  /** Has the file say that channel `from`, with those it shares a row with, stands in the row of `onto`,
+   * or without one that `from` has a row of its own again: gives what takes that back, or null where
+   * the file didn't take it, and the page says why. Null where the file keeps no rows. */
+  readonly share: ((from: string, onto: string | null) => Promise<(() => void) | null>) | null;
 }
 
 export interface NoteWriting {

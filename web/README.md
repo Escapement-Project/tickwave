@@ -955,7 +955,9 @@ give it.
   `row-reading`), `rows-below` (what says that rows are left under what's in sight), `shelf` and in
   it `details`, the card of what's selected, and `notice`.
 - **A view with `shaping`**: `strip` (the whole recording, over the time axis), `row-grip`,
-  `row-handle`, `row-out` (the × of a row of pulse lengths), `add-row` (the button under the rows), `keys-dialog` (the list of the keys), and its
+  `row-handle`, `row-out` (the × of a row of pulse lengths), `trace-name` and `trace-out` (a channel's name in a
+  row that several share, and the × that gives it a row of its own), `add-row` (the button under the rows),
+  `keys-dialog` (the list of the keys), and its
   foot and shelf: `foot`, each `foot-button` in it, `shelf`, in it `list`, with
   `list-kinds`, `list-find` and `list-rows`, and `details`, the card of what's selected (the one
   kept beside it is a `details` too, and also `kept`); and what's measured: `measure`, what each
@@ -1350,16 +1352,19 @@ overlay in one row, at the place of the earliest of its channels the view shows,
 `<tickwave-inset>` draws the same rows. `channels` chooses among them as among any channels: one
 it leaves out leaves the row, and an overlay with one channel left draws it in a row of its own.
 No attribute declares an overlay. The sidecar does, so a recording downloaded with its sidecar
-bundled shows the same rows wherever it's opened. The names column gives the row's label, or its
-channels' names joined by " / ", then a key of each trace's line and name, its swatch at least one
-whole period of the trace's dash. The traces draw in the overlay's order, each over the ones
+bundled shows the same rows wherever it's opened. On the Open page a reader joins rows and takes
+them apart, which goes into the sidecar's file. Each channel has a line in the
+names column with its trace's line and its name, under the row's label where the sidecar gives one. An
+inset, and a view too narrow for a names column, has a key in place of these. A swatch is at least one whole
+period of the trace's dash. The traces draw in the overlay's order, each over the ones
 before it. A trace takes the page's `--series-<name>` where the sidecar names its series, else the
 sidecar's `traces[].colour`, else one by its place in the list: the first the colour its channel
 would draw in a row of its own, and the rest `--ink-2`. Its dash is the sidecar's, else solid in
 the first place and `--dash-overlay-2` to `--dash-overlay-4` in the second to fourth (Styling,
-above). Traces on one scale share one set of labels. On scales of their own, each trace's labels
-give its range's two ends, stacked beside its swatch, and the names column keeps room for the
-widest. The row is never shorter than its names column needs.
+above). Traces on one scale share one set of labels. On scales of their own, the first trace's labels
+stand in the names column, and those of the second at the row's right after its swatch. In a row of three or
+more, a press on a name puts that trace's there instead. An inset stacks every trace's two ends beside its
+swatch. The row is never shorter than its names column needs.
 
 Over an overlaid row, the label reads every trace, each on a line of its own after its key, and
 marks the point read on each in ink. Its scale takes the gestures above: traces on one scale move

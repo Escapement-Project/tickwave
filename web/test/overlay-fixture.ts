@@ -16,6 +16,7 @@ export const palette: Palette = {
   hair: "#000000",
   rule: "#000000",
   page: "#ffffff",
+  surface: "#ffffff",
   wash: "#333333",
   attention: "#000000",
   fault: "#000000",

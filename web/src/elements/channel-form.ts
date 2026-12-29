@@ -6,6 +6,7 @@ import { formatCount, formatValue } from "../readouts.ts";
 import { el } from "./dom.ts";
 import { Pictures, type Pictured } from "./pictures.ts";
 import { placeEntries, type RowPlace } from "./row-place.ts";
+import type { Shares } from "./sharing.ts";
 import { Sheet, putEntries } from "./sheet.ts";
 
 /** A row of the plot, which an overlay's channels share. */
@@ -19,6 +20,8 @@ export interface ChannelRow {
   /** Its row of how long each pulse lasts; null for one that can have none. */
   readonly lengths: { readonly on: boolean; show(on: boolean): void } | null;
   readonly place: RowPlace | null;
+  /** What it can share a row with, and what can be taken out of its. */
+  readonly shares: readonly Shares[];
   /** What lays every rise of it over the others; null for a row of values. */
   readonly lay: { readonly label: string; run(): void } | null;
   /** Null for the last row. */
@@ -133,6 +136,10 @@ export class ChannelForm {
         row.fit(!row.zoomed);
         again();
       } }],
+      row.shares.map(({ icon, label, run }, i) => ({ id: `row-share-${i}`, icon, label, run: () => {
+        this.#sheet.shut(true);
+        run();
+      } })),
       row.lengths === null ? [] : [{ id: "row-lengths", icon: "lengths", label: lengthsWords(row.lengths.on), run: () => {
         row.lengths!.show(!row.lengths!.on);
         again();

@@ -715,14 +715,23 @@ shows a recording. Then you can't move them.
 
 ### Channels in one row
 
-A sidecar can put several analog channels in one row, as an oscilloscope would. Here three supply
-rails share a scale, and a load's current and power share a row, each with a scale of its own:
+Several analog channels can share a row, as on an oscilloscope. On the Open page, take a row by the
+grip before its name and let it go over the middle of another. Channels in the same unit share a
+scale, and others keep their own. Press × after a name to give that channel its row back. A right
+click on a row does both too, and so does the sheet that its name opens.
+
+Here three supply rails share a scale, and a load's current and power share a row, each with a scale
+of its own:
 
 ![overlaid.tickwave on the Open page with its sidecar: the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the I / P row, its key I and P, and each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a row of its own; and the pointer on the rails while the load is on, the label reading V5, V3 and V1, each on a line of its own after its key](img/viewer/overlaid-day.webp)
 
-The key at the left says which line is which. Point at the row, and you get every channel's value
-there. One gesture on the scale moves them all, and a double click fits each to what's in view.
-[Overlays](../../ANNOTATIONS.md#overlays) says how to write one.
+The names at the left say which line is which. Point at the row, and you get every channel's value
+there. If each has a scale of its own, the first one's is beside the row and the second one's at its
+right end. In a row of three or more, press a name to see that one's scale there. One gesture on the
+scale moves them all, and a double click fits each to what's in view.
+
+Save keeps your rows in the sidecar. [Overlays](../../ANNOTATIONS.md#overlays) says how to write one
+by hand, with a name for the row and a look for each line.
 
 ## Settings
 

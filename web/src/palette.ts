@@ -19,6 +19,8 @@ export interface Palette {
   readonly hair: string;
   readonly rule: string;
   readonly page: string;
+  /** What a view's plot stands on, `--surface`. */
+  readonly surface: string;
   /** Ink at 12 %: what the pointer is on. */
   readonly wash: string;
   /** The page's attention ink, `--attention-ink`: a decoded item's condition. */
@@ -93,6 +95,7 @@ const FALLBACK: Record<string, string> = {
   "--hair": "color-mix(in srgb, CanvasText 22%, Canvas)",
   "--rule": "GrayText",
   "--page": "Canvas",
+  "--surface": "Canvas",
   "--attention-ink": "CanvasText",
 };
 
@@ -169,6 +172,7 @@ export function resolvePalette(probe: HTMLElement, series: string | null, stored
     hair: token("--hair"),
     rule: token("--rule"),
     page,
+    surface: token("--surface"),
     night,
     wash: read(`var(--wash, color-mix(in srgb, ${inkExpr} 12%, transparent))`, "rgba(0, 0, 0, 0.12)"),
     attention: token("--attention-ink"),

@@ -24,6 +24,7 @@ import { parseTime, toTicks, type TimeSpec } from "../time.ts";
 import { DRAG_PX, TAP_AGAIN, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { browserKey } from "../keys.ts";
 import { SNAP_PX, ShapingEditor, type ChannelGroup, type ChannelShape, type GroupClock } from "./shaping.ts";
+import { Sharing } from "./sharing.ts";
 import { includedBy, type SidecarShown } from "../convert/trim.ts";
 import { isMergePreview } from "../merge-preview.ts";
 import { isRegistered, registeredName, registeredSidecar, WasmSource } from "../wasm/client.ts";
@@ -403,6 +404,7 @@ export class TickwaveView extends TickwaveElement {
   #stood: { readonly at: number; put: number; readonly by: number; readonly page: number } | null = null;
   readonly #head: KeptHead;
   #rows!: RowsList;
+  #sharing!: Sharing;
   /** The channels the view opened with, in their order: another gives the rows theirs. */
   #channelsKey = "";
   #resize: ResizeObserver;
@@ -562,6 +564,14 @@ export class TickwaveView extends TickwaveElement {
         this.#prober.probe();
       },
     });
+    this.#sharing = new Sharing({
+      plot: this.#plot,
+      info: () => this.#loaded?.info ?? null,
+      writer: () => this.#tools?.writer ?? null,
+      can: () => this.#persistence.id === null,
+      say: (text, ms, undo) => this.#say(text, ms, undo),
+      fail: (e) => this.fail(e),
+    });
     this.#rows = new RowsList({
       plot: this.#plot,
       plotBox: this.#plotBox,
@@ -581,6 +591,7 @@ export class TickwaveView extends TickwaveElement {
         else setup?.openChannel(row.channel, opener);
       },
       lengths: () => this.#lengths,
+      sharing: this.#sharing,
       head: this.#head,
       pointer: () => this.#prober.pointer,
       layout: () => this.#layout(true),
@@ -1778,6 +1789,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.focus = null;
     this.#plot.heights.clear();
     this.#plot.overlayHeights.clear();
+    this.#plot.scaledRight.clear();
     this.#plot.ranges.clear();
     this.#nextCursor = "a";
     this.#marks.clear();
@@ -2707,6 +2719,7 @@ export class TickwaveView extends TickwaveElement {
       rows: this.#rows,
       hidden: this.#hidden,
       lengths: this.#lengths,
+      sharing: this.#sharing,
       decoding: this.#decoding,
       loaded: () => this.#loaded,
       rename: (c) => this.#tools!.capture.rename(c),

@@ -67,7 +67,7 @@ export class RowHandles {
     const l = plot.layout;
     const rows = (l?.rows ?? []).map((r, i): Sizable => {
       const [least, most] = LIMITS[r.track.channel.kind];
-      const kept = r.overlay ? ([plot.overlayHeights, r.overlay.index] as const) : ([plot.heights, r.track.index] as const);
+      const kept = r.overlay ? ([plot.overlayHeights, plot.overlayKey(r.overlay.index)] as const) : ([plot.heights, r.track.index] as const);
       return { top: r.top, height: r.height, name: plot.rowName(r), of: r.line?.of, limits: [Math.max(least, plot.rowLeast(i) ?? 0), most], kept };
     });
     const band = plot.list?.band ?? 0;

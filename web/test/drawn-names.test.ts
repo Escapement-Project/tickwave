@@ -24,6 +24,7 @@ function drawn(name: string, reading: number): string[] {
     scale: () => 68,
     key: () => [],
     named: () => false,
+    keyed: () => false,
   });
   return texts;
 }

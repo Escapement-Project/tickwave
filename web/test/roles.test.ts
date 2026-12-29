@@ -17,6 +17,7 @@ function palette(name: string, host: Partial<RoleTokens>, night: boolean): Palet
     hair: "",
     rule: "",
     page: "",
+  surface: "",
     wash: "",
     attention: "",
     fault: "",

@@ -15,6 +15,7 @@ import { icon } from "./icons.ts";
 import type { LengthRows } from "./length-rows.ts";
 import type { MenuItem } from "./menu.ts";
 import type { RowsList } from "./rows-list.ts";
+import type { Sharing } from "./sharing.ts";
 import type { Entry } from "./sheet.ts";
 
 export interface RowSetupHost {
@@ -23,6 +24,7 @@ export interface RowSetupHost {
   readonly rows: RowsList;
   readonly hidden: Hidden;
   readonly lengths: LengthRows;
+  readonly sharing: Sharing;
   readonly decoding: Decoding;
   loaded(): Loaded | null;
   /** What has the reader name channel `c`, where the page writes the names; else null. */
@@ -125,15 +127,17 @@ export class RowSetup {
   #rowOf(c: number): ChannelRow | null {
     const at = this.#rowAt(c);
     if (at < 0) return null;
-    const { plot, rows, hidden, lengths } = this.#host;
+    const { plot, rows, hidden, lengths, sharing } = this.#host;
     const channels = this.#channelsOf(at);
+    const row = plot.layout!.rows[at];
     return {
-      name: plot.rowName(plot.layout!.rows[at]),
+      name: plot.rowName(row),
       channels,
       zoomed: this.#host.zoomed(at),
       fit: (on) => this.#host.fit(this.#rowAt(c), on),
       lengths: channels.length === 1 && lengths.can(c) ? { on: lengths.channels.has(c), show: (on) => lengths.show(c, on) } : null,
-      place: rows.placeOf({ channel: c }),
+      place: rows.placeOf({ channel: row.track.index }),
+      shares: sharing.offers(at),
       lay: this.#host.lay(c, null),
       hide: channels.length < plot.tracks.length ? () => hidden.hide(...channels.map((x) => x.name)) : null,
       // The overlay of a row that several share names each.
@@ -153,6 +157,7 @@ export class RowSetup {
     if (r.zoomed !== null) items.push({ label: fitWords(r.zoomed), run: () => r.fit(!r.zoomed) });
     const { lengths } = r;
     if (lengths) items.push({ label: lengthsWords(lengths.on), run: () => lengths.show(!lengths.on) });
+    items.push(...r.shares.map(({ label, run }) => ({ label, run })));
     const lay = this.#host.lay(index, x);
     if (lay) items.push(lay);
     if (rename === null) items.push({ label: "Hide it", title: "+ Row brings it back", disabled: hide === null, why: ONLY_ROW, run: () => hide!() });

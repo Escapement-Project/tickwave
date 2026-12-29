@@ -76,14 +76,14 @@ async function rows(view: Locator): Promise<{ top: number; bottom: number }[]> {
   return bottoms.map((b, i) => ({ top: b - heights[i], bottom: b }));
 }
 
-test("a view lays out each overlay in one row, at the place of the earliest of its channels it shows, as tall as an analog row, and the other channels in rows of their own", async ({ page }) => {
+test("a view lays out each overlay in one row, at the place of the earliest of its channels it shows, as tall as an analog row or as its names need, and the other channels in rows of their own", async ({ page }) => {
   await page.goto(`/e2e/pages/view.html?open&editor&src=${BUNDLE}`);
   const view = page.locator("#v");
   await ready(view);
   const handles = view.locator('[part="row-handle"]');
   await expect(handles).toHaveCount(3);
   for (const [i, [name, height]] of [
-    ["Rails", "72"],
+    ["Rails", "84"],
     ["I / P", "72"],
     ["EN", "28"],
   ].entries()) {
@@ -212,12 +212,12 @@ test("a range and a height the reader sets on an overlaid row survive a view of 
   const view = page.locator("#v");
   await ready(view);
   const handle = view.locator('[part="row-handle"]').first();
-  // Three traces on one scale at 12 px labels: four key lines of 15 px, 60, and 12 more.
-  await expect(handle).toHaveAttribute("aria-valuemin", "72");
-  await expect(view.locator('[part="row-handle"]').nth(1)).toHaveAttribute("aria-valuemin", "64");
+  // The label and three names, 20 px each to be pressed, and 4 more; and two names without a label.
+  await expect(handle).toHaveAttribute("aria-valuemin", "84");
+  await expect(view.locator('[part="row-handle"]').nth(1)).toHaveAttribute("aria-valuemin", "44");
   await handle.focus();
   await page.keyboard.press("Shift+ArrowDown");
-  await expect(handle).toHaveAttribute("aria-valuenow", "88");
+  await expect(handle).toHaveAttribute("aria-valuenow", "100");
   await scaleOf(view, "Rails").focus();
   await page.keyboard.press("ArrowDown");
   await expect.poll(() => says(scaleOf(view, "Rails"))).toBe("Scale of Rails, 2.0 V to 6.5 V");
@@ -225,12 +225,12 @@ test("a range and a height the reader sets on an overlaid row survive a view of 
   await view.evaluate((v) => v.setAttribute("channels", "V3 V1 EN"));
   await expect(view.locator('[part="row-handle"]')).toHaveCount(2);
   await expect(handle).toHaveAttribute("aria-label", "Height of Rails");
-  await expect(handle).toHaveAttribute("aria-valuenow", "88");
+  await expect(handle).toHaveAttribute("aria-valuenow", "100");
   await expect.poll(() => says(scaleOf(view, "Rails"))).toBe("Scale of Rails, 2.0 V to 6.5 V");
-  // Home takes it to its least: two traces need 15 px less.
+  // Home takes it to its least: two traces need 20 px less.
   await handle.focus();
   await page.keyboard.press("Home");
-  await expect(handle).toHaveAttribute("aria-valuenow", "57");
+  await expect(handle).toHaveAttribute("aria-valuenow", "64");
 });
 
 test("values=\"fit\" fits each trace of an overlaid row to what it draws", async ({ page }) => {
