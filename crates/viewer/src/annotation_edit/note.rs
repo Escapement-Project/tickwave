@@ -171,6 +171,7 @@ impl Document {
                 of.measure,
                 measure,
             ),
+            values: of.values,
             target: now.names.clone(),
         }
     }

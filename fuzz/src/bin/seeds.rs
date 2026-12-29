@@ -982,6 +982,14 @@ fn main() {
             r#"{"op":"view","channels":["SWDIO"],"start":"1 ms","end":5}"#,
         ),
         ("view-none", r#"{"op":"view","channels":[]}"#),
+        (
+            "overlay",
+            r#"{"op":"overlay","fields":{"scale":"own","traces":[{"channel":"V"},{"channel":"I","dash":[2,1]}]}}"#,
+        ),
+        (
+            "role",
+            r##"{"op":"role","fields":{"name":"probe","label":null,"colour":["#2060c0","#70a0ff"]}}"##,
+        ),
     ] {
         c.put("edit", name, &[&toml[..], b"\0", op.as_bytes()].concat());
     }
@@ -1002,6 +1010,9 @@ fn main() {
         "decode-overlays",
         &[overlays.as_bytes(), b"\0", recipe.as_bytes()].concat(),
     );
+    let label = br#"{"op":"overlay","of":["V","P"],"fields":{"label":"Port"}}"#;
+    let label = [overlays.as_bytes(), b"\0", label].concat();
+    c.put("edit", "overlay-table", &label);
 
     for p in files(&fixtures.join("zip"), "zip") {
         let name = p.file_stem().unwrap().to_string_lossy().into_owned();

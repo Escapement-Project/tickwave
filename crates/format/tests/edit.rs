@@ -10,8 +10,8 @@ use escapement_tickwave_format::model::Ratio;
 const ID: &str = "blake3:00ff000000000000000000000000000000000000000000000000000000000000";
 
 // A hand-written file in five pieces, split by hand where each table's text starts: the comment
-// and blank lines above a header are that table's. Comments, odd spacing, a quoted header, an
-// unmanaged `values` inline and as a table of its own, and a comment closing the file.
+// and blank lines above a header are that table's. Comments, odd spacing, a quoted header, `values`
+// inline and as a table of its own, and a comment closing the file.
 const HEAD: &str = r#"# The hand-written annotations for rec.tickwave.
 format = "tickwave-annotations/1"
 recording   =   'rec.tickwave'   # checked against the file name
@@ -54,7 +54,7 @@ fn fixture() -> String {
 }
 
 #[test]
-fn read_fields_then_replace_keeps_unmanaged_annotation_content() {
+fn read_fields_then_replace_keeps_how_the_annotation_is_written() {
     let original = fixture();
     let entries = fields(&original).unwrap();
     assert_eq!(
@@ -89,9 +89,10 @@ fn read_fields_then_replace_keeps_unmanaged_annotation_content() {
 const A_FIELDS: &str = r#"{"id": "read-ack-check", "start": "317.858 us", "end": "317.95 us",
     "channels": ["SWCLK", "SWDIO"], "label": "The 12-cycle period", "kind": "period",
     "measure": {"channel": "SWCLK", "what": "rate"}}"#;
-const B_FIELDS: &str =
-    r#"{"id": "first-misread", "ref": "wire_swd/misread/412000", "label": "Misreads at 25 MHz"}"#;
-const C_FIELDS: &str = r#"{"id": "stretch", "start": 500, "kind": "stall"}"#;
+const B_FIELDS: &str = r#"{"id": "first-misread", "ref": "wire_swd/misread/412000",
+    "label": "Misreads at 25 MHz", "values": {"asked": "25 MHz"}}"#;
+const C_FIELDS: &str =
+    r#"{"id": "stretch", "start": 500, "kind": "stall", "values": {"stretched": "3 us"}}"#;
 
 const GENERATED: &str = r#"{"format": "tickwave-annotations/1", "source": "wire_swd", "recording_id": "blake3:00ff000000000000000000000000000000000000000000000000000000000000"}
 {"id": "misread/412000", "kind": "misread", "start": 412000, "end": 412900, "channels": ["SWDIO"]}
@@ -277,12 +278,12 @@ label = "The read's check"   # shown in the inset
 text = "Twelve cycles"
 "#;
     assert_eq!(out, [HEAD, a, B, C, TAIL].concat());
-    // A new kind goes after label, before the unmanaged values; the indented keys keep their
-    // indent.
+    // A new kind goes after label, before the values; the indented keys keep their indent.
     let out = ok(
         &text,
         r#"{"op": "replace", "index": 1, "fields": {"id": "first-misread",
-            "ref": "wire_swd/misread/412000", "label": "Misreads at 25 MHz", "kind": "misread"}}"#,
+            "ref": "wire_swd/misread/412000", "label": "Misreads at 25 MHz", "kind": "misread",
+            "values": {"asked": "25 MHz"}}}"#,
     );
     let b = r#"
 # A name for the decoder's find.
@@ -298,7 +299,7 @@ kind = "misread"
     let out = ok(
         &text,
         r#"{"op": "replace", "index": 2, "fields": {"id": "stretch", "start": 500, "end": 600,
-            "kind": "stall"}}"#,
+            "kind": "stall", "values": {"stretched": "3 us"}}}"#,
     );
     let c = r#"
 [[ annotation ]]
@@ -354,8 +355,8 @@ fn changes_name_the_fields_a_form_changed_and_no_other() {
             &["kind", "end"],
         ),
         (
-            r#"{"id": "a", "ref": "gen/read", "kind": "k"}"#,
-            r#"{"ref": "gen/read"}"#,
+            r#"{"id": "a", "ref": "gen/read", "kind": "k", "values": {"asked": "5 MHz"}}"#,
+            r#"{"ref": "gen/read", "values": {"asked": "5 MHz"}}"#,
             &["channels", "start", "end", "measure"],
         ),
     ] {
@@ -363,8 +364,10 @@ fn changes_name_the_fields_a_form_changed_and_no_other() {
         assert_eq!(given, read(set), "{now}");
         assert_eq!(gone, remove, "{now}");
     }
-    let empty = read(r#"{"channels": []}"#);
+    let empty = read(r#"{"channels": [], "values": {}}"#);
     assert_eq!(empty.changes_from(&read("{}")), Default::default());
+    let gone = read("{}").changes_from(&read(r#"{"values": {"asked": "5 MHz"}}"#));
+    assert_eq!(gone, (Fields::default(), vec!["values".into()]));
 }
 
 /// A file of a later minor version, with a `measure` and keys this one doesn't know, and values
@@ -411,7 +414,7 @@ ref = "wire_swd/misread/412000"
 id = "now"
 label = "old"
 text = ""     # no caption
-measure = { channel = "SWDIO", what = "rate" }
+measure = { what = "rate", channel = "SWDIO" }
 confidence = 0.90
 "#,
             C,
@@ -444,6 +447,39 @@ fn a_measure_written_as_dotted_keys_or_a_table_stays_until_it_changes() {
     assert_eq!(
         ok(&table, &measure("period")),
         format!("{head}label = \"l\"\nmeasure = {{ channel = \"SWCLK\", what = \"period\" }}\n")
+    );
+}
+
+/// A figure that changes leaves the others in the file's order, and one that is new goes after them.
+#[test]
+fn a_notes_figures_are_set_and_taken_out_without_reordering_the_rest() {
+    let head = "format = 'x'\n\n[[annotation]]\nid = \"a\"\n";
+    let line = |values: &str| format!("{head}values = {values}   # as asked\nconfidence = 0.90\n");
+    let was = line(r#"{ read="37.5 MHz", asked = "50 MHz" }"#);
+    let under = format!("{head}\n[annotation.values]\nread = \"37.5 MHz\"\nasked = \"50 MHz\"\n");
+    let change = |text: &str, fields: &str, remove: &str| {
+        let op = r#"{"op": "change", "index": 0, "fields": FIELDS, "remove": REMOVE}"#;
+        ok(
+            text,
+            &op.replace("FIELDS", fields).replace("REMOVE", remove),
+        )
+    };
+    let same = r#"{"values": {"asked": "50 MHz", "read": "37.5 MHz"}}"#;
+    assert_eq!(change(&was, same, "[]"), was);
+    assert_eq!(change(&under, same, "[]"), under);
+    let more = r#"{"values": {"asked": "25 MHz", "bits": "8", "read": "37.5 MHz"}}"#;
+    let now = r#"{ read = "37.5 MHz", asked = "25 MHz", bits = "8" }"#;
+    assert_eq!(change(&was, more, "[]"), line(now));
+    assert_eq!(
+        change(&under, more, "[]"),
+        format!("{head}values = {now}\n")
+    );
+    let none = format!("{head}confidence = 0.90\n");
+    assert_eq!(change(&was, "{}", r#"["values"]"#), none);
+    assert_eq!(change(&under, "{}", r#"["values"]"#), head);
+    assert_eq!(
+        change(&none, r#"{"values": {"asked": "50 MHz"}}"#, "[]"),
+        format!("{head}values = {{ asked = \"50 MHz\" }}\nconfidence = 0.90\n")
     );
 }
 
@@ -496,7 +532,8 @@ fn a_crlf_file_keeps_its_line_ends() {
     );
     let out = ok(
         &text,
-        r#"{"op": "replace", "index": 2, "fields": {"id": "stretch", "start": 500}}"#,
+        r#"{"op": "replace", "index": 2, "fields": {"id": "stretch", "start": 500,
+            "values": {"stretched": "3 us"}}}"#,
     );
     let c = "\n[[ annotation ]]\nid = \"stretch\"\nstart = 500\n\n[annotation.values]\nstretched = \"3 us\"\n";
     assert_eq!(out, crlf(&[HEAD, A, B, c, TAIL].concat()));
@@ -632,8 +669,8 @@ fn an_edit_that_is_not_one_is_refused() {
     for (op, wanted) in [
         (r#"{"op": "sort"}"#, "the edit: unknown variant `sort`"),
         (
-            r#"{"op": "insert", "index": 0, "fields": {"values": {}}}"#,
-            "the edit: unknown field `values`",
+            r#"{"op": "insert", "index": 0, "fields": {"confidence": 1}}"#,
+            "the edit: unknown field `confidence`",
         ),
         (
             r#"{"op": "insert", "index": 0, "fields": {"start": 1.5}}"#,
@@ -644,8 +681,8 @@ fn an_edit_that_is_not_one_is_refused() {
             "the edit: unknown field `to`",
         ),
         (
-            r#"{"op": "change", "index": 0, "fields": {}, "remove": ["values"]}"#,
-            "the editor doesn't manage `values`",
+            r#"{"op": "change", "index": 0, "fields": {}, "remove": ["confidence"]}"#,
+            "the editor doesn't manage `confidence`",
         ),
     ] {
         let message = refused(&text, op);
@@ -1014,8 +1051,8 @@ fn the_editor_reads_a_recipe_as_a_recipe_file_is_read() {
     );
 }
 
-/// Overlays are edited in the TOML, not the editor: a `Decode` op, and each annotation edit, leaves
-/// their tables byte for byte, comments and inline traces included, and a 1.2 file stays 1.2.
+/// A `Decode` op, and each annotation edit, leaves the overlay tables byte for byte, comments and
+/// inline traces included, and a 1.2 file stays 1.2.
 #[test]
 fn edits_leave_the_overlay_tables_alone() {
     const OVERLAY: &str = "\n# Both rails.\n[[overlay]]\nlabel = \"Rails\"   # the row's name\nscale = \"own\"\n\
@@ -1058,6 +1095,89 @@ fn edits_leave_the_overlay_tables_alone() {
         .concat()
     );
     assert_eq!(ok(&with, &decode_op("")), text);
+}
+
+/// One table is set at a time: a new one after the file's last, or the one whose traces are on the
+/// channels named. Every other byte stays, and a table left with one trace goes with its comment.
+#[test]
+fn overlay_sets_one_table() {
+    let op = |of: &[&str], fields: serde_json::Value| {
+        let of = (!of.is_empty()).then_some(of);
+        serde_json::json!({"op": "overlay", "of": of, "fields": fields}).to_string()
+    };
+    let traces = |on: &[&str]| -> serde_json::Value {
+        on.iter()
+            .map(|c| serde_json::json!({"channel": c}))
+            .collect()
+    };
+    const RAILS: &str = "\n# Both rails.\n[[overlay]]\nlabel = \"Rails\"   # the row's name\nscale = \"own\"\n\
+                         traces = [ { channel = \"V\" }, { channel = \"I\", dash = [2, 1] } ]\n";
+    const AB: &str =
+        "\n[[overlay]]\nscale = \"shared\"\ntraces = [{ channel = \"A\" }, { channel = \"B\" }]\n";
+    let later = HEAD.replace("annotations/1\"", "annotations/1.2\"");
+    let new = op(
+        &[],
+        serde_json::json!({"scale": "shared", "traces": traces(&["A", "B"])}),
+    );
+    let first = ok(&fixture(), &new);
+    assert_eq!(first, [&later, AB, A, B, C, TAIL].concat());
+
+    let with = |rails: &str, ab: &str| [&later, rails, A, B, ab, C, TAIL].concat();
+    let one = [&later, A, RAILS, B, C, TAIL].concat();
+    assert_eq!(ok(&one, &new), [&later, A, RAILS, AB, B, C, TAIL].concat());
+
+    // The table that names them in that order, and no other.
+    let text = with(RAILS, AB);
+    let of = ["V", "I"];
+    let alone = op(&of, serde_json::json!({"label": null, "scale": "own"}));
+    let unnamed = RAILS.replace("label = \"Rails\"   # the row's name\n", "");
+    assert_eq!(ok(&text, &alone), with(&unnamed, AB));
+    let third = op(
+        &["A", "B"],
+        serde_json::json!({"traces": traces(&["A", "B", "I"])}),
+    );
+    let more = AB.replace("\"B\" }", "\"B\" }, { channel = \"I\" }");
+    assert_eq!(ok(&text, &third), with(RAILS, &more));
+    assert_eq!(
+        refused(&text, &op(&["I", "V"], serde_json::json!({"label": "x"}))),
+        "no `[[overlay]]` table has traces on [\"I\", \"V\"]"
+    );
+
+    let split = op(&of, serde_json::json!({"traces": traces(&["V"])}));
+    assert_eq!(ok(&text, &split), with("", AB));
+    let bare = "\n[[overlay]]\nscale = \"shared\"\n\n[[overlay.traces]]\nchannel = \"A\"\n\n\
+                [[overlay.traces]]\nchannel = \"B\"\n";
+    let gone = op(&["A", "B"], serde_json::json!({"traces": null}));
+    assert_eq!(ok(&with(RAILS, bare), &gone), with(RAILS, ""));
+    let label = op(&["A", "B"], serde_json::json!({"label": "Both"}));
+    let named = bare.replace("scale", "label = \"Both\"\nscale");
+    assert_eq!(ok(&with(RAILS, bare), &label), with(RAILS, &named));
+}
+
+/// The role of the name given has its fields set, and one that no table has goes after the last. The
+/// file's format stays, as every version has roles.
+#[test]
+fn role_sets_the_table_of_its_name() {
+    let op =
+        |fields: serde_json::Value| serde_json::json!({"op": "role", "fields": fields}).to_string();
+    let new = serde_json::json!({"name": "charger", "label": "charger drives", "dash": [2, 1], "colour": null});
+    const CHARGER: &str =
+        "\n[[role]]\nname = \"charger\"\nlabel = \"charger drives\"\ndash = [2, 1]\n";
+    const PROBE: &str = "\n# The probe's own.\n[[role]]\nname = 'probe'   # as the decoder has it\ncolour = \"#2060c0\"\n";
+    let first = ok(&fixture(), &op(new.clone()));
+    assert_eq!(first, [HEAD, CHARGER, A, B, C, TAIL].concat());
+    let text = [HEAD, PROBE, A, B, C, TAIL].concat();
+    let both = ok(&text, &op(new));
+    assert_eq!(both, [HEAD, PROBE, CHARGER, A, B, C, TAIL].concat());
+    let night = op(serde_json::json!({"name": "probe", "colour": ["#2060c0", "#70a0ff"]}));
+    let night = ok(&both, &night);
+    let pair = PROBE.replace("\"#2060c0\"", "[\"#2060c0\", \"#70a0ff\"]");
+    assert_eq!(night, [HEAD, &pair, CHARGER, A, B, C, TAIL].concat());
+    resolved(&night);
+    assert_eq!(
+        refused(&text, &op(serde_json::json!({"label": "x"}))),
+        "a role has a name"
+    );
 }
 
 /// `op` on `text`, and `op` again on what it gave, which changes nothing.

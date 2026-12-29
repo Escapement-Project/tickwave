@@ -192,6 +192,16 @@ fn save_carries_the_notes_into_the_recording() {
         note(0, "on-vtref", (2000, 3000), &["analog_0"]),
     );
     edit(&mut app, &ctx, note(1, "every", (5000, 6000), &[]));
+    let figures = Fields {
+        values: Some([("asked".into(), "50 MHz".into())].into()),
+        ..Fields::default()
+    };
+    let op = Op::Change {
+        index: 1,
+        fields: figures,
+        remove: vec![],
+    };
+    edit(&mut app, &ctx, op);
     edit(&mut app, &ctx, note(2, "on-i", (2000, 3000), &["analog_1"]));
     let clock = "[[decode]]\nid = \"ticks\"\ndecoder = \"clock\"\nversion = 1\n\
                  inputs = { clock = \"digital_4_0\" }\n";
@@ -234,6 +244,7 @@ fn save_carries_the_notes_into_the_recording() {
     assert!(at("on-i").is_none(), "left out");
     let text = &bundled(&mut app)["carried.annotations.toml"];
     assert!(text.contains("clock = \"CLK\""), "{text}");
+    assert!(text.contains("values = { asked = \"50 MHz\" }"), "{text}");
 
     edit(&mut app, &ctx, note(0, "since", (5000, 6000), &[]));
     assert!(capture(&mut app).unsaved());
