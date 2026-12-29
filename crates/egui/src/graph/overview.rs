@@ -320,7 +320,7 @@ impl<'a> Graph<'a> {
                 Part::Elsewhere | Part::Nothing => CursorIcon::Default,
             };
             ui.ctx().set_cursor_icon(icon);
-            if r.contains_pointer() && (!self.wheel_after_press || memory.armed) {
+            if r.contains_pointer() && !self.waits(memory.armed) {
                 self.wheel_overview(ui, p, frame, lies, memory);
             }
         }

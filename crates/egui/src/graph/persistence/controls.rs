@@ -64,7 +64,7 @@ pub(super) struct Persist {
     hint: Option<Hint>,
     focused: bool,
     on_axis: bool,
-    /// A press in the graph since the pointer came onto it, for `wheel_after_press`.
+    /// A press in the graph since the pointer came onto it, for `Wheel::ZoomsAfterPress`.
     armed: bool,
 }
 
@@ -211,7 +211,7 @@ impl Graph<'_> {
         let on_scale = scale.is_some_and(|(_, r, _)| self.values && ui.rect_contains_pointer(*r));
         let view = |s: &Persist| View::new(s.window(&home), a.plot);
 
-        let (zooms, sideways) = self.wheel(ui, a.rect, a.plot.left(), on_scale, &mut s.armed);
+        let (zooms, sideways) = self.turned(ui, a.rect, a.plot.left(), on_scale, &mut s.armed);
         for (x, factor) in zooms.into_iter().flatten() {
             let v = view(s);
             let to = zoomed(&v.window, &home, v.tick(x), f64::from(factor), least);
@@ -318,8 +318,8 @@ impl Graph<'_> {
         }
     }
 
-    /// The analog row's scale's gestures, as an overlaid row's on the timeline: the wheel, as
-    /// time's is held by `wheel_after_press`, or a pinch zooms its values about the pointer, a
+    /// The analog row's scale's gestures, as an overlaid row's on the timeline: the wheel, unless
+    /// it `waits`, or a pinch zooms its values about the pointer, a
     /// drag moves them, a double click fits them to what the fold shows (`Fold::values`); with
     /// its focus, ↑ ↓ + − step them, Enter fits them and Home gives back their whole ranges.
     #[allow(clippy::too_many_arguments)]

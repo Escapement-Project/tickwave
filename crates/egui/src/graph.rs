@@ -101,6 +101,22 @@ pub struct Extras {
     pub successor_of: Option<MarkerCursor>,
 }
 
+/// What the plain wheel turned up or down does over a graph's plot (`Graph::wheel`). With Ctrl or Cmd
+/// it zooms time whatever this says, and turned sideways or with Shift it moves along.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Wheel {
+    /// It zooms time about the pointer.
+    #[default]
+    Zooms,
+    /// It zooms once the reader has pressed in the graph, until the pointer leaves it. Until then it is
+    /// left to the `Ui`, over a value scale and the strip too: for a graph in a page that scrolls.
+    ZoomsAfterPress,
+    /// It is left to the `Ui`, for a host to scroll the rows by. Over a value scale and the strip it
+    /// zooms those.
+    Scrolls,
+}
+
 /// When a graph shows the lane of notes, the recording's annotations as brackets and ticks, over
 /// its rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -186,7 +202,7 @@ pub struct Graph<'a> {
     tools: Option<CursorTools>,
     /// The host's own menu pressed the scissors among them (`press_scissors`).
     cuts: bool,
-    wheel_after_press: bool,
+    wheel: Wheel,
     /// The host's room, from the graph's top (`reaches`).
     reaches: f32,
     /// The rows' order, by channel.
@@ -283,7 +299,7 @@ impl<'a> Graph<'a> {
             drags: false,
             tools: None,
             cuts: false,
-            wheel_after_press: false,
+            wheel: Wheel::Zooms,
             order: &[],
             values: true,
             handles: true,
@@ -545,11 +561,10 @@ impl<'a> Graph<'a> {
         self
     }
 
-    /// Whether the plain wheel zooms time only after a press in the graph, until the pointer
-    /// leaves it; off by default, when it zooms at once. Until then the vertical wheel is left to
-    /// the `Ui`, for a host that puts the graph in a scrolling area.
-    pub fn wheel_after_press(mut self, on: bool) -> Self {
-        self.wheel_after_press = on;
+    /// What the plain wheel turned up or down does over the plot: it zooms time unless this says
+    /// otherwise.
+    pub fn wheel(mut self, does: Wheel) -> Self {
+        self.wheel = does;
         self
     }
 
@@ -1163,7 +1178,7 @@ struct Memory {
     /// frames, or after drawing the graph, where egui reports no gain.
     focused: bool,
     /// A press in the graph since the pointer came onto it: the plain wheel zooms where the host
-    /// asked for `wheel_after_press`.
+    /// asked for `Wheel::ZoomsAfterPress`.
     armed: bool,
     /// A pan's part of a tick not yet moved.
     pan: f64,
@@ -2008,8 +2023,7 @@ impl<'a> Graph<'a> {
 
     /// Time's gestures. Over the graph and a decode's tracks under it, Ctrl or Cmd with the wheel,
     /// or a pinch, zooms about the pointer anywhere but on a value scale. Right of the names
-    /// column, the wheel turned up or down zooms, unless `wheel_after_press` holds it until a
-    /// press, and turned sideways, or with Shift, pans; over the names column it is left to the
+    /// column, the wheel turned up or down does as the host says (`Wheel`), and turned sideways, or with Shift, pans; over the names column it is left to the
     /// `Ui`. A drag on the graph, or on a decode's tracks across the plot (`tracks`), moves
     /// the cursor it started on (`hold`), sets both as `sets_from` says, or pans; `drag` is the
     /// two's response. `toggle` is the Live toggle, there while the recording is being written.
@@ -2034,7 +2048,7 @@ impl<'a> Graph<'a> {
         let r = response.rect;
         let foot = r.bottom().max(r.top() + self.reaches);
         let area = Rect::from_min_max(r.min, pos2(r.right(), foot));
-        let (zooms, sideways) = self.wheel(ui, area, plot.left(), on_scale, &mut memory.armed);
+        let (zooms, sideways) = self.turned(ui, area, plot.left(), on_scale, &mut memory.armed);
         // Over the recording small, the wheel is that strip's (`overview_input`).
         let small = layout.overview.is_some_and(|o| ui.rect_contains_pointer(o));
         for (x, factor) in zooms.into_iter().flatten().filter(|_| !small) {
@@ -2099,11 +2113,11 @@ impl<'a> Graph<'a> {
 
     /// Time's wheel and pinch over `area`, whose plot starts at `left`: a pinch, or Ctrl or Cmd
     /// with the wheel, anywhere off a value scale (`on_scale`); right of the names column, the
-    /// wheel turned up or down, unless `wheel_after_press` holds it until `armed`, and turned
+    /// wheel turned up or down, unless `Wheel` leaves it to the `Ui`, and turned
     /// sideways, or with Shift, which pans. Each zoom about the pointer's x by its factor, the
     /// pinch's then the wheel's, and how far the wheel pans, in points. `armed` is set by a press
     /// in the area and cleared as the pointer leaves it.
-    fn wheel(
+    fn turned(
         &self,
         ui: &Ui,
         area: Rect,
@@ -2128,7 +2142,7 @@ impl<'a> Graph<'a> {
         if p.x >= left {
             let scroll = ui.input(|i| i.smooth_scroll_delta);
             if scroll.y != 0.0 && scroll.y.abs() >= scroll.x.abs() {
-                if !self.wheel_after_press || *armed {
+                if self.wheel != Wheel::Scrolls && !self.waits(*armed) {
                     zooms[1] = Some((p.x, wheel_factor(ui, scroll.y)));
                 }
             } else if scroll.x != 0.0 {
@@ -2274,14 +2288,18 @@ impl<'a> Graph<'a> {
         scale.on_hover_and_drag_cursor(icon)
     }
 
+    /// Whether the plain wheel waits for a press in the graph, where it isn't `armed` by one since the
+    /// pointer came onto it.
+    fn waits(&self, armed: bool) -> bool {
+        self.wheel == Wheel::ZoomsAfterPress && !armed
+    }
+
     /// What a value scale under the pointer zooms its values by this frame: a pinch's factor,
-    /// times the wheel's turned up or down, which it takes, as time's is held by
-    /// `wheel_after_press` until `armed`, a press in the graph since the pointer came onto it.
+    /// times the wheel's turned up or down, which it takes unless that `waits`.
     fn scale_zoom(&self, ui: &Ui, armed: bool) -> f32 {
         let (pinch, scroll) = ui.input(|i| (i.zoom_delta_2d().y, i.smooth_scroll_delta));
         let mut factor = pinch;
-        if scroll.y != 0.0 && scroll.y.abs() >= scroll.x.abs() && (!self.wheel_after_press || armed)
-        {
+        if scroll.y != 0.0 && scroll.y.abs() >= scroll.x.abs() && !self.waits(armed) {
             factor *= wheel_factor(ui, scroll.y);
         }
         factor
@@ -2337,8 +2355,8 @@ impl<'a> Graph<'a> {
         self.set_scales(s, &to);
     }
 
-    /// The value scales' gestures. On a trace row's scale, the wheel turned up or down, as time's
-    /// is held by `wheel_after_press`, Ctrl or Cmd with the wheel, or a pinch, zooms its values
+    /// The value scales' gestures. On a trace row's scale, the wheel turned up or down, unless it
+    /// `waits`, Ctrl or Cmd with the wheel, or a pinch, zooms its values
     /// about the pointer, a drag moves them, and a double click fits them; while it has the focus,
     /// its keys (`keys::SCALE`). A drag on the plot that starts on a row whose values are zoomed in
     /// from the channel's whole range moves them too. An overlaid row's traces each take the

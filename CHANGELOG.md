@@ -629,6 +629,11 @@ notes.
 In the native viewer, Add an export's folder… is now Add a Logic 2 export to this one…, and other
 entries of its menus say more of what they do too.
 
+For hosts of the egui renderer, `Decode::write_values` has values written in hex, decimal or binary where
+their decoder doesn't say how. `Decode::list_at_most` changes how much of a long list stays decoded, and
+`Decode::list_keeps` says how much that is. `Graph::wheel` takes a `Wheel` in place of
+`Graph::wheel_after_press`, and with `Wheel::Scrolls` the wheel over the plot is yours.
+
 The native viewer opens each recording in a tab, where another used to take the first one's place. It
 asks about what you haven't saved as you close a tab or the window, and no longer as you open something.
 The tabs are back when you start it again. Ctrl+W closes a tab now, and Ctrl+Q the window. `tickwave

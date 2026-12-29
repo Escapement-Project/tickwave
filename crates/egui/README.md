@@ -585,9 +585,10 @@ that end, and a press elsewhere brings the window there and goes on as a drag. T
 the time under the pointer. While the recording is being written, the strip's right end takes the Live
 toggle's place.
 
-The wheel zooms at once. For a graph inside a scrolling area, `Graph::wheel_after_press(true)` takes
-the web view's rule instead: the wheel zooms once the reader has pressed in the graph, until the
-pointer leaves it, and stays in the input until then, over a value scale too.
+The wheel zooms at once. For a graph inside a scrolling area, `Graph::wheel(Wheel::ZoomsAfterPress)`
+takes the web view's rule instead: the wheel zooms once the reader has pressed in the graph, until the
+pointer leaves it, and stays in the input until then, over a value scale too. With `Wheel::Scrolls`
+it stays in the input wherever it turns over the plot, for a host that scrolls the rows by it.
 Ctrl or Cmd with the wheel zooms either way.
 
 A trace's value scale, beside it in the names column, zooms and moves its values on its own:

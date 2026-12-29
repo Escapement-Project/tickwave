@@ -9,7 +9,7 @@ use egui::{Modifiers, Pos2, Rect, Vec2, pos2, vec2};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
 use super::*;
-use crate::{Window, Y};
+use crate::{Wheel, Window, Y};
 
 const SHOWN: Range<i64> = 5 * SECOND..10 * SECOND;
 
@@ -180,13 +180,13 @@ fn the_wheel_over_the_names_column_is_left_to_the_ui() {
     assert_ne!(h.state().state.window, Window::At(SHOWN));
 }
 
-/// With `wheel_after_press`, as for a graph in a scrolling area, the wheel is left to the `Ui`
+/// With `Wheel::ZoomsAfterPress`, as for a graph in a scrolling area, the wheel is left to the `Ui`
 /// until a press in the graph, then zooms until the pointer leaves it. Ctrl or Cmd with the wheel
 /// zooms throughout.
 #[test]
 fn with_wheel_after_press_the_wheel_zooms_only_after_a_press_until_the_pointer_leaves() {
     let (mut h, _gate) = showing(fixture().write(), at(SHOWN), true);
-    h.state_mut().wheel_after_press = true;
+    h.state_mut().wheel = Wheel::ZoomsAfterPress;
     wait(&mut h);
     let p = plot(&h).center();
     h.state_mut().scroll_left = Vec2::ZERO;
@@ -215,6 +215,32 @@ fn with_wheel_after_press_the_wheel_zooms_only_after_a_press_until_the_pointer_l
     );
 }
 
+/// With `Wheel::Scrolls`, the wheel over the plot is the `Ui`'s, after a press too. With Ctrl or Cmd it
+/// zooms and with Shift it moves along, and over a value scale it zooms that.
+#[test]
+fn a_wheel_that_scrolls_is_left_to_the_ui_over_the_plot_alone() {
+    let (mut h, _gate) = showing(fixture().write(), at(SHOWN), true);
+    h.state_mut().wheel = Wheel::Scrolls;
+    wait(&mut h);
+    let s = scale(&h);
+    wheel(&mut h, s.center(), vec2(0.0, 40.0), Modifiers::NONE);
+    assert!(matches!(h.state().state.y, Y::Fixed { .. }));
+    assert_eq!(h.state().scroll_left, Vec2::ZERO);
+    let p = plot(&h).center();
+    button(&mut h, p, true);
+    button(&mut h, p, false);
+    h.state_mut().scroll_left = Vec2::ZERO;
+    wheel(&mut h, p, vec2(0.0, 40.0), Modifiers::NONE);
+    assert_eq!(h.state().state.window, Window::At(SHOWN));
+    assert!(close(f64::from(h.state().scroll_left.y), 40.0, 1e-3));
+    wheel(&mut h, p, vec2(40.0, 0.0), Modifiers::NONE);
+    let moved = window(&h);
+    assert!(moved.start < SHOWN.start && moved.end - moved.start == SHOWN.end - SHOWN.start);
+    wheel(&mut h, p, vec2(0.0, 40.0), Modifiers::COMMAND);
+    let zoomed = window(&h);
+    assert!(zoomed.end - zoomed.start < SHOWN.end - SHOWN.start);
+}
+
 /// Over a trace's value scale, the wheel zooms its values about the value under the pointer, as
 /// Ctrl or Cmd with it does, with no press first; time stays where it was, and nothing is left for
 /// a scroll area around the graph. `Graph::shown` gives where the scale lay.
@@ -240,12 +266,12 @@ fn the_wheel_over_a_scale_zooms_its_values_about_the_pointer() {
     assert_eq!(h.state().scroll_left, Vec2::ZERO);
 }
 
-/// With `wheel_after_press`, the wheel over a scale is left to the `Ui` until a press in the
+/// With `Wheel::ZoomsAfterPress`, the wheel over a scale is left to the `Ui` until a press in the
 /// graph, as over the plot, and then zooms the scale's values.
 #[test]
 fn with_wheel_after_press_the_wheel_over_a_scale_waits_for_a_press_too() {
     let (mut h, _gate) = showing(fixture().write(), at(SHOWN), true);
-    h.state_mut().wheel_after_press = true;
+    h.state_mut().wheel = Wheel::ZoomsAfterPress;
     wait(&mut h);
     let s = scale(&h);
     wheel(&mut h, s.center(), vec2(0.0, 40.0), Modifiers::NONE);
@@ -574,7 +600,7 @@ mod tracks {
         decode: Decode,
         decoded: DecodeState,
         lanes: Vec<usize>,
-        wheel_after_press: bool,
+        wheel: Wheel,
         cursors: crate::Cursors,
         /// The graph's rect, its plot's span across it, and the decoders' rows in it, as the last
         /// frame drew them.
@@ -586,7 +612,7 @@ mod tracks {
 
     /// SWCLK and SWDIO of tickwave's SWD capture over `window`, with SWD and ADIv5 open
     /// among them, drawn once the decode has drawn them.
-    fn tracked(window: Window, wheel_after_press: bool) -> Harness<'static, Tracked> {
+    fn tracked(window: Window, wheel: Wheel) -> Harness<'static, Tracked> {
         let ctx = egui::Context::default();
         let viewer = Viewer::open(&ctx, &crate::tests::decode::fixture()).unwrap();
         let lanes = viewer.recording(|r| ["SWCLK", "SWDIO"].map(|c| r.channel(c).unwrap()));
@@ -597,9 +623,7 @@ mod tracks {
                     let palette = palette();
                     let mut graph = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
                         .cursors(&mut v.cursors);
-                    if v.wheel_after_press {
-                        graph = graph.wheel_after_press(true);
-                    }
+                    graph = graph.wheel(v.wheel);
                     let r = ui.add((graph.lanes(&v.lanes)).decoded(&v.decode, &mut v.decoded));
                     v.scroll_left += ui.input(|i| i.smooth_scroll_delta);
                     if let Some(s) = Graph::shown(&r) {
@@ -616,7 +640,7 @@ mod tracks {
                     decode: decoding(&ctx, SWD),
                     decoded: crate::tests::decode::opened(SWD),
                     lanes: lanes.into(),
-                    wheel_after_press,
+                    wheel,
                     cursors: crate::Cursors::default(),
                     graph: Rect::NOTHING,
                     plot: 0.0..0.0,
@@ -659,7 +683,7 @@ mod tracks {
     #[test]
     fn the_wheel_over_the_tracks_moves_time_as_over_the_plot() {
         const WINDOW: Range<i64> = 300_000_000..400_000_000;
-        let mut h = tracked(Window::At(WINDOW), false);
+        let mut h = tracked(Window::At(WINDOW), Wheel::Zooms);
         let plot = h.state().plot.clone();
         let p = on_tracks(&h, plot.start + (plot.end - plot.start) * 0.25);
         let per = |w: &Range<i64>| width(w) / f64::from(plot.end - plot.start);
@@ -703,12 +727,12 @@ mod tracks {
         assert!(close(f64::from(h.state().scroll_left.y), 40.0, 1e-3));
     }
 
-    /// With `wheel_after_press`, the wheel over the tracks is left to the `Ui` until a press, and a
+    /// With `Wheel::ZoomsAfterPress`, the wheel over the tracks is left to the `Ui` until a press, and a
     /// press on the tracks counts as one in the graph; then it zooms until the pointer leaves.
     #[test]
     fn with_wheel_after_press_a_press_on_the_tracks_lets_the_wheel_zoom_there() {
         const WINDOW: Range<i64> = 300_000_000..400_000_000;
-        let mut h = tracked(Window::At(WINDOW), true);
+        let mut h = tracked(Window::At(WINDOW), Wheel::ZoomsAfterPress);
         let plot = h.state().plot.clone();
         let p = on_tracks(&h, (plot.start + plot.end) / 2.0);
         wheel(&mut h, p, vec2(0.0, 40.0), Modifiers::NONE);
@@ -782,7 +806,7 @@ mod tracks {
     #[test]
     fn enter_selects_the_topmost_decoded_item_under_cursor_a() {
         let (all, a) = an_item();
-        let mut h = tracked(Window::At(a - 50_000..a + 50_000), false);
+        let mut h = tracked(Window::At(a - 50_000..a + 50_000), Wheel::Zooms);
         h.state_mut().cursors.place_at(a);
         h.step();
         enter(&mut h, 3);
@@ -804,7 +828,7 @@ mod tracks {
     #[test]
     fn enter_over_counted_items_zooms_in_and_then_selects() {
         let (all, a) = an_item();
-        let mut h = tracked(Window::Follow { span: i64::MAX }, false);
+        let mut h = tracked(Window::Follow { span: i64::MAX }, Wheel::Zooms);
         h.state_mut().cursors.place_at(a);
         h.step();
         let before = h.state().state.window.clone();
@@ -828,7 +852,7 @@ mod tracks {
     #[test]
     fn enter_with_no_item_under_cursor_a_says_so() {
         let (_, a) = an_item();
-        let mut h = tracked(Window::At(a - 50_000..a + 50_000), false);
+        let mut h = tracked(Window::At(a - 50_000..a + 50_000), Wheel::Zooms);
         h.state_mut().cursors.place_at(a - 200_000);
         h.step();
         enter(&mut h, 3);
