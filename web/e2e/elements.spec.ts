@@ -601,7 +601,7 @@ test("an inset's notes draw on with its sweep, not whole once it has passed them
 // The empty lane's words. identify-swd.tickwave with a sidecar whose one annotation lies on SWDIO
 // alone, from 376.7 to 377.1 ms of the 523.6 ms capture: shown SWCLK, no annotation falls on a
 // shown channel anywhere in the recording.
-const EMPTY_LANE = "No annotations on the channels shown";
+const EMPTY_LANE = "No notes on the channels shown";
 const ON_SWDIO = [
   'format = "tickwave-annotations/1"',
   'recording = "identify-swd.tickwave"',

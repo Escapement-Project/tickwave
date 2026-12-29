@@ -280,7 +280,7 @@ fn spans_draw_as_brackets_and_points_as_ticks_on_the_channels_shown() {
 /// them, or where something does.
 #[test]
 fn the_lane_says_the_hosts_words_where_nothing_lies_on_the_channels_shown() {
-    let words = "No annotations on the channels shown";
+    let words = "No notes on the channels shown";
     let on_dio1 = r#"
 [[annotation]]
 id = "on-dio1"
@@ -378,7 +378,7 @@ fn a_count_of_notes_is_never_cut_off() {
 /// lane says none of the host's words.
 #[test]
 fn the_lane_says_nothing_before_an_answer_says_it_has_nothing() {
-    let words = "No annotations on the channels shown";
+    let words = "No notes on the channels shown";
     let state = ViewState {
         window: Window::At(4 * SECOND..6 * SECOND),
         ..ViewState::default()

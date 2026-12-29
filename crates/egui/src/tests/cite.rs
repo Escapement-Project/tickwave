@@ -815,7 +815,7 @@ fn a_cited_summary_that_does_not_hold_its_anchor_is_missing() {
 /// without it, though no marker lies on the channels shown. Dropped from the sidecar, the words.
 #[test]
 fn a_cited_note_on_a_channel_shown_keeps_the_hosts_words_away_from_every_window() {
-    let words = "No annotations on the channels shown";
+    let words = "No notes on the channels shown";
     let swd = fixture("identify-swd.tickwave");
     let with = decoded(&swd, TABLES, SPACING);
     let cited = cited(&swd);

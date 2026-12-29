@@ -99,7 +99,7 @@ const HTML = `
 
 
 /** What a kept annotation lane says once its annotations are in and none falls on a shown channel. */
-const EMPTY_LANE = "No annotations on the channels shown";
+const EMPTY_LANE = "No notes on the channels shown";
 
 /** What the plot says as the keyboard brings the focus to it, until a key is pressed there: the
  * keys its label names. */

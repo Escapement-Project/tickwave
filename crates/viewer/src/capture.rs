@@ -269,7 +269,7 @@ fn scroll_rows(ui: &egui::Ui, shown: &Shown) {
 }
 
 /// The lane's words where no annotation lies on a channel shown: the web's `EMPTY_LANE`.
-const EMPTY_LANE: &str = "No annotations on the channels shown";
+const EMPTY_LANE: &str = "No notes on the channels shown";
 
 impl Capture {
     /// The recording at `path`, with the sidecar `annotations` or the one beside it; or why it
