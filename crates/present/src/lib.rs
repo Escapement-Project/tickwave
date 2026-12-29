@@ -22,6 +22,7 @@
 //! - `selected`: the side panel's Selected tab, as text.
 //! - `find`: items by what a reader types, in the order their words stand along a row.
 //! - `rows`: which rows a view has, its decoders' folded or not.
+//! - `one_row`: analog channels joined in one row and taken apart.
 //! - `cells`: what a card reads an item by, each value at its stretch of time.
 //! - `moment`: what the other decoders found while an item lasted.
 //! - `levels`: the two levels an analog channel's rises and falls are timed between.
@@ -49,6 +50,7 @@ pub mod keep;
 mod layout;
 pub mod levels;
 pub mod moment;
+pub mod one_row;
 pub mod pairs;
 pub mod pass;
 pub mod persistence;
