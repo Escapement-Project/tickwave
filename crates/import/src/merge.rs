@@ -21,7 +21,7 @@ use escapement_tickwave_format::annotations::roles::DASH_AT_MOST;
 use escapement_tickwave_format::annotations::{
     self, Annotation, Carried, ExactTicks, Included, LinesOf,
 };
-use escapement_tickwave_format::decode::BlockRef;
+use escapement_tickwave_format::decode::{BlockRef, DecodeError};
 use escapement_tickwave_format::encode::{
     Bundle, CopiedBlock, CopiedBlocks, EncodeError, Options, encode_to,
 };
@@ -258,6 +258,12 @@ pub enum Error {
     /// The progress's stop flag was set (`Progress::stop`).
     #[error("the merge was stopped")]
     Stopped,
+}
+
+impl From<DecodeError> for Error {
+    fn from(e: DecodeError) -> Self {
+        Self::Read(e.into())
+    }
 }
 
 impl Error {

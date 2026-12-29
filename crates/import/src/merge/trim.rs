@@ -14,7 +14,7 @@ use std::ops::Range;
 
 use escapement_tickwave_format::annotations::{self, Analysis, Citation, Included, exact_ticks};
 use escapement_tickwave_format::bundle::{Tail, bundled_tail};
-use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
+use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::{ContentId, Header};
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{bundled_head, generator_file_name};
@@ -484,18 +484,12 @@ pub(super) fn bundle(
 ) -> Result<(), Error> {
     let io = |e| Error::Io("the new recording".into(), e);
     let size = file.seek(SeekFrom::End(0)).map_err(io)?;
-    let from = size.saturating_sub(FIRST_READ as u64);
-    let footer = match Footer::parse(&read(file, from, size - from)?, size) {
-        Err(DecodeError::NeedFrom(at)) => Footer::parse(&read(file, at, size - at)?, size),
-        footer => footer,
-    };
-    let footer = footer.map_err(crate::recording::Error::from)?;
+    let footer = Footer::read(size, |at, length| read(file, at, length))?;
     let trailer = &footer.trailer;
-    let record = read(file, trailer.footer_offset, u64::from(trailer.footer_len))?;
+    let record = read(file, trailer.footer_offset, trailer.footer_len)?;
     let tail = bundled_tail(&record, &footer, files, level, |at, length| {
-        read(file, at, u64::from(length)).map_err(|e| DecodeError::Corrupt(e.to_string()))
-    });
-    let tail = tail.map_err(crate::recording::Error::from)?;
+        read(file, at, length)
+    })?;
     let Tail::Append { keep, tail } = tail else {
         unreachable!("a file with no annotations has no parts among its data");
     };
@@ -504,7 +498,7 @@ pub(super) fn bundle(
     file.write_all(&tail).map_err(io)
 }
 
-fn read(file: &mut impl Output, at: u64, length: u64) -> Result<Vec<u8>, Error> {
+fn read(file: &mut impl Output, at: u64, length: u32) -> Result<Vec<u8>, Error> {
     let mut bytes = vec![0; length as usize];
     let sought = file.seek(SeekFrom::Start(at));
     let read = sought.and_then(|_| file.read_exact(&mut bytes));

@@ -1,4 +1,6 @@
-use escapement_tickwave_format::decode::{BlockChannel, DecodeError, Footer, Index, from_memory};
+use escapement_tickwave_format::decode::{
+    BlockChannel, DecodeError, FIRST_READ, Footer, Index, from_memory,
+};
 use escapement_tickwave_format::encode::{EncodeError, Options, WriteError, encode};
 use escapement_tickwave_format::header::AnalogCoding;
 use escapement_tickwave_format::model::{
@@ -390,6 +392,31 @@ fn verify_catches_a_missing_edge_and_a_changed_sample() {
     changed[8] = 0.0; // was -0.0: equal as floats, different bits
     let err = verify(&file[..], recording(EDGES_A.to_vec(), changed)).unwrap_err();
     assert!(matches!(err, VerifyError::Mismatch(_)), "{err}");
+}
+
+/// The footer is read from the file's end in one go, or in two where it is longer than that: what
+/// `fetch` can't give comes back as it says it.
+#[test]
+fn a_footer_is_read_in_two_goes_at_most() {
+    for (name, goes) in [("V".to_owned(), 1), ("V".repeat(FIRST_READ), 2)] {
+        let mut recording = recording(EDGES_A.to_vec(), values());
+        recording.channels[2].name = name;
+        let file = encode(recording, &Options::default()).unwrap();
+        let mut fetch = from_memory(&file);
+        let (mut fetched, len) = (Vec::new(), file.len() as u64);
+        let footer = Footer::read(len, |at, n| {
+            fetched.push(at);
+            fetch(at, n)
+        });
+        let footer = footer.unwrap();
+        assert_eq!(footer.header, Footer::parse_file(&file).unwrap().header);
+        assert_eq!(fetched.len(), goes);
+        let first = len.saturating_sub(FIRST_READ as u64);
+        assert_eq!(fetched[0], first);
+        assert_eq!(fetched[goes - 1], first.min(footer.trailer.footer_offset));
+    }
+    let refused = Footer::read(1 << 20, |_, _| Err(DecodeError::Corrupt("gone".into())));
+    assert!(matches!(refused, Err(DecodeError::Corrupt(why)) if why == "gone"));
 }
 
 #[test]

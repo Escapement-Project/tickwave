@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use escapement_tickwave_egui::view::{Bytes, Error};
 use escapement_tickwave_files::{Original, Staged, same_file};
 use escapement_tickwave_format::bundle::{Tail, bundled_tail};
-use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
+use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::ContentId;
 use escapement_tickwave_format::record::MAX_BUNDLE;
 use escapement_tickwave_format::recut::Recutter;
@@ -196,16 +196,7 @@ pub fn files(
 
 /// The footer of the recording `bytes` hold, read from its end.
 pub fn footer(bytes: &dyn Bytes) -> Result<Footer, Error> {
-    let size = bytes.size()?;
-    let mut from = size.saturating_sub(FIRST_READ as u64);
-    loop {
-        let count = u32::try_from(size - from).map_err(io::Error::other)?;
-        match Footer::parse(&read(bytes, from, count)?, size) {
-            Ok(footer) => return Ok(footer),
-            Err(DecodeError::NeedFrom(at)) if at < from => from = at,
-            Err(error) => return Err(error.into()),
-        }
-    }
+    Footer::read(bytes.size()?, |offset, len| read(bytes, offset, len))
 }
 
 fn read(from: &dyn Bytes, offset: u64, length: u32) -> Result<Vec<u8>, Error> {

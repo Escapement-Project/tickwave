@@ -10,7 +10,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use escapement_tickwave_files::Staged;
-use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
+use escapement_tickwave_format::decode::{DecodeError, Footer};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::recut::{RecutError, Recutter};
 use escapement_tickwave_format::repair::{RepairError, Repairer};
@@ -317,20 +317,17 @@ fn recut_instead(e: &RepairError) -> Option<String> {
     })
 }
 
+fn fetch(file: &mut (impl Read + Seek), at: u64, len: u32) -> Result<Vec<u8>, Failed> {
+    let mut bytes = vec![0; len as usize];
+    file.seek(SeekFrom::Start(at))?;
+    file.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// The footer of the recording `file` holds, read from its end.
 fn footer_of(file: &mut (impl Read + Seek)) -> io::Result<Footer> {
     let len = file.seek(SeekFrom::End(0))?;
-    let mut from = len.saturating_sub(FIRST_READ as u64);
-    loop {
-        file.seek(SeekFrom::Start(from))?;
-        let mut tail = Vec::new();
-        file.read_to_end(&mut tail)?;
-        match Footer::parse(&tail, len) {
-            Ok(footer) => return Ok(footer),
-            Err(DecodeError::NeedFrom(at)) if at < from => from = at,
-            Err(e) => return Err(io::Error::new(io::ErrorKind::InvalidData, e.to_string())),
-        }
-    }
+    Footer::read(len, |at, len| fetch(file, at, len)).map_err(|Failed(e)| e)
 }
 
 fn staged(path: &Path) -> io::Result<Staged> {
@@ -464,12 +461,7 @@ fn write_generated(copy: &mut fs::File, output: &Path) -> Result<Vec<Generated>,
     let mut files: Vec<Writing> = Vec::new();
     footer
         .each_generated_line(
-            |offset, len| -> Result<Vec<u8>, Failed> {
-                let mut bytes = vec![0; len as usize];
-                copy.seek(SeekFrom::Start(offset))?;
-                copy.read_exact(&mut bytes)?;
-                Ok(bytes)
-            },
+            |offset, len| fetch(copy, offset, len),
             |source, line| {
                 let g = match files.iter().position(|g| g.source == source) {
                     Some(g) => g,

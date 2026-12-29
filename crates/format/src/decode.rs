@@ -1280,6 +1280,24 @@ impl Footer {
         Self::parse(file, file.len() as u64)
     }
 
+    /// The footer of a finished file `len` bytes long, read through `fetch`, which gives as many bytes
+    /// from an offset: the last [`FIRST_READ`] of them, then all from where the footer starts if that
+    /// is before those.
+    pub fn read<E: From<DecodeError>>(
+        len: u64,
+        mut fetch: impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
+    ) -> Result<Self, E> {
+        let mut from = len.saturating_sub(FIRST_READ as u64);
+        loop {
+            // It fits: `parse` lets a footer be `MAX_FOOTER` long at most.
+            let tail = fetch(from, (len - from) as u32)?;
+            match Self::parse(&tail, len) {
+                Err(DecodeError::NeedFrom(at)) if at < from => from = at,
+                read => return Ok(read?),
+            }
+        }
+    }
+
     /// Parses the footer from the file's last bytes, `tail`, of a file `file_len` long.
     /// `NeedFrom` says where the footer starts when `tail` holds less of it. The strips are not
     /// decoded until asked for, so no zstd decoder runs here.
