@@ -419,7 +419,8 @@ fn closing_goes_the_windows_own_way() {
 #[test]
 fn every_key_is_listed_by_place() {
     let ctx = desktop_context();
-    let mut app = showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
+    let dir = copies(&[("identify-swd.tickwave", "identify-swd.tickwave")]);
+    let mut app = showing(&ctx, &dir.path().join("identify-swd.tickwave"));
     let f1 = || vec![tapped(Key::F1, Modifiers::NONE)];
     let nodes = after(&mut app, &ctx, WIDE, vec![]);
     let plot = find(&nodes, "Plot.").rect;

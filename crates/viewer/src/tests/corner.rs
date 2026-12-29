@@ -10,7 +10,8 @@ use super::*;
 #[test]
 fn tab_comes_to_the_name_before_the_graph() {
     let ctx = desktop_context();
-    let recording = crate::testing::fixture("identify-swd.tickwave");
+    let dir = copies(&[("identify-swd.tickwave", "identify-swd.tickwave")]);
+    let recording = dir.path().join("identify-swd.tickwave");
     let mut app = super::adding::showing(&ctx, &recording);
     let mut stops: Vec<String> = Vec::new();
     while stops.last().is_none_or(|l| !l.starts_with("Plot.")) {

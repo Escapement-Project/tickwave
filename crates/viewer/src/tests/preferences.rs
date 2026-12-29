@@ -49,7 +49,8 @@ fn wheel(by: egui::Vec2) -> Vec<Vec<Event>> {
 #[test]
 fn the_settings_open_over_the_recording_and_shut() {
     let ctx = desktop_context();
-    let mut app = showing(&ctx, &fixture("identify-swd.tickwave"));
+    let dir = copies(&[("identify-swd.tickwave", "identify-swd.tickwave")]);
+    let mut app = showing(&ctx, &dir.path().join("identify-swd.tickwave"));
     let before = after(&mut app, &ctx, WIDE, vec![vec![]]);
     let plot = find(&before, "Plot.").rect;
     after(&mut app, &ctx, WIDE, clicked(plot.center()));
