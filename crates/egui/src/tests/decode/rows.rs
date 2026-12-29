@@ -13,6 +13,8 @@ use egui_kittest::kittest::NodeT;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_view::format::annotations::Included;
 
+mod menu;
+
 /// A host of four digital channels that keeps their order, as tickwave's viewer does.
 struct Arranged {
     viewer: Viewer,

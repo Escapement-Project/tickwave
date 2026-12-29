@@ -3,6 +3,7 @@
 
 mod body;
 mod channel;
+mod decoder;
 mod decoding;
 mod editing;
 mod expected;

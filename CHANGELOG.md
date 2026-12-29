@@ -532,6 +532,11 @@ With many rows, keep a channel or a decoder at the top in the native viewer, and
 scroll the others. That's at its name, with Move up and Move down. For Rust hosts, `Graph::kept` keeps rows and
 `Shown::place_of` says where one can go. What `Shown::rows` and `Shown::row_of` give is a `RowAt` now.
 
+A right click on a decoder in the native viewer has its settings, its wires and rows, its list, its place
+and Take it off. It opens on the decoder's name, or on its row where nothing is decoded, and the Menu key and
+Shift+F10 open it at the name. For Rust hosts, `DecodeState::take_row_menu` says that one was asked for, and
+`Decode::decoder_row` has its entries.
+
 For Rust hosts, `Graph::name_buttons` makes the names of a graph's rows buttons, and `ChannelSheet` is a sheet
 to drop down there, with the channel drawn small and what can be done with its row.
 

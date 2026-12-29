@@ -3,6 +3,7 @@ mod annotating;
 mod beside;
 pub mod body;
 mod channel;
+mod decoder;
 mod decoding;
 mod folding;
 mod followed;

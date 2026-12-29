@@ -12,7 +12,9 @@ use escapement_tickwave_decode::recipe::{Analysis, Input, Recipe};
 use escapement_tickwave_egui::controls::menu_item;
 use escapement_tickwave_egui::view::format::annotations::Citation;
 use escapement_tickwave_egui::view::format::annotations::persistence::Anchor;
-use escapement_tickwave_egui::{Expected, Graph, SelectedItem, ShapeChange, Shown, Window};
+use escapement_tickwave_egui::{
+    Expected, Graph, RowMenu, SelectedItem, ShapeChange, Shown, Window,
+};
 
 use super::off::UNSAVED;
 use super::writing::About;
@@ -63,13 +65,21 @@ pub struct ToBrowser {
     pub without: Option<&'static str>,
 }
 
-/// A menu asked for: where, and on what. `row` is the row's under it: its channel, an overlaid
-/// one's in its order, or none. `tick` is the pointer's, where it was on the plot.
+/// The row a menu is of: a channel's, an overlaid one's by its first, or a decoder's by its
+/// analysis's id.
+#[derive(Clone, Debug)]
+enum Row {
+    Channel(usize),
+    Decoder(String),
+}
+
+/// A menu asked for: where, and on what, over the row under it. `tick` is the pointer's, where it
+/// was on the plot.
 #[derive(Clone, Debug)]
 struct Asked {
     at: Pos2,
     on: Option<On>,
-    row: Vec<usize>,
+    row: Option<Row>,
     tick: Option<i64>,
 }
 
@@ -104,7 +114,7 @@ impl RightClick {
         self.asked = Some(Asked {
             at,
             on,
-            row: Vec::new(),
+            row: None,
             tick: None,
         });
     }
@@ -114,7 +124,7 @@ impl RightClick {
         self.asked = Some(Asked {
             at,
             on: None,
-            row: vec![channel],
+            row: Some(Row::Channel(channel)),
             tick: None,
         });
     }
@@ -123,12 +133,26 @@ impl RightClick {
 impl Capture {
     /// Asks for the menu of what this frame's right click was on in the rows that
     /// `response` is of: the decoded item, else the note, else the stretch from
-    /// A to B, else the row.
+    /// A to B, else the row; or the menu's key at a decoder's name.
     pub(super) fn right_clicked(&mut self, response: &egui::Response) {
-        let item = (self.decoding.decode.as_mut()).and_then(|(_, state)| state.take_menu());
+        let decoded = self.decoding.decode.as_mut();
+        let (item, decoder) = decoded.map_or((None, None), |(_, state)| {
+            (state.take_menu(), state.take_row_menu())
+        });
         if let Some(menu) = item {
             self.right_click
                 .ask(menu.at, On::Item(menu.item, menu.error));
+            return;
+        }
+        if let Some(RowMenu { at, id, .. }) = decoder {
+            let shown = Graph::shown(response);
+            let on = shown.and_then(|shown| self.stretch_under(&shown, at));
+            self.right_click.asked = Some(Asked {
+                at,
+                on: on.map(On::Stretch),
+                row: Some(Row::Decoder(id)),
+                tick: None,
+            });
             return;
         }
         let (Some(shown), Some(at)) = (
@@ -145,8 +169,9 @@ impl Capture {
                 .map(On::Stretch),
         };
         let tick = tick_under(&shown, at).map(|tick| tick.round() as i64);
-        let row = shown.menu_row.unwrap_or_default();
-        if on.is_some() || !row.is_empty() {
+        let row = shown.menu_row.and_then(|of| of.first().copied());
+        let row = row.map(Row::Channel);
+        if on.is_some() || row.is_some() {
             self.right_click.asked = Some(Asked { at, on, row, tick });
         }
     }
@@ -217,11 +242,13 @@ impl Capture {
                 Some(On::LeftOut) => self.left_out_items(ui),
                 None => {}
             }
-            if of.on.is_some() && !of.row.is_empty() {
+            if of.on.is_some() && of.row.is_some() {
                 ui.separator();
             }
-            if let Some(&channel) = of.row.first() {
-                self.row_items(ui, channel, of.tick);
+            match &of.row {
+                Some(Row::Channel(channel)) => self.row_items(ui, *channel, of.tick),
+                Some(Row::Decoder(id)) => self.decoder_items(ui, id),
+                None => {}
             }
         });
         let focused = ctx.memory(egui::Memory::focused);

@@ -224,8 +224,9 @@ F1, and the app lists every key it has.
 | a note, over the plot or in the list of notes | Edit…, Copy its id, Move up in the file, Move down in the file, Copy for a page, Lay every … over the others |
 | what's from A to B | Zoom to it, Note this…, Save A to B as a recording…, Copy for a page, Open in the browser |
 | a channel, on its row or its name | Move up, Move down, Keep it at the top and Hide it, for an analog one Fit its values to the window, and for a digital one A row of how long each pulse lasts and Lay every … over the others. That's what its name opens too. A capture you haven't saved yet has more, such as Rename… |
+| a decoder, on its name or on its row where nothing is decoded | Settings…, Show its wires and rows, List what it found, Move up, Move down, Keep it at the top and Take it off, which takes off every decoder that reads it too |
 
-In the lists, the Menu key and Shift+F10 open it too.
+In the lists and at a decoder's name, the Menu key and Shift+F10 open it too.
 
 - **Lay every rise of SCL over the others** opens [a persistence view](#setting-up-a-persistence-view)
   of the edge nearest the pointer, and has a small picture of it. On something decoded it's every one of

@@ -11,7 +11,7 @@ use escapement_tickwave_egui::{
 
 use super::Capture;
 use super::right_click::heading;
-use crate::row::offered;
+use crate::row::of_a_row;
 
 #[derive(Default)]
 pub(super) struct AtNames {
@@ -135,11 +135,8 @@ impl Capture {
         for entry in row.is.entries().into_iter().flatten() {
             match entry.way {
                 Some(RowWay::Lay) => self.lay_entry(ui, &row.edge),
-                way => {
-                    let words = Button::new(&*entry.words);
-                    if offered(ui, words, way.is_some(), entry.off.or(entry.says))
-                        && let Some(way) = way
-                    {
+                _ => {
+                    if let Some(way) = of_a_row(ui, &entry) {
                         self.do_to_row(&row, way);
                     }
                 }

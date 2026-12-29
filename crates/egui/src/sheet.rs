@@ -11,7 +11,6 @@ use egui::{
 };
 
 use crate::Palette;
-use crate::graph::{Place, Placing};
 use crate::icons::{self, Mark};
 use crate::keys::Press;
 use crate::modal::words_font;
@@ -574,20 +573,6 @@ fn reached(ui: &Ui) {
 fn laid(ui: &Ui, words: &str, font: FontId, room: f32) -> Arc<Galley> {
     let words = WidgetText::from(RichText::new(words).font(font));
     words.into_galley(ui, Some(TextWrapMode::Wrap), room, TextStyle::Body)
-}
-
-/// Lays out what can be done with the rows at `place` among the others (`Shown::place_of`), and what of
-/// it was pressed. The sheet stays open, for more than one step.
-pub fn places(ui: &mut Ui, p: &Palette, place: &Place) -> Option<Placing> {
-    let marks = [Mark::Up, Mark::Lower, Mark::Pin];
-    let mut asked = None;
-    for ((words, way), mark) in place.ways().into_iter().zip(marks) {
-        let entry = Entry::new(mark, words).waits(way.is_none()).stays();
-        if entry.show(ui, p) {
-            asked = way;
-        }
-    }
-    asked
 }
 
 /// Lays out entries that belong together, under a line.

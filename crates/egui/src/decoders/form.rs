@@ -15,11 +15,11 @@ use escapement_tickwave_present::decoding::{Change, held, named};
 use super::fields::{self, Did, Wire};
 use super::list::Taken;
 use super::{Configured, Kept, Stack, cited, cited_id, quiet, read_by};
-use crate::graph::{Place, Placing};
-use crate::icons::Mark;
+use crate::channel_sheet::{RowWay, asked};
+use crate::decoder_row::lasts;
+use crate::graph::Placing;
 use crate::palette::Palette;
 use crate::pictures::Pictures;
-use crate::sheet::{self, Entry};
 use crate::viewer::Viewer;
 use crate::{controls, modal};
 
@@ -246,7 +246,11 @@ impl Form {
             self.takes |= did.takes;
         }
         match there {
-            Some(a) => row(ui, p, a, stack.place_of(a)),
+            Some(a) => match asked(ui, p, lasts(a.label, stack.place_of(a))) {
+                Some(RowWay::TakeOut) => Act::Remove,
+                Some(RowWay::Place(placing)) => Act::Place(placing),
+                _ => Act::Keep,
+            },
             None => self.puts(ui, p, (ready, did.entered)),
         }
     }
@@ -793,17 +797,4 @@ fn more(
             });
         }
     });
-}
-
-/// What is done with the rows of `a`, which stand at `place` among the others.
-fn row(ui: &mut Ui, p: &Palette, a: &Configured<'_>, place: Option<&Place>) -> Act {
-    let says = format!("Take off {}, and every decoder that reads it", a.label);
-    let off = Entry::new(Mark::Bin, "Take it off").says(Some(&says));
-    sheet::group(ui, p, |ui| {
-        let placing = place.and_then(|place| sheet::places(ui, p, place));
-        match off.show(ui, p) {
-            true => Act::Remove,
-            false => placing.map_or(Act::Keep, Act::Place),
-        }
-    })
 }

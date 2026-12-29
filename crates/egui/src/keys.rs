@@ -411,6 +411,7 @@ pub static KEYS: Table = Table(&[
     ),
     keys(DRAG, ESCAPE, "put back what you're dragging"),
     keys(NAME, ENTER, "open its settings"),
+    keys(NAME, ITS_MENU, "open its menu"),
     keys(
         VIEW,
         &[Press::Typed('/')],

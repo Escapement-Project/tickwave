@@ -10,6 +10,7 @@ mod chosen;
 mod errors;
 mod expected;
 mod lays;
+mod menu;
 mod rows;
 mod seek;
 mod sheet;
@@ -66,6 +67,7 @@ pub(crate) use escapement_tickwave_present::decoding::{
 };
 pub use expected::Expected;
 pub(crate) use expected::Fault;
+pub use menu::RowMenu;
 pub(crate) use rows::lead_in;
 pub use sheet::Settings;
 
@@ -1161,6 +1163,10 @@ pub struct DecodeState {
     framing: Option<Range<i64>>,
     /// The menu the reader asked for on a decoded item this frame (`take_menu`).
     menu: Option<ItemMenu>,
+    /// That of a decoder's row (`take_row_menu`).
+    row_menu: Option<RowMenu>,
+    /// The decoder whose settings are to open at its name (`set_up`).
+    set_up: Option<String>,
     /// The reader went to an item on the tracks since `take_picked` last told.
     picked: bool,
     /// A column a click on a crowded track asked to zoom in on, while it does.
@@ -1538,7 +1544,7 @@ impl Widget for DecodedGraph<'_> {
         } = self;
         // One asked for in a pass drawn again stands until the host has had a frame to take it.
         if ui.ctx().current_pass_index() == 0 {
-            state.menu = None;
+            (state.menu, state.row_menu) = (None, None);
         }
         if state.decoders.pass != ui.ctx().cumulative_pass_nr() {
             let (viewer, palette) = graph.borrows();
@@ -1663,8 +1669,8 @@ fn tracked(
             facts: &facts,
             names,
         };
-        let doing = (&mut state.open, &mut state.decoders, &mut state.wrong);
-        rows::names(ui, palette, &of, &laid, &shown.window, naming, doing);
+        let at = (&shown.window, menu::pressed_at(&response));
+        rows::names(ui, palette, &of, &laid, at, naming, state);
         // A row sets the pointer's shape for what lies under a cursor's line.
         if shown.on_cursor {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
@@ -1766,7 +1772,7 @@ fn listing(
                 names,
             };
             let mut now = rows::listed(&of, shows, (&state.open, all));
-            now.run = g.run;
+            (now.run, now.all) = (g.run, all);
             if !g.rebinding {
                 state.errors.take_in(r, g.run);
             }
@@ -2314,8 +2320,8 @@ fn decoder_rows(
 }
 
 /// What the reader did over the rows of analysis `k`, in `t`, with `window` shown: an item clicked
-/// is selected, a double click on one zooms to it, a right click has its menu, and a click on a
-/// column that counts items zooms in on it.
+/// is selected, a double click on one zooms to it, a right click has its menu, or the row's where
+/// there is none, and a click on a column that counts items zooms in on it.
 fn pressed(
     ui: &Ui,
     r: &Running,
@@ -2344,6 +2350,9 @@ fn pressed(
                 let error = error.and_then(|of| Expected::named(r, &of));
                 Some(ItemMenu { at, item, error })
             });
+    } else if let Some(at) = menu::pressed_at(t) {
+        let id = r.host.name(lane.id).to_owned();
+        state.row_menu = Some(RowMenu { at, id });
     }
     // A double click zooms to the item it selected, as Zoom to it does.
     if let Some((_, item)) = Track::double_clicked(t).and_then(held) {

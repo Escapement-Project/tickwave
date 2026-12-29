@@ -159,7 +159,7 @@ impl Decode {
     }
 
     /// Has the decode make `change`; why it was refused is in `Inner::refused`.
-    fn make(&self, state: &mut DecodeState, change: Change) {
+    pub(super) fn make(&self, state: &mut DecodeState, change: Change) {
         let mut g = self.lock();
         let Inner {
             phase: Phase::Running(r),
