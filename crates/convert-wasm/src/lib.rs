@@ -244,7 +244,7 @@ pub fn derive(request: &str) -> Result<String, JsError> {
     let channels: Vec<Offered<'_>> = (channels.iter())
         .map(|(name, unit)| (name.as_str(), unit.as_deref()))
         .collect();
-    let derived = derive::resolve(&channels, &derived).map_err(js)?;
+    let derived = derive::resolve(&channels, &[], &derived).map_err(js)?;
     let units: Vec<&str> = derived.iter().map(|d| d.unit.as_str()).collect();
     serde_json::to_string(&units).map_err(js)
 }
@@ -557,6 +557,47 @@ pub fn trim(request: &str) -> Result<MergedFile, JsError> {
         report: serde_json::to_string(&report).map_err(js)?,
         file: out.into_inner(),
     })
+}
+
+#[derive(Deserialize)]
+struct WorkedRequest {
+    file: FileRef,
+    /// The new recording's file name.
+    name: String,
+    /// The sidecar shown with the recording, name to text, in the place of the one it bundles.
+    #[serde(default)]
+    annotations: Option<std::collections::BTreeMap<String, String>>,
+    add: Vec<Derive>,
+    remove: Vec<String>,
+    alone: bool,
+}
+
+/// Writes a recording again with channels worked out from its own added, or some of those taken out
+/// (`merge::worked`). `request` is `{file, name, annotations, add, remove, alone}`, as JSON, `add` as
+/// `convert` takes `derived`.
+#[wasm_bindgen]
+pub fn worked(request: &str) -> Result<Vec<u8>, JsError> {
+    use escapement_tickwave_import::merge::Input;
+    use escapement_tickwave_import::merge::worked::{Change, worked};
+    hook();
+    let r: WorkedRequest = serde_json::from_str(request).map_err(js)?;
+    let mut input = Input::read(r.file.input(), r.file.name.clone()).map_err(js)?;
+    if r.annotations.is_some() {
+        input.bundled = r.annotations;
+    }
+    // It comes to about what the recording is, as a merge does.
+    let mut out = Vec::new();
+    if !r.alone {
+        _ = out.try_reserve_exact(r.file.size as usize);
+    }
+    let change = Change {
+        add: r.add,
+        remove: r.remove,
+        alone: r.alone,
+    };
+    let mut out = std::io::Cursor::new(out);
+    worked(input, &change, &r.name, &Report, &mut out).map_err(js)?;
+    Ok(out.into_inner())
 }
 
 #[derive(Deserialize)]
