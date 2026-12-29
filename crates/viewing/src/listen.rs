@@ -1,18 +1,13 @@
 //! A viewer's end: it listens while it's open, and answers whoever asks.
 
-use std::fmt;
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use crate::answer::Reply;
-use crate::ends::{Door, Stream};
-use crate::places::{Places, Way};
+use crate::ends::{ASKERS, CantListen, Door, Places, Stream, Way};
 use crate::wire;
-
-/// The most askers answered at once. One more waits its turn.
-pub const ASKERS: usize = 4;
 
 /// A viewer listening for a question, or for a recording to open
 /// ([`open::listen`](crate::open::listen)). Dropped, it stops, and its socket goes.
@@ -20,18 +15,6 @@ pub struct Listener {
     door: Arc<Door>,
     stop: Arc<AtomicBool>,
 }
-
-/// Why a viewer can't listen.
-#[derive(Debug)]
-pub struct CantListen(pub(crate) String);
-
-impl fmt::Display for CantListen {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for CantListen {}
 
 impl Listener {
     /// Listens in the first of `places` that takes it. Each question calls `answer`, on a thread of

@@ -14,14 +14,12 @@ use nix::sys::signal::kill;
 use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, connect, socket};
 use nix::unistd::{Pid, Uid, User};
 
-use crate::ask::CantLook;
-use crate::listen::CantListen;
-use crate::places::{Places, Way};
+use super::{CantListen, CantLook, Places, Way};
 
 /// How long a viewer waits for another that is starting.
 const STARTING_WITHIN: Duration = Duration::from_secs(1);
 
-pub(crate) fn places() -> Vec<PathBuf> {
+pub(super) fn places() -> Vec<PathBuf> {
     let me = Uid::effective();
     let home = User::from_uid(me).ok().flatten().map(|user| user.dir);
     let mut places = Vec::new();

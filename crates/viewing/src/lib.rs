@@ -16,21 +16,17 @@
 mod answer;
 mod ask;
 mod decoders;
+mod ends;
 mod listen;
 pub mod open;
-mod places;
 mod wire;
-
-#[cfg_attr(unix, path = "ends/unix.rs")]
-#[cfg_attr(windows, path = "ends/windows.rs")]
-mod ends;
 
 pub use answer::{
     Asked, At, Channel, Cursors, Decoder, FORMAT, Item, Persistence, Reply, Seen, Shown, Span,
     Times, Viewer, Viewing, now, stamp,
 };
-pub use ask::{CantLook, Found, Silent, ask, ask_in};
+pub use ask::{Found, Silent, ask, ask_in};
 pub use decoders::{Decoding, decoding};
-pub use listen::{ASKERS, CantListen, Listener};
-pub use places::Places;
+pub use ends::{ASKERS, CantListen, CantLook, Places};
+pub use listen::Listener;
 pub use wire::{ANSWERED_WITHIN, ASKED_WITHIN, MAX_ANSWER, MAX_QUESTION};

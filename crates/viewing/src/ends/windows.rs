@@ -34,9 +34,7 @@ use windows_sys::Win32::System::Pipes::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-use crate::ask::CantLook;
-use crate::listen::{ASKERS, CantListen};
-use crate::places::{Places, Way};
+use super::{ASKERS, CantListen, CantLook, Places, Way};
 
 /// The numbers a viewer's pipe may have, and so the most viewers that can be asked.
 const NUMBERS: u32 = 64;
@@ -46,7 +44,7 @@ const HELD: u32 = 64 << 10;
 const AGAIN: Duration = Duration::from_millis(1);
 
 /// The start of the pipes' names, as a path whose last part is that.
-pub(crate) fn places() -> Vec<PathBuf> {
+pub(super) fn places() -> Vec<PathBuf> {
     let name = my_sid().map(|sid| PathBuf::from(format!("tickwave-viewing-{sid}")));
     name.into_iter().collect()
 }
