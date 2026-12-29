@@ -29,6 +29,8 @@ mod icons;
 mod keyboard;
 pub mod keys;
 mod layout;
+#[cfg(feature = "decode")]
+mod lays;
 pub mod modal;
 mod notes;
 mod palette;
@@ -62,6 +64,8 @@ pub use graph::{
     CursorTool, CursorTools, Extras, Folded, FoldedAnchor, Goes, Graph, Notes, Overview, RowsMoved,
     ShapeChange, Shown, TraceState, Wheel, typed_tick,
 };
+#[cfg(feature = "decode")]
+pub use lays::{LaySaid, Lays};
 pub use notes::{ClickedNote, WrittenNote};
 pub use palette::Palette;
 pub use probe::{Flag, Reading};

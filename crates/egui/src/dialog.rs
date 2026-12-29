@@ -500,9 +500,8 @@ impl<'a> Dialog<'a> {
         }
         let choices: Vec<Choice<'_>> = (offers.iter())
             .map(|o| Choice {
-                label: &o.says,
-                ticked: None,
                 hint: o.hint.as_deref(),
+                ..Choice::new(&o.says)
             })
             .collect();
         let first: Vec<usize> = (self.state.recent.iter())
@@ -512,15 +511,13 @@ impl<'a> Dialog<'a> {
         let taken = pick::filtered(
             ui,
             self.palette,
-            &Pick {
+            &Pick::new(
                 id,
-                text: self.text("Add decoder"),
-                width: 0.0,
-                name: "Find a decoder or a preset",
-                choices: &choices,
-                first: &first,
-                multi: false,
-            },
+                self.text("Add decoder"),
+                "Find a decoder or a preset",
+                &choices,
+            )
+            .first(&first),
             std::mem::take(opening),
             None,
         );

@@ -53,6 +53,8 @@ pub(super) enum Mark {
     More,
     /// What comes first in a list.
     Order,
+    /// Every occurrence laid over the others.
+    Laid,
 }
 
 /// The side of the square a drawing is given in.
@@ -138,6 +140,18 @@ const FALL: &[&[[f32; 2]]] = &[
     &[[4.0, 9.0], [8.0, 13.0], [12.0, 9.0]],
 ];
 
+const LAID: &[&[[f32; 2]]] = &[
+    &[
+        [1.5, 12.0],
+        [5.5, 12.0],
+        [5.5, 4.0],
+        [10.5, 4.0],
+        [10.5, 12.0],
+        [14.5, 12.0],
+    ],
+    &[[7.1, 12.0], [7.1, 4.0], [8.9, 4.0], [8.9, 12.0]],
+];
+
 fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
     match mark {
         Mark::Error | Mark::Shut => &[&[[3.5, 3.5], [12.5, 12.5]], &[[12.5, 3.5], [3.5, 12.5]]],
@@ -209,6 +223,7 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
             &[[2.5, 8.0], [10.0, 8.0]],
             &[[2.5, 12.0], [6.5, 12.0]],
         ],
+        Mark::Laid => LAID,
     }
 }
 

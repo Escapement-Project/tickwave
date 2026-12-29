@@ -102,6 +102,9 @@ pub(super) struct Lies {
     extent: Range<i64>,
     /// Its ticks across it, but for the room at its end.
     view: View,
+    /// The least that an end of the lens may leave in it, where that isn't what the plot can draw:
+    /// such a lens is held by its ends however narrow, from beside it too.
+    pub least: Option<i64>,
 }
 
 /// What a press took hold of.
@@ -135,6 +138,14 @@ pub(super) struct Kept {
     spans: i64,
     picture: Option<Picture>,
     marks: Option<Marked>,
+}
+
+#[cfg(feature = "decode")]
+impl Kept {
+    /// Whether the lens is held.
+    pub(super) fn held(&self) -> bool {
+        self.holding.is_some()
+    }
 }
 
 /// What both of the strip's kept drawings are drawn by: where, its ticks, and its colours.
@@ -183,7 +194,7 @@ impl Lies {
     }
 
     /// Whether `window` is the whole recording.
-    fn whole(&self, window: &Range<i64>) -> bool {
+    pub(super) fn whole(&self, window: &Range<i64>) -> bool {
         window.start <= self.extent.start && window.end >= self.extent.end
     }
 
@@ -197,10 +208,16 @@ impl Lies {
         if self.whole(window) {
             return near(HOLD_WHOLE).unwrap_or(Part::Nothing);
         }
+        let reach = if finger { FINGER } else { HOLD };
+        let beside = lens.min - reach..=lens.max + reach;
+        if self.least.is_some() && !lens.contains(x) && beside.contains(&x) {
+            return Part::End {
+                start: x < lens.min,
+            };
+        }
         if x < lens.min - BESIDE || x > lens.max + BESIDE {
             return Part::Elsewhere;
         }
-        let reach = if finger { FINGER } else { HOLD };
         (near(reach).filter(|_| lens.span() > 3.0 * reach)).unwrap_or(Part::Middle)
     }
 }
@@ -277,6 +294,7 @@ impl<'a> Graph<'a> {
             view: View::new(ticks, across),
             rect,
             extent,
+            least: None,
         })
     }
 
@@ -293,12 +311,14 @@ impl<'a> Graph<'a> {
         if let Some(lies) = lies {
             self.strip_input(ui, id, frame, lies, memory);
         }
-        self.overview_buttons(ui, id, frame, lies)
+        let window = self.state.window.resolve(frame.extent, self.now);
+        let whole = lies.is_none_or(|l| l.whole(&window));
+        self.overview_buttons(ui, id, frame, whole)
     }
 
     /// `overview_input`'s, of the strip over `lies`: `frame.response` takes the focus as a press on
     /// the plot gives it.
-    fn strip_input(
+    pub(super) fn strip_input(
         &mut self,
         ui: &Ui,
         id: egui::Id,
@@ -386,7 +406,10 @@ impl<'a> Graph<'a> {
         {
             h.moved = true;
             let by = (f64::from(at.x - h.press) * lies.view.per).round() as i64;
-            if let Some(to) = held_to(h, by, &lies.extent, frame.layout.plot.width()) {
+            let least = f64::from(frame.layout.plot.width()) / MAX_POINTS_PER_TICK;
+            let own = |least: i64| least.min(h.from.end - h.from.start);
+            let least = lies.least.map_or(least.ceil() as i64, own).max(1);
+            if let Some(to) = held_to(h, by, &lies.extent, least) {
                 self.moved(to);
             }
         }
@@ -477,18 +500,17 @@ impl<'a> Graph<'a> {
         });
     }
 
-    /// Back, forward and the whole recording, left of the strip: what a press of the first two asks.
-    fn overview_buttons(
+    /// Back, forward and the whole recording, which shows already where `whole`, left of the strip:
+    /// what a press of the first two asks.
+    pub(super) fn overview_buttons(
         &mut self,
         ui: &Ui,
         id: egui::Id,
         frame: &Frame,
-        lies: Option<&Lies>,
+        whole: bool,
     ) -> Option<Goes> {
         let (leads, layout) = (self.overview.as_ref()?.leads, frame.layout);
         let lane = layout.strip?;
-        let window = self.state.window.resolve(frame.extent, self.now);
-        let whole = lies.is_none_or(|l| l.whole(&window));
         let p = self.palette;
         let keyboard = keyboard::keyboard_last(ui.ctx());
         let each = [
@@ -805,11 +827,10 @@ impl<'a> Graph<'a> {
     }
 }
 
-/// The window `h` holds, taken `by` ticks along inside `extent`, over a plot `width` points wide:
-/// None where it doesn't move.
-fn held_to(h: &Holding, by: i64, extent: &Range<i64>, width: f32) -> Option<Range<i64>> {
+/// The window `h` holds, taken `by` ticks along inside `extent`, `least` ticks at the least: None
+/// where it doesn't move.
+fn held_to(h: &Holding, by: i64, extent: &Range<i64>, least: i64) -> Option<Range<i64>> {
     let from = &h.from;
-    let least = (f64::from(width) / MAX_POINTS_PER_TICK).ceil().max(1.0) as i64;
     match h.part {
         Part::Middle => {
             let to = from.start.saturating_add(by)..from.end.saturating_add(by);

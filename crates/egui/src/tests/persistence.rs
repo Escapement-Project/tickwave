@@ -104,6 +104,11 @@ pub fn settled(h: &mut Harness<'_, Host>) {
 
 /// The ids of the textures the last frame's shapes draw with, the font's aside.
 pub fn textures(h: &Harness<'_, Host>) -> Vec<egui::TextureId> {
+    pictures(h)
+}
+
+/// `textures`, of any host's.
+pub fn pictures<H>(h: &Harness<'_, H>) -> Vec<egui::TextureId> {
     let mut out = vec![];
     for ClippedShape { shape, .. } in &h.output().shapes {
         if let Shape::Mesh(mesh) = shape
@@ -271,7 +276,7 @@ fn an_analog_tables_image_holds_its_counts_but_where_dashed() {
     let (mut solid, mut dashed, mut left_out) = (0, 0, 0);
     for y in row.top..row.top + row.height {
         for x in 0..w {
-            let ask = viewer(&h).fold_at(x, y);
+            let ask = viewer(&h).fold_at(x, &[y]);
             let at = viewer(&h)
                 .folded_at(ask)
                 .expect("counts at once once folded");

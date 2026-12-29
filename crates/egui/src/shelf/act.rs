@@ -61,6 +61,8 @@ pub(super) enum Act {
     /// Reads all the rows of the open list through for this, or no further.
     Whole(Option<Box<Whole>>),
     NotesMenu(Pos2),
+    /// To the persistence view that showed last, or back from it.
+    Lay,
 }
 
 impl Act {
@@ -106,14 +108,12 @@ impl Shelf<'_> {
 
     fn one(&mut self, r: Option<&mut Running>, act: Act, asks: &mut Asks) {
         match act {
-            Act::Open(list) => {
-                self.state.find.focus |= list == List::Find;
-                self.state.open(Some(list));
-            }
-            Act::Toggle(list) => {
+            Act::Lay => self.toggle_lays(),
+            Act::Toggle(list) if !self.state.aside => {
                 let shut = self.state.open.as_ref() == Some(&list);
                 self.state.open((!shut).then_some(list));
             }
+            Act::Open(list) | Act::Toggle(list) => self.open(list),
             Act::Over(over) => {
                 self.state.over = over;
                 self.state.view.again();
@@ -182,6 +182,13 @@ impl Shelf<'_> {
             }
             Act::NotesMenu(at) => asks.notes_menu = Some(at),
         }
+    }
+
+    /// Opens `list` over the rows, back from the persistence view where one shows.
+    fn open(&mut self, list: List) {
+        self.back_from_lays();
+        self.state.find.focus |= list == List::Find;
+        self.state.open(Some(list));
     }
 
     /// Goes to the row `key`, which lies at `at`.

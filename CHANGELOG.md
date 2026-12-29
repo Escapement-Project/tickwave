@@ -519,6 +519,10 @@ channel's own row has. Chips narrow the list by kind, or errors by what they say
 it to what's on screen. What you select shows beside the list. What a UART or a memory read says is there
 as lines, or as one text.
 
+For hosts of the egui renderer, `Lays` holds the persistence views that a reader sets up. `Graph::lays`
+draws the one that shows, `Shelf::lays` puts their entry at the foot, and `Lays::entry` offers one in a
+menu of yours.
+
 What you select in the native viewer opens as a card too. Its parts are laid out in order, joined to their
 place on the plot. Under them is what the wires, the analog channels and the other decoders did at the same
 moment. From the card you step to the next item in its row, put A and B on its ends, or pin it beside the

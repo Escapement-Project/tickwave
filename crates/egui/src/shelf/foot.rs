@@ -129,7 +129,7 @@ pub(super) fn show(
     at: Rect,
     entries: &[Entry],
     (lists, r): (&[List], Option<&Running>),
-    (state, wires): (&ShelfState, bool),
+    (state, wires, lays): (&ShelfState, bool, Option<&LaysEntry>),
     did: &mut Did,
 ) {
     let painter = ui.painter();
@@ -143,12 +143,12 @@ pub(super) fn show(
     let all: f32 = (entries.iter().zip(&laid))
         .map(|(e, l)| l.wide(e.opens, true) + BETWEEN)
         .sum();
-    let all = all
-        + if wires {
+    let all =
+        all + if wires {
             bare(ui, p, PAIRS[0]).0.x
         } else {
             0.0
-        };
+        } + lays.map_or(0.0, |l| l.laid(ui, p, true).1 + BETWEEN);
     let names = all <= at.width() - 2.0 * SIDE;
     let ui = &mut within(ui, at.shrink2(vec2(SIDE - PAD, 0.0)), "foot");
     ui.style_mut().always_scroll_the_only_direction = true;
@@ -158,8 +158,18 @@ pub(super) fn show(
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = BETWEEN;
+                let mut laid_over = false;
+                let mut laying = |ui: &mut Ui| {
+                    let Some(response) = lays.map(|l| l.show(ui, p, names)) else {
+                        return;
+                    };
+                    if response.gained_focus() {
+                        response.scroll_to_me(None);
+                    }
+                    laid_over |= response.clicked();
+                };
                 for ((e, laid), list) in entries.iter().zip(&laid).zip(lists) {
-                    let on = state.open.as_ref() == Some(list);
+                    let on = state.open.as_ref() == Some(list) && !state.aside;
                     let response = entry(ui, p, (e, laid), (names, on), r);
                     if response.gained_focus() {
                         response.scroll_to_me(None);
@@ -167,9 +177,15 @@ pub(super) fn show(
                     if response.clicked() {
                         did.acts.push(Act::Toggle(list.clone()));
                     }
+                    if *list == List::Find {
+                        laying(ui);
+                    }
+                }
+                if !lists.contains(&List::Find) {
+                    laying(ui);
                 }
                 if wires {
-                    let on = state.open == Some(List::Pairs);
+                    let on = state.open == Some(List::Pairs) && !state.aside;
                     let response = timing(ui, p, names, on);
                     if response.gained_focus() {
                         response.scroll_to_me(None);
@@ -177,6 +193,9 @@ pub(super) fn show(
                     if response.clicked() {
                         did.acts.push(Act::Toggle(List::Pairs));
                     }
+                }
+                if laid_over {
+                    did.acts.push(Act::Lay);
                 }
             });
         });
@@ -193,25 +212,90 @@ fn bare(ui: &Ui, p: &Palette, name: &str) -> (egui::Vec2, Arc<Galley>) {
 /// The entry of the time between two wires, which counts nothing until it is asked for.
 fn timing(ui: &mut Ui, p: &Palette, names: bool, on: bool) -> Response {
     let (size, name) = bare(ui, p, PAIRS[usize::from(!names)]);
-    let (_, rect) = ui.allocate_space(size);
-    let id = ui.scope_id().with("foot timing");
-    let response = ui.interact(rect, id, Sense::click());
+    let (response, painter, [ink, _]) = plain(ui, p, "foot timing", size.x, on);
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, PAIRS[0]));
-    let painter = ui.painter_at(rect);
-    let mut ink = p.ink_2;
-    if on {
-        painter.rect_filled(rect, 4.0, p.ink);
-        ink = ui.visuals().panel_fill;
-    } else if response.hovered() || response.is_pointer_button_down_on() {
-        painter.rect_filled(rect, 4.0, p.wash);
-    }
-    let mark = rect.left_center() + vec2(PAD + icons::ROOM / 2.0, 0.0);
+    let mark = response.rect.left_center() + vec2(PAD + icons::ROOM / 2.0, 0.0);
     icons::draw(&painter, Mark::Stopwatch, mark, ink);
     let words = mark + vec2(icons::ROOM / 2.0 + GAP, -name.size().y / 2.0);
     painter.galley(words, name, ink);
     match names {
         true => response,
         false => response.on_hover_text(PAIRS[0]),
+    }
+}
+
+/// An entry's button, `wide` across, its ground drawn: what it draws on, and the inks of its name
+/// and of its figure.
+fn plain(ui: &mut Ui, p: &Palette, salt: &str, wide: f32, on: bool) -> Pressed {
+    let (_, rect) = ui.allocate_space(vec2(wide, TALL));
+    let response = ui.interact(rect, ui.scope_id().with(salt), Sense::click());
+    let painter = ui.painter_at(rect);
+    let mut inks = [p.ink_2, p.ink];
+    if on {
+        painter.rect_filled(rect, 4.0, p.ink);
+        inks = [ui.visuals().panel_fill; 2];
+    } else if response.hovered() || response.is_pointer_button_down_on() {
+        painter.rect_filled(rect, 4.0, p.wash);
+    }
+    (response, painter, inks)
+}
+
+type Pressed = (Response, egui::Painter, [Color32; 2]);
+
+/// The entry of the persistence views: what the one a press goes to is of and how many it took, or
+/// while there is none, what they are called.
+pub(super) struct LaysEntry {
+    pub named: Option<(String, Option<u64>)>,
+    /// What a press does, in words.
+    pub does: String,
+    pub on: bool,
+}
+
+/// What it is called while there is no view.
+const LAYS: &str = "persistence";
+
+impl LaysEntry {
+    fn name(&self) -> &str {
+        self.named.as_ref().map_or(LAYS, |(name, _)| name)
+    }
+
+    fn count(&self) -> Option<String> {
+        self.named.as_ref()?.1.map(grouped)
+    }
+
+    /// Its words laid out, and how wide it is. One with no figure keeps its name.
+    fn laid(&self, ui: &Ui, p: &Palette, names: bool) -> (Vec<(Arc<Galley>, bool)>, f32) {
+        let lay = |s: &str, font: &egui::FontId| {
+            (ui.painter()).layout_no_wrap(s.to_owned(), font.clone(), Color32::PLACEHOLDER)
+        };
+        let count = self.count().map(|n| (lay(&n, &p.figures), true));
+        let name = (names || count.is_none()).then(|| (lay(self.name(), &p.labels), false));
+        let words: Vec<_> = count.into_iter().chain(name).collect();
+        let wide: f32 = words.iter().map(|(w, _)| w.size().x + GAP).sum();
+        (words, 2.0 * PAD + icons::ROOM + wide)
+    }
+
+    fn show(&self, ui: &mut Ui, p: &Palette, names: bool) -> Response {
+        let (words, wide) = self.laid(ui, p, names);
+        let (response, painter, [ink, figure]) = plain(ui, p, "foot persistence", wide, self.on);
+        let says = match self.count() {
+            Some(n) => format!("{n} {}", self.name()),
+            None => self.name().to_owned(),
+        };
+        response.widget_info(|| WidgetInfo::selected(Role::Button, true, self.on, &says));
+        let mut at = response.rect.left_center() + vec2(PAD + icons::ROOM / 2.0, 0.0);
+        icons::draw(&painter, Mark::Laid, at, ink);
+        at.x += icons::ROOM / 2.0 + GAP;
+        for (galley, counts) in words {
+            let wide = galley.size();
+            painter.galley(
+                at - vec2(0.0, wide.y / 2.0),
+                galley,
+                if counts { figure } else { ink },
+            );
+            at.x += wide.x + GAP;
+        }
+        response.on_hover_text(&self.does)
     }
 }
 

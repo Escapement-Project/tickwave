@@ -359,6 +359,10 @@ fn the_small_traces_stand_on_their_channels_own_scale() {
         let now = said(&mut scene).find(|l| l.starts_with("Channel: "));
         let now = now.expect("what the traces are of");
         if now != format!("Channel: {channel}") {
+            // Its list opens on that one: Enter alone changes nothing.
+            scene.press(&now);
+            scene.whole(vec![]);
+            scene.whole(vec![pressed(egui::Key::Enter)]);
             scene.choose(&now, channel);
         }
         let t = Instant::now();

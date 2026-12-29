@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use egui::{Key, PointerButton, Pos2, Rect, Response, Ui, WidgetInfo, pos2};
+use egui::{Key, PointerButton, Pos2, Rangef, Rect, Response, Ui, WidgetInfo, pos2};
 use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::overlay;
@@ -23,7 +23,7 @@ use crate::keyboard;
 use crate::keys::{self, KEYS};
 use crate::layout::View;
 use crate::probe;
-use crate::viewer::Folding;
+use crate::viewer::{At, Folding, Image};
 
 /// The view's state under its graph's id.
 pub(super) const PERSIST: &str = "persistence view";
@@ -48,7 +48,7 @@ pub(super) struct Persist {
     asked: Option<Shows>,
     /// The frame time the view's last step settles at, and the fold follows it.
     pub settles: Option<f64>,
-    drag: Option<Dragging>,
+    pub(super) drag: Option<Dragging>,
     /// A pan's part of a tick not yet moved.
     pan: f64,
     pub cursors: [Option<i64>; 2],
@@ -62,21 +62,21 @@ pub(super) struct Persist {
     focused: bool,
     on_axis: bool,
     /// A press in the graph since the pointer came onto it, for `Wheel::ZoomsAfterPress`.
-    armed: bool,
+    pub armed: bool,
 }
 
-/// The reading's first ask for the counts at a pixel of the fold's grid, the pixel, and the image
-/// shown when it last asked: its fold's generation and the occurrences it holds.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The reading's first ask for the counts at pixels of a column of the fold's grid, the pixels, and
+/// the image shown when it last asked: its fold's generation and the occurrences it holds.
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Reading {
     since: u64,
-    pixel: (u32, u32),
+    pixels: (u32, Vec<u32>),
     image: (u64, u64),
 }
 
 /// What a primary drag on the view does.
 #[derive(Clone, Debug)]
-enum Dragging {
+pub(super) enum Dragging {
     Pan,
     /// Sets both cursors, from this tick.
     Both(i64),
@@ -84,13 +84,23 @@ enum Dragging {
     Scale(Vec<ValueRange>),
 }
 
-/// The view's parts: the graph's rect, the plot, the time axis, the key, and the table's rows.
+/// The view's parts: the graph's rect, where the analog row's scale starts in it, the plot, the time
+/// axis, the key, and the table's rows.
 pub(super) struct Areas {
     pub rect: Rect,
+    pub scale: f32,
     pub plot: Rect,
     pub axis: Rect,
     pub key: Rect,
     pub rows: Vec<Laid>,
+}
+
+impl Areas {
+    /// From the first row's top to the plot's foot.
+    pub fn ruled(&self) -> Rangef {
+        let top = self.rows.first().map_or(self.plot.bottom(), |r| r.top);
+        Rangef::new(top, self.plot.bottom())
+    }
 }
 
 impl Persist {
@@ -119,6 +129,12 @@ impl Persist {
         let asked = self.asked.clone().unwrap_or(now.clone());
         let settled = asked == now;
         (asked, settled)
+    }
+
+    /// The window, which is kept elsewhere, has changed: by a gesture, which `settles` first, or not.
+    #[cfg(feature = "decode")]
+    pub fn turned(&mut self, settles: bool, time: f64) {
+        self.settles = Some(if settles { time + SETTLE } else { time });
     }
 
     /// Moves the view to `to`, folding again `settle` seconds after its last step.
@@ -176,7 +192,7 @@ impl Graph<'_> {
     ) -> Option<(usize, Rect, Response)> {
         let r = t.rows.iter().position(|r| !r.digital)?;
         let row = a.rows.get(r)?;
-        let at = Rect::from_x_y_ranges(a.rect.left()..=a.plot.left(), row.top..=row.bottom());
+        let at = Rect::from_x_y_ranges(a.scale..=a.plot.left(), row.top..=row.bottom());
         let scale = self.scale_widget(ui, at, id.with((PERSIST, "scale")));
         Some((r, at, scale))
     }
@@ -320,7 +336,7 @@ impl Graph<'_> {
     /// drag moves them, a double click fits them to what the fold shows (`Fold::values`); with
     /// its focus, ↑ ↓ + − step them, Enter fits them and Home gives back their whole ranges.
     #[allow(clippy::too_many_arguments)]
-    fn persist_scale(
+    pub(super) fn persist_scale(
         &self,
         ui: &Ui,
         s: &mut Persist,
@@ -442,32 +458,56 @@ impl Graph<'_> {
             s.reading = None;
             return None;
         };
-        let ratio = f64::from(image.grid.columns) / f64::from(a.plot.width().max(1.0));
-        let x = (f64::from(p.x - a.plot.left()) * ratio).floor() as u32;
-        let y = (f64::from(p.y - a.plot.top()) * ratio).floor() as u32;
-        // Asked again as the image takes new counts, so a resting pointer's reading follows them;
-        // the answer to an ask before shows until the newest lands.
-        let (pixel, shown) = ((x, y), (image.generation, image.folded));
-        let since = match s.reading {
-            Some(r) if r.pixel == pixel && r.image == shown => r.since,
-            Some(r) if r.pixel == pixel => {
-                self.viewer.fold_at(x, y);
-                r.since
-            }
-            _ => self.viewer.fold_at(x, y),
-        };
-        s.reading = Some(Reading {
-            since,
-            pixel,
-            image: shown,
-        });
-        let at =
-            (self.viewer.folded_since(since)).filter(|at| at.generation == image.generation)?;
+        let at = self.counts_at(s, image, a, (p.x, &[p.y]))?;
         if at.counts.is_empty() {
             return None;
         }
+        self.read_counts(ui, id, t, &at, (a, p), (view, folding.step, timebase))
+    }
+
+    /// The counts at the pixels under `ys` down the plot at `x` across, once they are read.
+    pub(super) fn counts_at(
+        &self,
+        s: &mut Persist,
+        image: &Image,
+        a: &Areas,
+        (x, ys): (f32, &[f32]),
+    ) -> Option<At> {
+        let ratio = f64::from(image.grid.columns) / f64::from(a.plot.width().max(1.0));
+        let pixel = |by: f32| (f64::from(by) * ratio).floor() as u32;
+        let x = pixel(x - a.plot.left());
+        let ys: Vec<u32> = ys.iter().map(|y| pixel(y - a.plot.top())).collect();
+        // Asked again as the image takes new counts, so a resting pointer's reading follows them;
+        // the answer to an ask before shows until the newest lands.
+        let (pixels, shown) = ((x, ys), (image.generation, image.folded));
+        let since = match &s.reading {
+            Some(r) if r.pixels == pixels && r.image == shown => r.since,
+            Some(r) if r.pixels == pixels => {
+                self.viewer.fold_at(x, &pixels.1);
+                r.since
+            }
+            _ => self.viewer.fold_at(x, &pixels.1),
+        };
+        s.reading = Some(Reading {
+            since,
+            pixels,
+            image: shown,
+        });
+        (self.viewer.folded_since(since)).filter(|at| at.generation == image.generation)
+    }
+
+    /// Says what `at` counted under the pointer `p`, a line a trace.
+    pub(super) fn read_counts(
+        &self,
+        ui: &Ui,
+        id: egui::Id,
+        t: &Table<'_>,
+        at: &At,
+        (a, p): (&Areas, Pos2),
+        (view, step, timebase): (&View, Option<Ratio>, Ratio),
+    ) -> Option<Vec<String>> {
         let tick = view.tick(p.x).round() as i64;
-        let step = folding.step.unwrap_or(Ratio::ONE);
+        let step = step.unwrap_or(Ratio::ONE);
         let pal = self.palette;
         let ppp = ui.pixels_per_point();
         let traces = t.table.traces();

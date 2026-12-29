@@ -230,6 +230,9 @@ pub struct Graph<'a> {
     names: &'a [(usize, &'a str)],
     /// The persistence view drawn in place of the rows, by its table's id (`persistence`).
     persistence: Option<&'a str>,
+    /// The persistence views the reader sets up, one of which may show (`lays`).
+    #[cfg(feature = "decode")]
+    lays: Option<&'a mut crate::Lays>,
     /// A decode feeds the view's fold (`DecodedGraph`).
     fed: bool,
     /// The names' column (`names_column`).
@@ -313,6 +316,8 @@ impl<'a> Graph<'a> {
             shape: None,
             names: &[],
             persistence: None,
+            #[cfg(feature = "decode")]
+            lays: None,
             fed: false,
             column: None,
             overview: None,
@@ -730,6 +735,17 @@ impl<'a> Graph<'a> {
         self
     }
 
+    /// Draws the one of `lays` that shows in place of the rows, for the reader to set up: over it
+    /// the whole recording small, where the part the view looks at is chosen, and in words what each
+    /// occurrence laid over the others is, and what it is of. It wants `overview`, and takes the
+    /// host's `cursors` as leave for its own, a pair for each view. The rest of the host's state
+    /// stays as it was, for when none shows. `persistence` goes before it.
+    #[cfg(feature = "decode")]
+    pub fn lays(mut self, lays: &'a mut crate::Lays) -> Self {
+        self.lays = Some(lays);
+        self
+    }
+
     /// The persistence view's fold is fed by the decode the graph's tracks show: a table that
     /// needs the decode folds rather than refusing.
     #[cfg(feature = "decode")]
@@ -738,10 +754,36 @@ impl<'a> Graph<'a> {
         self
     }
 
-    /// The table the graph shows a persistence view of, where it does.
+    /// Has the reader's persistence views, where it was given them, take in what each decoder has
+    /// found.
     #[cfg(feature = "decode")]
-    pub(crate) fn persisting(&self) -> Option<&'a str> {
-        self.persistence
+    pub(crate) fn lays_decoded(
+        &mut self,
+        decoders: impl FnOnce() -> Option<Vec<escapement_tickwave_present::persistence::Decoder>>,
+    ) {
+        if let Some(lays) = &mut self.lays {
+            lays.decoded(decoders().unwrap_or_default());
+        }
+    }
+
+    /// The persistence views it was given, for what draws after it; `with_lays` gives them back.
+    #[cfg(feature = "decode")]
+    pub(crate) fn take_lays(&mut self) -> Option<&'a mut crate::Lays> {
+        self.lays.take()
+    }
+
+    #[cfg(feature = "decode")]
+    pub(crate) fn with_lays<'b>(self, lays: Option<&'b mut crate::Lays>) -> Graph<'b>
+    where
+        'a: 'b,
+    {
+        Graph { lays, ..self }
+    }
+
+    /// Whether the graph shows a persistence view.
+    #[cfg(feature = "decode")]
+    pub(crate) fn persisting(&self) -> bool {
+        self.persistence.is_some() || self.lays.as_ref().is_some_and(|l| l.shown().is_some())
     }
 
     /// The least height the graph takes, in points: its rows' least, a lane's 24 in a graph of a
@@ -754,6 +796,10 @@ impl<'a> Graph<'a> {
     pub fn least_height(&self, ctx: &egui::Context) -> f32 {
         let facts = self.viewer.facts();
         let least = self.plan_now(ctx, &facts).least;
+        #[cfg(feature = "decode")]
+        if let Some(lays) = self.lays.as_ref().filter(|l| l.shown().is_some()) {
+            return least.max(self.lays_least(ctx, lays, &facts));
+        }
         match self.persistence {
             Some(id) => least.max(self.table_least(ctx, id, &facts)),
             None => least,
@@ -3005,8 +3051,8 @@ impl Widget for Graph<'_> {
         let started = Instant::now();
         let _span = tracing::debug_span!("graph").entered();
         let id = ui.make_persistent_id(self.id_salt);
-        if let Some(table) = self.persistence {
-            return self.persistence_ui(ui, id, table);
+        if let Some(response) = self.persistence_view(ui, id) {
+            return response;
         }
         let facts = self.viewer.facts();
         let (held, asking) = self.viewer.held_asking();
@@ -3139,7 +3185,7 @@ impl Widget for Graph<'_> {
         let on_cursor = self.on_cursor(ui, &frame, &view, &memory);
         self.point(ui, on_cursor.is_some(), &frame);
         let ticks = (self.cursors.as_ref()).map_or([None, None], |c| c.ticks());
-        self.hint_and_name(ui, &response, &layout, &mut memory, time);
+        self.hint_and_name(ui, (&response, &layout), &mut memory, time, &Self::named);
         self.set_ranges(&mut traces, &frame, &view, memory.shown.as_ref());
         self.name_scales(&scales, &traces, &layout, &facts);
         if let Some(rect) = live {
@@ -3629,14 +3675,14 @@ impl Graph<'_> {
     }
 
     /// The hint a click on the time axis gives, and the keys' hint when the plot takes the focus
-    /// after a key press; and the plot's accessible name.
+    /// after a key press; and the plot's accessible name, `named`.
     fn hint_and_name(
         &self,
         ui: &Ui,
-        response: &Response,
-        layout: &Layout,
+        (response, layout): (&Response, &Layout),
         memory: &mut Memory,
         time: f64,
+        named: &dyn Fn(&Self) -> String,
     ) {
         if response.clicked_by(PointerButton::Primary)
             && let Some(p) = response.interact_pointer_pos()
@@ -3658,10 +3704,7 @@ impl Graph<'_> {
                 until: time + KEYS_SHOWN,
             });
         }
-        response.widget_info(|| {
-            let said = self.keys_said(true);
-            WidgetInfo::labeled(egui::Role::Group, true, format!("Plot. {said}"))
-        });
+        response.widget_info(|| WidgetInfo::labeled(egui::Role::Group, true, named(self)));
     }
 
     /// Each value scale's accessible name: its row, the range it shows, and its keys where it
@@ -3796,6 +3839,11 @@ impl Graph<'_> {
         } else {
             ui.ctx().request_repaint_after_secs((REST - waited) as f32);
         }
+    }
+
+    /// The accessible name of a plot that shows the rows.
+    fn named(&self) -> String {
+        format!("Plot. {}", self.keys_said(true))
     }
 
     /// The keys the plot takes, as its hint and its accessible name say them: Enter and Escape only

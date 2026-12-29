@@ -1,14 +1,15 @@
 //! A list of choices filtered as the reader types, ranked as the browser's lists rank theirs
 //! (`present::rank`): the kinds a list shows, behind a button that opens it, and the decoder
 //! dialog's add list, in place. A host shows one behind a button of its own with `pick`. The field
-//! takes the focus as the list opens; the arrows light a choice and Enter takes it. A button's list
-//! closes on Escape or a press off it, and one of several choices at once stays open as each is
-//! taken.
+//! takes the focus as the list opens, the current choice lit and in sight; the arrows light another
+//! and Enter takes it. A button's list closes on Escape or a press off it, and one of several
+//! choices at once stays open as each is taken.
 
 use egui::text::LayoutJob;
 use egui::{
     Align2, Atom, AtomExt as _, Button, Id, Key, Popup, PopupCloseBehavior, Rect, Response,
-    RichText, Role, Shape, TextEdit, TextFormat, Ui, Vec2, WidgetInfo, vec2,
+    RichText, Role, Shape, TextEdit, TextFormat, Ui, Vec2, WidgetInfo, style::ScrollAnimation,
+    vec2,
 };
 use escapement_tickwave_present::rank;
 
@@ -17,12 +18,13 @@ use crate::modal::button_width;
 use crate::palette::Palette;
 
 /// A choice in a filtered list: its words, whether it is ticked in a list of several choices at
-/// once, and words beside it.
+/// once, words beside it, and what heads it and those after it.
 #[non_exhaustive]
 pub struct Choice<'a> {
     pub(crate) label: &'a str,
     pub(crate) ticked: Option<bool>,
     pub(crate) hint: Option<&'a str>,
+    pub(crate) heading: Option<&'a str>,
 }
 
 impl<'a> Choice<'a> {
@@ -32,6 +34,7 @@ impl<'a> Choice<'a> {
             label,
             ticked: None,
             hint: None,
+            heading: None,
         }
     }
 
@@ -44,6 +47,12 @@ impl<'a> Choice<'a> {
     /// Words beside the choice, in the secondary ink.
     pub fn hint(mut self, hint: &'a str) -> Self {
         self.hint = Some(hint);
+        self
+    }
+
+    /// Words over the choice, which head it and those after it until something is typed.
+    pub fn heading(mut self, heading: &'a str) -> Self {
+        self.heading = Some(heading);
         self
     }
 }
@@ -69,6 +78,8 @@ pub struct Pick<'a> {
     /// The field's hint, which names the list.
     pub(crate) name: &'a str,
     pub(crate) choices: &'a [Choice<'a>],
+    /// The place of the current choice, lit as the list opens.
+    pub(crate) current: Option<usize>,
     /// With nothing typed, the choices at these places lead, in this order.
     pub(crate) first: &'a [usize],
     /// The list stays open as a choice is taken, for several at once.
@@ -91,6 +102,7 @@ impl<'a> Pick<'a> {
             width: 0.0,
             name,
             choices,
+            current: None,
             first: &[],
             multi: false,
         }
@@ -100,6 +112,13 @@ impl<'a> Pick<'a> {
     /// place as they change.
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
+        self
+    }
+
+    /// The place of the current choice: the list opens with it lit and in sight, in place of its
+    /// first.
+    pub fn current(mut self, current: impl Into<Option<usize>>) -> Self {
+        self.current = current.into();
         self
     }
 
@@ -113,6 +132,22 @@ impl<'a> Pick<'a> {
     pub fn multi(mut self, multi: bool) -> Self {
         self.multi = multi;
         self
+    }
+
+    /// The choices that match what is `typed`, by their places, best first, and which of their
+    /// characters do.
+    fn matching(&self, typed: &str) -> Vec<(usize, Vec<u32>)> {
+        let labels: Vec<&str> = self.choices.iter().map(|c| c.label).collect();
+        let mut shown = rank(typed, &labels);
+        if typed.trim().is_empty() {
+            let lead: Vec<_> = (self.first.iter())
+                .filter_map(|&k| shown.iter().position(|(c, _)| *c == k))
+                .collect();
+            let led: Vec<_> = lead.iter().map(|&p| shown[p].clone()).collect();
+            shown.retain(|(c, _)| !self.first.contains(c));
+            shown.splice(0..0, led);
+        }
+        shown
     }
 }
 
@@ -170,22 +205,15 @@ pub(crate) fn filtered(
     opening: bool,
     by: Option<Id>,
 ) -> Option<usize> {
-    let Pick {
-        id,
-        name,
-        choices,
-        first,
-        ..
-    } = *p;
     let mut taken = None;
-    let mut t: Typed = ui.data_mut(|d| d.get_temp(id).unwrap_or_default());
+    let mut t: Typed = ui.data_mut(|d| d.get_temp(p.id).unwrap_or_default());
     if opening {
         t = Typed::default();
     }
     let field = ui.add(
         TextEdit::singleline(&mut t.text)
             .desired_width(f32::INFINITY)
-            .hint_text(name),
+            .hint_text(p.name),
     );
     let field = match by {
         Some(by) => field.labelled_by(by),
@@ -194,15 +222,12 @@ pub(crate) fn filtered(
     if opening {
         field.request_focus();
     }
-    let labels: Vec<&str> = choices.iter().map(|c| c.label).collect();
-    let mut shown = rank(&t.text, &labels);
-    if t.text.trim().is_empty() {
-        let lead: Vec<_> = (first.iter())
-            .filter_map(|&k| shown.iter().position(|(c, _)| *c == k))
-            .collect();
-        let led: Vec<_> = lead.iter().map(|&p| shown[p].clone()).collect();
-        shown.retain(|(c, _)| !first.contains(c));
-        shown.splice(0..0, led);
+    let shown = p.matching(&t.text);
+    let typed = !t.text.trim().is_empty();
+    if opening || field.changed() {
+        let current = p.current.filter(|_| !typed);
+        let current = current.and_then(|k| shown.iter().position(|(c, _)| *c == k));
+        t.lit = current.unwrap_or(0);
     }
     t.lit = t.lit.min(shown.len().saturating_sub(1));
     let [down, up, enter] = [Key::ArrowDown, Key::ArrowUp, Key::Enter]
@@ -219,8 +244,8 @@ pub(crate) fn filtered(
         taken = shown.get(t.lit).map(|(c, _)| *c);
         field.request_focus();
     }
-    // In line with what the field holds.
-    let room = egui::Margin::symmetric(ui.spacing().button_padding.x as i8, 2);
+    // The pointer lights only what is in sight.
+    let brings = opening || field.changed() || down || up;
     egui::ScrollArea::vertical()
         .max_height(280.0)
         .show(ui, |ui| {
@@ -229,30 +254,16 @@ pub(crate) fn filtered(
                 ui.label(RichText::new("Nothing matches").color(palette.ink_2));
             }
             for (i, (c, matched)) in shown.iter().enumerate() {
-                let choice = &choices[*c];
-                let words = marked(palette, choice, matched);
-                // A choice of several at once is a checkbox, ticked while it is chosen.
-                // The one lit, by the pointer or the arrows, sits on the ink's wash.
-                let fill = match i == t.lit {
-                    true => palette.wash,
-                    false => egui::Color32::TRANSPARENT,
-                };
-                let r = egui::Frame::new()
-                    .fill(fill)
-                    .corner_radius(4.0)
-                    .inner_margin(room)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        match choice.ticked {
-                            Some(mut on) => ui.checkbox(&mut on, words),
-                            None => ui.add(Button::new(words).frame(false)),
-                        }
-                    })
-                    .inner;
-                // By its text the row's name would run the two together.
-                if let (None, Some(hint)) = (choice.ticked, choice.hint) {
-                    let name = format!("{}, {hint}", choice.label);
-                    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                let choice = &p.choices[*c];
+                let top = ui.cursor().top();
+                if let Some(heading) = choice.heading.filter(|_| !typed) {
+                    let words = RichText::new(heading).color(palette.ink_2);
+                    in_line(ui).show(ui, |ui| ui.label(words));
+                }
+                let r = row(ui, palette, choice, matched, i == t.lit);
+                if brings && i == t.lit {
+                    let at = ui.min_rect().with_min_y(top);
+                    ui.scroll_to_rect_animation(at, None, ScrollAnimation::none());
                 }
                 if r.hovered() {
                     t.lit = i;
@@ -262,8 +273,45 @@ pub(crate) fn filtered(
                 }
             }
         });
-    ui.data_mut(|d| d.insert_temp(id, t));
+    ui.data_mut(|d| d.insert_temp(p.id, t));
     taken
+}
+
+/// What holds a line of the list, in line with what the field holds.
+fn in_line(ui: &Ui) -> egui::Frame {
+    let room = egui::Margin::symmetric(ui.spacing().button_padding.x as i8, 2);
+    egui::Frame::new().inner_margin(room)
+}
+
+/// The row of a `choice`, the characters of it that `matched` underlined, on the ink's wash while
+/// it is `lit`, by the pointer or the arrows. A choice of several at once is a checkbox, ticked
+/// while it is chosen.
+fn row(
+    ui: &mut Ui,
+    palette: &Palette,
+    choice: &Choice<'_>,
+    matched: &[u32],
+    lit: bool,
+) -> Response {
+    let words = marked(palette, choice, matched);
+    let fill = match lit {
+        true => palette.wash,
+        false => egui::Color32::TRANSPARENT,
+    };
+    let row = in_line(ui).fill(fill).corner_radius(4.0);
+    let row = row.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        match choice.ticked {
+            Some(mut on) => ui.checkbox(&mut on, words),
+            None => ui.add(Button::new(words).frame(false)),
+        }
+    });
+    // By its text the row's name would run the two together.
+    if let (None, Some(hint)) = (choice.ticked, choice.hint) {
+        let name = format!("{}, {hint}", choice.label);
+        (row.inner).widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    }
+    row.inner
 }
 
 /// A choice's words, the characters of them that matched underlined, and its hint after.

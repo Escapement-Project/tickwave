@@ -32,13 +32,64 @@ const UPLOAD_EVERY: Duration = Duration::from_millis(100);
 #[cfg(test)]
 const UPLOAD_EVERY: Duration = Duration::ZERO;
 
-/// What a graph asks of its viewer's fold: the table, by id; the grid to fold it into, or None to
+/// The table a fold is of.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Of {
+    /// The sidecar's of this id.
+    Sidecar(String),
+    /// One the host gives, over the recording as it stood: its length, and how often
+    /// `Viewer::annotate_from` had given it notes. Either moving on folds it again.
+    #[cfg_attr(
+        not(any(feature = "decode", test)),
+        expect(dead_code, reason = "only a view the reader sets up gives one")
+    )]
+    Given(Arc<Persistence>, (i64, u64)),
+}
+
+impl Of {
+    fn id(&self) -> &str {
+        match self {
+            Self::Sidecar(id) => id,
+            Self::Given(table, _) => table.id(),
+        }
+    }
+
+    /// The table itself, `tables` the sidecar's.
+    fn table(&self, tables: &[Persistence]) -> Option<Persistence> {
+        match self {
+            Self::Sidecar(id) => tables.iter().find(|t| t.id() == id).cloned(),
+            Self::Given(table, _) => Some(Persistence::clone(table)),
+        }
+    }
+
+    /// Whether what a decode fed the fold of `self` is what it would feed the fold of `next`.
+    fn feeds(&self, next: &Self) -> bool {
+        match (self, next) {
+            (Self::Given(a, was), Self::Given(b, now)) => was == now && same_occurrences(a, b),
+            _ => self == next,
+        }
+    }
+}
+
+/// Whether `a` and `b` are one view that takes the same occurrences.
+fn same_occurrences(a: &Persistence, b: &Persistence) -> bool {
+    a.id() == b.id() && (a.anchors(), a.span(), a.paint()) == (b.anchors(), b.span(), b.paint())
+}
+
+/// Whether `a` and `b` count the same occurrences of the same traces, whatever the window around
+/// each.
+fn alike(a: &Persistence, b: &Persistence) -> bool {
+    a.traces() == b.traces()
+        && (a.anchors(), a.span(), a.paint()) == (b.anchors(), b.span(), b.paint())
+}
+
+/// What a graph asks of its viewer's fold: the table; the grid to fold it into, or None to
 /// read the table and its analog traces' whole ranges alone, which a grid's value ranges start
 /// from; each trace's dash in the grid's pixels, empty for a solid one; and whether a decode
 /// feeds it (`DecodedGraph`), without which a table that needs the decode refuses.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FoldAsk {
-    pub table: String,
+    pub table: Of,
     pub grid: Option<Grid>,
     pub dashes: Vec<Vec<f64>>,
     pub fed: bool,
@@ -75,7 +126,12 @@ pub(crate) struct Fed {
     pub refused: Option<String>,
     pub failed: Option<String>,
     pub said: Option<String>,
+    /// The first occurrences of the table's own anchor (`Feed::spans`).
+    pub spans: Spans,
 }
+
+/// Where each lies, by its start and how long it lasts.
+type Spans = Arc<[(i64, i64)]>;
 
 #[cfg(feature = "decode")]
 /// Where a decode posts what it feeds the folds of one feed, from its worker.
@@ -106,11 +162,12 @@ impl FoldPost {
     }
 }
 
-/// The counts on screen: a texture a trace, white at each pixel's shade, of the fold of ask
-/// `generation` over `grid`; `folded` its anchors' occurrences together as it was uploaded.
+/// The counts on screen: a texture a trace of `table`, white at each pixel's shade, of the fold of
+/// ask `generation` over `grid`; `folded` its anchors' occurrences together as it was uploaded.
 #[derive(Clone)]
 pub(crate) struct Image {
     pub generation: u64,
+    pub table: Persistence,
     pub grid: Grid,
     pub textures: Vec<Option<TextureHandle>>,
     pub folded: u64,
@@ -122,7 +179,8 @@ pub(crate) struct Image {
 /// What a frame reads of the fold: the ask it is of, the table that ask names, its analog traces'
 /// whole ranges once measured, by trace, and the finest of the recording's sources' ticks then,
 /// which a reading's time is given to; the image shown and where the fold it is of stands.
-/// The image stays the last fold's until the newest has folded as many occurrences or ends.
+/// The image stays the last fold's until the newest has folded as many occurrences or ends, or
+/// folded any where it counts others.
 #[derive(Clone, Default)]
 pub(crate) struct Folding {
     pub generation: u64,
@@ -131,12 +189,27 @@ pub(crate) struct Folding {
     pub step: Option<Ratio>,
     pub state: FoldState,
     pub image: Option<Image>,
+    /// The ask whose fold `state` and `image` were last taken from.
+    pub stood: u64,
     /// Where a decode feeds the fold, the fold the ask's table needs fed.
     pub feeds: Option<FeedWant>,
 }
 
-/// The counts at a pixel: each trace's whose row holds it (`Fold::at`), of the fold of ask
-/// `generation`, with each anchor's occurrences folded.
+impl Folding {
+    /// What `job` read as it started: the table its ask names, its traces' whole ranges and their
+    /// step where they were read, and the feed it needs.
+    fn starts(&mut self, job: &mut Job) {
+        self.table = job.table.clone();
+        self.feeds = job.feeds.clone();
+        if let Some(wholes) = job.wholes.take() {
+            self.wholes = Some(wholes);
+            self.step = job.step;
+        }
+    }
+}
+
+/// The counts at the pixels asked, one after the other: at each, every trace's whose row holds it
+/// (`Fold::at`), of the fold of ask `generation`, with each anchor's occurrences folded.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct At {
     pub generation: u64,
@@ -168,8 +241,9 @@ pub(crate) struct FoldSlot {
     /// replaced. A shape job keeps them: a recording read moved keeps its sidecar.
     tables: Option<Arc<[Persistence]>>,
     shown: Arc<Folding>,
-    /// The pixel a frame asks the counts at, by its ask's number, and the answer to the last.
-    at: Option<(u64, u32, u32)>,
+    /// The pixels of a column a frame asks the counts at, by its ask's number, and the answer to the
+    /// last.
+    at: Option<(u64, u32, Vec<u32>)>,
     ats: u64,
     answered: Option<(u64, At)>,
     #[cfg(test)]
@@ -312,6 +386,13 @@ impl FoldSlot {
         generation
     }
 
+    /// Whether the fold asked for takes the occurrences that one of `table` does.
+    #[cfg(feature = "decode")]
+    fn is_of(&self, table: &Persistence) -> bool {
+        let asked = self.asked.as_ref().map(|(_, ask)| &ask.table);
+        matches!(asked, Some(Of::Given(asked, _)) if same_occurrences(asked, table))
+    }
+
     /// Starts a new feed: what the one before posted goes, and so do its posts from now on.
     fn new_feed(&mut self) {
         self.feed += 1;
@@ -323,8 +404,9 @@ impl Viewer {
     /// Asks for `ask`'s fold in place of the one asked before, or with None for none, which drops
     /// the fold and its image. The same ask again changes nothing. A new grid keeps the table,
     /// the whole ranges and the image until the new fold catches up, and the decode's feed with
-    /// what it has fed; a new table drops them. The ask's generation, which
-    /// `Folding::generation` takes at once.
+    /// what it has fed; so does a given table that changed, but for a feed of other occurrences; a
+    /// table of another id drops them. The ask's generation, which `Folding::generation` takes at
+    /// once.
     pub(crate) fn fold(&self, ask: Option<FoldAsk>) -> u64 {
         let mut slot = self.shared.slot();
         let f = &mut slot.fold;
@@ -338,8 +420,9 @@ impl Viewer {
             f.shown = Arc::default();
             return 0;
         };
-        let same = (f.asked.as_ref()).is_some_and(|(_, a)| a.table == ask.table);
-        let carry = same && f.asked.as_ref().is_some_and(|(_, a)| a.fed == ask.fed);
+        let before = f.asked.as_ref().map(|(_, a)| a);
+        let same = before.is_some_and(|a| a.table.id() == ask.table.id());
+        let carry = before.is_some_and(|a| a.table.feeds(&ask.table) && a.fed == ask.fed);
         let generation = f.ask(ask, same, carry);
         drop(slot);
         self.shared.wake.notify_all();
@@ -376,22 +459,56 @@ impl Viewer {
         Arc::clone(&self.shared.slot().fold.shown)
     }
 
+    /// The first occurrences a decode fed the fold asked for, where that is of `table`, and whether
+    /// it has fed them all.
+    #[cfg(feature = "decode")]
+    pub(crate) fn fold_spans(&self, table: &Persistence) -> Option<(Spans, bool)> {
+        let slot = self.shared.slot();
+        let f = &slot.fold;
+        let done = |(given, _): &(Option<Given>, Fed)| given.as_ref().is_some_and(|g| g.done);
+        f.is_of(table)
+            .then(|| (Arc::clone(&f.fed.spans), f.log.iter().any(done)))
+    }
+
+    /// Gives `take` the start of each occurrence of the table's own anchor that a decode has fed the
+    /// fold asked for, where that is of `table`: those it hasn't given before, by `read`, the feed
+    /// and how many of its posts were read.
+    #[cfg(feature = "decode")]
+    pub(crate) fn fold_fed(
+        &self,
+        table: &Persistence,
+        read: &mut (u64, usize),
+        take: &mut dyn FnMut(i64),
+    ) {
+        let slot = self.shared.slot();
+        let f = &slot.fold;
+        if !f.is_of(table) {
+            return;
+        }
+        let from = if read.0 == f.feed { read.1 } else { 0 };
+        *read = (f.feed, f.log.len());
+        let given = f.log[from..].iter().filter_map(|(given, _)| given.as_ref());
+        for (_, starts) in given.flat_map(|g| &g.occurrences).filter(|(a, _)| *a == 0) {
+            starts.iter().copied().for_each(&mut *take);
+        }
+    }
+
     /// What a frame draws of the fold, as a value of its own.
     #[cfg(test)]
     pub(crate) fn folding(&self) -> Folding {
         Folding::clone(&self.fold_shown())
     }
 
-    /// Asks the counts at device pixel (`x`, `y`) of the fold's grid: `folded_since` gives them from
-    /// the number this returns, at once where no slice runs, else once it ends.
-    pub(crate) fn fold_at(&self, x: u32, y: u32) -> u64 {
+    /// Asks the counts at the device pixels `ys` of column `x` of the fold's grid: `folded_since`
+    /// gives them from the number this returns, at once where no slice runs, else once it ends.
+    pub(crate) fn fold_at(&self, x: u32, ys: &[u32]) -> u64 {
         let mut slot = self.shared.slot();
         let f = &mut slot.fold;
         f.ats += 1;
         let ask = f.ats;
         match &f.job {
-            Some(job) => f.answered = Some((ask, job.at(x, y))),
-            None => f.at = Some((ask, x, y)),
+            Some(job) => f.answered = Some((ask, job.at(x, ys))),
+            None => f.at = Some((ask, x, ys.to_vec())),
         }
         ask
     }
@@ -455,10 +572,13 @@ impl Job {
         };
     }
 
-    fn at(&self, x: u32, y: u32) -> At {
+    fn at(&self, x: u32, ys: &[u32]) -> At {
+        let fold = self.fold.iter();
         At {
             generation: self.generation,
-            counts: self.fold.as_ref().map_or_else(Vec::new, |f| f.at(x, y)),
+            counts: fold
+                .flat_map(|f| ys.iter().flat_map(|&y| f.at(x, y)))
+                .collect(),
             folded: self.state.folded.clone(),
         }
     }
@@ -504,6 +624,7 @@ pub(super) fn fold_job<'s>(
     };
     let shaped = !slot.moves.is_empty() || slot.fold.trimmed;
     let (tables, feed) = (slot.fold.tables.clone(), slot.fold.feed);
+    let notes = slot.noted();
     let cancel = job.as_ref().map_or_else(
         || Arc::new(AtomicBool::new(false)),
         |j| Arc::clone(&j.cancel),
@@ -525,8 +646,8 @@ pub(super) fn fold_job<'s>(
                 (job, None, aborted)
             }
             None => {
-                let (job, read) =
-                    start(&recording, tables, shaped, (generation, feed), ask, cancel);
+                let recording = (&*recording, notes.as_deref());
+                let (job, read) = start(recording, tables, shaped, (generation, feed), ask, cancel);
                 (job, read, false)
             }
         }))
@@ -565,18 +686,11 @@ pub(super) fn fold_job<'s>(
     }
     let f = &mut slot.fold;
     if started {
-        let shown = Arc::make_mut(&mut f.shown);
-        shown.table = job.table.clone();
-        shown.feeds = job.feeds.clone();
-    }
-    if let Some(wholes) = job.wholes.take() {
-        let shown = Arc::make_mut(&mut f.shown);
-        shown.wholes = Some(wholes);
-        shown.step = job.step;
+        Arc::make_mut(&mut f.shown).starts(&mut job);
     }
     publish(&shared.ctx, f, &mut job);
-    if let Some((ask, x, y)) = f.at.take() {
-        f.answered = Some((ask, job.at(x, y)));
+    if let Some((ask, x, ys)) = f.at.take() {
+        f.answered = Some((ask, job.at(x, &ys)));
     }
     f.job = Some(job);
     drop(slot);
@@ -588,14 +702,25 @@ pub(super) fn fold_job<'s>(
 /// or it has caught that image up, or it has ended; the counts uploaded at most every
 /// `UPLOAD_EVERY`, and whenever it ends. A job with no fold, refused or failed, takes the image
 /// away, so no fold's counts draw under its words. One whose read failed takes away nothing that
-/// folded more, and why the last failed is said until a fold gets past where it did.
+/// folded more, and why the last failed is said until a fold gets past where it did. One asked
+/// without a grid leaves the image there is.
 fn publish(ctx: &egui::Context, f: &mut FoldSlot, job: &mut Job) {
+    let alone = job.ask.grid.is_none() && job.state == FoldState::default();
+    if alone && f.shown.image.is_some() {
+        return;
+    }
     let folded: u64 = job.state.folded.iter().sum();
+    let other = |i: &Image| job.table.as_ref().is_some_and(|t| !alike(&i.table, t));
+    let other = f.shown.image.as_ref().is_some_and(other);
     let catches = match &f.shown.image {
         None => true,
+        Some(_) if other => folded > 0,
         Some(image) => image.generation == job.generation || folded >= image.folded,
     };
-    let before = f.shown.state.folded.iter().sum();
+    let before = match other {
+        true => 0,
+        false => f.shown.state.folded.iter().sum(),
+    };
     match job.run {
         Run::Unread(_) if folded < before => {
             Arc::make_mut(&mut f.shown).state.error = job.state.error.clone();
@@ -613,7 +738,7 @@ fn publish(ctx: &egui::Context, f: &mut FoldSlot, job: &mut Job) {
         return;
     }
     let shown = Arc::make_mut(&mut f.shown);
-    shown.state = job.state.clone();
+    (shown.state, shown.stood) = (job.state.clone(), job.generation);
     shown.image = upload(ctx, job);
     #[cfg(test)]
     {
@@ -671,6 +796,7 @@ fn upload(ctx: &egui::Context, job: &mut Job) -> Option<Image> {
     job.last = Some(Instant::now());
     Some(Image {
         generation: job.generation,
+        table: table.clone(),
         grid: grid.clone(),
         textures: job.textures.clone(),
         folded: job.state.folded.iter().sum(),
@@ -720,9 +846,9 @@ fn slice(rec: &Recording, job: &mut Job, gives: Vec<(Option<Given>, Fed)>) -> bo
 
 /// The job of ask `generation`, of feed `feed`: its table read, from `tables` where they were read
 /// before, else from `rec`, which it returns; its analog traces' whole ranges measured; and, with
-/// a grid, its fold made and given the sidecar's part, or why it refuses.
+/// a grid, its fold made and given the sidecar's part and that of `notes`, or why it refuses.
 fn start(
-    rec: &Recording,
+    (rec, notes): (&Recording, Option<&Recording>),
     tables: Option<Arc<[Persistence]>>,
     shaped: bool,
     (generation, feed): (u64, u64),
@@ -743,8 +869,8 @@ fn start(
             }
         },
     };
-    let Some(table) = tables.iter().find(|t| t.id() == job.ask.table).cloned() else {
-        let id = &job.ask.table;
+    let Some(table) = job.ask.table.table(&tables) else {
+        let id = job.ask.table.id();
         job.state.refused = Some(format!("the sidecar has no [[persistence]] table {id:?}"));
         return (job, read);
     };
@@ -777,7 +903,20 @@ fn start(
         job.state.refused = Some(NO_DECODE.into());
         return (job, read);
     }
+    let span = match span_of(rec, &table) {
+        Ok(span) => span,
+        Err(e) => {
+            job.fail(&e);
+            return (job, read);
+        }
+    };
+    let feeds = decodes.then(|| FeedWant {
+        feed,
+        span: span.clone(),
+    });
     let Some(grid) = job.ask.grid.clone() else {
+        // What the feed finds says what window to open on.
+        job.feeds = feeds;
         return (job, read);
     };
     let mut fold = match Fold::new(&table, grid) {
@@ -787,19 +926,7 @@ fn start(
             return (job, read);
         }
     };
-    // None for an id that names no annotation: an alias's, which only the feed resolves.
-    let span = match table.span() {
-        Some(SpanOf::Ticks { start, end }) => Some(*start..*end),
-        Some(SpanOf::Annotation { id }) => match named_span(rec, id) {
-            Ok(span) => span,
-            Err(e) => {
-                job.fail(&e);
-                return (job, read);
-            }
-        },
-        _ => Some(0..rec.length()),
-    };
-    match annotation_given(rec, &table, span.clone().unwrap_or(0..rec.length())) {
+    match given_of(rec, notes, &table, span.clone().unwrap_or(0..rec.length())) {
         Ok(mut given) => {
             if span.is_none() {
                 given.span = None;
@@ -817,18 +944,53 @@ fn start(
             return (job, read);
         }
     }
-    if decodes {
-        job.feeds = Some(FeedWant { feed, span });
-    }
+    job.feeds = feeds;
     job.fold = Some(fold);
     job.run = Run::Slicing;
     job.stand();
     (job, read)
 }
 
+/// What `table` takes its occurrences from: None for an id that names no annotation, an alias's,
+/// which only the feed resolves.
+fn span_of(rec: &Recording, table: &Persistence) -> Result<Option<std::ops::Range<i64>>, Error> {
+    match table.span() {
+        Some(SpanOf::Ticks { start, end }) => Ok(Some(*start..*end)),
+        Some(SpanOf::Annotation { id }) => named_span(rec, id),
+        _ => Ok(Some(0..rec.length())),
+    }
+}
+
+/// What the annotations of `rec`, and of `notes` where it was given any, give the fold of `table`
+/// over `span`.
+fn given_of(
+    rec: &Recording,
+    notes: Option<&Recording>,
+    table: &Persistence,
+    span: std::ops::Range<i64>,
+) -> Result<Given, Error> {
+    let mut given = annotation_given(rec, table, span.clone())?;
+    if let Some(notes) = notes {
+        for (anchor, theirs) in annotation_given(notes, table, span)?.occurrences {
+            match given.occurrences.iter_mut().find(|(a, _)| *a == anchor) {
+                Some((_, own)) => {
+                    own.extend(theirs);
+                    own.sort_unstable();
+                }
+                None => given.occurrences.push((anchor, theirs)),
+            }
+        }
+    }
+    Ok(given)
+}
+
 /// Analog or derived channel `c`'s least and greatest value over the recording; None for one of
 /// another kind, or one with no value or none that decodes. Err where a read failed.
-fn whole(rec: &Recording, c: usize, cancel: &AtomicBool) -> Result<Option<ValueRange>, Error> {
+pub(crate) fn whole(
+    rec: &Recording,
+    c: usize,
+    cancel: &AtomicBool,
+) -> Result<Option<ValueRange>, Error> {
     let kind = rec.channels().get(c).map(|ch| &ch.kind);
     if !matches!(
         kind,
@@ -862,7 +1024,7 @@ mod tests {
 
     #[cfg(feature = "decode")]
     use super::Fed;
-    use super::{FoldAsk, Viewer};
+    use super::{FoldAsk, Of, Viewer};
     use crate::Window;
     use crate::tests::{Gate, Opens, gated};
     use crate::viewer::{RETRY, Request};
@@ -931,7 +1093,7 @@ mod tests {
     fn ask(columns: u32) -> FoldAsk {
         let grid = Grid::new(-2..6, columns, vec![RowGrid::new(0, 3, vec![])]);
         FoldAsk {
-            table: "d".into(),
+            table: Of::Sidecar("d".into()),
             grid: Some(grid),
             dashes: vec![vec![]],
             fed: false,
@@ -1002,10 +1164,10 @@ mod tests {
         let mut rails = vec![255; 8];
         rails.extend([0; 16]);
         assert_eq!(image.alphas[0], rails);
-        let top = viewer.fold_at(3, 0);
+        let top = viewer.fold_at(3, &[0]);
         let at = viewer.folded_at(top).expect("answered at once");
         assert_eq!((at.counts, at.folded), (vec![(0, 40)], vec![40]));
-        let low = viewer.fold_at(3, 2);
+        let low = viewer.fold_at(3, &[2]);
         assert_eq!(viewer.folded_at(low).unwrap().counts, [(0, 0)]);
         // Asking none drops the fold and what it showed.
         assert_eq!(viewer.fold(None), 0);
@@ -1020,7 +1182,7 @@ mod tests {
         let gate = Arc::new(Gate::default());
         let viewer = opened(&ctx, 40, &gate, true);
         viewer.fold(Some(FoldAsk {
-            table: "a".into(),
+            table: Of::Sidecar("a".into()),
             grid: None,
             dashes: vec![vec![]],
             fed: false,
@@ -1048,7 +1210,7 @@ mod tests {
         viewer.annotate(Some((&decoded, &[]))).unwrap();
         let refused = |table: &str| {
             let mut a = ask(8);
-            a.table = table.into();
+            a.table = Of::Sidecar(table.into());
             viewer.fold(Some(a));
             settle(&viewer);
             viewer.folding().state.refused
@@ -1267,8 +1429,13 @@ mod tests {
         let ctx = egui::Context::default();
         let grid = Grid::new(-2..6, 8, vec![RowGrid::new(0, 3, vec![])]);
         let mut f = FoldSlot::default();
+        let viewer = opened(&ctx, 40, &Arc::default(), true);
+        let Of::Given(table, _) = given(&viewer, "d", |_| {}) else {
+            unreachable!()
+        };
         Arc::make_mut(&mut f.shown).image = Some(Image {
             generation: 1,
+            table: Arc::unwrap_or_clone(table),
             grid,
             textures: vec![],
             folded: 100,
@@ -1346,6 +1513,106 @@ mod tests {
         assert_eq!(f.image.expect("an image").folded, 100_000);
     }
 
+    /// The table `id` of `viewer`'s sidecar, its anchor and its rows as `change` leaves them, as a
+    /// host gives it.
+    fn given(viewer: &Viewer, id: &str, change: impl FnOnce(&mut serde_json::Value)) -> Of {
+        let table = viewer.recording(|r| {
+            let r = r.moved(&[]).unwrap();
+            let hand = r.persistences().unwrap();
+            let hand = hand.iter().find(|t| t.id() == id).unwrap();
+            let rows: Vec<_> = (hand.traces().iter())
+                .map(|t| serde_json::json!({ "channel": r.channels()[t.channel()].name }))
+                .collect();
+            let around = hand.around();
+            let mut table = serde_json::json!({
+                "id": id, "traces": rows, "around": [around.start, around.end],
+                "anchor": { "by": "edge", "channel": "C", "edge": "rise" },
+            });
+            change(&mut table);
+            let table = serde_json::from_value(table).unwrap();
+            r.with_persistences(vec![table])
+                .unwrap()
+                .persistences()
+                .unwrap()
+                .remove(0)
+        });
+        Of::Given(Arc::new(table), (0, 0))
+    }
+
+    /// A table a host gives folds without the sidecar's; where its rows change, the picture there is
+    /// stays until the new fold has folded some, not as many.
+    #[test]
+    fn a_given_tables_picture_stays_until_the_changed_one_has_something_to_show() {
+        let ctx = egui::Context::default();
+        let gate = Arc::new(Gate::default());
+        let _opens = Opens(Arc::clone(&gate));
+        let viewer = opened(&ctx, 100_000, &gate, false);
+        let two = |rows: &[&str]| {
+            let rows: Vec<_> = (rows.iter())
+                .map(|c| serde_json::json!({ "channel": c }))
+                .collect();
+            FoldAsk {
+                table: given(&viewer, "d", |t| t["traces"] = rows.into()),
+                ..ask(8)
+            }
+        };
+        let traces = |v: &Viewer| {
+            let f = v.folding();
+            let of = |i: &super::Image| (i.table.traces().len(), i.folded);
+            (f.image.as_ref().map(of), f.state.folded)
+        };
+        let one = two(&["D"]);
+        let mut both = two(&["D", "C"]);
+        let rows = vec![RowGrid::new(0, 3, vec![]), RowGrid::new(4, 3, vec![])];
+        both.grid = Some(Grid::new(-2..6, 8, rows));
+        viewer.fold(Some(one));
+        settle(&viewer);
+        assert_eq!(traces(&viewer), (Some((1, 100_000)), vec![100_000]));
+        gate.close();
+        viewer.fold(Some(both));
+        until(&viewer, |_| gate.holding() == 1);
+        assert_eq!(traces(&viewer), (Some((1, 100_000)), vec![100_000]));
+        while traces(&viewer).0.is_some_and(|(rows, _)| rows == 1) {
+            gate.pass(1);
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        let (image, _) = traces(&viewer);
+        assert!(
+            image.is_some_and(|(rows, n)| rows == 2 && n < 100_000),
+            "{image:?}"
+        );
+        gate.open();
+        settle(&viewer);
+        assert_eq!(traces(&viewer), (Some((2, 100_000)), vec![100_000]));
+    }
+
+    /// What a decode fed a given table's fold is folded again under another window, and let go for
+    /// another anchor, or once the recording has grown.
+    #[cfg(feature = "decode")]
+    #[test]
+    fn a_given_table_keeps_its_feed_for_the_same_occurrences_alone() {
+        let ctx = egui::Context::default();
+        let gate = Arc::new(Gate::default());
+        let viewer = opened(&ctx, 40, &gate, true);
+        let table = |around: [i64; 2], edge: &str| {
+            given(&viewer, "d", |t| {
+                (t["around"], t["anchor"]["edge"]) = (around.into(), edge.into());
+            })
+        };
+        let feed_of = |table: Of| {
+            viewer.fold(Some(FoldAsk { table, ..ask(8) }));
+            viewer.shared.slot().fold.feed
+        };
+        let first = feed_of(table([-2, 6], "rise"));
+        assert_eq!(feed_of(table([-3, 6], "rise")), first);
+        let other = feed_of(table([-3, 6], "fall"));
+        assert!(other > first);
+        let Of::Given(same, _) = table([-3, 6], "fall") else {
+            unreachable!()
+        };
+        assert!(feed_of(Of::Given(same, (500, 0))) > other);
+    }
+
     /// Nor does a failed read leave an analog trace without its range: it is measured again.
     #[test]
     fn a_trace_whose_read_failed_is_measured_again() {
@@ -1354,7 +1621,7 @@ mod tests {
         let viewer = opened(&ctx, 40, &gate, false);
         gate.fail(true);
         viewer.fold(Some(FoldAsk {
-            table: "a".into(),
+            table: Of::Sidecar("a".into()),
             grid: None,
             dashes: vec![vec![]],
             fed: false,
@@ -1387,7 +1654,7 @@ mod tests {
         viewer.annotate(Some((&tables, &[]))).unwrap();
         let value = ValueRange { lo: -2.0, hi: 2.0 };
         viewer.fold(Some(FoldAsk {
-            table: "t".into(),
+            table: Of::Sidecar("t".into()),
             grid: Some(Grid::new(
                 -2..6,
                 8,

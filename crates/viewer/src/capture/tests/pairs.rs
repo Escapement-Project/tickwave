@@ -184,8 +184,11 @@ fn listed(path: PathBuf) -> Scene {
     scene
 }
 
-/// Has the dropdown `now` say `then`.
+/// Has the dropdown `now` say `then`. Its list opens on what it says: Enter alone changes nothing.
 fn takes(scene: &mut Scene, now: &str, then: &str) {
+    scene.press(now);
+    scene.whole(vec![]);
+    scene.whole(vec![pressed(Key::Enter)]);
     scene.press(now);
     let nodes = scene.seen().0;
     let choice = (nodes.iter()).filter(|n| n.role != Role::Label && n.role != Role::TextRun);
@@ -405,6 +408,7 @@ fn pressed_again_every_pair_gives_back_what_was_asked_before() {
     scene.press(FOOT_ENTRY);
     until(&mut scene, "all 39");
     takes(&mut scene, "From which of its edges: rises", "falls");
+    takes(&mut scene, "From which of its edges: falls", "falls");
     let was = limits(&mut scene, "2 ms");
     assert_eq!(asked(&was), ["REQ", "falls", "REQ", "rises"]);
     assert_eq!(was.limit, "2 ms");
@@ -836,6 +840,7 @@ fn the_small_traces_are_of_both_wires_or_of_a_channel_chosen() {
     };
     traced(&mut scene, 2);
     takes(&mut scene, "Channel: both wires", "ACK");
+    takes(&mut scene, "Channel: ACK", "ACK");
     traced(&mut scene, 1);
     takes(&mut scene, "To wire: ACK", "REQ");
     until(&mut scene, "all 39");

@@ -212,6 +212,27 @@ graph that `shaping` shows with a channel moved refuses any table in its `MOVED`
 fold reads the recording as converted. A table whose grid is past the side a texture holds refuses
 too, and says so.
 
+### Views the reader sets up
+
+With the `decode` feature, a `Lays` that you keep beside the `Viewer` lets the reader set up views of
+their own. Give it to the graph with `Graph::lays` and to the shelf with `Shelf::lays`. The shelf's foot
+then has an entry that opens the first one, on a clock where the recording has one, and goes back to the
+rows. `Lays::entry` is another way in, for a menu of yours: `Lays::near` gives the edge nearest the
+pointer, and the entry says "Lay every rise of SCL over the others", with a small picture of that.
+
+Over the plot, a sentence says what's laid over what, and its dropdowns change that. Each row has a cross
+that takes it out, and "+ Row" under them adds one. The strip that `Graph::overview` asks for shows the
+whole recording, with a mark at each occurrence, and its window is the part of the recording that the view
+looks at. Pan and zoom move the window around each occurrence, up to 12 of the usual times before it and
+24 after. A drag sets cursors A and B, a pair for each view. Your `ViewState` and your cursors stay as they
+were.
+
+`Lays::read` takes in the tables of the recording's file, and `written` gives back what a save is to
+write: the file's own, and those the reader changed. A view that was only opened isn't among them. Once
+you've saved, `saved` says so. `resume` and `open` go on from what an earlier run left. `take_said` gives
+what to tell the reader, such as a view that was taken away, which `undo` brings back. You draw those
+words yourself.
+
 ## The viewer
 
 `Viewer::open` opens a finished recording at a path. `Viewer::open_bytes` opens one from the `Bytes`
@@ -1103,7 +1124,7 @@ for the one it's for.
 The filtered list is yours to use behind a button of your own, from `pick`: `pick::pick` draws
 the button a `Pick` describes and, while it is open, the field and the `Choice`s that match what is
 typed, each a checkbox where the list takes several at once. It gives the place of the choice taken
-that frame.
+that frame. With `Pick::current` the list opens with the choice the button says lit and in sight.
 
 A decoder's name opens its analysis's form, which says the decoder and what it reads; what it takes
 from the decode record, in plain words with the worker's on hover, wrapped where the dialog is

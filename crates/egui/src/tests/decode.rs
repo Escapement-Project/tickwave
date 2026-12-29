@@ -7,6 +7,7 @@ mod expected;
 mod find;
 mod hosted;
 mod later;
+mod lays;
 mod notes;
 mod pairs;
 mod reads;
