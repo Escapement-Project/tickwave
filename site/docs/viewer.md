@@ -246,7 +246,9 @@ Save a picture of this window. You get a PNG of the plot with your cursors, the 
 track. For a picture of another width, use [`tickwave render`](render.md).
 
 To have the window on paper, choose Print there. The sheet has the recording's name, the stretch you see
-and the plot, dark on white.
+and the plot, dark on white. With a persistence view open, the stretch is the part of the recording it
+looks at, and over the plot you get what it's of, how many occurrences it counts and what its shades
+stand for.
 
 In the native viewer, it's under the recording's name too. If the name you give ends in `.svg`, you get an
 SVG, which stays sharp at any size. It has all your rows, those you'd have to scroll to as well, folded,

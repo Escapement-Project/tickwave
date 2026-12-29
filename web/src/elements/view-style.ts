@@ -82,9 +82,12 @@ canvas { display: block; }
 @media print {
   :host { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .summary .actions { display: none; }
-  .viewer:has(> .paper) { background: none; }
+  .viewer:has(> .paper) { background: none; overflow: hidden; }
   .viewer:has(> .paper) > :not(.paper) { display: none; }
-  .paper { display: block; width: 100%; height: auto; max-height: 90vh; object-fit: contain; object-position: left top; break-inside: avoid; }
+  .paper { display: block; break-inside: avoid; }
+  canvas.paper, .paper > canvas { width: 100%; height: auto; max-height: 90vh; object-fit: contain; object-position: left top; }
+  /* The rest is for the words over it. */
+  .paper > canvas { max-height: 84vh; }
 }
 ${readingCss(".reading")}
 .reading { z-index: 3; }

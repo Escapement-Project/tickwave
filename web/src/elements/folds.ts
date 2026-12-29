@@ -129,7 +129,8 @@ export class Folds {
   /** Shows the parts of the key its place holds whole, under what it is of where there isn't the room
    * beside. Whether the line's height is another for it. */
   fit(): boolean {
-    if (!this.#left || this.#room <= 0) return false;
+    // Hidden, nothing in it has a width.
+    if (!this.#left || this.#room <= 0 || this.el.clientWidth === 0) return false;
     const was = this.#tall;
     const wide = (e: HTMLElement) => {
       e.style.flex = "none";

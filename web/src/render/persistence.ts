@@ -5,12 +5,13 @@
 // lays a table out.
 
 import type { PersistGrid } from "../decode/protocol.ts";
+import { onPaper } from "../face.ts";
 import type { Palette } from "../palette.ts";
 import { anchorRule, foldRatio, type PersistenceRow } from "../persistence.ts";
 import { formatMarks, widestMark } from "../readouts.ts";
 import type { Ratio } from "../source.ts";
 import { timeAxis } from "./axis.ts";
-import { clear } from "./canvas.ts";
+import { clear, onColours } from "./canvas.ts";
 import { elide, fitName } from "./fit.ts";
 import { NAME_PX, NAME_X } from "./listed.ts";
 import { AXIS_HEIGHT, drawMarks, flagsOf, washMarked } from "./marks.ts";
@@ -50,20 +51,24 @@ export interface PersistLayout {
   readonly crosses: readonly { readonly x: number; readonly y: number }[];
 }
 
-/** Where a row's traces stood as they were folded. */
+/** Where trace `trace` stood as it was folded, inside its row, and which rows of pixels of the fold's
+ * image it is. */
 export interface PersistPlace {
+  readonly trace: number;
   readonly key: string;
   readonly top: number;
   readonly height: number;
+  readonly from: number;
+  readonly high: number;
 }
 
-/** What a fold's image is of: what the view was taken at, the window it folded, and its rows, at
- * the pixel ratio its grid took. */
+/** A fold's image, each trace by itself, one under the other, and what it is of: what the view was
+ * taken at, the window it folded, and its traces, at the pixel ratio its grid took. */
 export interface PersistImage {
   readonly bitmap: ImageBitmap;
   readonly at: string;
   readonly window: { readonly start: number; readonly end: number };
-  readonly rows: readonly PersistPlace[];
+  readonly traces: readonly PersistPlace[];
   readonly ratio: number;
 }
 
@@ -89,6 +94,7 @@ export const INSET = 4;
  * these, and the most it is high. */
 const APART = 0.14;
 const APART_IN = [4, 20] as const;
+const APART_PAPER = 12;
 const TALLEST = 520;
 /** What takes a row away: its side, and how far it is from the names column's edge or, over the
  * row, from the name. */
@@ -96,6 +102,31 @@ export const CROSS = 24;
 const CROSS_GAP = 8;
 /** How high the line of a name over its row is. */
 const OVER_LINE = 26;
+/** What a line of `none` is high, and leaves free at its ends. */
+const NONE_LINE = 18;
+const NONE_PAD = 16;
+
+/** Whether the traces of `img` are those of `now`, each where it lies now. */
+const inPlace = (img: PersistImage, now: readonly PersistPlace[]) =>
+  now.length === img.traces.length && now.every((t, i) => t.key === img.traces[i].key && Math.abs(t.top - img.traces[i].top) < 0.01 && Math.abs(t.height - img.traces[i].height) < 0.01);
+
+/** `traces`, which share a row, over each other; with `colours`, each in its own of them: its shades are
+ * how opaque it is, which stays. */
+function overlaid(image: ImageBitmap, traces: readonly PersistPlace[], colours: readonly string[] | null): HTMLCanvasElement {
+  const [{ width }, { high }] = [image, traces[0]];
+  const pixels = () => Object.assign(document.createElement("canvas"), { width, height: high }).getContext("2d")!;
+  const row = pixels();
+  traces.forEach((t, i) => {
+    if (!colours) return row.drawImage(image, 0, t.from, width, high, 0, 0, width, high);
+    const one = pixels();
+    one.drawImage(image, 0, t.from, width, high, 0, 0, width, high);
+    one.globalCompositeOperation = "source-in";
+    one.fillStyle = colours[i];
+    one.fillRect(0, 0, width, high);
+    row.drawImage(one.canvas, 0, 0);
+  });
+  return row.canvas;
+}
 
 export class PersistencePlot {
   readonly canvas: HTMLCanvasElement;
@@ -131,6 +162,12 @@ export class PersistencePlot {
   image: PersistImage | null = null;
   cursors: { a: number | null; b: number | null } = { a: null, b: null };
   onDraw: (() => void) | null = null;
+  /** For paper, why there is no picture, in the middle of where it would be. */
+  none = "";
+  /** Whether this is a sheet's, made before the page is on paper. */
+  #sheet = false;
+  /** The row that several traces share, laid over each other from where `from` says they are in `image`. */
+  #shared: { readonly image: ImageBitmap; readonly from: string; readonly row: HTMLCanvasElement } | null = null;
   #dpr = 1;
   #frame = 0;
   readonly #measured = new Map<string, number>();
@@ -203,8 +240,7 @@ export class PersistencePlot {
   /** Lays the plot out at `width` CSS pixels and `height`, the timeline's, split evenly among the
    * rows, each at least its kind's least: taller only where the rows need it. */
   resize(width: number, height: number | null): PersistLayout {
-    const laid = this.rows.map((r) => ("digital" in r ? { traces: [r.digital], digital: true } : { traces: [...r.analog], digital: false }));
-    this.layout = this.head === null ? this.#overAxis(laid, width, height) : this.#underAxis(laid, this.head, width, height);
+    this.layout = this.#laidOut(width, height);
     this.#dpr = Math.max(1, globalThis.devicePixelRatio || 1);
     const w = Math.round(width * this.#dpr);
     const h = Math.round(this.layout.height * this.#dpr);
@@ -215,25 +251,48 @@ export class PersistencePlot {
     return this.layout;
   }
 
-  /** The rows under the axis and the line under that, which stand still as rows come and go. */
-  #underAxis(laid: readonly Pick<PersistLayoutRow, "traces" | "digital">[], head: number, width: number, height: number | null): PersistLayout {
+  #laidOut(width: number, height: number | null, tall: readonly number[] | null = null): PersistLayout {
+    const laid = this.rows.map((r) => ("digital" in r ? { traces: [r.digital], digital: true } : { traces: [...r.analog], digital: false }));
+    return this.head === null ? this.#overAxis(laid, width, height) : this.#underAxis(laid, this.head, width, height, tall);
+  }
+
+  /** The plot for a sheet of paper, `width` CSS pixels wide: its rows and its axis, as `on` has them, on
+   * its page's colour. The picture is the one there is, as a page about to be printed can't wait for
+   * another: drawn smaller pixel by pixel, so each shade stays what the key says it is. */
+  sheet(width: number, on: Pick<PersistencePlot, "traces" | "column" | "over" | "none"> & { readonly palette: Palette }): HTMLCanvasElement | null {
+    const own = this.layout;
+    if (!own) return null;
+    const sheet = new PersistencePlot(document.createElement("canvas"), this.labelPx);
+    Object.assign(sheet, this, { canvas: sheet.canvas, onDraw: null, head: 0, crossed: false }, on);
+    const { plotLeft, plotRight } = sheet.#laidOut(width, null);
+    const ratio = Math.max(1, ((own.plotRight - own.plotLeft) * this.#ratio) / (plotRight - plotLeft));
+    const l = (sheet.layout = sheet.#laidOut(width, null, own.rows.map((r) => this.#pixelsOf(r, this.#ratio).height / ratio + 2 * INSET)));
+    [sheet.#ratio, sheet.#dpr, sheet.#sheet] = [ratio, ratio, true];
+    Object.assign(sheet.canvas, { width: Math.round(width * sheet.#dpr), height: Math.round(l.height * sheet.#dpr) });
+    sheet.drawNow();
+    return onColours(sheet.canvas, [on.palette.page]);
+  }
+
+  /** The rows under the axis and the line under that, which stand still as rows come and go; for paper,
+   * each `tall`, where its names and marks have the room at that. */
+  #underAxis(laid: readonly Pick<PersistLayoutRow, "traces" | "digital">[], head: number, width: number, height: number | null, tall: readonly number[] | null): PersistLayout {
     const shared = this.scale === "shared";
     const marks = Math.max(0, ...laid.map((r) => this.#marksRoom(r, shared)));
     const plotLeft = this.over ? this.column : Math.min(Math.max(this.column, marks > 0 ? marks + MARKS_GAP + NAME_AT : 0), width - RIGHT_PAD - 1);
-    const least = laid.map((r) => {
+    const least = laid.map((r, i) => {
       const marked = r.digital ? 0 : (shared ? 2 : 2 * r.traces.length) * (AXIS_PX + 2);
       // Between the marks of the row's top and those of its foot.
       const named = this.over || r.digital ? 0 : r.traces.length * this.#lineH;
-      return Math.max(r.digital ? LEAST.digital : LEAST.analog, marked + named + 2 * INSET);
+      return Math.max(r.digital ? LEAST.digital : LEAST.analog, marked + named + 2 * INSET, tall?.[i] ?? 0);
     });
     const first = AXIS_HEIGHT + head;
     const lines = (r: Pick<PersistLayoutRow, "traces">) => (this.over ? r.traces.length * OVER_LINE : 0);
-    const needs = laid.map((r, i) => least[i] + lines(r) + 2 * APART_IN[0]);
+    const needs = laid.map((r, i) => least[i] + lines(r) + 2 * (tall ? APART_PAPER : APART_IN[0]));
     const per = height === null ? 0 : (height - 1 - first) / Math.max(1, laid.length);
     let top = first;
     const rows = laid.map((r, i) => {
       const room = Math.max(per, needs[i]);
-      const gap = Math.min(Math.max(APART_IN[0], Math.min(APART_IN[1], room * APART)), (room - lines(r) - least[i]) / 2);
+      const gap = tall ? APART_PAPER : Math.min(Math.max(APART_IN[0], Math.min(APART_IN[1], room * APART)), (room - lines(r) - least[i]) / 2);
       const row = { top: top + lines(r) + gap, height: Math.min(TALLEST, room - lines(r) - 2 * gap), traces: r.traces, digital: r.digital };
       top += room;
       return row;
@@ -331,11 +390,7 @@ export class PersistencePlot {
    * row's traces each over its range. Its pixels are the device's, or where so many pass the most a
    * fold counts, the largest under it (`foldRatio`). */
   grid(window: { readonly start: number; readonly end: number } = this.view): PersistGrid {
-    const counted = (g: PersistGrid) => {
-      const image = Math.max(0, ...g.rows.map((r) => r.top + r.height));
-      const traces = g.rows.reduce((sum, r) => sum + r.height * Math.max(1, r.values?.length ?? 0), 0);
-      return g.columns * Math.max(image, traces);
-    };
+    const counted = (g: PersistGrid) => g.columns * g.rows.reduce((sum, r) => sum + r.height * Math.max(1, r.values?.length ?? 0), 0);
     this.#ratio = foldRatio(this.#dpr, (r) => counted(this.#gridAt(r, window)));
     return this.#gridAt(this.#ratio, window);
   }
@@ -348,12 +403,22 @@ export class PersistencePlot {
       window: [start, end],
       columns: Math.max(1, Math.round((l.plotRight - l.plotLeft) * d)),
       rows: l.rows.map((r) => {
-        const top = Math.round((r.top + INSET) * d);
-        const bottom = Math.round((r.top + r.height - INSET) * d);
         const values = r.digital ? [] : r.traces.map((k) => (this.traces[k].range ? ([this.traces[k].range!.lo, this.traces[k].range!.hi] as const) : null));
-        return { top, height: Math.max(1, bottom - top), values };
+        return { ...this.#pixelsOf(r, d), values };
       }),
     };
+  }
+
+  /** The rows of pixels that row `r` counts in at the ratio `d`. */
+  #pixelsOf(r: PersistLayoutRow, d: number): { readonly top: number; readonly height: number } {
+    const top = Math.round((r.top + INSET) * d);
+    return { top, height: Math.max(1, Math.round((r.top + r.height - INSET) * d) - top) };
+  }
+
+  /** For paper, the image takes the traces' colours, where it was shaded in others, and no pixel of it
+   * is blurred. An inset prints as it stands, its plot drawn while the page is on paper. */
+  get #recolours(): boolean {
+    return this.#sheet || onPaper();
   }
 
   get perPx(): number {
@@ -378,9 +443,20 @@ export class PersistencePlot {
     return this.view.start + ((x - l.plotLeft) / (l.plotRight - l.plotLeft)) * (this.view.end - this.view.start);
   }
 
-  /** The rows as they lie now, for the fold of this grid's image. */
+  /** The traces that have a row as they lie now, in the table's order, for the image of this grid. */
   places(): PersistPlace[] {
-    return this.layout!.rows.map((r) => ({ key: r.digital ? `wire ${this.traces[r.traces[0]].channel}` : "values", top: r.top, height: r.height }));
+    const d = this.#ratio;
+    const traces = this.layout!.rows.flatMap((r) => r.traces.map((trace) => ({ trace, ...this.#pixelsOf(r, d) })));
+    let from = 0;
+    // A channel may be traced under two anchors.
+    const nth = new Map<string, number>();
+    return traces.sort((a, b) => a.trace - b.trace).map(({ trace, top, height }) => {
+      const { channel } = this.traces[trace];
+      nth.set(channel, (nth.get(channel) ?? 0) + 1);
+      const place = { trace, key: `${nth.get(channel)} ${channel}`, top: top / d, height: height / d, from, high: height };
+      from += height;
+      return place;
+    });
   }
 
   /** The pixel of the image's grid under (`x`, `y`) in CSS pixels, where the image shows the view's
@@ -388,7 +464,7 @@ export class PersistencePlot {
   gridPixel(x: number, y: number): { x: number; y: number } | null {
     const l = this.layout;
     const img = this.image;
-    if (!l || !img || x < l.plotLeft || x >= l.plotRight || img.at !== this.at || !this.#inPlace(img)) return null;
+    if (!l || !img || x < l.plotLeft || x >= l.plotRight || img.at !== this.at || !inPlace(img, this.places())) return null;
     if (img.window.start !== Math.round(this.view.start) || img.window.end !== Math.max(img.window.start + 1, Math.round(this.view.end))) return null;
     return { x: Math.floor((x - l.plotLeft) * img.ratio), y: Math.floor(y * img.ratio) };
   }
@@ -399,11 +475,6 @@ export class PersistencePlot {
     if (y >= l.axisTop && y <= l.axisTop + AXIS_HEIGHT) return { area: "axis" };
     const row = l.rows.findIndex((r) => y >= r.top && y < r.top + r.height);
     return row >= 0 ? { area: "row", row } : { area: "none" };
-  }
-
-  #inPlace(img: PersistImage): boolean {
-    const now = this.places();
-    return now.length === img.rows.length && now.every((r, i) => r.key === img.rows[i].key && Math.abs(r.top - img.rows[i].top) < 0.01 && Math.abs(r.height - img.rows[i].height) < 0.01);
   }
 
   invalidate(): void {
@@ -429,30 +500,60 @@ export class PersistencePlot {
     else this.#drawNamed(l, p);
     this.#drawAxis(l, p);
     drawMarks(ctx, p, this, l, l.reach[0], l.reach[1], null);
+    if (this.none) this.#drawNone(l, p);
     this.onDraw?.();
   }
 
-  /** The last image, at the window it folded: moved and scaled to the view until the next one, each
-   * row of it where that row lies now. */
+  #drawNone(l: PersistLayout, p: Palette): void {
+    const [ctx, font] = [this.#ctx, this.#font(NAME_PX)];
+    const room = l.plotRight - l.plotLeft - 2 * NONE_PAD;
+    const lines = [""];
+    for (const word of this.none.split(" ")) {
+      const longer = `${lines.at(-1)} ${word}`.trim();
+      if (this.measure(longer, font) <= room) lines[lines.length - 1] = longer;
+      else lines.push(word);
+    }
+    Object.assign(ctx, { font, textAlign: "center", fillStyle: p.ink2 });
+    const [x, y] = [(l.plotLeft + l.plotRight) / 2, ((l.rows[0]?.top ?? 0) + l.reach[1]) / 2];
+    lines.forEach((line, i) => ctx.fillText(line, x, y + (i - (lines.length - 1) / 2) * NONE_LINE + 4.5));
+  }
+
+  /** The last image, at the window it folded: moved and scaled to the view until the next one, each row
+   * of it where that row lies now, its traces over each other in the table's order. */
   #drawImage(l: PersistLayout): void {
     const img = this.image;
     if (!img) return;
     const ctx = this.#ctx;
-    const [x0, x1] = [this.xAt(img.window.start), this.xAt(img.window.end)];
+    // On paper the plot starts between two pixels: moved to the next, none of the image's is cut.
+    const whole = (px: number) => (this.#recolours ? Math.round(px * this.#dpr) / this.#dpr : px);
+    const [x0, left] = [whole(this.xAt(img.window.start)), whole(l.plotLeft)];
+    const wide = whole(this.xAt(img.window.end) - this.xAt(img.window.start));
     ctx.save();
     ctx.beginPath();
-    ctx.rect(l.plotLeft, l.reach[0], l.plotRight - l.plotLeft, l.reach[1] - l.reach[0]);
+    ctx.rect(left, l.reach[0], whole(l.plotRight - l.plotLeft), l.reach[1] - l.reach[0]);
     ctx.clip();
     // Device pixel for device pixel where it is the view's own: no smoothing blurs the counts.
-    ctx.imageSmoothingEnabled = Math.abs((x1 - x0) * this.#dpr - img.bitmap.width) > 0.5 || img.ratio !== this.#dpr;
-    if (this.#inPlace(img)) ctx.drawImage(img.bitmap, x0, 0, x1 - x0, img.bitmap.height / img.ratio);
-    else {
-      for (const now of this.places()) {
-        const was = img.rows.find((r) => r.key === now.key);
-        if (was) ctx.drawImage(img.bitmap, 0, was.top * img.ratio, img.bitmap.width, was.height * img.ratio, x0, now.top, x1 - x0, now.height);
-      }
+    const [places, { width }] = [this.places(), img.bitmap];
+    ctx.imageSmoothingEnabled = !this.#recolours && (Math.abs(wide * this.#dpr - width) > 0.5 || img.ratio !== this.#dpr || !inPlace(img, places));
+    const has = new Map(img.traces.map((t) => [t.key, t]));
+    for (const row of l.rows) {
+      const now = places.filter((p) => row.traces.includes(p.trace) && has.has(p.key));
+      if (now.length === 0) continue;
+      const was = now.map((p) => has.get(p.key)!);
+      const [pixels, from] = this.#pixels(img.bitmap, was, now);
+      ctx.drawImage(pixels, 0, from, width, was[0].high, x0, now[0].top, wide, now[0].height);
     }
     ctx.restore();
+  }
+
+  /** Where to draw a row's traces from. Those that share one, which a table has one of at most, are laid
+   * over each other once an image, not in every frame of a drag. */
+  #pixels(image: ImageBitmap, was: readonly PersistPlace[], now: readonly PersistPlace[]): readonly [CanvasImageSource, number] {
+    if (this.#recolours) return [overlaid(image, was, now.map((p) => this.traces[p.trace].colour)), 0];
+    if (was.length === 1) return [image, was[0].from];
+    const from = was.map((t) => t.from).join();
+    if (this.#shared?.image !== image || this.#shared.from !== from) this.#shared = { image, from, row: overlaid(image, was, null) };
+    return [this.#shared.row, 0];
   }
 
   /** The anchor's time, a rule across the rows, and an analog row's top and bottom values'. */
