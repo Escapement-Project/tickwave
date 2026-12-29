@@ -1,5 +1,5 @@
 // Small DOM pieces: an element with a class and its text, a word set as wide as the widest of its
-// forms, so it holds its place as it changes, a file saved as a download, the element that scrolls
+// forms, so it holds its place as it changes, a list drawn again under a press, a file saved as a download, the element that scrolls
 // one into view, and the element with the focus.
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string | null, text?: string): HTMLElementTagNameMap[K] {
@@ -19,6 +19,24 @@ export function held(shown: string, forms: readonly string[], cls = ""): HTMLSpa
   });
   h.append(el("span", null, shown), ...widest);
   return h;
+}
+
+/** What each child that `keep` made says. */
+const says = new WeakMap<Element, string>();
+
+/** Has `into` hold a child for each of `what`, made by `make` where the one there says another. A child
+ * replaced while it's held down does nothing when it's let go. */
+export function keep(into: Element, what: readonly unknown[], make: (i: number) => HTMLElement): void {
+  for (const [i, said] of what.entries()) {
+    const now = JSON.stringify(said);
+    const there = into.children[i];
+    if (there && says.get(there) === now) continue;
+    const made = make(i);
+    says.set(made, now);
+    if (there) there.replaceWith(made);
+    else into.append(made);
+  }
+  while (into.children.length > what.length) into.lastElementChild!.remove();
 }
 
 /** Saves `body` as a file named `name`, as a download, from a link put in `into` for the click. */
