@@ -510,8 +510,8 @@ fn marked(ask: Ask, at: &[i64], window: &Range<i64>, header: &Header) -> Result<
     }
     Ok(match *at {
         [] => ask,
-        [a] => ask.cursors(a, None),
-        [a, b] => ask.cursors(a, Some(b)),
+        [a] => ask.cursors([Some(a), None]),
+        [a, b] => ask.cursors([Some(a), Some(b)]),
         _ => bail!("--cursor marks one time or two, A and B"),
     })
 }

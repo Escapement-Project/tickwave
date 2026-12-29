@@ -2332,7 +2332,7 @@ fn cursors_say_their_times_and_how_long_it_is_between_them() {
         let axis = says("f-ink-2 t400");
         (lines, says("f-surface f500"), says("f-ink f500"), axis)
     };
-    let (lines, flags, length, axis) = read(&ask.clone().cursors(20_000, Some(65_000)));
+    let (lines, flags, length, axis) = read(&ask.clone().cursors([Some(20_000), Some(65_000)]));
     assert_eq!(lines, [20.0, 65.1]);
     assert_eq!(flags, ["A 20.000 µs", "B 65.000 µs"]);
     assert_eq!(length, ["45.000 µs"]);
@@ -2340,18 +2340,201 @@ fn cursors_say_their_times_and_how_long_it_is_between_them() {
         axis.contains(&"30 µs".into()) && !axis.contains(&"20 µs".into()),
         "{axis:?}"
     );
-    let (lines, flags, length, _) = read(&ask.clone().cursors(20_000, Some(100_001)));
+    let (lines, flags, length, _) = read(&ask.clone().cursors([Some(20_000), Some(100_001)]));
     assert_eq!(
         (lines.len(), &flags[..], length.len()),
         (1, &["A 20.000 µs".to_owned()][..], 0)
     );
     // B before A.
-    let (_, flags, length, _) = read(&ask.cursors(65_000, Some(20_000)));
+    let (_, flags, length, _) = read(&ask.cursors([Some(65_000), Some(20_000)]));
     assert_eq!(
         (flags, length),
         (
             vec!["B 20.000 µs".into(), "A 65.000 µs".into()],
             vec!["45.000 µs".into()]
         )
+    );
+}
+
+const DRIVEN: &str = r#"
+[[role]]
+name = "host"
+label = "host drives"
+
+[[role]]
+name = "chip"
+label = "chip drives"
+weight = 1
+
+[[role]]
+name = "none"
+label = "nobody"
+dash = [2, 1]
+"#;
+
+/// A sidecar of `SWD` that says nothing yet.
+fn quiet_sidecar() -> String {
+    let id = recording(SWD).content_id().expect("a finished recording's");
+    format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n")
+}
+
+/// An annotation that paints `channel` with `role` from tick to tick.
+fn painted(role: &str, channel: &str, (start, end): (i64, i64)) -> String {
+    format!(
+        "\n[[annotation]]\nid = \"{role}-{start}\"\nlabel = \"\"\nstart = {start}\nend = {end}\n\
+         channels = [\"{channel}\"]\npaint = \"{role}\"\n"
+    )
+}
+
+/// A wire's line is in the look of who drives it, stretch by stretch, and under its name is a key of
+/// those that drive it in the window. The row is tall enough for it. A wire that nothing drives has none.
+#[test]
+fn a_wire_is_drawn_by_who_drives_it() {
+    let quiet = || open_with(SWD, &(quiet_sidecar() + DRIVEN));
+    let ask =
+        |rec: &Recording| Ask::new(0..100_000, channels(rec, &["SWCLK", "SWDIO"])).width(640.0);
+    let sidecar = quiet_sidecar()
+        + DRIVEN
+        + &painted("chip", "SWDIO", (20_000, 40_000))
+        + &painted("none", "SWDIO", (40_000, 60_000));
+    let rec = open_with(SWD, &sidecar);
+    let out = svg(&rec, &ask(&rec));
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let (left, right) = plot_edges(&doc);
+    let widths = |class: &str| -> Vec<f64> {
+        let of = doc
+            .descendants()
+            .filter(|n| n.attribute("class") == Some(class));
+        of.map(|n| attr(n, "stroke-width")).collect()
+    };
+    // The wire's line, then the key's.
+    assert_eq!(widths("s-driver1"), [5.0, 5.0], "a px heavier than a trace");
+    assert!(
+        widths("s-driver0").is_empty(),
+        "the host drives nothing here"
+    );
+    let wire = &strokes(&doc, "s-driver1")[0].0;
+    let across = |x: f64| (x - left) / (right - left) * 100_000.0;
+    let (from, to) = (wire[0][0].0, wire.last().unwrap().last().unwrap().0);
+    assert!(
+        (across(from) - 20_000.0).abs() < 1_000.0,
+        "{}",
+        across(from)
+    );
+    assert!((across(to) - 40_000.0).abs() < 1_000.0, "{}", across(to));
+    let dashed = strokes(&doc, "s-driver2");
+    assert!(
+        dashed
+            .iter()
+            .all(|(_, dash)| dash.as_deref() == Some("6 3")),
+        "{dashed:?}"
+    );
+    // The dash starts where the stretch does, though the path reaches past it for its corners.
+    let first = doc
+        .descendants()
+        .find(|n| n.attribute("class") == Some("s-driver2"));
+    let offset = attr(first.unwrap(), "stroke-dashoffset");
+    let starts = dashed[0].0[0][0].0 - offset;
+    assert!(
+        (across(starts) - 40_000.0).abs() < 100.0,
+        "{}",
+        across(starts)
+    );
+    let names = |doc: &roxmltree::Document| -> Vec<(String, f64)> {
+        let names = ["f-ink t600", "f-ink-2 t400"]
+            .iter()
+            .flat_map(|c| texts(doc, c));
+        let mut names: Vec<_> = names
+            .filter(|t| t.1 < plot_edges(doc).0)
+            .map(|t| (t.0, t.2))
+            .collect();
+        names.sort_by(|a, b| a.1.total_cmp(&b.1));
+        names
+    };
+    let said: Vec<String> = names(&doc).into_iter().map(|n| n.0).collect();
+    assert_eq!(said, ["SWCLK", "SWDIO", "chip drives", "nobody"]);
+    let rec = quiet();
+    let plain = svg(&rec, &ask(&rec));
+    assert!(!plain.contains("driver"), "nothing says who drives it");
+    let plain = roxmltree::Document::parse(&plain).unwrap();
+    assert_eq!(names(&plain).len(), 2);
+    let tall = |doc: &roxmltree::Document| attr(doc.root_element(), "height");
+    assert!(
+        tall(&doc) > tall(&plain) + 25.0,
+        "{} and {}",
+        tall(&doc),
+        tall(&plain)
+    );
+}
+
+/// Roles whose lines look the same have nothing to tell apart, so no key says them: the SWD decoder's
+/// own, say, where no sidecar gives them a look.
+#[test]
+fn drivers_that_draw_alike_have_no_key() {
+    let rec = open_with(
+        SWD,
+        &std::fs::read_to_string(root().join(SWD_DECODED)).unwrap(),
+    );
+    let ask = Ask::new(20_000..70_000, channels(&rec, &["SWDIO"])).width(640.0);
+    let out = svg(&rec, &ask.clone().decoders(registry()));
+    assert!(out.contains("s-driver1"), "the target drives some of it");
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let said = texts(&doc, "f-ink-2 t400");
+    assert!(
+        said.iter()
+            .all(|t| !["probe", "target", "neither"].contains(&&*t.0)),
+        "{said:?}"
+    );
+    // In a series' colour the first role's line is, and the others' are in ink.
+    let coloured = svg(&rec, &ask.decoders(registry()).series(Some("verge".into())));
+    let doc = roxmltree::Document::parse(&coloured).unwrap();
+    let said = texts(&doc, "f-ink-2 t400");
+    assert!(said.iter().any(|t| t.0 == "target"), "{said:?}");
+}
+
+/// What a viewer's window has in place of a figure's own: its rows' heights, a trace's values, the names
+/// typed for channels, and a folded decoder's wires away, the decoder's row saying them.
+#[test]
+fn a_viewers_rows_are_drawn_as_it_has_them() {
+    let rec = open("web/fixtures/energy.tickwave");
+    let c = channels(&rec, &["range", "I"]);
+    let (en, i) = (c[0], c[1]);
+    let own = Ask::new(0..rec.length(), c).width(640.0);
+    let given = own
+        .clone()
+        .names([(i, "Supply".into())])
+        .heights([(i, 120.0), (en, 40.0)]);
+    let given = given.ranges([(i, (0.1, 0.2))]);
+    let [own, given] = [own, given].map(|ask| svg(&rec, &ask));
+    let [own, given] = [&own, &given].map(|svg| roxmltree::Document::parse(svg).unwrap());
+    let names = |doc: &roxmltree::Document| texts(doc, "f-ink t600");
+    let said: Vec<String> = names(&given).into_iter().map(|t| t.0).collect();
+    assert_eq!(said, ["range", "Supply"]);
+    // A name is in the middle of its row: 28 and 72 px tall, then 40 and 120.
+    let apart = |doc: &roxmltree::Document| (names(doc)[1].2 - names(doc)[0].2) / 2.0;
+    assert_eq!((apart(&own), apart(&given)), (50.0, 80.0));
+    assert_ne!(marks(&own), marks(&given));
+    let labels: Vec<String> = marks(&given).into_iter().map(|m| m.0).collect();
+    assert!(labels.iter().any(|l| l.starts_with("200")), "{labels:?}");
+    // Too low for a trace: its own height.
+    let low = Ask::new(0..rec.length(), vec![en, i])
+        .width(640.0)
+        .heights([(i, 3.0)]);
+    let low = svg(&rec, &low);
+    assert_eq!(apart(&roxmltree::Document::parse(&low).unwrap()), 50.0);
+
+    let rec = open_with(
+        SWD,
+        &std::fs::read_to_string(root().join(SWD_DECODED)).unwrap(),
+    );
+    let ask = Ask::new(20_000..70_000, channels(&rec, &["SWCLK", "SWDIO"])).width(640.0);
+    let out = svg(&rec, &ask.decoders(registry()).wires(false));
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let said: Vec<String> = names(&doc).into_iter().map(|t| t.0).collect();
+    assert_eq!(said, ["SWD"]);
+    assert!(
+        texts(&doc, "f-ink-2 t400")
+            .iter()
+            .any(|t| t.0 == "SWCLK SWDIO")
     );
 }

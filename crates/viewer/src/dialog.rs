@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use escapement_tickwave_desktop::{Pending, Stopped};
 
+use crate::picture::Taken;
 use crate::source::Source;
 
 /// The names Open… and Add… offer: a recording, its sidecar's files, a capture's, and a zip of
@@ -45,8 +46,8 @@ pub enum Wants {
 pub enum Contents {
     /// Decoded rows or lines.
     Text(String),
-    /// The plot, as a PNG.
-    Picture(eframe::egui::ColorImage),
+    /// The plot, in the kind of file that the name chosen says.
+    Picture(Box<Taken>),
 }
 
 /// The answer to come: none where the reader cancels.

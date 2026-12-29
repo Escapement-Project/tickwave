@@ -41,6 +41,7 @@ use escapement_tickwave_egui::{
     Window, Y,
 };
 use escapement_tickwave_present::trail::Trail;
+use escapement_tickwave_render::{Ask, Unfold};
 
 use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
 use self::decoding::Decoding;
@@ -67,6 +68,7 @@ use crate::convert::{Adding, First};
 use crate::explain::Failure;
 use crate::export_form;
 use crate::facts;
+use crate::figure::{Figure, Shows};
 use crate::keys;
 use crate::left::Left;
 use crate::look;
@@ -1392,7 +1394,10 @@ impl Capture {
             }
         }
         // As far as the window shows them.
-        (self.picture).drawn(ui.ctx(), drawn.intersect(plot.inner_rect));
+        let drawn = drawn.intersect(plot.inner_rect);
+        let shown_now = shown.as_ref().filter(|_| self.picture.next());
+        let figure = shown_now.and_then(|shown| self.figure(shown, drawn.width()));
+        self.picture.drawn(ui.ctx(), drawn, figure);
         let across = response.rect.x_range();
         let window = || (self.state.window).resolve(Some(&(0..self.length)), None);
         Drawn {
@@ -1504,6 +1509,39 @@ impl Capture {
                     .show(&mut self.state, &note.id, None, self.length),
             }
         }
+    }
+
+    /// What an SVG of the plot, `width` points wide, is drawn from: all its rows, those scrolled out
+    /// of sight too. None for a recording still being written, whose notes lie over another.
+    fn figure(&self, shown: &Shown, width: f32) -> Option<Figure> {
+        if self.stage.followed().is_some() {
+            return None;
+        }
+        let open = self.decoding.opener(&self.source, &self.annotating.viewed);
+        let shows = match &self.folding.persistence {
+            Some(id) => Shows::Persistence(id.clone()),
+            None => {
+                let names = self.stage.shaping().map(Shaping::names).unwrap_or_default();
+                let heights = shown.rows.iter();
+                let heights = heights.filter_map(|(c, y)| Some(((*c)?, f64::from(y.span()))));
+                let ask = Ask::new(shown.window.clone(), self.rows.shown().collect())
+                    .unfold(Unfold::Only(self.decoding.opened().to_vec()))
+                    .wires(false)
+                    .cursors(self.cursors.ticks())
+                    .names(names)
+                    .heights(heights)
+                    .ranges(shown.traces.iter().copied());
+                Shows::Rows(shown.window.clone(), Box::new(ask))
+            }
+        };
+        Some(Figure {
+            open: Box::new(move || Ok(open()?.0)),
+            registry: self.decoding.registry(),
+            decoders: self.decoding.running(),
+            expected: self.decoding.expected().to_vec(),
+            shows,
+            width: f64::from(width),
+        })
     }
 
     /// The recording's channels under the names their rows show: a name typed for one counts before

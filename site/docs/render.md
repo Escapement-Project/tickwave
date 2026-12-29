@@ -28,7 +28,8 @@ Each of those draws the whole recording, so [say which part you want](#choosing-
 well. In place of the recording you can give the capture itself, such as a sigrok `.sr` session.
 
 [Getting started](getting-started.md#install-tickwave) says where to get the command. If you only
-want a quick picture of what's on your screen, the viewer [saves one](viewer.md#saving-a-picture).
+want a quick picture of what's on your screen, the viewer [saves one](viewer.md#saving-a-picture), and
+the native viewer saves an SVG too.
 
 ## Choosing what it shows
 
@@ -153,8 +154,12 @@ recording at the top, with `-d swd --unfold swd`:
 
 The transfer with the red foot is a write that the chip answered with a FAULT.
 
+If your notes give a [look to whoever drives a wire](../../ANNOTATIONS.md#roles), its line is drawn in
+it, and a key under the wire's name says who is who.
+
 The narrower a box is, the shorter its label, so a figure says more over a shorter stretch. A label
-that doesn't fit goes beside its box, if there's room before the next. If even the boxes don't fit, the row is shaded, as it is in the viewer.
+that doesn't fit goes beside its box, if there's room before the next. If even the boxes don't fit,
+the row is shaded, as it is in the viewer.
 
 `render` decodes the whole recording before it draws, even for a short stretch. For a long capture
 that takes a while, so [keep what the decoders found in the
@@ -162,7 +167,8 @@ recording](converter.md#writing-the-decode-into-the-recording) first. That's its
 the figures after that don't have to wait. If there's none, `render` prints the command that writes
 one.
 
-In the viewer a line can be thinner or heavier by who's driving it. A figure doesn't draw that.
+A line that several chips take turns to drive is drawn by who's driving it, thinner, heavier or
+dashed, as in the viewer. Under the wire's name, a key says which is which.
 
 ## Analog channels
 

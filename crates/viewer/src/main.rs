@@ -16,6 +16,7 @@ mod dialog;
 mod explain;
 mod export_form;
 mod facts;
+mod figure;
 #[cfg(feature = "figures")]
 mod figures;
 mod files;
@@ -869,16 +870,17 @@ impl App {
         if let Some(to) = testing::save_to(ctx) {
             return self.export(ctx, to.with_file_name(name), contents);
         }
-        let (title, (kind, extension)) = match &contents {
-            Contents::Picture(_) => ("Save a picture of the plot", ("PNG picture", "png")),
+        let (title, kinds) = match &contents {
+            Contents::Picture(taken) => ("Save a picture of the plot", taken.kinds().collect()),
             Contents::Text(_) if name.ends_with(".tsv") => {
-                ("Save decoded data", ("Tab-separated values", "tsv"))
+                ("Save decoded data", vec![("Tab-separated values", "tsv")])
             }
-            Contents::Text(_) => ("Save decoded data", ("Text", "txt")),
+            Contents::Text(_) => ("Save decoded data", vec![("Text", "txt")]),
         };
-        let dialog = (self.file_dialog(frame, title))
-            .set_file_name(name)
-            .add_filter(kind, &[extension]);
+        let mut dialog = self.file_dialog(frame, title).set_file_name(name);
+        for (kind, extension) in kinds {
+            dialog = dialog.add_filter(kind, &[extension]);
+        }
         let picked = picker::save_file(ctx, dialog);
         self.ask(Wants::Export(contents), picked.map(Picked::One));
     }
@@ -1052,7 +1054,7 @@ impl App {
                 |why: &dyn std::fmt::Display| format!("Could not save {}: {why}", filename(&path));
             let bytes = match contents {
                 Contents::Text(text) => text.into_bytes(),
-                Contents::Picture(image) => picture::png(&image).map_err(|why| refused(&why))?,
+                Contents::Picture(taken) => taken.written(&path).map_err(|why| refused(&why))?,
             };
             escapement_tickwave_files::write(&path, &bytes).map_err(|why| refused(&why))
         });
@@ -1394,7 +1396,7 @@ fn exported(capture: &mut Capture) -> Option<(String, Contents)> {
     let picture = capture.picture.take()?;
     let name = capture.source.name();
     let stem = name.strip_suffix(".tickwave").unwrap_or(&name);
-    Some((format!("{stem}.png"), Contents::Picture(picture)))
+    Some((format!("{stem}.png"), Contents::Picture(Box::new(picture))))
 }
 
 impl eframe::App for App {

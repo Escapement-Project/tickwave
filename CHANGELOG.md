@@ -7,7 +7,9 @@ under its wires, where every row of every decoder stood at the figure's foot. Wh
 in words where they fit. `--unfold i2c` draws all of a decoder's rows and its bits, and `--unfold all`
 those of every one. `--cursor 377.2ms` marks a time, and given twice, how long it is from one to the
 other. A picture of one decoded item has that item's row and bits, and leaves the other decoders on
-its wires out. For Rust hosts, `Ask::unfold` and `Ask::cursors` are new.
+its wires out. A wire is drawn in the look your notes give whoever drives it, with a key under its
+name. For Rust hosts, `Ask::unfold` and `Ask::cursors` are new, and so are `Ask::wires`, `Ask::names`,
+`Ask::heights`, `Ask::ranges` and `Decode::expect`, for a viewer that draws its own rows with it.
 
 In the native viewer, a decoder's wires stand in the decoder's own order, such as SCK, CS, MOSI and MISO,
 as they do in the web viewer. They were in the order of their names.
@@ -606,7 +608,8 @@ comes to the front, or an empty window takes it, where each used to get a window
 `--new-window`, it still does, and `tickwave open --native` takes that option too.
 
 Both viewers save a picture of the plot as it stands, cursors included, as a PNG:
-"Save a picture" in the page's ⋯ menu, and in the native viewer's File menu.
+"Save a picture" in the page's ⋯ menu, and in the native viewer's File menu. In the native viewer, give
+it a name ending in `.svg` for an SVG, with all your rows as you've folded, ordered and scaled them.
 
 On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
 
