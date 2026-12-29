@@ -180,12 +180,18 @@ app has to be beside `tickwave`, or on your `PATH`.
 The recording's name is at the top left, beside the drawing of the whole recording. Press it for how long
 that is, which program made the file, and what it was made from. All details has the rest of what the file says.
 
-Under that is what you can do with the recording, as on the Open page: open another, add one to it, export
-it, take a picture of it, or change the [settings](#settings). What you can't do right now is there too,
+Under that is what you can do with the recording, as on the Open page: open another, export it, take a
+picture of it, or change the [settings](#settings). What you can't do right now is there too,
 with why. In a small window, scroll for the rest.
 
 Under the name, Note [writes a note](#saving-your-notes), and Send it, the arrow out of a box beside it,
 [sends the recording](#sending-a-recording).
+
++ Row, under the last row's name, has every row you can add: a hidden channel, [a
+decoder](viewer.md#adding-a-decoder), or [another recording's](#merging-recordings). A decoder's name opens its
+settings over the plot, and what you change there shows at once. If you've changed several and want them all
+back as the recording has them, Use the recording's settings is under the recording's name. Use my settings, in
+the same place, then brings yours back.
 
 The decoders and your notes are at the foot, under the plot. Press one for its list. What you click there,
 or on the plot, shows on a card beside the list. If the window is too narrow for both, the card takes the
@@ -372,8 +378,8 @@ up. If you've added notes to the recording since, they aren't on the capture, so
 
 ## Merging recordings
 
-Add a recording to this one…, under the recording's name, puts another recording or another capture on the
-same time axis. For a Logic 2 export, choose Add a Logic 2 export to this one…. You line them up [as on the
+Press + Row and choose Add a recording to this one… to put another recording or another capture on the same
+time axis. For a Logic 2 export, choose Add a Logic 2 export to this one…. You line them up [as on the
 page](converter.md#adding-another-capture), and Save asks where the merged recording should go. [What
 comes along](converter.md#what-comes-along) says what happens to each one's notes.
 

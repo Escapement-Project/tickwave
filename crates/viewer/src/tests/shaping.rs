@@ -62,7 +62,12 @@ pub(super) fn nodes(app: &mut App, ctx: &Context) -> Vec<crate::testing::Node> {
 pub(super) fn node<'a>(nodes: &'a [crate::testing::Node], label: &str) -> &'a crate::testing::Node {
     (nodes.iter())
         .find(|n| n.label == label)
-        .unwrap_or_else(|| panic!("{label}"))
+        .unwrap_or_else(|| {
+            panic!(
+                "{label} in {:?}",
+                nodes.iter().map(|n| &n.label).collect::<Vec<_>>()
+            )
+        })
 }
 
 /// Hides each of `channels`, by the names shown, from its row's menu, or where it is hidden shows it
@@ -73,7 +78,7 @@ pub(super) fn tick(app: &mut App, ctx: &Context, channels: &[&str]) {
             true => press(app, ctx, "Hide"),
             false => {
                 press(app, ctx, "+ Row");
-                press(app, ctx, name);
+                press(app, ctx, &format!("{name}, hidden now"));
             }
         }
     }
@@ -556,7 +561,7 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
     assert_eq!(taken.taken(channel(&app, "digital_4_0")), Some(true));
 
     press(&mut app, &ctx, "+ Row");
-    press(&mut app, &ctx, "digital_4_0");
+    press(&mut app, &ctx, "digital_4_0, hidden now");
     let seen = nodes(&mut app, &ctx);
     let own = seen.iter().find(|n| n.label == "digital_4_0").unwrap();
     for events in crate::testing::right_click(own.rect.center()) {

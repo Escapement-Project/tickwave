@@ -14,13 +14,12 @@ use crate::links::links;
 use crate::picture::Picture;
 
 const ANNOTATIONS: &str = "In place of the notes and decoders shown";
-const ADD: &str = "Add a capture or recording to merge with this one";
 const SETUP: &str =
     "Take the channels' names and order, and the decoders, of a recording you saved";
 /// What the entry of `Capture::back_words` puts back.
 const BACK: &str = "The stretch you see, the channels and the decoders. Your notes stay";
+const SETTINGS_ALIKE: &str = "The decoders are as the recording has them";
 const AS_IT_STANDS: &str = "The window, the rows' order, what is hidden and the persistence views";
-const OPENING: &str = "Something is still opening";
 
 /// Why some of it can't be done now, whatever is open.
 #[derive(Clone, Copy, Default)]
@@ -29,7 +28,6 @@ pub struct Off {
     pub asked: Option<&'static str>,
     /// Why nothing can be opened now, where nothing can.
     pub busy: Option<&'static str>,
-    pub opening: bool,
 }
 
 /// Lays them out. `by`, which opened the sheet, has the focus back once the export's form is shut.
@@ -44,13 +42,13 @@ pub fn show(
     capture.read_notes(ui.ctx());
     ui.spacing_mut().item_spacing.y = 6.0;
     group(ui, p, |ui| files(ui, p, (capture, off), pressed));
-    group(ui, p, |ui| rows(ui, p, (capture, off), pressed));
     group(ui, p, |ui| {
         let words = capture.back_words();
         let back = Entry::new(Mark::Back, words).says(Some(BACK));
         if back.off(capture.off(Offer::GoBack)).show(ui, p) {
             capture.go_back(ui.ctx());
         }
+        settings(ui, p, capture);
     });
     group(ui, p, |ui| out(ui, p, by, capture, pressed));
     group(ui, p, |ui| {
@@ -114,21 +112,17 @@ fn files(ui: &mut Ui, p: &Palette, (capture, off): (&Capture, Off), pressed: &mu
     }
 }
 
-/// What adds to its rows.
-fn rows(ui: &mut Ui, p: &Palette, (capture, off): (&mut Capture, Off), pressed: &mut Vec<Command>) {
-    let opening = off.opening.then_some(OPENING);
-    let add = capture.off(Offer::Add).or(off.busy).or(opening);
-    for (words, folder) in [
-        ("Add a recording to this one…", false),
-        ("Add a Logic 2 export to this one…", true),
-    ] {
-        if Entry::new(Mark::Join, words)
-            .says(Some(ADD))
-            .off(add)
-            .show(ui, p)
-        {
-            pressed.push(Command::Open(Next::Add { folder }));
-        }
+/// Whose settings the decoders have, where it has any of its own.
+fn settings(ui: &mut Ui, p: &Palette, capture: &mut Capture) {
+    let Some(settings) = capture.decoder_settings() else {
+        return;
+    };
+    let off = (!settings.can_switch).then_some(SETTINGS_ALIKE);
+    if Entry::new(Mark::Sliders, settings.switch)
+        .off(off)
+        .show(ui, p)
+    {
+        capture.switch_settings();
     }
 }
 

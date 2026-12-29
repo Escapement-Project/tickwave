@@ -55,8 +55,10 @@ use self::left::Stored;
 use self::made::Again;
 use self::navigating::Navigating;
 #[cfg(test)]
-pub use self::off::{CAPTURE_SIDECAR, MERGE_UNEDITED, UNFINISHED, UNFINISHED_SIDECAR};
-pub use self::off::{NO_SETUP, Offer, Saves, UNREAD};
+pub use self::off::{
+    BY_ADDRESS, CAPTURE_SIDECAR, MERGE_UNEDITED, SAVING, UNFINISHED, UNFINISHED_SIDECAR,
+};
+pub use self::off::{NO_SETUP, OPENING, Offer, Saves, UNREAD};
 use self::right_click::RightClick;
 use self::rows::Rows;
 use self::saving::Saving;
@@ -111,6 +113,10 @@ pub struct Capture {
     /// How tall what stands under the rows is, as last drawn, and the button there.
     under_rows: f32,
     adds_from: Option<egui::Response>,
+    /// Why no other recording can join this one now, and whether the reader asked for one, from a
+    /// folder where true.
+    joins_off: Option<&'static str>,
+    joins: Option<bool>,
     corner: Option<Beside>,
     /// How much of its lane's right end the window draws in.
     lane_taken: f32,
@@ -431,6 +437,8 @@ impl Capture {
             cursors: Cursors::default(),
             under_rows: add_row::TALL,
             adds_from: None,
+            joins_off: None,
+            joins: None,
             corner: None,
             lane_taken: 0.0,
             shelf: ShelfState::default(),
@@ -599,6 +607,8 @@ impl Capture {
         }
         let text = annotations::recipe_text(&recipe.to_tables());
         self.decoding.recipe = recipe;
+        // It was of the tables that these take the place of.
+        self.decoding.problem = None;
         self.write_recipe(ctx, text);
     }
 
@@ -1380,7 +1390,7 @@ impl Capture {
         (self.decoding.decode.as_mut()).is_some_and(|(_, state)| state.take_module_asked())
     }
 
-    /// Says in the decoder dialog what came of the module named `file`.
+    /// Has the decoders' sheet say what came of the module named `file`.
     pub fn module_loaded(&mut self, file: &str, gave: Result<Vec<String>, String>) {
         if let Some((_, state)) = &mut self.decoding.decode {
             state.module_loaded(file, gave);
@@ -1421,6 +1431,7 @@ impl Capture {
     fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, covered: f32, idle: bool) -> Drawn {
         self.watch_busy(ui.ctx());
         self.shaping_sheets(ui.ctx(), palette, idle);
+        self.decoders_sheet(ui.ctx(), palette, idle);
         if let Some(shaping) = self.stage.shaping() {
             self.decoding
                 .take_shape(ui.ctx(), shaping, self.channels.len());

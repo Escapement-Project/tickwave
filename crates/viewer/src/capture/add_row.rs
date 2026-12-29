@@ -1,22 +1,35 @@
 //! `+ Row`, under the last row's name: what can have a row and has none; and beside it, what is said
 //! of the rows.
 
-use eframe::egui::containers::menu::MenuButton;
-use eframe::egui::{Align, Button, Id, Layout, RichText, ScrollArea, Ui, vec2};
+use eframe::egui::{Align, Button, Context, Id, Layout, RichText, Ui, vec2};
 use escapement_tickwave_decode::recipe::Recipe;
-use escapement_tickwave_egui::Palette;
-use escapement_tickwave_egui::controls::menu_item;
+use escapement_tickwave_egui::icons::Mark;
+use escapement_tickwave_egui::sheet::Entry;
+use escapement_tickwave_egui::{NewRow, OtherRows, Palette};
 
-use super::Capture;
+use super::off::{OPENING, SAVING};
 use super::shelved::Reveal;
+use super::{Capture, Offer};
+use crate::capture_list::Shaping;
 use crate::look;
 
 /// Its least height under the rows.
 pub(super) const TALL: f32 = 28.0;
-/// The most of its menu that the channels take before they scroll.
-const CHANNELS: f32 = 320.0;
 /// Over the words beside it, so that the first line is level with its own.
 const BESIDE: f32 = 6.0;
+const WORKED_OUT: &str = "A current, a power or a difference";
+const JOINS: &str = "On one time axis. You can drop it on the recording too";
+const JOINS_EXPORT: &str = "Its folder, on one time axis. You can drop it on the recording too";
+
+/// A way to a row besides those of the decoders and the channels hidden.
+#[derive(Clone, Copy)]
+enum Way {
+    WorkedOut,
+    /// Another recording's rows with these.
+    Join {
+        folder: bool,
+    },
+}
 
 impl Capture {
     /// The channels with no row, in the order of the rows.
@@ -53,83 +66,90 @@ impl Capture {
         }
     }
 
-    /// The button, whose menu has the channels hidden and then the decoders. Its id.
+    /// The button. Its id.
     fn add_row(&mut self, ui: &mut Ui, palette: &Palette) -> Id {
         let words = RichText::new("+ Row").font(palette.labels.clone());
         let button = Button::new(words.color(palette.ink_2)).frame_when_inactive(false);
-        let (response, _) = MenuButton::from_button(button).ui(ui, |ui| {
-            self.hidden_items(ui);
-            self.decoder_items(ui);
-            self.shaping_items(ui);
-        });
+        let response = ui.add(button);
+        let response = response.on_hover_text("A decoder, a hidden channel, or another row");
+        if response.clicked() {
+            // The list has the decoders of a recording that has none, once a decode of none is bound.
+            if self.decoding.decode.is_none() {
+                self.decode(ui.ctx(), Recipe::default());
+            }
+            if let Some((_, state)) = &mut self.decoding.decode {
+                state.add_row(&response);
+            }
+        }
         let id = response.id;
-        self.adds_from = Some(response.clone());
-        response.on_hover_text("Show a hidden channel, or add a decoder");
+        self.adds_from = Some(response);
         id
     }
 
-    fn hidden_items(&mut self, ui: &mut Ui) {
+    /// The sheet that the button drops down, or a decoder's by its name, before the graph is drawn,
+    /// which would have its Escape. What is shaped takes changes while `idle`.
+    pub(super) fn decoders_sheet(&mut self, ctx: &Context, palette: &Palette, idle: bool) {
         let hidden = self.hidden();
-        if hidden.is_empty() {
-            return;
+        let own = self.own_ways(idle);
+        let entries: Vec<Entry<'_>> = own.iter().map(|(_, entry)| *entry).collect();
+        let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
+        let names: Vec<(usize, &str)> = typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
+        let others = OtherRows::new().names(&names).hidden(&hidden).own(&entries);
+        let asked = match &mut self.decoding.decode {
+            Some((decode, state)) => decode.sheet(ctx, palette, &self.viewer, state, &others),
+            None => None,
+        };
+        match asked {
+            None => {}
+            Some(NewRow::Shown(channels)) => self.show_rows(ctx, channels),
+            Some(NewRow::Own(way)) => self.go_own_way(own[way].0),
         }
-        ScrollArea::vertical().max_height(CHANNELS).show(ui, |ui| {
-            for channel in hidden {
-                let name = self.named()[channel].name.clone();
-                if menu_item(ui, true, Button::new(name)) {
-                    self.rows.set(channel, true);
-                    self.reveal = Some(Reveal::Channels(vec![channel]));
+    }
+
+    /// The window's own ways to a row, as it stands.
+    fn own_ways(&self, idle: bool) -> Vec<(Way, Entry<'static>)> {
+        let mut ways = Vec::new();
+        if self.stage.shaping().is_some_and(Shaping::derives) {
+            let words = "A channel worked out from others…";
+            let entry = Entry::new(Mark::Worked, words).says(Some(WORKED_OUT));
+            // Or a capture converts again.
+            let busy = if self.saving() { SAVING } else { OPENING };
+            ways.push((Way::WorkedOut, entry.off((!idle).then_some(busy))));
+        }
+        let off = self.off(Offer::Add).or(self.joins_off);
+        for (words, says, folder) in [
+            ("Add a recording to this one…", JOINS, false),
+            ("Add a Logic 2 export to this one…", JOINS_EXPORT, true),
+        ] {
+            let entry = Entry::new(Mark::Join, words).says(Some(says));
+            ways.push((Way::Join { folder }, entry.off(off)));
+        }
+        ways
+    }
+
+    fn go_own_way(&mut self, way: Way) {
+        match way {
+            Way::WorkedOut => {
+                if let Some(shaping) = self.stage.shaping_mut() {
+                    shaping.derive();
                 }
             }
-        });
-        ui.separator();
-    }
-
-    fn decoder_items(&mut self, ui: &mut Ui) {
-        let decode = self.decoding.decode.as_ref().map(|(decode, _)| decode);
-        if decode.is_some_and(|decode| decode.failure().is_some()) {
-            if menu_item(ui, true, Button::new("Start with no decoders")) {
-                self.decoding.problem = None;
-                self.decode(ui.ctx(), Recipe::default());
-            }
-            return;
-        }
-        let settings = decode.and_then(|decode| decode.settings());
-        // One that is still being bound takes none yet.
-        let ready = decode.is_none() || settings.is_some();
-        if menu_item(ui, ready, Button::new("Decoder…")) {
-            self.add_decoder(ui);
-        }
-        if let Some(settings) = settings.filter(|settings| settings.can_switch)
-            && menu_item(ui, true, Button::new(settings.switch))
-            && let Some((decode, state)) = &mut self.decoding.decode
-        {
-            decode.switch_settings(state);
+            Way::Join { folder } => self.joins = Some(folder),
         }
     }
 
-    /// What a capture that isn't saved can have besides.
-    fn shaping_items(&mut self, ui: &mut Ui) {
-        let idle = !self.saving();
-        let Some(shaping) = self.stage.shaping_mut().filter(|s| s.derives()) else {
-            return;
-        };
-        ui.separator();
-        let words = "A channel worked out from others…";
-        if menu_item(ui, idle, Button::new(words)) {
-            shaping.derive();
-        }
+    /// Whether another recording can be opened to join this one, or why not now.
+    pub fn enable_joins(&mut self, off: Option<&'static str>) {
+        self.joins_off = off;
     }
 
-    /// Opens the decoder dialog on what can be added, over a decode of none where nothing decodes.
-    fn add_decoder(&mut self, ui: &Ui) {
-        if self.decoding.decode.is_none() {
-            self.decoding.problem = None;
-            self.decode(ui.ctx(), Recipe::default());
+    /// Has these channels shown, and brings their rows into sight.
+    pub(super) fn show_rows(&mut self, ctx: &Context, channels: Vec<usize>) {
+        for &channel in &channels {
+            self.rows.set(channel, true);
         }
-        if let Some((_, state)) = &mut self.decoding.decode {
-            state.add_decoder(ui);
-        }
+        self.reveal = Some(Reveal::Channels(channels));
+        ctx.request_repaint();
     }
 
     /// In place of the rows, where none shows: says so, and has the button.

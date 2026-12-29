@@ -4,7 +4,7 @@
 
 use crate::cells::{self, Cell};
 use crate::column::{self, ListedRow, Listing, Moment};
-use crate::dialog::DialogState;
+use crate::decoders::DecodersState;
 use crate::graph::{HeldRows, clipped};
 use crate::palette::Palette;
 use crate::rows::ordered;
@@ -419,7 +419,7 @@ pub(super) struct Naming {
 
 /// The names of the decode's rows in the graph's column, with their chevrons, what each reads, and
 /// the lines of the trees. A chevron opens its decoder's rows and shuts them, in `open`; a name
-/// opens its settings in `dialog`.
+/// opens its settings in `decoders`' sheet.
 pub(super) fn names(
     ui: &mut Ui,
     p: &Palette,
@@ -427,7 +427,7 @@ pub(super) fn names(
     laid: &Laid<'_>,
     window: &Range<i64>,
     naming: Naming,
-    (open, dialog, wrong): (&mut Vec<String>, &mut DialogState, &mut Wrongs),
+    (open, decoders, wrong): (&mut Vec<String>, &mut DecodersState, &mut Wrongs),
 ) {
     let r = of.r;
     let painter = ui.painter().with_clip_rect(laid.held.clip);
@@ -484,7 +484,7 @@ pub(super) fn names(
                     fold(ui, p, cell, listed.inset, who, naming, open);
                 }
                 if naming.named {
-                    settings(ui, p, at, who, &settings_says(r, k), dialog);
+                    settings(ui, p, at, who, &settings_says(r, k), decoders);
                 } else if was_cut {
                     cells::whole_name(ui, at, ("tickwave decoder", who.0), name);
                 }
@@ -571,7 +571,7 @@ fn settings(
     at: Rect,
     (id, name): (&str, &str),
     says: &str,
-    dialog: &mut DialogState,
+    decoders: &mut DecodersState,
 ) {
     let base = ui.make_persistent_id(("tickwave track name", id));
     let n = ui.interact(at.expand2(vec2(2.0, 1.0)), base, Sense::click());
@@ -582,8 +582,11 @@ fn settings(
     }
     ring(ui, p, &n);
     let n = n.on_hover_text(says);
+    let on = decoders.is_on(id);
+    (ui.ctx()).accesskit_node_builder(n.id, |node| node.set_expanded(on));
     if n.clicked() {
-        dialog.edit(id, base);
+        decoders.edit(id, &n);
+        ui.ctx().request_repaint();
     }
 }
 

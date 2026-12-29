@@ -2,6 +2,7 @@
 //! a zoomed-in one draws, letting go of the file and taking it again, and the widget over a
 //! graph, on tickwave's own SWD capture.
 
+mod adding;
 mod card;
 mod changed;
 mod expected;
@@ -13,6 +14,7 @@ mod notes;
 mod pairs;
 mod reads;
 mod rows;
+mod sheet;
 mod shelf;
 mod table;
 mod worker;
@@ -414,7 +416,7 @@ struct View {
 
 /// The decoded graph draws the decoders' rows among its own, answers `Graph::shown`, and keeps its
 /// names' column as wide whatever a name takes, with the foot under it or none. With the foot, a
-/// decoder's name is a button that opens its dialog; with the rows alone, plain text.
+/// decoder's name is a button that opens its form; with the rows alone, plain text.
 #[test]
 fn the_decoded_graph_draws_its_decoders_among_its_rows() {
     use egui::accesskit::Role;
@@ -1168,7 +1170,7 @@ fn an_analysis_labelled_apart_from_its_id_is_cited_by_its_id() {
 }
 
 /// Pictures of the decoded graph: SWD and ADIv5 under SWCLK and SWDIO, zoomed in to the first
-/// transfer, the shelf showing it selected beside SWD's list, then SWD's decoder dialog.
+/// transfer, the shelf showing it selected beside SWD's list, then SWD's form.
 ///
 ///     TICKWAVE_SHOTS=DIR cargo test -p escapement-tickwave-egui --features decode --lib \
 ///         tests::decode::shots -- --ignored
@@ -1254,7 +1256,7 @@ fn shots() {
     h.run_steps(4);
     h.render()
         .unwrap()
-        .save(dir.join("decoder-dialog.png"))
+        .save(dir.join("decoder-form.png"))
         .unwrap();
 }
 
@@ -1355,7 +1357,7 @@ fn pace(next: &mut Instant) {
 /// tessellated) timed at 60 Hz while the forward pass runs and once it has finished, at four zooms:
 /// the whole recording, a few transfers, a transfer's bits, and the widest window from the middle
 /// whose first track still draws boxes. That last is timed again with the pointer resting on a box,
-/// its hover text shown, and a few transfers with the first analysis's dialog open. Run it under
+/// its hover text shown, and a few transfers with the first analysis's form open. Run it under
 /// `taskset -c 0` for one core, the worker and the query thread then sharing it with the frames.
 /// With `TICKWAVE_DECODE_REC` and `TICKWAVE_DECODE_RECIPE` set, on that recording and recipe file;
 /// else on the SWD fixture. With `TICKWAVE_DECODE_UNPAINTED` set, the graph paints no channel by
@@ -1406,6 +1408,7 @@ fn frame_times() {
         };
         // Where the plot lies across the graph, and the top of its first track.
         let drawn = std::cell::Cell::new((0.0f32, 0.0f32, 0.0f32));
+        let laid = std::cell::RefCell::new(None);
         let mut frame =
             |events: Vec<egui::Event>, state: &mut ViewState, decoded: &mut DecodeState| {
                 let t = Instant::now();
@@ -1418,6 +1421,7 @@ fn frame_times() {
                         true => ui.add(graph.painted(&[])),
                         false => ui.add(graph),
                     };
+                    laid.replace(Some(r.clone()));
                     if let Some(s) = Graph::shown(&r) {
                         let (s, top) = first_row(s);
                         drawn.set((s.plot.start, s.plot.end, top));
@@ -1513,20 +1517,20 @@ fn frame_times() {
                 pace(&mut next);
             }
         }
-        // The first analysis's dialog open, after the pass: its form's share of a frame.
+        // The first analysis's form open, after the pass: its share of a frame.
         let mut tabbed = vec![];
         if name == "transfers" {
             let first = match &decode.lock().phase {
                 Phase::Running(r) => r.host.name(r.lanes[0].id).to_owned(),
                 _ => unreachable!("the pass has finished"),
             };
-            decoded.dialog.edit(&first, egui::Id::NULL);
+            decoded.edit_decoder(&first, laid.borrow().as_ref().expect("the graph"));
             let mut next = Instant::now();
             for _ in 0..120 {
                 tabbed.push(frame(vec![], &mut state, &mut decoded).0);
                 pace(&mut next);
             }
-            decoded.dialog = Default::default();
+            decoded.decoders = Default::default();
         }
         drop(decode);
         // The same graph alone, nothing decoded: the decode's own share of a frame.
@@ -1553,13 +1557,13 @@ fn frame_times() {
             );
         }
         if !tabbed.is_empty() {
-            println!("  its dialog open:    {}", quantiles(&mut tabbed));
+            println!("  its form open:      {}", quantiles(&mut tabbed));
         }
         println!("  the graph alone:    {}", quantiles(&mut plain));
     }
 }
 
-/// Latency from a settings change through the decoder dialog to the first exact answer: the frame
+/// Latency from a settings change through a decoder's form to the first exact answer: the frame
 /// that applies the change, then frames paced at 60 Hz until each chain draws the window exact,
 /// and the frame that draws it. On `TICKWAVE_DECODE_REC` with `TICKWAVE_DECODE_RECIPE`, at the
 /// window `TICKWAVE_DECODE_WINDOW` (`start..end`, axis ticks), the first change that takes the
@@ -1649,7 +1653,7 @@ fn settings_change_latency() {
         }
     };
     println!("change: {change:?}");
-    h.state_mut().decoded.dialog.change = Some(change);
+    h.state_mut().decoded.decoders.change = Some(change);
     let t = Instant::now();
     h.step();
     let applied = t.elapsed();
@@ -3090,8 +3094,7 @@ fn zoomed_out_the_sessions_track_draws_the_session_from_the_pass_and_a_click_sel
     h.get_by_label("12.664572\u{a0}ms");
 }
 
-/// A decode under a graph with the shelf under it, and the host's menu under them: a setting
-/// changed in the decoder dialog decodes its chain again, and the recipe keeps what changed.
+/// A decode under a graph with the shelf under it, and the host's controls under them.
 struct Configuring {
     viewer: Viewer,
     state: ViewState,
@@ -3104,15 +3107,21 @@ struct Configuring {
     cursors: Option<(i64, i64)>,
     /// The graph's `motion`: on, as a graph's is by default.
     motion: bool,
-    /// The host's own "Add decoder…" pressed, in a layer of its own: `DecodeState::add_decoder`
-    /// called in the next frame.
-    add: bool,
+    /// What else the host can give a row, and the row it was last asked for.
+    others: Option<Others>,
+    asked: Option<crate::NewRow>,
     /// The graph's `names`.
     names: Vec<(usize, &'static str)>,
     /// The analog channels it draws over its lanes.
     traces: Vec<crate::TraceState>,
     /// Where a menu lies over the graph.
     covered: Option<egui::Rect>,
+}
+
+/// Rows that `Decode::sheet` offers besides decoders.
+struct Others {
+    hidden: Vec<usize>,
+    own: Vec<crate::sheet::Entry<'static>>,
 }
 
 fn configuring(recipe: &str, window: Range<i64>) -> Harness<'static, Configuring> {
@@ -3143,6 +3152,14 @@ fn configured_on(
         .build_ui_state(
             |ui, v: &mut Configuring| {
                 let palette = palette();
+                if let Some(others) = &v.others {
+                    let rows = (crate::OtherRows::new().names(&v.names))
+                        .hidden(&others.hidden)
+                        .own(&others.own);
+                    let asked =
+                        (v.decode).sheet(ui.ctx(), &palette, &v.viewer, &mut v.decoded, &rows);
+                    v.asked = v.asked.take().or(asked);
+                }
                 let mut g = Graph::traces(&v.viewer, &mut v.state, &palette, &mut v.traces)
                     .lanes(&v.lanes)
                     .names(&v.names)
@@ -3153,11 +3170,8 @@ fn configured_on(
                     g = g.cursors(a, b);
                 }
                 ui.add(g);
-                super::host_menu(ui, &v.decode, &mut v.decoded);
-                if std::mem::take(&mut v.add) {
-                    let id = ui.make_persistent_id("test host's own add");
-                    egui::Area::new(id).show(ui.ctx(), |ui| v.decoded.add_decoder(ui));
-                }
+                super::host_add(ui, &mut v.decoded);
+                super::host_switch(ui, &v.decode, &mut v.decoded);
                 if let Some(over) = v.covered {
                     egui::Area::new(egui::Id::unique("over the tracks"))
                         .fixed_pos(over.min)
@@ -3182,7 +3196,8 @@ fn configured_on(
                 lanes,
                 cursors: None,
                 motion: true,
-                add: false,
+                others: None,
+                asked: None,
                 names: vec![],
                 traces: vec![],
                 covered: None,
@@ -3240,7 +3255,7 @@ fn selected_across(
     change: crate::decode::Change,
 ) -> (usize, Option<(usize, escapement_tickwave_decode::Id)>) {
     let was = h.state().decoded.chosen.selected;
-    h.state_mut().decoded.dialog.change = Some(change);
+    h.state_mut().decoded.decoders.change = Some(change);
     let t = Instant::now();
     let mut held = 0;
     loop {
@@ -3351,7 +3366,7 @@ fn a_change_that_leaves_no_such_item_says_so_and_one_that_keeps_it_keeps_it() {
     stepped(&mut h, "decoded", finished);
     h.state_mut().decoded.chosen.selected = Some((1, second));
     h.run_steps(3);
-    h.state_mut().decoded.dialog.change = Some(sessions_joined());
+    h.state_mut().decoded.decoders.change = Some(sessions_joined());
     h.step();
     h.state_mut().decoded.chosen.selected = Some((0, transfer));
     stepped(&mut h, "decoded again", finished);
@@ -3431,7 +3446,7 @@ fn a_rebind_keeps_the_selection_at_its_analysis_new_place_or_lets_it_go() {
     h.run_steps(3);
     // The selection once `change` is bound and decoded.
     let after = |h: &mut Harness<'static, Configuring>, change| {
-        h.state_mut().decoded.dialog.change = Some(change);
+        h.state_mut().decoded.decoders.change = Some(change);
         h.run_steps(2);
         stepped(h, "bound and decoded", finished);
         h.run_steps(3);
@@ -3474,7 +3489,7 @@ fn the_recordings_settings_taken_in_place_hold_the_selection_as_a_change_does() 
         let mut h = configuring(SESSIONS, window.clone());
         stepped(&mut h, "decoded", finished);
         let reader = crate::decode::Change::Settings(1, apart.clone());
-        h.state_mut().decoded.dialog.change = Some(reader);
+        h.state_mut().decoded.decoders.change = Some(reader);
         h.run_steps(2);
         stepped(&mut h, "decoded apart", finished);
         h.state_mut().decoded.chosen.selected = Some((1, item));
@@ -3484,7 +3499,7 @@ fn the_recordings_settings_taken_in_place_hold_the_selection_as_a_change_does() 
             h.state().decode.selected(&h.state().decoded).is_some(),
             "{session}"
         );
-        h.state_mut().decoded.dialog.switch = Some(true);
+        h.state_mut().decoded.decoders.switch = Some(true);
         h.run_steps(2);
         assert_eq!(
             h.state().decode.recipe(),
@@ -3521,7 +3536,7 @@ fn counted(d: &Decode) -> Vec<(String, u64)> {
 }
 
 #[test]
-fn a_setting_changed_in_the_dialog_decodes_its_chain_again() {
+fn a_setting_changed_in_its_form_decodes_its_chain_again() {
     let all = kept();
     let first = (all.store(all.index("swd").unwrap()).items().values())
         .next()
@@ -3536,8 +3551,8 @@ fn a_setting_changed_in_the_dialog_decodes_its_chain_again() {
         _ => vec![],
     };
     let old = runs(&h.state().decode);
-    // SWD's turnaround in its form: 1 to 2, saved.
-    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
+    // SWD's turnaround in its form: 1 to 2.
+    super::set_in_form(&mut h, "SWD", ("Turnaround cycles", "2"));
     let new = runs(&h.state().decode);
     assert!(
         old.iter().zip(&new).all(|(a, b)| a != b),
@@ -3565,135 +3580,18 @@ fn a_setting_changed_in_the_dialog_decodes_its_chain_again() {
         "the count before goes once the pass is done"
     );
     // Back to the default: the recipe leaves it out, and the pass counts what it did.
-    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "1")]);
+    super::set_in_form(&mut h, "SWD", ("Turnaround cycles", "1"));
     assert_eq!(bound(&h.state().decode), Some(1));
     assert!(h.state().decode.recipe().analyses[0].settings.is_empty());
     stepped(&mut h, "decoded as at first", finished);
     assert_eq!(counted(&h.state().decode), before);
 }
 
-/// Whether the test host's menu offers `words`, enabled: the menu opened and put away again.
-fn offers(h: &mut Harness<'_, Configuring>, words: &str) -> bool {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::{NodeT, by};
-    h.get_by_label(super::HOST_MENU).click();
-    h.run_steps(2);
-    let enabled = (h.query(by().label(words).role(Role::Button)))
-        .is_some_and(|n| !n.accesskit_node().is_disabled());
-    h.key_press(egui::Key::Escape);
-    h.run_steps(2);
-    enabled
-}
-
-/// Save with nothing changed in an analysis's form makes no change: the dialog closes, as Cancel
-/// closes it, no chain decodes again, and the reader's analyses "Use the recording's settings"
-/// kept stay kept, which a change of the reader's own lets go.
-#[test]
-fn a_save_with_nothing_changed_makes_no_change() {
-    let all = kept();
-    let first = (all.store(all.index("swd").unwrap()).items().values())
-        .next()
-        .unwrap()
-        .start;
-    let mut h = configuring(SWD, first - 5_000..first + 45_000);
-    stepped(&mut h, "decoded", finished);
-    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
-    super::from_host(&mut h, "Use the recording's settings");
-    stepped(&mut h, "the recording's", |d| {
-        d.recipe() == Recipe::parse(SWD).unwrap()
-    });
-    stepped(&mut h, "decoded", finished);
-    h.run_steps(2);
-    assert!(offers(&mut h, "Use my settings"), "the reader's kept");
-    let runs = |d: &Decode| match &d.lock().phase {
-        Phase::Running(r) => (r.lanes.iter()).map(|l| r.host.run_id(l.id)).collect(),
-        _ => vec![],
-    };
-    let old = runs(&h.state().decode);
-    super::open_form(&mut h, "SWD");
-    h.get_by_label("Save").click();
-    h.run_steps(3);
-    assert!(!super::form_open(&h), "the dialog closed");
-    assert_eq!(runs(&h.state().decode), old, "no chain decoded again");
-    assert!(finished(&h.state().decode), "the passes at their ends");
-    assert!(offers(&mut h, "Use my settings"), "the reader's still kept");
-}
-
-/// A form's names are in one column and its fields in another, each name level with its field, and
-/// its buttons end where the fields do, Save last.
-#[test]
-fn a_forms_fields_and_buttons_are_lined_up() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::by;
-    let mut h = configuring(SWD, 0..50_000);
-    // A host's buttons may be taller than its fields.
-    (h.ctx).all_styles_mut(|s| s.spacing.button_padding = egui::vec2(11.0, 7.0));
-    stepped(&mut h, "decoded", finished);
-    super::open_form(&mut h, "SWD");
-    let place = |role, name: &str| h.get(by().label(name).role(role)).rect();
-    let names = ["SWCLK", "Turnaround cycles", "Ignore pulses under"];
-    let fields = [
-        place(Role::ComboBox, names[0]),
-        place(Role::TextInput, names[1]),
-        place(Role::TextInput, names[2]),
-    ];
-    // The name's own words, not its field, which is named by them.
-    let words = names.map(|name| {
-        let mut all: Vec<_> = (h.query_all(by().value(name).role(Role::Label)))
-            .map(|n| n.rect())
-            .collect();
-        all.sort_by(|a, b| b.left().total_cmp(&a.left()));
-        all[0]
-    });
-    for k in 0..3 {
-        assert_eq!(words[k].left(), words[0].left(), "{}", names[k]);
-        assert_eq!(fields[k].left(), fields[0].left(), "{}", names[k]);
-        assert_eq!(fields[k].height(), fields[0].height(), "{}", names[k]);
-        let off = words[k].center().y - fields[k].center().y;
-        assert!(off.abs() <= 1.0, "{} is {off} off its field", names[k]);
-    }
-    let [reset, cancel, save] = ["Reset", "Cancel", "Save"].map(|words| place(Role::Button, words));
-    assert!(reset.right() < cancel.left() && cancel.right() < save.left());
-    // The dialog is in the window's middle, with the same room at either side.
-    let middle = h.ctx.content_rect().center().x;
-    let end = 2.0 * middle - words[0].left();
-    // Each button's width is rounded up in laying them out.
-    assert!(
-        (0.0..=3.0).contains(&(end - save.right())),
-        "{save:?}, the end {end}"
-    );
-}
-
-/// The dialog says why of a change it sent while open alone: SWD added twice is refused, saying so
-/// in its form; closed, and opened again on the add list or SWD's form, it says nothing of it.
-#[test]
-fn the_dialog_says_why_of_its_own_change_alone() {
-    let mut h = configuring("", 0..1_000_000);
-    stepped(&mut h, "bound", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(2);
-    super::add_from_list(&mut h, "SWD");
-    super::add_from_list(&mut h, "SWD");
-    h.get_by_label("Not done: SWD on SWCLK and SWDIO is here already");
-    h.get_by_label("Cancel").click();
-    h.run_steps(2);
-    super::from_host(&mut h, "Add decoder…");
-    assert!(
-        h.query_by_label("Cancel").is_some() && !super::form_open(&h),
-        "the add list open"
-    );
-    assert!(
-        h.query_by_label_contains("Not done").is_none(),
-        "the add list"
-    );
-    h.key_press(egui::Key::Escape);
-    h.run_steps(2);
-    super::open_form(&mut h, "SWD");
-    assert!(
-        h.query_by_label_contains("Not done").is_none(),
-        "SWD's form"
-    );
+/// Whether the test host's switch between the recording's settings and the reader's says `words`, and
+/// can be pressed.
+fn offers(h: &Harness<'_, Configuring>, words: &str) -> bool {
+    use egui_kittest::kittest::NodeT;
+    (h.query_by_label(words)).is_some_and(|n| !n.accesskit_node().is_disabled())
 }
 
 /// SWD and its sessions, whose pause is a time.
@@ -3710,272 +3608,6 @@ decoder = "swd-sessions"
 version = 1
 inputs = { transfers = { analysis = "swd" } }
 "#;
-
-#[test]
-fn a_time_setting_is_typed_with_its_unit_and_kept_in_ticks() {
-    use escapement_tickwave_decode::Time;
-    let mut h = configuring(SESSIONS, 0..1_000_000);
-    stepped(&mut h, "decoded", finished);
-    let pause = |d: &Decode| match &d.lock().phase {
-        Phase::Running(r) => {
-            let b = r.host.settings(r.lanes[1].id);
-            b.time(SettingId(0)).ok().zip(b.tick())
-        }
-        _ => None,
-    };
-    let (ticks, tick) = pause(&h.state().decode).unwrap();
-    assert_eq!(Some(ticks), Time::ms(20).ticks(tick));
-    // Typed in the sessions' form and saved.
-    let typed = |h: &mut Harness<'_, Configuring>, text: &str| {
-        super::set_in_form(h, "SWD sessions", &[("Pause between sessions", text)]);
-    };
-    typed(&mut h, "1.5 us");
-    assert_eq!(
-        pause(&h.state().decode).map(|p| p.0),
-        Time::ns(1500).ticks(tick)
-    );
-    assert_eq!(
-        h.state().decode.recipe().analyses[1].settings,
-        [("pause".to_owned(), Setting::Time(Time::ns(1500)))]
-    );
-    // Something it does not read is refused: the setting as it was, the form open, saying what it
-    // takes beside the setting.
-    typed(&mut h, "soon");
-    assert_eq!(
-        pause(&h.state().decode).map(|p| p.0),
-        Time::ns(1500).ticks(tick)
-    );
-    h.get_by_label("A number and its unit: s, ms, us, ns or ps.");
-    h.get_by_label("Not done: Pause between sessions: A number and its unit: s, ms, us, ns or ps.");
-    typed(&mut h, "20 ms");
-    assert_eq!(
-        pause(&h.state().decode).map(|p| p.0),
-        Time::ms(20).ticks(tick)
-    );
-    assert!(
-        h.state().decode.recipe().analyses[1].settings.is_empty(),
-        "back at its default, the recipe leaves it out"
-    );
-}
-
-/// A wire port's chooser in the decoder dialog names each channel with its edges, and puts the
-/// port on another channel in place. On the other port's channel, nothing decodes, and the dialog
-/// says why.
-#[test]
-fn a_wire_ports_chooser_puts_it_on_another_channel() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::NodeT;
-    let mut h = configuring(SWD, 0..1_000_000);
-    stepped(&mut h, "bound", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(2);
-    super::open_form(&mut h, "SWD");
-    // The bound SWD's chooser for SWCLK in its form, which shows the channel it is on.
-    let clock = (h.get_all_by_role(Role::ComboBox))
-        .find(|n| n.accesskit_node().value().as_deref() == Some("SWCLK"))
-        .expect("SWCLK's chooser");
-    clock.click();
-    h.run_steps(2);
-    // The open chooser's SWDIO, named with its edges.
-    (h.get_all_by_label("SWDIO (1,874 edges)"))
-        .find(|n| n.accesskit_node().role() == Role::Button)
-        .expect("the chooser's SWDIO")
-        .click();
-    h.run_steps(2);
-    h.get_by_label("Save").click();
-    h.run_steps(3);
-    let inputs = h.state().decode.recipe().analyses[0].inputs.clone();
-    assert_eq!(
-        inputs[0],
-        (
-            "SWCLK".to_owned(),
-            recipe::Input::Channel("SWDIO".to_owned())
-        )
-    );
-    // Bound again, its dialog opened again.
-    stepped(&mut h, "bound again", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(2);
-    assert!(!super::form_open(&h), "the dialog closed once saved");
-    super::open_form(&mut h, "SWD");
-    let t = Instant::now();
-    while h.query_all_by_label("decoded: 0 items").next().is_none() {
-        h.step();
-        assert!(t.elapsed() < Duration::from_secs(20), "decoded nothing");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    h.run_steps(2);
-    h.get_by_label("SWCLK and SWDIO are on the same channel, SWDIO.");
-}
-
-/// With the graph showing the channels under other names, a wire port's chooser shows them under
-/// those names, while the port reads the channel by its own name, and the dialog's words on two
-/// ports on one channel name it as the chooser does.
-#[test]
-fn a_wire_ports_chooser_shows_the_names_the_graph_shows() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::NodeT;
-    let mut h = configuring(SWD, 0..1_000_000);
-    let (clk, dio) = (h.state().lanes[0], h.state().lanes[1]);
-    h.state_mut().names = vec![(clk, "CLOCK"), (dio, "DATA")];
-    stepped(&mut h, "bound", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(2);
-    super::open_form(&mut h, "SWD");
-    let value = |n: &egui_kittest::Node<'_>| n.accesskit_node().value();
-    let choosers: Vec<_> = (h.get_all_by_role(Role::ComboBox))
-        .filter_map(|n| value(&n))
-        .collect();
-    assert!(
-        choosers.contains(&"CLOCK".to_owned()) && choosers.contains(&"DATA".to_owned()),
-        "{choosers:?}"
-    );
-    (h.get_all_by_role(Role::ComboBox))
-        .find(|n| value(n).as_deref() == Some("CLOCK"))
-        .expect("SWCLK's chooser")
-        .click();
-    h.run_steps(2);
-    (h.get_all_by_label("DATA (1,874 edges)"))
-        .find(|n| n.accesskit_node().role() == Role::Button)
-        .expect("the chooser's SWDIO, named DATA")
-        .click();
-    h.run_steps(2);
-    h.get_by_label("Save").click();
-    h.run_steps(3);
-    let inputs = h.state().decode.recipe().analyses[0].inputs.clone();
-    assert_eq!(
-        inputs[0],
-        (
-            "SWCLK".to_owned(),
-            recipe::Input::Channel("SWDIO".to_owned())
-        ),
-        "read by its own name"
-    );
-    // Both ports on one channel: the dialog says so by the name the graph shows it under.
-    stepped(&mut h, "bound again", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(2);
-    super::open_form(&mut h, "SWD");
-    let t = Instant::now();
-    while h.query_all_by_label("decoded: 0 items").next().is_none() {
-        h.step();
-        assert!(t.elapsed() < Duration::from_secs(20), "decoded nothing");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    h.run_steps(2);
-    h.get_by_label("SWCLK and SWDIO are on the same channel, DATA.");
-}
-
-/// The add list's form starts each port on the channel the graph shows under its name.
-#[test]
-fn a_form_starts_its_ports_by_the_names_the_graph_shows() {
-    let mut h = configuring("", 0..1_000_000);
-    let (clk, dio) = (h.state().lanes[0], h.state().lanes[1]);
-    h.state_mut().names = vec![(clk, "SWDIO"), (dio, "SWCLK")];
-    h.run_steps(2);
-    super::add_from_list(&mut h, "SWD");
-    let on = |port: &str, c: &str| (port.to_owned(), recipe::Input::Channel(c.to_owned()));
-    let inputs = h.state().decode.recipe().analyses[0].inputs.clone();
-    assert_eq!(inputs, [on("SWCLK", "SWDIO"), on("SWDIO", "SWCLK")]);
-}
-
-/// Where the graph shows two channels under one name, the dialog's words name each by its own,
-/// which tells them apart.
-#[test]
-fn channels_shown_alike_are_named_by_their_own_names_in_the_dialogs_words() {
-    let one = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
-               inputs = { SWCLK = \"SWDIO\", SWDIO = \"SWDIO\" }\n";
-    let mut h = configuring(one, 0..1_000_000);
-    let (clk, dio) = (h.state().lanes[0], h.state().lanes[1]);
-    h.state_mut().names = vec![(clk, "WIRE"), (dio, "WIRE")];
-    stepped(&mut h, "bound", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(2);
-    super::open_form(&mut h, "SWD");
-    let t = Instant::now();
-    while h.query_all_by_label("decoded: 0 items").next().is_none() {
-        h.step();
-        assert!(t.elapsed() < Duration::from_secs(20), "decoded nothing");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    h.run_steps(2);
-    h.get_by_label("SWCLK and SWDIO are on the same channel, SWDIO.");
-}
-
-/// The dialog opened again, a port's list opens over it, a press and its release in one frame, as a
-/// quick click between two slow frames is.
-#[test]
-fn a_ports_list_opens_over_the_dialog_each_time() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::NodeT as _;
-    let mut h = configuring("", 0..1_000_000);
-    for form in ["Add SWD", "Add SWD again"] {
-        super::take_from_list(&mut h, "SWD");
-        let chooser = (h.get_all_by_role(Role::ComboBox))
-            .find(|n| n.accesskit_node().value().as_deref() == Some("SWCLK"))
-            .expect("a port")
-            .rect();
-        let click = |h: &mut Harness<'_, Configuring>, pos: egui::Pos2| {
-            let button = |pressed| egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            h.event(egui::Event::PointerMoved(pos));
-            h.step();
-            (h.input_mut().events).extend([button(true), button(false)]);
-            h.run_steps(3);
-        };
-        click(&mut h, chooser.center());
-        let list = (h.get_by_label("SWDIO (1,874 edges)")).rect();
-        let layer = |pos| h.ctx.layer_id_at(pos).expect("a layer").id;
-        assert_ne!(layer(list.center()), layer(chooser.center()), "{form}");
-        click(&mut h, list.center());
-        h.get_by_label("Save").click();
-        h.run_steps(3);
-    }
-}
-
-/// Escape in the decoder dialog while one of its dropdowns is open closes the dropdown alone;
-/// pressed again, it closes the dialog, and the focus goes back to the name that opened it.
-#[test]
-fn escape_closes_a_forms_open_dropdown_before_the_dialog() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::{NodeT, by};
-    let mut h = configuring(SWD, 0..1_000_000);
-    stepped(&mut h, "bound", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(2);
-    super::open_form(&mut h, "SWD");
-    (h.get_all_by_role(Role::ComboBox))
-        .find(|n| n.accesskit_node().value().as_deref() == Some("SWCLK"))
-        .expect("SWCLK's chooser")
-        .click();
-    h.run_steps(2);
-    let open = |h: &Harness<'_, Configuring>| {
-        (h.query_all_by_label("SWDIO (1,874 edges)"))
-            .any(|n| n.accesskit_node().role() == Role::Button)
-    };
-    assert!(open(&h), "the chooser's list open");
-    h.key_press(egui::Key::Escape);
-    h.run_steps(2);
-    assert!(!open(&h), "the list closed");
-    assert!(super::form_open(&h), "the dialog open");
-    h.key_press(egui::Key::Escape);
-    h.run_steps(2);
-    assert!(!super::form_open(&h), "the dialog closed");
-    assert!(
-        h.get(by().label("SWD").role(Role::Button)).is_focused(),
-        "the focus on the name that opened it"
-    );
-}
 
 /// An item its track marks says why where it stands, and a list of kinds offers those items alone,
 /// saying what it shows.
@@ -4013,29 +3645,17 @@ fn an_item_its_track_marks_says_why_and_a_list_keeps_to_the_marked_ones() {
     assert!(says.iter().any(|t| t.starts_with("marked, ")), "{says:?}");
 }
 
-/// The dialog's pass line is present's, as a view's is: a pass that has finished says how many
-/// items it decoded.
-#[test]
-fn the_dialogs_pass_line_is_presents() {
-    let mut h = configuring(SWD, 0..1_000_000);
-    stepped(&mut h, "decoded", finished);
-    super::open_form(&mut h, "SWD");
-    h.get_by_label("decoded: 191 items");
-}
-
 /// A change to the settings as bound is no change of the reader's: what "Use the recording's
 /// settings" kept stays, and "Use my settings" still puts the reader's back.
 #[test]
 fn a_change_to_the_settings_as_bound_keeps_what_use_the_recordings_settings_kept() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::{NodeT, by};
     use escapement_tickwave_present::decoding::{Change, held};
     let mut h = configuring(SWD, 0..1_000_000);
     stepped(&mut h, "bound", |d| {
         matches!(d.progress(), Progress::Running(_))
     });
     h.run_steps(2);
-    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
+    super::set_in_form(&mut h, "SWD", ("Turnaround cycles", "2"));
     super::from_host(&mut h, "Use the recording's settings");
     stepped(&mut h, "the recording's", |d| {
         d.recipe() == Recipe::parse(SWD).unwrap()
@@ -4049,55 +3669,9 @@ fn a_change_to_the_settings_as_bound_keeps_what_use_the_recordings_settings_kept
         }
         _ => panic!("not running"),
     };
-    h.state_mut().decoded.dialog.change = Some(Change::Settings(0, as_bound));
+    h.state_mut().decoded.decoders.change = Some(Change::Settings(0, as_bound));
     h.run_steps(3);
-    h.get_by_label(super::HOST_MENU).click();
-    h.run_steps(2);
-    let mine = h.get(by().label("Use my settings").role(Role::Button));
-    assert!(!mine.accesskit_node().is_disabled(), "the reader's kept");
-}
-
-/// Each setting in an analysis's form is named by its label, its key on hover, with its default
-/// beside it and what it does under it; and where the value differs from the recording's tables,
-/// theirs, as it is typed.
-#[test]
-fn a_setting_says_what_it_does_and_the_recordings_value_where_it_differs() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::by;
-    let mut h = configuring(SWD, 0..1_000_000);
-    stepped(&mut h, "bound", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(2);
-    super::open_form(&mut h, "SWD");
-    h.get_by_label(
-        "The turnaround in cycles where the recording starts, until a DLCR write or a line \
-         reset changes it.",
-    );
-    h.get_by_label("Turnaround cycles");
-    h.get_by_label("default 1");
-    assert!(
-        h.query_by_label("turnaround").is_none(),
-        "its key on hover alone"
-    );
-    assert!(h.query_by_label_contains("recording's: ").is_none());
-    // Typed, nothing comes or goes under the pointer: Save stays where it was.
-    let field = || by().label("Turnaround cycles").role(Role::TextInput);
-    let save = h.get_by_label("Save").rect();
-    h.get(field()).focus();
-    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    h.get(field()).type_text("2");
-    h.run_steps(2);
-    assert_eq!(h.get_by_label("Save").rect(), save);
-    assert!(h.query_by_label_contains("recording's: ").is_none());
-    // Saved, the form opened again says the recording's.
-    h.key_press(egui::Key::Enter);
-    h.run_steps(3);
-    super::open_form(&mut h, "SWD");
-    h.get_by_label("recording's: 1");
-    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "1")]);
-    super::open_form(&mut h, "SWD");
-    assert!(h.query_by_label_contains("recording's: ").is_none());
+    assert!(offers(&h, "Use my settings"), "the reader's kept");
 }
 
 /// The rows in sight of the list that is open, from the top: where each is, and what it says.
@@ -4749,7 +4323,7 @@ fn a_restart_binds_again_and_keeps_what_the_decode_started_with() {
     let running = |d: &Decode| matches!(d.progress(), Progress::Running(_));
     stepped(&mut h, "bound", running);
     h.run_steps(2);
-    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
+    super::set_in_form(&mut h, "SWD", ("Turnaround cycles", "2"));
     let mine = h.state().decode.recipe();
     assert_ne!(mine, Recipe::parse(SWD).unwrap());
     stepped(&mut h, "bound with the reader's", running);
@@ -4801,32 +4375,19 @@ fn a_decode_started_with_the_readers_analyses_goes_back_to_the_recordings() {
     stepped(&mut h, "the recording's", |d| d.recipe() == recording);
 }
 
-/// The host's menu: "Use the recording's settings" puts the recording's tables back in place
-/// of the reader's analyses, a setting changed and a decoder added; it reads "Use my settings"
-/// until taken again, which puts the reader's back. It is disabled where the reader's analyses
-/// are the recording's, and where the recording has no tables.
+/// "Use the recording's settings" puts the recording's tables back in place of the reader's
+/// analyses, a setting changed and a decoder added; it reads "Use my settings" until taken again,
+/// which puts the reader's back. It is disabled where the reader's analyses are the recording's, and
+/// where the recording has no tables.
 #[test]
 fn use_the_recordings_settings_and_use_mine_put_each_back() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::{NodeT, by};
     let mut h = configuring(SWD, 0..1_000_000);
     stepped(&mut h, "bound", |d| {
         matches!(d.progress(), Progress::Running(_))
     });
     h.run_steps(2);
-    let item = |h: &mut Harness<'_, Configuring>, words: &str| -> bool {
-        h.get_by_label(super::HOST_MENU).click();
-        h.run_steps(2);
-        let enabled = !h
-            .get(by().label(words).role(Role::Button))
-            .accesskit_node()
-            .is_disabled();
-        h.key_press(egui::Key::Escape);
-        h.run_steps(2);
-        enabled
-    };
     assert!(
-        !item(&mut h, "Use the recording's settings"),
+        !offers(&h, "Use the recording's settings"),
         "nothing differs yet"
     );
     let bound = |d: &Decode| match &d.lock().phase {
@@ -4840,9 +4401,9 @@ fn use_the_recordings_settings_and_use_mine_put_each_back() {
     super::remove_decoder(&mut h, "ADIv5");
     stepped(&mut h, "ADIv5 removed", |d| bound(d) == (Some(1), 1));
     h.run_steps(2);
-    assert!(item(&mut h, "Use the recording's settings"));
+    assert!(offers(&h, "Use the recording's settings"));
     super::add_from_list(&mut h, "Clock");
-    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
+    super::set_in_form(&mut h, "SWD", ("Turnaround cycles", "2"));
     assert_eq!(bound(&h.state().decode), (Some(2), 2));
     let mine = h.state().decode.recipe();
     super::from_host(&mut h, "Use the recording's settings");
@@ -4851,13 +4412,13 @@ fn use_the_recordings_settings_and_use_mine_put_each_back() {
     });
     stepped(&mut h, "bound", |d| bound(d) == (Some(1), 2));
     h.run_steps(2);
-    assert!(item(&mut h, "Use my settings"));
+    assert!(offers(&h, "Use my settings"));
     super::from_host(&mut h, "Use my settings");
     stepped(&mut h, "mine again", |d| d.recipe() == mine);
     stepped(&mut h, "bound", |d| bound(d) == (Some(2), 2));
     h.run_steps(2);
     // Nothing kept: "Use the recording's settings" again.
-    assert!(item(&mut h, "Use the recording's settings"));
+    assert!(offers(&h, "Use the recording's settings"));
     // Taken again, then a change of the reader's own: what it kept goes.
     super::from_host(&mut h, "Use the recording's settings");
     stepped(&mut h, "the recording's", |d| {
@@ -4865,9 +4426,9 @@ fn use_the_recordings_settings_and_use_mine_put_each_back() {
     });
     stepped(&mut h, "bound", |d| bound(d) == (Some(1), 2));
     h.run_steps(2);
-    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "3")]);
+    super::set_in_form(&mut h, "SWD", ("Turnaround cycles", "3"));
     assert_eq!(bound(&h.state().decode), (Some(3), 2));
-    assert!(item(&mut h, "Use the recording's settings"));
+    assert!(offers(&h, "Use the recording's settings"));
     // A recording without tables: nothing to go back to, a decoder added or not.
     let mut h = configuring("", 0..1_000_000);
     stepped(&mut h, "bound", |d| {
@@ -4877,160 +4438,7 @@ fn use_the_recordings_settings_and_use_mine_put_each_back() {
     super::add_from_list(&mut h, "Clock");
     stepped(&mut h, "added", |d| bound(d).1 == 1);
     h.run_steps(2);
-    assert!(!item(&mut h, "Use the recording's settings"));
-}
-
-/// A host's own "Add decoder…" on a decode with no analyses: the decoder dialog opens on what can
-/// be added once the decode is bound, and as it closes the focus goes back to the plot, which had
-/// it.
-#[test]
-fn add_decoder_opens_the_dialog_once_bound_and_gives_the_focus_back() {
-    let mut h = configuring("", 0..1_000_000);
-    h.get_by_label_contains("Plot.").focus();
-    h.step();
-    h.state_mut().add = true;
-    h.step();
-    stepped(&mut h, "bound", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(super::DIALOG_STEPS);
-    h.get_by_label("Add decoder");
-    h.key_press(egui::Key::Escape);
-    h.run_steps(super::DIALOG_STEPS);
-    assert!(h.query_by_label("Add decoder").is_none(), "closed");
-    assert!(
-        h.get_by_label_contains("Plot.").is_focused(),
-        "the focus back"
-    );
-}
-
-/// Where the host loads modules, the list has "Load a module…", which only tells the host. A
-/// module's decoders then lead the list, which says what came of it, and one that gives none is said
-/// why with nothing in the dialog moved. A decoder of a module's takes an id of its name's
-/// last part, as a citation's parts end at a slash.
-#[test]
-fn a_module_loaded_leads_the_add_list() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::{NodeT, by};
-    let mut h = configuring("", 0..1_000_000);
-    stepped(&mut h, "bound", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(2);
-    super::from_host(&mut h, "Add decoder…");
-    assert!(h.query_by_label("Load a module…").is_none(), "not offered");
-    h.key_press(egui::Key::Escape);
-    h.run_steps(super::DIALOG_STEPS);
-    h.state_mut().decoded.enable_modules(true);
-    super::from_host(&mut h, "Add decoder…");
-    let cancel = h.get_by_label("Cancel").rect();
-    h.get_by_label("Load a module…").click();
-    h.run_steps(2);
-    assert!(h.state_mut().decoded.take_module_asked());
-    assert!(!h.state_mut().decoded.take_module_asked(), "asked once");
-
-    let tip = "A WASM module of decoders, for this window until it closes";
-    h.get_by_label("Load a module…").hover();
-    // Past the pointer's rest and the delay before a tip.
-    h.run_steps(60);
-    assert!(h.query_by_label(tip).is_some());
-    let refused = Err("it imports env.now".to_owned());
-    h.state_mut().decoded.module_loaded("clock.wasm", refused);
-    h.run_steps(2);
-    assert!(h.query_by_label(tip).is_none(), "over what came of it");
-    h.get_by_label("Couldn't load clock.wasm: it imports env.now");
-    assert_eq!(h.get_by_label("Cancel").rect(), cancel, "nothing moved");
-
-    let mut with = registry();
-    with.decoders.push(from_a_module());
-    let Configuring {
-        decode, decoded, ..
-    } = h.state_mut();
-    decode.set_registry(decoded, with);
-    decoded.module_loaded("swd.wasm", Ok(vec!["test/swd".into()]));
-    h.run_steps(2);
-    h.get_by_label("Loaded test/swd from swd.wasm");
-    let first = (h.get_all_by_role(Role::Button))
-        .filter_map(|n| n.accesskit_node().label())
-        .find(|l| l.contains("SWD") || l.contains("swd"));
-    let says = "test/swd, SWCLK SWDIO";
-    assert_eq!(first.as_deref(), Some(says), "it leads the list");
-    assert!(h.get(by().role(Role::TextInput)).is_focused());
-    h.key_press(egui::Key::Enter);
-    h.run_steps(2);
-    h.get_by_label("Add test/swd");
-    h.get_by_label("Save").click();
-    stepped(&mut h, "added", |d| d.recipe().analyses.len() == 1);
-    let added = &h.state().decode.recipe().analyses[0];
-    assert_eq!((&*added.id, &*added.decoder), ("swd", "test/swd"));
-}
-
-/// "Add decoder…" opens the decoder dialog on what can be added, its field focused, filtered as
-/// typed, the field staying where it is as the list shortens: taken, a decoder's form shows in the
-/// same dialog, and a stack's has a section a decoder.
-/// Cancel closes the dialog, and the list puts what it took first while nothing is typed.
-#[test]
-fn the_add_list_shows_a_form_in_the_same_dialog() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::{NodeT, by};
-    let mut h = configuring(SWD, 0..1_000_000);
-    stepped(&mut h, "bound", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(2);
-    super::from_host(&mut h, "Add decoder…");
-    h.get_by_label("Add decoder");
-    assert!(
-        h.get(by().role(Role::TextInput)).is_focused(),
-        "the field focused"
-    );
-    // Typed: those that match, the closest first; the dialog shorter, its field where it was.
-    let at = h.get(by().role(Role::TextInput)).rect();
-    h.get(by().role(Role::TextInput)).type_text("jtg");
-    h.run_steps(2);
-    assert_eq!(
-        h.get(by().role(Role::TextInput)).rect(),
-        at,
-        "the field stays"
-    );
-    let shown: Vec<String> = (h.get_all_by_role(Role::Button))
-        .filter_map(|n| n.accesskit_node().label())
-        .filter(|l| l.contains("JTAG"))
-        .collect();
-    assert_eq!(shown.first().map(String::as_str), Some("JTAG"), "{shown:?}");
-    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    h.get(by().role(Role::TextInput)).type_text("clock");
-    h.run_steps(2);
-    h.key_press(egui::Key::Enter);
-    h.run_steps(2);
-    h.get_by_label("Add Clock");
-    assert!(
-        h.query_by_label("Add decoder").is_none(),
-        "in place of the list"
-    );
-    h.get_by_label("Cancel").click();
-    h.run_steps(2);
-    assert!(
-        h.query_by_label("Add Clock").is_none(),
-        "Cancel, taller than the list, in reach, and the dialog closed"
-    );
-    // A stack's form: a section a decoder, by its name.
-    super::take_from_list(&mut h, "SWD, ADIv5, MEM-AP, a stack");
-    h.get_by_label("Add SWD, ADIv5, MEM-AP");
-    for section in ["SWD", "ADIv5", "MEM-AP"] {
-        assert!(
-            (h.query_all_by_label(section)).any(|n| n.accesskit_node().role() == Role::Label),
-            "{section}'s section"
-        );
-    }
-    h.get_by_label("Cancel").click();
-    h.run_steps(2);
-    // Taken once, Clock comes before the decoders it was listed after while nothing is typed.
-    super::from_host(&mut h, "Add decoder…");
-    let first = (h.get_all_by_role(Role::Button))
-        .filter_map(|n| n.accesskit_node().label())
-        .find(|l| ["JTAG", "cJTAG", "Clock"].contains(&l.as_str()));
-    assert_eq!(first.as_deref(), Some("Clock"));
+    assert!(!offers(&h, "Use the recording's settings"));
 }
 
 /// An item under the pointer is washed, and not where a menu lies between them.
@@ -5063,45 +4471,6 @@ fn an_item_under_a_menu_is_not_lit() {
     ));
     h.run_steps(4);
     assert!(!lit(&h), "lit through the menu");
-}
-
-/// The dialog opened from the host's menu by the keys gives the focus back to the menu's button as
-/// it closes; opened from a track's name, its first control takes the focus.
-#[test]
-fn the_dialog_gives_the_focus_back_to_what_opened_it() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::{NodeT, by};
-    let mut h = configuring(SWD, 0..1_000_000);
-    stepped(&mut h, "bound", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(2);
-    let host = || by().label(super::HOST_MENU).role(Role::Button);
-    h.get(host()).focus();
-    h.run_steps(2);
-    h.key_press(egui::Key::Enter);
-    h.run_steps(2);
-    h.get_by_label("Add decoder…").focus();
-    h.run_steps(2);
-    h.key_press(egui::Key::Enter);
-    h.run_steps(super::DIALOG_STEPS);
-    h.get_by_label("Add decoder");
-    assert!(
-        h.query_by_label("Add decoder…").is_none(),
-        "the menu closed"
-    );
-    h.key_press(egui::Key::Escape);
-    h.run_steps(3);
-    assert!(h.query_by_label("Add decoder").is_none(), "closed");
-    assert!(
-        h.get(host()).is_focused(),
-        "the focus back on the menu's button"
-    );
-    super::open_form(&mut h, "SWD");
-    let clock = (h.get_all_by_role(Role::ComboBox))
-        .find(|n| n.accesskit_node().value().as_deref() == Some("SWCLK"))
-        .expect("SWCLK's chooser");
-    assert!(clock.is_focused(), "its first control focused");
 }
 
 /// The parts row under the wire analysis's own rows is named in the gutter, as they are; ADIv5,
@@ -5159,131 +4528,6 @@ fn a_decoded_box_draws_the_fullest_label_that_fits() {
     assert!(
         !has(&wide, "Read DP 0x00: OK") && !has(&wide, "DP read DPIDR"),
         "{wide:?}"
-    );
-}
-
-/// The decoder dialog lies inside the screen, 16 points in from either side where the screen is
-/// narrow. A stack's form taller than the screen scrolls between its title and its buttons, which
-/// stay where they are.
-#[test]
-fn the_dialog_lies_inside_the_screen_and_scrolls_inside_itself() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::by;
-    let (width, height) = (320.0, 300.0);
-    let mut h = configuring(SWD, 0..1_000_000);
-    stepped(&mut h, "bound", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(2);
-    super::take_from_list(&mut h, "SWD, ADIv5, MEM-AP, a stack");
-    // Small only once the form is open, as a choice past the list's foot takes no click.
-    h.set_size(egui::vec2(width, height));
-    h.run_steps(2);
-    let title = h.get_by_label("Add SWD, ADIv5, MEM-AP").rect();
-    assert!(title.left() >= 16.0 && title.top() >= 16.0, "{title:?}");
-    let field = (h.get_all_by_role(Role::TextInput)).map(|n| n.rect().right());
-    let right = field.fold(0.0f32, f32::max);
-    assert!(right <= width - 16.0, "its fields end {right}");
-    let save = h.get(by().label("Save").role(Role::Button)).rect();
-    // The dialog's own room under it, and the least round the dialog.
-    assert!(save.bottom() <= height - 32.0, "Save in sight: {save:?}");
-    let last = |h: &Harness<'_, Configuring>| {
-        let fields = h.get_all_by_role(Role::TextInput);
-        fields.map(|n| n.rect().bottom()).fold(0.0, f32::max)
-    };
-    assert!(last(&h) > save.top(), "the form runs past its room");
-    // The wheel over what is between them scrolls it.
-    let over = egui::pos2(title.center().x, (title.bottom() + save.top()) / 2.0);
-    h.event(egui::Event::PointerMoved(over));
-    for _ in 0..20 {
-        h.event(egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, -200.0),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Wheel,
-            modifiers: egui::Modifiers::NONE,
-        });
-        h.step();
-    }
-    h.run_steps(30);
-    assert!(last(&h) <= save.top(), "the last field in sight");
-    assert_eq!(h.get(by().label("Save").role(Role::Button)).rect(), save);
-    assert_eq!(h.get_by_label("Add SWD, ADIv5, MEM-AP").rect(), title);
-}
-
-/// From nothing decoded: SWD added with its ports bound by name, ADIv5 stacked on it, each gone
-/// from the Add list once added and the SWD preset with them, and ADIv5 removed with what reads
-/// it.
-#[test]
-fn decoders_are_added_stacked_and_removed_from_the_dialog() {
-    let mut h = configuring("", 0..1_000_000);
-    stepped(&mut h, "bound", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(2);
-    super::add_from_list(&mut h, "SWD");
-    let recipe = h.state().decode.recipe();
-    assert_eq!(recipe.analyses.len(), 1);
-    assert_eq!(
-        recipe.analyses[0].inputs,
-        [
-            (
-                "SWCLK".to_owned(),
-                recipe::Input::Channel("SWCLK".to_owned())
-            ),
-            (
-                "SWDIO".to_owned(),
-                recipe::Input::Channel("SWDIO".to_owned())
-            ),
-        ],
-        "each port bound to the channel of its name"
-    );
-    // Whether "Add decoder…" offers `words`, its list opened and put away again.
-    let offered = |h: &mut Harness<'_, Configuring>, words: &str| {
-        super::from_host(h, "Add decoder…");
-        let there = h.query_by_label(words).is_some();
-        h.key_press(egui::Key::Escape);
-        h.run_steps(2);
-        there
-    };
-    // SWD again on the same channels: refused, saying so in its form, and nothing added.
-    super::add_from_list(&mut h, "SWD");
-    h.get_by_label("Not done: SWD on SWCLK and SWDIO is here already");
-    assert_eq!(h.state().decode.recipe().analyses.len(), 1);
-    h.get_by_label("Cancel").click();
-    h.run_steps(2);
-    super::add_from_list(&mut h, "ADIv5 on SWD");
-    assert!(!offered(&mut h, "ADIv5 on SWD"), "offered once");
-    super::add_from_list(&mut h, "MEM-AP on ADIv5");
-    assert!(!offered(&mut h, "MEM-AP on ADIv5"), "offered once");
-    let ids =
-        |d: &Decode| -> Vec<String> { d.recipe().analyses.iter().map(|a| a.id.clone()).collect() };
-    assert_eq!(ids(&h.state().decode), ["swd", "adiv5", "mem-ap"]);
-    stepped(&mut h, "decoded", finished);
-    let names: Vec<_> = counted(&h.state().decode)
-        .into_iter()
-        .map(|(n, _)| n)
-        .collect();
-    assert_eq!(names, ["SWD", "ADIv5", "MEM-AP"]);
-    assert!(counted(&h.state().decode).iter().all(|(_, n)| *n > 0));
-    // The window derived again since, so it draws the analyses added too.
-    stepped(&mut h, "the window drawn with MEM-AP", |d| {
-        matches!(&d.lock().phase, Phase::Running(r) if r.chains[0].drawn.as_ref()
-            .is_some_and(|c| r.host.window_run(c.id, r.lanes[2].id).is_some()))
-    });
-
-    // Each of the preset's decoders is here on its channels.
-    assert!(!offered(&mut h, "SWD, ADIv5, MEM-AP, a stack"));
-    // ADIv5 removed from its track's ⋯, with MEM-AP, which reads it.
-    super::remove_decoder(&mut h, "ADIv5");
-    stepped(&mut h, "bound again", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    assert_eq!(ids(&h.state().decode), ["swd"]);
-    h.run_steps(2);
-    assert!(
-        offered(&mut h, "SWD, ADIv5, MEM-AP, a stack"),
-        "offered again"
     );
 }
 
@@ -5482,7 +4726,7 @@ fn added_at_run_time(window: Range<i64>) {
     }
 }
 
-/// One table, as a decoder dialog adds one: `inputs` a channel each, or `@` and the analysis it
+/// One table, as a form adds one: `inputs` a channel each, or `@` and the analysis it
 /// reads.
 fn table(id: &str, decoder: &str, inputs: &[(&str, &str)]) -> Recipe {
     let inputs = (inputs.iter())
@@ -5517,7 +4761,7 @@ fn an_analysis_one_bound_stands_for_is_not_added_again() {
     let mut recipe = Recipe::parse(SWD).unwrap();
     let mut r = Running::bind(&open, &reg, &recipe, &DecodeOptions::default()).unwrap();
     let mut refused = None;
-    // As the decoder dialog adds them.
+    // As a form adds them.
     let add =
         |r: &mut Running, recipe: &mut Recipe, refused: &mut Option<String>, added: Recipe| {
             match tab_added(recipe, r.generators(), &added, &reg) {
@@ -5599,7 +4843,7 @@ fn an_analysis_one_bound_stands_for_is_not_added_again() {
 }
 
 /// A sidecar the host opens with a generator named `swd`, as the SWD example's is: SWD added as
-/// the decoder dialog adds it takes `swd-2`, which the sidecar's tables may take, and the ADIv5
+/// a form adds it takes `swd-2`, which the sidecar's tables may take, and the ADIv5
 /// added on it reads `swd-2`. Opened without the generator, SWD takes `swd`.
 #[test]
 fn an_analysis_added_takes_no_name_of_a_generator_in_the_sidecar() {
@@ -6172,11 +5416,11 @@ fn uart_with(
     (h, dir)
 }
 
-/// Channel `to` chosen for the UART's one port in its form.
+/// Channel `to` chosen for the UART's one wire in its form.
 fn choose_line(h: &mut Harness<'_, Configuring>, to: &str) {
     use egui::accesskit::Role;
     use egui_kittest::kittest::by;
-    h.get(by().label("line").role(Role::ComboBox)).click();
+    h.get(by().label("UART: line").role(Role::ComboBox)).click();
     h.run_steps(2);
     (h.get_all(by().role(Role::Button).label_contains(&format!("{to} ("))))
         .last()
@@ -6221,7 +5465,7 @@ fn reads_as(h: &mut Harness<'_, Configuring>, id: &str, lines: &[&str]) {
     }
 }
 
-/// The rate comes first in the UART's form with the offer to measure it under it, and measuring
+/// The rate comes first in the UART's form with the offer to measure it beside it, and measuring
 /// reads a line whose rate was typed wrong.
 #[test]
 fn the_uarts_form_offers_to_measure_the_rate_it_asks_for() {
@@ -6235,14 +5479,17 @@ fn the_uarts_form_offers_to_measure_the_rate_it_asks_for() {
         h.get(measure()).rect(),
         h.get(by().label("Data bits").role(Role::TextInput)).rect(),
     ];
+    assert!(rows[0].right() < rows[1].left(), "side by side: {rows:?}");
     assert!(
-        rows.is_sorted_by(|a, b| a.bottom() <= b.top()),
+        rows[0].bottom() < rows[2].top(),
         "one under the other: {rows:?}"
     );
     choose_line(&mut h, "TX");
     h.get(measure()).click();
     h.run_steps(2);
-    super::set_in_form(&mut h, "UART", &[("Baud rate", "9600")]);
+    super::type_setting(&mut h, "Baud rate", "9600");
+    // Enter in any field puts it on.
+    h.key_press(egui::Key::Enter);
     stepped(&mut h, "decoded", finished);
     list(&mut h, "uart");
     kinds(&mut h, "all kinds");
@@ -6260,7 +5507,7 @@ fn a_list_reads_as_the_text_a_uart_sent() {
     let (mut h, _dir) = uart();
     super::take_from_list(&mut h, "UART");
     choose_line(&mut h, "TX");
-    h.get_by_label("Save").click();
+    h.get_by_label("Put it on").click();
     stepped(&mut h, "decoded", finished);
     reads_as(&mut h, "uart", TX.1);
 }
@@ -6335,22 +5582,22 @@ fn a_list_reads_all_the_text_whose_items_the_track_only_counts() {
     h.get_by_label("Next byte");
 }
 
-/// The preset of a UART's two directions: its form starts each on the channel of its name, and
-/// saved, each has a track of its own that reads that line.
+/// The preset of a UART's two directions: its form starts each on the channel of its name, and put
+/// on, each has a track of its own that reads that line.
 #[test]
 fn the_uart_preset_adds_a_track_for_each_direction() {
     use egui::accesskit::Role;
     use egui_kittest::kittest::{NodeT, by};
     let (mut h, _dir) = uart();
     super::take_from_list(&mut h, "UART, both directions, 2 decoders");
-    let chosen: Vec<_> = (h.get_all(by().label("line").role(Role::ComboBox)))
-        .filter_map(|n| n.accesskit_node().value())
-        .collect();
-    assert_eq!(chosen, ["TX", "RX"]);
-    // The two forms are taller than the dialog, which scrolls to its buttons.
-    h.get_by_label("Save").scroll_to_me();
+    let chosen = ["UART TX: line", "UART RX: line"].map(|wire| {
+        let chooser = h.get(by().label(wire).role(Role::ComboBox));
+        chooser.accesskit_node().value()
+    });
+    assert_eq!(chosen, ["TX", "RX"].map(|c| Some(c.to_owned())));
+    h.get_by_label("Put it on").scroll_to_me();
     h.run_steps(20);
-    h.get_by_label("Save").click();
+    h.get_by_label("Put it on").click();
     stepped(&mut h, "decoded", finished);
     h.run_steps(2);
     let ids = h.state().decode.analyses().into_iter().map(|a| a.id);
@@ -6423,7 +5670,7 @@ fn a_long_line_of_text_goes_on_in_the_rows_under_it() {
     h.set_size(egui::vec2(420.0, 1300.0));
     super::take_from_list(&mut h, "UART");
     choose_line(&mut h, "TX");
-    h.get_by_label("Save").click();
+    h.get_by_label("Put it on").click();
     stepped(&mut h, "decoded", finished);
     reads_as(&mut h, "uart", &["a line"]);
     assert_eq!(cut_or_crowded(&h), [""; 0]);
@@ -6724,61 +5971,8 @@ fn a_cursor_is_drawn_and_dragged_across_the_decodes_tracks() {
     assert_eq!(over(line + 1.0), egui::CursorIcon::ResizeHorizontal);
 }
 
-/// SPI's form starts on as many data lines as the recording has, shows the ports of as many as are
-/// chosen, and holds Save while one of them has no channel.
-#[test]
-fn spis_form_shows_the_data_lines_chosen_and_waits_for_each() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::{NodeT, by};
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/decoders/spi.tickwave");
-    let options = DecodeOptions::default();
-    let mut h = configured_on(path, (0..6).collect(), "", 0..60_000, options);
-    stepped(&mut h, "bound", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(2);
-    super::take_from_list(&mut h, "SPI");
-    let holds = |h: &Harness<'_, Configuring>, name: &str| {
-        let node = h.query(by().label(name).role(Role::ComboBox))?;
-        node.accesskit_node().value()
-    };
-    let choose = |h: &mut Harness<'_, Configuring>, name: &str, of: &str| {
-        h.get(by().label(name).role(Role::ComboBox)).click();
-        h.run_steps(4);
-        h.get(by().label(of).role(Role::Button)).click();
-        h.run_steps(4);
-    };
-    let disabled =
-        |h: &Harness<'_, Configuring>| h.get_by_label("Save").accesskit_node().is_disabled();
-    for (port, on) in [
-        ("Data lines", "4"),
-        ("MOSI, IO0", "MOSI"),
-        ("MISO, IO1", "MISO"),
-        ("IO2", "IO2"),
-        ("IO3", "IO3"),
-    ] {
-        assert_eq!(holds(&h, port).as_deref(), Some(on), "{port}");
-    }
-    assert_eq!(holds(&h, "IO4"), None);
-    assert!(!disabled(&h));
-
-    choose(&mut h, "Data lines", "2");
-    assert_eq!(holds(&h, "IO2"), None);
-    assert!(!disabled(&h));
-    choose(&mut h, "Data lines", "4");
-    assert_eq!(holds(&h, "IO3").as_deref(), Some("none"));
-    let lacks = "Data lines takes 2, 4 or 8 lines: for 4, IO2 and IO3 need a channel each";
-    assert!(h.query_by_label(lacks).is_some());
-    assert!(disabled(&h));
-    choose(&mut h, "Data lines", "2");
-    assert!(!disabled(&h));
-    h.get_by_label("Save").click();
-    stepped(&mut h, "decoded", finished);
-}
-
 /// I2C's form starts on the channels named SCL and SDA with each setting at its default, and once it's
-/// saved its list reads as what the bus carried.
+/// put on its list reads as what the bus carried.
 #[test]
 fn an_i2c_bus_is_added_as_its_form_starts_and_its_text_read() {
     use egui::accesskit::Role;
@@ -6792,8 +5986,8 @@ fn an_i2c_bus_is_added_as_its_form_starts_and_its_text_read() {
     h.run_steps(2);
     super::take_from_list(&mut h, "I2C");
     let holds = |role, name| h.get(by().label(name).role(role)).accesskit_node().value();
-    for port in ["SCL", "SDA"] {
-        assert_eq!(holds(Role::ComboBox, port).as_deref(), Some(port));
+    for (wire, on) in [("I2C: SCL", "SCL"), ("I2C: SDA", "SDA")] {
+        assert_eq!(holds(Role::ComboBox, wire).as_deref(), Some(on));
     }
     let pulse = holds(Role::TextInput, "Ignore pulses shorter than");
     let held = holds(Role::TextInput, "Clock held for");
@@ -6801,7 +5995,7 @@ fn an_i2c_bus_is_added_as_its_form_starts_and_its_text_read() {
         (pulse.as_deref(), held.as_deref()),
         (Some("50 ns"), Some("50 us"))
     );
-    h.get_by_label("Save").click();
+    h.get_by_label("Put it on").click();
     stepped(&mut h, "decoded", finished);
     let id = h.state().decode.analyses()[0].id.clone();
     reads_as(&mut h, &id, &["tickwave\\n"]);

@@ -13,6 +13,8 @@ pub const MARGIN: f32 = 12.0;
 pub struct Body {
     /// What the reader asked of a capture that is shaped that makes it anew.
     pub asked: Option<Asked>,
+    /// The reader wants another recording to join this one, from a folder where true.
+    pub joins: Option<bool>,
     /// The reader has just set the shelf's height.
     pub resized: bool,
 }
@@ -59,6 +61,7 @@ impl Capture {
         self.folding.say(&ctx, palette, parts.foot);
         Body {
             asked: self.take_asked(),
+            joins: self.joins.take(),
             resized,
         }
     }

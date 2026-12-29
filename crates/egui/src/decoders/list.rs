@@ -1,0 +1,331 @@
+//! What a host's `+ Row` drops down: a list, filtered as the reader types, of the channels that are
+//! hidden and of the decoders and presets, those first that the recording's channels are named for;
+//! and under it the rows that come from elsewhere: the host's own, and a decoder from a module.
+
+use egui::{Label, RichText, Ui, UiBuilder};
+use escapement_tickwave_decode::recipe::{Analysis as Planned, Input};
+use escapement_tickwave_present::decoding::Offer;
+
+use super::{Stack, cited, cited_id};
+use crate::icons::{self, Mark};
+use crate::layout::shown_name;
+use crate::palette::Palette;
+use crate::pick::{self, Choice, Pick};
+use crate::sheet::{self, Entry};
+use crate::viewer::Viewer;
+
+/// How many recent picks lead the decoders.
+const RECENT_AT_MOST: usize = 3;
+/// How far a choice's wash reaches past the field on either side.
+const REACH: f32 = 8.0;
+const FROM_A_MODULE: &str = "A decoder from a module…";
+
+/// What can have a row besides decoders, for the list that `DecodeState::add_row` opens
+/// (`Decode::sheet`).
+#[derive(Clone, Copy, Default)]
+#[non_exhaustive]
+pub struct OtherRows<'a> {
+    pub(crate) names: &'a [(usize, &'a str)],
+    pub(crate) hidden: &'a [usize],
+    pub(crate) own: &'a [Entry<'a>],
+}
+
+impl<'a> OtherRows<'a> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The names channels show under, as the graph has them (`Graph::names`).
+    pub fn names(mut self, names: &'a [(usize, &'a str)]) -> Self {
+        self.names = names;
+        self
+    }
+
+    /// The channels that have no row now, which the list offers first (`NewRow::Shown`).
+    pub fn hidden(mut self, channels: &'a [usize]) -> Self {
+        self.hidden = channels;
+        self
+    }
+
+    /// The host's own ways to a row, under the list (`NewRow::Own`).
+    pub fn own(mut self, entries: &'a [Entry<'a>]) -> Self {
+        self.own = entries;
+        self
+    }
+}
+
+/// A row that the reader asked for and the host makes (`Decode::sheet`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NewRow {
+    /// These channels, which were hidden, shown again.
+    Shown(Vec<usize>),
+    /// By the host's own way of this place among those it gave.
+    Own(usize),
+}
+
+/// What the list keeps between frames, and what the host says to it.
+#[derive(Debug, Default)]
+pub(crate) struct List {
+    /// The host loads modules of decoders, which has the list offer one; the reader's press of that,
+    /// for the host to take; and what came of the last while the list is open.
+    pub(crate) modules: bool,
+    pub(crate) module_asked: bool,
+    loaded: String,
+    /// The decoders of that module, by name, until the list leads with what they add.
+    led: Vec<String>,
+    /// What was picked, by its words, latest first.
+    recent: Vec<String>,
+    pub(super) opening: bool,
+    /// How tall the list last was with nothing said under it: what is said takes its room from that,
+    /// so that nothing below moves.
+    tall: f32,
+}
+
+/// What the list can offer of decoders.
+pub(crate) enum Decoders<'a> {
+    /// They aren't known yet.
+    Waits,
+    /// None can be added, and why.
+    None(&'a str),
+    Some(&'a Stack<'a>),
+}
+
+/// What the reader took from it.
+pub(super) enum Taken {
+    Row(NewRow),
+    /// Tables to add, by what the list calls them.
+    Tables(String, Vec<Planned>),
+}
+
+/// A choice in the list.
+struct Can {
+    says: String,
+    hint: Option<String>,
+    mark: Mark,
+    gives: Gives,
+}
+
+enum Gives {
+    Hidden(Vec<usize>),
+    /// The offer at this place.
+    Offer(usize),
+}
+
+impl List {
+    /// Nothing typed or said, its field to take the focus.
+    pub(super) fn begin(&mut self) {
+        self.opening = true;
+        self.loaded.clear();
+        self.led.clear();
+    }
+
+    /// Says what came of the module at `file`: the names of its decoders, which lead the list from
+    /// then on, or why it gives none.
+    pub(super) fn loaded(&mut self, file: &str, gave: Result<Vec<String>, String>) {
+        match gave {
+            Ok(names) => {
+                let gave = match names.len() {
+                    0..=2 => names.join(" and "),
+                    n => format!("{n} decoders"),
+                };
+                self.loaded = format!("Loaded {gave} from {file}");
+                self.led = names;
+                self.opening = true;
+            }
+            Err(why) => self.loaded = format!("Couldn't load {file}: {why}"),
+        }
+    }
+
+    /// Has the list offer `words` first, before what it took last.
+    fn lead_with(&mut self, words: Vec<String>) {
+        self.recent.retain(|w| !words.contains(w));
+        self.recent.splice(0..0, words);
+        self.recent.truncate(RECENT_AT_MOST);
+    }
+
+    /// What a module just loaded adds leads the list.
+    fn lead(&mut self, offers: &[Offer]) {
+        let led = std::mem::take(&mut self.led);
+        if led.is_empty() {
+            return;
+        }
+        let adds = |o: &&Offer| o.tables.analyses.iter().any(|a| led.contains(&a.decoder));
+        let words: Vec<_> = (offers.iter().filter(adds))
+            .map(|o| o.says.clone())
+            .collect();
+        if words.is_empty() {
+            self.loaded += match led.len() {
+                1 => ". It reads an analysis that isn't here.",
+                _ => ". They read analyses that aren't here.",
+            };
+        }
+        self.lead_with(words);
+    }
+
+    /// The channels hidden, then the recent picks, then the rest of `offers`.
+    fn choices(&self, hidden: &[(usize, &str)], offers: &[Offer]) -> Vec<Can> {
+        let mut all = vec![];
+        if hidden.len() > 1 {
+            all.push(Can {
+                says: format!("All {} hidden channels", hidden.len()),
+                hint: None,
+                mark: Mark::Channel,
+                gives: Gives::Hidden(hidden.iter().map(|(c, _)| *c).collect()),
+            });
+        }
+        all.extend(hidden.iter().map(|&(c, name)| Can {
+            says: name.to_owned(),
+            hint: Some("hidden now".to_owned()),
+            mark: Mark::Channel,
+            gives: Gives::Hidden(vec![c]),
+        }));
+        let at = |says: &String| offers.iter().position(|o| o.says == *says);
+        let recent: Vec<usize> = self.recent.iter().filter_map(at).collect();
+        let rest = (0..offers.len()).filter(|k| !recent.contains(k));
+        all.extend(recent.iter().copied().chain(rest).map(|k| {
+            let o = &offers[k];
+            Can {
+                says: o.says.clone(),
+                hint: o.hint.clone(),
+                mark: mark(&o.tables.analyses),
+                gives: Gives::Offer(k),
+            }
+        }));
+        all
+    }
+
+    /// Lays it out in the sheet: the field, the choices, what came of a module, and the rows from
+    /// elsewhere; then the citations of analyses the tables lack, which adding their decoder
+    /// resolves.
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        p: &Palette,
+        decoders: &Decoders<'_>,
+        viewer: &Viewer,
+        others: &OtherRows<'_>,
+    ) -> Option<Taken> {
+        let facts = viewer.facts();
+        let hidden: Vec<(usize, &str)> = (others.hidden.iter())
+            .map(|&c| (c, shown_name(others.names, &facts, c)))
+            .collect();
+        let offers = match decoders {
+            Decoders::Some(stack) => stack.offers(),
+            _ => vec![],
+        };
+        if let Decoders::Some(_) = decoders {
+            self.lead(&offers);
+        }
+        let can = self.choices(&hidden, &offers);
+        let taken = self.pick(ui, p, decoders, &can);
+        let cannot = match decoders {
+            Decoders::None(why) => Some(*why),
+            _ => None,
+        };
+        let mut own = None;
+        if !others.own.is_empty() || self.modules {
+            sheet::group(ui, p, |ui| {
+                own = (others.own.iter()).position(|entry| entry.show(ui, p));
+                self.module(ui, p, cannot);
+            });
+        }
+        if let Decoders::Some(stack) = decoders {
+            let here = |c: &str| stack.analyses.iter().any(|a| a.id == cited_id(c));
+            cited(ui, p, (stack.cited.iter()).filter(|(c, _)| !here(c)));
+        }
+        if let Some(own) = own {
+            return Some(Taken::Row(NewRow::Own(own)));
+        }
+        Some(match &can[taken?].gives {
+            Gives::Hidden(channels) => Taken::Row(NewRow::Shown(channels.clone())),
+            &Gives::Offer(k) => {
+                let o = &offers[k];
+                self.lead_with(vec![o.says.clone()]);
+                Taken::Tables(o.says.clone(), o.tables.analyses.clone())
+            }
+        })
+    }
+
+    /// The field and the choices that match it, and under them what came of a module. The place of
+    /// the choice taken.
+    fn pick(
+        &mut self,
+        ui: &mut Ui,
+        p: &Palette,
+        decoders: &Decoders<'_>,
+        can: &[Can],
+    ) -> Option<usize> {
+        let choices: Vec<Choice<'_>> = (can.iter())
+            .map(|c| Choice {
+                hint: c.hint.as_deref(),
+                mark: Some(c.mark),
+                ..Choice::new(&c.says)
+            })
+            .collect();
+        let says = match decoders {
+            Decoders::Waits => Some("…".to_owned()),
+            Decoders::None(why) => Some(format!("Decoders: {why}")),
+            Decoders::Some(_) if can.is_empty() => Some("Every row is here".to_owned()),
+            Decoders::Some(_) => None,
+        };
+        let id = ui.make_persistent_id("tickwave rows to add");
+        let name = "Find a decoder, a preset or a hidden channel";
+        let mut pick = Pick::new(id, "", name, &choices);
+        pick.such_as = Some("I2C, CAN, a hidden channel");
+        pick.says = says.as_deref();
+        pick.reach = REACH;
+        let said = (!self.loaded.is_empty()).then(|| {
+            let words = RichText::new(&self.loaded).color(p.ink);
+            Label::new(words).wrap()
+        });
+        let under = match &said {
+            Some(_) => {
+                let room = ui.available_width();
+                let font = crate::modal::words_font(ui);
+                let words = self.loaded.clone();
+                let laid = ui.fonts_mut(|f| f.layout(words, font, p.ink, room));
+                laid.size().y + ui.spacing().item_spacing.y
+            }
+            None => 0.0,
+        };
+        let waits = matches!(decoders, Decoders::Waits);
+        pick.tall = match said.is_some() && self.tall > 0.0 {
+            true => ((self.tall - under).max(2.0 * under), true),
+            false => (pick::TALL, waits),
+        };
+        let opening = std::mem::take(&mut self.opening);
+        let (taken, tall) = pick::filtered(ui, p, &pick, opening, None);
+        match said {
+            Some(said) => _ = ui.add(said),
+            None => self.tall = tall,
+        }
+        taken
+    }
+
+    /// The entry that has the host load a module, which leaves the sheet open for what comes of it.
+    fn module(&mut self, ui: &mut Ui, p: &Palette, cannot: Option<&str>) {
+        if !self.modules {
+            return;
+        }
+        let entry = Entry::new(Mark::File, FROM_A_MODULE).off(cannot);
+        // It would lie over what came of the module, with the pointer still here.
+        let tip = "A WASM module of decoders, for this window until it closes";
+        let entry = entry.says(self.loaded.is_empty().then_some(tip));
+        let own = UiBuilder::new().closable();
+        let pressed = ui.scope_builder(own, |ui| entry.show(ui, p)).inner;
+        self.module_asked |= pressed;
+    }
+}
+
+fn mark(tables: &[Planned]) -> Mark {
+    match tables {
+        [one] => {
+            let reads = one
+                .inputs
+                .iter()
+                .any(|(_, i)| matches!(i, Input::Analysis(_)));
+            icons::decoder(&one.decoder, reads)
+        }
+        _ => Mark::Stack,
+    }
+}

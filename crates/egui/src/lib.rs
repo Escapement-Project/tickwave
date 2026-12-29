@@ -17,7 +17,7 @@ mod cursors;
 #[cfg(feature = "decode")]
 mod decode;
 #[cfg(feature = "decode")]
-mod dialog;
+mod decoders;
 mod draw;
 mod graph;
 pub mod grip;
@@ -66,6 +66,8 @@ pub use decode::{
     DecodedGraph, Expected, ItemMenu, Keeps, Look, Progress, Reached, RecordLine, SelectedItem,
     Settings, WINDOW_ITEMS_AT_MOST,
 };
+#[cfg(feature = "decode")]
+pub use decoders::{NewRow, OtherRows};
 pub use draw::DecodedPaint;
 pub use escapement_tickwave_view as view;
 pub use escapement_tickwave_view::roles::Driven;

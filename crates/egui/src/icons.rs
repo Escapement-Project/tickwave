@@ -76,10 +76,38 @@ pub enum Mark {
     Eye,
     /// Another recording joined on to this one.
     Join,
+    /// A channel worked out from others.
+    Worked,
     /// Moved along the time.
     Move,
     /// To how it was.
     Back,
+    /// To put something there that isn't.
+    Plus,
+    /// The decoders that have a mark of their own, by what they read (`decoder`).
+    I2c,
+    Spi,
+    Uart,
+    Swd,
+    Jtag,
+    Memory,
+    /// A decoder that reads another, or several at once.
+    Stack,
+}
+
+/// The mark of the decoder of this `name`, which `reads` another or else wires.
+#[cfg(feature = "decode")]
+pub(crate) fn decoder(name: &str, reads: bool) -> Mark {
+    match name {
+        "i2c" | "smbus" => Mark::I2c,
+        "spi" => Mark::Spi,
+        "uart" => Mark::Uart,
+        "swd" => Mark::Swd,
+        "jtag" | "cjtag" => Mark::Jtag,
+        "mem-ap" => Mark::Memory,
+        _ if reads => Mark::Stack,
+        _ => Mark::Decoder,
+    }
 }
 
 /// The side of the square a drawing is given in.
@@ -336,6 +364,16 @@ const JOIN: &[&[[f32; 2]]] = &[
     &[[8.0, 8.5], [8.0, 15.5]],
 ];
 
+const WORKED: &[&[[f32; 2]]] = &[
+    &[[2.0, 4.5], [6.0, 4.5]],
+    &[[4.0, 2.5], [4.0, 6.5]],
+    &[[10.0, 4.5], [14.0, 4.5]],
+    &[[2.5, 10.1], [5.5, 13.1]],
+    &[[5.5, 10.1], [2.5, 13.1]],
+    &[[10.0, 10.4], [14.0, 10.4]],
+    &[[10.0, 12.8], [14.0, 12.8]],
+];
+
 const MOVE: &[&[[f32; 2]]] = &[
     &[[1.8, 8.0], [14.2, 8.0]],
     &[[4.6, 5.2], [1.8, 8.0], [4.6, 10.8]],
@@ -359,6 +397,91 @@ const BACK: &[&[[f32; 2]]] = &[
     ],
 ];
 
+/// The data's edges over the clock's.
+const I2C: &[&[[f32; 2]]] = &[
+    &[
+        [1.5, 6.5],
+        [4.0, 6.5],
+        [4.0, 2.5],
+        [7.5, 2.5],
+        [7.5, 6.5],
+        [11.0, 6.5],
+        [11.0, 2.5],
+        [14.5, 2.5],
+    ],
+    &[
+        [1.5, 13.5],
+        [6.7, 13.5],
+        [6.7, 9.5],
+        [11.7, 9.5],
+        [11.7, 13.5],
+        [14.5, 13.5],
+    ],
+];
+
+/// A chip and its pins.
+const SPI: &[&[[f32; 2]]] = &[
+    &[
+        [4.8, 2.8],
+        [11.2, 2.8],
+        [11.2, 13.2],
+        [4.8, 13.2],
+        [4.8, 2.8],
+    ],
+    &[[2.2, 5.2], [4.8, 5.2]],
+    &[[2.2, 8.0], [4.8, 8.0]],
+    &[[2.2, 10.8], [4.8, 10.8]],
+    &[[11.2, 5.2], [13.8, 5.2]],
+    &[[11.2, 8.0], [13.8, 8.0]],
+    &[[11.2, 10.8], [13.8, 10.8]],
+];
+
+const JTAG: &[&[[f32; 2]]] = &[
+    &[[2.0, 5.2], [11.4, 5.2]],
+    &[[8.8, 2.6], [11.4, 5.2], [8.8, 7.8]],
+    &[[14.0, 10.8], [4.6, 10.8]],
+    &[[7.2, 8.2], [4.6, 10.8], [7.2, 13.4]],
+];
+
+const MEMORY: &[&[[f32; 2]]] = &[
+    &[
+        [3.0, 2.5],
+        [13.0, 2.5],
+        [13.0, 13.5],
+        [3.0, 13.5],
+        [3.0, 2.5],
+    ],
+    &[[3.0, 6.2], [13.0, 6.2]],
+    &[[3.0, 9.8], [13.0, 9.8]],
+    &[[6.4, 2.5], [6.4, 13.5]],
+];
+
+/// A sheet over two more.
+const STACK: &[&[[f32; 2]]] = &[
+    &[[8.0, 2.2], [14.0, 5.2], [8.0, 8.2], [2.0, 5.2], [8.0, 2.2]],
+    &[[2.4, 8.0], [8.0, 10.8], [13.6, 8.0]],
+    &[[2.4, 10.8], [8.0, 13.6], [13.6, 10.8]],
+];
+
+const NOTE: &[&[[f32; 2]]] = &[&[
+    [2.0, 3.0],
+    [14.0, 3.0],
+    [14.0, 11.5],
+    [6.5, 11.5],
+    [3.5, 14.0],
+    [3.5, 11.5],
+    [2.0, 11.5],
+    [2.0, 3.0],
+]];
+const CHANNEL: &[&[[f32; 2]]] = &[&[
+    [1.0, 11.0],
+    [5.0, 11.0],
+    [5.0, 5.0],
+    [11.0, 5.0],
+    [11.0, 11.0],
+    [15.0, 11.0],
+]];
+
 fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
     match mark {
         Mark::Error | Mark::Shut => &[&[[3.5, 3.5], [12.5, 12.5]], &[[12.5, 3.5], [3.5, 12.5]]],
@@ -368,24 +491,8 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
             &[[2.0, 4.0], [6.0, 8.0], [2.0, 12.0]],
             &[[8.5, 12.0], [14.0, 12.0]],
         ],
-        Mark::Note => &[&[
-            [2.0, 3.0],
-            [14.0, 3.0],
-            [14.0, 11.5],
-            [6.5, 11.5],
-            [3.5, 14.0],
-            [3.5, 11.5],
-            [2.0, 11.5],
-            [2.0, 3.0],
-        ]],
-        Mark::Channel => &[&[
-            [1.0, 11.0],
-            [5.0, 11.0],
-            [5.0, 5.0],
-            [11.0, 5.0],
-            [11.0, 11.0],
-            [15.0, 11.0],
-        ]],
+        Mark::Note => NOTE,
+        Mark::Channel => CHANNEL,
         Mark::Time => &[&[[8.0, 5.0], [8.0, 8.5], [10.5, 10.0]]],
         Mark::Copy => COPY,
         Mark::Save => &[
@@ -432,8 +539,20 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
         Mark::Eye => EYE,
         Mark::Keyboard => KEYBOARD,
         Mark::Join => JOIN,
+        Mark::Worked => WORKED,
         Mark::Move => MOVE,
         Mark::Back => BACK,
+        Mark::Plus => &[&[[8.0, 3.0], [8.0, 13.0]], &[[3.0, 8.0], [13.0, 8.0]]],
+        Mark::I2c => I2C,
+        Mark::Spi => SPI,
+        Mark::Uart => &[
+            &[[2.8, 4.0], [6.5, 7.8], [2.8, 11.6]],
+            &[[8.0, 12.0], [13.2, 12.0]],
+        ],
+        Mark::Swd => &[&[[1.8, 8.0], [5.2, 8.0]], &[[10.8, 8.0], [14.2, 8.0]]],
+        Mark::Jtag => JTAG,
+        Mark::Memory => MEMORY,
+        Mark::Stack => STACK,
     }
 }
 
@@ -468,6 +587,7 @@ pub fn sized(painter: &Painter, (mark, side): (Mark, f32), at: Pos2, ink: Color3
         Mark::Stopwatch => &[([8.0, 9.3], 4.9)],
         Mark::Scissors => &[([4.0, 4.1], 1.9), ([4.0, 11.9], 1.9)],
         Mark::Sliders => &[([10.2, 5.0], 1.9), ([5.8, 11.0], 1.9)],
+        Mark::Swd => &[([8.0, 8.0], 2.8)],
         _ => &[],
     };
     for &(c, r) in round {

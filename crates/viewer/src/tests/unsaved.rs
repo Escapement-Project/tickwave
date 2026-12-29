@@ -10,7 +10,7 @@ use super::entries::{CTRL, LEAST, WIDE, after, capture_of, drawn, dropped, find,
 use super::*;
 use crate::testing::Node;
 
-const WAYS: &str = "More ways to save, and to discard";
+pub(super) const WAYS: &str = "More ways to save, and to discard";
 
 /// The app on a copy of identify-swd in `dir`, a note put on it that isn't saved.
 fn changed(ctx: &Context, dir: &tempfile::TempDir) -> App {

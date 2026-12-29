@@ -400,12 +400,11 @@ it's given, and one that never comes back is stopped (DECODING.md, "Decoders fro
 `escapement-tickwave-kit` is a shorter way to write a decoder: one function reads a frame and says
 what it means (DECODING.md, "A decoder as one function").
 
-Both viewers load decoders from a WASM module too. In the web viewer, press + Row and A decoder from a
-module…, and in the native one Load a module… under Add decoder…'s list, and choose the file. The
-decoders lead the list, and stay for every recording you open until you close the viewer. A recording
-that names a decoder you don't have decodes the rest, and that one too once you load its module. For
-page authors, `loadDecoders` loads a module. For Rust hosts, `DecodeState::enable_modules` shows the
-button and `Decode::set_registry` takes the decoders.
+Both viewers load decoders from a WASM module too. Press + Row and A decoder from a module…, and choose
+the file. The decoders lead the list, and stay for every recording you open until you close the viewer. A
+recording that names a decoder you don't have decodes the rest, and that one too once you load its module.
+For page authors, `loadDecoders` loads a module. For Rust hosts, `DecodeState::enable_modules` has the
+list offer one and `Decode::set_registry` takes the decoders.
 
 In both viewers, cursors move. Drag one by its line or its flag, and it snaps to edges as it goes.
 With the plot focused, full stop and comma take cursor A to the next edge and the one before, and
@@ -486,10 +485,9 @@ an address. A copy of a recording that you've added nothing to is the same file,
 an empty sidecar put in it.
 
 What you can do with a recording is under its name too, in the native viewer as on the Open page: open
-another, add one, export it, take a picture, or change the settings. What you can't do now says why. The
-File, View and Help menus are gone, and with them Alt+F, Alt+V and Alt+H. Every other key is as it was.
-An empty tab has the ways to open something, what you opened last, the settings, the keys and About
-tickwave.
+another, export it, take a picture, or change the settings. What you can't do now says why. The File, View
+and Help menus are gone, and with them Alt+F, Alt+V and Alt+H. Every other key is as it was. An empty tab
+has the ways to open something, what you opened last, the settings, the keys and About tickwave.
 
 You set a capture up in its rows in the native viewer too, as on the Open page. Each has a tick to leave
 the channel out, its name and its unit, and says how many edges it has. Press the name a channel has in
@@ -499,6 +497,12 @@ drag it. What the file will be called is a field at the upper left, and the titl
 the encoding are behind the arrow there. The panel beside the plot is gone, with its lists of channels,
 and the plot has its room.
 
++ Row has every row you can add in the native viewer too: hidden channels, decoders, with those that fit
+your channels first, another recording, and a decoder from a module. A decoder's settings drop down at its
+name, over the plot, which you can still use. There's a small trace beside each wire, and a change counts as
+soon as you make it, so Save, Cancel and Reset are gone. Switch between the recording's settings and yours at
+the top, and give the decoder a name of its own.
+
 When you change a decoder in the native viewer, its rows, the item on the card and the marks of its errors
 stay on screen until the new ones are there. They were gone for a moment. For Rust hosts, that's
 `DecodeOptions::keeps_drawn`.
@@ -506,6 +510,10 @@ stay on screen until the new ones are there. They were gone for a moment. For Ru
 For Rust hosts, `Graph::taking` makes the rows such a table, with room for fields of your own. `sheet` has
 `Sheet::keeps`, for one that stays open while what it's about is dragged. `Pictures` draws small traces
 of channels beside the fields of a form.
+
+The dialog of a decoder is such a sheet for Rust hosts too. `DecodeState::add_row` opens it at a control of
+yours, where `add_decoder` did, and `Decode::sheet` adds rows of your own to its list. `Decode::menu` is gone:
+`Decode::switch_settings` puts the recording's settings back.
 
 The flags of cursors A and B have their times on them there. Press one and type another time, such as
 "5.2 ms". A cursor that's out of sight leaves its flag at that end, and a press on it brings the cursor
@@ -626,10 +634,10 @@ see are decoded, so a list of a million takes no more memory than one of a hundr
 every row.
 
 New… over the list of notes writes one, and Alt+↑ and Alt+↓ move one in its file. The list is in order of
-time, where it followed the file. "+ Row" under the rows brings a hidden channel back or adds a decoder.
+time, where it followed the file.
 
 The dialogs have room round what they hold, their fields in line, and at night a darker window behind
-them, not a brighter one. In a small window, the buttons of a decoder's settings stay in sight.
+them, not a brighter one.
 
 For Rust hosts, the `panel` module, `Place` and `DecodedGraph::panel` are gone. `DecodedGraph::shelf` draws
 the foot and the lists, and the `shelf` module's `Shelf` does for a host with notes of its own, or with

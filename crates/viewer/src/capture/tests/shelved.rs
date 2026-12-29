@@ -157,8 +157,7 @@ fn a_hidden_channel_comes_back_from_the_rows_end() {
         let shut = scene.whole(vec![]);
         scene.press("+ Row");
         let open = scene.whole(vec![]);
-        let new =
-            |n: &&(String, egui::Rect)| ["SWCLK", "SWDIO"].contains(&&*n.0) && !shut.contains(n);
+        let new = |n: &&(String, egui::Rect)| n.0.ends_with(", hidden now") && !shut.contains(n);
         open.iter().filter(new).cloned().collect::<Vec<_>>()
     };
     assert_eq!(had(&mut scene), [], "both have a row");
@@ -174,12 +173,25 @@ fn a_hidden_channel_comes_back_from_the_rows_end() {
     let [(name, at)] = &offered[..] else {
         panic!("{offered:?}")
     };
-    assert_eq!(name, "SWDIO");
+    assert_eq!(name, "SWDIO, hidden now");
     assert!(!scene.rows.shows(channel));
     scene.click(at.center());
     assert!(scene.rows.shows(channel));
     scene.quiet();
     assert!(node(&mut scene, "Height of SWDIO").height() >= 0.0);
+}
+
+/// With no row left, `+ Row` stands where the rows were, and what it lists brings them all back.
+#[test]
+fn with_no_row_left_they_all_come_back_at_once() {
+    let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, vec2(1440.0, 900.0));
+    scene.quiet();
+    for channel in 0..2 {
+        scene.rows.set(channel, false);
+    }
+    scene.press("+ Row");
+    scene.press("All 2 hidden channels");
+    assert!((0..2).all(|channel| scene.rows.shows(channel)));
 }
 
 /// The foot says one note as one, in the room that more of them take.

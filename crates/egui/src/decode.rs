@@ -1,11 +1,9 @@
 //! A decode view's analyses on a worker thread, and the widget that draws them. `Decode` binds a
 //! recipe over a recording, as `present`'s `decoding::Running` holds it, and runs its host on a
 //! thread of its own, which makes every read with nothing locked, so a frame waits for none of
-//! them. `Graph::decoded` draws the analyses in rows among a graph's own, and the decoder dialog
-//! changes them, opened from a decoder's name or the host's menu (`Decode::menu`): a setting changed
-//! decodes the analysis's chain again, a decoder added joins the host, and one removed binds the
-//! recipe again without it. A span the shelf's list asks for is decoded on the same worker, in a
-//! chain of its own (`Running::list_span`).
+//! them. `Graph::decoded` draws the analyses in rows among a graph's own, and the decoders'
+//! sheet changes them (`Decode::sheet`). A span the shelf's list asks for is decoded on the same
+//! worker, in a chain of its own (`Running::list_span`).
 
 pub(crate) mod about;
 mod chosen;
@@ -14,10 +12,10 @@ mod expected;
 mod lays;
 mod rows;
 mod seek;
+mod sheet;
 
 use crate::column::Moment;
-use crate::controls::menu_item;
-use crate::dialog::{Configured, Dialog, DialogState, Stack};
+use crate::decoders::{DecodersState, OtherRows};
 use crate::draw::DecodedPaint;
 use crate::graph::{self as graphs, Graph, Shown};
 use crate::notes::{CitedLook, CitedMarker};
@@ -27,7 +25,7 @@ use crate::state::{Step, Window};
 use crate::sync::unpoisoned;
 use crate::track::{Track, Under, decoder_roles, driver_paints};
 use crate::viewer::{Facts, Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_under};
-use egui::{Button, CursorIcon, Id, Pos2, Rect, Response, Shape, Ui, UiBuilder, Widget};
+use egui::{CursorIcon, Id, Pos2, Rect, Response, Shape, Ui, UiBuilder, Widget};
 use escapement_tickwave_decode::recipe::{Input, Recipe, Registry};
 use escapement_tickwave_decode::{
     AnalysisId, Id as ItemId, Item, KindDecl, Notation, Schema, Tick, citation,
@@ -60,13 +58,16 @@ pub use escapement_tickwave_present::decoding::{
     AHEAD_AT_MOST, BindFailure, DecodeOptions, Reached, WINDOW_ITEMS_AT_MOST,
 };
 pub(crate) use escapement_tickwave_present::decoding::{
-    Asked, Change, Common, Running, SearchFor, bring, tab_added, why_none_shown,
+    Asked, Common, Running, SearchFor, bring, tab_added, why_none_shown,
 };
 #[cfg(test)]
-pub(crate) use escapement_tickwave_present::decoding::{Chain, Lane, Listing, Record, cite};
+pub(crate) use escapement_tickwave_present::decoding::{
+    Chain, Change, Lane, Listing, Record, cite,
+};
 pub use expected::Expected;
 pub(crate) use expected::Fault;
 pub(crate) use rows::lead_in;
+pub use sheet::Settings;
 
 /// Where decoding stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,7 +174,7 @@ pub(crate) struct Inner {
     /// The analyses as the reader has them, which a reopen binds.
     pub(crate) recipe: Recipe,
     /// The recording's tables, as the decode was started with them or `set_recorded` gave them: what
-    /// the decoder dialog marks a setting against, and what "Use the recording's settings" takes.
+    /// a decoder's form holds a setting against, and what "Use the recording's settings" takes.
     recorded: Recipe,
     /// The reader's analyses, kept while "Use the recording's settings" has the recording's in
     /// their place, for "Use my settings" to put back. Any other change lets them go.
@@ -1144,12 +1145,12 @@ fn lock(shared: &Shared) -> MutexGuard<'_, Inner> {
 }
 
 /// A decode view's state, which its host owns, as it owns a graph's `ViewState`.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct DecodeState {
     /// The decoded item selected.
     pub chosen: Chosen,
-    /// The decoder dialog, and what a track's name or the host's menu asked of the decode.
-    pub(crate) dialog: DialogState,
+    /// The decoders' sheet, and what else the reader asked of the decode.
+    pub(crate) decoders: DecodersState,
     /// What the graph drew last frame, where this frame's decoded paint comes from.
     shown: Option<Shown>,
     /// The window a step or the shelf asked for, to bring its item into view: set on the graph's view
@@ -1308,16 +1309,6 @@ const NO_ITEM: [&str; 2] = [
 ];
 
 impl DecodeState {
-    /// Opens the decoder dialog on what can be added, as the decode view next draws with its
-    /// decode bound: a host's "Add decoder…" calls it, as `Decode::menu`'s does, and may start a
-    /// decode with no analyses and call it in the same press. The focus goes back, as the dialog
-    /// closes, to what had it outside the menu `ui` is in.
-    pub fn add_decoder(&mut self, ui: &Ui) {
-        let opener = self.opener(ui);
-        self.dialog.add(opener);
-        ui.ctx().request_repaint();
-    }
-
     /// The menu the reader asked for on a decoded item in the frame just drawn, for the host to
     /// open: by a right click on its box, its row in a list or its card's heading, or with the key
     /// for one. The item is selected, and the window stays. Given once.
@@ -1365,44 +1356,6 @@ impl DecodeState {
     /// and a host with none can bring up what it has. A right click isn't one.
     pub fn take_picked(&mut self) -> bool {
         std::mem::take(&mut self.picked)
-    }
-
-    /// Opens the decoder dialog on the settings of the analysis of this `id`, as a click on its
-    /// track's name does: a control of the host's own calls it, `opener`, which takes the focus
-    /// back as the dialog closes.
-    pub fn edit_decoder(&mut self, id: &str, opener: &Response) {
-        self.dialog.edit(id, opener.id);
-        opener.ctx.request_repaint();
-    }
-
-    /// With `on`, the decoder dialog's list of what can be added offers "Load a module…", for a
-    /// host that loads modules of decoders: it reads `take_module_asked`.
-    pub fn enable_modules(&mut self, on: bool) {
-        self.dialog.modules = on;
-    }
-
-    /// Whether the reader pressed "Load a module…" since the last call. The host asks for the file,
-    /// gives its decoders to `Decode::set_registry`, and says what came of it with `module_loaded`.
-    pub fn take_module_asked(&mut self) -> bool {
-        std::mem::take(&mut self.dialog.module_asked)
-    }
-
-    /// Says in the dialog, while its list is open, what came of the module named `file`: its
-    /// decoders' names, whose offers then lead the list, or why it gives none.
-    pub fn module_loaded(&mut self, file: &str, gave: Result<Vec<String>, String>) {
-        self.dialog.module_loaded(file, gave);
-    }
-
-    /// What had the focus outside the menu `ui` is in: what `Decode::menu` noted as the menu
-    /// opened, where it has shown since, else what has it now outside `ui`'s layer.
-    fn opener(&self, ui: &Ui) -> Option<Id> {
-        let pass = ui.ctx().cumulative_pass_nr();
-        let outside = (ui.memory(|m| m.focused()))
-            .filter(|id| (ui.ctx().read_response(*id)).is_none_or(|r| r.layer_id != ui.layer_id()));
-        match self.dialog.menu {
-            Some((seen, kept)) if seen + 1 >= pass => kept.or(outside),
-            _ => outside,
-        }
     }
 
     /// The selection held while a change made in place decodes its lane again (`reselect`).
@@ -1587,6 +1540,11 @@ impl Widget for DecodedGraph<'_> {
         if ui.ctx().current_pass_index() == 0 {
             state.menu = None;
         }
+        if state.decoders.pass != ui.ctx().cumulative_pass_nr() {
+            let (viewer, palette) = graph.borrows();
+            let others = OtherRows::new().names(graph.shown_names());
+            decode.sheet(ui.ctx(), palette, viewer, state, &others);
+        }
         if let Some(window) = state.jump.take() {
             graph.state_mut().window = Window::At(window);
         }
@@ -1634,7 +1592,9 @@ impl Widget for DecodedGraph<'_> {
                 response
             }
         };
-        dialog(ui, decode, state, palette, (viewer, names));
+        if let Some(why) = state.decoders.refused.take() {
+            graphs::say(ui.ctx(), response.id, &why, graphs::HINT_SHOWN);
+        }
         decode.feed_fold(viewer, persisting);
         response
     }
@@ -1703,7 +1663,7 @@ fn tracked(
             facts: &facts,
             names,
         };
-        let doing = (&mut state.open, &mut state.dialog, &mut state.wrong);
+        let doing = (&mut state.open, &mut state.decoders, &mut state.wrong);
         rows::names(ui, palette, &of, &laid, &shown.window, naming, doing);
         // A row sets the pointer's shape for what lies under a cursor's line.
         if shown.on_cursor {
@@ -2518,11 +2478,6 @@ impl DecodeState {
         }
     }
 
-    /// Opens the decoder dialog on the analysis of this `id`, for the control `opener`.
-    pub(crate) fn set_up(&mut self, id: &str, opener: Id) {
-        self.dialog.edit(id, opener);
-    }
-
     pub(crate) fn step_on(&mut self, r: &Running, step: Step) {
         step_with(r, self, step);
     }
@@ -2586,213 +2541,7 @@ pub(crate) fn place(
     Some(on_axis(&lane.map, start, end))
 }
 
-/// Takes the tables `recorded` in place of the reader's analyses in `recipe`, which `mine` keeps,
-/// or without them the reader's back: what to bind afresh, and whether anything changed. None where
-/// there is nothing to go back to.
-fn switched(
-    r: &mut Running,
-    (recipe, mine): (&mut Recipe, &mut Option<Recipe>),
-    recorded: Option<&Recipe>,
-    refused: &mut Option<String>,
-    registry: &Registry,
-) -> Option<(Option<Recipe>, bool)> {
-    let to = recorded.or(mine.as_ref())?.clone();
-    let theirs = recipe.clone();
-    let afresh = r.take_recipe(recipe, &to, refused, registry);
-    let made = refused.is_none() && afresh.is_none() && *recipe != theirs;
-    if refused.is_none() {
-        *mine = recorded.map(|_| mine.take().unwrap_or(theirs));
-    }
-    Some((afresh, made))
-}
-
-/// The decoder dialog where open, its channels under the names the graph shows them under,
-/// `names` on `viewer`'s channels; then what it, a track's name or the host's menu asked of the
-/// decode this frame: the recording's tables in place of the reader's analyses or the reader's
-/// back, a change from the dialog, or a move or a removal.
-fn dialog(
-    ui: &mut Ui,
-    decode: &Decode,
-    state: &mut DecodeState,
-    palette: &Palette,
-    (viewer, names): (&Viewer, &[(usize, &str)]),
-) {
-    let mut g = decode.lock();
-    // A change waits for the one that is being bound.
-    if g.rebinding {
-        return;
-    }
-    let Inner {
-        phase,
-        recipe,
-        recorded,
-        mine,
-        refused,
-        ..
-    } = &mut *g;
-    let Phase::Running(r) = phase else {
-        return;
-    };
-    let registry = &*decode.registry();
-    let mut change = None;
-    state.dialog.refocus(ui.ctx());
-    if state.dialog.is_open() {
-        let channels = viewer.facts().channels;
-        let shown: Vec<(&str, &str)> = (names.iter())
-            .filter_map(|&(c, n)| Some((channels.get(c)?.name.as_str(), n)))
-            .collect();
-        let configured = (r.lanes.iter().enumerate())
-            .map(|(k, l)| {
-                let id = r.host.name(l.id);
-                let inputs =
-                    (recipe.analyses.iter().find(|a| a.id == id)).map_or(&[][..], |a| &a.inputs);
-                Configured {
-                    id,
-                    inputs,
-                    label: &l.name,
-                    definition: r.host.definition(l.id),
-                    bound: r.host.settings(l.id),
-                    reads: l.reads,
-                    pass: r.pass_says(k),
-                    items: r.items(k),
-                    record: r.recorded(k),
-                    record_said: r.recorded_plainly(k),
-                    why_none: why_none_shown(inputs, &r.channels, &shown, |c| r.edges_of(c)),
-                    recorded: r.settings_in_bound(k, recorded).unwrap_or_default(),
-                }
-            })
-            .collect();
-        let stack = Stack {
-            analyses: configured,
-            registry,
-            channels: &r.channels,
-            shown: &shown,
-            refused: refused.as_deref(),
-            cited: r.cited_lines(),
-            running: r,
-            recipe,
-        };
-        change = Dialog::new(palette, &mut state.dialog).show(ui, &stack);
-    }
-    let change = change.or_else(|| state.dialog.change.take());
-    if change.is_none() && state.dialog.switch.is_none() {
-        return;
-    }
-    let carried = carry(r, &state.chosen);
-    if let Some(on) = state.dialog.switch.take()
-        && let recorded = on.then_some(&*recorded)
-        && let Some((afresh, made)) = switched(r, (recipe, mine), recorded, refused, registry)
-    {
-        drop(g);
-        decode.changed(state, afresh, carried, made);
-        return;
-    }
-    let Some(change) = change else {
-        return;
-    };
-    let change = match change {
-        Change::Add(added) => match tab_added(recipe, r.generators(), &added, registry) {
-            Ok(rest) => Change::Add(rest),
-            Err(why) => {
-                *refused = Some(why);
-                drop(g);
-                ui.ctx().request_repaint();
-                return;
-            }
-        },
-        other => other,
-    };
-    let unchanged = r.unchanged(&change);
-    let rebound = r.apply(change, recipe, refused, registry);
-    let made = refused.is_none() && !unchanged;
-    // A change of the reader's own lets go of what "Use the recording's settings" kept.
-    if made {
-        *mine = None;
-        // Until the worker takes the window again, the pass alone says how far a lane has decoded,
-        // and holds none of its items.
-        g.shown = None;
-    }
-    drop(g);
-    decode.changed(state, rebound, carried, made);
-}
-
 impl Decode {
-    /// After a change of the analyses: they are bound `afresh`, the selection `carried` over by its
-    /// analysis's id, or stay bound, the selection held where the change was `made`.
-    fn changed(
-        &self,
-        state: &mut DecodeState,
-        afresh: Option<Recipe>,
-        carried: Option<Reselect>,
-        made: bool,
-    ) {
-        (state.errors).change(self.options.keeps_drawn.unwrap_or_default());
-        if let Some(recipe) = afresh {
-            state.rebound = Some(carried);
-            self.rebuild(recipe, true);
-        } else {
-            if made {
-                state.hold_selection();
-            }
-            self.wake();
-        }
-        self.ctx.request_repaint();
-    }
-}
-
-impl Decode {
-    /// "Add decoder…", then "Use the recording's settings", or "Use my settings" while the
-    /// recording's tables stand in for the reader's analyses: items for a menu the host owns, as a
-    /// page's view has them in its toolbar's ⋯ menu. A host must place them, or call
-    /// `DecodeState::add_decoder` from a control of its own, for nothing else adds a decoder;
-    /// `state` is the decode view's. "Add decoder…" calls `add_decoder`.
-    /// "Use the recording's settings" is offered where the reader's analyses differ from the
-    /// recording's tables, their order included; a recording without tables has none to go back
-    /// to. Each takes effect as the decode view next draws.
-    pub fn menu(&self, ui: &mut Ui, state: &mut DecodeState) {
-        let Some(settings) = self.settings() else {
-            ui.add_enabled(false, Button::new("Add decoder…"));
-            return;
-        };
-        // What had the focus outside the menu as it opened: kept while the menu shows.
-        let opener = state.opener(ui);
-        state.dialog.menu = Some((ui.ctx().cumulative_pass_nr(), opener));
-        if menu_item(ui, true, Button::new("Add decoder…")) {
-            state.add_decoder(ui);
-        }
-        if menu_item(ui, settings.can_switch, Button::new(settings.switch)) {
-            self.switch_settings(state);
-        }
-    }
-
-    /// Whose settings the decoders have, for a control of the host's own that switches between
-    /// them as `menu`'s does. None while nothing is bound.
-    pub fn settings(&self) -> Option<Settings> {
-        let g = self.lock();
-        let Phase::Running(r) = &g.phase else {
-            return None;
-        };
-        let theirs = || !g.recorded.analyses.is_empty() && r.recipe_differs(&g.recorded, &g.recipe);
-        Some(match g.mine.is_some() {
-            true => Settings {
-                switch: "Use my settings",
-                can_switch: true,
-            },
-            false => Settings {
-                switch: "Use the recording's settings",
-                can_switch: theirs(),
-            },
-        })
-    }
-
-    /// Puts the recording's settings in place of the reader's, or the reader's back, as the decode
-    /// view next draws.
-    pub fn switch_settings(&self, state: &mut DecodeState) {
-        let mine = self.lock().mine.is_some();
-        state.dialog.switch = Some(!mine);
-        self.ctx.request_repaint();
-    }
-
     /// The analyses bound, in the order of their tracks, for a list of the host's own: none until
     /// they are.
     pub fn analyses(&self) -> Vec<Bound> {
@@ -2819,15 +2568,6 @@ impl Decode {
         };
         r.stack_order().into_iter().map(bound).collect()
     }
-}
-
-/// Whose settings the decoders have (`Decode::settings`): what a control that switches them says,
-/// and whether there are others to switch to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Settings {
-    pub switch: &'static str,
-    pub can_switch: bool,
 }
 
 /// An analysis of the decode (`Decode::analyses`): the channels it reads, by the recording's names,

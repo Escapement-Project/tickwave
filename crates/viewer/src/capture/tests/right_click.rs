@@ -505,11 +505,7 @@ fn a_page_is_given_what_is_saved() {
 
     scene.shelf.open(None);
     scene.press("SWD");
-    scene.heard_until("the dialog", |said| {
-        said.iter().any(|l| l == "Turnaround cycles")
-    });
-    scene.retype("Turnaround cycles", "2");
-    scene.press("Save");
+    scene.set("Turnaround cycles", "2");
     scene.until("the change", |s| {
         s.decoding.running() != s.decoding.saved_recipe()
     });
@@ -612,11 +608,7 @@ fn the_browser_is_given_the_file_and_what_is_shown() {
     );
 
     scene.press("SWD");
-    scene.heard_until("the dialog", |said| {
-        said.iter().any(|l| l == "Turnaround cycles")
-    });
-    scene.retype("Turnaround cycles", "2");
-    scene.press("Save");
+    scene.set("Turnaround cycles", "2");
     scene.until("the change", |s| {
         s.decoding.running() != s.decoding.saved_recipe()
     });

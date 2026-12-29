@@ -319,7 +319,7 @@ fn decoders_that_share_wires_are_a_tree_under_them() {
     assert_eq!(ends.len(), 4);
     assert_eq!(ends[1..], [middle(&h, "SWD"), clock, sessions]);
     for k in [2, 1] {
-        h.state_mut().decoded.dialog.change = Some(crate::decode::Change::Remove(k));
+        h.state_mut().decoded.decoders.change = Some(crate::decode::Change::Remove(k));
         still(&mut h);
     }
     assert_eq!(names(&h), ["SWD", "CLK2", "DIO2"]);

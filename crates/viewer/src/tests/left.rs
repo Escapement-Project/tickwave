@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use super::carrying::{capture, lay, view};
 use super::converting::data;
-use super::entries::{WIDE, after, find};
+use super::entries::{WIDE, after, dropped, find};
 use super::shaping::tick;
 use super::*;
 use crate::testing::{click as clicked, fixture};
@@ -273,27 +273,24 @@ fn swd(dir: &Path) -> PathBuf {
     path
 }
 
-/// The decoder `named` added in the dialog as it offers it, and in the document.
+/// The decoder that `+ Row` offers as `named` added, and in the document.
 pub(super) fn add_decoder(app: &mut App, ctx: &Context, named: &str) {
     let before = capture(app).decoders().len();
-    from_menu(app, ctx, "+ Row", "Decoder…");
+    press(app, ctx, "+ Row");
+    quiet(app, ctx);
+    // The channels named for a decoder stand after its name.
+    let typed = egui::Event::Text(named.split(", ").next().unwrap().into());
+    frame(app, ctx, vec![typed], false, None).drop_without_applying_deltas();
     let t = std::time::Instant::now();
     while !quiet(app, ctx).iter().any(|(l, _)| l == named) {
-        assert!(t.elapsed() < crate::testing::HANGS, "the dialog");
+        assert!(t.elapsed() < crate::testing::HANGS, "{named} in the list");
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     press(app, ctx, named);
-    // The dialog's Save, beside its Cancel: one stands by the name too while a decoder isn't saved.
-    let nodes = quiet(app, ctx);
-    let at = |label| {
-        (nodes.iter())
-            .filter(move |(l, _)| l == label)
-            .map(|(_, r)| r.center())
-    };
-    let cancel = at("Cancel").next().expect("the dialog's Cancel");
-    let save = at("Save").find(|save| (save.y - cancel.y).abs() < 1.0);
-    click(app, ctx, save.expect("the dialog's Save"));
-    assert_eq!(capture(app).decoders().len(), before + 1);
+    press(app, ctx, "Put it on");
+    until(app, ctx, "the decoder", |app| {
+        (app.tab.capture.as_ref()).is_some_and(|c| c.decoders().len() == before + 1)
+    });
     unsaved(app, ctx);
 }
 
@@ -485,8 +482,42 @@ fn errors_expected_are_kept_for_the_recording() {
     assert_eq!(state.expected(), []);
 }
 
+/// A sidecar with SWD on its two wires.
+fn hand() -> String {
+    format!(
+        "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{SWD}\"\n\n[[decode]]\nid = \"swd\"\n\
+         decoder = \"swd\"\nversion = 1\ninputs = {{ SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }}\n"
+    )
+}
+
+/// With the decoders as the recording has them, the sheet says so in place of putting them back; with
+/// no decoders, it has nothing of them.
+#[test]
+fn the_recordings_settings_are_off_where_the_decoders_are_as_it_has_them() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let path = swd(dir.path());
+    let offered = |app: &mut App| {
+        let nodes = dropped(app, &ctx, SIZE);
+        let mut entry = nodes
+            .into_iter()
+            .filter(|n| n.label == "Use the recording's settings");
+        entry.next().map(|n| (n.off, n.says))
+    };
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    assert_eq!(offered(&mut app), None);
+    std::fs::write(dir.path().join("swd.annotations.toml"), hand()).unwrap();
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    until(&mut app, &ctx, "the decoder", |app| {
+        let capture = app.tab.capture.as_ref().unwrap();
+        capture.decoder_settings().is_some()
+    });
+    let alike = "The decoders are as the recording has them";
+    assert_eq!(offered(&mut app), Some((true, alike.to_owned())));
+}
+
 /// A decoder the reader changed, kept without a Save: the recording opens with it, its form shows the
-/// recording's own setting beside it, and the Decoders menu puts the recording's back.
+/// recording's own setting beside it, and the recording's sheet puts the recording's back.
 #[test]
 fn a_decoder_kept_is_marked_against_the_recordings() {
     let ctx = desktop_context();
@@ -498,11 +529,7 @@ fn a_decoder_kept_is_marked_against_the_recordings() {
                 "inputs": {{"SWCLK": "SWCLK", "SWDIO": "SWDIO"}}, "settings": {{{settings}}}}}"#
         )
     };
-    let hand = format!(
-        "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{SWD}\"\n\n[[decode]]\nid = \"swd\"\n\
-         decoder = \"swd\"\nversion = 1\ninputs = {{ SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }}\n"
-    );
-    std::fs::write(dir.path().join("swd.annotations.toml"), hand).unwrap();
+    std::fs::write(dir.path().join("swd.annotations.toml"), hand()).unwrap();
     let left = format!(
         r#"{{"version": 1, "recordings": [{{"id": "{SWD}", "cursors": [null, null],
             "decoders": {{"saved": [{}], "mine": [{}]}}}}]}}"#,
@@ -522,12 +549,13 @@ fn a_decoder_kept_is_marked_against_the_recordings() {
     shows(&mut app, "SWD");
     press(&mut app, &ctx, "SWD");
     shows(&mut app, "recording's: 1");
-    press(&mut app, &ctx, "Cancel");
-    press(&mut app, &ctx, "+ Row");
-    press(&mut app, &ctx, "Use the recording's settings");
+    press(&mut app, &ctx, "SWD");
+    in_sheet(&mut app, &ctx, "Use the recording's settings");
     until(&mut app, &ctx, "the recording's", |app| {
         !app.tab.capture.as_ref().unwrap().editing_changed()
     });
+    in_sheet(&mut app, &ctx, "Use my settings");
+    unsaved(&mut app, &ctx);
 }
 
 /// A note is asked about as ever, with a decoder added beside it, and the decoder is kept whatever

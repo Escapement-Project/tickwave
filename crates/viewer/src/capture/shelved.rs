@@ -174,11 +174,7 @@ impl Capture {
             self.leave_note();
         }
         if !asks.channels.is_empty() {
-            for &channel in &asks.channels {
-                self.rows.set(channel, true);
-            }
-            self.reveal = Some(Reveal::Channels(asks.channels));
-            ctx.request_repaint();
+            self.show_rows(ctx, asks.channels);
         }
         if asks.rows_back {
             self.reveal = Some(Reveal::Back);

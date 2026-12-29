@@ -111,7 +111,7 @@ impl Tab {
         self.ask(Wants::Setup, picked.map(Picked::One));
     }
 
-    /// A WASM module, whose decoders the decoder dialog then offers.
+    /// A WASM module, whose decoders the list of rows then offers.
     pub fn pick_module(&mut self, ctx: &Context, frame: &eframe::Frame) {
         let dialog = (self.file_dialog(frame, "Load a module of decoders"))
             .add_filter("WASM module", &["wasm"]);
@@ -185,7 +185,7 @@ impl Tab {
                 }
             }
             Wants::Module => {
-                if let Some(problem) = shared.load_module(ctx, self.id, path()) {
+                if let Some(problem) = shared.load_module(ctx, path()) {
                     self.error = Some(problem);
                 }
             }

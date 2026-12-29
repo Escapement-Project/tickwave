@@ -151,6 +151,8 @@ fn press(app: &mut App, ctx: &Context, label: &str) {
             .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
             .1
     };
+    // What the press before this one dropped down is only measured in its first frame.
+    quiet(app, ctx);
     // Once it lies still: the rows move as the shelf opens under them.
     let mut at = place(app);
     loop {
@@ -182,15 +184,6 @@ fn annotations(app: &mut App, ctx: &Context) {
     until(app, ctx, "the notes", |app| {
         !app.tab.capture.as_ref().unwrap().reading_notes()
     });
-}
-
-fn from_menu(app: &mut App, ctx: &Context, menu: &str, entry: &str) {
-    press(app, ctx, menu);
-    let nodes = quiet(app, ctx);
-    let (_, at) = (nodes.iter())
-        .find(|(l, _)| l == entry || l.starts_with(&format!("{entry} ")))
-        .unwrap_or_else(|| panic!("{entry} in {nodes:?}"));
-    click(app, ctx, at.center());
 }
 
 /// Presses the recording's name, which drops its sheet down or puts it away: where the name stands is
