@@ -16,6 +16,7 @@ mod navigating;
 mod noted;
 mod off;
 mod readout;
+mod reworked;
 pub mod right_click;
 mod rows;
 mod saving;
@@ -61,9 +62,10 @@ use self::made::Again;
 use self::navigating::Navigating;
 #[cfg(test)]
 pub use self::off::{
-    BY_ADDRESS, CAPTURE_SIDECAR, MERGE_UNEDITED, SAVING, UNFINISHED, UNFINISHED_SIDECAR,
+    BY_ADDRESS, CAPTURE_SIDECAR, MERGE_UNEDITED, SAVING, UNFINISHED, UNFINISHED_SIDECAR, UNSAVED,
 };
 pub use self::off::{NO_SETUP, OPENING, Offer, Saves, UNREAD};
+pub use self::reworked::{Rework, Reworking};
 use self::right_click::RightClick;
 use self::rows::Rows;
 use self::saving::Saving;
@@ -72,7 +74,7 @@ pub use self::showing::Showing;
 pub use self::stage::{Saved, Stage};
 use self::worked_out::Works;
 use self::writing::{Then, Writing};
-use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed};
+use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed, SavedNotes};
 use crate::capture_list::{Shaping, TableFields, TakenSetup};
 use crate::carry;
 use crate::convert::{Adding, First};
@@ -566,23 +568,7 @@ impl Capture {
                 );
                 self.folding.stand(None);
             }
-            Some(Landed::Saved {
-                sidecar,
-                placed,
-                view,
-                tables,
-                laid,
-            }) => {
-                self.folding.lays.saved(laid);
-                self.stored = (self.viewer).recording(|r| Stored::of(r, view.as_deref()));
-                self.decoding.saved = Arc::new(tables);
-                self.decoding.expect_saved = carry::expected_in(view.as_deref());
-                self.before = None;
-                self.annotating.sidecar = Some(sidecar);
-                self.annotating.placed = placed;
-                self.read_at = SystemTime::now();
-                *self.annotating.viewed() = self.annotating.read_sidecar();
-            }
+            Some(Landed::Saved(saved)) => self.take_saved(*saved),
             None => {}
         }
         let navigation = &mut self.navigating.navigation;
@@ -593,6 +579,27 @@ impl Capture {
             navigation.unselect();
         }
         self.follow_note(ctx);
+    }
+
+    /// Takes in what a Save of the notes wrote.
+    fn take_saved(&mut self, saved: SavedNotes) {
+        let SavedNotes {
+            sidecar,
+            placed,
+            view,
+            tables,
+            laid,
+        } = saved;
+        self.folding.lays.saved(laid);
+        self.stored = (self.viewer).recording(|r| Stored::of(r, view.as_ref()));
+        self.decoding.saved = Arc::new(tables);
+        self.decoding.expect_saved = carry::expected_in(view.as_ref());
+        self.before = None;
+        self.annotating.sidecar = sidecar;
+        self.annotating.placed = placed;
+        self.read_at = SystemTime::now();
+        *self.annotating.viewed() = self.annotating.read_sidecar();
+        self.is_filed();
     }
 
     /// Takes in the document's notes as they are now. Whether the decoders can read an alias of one of
@@ -660,6 +667,7 @@ impl Capture {
                     annotation_edit::Mode {
                         placed: self.annotating.placed,
                         held: self.stage.shaping().is_some(),
+                        makes: self.stage.reworked().map(|r| r.makes().clone()),
                     },
                 ),
                 Err(why) => Editing::Failed(why),
@@ -688,8 +696,12 @@ impl Capture {
     }
 
     /// The annotation document has changes not saved, or the persistence views have: on a capture
-    /// shaped, there are notes or decoders on it.
+    /// shaped, there are notes or decoders on it. Of a recording whose channels have changed, those.
     pub fn editing_changed(&self) -> bool {
+        self.stage.reworked().is_some() || self.notes_changed()
+    }
+
+    fn notes_changed(&self) -> bool {
         let document = match self.annotating.editing.document() {
             Some(d) if d.held() => d.notes() > 0 || !self.decoding.recipe.analyses.is_empty(),
             Some(d) => d.changed(),
@@ -928,7 +940,7 @@ impl Capture {
     /// What a conversion or a merge found.
     fn found(&self) -> Option<String> {
         match &self.stage {
-            Stage::Recording | Stage::Followed(_) => None,
+            Stage::Recording | Stage::Followed(_) | Stage::Reworked(_) => None,
             // It's said under the rows.
             Stage::Shaped(_) => None,
             Stage::Saved(saved) => saved.found(),
@@ -1127,10 +1139,15 @@ impl Capture {
         let sources = inputs.iter().map(|i| &i.source).chain([&self.source]);
         let followed = self.stage.followed().into_iter();
         let spools = followed.flat_map(followed::Followed::spools);
+        let spools = spools.chain(self.earlier_spools());
         for spool in sources.filter_map(Source::spool).chain(spools) {
             let _ = std::fs::remove_file(spool);
         }
-        if let Stage::Saved(saved) = &self.stage {
+        let saved = match &self.stage {
+            Stage::Saved(saved) => Some(saved),
+            stage => stage.reworked().and_then(|r| r.saved()),
+        };
+        if let Some(saved) = saved {
             saved.again.remove_spools();
         }
     }
@@ -1439,7 +1456,7 @@ impl Capture {
         // The graph takes the wheel over its plot for time, unless the reader has it scroll the rows;
         // over the names column it does that (`scroll_rows`), and so does the scrollbar.
         let mut area = egui::ScrollArea::both()
-            .id_salt(self.path())
+            .id_salt(self.scrolls_as())
             .max_height(view)
             .auto_shrink([true, false])
             .scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR);

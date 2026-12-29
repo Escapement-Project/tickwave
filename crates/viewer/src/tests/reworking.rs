@@ -1,0 +1,715 @@
+//! A channel worked out from others in a recording that is saved already: it stands in the rows with
+//! all else as it stood, in no file until Save makes one; the file that was opened is never written
+//! to, and Discard shows that again.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use escapement_tickwave_decode::recipe::Recipe;
+use escapement_tickwave_egui::Viewer;
+use escapement_tickwave_egui::view::format::annotations::persistence::Edge;
+use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
+use escapement_tickwave_format::header::ContentId;
+
+use super::adding::showing;
+use super::asked::{listening, seen};
+use super::carrying::{bundled, capture, edit, laid, lay, note};
+use super::converting::{data, settled};
+use super::deriving::{choose, form, reach};
+use super::entries::{CTRL, after, tapped};
+use super::preferences::wheel;
+use super::saving::{names, save, saved};
+use super::shaping::{node, nodes, tick, typing};
+use super::*;
+use crate::capture::{UNFINISHED, UNSAVED};
+use crate::testing::Gate;
+
+const LOSE: &str = "The channels have changes that aren't saved.";
+
+/// A copy of the fixture `name`, with its sidecar where it has one, shown; Save writes to `to` beside
+/// it.
+struct Shown {
+    dir: tempfile::TempDir,
+    ctx: Context,
+    app: App,
+    opened: PathBuf,
+    spools: tempfile::TempDir,
+}
+
+impl Shown {
+    fn new(name: &str, to: &str) -> Self {
+        let sidecar = name.replace(".tickwave", ".annotations.toml");
+        let mut files = vec![(name, name)];
+        if name != "energy.tickwave" && crate::testing::fixture(&sidecar).is_file() {
+            files.push((&sidecar, &sidecar));
+        }
+        let dir = copies(&files);
+        let ctx = desktop_context();
+        crate::testing::set_save_to(&ctx, dir.path().join(to));
+        let opened = dir.path().join(name);
+        let spools = tempfile::tempdir().unwrap();
+        let mut app = showing(&ctx, &opened);
+        app.shared.spools = spools.path().to_owned();
+        let shown = capture(&mut app);
+        shown.works.spools = spools.path().to_owned();
+        shown.place = crate::recent::file(&opened);
+        Self {
+            dir,
+            ctx,
+            app,
+            opened,
+            spools,
+        }
+    }
+
+    fn press(&mut self, label: &str) {
+        press(&mut self.app, &self.ctx, label);
+    }
+
+    fn says(&mut self, words: &str) -> bool {
+        quiet(&mut self.app, &self.ctx);
+        let nodes = quiet(&mut self.app, &self.ctx);
+        nodes.iter().any(|(l, _)| l == words)
+    }
+
+    fn capture(&mut self) -> &mut Capture {
+        capture(&mut self.app)
+    }
+
+    /// The names of the channels shown, in the order of the rows.
+    fn rows(&mut self) -> Vec<String> {
+        let capture = self.capture();
+        let names: Vec<String> =
+            (capture.viewer()).recording(|r| r.channels().iter().map(|c| c.name.clone()).collect());
+        let rows = capture.rows();
+        rows.into_iter().map(|c| names[c].clone()).collect()
+    }
+
+    /// Fills in the sheet for what `make` makes of `from`, the words at its two inputs with their
+    /// channels, called `name`.
+    fn fill(&mut self, make: &str, from: [(&str, &str); 2], name: &str) {
+        form(&mut self.app, &self.ctx);
+        self.press(make);
+        for (word, channel) in from {
+            choose(&mut self.app, &self.ctx, word, channel);
+        }
+        typing(&mut self.app, &self.ctx, "Name", name);
+    }
+
+    /// Adds the channel the sheet has.
+    fn add(&mut self) {
+        let was = self.id();
+        self.press("Add the row");
+        run_until(&mut self.app, &self.ctx, SIZE, "the row", |app| {
+            let capture = app.tab.capture.as_ref().unwrap();
+            app.tab.opening.is_none() && capture.viewer().recording(|r| r.content_id()) != was
+        });
+        assert_eq!(self.app.tab.error, None);
+        self.settled();
+        assert!(!self.says("Worked out from others"), "the sheet shuts");
+    }
+
+    /// Adds V × I as `name` to energy.
+    fn power(&mut self, name: &str) {
+        self.fill("Power", [("Voltage", "V"), ("Current", "I")], name);
+        self.add();
+    }
+
+    fn id(&mut self) -> Option<ContentId> {
+        self.capture().viewer().recording(|r| r.content_id())
+    }
+
+    fn settled(&mut self) {
+        settled(&mut self.app, &self.ctx, "the recording");
+        run_until(&mut self.app, &self.ctx, SIZE, "the notes", |app| {
+            let capture = app.tab.capture.as_ref().unwrap();
+            capture.document().is_none_or(|d| d.idle()) && !capture.reading_notes()
+        });
+    }
+
+    /// Presses Save, and waits until it has written the file.
+    fn save(&mut self) {
+        self.press("Save");
+        run_until(&mut self.app, &self.ctx, SIZE, "the save", |app| {
+            let capture = app.tab.capture.as_ref().unwrap();
+            capture.saved().is_some() || capture.document().is_some_and(|d| d.problem().is_some())
+        });
+        let problem = self.capture().document().unwrap().problem();
+        assert_eq!(problem, None);
+    }
+
+    fn discard(&mut self, answer: &str) {
+        self.press("More ways to save, and to discard");
+        self.press("Discard the changes");
+        let asks = format!("{LOSE} Discard the changes and lose them?");
+        assert!(self.says(&asks), "{asks}");
+        self.press(answer);
+        self.settled();
+    }
+
+    /// Discards changes that notes are among.
+    fn discard_both(&mut self) {
+        self.press("More ways to save, and to discard");
+        self.press("Discard the changes");
+        self.press("Discard changes");
+        self.settled();
+        assert!(self.capture().stage.reworked().is_none());
+    }
+
+    fn at(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+}
+
+/// The channels in the file `path`, each with what it is worked out from.
+fn in_file(path: &Path) -> Vec<(String, bool)> {
+    let viewer = Viewer::open(&Context::default(), path).unwrap();
+    viewer.recording(|r| {
+        let derived = |c: &ChannelInfo| matches!(c.kind, ChannelKind::Derived { .. });
+        (r.channels().iter())
+            .map(|c| (c.name.clone(), derived(c)))
+            .collect()
+    })
+}
+
+/// One added shows under what it is worked out from, with the window, the cursors, the rows and the
+/// notes as they stood; Save makes a new file of it, with the notes, and leaves the one that was opened
+/// as it was.
+#[test]
+fn one_added_shows_as_the_recording_stood_and_save_writes_it() {
+    let mut s = Shown::new("energy.tickwave", "energy-Drawn.tickwave");
+    let was = std::fs::read(&s.opened).unwrap();
+    s.capture().set_window(480_000..960_000);
+    s.capture().place_cursors([500_000, 600_000]);
+    tick(&mut s.app, &s.ctx, &["range"]);
+    edit(&mut s.app, &s.ctx, note(0, "here", (510_000, 520_000), &[]));
+
+    s.fill("Power", [("Voltage", "V"), ("Current", "I")], "P");
+    let [greatest, least] = reach(&mut s.app, &s.ctx);
+    assert!(
+        greatest.ends_with('W') && least.ends_with('W'),
+        "{greatest} {least}"
+    );
+    s.press("Add the row");
+    run_until(&mut s.app, &s.ctx, SIZE, "why not", |app| {
+        app.tab.opening.is_none() && app.tab.capture.as_ref().unwrap().works.asked.is_none()
+    });
+    assert!(s.says("P: there are two channels by this name"));
+    typing(&mut s.app, &s.ctx, "Name", "Drawn");
+    s.add();
+
+    assert_eq!(s.rows(), ["V", "Drawn", "I", "under_range", "DIO0", "P"]);
+    assert_eq!(s.capture().window(), Some(480_000..960_000));
+    assert_eq!(s.capture().placed(), [Some(500_000), Some(600_000)]);
+    assert!(s.capture().document().unwrap().has("here"));
+    let button = save(&mut s.app, &s.ctx);
+    let says = "Save energy-Drawn.tickwave with its channels, its notes and how it opens";
+    assert_eq!(button.says, says);
+    assert_eq!(names(s.dir.path()), ["energy.tickwave"], "in no file yet");
+    let place = crate::recent::file(&s.opened);
+    assert_eq!(s.capture().place, place, "what a tab kept opens");
+
+    s.save();
+    assert!(s.says("Saved"));
+    let to = s.at("energy-Drawn.tickwave");
+    assert_eq!(s.capture().source.file(), Some(&*to));
+    let place = crate::recent::file(&to).unwrap();
+    assert!(s.app.shared.recent.has(&place));
+    assert_eq!(s.capture().place, Some(place));
+    let there = in_file(&to);
+    assert!(there.contains(&("Drawn".into(), true)), "{there:?}");
+    assert_eq!(names(s.spools.path()).len(), 1, "what is still read");
+    s.capture().remove_spools();
+    assert_eq!(
+        names(s.spools.path()),
+        Vec::<String>::new(),
+        "as the app ends"
+    );
+    s.app = showing(&s.ctx, &to);
+    assert_eq!(s.rows(), ["V", "Drawn", "I", "under_range", "DIO0", "P"]);
+    let files = bundled(&mut s.app);
+    assert!(
+        files["energy.annotations.toml"].contains("id = \"here\""),
+        "{files:?}"
+    );
+    assert!(
+        files.keys().any(|name| name.ends_with(".jsonl")),
+        "its generator's"
+    );
+    assert_eq!(std::fs::read(&s.opened).unwrap(), was, "the one opened");
+}
+
+/// Discard opens the recording as it was opened, its view as it stands since; one whose name was left
+/// empty has the next that is free.
+#[test]
+fn discard_opens_the_one_it_was_made_from() {
+    let mut s = Shown::new("energy.tickwave", "never.tickwave");
+    let (all, id) = (s.rows(), s.id());
+    s.power("");
+    assert_eq!(s.rows()[..3], ["V", "P 2", "I"], "P is there already");
+    s.capture().set_window(480_000..960_000);
+    tick(&mut s.app, &s.ctx, &["range"]);
+    s.discard("Keep editing");
+    assert!(s.capture().stage.reworked().is_some());
+    s.discard("Discard changes");
+    assert!(s.capture().stage.reworked().is_none() && !s.capture().unsaved());
+    assert_eq!((s.id(), s.capture().window()), (id, Some(480_000..960_000)));
+    let left: Vec<String> = all.into_iter().filter(|n| n != "range").collect();
+    assert_eq!(s.rows(), left);
+    let opened = s.opened.clone();
+    assert_eq!(s.capture().source.file(), Some(&*opened));
+    assert_eq!(names(s.dir.path()), ["energy.tickwave"]);
+}
+
+/// The notes of the sidecar beside the recording go into the one that Save makes, and a row under one
+/// that is drawn over others comes under them all.
+#[test]
+fn the_notes_beside_it_go_into_the_recording() {
+    let mut s = Shown::new("overlaid.tickwave", "drop.tickwave");
+    let was = [&s.opened, &s.at("overlaid.annotations.toml")].map(|p| std::fs::read(p).unwrap());
+    let all = s.rows();
+    s.fill("Difference", [("This", "V5"), ("less", "V3")], "Drop");
+    s.add();
+    let mut now = s.rows();
+    let at = now.iter().position(|n| n == "Drop").unwrap();
+    now.remove(at);
+    assert_eq!(now, all);
+    // The rows take a moment to come to their places.
+    (0..30).for_each(|_| _ = quiet(&mut s.app, &s.ctx));
+    let nodes = nodes(&mut s.app, &s.ctx);
+    let top = |row: &str| node(&nodes, &format!("Move {row}")).rect.top();
+    assert!(top("Rails") < top("Drop") && top("Drop") < top("I / P"));
+    s.save();
+    let to = s.at("drop.tickwave");
+    assert!(in_file(&to).contains(&("Drop".into(), true)));
+    s.app = showing(&s.ctx, &to);
+    let files = bundled(&mut s.app);
+    assert!(
+        files["overlaid.annotations.toml"].contains("The load is on"),
+        "{files:?}"
+    );
+    let now = [&s.opened, &s.at("overlaid.annotations.toml")].map(|p| std::fs::read(p).unwrap());
+    assert_eq!(now, was, "those opened");
+}
+
+/// Discard shows the notes of the sidecar that the reader had opened over the recording's own.
+#[test]
+fn discard_opens_the_sidecar_that_was_open() {
+    let mut s = Shown::new("overlaid.tickwave", "never.tickwave");
+    let id = s.id().unwrap();
+    let theirs = s.at("theirs.annotations.toml");
+    let text = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n\
+         [[annotation]]\nid = \"theirs\"\nstart = 100\n"
+    );
+    std::fs::write(&theirs, text).unwrap();
+    dropping(&mut s.app, &s.ctx, std::slice::from_ref(&theirs));
+    s.settled();
+    let kept = s.capture().sidecar_kept();
+    assert_eq!(kept, Some(theirs.display().to_string()));
+    s.fill("Difference", [("This", "V5"), ("less", "V3")], "Drop");
+    s.add();
+    assert_eq!(
+        s.capture().sidecar_kept(),
+        kept,
+        "what a tab kept opens it with"
+    );
+    s.discard("Discard changes");
+    assert_eq!(s.capture().sidecar_path(), Some(&*theirs));
+    assert_eq!(s.capture().sidecar_kept(), kept);
+}
+
+/// Decoders that can't be written into the recording's notes would be in nothing that is made of it:
+/// it isn't made, and the sheet says why.
+#[test]
+fn decoders_that_no_notes_take_are_not_left_behind() {
+    let mut s = Shown::new("overlaid.tickwave", "never.tickwave");
+    let id = s.id().unwrap();
+    let text = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n\
+         [[annotation]]\nid = \"mine\"\nstart = 100\nchannels = [\"NOPE\"]\n"
+    );
+    std::fs::write(s.at("overlaid.annotations.toml"), text).unwrap();
+    let opened = s.opened.clone();
+    s.app = showing(&s.ctx, &opened);
+    let clock = "[[decode]]\nid = \"ticks\"\ndecoder = \"clock\"\nversion = 1\n\
+                 inputs = { clock = \"EN\" }\n";
+    annotations(&mut s.app, &s.ctx);
+    s.capture().shelf_mut().open(None);
+    s.app
+        .tab
+        .capture
+        .as_mut()
+        .unwrap()
+        .decode_with(&s.ctx, Recipe::parse(clock).unwrap());
+    s.settled();
+    s.fill("Difference", [("This", "V5"), ("less", "V3")], "Drop");
+    s.press("Add the row");
+    run_until(&mut s.app, &s.ctx, SIZE, "why not", |app| {
+        app.tab.opening.is_none() && app.tab.capture.as_ref().unwrap().works.asked.is_none()
+    });
+    let nodes = nodes(&mut s.app, &s.ctx);
+    let why = "The decoders' change can't go into the sidecar: ";
+    assert!(nodes.iter().any(|n| n.value.starts_with(why)), "{nodes:?}");
+    assert_eq!(s.id(), Some(id));
+}
+
+/// Rows scrolled down stay there as Save makes the file they are read from another.
+#[test]
+fn the_rows_stay_as_they_were_scrolled_through_a_save() {
+    let mut s = Shown::new("energy.tickwave", "mine.tickwave");
+    s.power("Drawn");
+    let low = egui::vec2(1280.0, 420.0);
+    let mut frames = vec![vec![egui::Event::PointerMoved(egui::pos2(100.0, 300.0))]];
+    frames.extend(wheel(egui::vec2(0.0, -200.0)));
+    let top = |nodes: &[crate::testing::Node]| node(nodes, "Move V").rect.top();
+    let at = top(&after(&mut s.app, &s.ctx, low, vec![vec![]; 30]));
+    let scrolled = top(&after(&mut s.app, &s.ctx, low, frames));
+    assert!(scrolled < at - 100.0, "{scrolled} from {at}");
+    after(&mut s.app, &s.ctx, low, vec![tapped(egui::Key::S, CTRL)]);
+    run_until(&mut s.app, &s.ctx, low, "the save", |app| {
+        app.tab.capture.as_ref().unwrap().saved().is_some()
+    });
+    assert_eq!(
+        top(&after(&mut s.app, &s.ctx, low, vec![vec![]; 2])),
+        scrolled
+    );
+}
+
+/// The tab, the window and another recording ask before one that no file has is lost, and say whether
+/// its notes go with it.
+#[test]
+fn leaving_one_that_no_file_has_asks_first() {
+    let mut s = Shown::new("energy.tickwave", "never.tickwave");
+    s.power("Drawn");
+    let asks = |s: &mut Shown, words: &str| {
+        frame(&mut s.app, &s.ctx, vec![], true, None).drop_without_applying_deltas();
+        assert!(
+            s.says(&format!("{words} Close the window and lose them?")),
+            "{words}"
+        );
+        s.press("Keep editing");
+    };
+    asks(&mut s, LOSE);
+    s.app.tabs_do(&s.ctx, Do::Shut(0));
+    let shuts =
+        "energy.tickwave has changes to its channels that aren't saved. Close it and lose them?";
+    assert!(s.says(shuts));
+    s.press("Keep editing");
+    let items = [Item::path(crate::testing::fixture("identify-swd.tickwave"))];
+    s.app.tab.set = Some(Set::of(&[(0, None)], &[], &items));
+    s.press("identify-swd.tickwave");
+    assert!(s.says(&format!("{LOSE} Open another recording and lose them?")));
+    s.press("Keep editing");
+    s.app.tab.set = None;
+
+    edit(&mut s.app, &s.ctx, note(0, "here", (510_000, 520_000), &[]));
+    let both = "The channels and the annotations have changes that aren't saved.";
+    asks(&mut s, both);
+    s.power("Again");
+    asks(&mut s, both);
+}
+
+/// Cancel leaves the recording as it was and the sheet what was typed; a note put in while one is made
+/// is in what is made.
+#[test]
+fn a_note_made_meanwhile_is_in_it_and_cancel_leaves_all_as_it_was() {
+    let mut s = Shown::new("energy.tickwave", "never.tickwave");
+    let id = s.id();
+    let begin = |s: &mut Shown| {
+        let gate = Gate::shut();
+        crate::testing::hold_passes(&s.ctx, Some(Arc::clone(&gate)));
+        s.press("Add the row");
+        run_until(&mut s.app, &s.ctx, SIZE, "it to be made", |_| {
+            gate.reached.load(std::sync::atomic::Ordering::Relaxed) > 0
+        });
+        gate
+    };
+    s.fill("Power", [("Voltage", "V"), ("Current", "I")], "Drawn");
+    let gate = begin(&mut s);
+    comes(&mut s.app, &s.ctx, "Cancel");
+    s.press("Cancel");
+    gate.open();
+    assert!(s.app.tab.opening.is_none() && s.id() == id);
+    let sheet = nodes(&mut s.app, &s.ctx);
+    assert_eq!(node(&sheet, "Name").value, "Drawn");
+    assert!(!node(&sheet, "Add the row").off);
+
+    let gate = begin(&mut s);
+    edit(&mut s.app, &s.ctx, note(0, "late", (510_000, 520_000), &[]));
+    assert!(s.app.tab.opening.is_some(), "it is still being made");
+    gate.open();
+    run_until(&mut s.app, &s.ctx, SIZE, "the row", |app| {
+        let capture = app.tab.capture.as_ref().unwrap();
+        capture.stage.reworked().is_some()
+    });
+    s.settled();
+    assert_eq!(s.rows()[..3], ["V", "Drawn", "I"]);
+    assert!(s.capture().document().unwrap().has("late"));
+    s.discard_both();
+    let left = || std::fs::read_dir(s.spools.path()).unwrap().count();
+    let t = std::time::Instant::now();
+    while left() > 0 {
+        assert!(t.elapsed() < crate::testing::HANGS, "{} spools", left());
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// Once a Save has made a file of it, the next writes that again without asking where; and not where
+/// another program has written it since.
+#[test]
+fn the_next_save_writes_the_file_that_the_first_made() {
+    let mut s = Shown::new("energy.tickwave", "mine.tickwave");
+    s.power("Drawn");
+    s.save();
+    crate::testing::set_save_to(&s.ctx, s.at("another.tickwave"));
+    s.power("Again");
+    let says = save(&mut s.app, &s.ctx).says;
+    assert!(says.starts_with("Save mine.tickwave with"), "{says}");
+    s.save();
+    assert_eq!(names(s.dir.path()), ["energy.tickwave", "mine.tickwave"]);
+    let there = in_file(&s.at("mine.tickwave"));
+    assert_eq!(
+        there.iter().filter(|(_, derived)| *derived).count(),
+        3,
+        "{there:?}"
+    );
+
+    edit(
+        &mut s.app,
+        &s.ctx,
+        note(0, "after", (510_000, 520_000), &[]),
+    );
+    s.save();
+    assert!(!s.capture().unsaved());
+
+    s.power("Third");
+    std::fs::copy(&s.opened, s.at("mine.tickwave")).unwrap();
+    s.press("Save");
+    run_until(&mut s.app, &s.ctx, SIZE, "why not", |app| {
+        let document = app.tab.capture.as_ref().unwrap().document();
+        document.is_some_and(|d| d.problem().is_some())
+    });
+    let why = "mine.tickwave changed on disk since you saved it. Save yours in a copy of the \
+               recording.";
+    assert_eq!(s.capture().document().unwrap().problem(), Some(why));
+    assert_eq!(in_file(&s.at("mine.tickwave")), in_file(&s.opened));
+    s.press("More ways to save, and to discard");
+    let alone = "Save the notes and decoders on their own…";
+    assert!(!s.says(alone), "it has no file for them to be beside");
+    s.press("Save a copy of the recording with the notes…");
+    let idle = |app: &App| (app.tab.capture.as_ref().unwrap().document()).is_some_and(|d| d.idle());
+    run_until(&mut s.app, &s.ctx, SIZE, "the copy", idle);
+    let there = in_file(&s.at("another.tickwave"));
+    assert!(there.contains(&("Third".into(), true)), "{there:?}");
+    assert!(s.capture().unsaved());
+}
+
+/// Decoders and persistence views set up here and saved nowhere go into the one that Save makes, and
+/// not into the one that Discard opens again. Where the reader left off in one no file has isn't kept.
+#[test]
+fn decoders_and_views_not_saved_go_with_it() {
+    let mut s = Shown::new("overlaid.tickwave", "drop.tickwave");
+    let clock = "[[decode]]\nid = \"ticks\"\ndecoder = \"clock\"\nversion = 1\n\
+                 inputs = { clock = \"EN\" }\n";
+    let recipe = Recipe::parse(clock).unwrap();
+    capture(&mut s.app).decode_with(&s.ctx, recipe);
+    lay((&mut s.app, &s.ctx), ("EN", Edge::Rise), None, true);
+    s.capture().lays().show(None);
+    s.settled();
+    let had = s.capture().decoders();
+    assert_eq!(had.len(), 1);
+    s.fill("Difference", [("This", "V5"), ("less", "V3")], "Drop");
+    s.add();
+    assert_eq!(s.capture().decoders(), had);
+    assert_eq!(laid(&mut s.app).len(), 1);
+    assert!(
+        s.capture().leaving().is_none(),
+        "nothing to keep where he left off by"
+    );
+    s.save();
+    assert!(s.capture().leaving().is_some());
+    let mut saved = showing(&s.ctx, &s.at("drop.tickwave"));
+    assert_eq!(capture(&mut saved).decoders(), had);
+    assert_eq!(laid(&mut saved).len(), 1);
+
+    let mut s = Shown::new("overlaid.tickwave", "never.tickwave");
+    s.fill("Difference", [("This", "V5"), ("less", "V3")], "Drop");
+    s.add();
+    let uart = "[[decode]]\nid = \"uart\"\ndecoder = \"uart\"\nversion = 1\n\
+                inputs = { line = \"EN\" }\nsettings = { baud = 600, parity = \"even\", inverted = true }\n";
+    capture(&mut s.app).decode_with(&s.ctx, Recipe::parse(uart).unwrap());
+    lay((&mut s.app, &s.ctx), ("EN", Edge::Rise), None, true);
+    s.capture().lays().show(None);
+    s.settled();
+    open_list(&mut s.app, List::Errors);
+    comes(&mut s.app, &s.ctx, "Expect these: Parity wrong");
+    s.press("Expect these: Parity wrong");
+    let (_, state, _) = s.capture().decoding().unwrap();
+    assert_eq!(state.expected().len(), 1);
+    s.discard_both();
+    assert_eq!(s.capture().decoders(), Vec::<String>::new());
+    assert!(!s.capture().unsaved());
+    assert_eq!(s.capture().leaving().unwrap().now.expected, None);
+}
+
+/// The file that was opened isn't written over, even where the reader chooses it; nor is anything made
+/// of it once it has changed.
+#[test]
+fn the_file_that_was_opened_stays() {
+    let mut s = Shown::new("energy.tickwave", "energy.tickwave");
+    let was = std::fs::read(&s.opened).unwrap();
+    s.power("Drawn");
+    s.press("Save");
+    run_until(&mut s.app, &s.ctx, SIZE, "why not", |app| {
+        let document = app.tab.capture.as_ref().unwrap().document();
+        document.is_some_and(|d| d.problem().is_some())
+    });
+    let why = "Choose another name: energy.tickwave stays as it was opened.";
+    assert_eq!(s.capture().document().unwrap().problem(), Some(why));
+    assert_eq!(std::fs::read(&s.opened).unwrap(), was);
+
+    let mut s = Shown::new("energy.tickwave", "never.tickwave");
+    let id = s.id();
+    s.fill("Power", [("Voltage", "V"), ("Current", "I")], "Drawn");
+    // Another file in its place: what is shown still reads the one it opened.
+    let other = crate::testing::fixture_bytes("overlaid.tickwave");
+    escapement_tickwave_files::write(&s.opened, &other).unwrap();
+    s.press("Add the row");
+    run_until(&mut s.app, &s.ctx, SIZE, "why not", |app| {
+        app.tab.opening.is_none() && app.tab.capture.as_ref().unwrap().works.asked.is_none()
+    });
+    let nodes = nodes(&mut s.app, &s.ctx);
+    let why = "energy.tickwave changed on disk. Open it again first.";
+    assert!(nodes.iter().any(|n| n.value == why), "{nodes:?}");
+    assert_eq!(s.id(), id);
+}
+
+/// A recording that Save made of a capture can be shaped again once Discard has taken a channel out of
+/// it, and not while one is in it that no file has.
+#[test]
+fn one_saved_from_a_capture_can_be_shaped_again_after_discard() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("made.tickwave");
+    let (ctx, mut app) = super::saving::shaped(&data().join("saleae/session50-cut"), &to);
+    super::saving::shaping(&mut app).unit_as("analog_1", "A");
+    press(&mut app, &ctx, "Save");
+    saved(&mut app, &ctx);
+    let mut s = Shown {
+        opened: to,
+        spools: tempfile::tempdir().unwrap(),
+        dir,
+        ctx,
+        app,
+    };
+    let offers = |s: &mut Shown| {
+        press_name(&mut s.app, &s.ctx);
+        let nodes = nodes(&mut s.app, &s.ctx);
+        press_name(&mut s.app, &s.ctx);
+        nodes.iter().any(|n| n.label == "Shape again")
+    };
+    assert!(offers(&mut s));
+    s.fill(
+        "Power",
+        [("Voltage", "analog_0"), ("Current", "analog_1")],
+        "P",
+    );
+    s.add();
+    assert!(!offers(&mut s));
+    s.discard("Discard changes");
+    assert!(offers(&mut s));
+    in_sheet(&mut s.app, &s.ctx, "Shape again");
+    assert!(s.capture().stage.shaping().is_some());
+}
+
+/// `+ Row` offers one where the recording has a channel with a unit, and says why not of one that is
+/// being written or is read by its address.
+#[test]
+fn it_is_offered_of_a_finished_recording_with_units() {
+    const ENTRY: &str = "A channel worked out from others…";
+    let offered = |app: &mut App, ctx: &Context| {
+        press(app, ctx, "+ Row");
+        quiet(app, ctx);
+        let nodes = nodes(app, ctx);
+        let entry = nodes.iter().find(|n| n.label == ENTRY);
+        entry.map(|n| n.off.then(|| n.says.clone()))
+    };
+    let mut s = Shown::new("energy.tickwave", "never.tickwave");
+    assert_eq!(offered(&mut s.app, &s.ctx), Some(None));
+    let mut s = Shown::new("identify-swd.tickwave", "never.tickwave");
+    assert_eq!(offered(&mut s.app, &s.ctx), None);
+    let unitless = tempfile::tempdir().unwrap();
+    let to = unitless.path().join("made.tickwave");
+    let (ctx, mut made) = super::saving::shaped(&data().join("import/demo-analog.sr"), &to);
+    press(&mut made, &ctx, "Save");
+    saved(&mut made, &ctx);
+    assert_eq!(offered(&mut made, &ctx), None, "it states no units");
+
+    let mut growing = super::following::Window::new();
+    let why = offered(&mut growing.app, &growing.ctx);
+    assert_eq!(why, Some(Some(UNFINISHED.to_owned())));
+
+    let bytes = crate::testing::fixture_bytes("energy.tickwave");
+    let server = site(vec![("energy.tickwave".into(), bytes)]);
+    let (ctx, mut linked) = (desktop_context(), app(None));
+    linked.tab.open_address(
+        &mut linked.shared,
+        &ctx,
+        server.url("/f/energy.tickwave"),
+        None,
+        OpenAt::default(),
+    );
+    settled(&mut linked, &ctx, "the address");
+    let why = offered(&mut linked, &ctx).flatten().unwrap();
+    assert!(why.contains("read by its address"), "{why}");
+}
+
+/// What takes a recording's file, or puts other notes in its place, waits until Save has made one.
+#[test]
+fn what_takes_its_file_waits_for_save() {
+    let mut s = Shown::new("energy.tickwave", "mine.tickwave");
+    let off = |s: &mut Shown, by: &str, entries: &[&str]| {
+        s.press(by);
+        quiet(&mut s.app, &s.ctx);
+        let nodes = nodes(&mut s.app, &s.ctx);
+        s.press(by);
+        let off = |entry: &&str| {
+            let node = nodes.iter().find(|n| n.label == *entry).expect(entry);
+            node.off && node.says == UNSAVED
+        };
+        entries.iter().map(off).collect::<Vec<_>>()
+    };
+    let own = [
+        "Open annotations from a file…",
+        "Reset the view to how it was saved",
+    ];
+    let pages = ["Copy for a page", "Open in the browser"];
+    let joins = ["Add a recording to this one…"];
+    s.power("Drawn");
+    assert_eq!(off(&mut s, "energy", &own), [true, true]);
+    assert_eq!(off(&mut s, "Send it", &pages), [true, true]);
+    assert_eq!(off(&mut s, "+ Row", &joins), [true]);
+    s.save();
+    assert_eq!(off(&mut s, "mine", &own), [false, false]);
+    assert_eq!(off(&mut s, "Send it", &pages), [false, false]);
+    assert_eq!(off(&mut s, "+ Row", &joins), [false]);
+}
+
+/// A program that asks is told which file it was made from, and that it isn't in that.
+#[test]
+fn a_program_is_told_that_no_file_has_it() {
+    let mut s = Shown::new("energy.tickwave", "mine.tickwave");
+    let (_dir, places) = listening(&s.ctx, &mut s.app);
+    s.power("Drawn");
+    let shown = seen(&mut s.app, &s.ctx, &places);
+    assert!(!shown.recording.saved);
+    assert_eq!(shown.recording.name, "energy.tickwave");
+    assert_eq!(shown.recording.made_of, [s.opened.display().to_string()]);
+    assert_eq!((shown.recording.path, shown.recording.id), (None, None));
+    assert!(shown.channels.iter().any(|c| c.name == "Drawn"));
+    s.save();
+    let shown = seen(&mut s.app, &s.ctx, &places);
+    assert!(shown.recording.saved && shown.recording.id.is_some());
+    let to = s.at("mine.tickwave").display().to_string();
+    assert_eq!(shown.recording.path, Some(to));
+}

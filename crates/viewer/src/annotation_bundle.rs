@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use escapement_tickwave_egui::view::{Bytes, Error};
 use escapement_tickwave_files::{Original, Staged, same_file};
@@ -15,29 +16,39 @@ use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::writer::WriteOptions;
 use escapement_tickwave_import::sidecar::beside;
 
+use crate::folders::filename;
 use crate::sidecar::Sidecar;
 use crate::source::Source;
 
 /// Bytes read at a time from the recording copied.
 const CHUNK: usize = 1 << 20;
 
-/// Writes the recording `capture` holds, with `files` bundled in it, at `path`; over a file there
-/// where `over`. The notes, as the new recording has them.
+/// Writes the recording `capture` holds, with `files` bundled in it, or as it is where there are none,
+/// at `path`; over a file there where `over`. The notes, as the new recording has them.
 pub fn write(
     capture: &Source,
     path: &Path,
     expected: ContentId,
-    files: BTreeMap<String, String>,
+    files: Option<BTreeMap<String, String>>,
     over: bool,
-) -> Result<Sidecar, Error> {
-    let (out, notes) = bundled(capture, staged(capture, path, over)?, expected, files)?;
+) -> Result<Option<Sidecar>, Error> {
+    let (out, notes) = written(capture, staged(capture, path, over)?, expected, files)?;
     out.place()?;
     Ok(notes)
 }
 
-/// Writes the recording `capture` holds at `path` as it is; over a file there where `over`.
-pub fn copy(capture: &Source, path: &Path, expected: ContentId, over: bool) -> Result<(), Error> {
-    let mut out = staged(capture, path, over)?;
+/// `out` with the recording `capture` holds as `write` writes it, for the caller to place, and its
+/// notes.
+fn written(
+    capture: &Source,
+    mut out: Staged,
+    expected: ContentId,
+    files: Option<BTreeMap<String, String>>,
+) -> Result<(Staged, Option<Sidecar>), Error> {
+    if let Some(files) = files {
+        let (out, notes) = bundled(capture, out, expected, files)?;
+        return Ok((out, Some(notes)));
+    }
     let source = capture.bytes()?;
     chunks(&*source, source.size()?, &mut |chunk| {
         Ok(out.write_all(chunk)?)
@@ -45,7 +56,7 @@ pub fn copy(capture: &Source, path: &Path, expected: ContentId, over: bool) -> R
     if footer(out.file())?.header.content_id != expected {
         return Err(io::Error::other("The capture changed while it was copied.").into());
     }
-    Ok(out.place()?)
+    Ok((out, None))
 }
 
 /// What becomes a copy of the recording `capture` holds, at `path`, over a file there where `over`.
@@ -72,27 +83,48 @@ fn staged(capture: &Source, path: &Path, over: bool) -> Result<Staged, Error> {
     })
 }
 
-/// Puts `files` in the recording at `path`, in the place of the notes `held` it had, None for none:
-/// its data stays as it was, and so does the file until the new one is whole. Refused where it holds
-/// other notes, as another program may have saved some there, or is written to meanwhile, and where
-/// there is a sidecar beside it now, which is read instead of them. The notes, as the recording has
-/// them now.
+/// A recording's file as a Save left it, or as it was opened.
+#[derive(Clone, Debug)]
+pub struct Filed {
+    pub at: PathBuf,
+    pub id: ContentId,
+    /// The notes it has, None for none.
+    pub held: Option<Arc<Sidecar>>,
+}
+
+/// Puts `files` in the recording's file `of`, in the place of the notes it had, or has the file be the
+/// recording `now` holds, of its content id, with `files` in it, or as it is where there are none. The
+/// file stays as it was until the new one is whole. Refused where it isn't as `of` says, as another
+/// program may have saved notes there, or is written to meanwhile, and where there is a sidecar beside
+/// it now, which is read instead of them. The notes, as the recording has them now.
 pub fn put_in(
-    path: &Path,
-    expected: ContentId,
-    held: Option<&Sidecar>,
-    files: BTreeMap<String, String>,
-) -> Result<Sidecar, Error> {
-    let changed = "The recording's notes changed on disk. Reopen it before saving.";
+    of: &Filed,
+    now: Option<(&Source, ContentId)>,
+    files: Option<BTreeMap<String, String>>,
+) -> Result<Option<Sidecar>, Error> {
+    let path = &*of.at;
+    let changed = match now {
+        // Reopened, it would be without what is to go into it.
+        Some(_) => format!(
+            "{} changed on disk since you saved it. Save yours in a copy of the recording.",
+            filename(path)
+        ),
+        None => "The recording's notes changed on disk. Reopen it before saving.".to_owned(),
+    };
     let file = fs::File::open(path)?;
     let was = Original::of(&file)?;
-    let there = notes(&footer(&file)?, &file)?;
+    let head = footer(&file)?;
+    let there = notes(&head, &file)?;
     let texts = |notes: &Sidecar| (notes.hand.clone(), notes.files.clone());
-    if there.as_ref().map(texts) != held.map(texts) {
+    // Where its notes alone change, `bundled` holds it to its content id.
+    if there.as_ref().map(texts) != of.held.as_deref().map(texts)
+        || now.is_some() && head.header.content_id != of.id
+    {
         return Err(io::Error::other(changed).into());
     }
-    let capture = Source::File(path.to_owned());
-    let (out, notes) = bundled(&capture, Staged::replacing(path)?, expected, files)?;
+    let itself = Source::File(path.to_owned());
+    let (capture, expected) = now.unwrap_or((&itself, of.id));
+    let (out, notes) = written(capture, Staged::replacing(path)?, expected, files)?;
     let placed = out.place_if(|| {
         if beside(path).is_file() {
             return Err(io::Error::other(

@@ -8,7 +8,7 @@ use eframe::egui::Context;
 use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::view::readouts::format_bytes;
 
-use crate::capture::{Capture, STALL, STILL_LOADING};
+use crate::capture::{Capture, Reworking, STALL, STILL_LOADING};
 use crate::convert::Converting;
 use crate::explain::Failure;
 use crate::http::{self, is_address};
@@ -38,9 +38,16 @@ pub struct Opens {
     /// The shown capture converted again to add a channel, with the notes and decoders on it as
     /// that began.
     pub again: Option<Option<String>>,
+    /// The recording shown with other channels worked out from its own.
+    pub rework: Option<Reworking>,
 }
 
 impl Opens {
+    /// Whether it is what is shown, made anew: what makes it takes nothing more meanwhile.
+    pub fn remakes(&self) -> bool {
+        self.again.is_some() || self.rework.is_some()
+    }
+
     /// The recording `source` holds, as it is.
     pub fn of(source: &Source) -> Self {
         Self {

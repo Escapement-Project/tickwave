@@ -405,17 +405,16 @@ impl Tab {
                 message: format!("Could not open {}: The file reader stopped", what.name),
             })
         });
+        if let Some(rework) = what.rework {
+            return match result {
+                Ok(opened) => self.place_rework(shared, ctx, opened, rework),
+                Err(failure) => self.not_remade(&failure),
+            };
+        }
         let mut opened = match (result, what.again) {
             (Ok(opened), Some(hand)) => return self.place_again(shared, ctx, opened, hand),
             (Ok(opened), None) => opened,
-            (Err(failure), Some(_)) => {
-                let sheet = self.capture.as_mut().map(|c| &mut c.works.sheet);
-                let words = failure.words();
-                if !sheet.is_some_and(|sheet| sheet.failed(&words)) {
-                    self.error = Some(words);
-                }
-                return;
-            }
+            (Err(failure), Some(_)) => return self.not_remade(&failure),
             (Err(failure), None) => {
                 if matches!(failure, Failure::Unfinished { .. }) {
                     self.repairable = what.file;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::annotation_bundle::Filed;
 use crate::carry;
 use escapement_tickwave_egui::shelf::Written;
 use escapement_tickwave_format::annotations::Time;
@@ -94,9 +95,10 @@ values = {{ evidence = "17" }}
         assert_eq!(files["events.jsonl"], generated);
     });
     document.write(&ctx, path.clone(), Output::Sidecar, false);
-    let Some(Landed::Saved { sidecar: saved, .. }) = finish(&mut document) else {
+    let Some(Landed::Saved(saved)) = finish(&mut document) else {
         panic!("saved");
     };
+    let saved = saved.sidecar.unwrap();
     assert_eq!(saved.hand, updated);
     assert_eq!(
         document.last_saved(false).as_deref(),
@@ -120,7 +122,7 @@ values = {{ evidence = "17" }}
     finish(&mut document);
     assert!(document.changed() && document.last_saved(true).is_none());
     document.write(&ctx, path.clone(), Output::Sidecar, false);
-    assert!(matches!(finish(&mut document), Some(Landed::Saved { .. })));
+    assert!(matches!(finish(&mut document), Some(Landed::Saved(_))));
     assert!(fs::read_to_string(&path).unwrap().contains("Ready again"));
 }
 
@@ -230,7 +232,7 @@ fn a_bundled_sidecar_saved_beside_the_capture_saves_again() {
     let folder = dir.path().join("bundled");
     fs::create_dir(&folder).unwrap();
     let capture = folder.join("capture.tickwave");
-    annotation_bundle::write(&plain.clone().into(), &capture, id, files, false).unwrap();
+    annotation_bundle::write(&plain.clone().into(), &capture, id, Some(files), false).unwrap();
     let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
     let mut document =
         Document::open(capture.clone(), Arc::clone(&viewer), None, placed(true)).unwrap();
@@ -244,10 +246,7 @@ fn a_bundled_sidecar_saved_beside_the_capture_saves_again() {
         finish(document);
         let path = document.baseline.path.clone();
         document.write(&ctx, path, Output::Sidecar, false);
-        assert!(
-            matches!(finish(document), Some(Landed::Saved { .. })),
-            "{name}"
-        );
+        assert!(matches!(finish(document), Some(Landed::Saved(_))), "{name}");
     };
     add(&mut document, "first");
     add(&mut document, "second");
@@ -300,7 +299,7 @@ fn a_zipped_recording_bundles_and_saves_through_its_bytes() {
         assert_eq!(files["identify-swd.annotations.toml"], document.hand);
     });
     document.write(&ctx, path.clone(), Output::Sidecar, false);
-    let Some(Landed::Saved { .. }) = finish(&mut document) else {
+    let Some(Landed::Saved(_)) = finish(&mut document) else {
         panic!("saved");
     };
     let saved = fs::read_to_string(&path).unwrap();
@@ -347,9 +346,10 @@ fn the_first_save_of_a_sidecar_with_no_place_writes_it_new_where_it_is_pointed()
     let chosen = dir.path().join("chosen").join("mine.annotations.toml");
     fs::create_dir(chosen.parent().unwrap()).unwrap();
     document.write(&ctx, chosen.clone(), Output::Sidecar, false);
-    let Some(Landed::Saved { sidecar: saved, .. }) = finish(&mut document) else {
+    let Some(Landed::Saved(saved)) = finish(&mut document) else {
         panic!("saved");
     };
+    let saved = saved.sidecar.unwrap();
     assert_eq!(saved.path, chosen);
     assert_eq!(document.home, Home::File { placed: true });
     assert_eq!(fs::read_to_string(&chosen).unwrap(), document.hand);
@@ -365,7 +365,7 @@ fn the_first_save_of_a_sidecar_with_no_place_writes_it_new_where_it_is_pointed()
     finish(&mut document);
     assert!(document.notes_changed());
     document.write(&ctx, document.baseline.path.clone(), Output::Sidecar, false);
-    assert!(matches!(finish(&mut document), Some(Landed::Saved { .. })));
+    assert!(matches!(finish(&mut document), Some(Landed::Saved(_))));
     assert!(!document.notes_changed());
     assert!(
         fs::read_to_string(&chosen)
@@ -419,7 +419,7 @@ fn a_file_picked_in_the_save_dialog_is_written_over() {
     fs::write(&chosen, stale).unwrap();
     let landed = picked(&mut document, &chosen, Output::Sidecar);
     assert!(
-        matches!(landed, Some(Landed::Saved { .. })),
+        matches!(landed, Some(Landed::Saved(_))),
         "{:?}",
         document.problem
     );
@@ -608,7 +608,7 @@ fn save_puts_the_notes_in_the_recording() {
         let hand = ("capture.annotations.toml".to_owned(), hand.to_owned());
         std::collections::BTreeMap::from([hand, ("more.jsonl".to_owned(), generated.clone())])
     };
-    annotation_bundle::write(&plain.into(), &capture, id, files(&hand), false).unwrap();
+    annotation_bundle::write(&plain.into(), &capture, id, Some(files(&hand)), false).unwrap();
     let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
     let mut document =
         Document::open(capture.clone(), Arc::clone(&viewer), None, placed(true)).unwrap();
@@ -635,7 +635,7 @@ fn save_puts_the_notes_in_the_recording() {
         document.save(&ctx, None);
         let landed = finish(&mut document);
         assert!(
-            matches!(landed, Some(Landed::Saved { placed: false, .. })),
+            matches!(landed, Some(Landed::Saved(saved)) if !saved.placed),
             "{:?}",
             document.problem
         );
@@ -674,7 +674,7 @@ fn save_puts_the_notes_in_the_recording() {
     let other = fs::read(&capture).unwrap();
     let source = dir.path().join("other.tickwave");
     fs::write(&source, other).unwrap();
-    annotation_bundle::write(&source.into(), &capture, id, files(&hand), true).unwrap();
+    annotation_bundle::write(&source.into(), &capture, id, Some(files(&hand)), true).unwrap();
     document.save(&ctx, None);
     assert!(settle(&mut document).is_none());
     let problem = document.problem.clone().unwrap_or_default();
@@ -685,6 +685,34 @@ fn save_puts_the_notes_in_the_recording() {
         "left as they were"
     );
     assert!(document.changed(), "still to save");
+}
+
+/// A recording made anew takes the place of the one a Save wrote before, and of no other that a program
+/// has put there since, though neither has notes.
+#[test]
+fn only_the_recording_saved_before_is_written_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().join("mine.tickwave");
+    let [mine, there, now] = ["burst", "middle-gap", "leading-gap"]
+        .map(|name| crate::testing::fixture(&format!("{name}.tickwave")));
+    let id = |path: &Path| {
+        let bytes = fs::read(path).unwrap();
+        annotation_bundle::footer(&bytes).unwrap().header.content_id
+    };
+    let of = |path: &Path| Filed {
+        at: at.clone(),
+        id: id(path),
+        held: None,
+    };
+    let source = Source::File(now.clone());
+    fs::copy(&there, &at).unwrap();
+    let refused = annotation_bundle::put_in(&of(&mine), Some((&source, id(&now))), None);
+    let why = refused.unwrap_err().to_string();
+    assert!(why.contains("mine.tickwave changed on disk"), "{why}");
+    assert_eq!(fs::read(&at).unwrap(), fs::read(&there).unwrap());
+    let written = annotation_bundle::put_in(&of(&there), Some((&source, id(&now))), None);
+    assert!(written.unwrap().is_none(), "it has no notes");
+    assert_eq!(fs::read(&at).unwrap(), fs::read(&now).unwrap());
 }
 
 /// A program writes its own notes into a file the sidecar includes, and the first time a line that
@@ -757,7 +785,7 @@ fn a_save_and_a_programs_notes_are_both_kept() {
     assert_eq!(document.problem, None);
     document.save(&ctx, None);
     assert!(
-        matches!(finish(&mut document), Some(Landed::Saved { .. })),
+        matches!(finish(&mut document), Some(Landed::Saved(_))),
         "{:?}",
         document.problem
     );
@@ -931,6 +959,7 @@ fn a_held_document_shows_its_notes_moved_and_keeps_them_unmoved() {
     let mode = Mode {
         placed: true,
         held: true,
+        ..Mode::default()
     };
     let mut document = Document::open(capture, viewer, Some(sidecar), mode).unwrap();
     assert_eq!(document.last_saved(true), None);

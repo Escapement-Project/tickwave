@@ -106,7 +106,7 @@ impl Capture {
             recipe: self.decoding.running(),
             stopped: stopped.into_iter().collect(),
             saved: match document {
-                _ if shaping.is_some() => Saved::Nothing,
+                _ if shaping.is_some() || self.stage.reworked().is_some() => Saved::Nothing,
                 None => Saved::Opened(Arc::clone(&self.decoding.saved)),
                 Some(document) => {
                     let (sidecar, header) = document.saved();
@@ -123,11 +123,13 @@ impl Capture {
         }
     }
 
-    /// The recording, or the capture or merge that Save would write one from: everything but its
-    /// path, `id` a recording's own.
+    /// The recording, or what Save would write one from: everything but its path, `id` a recording's
+    /// own.
     fn shown_recording(&self, id: Option<String>) -> Shown {
         let shaping = self.stage.shaping();
+        let reworked = self.stage.reworked();
         let made_of: Vec<String> = match (shaping.and_then(|s| s.first()), self.stage.merging()) {
+            _ if let Some(reworked) = reworked => named(reworked.source()).into_iter().collect(),
             (Some(first), _) => files_of(first),
             (_, Some(merging)) => (merging.inputs.iter())
                 .flat_map(|input| match &input.capture {
@@ -137,6 +139,7 @@ impl Capture {
                 .collect(),
             _ => vec![],
         };
+        let saved = shaping.is_none() && reworked.is_none();
         Shown {
             name: shaping.map_or_else(|| self.source.name(), |s| s.name().to_owned()),
             path: None,
@@ -144,8 +147,8 @@ impl Capture {
                 (Source::File(_), _) | (_, Some(_)) => None,
                 (source, None) => named(source),
             },
-            id: id.filter(|_| shaping.is_none()),
-            saved: shaping.is_none(),
+            id: id.filter(|_| saved),
+            saved,
             made_of,
         }
     }

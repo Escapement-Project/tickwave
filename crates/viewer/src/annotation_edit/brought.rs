@@ -35,6 +35,13 @@ impl Document {
         (self.idle() && self.queued.is_empty() && !asks).then_some(&self.entries)
     }
 
+    /// The hand-written file's text, and the notes of agents that the reader has taken out, by their
+    /// ids; none while either changes, as `settled` has it.
+    pub fn stands(&self) -> Option<(&str, &[String])> {
+        self.settled()?;
+        Some((&self.hand, &self.gone))
+    }
+
     /// Takes `notes` after its own, and the decoders of `recipe`, their tables' TOML, in place of
     /// its own: changes not saved, which the viewer reads, so it's called on a worker. Whether the
     /// decoded items' aliases changed with them.

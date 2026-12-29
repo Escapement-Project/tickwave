@@ -51,6 +51,9 @@ impl Capture {
 
     /// Its sidecar's path or address, where it isn't the one that opens with the recording.
     pub fn sidecar_kept(&self) -> Option<String> {
+        if let Some(reworked) = self.stage.reworked() {
+            return reworked.sidecar().cloned();
+        }
         match self.sidecar_address() {
             Some(Place::Address(url)) => recent::address(&url),
             _ => {
@@ -68,12 +71,16 @@ impl Capture {
 
     /// Where the sidecar shown was read, where that was an address and it hasn't been saved since.
     fn sidecar_address(&self) -> Option<Place> {
+        self.sidecar_url().map(Place::Address)
+    }
+
+    pub(super) fn sidecar_url(&self) -> Option<String> {
         let (url, had) = self.annotating.address.as_ref()?;
         let same = match (had, &self.annotating.sidecar) {
             (Some(had), Some(now)) => Arc::ptr_eq(had, now),
             (had, now) => had.is_none() && now.is_none(),
         };
-        same.then(|| Place::Address(url.clone()))
+        same.then(|| url.clone())
     }
 
     fn written_since(&self, path: &Path) -> bool {

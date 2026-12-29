@@ -85,7 +85,7 @@ fn sensor(app: &mut App, ctx: &Context, name: &str) {
 }
 
 /// The sheet for one, opened.
-fn form(app: &mut App, ctx: &Context) {
+pub(super) fn form(app: &mut App, ctx: &Context) {
     press(app, ctx, "+ Row");
     press(app, ctx, "A channel worked out from others…");
     for _ in 0..3 {
@@ -112,7 +112,7 @@ fn ask(app: &mut App, ctx: &Context, name: &str, from: &str) {
 const BY_OUTPUT: &str = "By what its output stands for";
 
 /// The greatest and the least value of what the sheet has worked out, once it shows them.
-fn reach(app: &mut App, ctx: &Context) -> [String; 2] {
+pub(super) fn reach(app: &mut App, ctx: &Context) -> [String; 2] {
     let mut seen = Vec::new();
     for _ in 0..600 {
         let nodes = nodes(app, ctx);
@@ -145,7 +145,7 @@ fn focused(app: &mut App, ctx: &Context) -> Option<String> {
 }
 
 /// `option` chosen in the dropdown labelled `label`.
-fn choose(app: &mut App, ctx: &Context, label: &str, option: &str) {
+pub(super) fn choose(app: &mut App, ctx: &Context, label: &str, option: &str) {
     let of = |nodes: Vec<crate::testing::Node>| {
         let named = nodes.into_iter().filter(|n| n.label == option);
         named.map(|n| n.rect).collect::<Vec<_>>()

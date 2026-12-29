@@ -4,6 +4,7 @@
 mod leaves;
 mod opens;
 mod picks;
+mod reworks;
 mod saves;
 mod says;
 
@@ -238,7 +239,7 @@ impl Tab {
         let can_export = self.saving.is_none() && self.opening.is_none() && self.dialog.is_none();
         // A merge made again takes over what is changed meanwhile, and comes unasked: its rows stay on.
         let merges = (self.capture.as_ref()).is_some_and(|c| c.stage.merging().is_some());
-        let converting = !merges && (self.opening.as_ref()).is_some_and(|o| o.what.again.is_some());
+        let converting = !merges && (self.opening.as_ref()).is_some_and(|o| o.what.remakes());
         let opening = self.opening.is_some().then_some(OPENING);
         let joins_off = self.busy(shared).or(opening);
         let palette = shared.palettes[theme].clone();
@@ -271,6 +272,9 @@ impl Tab {
                 pressed.push(Command::MergeAgain);
             }
             pressed.extend(body.joins.map(|folder| Command::Open(Next::Add { folder })));
+            if let Some(rework) = body.rework {
+                self.rework(shared, ui.ctx(), rework);
+            }
             if body.resized {
                 shared.settings.shelf_height = shared.shelf.map(|h| h as u32);
                 if let Some(problem) = shared.keep_settings() {

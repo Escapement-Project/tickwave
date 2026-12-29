@@ -135,7 +135,7 @@ impl Capture {
             self.annotating.sidecar.clone(),
             Mode {
                 placed: self.annotating.placed,
-                held: false,
+                ..Mode::default()
             },
         );
         let recipe = self.decoders_of(&kept.left());

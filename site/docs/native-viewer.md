@@ -319,6 +319,7 @@ same. It writes to your disk. Where depends on where the notes are:
 | in the recording, or you've just started | the recording's own file |
 | in a sidecar | that sidecar |
 | on a recording from an address or a zip | a file you choose, the first time |
+| on a recording you've [added a channel to](#naming-and-trimming-a-capture) | a new recording you choose a name for, the first time |
 
 The channels in your file stay as they were captured. Save also keeps the stretch you have on the
 screen, the order of the rows, and which channels and decoders are hidden, and the recording opens that
@@ -378,6 +379,12 @@ worked out for itself, is said under the rows.
 For a current from a shunt, a power or a difference, press + Row and choose A channel worked out from
 others…. You fill it in [as on the page](converter.md#working-out-a-current-in-the-view), and see the
 result over the whole capture before you add it.
+
+A recording you've already saved can have one too, if there's a voltage or a current in it. No file has the
+new channel until you press Save, which asks for a name and leaves the recording you opened as it is. Your
+notes and decoders are in the new file as well, and Save writes that one from then on. To go back instead,
+press the arrow on Save and choose Discard the changes. A recording at an address has to be on your disk
+first.
 
 A right-click on a row has Rename…, which takes you to its name. On a voltage it also has Work out a
 current from it…, for a sensor's output.
