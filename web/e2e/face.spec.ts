@@ -130,21 +130,23 @@ test("a dark page prints its plots in the page's light colours, whole, and shows
   // Colours of the browser's own, which it turns light for a print. The inset is under the window's
   // foot, so its trace hasn't swept in.
   const body = `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><script type="module" src="/dist/tickwave.js"></script>
-    <tickwave-view src="/fixtures/identify-swd.tickwave" open></tickwave-view><div style="height: 400px"></div>
+    <tickwave-view src="/fixtures/identify-swd.tickwave" open></tickwave-view>
+    <tickwave-view src="/fixtures/identify-swd.tickwave" annotations="/fixtures/persistence.annotations.toml" persistence="times" open></tickwave-view><div style="height: 400px"></div>
     <tickwave-inset src="/fixtures/identify-swd.tickwave" annotations="/fixtures/identify-swd.annotations.toml" annotation="dpidr-read"></tickwave-inset>`;
   await page.route("**/e2e/pages/print.html", (r) => r.fulfill({ contentType: "text/html", body }));
   await page.goto("/e2e/pages/print.html");
-  await page.locator("tickwave-view").evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
+  for (const view of await page.locator("tickwave-view").all()) await view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
+  await expect(page.locator("tickwave-view .key .counted")).toBeVisible();
   await expect(page.locator("tickwave-inset .measure")).toContainText("SWCLK");
   await page.evaluate(() => {
     // How light the ink of each canvas is, whether it covers its background, and how far it runs past
     // its element's right.
     const read = () =>
-      ["tickwave-view", "tickwave-inset"].map((name) => {
+      ["tickwave-view", "tickwave-view[persistence]", "tickwave-inset"].map((name) => {
         const element = document.querySelector(name)!;
         const root = element.shadowRoot!;
         // A view has a canvas of its own for paper.
-        const canvas = root.querySelector<HTMLCanvasElement>(".paper") ?? root.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!;
+        const canvas = ["canvas.paper, .paper > canvas", ".persistence > canvas", ".drawing, .frame > canvas"].map((c) => root.querySelector<HTMLCanvasElement>(c)).find((c) => c)!;
         const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
         let [ink, inked] = [0, 0];
         for (let i = 0; i < data.length; i += 4) {
@@ -163,7 +165,7 @@ test("a dark page prints its plots in the page's light colours, whole, and shows
     });
   });
   await page.pdf();
-  const each = (what: object) => ["tickwave-view", "tickwave-inset"].map((name) => ({ name, ...what }));
+  const each = (what: object) => ["tickwave-view", "tickwave-view[persistence]", "tickwave-inset"].map((name) => ({ name, ...what }));
   expect(await page.evaluate(() => (window as unknown as { printed: unknown }).printed)).toEqual(each({ ink: "dark", behind: "light", whole: true }));
   await expect.poll(() => page.evaluate(() => (window as unknown as { read(): unknown }).read())).toEqual(each({ ink: "light", behind: "clear", whole: true }));
 });

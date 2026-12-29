@@ -740,6 +740,10 @@ page prints the recording's name and the stretch over it, and nothing else of th
 colours the browser prints the page in. From a dark page the traces printed white on white, and the right
 of a wide plot was cut off.
 
+A persistence view prints the same way. Over its plot stand what it's of, how many occurrences it counts
+and what its shades stand for, and the Open page adds the part of the recording it looks at. If you
+print before its picture is there, the sheet says why.
+
 Where the window is narrow, the native viewer puts the buttons at the bottom on a line of their own,
 where its edge cut the last one off.
 
