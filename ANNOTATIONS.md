@@ -58,7 +58,7 @@ A file that uses what version 1.1 adds says so, with `format = "tickwave-annotat
 `[[decode]]` tables and its refs to decoded items are described below. A file that overlays
 channels names version 1.2, `format = "tickwave-annotations/1.2"`, for its `[[overlay]]` tables, and
 a file that holds persistence views names version 1.3, for its `[[persistence]]` tables. One whose
-`[view]` lists errors that are expected names version 1.4.
+`[view]` lists errors that are expected or decoders that are hidden names version 1.4.
 
 ## A generator's file
 
@@ -139,8 +139,8 @@ run, a role the sidecar declares wins by name, with its label, colour and dash, 
 problem. A decoder's role that the sidecar doesn't declare takes what a declaration of its name
 alone would give: its name as its label, its colour by its place, and a solid line. The sidecar's
 roles come first, in their order, then the decoders' others, in the order of the `[[decode]]` tables
-and each decoder's own. The first role takes the trace's colour, so a page that declares its roles
-keeps it.
+and each decoder's own. The first role without a colour of its own takes the trace's colour, so a page
+that declares its roles keeps it.
 
 Each field of a role's look comes from the first of these that gives it:
 
@@ -148,8 +148,8 @@ Each field of a role's look comes from the first of these that gives it:
    or an egui host's `Palette::roles`. A host's weight or dash outside the bounds a declaration's
    is held to is left to the declaration, and a host can make a dashed role solid.
 2. The role's declaration.
-3. For the colour alone, the role's place in the order of declarations: the first role takes the
-   trace's colour, and the rest ink. A role that neither gives a dash is solid.
+3. For the colour alone, the role's place in the order of declarations: the first one that declares no
+   colour takes the trace's, and the rest ink. A role that neither gives a dash is solid.
 
 A declared colour takes the host's face: its day colour by day, and its night colour by night.
 
@@ -183,6 +183,7 @@ colour = ["#d9480f", "#ff8a50"]
 | `colour` | The trace's colour, `"#rrggbb"` or a `[day, night]` pair, under the page's `series` colour. Ink where it is left out. |
 | `expected` | Errors that are no news in this recording, each by what it says, such as `"No answer from 0x50"`. In a file of version 1.4 or later. |
 | `expected_kinds` | Kinds of which every error is no news, each `"<analysis>/<kind>"`, such as `"i2c/no-answer"`. In a file of version 1.4 or later. |
+| `hidden_decoders` | The decoders that have no row, each by its analysis's id. In a file of version 1.4 or later. |
 
 Each channel is the recording's, a derived channel included, and named once, and `channels` lists
 at least one. The span lies in the capture and ends after it starts. The table takes no other field.
@@ -194,6 +195,11 @@ and the item itself still says what happened. An error's words are those a viewe
 whichever analysis, compared as they are written. They are the decoder's, and a later version of one
 may say it otherwise: the error is then marked again. So an entry that fits no error isn't a problem,
 and neither is a kind of an analysis the file doesn't have. Each list holds at most 64.
+
+A decoder that is hidden still decodes: its items are listed and searched, its errors count, and a
+decoder that reads it goes on. A view gives it no row until the reader asks for that, and the lines it
+reads keep theirs. `hidden_decoders` holds at most 64, and an id of an analysis the file
+doesn't have isn't a problem, since a page can show the recording with decoders of its own.
 
 ## Overlays
 
@@ -629,9 +635,10 @@ Version 1.3 adds `[[persistence]]` tables. A file that names minor version 0, 1 
 `[[persistence]]` tables is a problem, and its tables aren't read. A 1.2 reader leaves out
 `persistence` in a 1.3 file, with a note, and reads everything else.
 
-Version 1.4 adds `expected` and `expected_kinds` to `[view]`. In a file that names an earlier minor
-version, either is a problem, as a field the table doesn't take is, and the view isn't read. A 1.3
-reader leaves both out of a 1.4 file, with a note, and marks every error.
+Version 1.4 adds `expected`, `expected_kinds` and `hidden_decoders` to `[view]`. In a file that names
+an earlier minor version, each is a problem, as a field the table doesn't take is, and the view isn't
+read. A 1.3 reader leaves them out of a 1.4 file, with a note, marks every error and shows every
+decoder.
 
 A tool that writes these files again carries what it doesn't know rather than leaving it out. A
 re-cut and repair carry an annotation's keys and `measure`s they don't know, whatever its file's

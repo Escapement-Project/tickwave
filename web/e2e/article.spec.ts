@@ -3,6 +3,7 @@
 // to the Open page. shelf.spec.ts, card.spec.ts and strip.spec.ts have the view with the full tools.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { details, risen, shelf } from "./shelf.ts";
 import { rowMiddle, rowNames } from "./rows.ts";
@@ -10,9 +11,11 @@ import { rowMiddle, rowNames } from "./rows.ts";
 const VIEW = "/e2e/pages/view.html";
 const RECORD = "fixtures/decoding.record.tickwave";
 const NAKS = "fixtures/naks.tickwave";
+const OCTAL = "fixtures/octal.tickwave";
+const CLI = "../target/release/tickwave";
 const IDENTIFY = "fixtures/identify-swd.tickwave";
 const NOTES = "annotations=fixtures/identify-swd.annotations.toml";
-test.skip(![RECORD, NAKS].every(existsSync), "scripts/generate.ts writes the recordings with a release build of the CLI");
+test.skip(![RECORD, NAKS, OCTAL].every(existsSync), "scripts/generate.ts writes the recordings with a release build of the CLI");
 
 const TRANSFER = "wire/transfer/377095057";
 const READ = "window=377000000%20377150000";
@@ -202,6 +205,107 @@ test.describe("what a citation or an error brings up", () => {
       }
     });
   }
+
+  /** Ten rows, with a note on one of the last, whose card is as tall as `lines` has it. */
+  const noted = async (page: Page, query: string, lines: number): Promise<Locator> => {
+    const view = await open(page, `src=${OCTAL}&${query}`);
+    const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", OCTAL], { encoding: "utf8" }))![0];
+    const note = `[[annotation]]\nid = "late"\nstart = 10000\nend = 12000\nchannels = ["IO5"]\nlabel = "Late"\ntext = "${Array(lines).fill("A line of it.").join("\\n\\n")}"\n`;
+    await view.evaluate((v, text) => void ((v as unknown as Viewer).annotationsText = text), `format = "tickwave-annotations/1"\nrecording_id = "${id}"\n\n${note}`);
+    await settled(view);
+    return view;
+  };
+
+  test.describe("where the window doesn't hold the rows and the card", () => {
+    const parts = async (view: Locator) => {
+      const middle = await rowMiddle(view, "IO5");
+      return view.evaluate((v, middle) => {
+        const r = (s: string) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect();
+        const narrow = v.shadowRoot!.querySelector(".narrow") !== null;
+        // Its name over it, or beside it.
+        const [over, under] = narrow ? [10, 36] : [12, 12];
+        const row = r(".plot").top + middle;
+        return { row: [row - over, row + under], axis: r(".over").bottom, over: r(".over").top, card: r(".shelf").top, foot: r(".shelf").bottom, heading: r(".card .heading").bottom, end: r(".viewer").bottom, window: innerHeight };
+      }, middle);
+    };
+    /** Both are in sight, once the page has come to rest. */
+    const both = (view: Locator) => expect(async () => {
+      const at = await parts(view);
+      await view.page().waitForTimeout(50);
+      expect(await parts(view)).toEqual(at);
+      expect(at.over).toBeGreaterThanOrEqual(-1);
+      expect(at.row[0]).toBeGreaterThanOrEqual(at.axis - 1);
+      expect(at.row[1]).toBeLessThanOrEqual(at.card + 1);
+      expect(at.heading).toBeLessThanOrEqual(at.window);
+    }).toPass({ timeout: 5000 });
+
+    for (const [width, height] of [[390, 640], [844, 390], [1280, 360]]) {
+      test(`at ${width} by ${height}, a cited row is in sight over its card's head, and the rest of the card comes with the page's scroll`, async ({ page }) => {
+        await page.setViewportSize({ width, height });
+        const view = await noted(page, FAR, 12);
+        await reveal(view, "late");
+        await risen(view);
+        await both(view);
+        expect((await parts(view)).foot).toBeGreaterThan(height + 40);
+        await page.evaluate((by) => scrollBy({ top: by, behavior: "instant" }), (await parts(view)).end - height + 20);
+        const at = await parts(view);
+        expect(Math.abs(at.foot - at.end)).toBeLessThanOrEqual(1.5);
+        expect(at.foot).toBeLessThanOrEqual(height);
+        await view.locator('.card [data-key="shut"]').click();
+        await expect(shelf(view)).toBeHidden();
+      });
+    }
+
+    test("a short card stands whole at the window's foot; the rows under it are where they were once it is shut", async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 640 });
+      const view = await noted(page, FAR, 1);
+      await reveal(view, "late");
+      await risen(view);
+      await both(view);
+      const at = await parts(view);
+      expect(at.end).toBeGreaterThan(640 + 40);
+      expect(at.foot).toBeLessThanOrEqual(640 + 11);
+      await view.locator('.card [data-key="shut"]').click();
+      await expect(shelf(view)).toBeHidden();
+      expect(Math.abs((await view.evaluate((v) => v.shadowRoot!.querySelector(".plot")!.getBoundingClientRect().top)) + (await rowMiddle(view, "IO5")) - at.row[0] - 10)).toBeLessThanOrEqual(1);
+      // Not one that the page didn't ask to have in sight.
+      await show(view, "late");
+      await expect(shelf(view)).toBeVisible();
+      await risen(view);
+      const { foot, end } = await parts(view);
+      expect(Math.abs(foot - end)).toBeLessThanOrEqual(1.5);
+    });
+
+    for (const [width, high, given] of [[390, 700, 440], [844, 700, 440], [844, 390, 490]]) {
+      test(`at ${width} by ${high}, in a view the page gives a height the whole of a cited row is over the card, and the axis over that`, async ({ page }) => {
+        await page.setViewportSize({ width, height: high });
+        const view = await noted(page, `style=${encodeURIComponent(`height: ${given}px; margin-block: 600px`)}`, 2);
+        // The card's edge cuts it at another place each time.
+        for (const height of [given, given - 10, given - 20, given - 30]) {
+          await view.evaluate((v, height) => void (v.style.height = `${height}px`), height);
+          await reveal(view, "late");
+          await risen(view);
+          await both(view);
+        }
+      });
+    }
+  });
+
+  test("in a view the page gives a height, a card taller than that leaves rows over it and scrolls, and nothing stands past the view's end", async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 700 });
+    const view = await noted(page, `style=${encodeURIComponent("height: 440px")}`, 14);
+    await show(view, "late");
+    await risen(view);
+    const at = await view.evaluate((v) => {
+      const r = (s: string) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect();
+      const card = v.shadowRoot!.querySelector(".card > .what")!;
+      return { end: r(".viewer").bottom, card: r(".shelf").bottom, gap: r(".shelf").top - r(".scroll").bottom, rows: r(".scroll").bottom - r(".over").bottom, more: card.scrollHeight - card.clientHeight };
+    });
+    expect(at.card).toBeLessThanOrEqual(at.end + 0.5);
+    expect(Math.abs(at.gap)).toBeLessThanOrEqual(1);
+    expect(at.rows).toBeGreaterThan(80);
+    expect(at.more).toBeGreaterThan(100);
+  });
 
   test("a press on the errors has the first one's wires and its row, the decoder's readers left out, and its card in sight; an item of one of those takes its place", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 1000 });
@@ -531,7 +635,7 @@ test.describe("Open in tickwave", () => {
     return { page: `${url.origin}${url.pathname}`, ...Object.fromEntries(url.searchParams) };
   };
 
-  test("names the recording, the stretch on screen and the item selected, as they are when it's pressed", async ({ page }) => {
+  test("names the recording, the stretch on screen, the cursors and the item selected, as they are when it's pressed", async ({ page }) => {
     const view = await published(page, READ);
     await expect(link(view)).toHaveAttribute("target", "_blank");
     expect(await names(view)).toEqual({ page: PAGE, src: `https://example.org/${RECORD}` });
@@ -543,8 +647,10 @@ test.describe("Open in tickwave", () => {
       await come();
       expect(await names(view)).toEqual({ page: PAGE, src: `https://example.org/${RECORD}`, annotation: TRANSFER, window: "377090000 377150000" });
       await details(view).getByRole("button", { name: "Shut" }).click();
+      await view.evaluate((v) => void ((v as unknown as { cursors: object }).cursors = { a: 377_100_000, b: 377_120_000 }));
       await link(view).dispatchEvent("pointerdown");
-      expect(await names(view)).not.toHaveProperty("annotation");
+      expect(await names(view)).toEqual({ page: PAGE, src: `https://example.org/${RECORD}`, window: "377090000 377150000", cursors: "377100000 377120000" });
+      await view.evaluate((v) => void ((v as unknown as { cursors: null }).cursors = null));
       await show(view, TRANSFER);
       await setWindow(view, 377_090_000, 377_150_000);
     }

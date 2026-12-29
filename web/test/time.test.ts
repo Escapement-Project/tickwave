@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseTime, ticksAround, toTicks, typedTime } from "../src/time.ts";
-import { channelsText, DEFAULT_PAD, parseChannels, parsePad, parseScale, parseSeries, parseSweep, parseWindow } from "../src/attributes.ts";
+import { channelsText, DEFAULT_PAD, parseChannels, parseCursors, parsePad, parseScale, parseSeries, parseSweep, parseWindow } from "../src/attributes.ts";
 import { ratio, runTable } from "./tables.ts";
 
 const GS = { num: 1_000_000_000, den: 1 };
@@ -34,6 +34,9 @@ test("attributes", () => {
   }
   assert.deepEqual(parseWindow("dpidr-read"), { kind: "annotation", id: "dpidr-read" });
   assert.equal(parseWindow("a b"), null);
+  assert.deepEqual(parseCursors("317.8 ms 1200"), [parseTime("317.8 ms"), { ticks: 1200 }]);
+  assert.deepEqual(parseCursors(" 317.8 ms "), [parseTime("317.8 ms"), null], "A alone");
+  for (const none of [null, "", "here", "5 there", "1 2 3"]) assert.equal(parseCursors(none), null, String(none));
   assert.deepEqual(parsePad("10%"), { fraction: 0.1 });
   const pad = parsePad("50 ns");
   assert.ok(pad && "time" in pad && toTicks(pad.time, GS) === 50);

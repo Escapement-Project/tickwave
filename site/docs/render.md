@@ -148,7 +148,7 @@ decode`](converter.md#decoding-a-recording) takes them. Each reads the one befor
 Each has one row, the one you'd see in the viewer. If something went wrong there, it's marked in red,
 with what it was where the words fit. `--unfold swd` draws the decoder's other rows too, as if you'd
 opened it in the viewer, if they have something in your stretch. `--unfold all` does that for every
-decoder. Here's the whole of the recording at the top, with `-d swd --unfold swd`:
+decoder. One that the recording opens with hidden isn't drawn, unless you unfold it. Here's the whole of the recording at the top, with `-d swd --unfold swd`:
 
 ![tickwave render's drawing of the whole of swd-wait-runs.tickwave, 1.04 ms: SWCLK shaded as a busy lane, SWDIO's bursts, and SWD's rows. In the first, the transfers are labelled AP or DP where that fits, and one has a red foot. Under it are parts, after ack, and errors with that one again; WAIT runs, holding the run of 40 as "Read AP 0x0C: 40 WAIT in 600 µs, then OK"; and bits, too narrow to show their values](img/render/whole-day.webp)
 

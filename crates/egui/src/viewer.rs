@@ -56,7 +56,7 @@ pub(crate) use fold::{Fed, FoldPost};
 #[cfg(feature = "decode")]
 pub(crate) use picture::{Ask as PictureAsk, Of as PictureOf, Read as PictureRead};
 #[cfg(feature = "decode")]
-pub(crate) use small::{Ask as SmallAsk, Small, Smalls, Value};
+pub(crate) use small::{Ask as SmallAsk, Small, Smalls, Value, valued};
 
 /// Decoded data a viewer keeps by default: one step in on a synthetic hour at 100k pairs a second,
 /// `around` decodes about 80 MB.
@@ -1018,6 +1018,13 @@ impl Viewer {
     /// from when the query thread has put that in place.
     pub fn recording<R>(&self, read: impl FnOnce(&Recording) -> R) -> R {
         read(&self.shared.read())
+    }
+
+    /// Value `v` of the analog `channel` with its unit, to the digits that the channel carries. None
+    /// where there is no such channel or `v` isn't finite.
+    #[cfg(feature = "decode")]
+    pub fn valued(&self, channel: usize, v: f64) -> Option<String> {
+        self.recording(|r| valued(r.channels().get(channel)?, v))
     }
 
     /// Asks `request`, replacing the one not yet started and cancelling the one running, a

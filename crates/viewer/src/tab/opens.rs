@@ -302,6 +302,7 @@ impl Tab {
             });
         }
         opened.place = shown.place.take();
+        opened.works.sheet = shown.works.sheet.carried();
         opened.take_over(ctx, shown);
         self.place(shared, opened, false);
     }
@@ -407,7 +408,15 @@ impl Tab {
         let mut opened = match (result, what.again) {
             (Ok(opened), Some(hand)) => return self.place_again(shared, ctx, opened, hand),
             (Ok(opened), None) => opened,
-            (Err(failure), _) => {
+            (Err(failure), Some(_)) => {
+                let sheet = self.capture.as_mut().map(|c| &mut c.works.sheet);
+                let words = failure.words();
+                if !sheet.is_some_and(|sheet| sheet.failed(&words)) {
+                    self.error = Some(words);
+                }
+                return;
+            }
+            (Err(failure), None) => {
                 if matches!(failure, Failure::Unfinished { .. }) {
                     self.repairable = what.file;
                 }
@@ -454,6 +463,7 @@ impl Tab {
     /// sidecar.
     pub fn place(&mut self, shared: &mut Shared, mut opened: Capture, over: bool) {
         opened.heed(&shared.settings);
+        opened.works.spools.clone_from(&shared.spools);
         // Another capture starts at the rows, as it opens; the same with another sidecar keeps its
         // persistence views and what is open.
         if let Some(shown) = self.capture.as_ref().filter(|_| over) {

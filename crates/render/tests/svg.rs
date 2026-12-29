@@ -1806,7 +1806,7 @@ fn a_parts_bits_show_where_every_cell_holds_a_digits_ink_and_a_px() {
 #[test]
 fn a_parts_fill_takes_its_drivers_look_as_a_role_paint_does() {
     // roles.ts's `roleLook`: the page's token for the role, else the colour the sidecar declares
-    // for it, else the first role the trace's colour and every later one ink. SWD's roles, none
+    // for it, else the first role without one the trace's colour and every later one ink. SWD's roles, none
     // declared, in the decoder's order: probe, the first, takes the trace's series.
     let swd = std::fs::read_to_string(root().join(SWD_DECODED)).unwrap();
     let drawn = |sidecar: &str| {
@@ -1845,14 +1845,14 @@ fn a_parts_fill_takes_its_drivers_look_as_a_role_paint_does() {
     let at = |k: [usize; 3]| k.map(|k| (format!("f-driver{k}"), "0.18".to_owned()));
     assert_eq!(parts(&out), at([0, 2, 1]));
     // The target declared, in a colour of its own by day and by night: it comes first, and the
-    // probe after it takes ink.
+    // probe after it keeps the trace's.
     let out = drawn(&format!(
         "{swd}\n[[role]]\nname = \"target\"\ncolour = [\"#aa0000\", \"#550000\"]\n"
     ));
     for rule in [
         ".f-driver0{fill:var(--tickwave-role-target,#aa0000)}",
         ".f-driver0{fill:var(--tickwave-role-target,#550000)}",
-        ".f-driver1{fill:var(--tickwave-role-probe,var(--ink,#11171d))}",
+        ".f-driver1{fill:var(--tickwave-role-probe,var(--series-verge,#0f8a6c))}",
     ] {
         assert!(out.contains(rule), "{rule}");
     }
@@ -2316,6 +2316,56 @@ fn what_went_wrong_is_marked_and_what_is_expected_isnt() {
     let expected = text.replacen("annotations/1.1", "annotations/1.4", 1) + view;
     assert_eq!(faults(&drawn(&expected, near, 640.0)), []);
     assert_eq!(faults(&drawn(&expected, 0..1_040_010, 200.0)), []);
+}
+
+/// A decoder that the recording's stored view hides has no row, its wires stand as any channels do, and
+/// one that reads it stands on them in its place; but a figure of one of its items has it, and so has one
+/// told to hide none.
+#[test]
+fn a_hidden_decoder_has_no_row_but_in_a_figure_of_its_item() {
+    let text = std::fs::read_to_string(root().join(SWD_DECODED)).unwrap();
+    let view = "\n[view]\nhidden_decoders = [\"swd\"]\n";
+    let hiding = text.replacen("annotations/1.1", "annotations/1.4", 1) + view;
+    let rows = |sidecar: &str, cites: Option<&str>, hides: Option<Vec<String>>| {
+        let rec = Arc::new(open_with(SWD, sidecar));
+        let ask = Ask::new(60_000..125_000, channels(&rec, &["SWCLK", "SWDIO"])).width(640.0);
+        let ask = match cites {
+            Some(id) => ask.annotation(id, 75_000, Some(108_500)),
+            None => ask,
+        };
+        let mut decode = Decode::bind(&rec, &registry(), None, cites)
+            .unwrap()
+            .unwrap();
+        if let Some(ids) = hides {
+            decode.hide(ids);
+        }
+        let never = AtomicBool::new(false);
+        let scene = render_with(&rec, &ask, Some(decode), &never, &|_, _, _| {}).unwrap();
+        let out = scene.svg().unwrap();
+        let doc = roxmltree::Document::parse(&out).unwrap();
+        let names = texts(&doc, "f-ink t600").into_iter();
+        // Two of its px to a CSS px.
+        names.map(|t| (t.0, t.1 / 2.0)).collect::<Vec<_>>()
+    };
+    let named = |rows: &[(&str, f64)]| -> Vec<(String, f64)> {
+        rows.iter().map(|&(name, x)| (name.into(), x)).collect()
+    };
+    // One alone starts further left than a tree, and each in a tree further right than what it's on.
+    let wires = named(&[("SWCLK", 6.0), ("SWDIO", 6.0)]);
+    let all = named(&[("SWCLK", 22.0), ("SWDIO", 22.0), ("SWD", 22.0)]);
+    assert_eq!(rows(&text, None, None), all);
+    assert_eq!(rows(&hiding, None, None), wires);
+    assert_eq!(rows(&hiding, Some("swd/transfer/75000"), None), all);
+    assert_eq!(rows(&hiding, None, Some(vec![])), all);
+    assert_eq!(rows(&text, None, Some(vec!["swd".into()])), wires);
+
+    let sessions = "\n[[decode]]\nid = \"sessions\"\ndecoder = \"swd-sessions\"\nversion = 1\n\
+                    inputs = { transfers = { analysis = \"swd\" } }\n";
+    let on = |x| [all.clone(), named(&[("SWD sessions", x)])].concat();
+    assert_eq!(rows(&(text.clone() + sessions), None, None), on(31.0));
+    let mut without = on(22.0);
+    without.remove(2);
+    assert_eq!(rows(&(hiding + sessions), None, None), without);
 }
 
 /// Two cursors: a line at each, a flag with its time over the axis, and the length between them. The

@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use escapement_tickwave_files::{Original, same_file};
 use escapement_tickwave_format::annotations::{Annotation, Checked, Pending, resolve_lenient};
 use escapement_tickwave_format::bundle::Tail;
-use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
+use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::TRAILER_LEN;
 use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::writer::WriteOptions;
@@ -154,17 +154,7 @@ impl Bundled {
 
     /// The copy's footer, the recording's bytes read from `file`.
     fn footer(&mut self, file: &mut fs::File) -> Result<Footer> {
-        let len = self.len();
-        let mut fetch = self.fetch(file);
-        let mut from = len.saturating_sub(FIRST_READ as u64);
-        loop {
-            let tail = fetch(from, (len - from) as u32)?;
-            match Footer::parse(&tail, len) {
-                Ok(footer) => return Ok(footer),
-                Err(DecodeError::NeedFrom(at)) if at < from => from = at,
-                Err(e) => return Err(e).context("parsing the copy's footer"),
-            }
-        }
+        Footer::read(self.len(), self.fetch(file)).context("parsing the copy's footer")
     }
 }
 

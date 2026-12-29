@@ -286,7 +286,7 @@ export abstract class TickwaveElement extends HTMLElement {
     this.style.colorScheme = "light";
     try {
       const palette = resolvePalette(this.#probe, this.seriesNamed, this.#stored);
-      return draw(palette.night ? palette : { ...palette, page: "#fff" });
+      return draw(palette.night ? palette : { ...palette, page: "#fff", surface: "#fff" });
     } finally {
       for (const [name, value] of had) value === null ? this.removeAttribute(name) : this.setAttribute(name, value);
     }

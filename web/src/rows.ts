@@ -12,6 +12,9 @@ export interface RowAnalysis {
   readonly bits: readonly (number | null)[];
   /** The row that stands for it. */
   readonly lead: number;
+  /** Whether one that is hidden shares its wires (`without`): they keep their rows, though it is alone
+   * on them. */
+  readonly shares?: boolean;
 }
 
 /** What a view has at one level: a channel no decoder reads, or analyses that share wires, near or
@@ -41,6 +44,23 @@ export type ViewRow =
   | { readonly kind: "track"; readonly analysis: number; readonly row: number }
   | { readonly kind: "bits"; readonly analysis: number; readonly bits: number }
   | { readonly kind: "more"; readonly analyses: readonly number[]; readonly wires: readonly number[] };
+
+/** `analyses` as the rows are laid out while those of `hidden` have none. No other row goes with theirs:
+ * a wire nothing else reads stands as a channel, and one stacked on them stands on what they stand on,
+ * or reads their wires. Each keeps its place. A page that cites an item of one shows it, so it isn't among `hidden`. */
+export function without(analyses: readonly RowAnalysis[], hidden: ReadonlySet<number>): RowAnalysis[] {
+  return analyses.map((of, a) => {
+    // Reading nothing and on nothing, it is in no group.
+    if (hidden.has(a)) return { ...of, over: null, wires: [] };
+    let { over, wires } = of;
+    while (over !== null && hidden.has(over)) {
+      wires = [...new Set([...wires, ...analyses[over].wires])];
+      over = analyses[over].over;
+    }
+    const shares = [...hidden].some((h) => analyses[rootOf(analyses, h)].wires.some((w) => wires.includes(w)));
+    return { ...of, over, wires, shares };
+  });
+}
 
 /** The wire analysis `a` stands on, itself where it reads the wires. */
 function rootOf(analyses: readonly RowAnalysis[], a: number): number {
@@ -84,7 +104,7 @@ export function rowsOf(top: Top, analyses: readonly RowAnalysis[], open: OpenRow
   if (cited && group.includes(cited.analysis)) return citedRows(analyses, group, wires, cited);
   const shown = wires.map((channel): ViewRow => ({ kind: "wire", channel }));
   // Alone on its wires, they fold away under it.
-  if (group.length === 1 && !open.wires) {
+  if (group.length === 1 && !open.wires && !analyses[group[0]].shares) {
     const [a] = group;
     const [lead, ...others] = trackOf(analyses, a, open.analyses.has(a));
     return open.analyses.has(a) ? [lead, ...shown, ...others] : [lead];
@@ -97,13 +117,18 @@ export function wiresOf(top: Top, analyses: readonly RowAnalysis[]): number[] {
   return "channel" in top ? [top.channel] : [...new Set(top.group.flatMap((a) => analyses[a].wires))];
 }
 
+/** How many analyses `a` stands on. */
+export function depthOf(analyses: readonly RowAnalysis[], a: number): number {
+  let depth = 0;
+  for (let under = analyses[a].over; under !== null; under = analyses[under].over) depth++;
+  return depth;
+}
+
 /** The rows of `a`'s track: the one that stands for it, and where it is `open`, the others in their
  * order and its bits. */
 function trackOf(analyses: readonly RowAnalysis[], a: number, open: boolean): ViewRow[] {
   const { bits, lead } = analyses[a];
-  let depth = 0;
-  for (let under = analyses[a].over; under !== null; under = analyses[under].over) depth++;
-  const rows: ViewRow[] = [{ kind: "decoder", analysis: a, row: lead, depth }];
+  const rows: ViewRow[] = [{ kind: "decoder", analysis: a, row: lead, depth: depthOf(analyses, a) }];
   if (!open) return rows;
   bits.forEach((_, row) => row !== lead && rows.push({ kind: "track", analysis: a, row }));
   const drawn = [...new Set(bits.filter((b) => b !== null))].sort((a, b) => a - b);

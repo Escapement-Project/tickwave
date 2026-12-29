@@ -19,8 +19,9 @@ export interface PlotMenusHost extends ItemMenuHost {
   /** The item or the note's id selected, which a key's menu is of. */
   picked(): Picked | string | null;
   note(id: string): Annotation | null;
-  /** Opens note `id` to be changed; null where the reader can't. */
-  edit(): ((id: string) => void) | null;
+  /** Opens note `a` to be changed, or where a program wrote it begins one about it; null where the
+   * reader can't write any. */
+  edit(a: Annotation): MenuItem | null;
   /** Whether note `id` is only in the page yet. */
   added(id: string): boolean;
   /** From A to B, how long that is, and what can be done with it; null where nothing takes it. */
@@ -28,12 +29,16 @@ export interface PlotMenusHost extends ItemMenuHost {
   /** What row `row` has, under its name, asked for at the plot's `x`; nothing where the view is for
    * reading. */
   row(row: number, x: number): readonly MenuItem[];
+  /** What the row of analysis `k` has, under its name; nothing where the view is for reading. */
+  decoder(k: number): readonly MenuItem[];
   /** What lays every note of `kind` over the others; null for nothing. */
   layNotes(kind: string): MenuItem | null;
   /** The plot's own place of a point on screen: over what is kept in sight, of what that shows. */
   local(at: Point): Point;
   /** The menu opens under a finger, whose press is no other gesture. */
   taken(): void;
+  /** It shut. */
+  shut(): void;
   fail(e: unknown): void;
 }
 
@@ -46,6 +51,7 @@ export class PlotMenus {
     this.#host = host;
     this.item = new ItemMenu(host);
     this.#menu = new ContextMenu("What is here", () => host.boundary());
+    this.item.onShut = this.#menu.onShut = () => host.shut();
     host.root.append(this.item.list, this.#menu.list);
   }
 
@@ -58,7 +64,7 @@ export class PlotMenus {
     const hit = on && plot.layout ? plot.hit(on.x, on.y) : null;
     const picked = at ? (hit?.area === "track" ? hit.box : hit?.area === "lane" ? (hit.note?.id ?? null) : null) : this.#host.picked();
     const stretch = picked === null ? this.#stretchAt(on && on.x) : null;
-    const row = hit?.area === "row" ? this.#host.row(hit.row, on!.x) : [];
+    const row = hit?.area === "row" ? this.#host.row(hit.row, on!.x) : hit?.area === "track" && !hit.box ? this.#host.decoder(hit.analysis) : [];
     if (picked === null && !stretch && row.length === 0) return false;
     this.#host.taken();
     const back = () => plotBox.focus({ preventScroll: true });
@@ -66,11 +72,22 @@ export class PlotMenus {
     else if (picked) {
       const drawn = at ? null : plot.boxOf(picked);
       void this.ofItem(picked, at ?? (drawn ? { x: from.left + Math.max(0, drawn.x0), y: from.top + drawn.y1 } : placeAt(plotBox)), back);
-    } else {
-      const [of, items] = stretch ? [`A to B, ${stretch.lasts}`, [...stretch.items(), ...row]] : [row[0].of!, row.map(({ of: _, ...item }) => item)];
-      this.#menu.openAt(at ?? placeAt(plotBox), of, items, back);
-    }
+    } else if (stretch) this.#menu.openAt(at ?? placeAt(plotBox), `A to B, ${stretch.lasts}`, [...stretch.items(), ...row], back);
+    else this.#ofRow(row, at!, back);
     return true;
+  }
+
+  /** That of a row alone, asked for at its name; false where it has none. */
+  ofRow(items: readonly MenuItem[], at: Point, back: () => void): boolean {
+    if (items.length === 0) return false;
+    this.#host.taken();
+    this.#ofRow(items, at, back);
+    return true;
+  }
+
+  #ofRow([first, ...rest]: readonly MenuItem[], at: Point, back: () => void): void {
+    const { of, ...item } = first;
+    this.#menu.openAt(at, of!, [item, ...rest], back);
   }
 
   /** That of an item known by its place alone, once the decode has said what it is. */
@@ -87,11 +104,11 @@ export class PlotMenus {
     const h = this.#host;
     const note = h.note(id);
     if (!note) return;
-    const edit = h.edit();
+    const edit = h.edit(note);
     const lay = note.kind === null ? null : h.layNotes(note.kind);
     const heading = noteText(note) || id;
     this.#menu.openAt(at, heading, [
-      ...(edit ? [{ label: "Edit…", run: () => edit(id) }] : []),
+      ...(edit ? [edit] : []),
       ...(lay ? [lay] : []),
       { label: "Copy its id", run: () => h.copy(id) },
       {

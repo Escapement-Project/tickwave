@@ -209,19 +209,6 @@
       ]
     },
     {
-      "name": "readout",
-      "rows": [
-        {"fn":"readout_words","args":{"a":1240,"b":null,"selection":null,"timebase":[1000000000,1]},"expect":[[["A","+1.240\u00a0µs from the anchor"]]],"note":"Cursor A alone, after the anchor: its plus sign, to the source's tick, 1 ns."},
-        {"fn":"readout_words","args":{"a":-20,"b":30,"selection":null,"timebase":[1000000000,1]},"expect":[[["A","\u221220\u00a0ns from the anchor"],["B","+30\u00a0ns from the anchor"],["B \u2212 A","50\u00a0ns"]]],"note":"Both cursors, A before the anchor with the minus sign, U+2212, and B after it; B \u2212 A between them."},
-        {"fn":"readout_words","args":{"a":0,"b":-5,"selection":null,"timebase":[1000000000,1]},"expect":[[["A","0\u00a0ns from the anchor"],["B","\u22125\u00a0ns from the anchor"],["B \u2212 A","\u22125\u00a0ns"]]],"note":"A at the anchor, no sign; B before A, so B \u2212 A is negative."},
-        {"fn":"readout_words","args":{"a":null,"b":null,"selection":[-100,250],"timebase":[1000000000,1]},"expect":[[["start","\u2212100\u00a0ns from the anchor"],["end","+250\u00a0ns from the anchor"],["duration","350\u00a0ns"]]],"note":"A selection across the anchor: its ends from it, and how long it is."},
-        {"fn":"readout_words","args":{"a":null,"b":null,"selection":[250,-100],"timebase":[1000000000,1]},"expect":[[["start","\u2212100\u00a0ns from the anchor"],["end","+250\u00a0ns from the anchor"],["duration","350\u00a0ns"]]],"note":"Dragged right to left: the same selection, the earlier end its start."},
-        {"fn":"readout_words","args":{"a":10,"b":null,"selection":[20,40],"timebase":[1000000000,1]},"expect":[[["A","+10\u00a0ns from the anchor"]],[["start","+20\u00a0ns from the anchor"],["end","+40\u00a0ns from the anchor"],["duration","20\u00a0ns"]]],"note":"A cursor and a selection: the cursors' line first."},
-        {"fn":"readout_words","args":{"a":null,"b":null,"selection":null,"timebase":[1000000000,1]},"expect":[],"note":"Nothing placed: no line."},
-        {"fn":"readout_words","args":{"a":1234,"b":null,"selection":null,"timebase":[1000000000,1],"step":[10,1]},"expect":[[["A","+1.23\u00a0µs from the anchor"]]],"note":"A source ticking every 10 of the recording's ticks: its time to the source's 10 ns, as reading_words gives it."}
-      ]
-    },
-    {
       "name": "limits",
       "rows": [
         {"fn":"pixels_at_most","args":{},"expect":16777216,"note":"The most pixels a fold counts over its traces' rows, 2^24: the view core's and the web's one bound."},

@@ -19,9 +19,6 @@ use escapement_tickwave_format::samples::Values;
 
 use crate::input::Input;
 
-/// The bytes read first for the footer: as many as the web reader takes.
-const TAIL: u64 = 32 << 10;
-
 // The decode error is in the message, not the source too: a chained report would say it twice.
 #[derive(Debug, thiserror::Error)]
 #[error("the recording can't be read: {0}")]
@@ -295,12 +292,7 @@ pub fn rewrite_check(input: &dyn Input, doing: &'static str) -> Result<Option<Re
 
 /// The footer of the recording `input` holds, read from its end.
 pub fn footer(input: &dyn Input) -> Result<Footer, Error> {
-    let size = input.size();
-    let from = size.saturating_sub(TAIL);
-    Ok(match Footer::parse(&tail(input, from), size) {
-        Err(DecodeError::NeedFrom(at)) if at < from => Footer::parse(&tail(input, at), size)?,
-        footer => footer?,
-    })
+    Ok(Footer::read(input.size(), fetch(input))?)
 }
 
 /// `input`'s bytes as `Footer`'s readers fetch them, refused where they run past its end.
@@ -329,12 +321,6 @@ pub fn block(
 ) -> Result<BlockChannel, Error> {
     let frame = fetch(input)(b.row.offset, b.row.length)?;
     Ok(footer.decode_block(c, b, &frame)?.data)
-}
-
-fn tail(input: &dyn Input, from: u64) -> Vec<u8> {
-    let mut bytes = vec![0; (input.size() - from) as usize];
-    input.read_at(from, &mut bytes);
-    bytes
 }
 
 struct Blocks {

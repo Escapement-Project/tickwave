@@ -3,7 +3,7 @@
 // header.js run the header.
 
 import { bundledSidecar, previewMerge, readSidecar, recordingInfo, registerFile, type ChannelShape, type GroupClock, type MergedSource, type RecordingInfo, type TickwaveView } from "tickwave";
-import { channelsText, parseWindow } from "../web/src/attributes.ts";
+import { channelsText, parseCursors, parseWindow, unreadCursors } from "../web/src/attributes.ts";
 import { CAPTURE, type CaptureOwn, type CaptureView } from "../web/src/elements/capture.ts";
 import type { ViewStands } from "../web/src/elements/corner.ts";
 import { fileNameOf } from "../web/src/names.ts";
@@ -18,7 +18,7 @@ import { chosen, dropped, inFolder } from "./chosen.ts";
 import { remember } from "./recent.ts";
 import { Start, type OneOf, type Refusal } from "./start.ts";
 import { NO_HAND, RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, taken, type CaptureFiles } from "./files.ts";
-import { linkQuery, stretch, type Linked } from "../web/src/link.ts";
+import { cursorsText, linkQuery, stretch, type Linked } from "../web/src/link.ts";
 import { ALIKE, placeOf } from "../web/src/two-clocks.ts";
 import { mergeSettings as mergeChoice, type MergingRow } from "./merge-settings.ts";
 import { Taking, read as ticksIn, type Fields, type Head, type Row, type Taken } from "./taking.ts";
@@ -211,16 +211,21 @@ function openPage(): void {
     history.replaceState(null, "", `?${linkQuery(address())}${local ? "&local" : ""}`);
     corner.follow();
   };
-  /** The page's address over the stretch the view shows now. */
+  /** The page's address over the stretch the view shows now, with its cursors as they stand. */
   function linkHere(): string {
-    const at = here.querySelector<TickwaveView>("tickwave-view")?.window;
-    const moved = at && stood && (at.start !== stood.start || at.end !== stood.end);
-    return new URL(`?${linkQuery({ ...address(), ...(moved && { window: stretch(at) }) })}`, location.href).href;
+    const view = here.querySelector<TickwaveView>("tickwave-view");
+    const now: { window?: string; cursors?: string | null } = {};
+    if (view && stood) {
+      const at = view.window;
+      if (at.start !== stood.start || at.end !== stood.end) now.window = stretch(at);
+      now.cursors = cursorsText(view.cursors);
+    }
+    return new URL(`?${linkQuery({ ...address(), ...now })}`, location.href).href;
   }
 
   /** Opens `src`, with its sidecar at `annotations` or a local recording's own, at annotation `at`
-   * if one is given, over `span` ("1000 2000" in ticks, or times) if that is, showing persistence
-   * view `persistence` if that is. A converted recording shows with its Save button, which takes
+   * if one is given, over `span` ("1000 2000" in ticks, or times) if that is, with A and B at
+   * `marks` and showing persistence view `persistence` if those are. A converted recording shows with its Save button, which takes
    * the focus; another, its view. */
   async function open(
     src: string,
@@ -233,6 +238,7 @@ function openPage(): void {
     hand: File | null = null,
     extra: Pick<Sidecar, "moved" | "held" | "written"> = {},
     persistence: string | null = null,
+    marks: string | null = null,
   ): Promise<void> {
     reset();
     start.leave();
@@ -276,7 +282,7 @@ function openPage(): void {
     });
     stood = laid = null;
     view.addEventListener("tickwave-ready", () => (stood = view.window), { once: true });
-    view.addEventListener("tickwave-window", () => corner.follow());
+    for (const moved of ["tickwave-window", "tickwave-cursor"]) view.addEventListener(moved, () => corner.follow());
     here.append(view);
     corner.enter(view, info, name);
     view.addEventListener("tickwave-persistences", (e) => {
@@ -299,27 +305,32 @@ function openPage(): void {
     const ticks = spec?.kind === "span" ? { start: toTicks(spec.start, info.timebase), end: toTicks(spec.end, info.timebase) } : null;
     // The stretch wins over the annotation's own, and draws while that is looked for.
     if (span) view.setAttribute("window", span);
+    const placed = parseCursors(marks);
+    if (placed) {
+      const [a, b] = placed.map((t) => t && toTicks(t, info.timebase));
+      view.cursors = { a, b };
+    } else if (marks) say(unreadCursors(marks));
     if (at) void view.show(at, ticks);
     stage.hidden = false;
     // A recording from this computer can take another to merge with; one by its address can't.
     joins = !link;
     const next = converted?.(view) ?? view;
     showUnsaved();
-    // Once the view has drawn it comes into sight with the focus, so its keys work at once. After a
-    // conversion the focus goes to `next`, unless the reader has gone on to a channel's name.
+    // Once the view has drawn it has the focus, so its keys work at once. After a conversion the
+    // focus goes to `next`, unless the reader has gone on to a channel's name.
     view.addEventListener(
       "tickwave-ready",
       () => {
         if (link && !local) void remember(src, annotations, calledAt(src, name), info);
-        // In one step, and not under a press: a button that moves away before the release loses it.
-        // Nor from what the corner has dropped down, which shuts as the focus leaves it.
+        // Not under a press, whose own focus stays, nor from what the corner has dropped down, which
+        // shuts as the focus leaves it. A finger has no keys to give it.
+        if (matchMedia("(pointer: coarse)").matches && document.activeElement === document.body) return;
         if (token !== opened || corner.open || document.documentElement.matches(":active")) return;
-        view.scrollIntoView({ block: "nearest", behavior: "instant" });
         if (next === view || !document.activeElement || document.activeElement === document.body) next.focus({ preventScroll: true });
       },
       { once: true },
     );
-    linked = link ? { src, annotations, annotation: at, window: span, save: saveTo } : null;
+    linked = link ? { src, annotations, annotation: at, window: span, cursors: marks, save: saveTo } : null;
     if (link) relink();
     else history.replaceState(null, "", location.pathname);
   }
@@ -1032,7 +1043,7 @@ function openPage(): void {
     const lie = { align: view.aligns[first] ?? 0, stretch: view.clocks[first]?.stretch ?? ALIKE };
     const from = axisOf(await recordingInfo(view.getAttribute("src")!));
     const window: Standing["window"] = start <= 0 && end >= from.length ? null : [Math.round(start), Math.round(end)];
-    return { window, from: { ...from, origin: placeOf(lie, from.origin) } };
+    return { window, from: { ...from, origin: placeOf(lie, from.origin) }, hidden: corner.hiddenDecoders };
   }
 
   /** What the saved recording carries of what the capture's sidecar holds, as Save starts. */
@@ -1112,7 +1123,8 @@ function openPage(): void {
     const to = axisOf(info);
     const c = from && carry(from.notes, from.tables, { channels: from.channels, from: axisOf(from.info), to });
     const names = info.channels.map((ch) => ch.name);
-    const opens = opening({ window: null, from: to, ...at, shown: names.filter((n) => !hides.includes(n)) }, to, names);
+    const hidden = at?.hidden.filter((id) => c?.decode.some((d) => d.id === id)) ?? [];
+    const opens = opening({ window: null, from: to, ...at, shown: names.filter((n) => !hides.includes(n)), hidden }, to, names);
     const expects = from !== null && Object.values(from.expected).some((list) => list.length > 0);
     const said = [c && carriedText(c), opens.said, expects && "It keeps which errors you expect."].filter(Boolean).join(" ") || null;
     const noted = c !== null && (c.fields.length > 0 || c.decode.length > 0);
@@ -1167,6 +1179,7 @@ function openPage(): void {
       channels: info.channels.flatMap((c) => (c.kind === "unavailable" || (c.kind === "analog" && c.derived) ? [] : [{ name: c.name, sourceName: c.sourceName ?? c.name, unit: c.kind === "analog" ? c.unit : null }])),
       shown: sidecar?.view?.channels ?? null,
       decoders: sidecar?.analyses ?? [],
+      hidden: sidecar?.view?.hidden_decoders ?? [],
     };
   }
 
@@ -1201,7 +1214,9 @@ function openPage(): void {
     showTaken();
     showNames();
     saySetup(taken.said);
-    if (taken.decoders.length > 0) await editor?.decode(taken.decoders);
+    if (taken.decoders.length === 0) return;
+    corner.hideDecoders(taken.hidden);
+    await editor?.decode(taken.decoders);
   }
 
   const setupFiles = byId<HTMLInputElement>("setup-files");
@@ -1808,7 +1823,7 @@ function openPage(): void {
     const name = local ? fileNameOf(new URL(src, location.href)) : src;
     const attachment = githubAttachment(src);
     if (attachment !== null) start.attached(src, attachment);
-    else void open(src, q.get("annotations"), name, true, undefined, q.get("annotation"), q.get("window"), null, {}, q.get("persistence"));
+    else void open(src, q.get("annotations"), name, true, undefined, q.get("annotation"), q.get("window"), null, {}, q.get("persistence"), q.get("cursors"));
     if (local) {
       // Beside the recording, under the address only this run's page has.
       const at = new URL(".", new URL(src, location.href));

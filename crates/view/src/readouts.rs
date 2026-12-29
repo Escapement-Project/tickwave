@@ -1080,19 +1080,6 @@ pub fn count_edges(ticks: &[i64], start: i64, end: i64) -> usize {
     lower(end).saturating_sub(lower(start))
 }
 
-/// A value known to be a multiple of 10^place (an axis label), in `unit` with an SI prefix.
-/// None for a value that isn't finite.
-pub fn format_at(value: f64, place: i32, unit: &str) -> Option<String> {
-    if !value.is_finite() {
-        return None;
-    }
-    let scaled = rational(value).and_then(|(n, d)| round_at(n, d, place));
-    Some(match scaled {
-        Some(s) => format_scaled(s, place, &prefixed_units(unit), None),
-        None => PAST.into(),
-    })
-}
-
 /// A value range's two marks, each a multiple of 10^place (an axis's labels), in the one unit the
 /// larger magnitude picks, so both read alike: 0 to 2.0 mA is "2.0 mA" and "0.0 mA". None for a
 /// mark that isn't finite; both read `PAST` where either one's arithmetic passes i128.

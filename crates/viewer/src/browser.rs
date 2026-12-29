@@ -23,21 +23,26 @@ pub enum Way {
     Command(Serve),
 }
 
-/// Where the page opens a recording: over `window`, at the decoded item `cited`.
+/// Where the page opens a recording: over `window`, at the decoded item `cited`, with A and B at
+/// `cursors`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct At {
     pub window: Range<i64>,
     pub cited: Option<String>,
+    pub cursors: [Option<i64>; 2],
 }
 
 /// The Open page with the recording at the address `src`, and its sidecar's `annotations`.
 pub fn link(src: &str, annotations: Option<&str>, at: &At) -> String {
     let window = format!("{} {}", at.window.start, at.window.end);
+    let cursors = at.cursors.iter().flatten().map(i64::to_string);
+    let cursors = cursors.collect::<Vec<_>>().join(" ");
     let named = [
         ("src", Some(src)),
         ("annotations", annotations),
         ("annotation", at.cited.as_deref()),
         ("window", Some(&window)),
+        ("cursors", Some(&*cursors).filter(|c| !c.is_empty())),
     ];
     let start = format!("{OPEN_PAGE}?");
     let length = start.len();
@@ -205,6 +210,7 @@ mod tests {
                 let at = At {
                     window: end(0)..end(1),
                     cited: a["annotation"].as_str().map(str::to_owned),
+                    cursors: std::array::from_fn(|i| a["cursors"][i].as_i64()),
                 };
                 let link = link(a["src"].as_str().unwrap(), a["annotations"].as_str(), &at);
                 let expect = row["expect"].as_str().unwrap();
@@ -212,7 +218,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 3, "{checked} rows");
+        assert!(checked >= 7, "{checked} rows");
     }
 
     #[test]

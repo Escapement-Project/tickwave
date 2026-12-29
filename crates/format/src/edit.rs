@@ -8,8 +8,8 @@
 //!
 //! An edit checks no meaning: channels, times and ids are the resolver's to check. The one that
 //! puts a recipe's `[[decode]]` tables in holds them to ANNOTATIONS.md's rules for tables first.
-//! One more sets how a view of the recording starts, in the `[view]` table, and another adds a
-//! generator's file to `include`.
+//! One sets how a view of the recording starts, in the `[view]` table, others write one
+//! `[[overlay]]` or `[[role]]` table, and one adds a generator's file to `include`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -21,7 +21,7 @@ use toml_edit::{
 };
 
 use crate::annotations::view::KEYS;
-use crate::annotations::{Analysis, FORMAT, Input, Time, minor, persistence};
+use crate::annotations::{Analysis, FORMAT, Input, Time, minor, overlays, persistence, roles};
 
 /// The fields the editor manages, in the order a new table writes them: ANNOTATIONS.md's, where
 /// `ref` follows `id`.
@@ -84,9 +84,9 @@ pub enum Op {
     },
     /// The file's `[view]` table shows `start` to `end`, each the recording's own where it isn't
     /// given, and `channels` in their order: every channel where none are listed, and those the
-    /// file shows where `channels` isn't given. `expected` and `expected_kinds` are set where they
-    /// are given, and a file given one names 1.4. Its `colour` stays, and a table left with nothing
-    /// goes. A new one stands before the file's first table.
+    /// file shows where `channels` isn't given. `expected`, `expected_kinds` and `hidden_decoders`
+    /// are set where they are given, and a file given one names 1.4. Its `colour` stays, and a table
+    /// left with nothing goes. A new one stands before the file's first table.
     View {
         #[serde(default)]
         channels: Option<Vec<String>>,
@@ -98,6 +98,22 @@ pub enum Op {
         expected: Option<Vec<String>>,
         #[serde(default)]
         expected_kinds: Option<Vec<String>>,
+        #[serde(default)]
+        hidden_decoders: Option<Vec<String>>,
+    },
+    /// Sets the fields given of the `[[overlay]]` table whose traces are on the channels `of`, in
+    /// that order, or of a new one after the file's last where `of` isn't given. `fields` are as
+    /// `Persistence` takes them. A table left with fewer than two traces goes, as it is no overlay
+    /// then. A file of an earlier format given one names 1.2.
+    Overlay {
+        #[serde(default)]
+        of: Option<Vec<String>>,
+        fields: Map<String, serde_json::Value>,
+    },
+    /// Sets the fields given of the `[[role]]` table of their `name`, or of a new one after the
+    /// file's last where none has it. `fields` are as `Persistence` takes them.
+    Role {
+        fields: Map<String, serde_json::Value>,
     },
     /// `file` goes last in the file's `include`, or in a new `include` on a line of its own below
     /// `recording_id`. Every other byte stays, and one that's listed already changes nothing.
@@ -379,29 +395,34 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
         Op::Move { from, to } => {
             in_range(*from)?;
             in_range(*to)?;
-            if from == to {
-                return Ok(text.to_owned());
-            }
-            let mut moved: String = layout.groups[*from]
-                .ranges
-                .iter()
-                .map(|r| &text[r.clone()])
-                .collect();
-            if !moved.ends_with('\n') {
-                moved.push('\n');
-            }
-            // The tables between `from` and `to` shift by one, so `to` names a table that stays.
-            let at = if to < from {
-                Anchor::Before(*to)
-            } else {
-                Anchor::After(*to)
-            };
-            Ok(splice.apply(Some(*from), Some((at, moved))))
+            Ok(moved(&splice, *from, *to))
         }
         Op::Decode { recipe, tables } => decode(text, &parsed, &layout, (recipe, tables)),
         Op::Persistence { tables } => persistence(text, &parsed, &layout, tables),
         Op::View { .. } => opens(text, parsed, &layout, op),
+        Op::Overlay { of, fields } => overlay(text, &parsed, &layout, of.as_deref(), fields),
+        Op::Role { fields } => role(text, &parsed, &layout, fields),
     }
+}
+
+/// `Op::Move`, both in range.
+fn moved(splice: &Splice, from: usize, to: usize) -> String {
+    let text = splice.text;
+    if from == to {
+        return text.to_owned();
+    }
+    let ranges = splice.layout.groups[from].ranges.iter();
+    let mut moved: String = ranges.map(|r| &text[r.clone()]).collect();
+    if !moved.ends_with('\n') {
+        moved.push('\n');
+    }
+    // The tables between `from` and `to` shift by one, so `to` names a table that stays.
+    let at = if to < from {
+        Anchor::Before(to)
+    } else {
+        Anchor::After(to)
+    };
+    splice.apply(Some(from), Some((at, moved)))
 }
 
 /// The text of a table from `start`, where its lines begin, with `item`, one table or a list of
@@ -477,6 +498,7 @@ fn opens(text: &str, parsed: Document<&str>, layout: &Layout, op: &Op) -> Result
         end,
         expected,
         expected_kinds,
+        hidden_decoders,
     } = op
     else {
         unreachable!("the caller has matched it")
@@ -488,19 +510,22 @@ fn opens(text: &str, parsed: Document<&str>, layout: &Layout, op: &Op) -> Result
         ("end", end.as_ref().map(time)),
         ("expected", some(expected)),
         ("expected_kinds", some(expected_kinds)),
+        ("hidden_decoders", some(hidden_decoders)),
     ]
     .into_iter()
     .filter_map(|(k, v)| Some((k, v?)))
     .collect();
-    let later = given.iter().any(|(key, _)| key.starts_with("expected"));
+    let later = |key: &str| key.starts_with("expected") || key == "hidden_decoders";
+    let later = given.iter().any(|(key, _)| later(key));
     let out = view(text, parsed, layout, &given, |key| match key {
         "channels" => channels.is_some(),
         "expected" => expected.is_some(),
         "expected_kinds" => expected_kinds.is_some(),
+        "hidden_decoders" => hidden_decoders.is_some(),
         key => key != "colour",
     })?;
     if later {
-        at_least(&out, 4, "errors that are expected")
+        at_least(&out, 4, "errors expected and decoders hidden")
     } else {
         Ok(out)
     }
@@ -605,12 +630,7 @@ fn persistence(
     let tables = (tables.iter())
         .map(|fields| {
             let id = fields.get("id").and_then(serde_json::Value::as_str);
-            let fill = move |t: &mut Table| {
-                let given = persistence::KEYS.into_iter();
-                let given = given.filter_map(|k| Some((k, toml_value(fields.get(k)?)?)));
-                let given: Vec<(&str, Value)> = given.collect();
-                set(t, &persistence::KEYS, &given, |k| fields.contains_key(k));
-            };
+            let fill = move |t: &mut Table| set_json(t, &persistence::KEYS, fields);
             Ok((id.ok_or("a persistence view has an id")?, fill))
         })
         .collect::<Result<Vec<_>, &str>>()
@@ -622,6 +642,69 @@ fn persistence(
     }
 }
 
+/// `Op::Overlay`: the table whose traces are on `of`, or a new one, with its `fields` set.
+fn overlay(
+    text: &str,
+    parsed: &Document<&str>,
+    layout: &Layout,
+    of: Option<&[String]>,
+    fields: &Map<String, serde_json::Value>,
+) -> Result<String, Error> {
+    let file = Tables::of(text, parsed, layout, "overlay")?;
+    let was = match of {
+        None => None,
+        Some(of) => {
+            let was = file.old.iter().position(|t| traces(t) == of);
+            let none = || Error(format!("no `[[overlay]]` table has traces on {of:?}"));
+            Some(was.ok_or_else(none)?)
+        }
+    };
+    let mut table = file.table(was);
+    set_json(&mut table, &overlays::KEYS, fields);
+    if traces(&table).len() < 2 {
+        return Ok(file.with(was.as_slice(), ""));
+    }
+    let out = file.with(was.as_slice(), &file.written(was, table));
+    at_least(&out, 2, "[[overlay]] tables")
+}
+
+/// The channel of each trace of an `[[overlay]]` table, "" where it names none.
+fn traces(table: &Table) -> Vec<&str> {
+    match table.get("traces") {
+        Some(Item::ArrayOfTables(a)) => (a.iter())
+            .map(|t| t.get("channel").and_then(Item::as_str).unwrap_or(""))
+            .collect(),
+        Some(Item::Value(Value::Array(a))) => (a.iter())
+            .filter_map(Value::as_inline_table)
+            .map(|t| t.get("channel").and_then(Value::as_str).unwrap_or(""))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `Op::Role`: the table of the name `fields` give, or a new one, with its `fields` set.
+fn role(
+    text: &str,
+    parsed: &Document<&str>,
+    layout: &Layout,
+    fields: &Map<String, serde_json::Value>,
+) -> Result<String, Error> {
+    let name = fields.get("name").and_then(serde_json::Value::as_str);
+    let name = name.ok_or_else(|| Error("a role has a name".into()))?;
+    let file = Tables::of(text, parsed, layout, "role")?;
+    let was = file.whose("name", name);
+    let mut table = file.table(was);
+    set_json(&mut table, &roles::KEYS, fields);
+    Ok(file.with(was.as_slice(), &file.written(was, table)))
+}
+
+/// Sets those of `keys` that `fields` give: a null takes a key out, and one not given stays.
+fn set_json(table: &mut Table, keys: &[&str], fields: &Map<String, serde_json::Value>) {
+    let given = |&k: &_| Some((k, toml_value(fields.get(k)?)?));
+    let given: Vec<(&str, Value)> = keys.iter().filter_map(given).collect();
+    set(table, keys, &given, |k| fields.contains_key(k));
+}
+
 /// The file's tables of the array `name` replaced by `tables`, each by its id and what sets its
 /// fields.
 fn replaced(
@@ -631,80 +714,145 @@ fn replaced(
     name: &str,
     tables: &[(&str, impl Fn(&mut Table))],
 ) -> Result<String, Error> {
-    let old: Vec<&Table> = match parsed.as_table().get(name) {
-        None => Vec::new(),
-        Some(Item::ArrayOfTables(a)) => a.iter().collect(),
-        Some(Item::Value(Value::Array(_))) => {
-            return Err(Error(format!(
-                "`{name}` is an inline array, `{name} = [...]`; the editor edits `[[{name}]]` \
-                 tables only"
-            )));
-        }
-        Some(_) => {
-            return Err(Error(format!(
-                "`{name}` is not an array of `[[{name}]]` tables, which is what the editor edits"
-            )));
-        }
-    };
-    let ranges: Vec<Vec<Range<usize>>> = old.iter().map(|t| texts(t, text, layout)).collect();
-    let mut doc = parsed.clone().into_mut();
-    let key = (doc.as_table().key(name).cloned()).unwrap_or_else(|| name.into());
+    let file = Tables::of(text, parsed, layout, name)?;
     let mut block = String::new();
     for (id, set) in tables {
-        let was = (old.iter()).position(|t| t.get("id").and_then(Item::as_str) == Some(id));
-        // A table the file has is rendered again as `set` leaves it, which keeps the text of each
-        // field that doesn't change, so one that doesn't change at all reads as it did.
-        let piece = match was {
-            Some(i) => {
-                let mut table = (doc[name].as_array_of_tables_mut())
-                    .and_then(|t| t.get_mut(i))
-                    .expect("the layout found the table")
-                    .clone();
-                set(&mut table);
-                let mut array = ArrayOfTables::new();
-                array.push(table);
-                let header = old[i].span().expect("a parsed table has a span");
-                let item = Item::ArrayOfTables(array);
-                rendered(text, ranges[i][0].start, header.end, &key, item)
+        let was = file.whose("id", id);
+        let mut table = file.table(was);
+        set(&mut table);
+        block += &file.written(was, table);
+    }
+    let all: Vec<usize> = (0..file.old.len()).collect();
+    Ok(file.with(&all, &block))
+}
+
+/// The file's `[[name]]` tables, by their place among them.
+struct Tables<'a> {
+    text: &'a str,
+    layout: &'a Layout,
+    name: &'a str,
+    /// Each as the file has it, with where its text lies.
+    old: Vec<&'a Table>,
+    /// The same, to be edited.
+    doc: DocumentMut,
+}
+
+impl<'a> Tables<'a> {
+    fn of(
+        text: &'a str,
+        parsed: &'a Document<&str>,
+        layout: &'a Layout,
+        name: &'a str,
+    ) -> Result<Self, Error> {
+        let old = match parsed.as_table().get(name) {
+            None => Vec::new(),
+            Some(Item::ArrayOfTables(a)) => a.iter().collect(),
+            Some(Item::Value(Value::Array(_))) => {
+                return Err(Error(format!(
+                    "`{name}` is an inline array, `{name} = [...]`; the editor edits `[[{name}]]` \
+                     tables only"
+                )));
             }
-            None => {
-                let mut table = Table::new();
-                set(&mut table);
-                table.decor_mut().set_prefix("\n");
-                table.decor_mut().set_suffix("");
-                let mut array = ArrayOfTables::new();
-                array.push(table);
-                let mut one = DocumentMut::new();
-                one.insert(name, Item::ArrayOfTables(array));
-                one.to_string()
+            Some(_) => {
+                return Err(Error(format!(
+                    "`{name}` is not an array of `[[{name}]]` tables, which is what the editor edits"
+                )));
             }
         };
-        block += &piece;
+        let doc = parsed.clone().into_mut();
+        Ok(Self {
+            text,
+            layout,
+            name,
+            old,
+            doc,
+        })
     }
-    let first = layout.tables.first().map_or(layout.end, |&(s, _)| s);
-    let gone: Vec<usize> = ranges.iter().flatten().map(|r| r.start).collect();
-    let at = (gone.first().copied()).or_else(|| layout.groups.first().map(|g| g.ranges[0].start));
-    let place = |out: &mut String| {
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
+
+    /// The first whose `key` is `value`.
+    fn whose(&self, key: &str, value: &str) -> Option<usize> {
+        let is = |t: &&Table| t.get(key).and_then(Item::as_str) == Some(value);
+        self.old.iter().position(is)
+    }
+
+    /// Table `was` to edit, or a new one.
+    fn table(&self, was: Option<usize>) -> Table {
+        let Some(i) = was else {
+            return Table::new();
+        };
+        let tables = self.doc[self.name].as_array_of_tables();
+        let table = tables.and_then(|t| t.get(i));
+        table.expect("`old` has as many").clone()
+    }
+
+    /// The text of `table`, which was the file's `was` before it was edited. That one is rendered
+    /// again, which keeps the text of each field that doesn't change, so one that doesn't change at
+    /// all reads as it did.
+    fn written(&self, was: Option<usize>, mut table: Table) -> String {
+        let mut array = ArrayOfTables::new();
+        let Some(i) = was else {
+            table.decor_mut().set_prefix("\n");
+            table.decor_mut().set_suffix("");
+            array.push(table);
+            let mut one = DocumentMut::new();
+            one.insert(self.name, Item::ArrayOfTables(array));
+            return one.to_string();
+        };
+        array.push(table);
+        let header = self.old[i].span().expect("a parsed table has a span");
+        let start = texts(self.old[i], self.text, self.layout)[0].start;
+        let key = self.doc.as_table().key(self.name).expect("it has tables");
+        rendered(
+            self.text,
+            start,
+            header.end,
+            key,
+            Item::ArrayOfTables(array),
+        )
+    }
+
+    /// The file without the tables `gone`, and with `block`: where the first of them stood, else
+    /// after the last table of the name, else before the first annotation.
+    fn with(&self, gone: &[usize], block: &str) -> String {
+        let Self { text, layout, .. } = *self;
+        let lies = |t: &Table| texts(t, text, layout);
+        let gone: Vec<usize> = (gone.iter())
+            .flat_map(|&i| lies(self.old[i]))
+            .map(|r| r.start)
+            .collect();
+        let after = |end: usize| (layout.tables.iter().map(|t| t.0)).find(|&s| s >= end);
+        let last = self
+            .old
+            .last()
+            .map(|t| lies(t).last().expect("its own").end);
+        let at = match (gone.first(), last) {
+            (Some(&first), _) => Some(first),
+            (None, Some(end)) => after(end),
+            (None, None) => layout.groups.first().map(|g| g.ranges[0].start),
+        };
+        let place = |out: &mut String| {
+            if !block.is_empty() && !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(block);
+        };
+        let first = layout.tables.first().map_or(layout.end, |&(s, _)| s);
+        let mut out = text[..first].to_owned();
+        for (k, &(start, _)) in layout.tables.iter().enumerate() {
+            let stop = layout.tables.get(k + 1).map_or(layout.end, |&(n, _)| n);
+            if at == Some(start) {
+                place(&mut out);
+            }
+            if !gone.contains(&start) {
+                out.push_str(&text[start..stop]);
+            }
         }
-        out.push_str(&block);
-    };
-    let mut out = text[..first].to_owned();
-    for (k, &(start, _)) in layout.tables.iter().enumerate() {
-        let stop = layout.tables.get(k + 1).map_or(layout.end, |&(n, _)| n);
-        if at == Some(start) {
+        if at.is_none() {
             place(&mut out);
         }
-        if !gone.contains(&start) {
-            out.push_str(&text[start..stop]);
-        }
+        out.push_str(&text[layout.end..]);
+        out
     }
-    if at.is_none() {
-        place(&mut out);
-    }
-    out.push_str(&text[layout.end..]);
-    Ok(out)
 }
 
 /// The text of table `t`: from where its header's starts, and each of its sub-tables', to where the

@@ -14,13 +14,13 @@ import { swatch } from "../roles.ts";
 import { isAbort, type AnalogChannel, type SpanStatistics } from "../source.ts";
 import type { Loaded } from "./base.ts";
 import { el } from "./dom.ts";
+import { byFinger, FINGER_PX } from "./finger.ts";
 import { icon } from "./icons.ts";
 import { valueAt } from "./measured.ts";
 
-/** A row's height, CSS pixels: at least, at most, and on a phone. */
+/** A row's height, CSS pixels: at least, at most, and for a finger. */
 const LEAST = 24;
 const MOST = 60;
-const NARROW = 35;
 /** The rows shown however little room there is, and on a phone, whose card scrolls. */
 const FEWEST = 2;
 const ON_PHONE = 4;
@@ -242,7 +242,7 @@ export class Moment {
     const room = height - HEAD;
     const fit = narrow ? ON_PHONE : n * LEAST <= room ? n : Math.max(FEWEST, Math.floor((room - MORE) / LEAST));
     const shown = this.#all ? n : Math.min(n, fit);
-    const each = narrow ? NARROW : this.#all && n > fit ? LEAST : Math.max(LEAST, Math.min(MOST, Math.floor((room - (shown < n ? MORE : 0)) / Math.max(1, shown))));
+    const each = narrow || byFinger() ? FINGER_PX : this.#all && n > fit ? LEAST : Math.max(LEAST, Math.min(MOST, Math.floor((room - (shown < n ? MORE : 0)) / Math.max(1, shown))));
     this.#more.hidden = n <= fit;
     const left = `${n - fit} more`;
     this.#more.textContent = this.#all ? "Fewer" : left;

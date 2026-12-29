@@ -1,6 +1,6 @@
 // The menu of a decoded item or a note, which a right click, the menu's key and a long press open
 // where it is on the plot, on its row in a list and on its card's heading: copying it as a value, a
-// citation, as text or for a page, zooming to it, and on an error, whether the reader expects it.
+// citation, as text or for a page, zooming to it, a note on it, and on an error, whether the reader expects it.
 
 import type { ErrorOf, GroupKey, ItemAt, Selected } from "../decode/protocol.ts";
 import { channelsText } from "../attributes.ts";
@@ -37,6 +37,8 @@ export interface ItemMenuHost {
   copy(text: string): void;
   /** Zooms the plot to the item. */
   frame(at: ItemAt): void;
+  /** Begins a note about the item; null where the reader can't write one. */
+  write(): ((at: ItemAt) => void) | null;
   /** What has errors expected or counted again; null where the view is for reading. */
   expect(): ((of: GroupKey, expects: boolean) => void) | null;
   /** The recording as another page names it, and its sidecar where that isn't in the recording. */
@@ -76,6 +78,10 @@ export class ItemMenu {
     this.#menu = new ContextMenu("Item", () => host.boundary());
   }
 
+  set onShut(told: () => void) {
+    this.#menu.onShut = told;
+  }
+
   get list(): HTMLElement {
     return this.#menu.list;
   }
@@ -87,7 +93,7 @@ export class ItemMenu {
     const saved = h.inSidecar(id);
     const lay = h.lay(of.at);
     const { error } = of;
-    const expect = h.expect();
+    const [write, expect] = [h.write(), h.expect()];
     this.#menu.openAt(at, of.heading, [
       { label: "Copy its value", run: () => h.copy(of.heading) },
       { label: "Copy the citation", run: () => h.copy(of.citation) },
@@ -100,6 +106,7 @@ export class ItemMenu {
         run: () => h.copy(forPage(h.files(), of.citation, of.heading)),
       },
       { label: "Zoom to it", gesture: "double-click", run: () => h.frame(of.at) },
+      ...(write ? [{ label: "Note this…", run: () => write(of.at) }] : []),
       ...(lay ? [lay] : []),
       ...(error && expect ? [expecting(error, expect)] : []),
     ], back);

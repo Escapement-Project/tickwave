@@ -1,6 +1,6 @@
 // What a capture on the Open page takes from a recording saved before, as the native viewer takes it
 // (crates/viewer/src/setup.rs; testdata/view/setup.json): its channels' names, units and order,
-// those it opens without, and its decoders. A channel is the capture's where the instrument has one
+// those it opens without, and its decoders, hidden or not. A channel is the capture's where the instrument has one
 // name for both.
 
 import type { Analysis } from "../web/src/annotations.ts";
@@ -15,6 +15,8 @@ export interface Setup {
   /** The channels it opens with, in their order; null for every one. */
   readonly shown: readonly string[] | null;
   readonly decoders: readonly Analysis[];
+  /** The decoders it opens without a row, by their ids. */
+  readonly hidden: readonly string[];
 }
 
 /** A channel of the capture that takes one: its own name, and the one its list gives it now. */
@@ -25,10 +27,12 @@ export interface Channel {
 }
 
 /** What a capture takes of a setup: every channel of it by its own name, in order, null given to one
- * the setup doesn't know, the decoders reading them by those names, and what that comes to in words. */
+ * the setup doesn't know, the decoders reading them by those names, the ids of those hidden, and what
+ * that comes to in words. */
 export interface Taken {
   rows: { source: string; given: { name: string; unit: string | null; hidden: boolean } | null }[];
   decoders: Analysis[];
+  hidden: string[];
   said: string;
 }
 
@@ -51,6 +55,8 @@ export function takeSetup(setup: Setup, capture: readonly Channel[]): Taken | { 
   const hidden = matched.filter((m) => !shown(m.as.name)).length;
   const all = setup.decoders.length;
   const with_ = all === 0 ? "" : on.length === all ? `, with ${all} decoder${s(all)}` : `, with ${on.length} of its ${all} decoder${s(all)}`;
+  const away = on.map((d) => d.id).filter((id) => setup.hidden.includes(id));
+  const hidden_ = away.length === 0 ? "" : on.length === 1 ? ", hidden" : `, ${away.length} of them hidden`;
   const hides = hidden === 0 || hidden === matched.length ? "" : ` The file Save writes hides ${hidden} of them.`;
   return {
     rows: [
@@ -58,6 +64,7 @@ export function takeSetup(setup: Setup, capture: readonly Channel[]): Taken | { 
       ...rest.map((c) => ({ source: c.source, given: null })),
     ],
     decoders: on,
-    said: `${matched.length} of ${capture.length} channel${s(capture.length)} set up as in ${setup.file}${with_}.${hides}`,
+    hidden: away,
+    said: `${matched.length} of ${capture.length} channel${s(capture.length)} set up as in ${setup.file}${with_}${hidden_}.${hides}`,
   };
 }

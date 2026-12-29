@@ -15,6 +15,8 @@ export interface Stand {
    * the others. */
   readonly shown: readonly string[];
   readonly hid: readonly string[];
+  /** The same of the decoders, by their ids. */
+  readonly decoders: { readonly shown: readonly string[]; readonly hid: readonly string[] };
   /** The decoders with their rows open, and the rows' order where the reader gave them one. */
   readonly open: readonly string[];
   readonly order: readonly string[] | null;

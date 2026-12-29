@@ -8,7 +8,7 @@ import type { PersistGrid } from "../decode/protocol.ts";
 import { onPaper } from "../face.ts";
 import type { Palette } from "../palette.ts";
 import { anchorRule, foldRatio, type PersistenceRow } from "../persistence.ts";
-import { formatMarks, widestMark } from "../readouts.ts";
+import { formatMarks, formatMarksLine, widestMark } from "../readouts.ts";
 import type { Ratio } from "../source.ts";
 import { timeAxis } from "./axis.ts";
 import { clear, onColours } from "./canvas.ts";
@@ -100,8 +100,11 @@ const TALLEST = 520;
  * row, from the name. */
 export const CROSS = 24;
 const CROSS_GAP = 8;
-/** How high the line of a name over its row is. */
+/** How high the line of names over a row is, and what is free between two of them. */
 const OVER_LINE = 26;
+const OVER_GAP = 8;
+/** How high each of several lines of names is where a finger takes their rows away. */
+const PRESSED = 40;
 /** What a line of `none` is high, and leaves free at its ends. */
 const NONE_LINE = 18;
 const NONE_PAD = 16;
@@ -142,6 +145,8 @@ export class PersistencePlot {
   over = false;
   /** Whether a row can be taken away. */
   crossed = false;
+  /** Whether a finger does it. */
+  pressed = false;
   /** The analog row's label where the axis is under the rows: the table's own, else the row's
    * traces' channel names joined. */
   label = "";
@@ -263,7 +268,7 @@ export class PersistencePlot {
     const own = this.layout;
     if (!own) return null;
     const sheet = new PersistencePlot(document.createElement("canvas"), this.labelPx);
-    Object.assign(sheet, this, { canvas: sheet.canvas, onDraw: null, head: 0, crossed: false }, on);
+    Object.assign(sheet, this, { canvas: sheet.canvas, onDraw: null, head: 0, crossed: false, pressed: false }, on);
     const { plotLeft, plotRight } = sheet.#laidOut(width, null);
     const ratio = Math.max(1, ((own.plotRight - own.plotLeft) * this.#ratio) / (plotRight - plotLeft));
     const l = (sheet.layout = sheet.#laidOut(width, null, own.rows.map((r) => this.#pixelsOf(r, this.#ratio).height / ratio + 2 * INSET)));
@@ -280,20 +285,24 @@ export class PersistencePlot {
     const marks = Math.max(0, ...laid.map((r) => this.#marksRoom(r, shared)));
     const plotLeft = this.over ? this.column : Math.min(Math.max(this.column, marks > 0 ? marks + MARKS_GAP + NAME_AT : 0), width - RIGHT_PAD - 1);
     const least = laid.map((r, i) => {
-      const marked = r.digital ? 0 : (shared ? 2 : 2 * r.traces.length) * (AXIS_PX + 2);
+      const marked = r.digital || this.over ? 0 : (shared ? 2 : 2 * r.traces.length) * (AXIS_PX + 2);
       // Between the marks of the row's top and those of its foot.
       const named = this.over || r.digital ? 0 : r.traces.length * this.#lineH;
       return Math.max(r.digital ? LEAST.digital : LEAST.analog, marked + named + 2 * INSET, tall?.[i] ?? 0);
     });
     const first = AXIS_HEIGHT + head;
-    const lines = (r: Pick<PersistLayoutRow, "traces">) => (this.over ? r.traces.length * OVER_LINE : 0);
-    const needs = laid.map((r, i) => least[i] + lines(r) + 2 * (tall ? APART_PAPER : APART_IN[0]));
+    const lines = laid.map((r) => {
+      if (!this.over) return 0;
+      const t = this.#titles(r, width);
+      return t.lines * t.high;
+    });
+    const needs = laid.map((_, i) => least[i] + lines[i] + 2 * (tall ? APART_PAPER : APART_IN[0]));
     const per = height === null ? 0 : (height - 1 - first) / Math.max(1, laid.length);
     let top = first;
     const rows = laid.map((r, i) => {
       const room = Math.max(per, needs[i]);
-      const gap = tall ? APART_PAPER : Math.min(Math.max(APART_IN[0], Math.min(APART_IN[1], room * APART)), (room - lines(r) - least[i]) / 2);
-      const row = { top: top + lines(r) + gap, height: Math.min(TALLEST, room - lines(r) - 2 * gap), traces: r.traces, digital: r.digital };
+      const gap = tall ? APART_PAPER : Math.min(Math.max(APART_IN[0], Math.min(APART_IN[1], room * APART)), (room - lines[i] - least[i]) / 2);
+      const row = { top: top + lines[i] + gap, height: Math.min(TALLEST, room - lines[i] - 2 * gap), traces: r.traces, digital: r.digital };
       top += room;
       return row;
     });
@@ -303,12 +312,51 @@ export class PersistencePlot {
   }
 
   get #lineH(): number {
-    return this.crossed ? CROSS + 2 : NAME_PX + 5;
+    return !this.crossed ? NAME_PX + 5 : this.pressed ? PRESSED : CROSS + 2;
+  }
+
+  /** The most each trace's figures have taken in the line over its row, by its channel: a zoom of the
+   * scale doesn't move the names beside them. */
+  readonly #figured = new Map<string, number>();
+
+  /** Trace `k`'s scale as the line over its row says it. */
+  #figuresOf(k: number): string {
+    const { range, unit } = this.traces[k];
+    return range && unit !== null ? formatMarksLine(range.hi, range.lo, range.place, unit) : "";
+  }
+
+  /** The lines over row `r`: its traces' names side by side as far as they fit, and at the end of the
+   * first the figures of the scale they share; with a scale each, a line each. */
+  #titles(r: Pick<PersistLayoutRow, "traces">, width: number): { readonly at: readonly { readonly x: number; readonly line: number; readonly room: number }[]; readonly lines: number; readonly high: number } {
+    const each = this.scale !== "shared";
+    const right = width - RIGHT_PAD;
+    const cross = this.crossed ? CROSS + CROSS_GAP : 0;
+    const figures = (k: number) => {
+      const { channel } = this.traces[k];
+      const most = Math.max(this.#figured.get(channel) ?? 0, Math.ceil(this.measure(this.#figuresOf(k), this.#font(AXIS_PX))));
+      this.#figured.set(channel, most);
+      return most > 0 ? most + MARKS_GAP : 0;
+    };
+    const first = each ? 0 : figures(r.traces[0]);
+    let [from, line] = [this.column, 0];
+    const at = r.traces.map((k, n) => {
+      const lead = r.traces.length > 1 ? this.#swatch(k) + KEY_GAP : 0;
+      const wide = lead + this.measure(this.traces[k].name, this.#font(NAME_PX, 600)) + cross;
+      const end = () => right - (each ? figures(k) : line === 0 ? first : 0);
+      if (n > 0 && (each || from + wide > end())) [from, line] = [this.column, line + 1];
+      const x = from + lead;
+      from += wide + OVER_GAP;
+      return { x, line, room: Math.max(0, end() - cross - x) };
+    });
+    return { at, lines: line + 1, high: line > 0 && this.crossed && this.pressed ? PRESSED : OVER_LINE };
   }
 
   /** The middle of trace `k`'s line in row `r`'s names, the `n`th of them. */
-  #lineY(r: PersistLayoutRow, n: number): number {
-    if (this.over) return r.top - (r.traces.length - n - 0.5) * OVER_LINE;
+  #lineY(r: PersistLayoutRow, n: number, width: number): number {
+    if (this.over) {
+      const { at, lines, high } = this.#titles(r, width);
+      return r.top - (lines - at[n].line - 0.5) * high;
+    }
     return r.top + r.height / 2 + (n - (r.traces.length - 1) / 2) * this.#lineH;
   }
 
@@ -317,19 +365,20 @@ export class PersistencePlot {
     const out: { x: number; y: number }[] = [];
     for (const r of rows) {
       r.traces.forEach((k, n) => {
-        const { x, room } = this.#nameIn(r, k, l);
+        const { x, room } = this.#nameIn(r, n, l);
         const right = this.over ? x + Math.min(room, this.measure(this.traces[k].name, font)) + CROSS_GAP + CROSS : l.plotLeft - CROSS_GAP;
-        out[k] = { x: right - CROSS / 2, y: this.#lineY(r, n) };
+        out[k] = { x: right - CROSS / 2, y: this.#lineY(r, n, l.width) };
       });
     }
     return out;
   }
 
-  /** Where the name of trace `k` of row `r` starts, and the room it has. */
-  #nameIn(r: Pick<PersistLayoutRow, "traces">, k: number, l: Pick<PersistLayout, "plotLeft" | "width">): { x: number; room: number } {
+  /** Where the name of the `n`th trace of row `r` starts, and the room it has. */
+  #nameIn(r: Pick<PersistLayoutRow, "traces" | "digital">, n: number, l: Pick<PersistLayout, "plotLeft" | "width">): { x: number; room: number } {
+    if (this.over) return this.#titles(r, l.width).at[n];
     const cross = this.crossed ? CROSS + CROSS_GAP : 0;
-    const x = (this.over ? this.column : NAME_X) + (r.traces.length > 1 ? this.#swatch(k) + KEY_GAP : 0);
-    return { x, room: Math.max(0, (this.over ? l.width - RIGHT_PAD : l.plotLeft - CROSS_GAP) - cross - x) };
+    const x = NAME_X + (r.traces.length > 1 ? this.#swatch(r.traces[n]) + KEY_GAP : 0);
+    return { x, room: Math.max(0, l.plotLeft - CROSS_GAP - cross - x) };
   }
 
   /** The rows over the axis, beside a names column as wide as they need. */
@@ -610,33 +659,38 @@ export class PersistencePlot {
     return this.column > 0 ? NAME_X : NAME_AT;
   }
 
-  /** Row `r`'s marks, at the names column's right, or with the names over the rows, at the plot's
-   * on the page's colour. */
+  /** Where the figures of an analog row's scale stand in the lines over it: the middle of the first, and
+   * how much they take. */
+  figures(r: PersistLayoutRow): { readonly y: number; readonly width: number } | null {
+    const l = this.layout;
+    const k = r.traces[0];
+    return l && this.over && this.#figuresOf(k) ? { y: this.#lineY(r, 0, l.width), width: this.#figured.get(this.traces[k].channel) ?? 0 } : null;
+  }
+
+  /** Row `r`'s marks, at the names column's right, or with the names over the rows, as one at the end of
+   * their line. */
   #drawMarksOf(r: PersistLayoutRow, l: PersistLayout, p: Palette): void {
     const ctx = this.#ctx;
     const shared = this.scale === "shared";
+    if (this.over) {
+      if (r.digital) return;
+      Object.assign(ctx, { font: this.#font(AXIS_PX), textAlign: "right", fillStyle: p.ink2 });
+      (shared ? r.traces.slice(0, 1) : r.traces).forEach((k, n) => ctx.fillText(this.#figuresOf(k), l.width - RIGHT_PAD, this.#lineY(r, n, l.width) + 4));
+      return;
+    }
     const marks = this.#marks(r, shared);
     if (marks.length === 0) return;
     const axisFont = this.#font(AXIS_PX);
     ctx.font = axisFont;
     ctx.textAlign = "right";
-    const right = this.over ? l.plotRight - 2 : l.plotLeft - 6;
-    // On the traces they stand clear of the rules.
-    const clear = this.over ? 3 : 0;
-    const say = (text: string, y: number) => {
-      if (this.over) {
-        Object.assign(ctx, { strokeStyle: p.page, lineWidth: 3, lineJoin: "round" });
-        ctx.strokeText(text, right, y);
-      }
-      ctx.fillStyle = p.ink2;
-      ctx.fillText(text, right, y);
-    };
+    ctx.fillStyle = p.ink2;
+    const right = l.plotLeft - 6;
     const widest = Math.max(...marks.flatMap((m) => m.labels.map((t) => this.measure(t, axisFont))));
     marks.forEach(({ k, labels }, line) => {
-      const top = r.top + INSET + AXIS_PX - 1 + clear + line * (AXIS_PX + 2);
-      const bottom = r.top + r.height - INSET - 2 - clear - line * (AXIS_PX + 2);
-      say(labels[0], top);
-      say(labels[1], bottom);
+      const top = r.top + INSET + AXIS_PX - 1 + line * (AXIS_PX + 2);
+      const bottom = r.top + r.height - INSET - 2 - line * (AXIS_PX + 2);
+      ctx.fillText(labels[0], right, top);
+      ctx.fillText(labels[1], right, bottom);
       if (shared) return;
       const x = right - widest - KEY_GAP - this.#swatch(k);
       this.#drawSwatch(k, x, top - 4, p);
@@ -652,14 +706,22 @@ export class PersistencePlot {
     for (const r of l.rows) {
       this.#drawMarksOf(r, l, p);
       r.traces.forEach((k, n) => {
-        const { x, room } = this.#nameIn(r, k, l);
-        const y = this.#lineY(r, n);
+        const { x, room } = this.#nameIn(r, n, l);
+        const y = this.#lineY(r, n, l.width);
         if (r.traces.length > 1) this.#drawSwatch(k, x - KEY_GAP - this.#swatch(k), y, p);
         ctx.font = font;
         ctx.textAlign = "left";
         ctx.fillStyle = p.ink;
         const name = elide(this.traces[k].name, room, (t) => this.measure(t, font), 1);
-        if (name) ctx.fillText(name, x, y + 4.5);
+        if (!name) return;
+        // Over its row, the rule at the anchor makes room for it.
+        if (this.over) {
+          ctx.save();
+          Object.assign(ctx, { globalCompositeOperation: "destination-out", lineWidth: 5, lineJoin: "round" });
+          ctx.strokeText(name, x, y + 4.5);
+          ctx.restore();
+        }
+        ctx.fillText(name, x, y + 4.5);
       });
     }
   }

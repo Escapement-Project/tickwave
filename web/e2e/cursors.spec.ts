@@ -200,7 +200,7 @@ test("a second finger puts back what a drag along the axis replaced, and the two
   await context.close();
 });
 
-test("a page sets A and B by selection, held to the capture, before the recording is in as after, and hears each stretch once", async ({ page }, info) => {
+test("a page sets A and B by selection or as cursors, held to the capture, before the recording is in as after, and hears each stretch once", async ({ page }, info) => {
   const { view } = await open(page, info);
   await view.evaluate((v) => {
     const w = window as unknown as { selects: { start: number; end: number }[] };
@@ -226,6 +226,23 @@ test("a page sets A and B by selection, held to the capture, before the recordin
     expect(await held()).toEqual([{ a: null, b: null }, null]);
   }
   expect(await view.evaluate((v) => { try { (v as View).selection = { start: NaN, end: 5 }; return null; } catch (e) { return (e as Error).name; } })).toBe("TypeError");
+  // As cursors they stand in either order, on one tick too, and are no stretch the page is told of.
+  await settled(view);
+  const told = (await heard()).length;
+  const place = (c: { a: number | null; b: number | null } | null) => view.evaluate((v, c) => void ((v as unknown as { cursors: typeof c }).cursors = c), c);
+  for (const [given, stands] of [
+    [{ a: 1200, b: 1010 }, { a: 1200, b: 1010 }],
+    [{ a: 1200, b: 1200 }, { a: 1200, b: 1200 }],
+    [{ a: -50, b: 2 * END }, { a: 0, b: END }],
+    [{ a: 1010, b: null }, { a: 1010, b: null }],
+    [null, { a: null, b: null }],
+  ] as const) {
+    await place(given);
+    expect((await held())[0]).toEqual(stands);
+  }
+  await settled(view);
+  expect(await heard()).toHaveLength(told);
+  expect(await view.evaluate((v) => { try { (v as View).cursors = { a: NaN, b: null }; return null; } catch (e) { return (e as Error).name; } })).toBe("TypeError");
   // One press sets A alone: no stretch yet.
   await page.mouse.click(...(await at(view, 1010, "CLK")));
   expect(await held()).toEqual([{ a: 1010, b: null }, null]);
@@ -299,7 +316,7 @@ test("a right click between A and B has a menu of the stretch and of the row, wh
   const items = menu.getByRole("menuitem");
   await ask(1100);
   await expect(menu.locator(".of")).toHaveText("CLK");
-  await expect(items).toHaveText(["A row of how long each pulse lasts", "Hide it"]);
+  await expect(items).toHaveText(["A row of how long each pulse lasts", "Move up", "Move down", "Keep it at the top", "Hide it"]);
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await ask(1400);

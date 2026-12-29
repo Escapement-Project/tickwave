@@ -8,6 +8,7 @@ import type { RecordingInfo } from "../source.ts";
 import type { Window } from "../trail.ts";
 import type { Capture } from "./capture.ts";
 import { el } from "./dom.ts";
+import { byFinger, FINGER_PX } from "./finger.ts";
 import type { Over } from "./over.ts";
 import type { ShapingEditor, Stood } from "./shaping.ts";
 import type { Strip } from "./strip.ts";
@@ -19,9 +20,9 @@ export type Side = (typeof SIDES)[number];
 /** A bar's width, which is the room beside the strip on a phone, CSS px. */
 const BAR = 10;
 /** What a field is wider than its time by, and how far it stands from its bar: clear of the handle
- * that the strip's window has there. */
+ * that the strip's window has there, or of the room a finger has to take hold of the bar. */
 const FIELD = 14;
-const APART = 12;
+const APART = { mouse: 12, finger: FINGER_PX - BAR } as const;
 const FONT_PX = 12;
 
 export const ENDS_CSS = `.trim-ends { position: absolute; left: var(--from); width: var(--wide); top: calc(var(--bar) - 4px); height: calc(var(--high) + 8px); pointer-events: none; }
@@ -33,8 +34,8 @@ export const ENDS_CSS = `.trim-ends { position: absolute; left: var(--from); wid
 .trim-ends .bar.last { border-radius: 0 5px 5px 0; }
 .trim-ends .bar::before { content: ""; position: absolute; left: 4px; top: 30%; bottom: 30%; width: 2px; border-radius: 1px; background: var(--page, Canvas); }
 .trim-ends .bar:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: 2px; }
-@media (pointer: coarse) { .trim-ends .bar::after { content: ""; position: absolute; inset: -4px -10px -4px 0; } .trim-ends .bar.last::after { inset: -4px 0 -4px -10px; } }
-.trim-ends input { top: 50%; bottom: auto; height: 22px; min-height: 0; margin: -11px 0 0; padding: 0 5px; border: 1px solid var(--rule, GrayText); border-radius: 4px; background: var(--raised, Canvas); color: var(--ink, CanvasText);
+@media (pointer: coarse) { .trim-ends .bar::after { content: ""; position: absolute; inset: 0 ${BAR - FINGER_PX}px 0 0; } .trim-ends .bar.last::after { inset: 0 0 0 ${BAR - FINGER_PX}px; } }
+.trim-ends input { top: 50%; bottom: auto; height: 22px; min-height: 0; margin: 0; translate: 0 -50%; padding: 0 5px; border: 1px solid var(--rule, GrayText); border-radius: 4px; background: var(--raised, Canvas); color: var(--ink, CanvasText);
   font: 600 ${FONT_PX}px var(--font-figures, ui-monospace, monospace); font-variant-numeric: tabular-nums; text-align: center; pointer-events: auto; }
 .trim-ends input:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: 1px; }
 .trim-ends input[aria-invalid] { text-decoration: underline wavy; }
@@ -119,11 +120,12 @@ export class Ends {
     last.bar.style.left = `${b}px`;
     const need = this.#field + BAR + 4;
     const [before, after] = [a >= need, width - b >= need];
-    const at = [before ? a - need + 2 : a + APART, after ? b + BAR + 2 : b - APART - this.#field];
+    const apart = byFinger() ? APART.finger : APART.mouse;
+    const at = [before ? a - need + 2 : a + apart, after ? b + BAR + 2 : b - apart - this.#field];
     first.field.style.left = `${Math.max(0, Math.min(width - this.#field, at[0]))}px`;
     last.field.style.left = `${Math.max(0, Math.min(width - this.#field, at[1]))}px`;
     // One field inside what is kept may lie over the other bar, and both over each other.
-    this.#el.classList.toggle("close", !(before && after) && b - a < (before || after ? 1 : 2) * (this.#field + APART) + APART);
+    this.#el.classList.toggle("close", !(before && after) && b - a < (before || after ? 1 : 2) * (this.#field + apart) + apart);
     this.#say("first", kept.from, info);
     this.#say("last", kept.to, info);
   }

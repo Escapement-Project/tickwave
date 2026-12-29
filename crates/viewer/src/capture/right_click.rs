@@ -395,6 +395,7 @@ impl Capture {
                 let of = Citation::parse(cited).map_or("", |c| c.analysis);
                 same && reached(&running, of) == reached(&saved, of)
             }),
+            cursors: self.cursors.resolved_ticks(),
         };
         let changed = !same || self.editing_changed();
         let (way, without) = match &self.source {

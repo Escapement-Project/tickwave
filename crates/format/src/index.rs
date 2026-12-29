@@ -495,27 +495,6 @@ impl<R: Row> TableWriter<R> {
         (!self.finished && self.pending[d].len() == PAGE).then(|| self.directory(due.depth))
     }
 
-    /// Drops the open page's last `n` entries: a gap list's that its channel's end leaves out.
-    /// None if fewer are open, so some are in a page written already.
-    pub fn drop_last(&mut self, n: u64) -> Option<()> {
-        if n > self.open.len() as u64 {
-            return None;
-        }
-        let mut kept = Chunks::new();
-        let keep = self.open.len() - n as usize;
-        for row in self.open.iter().take(keep) {
-            kept.push(*row);
-        }
-        for row in self.open.iter().skip(keep) {
-            let w = row.weight(self.digital);
-            self.sum -= w;
-            self.open_sum -= w;
-        }
-        self.open = kept;
-        self.count -= n;
-        Some(())
-    }
-
     /// The next of the table's last pages: the open page, then the directories its shape needs,
     /// each placed before the next is asked for. None once the top index can list the pages.
     /// A table of `inline` entries or fewer needs no page: its entries go in the header.

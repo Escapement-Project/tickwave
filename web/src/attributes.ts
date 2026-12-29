@@ -58,6 +58,13 @@ export function parseWindow(v: string | null): WindowSpec | null {
   return /\s/.test(t) ? null : { kind: "annotation", id: t };
 }
 
+/** "317.8 ms", or "317.8 ms 318.0 ms": where cursor A stands, and B. Null when it is neither. */
+export function parseCursors(v: string | null): readonly [a: TimeSpec, b: TimeSpec | null] | null {
+  const m = new RegExp(`^(${TIME})(?:\\s+(${TIME}))?$`, "i").exec(v?.trim() ?? "");
+  const [a, b] = [m && parseTime(m[1]), m?.[2] ? parseTime(m[2]) : null];
+  return a && (b || !m?.[2]) ? [a, b] : null;
+}
+
 export type PadSpec = { readonly fraction: number } | { readonly time: TimeSpec };
 
 export const DEFAULT_PAD: PadSpec = { fraction: 0.06 };
@@ -75,6 +82,7 @@ export function parsePad(v: string | null): PadSpec | null {
 
 /** What a view or an inset says of a `window` or a `pad` that doesn't read. */
 export const unreadWindow = (v: string) => `window="${v}" isn't read: it takes two times, such as "317.8 ms 318.0 ms", or an annotation's id`;
+export const unreadCursors = (v: string) => `cursors="${v}" isn't read: it takes one or two times, such as "317.8 ms" or "317.8 ms 318.0 ms"`;
 export const unreadPad = (v: string) => `pad="${v}" isn't read: it takes a share of the span, such as "10%", or a time, such as "50 ns"`;
 
 /** "2 ns/px": seconds a CSS pixel. Null when absent or unreadable. */

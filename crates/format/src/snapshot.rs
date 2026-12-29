@@ -12,7 +12,7 @@ use crate::decode::{
     decode_section,
 };
 use crate::error::{CANT_HOLD, DecodeError};
-use crate::header::{BlockRow, Declaration, DeclaredKind, LEVEL_BIT, OverviewRow};
+use crate::header::{BlockRow, Declaration, DeclaredKind, OverviewRow};
 use crate::index::{PAGE, Page, TableIndex};
 use crate::inflate::{MAX_DECODED, inflate_limited};
 use crate::mapping::Mapping;
@@ -730,11 +730,5 @@ impl Snapshot {
                 self.declaration.derived[d].name
             ))
         })
-    }
-
-    /// The level at channel `c`'s open block's start, for a digital channel.
-    pub fn open_level(&self, c: usize) -> Option<bool> {
-        let u = self.channels.get(c)?.unwritten.last()?;
-        self.digital(c).then_some(u.head.word & LEVEL_BIT != 0)
     }
 }

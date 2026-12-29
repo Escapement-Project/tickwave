@@ -347,7 +347,9 @@ export class Taking {
     if (typedUnit) typedUnit.value = c.unit ?? "";
     const says = make("span", "says");
     const row: Row = { ...c, el, take, opens, name, typedUnit, says, times: derive ? null : this.#times(c.key), derive };
-    el.append(take, opens, name, ...(typedUnit ? [typedUnit] : derive ? [make("span", "unit", { textContent: c.unit ?? "" })] : []), says);
+    const box = make("label", "tick-box");
+    box.append(take);
+    el.append(box, opens, name, ...(typedUnit ? [typedUnit] : derive ? [make("span", "unit", { textContent: c.unit ?? "" })] : []), says);
     take.addEventListener("change", () => this.#took());
     opens.addEventListener("click", () => this.#host.open(row));
     name.addEventListener("input", () => {

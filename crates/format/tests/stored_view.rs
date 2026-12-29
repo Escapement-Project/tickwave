@@ -65,15 +65,17 @@ fn a_view_reads_its_channels_span_and_colour_in_ticks() {
     );
 }
 
-/// Errors that are expected need version 1.4: a file of an earlier one that lists some is refused,
-/// as a reader of that version refuses it.
+/// Errors that are expected and decoders that are hidden need version 1.4: a file of an earlier one
+/// that lists some is refused, as a reader of that version refuses it.
 #[test]
-fn a_view_reads_the_errors_that_are_expected() {
-    let lists = "expected = [\"No answer from 0x50\"]\nexpected_kinds = [\"i2c/no-answer\"]";
+fn a_view_reads_the_errors_expected_and_the_decoders_hidden() {
+    let lists = "expected = [\"No answer from 0x50\"]\nexpected_kinds = [\"i2c/no-answer\"]\n\
+                 hidden_decoders = [\"spi\"]";
     let later = |table: &str| hand(table).replace("annotations/1", "annotations/1.4");
     let stored = View::default()
         .with_expected(vec!["No answer from 0x50".into()])
-        .with_expected_kinds(vec![("i2c".into(), "no-answer".into())]);
+        .with_expected_kinds(vec![("i2c".into(), "no-answer".into())])
+        .with_hidden_decoders(vec!["spi".into()]);
     assert_eq!(view(&later(lists), &header()), Ok(Some(stored)));
     assert!(resolve(&later(lists), &[], &header(), None).is_ok());
     let early = hand(lists).replace("annotations/1", "annotations/1.3");
@@ -84,14 +86,17 @@ fn a_view_reads_the_errors_that_are_expected() {
         let says = "view: expected needs format \"tickwave-annotations/1.4\"";
         assert_eq!(problems, [says]);
     }
+    let early = hand("hidden_decoders = []").replace("annotations/1", "annotations/1.3");
+    let says = "view: hidden_decoders needs format \"tickwave-annotations/1.4\"";
+    assert_eq!(view(&early, &header()), Err(vec![says.to_owned()]));
     let many = format!("expected = [{}]", "\"x\",".repeat(65));
     for (table, says) in [
         ("expected = \"no\"", "view: expected is a list of texts"),
         ("expected = [3]", "view: expected is a list of texts"),
         (
             "zoom = 2",
-            "view: unknown field \"zoom\"; a view takes channels, start, end, colour, expected and \
-             expected_kinds",
+            "view: unknown field \"zoom\"; a view takes channels, start, end, colour, expected, \
+             expected_kinds and hidden_decoders",
         ),
         ("expected = [\"\"]", "view: expected: one says nothing"),
         (many.as_str(), "view: expected lists 65, more than 64"),
@@ -102,6 +107,10 @@ fn a_view_reads_the_errors_that_are_expected() {
         (
             "expected_kinds = [\"SCL:rise\"]",
             "view: expected_kinds: \"SCL:rise\" is not <analysis>/<kind>",
+        ),
+        (
+            "hidden_decoders = [\"i2c/no-answer\"]",
+            "view: hidden_decoders: an id holds no whitespace, '/' or '\\'",
         ),
     ] {
         assert_eq!(view(&later(table), &header()), Err(vec![says.to_owned()]));
@@ -268,7 +277,8 @@ fn a_writers_view_reads_back_from_the_bundle_it_generates() {
         let expecting = (stored.clone())
             .with_expected(vec!["It said \"no\"".into(), "a/b".into()])
             .with_expected_kinds(vec![("i2c".into(), "no-answer".into())]);
-        for v in [stored.clone(), expecting, View::default()] {
+        let hiding = stored.clone().with_hidden_decoders(vec!["i2c".into()]);
+        for v in [stored.clone(), expecting, hiding, View::default()] {
             let finish = Finish::default()
                 .with_bundle(bundle.clone())
                 .with_view(Some(v.clone()));

@@ -11,10 +11,13 @@ import { el } from "./dom.ts";
 import { covering, lacking } from "./lines.ts";
 import { passLine } from "./pass-line.ts";
 import { Pictures, type Pictured } from "./pictures.ts";
-import { placeEntries, type RowPlace } from "./row-place.ts";
+import { hides, placeEntries, type RowPlace } from "./row-place.ts";
 import { settingField, settingFrom, settingText, settingWords } from "./setting-field.ts";
 import { putEntries } from "./sheet.ts";
 import { whyNone } from "./why-none.ts";
+
+/** What takes a decoder's analysis off. */
+export const takesOff = (label: string) => ({ label: "Take it off", title: `Take off ${label}, and every decoder that reads it` });
 
 export interface DecoderFormHost {
   /** The analyses as bound, the aliases, and each pass's progress, as last told. */
@@ -29,13 +32,15 @@ export interface DecoderFormHost {
   window(): readonly [number, number];
   /** Where analysis `k`'s row stands among the others. */
   place(k: number): RowPlace | null;
+  /** Takes analysis `k`'s row away. There is always another: the last channel can't be hidden. */
+  hide(k: number): void;
   fail(e: unknown): void;
 }
 
 export const DECODER_FORM_CSS = `
 .decoder-dialog .about { margin: 0; color: var(--ink-2, GrayText); font-size: 12px; line-height: 16px; }
 .decoder-dialog .line { overflow-wrap: anywhere; }
-.decoder-dialog .line.cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (hover: hover) { .decoder-dialog .line.cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
 .decoder-dialog .section { font-weight: 600; }
 .decoder-dialog .which { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .decoder-dialog .either { display: flex; border: 1px solid var(--rule, GrayText); border-radius: 6px; overflow: hidden; }
@@ -58,6 +63,12 @@ export const DECODER_FORM_CSS = `
 .decoder-dialog .rows-of { display: grid; gap: 4px; }
 .decoder-dialog .rows-of .typed { display: flex; gap: 6px; align-items: center; }
 .decoder-dialog .rows-of button { min-height: 26px; padding: 0 8px; }
+@media (pointer: coarse) {
+  .decoder-dialog summary { padding-block: 10px; }
+  /* The label of a tick is pressed all over its cell. */
+  .decoder-dialog .setting:has(> input[type=checkbox]) { position: relative; }
+  .decoder-dialog .setting:has(> input[type=checkbox]) > label::after { content: ""; position: absolute; inset: 0; }
+}
 .decoder-dialog details > :not(summary) { margin-top: 6px; }
 .decoder-dialog summary { cursor: pointer; }
 .decoder-dialog dl { display: grid; gap: 2px; margin: 0; }
@@ -91,9 +102,16 @@ const channelOptions = (a: Analyses, names: ReadonlyMap<string, string>): HTMLOp
     return new Option(n === null ? shown : `${shown} (${n.toLocaleString("en-US")} ${n === 1 ? "edge" : "edges"})`, c);
   });
 
+/** A wire or a setting, and what its decoder says of it. */
+interface Does {
+  readonly name: string;
+  readonly about: string | null | undefined;
+}
+
 /** Puts what an analysis has decoded in `e`, as the decode says its pass, or why it may decode
  * nothing while it has none. Where its decoder stopped, that line says why too: it stays as high as
- * it was, and the whole of it is its title, so it moves nothing in a form that is open. */
+ * it was, and the whole of it is its title, so it moves nothing in a form that is open; a finger, which
+ * finds no title, has all of it there. */
 function showPass(e: HTMLElement, p: Progress | undefined, whyNone: string | null): void {
   const { text, stopped } = passLine(p, whyNone);
   if (stopped !== e.classList.contains("cut")) {
@@ -248,6 +266,7 @@ export class DecoderForm {
     const info = this.#info;
     const out: HTMLElement[] = [];
     let ready = true;
+    const does: Does[] = [];
     const tables = this.#tables;
     if (tables.length === 1) out.push(this.#naming(a, tables[0].table));
     const from = tables.map(({ table }) => moduleOf(table.decoder)).find((f) => f !== undefined);
@@ -272,16 +291,18 @@ export class DecoderForm {
       } else if (decoder?.wire) {
         const wires = el("div", "wires");
         this.#wires(wires, a, t, decoder, name, inputs);
+        does.push(...decoder.ports.map((p) => ({ name: p.called, about: p.about })));
         ready &&= this.#ready(t, decoder, inputs);
         out.push(wires);
       }
       if (settings.length > 0) {
         const grid = el("div", "settings");
         grid.append(...settings.map((s) => this.#setting(t, s)));
+        does.push(...settings.map((s) => ({ name: s.label ?? s.name, about: s.about })));
         out.push(grid);
       }
     }
-    const more = this.#moreOf(info, aliases, tables.flatMap((x) => x.settings));
+    const more = this.#moreOf(info, aliases, does);
     if (more) out.push(more);
     const status = el("div", "status", this.#refused === null ? "" : `Not done: ${this.#refused}`);
     status.setAttribute("aria-live", "polite");
@@ -291,7 +312,8 @@ export class DecoderForm {
       const own = el("div", "entries");
       putEntries(own, [[
         ...placeEntries(this.#host.place(k), () => this.draw()),
-        { id: "form-remove", icon: "bin", label: "Take it off", title: `Take off ${info.label}, and every decoder that reads it`, run: () => void this.#remove() },
+        { id: "form-hide", icon: "hide", ...hides(() => this.#host.hide(k)) },
+        { id: "form-remove", icon: "bin", ...takesOff(info.label), run: () => void this.#remove() },
       ]], () => {});
       out.push(own);
     } else out.push(this.#puts(ready));
@@ -458,8 +480,8 @@ export class DecoderForm {
     return this.#host.decoding().analyses?.tables.find((t) => t.id === this.id)?.label ?? null;
   }
 
-  /** What the decoder is, where its result comes from, its citations, and what its settings do. */
-  #moreOf(info: AnalysisInfo | null, aliases: Aliases | null, settings: readonly SettingInfo[]): HTMLElement | null {
+  /** What the decoder is, where its result comes from, its citations, and what its wires and settings do. */
+  #moreOf(info: AnalysisInfo | null, aliases: Aliases | null, does: readonly Does[]): HTMLElement | null {
     const out: HTMLElement[] = [];
     if (info) {
       const on = info.reads === null ? null : (this.#host.decoding().analyses!.analyses[info.reads]?.label ?? "an analysis");
@@ -472,10 +494,10 @@ export class DecoderForm {
       const cited = (aliases?.lines ?? []).filter(([c]) => citedId(c) === info.id);
       if (cited.length > 0) out.push(citedLines(cited));
     }
-    const said = settings.filter((s) => s.about);
+    const said = does.filter((d) => d.about);
     if (said.length > 0) {
       const list = el("dl", "about");
-      for (const s of said) list.append(el("dt", "section", s.label ?? s.name), el("dd", null, s.about!));
+      for (const d of said) list.append(el("dt", "section", d.name), el("dd", null, d.about!));
       out.push(list);
     }
     if (out.length === 0) return null;

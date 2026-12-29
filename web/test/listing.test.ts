@@ -44,15 +44,17 @@ const listing = (over: Partial<Listing> = {}): Listing => ({
   groups: new Map(),
   analyses,
   given: null,
+  grips: false,
+  finger: false,
   order: null,
   open: new Set(),
+  hidden: new Set(),
   kept: new Set(),
   lengths: new Set(),
   shut: new Set(),
   cited: null,
   wires: false,
   width: 1000,
-  view: 1000,
   ...over,
 });
 const said = (from: Listing) => listOf(from).list.rows.map((r) => (r.beside ? `${r.name}: ${r.beside}` : r.name));
@@ -72,6 +74,23 @@ test("a row of how long each pulse lasts stands under its channel's, and goes wh
 
 test("decoders that share a wire stand under one set of wires, each with what it reads", () => {
   assert.deepEqual(said(listing()), ["CLK", "OUT", "IN", "SPI", "FLASH: on SPI", "CLOCK", "lamp"]);
+});
+
+test("a hidden decoder has no row: its wires stand as plain channels, and what reads it stands on them", () => {
+  const hiding = (ids: string[], over: Partial<Listing> = {}) => said(listing({ hidden: new Set(ids), ...over }));
+  // FLASH where SPI was, as far in, and the wires over it.
+  const flash = listOf(listing({ hidden: new Set(["spi"]) })).list.rows;
+  assert.deepEqual(flash.map((r) => [r.name, r.beside, r.depth]), [["CLK", "", 0], ["OUT", "", 0], ["IN", "", 0], ["FLASH", "on SPI", 0], ["CLOCK", "", 0], ["lamp", "", null]]);
+  // One left alone on its wires doesn't take them away, and has no arrow for them.
+  const pair = { ...analyses, analyses: analyses.analyses.slice(0, 2), order: [0, 1] };
+  const left = listOf(listing({ analyses: pair, hidden: new Set(["spi"]) })).list.rows;
+  assert.deepEqual(left.map((r) => [r.name, r.folds]), [["CLK", false], ["OUT", false], ["IN", false], ["FLASH", false], ["lamp", false]]);
+  const bare = hiding(["spi", "flash", "clock"]);
+  assert.deepEqual(bare, said(listing({ analyses: null })));
+  // Its wires hold no place for it where they have no row.
+  assert.deepEqual(hiding(["spi", "flash", "clock"], { channels: channels(0, 1) }), ["CLK", "lamp"]);
+  // The page cites an item of it: it has its row.
+  assert.ok(hiding(["spi"], { wires: true, cited: { analysis: "spi", lane: 0, all: false } }).some((r) => r.startsWith("SPI")));
 });
 
 test("a decoder alone on its wires is one row, its wires after its name in its ports' order", () => {
@@ -127,15 +146,14 @@ test("an open decoder leaves the shut rows' list as it was, which the rows' heig
   assert.ok(listOf(listing({ open: new Set(["spi"]) })).list.rows.length > shut.length);
 });
 
-test("the names' column goes by the view's width, so the panel opening beside the plot leaves it, until the names go over their rows", () => {
-  const column = (view: number, width: number) => {
-    const { list } = listOf(listing({ view, width }));
+test("the names' column goes by the view's width, until the names go over their rows", () => {
+  const column = (width: number) => {
+    const { list } = listOf(listing({ width }));
     return [list.column, list.band];
   };
-  const [wide] = column(1000, 1000);
-  assert.deepEqual(column(1000, 700), [wide, 0]);
-  const [narrower] = column(800, 700);
-  assert.ok(narrower < wide);
-  const [margin, band] = column(1000, 600);
+  const [wide, none] = column(1000);
+  const [narrower] = column(700);
+  assert.ok(narrower < wide && none === 0);
+  const [margin, band] = column(600);
   assert.ok(margin < narrower && band > 0);
 });

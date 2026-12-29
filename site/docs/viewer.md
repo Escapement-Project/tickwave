@@ -38,8 +38,21 @@ works](#settings). Under the name, Note
 [writes a note](#editing-annotations), and Send it, the arrow out of a box beside it, [sends the
 recording](#sending-a-recording-to-somebody).
 
-A recording takes the whole window. If its rows don't fit, they scroll. In a window under 900 pixels
-wide, as on a phone, the page scrolls instead, and the time axis goes with it.
+A recording takes the whole window. If its rows don't fit, they scroll, and everything else stays
+where it is.
+
+### On a phone
+
+There's no room beside the rows on a phone, so each name stands over its row, with what the row reads
+and an analog row's scale at the end of the same line.
+
+A list or a card opens as a sheet over the lower half, one at a time. If you came to a card from a
+list, the arrow before its title takes you back there. Drag the sheet by the bar at its top: up, and
+it takes the whole window, down, and it's gone. The rows are where you left them. With the phone on
+its side, the sheet stands beside the rows instead.
+
+A finger moves the rows, two zoom, and one that rests on the rows [reads them](#reading-a-channel).
+Leave it there without moving it, and you get the menu that a right click opens.
 
 ### In an article
 
@@ -51,9 +64,9 @@ it was. If the article links to something in the recording, the link opens its c
 If a decoder found errors, the axis has how many at its left. Press that to go to the first one.
 
 For everything else, press **Open in tickwave**, beside the recording's name. The same stretch opens
-in a new tab on the Open page, with the same item selected, and there you have the lists, the find,
-Measure, notes and the rest of this page. If the link isn't there, the recording is somewhere the
-Open page can't read it from. Look for Download instead, and open the file.
+in a new tab on the Open page, with A and B where you put them and the same item selected, and there
+you have the lists, the find, Measure, notes and the rest of this page. If the link isn't there, the
+recording is somewhere the Open page can't read it from. Look for Download instead, and open the file.
 
 ## Moving and zooming
 
@@ -75,23 +88,29 @@ and the one after it forward again.
 
 To scroll the rows on the Open page, turn the wheel over a digital channel's name. If you'd rather
 have it scroll them wherever the pointer is, say so in the [settings](#settings), and hold Ctrl (Cmd on
-a Mac) to zoom. On a touch screen, a finger moving up or down scrolls the page.
+a Mac) to zoom. On a touch screen, move a finger up or down.
 
-To put a row somewhere else, drag it by the dots before its name.
+To put a row somewhere else, drag it by the dots before its name. On a touch screen, press the name and
+choose Move up or Move down.
 
 A row's name opens what you can do with it. Keep it at the top holds it there while the others scroll,
-so you can keep a chip select or a clock in sight. Hide it takes a channel out of the way, and a right
-click on the row has that too.
+so you can keep a chip select or a clock in sight. Hide it takes a channel or a decoder out of the way.
+A right click on the name, or on an empty part of the row, has all of that too. On a touch screen, hold
+your finger there.
 
-A recording can open on one stretch, or with some of its channels hidden, because [whoever made it
-set it up that way](../../ANNOTATIONS.md#the-stored-view). Home shows the rest of the time. For the
-rest of the channels, press + Row, under the last row's name. Those that are hidden are at the top of
-its list, one by one and all together.
+A decoder you hide goes on decoding. You still have its list, its errors and your notes on what it found,
+and its lines keep their rows.
+
+A recording can open on one stretch, or with some of its rows hidden, because [whoever made it set it up
+that way](../../ANNOTATIONS.md#the-stored-view). Home shows the rest of the time. For the rest of the
+rows, press + Row, under the last row's name. Those that are hidden are at the top of its list, and with
+several channels hidden, there's an entry that brings back all of them.
 
 ## Reading a channel
 
-Point at a row to read it. On a touch screen, tap it, and press Measure beside the cursor's flag for
-the same figures. Here the pointer is on a pulse of SWCLK:
+Point at a row to read it. On a touch screen, rest a finger on it for a moment, and once the figures
+come, move it to wherever you want to read. They stand by the rows' names, where your finger doesn't
+cover them. Here the pointer is on a pulse of SWCLK:
 
 ![12 µs of identify-swd.tickwave with the pointer on a high pulse of SWCLK: two spans mark the pulse's width and its period, and the label under the rows reads "high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz"](img/viewer/pulse-day.webp)
 
@@ -452,8 +471,7 @@ one also has what its wires and the decoders did at the same moment. For all the
 at the foot.
 
 A note can state figures of its own, such as the clock you asked for and the one you got. Its card has
-them by name. You write them [in the sidecar](../../ANNOTATIONS.md#values), and they stay as they are
-when you change the rest of the note here.
+them by name, and you [write them](#editing-annotations) with the note.
 
 ‹ and › on a note's card go through the notes of its kind, such as every time the chip said WAIT.
 
@@ -480,8 +498,13 @@ kind, such as fault, so that ‹ and › go from it to the next of its kind. Mor
 - **what it names** is there if you started from a decoder's item. Press it, and the note is a name for
   that item: it has the item's stretch and wires, and its words where you leave yours out;
 - **who drives the wires** draws them there in that one's look, from the
-  [roles](../../ANNOTATIONS.md#roles) the sidecar has;
-- **a figure it measures**, such as a clock's rate, stands under the note where a page shows it.
+  [roles](../../ANNOTATIONS.md#roles) the sidecar has. If the one you mean isn't there, press name one,
+  say who it is, and choose how its line is drawn. It goes into the sidecar with the note, and your next
+  note has it to choose. To give it another look later, change its `[[role]]` in the sidecar;
+- **a figure it measures**, such as a clock's rate, stands under the note where a page shows it;
+- **figures of its own** are ones you know, a line each: a name, such as `asked` or `read_data`, and
+  what it is, such as 50 MHz. The [sidecar's rules](../../ANNOTATIONS.md#values) say how both are
+  written, and a page can draw them in a chart.
 
 Cancel leaves everything as it was. So does Escape, but if you've written something, it asks first.
 
@@ -512,7 +535,7 @@ beside the recording's name. What it gives you depends on where the recording ca
 | a link | your notes and decoders in a sidecar, a file of their own |
 | [`tickwave open`](converter.md#opening-a-recording) | the sidecar, written beside the recording |
 
-Save also keeps the stretch you have on the screen, the order of the rows and which channels are
+Save also keeps the stretch you have on the screen, the order of the rows and which of them are
 hidden, and the recording opens that way for whoever you send it to. For the whole of it, press Home
 before you save. To save only those, choose Save how it opens under the recording's name. The page
 doesn't ask about them when you leave.
@@ -558,9 +581,9 @@ without its sidecar, choose Open annotations from a file… there.
 
 Press Send it in the corner, the arrow out of a box. There are two ways:
 
-- **A link to this window** opens the recording at the stretch you have on screen. It only works for
-  a recording you opened from an address. Your own notes aren't at that address, so they don't go
-  along.
+- **A link to this window** opens the recording at the stretch you have on screen, with A and B where
+  you put them. It only works for a recording you opened from an address. Your own notes aren't at
+  that address, so they don't go along.
 - **The file** has your notes and decoders in it. Whoever you send it to drops it on the Open page.
   It says how many notes go along. To send it without those that agents wrote, take the tick off
   Agents' notes too. Tick What was decoded too for a long capture, and it opens with [the decoding
@@ -596,6 +619,7 @@ You can write a link to the Open page by hand. Each part after the first is opti
 | `&annotations=` | its sidecar's address, if that's a file of its own |
 | `&annotation=` | the note to open at, by its id, or a decoded item by its [citation](#citing-a-decoded-item) |
 | `&window=` | the stretch to open at, as two times: `377.09ms+377.15ms`. Whole numbers without a unit are ticks |
+| `&cursors=` | where to put [A, or A and B](#between-two-points), as one or two such times: `377.1ms+377.13ms` |
 | `&persistence=` | a [persistence view](#persistence-views) to show, by its id |
 
 If an address in it has an `&`, a `+` or a `#` of its own, encode it (`%26`, `%2B`, `%23`).
@@ -700,31 +724,43 @@ edge.
 ### Row heights
 
 Drag a row's lower edge, at the names, to make it taller or shorter. Double-click the edge for its
-usual height. The rows share the height there is until you do, a digital row up to 84 pixels.
+usual height. On a touch screen, press the row's name and choose Taller or Shorter. The rows share the
+height there is until you do, a digital row up to 84 pixels.
 
 ### An analog channel's scale
 
 You can zoom and move an analog row's values by the scale at its left:
 
 - **Zoom the values.** Turn the wheel over the scale. In an article, hold Ctrl (Cmd on a Mac) as
-  well. On a touch screen, pinch the scale.
+  well. On a touch screen, put two fingers on the row, one above the other, and spread them.
 - **Move them.** Drag the scale up or down. Once you've zoomed in, dragging the trace moves them
-  too. On a touch screen, only the scale does.
-- **Fit them.** Double-click the scale to fit it to what's in view.
+  too. On a touch screen, move two fingers up or down the row.
+- **Fit them.** Double-click the scale to fit it to what's in view. On a phone, tap the figures at the
+  end of the name's line, and tap them again to go back.
 
 You can have them always fitted to what's in view, in the [settings](#settings), and so can a page that
 shows a recording. Then you can't move them.
 
 ### Channels in one row
 
-A sidecar can put several analog channels in one row, as an oscilloscope would. Here three supply
-rails share a scale, and a load's current and power share a row, each with a scale of its own:
+Several analog channels can share a row, as on an oscilloscope. On the Open page, take a row by the
+grip before its name and let it go over the middle of another. Channels in the same unit share a
+scale, and others keep their own. Press × after a name to give that channel its row back. A right
+click on a row does both too, and so does the sheet that its name opens. On a touch screen, that sheet is
+the way to do it.
+
+Here three supply rails share a scale, and a load's current and power share a row, each with a scale
+of its own:
 
 ![overlaid.tickwave on the Open page with its sidecar: the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the I / P row, its key I and P, and each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a row of its own; and the pointer on the rails while the load is on, the label reading V5, V3 and V1, each on a line of its own after its key](img/viewer/overlaid-day.webp)
 
-The key at the left says which line is which. Point at the row, and you get every channel's value
-there. One gesture on the scale moves them all, and a double click fits each to what's in view.
-[Overlays](../../ANNOTATIONS.md#overlays) says how to write one.
+The names at the left say which line is which. Point at the row, and you get every channel's value
+there. If each has a scale of its own, the first one's is beside the row and the second one's at its
+right end. In a row of three or more, press a name to see that one's scale there. One gesture on the
+scale moves them all, and a double click fits each to what's in view.
+
+Save keeps your rows in the sidecar. [Overlays](../../ANNOTATIONS.md#overlays) says how to write one
+by hand, with a name for the row and a look for each line.
 
 ## Settings
 

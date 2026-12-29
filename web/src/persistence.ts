@@ -1,8 +1,8 @@
 /**
- * Persistence views' rows, shade and words: the key's, the pointer readout's and the readout's under
- * the plot. A port of the Rust view core's `persistence::rows`, `shade`, `key_words`,
- * `reading_words`, `readout_words`, `PIXELS_AT_MOST` and `fold_ratio`, held with it to
- * testdata/view/persistence.json's `rows`, `shade`, `words`, `readout` and `limits` rows.
+ * Persistence views' rows, shade and words: the key's and the pointer readout's. A port of the Rust
+ * view core's `persistence::rows`, `shade`, `key_words`, `reading_words`, `PIXELS_AT_MOST` and
+ * `fold_ratio`, held with it to testdata/view/persistence.json's `rows`, `shade`, `words` and
+ * `limits` rows.
  */
 
 import type { DeclaredPersistence, PersistenceAnchor } from "./annotations.ts";

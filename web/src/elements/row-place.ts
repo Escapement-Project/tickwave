@@ -1,5 +1,6 @@
 // Where a row stands among the others, and the entries of its sheet that say otherwise.
 
+import type { MenuItem } from "./menu.ts";
 import type { Entry } from "./sheet.ts";
 
 export interface RowPlace {
@@ -11,6 +12,9 @@ export interface RowPlace {
   move(by: -1 | 1): void;
   keep(on: boolean): void;
 }
+
+/** What takes a row away, `hide`; null for the only one. */
+export const hides = (hide: (() => void) | null): MenuItem => ({ label: "Hide it", title: "+ Row brings it back", disabled: hide === null, why: "the only row", run: () => hide?.() });
 
 /** `after` is told once one has moved it. */
 export function placeEntries(place: RowPlace | null, after: () => void): readonly Entry[] {

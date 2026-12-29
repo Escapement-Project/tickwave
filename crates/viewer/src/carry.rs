@@ -2,6 +2,7 @@
 //! of the recording Save writes from it, as the Open page carries them (site/carry.ts;
 //! testdata/view/carry.json).
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use escapement_tickwave_egui::Expected;
@@ -79,6 +80,8 @@ pub struct Opens {
     pub window: Option<(Range<i64>, Axis)>,
     /// The errors the reader expects.
     pub expected: Vec<Expected>,
+    /// The decoders hidden, by their ids; None for those the file hides.
+    pub hidden: Option<Vec<String>>,
     /// The persistence views, where they are others than that file has.
     pub laid: Option<Laid>,
 }
@@ -92,10 +95,13 @@ impl Opens {
         if channels.len() == names(header).len() {
             channels.clear();
         }
-        let said: Vec<String> = (opens_text(&channels, window.is_some(), header).into_iter())
+        let hidden = self.hidden.clone().filter(|hidden| !hidden.is_empty());
+        let decoders = hidden.as_ref().map_or(0, Vec::len);
+        let opens = opens_text(&channels, window.is_some(), header, decoders);
+        let said: Vec<String> = (opens.into_iter())
             .chain((!self.expected.is_empty()).then(|| EXPECTED.to_owned()))
             .collect();
-        let op = with_expected(view(channels, window, header), &self.expected);
+        let op = with_expected(view(channels, window, hidden, header), &self.expected);
         (!said.is_empty()).then(|| (op, said.join(" ")))
     }
 
@@ -126,11 +132,15 @@ impl Opens {
             Some(span).filter(|s| *s != (0..header.length)),
         );
         let now = self.in_order(header);
-        if now == stored {
+        let sorted = |ids: &[String]| ids.iter().cloned().collect::<BTreeSet<_>>();
+        let hidden =
+            (self.hidden.clone()).filter(|now| sorted(now) != sorted(&was.hidden_decoders));
+        if now == stored && hidden.is_none() {
             return Ok((hand.to_owned(), None));
         }
+        let decoders = hidden.as_ref().unwrap_or(&was.hidden_decoders).len();
         let ordered = now.0.len() == names(header).len();
-        let said = match opens_text(&now.0, now.1.is_some(), header) {
+        let said = match opens_text(&now.0, now.1.is_some(), header, decoders) {
             Some(said) if ordered => {
                 format!(
                     "{}, with the rows in this order.",
@@ -141,7 +151,8 @@ impl Opens {
             None if ordered => "It opens with the rows in this order.".to_owned(),
             None => "It opens on all of it.".to_owned(),
         };
-        let hand = edit::edit(hand, &view(now.0, now.1, header)).map_err(|e| e.to_string())?;
+        let op = view(now.0, now.1, hidden, header);
+        let hand = edit::edit(hand, &op).map_err(|e| e.to_string())?;
         Ok((hand, Some(said)))
     }
 
@@ -197,6 +208,7 @@ pub fn expecting(hand: &str, expected: &[Expected], header: &Header) -> Result<S
         end: time(was.end),
         expected: None,
         expected_kinds: None,
+        hidden_decoders: None,
     };
     edit::edit(hand, &with_expected(op, expected)).map_err(|e| e.to_string())
 }
@@ -209,8 +221,14 @@ fn names(header: &Header) -> Vec<String> {
 }
 
 /// The edit storing that the recording `header` describes opens with `channels`, every one where
-/// there are none, on `window`, or on all of it.
-fn view(channels: Vec<String>, window: Option<Range<i64>>, header: &Header) -> Op {
+/// there are none, on `window`, or on all of it, and with the decoders `hidden`, as the file has
+/// them where that isn't given.
+fn view(
+    channels: Vec<String>,
+    window: Option<Range<i64>>,
+    hidden: Option<Vec<String>>,
+    header: &Header,
+) -> Op {
     let time = |t| time_value(t, header.timebase);
     Op::View {
         channels: Some(channels),
@@ -218,6 +236,7 @@ fn view(channels: Vec<String>, window: Option<Range<i64>>, header: &Header) -> O
         end: window.as_ref().map(|w| time(w.end)),
         expected: None,
         expected_kinds: None,
+        hidden_decoders: hidden,
     }
 }
 
@@ -229,19 +248,26 @@ fn window_in(window: &Range<i64>, from: Axis, to: Axis, length: i64) -> Option<R
     (!held.is_empty() && held != (0..length)).then_some(held)
 }
 
-/// What Save says of how the recording opens: on the window, where `window`, and with `hidden` of
-/// its channels hidden; None where it opens as any other.
-fn opens_text(channels: &[String], window: bool, header: &Header) -> Option<String> {
+/// What Save says of how the recording opens: on the window, where `window`, and with how many of its
+/// channels and `decoders` hidden; None where it opens as any other.
+fn opens_text(
+    channels: &[String],
+    window: bool,
+    header: &Header,
+    decoders: usize,
+) -> Option<String> {
     let hidden = match channels.is_empty() {
         true => 0,
         false => names(header).len() - channels.len(),
     };
-    let hidden = (hidden > 0).then(|| {
-        format!(
-            "with {hidden} channel{} hidden",
-            if hidden == 1 { "" } else { "s" }
-        )
-    });
+    let so = |(n, what): (usize, &str)| {
+        (n > 0).then(|| format!("{n} {what}{}", if n == 1 { "" } else { "s" }))
+    };
+    let hidden: Vec<String> = [(hidden, "channel"), (decoders, "decoder")]
+        .into_iter()
+        .filter_map(so)
+        .collect();
+    let hidden = (!hidden.is_empty()).then(|| format!("with {} hidden", hidden.join(" and ")));
     let how = match (window, hidden) {
         (true, Some(hidden)) => format!("on the window shown, {hidden}"),
         (true, None) => "on the window shown".into(),
@@ -460,7 +486,7 @@ pub fn carried_text(c: &Carried, what: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -546,36 +572,13 @@ mod tests {
     /// saved recording's time and among its channels, and what Save says.
     #[test]
     fn a_recording_opens_as_the_page_has_it_open() {
-        let bytes = include_bytes!("../../../web/fixtures/identify-swd.tickwave").to_vec();
-        let real = crate::annotation_bundle::footer(&bytes).unwrap().header;
         let table = table();
         let rows = table["opens"].as_array().unwrap();
         assert!(rows.len() >= 8, "{} rows", rows.len());
         for row in rows {
             let name = row["name"].as_str().unwrap();
-            let to = axis(&row["to"]);
-            let mut header = real.clone();
-            header.timebase = to.timebase;
-            header.length = row["to"]["length"].as_i64().unwrap();
-            header.sources[0].origin = to.origin;
-            header.sources[0].begin_s = Some(to.begin_s);
-            header.channels = (row["holds"].as_array().unwrap().iter())
-                .map(|name| {
-                    let mut channel = real.channels[0].clone();
-                    channel.name = name.as_str().unwrap().into();
-                    channel
-                })
-                .collect();
-            let opens = Opens {
-                channels: serde_json::from_value(row["shown"].clone()).unwrap(),
-                window: (row["window"].as_array()).map(|w| {
-                    (
-                        w[0].as_i64().unwrap()..w[1].as_i64().unwrap(),
-                        axis(&row["from"]),
-                    )
-                }),
-                ..Opens::default()
-            };
+            let header = recording(row);
+            let opens = standing(row, &row["from"]);
             let (op, said) = opens.stored(&header).unzip();
             assert_eq!(said.as_deref(), row["said"].as_str(), "{name}");
             let expected = row["expect"].as_object().map(|e| {
@@ -583,19 +586,95 @@ mod tests {
                     e.get(key)
                         .map(|t| serde_json::from_value(t.clone()).unwrap())
                 };
-                let channels = serde_json::from_value(e["channels"].clone()).unwrap();
-                (Some(channels), time("start"), time("end"))
+                let list = |key: &str| serde_json::from_value(e.get(key)?.clone()).unwrap();
+                let hidden: Option<Vec<String>> = list("hidden_decoders");
+                (list("channels"), time("start"), time("end"), hidden)
             });
             let stored = op.map(|op| match op {
                 Op::View {
                     channels,
                     start,
                     end,
+                    hidden_decoders,
                     ..
-                } => (channels, start, end),
+                } => (channels, start, end, hidden_decoders),
                 op => panic!("{op:?}"),
             });
             assert_eq!(stored, expected, "{name}");
+        }
+    }
+
+    /// The recording that a row of the table is saved as.
+    fn recording(row: &Value) -> Header {
+        let bytes = include_bytes!("../../../web/fixtures/identify-swd.tickwave").to_vec();
+        let mut header = crate::annotation_bundle::footer(&bytes).unwrap().header;
+        let to = axis(&row["to"]);
+        header.timebase = to.timebase;
+        header.length = row["to"]["length"].as_i64().unwrap();
+        header.sources[0].origin = to.origin;
+        header.sources[0].begin_s = Some(to.begin_s);
+        let real = header.channels[0].clone();
+        header.channels = (row["holds"].as_array().unwrap().iter())
+            .map(|name| {
+                let mut channel = real.clone();
+                channel.name = name.as_str().unwrap().into();
+                channel
+            })
+            .collect();
+        header.derived.clear();
+        header
+    }
+
+    /// The view as a row of the table has it as Save starts, its window on the axis `from`.
+    fn standing(row: &Value, from: &Value) -> Opens {
+        let hidden = row.get("hidden_decoders").cloned().unwrap_or(json!([]));
+        let window = row["window"].as_array();
+        Opens {
+            channels: serde_json::from_value(row["shown"].clone()).unwrap(),
+            window: window.map(|w| {
+                let span = w[0].as_i64().unwrap()..w[1].as_i64().unwrap();
+                (span, axis(from))
+            }),
+            hidden: Some(serde_json::from_value(hidden).unwrap()),
+            ..Opens::default()
+        }
+    }
+
+    /// The table's `kept` rows: how the sidecar of a recording has it open once Save has written that
+    /// again, and what Save says; nothing where it says so already.
+    #[test]
+    fn a_sidecar_written_again_has_the_recording_open_as_the_page_does() {
+        let table = table();
+        let rows = table["kept"].as_array().unwrap();
+        assert!(rows.len() >= 14, "{} rows", rows.len());
+        for row in rows {
+            let name = row["name"].as_str().unwrap();
+            let header = recording(row);
+            let id = header.content_id;
+            let hand = format!("format = \"tickwave-annotations/1.4\"\nrecording_id = \"{id}\"\n");
+            let of = |v: &Value| -> String {
+                let fields = v.as_object().into_iter().flatten();
+                let some = fields.filter(|(_, v)| !v.is_null() && **v != json!([]));
+                let lines: String = some.map(|(k, v)| format!("{k} = {v}\n")).collect();
+                format!("{hand}\n[view]\n{lines}")
+            };
+            let stored = of(&row["stored"]);
+            let (kept, said) = standing(row, &row["to"]).kept_in(&stored, &header).unwrap();
+            // One that never shows a channel can't be stored so, and stays as it was.
+            assert_eq!(said.as_deref(), row["said"].as_str(), "{name}");
+            let opens = |hand: &str| {
+                annotations::view(hand, &header)
+                    .unwrap()
+                    .unwrap_or_default()
+            };
+            let mut expected = opens(&match row["expect"].is_null() {
+                true => stored.clone(),
+                false => of(&row["expect"]),
+            });
+            if row["expect"].get("hidden_decoders").is_none() {
+                expected.hidden_decoders = opens(&stored).hidden_decoders;
+            }
+            assert_eq!(opens(&kept), expected, "{name}");
         }
     }
 

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { wasm } from "../scripts/node-wasm.ts";
-import type { DotsAsk, DotsDrawn } from "../src/render/lengths.ts";
+import { lengthsLine, type DotsAsk, type DotsDrawn, type LengthRow } from "../src/render/lengths.ts";
 import { ShapedSource } from "../src/shaped-source.ts";
 import type { Source } from "../src/source.ts";
 import { MemoryBytes } from "../src/wasm/bytes.ts";
@@ -26,6 +26,14 @@ async function pulses(r: Opened, channel: number, start: number, end: number) {
   const { level, ticks } = await r.edges(channel, 0, LENGTH);
   return Array.from(ticks.slice(0, -1), (from, i) => ({ from, to: ticks[i + 1], high: (level + i) % 2 === 0 })).filter((p) => p.from >= start && p.from < end);
 }
+
+test("the marks of a row's scale in one line go from the shortest to the longest, whichever comes first", () => {
+  const row = (...says: string[]) => ({ dots: { marks: says.map((s, i) => ({ says: s, y: 10 + 20 * i })) } }) as unknown as LengthRow;
+  assert.equal(lengthsLine(row("1 ms", "100 µs", "10 µs")), "10 µs to 1 ms");
+  assert.equal(lengthsLine(row("1 ms")), "1 ms");
+  assert.equal(lengthsLine(row()), "");
+  assert.equal(lengthsLine(undefined), "");
+});
 
 test("every pulse of the window has its dot, which the place it's at finds again", async () => {
   const r = await open();

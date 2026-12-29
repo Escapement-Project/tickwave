@@ -1243,6 +1243,24 @@ test("on a phone the key keeps its room, under the dropdown where there is none 
   }
 });
 
+test("the name of a view that is the only one is whole on a phone, on two lines with the key under them", async ({ page }) => {
+  const label = "SWCLK and SWDIO at each SWCLK rise, from half a microsecond before it";
+  const table = `[[persistence]]\nid = "one"\nlabel = "${label}"\nanchor = "SWCLK:rise"\naround = "-500ns..1500ns"\ntraces = [{ channel = "SWCLK" }]\n`;
+  await page.route("**/one.toml", (r) => r.fulfill({ contentType: "text/plain", body: `${readFileSync("fixtures/persistence.annotations.toml", "utf8").split("[[persistence]]")[0]}\n${table}` }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/e2e/pages/view.html?open&src=fixtures/identify-swd.tickwave&annotations=fixtures/one.toml&persistence=one");
+  const view = page.locator("#v");
+  const name = view.locator(".folds b.which");
+  await expect(name).toHaveText(label);
+  const at = () => name.evaluate((b) => { const r = b.getBoundingClientRect(); return { cut: Math.max(b.scrollHeight - b.clientHeight, b.scrollWidth - b.clientWidth), lines: Math.round(r.height / 20), foot: r.bottom, key: b.parentElement!.querySelector(".key")!.getBoundingClientRect().top }; });
+  await expect.poll(async () => (await at()).lines).toBe(2);
+  const { cut, foot, key } = await at();
+  expect(cut).toBeLessThanOrEqual(1);
+  expect(key).toBeGreaterThanOrEqual(foot);
+  await page.setViewportSize({ width: 1000, height: 844 });
+  await expect.poll(async () => (await at()).lines).toBe(1);
+});
+
 test("a view made narrower as a font comes puts the key under what it is of, its rows making room for that once", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));

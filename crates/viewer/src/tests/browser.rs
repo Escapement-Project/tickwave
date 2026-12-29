@@ -84,8 +84,8 @@ fn sidecar() -> String {
     )
 }
 
-/// A recording read by its address opens on the Open page by a link with both addresses, the item
-/// and the window. With a sidecar from this disk, which that page can't read, the link has neither
+/// A recording read by its address opens on the Open page by a link with both addresses, the item,
+/// the window and the cursors. With a sidecar from this disk, which that page can't read, the link has neither
 /// it nor an item of its decoders'.
 #[test]
 fn a_recording_from_an_address_opens_on_the_open_page() {
@@ -100,7 +100,7 @@ fn a_recording_from_an_address_opens_on_the_open_page() {
     let recording = PathBuf::from(server.url("/f/identify-swd.tickwave"));
     let base = server.url("/f/").replace(':', "%3A").replace('/', "%2F");
     let page = "https://escapement-project.github.io/tickwave/open.html";
-    let window = "&window=377100000+377135000";
+    let window = "&window=377100000+377135000&cursors=377105000+377130000";
     let link = |rest: &str| {
         let url = format!("{page}?src={base}identify-swd.tickwave{rest}{window}");
         [egui::OutputCommand::OpenUrl(egui::OpenUrl::new_tab(url))]

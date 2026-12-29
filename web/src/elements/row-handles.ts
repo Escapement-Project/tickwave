@@ -14,13 +14,13 @@ const LEAST_PX = 96;
 const STEP = [4, 16] as const;
 
 export const ROW_HANDLES_CSS = `.row-handle { position: absolute; left: 0; height: 8px; margin-top: -4px; cursor: row-resize; touch-action: none; }
-@media (pointer: coarse) { .row-handle { height: 24px; margin-top: -12px; } }
+/* A finger there reads the trace, or scrolls: the row's sheet gives it a height. */
+@media (pointer: coarse) { .row-handle { pointer-events: none; } }
 .row-handle::after { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; height: 2px; margin-top: -1px;
   border-radius: 1px; background: var(--ink, CanvasText); opacity: 0; }
 /* Past the last row it would have its page scroll. */
 .row-handle.last { margin-top: -8px; }
 .row-handle.last::after { top: 100%; }
-@media (pointer: coarse) { .row-handle.last { margin-top: -24px; } }
 .row-handle:hover::after, .row-handle:focus-visible::after, .row-handle.dragging::after { opacity: 1; }
 `;
 
@@ -67,7 +67,7 @@ export class RowHandles {
     const l = plot.layout;
     const rows = (l?.rows ?? []).map((r, i): Sizable => {
       const [least, most] = LIMITS[r.track.channel.kind];
-      const kept = r.overlay ? ([plot.overlayHeights, r.overlay.index] as const) : ([plot.heights, r.track.index] as const);
+      const kept = r.overlay ? ([plot.overlayHeights, plot.overlayKey(r.overlay.index)] as const) : ([plot.heights, r.track.index] as const);
       return { top: r.top, height: r.height, name: plot.rowName(r), of: r.line?.of, limits: [Math.max(least, plot.rowLeast(i) ?? 0), most], kept };
     });
     const band = plot.list?.band ?? 0;
@@ -157,6 +157,15 @@ export class RowHandles {
       this.#setHeight(row, to);
     });
     return h;
+  }
+
+  /** What makes row `row` of the plot's taller or lower by a step, `by` 1 or -1; null at its end. */
+  sizes(row: number, by: 1 | -1): (() => void) | null {
+    const r = this.#sizable()[row];
+    if (!r) return null;
+    const [min, max] = r.limits;
+    const to = Math.round(Math.max(min, Math.min(max, r.height + by * STEP[1])));
+    return to === Math.round(r.height) ? null : () => this.#setHeight(row, to);
   }
 
   /** Gives row `row` a height, within its limits, or its default for null. */

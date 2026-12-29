@@ -12,9 +12,7 @@ use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard};
 use escapement_tickwave_format::annotations::{self, Annotation, Included};
 #[cfg(feature = "live")]
 use escapement_tickwave_format::decode::LevelRef;
-use escapement_tickwave_format::decode::{
-    self, BlockRef, DecodeError, FIRST_READ, Footer, List, MAX_DECODED,
-};
+use escapement_tickwave_format::decode::{self, BlockRef, DecodeError, Footer, List, MAX_DECODED};
 use escapement_tickwave_format::header::{
     AnalogCoding, ChannelKind as HeaderKind, Exact, MAGIC, PREAMBLE_LEN, Shaping, SourceHeader,
 };
@@ -1734,16 +1732,11 @@ impl Recording {
         if size < PREAMBLE_LEN as u64 || read(&*bytes, 0, MAGIC.len())? != MAGIC {
             return Err(DecodeError::NotTickwave.into());
         }
-        let mut from = size.saturating_sub(FIRST_READ as u64);
-        let footer = loop {
-            let tail = read(&*bytes, from, (size - from) as usize)?;
-            match Footer::parse(&tail, size) {
-                Ok(f) => break f,
-                Err(DecodeError::NeedFrom(at)) if at < from => from = at,
-                Err(DecodeError::Unfinished) => return Err(Error::Unfinished),
-                Err(e) => return Err(e.into()),
-            }
-        };
+        let footer = Footer::read(size, |at, len| Ok(read(&*bytes, at, len as usize)?));
+        let footer = footer.map_err(|e| match e {
+            Error::Decode(DecodeError::Unfinished) => Error::Unfinished,
+            e => e,
+        })?;
         Ok(Self::from_footer(footer, bytes, cache, MAX_DECODED))
     }
 

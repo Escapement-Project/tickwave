@@ -1,9 +1,9 @@
-// What `+ Row` drops down: a list, filtered as the reader types, of the hidden channels and of the
-// decoders and presets, those first that the recording's channels are named for; and under it the
+// What `+ Row` drops down: a list, filtered as the reader types, of what is hidden and of the decoders
+// and presets, those first that the recording's channels are named for; and under it the
 // rows that come from elsewhere: those the page makes, and a decoder from a module.
 
 import type { Analysis } from "../annotations.ts";
-import type { Analyses, Ranked, SettingInfo } from "../decode/protocol.ts";
+import type { Analyses, AnalysisInfo, Ranked, SettingInfo } from "../decode/protocol.ts";
 import { el, keep } from "./dom.ts";
 import { decoderIcon, icon, type IconName } from "./icons.ts";
 import { putEntries, type Entry } from "./sheet.ts";
@@ -22,6 +22,9 @@ export interface AddListHost {
   /** The channels that have no row now, by their recorded names, and giving one its row back. */
   hidden(): readonly string[];
   show(...channels: readonly string[]): void;
+  /** The decoders that have none, and giving one its row back. */
+  hiddenDecoders(): readonly AnalysisInfo[];
+  showDecoder(id: string): void;
   /** The rows the page can add. */
   more(): readonly Entry[];
 }
@@ -35,8 +38,8 @@ export interface Addable {
   readonly hint?: string;
   readonly tables: readonly Analysis[];
   readonly settings: readonly (readonly SettingInfo[])[];
-  /** The hidden channels it brings back, in place of a form. */
-  readonly channels?: readonly string[];
+  /** Brings back what is hidden, in place of a form. */
+  readonly back?: () => void;
 }
 
 /** A choice in the list: what it adds, and the characters of its words the filter matched. */
@@ -59,7 +62,7 @@ export const ADD_LIST_CSS = `
 .decoder-dialog .options { display: grid; align-content: start; flex: 0 1 auto; margin: 0 -8px; max-height: 20em; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .decoder-dialog .options.waiting { height: 20em; }
 .decoder-dialog [role=option] { display: flex; align-items: center; gap: 9px; min-height: 28px; padding: 2px 8px; border-radius: 6px; cursor: pointer; }
-.decoder-dialog [role=option].lit { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+.decoder-dialog [role=option].lit, .decoder-dialog .entries .lit { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .decoder-dialog [role=option] .ic { color: var(--ink-2, GrayText); }
 .decoder-dialog [role=option] .matched { text-decoration: underline; text-underline-offset: .2em; }
 .decoder-dialog [role=option] .aside { margin-left: auto; padding-left: 12px; text-align: right; color: var(--ink-2, GrayText); }
@@ -79,6 +82,8 @@ export class AddList {
   readonly #modules: HTMLInputElement;
   #shown: readonly Shown[] = [];
   #lit = 0;
+  /** The best match among the ways under the list, where nothing in the list is one: Enter takes it. */
+  #way: Entry | null = null;
   #asked = 0;
   /** Settles once the list shows the choices for what is typed. */
   #filtering: Promise<void> = Promise.resolve();
@@ -105,7 +110,7 @@ export class AddList {
   begin(): void {
     this.field.value = "";
     this.#say("");
-    this.#shown = [];
+    [this.#shown, this.#way] = [[], null];
     this.#fill();
     this.#filter();
   }
@@ -119,8 +124,9 @@ export class AddList {
     const names = this.#host.names();
     const none = { tables: [], settings: [] };
     const channels = this.#host.hidden();
-    const hidden = channels.map((c): Addable => ({ id: `channel ${c}`, icon: "wave", label: names.get(c) ?? c, hint: "hidden now", channels: [c], ...none }));
-    if (channels.length > 1) hidden.unshift({ id: "channels", icon: "wave", label: `All ${channels.length} hidden channels`, channels, ...none });
+    const hidden = channels.map((c): Addable => ({ id: `channel ${c}`, icon: "wave", label: names.get(c) ?? c, hint: "hidden now", back: () => this.#host.show(c), ...none }));
+    if (channels.length > 1) hidden.unshift({ id: "channels", icon: "wave", label: `All ${channels.length} hidden channels`, back: () => this.#host.show(...channels), ...none });
+    hidden.push(...this.#host.hiddenDecoders().map((a): Addable => ({ id: `decoder ${a.id}`, icon: decoderIcon(a.decoder, a.reads !== null), label: a.label, hint: "hidden now", back: () => this.#host.showDecoder(a.id), ...none })));
     const offers = (this.#offered?.add ?? []).map((o): Addable => {
       const reads = Object.values(o.tables[0].inputs).some((i) => typeof i !== "string");
       return { id: o.says, icon: o.tables.length > 1 ? "stack" : decoderIcon(o.tables[0].decoder, reads), label: o.says, hint: o.hint ?? undefined, tables: o.tables, settings: o.settings };
@@ -138,14 +144,17 @@ export class AddList {
   async #ask(asked: number, lit?: string): Promise<void> {
     this.#offered = this.#host.analyses();
     const all = this.#addable();
+    const ways = this.#ways().filter((w) => !w.disabled);
+    let way: Entry | undefined;
     let shown: Shown[] = all.map((add) => ({ add, matched: [] }));
     const typed = this.field.value;
     if (typed.trim() !== "") {
-      const ranked = await this.#host.rank(typed, all.map((x) => x.label));
+      const ranked = await this.#host.rank(typed, [...all, ...ways].map((x) => x.label));
       if (asked !== this.#asked) return;
-      shown = ranked.order.map((k, i) => ({ add: all[k], matched: ranked.matched[i] }));
+      shown = ranked.order.flatMap((k, i) => (k < all.length ? [{ add: all[k], matched: ranked.matched[i] }] : []));
+      if (shown.length === 0) way = ways[ranked.order[0] - all.length];
     }
-    this.#shown = shown;
+    [this.#shown, this.#way] = [shown, way ?? null];
     this.#lit = Math.max(0, shown.findIndex((s) => s.add.id === lit));
     this.#fill();
   }
@@ -170,20 +179,27 @@ export class AddList {
       return o;
     };
     const some = this.#shown.length > 0;
-    const none = cannot !== null ? `Decoders: ${cannot}` : some ? null : this.field.value.trim() !== "" ? "Nothing matches" : this.#offered ? "Every row is here" : "…";
+    const none = cannot !== null ? `Decoders: ${cannot}` : some || this.#way ? null : this.field.value.trim() !== "" ? "Nothing matches" : this.#offered ? "Every row is here" : "…";
     this.#options.classList.toggle("waiting", this.#offered === null && cannot === null);
     const choices = this.#shown.map(({ add: { icon, label, hint }, matched }) => [icon, label, hint, matched]);
     // The decoders can come while one of them is held down.
     keep(this.#options, none === null ? choices : [...choices, none], (i) => (i < choices.length ? row(i) : el("div", "none", none!)));
     this.#light(this.#lit);
-    const others: readonly Entry[] = [
+    const ways = this.#ways();
+    putEntries(this.#others, [ways], () => {});
+    for (const [i, b] of this.#others.querySelectorAll("button").entries()) b.classList.toggle("lit", ways[i].label === this.#way?.label);
+  }
+
+  /** The ways to a row that isn't in the list: those the page makes, and a decoder from a module. */
+  #ways(): readonly Entry[] {
+    const cannot = this.#host.cannot();
+    return [
       ...this.#host.more().map((e) => ({ ...e, run: () => {
         this.#shut();
         e.run();
       } })),
       { id: "module", icon: "file", label: "A decoder from a module…", title: "A WASM module of decoders, for this page until it closes", disabled: cannot !== null, why: cannot ?? undefined, run: () => this.#modules.click() },
     ];
-    putEntries(this.#others, [others], () => {});
   }
 
   /** Choice `i` lit, and brought into the list's own sight. */
@@ -205,19 +221,21 @@ export class AddList {
     e.preventDefault();
   }
 
-  /** Takes the choice lit for what is typed, once the filter has answered for it. */
+  /** Takes the choice lit for what is typed, or the way, once the filter has answered for it. */
   async #enter(): Promise<void> {
     const asked = this.#asked;
     await this.#filtering;
-    if (asked === this.#asked) this.#take(this.#lit);
+    if (asked !== this.#asked) return;
+    if (this.#way && this.el.isConnected) this.#way.run();
+    else this.#take(this.#lit);
   }
 
   #take(i: number): void {
     const add = this.#shown[i]?.add;
     if (!add || !this.el.isConnected) return;
-    if (add.channels) {
+    if (add.back) {
       this.#shut();
-      return this.#host.show(...add.channels);
+      return add.back();
     }
     recent.splice(0, recent.length, add.id, ...recent.filter((id) => id !== add.id).slice(0, RECENT_AT_MOST - 1));
     this.#pick(add);

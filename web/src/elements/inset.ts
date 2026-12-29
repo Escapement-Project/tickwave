@@ -86,6 +86,7 @@ canvas { display: block; }
    finger can hit. */
 .open { flex: none; margin: -6px -4px; padding: 6px 4px; color: var(--ink, CanvasText); text-decoration: underline;
   text-underline-offset: .2em; cursor: pointer; white-space: nowrap; }
+@media (pointer: coarse) { .open { position: relative; margin-block: -22px -6px; padding-block: 22px 6px; } }
 .open:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: -2px; border-radius: 4px; }
 .key svg { vertical-align: middle; margin-right: 5px; }
 /* Over the decoded item's track rows, which keep their room in every state: where it stands while
@@ -331,7 +332,7 @@ export class TickwaveInset extends TickwaveElement {
       over: [],
       shades: () => null,
       marks: false,
-      shape: () => ({ head: null, column: 0, over: false, crossed: false }),
+      shape: () => ({ head: null, column: 0, over: false, crossed: false, pressed: false }),
       // The annotation's, where the inset showed one; else the table's rows' own.
       height: () => (this.#annotation && this.#plot.layout ? this.#frame.getBoundingClientRect().height : null),
       given: () => false,

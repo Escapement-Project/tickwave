@@ -38,6 +38,9 @@ export interface RowList {
   readonly column: number;
   /** The height of the line over each row that its name stands in; 0 for names beside the rows. */
   readonly band: number;
+  /** Where a channel's name starts, after its row's grip where it has one, and that of its row of pulse
+   * lengths, after what takes the row away. */
+  readonly names: { readonly channel: number; readonly lengths: number };
   /** How many of the places, from the first, stay in sight as the others scroll. */
   readonly kept: number;
   /** What the reader is moving, by its place (`ListRow.of`), drawn faded. */
@@ -103,7 +106,7 @@ export function placed(list: RowList, top: number, room: number | null, tallest:
 export const GRIP_X = 4;
 export const FOLD_X = 18;
 export const NAME_X = 25;
-const NAME_IN = 45;
+export const NAME_IN = 45;
 const STEP = 9;
 /** Where the tree's lines run, under the grip. */
 const TREE_X = 9;
@@ -117,10 +120,10 @@ const linePx = (height: number): number => LINES.find((px) => height >= 2 * px) 
 const GAP = 8;
 
 /** Where `line`'s name starts. */
-export function nameX(line: ListRow): number {
+export function nameX(line: ListRow, names: RowList["names"]): number {
   const { kind } = line.row;
   const channel = kind === "channel" || (line.depth === null && (kind === "wire" || kind === "lengths"));
-  return (channel ? NAME_X : NAME_IN) + (line.depth ?? 0) * STEP;
+  return (channel ? names[kind === "lengths" ? "lengths" : "channel"] : NAME_IN) + (line.depth ?? 0) * STEP;
 }
 
 /** The middle of the text `line`'s name stands in, down from its top; `keyed` with a key under it. */
@@ -129,10 +132,21 @@ export function nameMiddle(line: ListLine, band: number, keyed: boolean): number
   return line.height / 2 - (keyed ? linePx(line.height) / 2 : 0);
 }
 
+/** The height of a line that one trace of several in a row has its name on. */
+export const TRACE_PX = 20;
+
+/** The middles of `n` such lines in a row `height` high, down from its top. */
+export function linesIn(height: number, n: number): number[] {
+  const px = Math.min(TRACE_PX, height / n);
+  return Array.from({ length: n }, (_, i) => height / 2 + (i - (n - 1) / 2) * px);
+}
+
 /** A part of a row's key: a line as the trace draws it, and what it is, shorter by `name`. */
 export interface KeyPart {
   readonly name: string;
   readonly label?: string;
+  /** Its scale, after its name where the line holds every part's. */
+  readonly says?: string;
   readonly colour: string;
   readonly dash: readonly number[] | null;
   readonly weight: number;
@@ -152,8 +166,10 @@ export interface DrawNames {
   readonly scale: (line: ListLine) => number;
   /** Who drives a wire, or an overlaid row's traces, each with the line it draws in. */
   readonly key: (line: ListLine) => readonly KeyPart[];
-  /** Whether the row names itself: an overlaid row, beside its key. */
+  /** Whether the row's names are drawn elsewhere: a line a trace, beside a row that several share. */
   readonly named: (line: ListLine) => boolean;
+  /** Whether the key is the row's name: several traces', in the line over them. */
+  readonly keyed: (line: ListLine) => boolean;
 }
 
 /** How far right a row's name may go. */
@@ -161,6 +177,10 @@ export function nameEnd(line: ListLine, list: RowList, width: number, scale: num
   const scaled = ["channel", "wire", "lengths"].includes(line.row.kind);
   return (list.band > 0 ? width - 10 : list.column - 8) - (scaled ? scale : 0);
 }
+
+/** How far right its reading goes: over the scale's room, between the values at the row's top and
+ * bottom, or in the line over the row, up to the scale's figures there. */
+export const readingEnd = (line: ListLine, list: RowList, width: number, scale: number): number => nameEnd(line, list, width, list.band > 0 ? scale : 0);
 
 const SWATCH_PX = 14;
 
@@ -186,13 +206,17 @@ export function drawNames(d: DrawNames): ReadonlySet<string> {
     ctx.fillRect(0, Math.round(line.top + line.height) - 1, right, 1);
     if (d.named(line)) continue;
     const key = d.key(line);
+    if (d.keyed(line)) {
+      drawKey(d, key, nameX(line, list.names), line.top + nameMiddle(line, list.band, false) + 4.5, nameEnd(line, list, d.width, 0), false, true);
+      continue;
+    }
     const under = key.length > 0 && list.band === 0 && linePx(line.height) > 0;
     if (under) keyed.add(line.id);
     const base = line.top + nameMiddle(line, list.band, under) + 4.5;
-    const x = nameX(line);
+    const x = nameX(line, list.names);
     const reading = d.readings.get(line.id) ?? 0;
-    // The reading stands over the scale's room, between the values at the row's top and bottom.
-    const end = Math.min(nameEnd(line, list, d.width, d.scale(line)), nameEnd(line, list, d.width, 0) - (reading > 0 ? reading + GAP : 0));
+    const scale = d.scale(line);
+    const end = Math.min(nameEnd(line, list, d.width, scale), readingEnd(line, list, d.width, scale) - (reading > 0 ? reading + GAP : 0));
     ctx.font = nameFont;
     const measure = (s: string) => d.measure(s, nameFont);
     const name = elide(line.name, end - x, measure, 1);
@@ -220,24 +244,39 @@ export function drawNames(d: DrawNames): ReadonlySet<string> {
   return keyed;
 }
 
+/** How a key that is a row's name is set where it has the room. */
+const NAMED = { px: NAME_PX, swatch: 18, gap: 12 } as const;
+/** The size of what a part says after its name, and the room before that. */
+const SAYS = { px: 11, gap: 5 } as const;
+
+/** What such a key takes, `measure` giving a name's width, and `figures` that of what stands after it. */
+export const keyWidth = (key: readonly KeyPart[], measure: (name: string) => number, figures: (says: string) => number): number =>
+  key.reduce((sum, { name, says }) => sum + NAMED.swatch + 3 + measure(name) + (says ? SAYS.gap + figures(says) : 0) + NAMED.gap, -NAMED.gap);
+
 /** `key` from `x` to `end` on the line `y`: in full where that holds it, else by its names, those set
- * closer where they need it, as many as it holds, or with `whole`, all or none. */
-function drawKey({ ctx, palette: p, measure, font: fontOf }: DrawNames, key: readonly KeyPart[], x: number, y: number, end: number, whole: boolean): void {
+ * closer where they need it, as many as it holds, or with `whole`, all or none. `named` sets it as a
+ * row's name where it can. */
+function drawKey({ ctx, palette: p, measure, font: fontOf }: DrawNames, key: readonly KeyPart[], x: number, y: number, end: number, whole: boolean, named = false): void {
   const names = key.map((k) => k.name);
+  const font = (px: number) => fontOf(px, named ? 600 : undefined);
+  const says = key.some((k) => k.says);
   const ways = [
-    { texts: key.map((k) => k.label ?? k.name), px: BESIDE_PX, swatch: SWATCH_PX, gap: GAP },
+    ...(says ? [{ texts: names, ...(named ? NAMED : { px: BESIDE_PX, swatch: SWATCH_PX, gap: GAP }), says }] : []),
+    named ? { texts: names, ...NAMED } : { texts: key.map((k) => k.label ?? k.name), px: BESIDE_PX, swatch: SWATCH_PX, gap: GAP },
     { texts: names, px: BESIDE_PX, swatch: SWATCH_PX, gap: GAP },
     { texts: names, px: 10.5, swatch: 10, gap: 6 },
     { texts: names, px: 9.5, swatch: 8, gap: 5 },
-  ];
-  const wideIn = (way: (typeof ways)[number]) => (text: string) => way.swatch + 3 + measure(text, fontOf(way.px));
-  const fits = ways.find((way) => way.texts.reduce((sum, text) => sum + wideIn(way)(text) + way.gap, x - way.gap) <= end);
+  ].map((way) => ({ says: false, ...way }));
+  const said = (i: number) => key[i].says ?? "";
+  const wideIn = (way: (typeof ways)[number]) => (text: string, i: number) => way.swatch + 3 + measure(text, font(way.px)) + (way.says && said(i) ? SAYS.gap + measure(said(i), fontOf(SAYS.px)) : 0);
+  const fits = ways.find((way) => way.texts.reduce((sum, text, i) => sum + wideIn(way)(text, i) + way.gap, x - way.gap) <= end);
   if (whole && !fits) return;
-  const { texts, px, swatch, gap } = fits ?? ways[1];
-  const wide = wideIn({ texts, px, swatch, gap });
-  ctx.font = fontOf(px);
+  const way = fits ?? ways[1];
+  const { texts, px, swatch, gap } = way;
   for (const [i, { colour, dash, weight }] of key.entries()) {
-    if (x + wide(texts[i]) > end) return;
+    const wide = wideIn(way)(texts[i], i);
+    if (x + wide > end) return;
+    ctx.font = font(px);
     ctx.strokeStyle = colour;
     ctx.lineWidth = weight;
     ctx.setLineDash(dash ? dash.map((d) => d * weight) : []);
@@ -246,9 +285,14 @@ function drawKey({ ctx, palette: p, measure, font: fontOf }: DrawNames, key: rea
     ctx.lineTo(x + swatch, y - 4);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = p.ink2;
+    ctx.fillStyle = named ? p.ink : p.ink2;
     ctx.fillText(texts[i], x + swatch + 3, y);
-    x += wide(texts[i]) + gap;
+    if (way.says && said(i)) {
+      ctx.font = fontOf(SAYS.px);
+      ctx.fillStyle = p.ink2;
+      ctx.fillText(said(i), x + wide - measure(said(i), ctx.font), y);
+    }
+    x += wide + gap;
   }
 }
 

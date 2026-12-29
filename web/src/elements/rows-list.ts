@@ -6,18 +6,22 @@ import { channelsText } from "../attributes.ts";
 import { browserKey } from "../keys.ts";
 import { readAt } from "../prober.ts";
 import { sameKey } from "../render/decoded.ts";
-import { FOLD_X, GRIP_X, nameEnd, nameMiddle, nameX, type ListLine, type RowList } from "../render/listed.ts";
-import type { Plot } from "../render/plot.ts";
+import { FOLD_X, GRIP_X, NAME_X, nameEnd, nameMiddle, nameX, readingEnd, type ListLine, type RowList } from "../render/listed.ts";
+import type { Plot, Row } from "../render/plot.ts";
+import { asksForMenu, placeAt, type Point } from "./menu.ts";
 import type { RecordingInfo } from "../source.ts";
 import type { Analyses, ItemKey } from "../decode/protocol.ts";
 import { DRAG_PX } from "./base.ts";
 import type { Capture } from "./capture.ts";
 import { el, scroller } from "./dom.ts";
+import { byFinger, FINGER_PX } from "./finger.ts";
 import type { KeptHead } from "./kept-head.ts";
 import { icon } from "./icons.ts";
 import type { LengthRows } from "./length-rows.ts";
 import { listOf, type Block, type Listed } from "./listing.ts";
 import type { RowPlace } from "./row-place.ts";
+import type { Sharing } from "./sharing.ts";
+import { TRACE_NAMES_CSS, TraceNames } from "./trace-names.ts";
 
 /** The least height of a row whose edge has room for a range's two ends between its scale's. */
 const TWO_AT = 56;
@@ -44,12 +48,19 @@ export const ROWS_CSS = `.row-name { position: absolute; left: 0; width: 100%; h
   overflow: hidden; text-overflow: ellipsis; pointer-events: none; contain: strict; }
 .row-name > .row-reading.two { height: 32px; margin-top: -16px; line-height: 16px; white-space: pre; }
 .row-name > button:focus-visible { outline-offset: -2px; }
+/* A finger's: what a grip does the row's sheet does. In the line over a row each comes down over the
+   row's own trace. */
 @media (pointer: coarse) {
-  .row-name > .row-grip { width: 18px; left: 0; padding: 4.5px 4px; }
-  .row-name > .row-out { height: 36px; margin-top: -18px; }
+  .row-name > .row-grip { display: none; }
+  .row-name > button:is(.name, .fold, .row-out) { min-width: ${FINGER_PX}px; height: ${FINGER_PX}px; margin-top: ${-FINGER_PX / 2}px; }
+  .row-name > button.name { height: var(--high, ${FINGER_PX}px); margin-top: calc(var(--high, ${FINGER_PX}px) / -2); }
 }
 @media print { .row-name { display: none; } }
-`;
+/* The row that one being dragged joins where it's let go. */
+.joining { position: absolute; left: 0; right: 0; box-sizing: border-box; border: 2px dashed var(--ink, CanvasText); border-radius: 4px; pointer-events: none; }
+${TRACE_NAMES_CSS}`;
+
+export const foldWords = (open: boolean) => (open ? "Fold into one row" : "Show its wires and rows");
 
 /** What the rows ask of their view. */
 export interface RowsHost {
@@ -74,8 +85,15 @@ export interface RowsHost {
   ordered(channel: number): void;
   /** Drops down what sets up analysis `k`, or the channel, at `opener`, the name in its row. */
   edit(row: { readonly analysis: number } | { readonly channel: number }, opener: () => HTMLElement): void;
+  /** Opens the menu of such a row at a place on screen, `back` giving the focus back; false where it has
+   * none. */
+  menu(row: { readonly analysis: number } | { readonly channel: number }, at: Point, back: () => void): boolean;
+  /** The decoders without a row, by their ids. */
+  hidden(): ReadonlySet<string>;
   /** The rows of how long each pulse lasts. */
   lengths(): LengthRows;
+  /** Which analog channels share a row. */
+  readonly sharing: Sharing;
   /** What stays in sight over the rows. */
   readonly head: KeptHead;
   /** The mouse or pen over the plot, in its coordinates. */
@@ -94,6 +112,8 @@ interface Cell {
   readonly button: HTMLButtonElement;
   readonly name: HTMLElement;
   readonly reading: HTMLElement;
+  /** In place of the name, where several traces share the row. */
+  readonly traces: TraceNames;
   line: ListLine;
 }
 
@@ -107,6 +127,10 @@ export class RowsList {
   /** The channels whose rows the reader keeps at the top, by name. */
   #kept: ReadonlySet<string> = new Set();
   #cited: { readonly analysis: string; readonly lane: number; all: boolean } | null = null;
+  /** What was selected, cited or asked for last, whose row a citation brings into sight. */
+  #brought: { readonly analysis: string; readonly lane: number } | { readonly channel: number } | null = null;
+  /** Around the row that the one being moved would join. */
+  readonly #joining = el("div", "joining");
   /** The row the reader is moving: the first channel it holds, and the order it would leave. */
   #moving: { readonly channel: number; order: readonly string[] } | null = null;
 
@@ -120,6 +144,7 @@ export class RowsList {
     this.#order = null;
     this.#kept = new Set();
     this.#cited = null;
+    this.#brought = null;
     this.#moving = null;
   }
 
@@ -167,8 +192,8 @@ export class RowsList {
     this.#order = null;
   }
 
-  /** The rows for a plot `width` wide in a view of `view`, before it lays them out. */
-  list(width: number, view: number): RowList | null {
+  /** The rows for a view `width` wide, before it lays them out. */
+  list(width: number): RowList | null {
     const info = this.#host.info();
     if (!info) return null;
     const { plot } = this.#host;
@@ -184,11 +209,13 @@ export class RowsList {
       lengths: this.#host.lengths().channels,
       shut: this.#host.capture()?.shut ?? new Set(),
       open: this.#open,
+      hidden: this.#host.hidden(),
       cited: this.#cited,
       wires: this.#host.article() || own != null,
       given: own?.wider ?? null,
+      grips: this.#host.shaping() || !(this.#host.article() || byFinger()),
+      finger: byFinger(),
       width,
-      view,
     });
     this.#listed = listed;
     const moving = this.#moving ? this.#blockOf(this.#moving.channel) : -1;
@@ -203,17 +230,19 @@ export class RowsList {
     this.#bring(id, lane);
   }
 
-  /** The page shows something other than an item: no rows are left out for one. */
-  uncite(): void {
+  /** The page shows a note on `channel`, below 0 where it is on none, and not an item: no rows are left
+   * out for one. */
+  uncite(channel: number): void {
+    this.#brought = channel < 0 ? null : { channel };
     if (!this.#cited) return;
     this.#cited = null;
     this.#host.layout();
   }
 
   /** Has analysis `id`'s row at `lane` shown, where it isn't: an item there was selected. In place of
-   * a cited item's, where the rest is left out for that. */
+   * a cited item's, where the rest is left out for that. One that is hidden stays so. */
   reach(id: string, lane: number): void {
-    if (!this.#host.plot.layout || !this.#host.analyses()?.analyses.some((a) => a.id === id)) return;
+    if (!this.#host.plot.layout || this.#host.hidden().has(id) || !this.#host.analyses()?.analyses.some((a) => a.id === id)) return;
     if (!this.#lineOf(id, lane)) {
       if (this.#cited && !this.#cited.all) this.#cited = { analysis: id, lane, all: false };
       else this.#open.add(id);
@@ -241,31 +270,48 @@ export class RowsList {
   }
 
   #bring(id: string, lane: number): void {
-    const line = this.#lineOf(id, lane);
-    if (line) this.#scrollTo(line);
+    this.#brought = { analysis: id, lane };
+    this.bringAgain();
   }
 
   /** Scrolls to the row `channel` is drawn in, an overlay's among them; to the first of a decoder
    * that reads it, where it is folded away under one. */
   bringChannel(channel: number): void {
-    const l = this.#host.plot.layout;
-    const own = l?.rows.find((r) => r.track.index === channel || r.overlay?.traces.some((t) => t.track.index === channel));
-    const name = this.#host.info()?.channels[channel].name;
-    const analyses = this.#host.analyses()?.analyses ?? [];
-    const row = own ?? l?.lines.find(({ row }) => "analysis" in row && analyses[row.analysis]?.inputs.some(([, on]) => on === name));
-    if (row) this.#scrollTo(row);
+    this.#brought = { channel };
+    this.bringAgain();
   }
 
-  /** Scrolls the rows, not the page, as far as shows the middle of `line`. */
-  #scrollTo(line: { readonly top: number; readonly height: number }): void {
+  /** Its row, or undefined where that isn't shown. */
+  get brought(): ListLine | undefined {
+    const b = this.#brought;
+    return !b ? undefined : "channel" in b ? this.#lineWith(b.channel) : this.#lineOf(b.analysis, b.lane);
+  }
+
+  /** Scrolls to it, once more where what stands under the rows took of their room since. */
+  bringAgain(): void {
+    const line = this.brought;
+    if (line) this.#scrollTo(line);
+  }
+
+  #lineWith(channel: number): ListLine | undefined {
+    const l = this.#host.plot.layout;
+    const own = l?.rows.find((r) => r.track.index === channel || r.overlay?.traces.some((t) => t.track.index === channel))?.line;
+    const name = this.#host.info()?.channels[channel].name;
+    const analyses = this.#host.analyses()?.analyses ?? [];
+    return own ?? l?.lines.find(({ row }) => "analysis" in row && analyses[row.analysis]?.inputs.some(([, on]) => on === name));
+  }
+
+  /** Scrolls the rows, not the page, as far as shows the middle of `line`; all of it in an article, and
+   * where its name stands over it, as half would be the name alone. */
+  #scrollTo(line: ListLine): void {
     const box = this.#host.plotBox.parentElement!;
     const { head } = this.#host;
     // One that is kept in sight is there.
     if (line.top < head.foot) return;
     const [top, bottom] = [line.top - head.foot, line.top + line.height - box.clientHeight];
-    const middle = line.height / 2;
+    const middle = this.#host.article() || (this.#host.plot.list?.band ?? 0) > 0 ? 0 : line.height / 2;
     if (box.scrollTop > top + middle) box.scrollTop = top;
-    else if (box.scrollTop < bottom - middle) box.scrollTop = bottom;
+    else if (box.scrollTop < Math.min(top, bottom - middle)) box.scrollTop = Math.min(top, bottom);
   }
 
   // Order ----------------------------------------------------------------------------------------
@@ -314,7 +360,10 @@ export class RowsList {
     const order = blocks.filter((_, i) => i !== from);
     order.splice(at, 0, blocks[from]);
     const { channels } = this.#host.info()!;
-    return order.flatMap((b) => b.channels.map((c) => channels[c].name));
+    // Those that share its row go with a channel.
+    const { overlays } = this.#host.plot;
+    const beside = (c: number) => overlays.find((o) => o.traces.some((t) => t.channel === c))?.traces.map((t) => t.channel) ?? [];
+    return [...new Set(order.flatMap((b) => b.channels.flatMap((c) => [c, ...beside(c)])))].map((c) => channels[c].name);
   }
 
   #mates(a: Block, b: Block): boolean {
@@ -379,11 +428,13 @@ export class RowsList {
     const l = plot.layout;
     const list = plot.list;
     if (!l || !list) return;
+    const rowOf = new Map(l.rows.map((r) => [r.line?.id, r]));
     const cells = l.lines.map((line, i) => {
       let cell = this.#cells.get(line.id);
       if (!cell) this.#cells.set(line.id, (cell = this.#cell(line)));
       cell.line = line;
       this.#fill(cell, l.lines[i - 1]?.of !== line.of, list, l.width);
+      this.#share(cell, rowOf.get(line.id));
       return cell;
     });
     for (const [id, { box }] of this.#cells) {
@@ -413,7 +464,7 @@ export class RowsList {
     const { row } = line;
     if (out && row.kind === "lengths") {
       const of = this.#host.plot.shownName(this.#host.info()!.channels[row.of]);
-      out.style.left = `${nameX(line) - 20}px`;
+      out.style.left = byFinger() ? "0" : `${nameX(line, list.names) - 20}px`;
       out.setAttribute("aria-label", `Take away the row of how long ${of}'s pulses last`);
     }
     const part = row.kind === "decoder" ? "row-name track-name" : "row-name";
@@ -437,14 +488,15 @@ export class RowsList {
       grip.setAttribute("aria-label", `Move ${line.name}`);
       grip.title = "Drag to move the row, or press ↑ or ↓";
     }
-    const x = nameX(line);
+    const x = nameX(line, list.names);
     fold.hidden = !line.folds;
-    fold.style.left = `${x - (line.depth === null || row.kind === "more" ? FOLD_X + 9 : 20)}px`;
+    const away = byFinger() ? FINGER_PX + 4 : line.depth === null || row.kind === "more" ? FOLD_X + 9 : 20;
+    fold.style.left = `${x - away}px`;
     const open = row.kind === "more" ? row.analyses.length === 0 : "analysis" in row && this.#open.has(this.#host.analyses()!.analyses[row.analysis].id);
     fold.setAttribute("aria-expanded", String(open));
     const what = row.kind === "more" ? "Every row" : `The rows of ${line.name}`;
     fold.setAttribute("aria-label", what);
-    fold.title = open ? "Fold into one row" : row.kind === "more" ? "Show them all" : "Show its wires and rows";
+    fold.title = row.kind === "more" && !open ? "Show them all" : foldWords(open);
     const end = nameEnd(line, list, width, 0);
     const article = this.#host.article();
     const sets = !article && (row.kind === "decoder" || (own && this.#host.capture()?.own == null));
@@ -454,14 +506,33 @@ export class RowsList {
     const over = names ? button : name;
     // Only as wide as its words: a finger on the trace under one would press it, and its ring would
     // cross what the row reads.
-    const wide = names || list.band > 0 ? Math.min(end - x, this.#host.plot.nameWidth(line.name) + 8) : end - x;
+    const wide = names || list.band > 0 ? Math.min(end - x, this.#host.plot.lineWidth(line) + 8) : end - x;
     Object.assign(over.style, { left: `${x - 4}px`, width: `${Math.max(0, wide)}px` });
     const whole = line.beside ? `${line.name}, ${line.beside}` : line.name;
     if (!out) over.title = row.kind === "decoder" ? `${whole}${article ? "" : ": its ports and settings"}${this.#recorded(row.analysis)}` : sets ? `${whole}: its scale and place` : whole;
     if (names) button.setAttribute("aria-label", line.name);
     if (sets) button.setAttribute("aria-haspopup", "dialog");
     else button.removeAttribute("aria-haspopup");
-    reading.style.right = `${width - end}px`;
+    reading.style.right = `${width - readingEnd(line, list, width, this.#scaled(line))}px`;
+  }
+
+  /** The names of the traces that share `cell`'s row, in place of its own but for a label it has. */
+  #share({ button, name, traces }: Cell, r: Row | undefined): void {
+    traces.place(r);
+    const { plot } = this.#host;
+    const lines = r && plot.traceLines(r);
+    for (const e of [button, name]) e.style.top = lines?.label == null ? "" : `${lines.label - r!.height / 2}px`;
+    if (byFinger()) {
+      button.style.setProperty("--high", lines ? `${r.height}px` : "");
+      if (!lines || button.hidden) return;
+      const { from, to } = plot.traceNames(r);
+      const widest = Math.max(...r.overlay!.traces.map((t) => plot.nameWidth(plot.shownName(t.track.channel))));
+      Object.assign(button.style, { top: "", width: `${Math.max(parseFloat(button.style.width), Math.min(to, from + widest) + 8 - NAME_X)}px` });
+      return;
+    }
+    if (lines?.label !== null) return;
+    [button.hidden, name.hidden, name.title] = [true, false, button.title];
+    name.style.width = "0";
   }
 
   #cell(line: ListLine): Cell {
@@ -492,12 +563,14 @@ export class RowsList {
         this.#host.plotBox.focus({ preventScroll: true });
       });
     }
-    box.append(...(grip ?? out ? [(grip ?? out)!] : []), fold, button, name, reading);
-    const cell: Cell = { box, grip, out, fold, button, name, reading, line };
+    const traces = new TraceNames(this.#host);
+    box.append(...(grip ?? out ? [(grip ?? out)!] : []), fold, button, name, reading, traces.el);
+    const cell: Cell = { box, grip, out, fold, button, name, reading, traces, line };
     const { plotBox } = this.#host;
-    // The plot's own handlers pan, measure and zoom: none of that on a row's controls.
+    // The plot's own handlers pan, measure and zoom: none of that on a row's controls, but for a finger
+    // that goes on from one.
     for (const b of box.querySelectorAll("button")) {
-      b.addEventListener("pointerdown", (e) => e.stopPropagation());
+      b.addEventListener("pointerdown", (e) => (b === grip || e.pointerType !== "touch") && e.stopPropagation());
       b.addEventListener("dblclick", (e) => e.stopPropagation());
     }
     // Taken here, so that a page's own handlers see the key as one a control acted on.
@@ -509,13 +582,31 @@ export class RowsList {
       });
     }
     fold.addEventListener("click", () => this.#fold(cell.line));
+    const opener = () => this.#cells.get(cell.line.id)?.button ?? plotBox;
+    asksForMenu(button, (at) => {
+      const { row } = cell.line;
+      return row.kind !== "more" && ("analysis" in row || "channel" in row) && this.#host.menu(row, at ?? placeAt(button), () => opener().focus({ preventScroll: true }));
+    });
     button.addEventListener("click", () => {
       const { row } = cell.line;
       if (row.kind === "more") this.#fold(cell.line);
-      else if ("analysis" in row || "channel" in row) this.#host.edit(row, () => this.#cells.get(cell.line.id)?.button ?? plotBox);
+      else if ("analysis" in row || "channel" in row) this.#host.edit(row, opener);
     });
     if (grip) this.#drags(cell, grip);
     return cell;
+  }
+
+  /** The name of analysis `k`'s row, which its sheet drops down at. */
+  nameOf(k: number): HTMLElement {
+    const at = (cell: Cell) => cell.line.row.kind === "decoder" && cell.line.row.analysis === k;
+    return [...this.#cells.values()].find(at)?.button ?? this.#host.plotBox;
+  }
+
+  /** Whether analysis `k` shows its wires and rows, and what turns that; null where it has one row alone. */
+  foldOf(k: number): { readonly open: boolean; turn(): void } | null {
+    const line = this.#host.plot.layout?.lines.find((l) => l.row.kind === "decoder" && l.row.analysis === k);
+    if (!line?.folds) return null;
+    return { open: this.#open.has(this.#host.analyses()!.analyses[k].id), turn: () => this.#fold(line) };
   }
 
   /** Opens or shuts what `line` stands for. Its row stays where it is on screen, and where that is
@@ -548,19 +639,21 @@ export class RowsList {
   }
 
   /** `cell`'s grip: a drag up or down shows what it moves, faded, at the place it would land, the
-   * rows between sliding aside; let go, it stays there. Escape puts it back. */
+   * rows between sliding aside; let go, it stays there. Over the middle of another analog row, that one
+   * is marked, and the two share a row once it's let go. Escape puts it back. */
   #drags(cell: Cell, grip: HTMLButtonElement): void {
     const { plotBox } = this.#host;
-    let drag: { readonly pointer: number; readonly y: number; readonly channel: number; moved: boolean } | null = null;
+    let drag: { readonly pointer: number; readonly y: number; readonly channel: number; moved: boolean; onto: Row | null } | null = null;
     const channel = () => this.#listed!.blocks[cell.line.of].channels[0];
     const stop = () => {
       drag = null;
       grip.classList.remove("dragging");
       this.#moving = null;
+      this.#joining.remove();
     };
     grip.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || !this.#movable(cell.line.of)) return;
-      drag = { pointer: e.pointerId, y: e.clientY, channel: channel(), moved: false };
+      drag = { pointer: e.pointerId, y: e.clientY, channel: channel(), moved: false, onto: null };
       grip.setPointerCapture(e.pointerId);
       // Escape reaches the grip only with the focus, which Safari doesn't give a pressed button.
       grip.focus({ preventScroll: true });
@@ -576,8 +669,11 @@ export class RowsList {
       const names = this.#host.info()!.channels;
       const from = this.#blockOf(drag.channel);
       const { head } = this.#host;
-      const y = e.clientY - plotBox.getBoundingClientRect().top;
-      const order = this.#moved(from, this.#placeAt(from, head.holds(from) ? y - head.at : y));
+      const under = e.clientY - plotBox.getBoundingClientRect().top;
+      const y = head.holds(from) ? under - head.at : under;
+      drag.onto = this.#host.sharing.under(from, y, (of) => head.holds(of));
+      this.#join(drag.onto);
+      const order = drag.onto ? null : this.#moved(from, this.#placeAt(from, y));
       if (drag.moved && !order) return;
       drag.moved = true;
       this.#moving = { channel: drag.channel, order: order ?? this.#listed!.blocks.flatMap((b) => b.channels.map((c) => names[c].name)) };
@@ -585,11 +681,14 @@ export class RowsList {
     });
     const end = (e: PointerEvent) => {
       if (drag?.pointer !== e.pointerId) return;
-      const { moved, channel } = drag;
+      const { moved, channel, onto } = drag;
       const order = this.#moving?.order;
       stop();
       if (!moved) return;
-      if (e.type === "pointerup" && order) this.#take(order, channel);
+      if (e.type === "pointerup" && onto) {
+        this.#host.layout();
+        this.#host.sharing.share(channel, onto.track.index);
+      } else if (e.type === "pointerup" && order) this.#take(order, channel);
       else this.#host.layout();
     };
     grip.addEventListener("pointerup", end);
@@ -604,6 +703,15 @@ export class RowsList {
       else return;
       e.preventDefault();
     });
+  }
+
+  /** Marks row `r` as the one that what is dragged would join; null marks none. */
+  #join(r: Row | null): void {
+    if (!r) return this.#joining.remove();
+    const { head, plotBox } = this.#host;
+    const into = head.holds(r.line!.of) ? head.rows : plotBox;
+    if (this.#joining.parentNode !== into) into.append(this.#joining);
+    Object.assign(this.#joining.style, { top: `${r.line!.top}px`, height: `${r.line!.height}px` });
   }
 
   /** The controls where the frame drew their rows, on their way to their places. */
@@ -652,7 +760,7 @@ export class RowsList {
       // What it takes only grows while there is one, so a figure's row moves nothing as it changes.
       const had = tick === null ? 0 : (plot.readings.get(line.id) ?? 0);
       const named = line.row.kind !== "channel" && line.row.kind !== "wire";
-      const across = nameEnd(line, list, l.width, 0) - nameX(line);
+      const across = readingEnd(line, list, l.width, this.#scaled(line)) - nameX(line, list.names);
       const room = named ? across - 8 - Math.min(plot.nameWidth(line.name), across / 2) : across;
       const width = said === null ? had : Math.max(had, Math.min(room, this.#wide(said === "low" ? "high" : said)));
       // The name is drawn cut short of the reading, and its button with it.
@@ -665,6 +773,12 @@ export class RowsList {
     if (taken.size === plot.readings.size && [...taken].every(([id, w]) => plot.readings.get(id) === w)) return;
     plot.readings = taken;
     plot.mark();
+  }
+
+  /** The room its scale's figures have in the line over `line`'s row. */
+  #scaled(line: ListLine): number {
+    const { plot } = this.#host;
+    return (plot.list?.band ?? 0) > 0 ? plot.scaled(line) : 0;
   }
 
   /** The widths readings take, by their text with every digit a 0: figures are tabular. */

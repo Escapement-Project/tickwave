@@ -238,6 +238,7 @@ impl Capture {
                 .collect(),
             window,
             expected: self.decoding.expected().to_vec(),
+            hidden: None,
             laid: self.laid(),
         }
     }

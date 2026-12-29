@@ -5,7 +5,8 @@ import type { Channel } from "../source.ts";
 import { formatCount, formatValue } from "../readouts.ts";
 import { el } from "./dom.ts";
 import { Pictures, type Pictured } from "./pictures.ts";
-import { placeEntries, type RowPlace } from "./row-place.ts";
+import { hides, placeEntries, type RowPlace } from "./row-place.ts";
+import type { Shares } from "./sharing.ts";
 import { Sheet, putEntries } from "./sheet.ts";
 
 /** A row of the plot, which an overlay's channels share. */
@@ -19,6 +20,10 @@ export interface ChannelRow {
   /** Its row of how long each pulse lasts; null for one that can have none. */
   readonly lengths: { readonly on: boolean; show(on: boolean): void } | null;
   readonly place: RowPlace | null;
+  /** What makes it taller or shorter, null at its end; null for one whose edge the pointer drags. */
+  readonly size: { readonly taller: (() => void) | null; readonly shorter: (() => void) | null } | null;
+  /** What it can share a row with, and what can be taken out of its. */
+  readonly shares: readonly Shares[];
   /** What lays every rise of it over the others; null for a row of values. */
   readonly lay: { readonly label: string; run(): void } | null;
   /** Null for the last row. */
@@ -38,9 +43,6 @@ export interface ChannelFormHost {
   whole(): readonly [number, number];
   fail(e: unknown): void;
 }
-
-/** Why the last row can't be hidden. */
-export const ONLY_ROW = "the only row";
 
 /** What takes out a channel worked out from others. */
 export const TAKE_OUT = { label: "Take it out", title: "It's worked out from other channels, which stay as they are" } as const;
@@ -133,6 +135,14 @@ export class ChannelForm {
         row.fit(!row.zoomed);
         again();
       } }],
+      row.size === null ? [] : (["taller", "shorter"] as const).map((way) => ({ id: `row-${way}`, icon: way, label: way === "taller" ? "Taller" : "Shorter", disabled: row.size![way] === null, run: () => {
+        row.size![way]!();
+        again();
+      } })),
+      row.shares.map(({ icon, label, run }, i) => ({ id: `row-share-${i}`, icon, label, run: () => {
+        this.#sheet.shut(true);
+        run();
+      } })),
       row.lengths === null ? [] : [{ id: "row-lengths", icon: "lengths", label: lengthsWords(row.lengths.on), run: () => {
         row.lengths!.show(!row.lengths!.on);
         again();
@@ -143,10 +153,10 @@ export class ChannelForm {
       } }],
       [
         ...placeEntries(row.place, again),
-        { id: "row-hide", icon: "hide", label: "Hide it", title: "+ Row brings it back", disabled: row.hide === null, why: ONLY_ROW, run: () => {
+        { id: "row-hide", icon: "hide", ...hides(row.hide && (() => {
           this.#sheet.shut(true);
           row.hide!();
-        } },
+        })) },
         ...(row.remove ? [{ id: "row-out", icon: "bin", ...TAKE_OUT, run: () => {
           this.#sheet.shut(true);
           row.remove!();

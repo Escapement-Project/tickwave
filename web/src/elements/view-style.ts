@@ -9,6 +9,7 @@ import { DIALOG_CSS } from "./dialog.ts";
 import { DECODING_CSS } from "./decoding.ts";
 import { ENDS_CSS } from "./trim-ends.ts";
 import { FILE_FORM_CSS } from "./file-form.ts";
+import { FINGER_CSS } from "./finger.ts";
 import { FOLDS_CSS } from "./folds.ts";
 import { KEYS_CSS } from "./keys-list.ts";
 import { LAY_OFFER_CSS } from "./lay-offer.ts";
@@ -49,10 +50,12 @@ ${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; m
 .scroll.capped { overflow: hidden auto; min-height: 140px; scrollbar-width: thin; scroll-padding-top: var(--strip, 0px); }
 /* How many rows lie under what is in sight, over the foot of them. */
 .further { position: relative; flex: none; height: 0; z-index: 2; }
+/* It stands over a row's figures, which a finger holds on to read. */
+.further.read { visibility: hidden; }
 .further button { position: absolute; right: 10px; bottom: 8px; min-height: 28px; padding: 0 12px; border: 1px solid var(--rule, GrayText); border-radius: 14px;
   background: var(--raised, Canvas); color: var(--ink, CanvasText); font: inherit; font-size: 13px; cursor: pointer; }
 .further button:hover { background: linear-gradient(var(--wash, transparent) 0 0) var(--raised, Canvas); }
-.plot { position: relative; flex: 1 0 auto; touch-action: pan-y; cursor: crosshair; }
+.plot { position: relative; flex: 1 0 auto; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: crosshair; }
 .plot.persisting { flex-shrink: 1; min-height: 0; }
 ${KEPT_CSS}.plot:focus-visible { outline-offset: -2px; border-radius: 4px; }
 .plot.panning { cursor: grabbing; }
@@ -91,12 +94,15 @@ canvas { display: block; }
 }
 ${readingCss(".reading")}
 .reading { z-index: 3; }
+/* Over a finger it stands over whatever is there, the plot's own box or not. */
+.reading.held { position: fixed; }
 ${ROWS_CSS}.reading .more { color: var(--ink-2, GrayText); }
 .reading.noted > div { white-space: pre-line; overflow-wrap: anywhere; max-width: 44ch; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
 ${SCALE_CSS}
 /* Over the names, which reach under it. */
 .scale { left: auto; z-index: 1; }
-.scale.fitted { pointer-events: none; }
+.scale.fitted, .scale.bare { pointer-events: none; }
+.scale.line { touch-action: pan-y; cursor: pointer; }
 ${DECODING_CSS}/* The Annotations button's list, over the page under the button, so it moves nothing. */
 .files { position: absolute; z-index: 3; top: calc(100% + 4px); right: 0; display: grid; width: max-content;
   max-width: min(32em, 90vw); padding: 4px; box-sizing: border-box; background: var(--raised, Canvas);
@@ -108,7 +114,7 @@ ${DECODING_CSS}/* The Annotations button's list, over the page under the button,
 .files .note { margin: 4px 8px; font-size: 12px; color: var(--ink-2, GrayText); }
 ${MENU_CSS}
 ${OVER_CSS}${UNDER_CSS}${FOLDS_CSS}
-${PERSISTENCE_CSS}`;
+${PERSISTENCE_CSS}${FINGER_CSS}`;
 
 /** What the full tools add. */
 export const TOOLS_CSS = `
@@ -116,6 +122,7 @@ export const TOOLS_CSS = `
 .add-row { flex: none; align-self: start; display: flex; align-items: center; gap: 6px; box-sizing: border-box; height: ${ADD_ROW - 8}px; margin: 4px 0 4px 12px; padding: 0 10px 0 7px;
   border: 1px solid var(--rule, GrayText); border-radius: 6px; background: none; color: var(--ink, CanvasText); font: inherit; font-size: 13px; cursor: pointer; }
 .add-row:hover { background: var(--wash, transparent); }
+@media (pointer: coarse) { .add-row { margin-block: 0; } }
 @media print { .add-row { display: none; } }
 ${LAYS_LINE_CSS}${LAYS_ROWS_CSS}${LAY_OFFER_CSS}${ROW_HANDLES_CSS}.grip { position: absolute; left: 4px; width: ${GRIP_PX}px; cursor: grab; touch-action: none; border-radius: 4px; }
 /* Three dots a row, in the middle of it, so each row's grip stands apart from the next. */

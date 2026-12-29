@@ -2,6 +2,7 @@
 // the worker and Node's host (scripts/node-convert.ts) both send.
 
 import type { Analysis } from "../annotations.ts";
+import type { OverlayEdit } from "../one-row.ts";
 
 export type SourceKind = "saleae" | "sigrok" | "vcd" | "csv";
 
@@ -179,6 +180,7 @@ export interface Fields {
   text?: string;
   paint?: string;
   measure?: { channel: string; what: string };
+  values?: Readonly<Record<string, string>>;
   ref?: string;
 }
 
@@ -200,7 +202,10 @@ export type Edit =
    * listed, those the file has where not given. */
   | ({ op: "view" } & ViewTable)
   /** The file's `[[persistence]]` tables become these, each keeping what it doesn't give. */
-  | { op: "persistence"; tables: readonly LaidTable[] };
+  | { op: "persistence"; tables: readonly LaidTable[] }
+  | ({ op: "overlay" } & OverlayEdit)
+  /** The fields given of the `[[role]]` table of their `name`, or of a new one. */
+  | { op: "role"; fields: { name: string; label?: string; colour?: readonly [day: string, night: string]; dash?: readonly number[] } };
 
 /** A `[[persistence]]` table's fields as the module writes them, null for one that goes. */
 export type LaidTable = Readonly<Record<string, unknown>>;
@@ -212,6 +217,8 @@ export interface ViewTable {
   readonly end?: string | number;
   readonly expected?: readonly string[];
   readonly expected_kinds?: readonly string[];
+  /** As the file has them where not given. */
+  readonly hidden_decoders?: readonly string[];
 }
 
 /** An annotation as the hand-written file holds it, any key it has included. */

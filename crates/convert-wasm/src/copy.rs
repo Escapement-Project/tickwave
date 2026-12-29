@@ -58,8 +58,7 @@ impl Copy {
     }
 
     pub fn footer(&self) -> Result<Footer, DecodeError> {
-        let len = self.len();
-        crate::footer_at(len, |from| self.fetch(from, (len - from) as u32))
+        Footer::read(self.len(), |at, len| self.fetch(at, len))
     }
 
     /// It with the decode record `record` in place of the one it holds.

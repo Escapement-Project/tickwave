@@ -72,7 +72,7 @@ impl Capture {
         let button = Button::new(words.color(palette.ink_2)).frame_when_inactive(false);
         let response = ui.add(button);
         let response = response.on_hover_text("A decoder, a hidden channel, or another row");
-        if response.clicked() {
+        if response.clicked() && !self.works.sheet.shut() {
             // The list has the decoders of a recording that has none, once a decode of none is bound.
             if self.decoding.decode.is_none() {
                 self.decode(ui.ctx(), Recipe::default());
@@ -114,7 +114,8 @@ impl Capture {
     /// The window's own ways to a row, as it stands.
     fn own_ways(&self, idle: bool) -> Vec<(Way, Entry<'static>)> {
         let mut ways = Vec::new();
-        if self.stage.shaping().is_some_and(Shaping::derives) {
+        let works = |shaping: &Shaping| !shaping.choices().is_empty();
+        if self.stage.shaping().is_some_and(works) {
             let words = "A channel worked out from others…";
             let entry = Entry::new(Mark::Worked, words).says(Some(WORKED_OUT));
             // Or a capture converts again.
@@ -134,11 +135,7 @@ impl Capture {
 
     fn go_own_way(&mut self, way: Way) {
         match way {
-            Way::WorkedOut => {
-                if let Some(shaping) = self.stage.shaping_mut() {
-                    shaping.derive();
-                }
-            }
+            Way::WorkedOut => self.works.sheet.open(),
             Way::Join { folder } => self.joins = Some(folder),
         }
     }

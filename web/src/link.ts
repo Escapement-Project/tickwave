@@ -9,6 +9,7 @@ export interface Linked {
   /** The annotation it opens at, by its id, or the decoded item, by its citation. */
   readonly annotation?: string | null;
   readonly window?: string | null;
+  readonly cursors?: string | null;
   /** Where Save puts the sidecar, the page served by `tickwave open`. */
   readonly save?: string | null;
   readonly persistence?: string | null;
@@ -16,7 +17,7 @@ export interface Linked {
 
 /** `linked` as the query of the Open page's address: what it has none of is left out. */
 export function linkQuery(linked: Linked): URLSearchParams {
-  const named = (["src", "annotations", "annotation", "window", "save", "persistence"] as const).flatMap((name) => {
+  const named = (["src", "annotations", "annotation", "window", "cursors", "save", "persistence"] as const).flatMap((name) => {
     const value = linked[name];
     return value ? [[name, value]] : [];
   });
@@ -26,4 +27,10 @@ export function linkQuery(linked: Linked): URLSearchParams {
 /** A stretch as an address's `window` names it: its ends in whole ticks. */
 export function stretch({ start, end }: { start: number; end: number }): string {
   return `${Math.round(start)} ${Math.round(end)}`;
+}
+
+/** Cursors A and B as an address's `cursors` names them, in whole ticks; null where neither is
+ * placed. One alone is A there. */
+export function cursorsText({ a, b }: { a: number | null; b: number | null }): string | null {
+  return [a, b].filter((t) => t !== null).map(Math.round).join(" ") || null;
 }

@@ -423,6 +423,7 @@ pub struct Entry<'a> {
     waits: bool,
     on: Option<bool>,
     stays: bool,
+    lit: bool,
 }
 
 impl<'a> Entry<'a> {
@@ -436,7 +437,21 @@ impl<'a> Entry<'a> {
             waits: false,
             on: None,
             stays: false,
+            lit: false,
         }
+    }
+
+    /// Its words, where it can be pressed.
+    #[cfg(feature = "decode")]
+    pub(crate) fn takes(&self) -> Option<&'a str> {
+        (self.off.is_none() && !self.waits).then_some(self.words)
+    }
+
+    /// Enter in a field over it presses it: washed as under the pointer.
+    #[cfg(feature = "decode")]
+    pub(crate) fn lit(mut self, lit: bool) -> Self {
+        self.lit = lit;
+        self
     }
 
     /// The key that does the same.
@@ -507,7 +522,7 @@ impl<'a> Entry<'a> {
                 n.set_description(off);
             }
         });
-        if enabled && (r.hovered() || r.is_pointer_button_down_on()) {
+        if enabled && (self.lit || r.hovered() || r.is_pointer_button_down_on()) {
             ui.painter().rect_filled(row, 6.0, p.wash);
         }
         let [ink, soft] = [p.ink, p.ink_2].map(|c| if enabled { c } else { c.gamma_multiply(OFF) });

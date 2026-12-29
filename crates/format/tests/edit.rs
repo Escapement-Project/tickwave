@@ -1051,8 +1051,8 @@ fn the_editor_reads_a_recipe_as_a_recipe_file_is_read() {
     );
 }
 
-/// Overlays are edited in the TOML, not the editor: a `Decode` op, and each annotation edit, leaves
-/// their tables byte for byte, comments and inline traces included, and a 1.2 file stays 1.2.
+/// A `Decode` op, and each annotation edit, leaves the overlay tables byte for byte, comments and
+/// inline traces included, and a 1.2 file stays 1.2.
 #[test]
 fn edits_leave_the_overlay_tables_alone() {
     const OVERLAY: &str = "\n# Both rails.\n[[overlay]]\nlabel = \"Rails\"   # the row's name\nscale = \"own\"\n\
@@ -1095,6 +1095,89 @@ fn edits_leave_the_overlay_tables_alone() {
         .concat()
     );
     assert_eq!(ok(&with, &decode_op("")), text);
+}
+
+/// One table is set at a time: a new one after the file's last, or the one whose traces are on the
+/// channels named. Every other byte stays, and a table left with one trace goes with its comment.
+#[test]
+fn overlay_sets_one_table() {
+    let op = |of: &[&str], fields: serde_json::Value| {
+        let of = (!of.is_empty()).then_some(of);
+        serde_json::json!({"op": "overlay", "of": of, "fields": fields}).to_string()
+    };
+    let traces = |on: &[&str]| -> serde_json::Value {
+        on.iter()
+            .map(|c| serde_json::json!({"channel": c}))
+            .collect()
+    };
+    const RAILS: &str = "\n# Both rails.\n[[overlay]]\nlabel = \"Rails\"   # the row's name\nscale = \"own\"\n\
+                         traces = [ { channel = \"V\" }, { channel = \"I\", dash = [2, 1] } ]\n";
+    const AB: &str =
+        "\n[[overlay]]\nscale = \"shared\"\ntraces = [{ channel = \"A\" }, { channel = \"B\" }]\n";
+    let later = HEAD.replace("annotations/1\"", "annotations/1.2\"");
+    let new = op(
+        &[],
+        serde_json::json!({"scale": "shared", "traces": traces(&["A", "B"])}),
+    );
+    let first = ok(&fixture(), &new);
+    assert_eq!(first, [&later, AB, A, B, C, TAIL].concat());
+
+    let with = |rails: &str, ab: &str| [&later, rails, A, B, ab, C, TAIL].concat();
+    let one = [&later, A, RAILS, B, C, TAIL].concat();
+    assert_eq!(ok(&one, &new), [&later, A, RAILS, AB, B, C, TAIL].concat());
+
+    // The table that names them in that order, and no other.
+    let text = with(RAILS, AB);
+    let of = ["V", "I"];
+    let alone = op(&of, serde_json::json!({"label": null, "scale": "own"}));
+    let unnamed = RAILS.replace("label = \"Rails\"   # the row's name\n", "");
+    assert_eq!(ok(&text, &alone), with(&unnamed, AB));
+    let third = op(
+        &["A", "B"],
+        serde_json::json!({"traces": traces(&["A", "B", "I"])}),
+    );
+    let more = AB.replace("\"B\" }", "\"B\" }, { channel = \"I\" }");
+    assert_eq!(ok(&text, &third), with(RAILS, &more));
+    assert_eq!(
+        refused(&text, &op(&["I", "V"], serde_json::json!({"label": "x"}))),
+        "no `[[overlay]]` table has traces on [\"I\", \"V\"]"
+    );
+
+    let split = op(&of, serde_json::json!({"traces": traces(&["V"])}));
+    assert_eq!(ok(&text, &split), with("", AB));
+    let bare = "\n[[overlay]]\nscale = \"shared\"\n\n[[overlay.traces]]\nchannel = \"A\"\n\n\
+                [[overlay.traces]]\nchannel = \"B\"\n";
+    let gone = op(&["A", "B"], serde_json::json!({"traces": null}));
+    assert_eq!(ok(&with(RAILS, bare), &gone), with(RAILS, ""));
+    let label = op(&["A", "B"], serde_json::json!({"label": "Both"}));
+    let named = bare.replace("scale", "label = \"Both\"\nscale");
+    assert_eq!(ok(&with(RAILS, bare), &label), with(RAILS, &named));
+}
+
+/// The role of the name given has its fields set, and one that no table has goes after the last. The
+/// file's format stays, as every version has roles.
+#[test]
+fn role_sets_the_table_of_its_name() {
+    let op =
+        |fields: serde_json::Value| serde_json::json!({"op": "role", "fields": fields}).to_string();
+    let new = serde_json::json!({"name": "charger", "label": "charger drives", "dash": [2, 1], "colour": null});
+    const CHARGER: &str =
+        "\n[[role]]\nname = \"charger\"\nlabel = \"charger drives\"\ndash = [2, 1]\n";
+    const PROBE: &str = "\n# The probe's own.\n[[role]]\nname = 'probe'   # as the decoder has it\ncolour = \"#2060c0\"\n";
+    let first = ok(&fixture(), &op(new.clone()));
+    assert_eq!(first, [HEAD, CHARGER, A, B, C, TAIL].concat());
+    let text = [HEAD, PROBE, A, B, C, TAIL].concat();
+    let both = ok(&text, &op(new));
+    assert_eq!(both, [HEAD, PROBE, CHARGER, A, B, C, TAIL].concat());
+    let night = op(serde_json::json!({"name": "probe", "colour": ["#2060c0", "#70a0ff"]}));
+    let night = ok(&both, &night);
+    let pair = PROBE.replace("\"#2060c0\"", "[\"#2060c0\", \"#70a0ff\"]");
+    assert_eq!(night, [HEAD, &pair, CHARGER, A, B, C, TAIL].concat());
+    resolved(&night);
+    assert_eq!(
+        refused(&text, &op(serde_json::json!({"label": "x"}))),
+        "a role has a name"
+    );
 }
 
 /// `op` on `text`, and `op` again on what it gave, which changes nothing.
@@ -1170,6 +1253,24 @@ fn view_lists_the_errors_that_are_expected() {
     let newer = with(&HEAD.replace("annotations/1\"", "annotations/1.7\""), "");
     assert!(viewed(&newer, op).contains("annotations/1.7\""));
     refused(&fixture().replace("annotations/1\"", "notes/1\""), op);
+}
+
+/// So are the decoders that are hidden, and what is expected stays as it is.
+#[test]
+fn view_lists_the_decoders_that_are_hidden() {
+    let with = |head: &str, view: &str| [head, view, A, B, C, TAIL].concat();
+    let later = HEAD.replace("annotations/1\"", "annotations/1.4\"");
+    let hide = r#"{"op": "view", "hidden_decoders": ["i2c", "spi"]}"#;
+    let hidden = "hidden_decoders = [\"i2c\", \"spi\"]\n";
+    let out = viewed(&fixture(), hide);
+    assert_eq!(out, with(&later, &format!("\n[view]\n{hidden}")));
+    let expected = "expected = [\"NAK\"]\n";
+    let out = viewed(&out, r#"{"op": "view", "expected": ["NAK"]}"#);
+    assert_eq!(out, with(&later, &format!("\n[view]\n{expected}{hidden}")));
+    let none = r#"{"op": "view", "hidden_decoders": []}"#;
+    let left = with(&later, &format!("\n[view]\n{expected}"));
+    assert_eq!(viewed(&out, none), left);
+    refused(&fixture().replace("annotations/1\"", "notes/1\""), hide);
 }
 
 /// A table under `[view]`, as a later version may write, stays where it stands, and stays the only

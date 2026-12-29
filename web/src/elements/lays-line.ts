@@ -12,11 +12,11 @@ const EDGES = [["rise", "every rise"], ["fall", "every fall"], ["either", "every
 
 export const LAYS_LINE_CSS = `
 .folds > .lays { gap: 7px; pointer-events: auto; }
-.lays select { min-width: 0; height: 28px; min-height: 0; padding: 0 2px 0 6px; font-weight: 600; text-overflow: ellipsis; field-sizing: content; }
+.lays select, .lays-which { min-width: 0; height: 28px; min-height: 0; padding: 0 2px 0 6px; font-weight: 600; text-overflow: ellipsis; field-sizing: content; }
 .lays select:disabled { color: inherit; opacity: 1; cursor: default; }
 .lays .edge { flex: none; }
-.lays .what, .lays .which { max-width: 16em; }
-.lays .which { margin-right: 8px; }
+.lays .what, .lays-which { max-width: 16em; }
+.lays .lays-which { margin-right: 8px; }
 /* Off the rule at the anchor, which runs behind them. */
 .lays .quiet { flex: none; background: var(--ground); color: var(--ink-2, GrayText); }
 .lays .besides { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -36,7 +36,7 @@ export class LaysLine {
   readonly el = el("div", "lays");
   readonly #lays: Lays;
   readonly #shownName: (channel: string) => string;
-  readonly #which = this.#select("which", "Which persistence view", (id) => this.#lays.show(id));
+  readonly #which = this.#select("lays-which", "Which persistence view", (id) => this.#lays.show(id));
   readonly #edge = this.#select("edge", "At what", () => {
     const { at } = this.#lays;
     if (at?.by === "edge") this.#lays.takeAt({ ...at, edge: this.#edgeChosen });
@@ -61,11 +61,12 @@ export class LaysLine {
     this.#bin.addEventListener("click", () => lays.takeAway());
     this.el.append(this.#which, el("span", "quiet", "At"), this.#edge, this.#of, this.#what, this.#besides, this.#bin);
     ownGestures(this.el);
+    ownGestures(this.#which);
   }
 
   #select(name: string, says: string, take: (value: string) => void): HTMLSelectElement {
     const s = el("select", name);
-    s.setAttribute("part", `persistence-${name}`);
+    s.setAttribute("part", `persistence-${name.replace("lays-", "")}`);
     s.ariaLabel = s.title = says;
     s.addEventListener("change", () => take(s.value));
     return s;
@@ -73,6 +74,13 @@ export class LaysLine {
 
   get #edgeChosen(): "rise" | "fall" | "either" {
     return EDGES[Math.max(0, this.#edge.selectedIndex)][0];
+  }
+
+  /** The list of views, `apart` from the sentence or before it again; null where there is one view. */
+  which(apart: boolean): HTMLElement | null {
+    const w = this.#which;
+    if (apart === (w.parentNode === this.el)) apart ? w.remove() : this.el.prepend(w);
+    return apart && !w.hidden ? w : null;
   }
 
   /** Says what the view that shows is: until it can be set up, with no more to choose from. */

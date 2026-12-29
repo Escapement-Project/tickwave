@@ -25,6 +25,9 @@ pub struct Analysis {
     pub bits: Vec<Option<usize>>,
     /// The row that stands for it (`Schema::lead`).
     pub lead: usize,
+    /// Whether one that is hidden shares its wires (`without`): they keep their rows, though it is
+    /// alone on them.
+    pub shares: bool,
 }
 
 impl Analysis {
@@ -37,8 +40,37 @@ impl Analysis {
             wires,
             bits: (0..rows).map(bits).collect(),
             lead: schema.lead.min(rows - 1),
+            shares: false,
         }
     }
+}
+
+/// `analyses` as the rows are laid out while those of `hidden` have none. No other row goes with
+/// theirs: a wire nothing else reads stands as a channel, and one stacked on them stands on what they
+/// stand on, or reads their wires. Each keeps its place. A page that cites an item of one shows it, so it isn't among `hidden`.
+pub fn without(analyses: &[Analysis], hidden: &[usize]) -> Vec<Analysis> {
+    let mut out = analyses.to_vec();
+    for (a, of) in out.iter_mut().enumerate() {
+        if hidden.contains(&a) {
+            // Reading nothing and on nothing, it is in no group.
+            (of.over, of.wires) = (None, vec![]);
+            continue;
+        }
+        while let Some(under) = of.over.filter(|u| hidden.contains(u)) {
+            of.over = analyses[under].over;
+            for w in &analyses[under].wires {
+                if !of.wires.contains(w) {
+                    of.wires.push(*w);
+                }
+            }
+        }
+        let shared = |h: &usize| {
+            let wires = &analyses[root(analyses, *h)].wires;
+            wires.iter().any(|w| of.wires.contains(w))
+        };
+        of.shares = hidden.iter().any(shared);
+    }
+    out
 }
 
 /// The channels that the analysis `id` of `recipe` reads itself, in the order of the ports of its
@@ -195,7 +227,7 @@ impl Top {
         let shown = wires.into_iter().map(Row::Wire);
         match group[..] {
             // Alone on its wires, they fold away under it.
-            [a] if !open.wires => {
+            [a] if !open.wires && !analyses[a].shares => {
                 let mut rows = one(a);
                 if open.analyses.contains(&a) {
                     rows.splice(1..1, shown);
@@ -208,7 +240,7 @@ impl Top {
 }
 
 /// How many analyses `a` stands on.
-fn depth(analyses: &[Analysis], a: usize) -> usize {
+pub fn depth(analyses: &[Analysis], a: usize) -> usize {
     std::iter::successors(analyses[a].over, |&u| analyses[u].over).count()
 }
 
@@ -311,6 +343,7 @@ mod tests {
             wires: places(&v["wires"]),
             bits: v["bits"].as_array().unwrap().iter().map(place).collect(),
             lead: place(&v["lead"]).unwrap_or(0),
+            shares: false,
         }
     }
 
@@ -339,6 +372,7 @@ mod tests {
             let view = &table["views"][case["view"].as_str().unwrap()];
             let all = view["analyses"].as_array().unwrap();
             let analyses: Vec<Analysis> = all.iter().map(analysis).collect();
+            let analyses = without(&analyses, &places(&case["hidden_decoders"]));
             let cited = places(&case["cited"]);
             let open = Open {
                 analyses: places(&case["open"]),

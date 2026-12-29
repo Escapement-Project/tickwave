@@ -66,6 +66,8 @@ export interface DecodingHost {
   /** Shows the row at `lane` of analysis `id`, with what a page's article shows around an item it
    * cites there; or only opens the analysis where the row is folded away. */
   cite(id: string, lane: number): void;
+  /** A page asks for an item of analysis `id`. */
+  asked(id: string): void;
   reach(id: string, lane: number): void;
   viewChanged(): void;
   /** `w` kept inside the recording, as the view's own moves keep it. */
@@ -798,6 +800,12 @@ export class Decoding {
     else void this.#applyCite();
   }
 
+  /** Selects the item a card names, whose row stays hidden where it is. */
+  follow(citation: string): void {
+    this.#pendingCite = citation;
+    void this.#applyCite(false);
+  }
+
   /** The selection kept across a change of the analyses, read again once the change has decoded
    * its analysis over a window holding it: the item as the change leaves it, or none, with why,
    * where it leaves no such item. Until then, as where the change leaves the window counted
@@ -1235,11 +1243,12 @@ export class Decoding {
   /** Selects the item the citation set last names, once the decode has bound: from the window as
    * it is, else from the windows the decode answers for it at the view's width, shown and decoded
    * in turn (`ViewDecode.follow`). Missing only then. */
-  async #applyCite(): Promise<void> {
+  async #applyCite(byPage = true): Promise<void> {
     const citation = this.#pendingCite;
     const decode = this.#decode;
     if (citation === null || !decode?.bound || !this.#host.current()) return;
     this.#pendingCite = null;
+    if (byPage) this.#host.asked(citation.split("/")[0]);
     const seq = ++this.#selectSeq;
     try {
       const c = await decode.follow(
@@ -1330,6 +1339,14 @@ export class Decoding {
     const s = this.#selectedFull;
     const loaded = this.#host.loaded();
     if (loaded && s?.citation === citation) await over(span ?? this.#host.around(s.start, s.frameEnd, loaded.info.length));
+  }
+
+  /** Whether `id` cites an item of a decoder that runs: the reader's and the page's own are in no sidecar. */
+  async decodes(id: string): Promise<boolean> {
+    if (!id.includes("/")) return false;
+    await this.#decode?.ready;
+    await this.changing();
+    return citesItem(id, this.#decode?.analyses?.analyses ?? []);
   }
 
   /** Shows the rows of the item `citation` names, as `DecodingHost.cite` does. */

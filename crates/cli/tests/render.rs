@@ -752,6 +752,25 @@ fn a_decoder_is_unfolded_and_times_are_marked_as_asked() {
     let with = |more: &[&str]| f.render(&[&given[..], more].concat());
     same(with(&["--unfold", "swd"]), &drawn(&rec, &swd));
     same(with(&["--unfold", "all"]), &drawn(&rec, &all));
+    // One that the recording's view hides has no row, unless it's one to unfold.
+    let hiding = f.dir.path().join("hiding.annotations.toml");
+    let text = std::fs::read_to_string(&f.sidecar).unwrap();
+    let text = text.replacen("annotations/1.1", "annotations/1.4", 1);
+    std::fs::write(&hiding, text + "\n[view]\nhidden_decoders = [\"swd\"]\n").unwrap();
+    let hides = drawn(&f.with(&hiding), &ask);
+    assert_ne!(hides, drawn(&rec, &ask));
+    let hidden = |more: &[&str]| {
+        let given = [
+            "--window",
+            "0..300000",
+            "--sidecar",
+            hiding.to_str().unwrap(),
+        ];
+        f.render(&[&given[..], more].concat())
+    };
+    same(hidden(&[]), &hides);
+    same(hidden(&["--unfold", "swd"]), &drawn(&rec, &swd));
+    same(hidden(&["--unfold", "all"]), &drawn(&rec, &all));
     let times = ["--cursor", "150us", "--cursor", "@span"];
     same(with(&times), &drawn(&rec, &marked));
     let refused = |more: &[&str]| {

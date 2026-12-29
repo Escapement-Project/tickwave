@@ -759,7 +759,7 @@ test("the next capture takes the last one's setup: its names, order, hidden chan
   const last = join(dir, "last.tickwave");
   writeFileSync(last, cli(["saleae", capture, "--channel", "digital_3_1=SWDIO", "--channel", "digital_3_0=SWCLK"]));
   const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(join(REPO, "target/release/tickwave"), ["info", last], { encoding: "utf8" }))![0];
-  const hand = `format = "tickwave-annotations/1.1"\nrecording = "last.tickwave"\nrecording_id = "${id}"\n\n[view]\nchannels = ["SWDIO"]\n\n[[decode]]\nid = "swd"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n`;
+  const hand = `format = "tickwave-annotations/1.4"\nrecording = "last.tickwave"\nrecording_id = "${id}"\n\n[view]\nchannels = ["SWDIO"]\nhidden_decoders = ["swd"]\n\n[[decode]]\nid = "swd"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n`;
   writeFileSync(last, cliBundle(readFileSync(last), "last.tickwave", hand));
 
   await page.goto(PAGE);
@@ -774,18 +774,20 @@ test("the next capture takes the last one's setup: its names, order, hidden chan
   expect(await list()).toEqual(["digital_3_0", "digital_3_1", "digital_3_2"]);
 
   await use(last);
-  await expect(page.locator("#setup-said")).toHaveText("2 of 3 channels set up as in last.tickwave, with 1 decoder. The file Save writes hides 1 of them.");
+  await expect(page.locator("#setup-said")).toHaveText("2 of 3 channels set up as in last.tickwave, with 1 decoder, hidden. The file Save writes hides 1 of them.");
   await expect(page.locator("#problem")).toBeHidden();
   expect(await list()).toEqual(["SWCLK", "SWDIO", "digital_3_2"]);
   await expect(view).toHaveAttribute("channels", "digital_3_1 digital_3_0 digital_3_2");
   expect(await view.evaluate((v) => (v as unknown as { names: Record<string, string> }).names)).toEqual({ digital_3_1: "SWDIO", digital_3_0: "SWCLK" });
   await expect.poll(decoders, { timeout: 20_000 }).toEqual(["swd"]);
+  await expect(view.locator('[part~="foot-button"][data-key="decoder swd"]')).toBeVisible();
+  await expect(view.locator('[part~="row-name"]').getByRole("button", { name: "SWD", exact: true })).toHaveCount(0);
 
   const saved = join(dir, "next.tickwave");
   writeFileSync(saved, await save(page));
-  await expect(page.locator("#found")).toContainText("The recording holds 1 decoder from the capture. It opens with 1 channel hidden.");
+  await expect(page.locator("#found")).toContainText("The recording holds 1 decoder from the capture. It opens with 1 channel and 1 decoder hidden.");
   const written = execFileSync(process.execPath, ["scripts/bundled.ts", saved, "identify-swd.annotations.toml"], { encoding: "utf8" });
-  expect(written).toContain('[view]\nchannels = ["SWDIO", "digital_3_2"]\n');
+  expect(written).toContain('[view]\nchannels = ["SWDIO", "digital_3_2"]\nhidden_decoders = ["swd"]\n');
   expect(written).toContain('inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }');
   // The recording saved is no capture being shaped, which takes none.
   await about(page);

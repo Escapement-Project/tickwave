@@ -10,14 +10,13 @@ use std::ops::Range;
 
 use egui::{Rect, Stroke, StrokeKind, Ui};
 use escapement_tickwave_present::stretch::Stretch;
-use escapement_tickwave_view::readouts::format_value;
 use escapement_tickwave_view::scale::{Rounded, ValueRange, rounded};
 use escapement_tickwave_view::{ChannelInfo, ChannelKind, Resolution};
 
 use super::Scene;
 use super::rows::Rows;
 use crate::small::{Look, Read};
-use crate::viewer::{Pending, SmallAsk, Smalls, Value, Viewer};
+use crate::viewer::{Pending, SmallAsk, Smalls, Value, Viewer, valued};
 
 /// How wide a trace is, where its list has the room, and at most.
 pub(super) const WIDE: f32 = 240.0;
@@ -228,12 +227,6 @@ pub(super) fn draw(
 /// The instrument's step of `channel`, where it has one.
 pub(crate) fn step(channel: &ChannelInfo) -> Option<f64> {
     channel.resolution.map(Resolution::step)
-}
-
-/// Value `v` of the analog `channel`, to the digits it carries.
-pub(crate) fn valued(channel: &ChannelInfo, v: f64) -> Option<String> {
-    let digits = channel.significant.map(u32::from);
-    format_value(v, step(channel), &channel.unit, digits)
 }
 
 /// The channel a list's traces are of until the reader chooses one: the first analog channel, else

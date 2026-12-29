@@ -188,3 +188,37 @@ test("a recording without a voltage or a current offers nothing to work out", as
   await expect(rows.getByRole("button", { name: "Add a recording to this one…" })).toBeVisible();
   await expect(rows.getByRole("button", { name: ADDING })).toHaveCount(0);
 });
+
+test("typing finds the ways under + Row's list too, and Enter takes one where nothing in the list matches", async ({ page }) => {
+  // Heard from the start: a chooser that opens as the listening begins is missed.
+  page.on("filechooser", () => {});
+  const view = await open(page, RAILS);
+  const rows = await addingRow(view);
+  const find = rows.locator("input.find");
+  const ways = rows.locator(".entries button");
+  await expect(rows.getByRole("option").first()).toBeVisible();
+  const all = await ways.allTextContents();
+  const none = rows.getByText("Nothing matches");
+
+  await find.fill("zzqq");
+  await expect(none).toBeVisible();
+  await expect(rows.locator(".entries .lit")).toHaveCount(0);
+  expect(await ways.allTextContents()).toEqual(all);
+
+  // Both a decoder's and the module's: the decoder leads.
+  await find.fill("de");
+  await expect(rows.getByRole("option").first()).toHaveClass(/lit/);
+  await expect(rows.locator(".entries .lit")).toHaveCount(0);
+
+  await find.fill("module");
+  await expect(rows.locator(".entries .lit")).toHaveText("A decoder from a module…");
+  await expect(none).toHaveCount(0);
+  expect(await ways.allTextContents()).toEqual(all);
+  await Promise.all([page.waitForEvent("filechooser"), page.keyboard.press("Enter")]);
+
+  // Pressed before the filter has answered.
+  await find.fill("worked");
+  await page.keyboard.press("Enter");
+  await expect(form(page)).toBeVisible();
+  await expect(rows).toBeHidden();
+});

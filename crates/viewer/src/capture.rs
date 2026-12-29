@@ -22,7 +22,9 @@ pub mod sending;
 mod shelved;
 mod showing;
 mod stage;
+mod taken_over;
 mod taking;
+mod worked_out;
 mod writing;
 
 use std::borrow::Cow;
@@ -67,6 +69,7 @@ use self::saving::Saving;
 use self::shelved::{Reveal, Revealed};
 pub use self::showing::Showing;
 pub use self::stage::{Saved, Stage};
+use self::worked_out::Works;
 use self::writing::{Then, Writing};
 use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed};
 use crate::capture_list::{Shaping, TableFields, TakenSetup};
@@ -115,6 +118,8 @@ pub struct Capture {
     /// How tall what stands under the rows is, as last drawn, and the button there.
     under_rows: f32,
     adds_from: Option<egui::Response>,
+    /// The channels worked out from others here.
+    pub works: Works,
     /// Why no other recording can join this one now, and whether the reader asked for one, from a
     /// folder where true.
     joins_off: Option<&'static str>,
@@ -440,6 +445,7 @@ impl Capture {
             cursors: Cursors::default(),
             under_rows: add_row::TALL,
             adds_from: None,
+            works: Works::default(),
             joins_off: None,
             joins: None,
             corner: None,
@@ -567,9 +573,9 @@ impl Capture {
                 laid,
             }) => {
                 self.folding.lays.saved(laid);
-                self.stored = (self.viewer).recording(|r| Stored::of(r, view.as_ref()));
+                self.stored = (self.viewer).recording(|r| Stored::of(r, view.as_deref()));
                 self.decoding.saved = Arc::new(tables);
-                self.decoding.expect_saved = carry::expected_in(view.as_ref());
+                self.decoding.expect_saved = carry::expected_in(view.as_deref());
                 self.before = None;
                 self.annotating.sidecar = Some(sidecar);
                 self.annotating.placed = placed;
@@ -1143,8 +1149,7 @@ impl Capture {
     }
 
     /// Stands as `shown` does, the same capture this was converted again from to add a channel, or the
-    /// same merge made again: its list and shape, the rows' order, heights and scales, the window and
-    /// the cursors.
+    /// same merge made again: its list and shape too.
     pub fn take_over(&mut self, ctx: &egui::Context, shown: &mut Capture) {
         let (Some(shaping), Some(was)) = (self.stage.shaping_mut(), shown.stage.shaping_mut())
         else {
@@ -1152,43 +1157,7 @@ impl Capture {
         };
         shaping.take_over(was);
         let listed = shaping.order();
-        let now = |c: usize| {
-            let name = &shown.channels.get(c)?.name;
-            self.channels.iter().position(|i| i.name == *name)
-        };
-        // One added shows, and one that the reader hid stays hidden.
-        let hidden: Vec<usize> = (shown.hidden().into_iter()).filter_map(now).collect();
-        let shows = listed.iter().copied().filter(|c| !hidden.contains(c));
-        let shows: Vec<usize> = shows.collect();
-        let rest = (0..self.channels.len()).filter(|c| !listed.contains(c));
-        let order = listed.iter().copied().chain(rest).collect();
-        let mut rows = Rows::new(&self.channels, order, &shows, self.rows.scale);
-        for was in &shown.rows.traces {
-            let trace = (rows.traces.iter_mut()).find(|t| Some(t.channel) == now(was.channel));
-            if let Some(trace) = trace {
-                trace.y = was.y;
-            }
-        }
-        let heights = (shown.state.heights.iter())
-            .filter_map(|(&c, &h)| Some((now(c)?, h)))
-            .collect();
-        self.state = shown.state.clone();
-        self.state.heights = heights;
-        self.rows = rows;
-        self.cursors = std::mem::take(&mut shown.cursors);
-        self.trail = std::mem::take(&mut shown.trail);
-        self.carry_view(shown);
-        self.carry_views(shown);
-        let was = &mut shown.annotating;
-        (self.annotating.writing, self.annotating.wants) = (was.writing.take(), was.wants.take());
-        if let Some(writing) = &mut self.annotating.writing {
-            writing.channels(&self.channels);
-        }
-        self.annotating.asking = was.asking.take();
-        let writes = self.annotating.writing.is_some() || self.annotating.wants.is_some();
-        if writes || self.annotating.sidecar.is_some() {
-            self.open_document(ctx);
-        }
+        self.stand_as(ctx, shown, &listed);
     }
 
     /// Takes the names, order and decoders of the recording at `path`, once they're read.
@@ -1435,6 +1404,7 @@ impl Capture {
     fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, covered: f32, idle: bool) -> Drawn {
         self.watch_busy(ui.ctx());
         self.shaping_sheets(ui.ctx(), palette, idle);
+        self.worked_out_sheet(ui.ctx(), palette, idle);
         self.decoders_sheet(ui.ctx(), palette, idle);
         self.channel_sheet(ui.ctx(), palette);
         if let Some(shaping) = self.stage.shaping() {

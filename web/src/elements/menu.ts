@@ -3,7 +3,7 @@
 // view's edge never cuts it. A menu of what a right click is on has no button: it opens at the
 // pointer. The arrows move, Enter takes, Escape closes and gives the focus back to the button.
 
-import { autoUpdate, computePosition, flip, offset, shift, type ReferenceElement } from "@floating-ui/dom";
+import { autoUpdate, computePosition, flip, offset, shift, size, type ReferenceElement } from "@floating-ui/dom";
 import { el } from "./dom.ts";
 
 /** A place on screen. */
@@ -37,11 +37,12 @@ export interface MenuItem {
 
 export const MENU_CSS = `
 .menu-list { position: fixed; z-index: 4; display: grid; min-width: 12em; max-width: min(28em, 90vw); box-sizing: border-box;
-  padding: 4px; background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); border-radius: 6px;
+  padding: 4px; overflow: hidden auto; background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); border-radius: 6px;
   font-size: 13px; line-height: 18px; color: var(--ink, CanvasText); }
 .menu-list[hidden] { display: none; }
 .menu-list [role^=menuitem] { display: flex; justify-content: space-between; align-items: baseline; gap: 18px;
   padding: 3px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+@media (pointer: coarse) { .menu-list [role^=menuitem] { box-sizing: border-box; align-items: center; } }
 .menu-list [role=menuitem][aria-disabled=true] { cursor: default; }
 .menu-list [role=menuitem][aria-disabled=true] > :not(.why) { opacity: .45; }
 .menu-list .lit { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
@@ -54,15 +55,22 @@ export const MENU_CSS = `
 .menu-button { min-width: 30px; letter-spacing: 1px; }
 `;
 
-/** Where a list opens: under its button, or over it where under has no room, inside `boundary`.
+/** Where a list opens: under its button, or over it where under has no room, or beside it, inside `boundary`,
+ * where one longer than that scrolls.
  * Unseen until first placed, so it never shows where it would jump from. */
 function place(button: ReferenceElement, list: HTMLElement, boundary: Element | null): () => void {
   list.style.opacity = "0";
+  const within = boundary ? { boundary, padding: 4 } : {};
   const at = () =>
     void computePosition(button, list, {
       strategy: "fixed",
       placement: "bottom-start",
-      middleware: [offset(4), flip(boundary ? { boundary, padding: 4 } : {}), shift(boundary ? { boundary, padding: 4 } : {})],
+      middleware: [
+        offset(4),
+        flip({ ...within, crossAxis: false, fallbackPlacements: ["top-start", "right-start", "left-start"] }),
+        shift(within),
+        size({ ...within, apply: ({ availableHeight }) => void (list.style.maxHeight = `${availableHeight}px`) }),
+      ],
     }).then(({ x, y }) => {
       list.style.left = `${x}px`;
       list.style.top = `${y}px`;
@@ -78,6 +86,8 @@ abstract class Popover {
   readonly list: HTMLElement;
   readonly #boundary: () => Element | null;
   #stop: (() => void) | null = null;
+  /** Is told once it has shut. */
+  onShut: () => void = () => {};
   readonly #outside = (e: Event) => {
     const path = e.composedPath();
     if (!path.includes(this.list) && !path.includes(this.button)) this.close(false);
@@ -132,6 +142,7 @@ abstract class Popover {
     this.#stop?.();
     this.#stop = null;
     document.removeEventListener("pointerdown", this.#outside, true);
+    this.onShut();
   }
 
   protected abstract fill(): void;
@@ -304,6 +315,21 @@ export function placeAt(el: Element): Point {
   return { x: r.left + 12, y: r.bottom };
 }
 
+/** Has the finger on `on` do nothing as it lifts, where that would press what is under it and take the
+ * focus from the menu. */
+function letLift(on: HTMLElement): void {
+  const lifted = new AbortController();
+  const { signal } = lifted;
+  on.addEventListener("touchend", (e) => {
+    e.preventDefault();
+    lifted.abort();
+  }, { signal });
+  on.addEventListener("touchcancel", () => lifted.abort(), { signal });
+}
+
+/** What a menu has opened of, where one part that asks for its own lies in another. */
+const answered = new WeakSet<Event>();
+
 /** Has a right click, the menu's key and a long press on `on` ask for its menu, `ask` told where on
  * screen that was, null for the key. `ask` says whether there is one: where not, the browser's own
  * opens. */
@@ -317,9 +343,12 @@ export function asksForMenu(on: HTMLElement, ask: (at: Point | null, e: Event) =
   };
   on.addEventListener("contextmenu", (e) => {
     drop();
+    if (answered.has(e)) return;
     if (performance.now() - asked < LONG_PRESS_MS) return e.preventDefault();
     // A key's comes with the place of what has the focus, and with no button pressed.
-    if (ask(e.button === 2 ? { x: e.clientX, y: e.clientY } : null, e)) e.preventDefault();
+    if (!ask(e.button === 2 ? { x: e.clientX, y: e.clientY } : null, e)) return;
+    answered.add(e);
+    e.preventDefault();
   });
   on.addEventListener("pointerdown", (e) => {
     drop();
@@ -327,7 +356,10 @@ export function asksForMenu(on: HTMLElement, ask: (at: Point | null, e: Event) =
     const { clientX: x, clientY: y } = e;
     const timer = setTimeout(() => {
       pressed = null;
-      if (ask({ x, y }, e)) asked = performance.now();
+      if (answered.has(e) || !ask({ x, y }, e)) return;
+      answered.add(e);
+      asked = performance.now();
+      letLift(on);
     }, LONG_PRESS_MS);
     pressed = { id: e.pointerId, x, y, timer };
   });

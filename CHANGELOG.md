@@ -234,10 +234,11 @@ A second capture comes in under a line with its name. Drag the line to line it u
 fold its rows away, or take it out there. Shape again keeps each capture's alignment, where all but the
 first one's were lost.
 
-Keep a channel or a decoder at the top, and it stays in sight while the other rows scroll. Hide a channel
-you don't need. Both are at the row's name, and Hide it is on a right click too. A right click on a
-channel also fits its values to the window or renames it, and one on a note copies its id or a phrase
-that shows it in a page.
+Keep a channel or a decoder at the top, and it stays in sight while the other rows scroll. Hide one you
+don't need. A decoder goes on decoding while it's hidden, and Save keeps it that way. Both are at the
+row's name and on a right click, with Move up and Move down. A right click on a decoder also has its
+settings, its list and Take it off. On a channel it fits its values to the window or renames it, and on a
+note it copies its id or a phrase that shows it in a page.
 
 For a recording from your computer, Open annotations from a file… under its name takes a sidecar you left
 out.
@@ -245,7 +246,8 @@ out.
 In the web viewer, what you select opens as a card. Its parts are laid out in order, joined to their
 place on the plot. On the Open page, what the wires, the analog channels and the other decoders did at
 the same moment is under them, and from the card you step to the next item, put A and B on its ends, or
-pin it beside the one you select next. A right click on an item copies its value, its citation or a phrase for a page.
+pin it beside the one you select next. A right click on an item copies its value, its citation or a phrase
+for a page, and on the Open page starts a note on it.
 
 On the Open page, you write a note on that card, under the plot. Press Note on what you've selected, and
 the note starts with its stretch and its wires. Cursors A and B are the note's ends while you write, so
@@ -256,7 +258,12 @@ annotations.
 On the Open page, a short note's card shows what its wires, the analog channels and the decoders did at
 the same moment, as an item's does.
 
-In the web viewer, a note's card lists the figures the note states in its `values`, by name.
+In the web viewer, a note's card lists the figures the note states in its `values`, by name. On the Open
+page you write them with the note, under More: a name and what it is, such as the clock you asked for.
+
+If none of the sidecar's roles drives the wires where your note is, add one there. Press name one, say who
+it is, and choose how its line is drawn. The wire is drawn that way at once, and the role goes into the
+sidecar with the note.
 
 In the web viewer, say which errors you expect, such as the NAKs of a bus scan, with the crossed-out
 cross at their group's end or with a right click on one. They don't count as errors then, so the ones
@@ -332,6 +339,12 @@ orange, with how long it is beside it. `tickwave look` suggests that picture whe
 stand out. In both viewers, right-click a channel to give it such a row. Point at a dot to read how long
 its pulse is, and click it to put A and B on the pulse's two ends. For Rust hosts, `Graph::lengths` draws the
 rows that a `Lengths` holds, and `look::DotRow` is what both viewers draw them by.
+
+On the Open page, put several analog channels in one row: take a row by its grip and let it go over the
+middle of another. Channels in the same unit share a scale, and the others keep their own, the second
+one's at the row's right. Each has its name on a line of its own, with a × that gives it its row back. Save
+keeps the rows in the sidecar, where you had to write them by hand. A row like that is a little taller
+than it was where its names need the room.
 
 `tickwave annotations add` lets a program, such as a coding agent, put a note in a recording's sidecar,
 where you see it in the viewer. `change` and `remove` do the same for a note it wrote. An agent's notes
@@ -427,7 +440,7 @@ where the shortest and the longest period start, in `source_min_at` and `source_
 
 In the native viewer, a right click opens a menu for what's under the pointer. Something decoded can
 be copied, by what it says or by its citation. That and what's from A to B can start a note, and a note can be
-edited. A channel can be renamed, fitted or hidden, and a sensor's reading added from it. In the lists,
+edited. A channel can be renamed, fitted or hidden, and a current worked out from it. In the lists,
 the Menu key and Shift+F10 open it.
 
 Copy for a page, in the same menu, gives the HTML that shows a decoded item, a note or what's from A to B on a
@@ -505,6 +518,10 @@ your channels first, another recording, and a decoder from a module. A decoder's
 name, over the plot, which you can still use. There's a small trace beside each wire, and a change counts as
 soon as you make it, so Save, Cancel and Reset are gone. Switch between the recording's settings and yours at
 the top, and give the decoder a name of its own.
+
+In the native viewer too, a current, a power or a difference is drawn as you type, over the whole capture and
+with its smallest and largest value, before you add it. For Rust hosts, `Viewer::valued` words a value
+of a channel with its unit, to the digits its samples carry.
 
 Press a channel's name in the native viewer for what you can do with its row: fit its scale to what the
 window shows, see how long each pulse lasts, lay its edges over one another, move it or hide it. All of
@@ -669,12 +686,19 @@ and `DecodeState::frame_item` for its entries, and `Asks::measure` and `Asks::wr
 
 For Rust hosts, `edit::Fields` has a note's `values`, so an edit sets and removes the figures a note
 states. `Op::Replace` takes them out where it isn't given them, as it does any other field.
+`Op::Overlay` sets one `[[overlay]]` table, and `Op::Role` one `[[role]]` table. Every other table stays
+as it's written.
 
 In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
 value wraps inside the shelf.
 
 A decoded item's bits are outlined as strongly as the item, in both viewers and in `tickwave render`'s
 figures. At night, the row all but vanished as you zoomed in.
+
+A recording can open with some of its decoders hidden. `hidden_decoders` in the sidecar's `[view]` lists
+them, and `tickwave render` doesn't draw them unless you name them with `--unfold`. A hidden decoder still
+decodes. For Rust hosts, `Op::View` sets the list and `annotations::View` has it, `render::Decode::hide`
+sets it for a figure, and `rows::without` in the present crate lays out the rows that are left.
 
 The native viewer draws a dense analog trace with about 40% less work, so it keeps up better on a
 large screen. Two marks in one place no longer add up: a flat stretch is as dark zoomed out as it is
@@ -720,11 +744,10 @@ channel each cursor was put on an edge of.
 
 Volts from a sensor can show as what the sensor measures. Say that 100 mV stands for 1 mA, and the
 recording has the current as a channel of its own, in amps, beside the volts as captured. On the Open
-page it's A channel worked out from others…, under + Row, in the native viewer Add a channel worked out
-from these, under the list of a capture's channels, and in `tickwave convert` it's `--sensor`. `--power`
-and `--difference`, and the same form, multiply a voltage by a current and take one channel from
-another. A recording with a sensor's reading states format 1.1: tickwave 0.3 opens it and shows its
-other channels, but not that one. For Rust hosts, `import::derive` has the rules, `import`'s `Settings`
+page and in the native viewer it's A channel worked out from others…, under + Row, and in `tickwave
+convert` it's `--sensor`. `--power` and `--difference`, and the same form, multiply a voltage by a current
+and take one channel from another. A recording with a sensor's reading states format 1.1: tickwave 0.3
+opens it and shows its other channels, but not that one. For Rust hosts, `import::derive` has the rules, `import`'s `Settings`
 takes `derived`, `merge::worked` adds such channels to a finished recording, `header::Derived` has `scale` and `multiply_scaled`, `Reader::version` gives a file's
 version, `Op` has `Scale`, and `Product` has variants for a scaled channel.
 
@@ -940,6 +963,9 @@ together. For Rust hosts, `Index::lines` takes the kind, and `PanelState::texted
 
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
+
+`show()` and `reveal()` find an item of a decoder that your page gives with `recipe`. They said that there was
+no such annotation.
 
 A page reads a recording and its bundled annotations through the view crate, as the native viewer
 does, in place of TypeScript of its own. What a view shows is the same, except that a page refuses
@@ -1515,6 +1541,10 @@ A merge leaves out a sidecar made for another recording, and says so with both i
 a capture again and left its old sidecar beside it, a merge carried the annotations at their old
 times, and the merged recording passed its check. Check the annotations of a merge you made that
 way.
+
+Declare a role with a colour of its own, and the others keep theirs. The trace's colour goes to the first
+role that declares none, where it went to the first in the list alone, and a decoder's `probe` turned to
+ink behind a role that you had added.
 
 A merge carries the roles that a hand-written sidecar declares where a generated annotation paints
 with one, and keeps the order the sidecar includes its files in. It leaves out a generated

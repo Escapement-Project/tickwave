@@ -24,10 +24,10 @@ use crate::graph::Shown;
 use crate::palette::Palette;
 use crate::shelf::act::Act;
 use crate::shelf::rows::Key as RowKey;
-use crate::shelf::trace::{step, valued};
+use crate::shelf::trace::step;
 use crate::shelf::{Scene, icons};
 use crate::track::Track;
-use crate::viewer::{AroundAsk, AroundRead, ChannelDid, Pending, Viewer};
+use crate::viewer::{AroundAsk, AroundRead, ChannelDid, Pending, Viewer, valued};
 
 /// How tall a row is, by the room there is, and how few of them it has at least.
 const LEAST: f32 = 24.0;

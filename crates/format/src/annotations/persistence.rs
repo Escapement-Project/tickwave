@@ -708,8 +708,7 @@ mod tests {
 
     /// Every row of testdata/view/persistence.json that format reads: the edge both grammars
     /// split, a persistence anchor, a window and a span. The CLI's tests read the `anchor` rows,
-    /// `tickwave merge --anchor`'s, and the view's its rows, paint, shade, words, readout, limits
-    /// and folds.
+    /// `tickwave merge --anchor`'s, and the view's its rows, paint, shade, words, limits and folds.
     #[test]
     fn the_grammar_reads_as_its_shared_table_says() {
         let path = concat!(
@@ -724,7 +723,7 @@ mod tests {
             for row in group["rows"].as_array().expect("rows") {
                 let (f, args) = (row["fn"].as_str().expect("fn"), &row["args"]);
                 // The CLI's `anchor` rows, and the view's rows, places, rule, paint, shade, words,
-                // readout, limits and folds.
+                // limits and folds.
                 let theirs = [
                     "anchor",
                     "rows",
@@ -732,7 +731,6 @@ mod tests {
                     "anchor_rule",
                     "pixels_at_most",
                     "fold_ratio",
-                    "readout_words",
                     "paint_at",
                     "shade",
                     "key_words",

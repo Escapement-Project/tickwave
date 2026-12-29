@@ -15,8 +15,8 @@ or for whoever you send it to. The app is worth having if you look at captures o
   processor's cores, and doesn't have to fit in a tab's memory.
 - **It opens a recording from any address.** The page can only do that if the site lets other sites
   read its files.
-- **It does a few things [the page doesn't](#what-the-page-doesnt-have),** such as hiding a channel,
-  or searching your notes.
+- **It does a few things [the page doesn't](#what-the-page-doesnt-have),** such as following a recording
+  while it's still being written, or searching your notes.
 
 ## Getting it
 
@@ -243,8 +243,9 @@ In the lists, the Menu key and Shift+F10 open it too.
   Put the recording beside the page, and the sidecar if yours is a separate file. A page shows what's in
   those files, so save your notes and decoders first.
 - **Open in the browser** shows the same stretch in the web viewer. A recording you opened from an
-  address opens on the Open page. For a file, you need the `tickwave` command, beside the app or on your
-  `PATH`. Your recording doesn't leave the computer, and the page can read it until you close the app.
+  address opens on the Open page, with A and B where they are. For a file, you need the `tickwave`
+  command, beside the app or on your `PATH`. Your recording doesn't leave the computer, and the page
+  can read it until you close the app.
 
 ## Settings
 
@@ -268,17 +269,13 @@ the list stays decoded, and the line under that says how much of it.
 
 ## What the page doesn't have
 
-- **Hide a channel.** Press its name and choose Hide it. Beside + Row it says how many are hidden, and
-  + Row brings one back. If you then save, the recording opens that way for others too, and they can do
-  the same.
-- **See where you are.** If the recording has an analog channel, all of it is drawn small under the
-  rows, with the part you're looking at marked. Drag along it to move, or drag an end of the mark to
-  zoom.
+- **Follow a recording** [that's still being written](#a-recording-thats-still-being-written).
 - **Search the notes.** Press notes at the foot for a list of them all. Type part of a label or an id, or
   choose a kind, and click a note to go to it. If any couldn't be shown, it says which and why, and
   Edit one… opens them all the same.
 - **Measure between two recordings before you've merged them.** [Every
-  pair](viewer.md#from-one-channels-edge-to-anothers) works while you're still lining them up.
+  pair](viewer.md#from-one-channels-edge-to-anothers) works while you're still lining them up, and so
+  does a decoder over wires of both.
 
 ## Setting up a persistence view
 
@@ -373,9 +370,12 @@ The name at the top left is what the file will be called, and you can type anoth
 has the title, the sample rate and how hard the file is packed. What the app left out of the capture, or
 worked out for itself, is said under the rows.
 
-A right-click on a row has Rename…, which takes you to its name. On an analog row it also has Add a
-sensor's reading from it…, which opens [the form for a
-sensor](converter.md#a-current-a-power-or-a-difference).
+For a current from a shunt, a power or a difference, press + Row and choose A channel worked out from
+others…. You fill it in [as on the page](converter.md#working-out-a-current-in-the-view), and see the
+result over the whole capture before you add it.
+
+A right-click on a row has Rename…, which takes you to its name. On a voltage it also has Work out a
+current from it…, for a sensor's output.
 
 Save asks where the recording should go, and offers the capture's own folder. The recording then
 opens in place of the capture. Shape again, under its name, takes you back to the capture as you set it

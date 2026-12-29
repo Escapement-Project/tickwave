@@ -1678,13 +1678,6 @@ fn persistence() {
             count32(&a["count"]),
             uint(&a["folded"]),
         )),
-        "readout_words" => json!(persistence::readout_words(
-            opt(&a["a"], int),
-            opt(&a["b"], int),
-            opt(&a["selection"], |s| (int(&s[0]), int(&s[1]))),
-            ratio(&a["timebase"]),
-            step(a),
-        )),
         "fold" => fold_row(a),
         "waiting_words" => json!(persistence::waiting_words(
             &needs(&a["needs"]),

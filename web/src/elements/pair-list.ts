@@ -38,11 +38,11 @@ export const PAIRS_CSS = `
 .narrow .list .what:has(.ask) ~ .gap { display: none; }
 .narrow .list .ask { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 5px 6px; flex: 1; padding-bottom: 3px; }
 .narrow .list .ask select { width: 100%; max-width: none; }
-/* The three figures stand in boxes of a width, each under its name. */
-.narrow .list .l1:has(.ask) ~ .l2 .chips { box-sizing: border-box; padding-right: 10px; }
-.narrow .list .l1:has(.ask) ~ .l2 .chip { flex: 1 0 0; min-width: max-content; display: grid; justify-items: start; align-content: center; gap: 0; height: 42px; padding: 0 8px; border-radius: 6px; line-height: 16px; }
+/* The three figures stand in boxes of a width, each under its name, and all three fit at 320 px. */
+.narrow .list .l1:has(.ask) ~ .l2 .chips { box-sizing: border-box; gap: min(5px, 1vw); padding-right: min(10px, 1.2vw); }
+.narrow .list .l1:has(.ask) ~ .l2 .chip { flex: 1 0 0; min-width: max-content; display: grid; justify-items: start; align-content: center; gap: 0; height: 42px; padding: 0 clamp(2px, 6vw - 17px, 8px); border-radius: 6px; line-height: 16px; }
 .narrow .list .l1:has(.ask) ~ .l2 .chip span { font-size: 11.5px; line-height: 13px; }
-.narrow .list .l1:has(.ask) ~ .l2 .chip b { font-size: 12px; }
+.narrow .list .l1:has(.ask) ~ .l2 .chip b { font-size: min(12px, 3.4vw); }
 `;
 
 /** A pair of edges, or an edge in none, as it is selected: on the plot, in the list and on the

@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
+use escapement_tickwave_format::decode::{DecodeError, Footer};
 use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{Keep, Pass, Progress, Settings, Step};
 use escapement_tickwave_import::derive::{self, Derive, Offered};
@@ -345,9 +345,9 @@ pub fn unzip(request: &str) -> Result<String, JsError> {
 /// name as it is, `{op: "remove", index}`, `{op: "move", from, to}`, or `{op: "decode",
 /// recipe}` or `{op: "decode", tables}`, which puts a recipe's `[[decode]]` tables, or tables
 /// given as JSON, in place of the file's, or `{op: "view", channels, start, end, expected,
-/// expected_kinds}`, which stores how the recording opens and which errors are expected, `{op:
-/// "persistence", tables}`, which does the same with `[[persistence]]` tables, or `{op: "include",
-/// file}`, which adds a generator's file. Throws with a message when the edit can't be made.
+/// expected_kinds, hidden_decoders}`, which stores how the recording opens, which errors are
+/// expected and which decoders are hidden, `{op: "persistence", tables}`, which does the same with
+/// `[[persistence]]` tables, or `{op: "include", file}`, which adds a generator's file. Throws with a message when the edit can't be made.
 /// Needs nothing from `tickwaveConvert`, so a page can call it from a worker that never converts.
 #[wasm_bindgen(js_name = editAnnotations)]
 pub fn edit_annotations(text: &str, op: &str) -> Result<String, JsError> {
@@ -847,20 +847,6 @@ fn leave_out(
     }
 }
 
-/// The footer of a recording of `len` bytes, whose bytes from a place to its end `rest` gives.
-fn footer_at(
-    len: u64,
-    rest: impl Fn(u64) -> Result<Vec<u8>, DecodeError>,
-) -> Result<Footer, DecodeError> {
-    let mut from = len.saturating_sub(FIRST_READ as u64);
-    loop {
-        match Footer::parse(&rest(from)?, len) {
-            Err(DecodeError::NeedFrom(at)) if at < from => from = at,
-            read => return read,
-        }
-    }
-}
-
 /// Bundles a sidecar into a recording as `tickwave bundle` does, at the converter's level: a
 /// bundle the recording held is replaced. `request` is `{file: {id, name, size}, files: {name:
 /// text}, without: [id]}`, as JSON. Of the files, the hand-written one and those it includes go in,
@@ -895,7 +881,7 @@ pub fn bundle(request: &str, had: Option<Vec<u8>>) -> Result<Bundled, JsError> {
         input.read_at(at, &mut out);
         Ok(out)
     };
-    let footer = footer_at(len, |from| fetch(from, (len - from) as u32)).map_err(js)?;
+    let footer = Footer::read(len, fetch).map_err(js)?;
     let held = || {
         let held = footer.read_sidecar(fetch).map_err(|e| e.to_string())?;
         Ok(held.map(|s| s.files).unwrap_or_default())

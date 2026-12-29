@@ -4,15 +4,18 @@
 // recording's errors; on a phone it has a line of its own, once there is anything in it.
 
 import { el } from "./dom.ts";
+import { byFinger } from "./finger.ts";
 import { FLAGS_CSS, FLAGS_HTML, type Flags } from "./flags.ts";
 import { icon } from "./icons.ts";
 
 /** The strip's height, that of the room under it, which the window opens onto the plot through, that
  * of the cursors' flags there, and that of what is over the strip, the corner's line with the names
- * over their rows. */
-const SIZES = { page: [40, 30, 22, 8], narrow: [36, 38, 28, 50] } as const;
+ * over their rows: by a mouse, by a finger, and with the names over their rows. */
+const SIZES = { page: [40, 30, 22, 8], finger: [40, 40, 40, 8], narrow: [40, 40, 40, 50] } as const;
 /** In an article: the flags', on the axis, and the corner's line on a phone. */
 const [FLAG, LINE] = [22, 34];
+/** How high a flag looks at most: where it takes more a finger has that over it. */
+const FLAG_SEEN = 28;
 
 export const OVER_HTML = `<div class="over" hidden>
   <div class="corner" part="corner"><div class="acts">
@@ -39,7 +42,6 @@ export const OVER_CSS = `.over { position: relative; z-index: 3; flex: none; scr
   background: none; color: var(--ink, CanvasText); }
 .corner button:is(:hover, [aria-pressed=true], [aria-expanded=true]) { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .corner button[aria-disabled=true] { opacity: .35; cursor: default; background: none; }
-@media (pointer: coarse) { .corner button { min-width: 34px; height: 34px; } }
 .narrow .corner { top: 0; bottom: auto; width: 100%; height: var(--bar); flex-direction: row; align-items: center; }
 .narrow:not(.in-article) .corner button { width: 42px; height: 42px; }
 .in-article:not(.narrow) .corner { bottom: auto; height: ${FLAG + 4}px; }
@@ -109,11 +111,12 @@ export class Over {
   /** Takes its room, before what is under it is measured. */
   room(article: boolean, narrow: boolean): void {
     [this.#article, this.#narrow] = [article, narrow];
-    this.#size = article ? [0, 0, FLAG, narrow && this.#holds() ? LINE : 0] : SIZES[narrow ? "narrow" : "page"];
-    const [strip, under, , line] = this.#size;
+    this.#size = article ? [0, 0, FLAG, narrow && this.#holds() ? LINE : 0] : SIZES[narrow ? "narrow" : byFinger() ? "finger" : "page"];
+    const [strip, under, flag, line] = this.#size;
     this.el.hidden = false;
     this.el.style.height = `${line + strip + under}px`;
     this.el.style.setProperty("--under", `${under}px`);
+    this.el.style.setProperty("--reach", `${Math.max(0, flag - FLAG_SEEN)}px`);
     this.corner.hidden = article && narrow && line === 0;
   }
 

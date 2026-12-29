@@ -20,8 +20,8 @@ interface Case {
 
 const table = JSON.parse(readFileSync(new URL("../../testdata/view/carry.json", import.meta.url), "utf8")) as {
   cases: Case[];
-  opens: { name: string; shown: string[]; window: [number, number] | null; from: Axis | null; to: Axis & { length: number }; holds: string[]; expect: object | null; said: string | null }[];
-  kept: { name: string; stored: StoredView | null; shown: string[]; window: [number, number]; to: Axis & { length: number }; holds: string[]; expect: object | null; said: string | null }[];
+  opens: { name: string; shown: string[]; hidden_decoders?: string[]; window: [number, number] | null; from: Axis | null; to: Axis & { length: number }; holds: string[]; expect: object | null; said: string | null }[];
+  kept: { name: string; stored: StoredView | null; shown: string[]; hidden_decoders?: string[]; window: [number, number]; to: Axis & { length: number }; holds: string[]; expect: object | null; said: string | null }[];
   rescale: { tick: number; from: Axis["timebase"]; to: Axis["timebase"]; expect: number }[];
 };
 
@@ -33,11 +33,11 @@ for (const c of table.cases) {
 }
 
 for (const o of table.opens) {
-  test(`opens: ${o.name}`, () => assert.deepEqual(opening({ shown: o.shown, window: o.window, from: o.from ?? o.to }, o.to, o.holds), { view: o.expect, said: o.said }));
+  test(`opens: ${o.name}`, () => assert.deepEqual(opening({ shown: o.shown, hidden: o.hidden_decoders ?? [], window: o.window, from: o.from ?? o.to }, o.to, o.holds), { view: o.expect, said: o.said }));
 }
 
 for (const k of table.kept) {
-  test(`kept: ${k.name}`, () => assert.deepEqual(keptIn(k.stored, { shown: k.shown, window: k.window, from: k.to }, k.to, k.holds), k.said === null ? null : { view: k.expect, said: k.said }));
+  test(`kept: ${k.name}`, () => assert.deepEqual(keptIn(k.stored, { shown: k.shown, hidden: k.hidden_decoders ?? [], window: k.window, from: k.to }, k.to, k.holds), k.said === null ? null : { view: k.expect, said: k.said }));
 }
 
 test("a tick at another rate is the nearest, halves away from zero, exactly past 2^53", () => {

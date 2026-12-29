@@ -175,3 +175,9 @@ export function drawLengths(d: DrawLengths): void {
     if (!close || k === 0 || k === dots.marks.length - 1) d.scale(m.says, y(m.y) + 4);
   });
 }
+
+/** What the marks of `row`'s scale say in one line, the shortest first: "10 µs to 1 ms". */
+export function lengthsLine(row: LengthRow | undefined): string {
+  const marks = [...(row?.dots?.marks ?? [])].sort((a, b) => b.y - a.y);
+  return marks.length < 2 ? (marks[0]?.says ?? "") : `${marks[0].says} to ${marks.at(-1)!.says}`;
+}

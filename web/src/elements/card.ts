@@ -113,6 +113,7 @@ export const CARD_CSS = `
 .card.of-note .figures { order: 1; }
 .card.of-note .named { font-family: inherit; }
 .card > .shut { position: absolute; right: 7px; top: 14px; z-index: 3; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: none; }
+@media (pointer: coarse) { .card > .shut { right: 1px; } }
 .card > .shut:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .card > .beam { position: absolute; left: 0; top: 0; width: 100%; height: ${BEAM + 1}px; overflow: hidden; pointer-events: none; }
 .card > .beam path { fill: var(--raised, Canvas); stroke: var(--rule, GrayText); }

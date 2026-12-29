@@ -497,6 +497,12 @@ fn unfolded(asked: &[String], decode: Option<&Decode>) -> Result<Unfold> {
     Ok(Unfold::Only(asked.to_vec()))
 }
 
+/// Those of the decoders `hidden` that `--unfold` doesn't ask for: one to unfold is one to draw.
+fn still_hidden(mut hidden: Vec<String>, unfold: &[String]) -> Vec<String> {
+    hidden.retain(|id| !unfold.iter().any(|asked| asked == id || asked == "all"));
+    hidden
+}
+
 /// `ask` with the cursors at the ticks `at`, which `window` has to show.
 fn marked(ask: Ask, at: &[i64], window: &Range<i64>, header: &Header) -> Result<Ask> {
     if let Some(&out) = at.iter().find(|&&t| t < window.start || t > window.end) {
@@ -589,7 +595,7 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
         return fold(registry, &asked, &rec, table, size, format, colours);
     }
     // A sidecar that doesn't read stores no view: the whole recording and every channel.
-    let stored = rec.stored_view().ok().flatten();
+    let stored = rec.stored_view().ok().flatten().unwrap_or_default();
     let given = sidecar.as_ref().map(|(s, files)| (*s, files));
     let at = asked.window.of(&footer.header, |id| {
         sidecar::note(path, &mut file, &footer, given, id)
@@ -622,9 +628,8 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
         }
         (None, None) => {
             // The stored view's span, as a viewer opens at it where the host gives no window.
-            let view = stored.as_ref();
-            let start = view.and_then(|v| v.start).unwrap_or(0);
-            let end = view.and_then(|v| v.end).unwrap_or(rec.length());
+            let start = stored.start.unwrap_or(0);
+            let end = stored.end.unwrap_or(rec.length());
             if start >= end {
                 bail!("{}: holds no span to draw; give --window", path.display());
             }
@@ -632,7 +637,7 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
         }
         (Some(_), Some(_)) => bail!("give --window or --annotation, one of the two"),
     };
-    let (channels, lengths) = drawn(path, &rec, &asked, stored.and_then(|v| v.channels))?;
+    let (channels, lengths) = drawn(path, &rec, &asked, stored.channels)?;
     let name = |&c: &usize| rec.channels()[c].name.clone();
     let names: Vec<String> = channels.iter().map(name).collect();
     // Ctrl-C ends the process, before anything is written: the image goes out whole once drawn.
@@ -644,6 +649,7 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
     };
     say_left_out(path, decode.as_ref());
     if let Some(d) = &mut decode {
+        d.hide(still_hidden(stored.hidden_decoders, &asked.unfold));
         if let Some(name) = d.from_start() {
             say_from_start(&asked, name);
         }

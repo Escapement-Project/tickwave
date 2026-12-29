@@ -153,11 +153,6 @@ pub fn ticks_around(spec: &TimeSpec, timebase: Ratio, m: Ratio) -> (i64, i64) {
     (held(floor), held(ceil))
 }
 
-/// Seconds as a float, for scales and paddings where a tick's rounding does not matter.
-pub fn seconds_value(s: &Seconds) -> f64 {
-    js::bigint_to_f64(&s.mantissa) * 10f64.powf(f64::from(s.exp))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

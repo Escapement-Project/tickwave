@@ -156,8 +156,46 @@ test.describe("the viewer", () => {
     expect(await shown()).toBe(stretch);
   });
 
-  test("the plain wheel zooms the plot and an analog scale with no click first, and over the other channels' names it scrolls the page", async ({ page }) => {
-    await page.setViewportSize({ width: 800, height: 500 });
+  test("Send's link names A and B as they stand, and an address with them opens with them placed, A alone too and by times", async ({ page }) => {
+    const opened = async (query: string) => {
+      await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave${query}`);
+      await viewReady(page);
+      await page.locator("tickwave-view").evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+    };
+    const view = page.locator("tickwave-view");
+    type Marked = { cursors: { a: number | null; b: number | null } | null };
+    const placed = () => view.evaluate((v) => (v as unknown as Marked).cursors);
+    const place = (to: Marked["cursors"]) => view.evaluate((v, to) => void ((v as unknown as Marked).cursors = to), to);
+    const named = async () => new URL(await linkOf(page)).searchParams.get("cursors");
+    await opened("");
+    expect(await named()).toBeNull();
+    // B before A, which stays so.
+    await place({ a: 377_130_000, b: 377_105_000 });
+    expect(await named()).toBe("377130000 377105000");
+    await page.goto(await linkOf(page));
+    await viewReady(page);
+    await expect.poll(placed).toEqual({ a: 377_130_000, b: 377_105_000 });
+    // The page's own address keeps those it came with, and the link has what there is now, open too.
+    await sending(page);
+    await place({ a: 377_120_000, b: null });
+    const link = page.locator("#share");
+    await expect(link).toHaveAttribute("href", /&cursors=377120000$/);
+    expect(new URL(page.url()).searchParams.get("cursors")).toBe("377130000 377105000");
+    await place(null);
+    await expect(link).not.toHaveAttribute("href", /cursors/);
+
+    await opened("&cursors=377.1ms+377130000");
+    await expect.poll(placed).toEqual({ a: 377_100_000, b: 377_130_000 });
+    await opened("&cursors=377.1ms");
+    await expect.poll(placed).toEqual({ a: 377_100_000, b: null });
+    await expect(page.locator("#problem")).toBeHidden();
+    await opened("&cursors=here");
+    await expect(page.locator("#problem")).toContainText('cursors="here" isn\'t read');
+    expect(await placed()).toEqual({ a: null, b: null });
+  });
+
+  test("the plain wheel zooms the plot and an analog scale with no click first, and over the other channels' names it scrolls the rows", async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 360 });
     await page.goto(`${SITE}open.html?src=fixtures/session50-cut.tickwave`);
     await viewReady(page);
     const view = page.locator("tickwave-view");
@@ -165,7 +203,8 @@ test.describe("the viewer", () => {
     const label = () => view.locator(".plot > .scale").first().getAttribute("aria-label");
     await view.locator(".plot").scrollIntoViewIfNeeded();
     const box = (await view.locator(".plot").boundingBox())!;
-    const at = await page.evaluate(() => scrollY);
+    const scrolled = () => view.locator(".scroll").evaluate((s) => s.scrollTop);
+    const at = await scrolled();
     const [whole, range] = [await span(), await label()];
     await page.mouse.move(box.x + box.width * 0.7, box.y + 40);
     await page.mouse.wheel(0, -300);
@@ -177,11 +216,11 @@ test.describe("the viewer", () => {
     await page.mouse.wheel(0, -300);
     await expect.poll(label).not.toBe(range);
     expect(await span()).toBe(zoomed);
-    expect(await page.evaluate(() => scrollY)).toBe(at);
+    expect(await scrolled()).toBe(at);
     const last = (await view.locator(".plot > .scale").last().boundingBox())!;
     await page.mouse.move(box.x + 6, last.y + last.height + 12);
     await page.mouse.wheel(0, 200);
-    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(at);
+    await expect.poll(scrolled).toBeGreaterThan(at);
     expect(await span()).toBe(zoomed);
     // Nothing said a click comes first. The plot has the focus here, so the hint may say its keys.
     await expect(view.locator(".hint")).not.toContainText("Click the plot");
@@ -1632,13 +1671,14 @@ test.describe("the Open page as a viewer", () => {
     await expect(page.locator("#file-says")).toHaveText("Its 5 notes go along");
   });
 
-  test("on a phone the lists come under the plot, and the page scrolls to them", async ({ page }) => {
+  test("on a phone the notes' list comes under the view, which gives it the room", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(SWD);
     await notesBeside(page);
     const [plot, editor] = [await boxOf(page.locator("#view")), await boxOf(page.locator("#editor"))];
     expect(editor.y).toBeGreaterThanOrEqual(plot.y + plot.height);
-    expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight > 844])).toEqual([390, true]);
+    expect(editor.y + editor.height).toBeGreaterThan(700);
+    expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])).toEqual([390, 844]);
   });
 
   for (const [button, sheet] of [["name", "about"], ["send", "sending"]] as const)

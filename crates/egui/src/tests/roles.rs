@@ -465,8 +465,8 @@ fn the_key_lists_every_declared_role_in_order_right_aligned_and_keeps_its_room_a
         "right-aligned"
     );
     // Each swatch just left of its label and drawn as the role's lines are: green a point
-    // heavier, blue dashed 2 and 1, and the third place's ink.
-    let swatches = [(GREEN, 2.0), (BLUE, 1.0), (palette().ink, 1.0)];
+    // heavier, blue dashed 2 and 1, and the trace's, which the first that declares none takes.
+    let swatches = [(GREEN, 2.0), (BLUE, 1.0), (palette().trace.unwrap(), 1.0)];
     for (i, (colour, width)) in swatches.into_iter().enumerate() {
         let left = in_key[i].1.left();
         let pieces = strokes(&h, colour, key);
@@ -509,7 +509,7 @@ fn the_key_lists_every_declared_role_in_order_right_aligned_and_keeps_its_room_a
 }
 
 #[test]
-fn a_role_without_a_colour_takes_the_traces_in_first_place_and_ink_after() {
+fn the_first_role_without_a_colour_takes_the_traces_and_the_next_ink() {
     let body = "[[role]]\nname = \"first\"\nweight = 2\n\n[[role]]\nname = \"second\"\n\n";
     let stored = Color32::from_rgb(0xd9, 0x48, 0x0f);
     let cases = [

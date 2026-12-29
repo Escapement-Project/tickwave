@@ -489,7 +489,8 @@ one, name the file `.png`. [Rendering a figure](../site/docs/render.md) has the 
 
 - **Browsers.** The elements are tested in Firefox and in Chromium, which Chrome and Edge are built
   on. Safari isn't tested.
-- **Phones.** A tap on a phrase opens its stretch, and two fingers zoom.
+- **Phones.** A tap on a phrase opens its stretch. In a view, two fingers zoom, and one that rests on
+  the rows reads them.
 - **Without scripts.** A phrase is still there to read. A view is an empty box, unless you [write its
   title and facts into the page](#the-title-and-the-facts), and an inset is nothing at all. You can
   put a link to the recording in a `<noscript>` beside it.
@@ -604,7 +605,7 @@ A recording on a third site needs that one in `connect-src` too.
 The whole recording. Closed, it has a title, a line of facts and an Open button. Open, your readers
 can look around in it, read it at the pointer, time it from A to B, and press an item or a note for
 what it was. For the rest, such as the lists, the find and writing notes, Open in tickwave opens the
-same stretch, with the same item selected, on [the Open
+same stretch, with the same cursors and the same item selected, on [the Open
 page](https://escapement-project.github.io/tickwave/open.html). [The
 viewer](../site/docs/viewer.md#in-an-article) says which is where.
 
@@ -664,7 +665,7 @@ ones your text is about in `channels`.
 
 A view with `open` grows to that height as it loads. If the page under it mustn't move, give it a
 `min-height` in your CSS. Give it a `height` and it keeps to that, and the rows scroll inside it,
-under the time axis.
+under the time axis. So does what a card says that is too tall to leave the rows some of it.
 
 A view draws some 800 analog rows or 2,300 digital ones at most. With more than that it says how many
 it shows, and `channels` picks others.
@@ -956,7 +957,9 @@ give it.
   `row-reading`), `rows-below` (what says that rows are left under what's in sight), `shelf` and in
   it `details`, the card of what's selected, and `notice`.
 - **A view with `shaping`**: `strip` (the whole recording, over the time axis), `row-grip`,
-  `row-handle`, `row-out` (the × of a row of pulse lengths), `add-row` (the button under the rows), `keys-dialog` (the list of the keys), and its
+  `row-handle`, `row-out` (the × of a row of pulse lengths), `trace-name` and `trace-out` (a channel's name in a
+  row that several share, and the × that gives it a row of its own), `add-row` (the button under the rows),
+  `keys-dialog` (the list of the keys), and its
   foot and shelf: `foot`, each `foot-button` in it, `shelf`, in it `list`, with
   `list-kinds`, `list-find` and `list-rows`, and `details`, the card of what's selected (the one
   kept beside it is a `details` too, and also `kept`); and what's measured: `measure`, what each
@@ -1019,7 +1022,7 @@ in these tables:
 | Method or property | Does |
 |---|---|
 | `show(id, span?)` | opens the view at an annotation or a decoded item's citation, with its card, over `span` (`{start, end}` in ticks) if one is given. Resolves once it has drawn |
-| `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its shelf, brings it into sight as far as the screen holds it, from its top, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
+| `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its shelf, brings it into sight as far as the screen holds it, from its top or from where the cited row stands over its card, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
 | `hold(name)` | holds group `name` at an edge in sight that it shares with another group, the one nearest the middle of the window, or at the middle where it shares none. From then on its band stretches it from there. A group that's held is let go: its clock runs as the others do again, and the place it was held at stays where it is |
@@ -1027,7 +1030,7 @@ in these tables:
 | `tickAt(clientX)` | the tick under a point in the window, or null before the view has drawn |
 | `open` | whether the view is open; setting it opens or closes it |
 | `window` | where the view is going, `{start, end}` in ticks: the span shown, or while a zoom step eases, the span it eases to. Setting it, to such a span or to what the attribute takes, sets the attribute |
-| `cursors` | cursors A and B, `{a, b}` in ticks; null where one is not placed |
+| `cursors` | cursors A and B, `{a, b}` in ticks; null where one is not placed. Setting it places them, inside the capture, and null takes both away. Like cursors a reader places one after the other, it fires no `tickwave-select`. Set before the recording is in, it waits for it |
 | `selection` | from cursor A to cursor B, `{start, end}` in ticks with the earlier first; null unless both are placed, apart. Setting it to whole ticks puts A at its start and B at its end, inside the capture, and `tickwave-select` fires. Null, or a stretch of no length, takes both away. Set before the recording is in, it waits for it |
 | `shaping` | the attribute, as a boolean |
 | `values` | the attribute, or null; setting null removes it |
@@ -1158,7 +1161,7 @@ The CSS variables are read as follows:
 
 Each field of a role's look comes from the page's property where it sets one, then from the role's
 declaration. A colour neither gives comes from the role's place in the order of declarations: the
-first role in the trace's colour, the rest in ink. A dash neither gives is a solid line. A role's
+first that declares none has the trace's colour, the rest ink. A dash neither gives is a solid line. A role's
 value that doesn't read, such as a weight of 5, is left to the declaration. A declared colour takes
 the face's: the day colour while the page is lighter than its ink, and the night colour while it's
 darker.
@@ -1196,9 +1199,9 @@ A view in a page is for reading. The rest of this part describes the view the Op
 all its tools, and a view with `shaping` is the same. One in a page has these of them:
 
 - **Beside its name**, Open in tickwave while it's open. The link takes the recording and its
-  sidecar to the Open page, with the span on screen, the item or the note selected and the
-  persistence view shown, as they are when it's pressed or takes the focus. It isn't there for a
-  file of the reader's own, nor for an address the Open page can't read.
+  sidecar to the Open page, with the span on screen, the cursors, the item or the note
+  selected and the persistence view shown, as they are when it's pressed or takes the focus. It isn't
+  there for a file of the reader's own, nor for an address the Open page can't read.
 - **At the time axis's left**, back, forward and the whole recording, and how many errors its
   decoders found, which goes to the first of them. In a view under 640 px wide they're a line over
   the axis, which comes with the first of them that has anywhere to go. If that's as the window
@@ -1208,7 +1211,10 @@ all its tools, and a view with `shaping` is the same. One in a page has these of
   shown.
 - **Cursors A and B**, with the time between them and the ×.
 - **The card** of the item or the note selected, with its cells, its figures and its text, and a ×
-  to put it away. The rows stay where they are as it comes and goes.
+  to put it away. The rows stay where they are as it comes and goes. Where a citation brought it up
+  and the window doesn't hold the rows and the card, as on a phone, the row that was cited stands over
+  the card, which lies over the rows under that one, with half the window at most. Scroll on, and the
+  rest of the card comes at the view's end.
 
 It has no foot, lists, find, ⋯ or form, and no key for them. None of those is made and hidden, and
 nothing is counted or decoded for them.
@@ -1256,6 +1262,11 @@ the ⋯ menu, lists every key. Where the keyboard brings the focus to the plot, 
 keys over itself for a few seconds, or until a key is pressed there, and its accessible name gives
 them too.
 
+A finger that rests on the rows for a quarter of a second reads them where it is, as the pointer does,
+and goes on reading wherever it moves until it lifts: the view neither pans nor scrolls. One that hasn't
+moved after half a second opens the menu a right click does, over what it read. One that moves sooner
+moves the view along, or scrolls.
+
 A zoom step, and an arrow key's move, eases into place over about 150 ms, and the rows read for
 where it goes at once. The decoded tracks, and the decode's paint on the wire, ask for where it goes
 at once too, and outside that window they keep what they drew until the view is there. A key
@@ -1294,15 +1305,24 @@ error first too. An error with no item at its time is drawn in the row itself. W
 counts its items, it has a mark at its foot at each error the strip shows.
 
 The dots before a name move its row among the others, a decoder with its wires and all that stands on
-it. Drag them, or focus them and press the up and down arrows. Escape puts back what is being
+it. Drag them, or focus them and press the up and down arrows. Where a finger points there are none, and
+the sheet a name opens has Move up and Move down. Escape puts back what is being
 dragged. Channels grouped in a merge move among their group's. The order lasts until the page gives
 other `channels`, and an open or shut decoder keeps its place.
 
 A channel's name opens what the row has: the whole of the channel drawn small, with its least and
 greatest value or its edges, and entries to fit its values to the window, move it, keep it at the top
-and hide it. A right click on the row has the first and the last of those too. `+ Row` brings back
+and hide it. A right click on the name or the row has those entries too. `+ Row` brings back
 what's hidden. Hiding changes neither `channels` nor the recording. While the view shapes, the name is
 the page's (`shaping`).
+
+A right click on a decoder's name, or on its row where no item is, has a menu of its own: its dialog,
+its wires and rows, its list, where its row stands, hiding it, and taking it off with what reads it. So
+have a long press and the menu key, for a channel too. A hidden decoder goes on decoding, and no row but
+its own goes: its wires keep theirs, or get them back where they were folded away under it. Its items
+stay in the lists and in Find, and one the reader selects there leaves it hidden. One that the page asks
+for, by `show()`, `reveal()` or `selectedItem`, gives it its row again. A sidecar's `[view]` can open a
+recording with decoders hidden, by `hidden_decoders`.
 
 The time axis and the annotations stay in sight while the rows scroll, in the view or with the page.
 So do the rows kept at the top, which stand first. Where they'd take more than 60 % of the height the
@@ -1317,7 +1337,9 @@ bits, and one line for the rest, such as "5 more", which opens it all. Fewer shu
 An analog row's scale stands at its edge, the greatest value over the least, and holds still while
 the view moves. Press it to fit it to the values in view, and press it again to go back. Ctrl or Cmd
 with the wheel over it, or two fingers, zoom its values about the pointer, a drag moves them, and a
-double click fits them. A scale takes the focus, and then up and down move it, plus and minus zoom
+double click fits them. In a view under 640 px wide, the scale is figures at the end of the name's line,
+such as "2.4 to 3.4 V", and takes only the press. Two fingers one over the other on the row's trace
+zoom and move its values too. A scale takes the focus, and then up and down move it, plus and minus zoom
 it, Enter does what a press does, and Home shows its whole range. Once a row's values are zoomed in,
 a drag over its traces with a mouse or a pen moves them too, as well as along the capture. With
 `values="fit"`, a scale takes none of these.
@@ -1351,16 +1373,19 @@ overlay in one row, at the place of the earliest of its channels the view shows,
 `<tickwave-inset>` draws the same rows. `channels` chooses among them as among any channels: one
 it leaves out leaves the row, and an overlay with one channel left draws it in a row of its own.
 No attribute declares an overlay. The sidecar does, so a recording downloaded with its sidecar
-bundled shows the same rows wherever it's opened. The names column gives the row's label, or its
-channels' names joined by " / ", then a key of each trace's line and name, its swatch at least one
-whole period of the trace's dash. The traces draw in the overlay's order, each over the ones
+bundled shows the same rows wherever it's opened. On the Open page a reader joins rows and takes
+them apart, which goes into the sidecar's file. Each channel has a line in the
+names column with its trace's line and its name, under the row's label where the sidecar gives one. An
+inset, and a view too narrow for a names column, has a key in place of these. A swatch is at least one whole
+period of the trace's dash. The traces draw in the overlay's order, each over the ones
 before it. A trace takes the page's `--series-<name>` where the sidecar names its series, else the
 sidecar's `traces[].colour`, else one by its place in the list: the first the colour its channel
 would draw in a row of its own, and the rest `--ink-2`. Its dash is the sidecar's, else solid in
 the first place and `--dash-overlay-2` to `--dash-overlay-4` in the second to fourth (Styling,
-above). Traces on one scale share one set of labels. On scales of their own, each trace's labels
-give its range's two ends, stacked beside its swatch, and the names column keeps room for the
-widest. The row is never shorter than its names column needs.
+above). Traces on one scale share one set of labels. On scales of their own, the first trace's labels
+stand in the names column, and those of the second at the row's right after its swatch. In a row of three or
+more, a press on a name puts that trace's there instead. An inset stacks every trace's two ends beside its
+swatch. The row is never shorter than its names column needs.
 
 Over an overlaid row, the label reads every trace, each on a line of its own after its key, and
 marks the point read on each in ink. Its scale takes the gestures above: traces on one scale move
@@ -1400,7 +1425,7 @@ A channel's row has a handle on its lower edge, at the left, that sets the row's
 focus it and press the up and down arrows (Shift for bigger steps). Home and End give the row its
 least and greatest height, and Enter or a double click its default. The view grows and shrinks with
 its rows, up to its limit (Its size, above), and another recording starts every row at its default
-height.
+height. Where a finger points, Taller and Shorter in the sheet its name opens do that instead.
 
 Give the view a height, or a box that gives it one, and the rows share what they leave of it: a
 digital row up to 84 px and an analog one up to 320. They share it as they are with every decoder
@@ -1722,6 +1747,10 @@ as they grow. Drag its upper edge to give it another height, or use the arrow ke
 double click gives it back its own. An item or a note selected stands in full at the shelf's right,
 or in place of the list in a view under 900 px wide. An inset and a closed view have no foot.
 
+In a view under 640 px wide the shelf is a sheet over the rows' lower half, or over all of the view, with
+a bar at its top to drag: up to the whole, down to the half, and off. Under 420 px high and
+1000 wide, as the Open page is on a phone on its side, it stands beside the rows.
+
 #### A list
 
 A list opens at what's selected, or else where the window starts, and doesn't move by itself after
@@ -1860,8 +1889,8 @@ goes to its first control, and as it closes, back to what opened it. Escape, its
 else, or what opened it pressed again closes it.
 
 To add a row, the dialog opens on a list of what can be added, filtered as the reader types: first
-the channels that are hidden, each and all of them, a pick bringing its row back at once, then a
-decoder reading the recording's channels, a decoder that reads an analysis already there, and a
+what is hidden, each channel and decoder and all of the channels, a pick bringing its row back at once,
+then a decoder reading the recording's channels, a decoder that reads an analysis already there, and a
 preset, which adds several decoders at once. Those that the recording's channels are named for come
 before the others. Beside a preset's name, the list says what it is: "a stack" where one of its
 decoders reads another, and otherwise how many it adds side by side, as "2 decoders" for a UART's

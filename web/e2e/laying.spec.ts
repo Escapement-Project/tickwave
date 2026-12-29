@@ -178,7 +178,7 @@ test("in a low view the foot's entry stays under the pointer that pressed it, an
   await foot(view).click();
   await expect(lays(view)).toBeVisible();
   await settled(view);
-  // The sentence's line keeps its height as rows make the plot higher.
+  // The sentence's line keeps its height, however many rows share the plot's.
   const line = await lays(view).evaluate((e) => (e as HTMLElement).offsetHeight);
   for (const n of [2, 3]) {
     await view.locator('[part~="lay-row"]').click();
@@ -186,7 +186,6 @@ test("in a low view the foot's entry stays under the pointer that pressed it, an
     await expect(crosses(view)).toHaveCount(n);
   }
   await settled(view);
-  expect((await heights())[0]).toBeGreaterThan(was[0]);
   expect(await lays(view).evaluate((e) => (e as HTMLElement).offsetHeight)).toBe(line);
   await foot(view).click();
   await expect(lays(view)).toBeHidden();
@@ -434,6 +433,20 @@ test("a right click lays every rise or fall over the others, by the edge nearest
   await expect(choice(view, "which").locator("option")).toHaveCount(2);
   await choice(view, "which").selectOption({ label: "SWCLK rises" });
   await expect.poll(() => sentence(view)).toBe("SWCLK rises At every rise of SWCLK");
+});
+
+test("a right click on an analog row, which has no edges, offers no view of them and looks for none", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(`${PAGE}?src=../../fixtures/energy.tickwave`);
+  const view = viewOf(page);
+  await settled(view);
+  const box = (await plot(view).boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.6, box.y + (await traceMiddle(view, "V")), { button: "right" });
+  await expect(view.locator('[part~="context-menu"]').getByRole("menuitem").first()).toBeVisible();
+  await expect(offer(view)).toHaveCount(0);
+  await settled(view);
+  expect(errors).toEqual([]);
 });
 
 test("a finger has the same from a channel's own menu", async ({ page }) => {

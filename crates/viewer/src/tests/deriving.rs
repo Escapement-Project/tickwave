@@ -1,18 +1,21 @@
-//! A channel worked out from a capture's own, added in the form that `+ Row` drops down: the capture is
-//! converted again and shown with it as it stood, its names, shape, window, notes and rows kept;
-//! what can't be worked out is said in the form; Remove takes one off; and Save writes what the
-//! command line writes.
+//! A channel worked out from a capture's own, added in the sheet that `+ Row` opens, which draws what
+//! it comes to first: the capture is converted again and shown with it as it stood, its names, shape,
+//! window, notes and rows kept; what can't be worked out is said in the sheet; Remove takes one off;
+//! and Save writes what the command line writes.
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
+use egui::accesskit::Role;
+use escapement_tickwave_egui::view::{Drawn, Query};
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::edit::{Fields, Op};
 use escapement_tickwave_format::times::Time;
 
 use super::converting::{data, settled};
 use super::saving::{problem, saved};
-use super::shaping::{control, key, nodes, press_own, typing as typed};
+use super::shaping::{control, key, node, nodes, press_own, right_click, typing as typed};
 use super::*;
 use crate::testing::Gate;
 
@@ -34,6 +37,12 @@ fn enter(app: &mut App, ctx: &Context, label: &str) {
     for events in [vec![key(egui::Key::Enter)], vec![]] {
         frame(app, ctx, events, false, None).drop_without_applying_deltas();
     }
+}
+
+/// `text` typed in the field labelled `label`, then Enter.
+fn enter_typed(app: &mut App, ctx: &Context, label: &str, text: &str) {
+    typed(app, ctx, label, text);
+    enter(app, ctx, label);
 }
 
 fn list(app: &mut App) -> &mut crate::capture_list::Shaping {
@@ -70,12 +79,12 @@ fn added(app: &mut App, ctx: &Context) {
     settled(app, ctx, "the capture with the channel");
 }
 
-/// A sensor's reading `name` of `from`, 100 mV for 1 mA and 3 mV at 0, asked for in the form.
+/// A current `name` from VI, 100 mV for 1 mA and 3 mV at 0, typed in the sheet.
 fn sensor(app: &mut App, ctx: &Context, name: &str) {
     ask(app, ctx, name, "VI");
 }
 
-/// The form for one, opened.
+/// The sheet for one, opened.
 fn form(app: &mut App, ctx: &Context) {
     press(app, ctx, "+ Row");
     press(app, ctx, "A channel worked out from others…");
@@ -86,13 +95,43 @@ fn form(app: &mut App, ctx: &Context) {
 
 fn ask(app: &mut App, ctx: &Context, name: &str, from: &str) {
     form(app, ctx);
-    let first = focused(app, ctx);
-    assert_eq!(first.as_deref(), Some("Its output"), "the form's focus");
-    choose(app, ctx, "From", from);
+    choose(app, ctx, "Sensor", from);
+    let nodes = quiet(app, ctx);
+    if nodes.iter().any(|(l, _)| l == BY_OUTPUT) {
+        press(app, ctx, BY_OUTPUT);
+        quiet(app, ctx);
+        let first = focused(app, ctx);
+        assert_eq!(first.as_deref(), Some("Its output"), "the focus");
+    }
     typed(app, ctx, "Its output", "100 mV");
-    typed(app, ctx, "a reading of", "1 mA");
+    typed(app, ctx, "is a reading of", "1 mA");
     typed(app, ctx, "Output at 0", "3 mV");
     typed(app, ctx, "Name", name);
+}
+
+const BY_OUTPUT: &str = "By what its output stands for";
+
+/// The greatest and the least value of what the sheet has worked out, once it shows them.
+fn reach(app: &mut App, ctx: &Context) -> [String; 2] {
+    let mut seen = Vec::new();
+    for _ in 0..600 {
+        let nodes = nodes(app, ctx);
+        let sheet = nodes.iter().find(|n| n.role == Role::Dialog).unwrap().rect;
+        // At the right end, under what is typed and over what adds it.
+        let foot = node(&nodes, "Add the row").rect.top();
+        let end = sheet.right() - 24.0..sheet.right();
+        let beside = |n: &&crate::testing::Node| {
+            n.role == Role::Label && end.contains(&n.rect.right()) && n.rect.top() < foot
+        };
+        seen = (nodes.iter().filter(beside))
+            .map(|n| n.value.clone())
+            .collect();
+        if let [greatest, least] = &seen[..] {
+            return [greatest.clone(), least.clone()];
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("no figures: {seen:?}");
 }
 
 /// The label of the control with the keyboard's focus.
@@ -111,8 +150,12 @@ fn choose(app: &mut App, ctx: &Context, label: &str, option: &str) {
         let named = nodes.into_iter().filter(|n| n.label == option);
         named.map(|n| n.rect).collect::<Vec<_>>()
     };
-    let before = of(nodes(app, ctx));
-    control(app, ctx, label);
+    let now = nodes(app, ctx);
+    // A tile can read as the dropdown does.
+    let chooser = now.iter().rfind(|n| n.label == label).unwrap().rect;
+    let before = of(now);
+    click(app, ctx, chooser.center());
+    quiet(app, ctx);
     let after = of(nodes(app, ctx));
     // Not a row's name, which can read as the option does.
     let new = after.iter().find(|at| !before.contains(at));
@@ -176,11 +219,11 @@ fn a_channel_added_joins_the_capture_as_it_stands() {
     of(&mut app, "VSENSE");
 
     form(&mut app, &ctx);
-    choose(&mut app, &ctx, "What", "Power");
+    press(&mut app, &ctx, "Power");
     choose(&mut app, &ctx, "Voltage", "VDD");
     choose(&mut app, &ctx, "Current", "I");
     typed(&mut app, &ctx, "Name", "P");
-    press(&mut app, &ctx, "Add");
+    press(&mut app, &ctx, "Add the row");
     added(&mut app, &ctx);
     assert_eq!(rows(&app), ["VDD", "P", "VSENSE", "I", "digital_4_0"]);
 
@@ -199,6 +242,38 @@ fn a_channel_added_joins_the_capture_as_it_stands() {
     });
     let unit = |name: &str| units.iter().find(|(n, _)| n == name).unwrap().1.clone();
     assert_eq!((unit("I"), unit("P")), ("A".into(), "W".into()));
+}
+
+/// A row of how long a channel's pulses last stays under it as a channel is added.
+#[test]
+fn a_row_of_pulses_stays_as_a_channel_is_added() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = shaped(&dir.path().join("x.tickwave"));
+    assert!(right_click(&mut app, &ctx, "digital_4_0"));
+    press(&mut app, &ctx, "A row of how long each pulse lasts");
+    // From the top, once they have slid to their places.
+    let rows = |app: &mut App| {
+        for _ in 0..30 {
+            quiet(app, &ctx);
+        }
+        let mut rows = nodes(app, &ctx);
+        let of = |n: &crate::testing::Node| {
+            n.label.starts_with("Move ") || n.label.starts_with("How long each pulse")
+        };
+        rows.retain(of);
+        rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        let first = |n: &crate::testing::Node| n.label.split(&[',', ':']).next().map(str::to_owned);
+        rows.iter().filter_map(first).collect::<Vec<_>>()
+    };
+    let digital = [
+        "Move digital_4_0",
+        "How long each pulse of digital_4_0 lasts",
+    ];
+    assert_eq!(rows(&mut app)[2..], digital);
+    sensor(&mut app, &ctx, "I");
+    enter(&mut app, &ctx, "Name");
+    added(&mut app, &ctx);
+    assert_eq!(rows(&mut app)[2..], digital);
 }
 
 /// With a channel added and nothing else changed, there is something to lose, and Save writes the
@@ -224,27 +299,32 @@ fn save_writes_what_adding_converted() {
     assert_eq!(gate.reached.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
 
-/// What can't be worked out is said in the form, which keeps what was typed; one the capture has
+/// What can't be worked out is said in the sheet, which keeps what was typed; one the capture has
 /// is taken off with Remove, once nothing is worked out from it.
 #[test]
-fn the_form_says_why_and_remove_takes_one_off() {
+fn the_sheet_says_why_and_remove_takes_one_off() {
     let dir = tempfile::tempdir().unwrap();
     let (ctx, mut app) = shaped(&dir.path().join("x.tickwave"));
     sensor(&mut app, &ctx, "VDD");
-    press(&mut app, &ctx, "Add");
-    let nodes = quiet(&mut app, &ctx);
+    press(&mut app, &ctx, "Add the row");
     let says = "VDD: there are two channels by this name";
-    assert!(nodes.iter().any(|(l, _)| l == says), "{nodes:?}");
+    comes(&mut app, &ctx, says);
     assert!(app.tab.opening.is_none(), "nothing converted");
+    // Nor can it be drawn, until its name alone is another.
+    typed(&mut app, &ctx, "Output at 0", "4 mV");
+    let nodes = quiet(&mut app, &ctx);
+    assert!(!nodes.iter().any(|(l, _)| l == says), "{nodes:?}");
+    comes(&mut app, &ctx, says);
     typed(&mut app, &ctx, "Name", "I");
-    press(&mut app, &ctx, "Add");
+    reach(&mut app, &ctx);
+    press(&mut app, &ctx, "Add the row");
     added(&mut app, &ctx);
 
     form(&mut app, &ctx);
-    choose(&mut app, &ctx, "What", "Power");
+    press(&mut app, &ctx, "Power");
     choose(&mut app, &ctx, "Current", "I");
     typed(&mut app, &ctx, "Name", "P");
-    press(&mut app, &ctx, "Add");
+    press(&mut app, &ctx, "Add the row");
     added(&mut app, &ctx);
     let remove = |app: &mut App, name: &str| {
         press_own(app, &ctx, name);
@@ -261,8 +341,66 @@ fn the_form_says_why_and_remove_takes_one_off() {
     assert_eq!(rows(&app), ["VDD", "VI", "digital_4_0"]);
 }
 
+/// The sheet stays as a channel is added, taking nothing, and shuts once its row is there. It says why
+/// where the capture couldn't be converted again, or the window does where it was shut meanwhile.
+#[test]
+fn the_sheet_waits_for_the_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = shaped(&dir.path().join("x.tickwave"));
+    let file = dir.path().join("no folder");
+    std::fs::write(&file, "").unwrap();
+    let spools = std::mem::replace(&mut app.shared.spools, file.join("spools"));
+    let sheet = |app: &mut App| {
+        let nodes = nodes(app, &ctx);
+        let open = nodes.iter().any(|n| n.role == Role::Dialog);
+        open.then(|| node(&nodes, "Add the row").off)
+    };
+    let ended = |app: &mut App| {
+        run_until(app, &ctx, SIZE, "its end", |app| app.tab.opening.is_none());
+    };
+    sensor(&mut app, &ctx, "I");
+    enter(&mut app, &ctx, "Name");
+    ended(&mut app);
+    assert_eq!(app.tab.error, None);
+    let said = |app: &mut App| {
+        let nodes = quiet(app, &ctx);
+        nodes.iter().any(|(l, _)| l.contains("Not a directory"))
+    };
+    assert!(said(&mut app), "{:?}", quiet(&mut app, &ctx));
+    assert_eq!(sheet(&mut app), Some(false), "to try again");
+
+    let held = |app: &mut App| {
+        let gate = Gate::shut();
+        crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
+        press(app, &ctx, "Add the row");
+        until(app, &ctx, "the conversion begun", |_| {
+            gate.reached.load(Relaxed) == 1
+        });
+        crate::testing::hold_passes(&ctx, None);
+        gate
+    };
+    press(&mut app, &ctx, "Add the row");
+    press(&mut app, &ctx, "+ Row");
+    ended(&mut app);
+    let why = app.tab.error.take();
+    assert!(
+        why.as_ref()
+            .is_some_and(|why| why.contains("Not a directory")),
+        "{why:?}"
+    );
+    assert_eq!(sheet(&mut app), None);
+
+    app.shared.spools = spools;
+    form(&mut app, &ctx);
+    let gate = held(&mut app);
+    assert_eq!(sheet(&mut app), Some(true), "as it converts");
+    gate.open();
+    added(&mut app, &ctx);
+    assert_eq!(sheet(&mut app), None);
+}
+
 /// A note made while the capture is converted again for a channel isn't lost, and Cancel leaves
-/// the capture as it was, its list taking changes again.
+/// the capture as it was, its list taking changes again and the sheet what was typed in it.
 #[test]
 fn a_note_made_while_it_converts_stays() {
     let dir = tempfile::tempdir().unwrap();
@@ -284,7 +422,13 @@ fn a_note_made_while_it_converts_stays() {
     assert!(app.tab.opening.is_none());
     assert_eq!(rows(&app), ["VDD", "VI", "digital_4_0"]);
 
-    sensor(&mut app, &ctx, "I");
+    let typed = nodes(&mut app, &ctx);
+    assert!(!node(&typed, "Add the row").off, "to try again");
+    assert_eq!(
+        node(&typed, "Its output").value,
+        "100 mV",
+        "as it was typed"
+    );
     let gate = begin(&mut app);
     let note = Op::Insert {
         index: 0,
@@ -310,6 +454,10 @@ fn a_note_made_while_it_converts_stays() {
     gate.open();
     added(&mut app, &ctx);
     assert_eq!(rows(&app), ["VDD", "VI", "I", "digital_4_0"]);
+    form(&mut app, &ctx);
+    let typed = nodes(&mut app, &ctx);
+    // Another sensor is likely given as the last was.
+    assert_eq!(node(&typed, "Its output").value, "", "added");
     run_until(&mut app, &ctx, SIZE, "the document read", read);
     assert_eq!(
         app.tab
@@ -366,4 +514,140 @@ fn a_merge_takes_an_added_channel_as_the_list_has_it() {
     press(&mut app, &ctx, "Remove identify-swd.tickwave");
     settled(&mut app, &ctx, "the capture alone");
     assert_eq!(rows(&app), before);
+}
+
+/// Before a channel is added, the sheet draws it over the whole capture, with its greatest value over
+/// its least: worked by hand from its sensor's. They stand while what is typed next is worked out, and
+/// a name alone is nothing to work out.
+#[test]
+fn the_sheet_draws_what_it_comes_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = shaped(&dir.path().join("x.tickwave"));
+    let (vi, _) = list(&mut app).channel_named("VI").unwrap();
+    let ends = |app: &App, channel: usize| {
+        let viewer = app.tab.capture.as_ref().unwrap().viewer();
+        viewer.recording(|r| {
+            let mut query = Query::new(0..r.length(), 1);
+            query.channels = vec![channel];
+            let answer = r.query(&query, &AtomicBool::new(false)).unwrap();
+            let Drawn::Analog { fit, .. } = answer.channels[0] else {
+                panic!("an analog channel");
+            };
+            fit.unwrap()
+        })
+    };
+    let (least, greatest) = ends(&app, vi);
+    sensor(&mut app, &ctx, "I");
+    let says = reach(&mut app, &ctx);
+
+    let gate = Gate::shut();
+    crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
+    typed(&mut app, &ctx, "Name", "AMPS");
+    for _ in 0..40 {
+        quiet(&mut app, &ctx);
+    }
+    let tried = || gate.reached.load(Relaxed);
+    assert_eq!(tried(), 0, "a name alone");
+    typed(&mut app, &ctx, "Its output", "10 mV");
+    until(&mut app, &ctx, "the next begun", |_| tried() == 1);
+    assert_eq!(reach(&mut app, &ctx), says, "as they were meanwhile");
+    crate::testing::hold_passes(&ctx, None);
+    gate.open();
+    let more = |app: &mut App| {
+        for _ in 0..600 {
+            let now = reach(app, &ctx);
+            if now != says {
+                return now;
+            }
+        }
+        panic!("the figures stay {says:?}");
+    };
+    let tenfold = more(&mut app);
+
+    press(&mut app, &ctx, "Add the row");
+    added(&mut app, &ctx);
+    let (amps, _) = list(&mut app).channel_named("AMPS").unwrap();
+    let viewer = app.tab.capture.as_ref().unwrap().viewer();
+    let by_hand = [greatest, least].map(|v| (v - 0.003) / 0.01 * 0.001);
+    let shown = by_hand.map(|v| viewer.valued(amps, v).unwrap().replace('\u{a0}', " "));
+    assert_eq!(tenfold, shown);
+    let milliamps = |said: &String| {
+        let figures = said.strip_suffix(" mA").unwrap().replace('−', "-");
+        figures.parse::<f64>().unwrap()
+    };
+    for (said, v) in says.iter().zip(by_hand) {
+        let off = milliamps(said) - v * 100.0;
+        assert!(off.abs() < 0.006, "{said} for {v} A over ten");
+    }
+}
+
+/// What is missing has the focus and is said, and nothing is drawn of it. What is typed stays as the
+/// sheet shuts, until the channel is added. A shunt times its gain is what its output stands for.
+#[test]
+fn a_current_goes_by_a_shunt_and_its_gain() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = shaped(&dir.path().join("x.tickwave"));
+    let said = |app: &mut App, words: &str| {
+        let nodes = quiet(app, &ctx);
+        assert!(nodes.iter().any(|(l, _)| l == words), "{nodes:?}");
+    };
+    form(&mut app, &ctx);
+    choose(&mut app, &ctx, "Sensor", "VI");
+    press(&mut app, &ctx, "Add the row");
+    said(&mut app, "Give the shunt's resistance, in Ω.");
+    assert_eq!(focused(&mut app, &ctx).as_deref(), Some("Shunt, Ω"));
+    typed(&mut app, &ctx, "Shunt, Ω", "0,5");
+    enter_typed(&mut app, &ctx, "Gain", "0");
+    said(&mut app, "The gain is a number over 0.");
+    assert_eq!(focused(&mut app, &ctx).as_deref(), Some("Gain"));
+    typed(&mut app, &ctx, "Gain", "200");
+    typed(&mut app, &ctx, "At no current, mV", "3");
+
+    press(&mut app, &ctx, "+ Row");
+    let shut = quiet(&mut app, &ctx);
+    let sheets = ["Worked out from others", "Add a row"];
+    let open = shut.iter().find(|(l, _)| sheets.contains(&l.as_str()));
+    assert_eq!(open, None, "pressed again");
+    form(&mut app, &ctx);
+    let nodes = nodes(&mut app, &ctx);
+    assert_eq!(node(&nodes, "Gain").value, "200", "as it was typed");
+    press(&mut app, &ctx, "Add the row");
+    added(&mut app, &ctx);
+    // By the name that stood in the field while none was typed.
+    press_own(&mut app, &ctx, "I");
+    said(&mut app, "from VI: 100 mV is 1 mA, 0 at 3 mV");
+    press_own(&mut app, &ctx, "I");
+
+    form(&mut app, &ctx);
+    let nodes = self::nodes(&mut app, &ctx);
+    assert_eq!(node(&nodes, "Gain").value, "", "added");
+    press(&mut app, &ctx, BY_OUTPUT);
+    quiet(&mut app, &ctx);
+    press(&mut app, &ctx, "Add the row");
+    said(
+        &mut app,
+        "Say what its output stands for, such as 100 mV for 1 mA.",
+    );
+    assert_eq!(focused(&mut app, &ctx).as_deref(), Some("Its output"));
+}
+
+/// A power takes a voltage and a current: where there is no current yet, its place has the way to work
+/// one out, which comes back to the shunt.
+#[test]
+fn a_power_without_a_current_leads_to_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = shaped(&dir.path().join("x.tickwave"));
+    form(&mut app, &ctx);
+    press(&mut app, &ctx, "Power");
+    press(&mut app, &ctx, "Add the row");
+    let nodes = quiet(&mut app, &ctx);
+    let says = "There's no channel for Current.";
+    assert!(nodes.iter().any(|(l, _)| l == says), "{nodes:?}");
+    let first = "Work one out first";
+    assert_eq!(focused(&mut app, &ctx).as_deref(), Some(first));
+    press(&mut app, &ctx, first);
+    quiet(&mut app, &ctx);
+    assert_eq!(focused(&mut app, &ctx).as_deref(), Some("Shunt, Ω"));
+    let on = self::nodes(&mut app, &ctx);
+    assert!(on.iter().any(|n| n.label == "Current" && n.on), "{on:?}");
 }

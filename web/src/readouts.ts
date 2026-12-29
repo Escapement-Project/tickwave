@@ -733,6 +733,12 @@ export function formatMarks(top: number, bottom: number, place: number, unit: st
   }, [PAST, PAST]);
 }
 
+/** A scale's marks in one line, their unit said once: "2.4 to 3.4 V". */
+export function formatMarksLine(top: number, bottom: number, place: number, unit: string): string {
+  const [t, b] = formatMarks(top, bottom, place, unit);
+  return top === bottom || t === b ? t : `${b.split(NBSP)[0]} to ${t}`;
+}
+
 /** The widest a scale's mark in `unit` reads, which a names column keeps room for whatever range
  * the scale shows, so a zoom, a move or a fit of it leaves the plot where it is. */
 export function widestMark(unit: string): string {

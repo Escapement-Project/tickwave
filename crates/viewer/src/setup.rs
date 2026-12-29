@@ -33,6 +33,8 @@ pub struct Setup {
     /// The channels it opens with, in their order; None for every one.
     pub shown: Option<Vec<String>>,
     pub decoders: Vec<Analysis>,
+    /// The decoders it opens without a row, by their ids.
+    pub hidden: Vec<String>,
 }
 
 /// A channel of the capture that takes one: its own name, the one its list gives it now, and whether
@@ -60,11 +62,16 @@ pub struct Given {
 }
 
 /// What a capture takes of a setup: every channel of it, in order, the decoders reading them by the
-/// capture's names, and what that comes to in words.
+/// capture's names, the ids of those hidden, and what that comes to in words.
 #[derive(Clone, Debug)]
 pub struct Taken {
     pub rows: Vec<Row>,
     pub decoders: Vec<Analysis>,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the app can't hide a decoder yet")
+    )]
+    pub hidden: Vec<String>,
     pub said: String,
 }
 
@@ -111,6 +118,8 @@ impl Setup {
             channels,
             shown,
             decoders,
+            // The app gives every decoder its row.
+            hidden: Vec::new(),
         })
     }
 
@@ -158,21 +167,32 @@ impl Setup {
             let (c, _) = matched.iter().find(|(_, n)| n.name == name)?;
             Some(c.source.clone())
         });
+        let away: Vec<String> = (decoders.iter().map(|d| d.id.clone()))
+            .filter(|id| self.hidden.contains(id))
+            .collect();
         let hidden = matched.iter().filter(|(_, n)| !shown(n)).count();
+        let on = (decoders.len(), away.len());
         Ok(Taken {
             rows: given.chain(kept).collect(),
-            said: self.said(matched.len(), capture.len(), hidden, decoders.len()),
+            said: self.said(matched.len(), capture.len(), hidden, on),
             decoders,
+            hidden: away,
         })
     }
 
-    fn said(&self, matched: usize, of: usize, hidden: usize, decoders: usize) -> String {
+    fn said(&self, matched: usize, of: usize, hidden: usize, on: (usize, usize)) -> String {
         let s = |n: usize| if n == 1 { "" } else { "s" };
         let all = self.decoders.len();
+        let (decoders, away) = on;
         let with = match decoders {
             _ if all == 0 => String::new(),
             n if n == all => format!(", with {n} decoder{}", s(n)),
             n => format!(", with {n} of its {all} decoder{}", s(all)),
+        };
+        let away = match away {
+            0 => String::new(),
+            _ if decoders == 1 => ", hidden".into(),
+            n => format!(", {n} of them hidden"),
         };
         let hides = match hidden {
             0 => String::new(),
@@ -180,7 +200,7 @@ impl Setup {
             n => format!(" The file Save writes hides {n} of them."),
         };
         format!(
-            "{matched} of {of} channel{} set up as in {}{with}.{hides}",
+            "{matched} of {of} channel{} set up as in {}{with}{away}.{hides}",
             s(of),
             self.file
         )
@@ -218,6 +238,7 @@ mod tests {
                     .collect(),
                 shown: serde_json::from_value(s["shown"].clone()).unwrap(),
                 decoders: serde_json::from_value(s["decoders"].clone()).unwrap(),
+                hidden: serde_json::from_value(s["hidden"].clone()).unwrap(),
             };
             let capture: Vec<Channel> = (case["capture"].as_array().unwrap().iter())
                 .map(|c| Channel {
@@ -237,7 +258,7 @@ mod tests {
                             json!({"source": r.source, "given": given})
                         })
                         .collect();
-                    json!({"rows": rows, "decoders": t.decoders, "said": t.said})
+                    json!({"rows": rows, "decoders": t.decoders, "hidden": t.hidden, "said": t.said})
                 }
             };
             assert_eq!(got, case["expect"], "{name}");

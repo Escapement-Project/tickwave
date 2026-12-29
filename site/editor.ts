@@ -4,16 +4,19 @@
 // order and layout: the file beside the recording, or the one the recording bundles. A change is
 // kept only once the sidecar checks, as `tickwave annotations check` checks it, so the text in
 // hand always does. A reader's change of the view's decoders goes into the file's `[[decode]]`
-// tables the same way, and the persistence views they set up go in as it is saved. The page's Save control saves the file: back where `tickwave open` serves
-// it, or as a download.
+// tables the same way, and which analog channels they have share a row into its `[[overlay]]` tables.
+// The persistence views they set up go in as it is saved. The page's Save control saves the file: back
+// where `tickwave open` serves it, or as a download.
 
 import { bundledSidecar, readSidecar, type Annotation, type RecordingInfo, type Sidecar as Read, type TickwaveView } from "tickwave";
-import { isAgents, type Analysis, type DeclaredPersistence } from "../web/src/annotations.ts";
+import { isAgents, type Analysis, type DeclaredOverlay, type DeclaredPersistence } from "../web/src/annotations.ts";
 import type { Edit, Fields, FromWorker, HandAnnotation, ToWorker, ViewTable } from "../web/src/convert/protocol.ts";
 import type { Expected } from "../web/src/decode/protocol.ts";
+import { join, split } from "../web/src/one-row.ts";
 import { expectedAs } from "../web/src/expected.ts";
 import { fileNameOf } from "../web/src/names.ts";
 import { formatInterval } from "../web/src/readouts.ts";
+import type { Role } from "../web/src/roles.ts";
 import { readingStep } from "../web/src/source.ts";
 import { CHANGING } from "../web/src/elements/changing.ts";
 import { WRITING, type WrittenNote } from "../web/src/elements/writing.ts";
@@ -68,7 +71,7 @@ export interface Editor {
   /** Whether the file holds something that isn't saved: what `save` would write. */
   readonly differs: boolean;
   /** What it holds that the file as it came doesn't, by what a reader calls that; null for nothing. */
-  readonly added: "notes" | "decoders" | "expected errors" | "persistence views" | null;
+  readonly added: "notes" | "decoders" | "expected errors" | "joined rows" | "persistence views" | null;
   /** Whether it is another file than came: `added`, or saved to have the recording open otherwise. */
   readonly altered: boolean;
   /** The hand-written file as edited; null until the editor has read it. */
@@ -83,7 +86,8 @@ export interface Editor {
   laid(): readonly DeclaredPersistence[];
   /** Whether the reader has a persistence view `id`, in the file or not. */
   lays(id: string): boolean;
-  /** Whether it holds anything: a note, a decoder, a persistence view or an error expected. */
+  /** Whether it holds anything: a note, a decoder, channels in one row, a persistence view or an error
+   * expected. */
   readonly holds: boolean;
   /** The agents' notes, by id: those that the reader took out, and those that are left. */
   readonly agents: { readonly gone: readonly string[]; readonly left: readonly string[] };
@@ -197,22 +201,23 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   let saved: string | null = null;
   /** What a file holds that this edits: its notes, its decoders, and how the recording opens with
    * which errors expected; and the agents' notes that are out of the files beside it. */
-  const nothing = { notes: [] as readonly HandAnnotation[], tables: [] as readonly Analysis[], laid: [] as readonly DeclaredPersistence[], opens: wholeView({}), gone: [] as readonly string[] };
+  const nothing = { notes: [] as readonly HandAnnotation[], tables: [] as readonly Analysis[], overlays: [] as readonly DeclaredOverlay[], laid: [] as readonly DeclaredPersistence[], opens: wholeView({}), gone: [] as readonly string[] };
   let savedHolds = nothing;
   /** The file as it came, and what it held. */
   let came = { text: null as string | null, ...nothing };
   /** What the text `read` last gave holds, which the reader can have changed by the time it's saved. */
   let readHolds = nothing;
-  const holds = () => ({ notes: hand, tables: decodeTables, laid, opens, gone });
+  const holds = () => ({ notes: hand, tables: decodeTables, overlays, laid, opens, gone });
   let etag: string | null = null;
   let hand: HandAnnotation[] = [];
   let resolved: Annotation[] = [];
   /** The file's `[[decode]]` tables, as it was last read. */
   let decodeTables: readonly Analysis[] = [];
-  let { opens, gone, laid } = nothing;
+  let { opens, gone, laid, overlays } = nothing;
   /** The file in hand is `next`, which reads as `whole`. */
   function has(next: Edited, whole: Read): void {
-    [text, hand, opens, resolved, decodeTables, laid] = [next.text, next.hand, wholeView(next.view), whole.annotations, whole.analyses ?? [], whole.persistences];
+    [text, hand, opens, resolved, decodeTables] = [next.text, next.hand, wholeView(next.view), whole.annotations, whole.analyses ?? []];
+    [overlays, laid] = [whole.overlays, whole.persistences];
     views.saved(laid);
   }
   const views = new LaidViews(view, () => tell.changed());
@@ -242,7 +247,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** Where the file's tables can't take the view's, as in a file whose `decode` is an inline
    * array, and why, in the edit's or the check's words: the change stays in the view. */
   const unwritten = (why: readonly string[]) => tell.refused(`The decoders' change can't go into the sidecar: ${why.join("; ")}`);
-  const blank = () => hand.length === 0 && decodeTables.length === 0 && laid.length === 0 && opens.expected.length + opens.expected_kinds.length === 0;
+  const blank = () => hand.length + decodeTables.length + overlays.length + laid.length === 0 && opens.expected.length + opens.expected_kinds.length === 0;
   // A new file that holds nothing is nothing to save.
   const written = () => text !== null && (sidecar.held ? !blank() : gone !== savedHolds.gone || (text !== saved && !(saved === null && blank())));
   const differs = () => views.unsaved || written();
@@ -321,7 +326,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   }
 
   /** Applies `edit`, as `attempt` does: null, else why it can't be made, as lines. */
-  async function change(edit: () => Edit | null): Promise<string[] | null> {
+  async function change(edit: () => Edit | readonly Edit[] | null): Promise<string[] | null> {
     if (!(await read())) return [unread];
     const refused = await take(attempt(edit));
     if (!refused) return null;
@@ -330,24 +335,30 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
 
   type Refused = { checked: boolean; why: readonly string[] };
 
-  /** Applies the edit `edit` gives, once those before it are made or refused, to the file they
-   * left; it gives null where they left it nothing to do. The file is kept only if the sidecar
-   * then checks: null, else why not, as the edit refused it, or as the check refused the file it
-   * made (`checked`). */
-  function attempt(edit: () => Edit | null): Promise<Refused | null> {
-    const made = edits.then(() => {
+  /** Applies the edit `edit` gives, or several as one, once those before it are made or refused, to
+   * the file they left; it gives null where they left it nothing to do. The file is kept only if the
+   * sidecar then checks: null, else why not, as the edit refused it, or as the check refused the file
+   * it made (`checked`). */
+  const attempt = (edit: () => Edit | readonly Edit[] | null) =>
+    after(() => {
       const e = edit();
-      return e && text !== null ? make(text, e) : null;
+      return e && text !== null ? make(text, [e].flat()) : null;
     });
+
+  /** `what`, once the edits before it are made or refused. */
+  function after(what: () => Promise<Refused | null> | null): Promise<Refused | null> {
+    const made = edits.then(what);
     edits = made.catch(() => undefined);
     return made;
   }
 
-  async function make(from: string, edit: Edit): Promise<Refused | null> {
+  /** The file becomes `from` with `all` made in it. */
+  async function make(from: string, all: readonly Edit[]): Promise<Refused | null> {
     let next: Edited;
     let whole: Read;
     try {
-      next = await worker.run(from, edit);
+      next = await worker.run(from, all[0] ?? null);
+      for (const edit of all.slice(1)) next = await worker.run(next.text, edit);
     } catch (e) {
       return { checked: false, why: [message(e)] };
     }
@@ -450,6 +461,31 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     return refused === null;
   }
 
+  /** Channel `from` into the row of `onto`, or out of the one it shares, in the file's `[[overlay]]`
+   * tables: what puts the file back as it was, as long as nothing else has changed it, which the page says
+   * where it has; null where it didn't take that, which the page says too. */
+  async function share(from: string, onto: string | null): Promise<(() => void) | null> {
+    if (!(await read())) return null;
+    let was = "";
+    const refused = await attempt(() => {
+      was = text!;
+      const units = new Map(info.channels.flatMap((c) => (c.kind === "analog" && c.unit !== "" ? [[c.name, c.unit]] : [])));
+      const rows = { overlays, unit: (c: string) => units.get(c) ?? null };
+      const made = onto === null ? [split(rows, from)] : join(rows, from, onto);
+      const all = made.flatMap((e) => (e ? [{ op: "overlay", ...e } as const] : []));
+      return all.length > 0 ? all : null;
+    });
+    if (refused) {
+      tell.refused(`Which channels share a row can't go into the sidecar: ${refused.why.join("; ")}`);
+      return null;
+    }
+    const now = text;
+    return () => {
+      const back = after(() => (text === now ? make(was, []) : Promise.resolve({ checked: false, why: ["the sidecar has changed since"] })));
+      void take(back.then((why) => why && tell.refused(`That can't be undone: ${why.why.join("; ")}.`)));
+    };
+  }
+
   /** The place of note `id` in the file, once the changes before are made. */
   const placeOf = (id: string) => hand.findIndex((h) => h.id === id);
 
@@ -464,14 +500,20 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     } else out.ref = n.ref;
     for (const k of ["label", "kind", "text", "paint"] as const) if (n[k]) out[k] = n[k];
     if (n.measure) out.measure = n.measure;
+    if (Object.keys(n.values).length > 0) out.values = n.values;
     return out;
+  }
+
+  /** The edit that has the file declare `role`. */
+  function added({ name, label, colour, dash }: Role): Edit {
+    return { op: "role", fields: { name, ...(label !== name && { label }), ...(colour && { colour: [colour.day, colour.night] }), ...(dash && { dash }) } };
   }
 
   /** What the reader made of note `was`, as an edit of it: the fields to set, and those to take
    * out. The rest stay as the file has them. */
   function changes(was: WrittenNote, note: WrittenNote): { fields: Partial<Fields>; remove: string[] } {
     const [a, b] = [fields(was), fields(note)];
-    const changed = (["id", "start", "end", "channels", "label", "kind", "text", "paint", "measure", "ref"] as const).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+    const changed = (["id", "start", "end", "channels", "label", "kind", "text", "paint", "measure", "values", "ref"] as const).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
     return { fields: Object.fromEntries(changed.map((k) => [k, b[k]])), remove: changed.filter((k) => b[k] === undefined) };
   }
 
@@ -479,15 +521,17 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     measure: (id) => hand[placeOf(id)]?.measure ?? null,
     put: (note, was) =>
       change(() => {
-        if (!was) return { op: "insert", index: hand.length, fields: fields(note) };
-        const index = placeOf(was.id);
-        return index < 0 ? null : { op: "change", index, ...changes(was, note) };
+        const index = was ? placeOf(was.id) : hand.length;
+        if (index < 0) return null;
+        const written: Edit = was ? { op: "change", index, ...changes(was, note) } : { op: "insert", index, fields: fields(note) };
+        return note.role ? [added(note.role), written] : written;
       }),
     removes: (id) => sidecar.whole === true && isAgents(id.split("/")[0]),
     // No id that a person gives has a "/".
     remove: (id) => (id.includes("/") ? take(takeOut(id)) : change(() => (placeOf(id) < 0 ? null : { op: "remove", index: placeOf(id) }))),
     expects: (all) => take(expecting(all)),
     added: (id) => placeOf(id) >= 0 && !savedHolds.notes.some((n) => n.id === id),
+    share: sidecar.held ? null : (from, onto) => take(share(from, onto)),
   });
 
   on(view, "tickwave-recipe" as keyof HTMLElementEventMap, ((e: CustomEvent<{ recipe: string | null }>) => {
@@ -594,6 +638,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       if (gone.length > 0 || JSON.stringify(hand) !== JSON.stringify(came.notes)) return "notes";
       if (JSON.stringify(decodeTables) !== JSON.stringify(came.tables)) return "decoders";
       if (JSON.stringify([opens.expected, opens.expected_kinds]) !== JSON.stringify([came.opens.expected, came.opens.expected_kinds])) return "expected errors";
+      if (JSON.stringify(overlays) !== JSON.stringify(came.overlays)) return "joined rows";
       return views.unsaved || JSON.stringify(laid) !== JSON.stringify(came.laid) ? "persistence views" : null;
     },
     get altered() {
