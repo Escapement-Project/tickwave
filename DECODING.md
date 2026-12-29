@@ -30,7 +30,7 @@ flowchart LR
         direction TB
         swd["SWD<br/>wire analysis"] -- "items" --> adi["ADIv5<br/>stacked analysis"] -- "items" --> mem["MEM-AP<br/>stacked analysis"]
     end
-    host -. "items" .-> views["Tracks and<br/>side panel"]
+    host -. "items" .-> views["Rows and<br/>shelf"]
 ```
 
 The wire source reads the recording through the view core's exact cursors. These keep each edge's
@@ -341,7 +341,7 @@ a view zoomed out can count items without keeping them. Or it can hand each item
 closes, so that a program reads every item of a long recording without the store keeping any.
 
 A store logs which items each change touched. So a view that keeps its own reading of a store, such
-as the side panel's list, takes in only what changed.
+as the shelf's list, takes in only what changed.
 
 ## Checkpoints and windows
 
@@ -514,7 +514,7 @@ both. This holds at every zoom, whether the counts come from a decode record or 
 Adding the columns can count the same item twice.
 
 Zoomed in, the decode derives the window on screen and a width either side, and the tracks and the
-side panel read the window chain's items. A new window can cost too much to read even where
+shelf read the window chain's items. A new window can cost too much to read even where
 it holds few items. Each chain gets 768 KiB from its checkpoint or starting point through the widened
 window and two more host windows. Count each stored frame once, including the checkpoint, at its
 stored size or 8 KiB, whichever is larger. A wire block costs at least one byte per four edges,
@@ -584,7 +584,7 @@ renderer's `Decode` does, through `crates/present`: the decode record, the windo
 items and a reader's changes. A session takes the sidecar's `[[decode]]` tables and aliases as the
 viewer reads them. Each answer is ready for a page to draw as it is. For a window, that's how many
 of each row's items start in each column where they'd crowd, and otherwise each item on its lane,
-with its labels fullest first, its parts, and who drives the wire. For the side panel, it's the
+with its labels fullest first, its parts, and who drives the wire. For the shelf, it's the
 selected item in full, the List's rows and the Text's lines. The page fits text to its widths and
 paints, and decodes nothing itself.
 
@@ -632,7 +632,7 @@ there, even while another is still out. The worker drops the one it supersedes (
 pans decodes where the view went, not each window it passed. Until an answer comes, the tracks draw
 the last one where it lies on the time axis.
 
-The view's side panel asks the worker for the selected item in full, a page of an analysis's List or
+The view's shelf asks the worker for the selected item in full, a page of an analysis's List or
 lines of its Text, and the item a citation names, each with its span on the axis. The words come
 from `crates/present`: the item's, the rows', and the line the List or the Text shows in place of
 rows, saying how far the List's span has decoded or why there are none. So do the view's line on the
@@ -728,8 +728,8 @@ refusal names the setting as its form does, by its label where it has one, and s
 dialog shows it, in its notation, and that sentence.
 
 A "use the recording's settings" control keeps the reader's recipe while it shows the recording's. A
-reference's line has one for the analyses its alias's item is decoded from (`use_recording`). The
-view's toolbar ⋯ menu has one for every analysis (`use_recording_all`), which binds the sidecar's
+reference's line has one for the analyses its alias's item is decoded from (`use_recording`). The sheet
+under the recording's name has one for every analysis (`use_recording_all`), which binds the sidecar's
 tables again whole, in their order. So if the reader changed only the order, it goes back as moves,
 decoding nothing again. The two controls keep one recipe, and either's "use my settings" puts it
 back. Any other change lets it go, so that button undoes only its own control's change. The session

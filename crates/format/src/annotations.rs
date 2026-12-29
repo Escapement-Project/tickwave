@@ -213,7 +213,7 @@ fn toml_refused(text: &str, e: &toml::de::Error) -> String {
 fn lacking(reason: &str) -> String {
     match reason {
         "missing field `recording_id`" => "missing field `recording_id`, its recording's id, \
-                                           which Recording details and `tickwave info` give"
+                                           which `tickwave info` and a viewer's All details give"
             .into(),
         _ => reason.to_owned(),
     }
