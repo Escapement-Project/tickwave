@@ -633,8 +633,8 @@ fn messages_point_at_what_the_author_wrote() {
 #[test]
 fn a_refusal_of_the_toml_gives_its_reason_on_one_line() {
     let no_id = HAND.replace(&format!("recording_id = \"{ID}\"\n"), "");
-    let says = "the TOML file: missing field `recording_id`, its recording's id, which Recording \
-                details and `tickwave info` give";
+    let says = "the TOML file: missing field `recording_id`, its recording's id, which \
+                `tickwave info` and a viewer's All details give";
     assert_eq!(problems(&no_id, GENERATED), [says]);
     let from_json = escapement_tickwave_format::annotations::resolve_json(
         "{\"format\": \"tickwave-annotations/1\"}",
