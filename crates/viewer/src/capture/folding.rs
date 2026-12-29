@@ -9,6 +9,7 @@ use escapement_tickwave_egui::{Folded, LaySaid, Lays, Palette};
 
 use super::{Capture, bundled};
 use crate::annotation_bundle;
+use crate::left::Changed;
 use crate::navigation::Navigation;
 
 /// Seconds that what is said stays: longer where it can be undone.
@@ -58,6 +59,16 @@ impl Folding {
     pub(super) fn carry(&mut self, was: &Self) {
         self.lays.carry(&was.lays);
         self.show_table(was.shown().map(str::to_owned));
+    }
+
+    /// Goes on with the views as they were `left`, or else as the sidecar has them.
+    pub(super) fn stand(&mut self, left: Option<&Changed<Vec<Persistence>>>) {
+        let filed = || self.lays.filed().to_vec();
+        let (then, mine) = match left {
+            Some(Changed { saved, mine }) => (saved.clone(), mine.clone()),
+            None => (filed(), filed()),
+        };
+        self.lays.resume(then, mine);
     }
 
     /// Takes in the views that the recording followed has now that it's finished, in `opened`.
@@ -172,5 +183,17 @@ impl Capture {
             return Vec::new();
         };
         annotations::persistences(&sidecar.hand, &sidecar.included(), &footer.header).0
+    }
+}
+
+#[cfg(test)]
+impl Capture {
+    pub fn lays(&mut self) -> &mut Lays {
+        &mut self.folding.lays
+    }
+
+    /// What the persistence view that shows drew last.
+    pub fn folded(&self) -> Option<&Folded> {
+        self.folding.folded.as_ref()
     }
 }

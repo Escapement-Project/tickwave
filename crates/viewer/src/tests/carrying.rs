@@ -1,8 +1,12 @@
 //! Notes and decoders on a shaped capture: the editor holds them for the recording Save writes,
 //! Save puts them in it, and Shape again asks before it drops notes made on it since.
 
+use std::ops::Range;
 use std::path::Path;
 
+use escapement_tickwave_egui::view::format::annotations::persistence::{
+    Anchor, Edge, Persistence, SpanOf,
+};
 use escapement_tickwave_format::edit::{Fields, Op};
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::times::Time;
@@ -326,6 +330,83 @@ fn save_without_the_channel_that_began_first_cuts_where_the_view_shows() {
     });
     let at = |id: &str| (id.to_owned(), 0, Some(9_001));
     assert_eq!(marked, [at("on-d"), at("every")]);
+}
+
+/// The view of `channel`'s rises, or its falls, with `within` that part of the capture alone, zoomed
+/// in on where it's to be `changed`; how many occurrences it has.
+pub(super) fn lay(
+    (app, ctx): (&mut App, &Context),
+    (channel, edge): (&str, Edge),
+    within: Option<Range<i64>>,
+    changed: bool,
+) -> u64 {
+    let channel = channel.to_owned();
+    (capture(app).lays()).lay(&Anchor::Edge { channel, edge }, within);
+    quiet(app, ctx);
+    let count = counted(app, ctx);
+    if changed {
+        from_menu(app, ctx, "View", "Zoom in");
+        assert_eq!(counted(app, ctx), count, "zoomed");
+    }
+    count
+}
+
+/// How many occurrences the persistence view that shows has, once it has them all.
+pub(super) fn counted(app: &mut App, ctx: &Context) -> u64 {
+    let folded = |app: &App| app.tab.capture.as_ref().unwrap().folded().cloned();
+    let whole = |app: &App| folded(app).is_some_and(|f| f.complete);
+    until(app, ctx, "the view", whole);
+    folded(app).unwrap().anchors[0].folded
+}
+
+/// The persistence views as the recording's sidecar has them, each as "D:rise 0..4000 on D".
+pub(super) fn laid(app: &mut App) -> Vec<String> {
+    let says = |t: &Persistence| {
+        let span = match t.span {
+            Some(SpanOf::Ticks { start, end }) => format!(" {start}..{end}"),
+            _ => String::new(),
+        };
+        let on: Vec<&str> = t.traces.iter().map(|t| &*t.channel).collect();
+        format!("{}{span} on {}", t.anchor, on.join(" "))
+    };
+    capture(app).lays().filed().iter().map(says).collect()
+}
+
+/// A capture's Save keeps the persistence views the reader changed: under the names it gives their
+/// channels, the part each looks at on the recording's own axis, without the rows it leaves out, and
+/// says how many go with their channel. The view that shows goes on showing, and one only opened is
+/// there still, though in no file.
+#[test]
+fn a_captures_save_keeps_the_persistence_views() {
+    let dir = tempfile::tempdir().unwrap();
+    let (export, to) = (dir.path().join("mso"), dir.path().join("saved.tickwave"));
+    early_analog(&export);
+    std::fs::copy(export.join("digital_0.bin"), export.join("digital_1.bin")).unwrap();
+    let (ctx, mut app) = shaped(&export, &to);
+    let list = capture(&mut app).stage.shaping_mut().unwrap();
+    list.take_as(&[("digital_0".to_owned(), "D".to_owned())]);
+    quiet(&mut app, &ctx);
+    let on = |app: &mut App, of, within, changed| lay((app, &ctx), of, within, changed);
+    on(&mut app, ("digital_1", Edge::Rise), None, true);
+    on(&mut app, ("digital_0", Edge::Fall), None, false);
+    // The ten edges lie from 105,000 on the view's axis, and from 100,000 on the recording's.
+    let part = Some(105_000..109_000);
+    let rises = on(&mut app, ("digital_0", Edge::Rise), part, true);
+    assert!(rises > 0);
+    let around = capture(&mut app).lays().written()[1].around;
+    press(&mut app, &ctx, "Save mso.tickwave");
+    saved(&mut app, &ctx);
+    let said = "It keeps your persistence views. Left out: 1 persistence view of what isn't kept.";
+    assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
+    assert_eq!(laid(&mut app), ["D:rise 100000..104000 on D"]);
+    let lays = capture(&mut app).lays();
+    assert_eq!(lays.written()[0].around, around, "as zoomed");
+    assert!(!lays.unsaved());
+    assert_eq!(lays.shown(), Some("digital_0-rises"));
+    let opened = lays.opened();
+    let ids: Vec<&str> = opened.iter().map(|t| &*t.id).collect();
+    assert_eq!(ids, ["digital_0-falls"]);
+    assert_eq!(counted(&mut app, &ctx), rises);
 }
 
 /// What the view in `app` shows: its channels, top to bottom, and its window.

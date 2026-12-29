@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 
 use eframe::egui::Context;
 use escapement_tickwave_desktop as desktop;
-use escapement_tickwave_format::annotations::{Analysis, View};
+use escapement_tickwave_format::annotations::{Analysis, Persistence, View};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -57,6 +57,9 @@ pub struct Left {
     /// The decoders, as their `[[decode]]` tables.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decoders: Option<Changed<Vec<Analysis>>>,
+    /// The persistence views, as their `[[persistence]]` tables.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub laid: Option<Changed<Vec<Persistence>>>,
     /// The panel's tab open.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "tab")]
     pub tab: Option<Tab>,
@@ -175,8 +178,8 @@ fn read(recording: &Value) -> Option<Left> {
 #[derive(Clone)]
 pub struct From {
     pub file: PathBuf,
-    /// All of how it was left. Else what the reader has set up and hasn't saved: the decoders, and the
-    /// errors they expect.
+    /// All of how it was left. Else what the reader has set up and hasn't saved: the decoders, the
+    /// persistence views, and the errors they expect.
     pub whole: bool,
 }
 
@@ -188,6 +191,7 @@ impl From {
             true => left,
             false => Left {
                 decoders: left.decoders,
+                laid: left.laid,
                 expected: left.expected,
                 ..Left::default()
             },
@@ -216,10 +220,10 @@ pub fn open(path: &Path, id: &str) -> Option<Left> {
 }
 
 /// Writes how a recording stands to the file at `path`, and gives what this window has seen there.
-/// Its decoders are in the file wherever this succeeds.
+/// Its decoders and its persistence views are in the file wherever this succeeds.
 fn keep(path: &Path, leaving: &Leaving) -> io::Result<Left> {
     let Leaving { id, now, had } = leaving;
-    if now == had && now.decoders.is_none() {
+    if now == had && now.decoders.is_none() && now.laid.is_none() {
         // What another window has written since stays.
         return Ok(now.clone());
     }
@@ -228,7 +232,8 @@ fn keep(path: &Path, leaving: &Leaving) -> io::Result<Left> {
         let at = place(recordings, id);
         let there = at.and_then(|at| read(&recordings[at])).unwrap_or_default();
         let left = Left {
-            decoders: decoders(&there.decoders, now, had)?,
+            decoders: together(&there.decoders, &now.decoders, &had.decoders)?,
+            laid: together(&there.laid, &now.laid, &had.laid)?,
             ..if now == had { there } else { now.clone() }
         };
         let entry = Entry {
@@ -251,18 +256,18 @@ fn keep(path: &Path, leaving: &Leaving) -> io::Result<Left> {
     Ok(now.clone())
 }
 
-/// The decoders the file has from now on, where it has those of `there`. Those another window has
-/// changed since stay where this one changed none; where both did it's refused, for the reader to be
-/// asked rather than lose either.
-fn decoders(
-    there: &Option<Changed<Vec<Analysis>>>,
-    now: &Left,
-    had: &Left,
-) -> io::Result<Option<Changed<Vec<Analysis>>>> {
-    match &now.decoders {
-        mine if there.is_none() || [&had.decoders, mine].contains(&there) => Ok(mine.clone()),
+/// The decoders, or the persistence views, that the file has from now on, where it has those of
+/// `there`. Those another window has changed since stay where this one changed none; where both did
+/// it's refused, for the reader to be asked rather than lose either.
+fn together<T: Clone + PartialEq>(
+    there: &Option<Changed<T>>,
+    now: &Option<Changed<T>>,
+    had: &Option<Changed<T>>,
+) -> io::Result<Option<Changed<T>>> {
+    match now {
+        mine if there.is_none() || [had, mine].contains(&there) => Ok(mine.clone()),
         None => Ok(there.clone()),
-        Some(_) => Err(io::Error::other("another window has other decoders on it")),
+        Some(_) => Err(io::Error::other("another window has others on it")),
     }
 }
 
@@ -374,6 +379,12 @@ mod tests {
         }
     }
 
+    /// A persistence view, as JSON.
+    const LAID: &str = r#"{"id": "swd-transfer", "around": [-900719925474099, 4],
+        "anchor": {"by": "decoded", "analysis": "swd", "kind": "transfer"},
+        "span": {"by": "ticks", "start": 1, "end": 9007199254740993},
+        "traces": [{"channel": "A/ä \"1\""}, {"channel": "B", "dash": [5.0, 2.0]}]}"#;
+
     /// A decoder reading SWCLK, with a setting.
     fn table(id: &str, share: f64) -> Analysis {
         Analysis {
@@ -435,6 +446,10 @@ mod tests {
             decoders: Some(Changed {
                 saved: vec![table("swd", 1.0 / 3.0)],
                 mine: vec![],
+            }),
+            laid: Some(Changed {
+                saved: vec![],
+                mine: vec![serde_json::from_str(LAID).unwrap()],
             }),
             tab: Some(Tab::Recording),
             lists: Some(Lists::Decoder("swd".into())),

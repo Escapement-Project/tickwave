@@ -10,6 +10,7 @@ use eframe::egui;
 use escapement_tickwave_desktop::Stopped;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_egui::view::format::annotations;
+use escapement_tickwave_egui::view::format::header::Header;
 use escapement_tickwave_files::{Staged, same_file};
 use escapement_tickwave_import::convert::{Pass, Progress, Step};
 use escapement_tickwave_import::merge::{self, trim::trim};
@@ -17,6 +18,7 @@ use escapement_tickwave_import::sidecar;
 
 use super::{After, Document, Outcome, check, message};
 use crate::annotation_bundle;
+use crate::carry::Opens;
 use crate::folders::filename;
 use crate::merge::stem_of;
 use crate::sidecar::Sidecar;
@@ -170,23 +172,11 @@ impl Document {
         let capture = self.capture.clone();
         let viewer = Arc::clone(&self.viewer);
         let header = Arc::clone(&self.header);
-        let mut hand = self.hand.clone();
+        let hand = self.hand.clone();
         let opens = self.opens.clone();
         let home = self.home.clone();
         self.run(ctx, "write annotations", After::Other, move || {
-            let said;
-            (hand, said) = opens.kept_in(&hand, &header)?;
-            // A program may have written to a file it includes since: that's no change to what the
-            // person wrote, which is checked with the includes as they are now.
-            let baseline = match home {
-                Home::File { placed: true } => Arc::new(Sidecar {
-                    hand: baseline.hand.clone(),
-                    ..Sidecar::including(baseline.path.clone(), hand.clone())
-                }),
-                _ => baseline,
-            };
-            baseline.check_size(&hand)?;
-            check(&hand, &baseline.included(), &header, false)?;
+            let (hand, baseline, said) = opening(&opens, &hand, baseline, &home, &header)?;
             match output {
                 Output::Sidecar => {
                     still_shown(&capture, &viewer)?;
@@ -264,6 +254,33 @@ fn still_shown(capture: &Source, viewer: &escapement_tickwave_egui::Viewer) -> R
         return Err("The capture changed on disk. Reopen it before saving.".into());
     }
     Ok(())
+}
+
+/// `hand` with how the recording opens as `opens` has it, `baseline` as it's held to that, and what
+/// Save says of it.
+fn opening(
+    opens: &Opens,
+    hand: &str,
+    baseline: Arc<Sidecar>,
+    home: &Home,
+    header: &Header,
+) -> Result<(String, Arc<Sidecar>, Option<String>), String> {
+    let (hand, view) = opens.kept_in(hand, header)?;
+    let (hand, laid) = opens.laid_in(&hand, &baseline.included(), header)?;
+    // A program may have written to a file it includes since: that's no change to what the person
+    // wrote, which is checked with the includes as they are now.
+    let baseline = match home {
+        Home::File { placed: true } => Arc::new(Sidecar {
+            hand: baseline.hand.clone(),
+            ..Sidecar::including(baseline.path.clone(), hand.clone())
+        }),
+        _ => baseline,
+    };
+    baseline.check_size(&hand)?;
+    check(&hand, &baseline.included(), header, false)?;
+    let said: Vec<String> = view.into_iter().chain(laid).collect();
+    let said = (!said.is_empty()).then(|| said.join(" "));
+    Ok((hand, baseline, said))
 }
 
 /// The editor's worker shows no passes.

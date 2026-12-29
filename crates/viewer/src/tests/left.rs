@@ -2,13 +2,16 @@
 
 use std::ops::Range;
 
-use super::carrying::{capture, view};
+use super::carrying::{capture, lay, view};
 use super::converting::data;
 use super::menus::{WIDE, after, find};
 use super::shaping::tick;
 use super::*;
 use crate::testing::{click as clicked, fixture};
 use escapement_tickwave_egui::Y;
+use escapement_tickwave_egui::view::format::annotations::persistence::{
+    Edge, Persistence as Table,
+};
 
 /// energy.tickwave's content id.
 const ENERGY: &str = "blake3:d9a38a24d16a4cdb984ed2a901f89973b02a8c44d80cf3a5deed33b489148326";
@@ -364,14 +367,16 @@ fn a_decoder_added_is_kept_without_asking() {
 }
 
 /// Where the reader doesn't have a recording open where they left it, it opens as it was saved, with
-/// the decoders they added and haven't saved.
+/// the decoders they added and the persistence views they set up, and haven't saved.
 #[test]
-fn opened_as_it_was_saved_it_has_the_decoders_that_arent() {
+fn opened_as_it_was_saved_it_has_what_isnt() {
     let ctx = desktop_context();
     let dir = tempfile::tempdir().unwrap();
     let path = swd(dir.path());
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
     add_decoder(&mut app, &ctx, "SWD, SWCLK SWDIO");
+    lay((&mut app, &ctx), ("SWCLK", Edge::Fall), None, true);
+    let mine = capture(&mut app).lays().written();
     capture(&mut app).set_window(500..900);
     drop(app);
     for (as_left, window) in [(false, None), (true, Some(500..900))] {
@@ -379,6 +384,8 @@ fn opened_as_it_was_saved_it_has_the_decoders_that_arent() {
         app.shared.settings.open_as_left = as_left;
         let mut app = open_in(app, &ctx, &path, OpenAt::default());
         assert_eq!(capture(&mut app).decoders().0, names(&["swd"]));
+        assert_eq!(capture(&mut app).lays().written(), mine);
+        assert!(capture(&mut app).lays().unsaved());
         assert_eq!(capture(&mut app).window(), window);
         // As it was, for the next.
         capture(&mut app).set_window(500..900);
@@ -620,6 +627,38 @@ fn decoders_that_cannot_be_kept_are_asked_about() {
     assert!(asks(&mut app, &ctx), "nowhere");
 }
 
+/// Persistence views that can't be kept are asked about too: where another window has others on the
+/// recording, and once the reader has cleared the list. A window that changed none leaves those of
+/// another as they are.
+#[test]
+fn views_that_cannot_be_kept_are_asked_about() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let path = swd(dir.path());
+    let window = || opened(&ctx, dir.path(), &path, OpenAt::default());
+    let [mut app, mut other, mut third] = [window(), window(), window()];
+    lay((&mut app, &ctx), ("SWCLK", Edge::Fall), None, false);
+    app.tab.forget(&mut app.shared);
+    assert!(!asks(&mut app, &ctx), "only opened");
+    drop(app);
+
+    let mut app = window();
+    lay((&mut app, &ctx), ("SWCLK", Edge::Fall), None, true);
+    lay((&mut other, &ctx), ("SWDIO", Edge::Fall), None, true);
+    assert!(!asks(&mut app, &ctx));
+    assert!(asks(&mut other, &ctx), "the first's are kept");
+    capture(&mut third).set_window(500..900);
+    drop(third);
+    let kept = file(dir.path());
+    let has = |of: &str| kept.contains(of);
+    assert!(
+        has("SWCLK-falls") && !has("SWDIO-falls") && has("500"),
+        "{kept}"
+    );
+    app.tab.forget(&mut app.shared);
+    assert!(asks(&mut app, &ctx), "cleared");
+}
+
 /// What `entry` in the View menu says where it's off; none where it's on, and is then pressed.
 fn from_view(app: &mut App, ctx: &Context, entry: &str) -> Option<String> {
     let nodes = after(app, ctx, WIDE, vec![vec![]; 10]);
@@ -744,6 +783,52 @@ fn as_it_was_saved_goes_back_and_again() {
         from_view(&mut app, &ctx, "Reset the view to how it was saved"),
         first
     );
+}
+
+/// A persistence view the reader changed, and one taken away, are kept without asking and come back as
+/// they were; the recording's file stays as it is. Reset puts back those the file has, and pressed
+/// again the reader's.
+#[test]
+fn persistence_views_are_as_they_were_left() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let path = swd(dir.path());
+    let sidecar = dir.path().join("swd.annotations.toml");
+    let table = |id: &str, at: &str| {
+        format!(
+            "\n[[persistence]]\nid = \"{id}\"\nanchor = \"{at}\"\naround = \"-1us..2us\"\n\
+             traces = [{{ channel = \"SWDIO\" }}]\n"
+        )
+    };
+    let hand = format!(
+        "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{SWD}\"\n{}{}",
+        table("own", "SWCLK:rise"),
+        table("gone", "SWDIO:edge")
+    );
+    std::fs::write(&sidecar, &hand).unwrap();
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    let filed = capture(&mut app).lays().filed().to_vec();
+    assert_eq!(filed.len(), 2);
+    let falls = ("SWCLK", Edge::Fall);
+    lay((&mut app, &ctx), falls, Some(1_000..9_000), true);
+    capture(&mut app).lays().show(Some("gone"));
+    capture(&mut app).lays().take_away();
+    let mine = capture(&mut app).lays().written();
+    let ids = |tables: &[Table]| tables.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&mine), ["own", "SWCLK-falls"]);
+    assert!(!asks(&mut app, &ctx));
+    drop(app);
+
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    assert_eq!(capture(&mut app).lays().written(), mine);
+    assert!(capture(&mut app).lays().unsaved());
+    assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), hand);
+    let reset = "Reset the view to how it was saved";
+    assert_eq!(from_view(&mut app, &ctx, reset), None);
+    assert_eq!(capture(&mut app).lays().written(), filed);
+    let back = "Go back to how I had the view";
+    assert_eq!(from_view(&mut app, &ctx, back), None);
+    assert_eq!(capture(&mut app).lays().written(), mine);
 }
 
 /// Two windows on one recording: the last to write has it, and each leaves the other's recordings.

@@ -553,7 +553,9 @@ impl Capture {
                 placed,
                 view,
                 tables,
+                laid,
             }) => {
+                self.folding.lays.saved(laid);
                 self.stored = (self.viewer).recording(|r| Stored::of(r, view.as_ref()));
                 self.decoding.saved = Arc::new(tables);
                 self.decoding.expect_saved = carry::expected_in(view.as_ref());
@@ -646,8 +648,8 @@ impl Capture {
     }
 
     /// What another in its place, or the window's close, would lose of the annotations: all of
-    /// `editing_changed`, or the notes' changes alone where the decoders are `kept` for the recording
-    /// to open with again.
+    /// `editing_changed`, or the notes' changes alone where the decoders and the persistence views are
+    /// `kept` for the recording to open with again.
     pub fn editing_lost(&self, kept: bool) -> bool {
         match kept {
             true => (self.annotating.editing.document()).is_some_and(Document::notes_changed),
@@ -660,19 +662,20 @@ impl Capture {
         self.annotating.address = address.map(|url| (url, self.annotating.sidecar.clone()));
     }
 
-    /// The document has changes not saved, or the shaped capture isn't saved as it stands.
+    /// The annotations have changes not saved, or the shaped capture isn't saved as it stands.
     pub fn unsaved(&self) -> bool {
         self.editing_changed() || self.capture_changed()
     }
 
-    /// The annotation document has changes not saved: on a capture shaped, there are notes or
-    /// decoders on it.
+    /// The annotation document has changes not saved, or the persistence views have: on a capture
+    /// shaped, there are notes or decoders on it.
     pub fn editing_changed(&self) -> bool {
-        match self.annotating.editing.document() {
+        let document = match self.annotating.editing.document() {
             Some(d) if d.held() => d.notes() > 0 || !self.decoding.recipe.analyses.is_empty(),
             Some(d) => d.changed(),
             None => false,
-        }
+        };
+        document || self.folding.lays.unsaved()
     }
 
     /// A sidecar saved for the recording since says otherwise than the one in it, which has the
@@ -1155,6 +1158,7 @@ impl Capture {
         self.rows = rows;
         self.cursors = std::mem::take(&mut shown.cursors);
         self.carry_view(shown);
+        self.carry_views(shown);
         let was = &mut shown.annotating;
         (self.annotating.writing, self.annotating.wants) = (was.writing.take(), was.wants.take());
         if let Some(writing) = &mut self.annotating.writing {

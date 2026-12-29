@@ -523,7 +523,7 @@ The native viewer sets up persistence views, where you had to write one in a sid
 at the foot, and every rise of the clock lies over the others. A sentence on the plot says what's laid over
 the others, and its dropdowns take another edge, another channel, or a kind of decoded item or note. Or
 right-click an edge, an item or a note, and choose Lay every … over the others. The view has rows of its
-own, and the strip's window says which part of the recording it looks at.
+own, the strip's window says which part of the recording it looks at, and Save puts it in with your notes.
 Persistence has gone from the end of the toolbar.
 
 For hosts of the egui renderer, `Lays` holds the persistence views that a reader sets up. `Graph::lays`

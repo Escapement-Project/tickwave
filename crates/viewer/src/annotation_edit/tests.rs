@@ -147,7 +147,7 @@ fn a_copy_of_the_capture_opens_as_the_view_stands() {
         document.opens = Opens {
             channels: channels.iter().map(|c| c.to_string()).collect(),
             window: window.map(|w| (w, axis)),
-            expected: vec![],
+            ..Opens::default()
         };
         let dest = dir.path().join(name);
         document.write(&ctx, dest.clone(), Output::RecordingCopy, false);

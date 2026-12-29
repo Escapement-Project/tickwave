@@ -398,6 +398,11 @@ fn a_view_grows_with_the_recording_and_stays_once_it_is_finished() {
     );
     w.view_item("Zoom in");
     let zoomed = super::persistence::folded_whole(&mut w).window;
+    assert_eq!(
+        w.to_save(),
+        Err(UNFINISHED),
+        "changed, with no file to take it"
+    );
     w.recorder.as_mut().unwrap().write(2_000);
     w.until("more of it", |s| {
         counted(s).is_some_and(|(all, n)| all && n > first)
@@ -413,4 +418,13 @@ fn a_view_grows_with_the_recording_and_stays_once_it_is_finished() {
     w.press("Take this view away");
     w.press("Undo");
     assert_eq!(w.folding.shown(), Some(&*id));
+    w.until("the sidecar", |s| s.to_save() == Ok(Saves::Notes));
+    w.choose("File", "Save");
+    w.until("the save", |s| {
+        s.to_save() == Err(annotation_edit::NOTHING_TO_SAVE)
+    });
+    w.recorder = None;
+    w.scene = Scene::open(w.dir.path().join("growing.tickwave"), None, w.size);
+    w.folding.show_table(Some(id));
+    assert_eq!(super::persistence::folded_whole(&mut w).window, zoomed);
 }

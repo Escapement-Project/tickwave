@@ -172,6 +172,7 @@ impl Tab {
         };
         saved.heed(&shared.settings);
         saved.carry_view(&shaped);
+        saved.carry_laid(&shaped);
         saved.stage = Stage::Saved(Saved {
             again: Box::new(shaped),
             written,

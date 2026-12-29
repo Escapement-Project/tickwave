@@ -95,8 +95,8 @@ takes](viewer.md#opening-a-recording), and converts a capture first. A few thing
 - **What you opened last** is under Open recent, and in the window while nothing's open. It has the last
   ten. An address with a `?` in it isn't kept, because that part can hold a password.
 - **A recording you've had open before opens as you left it:** the stretch, the channels you hid or
-  moved, the cursors, your decoders, and the panel. Reset the view to how it was saved, in the View menu,
-  undoes all that, and the same entry then brings it back.
+  moved, the cursors, your decoders and persistence views, and the panel. Reset the view to how it was
+  saved, in the View menu, undoes all that, and the same entry then brings it back.
 - **Notes beside a recording open with it.** You only choose `capture.tickwave`, and the app finds
   `capture.annotations.toml` next to it. That's its sidecar, a text file of notes and decoders. Open
   annotations from a file… takes another one.
@@ -248,7 +248,7 @@ every tab, and it's still so the next time you start the app.
 | Memory for decoded items | how much of a long list stays decoded |
 | Day and night | it follows your desktop until you choose one |
 | Size of text and controls | from 85 % to 150 %. Ctrl++ and Ctrl+− change it too, and Ctrl+0 puts it back |
-| Open a recording where I left it | turn it off, and a recording opens as it was saved. The decoders you've added and not saved are there all the same |
+| Open a recording where I left it | turn it off, and a recording opens as it was saved. The decoders and persistence views you've added and not saved are there all the same |
 
 A list with more in it than the memory holds keeps what's around the part on the screen. If you go far
 from there, you wait a moment while the rest is decoded. The drawing under the slider shows which part of
@@ -287,6 +287,10 @@ the same entry again, and the plot is back as you left it.
 
 To have a second view beside the first, go back to the plot and [right-click](#right-clicking) what you
 want it of. A dropdown before the sentence then has both.
+
+Save puts the views you've changed with your notes, as [`[[persistence]]`
+tables](../../ANNOTATIONS.md#persistence), and they show on the Open page and in `tickwave render` too. If
+you don't save, they're still there next time, on this computer. One you've only looked at isn't kept.
 
 ## Saving your notes
 

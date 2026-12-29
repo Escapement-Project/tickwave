@@ -326,21 +326,15 @@ fn save_merge(
         ops.push(op);
         said.push(words);
     }
-    if ops.is_empty() {
+    if ops.is_empty() && opens.laid.is_none() {
         out.place().map_err(|e| could_not(&e))?;
     } else {
-        let path = sidecar::beside(&destination);
-        let sidecar = match files {
-            Some(files) => Sidecar::from_bundle(path, files)?,
-            None => Sidecar {
-                hand: new_sidecar(&header, &name)?,
-                path,
-                files: Vec::new(),
-            },
-        };
+        let sidecar = bundled_or_new(files, &destination, &header)?;
         let hand = (ops.iter())
             .try_fold(sidecar.hand.clone(), |hand, op| edit::edit(&hand, op))
             .map_err(|e| could_not(&e))?;
+        let (hand, words) = opens.laid_or_said(hand, &sidecar.included(), &header);
+        said.extend(words);
         let files = sidecar.bundle_files(hand);
         let bundled = with_files(&written, &destination, &header, files)?;
         bundled.place().map_err(|e| could_not(&e))?;
@@ -351,6 +345,24 @@ fn save_merge(
         stored: merge_report(&report),
         carried: (!said.is_empty()).then(|| said.join(" ")),
     })
+}
+
+/// The sidecar beside `recording`, which `header` describes: of the files bundled in it, or else
+/// with nothing in it yet.
+fn bundled_or_new(
+    files: Option<BTreeMap<String, String>>,
+    recording: &Path,
+    header: &Header,
+) -> Result<Sidecar, String> {
+    let path = sidecar::beside(recording);
+    match files {
+        Some(files) => Sidecar::from_bundle(path, files),
+        None => Ok(Sidecar {
+            hand: new_sidecar(header, &filename(recording))?,
+            path,
+            files: Vec::new(),
+        }),
+    }
 }
 
 /// A sidecar with nothing in it yet, of the recording `header` describes, named `recording`.
@@ -391,6 +403,16 @@ fn carried_or_said(
             text = Some(opening);
             said = Some(said.map_or(words.clone(), |s| format!("{s} {words}")));
         }
+    }
+    if opens.laid.is_some()
+        && let Some(hand) = text.clone().or_else(|| new_sidecar(header, recording).ok())
+    {
+        let (laid, words) = opens.laid_or_said(hand, &[], header);
+        text = Some(laid);
+        said = said
+            .into_iter()
+            .chain(words)
+            .reduce(|a, b| format!("{a} {b}"));
     }
     (text, said)
 }

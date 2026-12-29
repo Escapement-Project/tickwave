@@ -7,11 +7,12 @@ use eframe::egui;
 use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::Window;
 use escapement_tickwave_egui::view::ChannelKind;
+use escapement_tickwave_egui::view::format::annotations::Persistence;
 
 use super::Capture;
 use super::off::WRITING;
 use crate::capture_list::Shaping;
-use crate::carry::{self, Axis, Carried, Opens};
+use crate::carry::{self, Axis, Carried, Laid, Opens};
 use crate::convert::{Converting, Progress};
 use crate::folders::filename;
 use crate::merge::stem_of;
@@ -225,13 +226,7 @@ impl Capture {
         let end = shaping.map_or_else(|| self.viewer.recording(|r| r.length()), Shaping::end);
         let window = match &self.state.window {
             Window::At(window) if window.start <= 0 && window.end >= end => None,
-            Window::At(window) => {
-                let mut axis = (self.viewer).recording(|r| Axis::of(r.timebase(), r.sources()));
-                if self.stage.merging().is_some() {
-                    axis.origin += shaping.map_or(0, |s| s.shape.align(0));
-                }
-                Some((window.clone(), axis))
-            }
+            Window::At(window) => Some((window.clone(), self.saved_axis())),
             Window::Follow { .. } => None,
         };
         Opens {
@@ -241,7 +236,63 @@ impl Capture {
                 .collect(),
             window,
             expected: self.decoding.expected().to_vec(),
+            laid: self.laid(),
         }
+    }
+
+    /// The persistence views as Save is to write them, where the file it writes hasn't them.
+    fn laid(&self) -> Option<Laid> {
+        let lays = &self.folding.lays;
+        let tables = lays.unsaved().then(|| lays.written())?;
+        let of = tables.len();
+        let tables = self.by_saved_name(tables);
+        Some(Laid {
+            left_out: of - tables.len(),
+            tables,
+            on: self.saved_axis(),
+        })
+    }
+
+    /// The persistence views `tables` by the names of what Save writes, without those of what it
+    /// leaves out.
+    fn by_saved_name(&self, tables: Vec<Persistence>) -> Vec<Persistence> {
+        if self.stage.shaping().is_none() {
+            return tables;
+        }
+        let names = self.saved_names();
+        let channel = |name: &str| {
+            let c = self.channels.iter().position(|c| c.name == name)?;
+            self.saves(c).then(|| names[c].clone())
+        };
+        let decoders = self.decoders_by_saved_name().decode;
+        let decoder = |id: &str| decoders.iter().any(|d| d.id == id);
+        (tables.iter())
+            .filter_map(|table| carry::named(table, channel, decoder))
+            .collect()
+    }
+
+    /// Goes on with the persistence views that the reader had opened on `shaped`, whose Save wrote
+    /// this recording: the one that shows, and those that aren't in the file.
+    pub fn carry_laid(&mut self, shaped: &Self) {
+        let to = self
+            .viewer
+            .recording(|r| Axis::of(r.timebase(), r.sources()));
+        let opened = Laid {
+            tables: shaped.by_saved_name(shaped.folding.lays.opened()),
+            on: shaped.saved_axis(),
+            left_out: 0,
+        };
+        self.folding.lays.open(opened.over(to, self.length));
+        self.folding.lays.show(shaped.folding.shown());
+    }
+
+    /// The axis the view shows, a merge's by its first recording where the alignment puts it.
+    fn saved_axis(&self) -> Axis {
+        let mut axis = (self.viewer).recording(|r| Axis::of(r.timebase(), r.sources()));
+        if let Some(shaping) = self.stage.shaping().filter(|s| s.merged().is_some()) {
+            axis.origin += shaping.shape.align(0);
+        }
+        axis
     }
 
     /// Each channel's name in what Save writes: the one typed for it, else its own.

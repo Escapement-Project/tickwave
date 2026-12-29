@@ -2,7 +2,7 @@
 //! one that shows.
 
 use escapement_tickwave_egui::Folded;
-use escapement_tickwave_egui::view::format::annotations::persistence::{Anchor, Edge};
+use escapement_tickwave_egui::view::format::annotations::persistence::{Anchor, Edge, SpanOf};
 
 use super::*;
 
@@ -321,4 +321,71 @@ fn an_svg_has_the_persistence_view_shown() {
     folded_whole(&mut scene);
     let nearer = svg(&mut scene);
     assert!(folded(&nearer) && nearer != shown);
+}
+
+/// The window of the table `id` and the part it looks at, as the core reads them for every viewer and
+/// `tickwave render`.
+fn read_back(scene: &Scene, id: &str) -> (Range<i64>, Option<SpanOf>) {
+    let tables = scene.viewer.recording(|r| r.persistences()).unwrap();
+    let table = tables.iter().find(|t| t.id() == id).expect(id);
+    (table.around(), table.span().cloned())
+}
+
+/// A view only opened is nothing to save. Once it's another, Save writes it into the sidecar and
+/// nothing else there changes, not a table with what no control shows; opened again it's the same.
+/// One taken away is saved so too.
+#[test]
+fn a_view_set_up_is_saved_and_opens_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = "\n# By hand.\n[[persistence]]\nid = \"own\"\nanchor = \"EN:rise\"\naround = \"-1ms..1ms\"\n\
+               traces = [{ channel = \"EN\" }, { channel = \"V3\", anchor = \"EN:fall\" }]\n";
+    let mut scene = tabled_with(dir.path(), own);
+    let sidecar = dir.path().join("tabled.annotations.toml");
+    let before = fs::read_to_string(&sidecar).unwrap();
+    scene.catalogued();
+    let falls = Anchor::Edge {
+        channel: "EN".into(),
+        edge: Edge::Fall,
+    };
+    let nothing = Err(annotation_edit::NOTHING_TO_SAVE);
+    scene.folding.lays.lay(&falls, None);
+    folded_whole(&mut scene);
+    assert_eq!(scene.to_save(), nothing, "only opened");
+    scene.view_item("Zoom in");
+    assert_eq!(scene.to_save(), Ok(Saves::Notes));
+    scene.folding.show_table(None);
+    scene.place_cursors([3_000, 30_000]);
+    let stretch = scene.stretch();
+    scene.folding.lays.lay(&falls, stretch);
+    let part = folded_whole(&mut scene);
+    scene.view_item("Zoom in");
+    scene.folding.show_table(Some("EN-falls".into()));
+    let zoomed = folded_whole(&mut scene);
+    scene.choose("File", "Save");
+    scene.until("the save", |s| s.to_save() == nothing);
+    let said = "Saved tabled.annotations.toml. It keeps your persistence views.";
+    assert!(scene.says(said), "{:?}", scene.status_line());
+    let saved = fs::read_to_string(&sidecar).unwrap();
+    assert!(saved.starts_with(before.trim_end()), "{saved}");
+
+    let open = || Scene::open(fixture("overlaid.tickwave"), Some(sidecar.clone()), SIZE);
+    let mut again = open();
+    again.catalogued();
+    assert_eq!(read_back(&again, "EN-falls"), (zoomed.window.clone(), None));
+    let (start, end) = (3_000, 30_000);
+    let (_, span) = read_back(&again, "EN-falls-2");
+    assert_eq!(span, Some(SpanOf::Ticks { start, end }));
+    again.folding.show_table(Some("EN-falls".into()));
+    assert_eq!(folded_whole(&mut again), zoomed);
+    again.folding.show_table(Some("EN-falls-2".into()));
+    assert_eq!(folded_whole(&mut again).anchors, part.anchors);
+    assert_eq!(again.to_save(), nothing);
+    for id in ["EN-falls", "EN-falls-2"] {
+        again.folding.show_table(Some(id.into()));
+        again.press("Take this view away");
+    }
+    assert_eq!(again.to_save(), Ok(Saves::Notes));
+    again.choose("File", "Save");
+    again.until("the save", |s| s.to_save() == nothing);
+    assert_eq!(fs::read_to_string(&sidecar).unwrap(), before);
 }

@@ -209,9 +209,11 @@ impl Capture {
         }
     }
 
-    /// The rows or the stretch aren't what the recording opens with, as Save then has it.
+    /// The rows, the stretch or the persistence views aren't what the recording opens with, as Save
+    /// then has it.
     pub(super) fn opens_otherwise(&self) -> bool {
-        self.recorded() && self.off(Offer::Annotate).is_none() && self.now() != self.stored
+        let otherwise = || self.now() != self.stored || self.folding.lays.unsaved();
+        self.recorded() && self.off(Offer::Annotate).is_none() && otherwise()
     }
 
     /// How it stands, in what differs from how it was saved.
@@ -244,6 +246,10 @@ impl Capture {
             decoders: (mine != saved).then(|| Changed {
                 saved: self.decoding.saved.to_vec(),
                 mine: mine.to_tables(),
+            }),
+            laid: self.folding.lays.unsaved().then(|| Changed {
+                saved: self.folding.lays.filed().to_vec(),
+                mine: self.folding.lays.written(),
             }),
             tab: self.tabs.open,
             lists: match self.shelf.opened() {
@@ -327,6 +333,7 @@ impl Capture {
         }
         self.rows = rows;
         self.decoding.open(left.opened.clone());
+        self.folding.stand(left.laid.as_ref());
     }
 
     /// Decodes with the decoders of `left`, else the sidecar's. The document takes them as it takes a

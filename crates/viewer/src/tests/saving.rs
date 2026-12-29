@@ -9,11 +9,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use escapement_tickwave_egui::view::format::annotations::persistence::Edge;
 use escapement_tickwave_import::capture::Capture as Captured;
 use escapement_tickwave_import::convert::{Pass, Progress, Settings, Step};
 use escapement_tickwave_import::derive::Derive;
 use serde_json::Value;
 
+use super::carrying::lay;
 use super::converting::{data, settled};
 use super::*;
 use crate::capture_words::{stored, ticks_of};
@@ -339,7 +341,9 @@ fn save_says_what_the_list_cant_save() {
 }
 
 /// Leaving a capture that isn't saved as it stands asks first, in words that say what goes:
-/// on the window's close and on the tab's, for the list's settings and for notes on it. Once saved it asks nothing, and notes on the saved recording ask in the annotations' words.
+/// on the window's close and on the tab's, for the list's settings and for notes or a persistence
+/// view on it. Once saved it asks nothing, and notes on the saved recording ask in the annotations'
+/// words.
 #[test]
 fn leaving_a_changed_capture_asks_first() {
     let dir = tempfile::tempdir().unwrap();
@@ -354,6 +358,21 @@ fn leaving_a_changed_capture_asks_first() {
     );
     drop(noted);
 
+    let (ctx, mut laid) = shaped(&data().join("saleae/swd50-cut"), &to);
+    for (changed, asks) in [(false, false), (true, true)] {
+        lay(
+            (&mut laid, &ctx),
+            ("digital_4_0", Edge::Rise),
+            None,
+            changed,
+        );
+        frame(&mut laid, &ctx, vec![], true, None).drop_without_applying_deltas();
+        let said = quiet(&mut laid, &ctx);
+        let asked = said.iter().any(|(l, _)| l == LOSE_CAPTURE_ON_CLOSE);
+        assert_eq!(asked, asks, "{said:?}");
+    }
+    drop(laid);
+
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
     shaping(&mut app).fields_as("", "a title", "", 19, 1024);
     let out = frame(&mut app, &ctx, vec![], true, None);
@@ -366,8 +385,8 @@ fn leaving_a_changed_capture_asks_first() {
     press(&mut app, &ctx, "Keep editing");
     app.tabs_do(&ctx, Do::Shut(0));
     let said = quiet(&mut app, &ctx);
-    let words = "swd50-cut isn't saved: its channels' settings, moves, trims, notes and decoders go \
-                 with it. Close it and lose them?";
+    let words = "swd50-cut isn't saved: its channels' settings, moves, trims, notes, decoders and \
+                 persistence views go with it. Close it and lose them?";
     assert!(said.iter().any(|(l, _)| l == words), "{said:?}");
     press(&mut app, &ctx, "Keep editing");
     // As a recording chosen from a set's list, which opens in its place, asks.

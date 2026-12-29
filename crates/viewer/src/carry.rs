@@ -13,6 +13,10 @@ use escapement_tickwave_format::times::Time;
 
 use crate::capture_words::exact_time;
 
+mod laid;
+
+pub use laid::{Laid, named};
+
 /// A hand-written note on the capture, with its ticks as the file holds them, unmoved.
 #[derive(Clone, Debug)]
 pub struct Note {
@@ -75,6 +79,8 @@ pub struct Opens {
     pub window: Option<(Range<i64>, Axis)>,
     /// The errors the reader expects.
     pub expected: Vec<Expected>,
+    /// The persistence views, where they are others than that file has.
+    pub laid: Option<Laid>,
 }
 
 impl Opens {
@@ -567,7 +573,7 @@ mod tests {
                         axis(&row["from"]),
                     )
                 }),
-                expected: vec![],
+                ..Opens::default()
             };
             let (op, said) = opens.stored(&header).unzip();
             assert_eq!(said.as_deref(), row["said"].as_str(), "{name}");

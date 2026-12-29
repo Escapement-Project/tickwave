@@ -11,7 +11,7 @@ use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::Error;
 use escapement_tickwave_egui::{Expected, Palette, Viewer};
 use escapement_tickwave_format::annotations::{
-    self, Analysis, Annotation, Checked, Included, View,
+    self, Analysis, Annotation, Checked, Included, Persistence, View,
 };
 use escapement_tickwave_format::edit::{self, Fields, Op};
 use escapement_tickwave_format::header::Header;
@@ -98,12 +98,14 @@ pub enum Landed {
     },
     /// The sidecar saved, which the capture reads from now on: a file of its own where `placed`,
     /// else in the recording.
-    /// It says that the recording opens on `view`, with the decoders of `tables`.
+    /// It says that the recording opens on `view`, with the decoders of `tables`, and has the
+    /// persistence views `laid`.
     Saved {
         sidecar: Arc<Sidecar>,
         placed: bool,
         view: Option<View>,
         tables: Vec<Analysis>,
+        laid: Vec<Persistence>,
     },
 }
 
@@ -168,6 +170,7 @@ enum Outcome {
         said: Option<String>,
         view: Option<View>,
         tables: Vec<Analysis>,
+        laid: Vec<Persistence>,
     },
     Copied(PathBuf),
     /// A stretch saved, and what to say of it.
@@ -194,12 +197,14 @@ impl Outcome {
     fn saved(sidecar: Sidecar, home: Home, said: Option<String>, header: &Header) -> Self {
         let view = annotations::view(&sidecar.hand, header).ok().flatten();
         let (tables, _) = annotations::analyses(&sidecar.hand, &sidecar.included(), header);
+        let (laid, _) = annotations::persistences(&sidecar.hand, &sidecar.included(), header);
         Self::Saved {
             sidecar,
             home,
             said,
             view,
             tables,
+            laid,
         }
     }
 }
@@ -763,6 +768,7 @@ impl Document {
                 said,
                 view,
                 tables,
+                laid,
             })) => {
                 let sidecar = Arc::new(sidecar);
                 let (file, placed) = match &home {
@@ -782,6 +788,7 @@ impl Document {
                     placed,
                     view,
                     tables,
+                    laid,
                 });
             }
             Ok(Ok(Outcome::Copied(path))) => {
