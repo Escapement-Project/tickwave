@@ -7,6 +7,7 @@ mod expected;
 mod following;
 mod going;
 mod grounds;
+mod lengths;
 mod measuring;
 mod navigating;
 mod notes;

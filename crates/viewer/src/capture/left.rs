@@ -7,7 +7,7 @@ use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::shelf::List;
 use escapement_tickwave_egui::view::format::annotations::{Analysis, View};
-use escapement_tickwave_egui::view::{ChannelInfo, Recording};
+use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Recording};
 use escapement_tickwave_egui::{Expected, Window, Y};
 
 use super::off::Offer;
@@ -231,6 +231,9 @@ impl Capture {
             heights: (self.state.heights.iter())
                 .filter_map(|(&c, &height)| Some((name(c)?, height)))
                 .collect(),
+            lengths: (self.lengths.channels())
+                .filter_map(|c| Some((name(c)?, self.state.length_heights.get(&c).copied())))
+                .collect(),
             scales: (self.rows.traces.iter())
                 .filter_map(|t| match t.y {
                     Y::Fixed { low, high } => Some((name(t.channel)?, (low, high))),
@@ -326,6 +329,13 @@ impl Capture {
         self.state.heights = (left.heights.iter())
             .filter_map(|(name, &height)| Some((index(name)?, height)))
             .collect();
+        for (name, height) in &left.lengths {
+            let digital = |c: &usize| self.channels[*c].kind == ChannelKind::Digital;
+            if let Some(channel) = index(name).filter(digital) {
+                self.lengths.show(channel, true);
+                (self.state.length_heights).extend(height.map(|height| (channel, height)));
+            }
+        }
         let order = ordered(&self.rows.order, &now.shown);
         let mut rows = Rows::new(&self.channels, order, &now.shown, self.rows.scale);
         for trace in &mut rows.traces {

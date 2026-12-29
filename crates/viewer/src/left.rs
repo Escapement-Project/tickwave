@@ -43,6 +43,9 @@ pub struct Left {
     /// The rows' heights in points, by channel.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub heights: BTreeMap<String, f32>,
+    /// The channels with a row of how long each pulse lasts, and how tall that is where it was set.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub lengths: BTreeMap<String, Option<f32>>,
     /// The value scales set, by channel: the lowest value and the highest.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub scales: BTreeMap<String, (f64, f64)>,
@@ -439,6 +442,7 @@ mod tests {
                     .with_end(Some((1 << 53) + 1)),
             }),
             heights: [("A".to_owned(), 56.7)].into(),
+            lengths: [("A".to_owned(), Some(90.5)), ("B".to_owned(), None)].into(),
             scales: [("A".to_owned(), (0.1 + 0.2, 1.0 / 3.0 * 1e-12))].into(),
             fitted: vec!["B".into()],
             opened: vec!["swd".into()],
