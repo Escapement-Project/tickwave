@@ -436,6 +436,20 @@ test("a right click lays every rise or fall over the others, by the edge nearest
   await expect.poll(() => sentence(view)).toBe("SWCLK rises At every rise of SWCLK");
 });
 
+test("a right click on an analog row, which has no edges, offers no view of them and looks for none", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(`${PAGE}?src=../../fixtures/energy.tickwave`);
+  const view = viewOf(page);
+  await settled(view);
+  const box = (await plot(view).boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.6, box.y + (await traceMiddle(view, "V")), { button: "right" });
+  await expect(view.locator('[part~="context-menu"]').getByRole("menuitem").first()).toBeVisible();
+  await expect(offer(view)).toHaveCount(0);
+  await settled(view);
+  expect(errors).toEqual([]);
+});
+
 test("a finger has the same from a channel's own menu", async ({ page }) => {
   const view = await open(page);
   await unfold(view, "SWD");

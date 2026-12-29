@@ -32,9 +32,9 @@ export class LayOffer {
     this.#host = host;
   }
 
-  /** That for `at`, or for what `then` finds it to be instead; null where a view can't be taken at
-   * it. */
-  item(at: PersistenceAnchor, then: Promise<PersistenceAnchor> = Promise.resolve(at)): MenuItem | null {
+  /** That for `at`, or for what `find` finds it to be instead; null, and nothing is looked for, where
+   * a view can't be taken at it. */
+  item(at: PersistenceAnchor, find = async () => at): MenuItem | null {
     const { lays } = this.#host;
     if (!lays.offers(at)) return null;
     void lays.load();
@@ -49,7 +49,7 @@ export class LayOffer {
         e.classList.add("laid");
         e.prepend(canvas);
         const label = e.querySelector(".label")!;
-        void Promise.all([then, lays.load()]).then(([found]) => {
+        void Promise.all([find(), lays.load()]).then(([found]) => {
           now = found;
           label.textContent = words();
           return this.#draw(canvas, found);

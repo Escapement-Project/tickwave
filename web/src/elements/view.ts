@@ -1630,8 +1630,8 @@ export class TickwaveView extends TickwaveElement {
     const { offer } = this.#tools!;
     if (x === null) return offer.item(at("rise"));
     const { start, end } = this.#plot.target;
-    const near = edgeNear(source, c, this.#plot.tickAt(x), info.length, (end - start) / 1000);
-    return offer.item(at("rise"), near.then((edge) => at(edge ?? "rise")));
+    const tick = this.#plot.tickAt(x);
+    return offer.item(at("rise"), async () => at((await edgeNear(source, c, tick, info.length, (end - start) / 1000)) ?? "rise"));
   }
 
   /** What stands around a persistence view may say something else. */
