@@ -3,7 +3,7 @@
 // it there instead of the ⋯, and has the view's entries in a sheet of its own (`CORNER`).
 
 import type { StoredView } from "../annotations.ts";
-import type { RecordLine } from "../decode/protocol.ts";
+import type { RecordLine, Values } from "../decode/protocol.ts";
 import { el } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { Menu, type MenuItem } from "./menu.ts";
@@ -25,6 +25,8 @@ export interface CornerOwn {
   readonly rows: PageRows;
   /** The view shows other notes than before: the recording's own come after it. */
   noted(): void;
+  /** More is decoded: what `stays` says may be otherwise. */
+  progressed(): void;
 }
 
 /** What the view can do, for a menu or a sheet; null for what it can't with this recording. */
@@ -39,7 +41,36 @@ export interface CornerEntries {
   readonly keys: MenuItem;
 }
 
+/** How the page's reader has the view work. */
+export interface Ways {
+  /** What a plain wheel does: zooms as soon as it turns, or scrolls the rows, in the view or with the
+   * page, whichever has them. */
+  readonly wheel: "zoom" | "scroll";
+  readonly values: Values;
+  /** Each analog row fits the values in view, or once that is let go has its whole scale. */
+  readonly fit: boolean;
+  /** How many items of a decoder's list stay decoded at most. */
+  readonly listAtMost: number;
+}
+
+/** What stays decoded of the list open, or with none open of the longest: about so many `rows` of `all`,
+ * those from tick `at[0]` to `at[1]`, of a recording `length` ticks long. `columns` has how many rows
+ * start in each of so many equal spans of it. */
+export interface Decoded {
+  readonly name: string;
+  readonly all: number;
+  readonly rows: number;
+  readonly at: Ticks;
+  readonly window: Ticks;
+  readonly length: number;
+  readonly columns: readonly number[];
+}
+
 export interface CornerView {
+  /** The view works as `ways` says from here on. */
+  works(ways: Ways): void;
+  /** What stays decoded under the last `ways`, in so many `columns`; null with nothing decoded. */
+  stays(columns: number): Promise<Decoded | null>;
   /** As they stand now, a form that one opens giving the focus to `back` once it closes. */
   entries(back: () => HTMLElement): CornerEntries | null;
   /** What the decode record gives of the decoders, where that isn't all. */
@@ -123,6 +154,10 @@ export class Corner {
 
   noted(): void {
     this.#own?.noted();
+  }
+
+  progressed(): void {
+    this.#own?.progressed();
   }
 
   /** Says whether a note is being written, or can be. */

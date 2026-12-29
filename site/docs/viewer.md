@@ -33,7 +33,8 @@ This is a debug probe connecting to a chip:
 
 On the Open page, the corner has the recording's name as well. Press it to see how long the
 recording is, what it was converted from and how finely it tells time apart, and for everything else
-you can do with it: open another, save a picture, print it, or see the keys. Under the name, Note
+you can do with it: open another, save a picture, print it, see the keys, or change [how the page
+works](#settings). Under the name, Note
 [writes a note](#editing-annotations), and Send it, the arrow out of a box beside it, [sends the
 recording](#sending-a-recording-to-somebody).
 
@@ -72,8 +73,9 @@ and the line over them is the first analog channel. Drag an end of the raised pi
 less of the capture. If you went too far, the arrow beside the strip takes you back, a place at a time,
 and the one after it forward again.
 
-To scroll the rows on the Open page, turn the wheel over a digital channel's name. On a touch
-screen, a finger moving up or down scrolls the page.
+To scroll the rows on the Open page, turn the wheel over a digital channel's name. If you'd rather
+have it scroll them wherever the pointer is, say so in the [settings](#settings), and hold Ctrl (Cmd on
+a Mac) to zoom. On a touch screen, a finger moving up or down scrolls the page.
 
 To put a row somewhere else, drag it by the dots before its name.
 
@@ -357,7 +359,8 @@ text, for a spreadsheet or a script.
 
 A list goes from the first item to the last, even where there are millions. tickwave decodes the ones
 around those you see, so if you jump somewhere else, a row may only say about when it is for a moment.
-Copying or downloading a long list takes longer, and you can press the button again to stop it.
+How many stay decoded is one of the [settings](#settings). Copying or downloading a long list takes
+longer, and you can press the button again to stop it.
 
 **As text**, in the list of a decoder that reads bytes, joins them into lines. You can read a UART's
 console there, or a string that a debugger read from the chip's memory. A byte that doesn't print
@@ -374,7 +377,7 @@ press one to see only those. It stops at 10,000.
 
 | Type | To find |
 |---|---|
-| `0x1A` | that value |
+| `0x1A` | that value. If you have values in decimal or binary, type it as you see it |
 | `0x1A 0x20` | one right after the other, on the same row of the track |
 | `"login"` | the bytes that spell it |
 | `Write 0x1A, 3 bytes` | items with that label. The start of a word is enough |
@@ -667,7 +670,8 @@ You can zoom and move an analog row's values by the scale at its left:
   too. On a touch screen, only the scale does.
 - **Fit them.** Double-click the scale to fit it to what's in view.
 
-A page can keep its scales fitted to what's in view, and then you can't move them.
+You can have them always fitted to what's in view, in the [settings](#settings), and so can a page that
+shows a recording. Then you can't move them.
 
 ### Channels in one row
 
@@ -680,10 +684,27 @@ The key at the left says which line is which. Point at the row, and you get ever
 there. One gesture on the scale moves them all, and a double click fits each to what's in view.
 [Overlays](../../ANNOTATIONS.md#overlays) says how to write one.
 
+## Settings
+
+On the Open page, press Ctrl+, or choose Settings… under the recording's name. What you change there
+takes effect as you press it, and your browser remembers it for the next recording you open.
+
+| Setting | What you can choose |
+|---|---|
+| The wheel | whether it zooms in time over the rows, or scrolls them. A phone doesn't have this one |
+| Decoded values | hex, decimal or binary. An error keeps the words its decoder has for it, and a count or a length is always decimal |
+| Analog rows | whether each has its whole scale at first, or always fits what's in view |
+| Memory for decoded items | how much of a long list stays decoded, from 40 MB to 2.4 GB. A megabyte is about 1,000 items |
+
+A list with more in it than the memory holds keeps what's around the part on the screen. If you go far
+from there, you wait a moment while the rest is decoded. The drawing over the slider shows which part of
+the list stays decoded, and the line under it says how much of it.
+
 ## Keys
 
 For the plot's keys, click in the plot first, or press Tab until you get to it. With Tab, it shows
-the main ones for a few seconds. The browser keeps any key you press with Alt, Ctrl or Cmd.
+the main ones for a few seconds. The browser keeps any key you press with Alt, Ctrl or Cmd, except
+Ctrl+, on the Open page.
 
 | In | Key | What it does |
 |---|---|---|
@@ -714,6 +735,7 @@ the main ones for a few seconds. The browser keeps any key you press with Alt, C
 | Anywhere in the view | M | show what each channel does from A to B, or reads at A alone, or put the list away |
 | Anywhere in the view | E | show every pair of edges like A and B's, or put them away |
 | Anywhere in the view | / | open the find |
+| Anywhere on the Open page | Ctrl+, | open the [settings](#settings), or shut them |
 | Anywhere in the view | N, P | go to the next row of the open list, or the one before. Without a list, to the item, note or pair after the one selected |
 | A list | ↑ ↓, Page Up, Page Down, Home, End | go through the rows |
 | A list | Enter | go to the row in the plot |

@@ -690,6 +690,12 @@ may take, how large text and controls are, and whether a recording opens as you 
 always fit the window, and day or night, are there too, and have gone from the View menu. The size you give
 text with Ctrl++ and Ctrl+− stays from one start to the next.
 
+The Open page has settings too: press Ctrl+, or choose Settings… under the recording's name. The wheel
+zooms or scrolls the rows, decoded values are in hex, decimal or binary, and analog rows have their
+whole scale or always fit the window. You choose how much memory decoded items may take, up to 2.4 GB,
+and see which part of a long list stays decoded. Your browser keeps what you choose for the next
+recording.
+
 For hosts of the egui renderer, `Decode::write_values` has values written in hex, decimal or binary where
 their decoder doesn't say how. `Decode::list_at_most` changes how much of a long list stays decoded, and
 `Decode::list_keeps` says how much that is. `Graph::wheel` takes a `Wheel` in place of

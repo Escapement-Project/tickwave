@@ -858,6 +858,11 @@ export class DecoderList extends Lists {
     this.stale();
   }
 
+  /** Whether it has too many rows is asked again, and those it has stay until that is answered. */
+  limited(): void {
+    this.#tooLong = false;
+  }
+
   override stale(): void {
     this.#seq++;
     [this.#listed, this.#long, this.#all] = [null, null, null];

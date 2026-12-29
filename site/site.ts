@@ -240,7 +240,6 @@ function openPage(): void {
     if (annotations) view.setAttribute("annotations", annotations);
     if (persistence) view.setAttribute("persistence", persistence);
     view.setAttribute("open", "");
-    view.setAttribute("wheel", "zoom");
     // For its export: the page shows no summary, so no link.
     view.setAttribute("download", "");
     const sidecar: string[] = [];

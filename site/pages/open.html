@@ -44,6 +44,41 @@
   <div id="entries" class="entries"></div>
   <p class="links"><a href="docs/viewer.html" target="_blank" rel="noopener">Documentation</a> <a href="./" target="_blank" rel="noopener">About tickwave</a></p>
 </div>
+<div id="settings" class="pop settings" role="dialog" aria-labelledby="settings-title" tabindex="-1" hidden>
+  <div class="top"><h2 id="settings-title">Settings</h2></div>
+  <fieldset class="wheel">
+    <legend>The wheel</legend>
+    <div class="picks">
+      <label><input type="radio" name="wheel" value="zoom"><svg viewBox="0 0 96 44" class="drawn" aria-hidden="true"><path d="M4 32h10V14h8v18h8V14h8v18h8V14h8v18h8V14h8v18h8V14h8v18h6M34 6 26 10l8 4M26 10h16M62 6l8 4-8 4M70 10H54"/></svg><span>zooms in time</span></label>
+      <label><input type="radio" name="wheel" value="scroll"><svg viewBox="0 0 96 44" class="drawn" aria-hidden="true"><path d="M4 12h14V5h12v7h18V5h10v7h14M4 25h22v-7h16v7h10v-7h14v7h6M4 38h10v-7h22v7h8v-7h18v7h10M86 6v32M82 34l4 5 4-5M82 10l4-5 4 5"/></svg><span>scrolls the rows</span></label>
+    </div>
+    <div class="stacked quiet">
+      <p data-wheel="zoom">With <kbd>Shift</kbd> it moves along, and over the names it scrolls the rows</p>
+      <p data-wheel="scroll">With <kbd>Shift</kbd> it moves along, and with <kbd class="zoom-key">Ctrl</kbd> it zooms</p>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Decoded values</legend>
+    <div class="picks three">
+      <label><input type="radio" name="values" value="hex"><b aria-hidden="true">0x48</b><span>hex</span></label>
+      <label><input type="radio" name="values" value="decimal"><b aria-hidden="true">72</b><span>decimal</span></label>
+      <label><input type="radio" name="values" value="binary"><b aria-hidden="true">0b01001000</b><span>binary</span></label>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Analog rows</legend>
+    <div class="picks">
+      <label><input type="radio" name="fit" value="whole"><svg viewBox="0 0 96 34" class="drawn" aria-hidden="true"><path class="less" d="M2 3h92M2 31h92"/><path d="M4 20h20l4-3h14l4 3h20l4-3h20"/></svg><span>their whole scale</span></label>
+      <label><input type="radio" name="fit" value="window"><svg viewBox="0 0 96 34" class="drawn" aria-hidden="true"><path class="less" d="M2 3h92M2 31h92"/><path d="M4 29h20l4-24h14l4 24h20l4-24h20"/></svg><span>always fit to the window</span></label>
+    </div>
+  </fieldset>
+  <div class="memory">
+    <label for="memory">Memory for decoded items</label><span class="size" aria-hidden="true"></span>
+    <div class="keeps" aria-hidden="true"><svg viewBox="0 0 122 44" preserveAspectRatio="none"><path class="other-bars"/><path class="held-bars"/></svg><i></i></div>
+    <input id="memory" type="range" min="0" step="1" aria-describedby="keeps-said">
+    <div class="stacked quiet"><p id="keeps-said" class="said"></p><p class="longest off" aria-hidden="true"></p></div>
+  </div>
+</div>
 <div id="derive" class="pop worked" role="dialog" aria-labelledby="derive-title" tabindex="-1" hidden>
   <div class="top"><h2 id="derive-title">Worked out from others</h2></div>
   <div class="makes" role="group" aria-label="What to work out">

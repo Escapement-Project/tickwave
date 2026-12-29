@@ -231,6 +231,37 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .worked .end { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: end; }
 .worked .end input { font-size: 13.5px; }
 .worked .end .button { padding: 4px 14px; font-size: 13.5px; min-height: 30px; }
+/* How the page works. What is said under a choice keeps the room of the longest it says, so nothing
+   under it moves. */
+.pop.settings { width: 368px; gap: 18px; }
+.settings fieldset, .settings .memory { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.settings legend, .settings .memory > label { padding: 0; font-size: 13px; line-height: 17px; color: var(--ink-2); }
+.settings legend { margin-bottom: 8px; }
+.settings .picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.settings .picks.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.settings .picks label { display: grid; justify-items: center; align-content: start; gap: 5px; padding: 9px 4px 7px; border-radius: 6px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink-2); font-weight: 500; font-size: 13px; line-height: 17px; text-align: center; cursor: pointer; }
+.settings .picks label:hover { background: linear-gradient(var(--wash), var(--wash)), var(--surface); }
+.settings .picks label:has(:checked) { background: var(--raised); box-shadow: inset 0 0 0 2px var(--ink); color: var(--ink); }
+.settings .picks label:has(:focus-visible) { outline: var(--focus-width) solid var(--ink); outline-offset: 2px; }
+.settings .picks input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.settings .picks svg { width: 96px; max-width: 100%; }
+.settings .picks .less { stroke: var(--rule); stroke-dasharray: 2 3; }
+.settings .picks b { height: 24px; font: 500 12.5px/24px var(--font-code); font-stretch: var(--code-stretch); }
+.settings .stacked { display: grid; font-size: 13px; line-height: 17px; color: var(--ink-2); }
+.settings .stacked > p { grid-area: 1 / 1; }
+.settings .off { visibility: hidden; }
+.settings kbd { padding: 1px 5px; border: 1px solid var(--rule); border-radius: 4px; font: 500 11px/14px var(--font-figures); }
+.settings .memory { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; }
+.settings .memory > :not(label, .size) { grid-column: 1 / -1; }
+.settings .size { font: 500 13px/17px var(--font-figures); font-variant-numeric: tabular-nums; }
+.keeps { position: relative; height: 44px; }
+.keeps svg { display: block; width: 100%; height: 100%; fill: var(--ink); }
+.keeps .other-bars { opacity: .22; }
+.keeps .held-bars { opacity: .85; }
+/* Round what stays decoded, in the middle of that where it is too little to draw. */
+.keeps i { --at-least: max(6px, var(--wide)); position: absolute; top: 0; bottom: 0; left: clamp(0px, calc(var(--middle) - var(--at-least) / 2), calc(100% - var(--at-least))); width: var(--at-least); box-sizing: border-box; border: 1.5px solid var(--ink); }
+.keeps i[hidden] { display: none; }
+#memory { width: 100%; height: 20px; margin: 0; accent-color: var(--ink); cursor: pointer; }
 #share { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--ink-2); }
 .pic { box-sizing: border-box; width: 100%; height: 74px; padding: 8px; border-radius: 5px; background: var(--surface); fill: none; stroke: var(--ink-2); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .pic rect, .pic .noted { stroke: var(--ink); stroke-width: 1.8; }
@@ -257,7 +288,10 @@ main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px va
   .corner-name .name { height: 42px; padding: 0 6px 0 4px; font-size: 15px; }
   .corner-send .mark, .read-mark { width: 42px; height: 42px; }
   .saving, .saving .button { height: 36px; }
-  .pop:is(.send, .worked) { width: auto; }
+  .pop:is(.send, .worked, .settings) { width: auto; }
+  .settings .wheel { display: none; }
+  #memory { height: 42px; }
+  .settings .picks b { font-size: min(12.5px, 3.4vw); }
   .worked .in { grid-template-columns: 4.6em minmax(0, 1fr) 110px; }
   .worked .in > canvas { width: 110px; }
   .worked .link, .worked .in > .link { min-height: 42px; }

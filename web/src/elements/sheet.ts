@@ -1,7 +1,8 @@
 // A sheet that drops down at what opens it, a view's or the Open page's, or on a phone comes up from
 // the window's foot. The same control shuts it, as do its ×, Escape, and a press or the focus going
-// elsewhere.
+// elsewhere. One with no control of its own is opened by a key or from a menu.
 
+import { deepActiveElement } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 import { keepBy, type Placement } from "./keep-by.ts";
 import type { MenuItem } from "./menu.ts";
@@ -54,6 +55,8 @@ export interface SheetMore {
   readonly keeps?: (path: readonly EventTarget[]) => boolean;
   /** What takes the focus as it opens, in place of the sheet itself. */
   readonly first?: () => HTMLElement | null;
+  /** What the focus goes to with no button, where what had it can't take it again. */
+  readonly home?: () => HTMLElement;
   /** Escape was pressed in it, before it shuts. */
   readonly onEscape?: () => void;
   /** Put away, with `focus` the focus back on what opened it. */
@@ -62,8 +65,10 @@ export interface SheetMore {
 
 export class Sheet {
   readonly el: HTMLElement;
-  #button: Found;
+  #button: Found | null;
   #at: Found;
+  /** What had the focus as it opened, for one with no button. */
+  #back: Element | null = null;
   readonly #placement: Placement;
   readonly #fill: () => void;
   readonly #more: SheetMore;
@@ -71,13 +76,13 @@ export class Sheet {
   /** What it stands by while it is open. */
   #by: HTMLElement | null = null;
 
-  /** `el`, whose `.top` gets its ×, opened by `button` and standing by `at`. `fill` puts in it what
-   * it says now, each time it opens. */
-  constructor(el: HTMLElement, button: Found, at: Found, placement: Placement, fill: () => void, more: SheetMore = {}) {
+  /** `el`, whose `.top` gets its ×, opened by `button`, where one does, and standing by `at`. `fill` puts
+   * in it what it says now, each time it opens. */
+  constructor(el: HTMLElement, button: Found | null, at: Found, placement: Placement, fill: () => void, more: SheetMore = {}) {
     [this.el, this.#button, this.#at, this.#placement, this.#fill, this.#more] = [el, button, at, placement, fill, more];
     el.querySelector(".top")!.append(closeButton(() => this.shut(true)));
     const left = (path: readonly EventTarget[]) => {
-      if (this.open && !path.includes(el) && !path.includes(now(this.#button)) && !more.keeps?.(path)) this.shut(false);
+      if (this.open && !path.includes(el) && !(this.#button && path.includes(now(this.#button))) && !more.keeps?.(path)) this.shut(false);
     };
     el.addEventListener("focusout", (e) => {
       const to: EventTarget[] = [];
@@ -113,9 +118,10 @@ export class Sheet {
   show(): void {
     if (this.open) return this.#fill();
     this.#fill();
+    this.#back = this.#button ? null : deepActiveElement();
     this.el.hidden = false;
     this.el.scrollTop = 0;
-    now(this.#button).setAttribute("aria-expanded", "true");
+    if (this.#button) now(this.#button).setAttribute("aria-expanded", "true");
     this.follow();
     (this.#more.first?.() ?? this.el).focus({ preventScroll: true });
   }
@@ -129,13 +135,18 @@ export class Sheet {
     this.#stop = at && keepBy(at, this.el, this.#placement);
   }
 
-  /** Put away, with `focus` the focus back on its button. */
+  /** Put away, with `focus` the focus back on its button, or on what had it. */
   shut(focus: boolean): void {
     if (!this.open) return;
-    const button = now(this.#button);
-    if (focus) button.focus({ preventScroll: true });
+    const button = this.#button && now(this.#button);
+    if (focus) {
+      const back = button ?? this.#back;
+      if (back instanceof HTMLElement) back.focus({ preventScroll: true });
+      // What had it may be gone, or was the page itself.
+      if (!button && this.el.contains(document.activeElement)) this.#more.home?.().focus({ preventScroll: true });
+    }
     this.el.hidden = true;
-    button.setAttribute("aria-expanded", "false");
+    button?.setAttribute("aria-expanded", "false");
     this.follow();
     this.#more.onShut?.(focus);
   }
