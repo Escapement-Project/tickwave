@@ -7,7 +7,7 @@ page. `edits.json` and `markup.json` are read by browser tests instead, `web/e2e
 `web/e2e/markup.spec.ts`. On the Rust side, the view core's `crates/view/tests/tables.rs` reads the files of its
 modules, egui's decode view reads `seek.json` and its graph the grips' words in `shape.json`, the
 native viewer reads `facts.json`, `explain.json`, `files.json`, `capture.json`,
-`merge-settings.json`, `carry.json`, `edits.json`, `link.json` and `markup.json`, `present` reads `ends.json`, `find.json`, `lines.json`, `rows.json`, `spread.json`, `stretch.json`, `trail.json`, `why-none.json` and `wire.json`, the
+`merge-settings.json`, `carry.json`, `edits.json`, `link.json` and `markup.json`, `present` reads `decoder-name.json`, `ends.json`, `find.json`, `lines.json`, `rows.json`, `spread.json`, `stretch.json`, `trail.json`, `why-none.json` and `wire.json`, the
 decoders read `decode-moved.json`, and format, the CLI and the view core read `persistence.json`,
 each its own groups. So each pair of implementations is held to one set of cases.
 
@@ -43,6 +43,7 @@ each its own groups. So each pair of implementations is held to one set of cases
 | `decode-moved.json` | SWD decoded over a capture, and over a merge, read with channels moved and trimmed, as a shaped capture's preview decodes it: the items, the first ones' ticks and where the recording Save writes with the same moves and trims starts, each row's preview held to Save's items; or why binding is refused, in full. Its own layout, which its `about` gives | none yet | `Recording::shaped` and the wire source; `crates/decoders/tests/moved.rs`, Save's conversion and merge run in the test |
 | `ends.json` | what a viewer says of an item's end that its decoder didn't see: a cut's words by what made it | `web/src/elements/ends.ts`; `ends.test.ts` | `present`'s `cut_label`, `crates/present/src/text.rs`; its tests |
 | `lines.json` | how many of a decoder's run of lines, such as SPI's data lines, its form shows, and what so many need a channel for | `web/src/elements/lines.ts`; `lines.test.ts` | `decode`'s `LinesDecl::covering` and `check`; `present`'s tests, `crates/present/src/decoding.rs` |
+| `decoder-name.json` | what a decoder is called once a name is typed for it: its label, or none where it goes by its decoder's own name | none: the page asks the WebAssembly module | `present`'s `named`, `crates/present/src/decoding.rs`; its tests |
 | `find.json` | what a find makes of what is typed: the time it goes to, which takes a unit, and which notes and channels' names it matches | none: the page asks the WebAssembly module | `present`'s `find`, `crates/present/src/find.rs`; its tests |
 | `spread.json` | how the times between pairs of edges spread: the scale's bars and marks, and the limit that a drag along it sets | none yet | `present`'s `spread`, `crates/present/src/spread.rs`; its tests |
 | `stretch.json` | the stretch of time a list's small traces share, from how long its rows last, and where a row stands in it | none: the page asks the WebAssembly module | `present`'s `stretch`, `crates/present/src/stretch.rs`; its tests |

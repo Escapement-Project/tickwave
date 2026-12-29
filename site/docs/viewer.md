@@ -272,7 +272,8 @@ there from the start.
    channels come first.
 2. Choose one, and check that each input is on the right channel. The form starts on the channels
    with matching names. It draws a small trace of each, and its list says how many edges they have.
-3. If you have several of the same kind, give it a Name of its own, such as Debug console.
+3. If you have several of the same kind, give it a Name of its own at the top of the form, such as
+   Debug console.
 4. Press Put it on.
 
 [Getting started](getting-started.md#read-the-bus) has pictures of each step.
@@ -388,6 +389,9 @@ Click the decoder's name, at the left of its track, to open its form:
 Each setting has its default under it. What they do is under More, with where the decoder's items come
 from. A change counts as soon as you make it, and for one you type, once you press Enter or leave the
 field. The capture is then decoded again. If the decoder can't take what you typed, the form says why.
+
+The Name at the top is what its row, its count at the foot and its lists call it. Type another at any
+time, or empty the field to go back to the decoder's own. The citations of its items stay as they are.
 
 Take it off, in the same form, takes the decoder away, with any that read it.
 

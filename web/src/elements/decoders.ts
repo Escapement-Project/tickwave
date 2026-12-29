@@ -100,7 +100,7 @@ export class DecoderSheet {
     if (this.#form?.gone) return this.close();
     if (this.#form) {
       this.#form.draw();
-      this.#title.textContent = this.#form.title;
+      this.#entitle(this.#form);
     } else {
       this.#list.refresh();
       this.#orphans();
@@ -145,10 +145,15 @@ export class DecoderSheet {
     this.#cited.replaceChildren(...(lines.length === 0 ? [] : [citedLines(lines)]));
   }
 
+  #entitle({ id, title }: DecoderForm): void {
+    const said = id === null ? `Add ${title}` : title;
+    if (this.#title.textContent !== said) this.#title.textContent = said;
+    this.el.setAttribute("aria-label", id === null ? said : `${title}: its wires and settings`);
+  }
+
   #put(form: DecoderForm): void {
     this.#form = form;
-    this.#title.textContent = form.id === null ? `Add ${form.title}` : form.title;
-    this.el.setAttribute("aria-label", form.id === null ? `Add ${form.title}` : `${form.title}: its wires and settings`);
+    this.#entitle(form);
     this.#body.replaceChildren(form.el);
     this.el.scrollTop = 0;
     // Its small traces need their places.

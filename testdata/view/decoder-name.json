@@ -1,0 +1,17 @@
+{
+  "about": "What a decoder is called once a reader has typed a name for it: its `label` in the tables, or null where it goes by its decoder's own name, `own`.",
+  "tests": [
+    {
+      "name": "named: a decoder's label, by what is typed for it",
+      "rows": [
+        {"fn": "named", "args": {"typed": "Debug console", "own": "UART"}, "expect": "Debug console"},
+        {"fn": "named", "args": {"typed": "  Debug  console ", "own": "UART"}, "expect": "Debug  console", "note": "Without the spaces around it."},
+        {"fn": "named", "args": {"typed": "uart", "own": "UART"}, "expect": "uart", "note": "In another case, a name of its own."},
+        {"fn": "named", "args": {"typed": "", "own": "UART"}, "expect": null},
+        {"fn": "named", "args": {"typed": " \t ", "own": "UART"}, "expect": null, "note": "Spaces alone name nothing."},
+        {"fn": "named", "args": {"typed": "UART", "own": "UART"}, "expect": null, "note": "The decoder's own name isn't kept as a label."},
+        {"fn": "named", "args": {"typed": " UART ", "own": "UART"}, "expect": null}
+      ]
+    }
+  ]
+}

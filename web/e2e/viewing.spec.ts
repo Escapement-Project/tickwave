@@ -184,6 +184,22 @@ test("tells a decoder's unsaved setting from the saved one, and as saved once it
   expect(saved.unsaved_notes).toBe(0);
 });
 
+test("saves the name a decoder is given, and only that", async ({ page }) => {
+  const { server, view } = await served(page);
+  const before = await server.shows();
+  await decoder(view, "UART").click();
+  const name = view.locator(".decoder-dialog").getByRole("textbox", { name: "Name", exact: true });
+  await name.fill("Debug console");
+  await name.press("Enter");
+  await expect(decoder(view, "Debug console")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator("#save").click();
+  await expect(page.locator("#edit-state")).toHaveText("Saved");
+  const saved = await server.shows();
+  expect(saved.saved).toEqual([{ ...before.saved[0], label: "Debug console" }]);
+  expect(saved.tables).toEqual(saved.saved);
+});
+
 test("tells the settings the decoders run with, where the file doesn't have them", async ({ page }) => {
   const { server, view } = await served(page);
   await view.evaluate((v) => {

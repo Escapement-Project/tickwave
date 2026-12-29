@@ -202,7 +202,8 @@ On the Open page, + Row has every row you can add: hidden channels, decoders, wi
 channels first, a channel worked out from others, another capture, and a decoder from a module. A
 decoder's form drops down at its name. It draws a small trace beside each wire, and a change counts as
 soon as you make it, so Save, Cancel and Reset are gone from it. Switch between the recording's settings
-and yours at its top. Give a decoder a name of its own as you add it, such as Debug console.
+and yours at its top. Give a decoder a name of its own there too, such as Debug console, as you add it or
+at any time after.
 
 Work out a current, a power or a difference with the result drawn as you type, over the whole capture and
 with its smallest and largest value, before you add it.

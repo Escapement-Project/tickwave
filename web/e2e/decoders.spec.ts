@@ -880,6 +880,8 @@ test("the keys: Tab goes from a row's grip to its chevron, then the decoder's na
   await expect(d).toBeFocused();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
+  await expect(d.getByRole("textbox", { name: "Name", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(d.getByRole("combobox", { name: "SPI: SCK" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(d).toBeHidden();
@@ -1096,6 +1098,8 @@ test("a decoder the page lacks is left out and named, and the others decode; on 
   await settled(view);
   expect((await decoders(view)).map(([id]) => id)).toEqual(["wire"]);
   await expect(view.locator(".notice")).toHaveText('decode "swo" does not bind: swo: no decoder itm of major version 3; this tickwave has no decoder of that name');
+  // In a window this low it stands over the form's own.
+  await page.locator("#problem").getByRole("button", { name: "Shut" }).click();
   await edit(view, "SWD", { "Turnaround cycles": "2" });
   const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText);
   await expect.poll(handed).toBe(sidecar.replace(wire, `${wire}settings = { turnaround = 2 }\n`));
