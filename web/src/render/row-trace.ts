@@ -9,7 +9,7 @@ import { analogFromOverview, analogFromSamples, columnsOver, digitalFromEdges, d
 import { dashRuns } from "./overlay.ts";
 import type { ValueRange } from "./scale.ts";
 import { looks } from "./shade.ts";
-import { drawSheet, inkOf } from "./strips.ts";
+import { drawHeld, drawSheet, inkOf } from "./strips.ts";
 import { digitalTrace, FillPen, type Fills, type Pen } from "./trace.ts";
 import { grain, type Layer, type Tile } from "./track.ts";
 
@@ -222,6 +222,7 @@ export function lostIn(c: Channel, layers: readonly Layer[]): readonly { from: n
 /** Shades row `r` over `spans`, in order by where they start. Those less than a device pixel apart
  * are one, as the native viewer has them, so no shade lies over another. */
 export function shadeLost({ ctx, palette, dpr }: TraceFrame, r: Band, spans: readonly (readonly [number, number])[]): void {
+  if (spans.length > 0) drawHeld(ctx);
   ctx.fillStyle = palette.wash;
   let at: [number, number] | null = null;
   const shade = () => at && ctx.fillRect(at[0], r.top, at[1] - at[0], r.height);
@@ -498,7 +499,7 @@ function drawFills(ctx: CanvasRenderingContext2D, { fills, left, layers }: Strip
       for (let c = from; c < to; c++) if (of[c] > 0) pixels[row * columns + c] = ink | ((paint[3] * alpha * of[c] + 0.5) << 24);
     });
   }
-  drawSheet(ctx, pixels, columns, left, layers.map(([y, depth], row) => [row, y, depth]));
+  drawSheet(ctx, { pixels, columns, left, at: layers.map(([y, depth], row) => [row, y, depth]) });
 }
 
 /** Draws one run of analog row `r`'s samples, ticks `from` to `to`, into `piece`. */

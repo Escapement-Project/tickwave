@@ -3781,7 +3781,7 @@ export class TickwaveView extends TickwaveElement {
     if (row !== this.#plot.hoverRow || note !== this.#plot.hoverNote) {
       this.#plot.hoverRow = row;
       this.#plot.hoverNote = note;
-      this.#plot.invalidate();
+      this.#plot.mark();
     }
   }
 
@@ -3864,7 +3864,7 @@ export class TickwaveView extends TickwaveElement {
     this.#setCursors(from.tick, to.tick === from.tick ? null : to.tick);
     this.#on = { a: from.on ?? this.#along, b: to.on ?? this.#along };
     this.#nextCursor = "a";
-    this.#plot.invalidate();
+    this.#plot.mark();
     this.#marks.follow();
   }
 
@@ -3931,7 +3931,7 @@ export class TickwaveView extends TickwaveElement {
     if ((which === "a" ? a : b) === tick) return false;
     this.#setCursors(which === "a" ? tick : a, which === "b" ? tick : b);
     this.#nextCursor = this.#plot.cursors.b === null ? "b" : "a";
-    this.#plot.invalidate();
+    this.#plot.mark();
     return true;
   }
 
@@ -4027,7 +4027,7 @@ export class TickwaveView extends TickwaveElement {
   #setMarks({ a, b }: Marks): void {
     this.#setCursors(a, b);
     this.#nextCursor = a !== null && b === null ? "b" : "a";
-    this.#plot.invalidate();
+    this.#plot.mark();
     void this.#marks.render();
     this.#tools?.shelf.marksChanged();
   }
@@ -4044,7 +4044,7 @@ export class TickwaveView extends TickwaveElement {
       this.#setCursors(this.#plot.cursors.a, tick);
       this.#nextCursor = "a";
     }
-    this.#plot.invalidate();
+    this.#plot.mark();
     void this.#marks.render();
   }
 

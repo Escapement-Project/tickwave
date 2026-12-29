@@ -316,6 +316,9 @@ Captures convert faster: a CSV of 16 digital channels in a sixth of the time. `t
 a third of the time it did, `--against` a fifth, and a question about a raw capture converts it at zstd's
 fastest level, as the result is thrown away. An analog channel you didn't ask `look` about isn't read.
 
+In the web viewer, moving the pointer or a cursor over a capture of many channels takes a quarter of the
+time, so the plot keeps up on a slow computer.
+
 In a table with tabs between its cells, an empty cell before one in quotes keeps its column. The columns
 after it were read one to the left.
 
