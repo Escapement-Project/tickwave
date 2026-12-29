@@ -540,7 +540,7 @@ fn a_page_is_given_no_sidecar_for_notes_in_the_recording() {
 }
 
 /// Open in the browser has `tickwave open` serve the file with the sidecar on disk, at the window
-/// shown and the item selected. A page has the sidecar as saved: where that isn't what the plot
+/// shown, the item selected and the cursors. A page has the sidecar as saved: where that isn't what the plot
 /// shows, the entry says so, and an item its decoders wouldn't give is left out.
 #[test]
 fn the_browser_is_given_the_file_and_what_is_shown() {
@@ -578,7 +578,9 @@ fn the_browser_is_given_the_file_and_what_is_shown() {
     let recording = recording.to_str().unwrap();
     let window = "--window=377100000..377135000";
     let args = |given: &[&str]| -> Vec<String> {
-        let ends = [&["open", "--browser"], given, &[window, "--", recording]].concat();
+        let cursors = ["--cursor=377105000", "--cursor=377130000"];
+        let (first, last) = (["open", "--browser"], ["--", recording]);
+        let ends = [&first, given, &[window], &cursors, &last].concat();
         ends.into_iter().map(str::to_owned).collect()
     };
     assert_eq!(started(&mut scene), (args(&[&sidecar]), false));

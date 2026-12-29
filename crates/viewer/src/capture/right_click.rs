@@ -13,12 +13,13 @@ use escapement_tickwave_egui::controls::menu_item;
 use escapement_tickwave_egui::view::format::annotations::Citation;
 use escapement_tickwave_egui::view::format::annotations::persistence::Anchor;
 use escapement_tickwave_egui::{Expected, Graph, SelectedItem, ShapeChange, Shown, Window};
+use escapement_tickwave_viewing::page::{At, link};
 
 use super::off::UNSAVED;
 use super::writing::About;
 use super::{Capture, Offer, bundled_hand};
 use crate::annotation_edit::Elsewhere;
-use crate::browser::{self, At, Serve, Way};
+use crate::browser::{self, Serve, Way};
 use crate::folders::filename;
 use crate::keys::{self, VIEWS};
 use crate::markup::Files;
@@ -405,10 +406,7 @@ impl Capture {
                     .address
                     .as_ref()
                     .map(|(url, _)| url.as_str());
-                (
-                    Way::Link(browser::link(http.url(), sidecar, &at)),
-                    WITHOUT_CHANGES,
-                )
+                (Way::Link(link(http.url(), sidecar, &at)), WITHOUT_CHANGES)
             }
             Source::File(path) => {
                 let sidecar = own.filter(|(_, placed)| *placed).map(|(s, _)| &*s.path);

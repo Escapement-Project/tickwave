@@ -23,12 +23,10 @@ mod pages;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -43,7 +41,7 @@ use escapement_tickwave_files::Update;
 use escapement_tickwave_format::annotations::include_order;
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::sidecar::is_beside;
-use escapement_tickwave_viewing::{Listener, Places};
+use escapement_tickwave_viewing::{Listener, Places, app};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use tower_http::services::ServeFile;
@@ -135,8 +133,8 @@ impl Viewer {
     /// The viewer `wanted`, or why there isn't one.
     pub fn find(wanted: Wanted) -> Result<Self> {
         let (port, browser) = match wanted {
-            Wanted::App => return Ok(Self::App(app().with_context(no_app)?)),
-            Wanted::Either => match app().filter(|_| has_screen()) {
+            Wanted::App => return Ok(Self::App(app::find().with_context(no_app)?)),
+            Wanted::Either => match app::find().filter(|_| has_screen()) {
                 Some(app) => return Ok(Self::App(app)),
                 None => (0, true),
             },
@@ -155,7 +153,9 @@ impl Viewer {
         match self {
             Self::App(app) => {
                 let sidecar = sidecar.map(Path::as_os_str);
-                launch(&app, &native_args(recording.as_os_str(), sidecar, at))
+                let (recording, new_window) = (recording.as_os_str(), at.new_window);
+                app::start(&app, recording, sidecar, &at.in_app(), new_window)
+                    .with_context(|| format!("starting {}", app.display()))
             }
             Self::Page {
                 site,
@@ -175,12 +175,17 @@ pub fn run(args: OpenArgs) -> Result<()> {
         sidecar,
         at,
         window,
+        cursors,
         persistence,
         ..
     } = args;
+    if cursors.len() > 2 {
+        bail!("--cursor marks one time or two, A and B");
+    }
     let at = At {
         annotation: at,
         window,
+        cursors,
         persistence,
         new_window,
     };
@@ -207,46 +212,25 @@ pub struct At {
     pub annotation: Option<String>,
     /// The window's start and end, each in ticks or with time units, as given.
     pub window: Option<(String, String)>,
+    /// Cursors A and B, or A alone, each in ticks or with a unit, as given.
+    pub cursors: Vec<String>,
     /// The id of the sidecar's persistence view to show in place of the plot.
     pub persistence: Option<String>,
     /// In a window of its own, where it's the app that opens it.
     pub new_window: bool,
 }
 
-/// tickwave-viewer's arguments for `recording` with `sidecar`, each a file or an address, at `at`:
-/// the options, then `--` and the recording, so a recording named like an option stays a recording.
-fn native_args(recording: &OsStr, sidecar: Option<&OsStr>, at: &At) -> Vec<OsString> {
-    // Each value in its option's own argument: one that starts with `-`, as `-5us..5us` does, would
-    // read as an option.
-    let option = |name: &str, value: &OsStr| {
-        let mut arg = OsString::from(name);
-        arg.push(value);
-        arg
-    };
-    let window = (at.window.as_ref()).map(|(start, end)| format!("{start}..{end}"));
-    [
-        at.new_window.then(|| "--new-window".into()),
-        sidecar.map(|s| option("--sidecar=", s)),
-        (at.persistence.as_ref()).map(|id| option("--persistence=", id.as_ref())),
-        (at.annotation.as_ref()).map(|id| option("--at=", id.as_ref())),
-        window.map(|w| option("--window=", w.as_ref())),
-        Some("--".into()),
-        Some(recording.to_owned()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
-}
-
-/// The app's program: beside this one, or else on PATH.
-fn app() -> Option<PathBuf> {
-    let name = format!("tickwave-viewer{}", std::env::consts::EXE_SUFFIX);
-    let beside = std::env::current_exe().ok();
-    let beside = beside.as_deref().and_then(Path::parent).map(Path::to_owned);
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    (beside.into_iter().chain(std::env::split_paths(&path)))
-        .map(|folder| folder.join(&name))
-        .find(|program| program.is_file())
+impl At {
+    /// The place as the app is given it.
+    fn in_app(&self) -> app::Place {
+        let window = self.window.as_ref();
+        app::Place {
+            at: self.annotation.clone(),
+            window: window.map(|(start, end)| format!("{start}..{end}")),
+            cursors: self.cursors.clone(),
+            persistence: self.persistence.clone(),
+        }
+    }
 }
 
 fn no_app() -> String {
@@ -263,22 +247,6 @@ fn has_screen() -> bool {
     let said = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     let desktop = cfg!(any(windows, target_os = "macos"));
     !said("SSH_CONNECTION") && (desktop || said("WAYLAND_DISPLAY") || said("DISPLAY"))
-}
-
-/// Starts `app` with `args`, and leaves it running.
-fn launch(app: &Path, args: &[OsString]) -> Result<()> {
-    let mut command = Command::new(app);
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null());
-    // A GUI holding a redirected pipe open would keep a caller waiting after we exit.
-    if !io::stderr().is_terminal() {
-        command.stderr(Stdio::null());
-    }
-    (command.spawn())
-        .map(drop)
-        .with_context(|| format!("starting {}", app.display()))
 }
 
 /// A file served under the token by `name`, read from `path`.
@@ -434,6 +402,10 @@ impl Served {
         if let Some((start, end)) = &at.window {
             let window = format!("{start} {end}");
             query += &format!("&window={}", utf8_percent_encode(&window, SEGMENT));
+        }
+        if !at.cursors.is_empty() {
+            let cursors = at.cursors.join(" ");
+            query += &format!("&cursors={}", utf8_percent_encode(&cursors, SEGMENT));
         }
         if let Some(id) = &at.persistence {
             query += &format!("&persistence={}", utf8_percent_encode(id, SEGMENT));
@@ -1252,9 +1224,9 @@ mod tests {
         });
     }
 
-    /// The page opens at `--at`, over `--window` and on `--persistence` by the Open page's own
-    /// names for them, `annotation`, `window` and `persistence`, a window's ends a space apart as
-    /// the page reads them, escaped.
+    /// The page opens at `--at`, over `--window`, with each `--cursor` and on `--persistence` by the
+    /// Open page's own names for them, `annotation`, `window`, `cursors` and `persistence`, a window's
+    /// ends and the cursors a space apart as the page reads them, escaped.
     #[test]
     fn the_page_opens_at_the_annotation_window_and_persistence_view_given() {
         let dir = tempfile::tempdir().unwrap();
@@ -1286,44 +1258,14 @@ mod tests {
         );
         let only_window = At {
             window: Some(("1000".into(), "2000".into())),
+            cursors: vec!["1.5us".into(), "-20".into()],
             ..At::default()
         };
         assert_eq!(
             page(&only_window),
-            format!("/open.html?src={TOKEN}/rec%25201.tickwave&window=1000%202000&local")
-        );
-    }
-
-    /// tickwave-viewer's command line: each option given, then `--` and the recording, which may
-    /// be an address.
-    #[test]
-    fn the_native_viewer_is_given_every_option() {
-        let os = |s: &str| OsString::from(s);
-        assert_eq!(
-            native_args(OsStr::new("rec.tickwave"), None, &At::default()),
-            [os("--"), os("rec.tickwave")]
-        );
-        let at = At {
-            annotation: Some("first-wait".into()),
-            window: Some(("-5us".into(), "5us".into())),
-            persistence: Some("rails".into()),
-            new_window: true,
-        };
-        assert_eq!(
-            native_args(
-                OsStr::new("https://e.org/r.tickwave"),
-                Some(OsStr::new("https://e.org/r.annotations.toml")),
-                &at,
-            ),
-            [
-                os("--new-window"),
-                os("--sidecar=https://e.org/r.annotations.toml"),
-                os("--persistence=rails"),
-                os("--at=first-wait"),
-                os("--window=-5us..5us"),
-                os("--"),
-                os("https://e.org/r.tickwave"),
-            ]
+            format!(
+                "/open.html?src={TOKEN}/rec%25201.tickwave&window=1000%202000&cursors=1.5us%20-20&local"
+            )
         );
     }
 

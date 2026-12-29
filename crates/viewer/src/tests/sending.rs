@@ -293,7 +293,7 @@ fn a_link_is_copied_and_says_what_it_leaves_out() {
     let src = server.url("/f/").replace(':', "%3A").replace('/', "%2F");
     let to = format!(
         "{}?src={src}{SWD}&window=377100000+377135000",
-        crate::browser::OPEN_PAGE
+        escapement_tickwave_viewing::page::OPEN_PAGE
     );
     assert!(lines(&nodes).contains(&&*to), "{:?}", lines(&nodes));
     let lacks = |nodes: &[Node], what: &str| {

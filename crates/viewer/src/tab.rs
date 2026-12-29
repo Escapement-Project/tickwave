@@ -122,7 +122,7 @@ impl Tab {
             // What's still opening has nowhere to go to yet.
             (Some(opening), _) => {
                 let recording = opening.what.converting.is_none();
-                let plain = given.sidecar.is_none() && !given.aims();
+                let plain = given.sidecar.is_none() && !given.target.aims();
                 let at = opening.what.place.as_deref().and_then(Place::of);
                 recording && plain && at.is_some() && at == given.at
             }
@@ -146,7 +146,7 @@ impl Tab {
 
     /// Goes where `given`, which it has, says to.
     pub fn go_to(&mut self, given: Given) {
-        if !given.aims() {
+        if !given.target.aims() {
             return;
         }
         match (&mut self.waits, &mut self.capture) {

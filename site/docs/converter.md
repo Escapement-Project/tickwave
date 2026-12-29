@@ -489,6 +489,7 @@ meanwhile, it won't write over it.
 |---|---|
 | `--at swd/read/377094557` | opens at a note, by its id, or at a [decoded item](viewer.md#citing-a-decoded-item) |
 | `--window 377ms..378ms` | opens on that stretch |
+| `--cursor 377.2ms` | puts a cursor there. Give it twice for A and B |
 | `--persistence rises` | opens on that [persistence view](viewer.md#persistence-views) |
 | `--sidecar notes.toml` | takes that sidecar, not the one beside the recording |
 | `--browser` | opens the page, even if you have the app |
