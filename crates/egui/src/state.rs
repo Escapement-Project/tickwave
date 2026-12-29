@@ -90,6 +90,11 @@ impl ViewState {
         }
     }
 
+    /// Every height the reader set, to compare.
+    pub(crate) fn heights_kept(&self) -> [BTreeMap<usize, f32>; 2] {
+        [&self.heights, &self.overlay_heights].map(Clone::clone)
+    }
+
     /// The height the reader set for the row `k` keeps, if any.
     pub(crate) fn height(&self, k: Kept) -> Option<f32> {
         match k {
