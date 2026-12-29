@@ -76,7 +76,7 @@ mod tests {
     use super::*;
     use crate::convert::convert;
     use crate::convert::tests::{common, sigrok_at};
-    use crate::recording::read_footer;
+    use crate::input::read_footer;
     use crate::recut::recut_file;
 
     /// The names in `dir`, in order.

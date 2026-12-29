@@ -14,16 +14,16 @@ use tracing::info;
 
 use crate::convert::report_notes;
 use crate::decoders::Modules;
+use crate::input::read_footer;
 use crate::input::{READS_RECORDINGS, needs_recording};
 use crate::output::write_atomically;
 use crate::progress::Bars;
-use crate::recording::read_footer;
 use crate::sidecar::{
-    found, read_sidecar, reported, resolve_bundled, resolve_sidecar, say_later_merged,
+    bundled, found, read_sidecar, reported, resolve_bundled, resolve_sidecar, say_later_merged,
     sidecar_beside,
 };
 use crate::words::{channels_of, say_details, seconds, size};
-use crate::{Given, MergeArgs, TARGET, check, record};
+use crate::{Given, MergeArgs, TARGET, check};
 
 /// Merges the recordings `args` names with its settings, and opens the merge where it says to.
 pub fn run(args: MergeArgs) -> Result<()> {
@@ -168,7 +168,7 @@ fn annotation_anchor(
     id: &str,
 ) -> Result<merge::Anchor> {
     let (mut file, _, footer) = read_footer(path)?;
-    let (sidecar, files, checked) = match record::bundled(path, &mut file, &footer)? {
+    let (sidecar, files, checked) = match bundled(path, &mut file, &footer)? {
         Some((name, files)) => {
             let checked = reported(&name, resolve_bundled(&footer.header, &files))?;
             (name, files, checked)
@@ -306,6 +306,7 @@ mod tests {
     use super::*;
     use crate::convert::convert;
     use crate::convert::tests::{common, sigrok_at, vcd_at};
+    use crate::record;
     use crate::tests::cli;
     use crate::verify::verify_file;
 

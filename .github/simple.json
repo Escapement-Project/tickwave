@@ -1,11 +1,5 @@
 {
  "loops": {
-  "cli": [
-   "input -> recording",
-   "record -> sidecar",
-   "recording -> input",
-   "sidecar -> record"
-  ],
   "decode": [
    "contract -> host",
    "contract -> schema",
@@ -18,25 +12,9 @@
    "store -> contract",
    "store -> schema"
   ],
-  "decoders": [
-   "cjtag -> jtag",
-   "jtag -> cjtag"
-  ],
   "egui": [
    "decode -> shelf",
    "shelf -> decode"
-  ],
-  "import": [
-   "capture -> convert",
-   "capture -> csv",
-   "capture -> merge",
-   "convert -> csv",
-   "csv -> capture",
-   "merge -> convert"
-  ],
-  "render": [
-   "png -> svg",
-   "svg -> png"
   ],
   "view": [
    "cache -> markers",

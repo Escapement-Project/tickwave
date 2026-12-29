@@ -12,9 +12,9 @@ use tracing::info;
 use crate::TARGET;
 use crate::convert::report_notes;
 use crate::input::Data;
+use crate::input::read_footer;
 use crate::output::write_atomically;
 use crate::progress::Bars;
-use crate::recording::read_footer;
 use crate::sidecar::{found, note, read_sidecar, say_later, sidecar_beside};
 use crate::window::{Window, within};
 use crate::words::{annotations, channels_of, say_details, seconds, size};
@@ -134,7 +134,7 @@ mod tests {
         let (_, _, whole) = read_footer(&clock).unwrap();
         let (mut file, _, footer) = read_footer(&part).unwrap();
         assert!(footer.header.length < whole.header.length);
-        let (_, files) = crate::record::bundled(&part, &mut file, &footer)
+        let (_, files) = crate::sidecar::bundled(&part, &mut file, &footer)
             .unwrap()
             .expect("the sidecar in it");
         let hand = &files[0].1;
