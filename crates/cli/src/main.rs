@@ -699,7 +699,8 @@ struct RenderArgs {
     #[arg(long = "channel", value_name = "NAME")]
     channels: Vec<String>,
     /// Draw the lengths of a channel's pulses under it: a dot for each pulse, where it begins across
-    /// and how long it lasts up, on a scale of decades. Give it once for each channel.
+    /// and how long it lasts up, on a scale of decades. The few that are unlike the rest stand out,
+    /// with how long they are. Give it once for each channel.
     #[arg(long, value_name = "CHANNEL")]
     lengths: Vec<String>,
     /// The width the image is shown at: in CSS px, such as 720, or on paper in millimetres, such

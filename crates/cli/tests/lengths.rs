@@ -125,7 +125,9 @@ fn rows(file: &str, args: &[&str]) -> Vec<Row> {
                 .flat_map(|l| numbers(attribute(l, "d")).into_iter().skip(1).step_by(4))
                 .filter(here)
                 .collect(),
+            // High pulses, and low ones.
             runs: of("f-trace")
+                .chain(of("f-ink-2").filter(|l| l.starts_with("<path")))
                 .flat_map(|l| {
                     let all = numbers(attribute(l, "d"));
                     let runs = all.chunks(5).map(|c| [c[0], c[1], c[2], c[3]]);

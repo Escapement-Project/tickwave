@@ -39,6 +39,16 @@ fn whole(r: f64) -> Option<usize> {
     (n >= 1.0 && (r - n).abs() <= 0.12 + 0.02 * r).then_some(n as usize)
 }
 
+/// Whether `length` is a rest between multiples of `unit`: too long to be held to it.
+pub fn is_rest(length: i64, unit: f64) -> bool {
+    length as f64 / unit >= NEAR
+}
+
+/// Whether `length` is a whole number of units.
+pub fn fits(length: i64, unit: f64) -> bool {
+    whole(length as f64 / unit).is_some()
+}
+
 /// The unit of `lengths`: the shortest length that is common, if all but one in twenty are a whole
 /// multiple of it, and one, two, three and four of it all occur.
 pub fn find(lengths: &Lengths, classes: &[Class]) -> Option<f64> {
