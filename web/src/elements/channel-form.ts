@@ -159,7 +159,7 @@ export class ChannelForm {
       this.#pictures.draw(canvas, c.name, this.#host.whole(), () => {
         const r = c.kind === "analog" ? this.#pictures.reach(canvas) : null;
         if (!r || c.kind !== "analog") return;
-        const [least, greatest] = [r.lo, r.hi].map((v) => formatValue(v, c.resolution, c.unit));
+        const [least, greatest] = [r.lo, r.hi].map((v) => formatValue(v, c.resolution, c.unit, c.significant));
         const reach = canvas.nextElementSibling!;
         reach.replaceChildren(el("span", null, greatest), el("span", null, least));
       });
