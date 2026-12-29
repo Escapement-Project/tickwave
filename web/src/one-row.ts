@@ -7,7 +7,7 @@ import { NEUTRAL } from "./render/overlay.ts";
 
 /** The dashes of a fifth trace and those after it, in line widths: each unlike the others, and unlike
  * those that a view gives the second to the fourth. */
-const FURTHER: readonly (readonly number[])[] = [[1, 3], [6, 3], [8, 2, 1, 2], [2, 2], [5, 1, 1, 1], [10, 5]];
+export const FURTHER: readonly (readonly number[])[] = [[1, 3], [6, 3], [8, 2, 1, 2], [2, 2], [5, 1, 1, 1], [10, 5]];
 
 /** A trace as its table writes it. */
 interface Trace {

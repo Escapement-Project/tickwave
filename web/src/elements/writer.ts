@@ -4,7 +4,7 @@
 import type { Annotation, PendingAlias, Resolved } from "../annotations.ts";
 import { kindsIn } from "../annotations.ts";
 import type { Expected, Selected } from "../decode/protocol.ts";
-import type { Look } from "../roles.ts";
+import type { Look, Role } from "../roles.ts";
 import type { Loaded } from "./base.ts";
 import { NoteForm, type Named } from "./note-form.ts";
 import type { NoteSpan } from "./note-moment.ts";
@@ -31,7 +31,7 @@ export interface WriterHost {
   shelf(): Shelf;
   time(tick: number): string;
   shownName(channel: string): string;
-  look(role: string): { readonly look: Look; readonly line: number } | null;
+  look(role: string | Role): { readonly look: Look; readonly line: number } | null;
   /** The stretch shown. */
   window(): readonly [number, number];
   marks(): Marks;
@@ -41,8 +41,9 @@ export interface WriterHost {
   /** The ticks a note on `channels` is drawn moved by, while the view shapes. */
   movedBy(channels: readonly string[]): number;
   figure(measure: { readonly channel: string; readonly what: string }, start: number, end: number): Promise<string | null>;
-  /** Draws `note` as it is so far, in place of the annotations `instead`; nothing of null. */
-  draw(note: Annotation | null, instead: readonly string[]): void;
+  /** Draws `note` as it is so far, in place of the annotations `instead`, and with it the role it adds;
+   * nothing of null. */
+  draw(note: Annotation | null, instead: readonly string[], role: Role | null): void;
   /** Resolves once the notes are those of the file as it is now. */
   landed(): Promise<void>;
   /** Has the notes read again, for other ones to be left out of them. */
@@ -63,7 +64,7 @@ interface Begun {
   readonly onItem: boolean;
 }
 
-const BLANK = { id: "", label: "", kind: "", text: "", paint: "", measure: null, ref: null } as const;
+const BLANK = { id: "", label: "", kind: "", text: "", paint: "", role: null, measure: null, values: {}, ref: null } as const;
 
 export class Writer implements NoteWriting {
   readonly #host: WriterHost;
@@ -189,9 +190,10 @@ export class Writer implements NoteWriting {
       const own = (k: "label" | "kind" | "text" | "paint") => (alias ? alias[k] : names && k !== "paint" && a[k] === names[k] ? null : a[k]) ?? "";
       const theirs = a.ref !== null && !alias ? this.#host.notes()!.byId.get(a.ref) : undefined;
       const paint = theirs && theirs.paint === a.paint ? "" : own("paint");
+      const values = (alias ? alias.values : theirs && JSON.stringify(theirs.values) === JSON.stringify(a.values) ? null : a.values) ?? {};
       const measure = alias || (theirs && JSON.stringify(theirs.measure) === JSON.stringify(a.measure)) ? null : (a.measure ?? this.#page!.measure(id));
       return {
-        note: { id, start: a.start, end: a.end, channels: a.channels ?? [], label: own("label"), kind: own("kind"), text: own("text"), paint, measure, ref: a.ref },
+        note: { id, start: a.start, end: a.end, channels: a.channels ?? [], label: own("label"), kind: own("kind"), text: own("text"), paint, role: null, measure, values, ref: a.ref },
         fresh: false,
         names,
         onItem: false,
@@ -342,7 +344,7 @@ export class Writer implements NoteWriting {
         paint: n.paint || null,
         values: null,
         ref: null,
-      }, [form.was?.id, n.ref].filter((id) => id != null));
+      }, [form.was?.id, n.ref].filter((id) => id != null), n.role);
     });
   }
 
@@ -372,7 +374,7 @@ export class Writer implements NoteWriting {
     cancelAnimationFrame(this.#drawing);
     this.#drawing = 0;
     this.#host.shelf().setForm(null);
-    this.#host.draw(null, []);
+    this.#host.draw(null, [], null);
     if (this.#before) this.#host.setMarks(this.#before);
     this.#before = null;
   }

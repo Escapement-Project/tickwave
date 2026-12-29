@@ -4,6 +4,7 @@
 // pages.
 
 import type { Expected } from "../decode/protocol.ts";
+import type { Role } from "../roles.ts";
 
 /** `view[WRITING](writer)`: a reader can write notes, which go to `writer`; with null, no more. */
 export const WRITING: unique symbol = Symbol.for("tickwave-view/writing/1");
@@ -20,7 +21,11 @@ export interface WrittenNote {
   readonly kind: string;
   readonly text: string;
   readonly paint: string;
+  /** The role `paint` names, where the file is to have it with the note. */
+  readonly role: Role | null;
   readonly measure: { readonly channel: string; readonly what: string } | null;
+  /** The figures it states of its own, by name. */
+  readonly values: Readonly<Record<string, string>>;
   /** The annotation or the decoded item it names, which its ends and its channels are then of, and
    * what else it leaves empty. */
   readonly ref: string | null;

@@ -33,8 +33,7 @@ const CAN_ID = "blake3:a59270d9e5ff16e409a22fa28828fee705935c511b4c920e8dc71a98a
 
 /** The viewport every figure is taken in, and its pixel ratio: a figure shows at the size it was
  * taken at, the docs' column width (720 px) at most, so a 900 px page keeps the UI's text close to
- * the size it reads at. On the Open page a view keeps its own height at 900, where from 901 it has
- * the window's. site.ts sizes a WebP by SCALE, its FIGURE_SCALE. A clip's frames are taken
+ * the size it reads at. site.ts sizes a WebP by SCALE, its FIGURE_SCALE. A clip's frames are taken
  * from a page rendered at CLIP_SCALE, as a page rendered at 3x gives too few for a smooth clip
  * (about 10 a second, against 20 at 2x); its poster is a still, from the stills' pass. */
 const VIEWPORT = { width: 900, height: 640 };
@@ -113,6 +112,27 @@ async function shut(dialog: Locator): Promise<void> {
   await dialog.waitFor({ state: "hidden" });
 }
 
+/** Makes the window `height` high, in either pass. */
+async function high(page: Page, height: number): Promise<void> {
+  if (pass === "clips") await recorder!.send("Emulation.setDeviceMetricsOverride", { ...VIEWPORT, height, deviceScaleFactor: CLIP_SCALE, mobile: false });
+  else await page.setViewportSize({ width: VIEWPORT.width, height });
+  await page.waitForTimeout(300);
+}
+
+/** Makes the window as high as the Open page's view needs, as that takes all of it, where a few rows
+ * would stand over empty ground and many would scroll: its rows a little over their least, and `room`
+ * more. With a list or a card open, no lower than VIEWPORT, which that has a part of. */
+async function snug(page: Page, room = 0): Promise<void> {
+  const view = page.locator("#view > tickwave-view");
+  let height = (await view.locator('[part~="shelf"]').isVisible()) ? VIEWPORT.height : 240;
+  for (let over = 1; over > 0; height += over) {
+    await high(page, height);
+    over = await view.locator(".scroll").evaluate((s) => s.scrollHeight - s.clientHeight);
+  }
+  const more = room + 20 * (await view.locator('[part~="row-handle"]:visible').count());
+  if (more > 0) await high(page, height + more);
+}
+
 /** A still of `target`, or of the box around every element of a list, `pad` pixels wider each way,
  * as lossless WebP. The page is at its top and the viewport as tall as the figure's foot needs, so
  * nothing sticky lands in it. With `keep`, the page stays as it is, the focus, the pointer and what
@@ -128,7 +148,8 @@ async function still(page: Page, target: Locator | Locator[], file: string, pad 
     await hintGone(page);
     await page.waitForTimeout(400);
     const foot = Math.max(...(await Promise.all(all.map((l) => l.evaluate((e) => e.getBoundingClientRect().bottom + scrollY)))));
-    if (foot + pad > VIEWPORT.height) await page.setViewportSize({ width: VIEWPORT.width, height: Math.ceil(foot + pad) + 16 });
+    if (!Array.isArray(target) && (await target.getAttribute("id")) === "view") await snug(page);
+    else if (foot + pad > VIEWPORT.height) await page.setViewportSize({ width: VIEWPORT.width, height: Math.ceil(foot + pad) + 16 });
     await page.evaluate(() => scrollTo(0, 0));
     await page.waitForTimeout(300);
   }
@@ -254,6 +275,7 @@ async function settled(view: Locator): Promise<void> {
 
 /** Opens the Open page on `query` and waits for its view to have the recording's summary. */
 async function openPage(page: Page, query: string): Promise<Locator> {
+  await high(page, VIEWPORT.height);
   await page.goto(`${base}/open.html?${query}`);
   const view = page.locator("tickwave-view").first();
   await page.waitForFunction((v) => (v as unknown as { summary: unknown }).summary !== null, await view.elementHandle());
@@ -308,12 +330,8 @@ async function gettingStarted(page: Page, face: Face): Promise<void> {
   // The rows' names are drawn on the canvas; the track's name sits on its first row, transfers.
   const transfers = view.locator(".track-name > button.name").and(view.getByRole("button", { name: "SWD", exact: true }));
   const rowY = async () => { const b = await boxOf(transfers); return b.y + b.height / 2; };
-  const region = async () => {
-    const v = await boxOf(viewer);
-    return { x: v.x, y: v.y, width: v.width, height: Math.min(v.height, VIEWPORT.height - v.y) };
-  };
-  await viewer.evaluate((e) => e.scrollIntoView({ block: "start" }));
-  await clip(page, region, f("zoom", "mp4"), async () => {
+  await snug(page);
+  await clip(page, () => boxOf(viewer), f("zoom", "mp4"), async () => {
     const x = await xOf(view, 377_100_000), y = await rowY();
     await page.mouse.move(x - 120, y + 40, { steps: 1 });
     await page.mouse.move(x, y, { steps: 20 });
@@ -324,6 +342,7 @@ async function gettingStarted(page: Page, face: Face): Promise<void> {
 
   // The first transfer selected: the shelf shows it. The zoom's tracks drawn first, so the
   // click lands on the transfer's box.
+  await high(page, VIEWPORT.height);
   await settled(view);
   const first = await xOf(view, 377_094_557 + 20_000);
   await page.mouse.click(first, await rowY());
@@ -333,8 +352,6 @@ async function gettingStarted(page: Page, face: Face): Promise<void> {
   if (item?.citation !== "swd/transfer/377095057") fail(`the first transfer's citation is ${item?.citation}`);
   if (!item.label.startsWith("Read DP 0x00: OK, 0x6BA02477")) fail(`the first transfer reads "${item.label}"`);
   await page.mouse.move(5, 5);
-  await view.locator('[part~="shelf"]').evaluate((e) => e.scrollIntoView({ block: "end" }));
-  await page.waitForTimeout(300);
   await still(page, viewer, f("selected"));
 
   // Save: the sidecar the Open page wrote, with the decoders added.
@@ -396,7 +413,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
   let view = await openPage(page, "src=fixtures/identify-swd.tickwave");
   await setWindow(view, 377_104_000, 377_116_000);
   await settled(view);
-  await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await snug(page);
   await unfocus(page);
   await hintGone(page);
   const pointAt = async (x: number, y: number) => {
@@ -417,7 +434,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
   view = await openPage(page, "src=fixtures/session50-cut.tickwave");
   await setWindow(view, 20_000, 24_000);
   await settled(view);
-  await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await snug(page);
   await unfocus(page);
   await hintGone(page);
   const swclk = await rowY(view, 0), plot = await boxOf(view.locator(".plot"));
@@ -445,7 +462,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
   if (heights.join() !== "Height of Rails,Height of I / P,Height of EN") fail(`the overlaid fixture's rows are ${JSON.stringify(heights)}`);
   const scales = (await view.locator(".scale").evaluateAll((ss) => ss.map((s) => s.getAttribute("aria-label") ?? ""))).map((s) => s.replace(/ /g, " ").replace(/\. Up and down.*$/, ""));
   if (scales.join("|") !== "Scale of Rails, 1 V to 6 V|Scale of I / P, I 0 mA to 150 mA, P 0 mW to 400 mW") fail(`the overlaid rows' scales say ${JSON.stringify(scales)}`);
-  await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await snug(page);
   await unfocus(page);
   await hintGone(page);
   await pointAt(await xOf(view, 17_500), await rowY(view, 0));
@@ -457,14 +474,10 @@ async function viewer(page: Page, face: Face): Promise<void> {
   view = await openPage(page, "src=fixtures/identify-swd.tickwave");
   await setWindow(view, 377_100_000, 377_140_000);
   await settled(view);
-  await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await snug(page);
   await unfocus(page);
   await hintGone(page);
-  const below = async () => {
-    const v = await boxOf(page.locator("#view"));
-    return { x: v.x, y: v.y, width: v.width, height: Math.min(v.height + 96, VIEWPORT.height - v.y) };
-  };
-  await clip(page, below, f("span", "mp4"), async () => {
+  await clip(page, () => boxOf(page.locator("#view")), f("span", "mp4"), async () => {
     const plotBox = await boxOf(view.locator(".plot"));
     const axisY = plotBox.y + 8;
     const [from, to] = [await xOf(view, 377_104_000), await xOf(view, 377_134_000)];
@@ -493,7 +506,6 @@ async function viewer(page: Page, face: Face): Promise<void> {
   // The card of a new annotation from A to B, its id following its label.
   await setWindow(view, 377_090_000, 377_150_000);
   await settled(view);
-  await view.evaluate((v) => v.scrollIntoView({ block: "start" }));
   {
     const plotBox = await boxOf(view.locator(".plot"));
     const axisY = plotBox.y + 8;
@@ -859,12 +871,9 @@ async function persistenceViews(page: Page, f: (name: string, ext?: string) => s
   await unfocus(page);
   await hintGone(page);
   const fold = view.locator('[part~="foot-button"][data-key="persistence"]');
-  const region = async () => {
-    const v = await boxOf(page.locator("#view"));
-    // With the height that the second row takes.
-    return { x: v.x, y: v.y, width: v.width, height: Math.min(v.height + 34, VIEWPORT.height - v.y) };
-  };
-  await clip(page, region, f("persistence-open", "mp4"), async () => {
+  // With the height that the second row takes.
+  await snug(page, 34);
+  await clip(page, () => boxOf(page.locator("#view")), f("persistence-open", "mp4"), async () => {
     const t = await boxOf(fold);
     await page.mouse.move(t.x - 40, t.y - 30, { steps: 1 });
     await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 12 });
@@ -925,7 +934,7 @@ async function persistenceViews(page: Page, f: (name: string, ext?: string) => s
   const key = view.locator('[part="key"]');
   const count = (await key.locator(".counted > span").first().innerText()).trim();
   if (!doc.includes(`1 to ${count}`)) fail(`the viewer's doc doesn't quote the key, from 1 to ${count}`);
-  await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await snug(page);
   await unfocus(page);
   await hintGone(page);
   const reading = view.locator('.persistence [part="reading"]');
@@ -984,12 +993,8 @@ async function converter(page: Page, face: Face): Promise<void> {
   await still(page, page.locator("#stage"), f("convert"));
 
   // SWDIO moved later by its grip, then the capture's start trimmed at the strip.
-  await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await snug(page);
   await page.waitForTimeout(300);
-  const around = async () => {
-    const v = await boxOf(page.locator("#view"));
-    return { x: v.x, y: v.y, width: v.width, height: Math.min(v.height, VIEWPORT.height - v.y) };
-  };
   const drag = async (handle: Locator, by: number) => {
     const b = await boxOf(handle);
     const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
@@ -1001,7 +1006,7 @@ async function converter(page: Page, face: Face): Promise<void> {
     await page.mouse.up();
     await page.waitForTimeout(600);
   };
-  await clip(page, around, f("shape", "mp4"), async () => {
+  await clip(page, () => boxOf(page.locator("#view")), f("shape", "mp4"), async () => {
     await drag(view.locator('.grip[aria-label^="Move SWDIO,"]'), 90);
     await drag(view.getByRole("slider", { name: "Start of what is kept" }), 280);
     await page.mouse.move(5, 5, { steps: 8 });
@@ -1091,7 +1096,6 @@ async function workedExample(page: Page, face: Face): Promise<void> {
   await still(page, page.locator("#view"), f("changed"));
 
   // The same frame stays selected when the view returns to the record.
-  await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
   await page.locator("#name").click();
   await page.locator("#entries").getByRole("button", { name: "Use the recording's settings" }).click();
   await page.waitForFunction((v) => (v as unknown as { decoders: { from: string }[] }).decoders.every((d) => d.from === "record"), await view.elementHandle());
@@ -1100,10 +1104,7 @@ async function workedExample(page: Page, face: Face): Promise<void> {
   const apart = (await view.evaluate((v) => (v as unknown as { decoders: { id: string; from: string }[] }).decoders)).filter((d) => d.from !== "record");
   if (apart.length) fail(`back on the recording's settings, ${apart.map((d) => d.id).join(", ")} don't take the record whole`);
   // The whole view in the window, its name's sheet open over it.
-  const foot = await page.locator("#view").evaluate((e) => e.getBoundingClientRect().bottom + scrollY);
-  await page.setViewportSize({ width: VIEWPORT.width, height: Math.max(VIEWPORT.height, Math.ceil(foot) + 16) });
-  await page.evaluate(() => scrollTo(0, 0));
-  await page.waitForTimeout(300);
+  await snug(page);
   await page.locator("#name").click();
   const mine = page.locator("#entries").getByRole("button", { name: "Use my settings" });
   await mine.waitFor();

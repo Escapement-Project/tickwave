@@ -69,7 +69,7 @@ import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
 import { addressOf, viewForPage } from "./item-menu.ts";
 import { KeptHead } from "./kept-head.ts";
 import { asksForMenu, type MenuItem, type Point } from "./menu.ts";
-import type { Colour } from "../roles.ts";
+import { roleLook, type Colour } from "../roles.ts";
 import { Trail, type Window } from "../trail.ts";
 import { shownExtent, shownStart, summaryFacts } from "../summary.ts";
 import { tableLabel } from "../persistence.ts";
@@ -3130,7 +3130,7 @@ export class TickwaveView extends TickwaveElement {
       time: (tick) => formatInterval(tick, this.#loaded!.info.timebase, readingStep(this.#loaded!.info)),
       shownName: (name) => this.#plot.shownNames.get(name) ?? name,
       look: (role) => {
-        const look = this.#plot.lookOf(role);
+        const look = typeof role === "string" ? this.#plot.lookOf(role) : roleLook(this.#plot.palette!, [role], role.name);
         return look && { look, line: this.#plot.palette!.lineWeight };
       },
       window: () => [this.#plot.target.start, this.#plot.target.end],
@@ -3147,9 +3147,9 @@ export class TickwaveView extends TickwaveElement {
         const many = (await l.source.edgeCount?.(at, start, end)) ?? 0;
         return many > WHILE_WRITING ? "" : ((await this.#figure({ channel, what: what as MeasureKind }, start, end))?.value ?? null);
       },
-      draw: (note, instead) => {
+      draw: (note, instead, role) => {
         const lane = (note === null) !== (this.#plot.draft === null);
-        this.#plot.draft = note && { note, instead };
+        this.#plot.draft = note && { note, instead, role };
         // The lane may come and go with it.
         if (lane) this.#layout(true);
         else this.#plot.invalidate();

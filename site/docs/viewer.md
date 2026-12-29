@@ -471,8 +471,7 @@ one also has what its wires and the decoders did at the same moment. For all the
 at the foot.
 
 A note can state figures of its own, such as the clock you asked for and the one you got. Its card has
-them by name. You write them [in the sidecar](../../ANNOTATIONS.md#values), and they stay as they are
-when you change the rest of the note here.
+them by name, and you [write them](#editing-annotations) with the note.
 
 ‹ and › on a note's card go through the notes of its kind, such as every time the chip said WAIT.
 
@@ -499,8 +498,13 @@ kind, such as fault, so that ‹ and › go from it to the next of its kind. Mor
 - **what it names** is there if you started from a decoder's item. Press it, and the note is a name for
   that item: it has the item's stretch and wires, and its words where you leave yours out;
 - **who drives the wires** draws them there in that one's look, from the
-  [roles](../../ANNOTATIONS.md#roles) the sidecar has;
-- **a figure it measures**, such as a clock's rate, stands under the note where a page shows it.
+  [roles](../../ANNOTATIONS.md#roles) the sidecar has. If the one you mean isn't there, press name one,
+  say who it is, and choose how its line is drawn. It goes into the sidecar with the note, and your next
+  note has it to choose. To give it another look later, change its `[[role]]` in the sidecar;
+- **a figure it measures**, such as a clock's rate, stands under the note where a page shows it;
+- **figures of its own** are ones you know, a line each: a name, such as `asked` or `read_data`, and
+  what it is, such as 50 MHz. The [sidecar's rules](../../ANNOTATIONS.md#values) say how both are
+  written, and a page can draw them in a chart.
 
 Cancel leaves everything as it was. So does Escape, but if you've written something, it asks first.
 

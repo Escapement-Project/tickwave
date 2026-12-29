@@ -296,7 +296,7 @@ export class Plot {
   #aliasNotes: AliasNotes = new Map();
   /** A note as it is being written, which stands in the lane before any other, and the annotations
    * it stands for, which aren't drawn. */
-  draft: { readonly note: Annotation; readonly instead: readonly string[] } | null = null;
+  draft: { readonly note: Annotation; readonly instead: readonly string[]; readonly role: Role | null } | null = null;
   /** The annotation lane shows even with nothing in it, as while a page edits the annotations. */
   keepLane = false;
   /** The lane has no more lines than its notes need where they lie closest, two at most, and none
@@ -2128,8 +2128,7 @@ export class Plot {
         }
       }
     }
-    const declared = this.annotations?.declared.roles ?? [];
-    if (declared.length > 0) {
+    if (this.#declared().length > 0) {
       for (const a of this.#withDraft(this.annotations?.list ?? [], () => false)) {
         if (a.paint === null || a.end === null || !covers(a, channel)) continue;
         spans.push({ from: Math.round(pxAt(a.start)), to: Math.round(pxAt(a.end)), role: a.paint });
@@ -2155,22 +2154,29 @@ export class Plot {
     });
   }
 
+  /** The sidecar's roles, and the one that the note being written adds. */
+  #declared(): readonly Role[] {
+    const [there, added] = [this.annotations?.declared.roles ?? [], this.draft?.role];
+    return added ? [...there, added] : there;
+  }
+
   /** The sidecar's roles, then each a decode's analyses declare that the sidecar doesn't, with no
    * look of its own: a page's tokens or its place give it one. */
   #rolesWithDecoded(): readonly Role[] {
     const annotations = this.annotations;
     const { specs } = this.decoded;
-    if (this.#roles && this.#roles.annotations === annotations && this.#roles.specs === specs) return this.#roles.roles;
-    const declared = annotations?.declared.roles ?? [];
+    const added = this.draft?.role ?? null;
+    if (this.#roles && this.#roles.annotations === annotations && this.#roles.specs === specs && this.#roles.added === added) return this.#roles.roles;
+    const declared = this.#declared();
     const named = new Set(declared.map((r) => r.name));
     const extra = new Set(specs.flatMap((s) => s.roles).filter((name) => !named.has(name)));
     const roles = [...declared, ...Array.from(extra, (name) => ({ name, label: name, colour: null, weight: 0, dash: null }))];
-    this.#roles = { annotations, specs, roles };
+    this.#roles = { annotations, specs, added, roles };
     return roles;
   }
 
   /** What `#rolesWithDecoded` last gave, and what it gave it for. */
-  #roles: { annotations: Resolved | null; specs: Decoded["specs"]; roles: readonly Role[] } | null = null;
+  #roles: { annotations: Resolved | null; specs: Decoded["specs"]; added: Role | null; roles: readonly Role[] } | null = null;
 
   /** A role's look, by its name, a decoder's as a sidecar's; null for one neither declares. */
   lookOf(name: string): Look | null {
