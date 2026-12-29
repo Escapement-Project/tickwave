@@ -27,6 +27,8 @@ pub enum Command {
     ClosePicks,
     /// Remove, on a merge's recording at this place.
     Remove(usize),
+    /// The merge shown to be made again, as the clocks of its recordings are held.
+    MergeAgain,
     /// Add, on the form for a channel worked out from a capture's.
     Derive(Adding),
     /// Clear the list, of the recordings opened last.

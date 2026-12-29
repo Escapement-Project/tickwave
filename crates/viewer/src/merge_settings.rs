@@ -3,11 +3,13 @@
 //! them; or why it can't be saved. The Open page saves a merge by the same rule
 //! (site/merge-settings.ts), both held to testdata/view/merge-settings.json.
 
+use escapement_tickwave_egui::two_clocks::Lie;
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_import::merge;
 
 use crate::capture_words::setting_time;
+use crate::merge::stretch_setting;
 
 /// A recording being merged.
 pub struct MergingInput<'a> {
@@ -108,8 +110,10 @@ fn back(merged: i64, per: Ratio) -> i64 {
 /// recording's.
 #[derive(Clone, Copy, Debug)]
 pub struct Landing {
-    /// The merged ticks one tick of its recording spans (`MergingInput::q`).
+    /// The merged ticks one tick of its recording spans (`MergingInput::q`), and where they lie as the
+    /// view reads them, which has the recording stretched.
     pub q: Ratio,
+    pub read: Lie,
     /// Where its source's ticks lie in its recording, and in the merge as the view reads it.
     pub own: Mapping,
     pub merged: Mapping,
@@ -121,7 +125,7 @@ impl Landing {
     /// ticks at or past that.
     pub fn at(&self, t: i64) -> i64 {
         self.merged
-            .axis_saturating(self.own.first_at(back(t, self.q)))
+            .axis_saturating(self.own.first_at(back(self.read.tick(t), self.q)))
     }
 }
 
@@ -181,8 +185,7 @@ pub fn merge_settings(
         inputs: (inputs.iter().zip(channels))
             .map(|(i, channels)| ChosenInput {
                 align: (i.align != 0).then(|| setting_time(i.align, timebase)),
-                stretch: (i.stretch.num() != i.stretch.den())
-                    .then(|| format!("{}/{}", i.stretch.num(), i.stretch.den())),
+                stretch: stretch_setting(i.stretch),
                 channels,
             })
             .collect(),

@@ -5,7 +5,8 @@ use eframe::egui::{Context, Response, Ui};
 use escapement_tickwave_egui::{Palette, RowSays, Shown};
 
 use super::Capture;
-use crate::capture_list::Asked;
+use super::decoding::shapes_now;
+use crate::capture_list::{Asked, Shaping};
 
 /// The names' column of a capture that is shaped, where its channels' names are short.
 pub(super) const NAMES: f32 = 232.0;
@@ -66,6 +67,12 @@ impl Capture {
         if asked.left {
             plot.request_focus();
         }
+    }
+
+    /// Whether a merge is to be made again, once the reader lets go of what stretched a recording.
+    pub fn is_stale(&mut self, ctx: &Context) -> bool {
+        let shaping = self.stage.shaping_mut().filter(|_| !shapes_now(ctx));
+        shaping.is_some_and(Shaping::is_stale)
     }
 
     /// What the reader asked of the list that makes the capture anew.

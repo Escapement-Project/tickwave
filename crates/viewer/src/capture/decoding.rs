@@ -86,6 +86,11 @@ pub(super) struct Decoding {
     pub(super) starts: usize,
 }
 
+/// Whether the reader is at a drag, or holds a key that shapes: what they shape isn't settled.
+pub(super) fn shapes_now(ctx: &egui::Context) -> bool {
+    ctx.dragged_id().is_some() || ctx.input(|i| SHAPING_KEYS.iter().any(|&k| i.key_down(k)))
+}
+
 impl Decoding {
     /// No decode yet, `saved` the sidecar's tables and `problem` why others weren't read, `expected`
     /// the errors it says are.
@@ -291,8 +296,7 @@ impl Decoding {
     pub(super) fn take_shape(&mut self, ctx: &egui::Context, shaping: &Shaping, channels: usize) {
         let mut shape = shaping.as_saved();
         shape.retain(|s| s.channel < channels);
-        let held = ctx.dragged_id().is_some()
-            || ctx.input(|i| SHAPING_KEYS.iter().any(|&k| i.key_down(k)));
+        let held = shapes_now(ctx) || !shaping.shape.is_read();
         let mut read = self.shape.lock().unwrap_or_else(|e| e.into_inner());
         if held || *read == shape {
             return;

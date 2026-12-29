@@ -12,7 +12,7 @@ use escapement_tickwave_egui::{Progress, ShapeState};
 
 use super::adding::{merged, named, showing, ticking};
 use super::carrying::{counted, laid, lay};
-use super::converting::{data, settled};
+use super::converting::{Quiet, data, settled};
 use super::shaping::{decoded, focus, key, node, nodes, press_own, started};
 use super::*;
 use crate::capture_words::{setting_time, ticks_of, time_of};
@@ -35,7 +35,7 @@ fn keyed(app: &mut App, ctx: &Context, label: &str, key: egui::Key) {
 
 /// `text` typed into the field labelled `label` in place of what it held, then Enter, the
 /// keyboard's focus taken there with Tab.
-fn typed(app: &mut App, ctx: &Context, label: &str, text: &str) {
+pub(super) fn typed(app: &mut App, ctx: &Context, label: &str, text: &str) {
     focus(app, ctx, label);
     let all = egui::Event::Key {
         key: egui::Key::A,
@@ -341,14 +341,7 @@ fn a_channels_own_move_in_a_merge_lands_on_its_sources_ticks() {
 /// the merge's header, which holds `merge::channels` to what the merge wrote.
 #[test]
 fn the_facts_give_a_merged_recordings_finest_tick() {
-    use escapement_tickwave_import::convert::{Pass, Progress, Step};
     use escapement_tickwave_import::merge;
-    struct Quiet;
-    impl Progress for Quiet {
-        fn start(&self, _: Pass<'_>, _: u64) -> Step {
-            std::sync::Arc::new(|_| {})
-        }
-    }
     let ctx = desktop_context();
     let dir = copies(&[("energy.tickwave", "energy.tickwave")]);
     let merged_file = dir.path().join("identify-swd+energy.tickwave");

@@ -1013,7 +1013,7 @@ impl Capture {
             self.timebase,
         );
         shaping.shape.set_groups(groups);
-        shaping.shape.set_steps(self.steps.clone());
+        shaping.set_clocks(&self.channels, &self.steps);
         self.shape(shaping);
         if let Some(fields) = fields {
             self.restore_fields(fields);
@@ -1128,10 +1128,12 @@ impl Capture {
         })
     }
 
-    /// Stands as `shown` does, the same capture this was converted again from to add a channel:
-    /// its list and shape, the rows' order, heights and scales, the window and the cursors.
+    /// Stands as `shown` does, the same capture this was converted again from to add a channel, or the
+    /// same merge made again: its list and shape, the rows' order, heights and scales, the window and
+    /// the cursors.
     pub fn take_over(&mut self, ctx: &egui::Context, shown: &mut Capture) {
-        let (Some(shaping), Some(was)) = (self.stage.shaping_mut(), shown.stage.shaping()) else {
+        let (Some(shaping), Some(was)) = (self.stage.shaping_mut(), shown.stage.shaping_mut())
+        else {
             return;
         };
         shaping.take_over(was);
@@ -1160,6 +1162,7 @@ impl Capture {
         self.state.heights = heights;
         self.rows = rows;
         self.cursors = std::mem::take(&mut shown.cursors);
+        self.trail = std::mem::take(&mut shown.trail);
         self.carry_view(shown);
         self.carry_views(shown);
         let was = &mut shown.annotating;
@@ -1544,7 +1547,7 @@ impl Capture {
             // Each channel's own row, whatever its recording lays over another.
             graph = graph.overlays(Some(&[]));
             if let Some((taken, says)) = &table {
-                let taking = shaping.taking(taken, says);
+                let taking = shaping.taking(ui.ctx(), taken, says);
                 graph = graph.taking(taking).gutter(taking::NAMES + wider);
             }
             graph = graph.shaping(&mut shaping.shape).names(&names);

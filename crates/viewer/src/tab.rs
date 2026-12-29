@@ -75,9 +75,11 @@ impl Tab {
             capture.keep_following(ctx, held);
         }
         // One that opens while an ask waits keeps until it is answered, and while the export form is
-        // open until it closes: they are about the capture shown.
+        // open until it closes: they are about the capture shown. So is a Save, until it's done.
+        let saving = self.capture.as_ref().is_some_and(Capture::saving);
         if self.leaving.is_none()
             && !self.exporting()
+            && !saving
             && let Some((opening, done)) = landed(&mut self.opening, |o| &o.result)
         {
             self.land(shared, ctx, opening, done);
@@ -234,7 +236,9 @@ impl Tab {
     ) -> Option<(Response, Rect)> {
         let idle = self.busy(shared).is_none();
         let can_export = self.saving.is_none() && self.opening.is_none() && self.dialog.is_none();
-        let converting = (self.opening.as_ref()).is_some_and(|o| o.what.again.is_some());
+        // A merge made again takes over what is changed meanwhile, and comes unasked: its rows stay on.
+        let merges = (self.capture.as_ref()).is_some_and(|c| c.stage.merging().is_some());
+        let converting = !merges && (self.opening.as_ref()).is_some_and(|o| o.what.again.is_some());
         let palette = shared.palettes[theme].clone();
         let frame = egui::Frame::new().fill(ui.visuals().panel_fill);
         let shown = egui::CentralPanel::default().frame(frame).show(ui, |ui| {
@@ -260,6 +264,9 @@ impl Tab {
                 Asked::Remove(input) => Command::Remove(input),
                 Asked::Add(adding) => Command::Derive(adding),
             }));
+            if self.opening.is_none() && !capture.saving() && capture.is_stale(ui.ctx()) {
+                pressed.push(Command::MergeAgain);
+            }
             if body.resized {
                 shared.settings.shelf_height = shared.shelf.map(|h| h as u32);
                 if let Some(problem) = shared.keep_settings() {
