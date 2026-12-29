@@ -216,10 +216,16 @@ fn samples(
 
 /// A plain object of `fields`.
 pub(crate) fn object<const N: usize>(fields: [(&str, JsValue); N]) -> JsValue {
+    object_of(&fields)
+}
+
+/// `object`, but for the fields' count: the module has it once.
+#[inline(never)]
+fn object_of(fields: &[(&str, JsValue)]) -> JsValue {
     let o = Object::new();
     for (key, value) in fields {
         // Setting a property of a plain object doesn't fail.
-        let _ = Reflect::set(&o, &key.into(), &value);
+        let _ = Reflect::set(&o, &(*key).into(), value);
     }
     o.into()
 }

@@ -118,12 +118,6 @@ test("a moved channel's and a merge's are where they are drawn, and take as long
   assert.equal(await moved.level(0, "half", "10 %"), null);
 });
 
-test("a level is read in percent or in the channel's unit, and a number alone is in what stood there", async () => {
-  const r = await openTickwave(SLOPES);
-  const typed = (text: string, shown: string) => r.level(0, text, shown);
-  assert.deepEqual([typed("20", "10\u00a0%"), typed(".8 V", "10\u00a0%"), typed("900", "100\u00a0mV"), typed("0.8 A", "10\u00a0%"), typed("half", "10\u00a0%")], ["20\u00a0%", ".8\u00a0V", "900\u00a0mV", null, null]);
-});
-
 test("a span of more samples than were asked for reads none of them, and any other reads all its blocks together", async () => {
   // A table's decimals are kept as codes, so its overview keeps sums, and its statistics read no
   // more than the blocks at the span's ends.

@@ -4,7 +4,7 @@
 use escapement_tickwave_look::{Back, Lengths, Swings, swings};
 use escapement_tickwave_present::levels::{Level, Levels, Value};
 use escapement_tickwave_view::Error;
-use js_sys::Array;
+use js_sys::{Array, Function};
 use wasm_bindgen::prelude::*;
 
 use crate::Recording;
@@ -21,7 +21,14 @@ enum Timed {
 
 /// The level that a field has as `says`.
 fn level(says: &str, unit: &str) -> Option<Level> {
-    Level::typed(says, unit, &Level::Share(0.0))
+    Level::typed_by(says, unit, &Level::Share(0.0), number)
+}
+
+/// As `str::parse` reads a level's decimals. That one and its table would add 18 kB to the module.
+fn number(text: &str) -> Option<f64> {
+    let read = JsValue::from_str(text).unchecked_into_f64();
+    // JavaScript reads no text at all as 0.
+    (!text.is_empty() && !read.is_nan()).then_some(read)
 }
 
 #[wasm_bindgen]
@@ -30,7 +37,7 @@ impl Recording {
     /// as it reads itself; undefined where it is none.
     pub fn level(&self, channel: usize, text: &str, shown: &str) -> Option<String> {
         let unit = &self.view.channels().get(channel)?.unit;
-        Some(Level::typed(text, unit, &level(shown, unit)?)?.says())
+        Some(Level::typed_by(text, unit, &level(shown, unit)?, number)?.says())
     }
 
     /// How analog channel `channel` goes between two levels, `a` and `b` as `level` gives them,
@@ -39,6 +46,7 @@ impl Recording {
     #[wasm_bindgen(
         unchecked_return_type = "import('../../../web/src/source.ts').Swings | undefined"
     )]
+    #[allow(clippy::too_many_arguments)]
     pub fn swings(
         &self,
         channel: usize,
@@ -47,8 +55,10 @@ impl Recording {
         start: f64,
         end: f64,
         at_most: f64,
+        says: &Function,
     ) -> Result<JsValue, JsError> {
         let span = whole(start, end);
+        let says = |v: f64| says.call1(&JsValue::NULL, &v.into()).ok()?.as_string();
         let got = self.ask(|v| {
             let c = (v.channels().get(channel)).ok_or(Error::NoChannel(channel))?;
             let held = v.statistics_cost(channel, span.clone())?.held;
@@ -60,7 +70,7 @@ impl Recording {
             let (statistics, ()) = both(statistics, blocks)?;
             let range = statistics.min.zip(statistics.max).map(|(a, b)| [a, b]);
             let levels = [a, b].map(|says| level(says, &c.unit).unwrap_or(Level::Share(f64::NAN)));
-            Ok(match Levels(levels).on(range, c) {
+            Ok(match Levels(levels).on_by(range, &c.unit, number, &says) {
                 Err(why) => Timed::Not(why),
                 Ok(values) => {
                     let between = values.each_ref().map(|v| v.value);
