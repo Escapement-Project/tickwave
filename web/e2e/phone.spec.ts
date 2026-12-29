@@ -133,3 +133,14 @@ test("turned sideways the sheet stands beside the rows, which keep their height,
   await expect(shelf(view)).toBeHidden();
   await expect.poll(() => box(scroll(view))).toEqual(alone);
 });
+
+test("turned sideways under the browser's bars, the rows end at the foot and the last of them scrolls into sight", async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 281 });
+  const view = await open(page);
+  const line = await box(foot(view));
+  expect(line.bottom).toBe(281);
+  expect((await box(scroll(view))).bottom).toBe(line.top);
+  const add = view.locator('[part~="add-row"]');
+  await add.evaluate((e) => e.scrollIntoView({ block: "end" }));
+  expect((await box(add)).bottom).toBeLessThanOrEqual(line.top);
+});

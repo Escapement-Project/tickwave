@@ -112,6 +112,8 @@ export const SHELF_CSS = `
 @media (prefers-reduced-motion: reduce) { .narrow > .shelf:not(.dragged) { transition: none; } }
 .aside { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) auto; }
 .aside > .stage { grid-area: 2 / 1; }
+/* A phone's height with the browser's bars leaves less than the rows keep elsewhere. */
+.aside .scroll.capped { min-height: 0; }
 .aside > .further { grid-area: 2 / 1; align-self: end; }
 .aside > .shelf { grid-area: 1 / 2 / 3 / 3; min-height: 0; border-top: 0; border-left: 1px solid var(--rule, GrayText); animation-name: come; }
 .aside > .shelf > .pull { display: none; }
