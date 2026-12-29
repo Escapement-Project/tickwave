@@ -102,7 +102,7 @@ export function parseWeight(css: string): number | null {
  * Role `name`'s look, each field from the first that gives it: the page (`--tickwave-role-<name>`,
  * `-weight`, `-dash`, read through `p.roleTokens`), then the recording's declaration. A colour
  * neither gives is the place's in `roles`, the order the sidecar declares them in: the first role
- * takes the trace's colour, the rest ink. A dash neither gives is solid, and a weight the
+ * that declares none takes the trace's colour, the rest ink. A dash neither gives is solid, and a weight the
  * declaration's, 0 where it gives none. A page's weight or dash past a declaration's bounds
  * (`weightFits`, `dashFits`) is left to the declaration. Null for a role the sidecar doesn't
  * declare: a paint naming one draws as if it painted nothing.
@@ -117,7 +117,7 @@ export function roleLook(p: Palette, roles: readonly Role[], name: string): Look
   const dash = pageDash ?? declared.dash;
   return {
     label: declared.label,
-    colour: page.colour ?? stored ?? (at === 0 ? p.trace : p.ink),
+    colour: page.colour ?? stored ?? (roles.slice(0, at).every((r) => r.colour) ? p.trace : p.ink),
     weight: page.weight !== null && weightFits(page.weight) ? page.weight : declared.weight,
     dash: dash === "none" ? null : dash,
   };

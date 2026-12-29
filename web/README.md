@@ -1161,7 +1161,7 @@ The CSS variables are read as follows:
 
 Each field of a role's look comes from the page's property where it sets one, then from the role's
 declaration. A colour neither gives comes from the role's place in the order of declarations: the
-first role in the trace's colour, the rest in ink. A dash neither gives is a solid line. A role's
+first that declares none has the trace's colour, the rest ink. A dash neither gives is a solid line. A role's
 value that doesn't read, such as a weight of 5, is left to the declaration. A declared colour takes
 the face's: the day colour while the page is lighter than its ink, and the night colour while it's
 darker.
