@@ -651,8 +651,6 @@ pub struct Host {
     pub column: bool,
     /// What the strip over the axis shows, where a test asks for one (`Graph::overview`).
     pub over: Option<Over>,
-    /// Whether the rows have height handles (`Graph::row_handles`).
-    pub handles: bool,
     /// Whether the grips are drawn (`Graph::grips`).
     pub grips: bool,
     /// Whether the value scales take their gestures (`Graph::value_gestures`).
@@ -667,8 +665,6 @@ pub struct Host {
     pub reaches: Option<f32>,
     /// What `Graph::least_height` said in the last frame.
     pub least: f32,
-    /// What `Graph::round_rows` said in it.
-    pub round: f32,
     /// When the graph shows its lane of notes, where the test sets it (`Graph::notes`).
     pub notes: Option<crate::Notes>,
     /// What the lane says where it takes nothing (`Graph::empty_notes`).
@@ -795,7 +791,6 @@ pub fn harness_sized(
         rows_moved: Vec::new(),
         column: false,
         over: None,
-        handles: true,
         grips: true,
         value_gestures: true,
         follow_zoomed: true,
@@ -803,7 +798,6 @@ pub fn harness_sized(
         lanes_fill: None,
         reaches: None,
         least: 0.0,
-        round: 0.0,
         notes: None,
         empty_notes: None,
         written: None,
@@ -905,9 +899,6 @@ pub fn harness_sized(
             if host.strip {
                 graph = graph.height(ui.available_height() - STRIP - 8.0);
             }
-            if !host.handles {
-                graph = graph.row_handles(false);
-            }
             if !host.grips {
                 graph = graph.grips(false);
             }
@@ -964,7 +955,6 @@ pub fn harness_sized(
                 graph = graph.persistence(Some(table));
             }
             host.least = graph.least_height(ui.ctx());
-            host.round = graph.round_rows(ui.ctx());
             let whole = ui.clip_rect();
             if let Some(seen) = host.seen {
                 ui.set_clip_rect(Rect::from_x_y_ranges(whole.x_range(), seen));

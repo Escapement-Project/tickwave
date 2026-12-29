@@ -13,14 +13,16 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 use escapement_tickwave_desktop::{DAY, NIGHT};
 use escapement_tickwave_egui::{
-    Flag, Graph, Palette, ShapeState, Strip, ViewState, Viewer, Window,
+    Flag, Graph, Palette, ShapeState, Strip, ViewState, Viewer, ViewerOptions, Window,
 };
+use escapement_tickwave_view::Bytes;
 
 struct Host {
     viewer: Option<Viewer>,
@@ -538,7 +540,12 @@ fn overlays() {
                 },
                 host,
             );
-        let viewer = Viewer::open_annotated(&h.ctx, &path, &sidecar, &[]).unwrap();
+        let viewer = {
+            let path = path.clone();
+            let open = move || Ok(Arc::new(std::fs::File::open(&path)?) as Arc<dyn Bytes>);
+            let options = ViewerOptions::default();
+            Viewer::open_bytes(&h.ctx, open, options, Some((&sidecar, &[]))).unwrap()
+        };
         let host = h.state_mut();
         host.traces = [0, 1, 2, 3, 5].map(TraceState::new).to_vec();
         host.viewer = Some(viewer);

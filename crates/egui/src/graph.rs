@@ -222,7 +222,6 @@ pub struct Graph<'a> {
     /// The traces' value scales take their gestures and keys (`value_gestures`).
     values: bool,
     /// Each row has a handle on its lower edge that sets its height.
-    handles: bool,
     /// The grips are drawn.
     grips: bool,
     /// A decoded item's span on the axis, which the window zooms to this frame.
@@ -325,7 +324,6 @@ impl<'a> Graph<'a> {
             order: &[],
             kept: None,
             values: true,
-            handles: true,
             grips: true,
             framing: None,
             notes: Notes::Annotated,
@@ -624,17 +622,6 @@ impl<'a> Graph<'a> {
         self
     }
 
-    /// Whether each row has a handle on its lower edge, in the names column, that sets its height
-    /// (`ViewState::heights`); on by default. In a graph of a fixed height, which `height` gives
-    /// or the traces take from the space left, a trace's handle trades height with the row below
-    /// it, so the total holds, and a last trace has none; a lane's sets its own height, and the
-    /// traces take up the difference. Where the lanes give way (`height`), a handle moved keeps
-    /// each lane at the height it is drawn.
-    pub fn row_handles(mut self, on: bool) -> Self {
-        self.handles = on;
-        self
-    }
-
     /// Whether what can be dragged in the names column is drawn there: each row's handle, a grip of
     /// `shaping`, a decoder's place among its siblings; and the buttons beside `overview`'s strip. On by
     /// default; a host taking a picture of the graph turns it off for that frame, and each still takes
@@ -831,12 +818,6 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// How much of `least_height` isn't the rows': a host that gives the graph less than all of it
-    /// shows this much less of them than that.
-    pub fn round_rows(&self, ctx: &egui::Context) -> f32 {
-        self.plan_now(ctx, &self.viewer.facts()).around
-    }
-
     fn plan_now(&self, ctx: &egui::Context, facts: &Facts) -> Plan {
         let lines = self.palette.line_heights(ctx);
         self.plan(lines, facts, self.notes_now(facts), &[])
@@ -897,7 +878,6 @@ struct Plan {
     strip: f32,
     band: f32,
     key: f32,
-    around: f32,
     least: f32,
     natural: f32,
 }
@@ -1920,7 +1900,6 @@ impl<'a> Graph<'a> {
             strip,
             band,
             key,
-            around,
             least,
             natural,
             heads,
@@ -2730,11 +2709,8 @@ impl<'a> Graph<'a> {
         if ctx.drag_started_id().is_some_and(ours)
             && let Some(o) = ui.input(|i| i.pointer.press_origin())
         {
-            let handles = match self.handles {
-                true => self.handle_bands(id, layout),
-                false => Vec::new(),
-            };
-            let handles = handles.into_iter().map(|(_, grip, band)| (grip, band));
+            let handles = self.handle_bands(id, layout).into_iter();
+            let handles = handles.map(|(_, grip, band)| (grip, band));
             if let Some((grip, _)) =
                 (bands.iter().copied().chain(handles)).find(|(_, b)| b.contains(o))
             {
@@ -3207,9 +3183,7 @@ impl Widget for Graph<'_> {
         // The bars where the last frame drew them, where a press lands.
         let last = (memory.shown.as_ref()).map(|s| View::new(s.window.clone(), layout.plot));
         let bands = self.shape_bands(id, &layout, &facts, last.as_ref());
-        if self.handles || !bands.is_empty() {
-            self.flicked(ui, id, &layout, &bands);
-        }
+        self.flicked(ui, id, &layout, &bands);
         // Where the rows show: what is on them neither draws nor takes the pointer past it.
         let whole = ui.clip_rect();
         let rows = whole.intersect(layout.rows());
@@ -3218,10 +3192,7 @@ impl Widget for Graph<'_> {
             clipped(ui, rows, |ui| self.row_grips(ui, id, &layout, &mut memory));
         let scales = clipped(ui, rows, |ui| self.scale_widgets(ui, id, &layout));
         // After the scales, so a handle takes the press over a scale's edge.
-        let handles = match self.handles {
-            true => self.handles(ui, id, (&layout, &heights), &facts, &mut memory),
-            false => Vec::new(),
-        };
+        let handles = self.handles(ui, id, (&layout, &heights), &facts, &mut memory);
         let before = self.state.window.clone();
         let extent = held.as_ref().and_then(|h| h.answer.extent.clone());
         let lies = self.lies(&layout, extent.as_ref(), facts.live, &mut memory.overview);

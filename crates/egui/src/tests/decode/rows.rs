@@ -11,7 +11,9 @@ use crate::{Placing, RowAsk};
 use egui::{Pos2, Rect};
 use egui_kittest::kittest::NodeT;
 use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_view::format::annotations::Included;
+use escapement_tickwave_view::Bytes;
+
+use std::sync::Arc;
 
 mod hidden;
 mod menu;
@@ -69,7 +71,8 @@ fn arranged_from(file: Vec<u8>, recipe: &str, annotations: &str) -> Harness<'sta
     let hand =
         format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n{annotations}");
     std::fs::write(&path, file).unwrap();
-    let included: [Included<'_>; 0] = [];
+    let read = path.clone();
+    let open = move || Ok(Arc::new(std::fs::File::open(&read)?) as Arc<dyn Bytes>);
     let ctx = egui::Context::default();
     let mut h = Harness::builder()
         .with_size(egui::vec2(1200.0, 700.0))
@@ -110,7 +113,8 @@ fn arranged_from(file: Vec<u8>, recipe: &str, annotations: &str) -> Harness<'sta
                 }
             },
             Arranged {
-                viewer: Viewer::open_annotated(&ctx, &path, &hand, &included).unwrap(),
+                viewer: Viewer::annotated_with_opener(&ctx, Box::new(open), 64 << 20, &hand)
+                    .unwrap(),
                 state: ViewState {
                     window: Window::At(0..40_000),
                     ..ViewState::default()

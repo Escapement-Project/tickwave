@@ -686,7 +686,8 @@ the foot and the lists, and the `shelf` module's `Shelf` does for a host with no
 nothing to decode. The buttons and the filtered list that were in `panel` are in `controls` and `pick`, `modal`
 draws a dialog, and `Palette` has a `backdrop` and a `title`. `Decode::analyses`, `Decode::settings`,
 `DecodeState::edit_decoder` and `DecodeState::take_picked` are for a list of decoders of a host's own.
-`Graph::round_rows` says how much of a graph's height isn't its rows', and `Shown::rows` where each row is.
+`Shown::rows` says where each row is. `Graph::row_handles`, `Decode::can_step`, `Decode::checkpoint_bytes`
+and `Viewer::open_annotated` are gone, and `Viewer::open_bytes` takes a sidecar of yours.
 The menu of the selected item is yours to open from `DecodeState::take_menu`, with `DecodeState::item_text`
 and `DecodeState::frame_item` for its entries, and `Asks::measure` and `Asks::writes` are what its card asks.
 `Notes::card` is the card of a note, `NoteForm` with `Shelf::writing` a note being written, and

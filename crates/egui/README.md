@@ -81,7 +81,7 @@ take up the difference. Where the traces at their least leave the lanes less tha
 the lanes give way, each in proportion to what it holds above 24, down to 24 points. They take
 their heights again as the graph grows. A handle moved while they give way keeps each lane at the
 height it is drawn. A graph with no trace and no height given is as tall as its rows, and a handle
-makes it taller or shorter. `Graph::row_handles(false)` turns the handles off.
+makes it taller or shorter.
 
 `Graph::grips(false)` leaves out what's drawn in the names column for the pointer to drag: the handles'
 bars, and the dots by a name whose row can move. The buttons beside the strip of `Graph::overview` go
@@ -145,7 +145,7 @@ lanes over it at the height they are drawn.
 `Graph::least_height` gives the least the graph draws at: its rows, each lane at 24 points where
 the graph's height is fixed, the head bands of a shaped graph's groups ([Shaping](#shaping)), the
 time axis, the key, the strip for the cursors' flags in a graph that has cursors, and the lane of
-notes where it shows. `Graph::round_rows` gives how much of that isn't the rows'.
+notes where it shows.
 
 A channel this version can't read (FORMAT.md, "Unavailable channels") among the lanes keeps its
 row, with its name and "unavailable to this version", and draws nothing.
@@ -1175,7 +1175,6 @@ next call gives `Some(tick)`. If a gap or the recording's end cuts the item shor
 end stays `None`. With no item selected or held, the call itself returns `None`.
 
 `Decode::step` steps from the selected item as the shelf's previous and next do.
-For a stepper of your own, `Decode::can_step` tells you whether a step is available.
 A step goes to the next item of its row on the plot, whatever the kind, and shows it, in the shelf
 where there is one. Where the window holds no other item
 of that row, a step looks past the window over

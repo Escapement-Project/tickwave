@@ -683,13 +683,12 @@ impl Decode {
     }
 
     /// Selects the item before or after the selected one in its row, of whatever kind, as the decode
-    /// view next draws, and shows it, in a shelf where the host has one. One among the window's items is brought
-    /// into view. Else the view looks past the window over the frames that follow: one window
-    /// after another where its row's counts say items start, 24 at most. The one found is
-    /// selected, shown and centred at the window's width. Where none turns up, the window goes
-    /// back, the plot says so, and `can_step` is false that way for the item until another is
-    /// selected. Another window drawn meanwhile, the reader's or the host's, or another item
-    /// selected, ends the look where it is. A step while one is under way does nothing.
+    /// view next draws, and shows it, in a shelf where the host has one. One among the window's items
+    /// is brought into view. Else the view looks past the window over the frames that follow: one
+    /// window after another where its row's counts say items start, 24 at most. The one found is
+    /// selected, shown and centred at the window's width. Where none turns up, the window goes back,
+    /// and the plot says so. Another window drawn meanwhile, the reader's or the host's, or another
+    /// item selected, ends the look where it is. A step while one is under way does nothing.
     pub fn step(&self, state: &mut DecodeState, step: Step) {
         let g = self.lock();
         if let Phase::Running(r) = &g.phase {
@@ -699,10 +698,11 @@ impl Decode {
         self.ctx.request_repaint();
     }
 
+    #[cfg(test)]
     /// Whether `step` can step that way from the selected item: the window's items hold one of
     /// its row that way, or its row's counts say one may lie past the window and no look there
     /// from it has found none.
-    pub fn can_step(&self, state: &DecodeState, step: Step) -> bool {
+    pub(crate) fn can_step(&self, state: &DecodeState, step: Step) -> bool {
         let g = self.lock();
         let Phase::Running(r) = &g.phase else {
             return false;
@@ -711,7 +711,8 @@ impl Decode {
     }
 
     /// What the checkpoints hold now, in bytes.
-    pub fn checkpoint_bytes(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn checkpoint_bytes(&self) -> usize {
         let g = self.lock();
         let Phase::Running(r) = &g.phase else {
             return 0;
@@ -1176,7 +1177,7 @@ pub struct DecodeState {
     /// `Decode::step` looking past the window, while it does.
     stepping: Option<Stepping>,
     /// The item a step looked past the window from and found nothing, and which ways, previous
-    /// then next: `can_step` is false that way while it stays selected.
+    /// then next: none is offered that way while it stays selected.
     vain: Option<((usize, ItemId), [bool; 2])>,
     /// The selection across a change of the analyses, until the decode says whether the change
     /// left it.
@@ -2112,6 +2113,7 @@ fn steps(
 }
 
 /// `Decode::can_step` on the decode `r`.
+#[cfg(test)]
 fn can_step_with(r: &Running, state: &DecodeState, step: Step) -> bool {
     let (Some(shown), Some(at)) = (&state.shown, state.chosen.selected) else {
         return false;
