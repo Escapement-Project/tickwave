@@ -89,12 +89,11 @@ async function answer(m: ToWorker): Promise<void> {
     }
     if (m.op === "bundle") {
       files = [m.file];
-      const out = bundle(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, files: m.files, without: m.without }));
-      const keep = out.keep;
-      const tail = out.tail;
+      const out = bundle(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, files: m.files, without: m.without, decoded: m.decoded }), m.record);
+      const { keep, tail, record } = out;
       out.free();
       const buffer = tail.buffer as ArrayBuffer;
-      post({ op: "bundled", keep, tail: buffer }, [buffer]);
+      post({ op: "bundled", keep, tail: buffer, record }, [buffer]);
       return;
     }
     if (m.op === "repair") {
