@@ -67,7 +67,7 @@ impl Day {
 }
 
 /// The capture alone is on `surface`: its rows, its notes and its time axis. The names, the cursors'
-/// flags and the bar are on the page.
+/// flags and the recording's name are on the page.
 #[test]
 fn the_capture_alone_is_on_the_sheet() {
     let size = egui::vec2(1440.0, 900.0);
@@ -80,7 +80,7 @@ fn the_capture_alone_is_on_the_sheet() {
     for on in ["1 Marker 1", "10 ms"] {
         assert_eq!(day.under(day.beside(on)), DAY.surface, "{on}");
     }
-    for round in ["under_range", "DIO0", "File"] {
+    for round in ["under_range", "DIO0", "energy"] {
         assert_eq!(day.under(day.beside(round)), DAY.page, "{round}");
     }
     let flag = day.beside("A 10.00000 ms") - egui::vec2(10.0, 0.0);

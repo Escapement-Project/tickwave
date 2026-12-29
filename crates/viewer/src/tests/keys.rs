@@ -466,7 +466,7 @@ fn scene(place: Place, press: Press) -> Scene {
         }
         places::VIEW => swd(),
         places::SHELF_ANY => {
-            let mut scene = Scene::listing("swd").at(a(Role::Button, "File"));
+            let mut scene = Scene::listing("swd").at(a(Role::Button, "identify-swd"));
             scene.press_key(Key::N);
             scene.press_key(Key::N);
             scene
@@ -479,6 +479,8 @@ fn scene(place: Place, press: Press) -> Scene {
         places::NOTES => Scene::notes(press),
         places::TEXT => {
             let mut scene = Scene::listing("uart");
+            // Too low for all its lines.
+            scene.app.shared.size.shelf = Some(160.0);
             scene.click(a(Role::Button, "As text"));
             let mut scene = scene.at(any("Lines"));
             scene.press_key(Key::ArrowDown);
@@ -508,7 +510,10 @@ fn scene(place: Place, press: Press) -> Scene {
             scene
         }
         places::MENU => {
-            let mut scene = swd().at(a(Role::Button, "View"));
+            let mut scene = swd();
+            scene.capture().channels_open = true;
+            scene.click(a(Role::CheckBox, "SWCLK"));
+            let mut scene = scene.at(a(Role::Button, "+ Row"));
             scene.press_key(Key::Enter);
             scene.press_key(Key::ArrowDown);
             scene

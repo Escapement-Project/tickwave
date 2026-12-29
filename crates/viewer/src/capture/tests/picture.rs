@@ -1,6 +1,6 @@
 //! File's "Save a picture…": which frame it takes, and which part of it.
 
-use egui::{Color32, ColorImage};
+use egui::{Color32, ColorImage, Key};
 use escapement_tickwave_egui::Expected;
 
 use super::*;
@@ -40,11 +40,14 @@ fn grips(scene: &Scene, out: &egui::FullOutput) -> usize {
         .count()
 }
 
-/// File's entry taken with the pointer on it, over the plot, and the frame it asked the window for.
+/// The sheet's entry taken with the pointer on it, over the plot, and the frame it asked the window for.
 pub(super) fn taken(scene: &mut Scene) -> Pictured {
-    for label in ["File", "Save a picture…"] {
-        scene.press(label);
-    }
+    let name = scene.capture.name();
+    scene.press(name.strip_suffix(".tickwave").unwrap_or(&name));
+    scene.focus_on(pressed(Key::Tab), "Save a picture of this window…");
+    let over = scene.size.to_pos2() * 0.6;
+    scene.whole(vec![egui::Event::PointerMoved(over)]);
+    scene.whole(vec![pressed(Key::Enter)]);
     assert!(scene.ctx.pointer_hover_pos().is_some());
     for _ in 0..5 {
         let out = scene.whole_output(vec![]);
@@ -108,10 +111,11 @@ fn a_picture_is_the_plot_alone_once_the_menu_has_closed() {
     for name in ["SWCLK", "SWDIO", "200 ms"] {
         assert_eq!(t.holds(name), Some(true), "{name} in {:?}", t.of);
     }
-    for around in ["File", "A to B", "identify-swd"] {
+    for around in ["+ Row", "A to B", "identify-swd"] {
         assert_eq!(t.holds(around), Some(false), "{around} in {:?}", t.of);
     }
-    assert_eq!(t.holds("Save a picture…"), None, "the menu has closed");
+    let entry = "Save a picture of this window…";
+    assert_eq!(t.holds(entry), None, "the sheet has shut");
 }
 
 /// What only the pointer needs is no part of a picture: the frame it is taken from leaves the plot's
@@ -205,9 +209,10 @@ fn no_picture_without_a_plot() {
         egui::vec2(1200.0, 700.0),
     );
     scene.rows.lanes.clear();
-    scene.press("File");
+    scene.press("identify-swd");
     let (nodes, _) = scene.seen();
-    let item = nodes.iter().find(|n| n.label == "Save a picture…").unwrap();
+    let entry = |n: &&Node| n.label == "Save a picture of this window…";
+    let item = nodes.iter().find(entry).unwrap();
     assert!(item.off);
 }
 

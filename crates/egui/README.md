@@ -699,8 +699,8 @@ holds whichever frame the focus moves in, the host's own `request_focus` include
 an egui plugin that watches the input. A graph without cursors names no Enter or Esc. The hint, and
 a row's grip's tooltip, draw the arrows where their font has them, and say them in words where it
 doesn't, as egui's own proportional fonts don't; the desktop face's fonts have them.
-`Graph::press` takes a key for the reader as the focused plot takes it, for a menu item that does
-what its key does, as the native viewer's View menu does. `Cursors::place_at` places the next
+`Graph::press` takes a key for the reader as the focused plot takes it, for a control of yours that does
+what its key does. `Cursors::place_at` places the next
 cursor at a tick, as Enter does, and `place_a_at` and `place_b_at` place one of them, keeping the
 other. `Cursors::bring_into_view` pans to a tick outside the window, as a step does. `Graph::say`
 has the plot say a line of yours for two seconds.

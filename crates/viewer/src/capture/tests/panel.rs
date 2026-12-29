@@ -87,10 +87,10 @@ fn escape_in_the_panel_goes_back_to_the_plot() {
     let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, WIDE);
     scene.channels_open = true;
     scene.quiet();
-    scene.focus_on(pressed(Key::Tab), "View");
+    scene.focus_on(pressed(Key::Tab), "identify-swd");
     scene.whole(vec![pressed(Key::Escape)]);
     scene.whole(vec![]);
-    assert_eq!(focused(&mut scene), None, "from the bar it lets go");
+    assert_eq!(focused(&mut scene), None, "from the name it lets go");
 }
 
 /// Beside the plot where the window is wide enough, under it where the rows keep their room, else
@@ -325,7 +325,7 @@ fn a_click_on_the_plot_stands_what_is_there_in_the_shelf() {
     assert_eq!(scene.written(HERE).value, "typed");
 }
 
-/// The bar's controls, the panel's and the shelf's are of one height.
+/// The corner's controls, the panel's and the shelf's are of one height.
 #[test]
 fn what_is_pressed_is_28_high() {
     let (_dir, mut scene) = super::right_click::decoded();
@@ -347,7 +347,7 @@ fn what_is_pressed_is_28_high() {
         scene.whole(vec![]);
         scene.whole(vec![]);
         let nodes = scene.seen().0;
-        for control in ["File", "View", "More for SWCLK"].iter().chain(controls) {
+        for control in ["identify-swd", "More for SWCLK"].iter().chain(controls) {
             let found = (nodes.iter())
                 .filter(|n| n.role != egui::accesskit::Role::Label)
                 .find(|n| n.label.split(':').next() == Some(*control));

@@ -1,14 +1,15 @@
-//! What the recording is, which its name drops down.
+//! What the recording is, which its name drops down, over what can be done with it.
 
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    Align, CollapsingHeader, Context, FontId, Id, Label, Layout, Response, RichText, TextStyle, Ui,
-    WidgetText, vec2,
+    Align, CollapsingHeader, Context, FontId, Id, Label, Layout, Rect, Response, RichText,
+    TextStyle, Ui, WidgetText, vec2,
 };
 use escapement_tickwave_egui::Palette;
-use escapement_tickwave_egui::sheet::Sheet;
+use escapement_tickwave_egui::sheet::{Sheet, Stands};
 
-use crate::capture::Capture;
+use super::{Of, entries, titled};
+use crate::command::Command;
 use crate::facts;
 use crate::lines::text_width;
 
@@ -26,12 +27,15 @@ const LABELS: f32 = 0.4;
 pub fn show(
     ctx: &Context,
     palette: &Palette,
-    (by, open): (&Response, &mut bool),
-    file: &str,
-    (capture, read): (&Capture, &str),
+    (by, at, open): (&Response, Rect, &mut bool),
+    of: &mut Of<'_>,
+    pressed: &mut Vec<Command>,
 ) {
-    let sheet = Sheet::new(Id::unique("what the recording is"), by, file);
+    let file = of.capture.name();
+    let sheet = Sheet::new(Id::unique("what the recording is"), by, titled(&file));
+    let sheet = sheet.stands(at, Stands::Beside);
     sheet.show(ctx, palette, open, |ui| {
+        let capture = &mut *of.capture;
         let what = capture.described();
         let brief = facts::brief(what, &capture.notes_counted());
         listed(ui, palette, &brief);
@@ -42,9 +46,10 @@ pub fn show(
         let all = RichText::new("All details").color(palette.ink);
         CollapsingHeader::new(all).show_unindented(ui, |ui| {
             let mut all = facts::rows(what);
-            all.push((READ_BY.into(), read.into()));
+            all.push((READ_BY.into(), of.read.line.clone()));
             listed(ui, palette, &all);
         });
+        entries::show(ui, palette, by.id, (capture, of.off), pressed);
     });
 }
 
@@ -73,7 +78,7 @@ fn listed(ui: &mut Ui, p: &Palette, rows: &[(String, String)]) {
 /// A row's value: figures alone are in the figures font, the id small in it, as it is long.
 fn set(label: &str, value: &str, p: &Palette) -> WidgetText {
     if label == ID {
-        let small = FontId::new(11.0, p.figures.family.clone());
+        let small = FontId::new(10.5, p.figures.family.clone());
         let mut job = LayoutJob::simple(value.into(), small, p.ink_2, 0.0);
         job.wrap.break_anywhere = true;
         job.sections[0].format.line_height = Some(16.0);

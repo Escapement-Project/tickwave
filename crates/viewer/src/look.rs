@@ -4,16 +4,13 @@
 use eframe::egui::{
     self, Button, Color32, Context, Margin, Rect, Shadow, Shape, Stroke, Theme, Ui, Vec2, vec2,
 };
-use egui::class::{ClassName, HasClasses as _};
+use egui::class::HasClasses as _;
 use egui::theme::{DefaultStyle, StyleProvider};
 use egui::widget_style::{ButtonStyle, StyleArgs, WidgetState};
 use escapement_tickwave_desktop::{self as desktop, DAY, Face, NIGHT};
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::icons::{self, Mark};
 use escapement_tickwave_egui::modal::PRIMARY;
-
-/// A button that is its name alone until the pointer is on it or its menu is open: a menu's.
-const PLAIN: ClassName = ClassName::from_static("tickwave::plain");
 
 /// The room inside a button, which makes it `TALL`.
 const PADDING: Vec2 = vec2(11.0, 5.0);
@@ -60,7 +57,7 @@ impl StyleProvider<ButtonStyle> for Raised {
             return button;
         }
         let face = face(args.style);
-        let plain = [PLAIN, Button::CLASS_HIDE_FRAME_WHEN_INACTIVE];
+        let plain = Button::CLASS_HIDE_FRAME_WHEN_INACTIVE;
         if args.classes.has_class(&Button::CLASS_SELECTED) {
             frame.stroke.color = face.ink;
         } else if args.classes.has_class(&PRIMARY) {
@@ -68,7 +65,7 @@ impl StyleProvider<ButtonStyle> for Raised {
             frame.fill = if on { face.ink } else { face.ink_2 };
             frame.stroke.color = frame.fill;
             button.atom_layout.text_style.color = face.page;
-        } else if plain.iter().any(|class| args.classes.has_class(class)) {
+        } else if args.classes.has_class(&plain) {
             frame.stroke.color = Color32::TRANSPARENT;
         } else {
             frame.stroke.color = face.hair;
@@ -115,16 +112,6 @@ pub(crate) fn face(style: &egui::Style) -> &'static Face {
     match style.visuals.dark_mode {
         true => &NIGHT,
         false => &DAY,
-    }
-}
-
-/// A menu's name on the bar, plain, its ground washed while the menu is `open`.
-pub(crate) fn menu<'a>(ui: &Ui, name: &'a str, open: bool) -> Button<'a> {
-    let mut button = Button::new(name).frame_when_inactive(open);
-    button.add_class(PLAIN);
-    match open {
-        true => button.fill(ui.visuals().widgets.open.weak_bg_fill),
-        false => button,
     }
 }
 
@@ -364,26 +351,7 @@ mod tests {
             rest,
             "on"
         );
-        assert_eq!(size(|ui| (true, menu(ui, "Copy", false))), rest, "a menu's");
-        assert_eq!(
-            size(|ui| (true, menu(ui, "Copy", true))),
-            rest,
-            "its menu open"
-        );
-    }
-
-    #[test]
-    fn a_menus_name_is_plain_until_it_is_open() {
-        let shut = drawn(|ui| {
-            ui.add(menu(ui, "File", false));
-        });
-        assert_eq!(shut, [], "shut");
-        let open = drawn(|ui| {
-            ui.add(menu(ui, "File", true));
-        });
-        let [ground] = &open[..] else {
-            panic!("{open:?}");
-        };
-        assert_eq!(ground.fill, DAY.washed(DAY.raised));
+        let quiet = |_: &Ui| (true, Button::new("Copy").frame_when_inactive(false));
+        assert_eq!(size(quiet), rest, "a row's of a list");
     }
 }

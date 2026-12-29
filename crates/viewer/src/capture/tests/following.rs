@@ -396,7 +396,7 @@ fn a_view_grows_with_the_recording_and_stays_once_it_is_finished() {
         w.folding.shown().unwrap().to_owned(),
         counted(&w).unwrap().1,
     );
-    w.view_item("Zoom in");
+    w.plot_key(egui::Key::ArrowUp);
     let zoomed = super::persistence::folded_whole(&mut w).window;
     assert_eq!(
         w.to_save(),
@@ -419,7 +419,7 @@ fn a_view_grows_with_the_recording_and_stays_once_it_is_finished() {
     w.press("Undo");
     assert_eq!(w.folding.shown(), Some(&*id));
     w.until("the sidecar", |s| s.to_save() == Ok(Saves::Notes));
-    w.choose("File", "Save");
+    w.in_sheet("Save how it opens");
     w.until("the save", |s| {
         s.to_save() == Err(annotation_edit::NOTHING_TO_SAVE)
     });

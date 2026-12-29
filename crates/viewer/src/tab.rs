@@ -9,12 +9,13 @@ mod saves;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use eframe::egui::{self, Context, Ui};
+use eframe::egui::{self, Context, Rect, Response, Ui};
 use escapement_tickwave_desktop::Pending;
 
 use crate::capture::{Capture, STALL};
 use crate::command::Command;
 use crate::dialog::Dialog;
+use crate::empty;
 use crate::handed::{Given, Place};
 use crate::jobs::landed;
 use crate::leaving::Leave;
@@ -219,35 +220,37 @@ impl Tab {
         (self.capture.as_ref()).is_some_and(|c| c.exporting.is_some())
     }
 
-    /// The window under the toolbar: the capture with its panel, or where none is open, the
-    /// recordings opened last; and the row at the foot.
-    pub fn under_the_bar(
+    /// The window under its tabs: the capture with its panel, or where none is open, what can be;
+    /// and the row at the foot. With none open it gives what the settings drop down from, and what
+    /// they stand beside.
+    pub fn under_the_tabs(
         &mut self,
         shared: &mut Shared,
         ui: &mut Ui,
         pressed: &mut Vec<Command>,
         theme: usize,
-    ) {
+    ) -> Option<(Response, Rect)> {
         let now = ui.input(|i| i.time);
         let idle = self.busy(shared).is_none();
         let can_export = self.saving.is_none() && self.opening.is_none() && self.dialog.is_none();
         let converting = (self.opening.as_ref()).is_some_and(|o| o.what.again.is_some());
         let palette = shared.palettes[theme].clone();
         let frame = egui::Frame::new().fill(ui.visuals().panel_fill);
-        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+        let shown = egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             let all = ui.available_rect_before_wrap();
             let foot = look::FOOT;
             let Some(capture) = &mut self.capture else {
                 let (at, _) = shared.size.room(ui.ctx(), all, foot, false, 0.0);
                 let inside = egui::UiBuilder::new().max_rect(at.capture.shrink(16.0));
-                ui.scope_builder(inside, |ui| {
-                    if self.opening.is_none() {
-                        shared
-                            .recent
-                            .empty(ui, self.error.as_deref(), idle, pressed);
-                    }
-                });
-                return self.foot(shared, ui, at.foot, pressed, now);
+                let on = empty::On {
+                    recent: &mut shared.recent,
+                    error: self.error.as_deref(),
+                    idle,
+                    opening: self.opening.is_some(),
+                };
+                let from = ui.scope_builder(inside, |ui| empty::show(ui, &palette, on, pressed));
+                self.foot(shared, ui, at.foot, pressed, now);
+                return Some(from.inner);
             };
             capture.enable_export(can_export);
             capture.take_registry(&shared.registry);
@@ -265,6 +268,8 @@ impl Tab {
                 }
             }
             self.foot(shared, ui, body.foot, pressed, now);
+            None
         });
+        shown.inner
     }
 }

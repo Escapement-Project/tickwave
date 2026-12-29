@@ -33,10 +33,11 @@ use escapement_tickwave_egui::shelf::List;
 use escapement_tickwave_import::sidecar;
 
 use super::*;
+use crate::asked::Read;
 use crate::command::Command;
-use crate::corner::Corner;
+use crate::corner::entries::Off;
+use crate::corner::{Corner, Of};
 use crate::look::FOOT;
-use crate::menus::{Menus, On};
 use crate::side::Size;
 use crate::tabs::TabId;
 use crate::testing::{self, HANGS, Node, click, fixture, generated, labelled, nodes_of};
@@ -77,7 +78,6 @@ struct Scene {
 /// What the window has over the capture.
 #[derive(Default)]
 struct Over {
-    menus: Menus,
     corner: Corner,
     tab: TabId,
 }
@@ -96,8 +96,8 @@ impl std::ops::DerefMut for Scene {
     }
 }
 
-/// The window as the app draws it, but for what the app itself is under way with: the toolbar, the
-/// sidecar's problems, the corner, the capture with its panel, and the rows at the foot. Of what is pressed,
+/// The window as the app draws it, but for what the app itself is under way with: the sidecar's
+/// problems, the corner, the capture with its panel, and the rows at the foot. Of what is pressed,
 /// only what saves the notes is done.
 fn window(
     over: &mut Over,
@@ -107,20 +107,14 @@ fn window(
     palette: &Palette,
 ) {
     let mut pressed = Vec::new();
-    ui.horizontal_wrapped(|ui| {
-        let on = On {
-            capture: Some(&mut *capture),
-            recent: &mut crate::recent::Recent::default(),
-            asked: None,
-            busy: None,
-            opening: false,
-            at: 0,
-        };
-        over.menus.show(ui, on, &mut pressed);
-    });
     capture.sidecar_problems(ui);
-    let read = "Not since the viewer opened";
-    over.corner.show(ui, palette, (over.tab, capture), read);
+    let of = Of {
+        tab: over.tab,
+        capture: &mut *capture,
+        read: &Read::default(),
+        off: Off::default(),
+    };
+    over.corner.show(ui, palette, of, &mut pressed);
     let body = capture.body(ui, palette, panel, FOOT, false);
     capture.home(ui.ctx());
     capture.back(ui.ctx());
@@ -444,8 +438,20 @@ impl Scene {
         self.catalogued();
     }
 
-    fn view_item(&mut self, item: &str) {
-        self.choose("View", item);
+    /// `key` pressed on the plot.
+    fn plot_key(&mut self, key: egui::Key) {
+        self.capture.press = Some(key);
+        self.whole(vec![]);
+        self.whole(vec![]);
+    }
+
+    /// `entry` of what the recording's name drops down.
+    fn in_sheet(&mut self, entry: &str) {
+        // The name is drawn a frame after the strip beside it.
+        self.whole(vec![]);
+        let name = self.capture.name();
+        let name = name.strip_suffix(".tickwave").unwrap_or(&name);
+        self.choose(name, entry);
     }
 
     /// `entry` of `menu` chosen: what opening the menu brings, and not what else has that name.
@@ -454,7 +460,7 @@ impl Scene {
         self.click(at(&shut, menu).center());
         let open = self.whole(vec![]);
         let (_, at) = (open.iter())
-            .find(|n| n.0.starts_with(entry) && !shut.contains(n))
+            .rfind(|n| n.0.starts_with(entry) && !shut.contains(n))
             .unwrap_or_else(|| panic!("{entry} in {open:?}"));
         self.click(at.center());
         self.whole(vec![]);

@@ -49,13 +49,12 @@ use self::beside::Beside;
 use self::decoding::Decoding;
 use self::folding::Folding;
 pub use self::followed::{FOLLOWING, GROWING, QUIET, QUIET_SHORT};
-pub use self::left::AS_SAVED;
 use self::left::Stored;
 use self::made::Again;
 use self::navigating::Navigating;
 #[cfg(test)]
 pub use self::off::{CAPTURE_SIDECAR, MERGE_UNEDITED, UNFINISHED, UNFINISHED_SIDECAR};
-pub use self::off::{NO_SETUP, Offer, Saves};
+pub use self::off::{NO_SETUP, Offer, Saves, UNREAD};
 use self::right_click::RightClick;
 use self::rows::Rows;
 use self::saving::Saving;
@@ -83,19 +82,11 @@ use crate::side::MARGIN;
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
 
-/// Seconds of input time an open, or the plot's data, may take before the toolbar says it is
+/// Seconds of input time an open, or the plot's data, may take before the window says it is
 /// still loading: the web's `STALL_MS`.
 pub const STALL: f64 = 5.0;
 /// The least of the rows that a panel under the plot leaves in sight.
 const ROWS_LEAST: f32 = 160.0;
-/// The View menu's entries that each do what a key of the plot does.
-pub const VIEW: [(&str, egui::Key); 3] = [
-    ("Fit the whole capture", egui::Key::Home),
-    ("Zoom in", egui::Key::ArrowUp),
-    ("Zoom out", egui::Key::ArrowDown),
-];
-/// The Fit entry's words while a persistence view shows: the web view's.
-const FIT_AROUND: &str = "Fit the window around each occurrence";
 
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
@@ -150,7 +141,7 @@ pub struct Capture {
     /// How the reader had it before `go_back` put it back as it was saved.
     before: Option<Left>,
     length: i64,
-    /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
+    /// Home, pressed for the plot with the focus elsewhere, which the graph takes as it next draws.
     pub press: Option<egui::Key>,
     pub picture: Picture,
     /// The export's form, while it is open.
@@ -918,14 +909,6 @@ impl Capture {
         (waits && reads).then(|| "Reading the sidecar…".to_owned())
     }
 
-    /// The View menu's entries that press a key of the plot, each with its words.
-    pub fn view_entries(&self) -> [(&'static str, egui::Key); 3] {
-        VIEW.map(|(words, key)| match (key, self.folding.shown()) {
-            (egui::Key::Home, Some(_)) => (FIT_AROUND, key),
-            _ => (words, key),
-        })
-    }
-
     /// The notes have changes that a Save of their own writes: a capture's go into the recording
     /// its own Save writes.
     pub fn notes_changed(&self) -> bool {
@@ -948,7 +931,7 @@ impl Capture {
         self.leave_form(Then::Discard);
     }
 
-    /// Has the notes read, where nothing has: the File menu, which saves them elsewhere.
+    /// Has the notes read, where nothing has: for what saves them elsewhere, or adds to them.
     pub fn read_notes(&mut self, ctx: &egui::Context) {
         if self.off(Offer::Annotate).is_none() && matches!(self.annotating.editing, Editing::Idle) {
             self.open_document(ctx);
@@ -1431,7 +1414,7 @@ impl Capture {
         }
         let folded = self.folding.shown().is_some();
         let view = ui.available_height().max(0.0);
-        let around = 2.0 * MARGIN;
+        let around = MARGIN;
         let ground = ui.painter().add(egui::Shape::Noop);
         // The graph takes the wheel over its plot for time, unless the reader has it scroll the rows;
         // over the names column it does that (`scroll_rows`), and so does the scrollbar.

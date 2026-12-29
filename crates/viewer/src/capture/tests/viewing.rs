@@ -1,4 +1,4 @@
-//! The rows and their order, the View menu, and the keys and the wheel over the plot.
+//! The rows and their order, what puts the view back, and the keys and the wheel over the plot.
 
 use super::*;
 
@@ -90,8 +90,8 @@ channels = ["DIO0", "I", "range"]
     );
 }
 
-/// Channels this version can't read are lanes, shown with the rest, and the Channels menu
-/// lists them apart.
+/// Channels this version can't read are lanes, shown with the rest, and the panel of
+/// channels lists them apart.
 #[test]
 fn unavailable_channels_are_lanes_the_channels_panel_lists() {
     let recording = PathBuf::from(concat!(
@@ -108,7 +108,7 @@ fn unavailable_channels_are_lanes_the_channels_panel_lists() {
         names(&capture, &capture.rows.lanes),
         ["V", "D", "E", "P", "Q"]
     );
-    capture.choose("View", "Channels");
+    capture.in_sheet("Channels");
     let nodes = capture.whole(vec![]);
     let top = |label: &str| {
         (nodes.iter())
@@ -165,7 +165,7 @@ channels = ["P", "DIO0", "I", "under_range"]
     );
     let nodes = capture.whole(vec![]);
     at(&nodes, "2 channels hidden");
-    capture.choose("View", "Channels");
+    capture.in_sheet("Channels");
     let nodes = capture.whole(vec![]);
     let from_top = [
         "Analog and derived traces",
@@ -261,50 +261,6 @@ fn home_fits_the_capture_unless_a_text_field_has_the_focus() {
         ys.iter().all(|y| *y == Y::Whole),
         "each trace's whole range: {ys:?}"
     );
-}
-
-/// The View menu's items do what their keys do on the plot: Zoom in zooms the window by 1.6
-/// about its middle, and Fit the whole capture shows it whole, each trace at its whole range.
-#[test]
-fn the_view_menus_items_do_what_their_keys_do() {
-    let mut capture = Scene::energy(egui::vec2(1000.0, 700.0));
-    capture.view_item("Zoom in");
-    let Window::At(w) = capture.state.window.clone() else {
-        panic!("zoomed in: {:?}", capture.state.window);
-    };
-    let by = (1920000 - 480000) as f64 / (w.end - w.start) as f64;
-    assert!((by / 1.6 - 1.0).abs() < 1e-6, "in by {by}");
-    assert!(
-        (w.start + w.end - 480000 - 1920000).abs() <= 2,
-        "about the middle: {w:?}"
-    );
-    capture.rows.traces.iter_mut().for_each(|t| t.y = Y::Fit);
-    capture.view_item("Fit the whole capture");
-    assert_eq!(capture.state.window, ViewState::default().window);
-    assert!(capture.rows.traces.iter().all(|t| t.y == Y::Whole));
-}
-
-/// In the desktop face the app wears, the View menu's shortcuts draw their arrows in the font
-/// a button lays them out in; egui's own fonts don't.
-#[test]
-fn the_view_menus_shortcuts_draw_in_the_desktop_face() {
-    let drawn = |ctx: &egui::Context| {
-        ctx.run_ui(egui::RawInput::default(), |_| {})
-            .drop_without_applying_deltas();
-        let font = egui::TextStyle::Button.resolve(&ctx.global_style());
-        VIEW.iter().all(|&(_, key)| {
-            ctx.fonts_mut(|f| {
-                f.has_glyphs(
-                    &font,
-                    &escapement_tickwave_egui::keys::Press::Key(key).text(ctx),
-                )
-            })
-        })
-    };
-    let ctx = egui::Context::default();
-    assert!(!drawn(&ctx), "egui's own fonts draw ↑ and ↓");
-    escapement_tickwave_desktop::install(&ctx);
-    assert!(drawn(&ctx));
 }
 
 /// The value scales among the nodes a frame gave.
@@ -461,7 +417,7 @@ fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
     };
     capture.heed(&settings);
     assert!(fitted(&capture), "{:?}", capture.rows.traces);
-    capture.view_item("Fit the whole capture");
+    capture.plot_key(egui::Key::Home);
     assert_eq!(capture.state.window, ViewState::default().window);
     assert!(fitted(&capture), "Fit the whole capture");
     capture.state.window = Window::At(480000..1920000);
@@ -570,7 +526,7 @@ fn home_on_a_focused_value_scale_is_the_scales() {
 /// leaves; over the plot it zooms time and moves no row.
 #[test]
 fn the_wheel_over_a_lanes_name_scrolls_the_rows_and_over_a_scale_or_the_plot_zooms() {
-    let size = egui::vec2(1000.0, 440.0);
+    let size = egui::vec2(1000.0, 394.0);
     let mut capture = Scene::energy(size);
     // One trace, so the first lane's name is in sight under its scale, the rows still running
     // past the window.

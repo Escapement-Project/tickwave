@@ -3,7 +3,7 @@
 use egui::Event;
 
 use super::adding::showing;
-use super::menus::{LEAST, WIDE, after, drawn, find, sent};
+use super::entries::{LEAST, WIDE, after, drawn, find, sent};
 use super::*;
 
 const NARROW: egui::Vec2 = egui::vec2(700.0, 600.0);

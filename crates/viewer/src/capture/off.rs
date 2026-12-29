@@ -1,5 +1,5 @@
-//! What can't be done with a capture as it is, and why: the menus and the shelf show each of these
-//! off, with its reason.
+//! What can't be done with a capture as it is, and why: the sheet its name drops down and the
+//! shelf show each of these off, with its reason.
 
 use super::{Capture, Stage};
 use crate::annotation_edit::{Document, Editing, HELD, NOTHING_TO_SAVE};
@@ -26,7 +26,7 @@ const IN_A_VIEW: &str = "Go back to the timeline first";
 const BY_ADDRESS: &str =
     "A recording opened by its address can't be merged: download it, then open the file";
 pub(super) const WRITING: &str = "Add the note you're writing first, or drop it";
-pub(super) const UNREAD: &str = "The notes are being read";
+pub const UNREAD: &str = "The notes are being read";
 const UNREADABLE: &str = "The notes couldn't be read: a new note says why";
 
 /// What the window offers to do with a capture.

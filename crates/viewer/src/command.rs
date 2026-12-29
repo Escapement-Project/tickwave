@@ -1,4 +1,4 @@
-//! What the reader has the window do: by its menus and buttons, a key, or files dropped on it.
+//! What the reader has the window do: by its buttons, a key, or files dropped on it.
 
 use std::path::PathBuf;
 
@@ -32,10 +32,10 @@ pub enum Command {
     /// What the row of tabs, or a key, does with them.
     Tab(Do),
     NewWindow,
-    /// The window's close.
-    Close,
     /// The page of Help's window to open, or to shut.
     Help(Page),
+    /// The settings to drop down, or to put away.
+    Settings,
 }
 
 /// What to show in the shown one's place, which asks first where that would lose changes.

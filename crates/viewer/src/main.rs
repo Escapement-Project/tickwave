@@ -15,6 +15,7 @@ mod convert;
 mod corner;
 mod derive_form;
 mod dialog;
+mod empty;
 mod explain;
 mod export_form;
 mod facts;
@@ -32,9 +33,9 @@ mod keys;
 mod leaving;
 mod left;
 mod lines;
+mod links;
 mod look;
 mod markup;
-mod menus;
 mod merge;
 mod merge_settings;
 mod navigation;
@@ -72,7 +73,8 @@ use asked::Asking;
 use behind::Behind;
 use clap::Parser;
 use command::{Command, Next};
-use corner::Corner;
+use corner::entries::Off;
+use corner::{Corner, Of};
 use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_desktop::{self as desktop, KeptFace};
 use escapement_tickwave_viewing::Places;
@@ -81,7 +83,6 @@ use folders::dropped_set;
 use handed::Handed;
 use help::{Help, Page};
 use left::{LEFT_OFF, Memory};
-use menus::Menus;
 use navigation::{OpenAt, parse_window};
 use recent::Recent;
 use reopened::{Reopened, TABS};
@@ -117,7 +118,7 @@ struct Args {
     #[arg(long, requires = "capture", value_parser = as_window, value_name = "START..END")]
     window: Option<String>,
     /// Open on the persistence view the sidecar's `[[persistence]]` table of this ID gives, in
-    /// place of the plot. With an ID the sidecar lacks, the plot shows and the toolbar says so.
+    /// place of the plot. With an ID the sidecar lacks, the plot shows, and the window says so.
     #[arg(long, requires = "capture", value_name = "ID")]
     persistence: Option<String>,
     /// Open a window of its own. Without it, the window that has the recording open comes to the
@@ -148,7 +149,6 @@ struct App {
     behind: Behind,
     shared: Shared,
     face: KeptFace,
-    menus: Menus,
     corner: Corner,
     help: Help,
     /// What a program asking what the viewer shows is told, and the reader of it.
@@ -195,7 +195,6 @@ impl App {
             behind: Behind::default(),
             shared: Shared::new((settings, path.clone()), recent, left, spool::folder()),
             face: KeptFace::load(path),
-            menus: Menus::default(),
             corner: Corner::default(),
             help: Help::default(),
             asking: Asking::default(),
@@ -265,26 +264,52 @@ impl App {
                     tab.error = Some(format!("Could not open a new window: {why}"));
                 }
             }
-            Command::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Command::Help(page) => {
                 if ctx.memory(|m| m.top_modal_layer().is_none()) {
                     self.help.toggle(ctx, page);
                 }
             }
+            Command::Settings => {
+                if ctx.memory(|m| m.top_modal_layer().is_none()) {
+                    self.corner.settings(ctx);
+                }
+            }
         }
     }
 
-    /// The window over the recording, and what the reader sets there.
-    fn over(&mut self, ctx: &Context) {
+    /// The recording's corner, before the recording.
+    fn cornered(&mut self, ui: &mut Ui, pressed: &mut Vec<Command>, theme: usize) {
+        let (tab, shared) = (&mut self.tab, &self.shared);
+        let off = Off {
+            asked: tab.asked(shared),
+            busy: tab.busy(shared),
+            opening: tab.opening.is_some(),
+        };
+        let Some(capture) = &mut tab.capture else {
+            return;
+        };
+        let of = Of {
+            tab: tab.id,
+            capture,
+            read: &self.asking.read(),
+            off,
+        };
+        self.corner.show(ui, &shared.palettes[theme], of, pressed);
+    }
+
+    /// The window over the recording, and the settings, with what the reader sets there.
+    fn over(&mut self, ctx: &Context, theme: usize) {
+        self.help.show(ctx);
         let was = self.shared.settings.clone();
         let shown = self.tab.capture.as_ref();
-        let shown = shown.filter(|_| self.help.page() == Some(Page::Settings));
+        let shown = shown.filter(|_| self.corner.has_settings());
         let mut on = preferences::On {
             held: shown.and_then(|c| c.held(preferences::BARS)),
             settings: &mut self.shared.settings,
             face: &mut self.face,
         };
-        self.help.show(ctx, &mut on);
+        let palette = &self.shared.palettes[theme];
+        self.corner.show_settings(ctx, palette, &mut on);
         if self.shared.settings == was {
             return;
         }
@@ -333,7 +358,7 @@ impl App {
             (keys::SAVE, Command::Save(None)),
             (keys::NEW, Command::NewWindow),
             (keys::EVERY, Command::Help(Page::Keys)),
-            (keys::SETTINGS, Command::Help(Page::Settings)),
+            (keys::SETTINGS, Command::Settings),
         ];
         let tabs = tabs::keyed(ctx, self.behind.place(), self.behind.count());
         asked.extend(tabs.into_iter().map(Command::Tab));
@@ -417,7 +442,6 @@ impl eframe::App for App {
         if let Some(capture) = &mut self.tab.capture {
             capture.heed(&self.shared.settings);
         }
-        self.toolbar(ui, &mut pressed);
         let (tab, shared) = (&mut self.tab, &mut self.shared);
         if let Some(capture) = &mut tab.capture {
             capture.sidecar_problems(ui);
@@ -425,12 +449,11 @@ impl eframe::App for App {
         if let Some(set) = &tab.set {
             set.show(ui, tab.busy(shared).is_none(), &mut pressed);
         }
-        if let Some(capture) = &mut tab.capture {
-            let palette = &shared.palettes[theme];
-            self.corner
-                .show(ui, palette, (tab.id, capture), &self.asking.line());
+        self.cornered(ui, &mut pressed, theme);
+        let (tab, shared) = (&mut self.tab, &mut self.shared);
+        if let Some((by, at)) = tab.under_the_tabs(shared, ui, &mut pressed, theme) {
+            self.corner.drops_from(by, at);
         }
-        tab.under_the_bar(shared, ui, &mut pressed, theme);
         for command in pressed {
             self.act(&ctx, frame, command);
         }
@@ -448,7 +471,7 @@ impl eframe::App for App {
         self.ask_over_all(&ctx, theme);
         self.let_go();
         self.open_asked(&ctx);
-        self.over(&ctx);
+        self.over(&ctx, theme);
         desktop::focus_ring(&ctx);
         #[cfg(feature = "figures")]
         if let Some(figures) = &mut self.figures {

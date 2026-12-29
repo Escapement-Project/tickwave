@@ -1,7 +1,7 @@
 //! The capture as the window lays it out: the plot, the channels' panel beside it, and under them the
 //! shelf and the foot.
 
-use eframe::egui::{self, Id, Key, Popup, Rect, Response, Ui, UiBuilder};
+use eframe::egui::{self, Id, Key, Popup, Rect, Response, Ui, UiBuilder, vec2};
 use escapement_tickwave_egui::Palette;
 
 use super::{Capture, Drawn};
@@ -52,9 +52,14 @@ impl Capture {
         if over(&at) && self.picture.next() {
             at = room(false).0;
         }
+        // The corner and the strip leave room of their own over them.
+        let inside = Rect {
+            min: at.capture.min + vec2(MARGIN, 0.0),
+            max: at.capture.max - vec2(MARGIN, MARGIN),
+        };
         let mut plot = UiBuilder::new()
             .id_salt("plot")
-            .max_rect(at.capture.shrink(MARGIN))
+            .max_rect(inside)
             .layout(egui::Layout::top_down(egui::Align::Min));
         if over(&at) {
             plot = plot.invisible();

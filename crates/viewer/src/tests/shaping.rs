@@ -556,13 +556,12 @@ fn a_shaped_capture_takes_no_sidecar() {
         app.tab.capture.as_ref().unwrap().unsaved(),
         "a change to lose"
     );
-    press(&mut app, &ctx, "File");
+    press_name(&mut app, &ctx);
     let entries = nodes(&mut app, &ctx);
-    assert!(
-        node(&entries, "Open annotations from a file…").off,
-        "off while shaped"
-    );
-    press(&mut app, &ctx, "File");
+    node(&entries, "Take names and decoders from a recording…");
+    let annotations = "Open annotations from a file…";
+    assert!(entries.iter().all(|n| n.label != annotations));
+    press_name(&mut app, &ctx);
     let dir = tempfile::tempdir().unwrap();
     let notes = dir.path().join("notes.annotations.toml");
     std::fs::write(&notes, "format = \"tickwave-annotations/1\"\n").unwrap();
@@ -1003,7 +1002,7 @@ fn escape_takes_back_the_trim_just_made() {
         frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
     }
     assert!(shape(&app).keep(c).is_some());
-    let escape = super::menus::tapped(egui::Key::Escape, egui::Modifiers::NONE);
+    let escape = super::entries::tapped(egui::Key::Escape, egui::Modifiers::NONE);
     frame(&mut app, &ctx, escape, false, None).drop_without_applying_deltas();
     quiet(&mut app, &ctx);
     assert_eq!(shape(&app).keep(c), None);

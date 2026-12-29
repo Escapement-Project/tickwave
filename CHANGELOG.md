@@ -71,8 +71,8 @@ the recording's times. For Rust hosts, `import::export_vcd` writes one.
 rate that has a sample at every edge, or the one you give with `--rate`, and says what fell between
 two samples. For Rust hosts, `import::export_sr` writes one.
 
-Both viewers export too: Export… in the web view's ⋯ menu and in the native viewer's File menu. Choose
-the format, and the whole recording, what's on screen or what's from A to B.
+Both viewers export too: Export… in the web view's ⋯ menu, or Export as VCD or sigrok… under the
+recording's name in the native viewer. Choose the format, and the whole recording, what's on screen or what's from A to B.
 
 The web viewer saves a part of a recording as a recording of its own, as `tickwave trim` does. Put
 cursors A and B on its ends and press the scissors between their flags. It has the notes and decoders
@@ -292,7 +292,7 @@ the lanes a height to grow into.
 have open shows, in the native viewer and on the pages of `tickwave open`. It gives the recording,
 the window, what you selected, the cursors, the channels, and the decoders with the settings they
 run with, saved or not, as tables that `tickwave decode --recipe` takes. It only reads. Once a
-program has asked, an eye beside the recording's name says so, or natively on the toolbar.
+program has asked, an eye beside the recording's name says so.
 
 `tickwave look` says what each channel of a capture does and what stands out, for a first look at one
 you don't know: its edges, the lengths of its pulses, its bursts or levels, which channel follows
@@ -469,8 +469,14 @@ Shift+Backspace do.
 The recording's name stands at that strip's left end in the native viewer. Press it for what the recording
 is: how long, its channels and notes, what made it and from what, with all its details under that. It says
 there too where the decode record leaves decoders to start from the beginning, which had a line over the plot. The
-strip of tabs at the window's right edge is gone, so the plot is wider. The channels' panel opens from the
-View menu, and how many channels are hidden stands beside + Row.
+strip of tabs at the window's right edge is gone, so the plot is wider. How many channels are hidden stands
+beside + Row.
+
+What you can do with a recording is under its name too, in the native viewer as on the Open page: open
+another, add one, export it, take a picture, open the channels' panel, or change the settings. What you
+can't do now says why. The File, View and Help menus are gone, and with them Alt+F, Alt+V and Alt+H. Every
+other key is as it was. An empty tab has the ways to open something, what you opened last, the settings,
+the keys and About tickwave.
 
 The flags of cursors A and B have their times on them there. Press one and type another time, such as
 "5.2 ms". A cursor that's out of sight leaves its flag at that end, and a press on it brings the cursor
@@ -636,8 +642,8 @@ used to ask only about notes.
 
 Save puts your notes in the recording, in both viewers, so the file you send has them. The page's
 button beside "Edit annotations" used to give the sidecar alone, and the native viewer wrote it
-beside the recording. The sidecar on its own is in the menu beside Save, or in the native viewer's File menu. There, notes
-you opened from a sidecar's file still go back to that file.
+beside the recording. The sidecar on its own is in the menu beside Save, or under the recording's name in
+the native viewer. There, notes you opened from a sidecar's file still go back to that file.
 
 On the Open page, Save also keeps the stretch on screen, the order of the rows and which channels are
 hidden, and the recording opens that way for whoever you send it to. Save how it opens, under the
@@ -684,25 +690,23 @@ as the native viewer does.
 In a live recording, a digital channel is known to its own promise or its last edge, where it was drawn at its
 last level up to the end of the channel that had got furthest.
 
-The native viewer has menus: File, View and Help. What opens, adds, saves and exports is in File, so the
-toolbar is left with what you read a capture with. Open recent has the last ten things you opened, and
-so does the window while nothing's open. New window opens another beside it. Save is a button while your
-notes have changes, and Ctrl+S saves at any time. F1 lists every key, and About has the version and the
-licences.
+A tab of the native viewer with nothing open has the last ten things you opened, to open again. Ctrl+N
+opens another window beside the one you have. Save is a button while your notes have changes, and Ctrl+S
+saves at any time. F1 lists every key, and About tickwave has the version and the licences.
 
 The native viewer opens a recording as you left it: the stretch, the channels, the cursors, and the
-decoders you added, saved or not. Reset the view to how it was saved, in the View menu, goes back to
-how its author left it. It no longer asks about a decoder when you close the window, only about
+decoders you added, saved or not. Reset the view to how it was saved, under the recording's name, goes
+back to how its author left it. It no longer asks about a decoder when you close the window, only about
 notes.
 
-In the native viewer, Add an export's folder… is now Add a Logic 2 export to this one…, and other
-entries of its menus say more of what they do too.
+In the native viewer, Add an export's folder… is now Add a Logic 2 export to this one…, and other entries
+say more of what they do too.
 
-The native viewer has settings: press Ctrl+, or choose Settings… in its View menu. The wheel zooms or
-scrolls the rows, and decoded values are in hex, decimal or binary. You choose how much memory decoded items
-may take, how large text and controls are, and whether a recording opens as you left it. Whether analog rows
-always fit the window, and day or night, are there too, and have gone from the View menu. The size you give
-text with Ctrl++ and Ctrl+− stays from one start to the next.
+The native viewer has settings: press Ctrl+, or choose Settings… under the recording's name. The wheel
+zooms or scrolls the rows, and decoded values are in hex, decimal or binary. You choose how much memory
+decoded items may take, how large text and controls are, and whether a recording opens as you left it.
+Whether analog rows always fit the window, and day or night, are there too. The size you give text with
+Ctrl++ and Ctrl+− stays from one start to the next.
 
 The Open page has settings too: press Ctrl+, or choose Settings… under the recording's name. The wheel
 zooms or scrolls the rows, decoded values are in hex, decimal or binary, and analog rows have their
@@ -732,8 +736,8 @@ SSH. It always opened the browser unless you gave it `--native`. `--browser` sti
 `--port` and `--no-browser`. `--open`, after a conversion or a merge, goes the same way.
 
 Both viewers save a picture of the plot as it stands, cursors included, as a PNG:
-"Save a picture" in the page's ⋯ menu, and in the native viewer's File menu. In the native viewer, give
-it a name ending in `.svg` for an SVG, with all your rows as you've folded, ordered and scaled them.
+"Save a picture" in the page's ⋯ menu, and Save a picture of this window… under the recording's name in the
+native viewer. There, give it a name ending in `.svg` for an SVG, with all your rows as you've folded, ordered and scaled them.
 
 On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
 
@@ -816,8 +820,8 @@ and `Plan::new` takes it.
 
 `tickwave trim` writes a stretch of a recording as a recording of its own, with the notes there and
 the decoders in it. In the native viewer, set A and B on its ends and press the scissors beside them,
-or choose Save A to B as a recording… from a right click or the File menu. For Rust hosts, the import
-crate has `merge::trim`.
+or choose Save A to B as a recording… from a right click. For Rust hosts, the import crate has
+`merge::trim`.
 
 `tickwave bundle`, `annotations check` and `open` take the sidecar as `--sidecar FILE`, as `decode`
 and `render` do, and so does `tickwave-viewer`. The first two took it as a second path, and the
@@ -1334,14 +1338,12 @@ A recording you save on the Open page or in the native viewer opens on the stret
 looking at, in any viewer and in `tickwave render`. One saved in the native viewer also opens without
 the channels you'd hidden, and so does the capture that Save a copy writes. They opened on the whole
 capture with every channel shown. A sidecar you save in its place keeps the `[view]` table it has.
-Where a recording opens with channels hidden, the line over the native viewer's plot says how many,
-and the web viewer's ⋯ menu shows them and hides them again. For Rust hosts, `edit::Op::View` sets
-that table.
+Where a recording opens with channels hidden, + Row under the rows brings one back. For Rust hosts,
+`edit::Op::View` sets that table.
 
 A capture can take the setup of a recording you've saved: its channels' names, units and order, the
-ones it hides, and its decoders. On the Open page, choose Use the setup of a recording… from the menu
-beside Save. In the native viewer it's in the File menu. It goes by the instrument's own name
-for each channel.
+ones it hides, and its decoders. In both viewers, choose Take names and decoders from a recording… under
+the capture's name. It goes by the instrument's own name for each channel.
 
 A drag that starts at the very end of a row no longer trims the channel, and a click there places a
 cursor. The bars that trim lie just outside the data, and Escape takes back the trim you just

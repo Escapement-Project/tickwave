@@ -345,7 +345,8 @@ pub(super) fn lay(
     quiet(app, ctx);
     let count = counted(app, ctx);
     if changed {
-        from_menu(app, ctx, "View", "Zoom in");
+        capture(app).press = Some(egui::Key::ArrowUp);
+        quiet(app, ctx);
         assert_eq!(counted(app, ctx), count, "zoomed");
     }
     count

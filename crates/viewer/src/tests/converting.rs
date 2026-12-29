@@ -330,7 +330,7 @@ fn cancel_leaves_what_was_shown_and_no_spool() {
             .1
     };
     at(&during, said);
-    for control in ["File", "View", "Help"] {
+    for control in ["energy.tickwave", "Close energy.tickwave"] {
         assert_eq!(
             at(&during, control),
             at(&before, control),
@@ -995,7 +995,7 @@ fn a_sidecar_dropped_over_a_table_keeps_it_where_it_still_has_it() {
 }
 
 /// The foot's entry says what the view of the sidecar dropped is of, and its own word again once
-/// another without one takes that one's place. The menus stay where they were.
+/// another without one takes that one's place. The name stays where it was.
 #[test]
 fn the_foot_follows_the_sidecars_views() {
     let ctx = desktop_context();
@@ -1019,14 +1019,15 @@ fn the_foot_follows_the_sidecars_views() {
         sidecar("tabled.annotations.toml", tables),
     );
     let last = |nodes: &[(String, egui::Rect)]| {
-        (nodes.iter().find(|(l, _)| l == "Help"))
+        (nodes.iter().find(|(l, _)| l == "overlaid"))
             .map(|(_, r)| *r)
-            .expect("the menus' last")
+            .expect("the name")
     };
     let says = |nodes: &[(String, egui::Rect)], word: &str| nodes.iter().any(|(l, _)| l == word);
     let shown = Capture::open(&ctx, recording.clone(), Some(bare.clone())).unwrap();
     let mut app = app(Some(shown));
-    let nodes = run_until(&mut app, &ctx, SIZE, "drawn", |_| true);
+    (0..2).for_each(|_| drop(quiet(&mut app, &ctx)));
+    let nodes = quiet(&mut app, &ctx);
     let at = last(&nodes);
     assert!(says(&nodes, "persistence") && !says(&nodes, "EN changes"));
     for (dropped, word, not) in [
@@ -1037,7 +1038,8 @@ fn the_foot_follows_the_sidecars_views() {
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
             app.tab.opening.is_none()
         });
-        let nodes = run_until(&mut app, &ctx, SIZE, "drawn", |_| true);
+        (0..2).for_each(|_| drop(quiet(&mut app, &ctx)));
+        let nodes = quiet(&mut app, &ctx);
         assert!(says(&nodes, word) && !says(&nodes, not), "{word}");
         assert_eq!(last(&nodes), at);
     }

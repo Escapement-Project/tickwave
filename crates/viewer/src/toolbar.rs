@@ -1,16 +1,14 @@
-//! The toolbar, the window's row of controls at its head; and the row at its foot: what is under
-//! way, Discard changes…, and Save.
+//! The row at the window's foot: what is under way, Discard changes…, and Save.
 
 use eframe::egui::{self, Align, Context, Layout, Rect, Ui, UiBuilder, vec2};
 
 use crate::capture::{Capture, FOLLOWING, GROWING, QUIET, QUIET_SHORT, Stage};
 use crate::command::{Command, Next};
 use crate::lines::text_width;
-use crate::menus::On;
 use crate::opening::STILL_LOADING;
 use crate::shared::Shared;
 use crate::tab::Tab;
-use crate::{App, keys, lines, look};
+use crate::{keys, lines, look};
 
 const REPAIR: &str = "Repair a copy…";
 const SHAPE_AGAIN: &str = "Shape again";
@@ -41,33 +39,6 @@ enum End<'a> {
     /// A converted capture, as the recording of this name.
     Capture(&'a str),
     Cancel(&'a str),
-}
-
-impl App {
-    /// The toolbar: the menus.
-    pub(crate) fn toolbar(&mut self, ui: &mut Ui, pressed: &mut Vec<Command>) {
-        let frame = egui::Frame::new()
-            .fill(ui.visuals().panel_fill)
-            .inner_margin(egui::Margin::symmetric(12, 9));
-        egui::Panel::top("capture controls")
-            .frame(frame)
-            .show(ui, |ui| {
-                self.asking.mark(ui, 12.0);
-                ui.horizontal_wrapped(|ui| {
-                    let (tab, shared) = (&mut self.tab, &mut self.shared);
-                    let (asked, busy) = (tab.asked(shared), tab.busy(shared));
-                    let on = On {
-                        capture: tab.capture.as_mut(),
-                        recent: &mut shared.recent,
-                        asked,
-                        busy,
-                        opening: tab.opening.is_some(),
-                        at: self.behind.place(),
-                    };
-                    self.menus.show(ui, on, pressed);
-                });
-            });
-    }
 }
 
 impl Tab {

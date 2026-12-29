@@ -22,7 +22,7 @@ fn the_rows_a_shelf_covers_come_over_it_when_asked_for() {
     if !generated("identify-swd.swd.jsonl") {
         return;
     }
-    let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, vec2(1440.0, 700.0));
+    let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, vec2(1440.0, 654.0));
     scene.catalogued();
     scene.quiet();
     assert!(covered(&mut scene).is_none());
@@ -77,7 +77,7 @@ fn an_item_picked_in_the_list_has_its_row_come_over_the_shelf() {
     let (_dir, mut scene) = super::right_click::decoded();
     let decoded = &mut scene.decoding.decode.as_mut().unwrap().1;
     decoded.open(vec!["wire".to_owned()]);
-    scene.panel.shelf = Some(570.0);
+    scene.panel.shelf = Some(616.0);
     scene.shelf.open(Some(List::Decoder("wire".to_owned())));
     scene.whole(vec![]);
     while scene.rows_in_sight().len() < 5 {
@@ -124,7 +124,7 @@ fn an_item_cited_has_its_row_over_the_shelf() {
 fn an_item_clicked_where_the_shelf_opens_has_its_row_over_it() {
     let (dir, _) = super::right_click::decoded();
     let sidecar = dir.path().join("swd.annotations.toml");
-    for (height, moves) in [(420.0, true), (900.0, false)] {
+    for (height, moves) in [(374.0, true), (900.0, false)] {
         let (recording, size) = (fixture("identify-swd.tickwave"), vec2(1440.0, height));
         let mut scene = Scene::open(recording, Some(sidecar.clone()), size);
         scene.state.window = Window::At(377_100_000..377_135_000);

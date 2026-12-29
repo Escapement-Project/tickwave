@@ -184,8 +184,9 @@ fn being_asked_changes_nothing() {
     assert_eq!(files(), on_disk);
 }
 
-/// The toolbar's mark and the details' row say a program has read the viewer, from when one first
-/// has. The mark has its room from the start, so no control moves as it comes.
+/// The eye beside the recording's name and the details' row say a program has read the viewer, from
+/// when one first has. The eye has its room from the start, so no control moves as it comes; pressed,
+/// it says so in a sheet, in place of the one that was open.
 #[test]
 fn the_reader_is_told_that_a_program_read_it() {
     let (_copies, ctx, mut app) = shown(false);
@@ -205,14 +206,16 @@ fn the_reader_is_told_that_a_program_read_it() {
     let place = |nodes: &[(String, egui::Rect)], label: &str| {
         (nodes.iter().find(|(l, _)| l == label)).map(|(_, rect)| *rect)
     };
-    for label in ["File", "View", "identify-swd", "find"] {
+    for label in ["identify-swd", "Forward again", "All details", "find"] {
         assert!(place(&before, label).is_some(), "{label}");
         assert_eq!(place(&before, label), place(&after, label), "{label}");
     }
-    let mark = |nodes: &[(String, egui::Rect)]| {
-        (nodes.iter().find(|(l, _)| l.starts_with(READ))).map(|(_, rect)| rect.size())
-    };
-    assert_eq!(mark(&after).map(|s| s.x), Some(12.0));
+    let (said, eye) = after.iter().find(|(l, _)| l.starts_with(READ)).unwrap();
+    assert_eq!(eye.size(), egui::Vec2::splat(28.0));
+    click(&mut app, &ctx, eye.center());
+    let read = quiet(&mut app, &ctx);
+    assert!(has(&read, "Read by a program") && !has(&read, "All details"));
+    assert_eq!(read.iter().filter(|(l, _)| l == said).count(), 2);
 }
 
 /// Where the viewer can't listen, the details say so and why.
@@ -224,9 +227,9 @@ fn a_viewer_that_cant_listen_says_why() {
     std::fs::write(&file, "").unwrap();
     app.asking.start(&ctx, Places::only(&file)).unwrap();
     until(&mut app, &ctx, "refused", |app| {
-        app.asking.line().starts_with("They can't")
+        app.asking.read().line.starts_with("They can't")
     });
-    assert!(app.asking.line().contains(file.to_str().unwrap()));
+    assert!(app.asking.read().line.contains(file.to_str().unwrap()));
 }
 
 /// A capture not saved is told by the files it came from, with each channel's name as typed, its

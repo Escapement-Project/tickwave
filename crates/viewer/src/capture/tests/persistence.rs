@@ -135,8 +135,7 @@ fn a_view_taken_away_comes_back_by_undo() {
     assert!(!scene.says("EN rises: taken away"));
 }
 
-/// Zoomed in, a view goes back to the window its table gives by the View menu's Fit entry, which
-/// says what it does there.
+/// Zoomed in, a view goes back to the window its table gives by Home.
 #[test]
 fn a_view_fits_what_its_table_gives() {
     let dir = tempfile::tempdir().unwrap();
@@ -144,10 +143,10 @@ fn a_view_fits_what_its_table_gives() {
     scene.catalogued();
     scene.folding.show_table(Some("en".into()));
     folded_whole(&mut scene);
-    scene.view_item("Zoom in");
+    scene.plot_key(egui::Key::ArrowUp);
     let zoomed = scene.folding.folded.as_ref().unwrap().window.clone();
     assert!(zoomed.end - zoomed.start < 6000, "{zoomed:?}");
-    scene.view_item(FIT_AROUND);
+    scene.plot_key(egui::Key::Home);
     scene.until("the window its table gives", |s| {
         (s.folding.folded.as_ref()).is_some_and(|f| f.window == (-2000..4000))
     });
@@ -283,7 +282,7 @@ fn a_sidecar_without_the_shown_table_goes_back_to_the_rows_and_says_so() {
     };
     shown.folding.lays.lay(&edge(Edge::Fall), None);
     folded_whole(&mut shown);
-    shown.view_item("Zoom in");
+    shown.plot_key(egui::Key::ArrowUp);
     let around = folded_whole(&mut shown).window;
     dropped.carry_views(&shown);
     assert_eq!(dropped.failure(), None);
@@ -317,7 +316,7 @@ fn an_svg_has_the_persistence_view_shown() {
     folded_whole(&mut scene);
     let shown = svg(&mut scene);
     assert!(folded(&shown) && !rails(&shown));
-    scene.view_item("Zoom in");
+    scene.plot_key(egui::Key::ArrowUp);
     folded_whole(&mut scene);
     let nearer = svg(&mut scene);
     assert!(folded(&nearer) && nearer != shown);
@@ -351,17 +350,17 @@ fn a_view_set_up_is_saved_and_opens_the_same() {
     scene.folding.lays.lay(&falls, None);
     folded_whole(&mut scene);
     assert_eq!(scene.to_save(), nothing, "only opened");
-    scene.view_item("Zoom in");
+    scene.plot_key(egui::Key::ArrowUp);
     assert_eq!(scene.to_save(), Ok(Saves::Notes));
     scene.folding.show_table(None);
     scene.place_cursors([3_000, 30_000]);
     let stretch = scene.stretch();
     scene.folding.lays.lay(&falls, stretch);
     let part = folded_whole(&mut scene);
-    scene.view_item("Zoom in");
+    scene.plot_key(egui::Key::ArrowUp);
     scene.folding.show_table(Some("EN-falls".into()));
     let zoomed = folded_whole(&mut scene);
-    scene.choose("File", "Save");
+    scene.in_sheet("Save how it opens");
     scene.until("the save", |s| s.to_save() == nothing);
     let said = "Saved tabled.annotations.toml. It keeps your persistence views.";
     assert!(scene.says(said), "{:?}", scene.status_line());
@@ -385,7 +384,7 @@ fn a_view_set_up_is_saved_and_opens_the_same() {
         again.press("Take this view away");
     }
     assert_eq!(again.to_save(), Ok(Saves::Notes));
-    again.choose("File", "Save");
+    again.in_sheet("Save how it opens");
     again.until("the save", |s| s.to_save() == nothing);
     assert_eq!(fs::read_to_string(&sidecar).unwrap(), before);
 }

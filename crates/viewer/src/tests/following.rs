@@ -11,8 +11,8 @@ use escapement_tickwave_format::edit::{Fields, Op};
 
 use escapement_tickwave_viewing::open::Request;
 
+use super::entries::{LEAST, WIDE, drawn as drawn_in, find, sent, tapped};
 use super::handed::{listening, request, takes};
-use super::menus::{LEAST, WIDE, drawn as drawn_in, find, sent, tapped};
 use super::*;
 use crate::capture::{FOLLOWING, GROWING, Offer, QUIET, Saves, UNFINISHED, UNFINISHED_SIDECAR};
 use crate::testing::{HANGS, Node, Recorder, STEP};

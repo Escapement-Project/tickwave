@@ -2,7 +2,7 @@
 
 use egui::{Key, Modifiers};
 
-use super::menus::{WIDE, after, find, focused, tapped};
+use super::entries::{WIDE, after, find, focused, tapped};
 use super::*;
 
 /// Tab comes to the name before the graph beside it, and Enter drops its sheet down.

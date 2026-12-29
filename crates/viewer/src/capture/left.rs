@@ -16,7 +16,7 @@ use super::{Capture, Stage, bundled_hand};
 use crate::carry;
 use crate::left::{Changed, Errors, Leaving, Left, Lists};
 
-pub const AS_SAVED: &str = "Reset the view to how it was saved";
+const AS_SAVED: &str = "Reset the view to how it was saved";
 
 /// What the recording's stored view says of the rows and the stretch, by the recording it is of.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -123,7 +123,7 @@ impl Capture {
         matches!(self.stage, Stage::Recording | Stage::Saved(_))
     }
 
-    /// The words of the View menu's entry that puts the view and the decoders back as they were
+    /// The words of the entry that puts the view and the decoders back as they were
     /// saved, and pressed again, as the reader had them.
     pub fn back_words(&self) -> &'static str {
         match self.before.is_some() && self.unchanged() {

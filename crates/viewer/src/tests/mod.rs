@@ -8,7 +8,8 @@ use escapement_tickwave_egui::shelf::List;
 
 use crate::address::NOT_AN_ADDRESS;
 use crate::capture::{Capture, Offer, Stage};
-use crate::dialog::{Dialog, Wants};
+use crate::dialog::Wants;
+use crate::empty::{HINT, WIDTH as EMPTY_WIDTH};
 use crate::folders::filename;
 use crate::http::is_address;
 use crate::leaving::{
@@ -17,7 +18,6 @@ use crate::leaving::{
 };
 use crate::opening::{Opening, STILL_LOADING, takes_place};
 use crate::pick_list::Set;
-use crate::recent::{EMPTY_WIDTH, HINT};
 use crate::repairing::Repairing;
 use crate::source::{At, Item};
 use crate::tabs::Do;
@@ -87,7 +87,6 @@ fn app(capture: Option<Capture>) -> App {
             std::env::temp_dir().join("tickwave-viewer-tests"),
         ),
         face: KeptFace::load(None),
-        menus: Menus::default(),
         corner: Corner::default(),
         help: Help::default(),
         asking: Asking::default(),
@@ -189,6 +188,28 @@ fn from_menu(app: &mut App, ctx: &Context, menu: &str, entry: &str) {
         .find(|(l, _)| l == entry || l.starts_with(&format!("{entry} ")))
         .unwrap_or_else(|| panic!("{entry} in {nodes:?}"));
     click(app, ctx, at.center());
+}
+
+/// Presses the recording's name, which drops its sheet down or puts it away: where the name stands is
+/// known a frame after the strip beside it.
+fn press_name(app: &mut App, ctx: &Context) {
+    quiet(app, ctx);
+    quiet(app, ctx);
+    let nodes = quiet(app, ctx);
+    let file = app.tab.capture.as_ref().unwrap().name();
+    let name = file.strip_suffix(".tickwave").unwrap_or(&file);
+    // Its tab, over it, can be called the same, and its sheet, right of it, is.
+    let (_, at) = (nodes.iter())
+        .filter(|(l, at)| l == name && at.top() > 40.0)
+        .min_by(|a, b| a.1.left().total_cmp(&b.1.left()))
+        .unwrap_or_else(|| panic!("{name} in {nodes:?}"));
+    click(app, ctx, at.center());
+}
+
+/// Presses `entry` in the sheet that the recording's name drops down.
+fn in_sheet(app: &mut App, ctx: &Context, entry: &str) {
+    press_name(app, ctx);
+    press(app, ctx, entry);
 }
 
 /// Frames until `done`, each with a moment for the workers.
@@ -315,7 +336,7 @@ fn another_opens_beside_and_annotations_ask_first() {
     let fixtures = crate::testing::fixtures();
     let other = fixtures.join("energy.tickwave");
     let (_dir, ctx, mut app) = shown(true);
-    from_menu(&mut app, &ctx, "File", "Open annotations from a file…");
+    in_sheet(&mut app, &ctx, "Open annotations from a file…");
     assert!(matches!(
         app.tab.leaving,
         Some(Leave::Open(Next::Annotations))
@@ -408,7 +429,7 @@ fn a_change_made_while_another_opens_asks_before_it_goes() {
     let (_dir, ctx, mut app) = shown(false);
     opens(&mut app, &ctx);
     add_a_note(&mut app, &ctx);
-    from_menu(&mut app, &ctx, "File", "Open annotations from a file…");
+    in_sheet(&mut app, &ctx, "Open annotations from a file…");
     for _ in 0..100 {
         std::thread::sleep(std::time::Duration::from_millis(2));
         eframe::App::logic(&mut app, &ctx, &mut eframe::Frame::_new_kittest());
@@ -1026,7 +1047,7 @@ fn open_an_address_shows_its_form_and_says_what_isnt_an_address() {
     }
     press(&mut app, &ctx, "Cancel");
     assert!(app.shared.address.is_none());
-    from_menu(&mut app, &ctx, "File", "Open an address…");
+    press(&mut app, &ctx, "Open an address…");
     assert!(app.shared.address.is_some());
 }
 
@@ -1134,16 +1155,6 @@ fn a_new_open_replaces_one_under_way_leaving_no_spool() {
             .any(|(l, _)| l.starts_with("Opening swd-long.tickwave: ") && l.contains(" of ")),
         "{nodes:?}"
     );
-    // What opens another stays ready while it opens.
-    press(&mut app, &ctx, "File");
-    let out = frame(&mut app, &ctx, vec![], false, None);
-    let ready = crate::testing::nodes_of(&out);
-    out.drop_without_applying_deltas();
-    press(&mut app, &ctx, "File");
-    for entry in ["Open…", "Open a folder…", "Open an address…"] {
-        let node = ready.iter().find(|n| n.label.starts_with(entry)).unwrap();
-        assert!(!node.off, "{entry}");
-    }
     let dir = copies(&[("identify-swd.tickwave", "identify-swd.tickwave")]);
     app.tab.open(
         &mut app.shared,
@@ -2016,33 +2027,6 @@ fn the_icon_decodes() {
     assert_eq!(icon.rgba.len(), 128 * 128 * 4);
 }
 
-/// The toolbar's menus keep to one row, in their order and inside the window, and line up.
-#[test]
-fn the_toolbars_menus_keep_to_one_row() {
-    let (_dir, ctx, mut app) = shown(false);
-    for width in [1280.0, 600.0, 420.0] {
-        let size = egui::vec2(width, 800.0);
-        let mut nodes = Vec::new();
-        for _ in 0..3 {
-            nodes = run_until(&mut app, &ctx, size, "a frame", |_| true);
-        }
-        let at = |found: Option<&(String, egui::Rect)>, what: &str| {
-            found
-                .unwrap_or_else(|| panic!("{what} at {width}: {nodes:?}"))
-                .1
-        };
-        let labelled = |label: &str| at(nodes.iter().find(|(l, _)| l == label), label);
-        let menus = ["File", "View", "Help"].map(labelled);
-        for pair in menus.windows(2) {
-            let even = (pair[0].center().y - pair[1].center().y).abs() < 0.5;
-            assert!(even, "a row at {width}: {menus:?}");
-            let order = pair[0].right() <= pair[1].left() + 1.0;
-            assert!(order, "left to right at {width}: {menus:?}");
-        }
-        assert!(menus[2].right() <= width, "{menus:?}");
-    }
-}
-
 /// The mode of a file `File::create` makes in `dir`: what the umask leaves of 0666.
 #[cfg(unix)]
 fn new_file_mode(dir: &Path) -> u32 {
@@ -2066,13 +2050,13 @@ mod carrying;
 mod converting;
 mod corner;
 mod deriving;
+mod entries;
 mod exporting;
 mod following;
 mod foot;
 mod handed;
 mod keys;
 mod left;
-mod menus;
 mod merging;
 mod preferences;
 mod recent;

@@ -69,7 +69,11 @@ pub enum Mark {
     Done,
     /// Settings.
     Sliders,
+    /// How the program itself works.
+    Setup,
     Keyboard,
+    /// It has been read.
+    Eye,
     /// Another recording joined on to this one.
     Join,
     /// To how it was.
@@ -277,6 +281,41 @@ const SLIDERS: &[&[[f32; 2]]] = &[
     &[[8.0, 11.0], [14.0, 11.0]],
 ];
 
+/// The two lids, which meet at the corners.
+const EYE: &[&[[f32; 2]]] = &[
+    &[
+        [1.5, 8.0],
+        [3.125, 6.36],
+        [4.75, 5.19],
+        [6.375, 4.48],
+        [8.0, 4.25],
+        [9.625, 4.48],
+        [11.25, 5.19],
+        [12.875, 6.36],
+        [14.5, 8.0],
+    ],
+    &[
+        [1.5, 8.0],
+        [3.125, 9.64],
+        [4.75, 10.81],
+        [6.375, 11.52],
+        [8.0, 11.75],
+        [9.625, 11.52],
+        [11.25, 10.81],
+        [12.875, 9.64],
+        [14.5, 8.0],
+    ],
+];
+
+const SETUP: &[&[[f32; 2]]] = &[
+    &[[2.0, 4.5], [8.0, 4.5]],
+    &[[11.0, 4.5], [14.0, 4.5]],
+    &[[2.0, 11.5], [5.0, 11.5]],
+    &[[8.0, 11.5], [14.0, 11.5]],
+    &[[9.5, 2.8], [9.5, 6.2]],
+    &[[6.5, 9.8], [6.5, 13.2]],
+];
+
 const KEYBOARD: &[&[[f32; 2]]] = &[
     &[
         [1.8, 4.0],
@@ -381,6 +420,8 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
         Mark::File => FILE,
         Mark::Done => &[&[[3.0, 8.4], [6.4, 12.0], [13.0, 4.4]]],
         Mark::Sliders => SLIDERS,
+        Mark::Setup => SETUP,
+        Mark::Eye => EYE,
         Mark::Keyboard => KEYBOARD,
         Mark::Join => JOIN,
         Mark::Back => BACK,
@@ -406,6 +447,7 @@ pub fn sized(painter: &Painter, (mark, side): (Mark, f32), at: Pos2, ink: Color3
         Mark::More => (&[[3.5, 8.0], [8.0, 8.0], [12.5, 8.0]], 1.3),
         Mark::Lasts => (LASTS, 1.3),
         Mark::Keyboard => (&[[4.6, 6.8], [8.0, 6.8], [11.4, 6.8]], 0.75),
+        Mark::Eye => (&[[8.0, 8.0]], 1.75),
         _ => (&[], 0.0),
     };
     for &dot_at in dots {
