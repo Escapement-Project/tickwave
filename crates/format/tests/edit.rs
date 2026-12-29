@@ -10,8 +10,8 @@ use escapement_tickwave_format::model::Ratio;
 const ID: &str = "blake3:00ff000000000000000000000000000000000000000000000000000000000000";
 
 // A hand-written file in five pieces, split by hand where each table's text starts: the comment
-// and blank lines above a header are that table's. Comments, odd spacing, a quoted header, an
-// unmanaged `values` inline and as a table of its own, and a comment closing the file.
+// and blank lines above a header are that table's. Comments, odd spacing, a quoted header, `values`
+// inline and as a table of its own, and a comment closing the file.
 const HEAD: &str = r#"# The hand-written annotations for rec.tickwave.
 format = "tickwave-annotations/1"
 recording   =   'rec.tickwave'   # checked against the file name
@@ -54,7 +54,7 @@ fn fixture() -> String {
 }
 
 #[test]
-fn read_fields_then_replace_keeps_unmanaged_annotation_content() {
+fn read_fields_then_replace_keeps_how_the_annotation_is_written() {
     let original = fixture();
     let entries = fields(&original).unwrap();
     assert_eq!(
@@ -89,9 +89,10 @@ fn read_fields_then_replace_keeps_unmanaged_annotation_content() {
 const A_FIELDS: &str = r#"{"id": "read-ack-check", "start": "317.858 us", "end": "317.95 us",
     "channels": ["SWCLK", "SWDIO"], "label": "The 12-cycle period", "kind": "period",
     "measure": {"channel": "SWCLK", "what": "rate"}}"#;
-const B_FIELDS: &str =
-    r#"{"id": "first-misread", "ref": "wire_swd/misread/412000", "label": "Misreads at 25 MHz"}"#;
-const C_FIELDS: &str = r#"{"id": "stretch", "start": 500, "kind": "stall"}"#;
+const B_FIELDS: &str = r#"{"id": "first-misread", "ref": "wire_swd/misread/412000",
+    "label": "Misreads at 25 MHz", "values": {"asked": "25 MHz"}}"#;
+const C_FIELDS: &str =
+    r#"{"id": "stretch", "start": 500, "kind": "stall", "values": {"stretched": "3 us"}}"#;
 
 const GENERATED: &str = r#"{"format": "tickwave-annotations/1", "source": "wire_swd", "recording_id": "blake3:00ff000000000000000000000000000000000000000000000000000000000000"}
 {"id": "misread/412000", "kind": "misread", "start": 412000, "end": 412900, "channels": ["SWDIO"]}
@@ -277,12 +278,12 @@ label = "The read's check"   # shown in the inset
 text = "Twelve cycles"
 "#;
     assert_eq!(out, [HEAD, a, B, C, TAIL].concat());
-    // A new kind goes after label, before the unmanaged values; the indented keys keep their
-    // indent.
+    // A new kind goes after label, before the values; the indented keys keep their indent.
     let out = ok(
         &text,
         r#"{"op": "replace", "index": 1, "fields": {"id": "first-misread",
-            "ref": "wire_swd/misread/412000", "label": "Misreads at 25 MHz", "kind": "misread"}}"#,
+            "ref": "wire_swd/misread/412000", "label": "Misreads at 25 MHz", "kind": "misread",
+            "values": {"asked": "25 MHz"}}}"#,
     );
     let b = r#"
 # A name for the decoder's find.
@@ -298,7 +299,7 @@ kind = "misread"
     let out = ok(
         &text,
         r#"{"op": "replace", "index": 2, "fields": {"id": "stretch", "start": 500, "end": 600,
-            "kind": "stall"}}"#,
+            "kind": "stall", "values": {"stretched": "3 us"}}}"#,
     );
     let c = r#"
 [[ annotation ]]
@@ -354,8 +355,8 @@ fn changes_name_the_fields_a_form_changed_and_no_other() {
             &["kind", "end"],
         ),
         (
-            r#"{"id": "a", "ref": "gen/read", "kind": "k"}"#,
-            r#"{"ref": "gen/read"}"#,
+            r#"{"id": "a", "ref": "gen/read", "kind": "k", "values": {"asked": "5 MHz"}}"#,
+            r#"{"ref": "gen/read", "values": {"asked": "5 MHz"}}"#,
             &["channels", "start", "end", "measure"],
         ),
     ] {
@@ -363,8 +364,10 @@ fn changes_name_the_fields_a_form_changed_and_no_other() {
         assert_eq!(given, read(set), "{now}");
         assert_eq!(gone, remove, "{now}");
     }
-    let empty = read(r#"{"channels": []}"#);
+    let empty = read(r#"{"channels": [], "values": {}}"#);
     assert_eq!(empty.changes_from(&read("{}")), Default::default());
+    let gone = read("{}").changes_from(&read(r#"{"values": {"asked": "5 MHz"}}"#));
+    assert_eq!(gone, (Fields::default(), vec!["values".into()]));
 }
 
 /// A file of a later minor version, with a `measure` and keys this one doesn't know, and values
@@ -411,7 +414,7 @@ ref = "wire_swd/misread/412000"
 id = "now"
 label = "old"
 text = ""     # no caption
-measure = { channel = "SWDIO", what = "rate" }
+measure = { what = "rate", channel = "SWDIO" }
 confidence = 0.90
 "#,
             C,
@@ -444,6 +447,39 @@ fn a_measure_written_as_dotted_keys_or_a_table_stays_until_it_changes() {
     assert_eq!(
         ok(&table, &measure("period")),
         format!("{head}label = \"l\"\nmeasure = {{ channel = \"SWCLK\", what = \"period\" }}\n")
+    );
+}
+
+/// A figure that changes leaves the others in the file's order, and one that is new goes after them.
+#[test]
+fn a_notes_figures_are_set_and_taken_out_without_reordering_the_rest() {
+    let head = "format = 'x'\n\n[[annotation]]\nid = \"a\"\n";
+    let line = |values: &str| format!("{head}values = {values}   # as asked\nconfidence = 0.90\n");
+    let was = line(r#"{ read="37.5 MHz", asked = "50 MHz" }"#);
+    let under = format!("{head}\n[annotation.values]\nread = \"37.5 MHz\"\nasked = \"50 MHz\"\n");
+    let change = |text: &str, fields: &str, remove: &str| {
+        let op = r#"{"op": "change", "index": 0, "fields": FIELDS, "remove": REMOVE}"#;
+        ok(
+            text,
+            &op.replace("FIELDS", fields).replace("REMOVE", remove),
+        )
+    };
+    let same = r#"{"values": {"asked": "50 MHz", "read": "37.5 MHz"}}"#;
+    assert_eq!(change(&was, same, "[]"), was);
+    assert_eq!(change(&under, same, "[]"), under);
+    let more = r#"{"values": {"asked": "25 MHz", "bits": "8", "read": "37.5 MHz"}}"#;
+    let now = r#"{ read = "37.5 MHz", asked = "25 MHz", bits = "8" }"#;
+    assert_eq!(change(&was, more, "[]"), line(now));
+    assert_eq!(
+        change(&under, more, "[]"),
+        format!("{head}values = {now}\n")
+    );
+    let none = format!("{head}confidence = 0.90\n");
+    assert_eq!(change(&was, "{}", r#"["values"]"#), none);
+    assert_eq!(change(&under, "{}", r#"["values"]"#), head);
+    assert_eq!(
+        change(&none, r#"{"values": {"asked": "50 MHz"}}"#, "[]"),
+        format!("{head}values = {{ asked = \"50 MHz\" }}\nconfidence = 0.90\n")
     );
 }
 
@@ -496,7 +532,8 @@ fn a_crlf_file_keeps_its_line_ends() {
     );
     let out = ok(
         &text,
-        r#"{"op": "replace", "index": 2, "fields": {"id": "stretch", "start": 500}}"#,
+        r#"{"op": "replace", "index": 2, "fields": {"id": "stretch", "start": 500,
+            "values": {"stretched": "3 us"}}}"#,
     );
     let c = "\n[[ annotation ]]\nid = \"stretch\"\nstart = 500\n\n[annotation.values]\nstretched = \"3 us\"\n";
     assert_eq!(out, crlf(&[HEAD, A, B, c, TAIL].concat()));
@@ -632,8 +669,8 @@ fn an_edit_that_is_not_one_is_refused() {
     for (op, wanted) in [
         (r#"{"op": "sort"}"#, "the edit: unknown variant `sort`"),
         (
-            r#"{"op": "insert", "index": 0, "fields": {"values": {}}}"#,
-            "the edit: unknown field `values`",
+            r#"{"op": "insert", "index": 0, "fields": {"confidence": 1}}"#,
+            "the edit: unknown field `confidence`",
         ),
         (
             r#"{"op": "insert", "index": 0, "fields": {"start": 1.5}}"#,
@@ -644,8 +681,8 @@ fn an_edit_that_is_not_one_is_refused() {
             "the edit: unknown field `to`",
         ),
         (
-            r#"{"op": "change", "index": 0, "fields": {}, "remove": ["values"]}"#,
-            "the editor doesn't manage `values`",
+            r#"{"op": "change", "index": 0, "fields": {}, "remove": ["confidence"]}"#,
+            "the editor doesn't manage `confidence`",
         ),
     ] {
         let message = refused(&text, op);

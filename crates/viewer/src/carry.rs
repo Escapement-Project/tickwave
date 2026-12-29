@@ -374,6 +374,7 @@ pub fn carry(notes: &[Note], tables: &[Analysis], saved: &Saved) -> Carried {
             text: f.text.clone(),
             paint: f.paint.clone(),
             measure,
+            values: f.values.clone(),
             target: None,
         });
     }

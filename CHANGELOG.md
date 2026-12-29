@@ -667,6 +667,9 @@ and `DecodeState::frame_item` for its entries, and `Asks::measure` and `Asks::wr
 `DecodeState::expected` has the errors the reader expects, `DecodeState::expect` sets them, and the menu's
 `ItemMenu::error` is the one to add on an error.
 
+For Rust hosts, `edit::Fields` has a note's `values`, so an edit sets and removes the figures a note
+states. `Op::Replace` takes them out where it isn't given them, as it does any other field.
+
 In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
 value wraps inside the shelf.
 
