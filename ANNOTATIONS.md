@@ -198,7 +198,7 @@ and neither is a kind of an analysis the file doesn't have. Each list holds at m
 
 A decoder that is hidden still decodes: its items are listed and searched, its errors count, and a
 decoder that reads it goes on. A view gives it no row until the reader asks for that, and the lines it
-reads stand as if it weren't there. `hidden_decoders` holds at most 64, and an id of an analysis the file
+reads keep theirs. `hidden_decoders` holds at most 64, and an id of an analysis the file
 doesn't have isn't a problem, since a page can show the recording with decoders of its own.
 
 ## Overlays
