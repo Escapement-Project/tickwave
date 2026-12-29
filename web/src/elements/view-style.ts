@@ -1,6 +1,6 @@
 // The stylesheets of <tickwave-view>: its own rules, with those of the parts it is made of.
 
-import { printCss, readingCss, SCALE_CSS } from "./base.ts";
+import { readingCss, SCALE_CSS } from "./base.ts";
 import { UNDER_CSS } from "./card-shelf.ts";
 import { CAPTURE_CSS } from "./capture.ts";
 import { CORNER_CSS } from "./corner.ts";
@@ -72,8 +72,15 @@ canvas { display: block; }
   font-size: 13px; opacity: 0; transition: opacity .15s; }
 .hint.shown { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .hint { transition: none; } }
-${printCss(".stage", ".plot")}
-@media print { .hint, .kept-axis, .kept-rows > div, .further { display: none; } .plot:focus-visible { outline: none; } .scroll.capped { overflow: visible; max-height: none !important; } }
+/* What a print has in place of all of it (view.ts's #toPaper), whole on one sheet. */
+.paper { display: none; }
+@media print {
+  :host { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .summary .actions { display: none; }
+  .viewer:has(> .paper) { background: none; }
+  .viewer:has(> .paper) > :not(.paper) { display: none; }
+  .paper { display: block; width: 100%; height: auto; max-height: 90vh; object-fit: contain; object-position: left top; break-inside: avoid; }
+}
 ${readingCss(".reading")}
 .reading { z-index: 3; }
 ${ROWS_CSS}.reading .more { color: var(--ink-2, GrayText); }

@@ -5,7 +5,7 @@
 
 import { agentsIn, around, citesItem, indexAnnotations, noteText, ofKind, without, type Annotation, type Measure, type MeasureKind, type Resolved, type StoredView } from "../annotations.ts";
 import { parseChannels, parseWindow, unreadWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
-import { reducedMotion } from "../face.ts";
+import { onPaper, reducedMotion } from "../face.ts";
 import { viewCame } from "../host.ts";
 import { stretch, type Linked } from "../link.ts";
 import { fileNameOf } from "../names.ts";
@@ -99,6 +99,10 @@ const KEYS_SAID = "← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, 
 const STEPS_DUE = 8;
 /** The most edges a figure is read from as the ends of the note being written move. */
 const WHILE_WRITING = 200_000;
+
+/** How wide a view is laid out for a sheet of paper at most, CSS pixels: its words are about 7 pt then on
+ * a sheet that stands. */
+const PAPER_PX = 1000;
 
 /** How wide a pair of edges is to be drawn for its length to be seen, CSS pixels. */
 const PAIR_PX = 24;
@@ -699,6 +703,8 @@ export class TickwaveView extends TickwaveElement {
     addEventListener("scroll", this.#label.onScroll, { capture: true, passive: true });
     addEventListener("scroll", this.#onScrolled, { capture: true, passive: true });
     addEventListener("keydown", this.#onPageKey);
+    addEventListener("beforeprint", this.#toPaper);
+    addEventListener("afterprint", this.#offPaper);
   }
 
   override disconnectedCallback(): void {
@@ -710,6 +716,9 @@ export class TickwaveView extends TickwaveElement {
     removeEventListener("scroll", this.#label.onScroll, { capture: true });
     removeEventListener("scroll", this.#onScrolled, { capture: true });
     removeEventListener("keydown", this.#onPageKey);
+    removeEventListener("beforeprint", this.#toPaper);
+    removeEventListener("afterprint", this.#offPaper);
+    this.#offPaper();
     this.#files.close(false);
     this.#closeForm();
     this.#tools?.keys.shut();
@@ -979,9 +988,39 @@ export class TickwaveView extends TickwaveElement {
 
   /** The canvas takes the new face in the frame the page's colours change, not the next. */
   protected override faceTurned(): void {
+    // The screen's turns back as the print is over. A page may have its light colours on paper alone.
+    if (this.#paper) return onPaper() ? this.#toPaper() : undefined;
     super.faceTurned();
     this.#plot.drawNow();
   }
+
+  /** What a print has in place of the view: its plot alone, laid out for the width of a sheet. */
+  #paper: HTMLCanvasElement | null = null;
+
+  #toPaper = (): void => {
+    if (!this.#loaded || !this.palette || this.#viewer.hidden) return;
+    const width = Math.min(PAPER_PX, this.#size.width);
+    const sheet = this.byDay((palette) => {
+      if (this.#persistence.id !== null) return this.#persistence.picture([this.palette!.page]);
+      const sheet = this.#plot.sheet(width, this.#rows.list(width, width)!, palette, [palette.page]);
+      this.#rows.list(this.#size.width, this.#viewer.clientWidth);
+      return sheet;
+    });
+    if (!sheet) return;
+    if (this.#paper) return void this.#paper.getContext("2d")!.drawImage(sheet, 0, 0);
+    sheet.className = "paper";
+    this.#viewer.append((this.#paper = sheet));
+  };
+
+  #offPaper = (): void => {
+    if (!this.#paper) return;
+    this.#paper.remove();
+    this.#paper = null;
+    if (!this.isConnected) return;
+    // What asked for a layout meanwhile had none, such as a font the paper brought, or the window's size.
+    this.#sized();
+    this.#layout(true);
+  };
 
   /** The recording shown, while it is the one the attributes name. A recording just set is taken up in a
    * microtask, and by a closed view once it opens: until then the last one is loaded. */
@@ -1596,6 +1635,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   #sized(): void {
+    if (this.#paper) return;
     this.#label.forget();
     this.#onScrolled();
     const width = this.#plotBox.clientWidth;
@@ -1647,7 +1687,8 @@ export class TickwaveView extends TickwaveElement {
   }
 
   #layout(force: boolean): void {
-    if (!this.#loaded || !this.palette || this.#size.width <= 0) return;
+    // Paper has a size and a ratio of its own, which the plot has no data at hand for.
+    if (!this.#loaded || !this.palette || this.#size.width <= 0 || this.#paper) return;
     if (!force && this.#plot.layout) {
       this.rowsDrawn(this.#plot.layout);
       return;
