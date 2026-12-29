@@ -40,6 +40,7 @@ mod navigation;
 mod opening;
 mod pick_list;
 mod picture;
+mod preferences;
 mod question;
 mod read;
 mod recent;
@@ -155,6 +156,8 @@ struct App {
     reopened: Reopened,
     /// What the window goes by.
     title: String,
+    /// How large text and controls were as last looked at.
+    text: f32,
     #[cfg(feature = "figures")]
     figures: Option<figures::Figures>,
 }
@@ -183,10 +186,11 @@ impl App {
         let beside = |name| path.as_ref().map(|p| p.with_file_name(name));
         let left = Memory::new(beside(LEFT_OFF));
         let reopened = Reopened::new(beside(TABS));
+        ctx.set_zoom_factor(settings.text());
         let mut app = Self {
             tab: Box::default(),
             behind: Behind::default(),
-            shared: Shared::new(settings, recent, left, spool::folder()),
+            shared: Shared::new((settings, path.clone()), recent, left, spool::folder()),
             face: KeptFace::load(path),
             menus: Menus::default(),
             help: Help::default(),
@@ -194,6 +198,7 @@ impl App {
             handed: Handed::default(),
             reopened,
             title: TITLE.into(),
+            text: ctx.zoom_factor(),
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
         };
@@ -265,6 +270,41 @@ impl App {
         }
     }
 
+    /// The window over the recording, and what the reader sets there.
+    fn over(&mut self, ctx: &Context) {
+        let was = self.shared.settings.clone();
+        let shown = self.tab.capture.as_ref();
+        let shown = shown.filter(|_| self.help.page() == Some(Page::Settings));
+        let mut on = preferences::On {
+            held: shown.and_then(|c| c.held(preferences::BARS)),
+            settings: &mut self.shared.settings,
+            face: &mut self.face,
+        };
+        self.help.show(ctx, &mut on);
+        if self.shared.settings == was {
+            return;
+        }
+        if self.shared.settings.text_percent != was.text_percent {
+            ctx.set_zoom_factor(self.shared.settings.text());
+        }
+        if let Some(problem) = self.shared.keep_settings() {
+            self.tab.error = Some(problem);
+        }
+        ctx.request_repaint();
+    }
+
+    /// Keeps how large text and controls are, where a key has changed it.
+    fn sized(&mut self, ctx: &Context) {
+        let now = ctx.zoom_factor();
+        if std::mem::replace(&mut self.text, now) == now || now == self.shared.settings.text() {
+            return;
+        }
+        self.shared.settings.text_percent = (now * 100.0).round() as u32;
+        if let Some(problem) = self.shared.keep_settings() {
+            self.tab.error = Some(problem);
+        }
+    }
+
     /// What files dropped on the window ask for, and the window's own keys.
     fn dropped_or_keyed(&mut self, ctx: &Context) -> Vec<Command> {
         let mut asked = Vec::new();
@@ -289,6 +329,7 @@ impl App {
             (keys::SAVE, Command::Save(None)),
             (keys::NEW, Command::NewWindow),
             (keys::EVERY, Command::Help(Page::Keys)),
+            (keys::SETTINGS, Command::Help(Page::Settings)),
         ];
         let tabs = tabs::keyed(ctx, self.behind.place(), self.behind.count());
         asked.extend(tabs.into_iter().map(Command::Tab));
@@ -322,6 +363,7 @@ impl eframe::App for App {
         self.asking.answer(&self.behind, &self.tab);
         self.take_handed(ctx, frame);
         self.face.wear(ctx);
+        self.sized(ctx);
         let loaded = self.shared.poll_module();
         if let Some(problem) = self.shared.poll_served() {
             self.tab.error = Some(problem);
@@ -368,6 +410,9 @@ impl eframe::App for App {
             .id_salt(self.tab.id)
             .max_rect(ui.available_rect_before_wrap());
         let ui = &mut ui.new_child(under);
+        if let Some(capture) = &mut self.tab.capture {
+            capture.heed(&self.shared.settings);
+        }
         self.toolbar(ui, &mut pressed);
         let (tab, shared) = (&mut self.tab, &mut self.shared);
         if let Some(capture) = &mut tab.capture {
@@ -394,7 +439,7 @@ impl eframe::App for App {
         self.ask_over_all(&ctx, theme);
         self.let_go();
         self.open_asked(&ctx);
-        self.help.show(&ctx);
+        self.over(&ctx);
         desktop::focus_ring(&ctx);
         #[cfg(feature = "figures")]
         if let Some(figures) = &mut self.figures {

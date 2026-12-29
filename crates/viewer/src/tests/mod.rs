@@ -82,7 +82,7 @@ fn app(capture: Option<Capture>) -> App {
         }),
         behind: Behind::default(),
         shared: Shared::new(
-            Settings::default(),
+            (Settings::default(), None),
             Recent::default(),
             Memory::default(),
             std::env::temp_dir().join("tickwave-viewer-tests"),
@@ -94,6 +94,7 @@ fn app(capture: Option<Capture>) -> App {
         handed: Handed::default(),
         reopened: Reopened::default(),
         title: String::new(),
+        text: 1.0,
         #[cfg(feature = "figures")]
         figures: None,
     }
@@ -2111,6 +2112,7 @@ mod keys;
 mod left;
 mod menus;
 mod merging;
+mod preferences;
 mod recent;
 mod saving;
 mod setup;

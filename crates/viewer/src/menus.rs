@@ -1,10 +1,7 @@
 //! File, View and Help, at the start of the toolbar's row.
 
 use eframe::egui::containers::menu::{SubMenu, SubMenuButton};
-use eframe::egui::{
-    self, Button, Checkbox, Context, Frame, Id, Key, OpenUrl, Popup, RadioButton, Response, Ui,
-};
-use escapement_tickwave_desktop::{FaceChoice, KeptFace};
+use eframe::egui::{self, Button, Checkbox, Context, Frame, Id, Key, OpenUrl, Popup, Response, Ui};
 use escapement_tickwave_egui::keys::Press;
 
 use crate::annotation_edit::Elsewhere;
@@ -36,7 +33,6 @@ const OPENING: &str = "Something is still opening";
 /// What the menus act on, and why some of it can't be done now.
 pub struct On<'a> {
     pub capture: Option<&'a mut Capture>,
-    pub face: &'a mut KeptFace,
     pub recent: &'a mut Recent,
     /// Why nothing can be asked now, where a dialog waits for its answer.
     pub asked: Option<&'static str>,
@@ -109,7 +105,7 @@ impl Menus {
                             }
                             self.recent = file(ui, &mut on, button.id, pressed);
                         }
-                        1 => view(ui, &mut on),
+                        1 => view(ui, &mut on, pressed),
                         _ => help(ui, pressed),
                     });
             });
@@ -311,7 +307,7 @@ fn recent(
     Some(button.id)
 }
 
-fn view(ui: &mut Ui, on: &mut On<'_>) {
+fn view(ui: &mut Ui, on: &mut On<'_>, pressed: &mut Vec<Command>) {
     let nothing = on.capture.is_none().then_some(NOTHING_OPEN);
     let entries = on.capture.as_ref().map_or(VIEW, |c| c.view_entries());
     // Each does what its key does on the focused plot, which the graph takes as it draws.
@@ -329,14 +325,6 @@ fn view(ui: &mut Ui, on: &mut On<'_>) {
         capture.go_back(ui.ctx());
     }
     ui.separator();
-    let mut fitted = on.capture.as_ref().is_some_and(|c| c.fitted());
-    let item = Checkbox::new(&mut fitted, "Keep analog scales fitted to the window");
-    if told(ui, item, None, nothing)
-        && let Some(capture) = &mut on.capture
-    {
-        capture.keep_fitted(fitted);
-    }
-    ui.separator();
     for tab in Tab::ALL {
         let mut open = on.capture.as_ref().is_some_and(|c| c.tab() == Some(tab));
         let item = Checkbox::new(&mut open, tab.words());
@@ -347,16 +335,8 @@ fn view(ui: &mut Ui, on: &mut On<'_>) {
         }
     }
     ui.separator();
-    let worn = on.face.choice();
-    for (choice, words) in FaceChoice::ALL {
-        // Among the menu's other entries "Desktop" alone wouldn't say what it is.
-        let words = match choice {
-            FaceChoice::Desktop => "Day or night as the desktop",
-            _ => words,
-        };
-        if told(ui, RadioButton::new(choice == worn, words), None, None) {
-            on.face.choose(choice);
-        }
+    if entry(ui, "Settings…", Some(keys::SETTINGS), None, None) {
+        pressed.push(Command::Help(Page::Settings));
     }
 }
 

@@ -87,7 +87,7 @@ impl Tab {
                     address: true,
                     ..Opens::of(&source)
                 };
-                let left = shared.left.file().map(Path::to_path_buf);
+                let left = shared.left_off();
                 let spools = shared.spools.clone();
                 self.begin(shared, ctx, what, move |ctx, _, _| {
                     let hand = sidecar_at(&sidecar, &options);
@@ -124,7 +124,7 @@ impl Tab {
         (source, hand): (Source, Option<Hand>),
         target: OpenAt,
     ) {
-        let left = shared.left.file().map(Path::to_path_buf);
+        let left = shared.left_off();
         let spools = shared.spools.clone();
         self.begin(shared, ctx, what, move |ctx, _, _| {
             open_at(ctx, source, hand, left, target, &spools)
@@ -149,7 +149,7 @@ impl Tab {
             over: self.capture.is_some() && sidecar.is_some(),
             ..Opens::default()
         };
-        let left = shared.left.file().map(Path::to_path_buf);
+        let left = shared.left_off();
         self.begin(shared, ctx, what, move |ctx, stop, received| {
             let mut heard = |got, of| {
                 received.hear(got, of);
@@ -433,7 +433,7 @@ impl Tab {
     /// Shows `opened` in the shown capture's place: `over` where it is the same one, with another
     /// sidecar.
     pub fn place(&mut self, shared: &mut Shared, mut opened: Capture, over: bool) {
-        opened.keep_fitted(shared.settings.keep_values_fitted);
+        opened.heed(&shared.settings);
         // Another capture starts at the rows, as it opens; the same with another sidecar keeps the
         // table where it still has it, and what is open.
         if let Some(shown) = self.capture.as_ref().filter(|_| over) {

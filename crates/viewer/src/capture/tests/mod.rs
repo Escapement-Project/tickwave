@@ -28,7 +28,6 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use escapement_tickwave_desktop::KeptFace;
 use escapement_tickwave_egui::shelf::List;
 use escapement_tickwave_import::sidecar;
 
@@ -102,7 +101,6 @@ fn window(
     ui.horizontal_wrapped(|ui| {
         let on = On {
             capture: Some(&mut *capture),
-            face: &mut KeptFace::load(None),
             recent: &mut crate::recent::Recent::default(),
             asked: None,
             busy: None,

@@ -170,7 +170,7 @@ impl Tab {
         let Some(shaped) = self.capture.take() else {
             return;
         };
-        saved.keep_fitted(shared.settings.keep_values_fitted);
+        saved.heed(&shared.settings);
         saved.carry_view(&shaped);
         saved.stage = Stage::Saved(Saved {
             again: Box::new(shaped),

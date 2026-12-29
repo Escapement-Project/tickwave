@@ -629,6 +629,12 @@ notes.
 In the native viewer, Add an export's folder… is now Add a Logic 2 export to this one…, and other
 entries of its menus say more of what they do too.
 
+The native viewer has settings: press Ctrl+, or choose Settings… in its View menu. The wheel zooms or
+scrolls the rows, and decoded values are in hex, decimal or binary. You choose how much memory decoded items
+may take, how large text and controls are, and whether a recording opens as you left it. Whether analog rows
+always fit the window, and day or night, are there too, and have gone from the View menu. The size you give
+text with Ctrl++ and Ctrl+− stays from one start to the next.
+
 For hosts of the egui renderer, `Decode::write_values` has values written in hex, decimal or binary where
 their decoder doesn't say how. `Decode::list_at_most` changes how much of a long list stays decoded, and
 `Decode::list_keeps` says how much that is. `Graph::wheel` takes a `Wheel` in place of

@@ -62,7 +62,6 @@ impl App {
                     let (asked, busy) = (tab.asked(shared), tab.busy(shared));
                     let on = On {
                         capture: tab.capture.as_mut(),
-                        face: &mut self.face,
                         recent: &mut shared.recent,
                         asked,
                         busy,
@@ -74,13 +73,6 @@ impl App {
                         return;
                     };
                     capture.controls(ui);
-                    let fitted = capture.fitted();
-                    if fitted != shared.settings.keep_values_fitted {
-                        shared.settings.keep_values_fitted = fitted;
-                        if let Some(problem) = shared.keep_settings() {
-                            tab.error = Some(problem);
-                        }
-                    }
                 });
             });
     }

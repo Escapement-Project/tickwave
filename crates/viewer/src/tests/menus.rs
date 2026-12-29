@@ -161,12 +161,9 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Zoom in ↑",
         "Zoom out ↓",
         "Reset the view to how it was saved",
-        "Keep analog scales fitted to the window",
         "Channels",
         "Recording",
-        "Day or night as the desktop",
-        "Day",
-        "Night",
+        "Settings… Ctrl+,",
     ];
     let help = ["Keys F1", "The documentation", "About tickwave"];
     let mut recording = recording;
@@ -174,7 +171,7 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
     noted(&mut recording, &ctx);
     // How many of File's and of View's are off. Open recent is, but for the capture, which was dropped.
     let of = [
-        (app(None), [11, 7], "nothing"),
+        (app(None), [11, 6], "nothing"),
         (recording, [4, 1], "a recording"),
         (shaped, [5, 1], "a capture"),
         (merge, [7, 1], "a merge"),
@@ -302,10 +299,13 @@ fn the_pointer_goes_from_one_menu_to_the_next() {
     let [file, view] = ["File", "View"].map(|m| find(&shut, m).rect.center());
     let mut then = |events| after(&mut app, &ctx, WIDE, events);
     let nodes = then(vec![vec![Event::PointerMoved(view)]]);
-    assert!(!labels(&nodes).contains(&"Night"), "none open to go from");
+    assert!(
+        !labels(&nodes).contains(&"Zoom in ↑"),
+        "none open to go from"
+    );
     find(&then(crate::testing::click(file)), "Open a folder…");
     let nodes = then(vec![vec![Event::PointerMoved(view)]]);
-    find(&nodes, "Night");
+    find(&nodes, "Zoom in ↑");
     assert!(!labels(&nodes).contains(&"Open a folder…"), "File is shut");
     find(&then(vec![alt(Key::F)]), "Open a folder…");
 }

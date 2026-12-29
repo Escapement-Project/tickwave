@@ -195,7 +195,7 @@ If you know the Open page, this is where its controls are:
 | On the Open page | In the app |
 |---|---|
 | + Row, for a decoder | Decoders |
-| the last button beside the strip | View, which has the zoom too |
+| the last button beside the strip | View, which has the zoom too, and the [settings](#settings) |
 | Save a picture of this window, under the recording's name | File. A PNG has the rows that the window shows, so make the window taller for more. Name it `.svg` for an SVG, which has them all |
 | Export as VCD or sigrok…, under the recording's name | File, then Export as VCD or sigrok… |
 | + Row, for a hidden channel | Channels |
@@ -204,7 +204,7 @@ If you know the Open page, this is where its controls are:
 | the persistence views' entry at the foot | Persistence, at the end of the toolbar. It's only there if the recording comes with one |
 | Take names and decoders from a recording…, under the capture's name | File, then Take names and decoders from a recording… |
 | Save, and Shape again under the recording's name | the right end of the bottom row |
-| the day and night switch | View. It follows your desktop until you choose Day or Night |
+| the day and night switch | the [settings](#settings). It follows your desktop until you choose Day or Night |
 
 [The keys](viewer.md#keys) are the same, except that Decoders has no tabs to go through, and that End
 follows a recording that's being written. Home and End also work if you haven't clicked in the plot. Press F1, and the app lists every key it has. Alt+F, Alt+V and Alt+H open the menus.
@@ -233,6 +233,25 @@ Channels.
   address opens on the Open page. For a file, you need the `tickwave` command, beside the app or on your
   `PATH`. Your recording doesn't leave the computer, and the page can read it until you close the app.
 
+## Settings
+
+Press Ctrl+, or choose Settings… in the View menu. What you change there takes effect as you press it, in
+every tab, and it's still so the next time you start the app.
+
+| Setting | What you can choose |
+|---|---|
+| The wheel | whether it zooms in time over the rows, or scrolls them. If it scrolls them, hold Ctrl to zoom |
+| Decoded values | hex, decimal or binary. An error keeps the words its decoder has for it, and a count or a length is always decimal |
+| Analog rows | whether each has its whole scale at first, or always fits what's in view. If it always fits, you can't move its scale by hand |
+| Memory for decoded items | how much of a long list stays decoded |
+| Day and night | it follows your desktop until you choose one |
+| Size of text and controls | from 85 % to 150 %. Ctrl++ and Ctrl+− change it too, and Ctrl+0 puts it back |
+| Open a recording where I left it | turn it off, and a recording opens as it was saved. The decoders you've added and not saved are there all the same |
+
+A list with more in it than the memory holds keeps what's around the part on the screen. If you go far
+from there, you wait a moment while the rest is decoded. The drawing under the slider shows which part of
+the list stays decoded, and the line under that says how much of it.
+
 ## What the page doesn't have
 
 - **Hide a channel.** Untick it in Channels, or [right-click it](#right-clicking). A line over the
@@ -241,9 +260,6 @@ Channels.
 - **See where you are.** If the recording has an analog channel, all of it is drawn small under the
   rows, with the part you're looking at marked. Drag along it to move, or drag an end of the mark to
   zoom.
-- **Keep the scales fitted.** With Keep analog scales fitted to the window, in the View menu, an analog
-  row always fits what's in view, so you can't move its scale by hand. It stays on for the next
-  recording, until you turn it off.
 - **Search the notes.** Press notes at the foot for a list of them all. Type part of a label or an id, or
   choose a kind, and click a note to go to it. If any couldn't be shown, it says which and why, and
   Edit one… opens them all the same.
@@ -347,8 +363,8 @@ an eye stays on the toolbar until you close the app.
 | macOS | `~/Library/Application Support/tickwave` | `~/Library/Caches/tickwave` |
 | Windows | `%APPDATA%\tickwave` | `%LOCALAPPDATA%\tickwave` |
 
-Your settings have the list of what you opened last, the tabs you have open, and how you left the last
-hundred recordings. Clear the list, at the end of Open recent, empties the first and the last. The last has
+Your settings are what you chose [there](#settings), the list of what you opened last, the tabs you have
+open, and how you left the last hundred recordings. Clear the list, at the end of Open recent, empties the first and the last. The last has
 no file names in it. The app knows a recording by what's in it, so a copy opens as you left the first one.
 
 The temporary files are a capture's recording until you save it, what the app unzipped, a recording from a

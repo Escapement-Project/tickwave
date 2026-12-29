@@ -476,7 +476,7 @@ fn the_details_figures_are_in_figures() {
     }
 }
 
-/// View → Keep analog scales fitted to the window fits every trace to the values in view and keeps it so: Fit the
+/// The setting that keeps analog rows fitted fits every trace to the values in view, and keeps it so: Fit the
 /// whole capture and Home show the whole capture and leave the traces fitted, and the wheel
 /// over a scale scrolls the rows, as over a lane's name. Turned off, each trace stays fitted
 /// until the reader moves it, and the wheel over a scale zooms its values again.
@@ -490,8 +490,11 @@ fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
         high: 3.30,
     };
     let fitted = |capture: &Capture| capture.rows.traces.iter().all(|t| t.y == Y::Fit);
-    capture.view_item("Keep analog scales fitted to the window");
-    assert!(capture.fitted());
+    let mut settings = Settings {
+        keep_values_fitted: true,
+        ..Settings::default()
+    };
+    capture.heed(&settings);
     assert!(fitted(&capture), "{:?}", capture.rows.traces);
     capture.view_item("Fit the whole capture");
     assert_eq!(capture.state.window, ViewState::default().window);
@@ -510,8 +513,8 @@ fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
         "{scale:?} to {scrolled:?}"
     );
     assert!(fitted(&capture), "the wheel over a scale");
-    capture.view_item("Keep analog scales fitted to the window");
-    assert!(!capture.fitted());
+    settings.keep_values_fitted = false;
+    capture.heed(&settings);
     assert!(fitted(&capture), "turned off");
     let on_scale = egui::pos2(scrolled.center().x, scrolled.top() + 20.0);
     let still = settle(&mut capture, wheel(on_scale, egui::vec2(0.0, -20.0)));

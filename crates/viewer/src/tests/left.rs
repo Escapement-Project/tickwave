@@ -14,7 +14,8 @@ use escapement_tickwave_egui::Y;
 const ENERGY: &str = "blake3:d9a38a24d16a4cdb984ed2a901f89973b02a8c44d80cf3a5deed33b489148326";
 
 /// identify-swd.tickwave's.
-const SWD: &str = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
+pub(super) const SWD: &str =
+    "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
 
 /// An app with nothing open, which keeps where the reader left off in `dir`.
 fn keeping(dir: &Path) -> App {
@@ -25,7 +26,10 @@ fn keeping(dir: &Path) -> App {
 
 /// `path` open in a window of its own, at `target`.
 fn opened(ctx: &Context, dir: &Path, path: &Path, target: OpenAt) -> App {
-    let mut app = keeping(dir);
+    open_in(keeping(dir), ctx, path, target)
+}
+
+fn open_in(mut app: App, ctx: &Context, path: &Path, target: OpenAt) -> App {
     app.tab
         .open(&mut app.shared, ctx, path.to_owned(), None, target);
     landed(&mut app, ctx);
@@ -267,7 +271,7 @@ fn swd(dir: &Path) -> PathBuf {
 }
 
 /// The decoder `named` added in the dialog as it offers it, and in the document.
-fn add_decoder(app: &mut App, ctx: &Context, named: &str) {
+pub(super) fn add_decoder(app: &mut App, ctx: &Context, named: &str) {
     let before = capture(app).decoders().0.len();
     from_menu(app, ctx, "+ Row", "Decoder…");
     let t = std::time::Instant::now();
@@ -359,6 +363,28 @@ fn a_decoder_added_is_kept_without_asking() {
     assert!(!capture(&mut app).editing_changed());
 }
 
+/// Where the reader doesn't have a recording open where they left it, it opens as it was saved, with
+/// the decoders they added and haven't saved.
+#[test]
+fn opened_as_it_was_saved_it_has_the_decoders_that_arent() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let path = swd(dir.path());
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    add_decoder(&mut app, &ctx, "SWD, SWCLK SWDIO");
+    capture(&mut app).set_window(500..900);
+    drop(app);
+    for (as_left, window) in [(false, None), (true, Some(500..900))] {
+        let mut app = keeping(dir.path());
+        app.shared.settings.open_as_left = as_left;
+        let mut app = open_in(app, &ctx, &path, OpenAt::default());
+        assert_eq!(capture(&mut app).decoders().0, names(&["swd"]));
+        assert_eq!(capture(&mut app).window(), window);
+        // As it was, for the next.
+        capture(&mut app).set_window(500..900);
+    }
+}
+
 /// A recording left with its notes open opens with them open, and has them read.
 #[test]
 fn a_recording_opens_on_the_list_it_was_left_with() {
@@ -433,6 +459,13 @@ fn errors_expected_are_kept_for_the_recording() {
     drop(app);
 
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    open_list(&mut app, List::Errors);
+    says(&mut app, expected);
+    drop(app);
+
+    let mut app = keeping(dir.path());
+    app.shared.settings.open_as_left = false;
+    let mut app = open_in(app, &ctx, &path, OpenAt::default());
     open_list(&mut app, List::Errors);
     says(&mut app, expected);
     // Nothing differs from how it was saved but what is expected, which is kept alone too.

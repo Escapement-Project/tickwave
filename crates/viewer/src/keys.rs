@@ -7,7 +7,7 @@ use escapement_tickwave_egui::keys::{Keys, Press, Table};
 
 /// Whatever has the focus.
 pub const ANYWHERE: Place = Place("Anywhere");
-pub const HELP: Place = Place("The Keys and About windows");
+pub const HELP: Place = Place("The Keys, About and Settings windows");
 /// The row of the recordings open.
 pub const TABS: Place = Place("The tabs over the recording");
 /// The strip that opens the panel.
@@ -38,6 +38,7 @@ pub const PICK_TAB: [Press; 9] = [
     Press::Command(Key::Num9),
 ];
 pub const CLOSE: Press = Press::Command(Key::Q);
+pub const SETTINGS: Press = Press::Command(Key::Comma);
 /// The Keys window's.
 pub const EVERY: Press = Press::Key(Key::F1);
 /// Taken after the views have had their pick: a plot, a scale or a list with the focus has its own.
@@ -98,6 +99,11 @@ pub static APP: Table = Table(&[
         place: ANYWHERE,
         presses: &[CLOSE],
         does: "close the window",
+    },
+    Keys {
+        place: ANYWHERE,
+        presses: &[SETTINGS],
+        does: "open the settings, or close them",
     },
     Keys {
         place: ANYWHERE,

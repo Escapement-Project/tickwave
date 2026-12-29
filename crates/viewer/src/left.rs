@@ -161,6 +161,30 @@ fn read(recording: &Value) -> Option<Left> {
     )
 }
 
+/// The file, for a recording that opens on a worker, and how much it takes from there.
+#[derive(Clone)]
+pub struct From {
+    pub file: PathBuf,
+    /// All of how it was left. Else what the reader has set up and hasn't saved: the decoders, and the
+    /// errors they expect.
+    pub whole: bool,
+}
+
+impl From {
+    /// How recording `id` opens.
+    pub fn open(&self, id: &str) -> Option<Left> {
+        let left = open(&self.file, id)?;
+        Some(match self.whole {
+            true => left,
+            false => Left {
+                decoders: left.decoders,
+                expected: left.expected,
+                ..Left::default()
+            },
+        })
+    }
+}
+
 /// How recording `id` was left, by the file at `path`, which has it as the last opened from now on.
 pub fn open(path: &Path, id: &str) -> Option<Left> {
     let mut file: File = desktop::kept(path).ok()?;

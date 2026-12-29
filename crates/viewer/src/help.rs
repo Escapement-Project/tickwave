@@ -1,4 +1,4 @@
-//! Help's window: every key by the place it works in, or About tickwave.
+//! The window over the recording: every key by the place it works in, About tickwave, or the settings.
 
 use std::io;
 use std::path::Path;
@@ -10,6 +10,7 @@ use escapement_tickwave_desktop::{FONT_LICENCES, Role, text};
 use escapement_tickwave_egui::keys::{Keys, Place};
 
 use crate::keys::{self, ANYWHERE, APP, VIEWS};
+use crate::preferences;
 
 pub const DOCUMENTATION: &str = "https://escapement-project.github.io/tickwave/docs/";
 
@@ -24,11 +25,15 @@ const NO_LIST: &str = "The list of the crates tickwave is built from isn't besid
 /// isn't the room.
 const SIZE: egui::Vec2 = egui::vec2(720.0, 600.0);
 const AROUND: f32 = 8.0;
+/// Where the settings stand from the window's corner: beside what they change, under the tabs and the
+/// toolbar.
+const UNDER: egui::Vec2 = egui::vec2(8.0, 92.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Keys,
     About,
+    Settings,
 }
 
 #[derive(Default)]
@@ -51,6 +56,11 @@ pub struct Help {
 }
 
 impl Help {
+    /// What it shows, where it is open.
+    pub fn page(&self) -> Option<Page> {
+        self.open
+    }
+
     /// Opens the window on `page`, or shuts it where that is open.
     pub fn toggle(&mut self, ctx: &Context, page: Page) {
         if self.open == Some(page) {
@@ -79,46 +89,66 @@ impl Help {
 
     /// The focus goes back to what had it, unless something outside the window has taken it.
     fn shut(&mut self, ctx: &Context) {
-        if let Some(back) = self.back
-            && focus_ours(ctx)
+        if let (Some(back), Some(page)) = (self.back, self.open)
+            && focus_ours(ctx, page)
         {
             ctx.memory_mut(|m| m.request_focus(back));
         }
         *self = Self::default();
     }
 
-    /// Shown last, so an Escape that is for something under it is taken first.
-    pub fn show(&mut self, ctx: &Context) {
-        let title = match self.open {
-            Some(Page::Keys) => "Keys",
-            Some(Page::About) => "About tickwave",
-            None => return,
+    /// Shown last, so an Escape that is for something under it is taken first. `settings` are what it
+    /// has of them.
+    pub fn show(&mut self, ctx: &Context, settings: &mut preferences::On<'_>) {
+        let Some(page) = self.open else { return };
+        let title = match page {
+            Page::Keys => "Keys",
+            Page::About => "About tickwave",
+            Page::Settings => "Settings",
         };
         // A dropdown open in it takes Escape for itself.
-        if focus_ours(ctx) && !Popup::is_any_open(ctx) && APP.take(ctx, keys::HELP, Key::Escape) {
+        if focus_ours(ctx, page)
+            && !Popup::is_any_open(ctx)
+            && APP.take(ctx, keys::HELP, Key::Escape)
+        {
             return self.shut(ctx);
         }
         let screen = ctx.content_rect().shrink(AROUND);
         let frame = egui::Frame::window(&ctx.global_style()).inner_margin(12.0);
         let mut open = true;
+        let (pivot, at) = match page {
+            Page::Settings => (Align2::LEFT_TOP, ctx.content_rect().min + UNDER),
+            _ => (Align2::CENTER_CENTER, screen.center()),
+        };
         egui::Window::new(title)
-            .id(window())
+            .id(window(page))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .pivot(Align2::CENTER_CENTER)
-            .default_pos(screen.center())
+            .pivot(pivot)
+            .default_pos(at)
             .constrain_to(screen)
             .frame(frame)
             .show(ctx, |ui| {
                 let around = frame.total_margin().sum();
                 // The title's row, over this.
                 let title = ui.text_style_height(&egui::TextStyle::Heading) + around.y;
-                let size = SIZE.min(screen.size()) - around - egui::vec2(0.0, title);
+                let most = screen.size() - around - egui::vec2(0.0, title);
+                if page == Page::Settings {
+                    let tall = most.y.max(0.0);
+                    let area = ScrollArea::vertical()
+                        .max_height(tall)
+                        .min_scrolled_height(tall);
+                    ui.set_width(preferences::WIDTH.min(most.x));
+                    let opening = std::mem::replace(&mut self.opening, ui.is_sizing_pass());
+                    area.show(ui, |ui| settings.show(ui, opening));
+                    return;
+                }
+                let size = (SIZE - around - egui::vec2(0.0, title)).min(most);
                 ui.set_min_size(size);
                 ui.set_max_size(size);
-                match self.open {
-                    Some(Page::About) => self.about(ui),
+                match page {
+                    Page::About => self.about(ui),
                     _ => self.scrolled(ui, "Every key", |ui, scroll, _| scroll.show(ui, all_keys)),
                 }
             });
@@ -222,13 +252,16 @@ impl Help {
     }
 }
 
-fn window() -> Id {
-    Id::unique("help")
+fn window(page: Page) -> Id {
+    Id::unique(match page {
+        Page::Settings => "settings",
+        _ => "help",
+    })
 }
 
 /// Whether nothing has the focus but what is in the window.
-fn focus_ours(ctx: &Context) -> bool {
-    let layer = LayerId::new(Order::Middle, window());
+fn focus_ours(ctx: &Context, page: Page) -> bool {
+    let layer = LayerId::new(Order::Middle, window(page));
     ctx.memory(egui::Memory::focused)
         .is_none_or(|id| ctx.read_response(id).is_some_and(|r| r.layer_id == layer))
 }

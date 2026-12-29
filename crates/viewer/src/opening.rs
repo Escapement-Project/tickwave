@@ -132,13 +132,13 @@ pub fn open_at(
     ctx: &Context,
     source: Source,
     hand: Option<Hand>,
-    left: Option<PathBuf>,
+    left: Option<left::From>,
     target: OpenAt,
     spools: &Path,
 ) -> Result<Capture, Failure> {
     Capture::open_or_follow(ctx, source, hand, spools).map(|mut capture| {
         let left = left.zip(capture.leaving());
-        if let Some(left) = left.and_then(|(file, open)| left::open(&file, &open.id)) {
+        if let Some(left) = left.and_then(|(from, open)| from.open(&open.id)) {
             capture.open_as(ctx, left);
         }
         capture.open_at(target);

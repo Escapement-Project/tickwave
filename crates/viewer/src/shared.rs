@@ -15,9 +15,9 @@ use crate::folders::filename;
 use crate::handed::Given;
 use crate::http;
 use crate::jobs::{landed, start};
-use crate::left::{Left, Memory};
+use crate::left::{self, Left, Memory};
 use crate::recent::Recent;
-use crate::settings::{Settings, settings_path, settings_problem};
+use crate::settings::{Settings, settings_problem};
 use crate::side;
 use crate::source::Item;
 use crate::tabs::TabId;
@@ -28,8 +28,11 @@ type Loaded = Result<Vec<Entry>, String>;
 pub struct Shared {
     /// The day's palette and the night's.
     pub palettes: [Palette; 2],
-    /// The viewer's own settings, kept beside the face.
+    /// The viewer's own settings, kept beside the face, and as they were last kept.
     pub settings: Settings,
+    kept: Settings,
+    /// The file they are kept in; without one they last until the window closes.
+    file: Option<PathBuf>,
     /// The size of the panel beside the capture.
     pub size: side::Size,
     /// The decoders any recording's tables may name: those built in, and those of the modules
@@ -70,11 +73,19 @@ pub enum What {
 }
 
 impl Shared {
-    pub fn new(settings: Settings, recent: Recent, left: Memory, spools: PathBuf) -> Self {
+    /// `settings` are kept in the file at `file`.
+    pub fn new(
+        (settings, file): (Settings, Option<PathBuf>),
+        recent: Recent,
+        left: Memory,
+        spools: PathBuf,
+    ) -> Self {
         let shelf = settings.shelf_height.map(|h| h as f32);
         Self {
             palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
             size: side::Size::new(settings.panel_width as f32, shelf),
+            kept: settings.clone(),
+            file,
             settings,
             registry: Arc::new(registry()),
             loading: None,
@@ -90,12 +101,17 @@ impl Shared {
         }
     }
 
-    /// Keeps the settings in their file; where it can't, they last until the window closes, and this
-    /// says so.
-    pub fn keep_settings(&self) -> Option<String> {
-        let path = settings_path()?;
-        let error = desktop::keep(&path, &self.settings).err()?;
-        Some(settings_problem("keep", &path, &error))
+    /// Keeps the settings that have changed in their file; where it can't, they last until the window
+    /// closes, and this says so.
+    pub fn keep_settings(&mut self) -> Option<String> {
+        let changed = self.settings.changed(&self.kept);
+        if changed.is_empty() {
+            return None;
+        }
+        self.kept = self.settings.clone();
+        let path = self.file.as_deref()?;
+        let error = desktop::keep(path, &changed).err()?;
+        Some(settings_problem("keep", path, &error))
     }
 
     /// How the viewer reads an address: a file sent whole goes where a zip's deflated files do.
@@ -108,6 +124,14 @@ impl Shared {
         #[cfg(test)]
         let options = crate::tests::READING.with(|tuned| (tuned.borrow())(options));
         options
+    }
+
+    /// What a recording that opens takes from where the reader left off in it.
+    pub fn left_off(&self) -> Option<left::From> {
+        Some(left::From {
+            file: self.left.file()?.to_path_buf(),
+            whole: self.settings.open_as_left,
+        })
     }
 
     /// Whether a module is loading.
