@@ -1003,6 +1003,8 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
   those in sight are decoded, and the counts give the list its length. A row that isn't decoded yet shows
   about when it is. Copy and Save read all the rows first, on the decode's worker, and stop when pressed
   again.
+- **Values** are in hex where their decoder doesn't say how they're written, and `Decode::write_values` has
+  them in decimal or binary, on the tracks, in the lists and on the card. An error keeps its decoder's words.
 - **Text**: a decoder whose schema declares a kind's text lists its lines, joined from its items'
   bytes, each kind apart where there are several. "As text" shows them as one text. MEM-AP's reads give
   theirs, each read's bytes in memory order, and so do a UART's bytes, in the order its line sent them,

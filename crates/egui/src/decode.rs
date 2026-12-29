@@ -29,7 +29,7 @@ use crate::viewer::{Facts, Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_unde
 use egui::{Button, CursorIcon, Id, Pos2, Rect, Response, Shape, Ui, UiBuilder, Widget};
 use escapement_tickwave_decode::recipe::{Input, Recipe, Registry};
 use escapement_tickwave_decode::{
-    AnalysisId, Id as ItemId, Item, KindDecl, Schema, Tick, citation,
+    AnalysisId, Id as ItemId, Item, KindDecl, Notation, Schema, Tick, citation,
 };
 use escapement_tickwave_present::decoding::cite::Marker;
 use escapement_tickwave_present::decoding::persist::Feed;
@@ -179,6 +179,9 @@ pub(crate) struct Inner {
     pub(crate) run: u64,
     /// Whether a graph marks the recording's errors, so the worker looks for them.
     finds: bool,
+    /// What the host has said since of how values are written (`write_values`), for each decode the
+    /// worker binds.
+    values: Notation,
     /// Counts the times the recording was asked for again: a `reopen` that another call has
     /// overtaken gives way to it.
     opens: u64,
@@ -212,6 +215,7 @@ impl Decode {
             refused: None,
             run: 0,
             finds: false,
+            values: Notation::Hex,
             opens: 0,
         };
         Self::with(ctx, options, Arc::new(registry), inner, Arc::new(open))
@@ -358,6 +362,7 @@ impl Decode {
             refused: None,
             run: 0,
             finds: g.finds,
+            values: g.values,
             opens: 0,
         };
         drop(g);
@@ -465,6 +470,18 @@ impl Decode {
     fn find_errors(&self) {
         if !std::mem::replace(&mut self.lock().finds, true) {
             self.wake();
+        }
+    }
+
+    /// Has the values that a decoder leaves to the view written as `how`, in the rows, the shelf and
+    /// what the host is told of an item: hex, unless it says otherwise. Ask every frame.
+    pub fn write_values(&self, how: Notation) {
+        let mut g = self.lock();
+        if std::mem::replace(&mut g.values, how) != how {
+            if let Phase::Running(r) = &mut g.phase {
+                r.write_values(how);
+            }
+            self.ctx.request_repaint();
         }
     }
 
@@ -803,40 +820,20 @@ fn read_beside(shared: &Shared, r: &mut Running, (shown, finds): (bool, bool)) {
 fn work(
     shared: &Shared,
     turn: u64,
-    mut bound: Option<Result<Running, Unbound>>,
+    bound: Option<Result<Running, Unbound>>,
     bind: impl Fn() -> Result<Running, Unbound>,
     ctx: &egui::Context,
     options: &DecodeOptions,
 ) {
-    let retry = Duration::from_secs_f64(RETRY);
-    let mut running = loop {
-        let Unbound { why, unread } = match bound.take().unwrap_or_else(&bind) {
-            Ok(r) => break r,
-            Err(unbound) => unbound,
-        };
-        let mut g = lock(shared);
-        if !shared.is_turn(turn) {
-            return;
-        }
-        g.phase = Phase::Refused(why);
-        drop(g);
-        ctx.request_repaint();
-        if !unread {
-            return;
-        }
-        let due = Instant::now() + retry;
-        while Instant::now() < due {
-            std::thread::park_timeout(due.saturating_duration_since(Instant::now()));
-            if !shared.is_turn(turn) {
-                return;
-            }
-        }
+    let Some(mut running) = bound_or_told(shared, turn, bound, bind, ctx) else {
+        return;
     };
     running.read_apart();
     let mut g = lock(shared);
     if !shared.is_turn(turn) {
         return;
     }
+    running.write_values(g.values);
     g.phase = Phase::Running(Box::new(running));
     g.run += 1;
     let shown = g.shown.clone();
@@ -938,6 +935,40 @@ fn work(
             match failed.iter().filter_map(|f| f.due).min() {
                 Some(due) => std::thread::park_timeout(due.saturating_duration_since(now)),
                 None => std::thread::park(),
+            }
+        }
+    }
+}
+
+/// The host `bound`, or the one `bind` gives, asked again every `RETRY` where a read of the recording
+/// kept it from binding. None once it is told why there is none, or turn `turn` has passed.
+fn bound_or_told(
+    shared: &Shared,
+    turn: u64,
+    mut bound: Option<Result<Running, Unbound>>,
+    bind: impl Fn() -> Result<Running, Unbound>,
+    ctx: &egui::Context,
+) -> Option<Running> {
+    loop {
+        let Unbound { why, unread } = match bound.take().unwrap_or_else(&bind) {
+            Ok(r) => return Some(r),
+            Err(unbound) => unbound,
+        };
+        let mut g = lock(shared);
+        if !shared.is_turn(turn) {
+            return None;
+        }
+        g.phase = Phase::Refused(why);
+        drop(g);
+        ctx.request_repaint();
+        if !unread {
+            return None;
+        }
+        let due = Instant::now() + Duration::from_secs_f64(RETRY);
+        while Instant::now() < due {
+            std::thread::park_timeout(due.saturating_duration_since(Instant::now()));
+            if !shared.is_turn(turn) {
+                return None;
             }
         }
     }

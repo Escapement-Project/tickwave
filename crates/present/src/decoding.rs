@@ -42,13 +42,14 @@ pub use walk::Walked;
 pub use wrongs::Wrongs;
 
 use crate::find::RowsOf;
+use crate::text::label_targets;
 use crate::{Density, Labels, Reach, condition, driver_paint, time};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
 use escapement_tickwave_decode::record::{HOST_VERSION, Reading};
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Decimal, Definition, Derived, Host, HostOptions, Id, Item, Keeping, KindId,
-    PortDecl, ReadError, RunId, Schema, Setting, SettingDecl, SettingId, SettingType, Span,
-    StopReason, StoppedAt, Store, Tick, Time, WindowId, grouped,
+    AnalysisId, Bound, Decimal, Definition, Derived, FieldType, Host, HostOptions, Id, Item,
+    Keeping, KindId, Notation, PortDecl, ReadError, RunId, Schema, Setting, SettingDecl, SettingId,
+    SettingType, Span, StopReason, StoppedAt, Store, Tick, Time, WindowId, grouped,
 };
 use escapement_tickwave_view::format::annotations::Pending;
 use escapement_tickwave_view::format::annotations::analyses::generator_named;
@@ -287,6 +288,8 @@ pub struct Running {
     /// The recording's digital channels, by name: what a wire port can read.
     pub channels: Vec<String>,
     budget: usize,
+    /// How the lanes' schemas have the values that a decoder leaves to the view (`write_values`).
+    values: Notation,
     /// Whether the record's overviews are built as ladders (`DecodeOptions::ladders`).
     ladders: bool,
     /// The most items a span the List decodes may hold (`DecodeOptions::list_at_most`).
@@ -402,6 +405,7 @@ pub struct Lane {
     pub id: AnalysisId,
     pub name: String,
     pub map: Mapping,
+    /// Its decoder's, with values written as a reader has them (`Running::write_values`).
     pub schema: Schema,
     pub labels: Labels,
     /// What the forward pass decoded, tallied as items closed: what draws zoomed out.
@@ -442,6 +446,30 @@ impl Lane {
             _ => &self.tally,
         }
     }
+}
+
+/// The `schema` of a decoder with values written as `Running::write_values` says of `how`.
+fn written(schema: &Schema, how: Notation) -> Schema {
+    let mut out = schema.clone();
+    let error = |id: KindId| schema.kind(id).is_some_and(|kind| kind.error);
+    let named = label_targets(schema, error);
+    for (n, kind) in out.kinds.iter_mut().enumerate() {
+        let id = KindId(n as u16);
+        if error(id) || named.contains(&id) {
+            continue;
+        }
+        for field in &mut kind.fields {
+            let takes = match field.ty {
+                FieldType::Word { .. } => true,
+                FieldType::Bits { .. } => how == Notation::Binary,
+                _ => false,
+            };
+            if takes && matches!(field.notation, None | Some(Notation::Hex)) {
+                field.notation = Some(how);
+            }
+        }
+    }
+    out
 }
 
 /// A wire analysis's window chains: the one drawn, and the one being derived to replace it. Each
@@ -558,6 +586,7 @@ impl Running {
             recording,
             apart: None,
             budget: options.checkpoint_budget,
+            values: Notation::Hex,
             ladders: options.ladders,
             list_at_most: options.list_at_most,
             tally_within: options.tally_within.clone(),
@@ -1270,7 +1299,7 @@ impl Running {
         }
         self.host.set_keep(a.id, vec![]);
         self.host.tally(a.id);
-        let schema = self.host.definition(a.id).schema.clone();
+        let schema = written(&self.host.definition(a.id).schema, self.values);
         // Its summaries, which a lane draws at every zoom, where the record gives none.
         if has_summaries(&schema) {
             self.host.hand_over_summaries(a.id);
@@ -1395,6 +1424,26 @@ impl Running {
         }
         self.walk_restarted(root);
         self.searches_restarted(root);
+    }
+
+    /// How values are written that a decoder says no notation of.
+    pub fn values(&self) -> Notation {
+        self.values
+    }
+
+    /// Has the values that a decoder says no notation of, or hex, written as `how` in all that a view
+    /// shows of its items: a word, and in binary a string of bits. An error says what its decoder has
+    /// it say, by which a reader expects it, and an alias of the sidecar what it was written with. A
+    /// find looks among the words shown, so the one there was is let go.
+    pub fn write_values(&mut self, how: Notation) {
+        if self.values == how {
+            return;
+        }
+        self.values = how;
+        for lane in &mut self.lanes {
+            lane.schema = written(&self.host.definition(lane.id).schema, how);
+        }
+        self.drop_search(SearchFor::Find);
     }
 
     /// Has lane `k`'s chain decode `axis` for a list, every item of it (`list_rows`).
@@ -3805,6 +3854,94 @@ inputs = { transfers = { analysis = "wire" } }
             ..of(&[])
         };
         assert!(!r.rows_exact(&alone));
+    }
+
+    /// A reader's notation is of the values the decoder leaves to the view, in every word shown of an
+    /// item. What the decoder writes in a notation of its own stays, and so does what an error says,
+    /// a field of another item that it names too.
+    #[test]
+    fn values_are_written_as_the_reader_has_them() {
+        use escapement_tickwave_decode::{FieldDecl, FieldId, KindDecl, Label, LinkDecl, LinkId};
+        use escapement_tickwave_decode::{LinkTo, Name};
+        let word = |name: &'static str| FieldDecl::new(name, FieldType::Word { bits: 8 });
+        let fields = || {
+            vec![
+                word("plain"),
+                word("hex").in_notation(Notation::Hex),
+                word("count").in_notation(Notation::Decimal),
+                FieldDecl::new("bits", FieldType::Bits { max: 8 }),
+            ]
+        };
+        let names = Label::default().linked(LinkId(0), FieldId(0));
+        let own = |kind: &'static str| LinkTo::Own(Name::from(kind));
+        let schema = Schema::new(vec![
+            KindDecl::new("write").with_fields(fields()),
+            KindDecl::new("named").with_fields(fields()),
+            KindDecl::error("nack")
+                .with_fields(fields())
+                .with_links(vec![LinkDecl::new("of", vec![own("named")])])
+                .with_labels(vec![names]),
+        ]);
+        let has = |how| {
+            let schema = written(&schema, how);
+            let of = |k: usize| -> Vec<_> {
+                let fields = schema.kinds[k].fields.iter();
+                fields.map(|f| f.notation).collect()
+            };
+            [of(0), of(1), of(2)]
+        };
+        let (hex, decimal) = (Some(Notation::Hex), Some(Notation::Decimal));
+        let binary = Some(Notation::Binary);
+        let declared = vec![None, hex, decimal, None];
+        let still = || [declared.clone(), declared.clone()];
+        let [write, rest @ ..] = has(Notation::Decimal);
+        assert_eq!(write, [decimal, decimal, decimal, None]);
+        assert_eq!(rest, still());
+        let [write, rest @ ..] = has(Notation::Binary);
+        assert_eq!(write, [binary, binary, decimal, binary]);
+        assert_eq!(rest, still());
+    }
+
+    /// The words shown follow a change of the notation, there and back, in a decoder bound again
+    /// too, and a find that went by the ones before is let go.
+    #[test]
+    fn a_change_of_notation_reaches_every_word_shown() {
+        let (mut r, mut recipe) = swd();
+        while r.host.step().unwrap() | r.after_step() {}
+        r.list_span(0, 0..r.recording.length()).unwrap();
+        while r.host.step().unwrap() | r.after_step() {}
+        let first = |r: &Running| {
+            let (lane, items) = (&r.lanes[0], r.listed_store(0).unwrap().items());
+            let transfer = lane.schema.kind_id("transfer").unwrap();
+            let item = items.values().find(|i| i.id.kind == transfer).unwrap();
+            crate::heading(&lane.schema, &lane.labels, items, item)
+        };
+        let hex = first(&r);
+        assert!(hex.contains("0x"), "{hex}");
+        let all = 0..r.recording.length();
+        r.find_matches(crate::find::Query::parse("0x").unwrap(), None, all, vec![]);
+        r.write_values(Notation::Hex);
+        assert!(r.search(SearchFor::Find).is_some(), "nothing changed");
+        r.write_values(Notation::Decimal);
+        assert!(r.search(SearchFor::Find).is_none());
+        let decimal = first(&r);
+        assert!(!decimal.contains("0x") && decimal != hex, "{decimal}");
+        r.write_values(Notation::Binary);
+        assert!(first(&r).contains("0b"), "{}", first(&r));
+        let registry = escapement_tickwave_decoders::recipe::registry();
+        let added = Recipe::parse(&WIRE.replace("\"wire\"", "\"other\"")).unwrap();
+        let mut refused = None;
+        r.apply(Change::Add(added), &mut recipe, &mut refused, &registry);
+        assert_eq!((r.lanes.len(), refused), (2, None));
+        let notations = |r: &Running, k: usize| -> Vec<_> {
+            let kinds = r.lanes[k].schema.kinds.iter();
+            kinds
+                .flat_map(|k| k.fields.iter().map(|f| f.notation))
+                .collect()
+        };
+        assert_eq!(notations(&r, 1), notations(&r, 0), "a decoder added since");
+        r.write_values(Notation::Hex);
+        assert_eq!(first(&r), hex);
     }
 
     /// A change of an analysis the decode doesn't hold is refused, whatever it changes, and

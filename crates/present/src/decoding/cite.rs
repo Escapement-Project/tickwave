@@ -568,8 +568,9 @@ impl Running {
                 .filter(|i| i.end.is_some())
         };
         let name = self.host.name(lane.id);
+        let schema = &self.host.definition(lane.id).schema;
         let decoded =
-            (self.recipe).alias_item(&self.registry, name, &lane.schema, &lane.map, item, &closed);
+            (self.recipe).alias_item(&self.registry, name, schema, &lane.map, item, &closed);
         match self.cites[c].alias.resolve(decoded) {
             Ok(marker) => Cited::Current {
                 marker: Box::new(marker),
