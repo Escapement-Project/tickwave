@@ -23,6 +23,8 @@ const PAD: f32 = 10.0;
 const GAP: f32 = 7.0;
 /// The key that opens the find, as its entry draws it.
 const KEY: f32 = 18.0;
+/// What the time between two wires is called, where there is room for the names and where not.
+const PAIRS: [&str; 2] = ["time between two wires", "timing"];
 
 /// What each of `entries` opens.
 pub(super) fn ids(entries: &[Entry], r: Option<&Running>) -> Vec<List> {
@@ -127,7 +129,7 @@ pub(super) fn show(
     at: Rect,
     entries: &[Entry],
     (lists, r): (&[List], Option<&Running>),
-    state: &ShelfState,
+    (state, wires): (&ShelfState, bool),
     did: &mut Did,
 ) {
     let painter = ui.painter();
@@ -141,6 +143,12 @@ pub(super) fn show(
     let all: f32 = (entries.iter().zip(&laid))
         .map(|(e, l)| l.wide(e.opens, true) + BETWEEN)
         .sum();
+    let all = all
+        + if wires {
+            bare(ui, p, PAIRS[0]).0.x
+        } else {
+            0.0
+        };
     let names = all <= at.width() - 2.0 * SIDE;
     let ui = &mut within(ui, at.shrink2(vec2(SIDE - PAD, 0.0)), "foot");
     ui.style_mut().always_scroll_the_only_direction = true;
@@ -160,8 +168,51 @@ pub(super) fn show(
                         did.acts.push(Act::Toggle(list.clone()));
                     }
                 }
+                if wires {
+                    let on = state.open == Some(List::Pairs);
+                    let response = timing(ui, p, names, on);
+                    if response.gained_focus() {
+                        response.scroll_to_me(None);
+                    }
+                    if response.clicked() {
+                        did.acts.push(Act::Toggle(List::Pairs));
+                    }
+                }
             });
         });
+}
+
+/// How large an entry is that has a mark and a `name`, and that laid out.
+fn bare(ui: &Ui, p: &Palette, name: &str) -> (egui::Vec2, Arc<Galley>) {
+    let (name, font) = (name.to_owned(), p.labels.clone());
+    let name = (ui.painter()).layout_no_wrap(name, font, Color32::PLACEHOLDER);
+    let wide = 2.0 * PAD + icons::ROOM + GAP + name.size().x;
+    (vec2(wide, TALL), name)
+}
+
+/// The entry of the time between two wires, which counts nothing until it is asked for.
+fn timing(ui: &mut Ui, p: &Palette, names: bool, on: bool) -> Response {
+    let (size, name) = bare(ui, p, PAIRS[usize::from(!names)]);
+    let (_, rect) = ui.allocate_space(size);
+    let id = ui.scope_id().with("foot timing");
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, PAIRS[0]));
+    let painter = ui.painter_at(rect);
+    let mut ink = p.ink_2;
+    if on {
+        painter.rect_filled(rect, 4.0, p.ink);
+        ink = ui.visuals().panel_fill;
+    } else if response.hovered() || response.is_pointer_button_down_on() {
+        painter.rect_filled(rect, 4.0, p.wash);
+    }
+    let mark = rect.left_center() + vec2(PAD + icons::ROOM / 2.0, 0.0);
+    icons::draw(&painter, Mark::Stopwatch, mark, ink);
+    let words = mark + vec2(icons::ROOM / 2.0 + GAP, -name.size().y / 2.0);
+    painter.galley(words, name, ink);
+    match names {
+        true => response,
+        false => response.on_hover_text(PAIRS[0]),
+    }
 }
 
 /// The id an entry's button has, for what opens beside it.

@@ -19,13 +19,15 @@ use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{AnalogColumns, Drawn, Oversample, Point, Recording};
 
 use crate::Error;
-use crate::plot::{AXIS_PX, LINE_WEIGHT, Layout, View, WASH};
+use crate::plot::{AXIS_PX, LINE_WEIGHT, Layout, View, WASH, along};
 use crate::scene::{Dash, Item, Paint};
 use crate::text::{Face, Text};
 
 /// An analog row's height in a view (`analogHeight`), and the room above one that isn't the
 /// first, which keeps its top mark off the row above.
 pub(crate) const ROW: f64 = 72.0;
+/// The lowest one draws in, as a view lets its reader make it.
+pub(crate) const LEAST: f64 = 40.0;
 pub(crate) const ABOVE: f64 = 8.0;
 /// A value range spans its row less this at either end (`valueY`).
 pub(crate) const INSET: f64 = 6.0;
@@ -94,9 +96,16 @@ pub(crate) fn fitted(
     resolution: Option<f64>,
     edges: bool,
 ) -> Values {
-    let Some(r) = shown.and_then(|v| fit_range(v.lo, v.hi, limits)) else {
+    let shown = shown.and_then(|v| fit_range(v.lo, v.hi, limits));
+    shown.map_or(*whole, |r| set(whole, r, resolution, edges))
+}
+
+/// Values set to `r`: `whole` where that is the same, its marks `range_marks`' or, with `edges`, at
+/// its edges.
+pub(crate) fn set(whole: &Values, r: ValueRange, resolution: Option<f64>, edges: bool) -> Values {
+    if (r.lo, r.hi) == (whole.lo, whole.hi) {
         return *whole;
-    };
+    }
     let marks = match edges {
         true => edge_place(r, resolution).map(|place| Marks {
             top: r.hi,
@@ -402,21 +411,6 @@ pub(crate) fn trace(
 
 /// A line's points, and their x and the length along its span to each, flat (`along`).
 type Measured = (Vec<(f64, f64)>, Vec<f64>);
-
-/// A line's points' x and its length along it to each from `start`, flat, as `roles::length_at`
-/// takes a path.
-fn along(line: &[(f64, f64)], start: f64) -> Vec<f64> {
-    let mut flat = Vec::with_capacity(2 * line.len());
-    let mut length = start;
-    for (k, &(x, y)) in line.iter().enumerate() {
-        if k > 0 {
-            let (px, py) = line[k - 1];
-            length += (x - px).hypot(y - py);
-        }
-        flat.extend([x, length]);
-    }
-    flat
-}
 
 /// The columns, a device px each from `x0`, whose band is taller than two lines `lw` wide: its
 /// values' span more than a line's width, at `y`. Neighbours are joined.

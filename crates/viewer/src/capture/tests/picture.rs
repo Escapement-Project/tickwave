@@ -1,9 +1,11 @@
 //! File's "Save a picture…": which frame it takes, and which part of it.
 
 use egui::{Color32, ColorImage};
+use escapement_tickwave_egui::Expected;
 
 use super::*;
-use crate::picture::png;
+use crate::figure::Figure;
+use crate::picture::{Taken, png};
 
 /// A window whose every pixel says where it is.
 fn mapped([w, h]: [usize; 2]) -> ColorImage {
@@ -20,13 +22,14 @@ fn place(p: Color32) -> egui::Pos2 {
     egui::pos2((r | (b & 15) << 8) as f32, (g | (b >> 4) << 8) as f32)
 }
 
-struct Taken {
+pub(super) struct Pictured {
     /// The part of the window the picture is of, in points.
     of: egui::Rect,
     /// What the frame it was taken from wrote, and where.
     texts: Vec<(String, egui::Rect)>,
     /// How many grips it drew.
     grips: usize,
+    figure: Option<Figure>,
 }
 
 /// The grips `out` drew: a height's or an edge's bars, in the palette's own colour at rest.
@@ -38,7 +41,7 @@ fn grips(scene: &Scene, out: &egui::FullOutput) -> usize {
 }
 
 /// File's entry taken with the pointer on it, over the plot, and the frame it asked the window for.
-fn taken(scene: &mut Scene) -> Taken {
+pub(super) fn taken(scene: &mut Scene) -> Pictured {
     for label in ["File", "Save a picture…"] {
         scene.press(label);
     }
@@ -66,17 +69,25 @@ fn taken(scene: &mut Scene) -> Taken {
         assert!(scene.picture.take().is_none(), "the window hasn't answered");
         let size = [scene.size.x, scene.size.y].map(|n| n as usize);
         callback.complete(Arc::new(mapped(size)));
-        let picture = scene.picture.take().expect("a picture");
+        let Taken {
+            image: picture,
+            figure,
+        } = scene.picture.take().expect("a picture");
         assert!(scene.picture.take().is_none(), "one picture an ask");
         let ends = [picture.pixels[0], *picture.pixels.last().unwrap()].map(place);
         let of = egui::Rect::from_min_max(ends[0], ends[1] + egui::vec2(1.0, 1.0));
         assert_eq!([of.width(), of.height()], picture.size.map(|n| n as f32));
-        return Taken { of, texts, grips };
+        return Pictured {
+            of,
+            texts,
+            grips,
+            figure,
+        };
     }
     panic!("no picture asked for");
 }
 
-impl Taken {
+impl Pictured {
     /// Whether what the frame wrote as `text` is in the picture, whole; None where it wrote none.
     fn holds(&self, text: &str) -> Option<bool> {
         let (_, at) = self.texts.iter().find(|(t, _)| t == text)?;
@@ -217,4 +228,171 @@ fn a_picture_is_written_as_the_window_painted_it() {
     );
     let want = picture.pixels.iter().flat_map(|p| [p.r(), p.g(), p.b()]);
     assert!(read.into_iter().eq(want));
+}
+
+/// What an SVG writes in the faces of its rows' names, from the top: each with where its middle is, in
+/// points.
+fn names(svg: &str) -> Vec<(String, f32)> {
+    let named = svg.lines().filter(|l| l.contains(" t600\""));
+    let name = |l: &str| {
+        let y = l.split_once(" y=\"").unwrap().1.split_once('"').unwrap().0;
+        let says = l.split_once('>').unwrap().1.split_once('<').unwrap().0;
+        (says.to_owned(), y.parse::<f32>().unwrap() / 2.0)
+    };
+    let mut names: Vec<_> = named.map(name).collect();
+    names.sort_by(|a, b| a.1.total_cmp(&b.1));
+    names
+}
+
+fn says(svg: &str, words: &str) -> bool {
+    svg.replace('\u{a0}', " ").contains(&format!(">{words}<"))
+}
+
+impl Pictured {
+    pub(super) fn svg(&mut self) -> String {
+        self.figure.take().expect("a figure").svg().unwrap()
+    }
+
+    /// Where the frame wrote each of `names` first, from the top.
+    fn wrote(&self, names: &[(String, f32)]) -> Vec<(String, f32)> {
+        let at = |(name, _): &(String, f32)| {
+            let (_, at) = self.texts.iter().find(|(t, _)| t == name)?;
+            Some((name.clone(), at.center().y))
+        };
+        let mut wrote: Vec<_> = names.iter().filter_map(at).collect();
+        wrote.sort_by(|a, b| a.1.total_cmp(&b.1));
+        wrote
+    }
+}
+
+/// `scene`'s decoder of id `wire`, once it runs, opened to its every row or shut.
+fn opened(scene: &mut Scene, open: bool) {
+    scene.until("the decode", |s| {
+        s.decoding.decode.as_ref().is_some_and(|(d, _)| {
+            matches!(d.progress(), escapement_tickwave_egui::Progress::Running(_))
+        })
+    });
+    let (_, state) = scene.decoding.decode.as_mut().unwrap();
+    state.open(open.then(|| "wire".to_string()).into_iter().collect());
+}
+
+/// The rows of a decoder as the reader has them, folded or open, with who drives a wire and the cursors,
+/// over the window shown.
+#[test]
+fn an_svg_has_the_windows_own_rows() {
+    if !generated("decoding.bundle.tickwave") {
+        return;
+    }
+    let size = egui::vec2(1200.0, 900.0);
+    let mut scene = Scene::open(fixture("decoding.bundle.tickwave"), None, size);
+    scene.state.window = Window::At(377_000_000..377_600_000);
+    opened(&mut scene, false);
+    let svg = taken(&mut scene).svg();
+    let of = |names: &[(String, f32)]| names.iter().map(|n| n.0.clone()).collect::<Vec<_>>();
+    assert_eq!(of(&names(&svg)), ["SWD"], "its wires are folded away");
+    assert!(says(&svg, "SWCLK SWDIO"));
+
+    scene.cursors.place_a_at(377_100_000);
+    scene.cursors.place_b_at(377_400_000);
+    opened(&mut scene, true);
+    let mut t = taken(&mut scene);
+    let svg = t.svg();
+    let drawn = names(&svg);
+    assert_eq!(of(&drawn)[..3], ["SWD", "SWCLK", "SWDIO"]);
+    assert_eq!(of(&t.wrote(&drawn)), of(&drawn));
+    for words in [
+        "target drives",
+        "A 377.100000 ms",
+        "B 377.400000 ms",
+        "300.000 µs",
+    ] {
+        assert!(says(&svg, words), "{words}");
+    }
+}
+
+/// The rows are in the reader's order, without those hidden, and an analog one is as tall as they made
+/// it and shows the values they set.
+#[test]
+fn an_svg_has_the_rows_as_they_were_set() {
+    let mut scene = Scene::energy(egui::vec2(1000.0, 700.0));
+    let channel = scene.rows.traces[0].channel;
+    scene.rows.traces[0].y = Y::Fixed {
+        low: 3.29,
+        high: 3.31,
+    };
+    scene.state.heights.insert(channel, 150.0);
+    let hidden = scene.rows.lanes[0];
+    scene.rows.set(hidden, false);
+    let last = *scene.rows.lanes.last().unwrap();
+    scene.rows.move_to(&[last], Some(channel));
+    let name = |c: usize| scene.named()[c].name.clone();
+    let shown: Vec<String> = scene.rows.shown().map(name).collect();
+    assert_eq!(shown[..2], [name(last), name(channel)]);
+    scene.quiet();
+    let mut t = taken(&mut scene);
+    let svg = t.svg();
+    let mark = |t: &&String| t.starts_with("3.") && t.ends_with(" V");
+    let marks: Vec<_> = t.texts.iter().map(|(t, _)| t).filter(mark).collect();
+    assert!(marks.len() >= 2, "{:?}", t.texts);
+    for mark in marks {
+        assert!(says(&svg, mark), "{mark}");
+    }
+    let drawn = names(&svg);
+    assert_eq!(drawn.iter().map(|n| n.0.clone()).collect::<Vec<_>>(), shown);
+    let apart = |n: &[(String, f32)]| n[1].1 - n[0].1;
+    let wrote = t.wrote(&drawn);
+    assert!(
+        (apart(&drawn) - apart(&wrote)).abs() < 12.0,
+        "{drawn:?} and {wrote:?}"
+    );
+}
+
+/// What the reader has not saved yet is in it: a decoder just added, and which errors they expect.
+#[test]
+fn an_svg_has_what_isnt_saved() {
+    let recording = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata/decoders/swd-wait-runs.tickwave");
+    let mut scene = Scene::open(recording, None, egui::vec2(1200.0, 900.0));
+    scene.quiet();
+    assert!(!says(&taken(&mut scene).svg(), "SWD"));
+    let table = "[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
+                 inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
+    let ctx = scene.ctx.clone();
+    scene.capture.decode(&ctx, Recipe::parse(table).unwrap());
+    scene.state.window = Window::At(225_000..245_000);
+    opened(&mut scene, false);
+    let svg = taken(&mut scene).svg();
+    let fault = "Write AP 0x04: FAULT: FAULT to a write AP 0x04";
+    assert!(says(&svg, "SWD") && says(&svg, fault));
+    let expected = Expected::Words("FAULT to a write AP 0x04".into());
+    scene.decoding.expect(vec![expected]);
+    assert!(!says(&taken(&mut scene).svg(), fault));
+}
+
+/// The kind of file is what the name says, whatever its case, and a PNG where it says nothing.
+#[test]
+fn a_pictures_name_says_its_kind() {
+    let mut scene = Scene::open(
+        fixture("identify-swd.tickwave"),
+        None,
+        egui::vec2(1200.0, 700.0),
+    );
+    scene.quiet();
+    let written = |figure, name: &str| {
+        let image = mapped([4, 4]);
+        Taken { image, figure }.written(Path::new(name))
+    };
+    for (name, starts) in [
+        ("a.svg", &b"<svg"[..]),
+        ("a.SVG", b"<svg"),
+        ("a.png", b"\x89PNG"),
+        ("a", b"\x89PNG"),
+    ] {
+        let bytes = written(taken(&mut scene).figure, name).unwrap();
+        assert!(bytes.starts_with(starts), "{name}");
+    }
+    // Of a recording still being written.
+    assert!(written(None, "a.png").is_ok());
+    let why = written(None, "a.svg").unwrap_err();
+    assert!(why.contains("once the recording is finished"), "{why}");
 }

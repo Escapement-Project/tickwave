@@ -9,7 +9,8 @@ use escapement_tickwave_view::spans::ChannelPlace;
 use escapement_tickwave_view::{Answer, Drawn, Query, Recording};
 
 use super::cells::{Read, Totals, is_wire};
-use super::read::{Cursors, at_cursors, stretch, totals};
+use super::read::{Cursors, at_cursors, stretch, totals, unless_cancelled};
+use super::slopes::{Swings, between};
 use crate::viewer::{Alone, Viewer};
 
 /// The columns the whole recording is read in for the values an analog channel takes.
@@ -44,6 +45,7 @@ pub(super) enum Part {
     Read(Read),
     Trace(Option<Box<Answer>>),
     Totals(Result<Totals, String>),
+    Swings(Result<Swings, String>),
 }
 
 /// What to read, by the channels.
@@ -55,6 +57,8 @@ pub(super) struct Ask {
     /// The stretch the traces show, in how many columns, and of which channels.
     pub traces: (Range<i64>, u32, Vec<usize>),
     pub totals: Vec<usize>,
+    /// The channels whose rises and falls are timed, each between which two values.
+    pub swings: Vec<(usize, [f64; 2])>,
 }
 
 impl Ask {
@@ -63,6 +67,7 @@ impl Ask {
         [&self.wholes, &self.reads, traces, &self.totals]
             .iter()
             .all(|channels| channels.is_empty())
+            && self.swings.is_empty()
     }
 
     pub fn start(&self, viewer: &Viewer) -> Alone<(usize, Part)> {
@@ -98,6 +103,10 @@ impl Ask {
         if let Some(span) = stretch(at) {
             for &c in &self.totals {
                 give((c, Part::Totals(totals(recording, c, &span, cancel)?)));
+            }
+            for &(c, values) in &self.swings {
+                let read = between(recording, c, values, &span, cancel);
+                give((c, Part::Swings(unless_cancelled(read)?)));
             }
         }
         Some(())

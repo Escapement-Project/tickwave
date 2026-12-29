@@ -437,7 +437,10 @@ fn what_is_expected_outlasts_the_decoder_it_is_of() {
         super::super::set_in_form(&mut h, "UART", &[("Baud rate", "115201")]);
         until(&mut h, "with another rate", |h| said(h)[1] == marked);
         super::super::remove_decoder(&mut h, "UART");
-        until(&mut h, "none", |h| said(h).len() < 3);
+        // While the recipe is bound anew the foot has none either, and the menu nothing to put back.
+        until(&mut h, "none", |h| {
+            said(h).len() < 3 && h.state().decode.settings().is_some()
+        });
         assert_eq!(h.state().decoded.expected(), std::slice::from_ref(&expects));
         super::super::from_host(&mut h, "Use the recording's settings");
         h.state_mut().shelf.open(Some(List::Errors));

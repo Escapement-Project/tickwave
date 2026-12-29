@@ -34,8 +34,11 @@ channels by index in the order they draw, then set the rest:
 - `decoders`: the decoders the recording's `[[decode]]` tables bind through. The decode runs to its
   end first, and each decoder has a row, with nothing provisional in it. Without it, none has.
 - `unfold`: the decoders whose every row is drawn, and their bits. The others are folded to one row.
-- `cursors`: A, or A and B: a line down the rows at each with its time over it, and between two how
-  long it is from one to the other.
+- `wires`: whether the wires of a folded decoder have rows. They do unless it says otherwise.
+- `cursors`: A and B, either or both: a line down the rows at each with its time over it, and between
+  two how long it is from one to the other.
+- `names`, `heights` and `ranges`: by channel, what a viewer's own row has in place of the
+  recording's name for it, a view's height for it, and the values `values` gives it.
 - `annotation`: the annotation the figure is of, by its id and span. The notes drawn are its own and
   those of the annotations that lie inside it, in place of all a view would show. Of a decoded item,
   its decoder has the item's own row, its bits and its wires, and the others on those wires are left
@@ -47,7 +50,9 @@ shows (`overlay::rows`). A decoder has its row among them, as `present::rows` li
 place of its first wire, under its wires, and those stacked on it under that. What went wrong is
 marked in that row, but for the errors the recording says its reader expects. An analog row's marks
 never carry a digit finer than its channel's resolution, as the view crate's `scale` gives them. A
-channel this version can't read keeps its row and says so.
+wire's line is in the look of the role that drives it, as the sidecar's paint and the decoders say,
+and a key of those roles stands under its name unless they all look alike. A channel this version
+can't read keeps its row and says so.
 
 A view holds room so that nothing moves as its reader pans, and a figure, being still, doesn't. The
 notes, annotations and a decode's aliases of decoded items, lie in as few sub-lanes as give each the

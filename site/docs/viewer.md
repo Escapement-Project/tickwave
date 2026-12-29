@@ -224,7 +224,11 @@ Press Every pair again to close the list. If you're merging captures, save the m
 
 To show somebody what you see, for example in a forum post, press the recording's name and choose
 Save a picture of this window. You get a PNG of the plot with your cursors, the notes and every
-track. For an SVG, or for a picture of another width, use [`tickwave render`](render.md).
+track. For a picture of another width, use [`tickwave render`](render.md).
+
+In the native viewer, choose Save a picture… from the File menu. If the name you give ends in `.svg`,
+you get an SVG, which stays sharp at any size. It has all your rows, those you'd have to scroll to as
+well, folded, ordered and scaled as you have them. On the page, `tickwave render` is the way to one.
 
 ### Sending only a part of it
 

@@ -17,8 +17,11 @@
 .f-surface{fill:#eef4f6}
 .s-trace{stroke:#11171d}
 .f-driver0{fill:#11171d}
+.s-driver0{stroke:#11171d}
 .f-driver1{fill:#11171d}
+.s-driver1{stroke:#11171d}
 .f-driver2{fill:#11171d}
+.s-driver2{stroke:#11171d}
 @supports (color:var(--a)) {
 .f-attention-ink{fill:var(--attention-ink,#924a03)}
 .s-attention-ink{stroke:var(--attention-ink,#924a03)}
@@ -31,8 +34,11 @@
 .f-surface{fill:var(--surface,#eef4f6)}
 .s-trace{stroke:var(--ink,#11171d)}
 .f-driver0{fill:var(--tickwave-role-probe,var(--ink,#11171d))}
+.s-driver0{stroke:var(--tickwave-role-probe,var(--ink,#11171d))}
 .f-driver1{fill:var(--tickwave-role-target,var(--ink,#11171d))}
+.s-driver1{stroke:var(--tickwave-role-target,var(--ink,#11171d))}
 .f-driver2{fill:var(--tickwave-role-neither,var(--ink,#11171d))}
+.s-driver2{stroke:var(--tickwave-role-neither,var(--ink,#11171d))}
 }
 @media (prefers-color-scheme: dark) {
 .f-attention-ink{fill:var(--attention-ink,#f1710d)}
@@ -46,8 +52,11 @@
 .f-surface{fill:var(--surface,#151b21)}
 .s-trace{stroke:var(--ink,#e6ebee)}
 .f-driver0{fill:var(--tickwave-role-probe,var(--ink,#e6ebee))}
+.s-driver0{stroke:var(--tickwave-role-probe,var(--ink,#e6ebee))}
 .f-driver1{fill:var(--tickwave-role-target,var(--ink,#e6ebee))}
+.s-driver1{stroke:var(--tickwave-role-target,var(--ink,#e6ebee))}
 .f-driver2{fill:var(--tickwave-role-neither,var(--ink,#e6ebee))}
+.s-driver2{stroke:var(--tickwave-role-neither,var(--ink,#e6ebee))}
 }
 </style>
 <rect x="0" y="0" width="1280" height="476" class="f-surface"/>
@@ -79,12 +88,32 @@
 <g clip-path="url(#c1)">
 <path d="M182 64.5L182.229 64.5L182.229 96.5L193.697 96.5L193.697 64.5L205.166 64.5L205.166 96.5L216.634 96.5L216.634 64.5L228.102 64.5L228.102 96.5L239.57 96.5L239.57 64.5L251.038 64.5L251.038 96.5L262.506 96.5L262.506 64.5L273.974 64.5L273.974 96.5L285.442 96.5L285.442 64.5L296.91 64.5L296.91 96.5L308.378 96.5L308.378 64.5L319.846 64.5L319.846 96.5L331.314 96.5L331.314 64.5L342.783 64.5L342.783 96.5L354.251 96.5L354.251 64.5L365.719 64.5L365.719 96.5L377.187 96.5L377.187 64.5L388.655 64.5L388.655 96.5L400.123 96.5L400.123 64.5L411.591 64.5L411.591 96.5L423.059 96.5L423.059 64.5L434.527 64.5L434.527 96.5L445.995 96.5L445.995 64.5L457.463 64.5L457.463 96.5L468.931 96.5L468.931 64.5L480.4 64.5L480.4 96.5L491.868 96.5L491.868 64.5L503.336 64.5L503.336 96.5L514.804 96.5L514.804 64.5L526.272 64.5L526.272 96.5L537.74 96.5L537.74 64.5L549.208 64.5L549.208 96.5L560.676 96.5L560.676 64.5L572.144 64.5L572.144 96.5L583.612 96.5L583.612 64.5L595.08 64.5L595.08 96.5L606.549 96.5L606.549 64.5L618.017 64.5L618.017 96.5L629.485 96.5L629.485 64.5L640.953 64.5L640.953 96.5L652.421 96.5L652.421 64.5L663.889 64.5L663.889 96.5L675.357 96.5L675.357 64.5L686.825 64.5L686.825 96.5L698.293 96.5L698.293 64.5L709.761 64.5L709.761 96.5L721.229 96.5L721.229 64.5L732.697 64.5L732.697 96.5L744.166 96.5L744.166 64.5L755.634 64.5L755.634 96.5L767.102 96.5L767.102 64.5L778.57 64.5L778.57 96.5L790.038 96.5L790.038 64.5L801.506 64.5L801.506 96.5L812.974 96.5L812.974 64.5L824.442 64.5L824.442 96.5L835.91 96.5L835.91 64.5L847.378 64.5L847.378 96.5L858.846 96.5L858.846 64.5L870.314 64.5L870.314 96.5L881.783 96.5L881.783 64.5L893.251 64.5L893.251 96.5L904.719 96.5L904.719 64.5L916.187 64.5L916.187 96.5L927.655 96.5L927.655 64.5L939.123 64.5L939.123 96.5L950.591 96.5L950.591 64.5L962.059 64.5L962.059 96.5L973.527 96.5L973.527 64.5L984.995 64.5L984.995 96.5L996.463 96.5L996.463 64.5L1007.931 64.5L1007.931 96.5L1019.4 96.5L1019.4 64.5L1030.868 64.5L1030.868 96.5L1042.336 96.5L1042.336 64.5L1053.804 64.5L1053.804 96.5L1065.272 96.5L1065.272 64.5L1076.74 64.5L1076.74 96.5L1088.208 96.5L1088.208 64.5L1099.676 64.5L1099.676 96.5L1111.144 96.5L1111.144 64.5L1122.612 64.5L1122.612 96.5L1134.08 96.5L1134.08 64.5L1145.549 64.5L1145.549 96.5L1157.017 96.5L1157.017 64.5L1168.485 64.5L1168.485 96.5L1179.953 96.5L1179.953 64.5L1191.421 64.5L1191.421 96.5L1202.889 96.5L1202.889 64.5L1214.357 64.5L1214.357 96.5L1225.825 96.5L1225.825 64.5L1237.293 64.5L1237.293 96.5L1248.761 96.5L1248.761 64.5L1260 64.5" class="s-trace" fill="none" stroke-width="3" stroke-miterlimit="10"/>
 </g>
-<clipPath id="c2"><rect x="182" y="108" width="1078" height="56"/></clipPath>
+<clipPath id="c2"><rect x="182" y="108" width="172" height="56"/></clipPath>
 <g clip-path="url(#c2)">
-<path d="M182 152.5L182.229 152.5L182.229 120.5L296.91 120.5L296.91 152.5L342.783 152.5L342.783 120.5L411.591 120.5L411.591 152.5L457.463 152.5L457.463 120.5L480.4 120.5L480.4 152.5L549.208 152.5L549.208 120.5L572.144 120.5L572.144 152.5L824.442 152.5L824.442 120.5L893.251 120.5L893.251 152.5L916.187 152.5L916.187 120.5L984.995 120.5L984.995 152.5L1053.804 152.5L1053.804 120.5L1076.74 120.5L1076.74 152.5L1122.612 152.5L1122.612 120.5L1145.549 120.5L1145.549 152.5L1214.357 152.5L1214.357 120.5L1237.293 120.5L1237.293 152.5L1260 152.5" class="s-trace" fill="none" stroke-width="3" stroke-miterlimit="10"/>
+<path d="M182 152.5L182.229 152.5L182.229 120.5L296.91 120.5L296.91 152.5L342.783 152.5L342.783 120.5L357 120.5" class="s-driver0" fill="none" stroke-width="3" stroke-miterlimit="10"/>
 </g>
-<clipPath id="c3"><rect x="182" y="164" width="1078" height="64"/><rect x="182" y="228" width="1078" height="48"/><rect x="182" y="276" width="1078" height="48"/><rect x="182" y="324" width="1078" height="48"/><rect x="182" y="372" width="1078" height="48"/><rect x="182" y="420" width="1078" height="48"/></clipPath>
+<clipPath id="c3"><rect x="354" y="108" width="23" height="56"/></clipPath>
 <g clip-path="url(#c3)">
+<path d="M351 120.5L380 120.5" class="s-driver2" fill="none" stroke-width="3" stroke-miterlimit="10"/>
+</g>
+<clipPath id="c4"><rect x="377" y="108" width="826" height="56"/></clipPath>
+<g clip-path="url(#c4)">
+<path d="M374 120.5L411.591 120.5L411.591 152.5L457.463 152.5L457.463 120.5L480.4 120.5L480.4 152.5L549.208 152.5L549.208 120.5L572.144 120.5L572.144 152.5L824.442 152.5L824.442 120.5L893.251 120.5L893.251 152.5L916.187 152.5L916.187 120.5L984.995 120.5L984.995 152.5L1053.804 152.5L1053.804 120.5L1076.74 120.5L1076.74 152.5L1122.612 152.5L1122.612 120.5L1145.549 120.5L1145.549 152.5L1206 152.5" class="s-driver1" fill="none" stroke-width="3" stroke-miterlimit="10"/>
+</g>
+<clipPath id="c5"><rect x="1203" y="108" width="11" height="56"/></clipPath>
+<g clip-path="url(#c5)">
+<path d="M1200 152.5L1214.357 152.5L1214.357 120.5L1217 120.5" class="s-driver2" fill="none" stroke-width="3" stroke-miterlimit="10"/>
+</g>
+<clipPath id="c6"><rect x="1214" y="108" width="23" height="56"/></clipPath>
+<g clip-path="url(#c6)">
+<path d="M1211 152.5L1214.357 152.5L1214.357 120.5L1237.293 120.5L1237.293 152.5L1240 152.5" class="s-driver0" fill="none" stroke-width="3" stroke-miterlimit="10"/>
+</g>
+<clipPath id="c7"><rect x="1237" y="108" width="23" height="56"/></clipPath>
+<g clip-path="url(#c7)">
+<path d="M1234 120.5L1237.293 120.5L1237.293 152.5L1260 152.5" class="s-trace" fill="none" stroke-width="3" stroke-miterlimit="10"/>
+</g>
+<clipPath id="c8"><rect x="182" y="164" width="1078" height="64"/><rect x="182" y="228" width="1078" height="48"/><rect x="182" y="276" width="1078" height="48"/><rect x="182" y="324" width="1078" height="48"/><rect x="182" y="372" width="1078" height="48"/><rect x="182" y="420" width="1078" height="48"/></clipPath>
+<g clip-path="url(#c8)">
 <rect x="182.229" y="426" width="172.021" height="36" class="f-driver0" fill-opacity="0.18"/>
 <rect x="354.251" y="426" width="22.936" height="36" class="f-driver2" fill-opacity="0.18"/>
 <rect x="377.187" y="426" width="68.809" height="36" class="f-driver1" fill-opacity="0.18"/>

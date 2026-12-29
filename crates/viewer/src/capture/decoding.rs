@@ -10,13 +10,14 @@ use escapement_tickwave_egui::view::format::annotations::Analysis;
 use escapement_tickwave_egui::view::shape::ChannelShape;
 use escapement_tickwave_egui::view::{Cache, Recording};
 use escapement_tickwave_egui::{
-    Decode, DecodeOptions, DecodeState, Expected, Palette, Progress, Reached,
+    BindFailure, Decode, DecodeOptions, DecodeState, Expected, Palette, Progress, Reached,
 };
 
 use super::annotating::Viewed;
 use crate::capture_list::Shaping;
 use crate::following::Copied;
 use crate::read;
+use crate::sidecar::Sidecar;
 use crate::source::Source;
 
 const DECODE_CACHE_BYTES: usize = 64 << 20;
@@ -36,6 +37,9 @@ enum Instead {
     /// The finished recording of one followed.
     Finished(Source),
 }
+
+/// The recording a decode reads, and the sidecar over it.
+type Read = Result<(Recording, Option<Arc<Sidecar>>), BindFailure>;
 
 /// `decode` has read all of the recording it opened, or can't.
 fn read_all(decode: &Decode) -> bool {
@@ -159,6 +163,10 @@ impl Decoding {
         (self.decode.as_ref()).map_or_else(Recipe::default, |(decode, _)| decode.recipe())
     }
 
+    pub(super) fn registry(&self) -> Arc<Registry> {
+        Arc::clone(&self.registry)
+    }
+
     /// The decoders opened, by their ids: every row of each shows.
     pub(super) fn opened(&self) -> &[String] {
         (self.decode.as_ref()).map_or(&self.open, |(_, state)| state.opened())
@@ -205,6 +213,31 @@ impl Decoding {
         }
     }
 
+    /// Opens the recording `source` holds as the decoders read it, in the shape the reader has given
+    /// it, with the sidecar the viewer reads as it opens, not as this was asked for.
+    pub(super) fn opener(&self, source: &Source, viewed: &Viewed) -> impl Fn() -> Read + use<> {
+        let (source, viewed) = (source.clone(), Arc::clone(viewed));
+        let (shape, instead) = (Arc::clone(&self.shape), Arc::clone(&self.instead));
+        move || {
+            let instead = instead.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let bytes = match instead {
+                None => source.bytes()?,
+                Some(Instead::Copy(copy)) => copy.finished()?,
+                Some(Instead::Finished(source)) => source.bytes()?,
+            };
+            let mut recording = Recording::open(bytes, Cache::new(DECODE_CACHE_BYTES))?;
+            let sidecar = viewed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let Some(sidecar) = &sidecar {
+                recording = recording.with_sidecar(&sidecar.hand, &sidecar.included())?;
+            }
+            let shape = shape.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if !shape.is_empty() {
+                recording = recording.shaped(&shape)?;
+            }
+            Ok((recording, sidecar))
+        }
+    }
+
     /// Starts a decode of `recipe` over the recording `source` holds, with the sidecar `viewed` holds
     /// as it opens.
     pub(super) fn start(
@@ -214,12 +247,9 @@ impl Decoding {
         viewed: &Viewed,
         recipe: Recipe,
     ) {
-        let source = source.clone();
         #[cfg(test)]
         let path = source.path();
-        let viewed = Arc::clone(viewed);
-        let shape = Arc::clone(&self.shape);
-        let instead = Arc::clone(&self.instead);
+        let open = self.opener(source, viewed);
         self.recipe = recipe.clone();
         #[cfg(test)]
         {
@@ -231,26 +261,10 @@ impl Decoding {
             (*self.registry).clone(),
             recipe,
             move || {
-                let instead = instead.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                let bytes = match instead {
-                    None => source.bytes()?,
-                    Some(Instead::Copy(copy)) => copy.finished()?,
-                    Some(Instead::Finished(source)) => source.bytes()?,
-                };
-                let recording = Recording::open(bytes, Cache::new(DECODE_CACHE_BYTES))?;
-                // The sidecar the viewer reads as the decode opens, not as it started.
-                let sidecar = viewed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let (recording, _sidecar) = open()?;
                 #[cfg(test)]
-                super::tests::opened(&path, sidecar.as_deref());
-                let recording = match &sidecar {
-                    Some(sidecar) => recording.with_sidecar(&sidecar.hand, &sidecar.included())?,
-                    None => recording,
-                };
-                let shape = shape.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                Ok(Arc::new(match shape.is_empty() {
-                    true => recording,
-                    false => recording.shaped(&shape)?,
-                }))
+                super::tests::opened(&path, _sidecar.as_deref());
+                Ok(Arc::new(recording))
             },
         );
         let mut state = DecodeState::default();

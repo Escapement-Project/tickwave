@@ -134,9 +134,12 @@ pub(super) fn drawn<S>(h: &Harness<'_, S>) -> Vec<String> {
     super::super::texts_of(&h.output().shapes)
 }
 
+/// What the foot's last entry is called.
+pub(super) const TIMING: &str = "time between two wires";
+
 /// The foot has the find, the errors and each decoder with how many it has of what it lists, in
-/// that order. Pressed, one opens its list and looks pressed, and pressed again it shuts it: none
-/// of them moves, nor does the plot over them.
+/// that order, and the time between two wires. Pressed, one opens its list and looks pressed, and
+/// pressed again it shuts it: none of them moves, nor does the plot over them.
 #[test]
 fn the_foot_opens_each_list_and_shuts_it_and_nothing_moves() {
     let mut h = whole(920.0);
@@ -155,6 +158,7 @@ fn the_foot_opens_each_list_and_shuts_it_and_nothing_moves() {
         "errors".into(),
         format!("{} SWD", some("swd")),
         format!("{} ADIv5", some("adi")),
+        TIMING.into(),
     ];
     until(&mut h, "the counts", |h| said(h) == says);
     let places = |h: &H| -> Vec<egui::Rect> {
@@ -228,7 +232,7 @@ fn an_entry_that_reads_text_says_no_figure_but_a_0() {
 fn the_foots_names_go_before_its_figures() {
     let mut h = whole(920.0);
     until(&mut h, "the counts", |h| {
-        said(h).len() == 4 && said(h)[3].starts_with("144")
+        said(h).len() == 5 && said(h)[3].starts_with("144")
     });
     let has = |h: &H, words: &str| {
         let at = h.state().shelf.room(h.ctx.content_rect()).foot;
@@ -238,10 +242,12 @@ fn the_foots_names_go_before_its_figures() {
         })
     };
     assert_eq!([has(&h, "ADIv5"), has(&h, "144")], [true, true]);
+    assert!(has(&h, TIMING));
     h.set_size(egui::vec2(430.0, 1300.0));
     h.run_steps(3);
     assert_eq!([has(&h, "ADIv5"), has(&h, "144")], [false, true]);
     assert_eq!(said(&h)[3], "144 ADIv5", "its button is named all the same");
+    assert!(has(&h, "timing"));
 }
 
 /// The words of the card's heading.

@@ -12,6 +12,7 @@ use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{ChannelInfo, ChannelKind, ChannelStatistics, total_name};
 
 use super::cycles::Between;
+use super::slopes::Which;
 use crate::shelf::trace::step;
 
 /// What of a row has a place on the plot.
@@ -21,6 +22,34 @@ pub(super) enum Goes {
     Greatest,
     Shortest,
     Longest,
+    /// An analog channel's rise, or its fall, from one level to the other.
+    Swing {
+        falls: bool,
+        which: Which,
+    },
+}
+
+impl Goes {
+    pub fn what(self) -> &'static str {
+        match self {
+            Self::Least => "least value",
+            Self::Greatest => "greatest value",
+            Self::Shortest => "shortest period",
+            Self::Longest => "longest period",
+            Self::Swing { falls, which } => {
+                let either = |rise, fall| if falls { fall } else { rise };
+                match which {
+                    Which::Shortest => either("shortest rise", "shortest fall"),
+                    Which::Median => either("median rise", "median fall"),
+                    Which::Longest => either("longest rise", "longest fall"),
+                    Which::Turned => either(
+                        "rise that turned back the farthest",
+                        "fall that turned back the farthest",
+                    ),
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,7 +66,7 @@ pub(super) struct Cell {
 pub(super) const COLUMNS: usize = 6;
 
 /// A figure still to come, and one there is none of.
-const WAITS: &str = "\u{2026}";
+pub(super) const WAITS: &str = "\u{2026}";
 pub(super) const NONE: &str = "\u{2013}";
 
 pub(super) const PULSE_HEADS: [&str; COLUMNS] =
@@ -68,7 +97,7 @@ impl Totals {
         match goes {
             Goes::Least => self.min,
             Goes::Greatest => self.max,
-            Goes::Shortest | Goes::Longest => None,
+            _ => None,
         }
     }
 }
@@ -84,7 +113,7 @@ pub(super) enum Read {
     Failed(String),
 }
 
-fn cell(says: impl Into<String>) -> Cell {
+pub(super) fn cell(says: impl Into<String>) -> Cell {
     Cell {
         says: says.into(),
         wide: 1,
@@ -97,7 +126,7 @@ fn wide(says: impl Into<String>, wide: usize) -> Cell {
     Cell { wide, ..cell(says) }
 }
 
-pub(super) fn is_wire(c: &ChannelInfo) -> bool {
+pub(in crate::shelf) fn is_wire(c: &ChannelInfo) -> bool {
     matches!(c.kind, ChannelKind::Digital)
 }
 
@@ -200,7 +229,7 @@ fn analog_cells(
     cells
 }
 
-fn plural(n: u64) -> &'static str {
+pub(super) fn plural(n: u64) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
 

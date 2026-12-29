@@ -126,7 +126,7 @@ pub(super) fn list(
         let from = ui.cursor().top() - at.top();
         let rows = match (&boxed, as_text) {
             (Some(b), Some((lane, _))) => text::show(ui, b, lane, &mut view, scene, did),
-            (Some(b), None) => b.show(ui, &mut view, scene, &mut traces, did),
+            (Some(b), None) => b.show(ui, &mut view, scene, std::slice::from_mut(&mut traces), did),
             _ => 0.0,
         };
         if let Some(says) = body.says.as_ref().filter(|_| body.shows() == 0) {
@@ -180,7 +180,7 @@ fn kinds(state: &ShelfState, scene: &Scene<'_>, open: &List, lane: Option<usize>
     match open {
         List::Find => true,
         List::Errors => scene.analyses.len() > 1,
-        List::Notes | List::Cursors => false,
+        List::Notes | List::Cursors | List::Pairs => false,
         List::Decoder(id) => {
             let all = lane.map_or(0, |k| scene.analyses[k].schema.kinds.len());
             let hidden = state.narrow.get(id).map_or(0, |n| n.hidden.len());
@@ -284,6 +284,7 @@ impl Head<'_> {
             List::Errors => "errors",
             List::Notes => "notes",
             List::Cursors => "A to B",
+            List::Pairs => "pairs",
             List::Decoder(_) => self.lane.map_or("", |k| self.scene.analyses[k].name),
         }
     }
@@ -294,6 +295,7 @@ impl Head<'_> {
             List::Errors => Mark::Error,
             List::Notes => Mark::Note,
             List::Cursors => Mark::Ruler,
+            List::Pairs => Mark::Stopwatch,
             List::Decoder(_) if self.narrow().is_some_and(|n| n.lines.is_some()) => Mark::Text,
             List::Decoder(_) => Mark::Decoder,
         }
@@ -763,12 +765,14 @@ impl Head<'_> {
             text::legend(ui, self.scene, counts);
         }
         let (n, of) = (self.body.shows(), self.body.of);
-        let bytes = self.body.long.as_ref().is_some_and(|(long, _)| long.text);
+        let long = self.body.long.as_ref().map(|(long, _)| *long);
+        let bytes = long.is_some_and(|long| long.text);
         let figure = |n: usize| match bytes {
             true => format!("{} bytes", grouped(n as u64)),
             false => grouped(n as u64),
         };
-        let says = match self.body.rows.is_some() {
+        let known = long.is_none_or(|long| long.text || long.apart);
+        let says = match self.body.rows.is_some() && known {
             false => String::new(),
             true if n < of => format!("{} of {}", figure(n), figure(of)),
             true if self.body.groups.is_empty() && of > 0 => figure(of),

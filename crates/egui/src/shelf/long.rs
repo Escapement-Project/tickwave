@@ -35,6 +35,8 @@ pub(super) struct Long {
     pub exact: bool,
     /// It is of text, whose lines aren't counted.
     pub text: bool,
+    /// Its kinds are counted apart from those it leaves out. Else `total` is of those too.
+    pub apart: bool,
 }
 
 /// The rows there are of a long list: those that start in `at`, after `first` others.

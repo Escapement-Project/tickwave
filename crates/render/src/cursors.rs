@@ -30,9 +30,10 @@ pub(crate) struct Cursors<'a> {
 
 impl<'a> Cursors<'a> {
     /// Those of `ticks`, A and then B, that lie in the window.
-    pub fn new(ticks: &[i64], v: &'a View<'a>, clock: (Ratio, Ratio), s: f64) -> Self {
+    pub fn new(ticks: [Option<i64>; 2], v: &'a View<'a>, clock: (Ratio, Ratio), s: f64) -> Self {
         let w = v.window;
-        let named = ["A", "B"].into_iter().zip(ticks.iter().copied());
+        let named = ["A", "B"].into_iter().zip(ticks);
+        let named = named.filter_map(|(name, t)| Some((name, t?)));
         let mut at: Vec<_> = named
             .filter(|(_, t)| w.start <= *t && *t <= w.end)
             .collect();

@@ -13,7 +13,7 @@ use crate::text::{Face, Text, elide};
 use crate::{Planned, Unfold, plot};
 
 /// The size of a row's name, and of what stands beside it, in CSS px.
-const NAME_PX: f64 = 13.0;
+pub(crate) const NAME_PX: f64 = 13.0;
 const BESIDE_PX: f64 = 11.5;
 /// Where a name starts from the figure's left: one alone, and one in a tree, `STEP` further for each
 /// decoder it stands on. And where the tree's lines run, and how far they reach toward a name.
@@ -25,7 +25,7 @@ const REACH: f64 = 6.0;
 /// How far under a name's middle the line to what stands on it starts.
 const CLEAR: f64 = 9.0;
 /// Between a name and what stands beside it, and between that and the plot.
-const GAP: f64 = 8.0;
+pub(crate) const GAP: f64 = 8.0;
 
 /// What a row draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +68,7 @@ pub(crate) struct Line {
 
 impl Line {
     /// Where its name starts.
-    fn left(&self) -> f64 {
+    pub fn left(&self) -> f64 {
         self.depth
             .map_or(NAME_LEFT, |depth| IN_TREE + depth as f64 * STEP)
     }
@@ -93,17 +93,18 @@ impl Line {
     }
 }
 
-/// The rows of `planned`, and of `decode`'s analyses with those `unfold` says open, or of the group
+/// The rows of `planned`, and of `decode`'s analyses with those the `folds` say open, their wires
+/// among them whatever is folded where these say so; or of the group
 /// of the item `cited` its own row, wires and bits alone.
 pub(crate) fn list(
     planned: &[Planned],
     infos: &[ChannelInfo],
     decode: Option<&Decode>,
-    unfold: &Unfold,
+    folds: (&Unfold, bool),
     cited: Option<(usize, Id)>,
 ) -> Vec<Line> {
     let of = Of::new(planned, infos, decode);
-    let open = of.open(unfold, cited);
+    let open = of.open(folds, cited);
     let mut lines = vec![];
     for (block, top) in tops(of.channels.len(), &of.analyses).iter().enumerate() {
         // What a cited item's group has besides, a view offers to open; a figure can't.
@@ -173,13 +174,13 @@ impl<'a> Of<'a> {
         }
     }
 
-    fn open(&self, unfold: &Unfold, cited: Option<(usize, Id)>) -> Open {
+    fn open(&self, (unfold, wires): (&Unfold, bool), cited: Option<(usize, Id)>) -> Open {
         let name = |k: usize| self.decode.map(|d| d.running.host.name(self.lanes[k].id));
         let opened = |a: &usize| name(self.stack[*a]).is_some_and(|id| unfold.has(id));
         Open {
             analyses: (0..self.stack.len()).filter(opened).collect(),
             hidden: (self.planned.len()..self.channels.len()).collect(),
-            wires: true,
+            wires,
             cited: cited.and_then(|(k, id)| {
                 let row = self.lanes[k].schema.kind(id.kind)?.row;
                 Some((self.stack.iter().position(|&j| j == k)?, row))
@@ -288,14 +289,14 @@ impl Among {
 }
 
 /// Draws the names column, `left` px wide, beside `rows`, each `lines`' top and height: the names, a
-/// hairline under each row, and the trees' lines. `taken` is how much of the column's right a row's
-/// marks take from its name, or None for one that says its name itself.
+/// hairline under each row, and the trees' lines. `place` gives where the middle of a row's name goes
+/// and how much of the column's right its marks take from it, or None for one that says its name itself.
 pub(crate) fn names(
     text: &Text,
     left: f64,
     lines: &[Line],
     rows: &[(f64, f64)],
-    taken: impl Fn(&Line) -> Option<f64>,
+    place: impl Fn(&Line, (f64, f64)) -> Option<(f64, f64)>,
     s: f64,
     out: &mut Vec<Item>,
 ) {
@@ -314,10 +315,10 @@ pub(crate) fn names(
         out.push(rect((top + height).round() - 1.0, 1.0, "hair", 1.0));
     }
     for (line, &(top, height)) in lines.iter().zip(rows) {
-        let Some(taken) = taken(line) else {
+        let Some((middle, taken)) = place(line, (top, height)) else {
             continue;
         };
-        let y = top + height / 2.0 + 4.5;
+        let y = middle + 4.5;
         let mut x = line.left();
         let end = left - GAP - taken;
         let own = line.branch || matches!(line.is, Is::Planned(_));

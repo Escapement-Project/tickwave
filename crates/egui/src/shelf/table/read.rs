@@ -19,7 +19,7 @@ pub(super) fn stretch((a, b): Cursors) -> Option<Range<i64>> {
 }
 
 /// What `read` gives, or why it gives none; None once it is cancelled.
-fn unless_cancelled<T>(read: Result<T, Error>) -> Option<Result<T, String>> {
+pub(super) fn unless_cancelled<T>(read: Result<T, Error>) -> Option<Result<T, String>> {
     match read {
         Err(Error::Cancelled) => None,
         read => Some(read.map_err(|e| e.to_string())),

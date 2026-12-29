@@ -441,7 +441,7 @@ impl Capture {
         if entry(ui, "Zoom to it", None, None, None) {
             self.state.window = Window::At(navigation::around(span.clone(), self.length));
         }
-        self.note_entry(ui, || About::Stretch(span.clone()));
+        self.note_entry(ui, || About::Stretch(span.clone(), vec![]));
         self.read_notes(ui.ctx());
         let off = self.off(Offer::Cite);
         let without = self.editing_changed().then_some(WITHOUT_UNSAVED);

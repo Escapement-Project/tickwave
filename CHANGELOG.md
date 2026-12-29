@@ -7,7 +7,9 @@ under its wires, where every row of every decoder stood at the figure's foot. Wh
 in words where they fit. `--unfold i2c` draws all of a decoder's rows and its bits, and `--unfold all`
 those of every one. `--cursor 377.2ms` marks a time, and given twice, how long it is from one to the
 other. A picture of one decoded item has that item's row and bits, and leaves the other decoders on
-its wires out. For Rust hosts, `Ask::unfold` and `Ask::cursors` are new.
+its wires out. A wire is drawn in the look your notes give whoever drives it, with a key under its
+name. For Rust hosts, `Ask::unfold` and `Ask::cursors` are new, and so are `Ask::wires`, `Ask::names`,
+`Ask::heights`, `Ask::ranges` and `Decode::expect`, for a viewer that draws its own rows with it.
 
 In the native viewer, a decoder's wires stand in the decoder's own order, such as SCK, CS, MOSI and MISO,
 as they do in the web viewer. They were in the order of their names.
@@ -420,6 +422,27 @@ answered is marked in red and says "No answer from 0x48".
 For Rust hosts, a `Shelf` opens and shuts that list itself when Measure is pressed, as `List::Cursors`.
 `Asks::window` and `Asks::rows_back` are for you to do then: show a window, and scroll the rows back.
 
+In the native viewer, Every pair, or E, opens a list of the pairs of edges like A and B's, where a panel beside
+the plot had their figures. It has what the web viewer's list has: how long each pair lasts, a small trace of
+both wires, and bars that show how those times spread, with a line you drag over them for a limit. Press a pair
+and it's lit on the plot and has a card, which can start a note on it or put A and B there. "Time between two
+wires" at the foot opens the list without cursors, on any two wires or on one, for a clock's periods.
+
+For Rust hosts, the shelf has that list as `List::Pairs` and opens it itself. `ShelfState::every_pair` is for
+`CursorTools::pairs`, `ShelfState::pair` says which pair is on the card, and `Shelf::shaped` takes the moves and
+trims you draw the channels with. `Asks::channels` has every row to show, where `Asks::channel` had one.
+`Writes::AboutPair` asks for a note on a pair, and `Cursors::place_on` puts the cursors on its edges. The present
+crate's `pairs` and `spread` have the words and the bars for a list of your own.
+
+In the native viewer, press an analog channel's name in the list from A to B to see how fast it rises and
+falls: how often, and the shortest, median and longest time. They're taken from 10 % to 90 % of its range there,
+or between two levels you type, such as "20 %" or "0.8 V", and counted as `tickwave measure --between` counts
+them. Press a time to see the slope it's of. Nothing is read for them until you ask, and Copy and Save take them
+too.
+
+For Rust hosts, the present crate's `levels` reads such a level and says which value it is on a channel, and
+`Lengths::first_of` in the look crate says where a time was first measured.
+
 For Rust hosts, `ViewState` has no `selection` or `select_mode` any more: `Cursors::stretch` is what's from
 A to B, `Cursors::place_a_at` and `place_b_at` set it, and a graph without `Graph::cursors` pans on a drag
 along its axis. `Graph::cursor_statistics` asks for the statistics that a selection had, `Graph::cursor_tools`
@@ -529,10 +552,10 @@ page until the reader clicks in the plot, as before.
 
 The native viewer measures from one channel's edge to another's over a whole recording. Put cursor A
 on one edge and B on the other, and press Every pair beside their flags. You get how many such pairs
-there are, the shortest, median and longest time between them, how many are under and over a limit you
-type, and the edges in no pair. Press a figure to go to that pair, and step through the rest from
-there. For Rust hosts, `Recording::pairs` and the view crate's `pairs` module read them, and
-`Cursors::channels` gives the channel each cursor was put on an edge of.
+there are, the shortest, median and longest time between them, how many are over a limit you set, and
+the edges in no pair. Press a figure to go to that pair, and step through the rest from there. For Rust
+hosts, `Recording::pairs` and the view crate's `pairs` module read them, and `Cursors::channels` gives the
+channel each cursor was put on an edge of.
 
 Volts from a sensor can show as what the sensor measures. Say that 100 mV stands for 1 mA, and the
 recording has the current as a channel of its own, in amps, beside the volts as captured. In both
@@ -582,7 +605,8 @@ comes to the front, or an empty window takes it, where each used to get a window
 `--new-window`, it still does, and `tickwave open --native` takes that option too.
 
 Both viewers save a picture of the plot as it stands, cursors included, as a PNG:
-"Save a picture" in the page's ⋯ menu, and in the native viewer's File menu.
+"Save a picture" in the page's ⋯ menu, and in the native viewer's File menu. In the native viewer, give
+it a name ending in `.svg` for an SVG, with all your rows as you've folded, ordered and scaled them.
 
 On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
 

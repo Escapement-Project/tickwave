@@ -190,24 +190,6 @@ pub(crate) fn more(ui: &mut Ui, name: &str) -> Option<egui::Pos2> {
     button.clicked().then(|| button.rect.left_bottom())
 }
 
-/// A box on the page in a panel, for what is of one thing.
-pub(crate) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    part(ui, boxed(ui).inner_margin(Margin::symmetric(11, 9)), add)
-}
-
-fn boxed(ui: &Ui) -> egui::Frame {
-    egui::Frame::new()
-        .fill(ui.visuals().panel_fill)
-        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-        .corner_radius(4)
-        .outer_margin(Margin {
-            left: SIDES,
-            right: SIDES,
-            top: BAND,
-            bottom: 0,
-        })
-}
-
 /// A card's first row: its `name`, what it `says` after that in the quieter ink, and what `add`
 /// lays out from its right end. The words are cut to what that leaves.
 pub(crate) fn titled(
@@ -244,9 +226,6 @@ pub(crate) fn ends<R>(
     });
     laid.inner
 }
-
-/// The room a figure's name has before it.
-pub(crate) const NAME: f32 = 58.0;
 
 /// What `add` lays out from the left end of a row, in `width` of it and as tall as a button: what
 /// follows it in the row stands in the same place whatever it holds.

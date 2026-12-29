@@ -41,6 +41,31 @@ pub(crate) struct Dash {
     pub offset: f64,
 }
 
+/// How a wire's line draws: in line widths its dash, in CSS px what it is heavier than a trace's.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Pen {
+    pub paint: Paint,
+    pub weight: f64,
+    pub dash: Option<Vec<f64>>,
+}
+
+impl Pen {
+    pub const fn plain(paint: Paint) -> Self {
+        Pen {
+            paint,
+            weight: 0.0,
+            dash: None,
+        }
+    }
+}
+
+/// A wire's columns `from` to `to`, and the pen that draws them.
+pub(crate) struct Stroke<'a> {
+    pub from: usize,
+    pub to: usize,
+    pub pen: &'a Pen,
+}
+
 /// The roles a render draws with: none of them may be one the reader's contrast setting changes
 /// (tokens.rs holds it to that).
 pub(crate) const ROLES: [&str; 8] = [

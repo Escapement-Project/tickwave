@@ -4,6 +4,12 @@
 
 use egui::{Context, Event, Key, KeyboardShortcut, Modifiers};
 
+/// Where the context's memory has it that Escape on the graph of `plot` is the shelf's.
+#[cfg(feature = "decode")]
+pub(crate) fn held_escape(plot: egui::Id) -> egui::Id {
+    plot.with("a list reads")
+}
+
 /// Where a key works, as a list of keys names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place(pub &'static str);
@@ -35,6 +41,10 @@ pub const LIST: Place = Place("A list");
 pub const TEXT: Place = Place("A list as text");
 /// What each channel does from A to B.
 pub const TABLE: Place = Place("The list A to B");
+/// The field of the limit over how the times between two wires spread.
+pub const LIMIT: Place = Place("The limit on the times between two wires");
+/// The fields of the two levels an analog channel's rises and falls are timed between.
+pub const LEVEL: Place = Place("A level of a rise or a fall");
 pub const FIND: Place = Place("The find's field");
 pub const NOTES: Place = Place("The list of notes");
 /// What the item selected holds, on its card.
@@ -437,6 +447,15 @@ pub static KEYS: Table = Table(&[
     ),
     keys(FIND, &[Press::Key(Key::ArrowDown)], "go into the rows"),
     keys(FIND, ESCAPE, "empty it, then go back to the plot"),
+    keys(LIMIT, UP_DOWN, "move it a step"),
+    keys(
+        LIMIT,
+        ENTER,
+        "take what is typed, or with nothing there, none",
+    ),
+    keys(LIMIT, ESCAPE, "undo what is typed"),
+    keys(LEVEL, ENTER, "time rises and falls to and from it"),
+    keys(LEVEL, ESCAPE, "undo what is typed"),
     keys(SHELF, ESCAPE, "go back to the plot"),
     keys(
         SHELF_EDGE,

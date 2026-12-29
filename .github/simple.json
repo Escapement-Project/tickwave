@@ -99,7 +99,7 @@
   "crates/cli/src/annotations.rs check_decoded": 108,
   "crates/cli/src/chart.rs charts": 81,
   "crates/cli/src/decode.rs line": 107,
-  "crates/cli/src/decode/list.rs write_holding": 133,
+  "crates/cli/src/decode/list.rs write_holding": 114,
   "crates/cli/src/info.rs write_info": 293,
   "crates/cli/src/record.rs write": 98,
   "crates/cli/src/render.rs run": 175,
@@ -217,11 +217,10 @@
   "crates/present/src/density.rs Density::overview_built": 154,
   "crates/present/src/selected.rs selected": 81,
   "crates/render/src/analog.rs trace": 142,
-  "crates/render/src/lib.rs render_with": 123,
+  "crates/render/src/lib.rs render_with": 116,
   "crates/render/src/overlaid.rs names": 84,
   "crates/render/src/persist.rs folded": 88,
   "crates/render/src/persist.rs scene": 187,
-  "crates/render/src/plot.rs lane": 82,
   "crates/render/src/plot.rs trace": 145,
   "crates/render/src/png.rs draw": 155,
   "crates/render/src/png/oracle.rs cases": 82,
@@ -248,7 +247,6 @@
   "crates/viewer/src/capture_list.rs Shaping::draw": 85,
   "crates/viewer/src/capture_list.rs row_ui": 95,
   "crates/viewer/src/derive_form.rs Form::show": 81,
-  "crates/viewer/src/pairs.rs EveryPair::lines": 115,
   "crates/viewer/src/save.rs save_merge": 83
  }
 }

@@ -282,7 +282,7 @@ fn copied(rows: &[(&ChannelInfo, Vec<Cell>, &str, Option<u64>)], b: bool, falls:
             of: *of,
         })
         .collect();
-    copy::table(&ends(b), &rows, falls)
+    copy::table(&ends(b), (&rows, falls), &[])
 }
 
 #[test]

@@ -11,6 +11,7 @@ use escapement_tickwave_present::{self as present, Line, Row, Shown};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::readouts::{format_interval, plain_interval};
 
+use super::pairs::Listing;
 use super::{Note, Scene, icons::Mark};
 use crate::decode::Fault;
 
@@ -27,6 +28,9 @@ pub(super) enum Key {
     Time(i64),
     /// The item whose citation is typed.
     Cited,
+    /// Two edges, by their ticks, and one that is in no pair.
+    Pair(i64, i64),
+    Edge(i64),
 }
 
 /// A row of a list that isn't of one analysis's items.
@@ -53,6 +57,7 @@ pub(super) enum Rows<'s> {
         lines: &'s [Line],
     },
     Found(Vec<Found<'s>>),
+    Pairs(&'s Listing),
 }
 
 /// A row as it is drawn.
@@ -67,6 +72,10 @@ pub(super) struct Written {
     pub lights: Option<(Tick, Tick)>,
     /// The note waits for a decoder to say where it is.
     pub waits: bool,
+    /// What it says is a figure.
+    pub figure: bool,
+    /// What it is over, where it lasts longer than the reader allows.
+    pub late: Option<String>,
 }
 
 /// What a menu on a row is of: its words, the ends of what it names, the last where that is
@@ -84,6 +93,7 @@ impl Rows<'_> {
             Self::Items { shown, .. } => shown.len(),
             Self::Lines { lines, .. } => lines.len(),
             Self::Found(found) => found.len(),
+            Self::Pairs(of) => of.rows.len(),
         }
     }
 
@@ -102,6 +112,7 @@ impl Rows<'_> {
                 Found::Item(lane, m) => Key::Item(*lane, m.id),
                 Found::Note(n) => Key::Note(*n),
             }),
+            Self::Pairs(of) => Some(of.rows.get(k)?.key()),
         }
     }
 
@@ -115,6 +126,7 @@ impl Rows<'_> {
                 let k = past.checked_sub(1)?;
                 (lines[k].at.0 == id || lines[k].from.contains(&id)).then_some(k)
             }
+            (Self::Pairs(of), key) => of.place(key),
             (Self::Found(_), key) => (0..self.len()).find(|&k| self.key(k) == Some(key)),
             _ => None,
         }
@@ -136,6 +148,9 @@ impl Rows<'_> {
 
     /// How many rows start before tick `at` of the axis.
     pub fn starting(&self, at: i64, of: &Scene<'_>) -> usize {
+        if let Self::Pairs(Listing { in_time: false, .. }) = self {
+            return 0;
+        }
         let (mut lo, mut hi) = (0, self.len());
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
@@ -161,6 +176,7 @@ impl Rows<'_> {
                 Found::Item(lane, m) => Some(on(*lane, m.start)),
                 Found::Note(n) => Some(of.notes.rows[*n].at.as_ref()?.start),
             },
+            Self::Pairs(pairs) => Some(pairs.rows.get(k)?.span().start),
         }
     }
 
@@ -211,6 +227,9 @@ impl Rows<'_> {
             Self::Found(found) => (range.clone().zip(&found[range]))
                 .map(|(k, f)| (k, of.found_written(f, kinds)))
                 .collect(),
+            Self::Pairs(pairs) => (range.clone().zip(&pairs.rows[range]))
+                .map(|(k, one)| (k, pairs.written(one, of)))
+                .collect(),
         }
     }
 
@@ -249,6 +268,7 @@ impl Rows<'_> {
                 }),
                 _ => None,
             },
+            Self::Pairs(_) => None,
         }
     }
 }
@@ -308,6 +328,8 @@ impl Scene<'_> {
             span: an.on_axis(item.start, item.end),
             lights: Some((item.start, item.end.unwrap_or(item.start))),
             waits: false,
+            figure: false,
+            late: None,
         }
     }
 
@@ -327,6 +349,8 @@ impl Scene<'_> {
             span: an.on_axis(line.start, Some(last.max(line.start))),
             lights: Some((line.start, last.max(line.start))),
             waits: false,
+            figure: false,
+            late: None,
         }
     }
 
@@ -350,6 +374,8 @@ impl Scene<'_> {
                     span: an.on_axis(m.start, m.end),
                     lights: Some((m.start, m.end.unwrap_or(m.start))),
                     waits: false,
+                    figure: false,
+                    late: None,
                 }
             }
             Found::Note(n) => {
@@ -401,6 +427,8 @@ impl Scene<'_> {
             mark,
             row,
             waits: matches!(key, Key::Note(_)) && at.is_none(),
+            figure: false,
+            late: None,
             span: at.unwrap_or_default(),
             lights: None,
         }

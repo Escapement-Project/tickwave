@@ -24,6 +24,7 @@ mod head;
 mod list;
 mod long;
 mod notes;
+mod pairs;
 mod rows;
 mod source;
 mod table;
@@ -47,6 +48,7 @@ use escapement_tickwave_present::find::{Query, RowsOf};
 use escapement_tickwave_present::{self as present, Index};
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::shape::ChannelShape;
 
 use crate::decode::about::Of;
 use crate::decode::{Analysis, Around, Chosen, Decode, DecodeState, Expected, KeptItem};
@@ -61,8 +63,9 @@ use crate::track::decoder_roles;
 use crate::viewer::{Facts, Viewer};
 
 use act::Act;
-use card::{Beam, Card, Focus, FormOn, How, NoteOn};
+use card::{Beam, Card, Focus, FormOn, How, NoteOn, PairOn};
 use list::View;
+use pairs::{Does, Pairs};
 use rows::Key as RowKey;
 use table::{On, Table};
 
@@ -105,6 +108,10 @@ pub enum List {
     /// entry in the foot: Measure beside the cursors' flags opens it and shuts it
     /// (`CursorTools::measure`), and it goes with the cursors.
     Cursors,
+    /// The time between two wires: every edge of one with the next of the other, where there is a
+    /// digital channel. Every pair beside the cursors' flags opens it on the edges those stand on
+    /// (`CursorTools::pairs`).
+    Pairs,
 }
 
 /// What stands at the right of the list.
@@ -112,6 +119,8 @@ pub enum List {
 enum Stands {
     Item,
     Note,
+    /// Two edges, or one that is in no pair.
+    Pair,
 }
 
 /// What a list is of: all there is, or what meets a span.
@@ -230,8 +239,8 @@ pub struct ShelfState {
     /// the reader selects it until they go back.
     in_front: bool,
     /// When the item just clicked shows, in input time, where the shelf would cover it before the
-    /// second click of a double one.
-    waits: Option<f64>,
+    /// second click of a double one, and whether its row may then lie under it.
+    waits: Option<(f64, bool)>,
     /// As tall as the reader dragged it.
     height: Option<f32>,
     /// As tall as what was in it since it opened.
@@ -290,6 +299,7 @@ pub struct ShelfState {
     /// How the text last counted reads.
     bytes: text::Counted,
     table: Table,
+    pairs: Pairs,
     /// The window as the last frame had it.
     stood: Range<i64>,
     /// The focus was in the shelf as the last frame ended.
@@ -441,6 +451,7 @@ impl ShelfState {
             expects: was.expects.clone(),
             turned: was.turned,
             focus_in: was.focus_in,
+            pairs: Pairs::carry(&was.pairs),
             exports: self.exports,
             ..Self::default()
         };
@@ -509,6 +520,19 @@ impl ShelfState {
         self.stands == Some(Stands::Note)
     }
 
+    /// Whether the time between two wires is open on the edges that the cursors stand on: what the
+    /// host's Every pair shows (`CursorTools::pairs`).
+    pub fn every_pair(&self) -> bool {
+        self.open == Some(List::Pairs) && self.pairs.every()
+    }
+
+    /// The pair of edges that stands at the right, or the edge in none: where it lies, and the
+    /// channels it is of, the first edge's first.
+    pub fn pair(&self) -> Option<(Range<i64>, Vec<usize>)> {
+        let one = (self.pairs.selected).filter(|_| self.stands == Some(Stands::Pair))?;
+        Some((one.span(), self.pairs.channels(&one)))
+    }
+
     /// The note that waits to be gone to.
     fn goes_to(&self) -> Option<usize> {
         match self.then {
@@ -521,6 +545,9 @@ impl ShelfState {
         if !self.shows() {
             self.needs = 0.0;
             self.stays = Stays::default();
+        }
+        if what != Stands::Pair {
+            self.pairs.lets_go();
         }
         (self.stands, self.in_front) = (Some(what), true);
     }
@@ -548,6 +575,7 @@ impl ShelfState {
     /// (`Overview::listed`).
     pub fn marks(&self) -> &[i64] {
         match self.open {
+            Some(List::Pairs) => self.pairs.marks(),
             Some(_) => &self.marks.at,
             None => &[],
         }
@@ -615,21 +643,22 @@ pub struct Asks {
     pub note_moves: Option<(usize, bool)>,
     /// To write a note, or to do away with the one chosen.
     pub writes: Option<Writes>,
-    /// The cursors on the ends of this span, or away where they are there (`Shelf::measures`).
+    /// The cursors on the ends of this span, or away where they are there (`Shelf::measures`): of a
+    /// pair of edges, each on the channel of its edge (`ShelfState::pair`).
     pub measure: Option<Range<i64>>,
     /// The menu of what else there is to say of the notes, and where.
     pub notes_menu: Option<Pos2>,
     /// What stood at the right was shut: the host's note, with it.
     pub note_shut: bool,
-    /// To bring a channel's row into sight.
-    pub channel: Option<usize>,
+    /// To bring the rows of these channels into sight, the first above all.
+    pub channels: Vec<usize>,
     /// To bring the row of the item selected into sight, where `Chosen::row` has it.
     pub item: bool,
     /// To bring this span of the axis into view.
     pub time: Option<Range<i64>>,
     /// To show this window, neither more nor less.
     pub window: Option<Range<i64>>,
-    /// To scroll the rows back to where they were before the last `channel`, unless the reader has
+    /// To scroll the rows back to where they were before the last `channels`, unless the reader has
     /// scrolled them since.
     pub rows_back: bool,
     /// What the reader asked of the note being written (`Shelf::writing`).
@@ -694,6 +723,7 @@ pub struct Shelf<'a> {
     notes: Notes<'a>,
     cursors: Option<Range<i64>>,
     measures: bool,
+    shape: Option<&'a [ChannelShape]>,
     writing: Option<Writing<'a>>,
 }
 
@@ -717,7 +747,7 @@ struct Sees {
 
 impl Asks {
     fn see(&mut self, sees: Sees) {
-        self.channel = sees.channel;
+        self.channels = sees.channel.into_iter().collect();
         (self.window, self.rows_back) = (sees.window, sees.back);
     }
 }
@@ -742,6 +772,7 @@ impl<'a> Shelf<'a> {
             notes: Notes::default(),
             cursors: None,
             measures: false,
+            shape: None,
             writing: None,
         }
     }
@@ -774,6 +805,13 @@ impl<'a> Shelf<'a> {
         self
     }
 
+    /// How the graph moves and trims the channels (`GraphState::shaped`): the time between two wires
+    /// is of them as they are drawn.
+    pub fn shaped(mut self, shape: &'a [ChannelShape]) -> Self {
+        self.shape = Some(shape);
+        self
+    }
+
     /// The note the reader is writing, whose form stands in the card's place: `Asks::form` has what
     /// they ask of it.
     pub fn writing(mut self, writing: Option<Writing<'a>>) -> Self {
@@ -794,12 +832,11 @@ impl<'a> Shelf<'a> {
         did.acts.extend(then);
         // A form that takes the focus has something to say.
         self.state.in_front |= self.writing.as_ref().is_some_and(|w| w.form.focus);
-        if self.shown.tool == Some(CursorTool::Measure) {
-            did.acts.push(Act::Toggle(List::Cursors));
-        }
+        did.acts.extend(self.tool());
         let writes = self.notes.may_write.is_some();
         let r = bound.as_mut().map(|(r, _)| &mut **r);
         let entries = present::decoding::foot(r, self.notes.rows.len(), writes);
+        let wires = self.follow_pairs(ui);
         self.follow(&entries, bound.as_ref().map(|(r, _)| &**r));
         self.picked(ui, room, &mut did);
         self.renumber();
@@ -822,7 +859,7 @@ impl<'a> Shelf<'a> {
             room.foot,
             &entries,
             (&ids, r),
-            self.state,
+            (self.state, wires),
             &mut did,
         );
         let shows = self.state.shows() && room.shelf.height() > 0.0;
@@ -831,10 +868,11 @@ impl<'a> Shelf<'a> {
         let under = ui.painter().add(Shape::Noop);
         let needed = self.state.needs;
         let beam = self.parts(ui, (room.shelf, &entries), held, step, &mut did);
-        if let Some(beam) = beam {
-            self.join(ui, room, (under, &beam));
+        if let Some(beam) = &beam {
+            self.join(ui, room, (under, beam));
         }
-        self.light(ui, room.above);
+        let joined = beam.is_some() && self.shown.held.is_some();
+        self.light(ui, room.above, joined);
         if let Some((resized, lit)) = edge {
             asks.resized = resized;
             self.bar(ui, room.shelf, lit);
@@ -866,13 +904,51 @@ impl<'a> Shelf<'a> {
         asks
     }
 
-    /// Lights what the list A to B went to, on the plot.
-    fn light(&self, ui: &Ui, plot: Rect) {
+    /// What a cursor tool pressed on the plot opens here.
+    fn tool(&self) -> Option<Act> {
+        match self.shown.tool? {
+            CursorTool::Measure => Some(Act::Toggle(List::Cursors)),
+            CursorTool::Pairs => Some(Act::Pairs(Does::Every)),
+            _ => None,
+        }
+    }
+
+    /// Lights on the plot what the list A to B went to, and the pair selected where what joins its
+    /// card to the plot hasn't.
+    fn light(&self, ui: &Ui, plot: Rect, joined: bool) {
+        let clip = ui.clip_rect().intersect(plot);
+        let plot = ui.painter().with_clip_rect(clip);
         if self.state.open == Some(List::Cursors) {
-            let clip = ui.clip_rect().intersect(plot);
-            let plot = ui.painter().with_clip_rect(clip);
             self.state.table.light(&plot, self.shown, self.palette);
         }
+        if let Some(one) = self.state.pairs.selected.filter(|_| !joined) {
+            table::light(&one.span(), &plot, self.shown, self.palette);
+        }
+    }
+
+    /// Has the time between two wires go on with what it reads, and opens it on the edges at the
+    /// cursors once they are found. Whether there is a wire to read.
+    fn follow_pairs(&mut self, ui: &Ui) -> bool {
+        let facts = self.viewer.facts();
+        let source = pairs::Source {
+            viewer: self.viewer,
+            shown: self.shown,
+            facts: &facts,
+            shape: self.shape,
+        };
+        let state = &mut *self.state;
+        let open = state.open == Some(List::Pairs);
+        if state.pairs.follow(ui, &source, open) {
+            state.open(Some(List::Pairs));
+        }
+        if state.stands == Some(Stands::Pair) && state.pairs.selected.is_none() {
+            (state.stands, state.in_front) = (None, false);
+        }
+        let wires = !source.wires().is_empty();
+        if open && !wires {
+            state.open(None);
+        }
+        wires
     }
 
     /// Asks the decode for what the open list lists. Whether its worker has more to do.
@@ -984,7 +1060,7 @@ impl<'a> Shelf<'a> {
             if !Table::has(self.shown) {
                 self.state.open(None);
             }
-        } else if let Some(open) = &self.state.open {
+        } else if let Some(open) = self.state.open.as_ref().filter(|o| **o != List::Pairs) {
             let entry = ids.iter().position(|id| id == open);
             match (entry.map(|k| &entries[k]), r) {
                 (None, _) if !binding => self.state.open(None),
@@ -1051,20 +1127,23 @@ impl<'a> Shelf<'a> {
                 return;
             }
             let covers = room.foot.top() - MOST * (room.foot.top() - room.above.top());
-            let covered = !self.state.shows()
-                && ui.input(|i| {
-                    i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|p| p.y > covers)
-                });
-            self.state.waits = Some(if covered { now + DOUBLE } else { now });
-            // Its row is under the pointer.
+            let clicked = ui.input(|i| {
+                let at = i.pointer.interact_pos();
+                at.filter(|_| i.pointer.any_click())
+            });
+            let low = clicked.is_none_or(|p| p.y > covers);
+            let twice = clicked.is_some() && low && !self.state.shows();
+            self.state.waits = Some((if twice { now + DOUBLE } else { now }, low));
             self.state.goes = None;
         }
         match self.state.waits {
-            Some(at) if at <= now => {
+            Some((at, low)) if at <= now => {
                 self.state.waits = None;
                 self.state.stand(Stands::Item);
+                // One the shelf can't cover stays under the pointer.
+                self.state.goes = low.then_some(false);
             }
-            Some(at) => ui.ctx().request_repaint_after_secs((at - now) as f32),
+            Some((at, _)) => ui.ctx().request_repaint_after_secs((at - now) as f32),
             None => {}
         }
     }
@@ -1098,6 +1177,9 @@ impl<'a> Shelf<'a> {
         match (step, open, self.state.stands) {
             (Some(next), None, Some(Stands::Item)) => did.acts.push(Act::Step(next)),
             (Some(next), None, Some(Stands::Note)) => did.acts.push(Act::NoteStep(next)),
+            (Some(next), None, Some(Stands::Pair)) => {
+                did.acts.push(Act::Pairs(Does::Step(next)));
+            }
             _ => return step,
         }
         None
@@ -1171,6 +1253,17 @@ impl<'a> Shelf<'a> {
         beam.wash(&plot, self.shown, top, p.wash);
     }
 
+    fn standing(&self) -> Standing<'a> {
+        Standing {
+            shown: self.shown,
+            viewer: self.viewer,
+            plot: self.plot,
+            arrows: self.arrows(),
+            measures: self.measures,
+            shape: self.shape,
+        }
+    }
+
     /// The list and what stands beside it, in `room`, over the analyses `held` runs, which the foot
     /// has among its `entries`. What joins the card in it to the plot.
     fn parts(
@@ -1184,6 +1277,8 @@ impl<'a> Shelf<'a> {
         let note = (self.notes.card.zip(self.notes.chosen))
             .filter(|_| self.state.notes_stand())
             .and_then(|(card, n)| Some((self.notes.rows.get(n)?.at.as_ref()?, &*card.channels)));
+        let pair = self.state.pair();
+        let note = note.or(pair.as_ref().map(|(at, channels)| (at, &**channels)));
         if note.is_none()
             && let Some((_, state)) = &mut self.decoded
         {
@@ -1200,7 +1295,7 @@ impl<'a> Shelf<'a> {
         let window = self.shown.window.clone();
         let analyses = r.map_or_else(Vec::new, |r| analyses(r, &window));
         let none = Chosen::default();
-        let arrows = self.arrows();
+        let stands = self.standing();
         let (chosen, around) = match &mut self.decoded {
             Some((_, state)) => {
                 if let Some(((r, recipe), note)) = held.zip(note) {
@@ -1242,13 +1337,6 @@ impl<'a> Shelf<'a> {
             exports: self.state.exports,
             roles: roles(facts, r),
         };
-        let stands = Standing {
-            shown: self.shown,
-            viewer: self.viewer,
-            plot: self.plot,
-            arrows,
-            measures: self.measures,
-        };
         let writing = self.writing.as_mut();
         stands.beside(ui, (room, step), self.state, &scene, (writing, did))
     }
@@ -1261,8 +1349,20 @@ impl<'a> Shelf<'a> {
         let ours = self.state.focus_in && !popup && !under;
         let escaped = ours && KEYS.take(ui.ctx(), keys::SHELF, Key::Escape);
         // It stops what takes long first.
-        let reads = self.state.open == Some(List::Cursors) && !self.state.writing;
-        if escaped && reads && self.state.table.stop() {
+        let open = self.state.open.as_ref().filter(|_| !self.state.writing);
+        let stops = match open {
+            Some(List::Cursors) => escaped && self.state.table.stop(),
+            Some(List::Pairs) => (escaped || self.shown.escaped) && self.state.pairs.stop(),
+            _ => false,
+        };
+        let reads = self.state.open == Some(List::Pairs) && self.state.pairs.reads();
+        hold_escape(ui.ctx(), self.plot, reads);
+        if stops {
+            // Escape has had the focus let go of.
+            match escaped {
+                true => self.state.view.focus = true,
+                false => ui.memory_mut(|m| m.request_focus(self.plot)),
+            }
             ui.ctx().request_repaint();
             return;
         }
@@ -1281,7 +1381,9 @@ impl<'a> Shelf<'a> {
         });
         self.state.focus_in = match press {
             Some(on) => focus.is_some() && on.is_some_and(|p| at.contains(p)),
-            None => (focus.and_then(|id| ui.ctx().read_response(id)))
+            // The plot goes on under the shelf.
+            None => (focus.filter(|id| *id != self.plot))
+                .and_then(|id| ui.ctx().read_response(id))
                 .is_some_and(|r| r.layer_id == ui.layer_id() && at.intersects(r.rect)),
         };
         // One of the form's that is scrolled out of sight.
@@ -1291,6 +1393,16 @@ impl<'a> Shelf<'a> {
             None => self.state.writing,
         };
     }
+}
+
+/// Has the graph of `plot` leave the next Escape on it to the shelf, which stops what it reads by
+/// that before the cursors go.
+fn hold_escape(ctx: &egui::Context, plot: Id, reads: bool) {
+    let id = keys::held_escape(plot);
+    ctx.data_mut(|d| match reads {
+        true => _ = d.insert_temp(id, ()),
+        false => d.remove::<()>(id),
+    });
 }
 
 /// The button that shuts what stands at the right, in `at`, and the line that parts it from a list
@@ -1333,6 +1445,7 @@ struct Standing<'s> {
     plot: Id,
     arrows: [Id; 2],
     measures: bool,
+    shape: Option<&'s [ChannelShape]>,
 }
 
 impl Standing<'_> {
@@ -1350,35 +1463,25 @@ impl Standing<'_> {
         let did_other = ui.input(|i| i.pointer.any_pressed());
         let stood = match state.stands {
             Some(Stands::Note) => scene.notes.chosen.map(RowKey::Note),
+            Some(Stands::Pair) => state.pairs.selected.map(|one| one.key()),
             _ => (scene.chosen.shown()).map(|kept| RowKey::Item(kept.at.0, kept.at.1)),
         };
-        let steps = |act: &Act| matches!(act, Act::Step(_) | Act::NoteStep(_));
+        let steps = |act: &Act| {
+            matches!(
+                act,
+                Act::Step(_) | Act::NoteStep(_) | Act::Pairs(Does::Step(_))
+            )
+        };
         let stepped = step.is_some() || did.acts.iter().any(steps);
         (state.stays).take((did_other, stepped), stood);
         let (list, item) = match shows {
             true => split(state, room),
             false => (None, None),
         };
-        let mut needs = 0.0_f32;
         (state.listed, state.left) = (None, false);
-        if state.open == Some(List::Cursors) {
-            let on = On {
-                scene,
-                shown: self.shown,
-                viewer: self.viewer,
-            };
-            needs = state.table.show(ui, list, &on, did);
-            (state.marks, state.over) = (Marks::default(), Over::All);
-            state.traces.let_go();
-        } else if let Some(open) = state.open.clone() {
-            // Its rows are read for the strip's marks and a step though the item has its place.
-            let at = (list.unwrap_or(Rect::NOTHING), list.is_some());
-            needs = head::list(ui, at, state, scene, (&open, step), did);
-            if state.turned {
-                needs = 0.0;
-            }
-        } else {
-            state.traces.let_go();
+        let mut needs = self.list(ui, (room.width(), list, step), state, scene, did);
+        if state.stands == Some(Stands::Pair) {
+            state.listed = state.pairs.place();
         }
         let mut beam = None;
         if let Some(at) = item {
@@ -1401,6 +1504,53 @@ impl Standing<'_> {
             state.grows(ui.ctx(), needs);
         }
         beam
+    }
+
+    /// Draws the open list in `list`, of a shelf as wide as `wide`: where it has no place it is
+    /// followed all the same. How tall what it holds is.
+    fn list(
+        &self,
+        ui: &mut Ui,
+        (wide, list, step): (f32, Option<Rect>, Option<bool>),
+        state: &mut ShelfState,
+        scene: &Scene<'_>,
+        did: &mut Did,
+    ) -> f32 {
+        let (shown, viewer) = (self.shown, self.viewer);
+        let open = state.open.clone();
+        if matches!(open, None | Some(List::Cursors | List::Pairs)) {
+            state.traces.let_go();
+        }
+        match open {
+            None => 0.0,
+            Some(List::Cursors) => {
+                (state.marks, state.over) = (Marks::default(), Over::All);
+                let on = On {
+                    scene,
+                    shown,
+                    viewer,
+                };
+                state.table.show(ui, list, &on, did)
+            }
+            Some(List::Pairs) => {
+                (state.marks, state.over) = (Marks::default(), Over::All);
+                let from = pairs::Source {
+                    viewer,
+                    shown,
+                    facts: scene.facts,
+                    shape: self.shape,
+                };
+                let from = &from;
+                let on = pairs::On { scene, from, wide };
+                (state.pairs).show(ui, list, &on, (&mut state.view, step), did)
+            }
+            Some(open) => {
+                // Its rows are read for the strip's marks and a step though the item has its place.
+                let at = (list.unwrap_or(Rect::NOTHING), list.is_some());
+                let needs = head::list(ui, at, state, scene, (&open, step), did);
+                if state.turned { 0.0 } else { needs }
+            }
+        }
     }
 
     /// Draws what stands in `at`, which `sides` says whether a list is beside, and whether two
@@ -1508,6 +1658,10 @@ impl Standing<'_> {
                 how,
             };
             return card.show(ui, at, first, did);
+        }
+        if state.stands == Some(Stands::Pair) {
+            let pair = PairOn::of(&state.pairs, (scene, shown), how);
+            return pair.map_or((0.0, None), |pair| pair.show(ui, at, first, did));
         }
         let Some((note, n)) = note else {
             let item = state.stands == Some(Stands::Item);

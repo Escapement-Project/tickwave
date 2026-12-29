@@ -1,16 +1,23 @@
-//! Every pair of edges like the cursors', on the recording the page's tests make
-//! (web/e2e/pairs.spec.ts): a request a millisecond and its answer, so each figure is worked out
-//! from the times below.
+//! The time between two wires, on the recording the page's tests make (web/e2e/pairs.spec.ts): a
+//! request a millisecond and its answer, so that each figure is worked out from the times below.
 
+use egui::Key;
+use egui::accesskit::Role;
 use escapement_tickwave_egui::view::format::encode::{Options, encode};
 use escapement_tickwave_egui::view::format::model::{
     self, Channel, ChannelData, Digital, Ratio, Shaping, Source, SourceFormat,
 };
+
 use escapement_tickwave_egui::view::shape::ChannelShape;
+use escapement_tickwave_present::spread::Spread;
 
 use super::*;
+use crate::testing::Recorder;
 
-const SIZE: egui::Vec2 = egui::vec2(1400.0, 900.0);
+const SIZE: egui::Vec2 = egui::vec2(1440.0, 1000.0);
+/// What opens them on the edges at the cursors, and what does wherever those are.
+const EVERY: &str = "Every pair of edges like these two";
+const FOOT_ENTRY: &str = "time between two wires";
 
 /// µs from a request's rise to its answer's, 10 but for these; None for none.
 fn delay(request: i64) -> Option<i64> {
@@ -33,20 +40,20 @@ fn requests(dir: &tempfile::TempDir, n: i64) -> PathBuf {
         })
         .flat_map(|t| [t, t + 50])
         .collect();
-    recording(dir, req, ack, n * 1000 + 500)
+    recording(dir, &[("REQ", req), ("ACK", ack)], n * 1000 + 500)
 }
 
-/// REQ and ACK, each low at first with these edges, `length` µs long.
-fn recording(dir: &tempfile::TempDir, req: Vec<i64>, ack: Vec<i64>, length: i64) -> PathBuf {
-    let channel = |name: &str, edges: Vec<i64>| Channel {
-        name: name.into(),
-        source_name: name.into(),
+/// Channels low at first with these edges, `length` µs long.
+fn recording(dir: &tempfile::TempDir, wires: &[(&str, Vec<i64>)], length: i64) -> PathBuf {
+    let channel = |(name, edges): &(&str, Vec<i64>)| Channel {
+        name: (*name).into(),
+        source_name: (*name).into(),
         source: 0,
         data: ChannelData::Digital(Digital {
             initial: false,
             end: length,
             count: edges.len() as u64,
-            edges: Box::new(edges.into_iter()),
+            edges: Box::new(edges.clone().into_iter()),
             gaps: vec![],
         }),
         shaping: Shaping::default(),
@@ -56,7 +63,7 @@ fn recording(dir: &tempfile::TempDir, req: Vec<i64>, ack: Vec<i64>, length: i64)
         model::Recording {
             timebase: mhz,
             length,
-            channels: vec![channel("REQ", req), channel("ACK", ack)],
+            channels: wires.iter().map(channel).collect(),
             derived: vec![],
             sources: vec![Source::new(SourceFormat::Other("pairs-test".into()), mhz)],
         },
@@ -68,155 +75,230 @@ fn recording(dir: &tempfile::TempDir, req: Vec<i64>, ack: Vec<i64>, length: i64)
     path
 }
 
-/// What opens them, beside the cursors' flags.
-const EVERY: &str = "Every pair of edges like these two";
-
-/// The capture with `a` and `b` placed, `size` points.
-fn placed(dir: &tempfile::TempDir, [a, b]: [i64; 2], size: egui::Vec2) -> Scene {
-    let mut scene = Scene::open(requests(dir, 40), None, size);
-    scene.place_cursors([a, b]);
-    scene.quiet();
+/// The capture with a shelf as tall as this list wants.
+fn opened(path: PathBuf) -> Scene {
+    let mut scene = Scene::open(path, None, SIZE);
+    scene.panel.shelf = Some(420.0);
+    scene.until("the view", |s| s.viewer_answered() && !s.viewer_busy());
     scene
 }
 
-/// The answer's lines, its spaces single.
-fn answer(scene: &mut Scene) -> Vec<String> {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        scene.whole(vec![]);
-        let lines = scene.of_pairs(|reads| scene.pairs.text(reads));
-        if !lines.is_empty() && !lines.iter().any(|l| l.contains(WAITING)) {
-            return lines.iter().map(|l| l.replace('\u{a0}', " ")).collect();
-        }
-        assert!(Instant::now() < deadline, "still reading: {lines:?}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+/// The same with `at` placed, each on the channel named.
+fn placed(path: PathBuf, at: [(i64, Option<usize>); 2]) -> Scene {
+    let mut scene = opened(path);
+    scene.cursors.place_on(at);
+    scene.whole(vec![]);
+    scene
 }
 
-const BEFORE: &str = "The pair before";
-const NEXT: &str = "The next pair";
+/// Each cursor on the edge of request 1's that is its own: REQ's rise, and its answer's.
+const FIRST: [(i64, Option<usize>); 2] = [(1000, Some(0)), (1010, Some(1))];
 
-/// What the row that walks a list says: what the list is of, and which the cursors are on of how
-/// many. None where the reader has gone to no pair.
-fn steps(scene: &mut Scene) -> Option<(String, String)> {
+/// What the list says as it stands.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Says {
+    /// Its sentence: a wire and which of its edges, and those of the next.
+    asked: [String; 4],
+    limit: String,
+    /// Its chips, with an asterisk before those that are on.
+    chips: Vec<String>,
+    tally: String,
+    /// The rows in sight, with an asterisk before the one selected.
+    rows: Vec<String>,
+}
+
+const ASKED: [&str; 4] = [
+    "From wire: ",
+    "From which of its edges: ",
+    "To wire: ",
+    "To which of its edges: ",
+];
+const LIMIT: &str = "Limit";
+
+fn says(scene: &mut Scene) -> Says {
     let nodes = scene.seen().0;
-    let place = |name: &str| nodes.iter().find(|n| n.label == name).unwrap().rect;
-    let (before, next) = (place(BEFORE), place(NEXT));
-    let says = |from: f32, to: f32| {
-        let on = |n: &&Node| {
-            let at = n.rect.center();
-            n.role == egui::accesskit::Role::Label
-                && before.y_range().contains(at.y)
-                && (from..to).contains(&at.x)
+    let asked = ASKED.map(|name| {
+        let found = nodes.iter().find_map(|n| n.label.strip_prefix(name));
+        found.unwrap_or_default().to_owned()
+    });
+    let Some(spread) = (nodes.iter()).find(|n| n.label.starts_with("How long the pairs are"))
+    else {
+        return Says {
+            asked,
+            ..Says::default()
         };
-        nodes.iter().find(on).map(|n| n.value.trim().to_owned())
     };
-    let (at, of) = (
-        says(before.right(), next.left()),
-        says(next.right(), f32::MAX),
-    );
-    Some((of?, at?))
-}
-
-fn walks(list: &str, at: &str) -> Option<(String, String)> {
-    Some((list.to_owned(), at.to_owned()))
-}
-
-/// Presses the figure that reads `text`, held as wide as it has been.
-fn press_figure(scene: &mut Scene, text: &str) {
-    let place = |scene: &mut Scene| {
-        let nodes = scene.whole(vec![]);
-        let found = nodes.iter().find(|(l, _)| l.replace('\u{a0}', " ") == text);
-        found.unwrap_or_else(|| panic!("{text} in {nodes:?}")).1
+    let list = nodes.iter().find(|n| n.role == Role::ListBox);
+    let list = list.map_or(SIZE.to_pos2(), |n| n.rect.right_top());
+    // Over the spread, the chip of what is over the limit; under it the others.
+    let within = |n: &&Node| {
+        let (top, right) = (n.rect.top(), n.rect.right());
+        top > spread.rect.top() - 2.0 && n.rect.bottom() < list.y + 2.0 && right < list.x + 2.0
     };
-    let under = place(scene).bottom() - (scene.size.y - 90.0);
-    if under > 0.0 {
-        let on = egui::pos2(place(scene).center().x, 0.5 * scene.size.y);
-        scene.turn(on, -under);
+    let marked = |n: &Node| format!("{}{}", if n.on { "*" } else { "" }, n.label);
+    let field = limit_field(&nodes);
+    let chip = |n: &&Node| n.role == Role::Button && !n.label.starts_with("Channel: ");
+    let tally = |n: &&Node| n.role == Role::Label && n.rect.top() > spread.rect.bottom();
+    let rows = scene.rows_in_sight();
+    Says {
+        asked,
+        limit: field.value.clone(),
+        chips: (nodes.iter().filter(within).filter(chip).map(marked)).collect(),
+        tally: (nodes.iter().filter(within).find(tally))
+            .map_or_else(String::new, |n| n.value.clone()),
+        rows: rows.iter().map(marked).collect(),
     }
-    let at = place(scene);
-    scene.click(at.center());
 }
 
-/// They come in the panel, which has no tab for them, and Copy there gives their lines. Pressed
-/// again, or with the panel shut or turned to a tab, they are put away.
-#[test]
-fn every_pair_like_the_cursors_is_found_and_put_away() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut scene = placed(&dir, [1000, 1010], SIZE);
-    for before in [None, Some(Tab::Channels)] {
-        scene.tabs.open = before;
-        scene.quiet();
-        scene.press(EVERY);
-        let lines = answer(&mut scene);
-        assert_eq!(
-            lines,
-            [
-                "From each rise of REQ to the next rise of ACK in the whole capture",
-                "count 38 min 3 µs median 10 µs max 300 µs",
-                // Request 25's, the second answer to request 30, and request 40's, whose answer may
-                // be past the end.
-                "Left out 1 rise of REQ with no ACK before the next 1 rise of ACK with no REQ since the last 1 edge cut off by a gap or an end",
-                // Two answers came after the request's fall.
-                "With each edge of REQ: count 39, min 3 µs",
-            ]
-        );
-        let copied = scene.copies("Copy").remove(0).replace('\u{a0}', " ");
-        assert_eq!(copied, lines.join("\n"));
-        scene.press(EVERY);
-        scene.whole(vec![]);
-        assert_eq!((scene.tabs.open, scene.pairs.at_rest()), (before, true));
-        assert_eq!(scene.cursors.ticks(), [Some(1000), Some(1010)]);
-    }
-    for then in [None, Some(Tab::Recording)] {
-        scene.press(EVERY);
-        answer(&mut scene);
-        match then {
-            Some(tab) => scene.press_tab(tab),
-            None => scene.tabs.close(),
+/// Frames until the list says that it has `tally`, all that it was asked for read; what it says.
+#[track_caller]
+fn until(scene: &mut Scene, tally: &str) -> Says {
+    waits(scene, tally, |says| says.tally == tally)
+}
+
+/// Frames until what the list says is what is waited for.
+#[track_caller]
+fn waits(scene: &mut Scene, what: &str, done: impl Fn(&Says) -> bool) -> Says {
+    let t = Instant::now();
+    loop {
+        let says = says(scene);
+        if done(&says) {
+            return says;
         }
-        scene.whole(vec![]);
-        assert_eq!((scene.tabs.open, scene.pairs.at_rest()), (then, true));
+        assert!(t.elapsed() < HANGS, "{what}: {says:#?}");
+        std::thread::sleep(Duration::from_millis(2));
     }
 }
 
-/// The first edge is the earlier cursor's, on the channel it was put on where both have one there.
+fn asked(says: &Says) -> [&str; 4] {
+    says.asked.each_ref().map(String::as_str)
+}
+
+/// The list open on REQ's rises to ACK's, which the cursors have no part in.
+fn listed(path: PathBuf) -> Scene {
+    let mut scene = opened(path);
+    scene.press(FOOT_ENTRY);
+    until(&mut scene, "all 39");
+    takes(&mut scene, "To wire: REQ", "ACK");
+    until(&mut scene, "all 38");
+    scene
+}
+
+/// Has the dropdown `now` say `then`.
+fn takes(scene: &mut Scene, now: &str, then: &str) {
+    scene.press(now);
+    let nodes = scene.seen().0;
+    let choice = (nodes.iter()).filter(|n| n.role != Role::Label && n.role != Role::TextRun);
+    let choice: Vec<_> = choice.filter(|n| n.label.ends_with(then)).collect();
+    let [.., last] = &choice[..] else {
+        panic!("{then} in {nodes:#?}");
+    };
+    scene.click(last.rect.center());
+    scene.whole(vec![]);
+}
+
+/// Types `text` as the limit, without taking it.
+fn writes(scene: &mut Scene, text: &str) {
+    let nodes = scene.seen().0;
+    scene.click(limit_field(&nodes).rect.center());
+    scene.whole(vec![pressed_with(Key::A, egui::Modifiers::COMMAND)]);
+    let typed = match text {
+        "" => pressed(Key::Backspace),
+        text => egui::Event::Text(text.into()),
+    };
+    scene.whole(vec![typed]);
+}
+
+fn limit_field(nodes: &[Node]) -> &Node {
+    let mut fields = nodes.iter().filter(|n| n.role == Role::TextInput);
+    fields.find(|n| n.label == LIMIT).unwrap()
+}
+
+/// Types `text` as the limit and takes it.
+fn limits(scene: &mut Scene, text: &str) -> Says {
+    writes(scene, text);
+    scene.whole(vec![pressed(Key::Enter)]);
+    says_of(scene)
+}
+
+/// Whether what opens them on the edges at the cursors is lit.
+fn every(scene: &mut Scene) -> bool {
+    let nodes = scene.seen().0;
+    nodes
+        .iter()
+        .find(|n| n.label == EVERY)
+        .is_some_and(|n| n.on)
+}
+
+/// The cells of the card at the right, each with its name under it.
+fn card(scene: &mut Scene) -> Vec<String> {
+    let nodes = scene.seen().0;
+    let Some(cells) = nodes.iter().find(|n| n.label == "What it holds") else {
+        return vec![];
+    };
+    let within = |n: &&Node| n.role != Role::Group && cells.rect.expand(1.0).contains_rect(n.rect);
+    let cells = nodes.iter().filter(within).filter(|n| !n.label.is_empty());
+    cells.map(|n| n.label.clone()).collect()
+}
+
+#[test]
+fn every_pair_opens_the_list_on_the_cursors_edges_and_puts_it_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = placed(requests(&dir, 40), FIRST);
+    assert!(!every(&mut scene));
+    scene.press(EVERY);
+    let says = until(&mut scene, "all 38");
+    assert!(every(&mut scene));
+    assert_eq!(asked(&says), ["REQ", "rises", "ACK", "rises"]);
+    assert_eq!(
+        says.chips,
+        [
+            "shortest 3 µs",
+            "median 10 µs",
+            "longest 300 µs",
+            // Request 25's, the second answer to request 30, and request 40's, whose answer may be
+            // past the end.
+            "1 REQ rise in no pair",
+            "1 ACK rise in no pair",
+            "1 edge whose partner may not be recorded",
+            // Two answers came after the request's fall.
+            "39 with both edges of REQ, the shortest 3 µs",
+        ]
+    );
+    assert_eq!(says.rows[..2], ["1.000 ms  10 µs", "2.000 ms  10 µs"]);
+    scene.press(EVERY);
+    assert_eq!(scene.shelf.opened(), None);
+    assert!(!every(&mut scene));
+
+    // E does the same, and the foot's entry puts it away.
+    scene.whole(vec![pressed(Key::E)]);
+    until(&mut scene, "all 38");
+    assert!(every(&mut scene));
+    scene.press(FOOT_ENTRY);
+    assert_eq!(scene.shelf.opened(), None);
+    assert!(!every(&mut scene));
+    assert_eq!(scene.cursors.ticks(), [Some(1000), Some(1010)]);
+}
+
 #[test]
 fn the_earlier_cursor_gives_the_first_edge() {
     let dir = tempfile::tempdir().unwrap();
-    let mut scene = placed(&dir, [1100, 1010], SIZE);
+    let mut scene = placed(requests(&dir, 40), [(1100, Some(0)), (1010, Some(1))]);
     scene.press(EVERY);
-    let lines = answer(&mut scene);
+    // Request 12's answer and the second one to request 30 have another answer before the next
+    // fall.
+    let says = until(&mut scene, "all 37");
+    assert_eq!(asked(&says), ["ACK", "rises", "REQ", "falls"]);
     assert_eq!(
-        lines[0],
-        "From each rise of ACK to the next fall of REQ in the whole capture"
+        says.chips[..5],
+        [
+            "shortest 55 µs",
+            "median 90 µs",
+            "longest 97 µs",
+            "2 ACK rises in no pair",
+            "3 REQ falls in no pair",
+        ]
     );
-    assert_eq!(lines[1], "count 37 min 55 µs median 90 µs max 97 µs");
-    assert!(
-        lines[2].starts_with("Left out 2 rises of ACK with no REQ before the next 3 falls of REQ with no ACK since the last"),
-        "{lines:?}"
-    );
-}
-
-/// A step takes the cursor to an edge of a channel, and the cursor keeps which.
-#[test]
-fn a_cursor_knows_the_channel_it_was_stepped_along() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut scene = placed(&dir, [900, 1300], SIZE);
-    assert_eq!(
-        scene.cursors.channels(),
-        [None, None],
-        "put by its tick alone"
-    );
-    scene.cursors.clear();
-    scene.state.window = Window::At(800..1400);
-    scene.click_plot();
-    scene.whole(vec![egui::Event::Text(".".into())]);
-    scene.until("the step", |s| s.cursors.channels()[0].is_some());
-    let (at, on) = (scene.cursors.ticks()[0], scene.cursors.channels()[0]);
-    let edges: &[i64] = if on == Some(0) { &[0, 100] } else { &[10, 60] };
-    let into = at.map(|t| t % 1000);
-    assert!(into.is_some_and(|t| edges.contains(&t)), "{at:?} on {on:?}");
 }
 
 /// Where two channels have an edge at a cursor, it is the one the cursor was put on that counts, not
@@ -225,241 +307,734 @@ fn a_cursor_knows_the_channel_it_was_stepped_along() {
 fn a_cursors_own_channel_is_the_one_paired() {
     let dir = tempfile::tempdir().unwrap();
     // ACK rises as REQ falls, and falls as REQ rises.
-    let path = recording(&dir, vec![1000, 1100, 1150, 1250], vec![1100, 1150], 2000);
-    let mut scene = Scene::open(path, None, SIZE);
-    scene.state.window = Window::At(800..1300);
-    scene.quiet();
-    // ACK is the lowest row: a click over its foot, before its rise, has the keys go along it.
-    let nodes = scene.whole(vec![]);
-    let (foot, plot) = (*at(&nodes, "Height of ACK"), foot(&nodes));
-    scene.click(egui::pos2(foot.center().x.max(300.0), plot - 10.0));
-    for key in [".", ">"] {
-        scene.whole(vec![egui::Event::Text(key.into())]);
-        let i = usize::from(key == ">");
-        scene.until("the step", |s| s.cursors.channels()[i].is_some());
+    let edges = [
+        ("REQ", vec![1000, 1100, 1150, 1250]),
+        ("ACK", vec![1100, 1150]),
+    ];
+    let path = recording(&dir, &edges, 2000);
+    for (on, wires) in [
+        (1, ["ACK", "rises", "ACK", "falls"]),
+        (0, ["REQ", "falls", "REQ", "rises"]),
+    ] {
+        let mut scene = placed(path.clone(), [(1100, Some(on)), (1150, Some(on))]);
+        scene.press(EVERY);
+        assert_eq!(asked(&until(&mut scene, "all 1")), wires);
     }
-    assert_eq!(scene.cursors.ticks(), [Some(1100), Some(1150)]);
-    assert_eq!(scene.cursors.channels(), [Some(1), Some(1)]);
-    scene.quiet();
-    scene.press(EVERY);
-    let lines = answer(&mut scene);
-    assert!(
-        lines[0].starts_with("From each rise of ACK to the next fall of ACK"),
-        "{lines:?}"
-    );
 }
 
+/// Of the channel it was put on, or where that isn't known, of the first.
 #[test]
-fn a_cursor_on_no_edge_is_named_and_nothing_opens() {
+fn a_cursor_on_no_edge_stands_for_rises() {
     let dir = tempfile::tempdir().unwrap();
-    let mut scene = placed(&dir, [1000, 1500], SIZE);
-    scene.press(EVERY);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !(scene.seen().1.iter()).any(|(t, _)| t == "Put cursor B on an edge first") {
-        assert!(Instant::now() < deadline, "no refusal");
-        std::thread::sleep(Duration::from_millis(5));
+    let path = requests(&dir, 40);
+    for (on, to) in [(Some(1), "ACK"), (None, "REQ")] {
+        let mut scene = placed(path.clone(), [(1100, Some(0)), (1500, on)]);
+        scene.press(EVERY);
+        let says = waits(&mut scene, to, |says| says.tally.starts_with("all "));
+        assert_eq!(asked(&says), ["REQ", "falls", to, "rises"]);
     }
-    assert!(!scene.pairs.open());
-    assert_eq!(scene.tabs.open, None);
 }
 
 #[test]
-fn a_figure_takes_the_cursors_to_its_pair_and_the_row_over_it_walks_the_rest() {
+fn the_foots_entry_opens_on_the_first_wires_periods_and_then_as_it_was_left() {
     let dir = tempfile::tempdir().unwrap();
-    let mut scene = placed(&dir, [1000, 1010], SIZE);
-    scene.press(EVERY);
-    answer(&mut scene);
-    assert_eq!(steps(&mut scene), None);
-    let top = *at(&scene.whole(vec![]), "Which edges of REQ");
-    press_figure(&mut scene, "300 µs");
-    assert_eq!(scene.cursors.ticks(), [Some(12_000), Some(12_300)]);
-    let Window::At(window) = scene.state.window.clone() else {
-        panic!("no window")
-    };
-    assert!(
-        window.start < 12_000 && window.end > 12_300 && window.end - window.start < 2_000,
-        "{window:?}"
-    );
-    assert_eq!(steps(&mut scene), walks("longest pairs", "1 of 38"));
-    assert_eq!(
-        *at(&scene.whole(vec![]), "Which edges of REQ"),
-        top,
-        "the answer stays in place"
-    );
-    // The second longest is request 20's.
-    scene.press(NEXT);
-    assert_eq!(scene.cursors.ticks(), [Some(20_000), Some(20_045)]);
-    assert_eq!(steps(&mut scene), walks("longest pairs", "2 of 38"));
-    scene.press(BEFORE);
-    assert_eq!(scene.cursors.ticks(), [Some(12_000), Some(12_300)]);
-    // An edge in no pair takes A alone.
-    press_figure(&mut scene, "1 rise of REQ");
-    assert_eq!(scene.cursors.ticks(), [Some(25_000), None]);
-    assert_eq!(steps(&mut scene), walks("rises of REQ left out", "1 of 1"));
-}
+    let path = requests(&dir, 40);
+    let mut scene = opened(path.clone());
+    scene.press(FOOT_ENTRY);
+    let says = until(&mut scene, "all 39");
+    assert_eq!(asked(&says), ["REQ", "rises", "REQ", "rises"]);
+    let figures = ["shortest 1.000 ms", "median 1.000 ms", "longest 1.000 ms"];
+    assert_eq!(says.chips[..3], figures);
+    takes(&mut scene, "To which of its edges: rises", "falls");
+    let says = until(&mut scene, "all 40");
+    assert_eq!(says.chips[0], "shortest 100 µs");
+    scene.press(FOOT_ENTRY);
+    assert_eq!(scene.shelf.opened(), None);
+    scene.press(FOOT_ENTRY);
+    let says = until(&mut scene, "all 40");
+    assert_eq!(asked(&says), ["REQ", "rises", "REQ", "falls"]);
 
-/// The count of a long list moves nothing beside it.
-#[test]
-fn a_long_lists_count_keeps_its_buttons_in_place() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut scene = Scene::open(requests(&dir, 1500), None, SIZE);
-    scene.place_cursors([1000, 1010]);
-    scene.quiet();
-    scene.press(EVERY);
-    answer(&mut scene);
-    press_figure(&mut scene, "300 µs");
-    let next = *at(&scene.whole(vec![]), NEXT);
-    assert_eq!(steps(&mut scene), walks("longest pairs", "1 of 1,498"));
-    scene.press(NEXT);
-    assert_eq!(scene.cursors.ticks(), [Some(20_000), Some(20_045)]);
-    assert_eq!(*at(&scene.whole(vec![]), NEXT), next);
-    assert_eq!(steps(&mut scene), walks("longest pairs", "2 of 1,498"));
-}
-
-#[test]
-fn a_limit_parts_the_pairs() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut scene = placed(&dir, [1000, 1010], SIZE);
-    scene.press(EVERY);
-    answer(&mut scene);
-    let limit = |scene: &mut Scene, text: &str| {
-        scene.retype("Limit", text);
-        scene.whole(vec![pressed(egui::Key::Enter)]);
-        answer(scene)
-    };
-    // A number alone is in the unit shown, and a pair exactly at it is neither under nor over.
-    assert_eq!(
-        limit(&mut scene, "10")[1],
-        "count 38 min 3 µs median 10 µs max 300 µs Limit 10 µs 1 under 2 over"
-    );
-    press_figure(&mut scene, "2 over");
-    assert_eq!(steps(&mut scene), walks("over 10 µs", "1 of 2"));
-    // The list ends with the last pair past the limit: those at it aren't stepped to.
-    scene.press(NEXT);
-    assert_eq!(scene.cursors.ticks(), [Some(20_000), Some(20_045)]);
-    scene.press(NEXT);
-    assert_eq!(scene.cursors.ticks(), [Some(20_000), Some(20_045)]);
-    press_figure(&mut scene, "1 under");
-    assert_eq!(scene.cursors.ticks(), [Some(7_000), Some(7_003)]);
-    scene.press(NEXT);
-    assert_eq!(scene.cursors.ticks(), [Some(7_000), Some(7_003)]);
-    assert_eq!(steps(&mut scene), walks("under 10 µs", "1 of 1"));
-    // Another limit parts them otherwise, and those under the last aren't stepped any more.
-    let lines = limit(&mut scene, "0.25 ms");
-    assert!(
-        lines[1].ends_with("Limit 0.25 ms 37 under 1 over"),
-        "{lines:?}"
-    );
-    assert_eq!(
-        lines[3],
-        "With each edge of REQ: count 39, min 3 µs, 38 under"
-    );
-    assert_eq!(steps(&mut scene), None);
-    // Text that is no time leaves the limit as it was.
-    let lines = limit(&mut scene, "soon");
-    assert!(lines[1].contains("Limit 0.25 ms"), "{lines:?}");
-    scene.retype("Limit", "x");
-    scene.whole(vec![pressed(egui::Key::Backspace)]);
-    scene.whole(vec![pressed(egui::Key::Enter)]);
-    let lines = answer(&mut scene);
-    assert!(lines[1].ends_with("max 300 µs"), "{lines:?}");
-}
-
-/// Another kind of edge has the pairs read again, and the list of those before isn't walked yet.
-#[test]
-fn another_kind_reads_the_pairs_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut scene = placed(&dir, [1000, 1010], SIZE);
-    scene.press(EVERY);
-    answer(&mut scene);
-    press_figure(&mut scene, "300 µs");
-    assert!(steps(&mut scene).is_some());
-    let next = "Which edges of ACK";
-    let shut = scene.whole(vec![]);
-    scene.click(at(&shut, next).center());
-    let open = scene.whole(vec![]);
-    let (_, fall) = (open.iter())
-        .find(|node| node.0 == "fall" && !shut.contains(node))
-        .expect("fall in the menu");
-    scene.click(fall.center());
-    let count = |scene: &mut Scene| *at(&scene.whole(vec![]), "in the whole capture");
-    let was = count(&mut scene);
-    let lines = answer(&mut scene);
-    assert_eq!(
-        lines[0],
-        "From each rise of REQ to the next fall of ACK in the whole capture"
-    );
-    assert!(
-        lines[1].starts_with("count 38 min 53 µs median 60 µs max 350 µs"),
-        "{lines:?}"
-    );
-    let open = scene.whole(vec![]);
-    scene.click(at(&open, next).center());
+    // The wire whose row was pressed last comes before the first.
+    let mut scene = opened(path);
     let nodes = scene.whole(vec![]);
-    let (_, edge) = nodes.iter().find(|n| n.0 == "edge").expect("edge");
-    scene.click(edge.center());
-    assert!(answer(&mut scene)[0].contains("next edge of ACK"));
-    assert_eq!(count(&mut scene), was, "a menu keeps its width");
+    let x = at(&nodes, "The whole capture").center().x;
+    let y = at(&nodes, "Height of ACK").top() - 6.0;
+    scene.click(egui::pos2(x, y));
+    scene.press(FOOT_ENTRY);
+    let says = waits(&mut scene, "ACK's", |says| says.tally.starts_with("all "));
+    assert_eq!(asked(&says), ["ACK", "rises", "ACK", "rises"]);
 }
 
-/// A channel moved while the capture is shaped has its pairs moved with it.
 #[test]
-fn a_moved_channel_has_its_pairs_moved() {
+fn the_foots_entry_passes_over_wires_that_have_no_two_rises() {
     let dir = tempfile::tempdir().unwrap();
-    let mut scene = placed(&dir, [1000, 1010], SIZE);
+    let once = |name, at| (name, vec![at, at + 100]);
+    let busy = ("CLK", (1..=20).map(|k| k * 100).collect());
+    let wires = [once("RESET", 3000), once("READY", 100), busy];
+    let path = recording(&dir, &wires, 5000);
+    let mut scene = opened(path.clone());
+    scene.press(FOOT_ENTRY);
+    let says = until(&mut scene, "all 9");
+    assert_eq!(asked(&says), ["CLK", "rises", "CLK", "rises"]);
+
+    // But one whose row the reader pressed is what they ask for.
+    let mut scene = opened(path);
+    let nodes = scene.whole(vec![]);
+    let x = at(&nodes, "The whole capture").center().x;
+    let y = at(&nodes, "Height of RESET").top() - 6.0;
+    scene.click(egui::pos2(x, y));
+    scene.press(FOOT_ENTRY);
+    scene.drawn("No pairs of these edges.");
+    let says = waits(&mut scene, "RESET's", |says| says.asked[0] == "RESET");
+    assert_eq!(asked(&says), ["RESET", "rises", "RESET", "rises"]);
+
+    // With none anywhere it is of the first.
+    let mut scene = opened(recording(&dir, &wires[..2], 5000));
+    scene.press(FOOT_ENTRY);
+    scene.drawn("No pairs of these edges.");
+    let says = waits(&mut scene, "the first", |says| says.asked[0] == "RESET");
+    assert_eq!(asked(&says), ["RESET", "rises", "RESET", "rises"]);
+}
+
+/// But what the reader has asked by hand since, or where the cursors stand otherwise, is another
+/// question.
+#[test]
+fn pressed_again_every_pair_gives_back_what_was_asked_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = placed(requests(&dir, 40), FIRST);
+    scene.press(FOOT_ENTRY);
+    until(&mut scene, "all 39");
+    takes(&mut scene, "From which of its edges: rises", "falls");
+    let was = limits(&mut scene, "2 ms");
+    assert_eq!(asked(&was), ["REQ", "falls", "REQ", "rises"]);
+    assert_eq!(was.limit, "2 ms");
+    assert!(!every(&mut scene));
     scene.press(EVERY);
-    answer(&mut scene);
-    let shape = ChannelShape {
+    let says = until(&mut scene, "all 38");
+    assert_eq!(asked(&says), ["REQ", "rises", "ACK", "rises"]);
+    assert_eq!(says.limit, "", "of other wires");
+    scene.press(EVERY);
+    assert!(!every(&mut scene));
+    let says = until(&mut scene, "all 39");
+    assert_eq!((says.asked, says.limit), (was.asked, was.limit));
+
+    scene.press(EVERY);
+    until(&mut scene, "all 38");
+    takes(&mut scene, "To which of its edges: rises", "falls");
+    assert!(!every(&mut scene));
+    scene.press(EVERY);
+    until(&mut scene, "all 38");
+    assert!(every(&mut scene));
+    scene.cursors.place_a_at(2000);
+    scene.whole(vec![]);
+    assert!(!every(&mut scene));
+    assert_eq!(
+        asked(&says_of(&mut scene)),
+        ["REQ", "rises", "ACK", "rises"]
+    );
+}
+
+fn says_of(scene: &mut Scene) -> Says {
+    scene.whole(vec![]);
+    says(scene)
+}
+
+fn window(scene: &Scene) -> std::ops::Range<i64> {
+    match scene.state.window.clone() {
+        Window::At(window) => window,
+        _ => 0..scene.length,
+    }
+}
+
+#[test]
+fn a_figure_goes_to_its_pair_and_pressed_again_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    scene.cursors.place_on(FIRST);
+    let (was, stood) = (window(&scene), says_of(&mut scene).rows);
+    scene.press("longest 300 µs");
+    let says = says_of(&mut scene);
+    assert_eq!(says.chips[2], "*longest 300 µs");
+    assert!(
+        says.rows.contains(&"*12.000 ms  300 µs".to_owned()),
+        "{says:#?}"
+    );
+    assert_eq!(
+        card(&mut scene),
+        [
+            "12.000 ms, REQ ↑",
+            "to the next, 300 µs",
+            "12.300 ms, ACK ↑"
+        ]
+    );
+    let there = window(&scene);
+    assert!(
+        there.contains(&12_000) && there.contains(&12_300),
+        "{there:?}"
+    );
+    // The cursors are the reader's.
+    assert_eq!(scene.cursors.ticks(), [Some(1000), Some(1010)]);
+
+    // Too short to be seen there: about it.
+    scene.press("shortest 3 µs");
+    let says = says_of(&mut scene);
+    assert_eq!(
+        says.chips[..3],
+        ["*shortest 3 µs", "median 10 µs", "longest 300 µs"]
+    );
+    let there = window(&scene);
+    assert!(
+        there.contains(&7000) && there.end - there.start < 100,
+        "{there:?}"
+    );
+    // The first of those as long as the median.
+    scene.press("median 10 µs");
+    assert!(
+        says_of(&mut scene)
+            .rows
+            .contains(&"*1.000 ms  10 µs".to_owned())
+    );
+    scene.press("median 10 µs");
+    let says = says_of(&mut scene);
+    assert_eq!(says.chips[1], "median 10 µs");
+    assert_eq!(says.rows, stood);
+    assert_eq!(window(&scene), was);
+    assert!(card(&mut scene).is_empty());
+
+    // The list too is as it was, unless the reader has turned it since.
+    scene.press("longest 300 µs");
+    assert_ne!(says_of(&mut scene).rows[0], stood[0]);
+    scene.press("longest 300 µs");
+    assert_eq!(says_of(&mut scene).rows, stood);
+    scene.press("longest 300 µs");
+    let row = scene.rows_in_sight()[0].rect.center();
+    scene.turn(row, -300.0);
+    let turned = says_of(&mut scene).rows;
+    scene.press("longest 300 µs");
+    assert_eq!(says_of(&mut scene).rows, turned);
+}
+
+/// With the card alone too. Measure puts the cursors on the edges of the pair, each on its wire, so
+/// that Every pair asks the same, and pressed again takes them away.
+#[test]
+fn n_and_p_walk_the_rows_and_measure_takes_the_pair() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    let row = scene.row_that_says("2.000 ms").rect.center();
+    scene.click(row);
+    assert_eq!(says_of(&mut scene).rows[1], "*2.000 ms  10 µs");
+    scene.whole(vec![pressed(Key::N)]);
+    scene.drawn("REQ to ACK");
+    assert_eq!(card(&mut scene)[0], "3.000 ms, REQ ↑");
+    // Shut, its rows are still what they go through.
+    scene.press(FOOT_ENTRY);
+    for at in ["2.000 ms", "1.000 ms", "1.000 ms"] {
+        scene.whole(vec![pressed(Key::P)]);
+        scene.whole(vec![]);
+        assert_eq!(card(&mut scene)[0], format!("{at}, REQ ↑"));
+    }
+    assert_eq!(scene.cursors.ticks(), [None, None]);
+    scene.press("Measure");
+    assert_eq!(scene.cursors.ticks(), [Some(1000), Some(1010)]);
+    assert_eq!(scene.cursors.channels(), [Some(0), Some(1)]);
+    scene.press(EVERY);
+    let says = until(&mut scene, "all 38");
+    assert_eq!(asked(&says), ["REQ", "rises", "ACK", "rises"]);
+    scene.press("Measure");
+    assert_eq!(scene.cursors.ticks(), [None, None]);
+}
+
+/// Where the spread stands, and how far along it a pair of so many µs lies, of 3 to 300.
+fn spread(scene: &mut Scene) -> (egui::Rect, impl Fn(f64) -> f32 + use<>) {
+    let nodes = scene.seen().0;
+    let bars = nodes
+        .iter()
+        .find(|n| n.label.starts_with("How long the pairs are"));
+    let at = bars.unwrap().rect;
+    let scale = Spread::of(3, 300, None);
+    (at, move |ticks| {
+        at.left() + scale.at(ticks) as f32 * at.width()
+    })
+}
+
+/// The bars, one that the limit parts as two: what is filled down to their foot, by its ink.
+fn bars(scene: &mut Scene) -> Vec<(egui::Color32, egui::Rect)> {
+    let at = spread(scene).0;
+    let out = scene.whole_output(vec![]);
+    let filled = out.shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if at.contains_rect(r.rect) => Some((r.fill, r.rect)),
+        _ => None,
+    });
+    let foot = (at.bottom() - 17.0).round();
+    let filled = filled.filter(|(_, r)| r.width() > 0.0 && r.bottom() == foot);
+    let filled = filled.collect();
+    out.drop_without_applying_deltas();
+    filled
+}
+
+/// The first of its pairs. It is lit while one of them is selected, and none is while none is.
+#[test]
+fn a_bar_goes_to_the_first_of_its_pairs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    let (at, along) = spread(&mut scene);
+    let unlit = bars(&mut scene);
+    assert_eq!(unlit.len(), 4, "3, 10, 45 and 300 µs");
+    let last = egui::pos2(along(300.0) + 1.0, at.bottom() - 20.0);
+    scene.click(last);
+    assert!(
+        says_of(&mut scene)
+            .rows
+            .contains(&"*12.000 ms  300 µs".to_owned())
+    );
+    let lit = |scene: &mut Scene| {
+        let mut now = bars(scene);
+        now.retain(|bar| !unlit.contains(bar));
+        now
+    };
+    let one = lit(&mut scene);
+    let [(ink, bar)] = one[..] else {
+        panic!("{one:?}")
+    };
+    assert!(bar.x_range().expand(1.0).contains(last.x), "{bar:?}");
+    // N goes on to one of the others.
+    scene.whole(vec![pressed(Key::N)]);
+    let one = lit(&mut scene);
+    let [(now, bar)] = one[..] else {
+        panic!("{one:?}")
+    };
+    assert!(bar.right() < last.x - 20.0 && now == ink, "{one:?}");
+    // Pressed twice it goes there and back.
+    scene.click(last);
+    scene.click(last);
+    scene.whole(vec![]);
+    assert!(card(&mut scene).is_empty());
+    assert_eq!(lit(&mut scene), []);
+}
+
+#[test]
+fn a_limit_parts_the_pairs_as_it_is_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    // A number alone is in the unit shown. 35 are at it, neither under it nor over.
+    let says = limits(&mut scene, "10");
+    assert_eq!(says.limit, "10 µs");
+    assert_eq!(says.chips[0], "2 over 10 µs");
+    let wider = "39 with both edges of REQ, the shortest 3 µs, 1 under 10 µs";
+    assert_eq!(says.chips.last().unwrap(), wider);
+    scene.press("2 over 10 µs");
+    let says = until(&mut scene, "2 of 38");
+    assert_eq!(says.chips[0], "*2 over 10 µs");
+    let late = [
+        "12.000 ms  300 µs, over 10 µs",
+        "20.000 ms  45 µs, over 10 µs",
+    ];
+    assert_eq!(says.rows, late);
+    let row = scene.rows_in_sight()[0].rect.center();
+    scene.click(row);
+    scene.whole(vec![]);
+    assert_eq!(card(&mut scene)[1], "over 10 µs, 300 µs");
+    // How many are under it, its line says.
+    let (at, along) = spread(&mut scene);
+    let line = egui::pos2(along(10.0), at.bottom() - 24.0);
+    scene.whole(vec![egui::Event::PointerMoved(line)]);
+    scene.drawn("2 pairs over 10\u{a0}µs, 1 under it");
+
+    // What isn't a time isn't taken, and Escape puts back what stood there.
+    let says = limits(&mut scene, "soon");
+    assert_eq!(says.limit, "soon");
+    scene.drawn("Write a time as \"10 us\"");
+    scene.whole(vec![pressed(Key::Escape)]);
+    assert_eq!(says_of(&mut scene).limit, "10 µs");
+    assert!(!scene.says("Write a time as \"10 us\""));
+
+    // Another limit lists others, and the pair on the card is past it no more.
+    let says = limits(&mut scene, "0.3 ms");
+    assert_eq!(says.rows, Vec::<String>::new());
+    // Still there to press, which lists them all again.
+    assert_eq!(says.chips[0], "*0 over 0.3 ms");
+    scene.drawn("None over 0.3\u{a0}ms.");
+    assert_eq!(card(&mut scene)[1], "to the next, 300 µs");
+    let says = limits(&mut scene, "");
+    assert_eq!((says.limit.as_str(), says.tally.as_str()), ("", "all 38"));
+
+    // It stays with another kind of edge. Of other wires it says nothing.
+    limits(&mut scene, "20");
+    takes(&mut scene, "From which of its edges: rises", "edges");
+    assert_eq!(until(&mut scene, "all 39").limit, "20 µs");
+    takes(&mut scene, "From wire: REQ", "ACK");
+    let says = waits(&mut scene, "ACK's", |says| says.tally.starts_with("all "));
+    assert_eq!(says.limit, "");
+}
+
+/// Dragged over the bars it is as round as its place on the screen, and no bar moves while it is in
+/// hand. The arrow keys take it a step on and back, and dragged off the end it is gone.
+#[test]
+fn the_limit_is_dragged_over_the_bars() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    let (at, along) = spread(&mut scene);
+    let stood: Vec<_> = bars(&mut scene).iter().map(|b| b.1).collect();
+    let low = at.bottom() - 24.0;
+    // Its line, while there is none, stands before the end.
+    let rest = egui::pos2(at.right() - 8.0, low);
+    let button = |pos, down| {
+        let mut events = click(pos);
+        events.swap_remove(if down { 1 } else { 2 })
+    };
+    scene.whole(vec![egui::Event::PointerMoved(rest)]);
+    scene.whole(button(rest, true));
+    let to = |part: f32| egui::pos2(at.left() + part * at.width(), low);
+    for part in [0.9, 0.5, 0.2, 0.6] {
+        scene.whole(vec![egui::Event::PointerMoved(to(part))]);
+        let now = bars(&mut scene);
+        // One that the limit parts is drawn in two.
+        for bar in &stood {
+            let within = |r: &egui::Rect| r.left() >= bar.left() && r.right() <= bar.right();
+            assert!(
+                now.iter().any(|(_, r)| within(r)),
+                "{bar:?} at {part}: {now:?}"
+            );
+        }
+        let [first, last] = [&now[0].1, &now[now.len() - 1].1];
+        assert_eq!(
+            [first.left(), last.right()],
+            [stood[0].left(), stood[3].right()]
+        );
+        assert!(!says_of(&mut scene).limit.is_empty());
+    }
+    scene.whole(button(to(0.6), false));
+    let says = says_of(&mut scene);
+    let read = |says: &Says| {
+        says.limit
+            .strip_suffix(" µs")
+            .unwrap()
+            .parse::<i64>()
+            .unwrap()
+    };
+    let limit = read(&says);
+    // Between request 20's and request 12's.
+    assert_eq!(says.chips[0], format!("1 over {limit} µs"));
+    assert_eq!(limit % 5, 0);
+    assert!((along(limit as f64) - to(0.6).x).abs() < 6.0, "{limit}");
+
+    // A press alone types: the keys step it from there.
+    let nodes = scene.seen().0;
+    scene.click(limit_field(&nodes).rect.center());
+    scene.whole(vec![pressed(Key::ArrowUp)]);
+    assert!(read(&says_of(&mut scene)) > limit);
+    scene.whole(vec![pressed(Key::ArrowDown)]);
+    assert_eq!(read(&says_of(&mut scene)), limit);
+
+    let line = egui::pos2(along(limit as f64), low);
+    scene.whole(vec![egui::Event::PointerMoved(line)]);
+    scene.whole(button(line, true));
+    let off = egui::pos2(at.right() + 40.0, low);
+    scene.whole(vec![egui::Event::PointerMoved(off)]);
+    scene.whole(button(off, false));
+    let says = says_of(&mut scene);
+    assert_eq!(
+        (says.limit.as_str(), says.chips[0].as_str()),
+        ("", "shortest 3 µs")
+    );
+}
+
+#[test]
+fn the_edges_in_no_pair_and_the_wider_question_are_a_press_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    for (chip, row) in [
+        ("1 REQ rise in no pair", "25.000 ms  REQ rise, in no pair"),
+        ("1 ACK rise in no pair", "30.500 ms  ACK rise, in no pair"),
+        // Request 40's answer may be past the end.
+        (
+            "1 edge whose partner may not be recorded",
+            "40.000 ms  REQ rise",
+        ),
+    ] {
+        scene.press(chip);
+        let says = says_of(&mut scene);
+        assert_eq!(says.rows, [row]);
+        assert!(says.chips.contains(&format!("*{chip}")));
+    }
+    let row = scene.rows_in_sight()[0].rect.center();
+    scene.click(row);
+    scene.whole(vec![]);
+    assert_eq!(card(&mut scene), ["40.000 ms, REQ ↑"]);
+    scene.press("1 edge whose partner may not be recorded");
+    assert_eq!(says_of(&mut scene).tally, "all 38");
+
+    scene.press("39 with both edges of REQ, the shortest 3 µs");
+    let says = until(&mut scene, "all 39");
+    assert_eq!(asked(&says), ["REQ", "edges", "ACK", "rises"]);
+    assert_eq!(says.chips.last().unwrap(), "*39 with both edges of REQ");
+    scene.press("39 with both edges of REQ");
+    let says = until(&mut scene, "all 38");
+    assert_eq!(asked(&says), ["REQ", "rises", "ACK", "rises"]);
+}
+
+#[test]
+fn the_rows_go_by_length_and_are_copied_as_they_stand() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    scene.press("Order: In order of time");
+    scene.press("Longest first");
+    let first = ["12.000 ms  300 µs", "20.000 ms  45 µs", "1.000 ms  10 µs"];
+    assert_eq!(says_of(&mut scene).rows[..3], first);
+    scene.press("Order: Longest first");
+    scene.press("Shortest first");
+    assert_eq!(says_of(&mut scene).rows[0], "7.000 ms  3 µs");
+    limits(&mut scene, "10");
+    scene.press("2 over 10 µs");
+    until(&mut scene, "2 of 38");
+    let copied = "REQ rise (ms)\tACK rise (ms)\tlength (ms)\tover 10 µs\n\
+                  20.000\t20.045\t0.045\tyes\n12.000\t12.300\t0.300\tyes\n";
+    assert_eq!(scene.copies("Copy what it shows"), [copied]);
+}
+
+/// Which channel the rows' small traces show. A wire paired with itself is there once.
+#[test]
+fn the_small_traces_are_of_both_wires_or_of_a_channel_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    let choices = |scene: &mut Scene, now: &str| {
+        scene.press(&format!("Channel: {now}"));
+        let nodes = scene.seen().0;
+        let named = |n: &&Node| n.role != Role::Label && n.role != Role::TextRun;
+        let ours = ["both wires", "REQ", "ACK"];
+        let of = nodes
+            .iter()
+            .filter(named)
+            .filter(|n| ours.contains(&n.label.as_str()));
+        let of: Vec<String> = of.map(|n| n.label.clone()).collect();
+        scene.whole(vec![pressed(Key::Escape)]);
+        of
+    };
+    assert_eq!(
+        choices(&mut scene, "both wires"),
+        ["both wires", "REQ", "ACK"]
+    );
+    // Those drawn in the first row, each on a place of its own.
+    let traced = |scene: &mut Scene, n: usize| {
+        let row = scene.rows_in_sight()[0].rect;
+        let t = Instant::now();
+        loop {
+            let out = scene.whole_output(vec![]);
+            let traces = out.shapes.iter().filter(|s| {
+                let within = row.contains_rect(s.clip_rect) && s.clip_rect.height() > 4.0;
+                within && matches!(s.shape, egui::Shape::Mesh(_))
+            });
+            let mut tops: Vec<f32> = traces.map(|s| s.clip_rect.top()).collect();
+            tops.dedup();
+            out.drop_without_applying_deltas();
+            if tops.len() == n {
+                return;
+            }
+            assert!(t.elapsed() < HANGS, "{tops:?} for {n}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    traced(&mut scene, 2);
+    takes(&mut scene, "Channel: both wires", "ACK");
+    traced(&mut scene, 1);
+    takes(&mut scene, "To wire: ACK", "REQ");
+    until(&mut scene, "all 39");
+    assert_eq!(choices(&mut scene, "ACK"), ["REQ", "ACK"]);
+}
+
+/// The sentence, what there is to do with the list, the limit, the figures, and its rows last.
+#[test]
+fn tab_goes_through_the_list_as_it_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    limits(&mut scene, "20");
+    let named = |scene: &mut Scene| {
+        scene.whole(vec![pressed(Key::Tab)]);
+        let nodes = scene.seen().0;
+        nodes.iter().find(|n| n.focused).map(|n| n.label.clone())
+    };
+    scene.focus_on(pressed(Key::Tab), "From wire: REQ");
+    let stops: Vec<_> = (0..16).map_while(|_| named(&mut scene)).collect();
+    assert_eq!(
+        stops,
+        [
+            "From which of its edges: rises",
+            "To wire: ACK",
+            "To which of its edges: rises",
+            "Order: In order of time",
+            "Copy what it shows",
+            "Shut the list",
+            "2 over 20 µs",
+            LIMIT,
+            "shortest 3 µs",
+            "median 10 µs",
+            "longest 300 µs",
+            "Channel: both wires",
+            "1 REQ rise in no pair",
+            "1 ACK rise in no pair",
+            "1 edge whose partner may not be recorded",
+            "39 with both edges of REQ, the shortest 3 µs, 36 under 20 µs",
+        ]
+    );
+    assert_eq!(named(&mut scene).as_deref(), Some("pairs"));
+}
+
+/// All of it is read again now and then, and until that is done what was read before stands, the
+/// pair selected with it.
+#[test]
+fn a_recording_still_written_has_its_pairs_read_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut recorder = Recorder::new(dir.path().join("growing.tickwave"));
+    recorder.write(2000);
+    let ctx = context();
+    let source = super::Source::File(recorder.path.clone());
+    let mut scene = Scene {
+        capture: Capture::open_or_follow(&ctx, source, None, dir.path()).unwrap(),
+        menus: Menus::default(),
+        panel: Size::default(),
+        ctx,
+        size: SIZE,
+    };
+    scene.panel.shelf = Some(420.0);
+    scene.until("what there is of it", |s| s.length() == Some(2_000_000));
+    scene.press(FOOT_ENTRY);
+    until(&mut scene, "all 999");
+    let row = scene.rows_in_sight()[1].rect.center();
+    scene.click(row);
+    recorder.write(1000);
+    let says = waits(&mut scene, "what is new", |says| {
+        assert!(
+            ["all 999", "all 1,499"].contains(&says.tally.as_str()),
+            "{says:#?}"
+        );
+        assert!(says.rows[1].starts_with('*'), "{says:#?}");
+        says.tally == "all 1,499"
+    });
+    assert_eq!(says.chips[0], "shortest 2.000 µs");
+}
+
+/// The pair selected was an answer to the question before. The list stays as the cursors go.
+#[test]
+fn another_kind_of_edge_asks_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = placed(requests(&dir, 40), FIRST);
+    scene.press(EVERY);
+    until(&mut scene, "all 38");
+    scene.press("longest 300 µs");
+    scene.whole(vec![]);
+    assert!(!card(&mut scene).is_empty());
+    takes(&mut scene, "From which of its edges: rises", "edges");
+    let says = until(&mut scene, "all 39");
+    // Request 7's answer, and the second to request 30, from its fall.
+    assert_eq!(
+        says.chips[..3],
+        ["shortest 3 µs", "median 10 µs", "longest 400 µs"]
+    );
+    assert!(card(&mut scene).is_empty());
+    scene.cursors.clear();
+    let now = says_of(&mut scene);
+    assert_eq!((now.tally.as_str(), asked(&now)), ("all 39", asked(&says)));
+}
+
+/// As the plot draws it.
+#[test]
+fn a_moved_channel_has_its_pairs_moved_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    scene.decoding.set_shape(vec![ChannelShape {
         channel: 1,
         by: 5,
         keep: None,
-    };
-    scene.decoding.set_shape(vec![shape]);
-    let lines = answer(&mut scene);
-    assert_eq!(lines[1], "count 38 min 8 µs median 15 µs max 305 µs");
+    }]);
+    let moved = |says: &Says| says.chips.first().is_some_and(|c| c == "shortest 8 µs");
+    let says = waits(&mut scene, "ACK moved", moved);
+    assert_eq!(says.chips[1..3], ["median 15 µs", "longest 305 µs"]);
 }
 
-/// E in the frame that lets go of a drag, before the edges it lands on are found, reads the pairs
-/// of those edges.
+/// Those over a limit alone where they are listed alone.
 #[test]
-fn every_pair_waits_for_the_cursors_to_land() {
+fn the_pairs_listed_are_marked_along_the_strip() {
     let dir = tempfile::tempdir().unwrap();
-    let mut scene = Scene::open(requests(&dir, 40), None, SIZE);
-    scene.state.window = Window::At(900..1100);
-    scene.quiet();
-    let nodes = scene.whole(vec![]);
-    let across = at(&nodes, "The whole capture").x_range();
-    let on = |row: &str, tick: f32| {
-        let y = at(&nodes, &format!("Height of {row}")).top() - 6.0;
-        egui::pos2(across.min + (tick - 900.0) / 200.0 * across.span(), y)
+    let mut scene = listed(requests(&dir, 40));
+    let marks = |scene: &Scene| scene.shelf.marks().len();
+    assert_eq!(marks(&scene), 38);
+    limits(&mut scene, "10");
+    scene.press("2 over 10 µs");
+    until(&mut scene, "2 of 38");
+    assert_eq!(marks(&scene), 2);
+    scene.press("Shut the list");
+    scene.whole(vec![]);
+    assert_eq!(marks(&scene), 0);
+}
+
+/// What there is over the list's rows, but for what is said of the limit.
+fn stands(scene: &mut Scene) -> Vec<(String, egui::Rect)> {
+    let nodes = scene.seen().0;
+    let split = nodes.iter().find(|n| n.label == "Height of the shelf");
+    let top = split.unwrap().rect.top();
+    let list = nodes.iter().find(|n| n.role == Role::ListBox).unwrap().rect;
+    let within = |r: egui::Rect| {
+        r.top() > top && r.bottom() <= list.top() + 2.0 && r.right() <= list.right()
     };
-    // Near the edges, each on a tick of its own that has none.
-    let (from, to) = (on("REQ", 1001.0), on("ACK", 1009.0));
-    let button = |pos, pressed| egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::SHIFT,
-    };
-    let shift = |on: bool| {
-        let held = if on {
-            egui::Modifiers::SHIFT
-        } else {
-            egui::Modifiers::NONE
+    let named = nodes.into_iter().filter(|n| {
+        let limits = n.label == LIMIT || n.label.contains(" over ");
+        within(n.rect) && !limits && !n.label.is_empty() && n.role != Role::ListBox
+    });
+    named.map(|n| (n.label, n.rect)).collect()
+}
+
+/// Nor does anything lie past the window, or the limit's field on what is over it, however long the
+/// reader's own words for it are.
+#[test]
+fn nothing_moves_as_a_figure_is_pressed_or_a_limit_set() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = requests(&dir, 40);
+    for wide in [640.0, 900.0, 1440.0] {
+        let mut scene = placed(path.clone(), FIRST);
+        scene.size.x = wide;
+        scene.whole(vec![]);
+        scene.whole(vec![pressed(Key::E)]);
+        until(&mut scene, "all 38");
+        scene.quiet();
+        let mut was = stands(&mut scene);
+        assert!(was.len() > 14, "{was:#?}");
+        let same = |scene: &mut Scene, was: &[(String, egui::Rect)], what: &str| {
+            let now = stands(scene);
+            for (name, at) in was {
+                // What the wider question says goes on, to what is under the limit.
+                let there = now.iter().find(|n| n.0.starts_with(name.as_str()));
+                let there = there.unwrap_or_else(|| panic!("{name} after {what}: {now:#?}"));
+                assert_eq!(there.1.min, at.min, "{name} after {what} at {wide}");
+            }
         };
-        egui::Event::ModifiersChanged(held)
-    };
-    scene.whole(vec![shift(true), egui::Event::PointerMoved(from)]);
-    scene.whole(vec![button(from, true)]);
-    scene.whole(vec![egui::Event::PointerMoved(from.lerp(to, 0.5))]);
-    scene.whole(vec![
-        egui::Event::PointerMoved(to),
-        button(to, false),
-        shift(false),
-        pressed(egui::Key::E),
-    ]);
-    let lines = answer(&mut scene);
-    assert_eq!(scene.cursors.ticks(), [Some(1000), Some(1010)]);
-    let of = "From each rise of REQ to the next rise of ACK in the whole capture";
-    assert_eq!(lines[0], of);
+        let long = "40.000000001";
+        let spread = spread(&mut scene).0.x_range().expand(1.0);
+        for typed in ["20", "95", "3.0001", "10.0001", "40.0001", "299.9999", long] {
+            limits(&mut scene, typed);
+            let nodes = scene.seen().0;
+            let field = limit_field(&nodes).rect;
+            let over = format!("over {typed}");
+            let chip = nodes.iter().find(|n| n.label.contains(&over));
+            let chip = chip.unwrap_or_else(|| panic!("{over}: {nodes:#?}")).rect;
+            assert!(!field.intersects(chip), "{typed} at {wide}: {field} {chip}");
+            let within = |r: egui::Rect| spread.contains(r.left()) && spread.contains(r.right());
+            let both = within(field) && within(chip);
+            assert!(both, "{typed} at {wide}: {field} {chip}");
+            same(&mut scene, &was, typed);
+        }
+        limits(&mut scene, "20");
+        scene.press("2 over 20 µs");
+        until(&mut scene, "2 of 38");
+        same(&mut scene, &was, "those over 20 µs alone");
+        scene.press("2 over 20 µs");
+        if wide == 1440.0 {
+            scene.press("longest 300 µs");
+            scene.whole(vec![]);
+            assert!(!card(&mut scene).is_empty());
+            // The marks at the list's right end go with it, as the card takes some of its width.
+            let end = was.iter().find(|n| n.0.starts_with("Order: ")).unwrap().1;
+            was.retain(|(_, at)| at.left() < end.left() || at.top() > end.bottom());
+            same(&mut scene, &was, "longest");
+        }
+    }
 }

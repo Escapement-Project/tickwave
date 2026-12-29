@@ -189,14 +189,7 @@ impl Document {
             check(&hand, &baseline.included(), &header, false)?;
             match output {
                 Output::Sidecar => {
-                    let source = capture.bytes().map_err(message)?;
-                    let id = annotation_bundle::footer(&*source)
-                        .map_err(message)?
-                        .header
-                        .content_id;
-                    if viewer.recording(|r| r.content_id()) != Some(id) {
-                        return Err("The capture changed on disk. Reopen it before saving.".into());
-                    }
+                    still_shown(&capture, &viewer)?;
                     // A sidecar of its own on disk is replaced; anything else is written new, with
                     // its includes, where it is to go, and over a file there once the reader says.
                     if home == (Home::File { placed: true }) {
@@ -261,6 +254,16 @@ impl Document {
             }
         });
     }
+}
+
+/// The capture on disk is the one `viewer` shows.
+fn still_shown(capture: &Source, viewer: &escapement_tickwave_egui::Viewer) -> Result<(), String> {
+    let bytes = capture.bytes().map_err(message)?;
+    let footer = annotation_bundle::footer(&*bytes).map_err(message)?;
+    if viewer.recording(|r| r.content_id()) != Some(footer.header.content_id) {
+        return Err("The capture changed on disk. Reopen it before saving.".into());
+    }
+    Ok(())
 }
 
 /// The editor's worker shows no passes.

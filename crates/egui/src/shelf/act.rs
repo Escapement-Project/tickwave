@@ -6,6 +6,7 @@ use egui::{Id, Pos2, Ui};
 use escapement_tickwave_decode::Id as ItemId;
 use escapement_tickwave_present::decoding::{Common, Running, bring};
 
+use super::pairs::Does;
 use super::rows::{Key as RowKey, Told};
 use super::whole::Whole;
 use super::{Asks, Cited, Did, Export, FormAsk, List, Narrow, Over, Pinned, Shelf, Stands, Writes};
@@ -23,6 +24,9 @@ pub(super) enum Act {
     Expect(Common, bool),
     /// How the open decoder's list is narrowed.
     Narrow(Narrow),
+    /// The open list's rows are others: it stands where the plot is again.
+    Again,
+    Pairs(Does),
     /// The channel of the small traces.
     Trace(usize),
     /// The decoder dialog on the analysis of this id, for the control that asked.
@@ -63,10 +67,9 @@ impl Act {
     /// Whether it puts something else where a note is being written.
     fn takes_the_card(&self) -> bool {
         match self {
-            Act::Go(key, _) | Act::Menu(_, key, _) => {
-                matches!(key, RowKey::Item(..) | RowKey::Cited)
-                    || matches!((self, key), (Act::Go(..), RowKey::Note(_)))
-            }
+            Act::Go(key, _) => !matches!(key, RowKey::Channel(_) | RowKey::Time(_)),
+            Act::Menu(_, key, _) => matches!(key, RowKey::Item(..) | RowKey::Cited),
+            Act::Pairs(does) => does.takes_the_card(),
             Act::Link(..) | Act::Step(_) | Act::NoteStep(_) | Act::Write(_) | Act::Unselect => true,
             _ => false,
         }
@@ -131,6 +134,8 @@ impl Shelf<'_> {
                     self.state.view.again();
                 }
             }
+            Act::Again => self.state.view.again(),
+            Act::Pairs(does) => self.pairs(does, asks),
             Act::Trace(channel) => self.state.channel = Some(channel),
             Act::SetUp(id, opener) => {
                 if let Some((_, state)) = &mut self.decoded {
@@ -155,10 +160,10 @@ impl Shelf<'_> {
                 }
             }
             Act::Bring(at) => {
-                if let (Some(to), Some((_, state))) =
-                    (bring(&self.shown.window, at), &mut self.decoded)
-                {
-                    state.jump_to(to);
+                let to = bring(&self.shown.window, at);
+                match (to, &mut self.decoded) {
+                    (Some(to), Some((_, state))) => state.jump_to(to),
+                    (to, _) => asks.window = to.or(asks.window.take()),
                 }
             }
             Act::Rest(k, after) => self.rest(r.as_deref(), k, after),
@@ -187,7 +192,12 @@ impl Shelf<'_> {
                 asks.note = Some(n);
                 self.state.stand(Stands::Note);
             }
-            RowKey::Channel(c) => asks.channel = Some(c),
+            RowKey::Pair(..) | RowKey::Edge(_) => {
+                if let Some(one) = self.state.pairs.one(key) {
+                    self.pair(one, asks);
+                }
+            }
+            RowKey::Channel(c) => asks.channels = vec![c],
             RowKey::Time(t) => {
                 let long = self.shown.window.end - self.shown.window.start;
                 let from = t.saturating_sub(long / 2);
@@ -231,10 +241,11 @@ impl Shelf<'_> {
         })
     }
 
-    fn unselect(&mut self, asks: &mut Asks) {
+    pub(super) fn unselect(&mut self, asks: &mut Asks) {
         self.state.pinned = None;
         match self.state.stands.take() {
             Some(Stands::Note) => asks.note_shut = true,
+            Some(Stands::Pair) => self.state.pairs.lets_go(),
             _ => {
                 if let Some((_, state)) = &mut self.decoded {
                     state.chosen.selected = None;
@@ -298,7 +309,11 @@ impl Shelf<'_> {
                 }
             }
             RowKey::Note(n) => asks.note_menu = Some((n, at)),
-            RowKey::Channel(_) | RowKey::Time(_) | RowKey::Cited => {}
+            RowKey::Pair(..)
+            | RowKey::Edge(_)
+            | RowKey::Channel(_)
+            | RowKey::Time(_)
+            | RowKey::Cited => {}
         }
     }
 }

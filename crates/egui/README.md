@@ -576,7 +576,7 @@ Measure, Every pair, the scissors, and a cross that takes the cursors away. They
 where there's room, else as marks, else as one mark that opens a menu of them all. Beside a single
 cursor there's Measure and the cross. A `CursorTools` says which you have and which of them is showing
 something now, so that it stands pressed in. `Shown::tool` gives what was pressed, for you to do. Where you
-draw [the shelf](#the-foot-and-the-shelf), it opens and shuts Measure's list itself. In a
+draw [the shelf](#the-foot-and-the-shelf), it opens and shuts the lists of Measure and Every pair itself. In a
 graph with `Graph::shaping`, the scissors trim every channel to A to B themselves, and put it back when
 pressed again; `Graph::press_scissors` presses them from a menu of your own.
 
@@ -943,8 +943,8 @@ names are plain text.
 ### The foot and the shelf
 
 The foot is one line under the rows that says what the recording holds: how many items each decoder found,
-of the kind its schema leads with, how many errors, how many notes, and the way to find something. Press an
-entry and the shelf over the foot lists it. Press it again and the shelf shuts. A decoder whose list is
+of the kind its schema leads with, how many errors, how many notes, the way to find something, and the time
+between two wires. Press an entry and the shelf over the foot lists it. Press it again and the shelf shuts. A decoder whose list is
 lines of text says no count, only a 0 where nothing was sent. A count that still grows has the room of the
 largest it can come to, and where the entries don't all fit, their names go before their figures do.
 
@@ -971,12 +971,24 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
   cursors' flags opens it and shuts it (`Graph::cursor_tools`), and so does M. It shuts with the last cursor.
   An analog channel has its value at A and at B, the least, the greatest and the mean, with the charge or the
   energy where its unit has one. A digital one has its edges and rises, the shortest, median and longest
-  period, and the clock those make. With one cursor, it's what each channel reads there. A press on the least,
+  period, and the clock those make. A press on an analog channel's name shows under its row how long its rises
+  and its falls take from one level to another, 10 % and 90 % of its range there until the reader types
+  others, and that's read only once it's asked for. With one cursor, it's what each channel reads there. A press on the least,
   the greatest, the shortest or the longest asks you to show where that is, `Asks::window` the window and
-  `Asks::channel` the row, and a second press to go back, with `Asks::rows_back` for the rows. Every figure is
+  `Asks::channels` the rows, and a second press to go back, with `Asks::rows_back` for the rows. Every figure is
   read on a thread of its own, so a long capture doesn't hold up the plot, and Escape stops one that takes
   long. While a cursor is dragged, what takes every sample waits until it's let go. For
   `CursorTools::measure`, `ShelfState::opened` says whether it's `List::Cursors`.
+- **The time between two wires** lists every edge of one kind on a wire with the next of another, or a wire's
+  with its own, for a clock's periods. Its entry in the foot is there where the recording has a digital
+  channel. Every pair beside the cursors' flags, and E, open it on the edges that A and B are on, and
+  `ShelfState::every_pair` is for `CursorTools::pairs`. The sentence at its top says which edges, and changes
+  them. Under it are bars that show how the times spread. A drag over them sets a limit, which can be typed too,
+  and the pairs over it are in the attention ink, a press away from a list of their own. A pair that's selected
+  is lit on the plot and has a card, whose Measure and Note ask as an item's do (`Asks::measure`,
+  `Writes::AboutPair`), and `ShelfState::pair` says which it is. All of the recording is read for the answer, on
+  a thread of its own. It can be stopped and gone on with. Over a capture that your reader moves and trims, give
+  `Shelf::shaped` the shape that the graph draws.
 - **Errors that are expected**, such as the NAKs of a bus scan, count as none. The crossed-out cross at the
   end of an error's chip marks all that say the same, and the chip goes behind the others. The list, the
   foot's count, the strip and the rows then show the rest alone, and the card of an expected one says
@@ -1037,10 +1049,10 @@ notes can be written, one for a note about it (`Asks::writes`).
 
 Where you turn saving on (`ShelfState::enable_export`), what copies can be saved too, for you to write
 where the reader picks (`ShelfState::take_export`), offering a name after the analysis's id, as the web
-viewer names its downloads: a list's rows as `swd.tsv`, the one from A to B as `a-to-b.tsv`, the lines of text
-as `mem.txt`, with the kind after the id where the analysis has several. An analysis with no id gives
-`items.tsv` and `text.txt`. For a menu of yours that saves the selected item as text, `ShelfState::save` takes
-what `DecodeState::item_text` gives.
+viewer names its downloads: a list's rows as `swd.tsv`, the one from A to B as `a-to-b.tsv`, the pairs as
+`pairs.tsv`, the lines of text as `mem.txt`, with the kind after the id where the analysis has several. An
+analysis with no id gives `items.tsv` and `text.txt`. For a menu of yours that saves the selected item as
+text, `ShelfState::save` takes what `DecodeState::item_text` gives.
 
 `/` opens the find with the caret in it, and N and P go to the next row of the open list and the one before,
 or with none open, where the card's arrows go. All three work wherever the focus is but in a field. A list

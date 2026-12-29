@@ -2414,13 +2414,9 @@ pub(crate) fn small_trace(
                 lost,
                 cut: &[],
             };
-            // The row's frame is over the line at either end of its scale.
-            let clear = 1.0 + pen.width / 2.0;
-            let clear = f64::from(clear / (rect.height() - 2.0 * clear).max(1.0));
             let fit = |raw| {
-                let (lo, hi) = scale.unwrap_or_else(|| fitted(raw, false));
-                let by = (hi - lo) * clear;
-                (lo - by, hi + by)
+                let scale = scale.unwrap_or_else(|| fitted(raw, false));
+                cleared(rect, scale, pen.width)
             };
             analog_trace(ui, rect, (&c, samples.as_deref()), &view, fit, &pen, p)
         }
@@ -2432,6 +2428,23 @@ pub(crate) fn small_trace(
         }
         _ => Vec::new(),
     }
+}
+
+/// `scale` with the room over and under it for a line as `wide`: the frame of a small trace is over
+/// the line at either end.
+#[cfg(feature = "decode")]
+fn cleared(rect: Rect, (lo, hi): (f64, f64), wide: f32) -> (f64, f64) {
+    let clear = 1.0 + wide / 2.0;
+    let by = (hi - lo) * f64::from(clear / (rect.height() - 2.0 * clear).max(1.0));
+    (lo - by, hi + by)
+}
+
+/// Where `small_trace` draws `value` on a channel's `scale`.
+#[cfg(feature = "decode")]
+pub(crate) fn small_height(rect: Rect, scale: (f64, f64), value: f64, p: &Palette) -> f32 {
+    let (lo, hi) = cleared(rect, scale, Pen::plain(p.ink, p.line_weight).width);
+    let up = ((value - lo) / (hi - lo).max(f64::MIN_POSITIVE)) as f32;
+    rect.bottom() - up * rect.height()
 }
 
 /// The wire that is channel `c` of `answer`, as `small_trace`, each of its stretches `cut` in its

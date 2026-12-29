@@ -17,6 +17,7 @@ mod panel;
 mod persistence;
 mod picture;
 mod right_click;
+mod rising;
 mod shelved;
 mod showing;
 mod viewing;
@@ -33,10 +34,12 @@ use escapement_tickwave_import::sidecar;
 
 use super::*;
 use crate::command::Command;
-use crate::lines::WAITING;
 use crate::menus::{Menus, On};
 use crate::side::Size;
 use crate::testing::{self, HANGS, Node, click, fixture, generated, labelled, nodes_of};
+
+/// What a figure reads before it is read.
+const WAITING: &str = "…";
 
 const CONTENT: &str = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
 
@@ -801,14 +804,6 @@ fn pressed_with(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
         repeat: false,
         modifiers,
     }
-}
-
-/// The lowest row's height handle: where the graph's foot is.
-fn foot(nodes: &[(String, egui::Rect)]) -> f32 {
-    (nodes.iter())
-        .filter(|(l, _)| l.starts_with("Height of") && l != "Height of the shelf")
-        .map(|(_, r)| r.center().y)
-        .fold(f32::NEG_INFINITY, f32::max)
 }
 
 fn at<'a>(nodes: &'a [(String, egui::Rect)], label: &str) -> &'a egui::Rect {

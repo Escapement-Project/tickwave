@@ -17,6 +17,8 @@ const ALONE: f64 = 1.5;
 const STEPS: f64 = 60.0;
 /// Below this ratio between its ends a scale is marked in even steps, above it by 1, 2 and 5.
 const EVEN: f64 = 4.0;
+/// A bar of one is seen beside one of as many as there are: a tenth as high, at the least.
+const SEEN: f64 = 10.0;
 
 /// A scale of times in ticks, as long for each doubling.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -102,13 +104,25 @@ impl Spread {
             .collect()
     }
 
-    /// The limit that a pointer at `at` drags to, as a reader would type it.
-    pub fn limit(&self, at: f64, timebase: Ratio) -> String {
+    /// The limit that a pointer at `at` drags to, as a reader would type it; `by` steps on from it,
+    /// each the least that such a drag moves it by. It is never 0.
+    pub fn limit(&self, at: f64, timebase: Ratio, by: i64) -> String {
         let second = timebase.num() as f64 / timebase.den() as f64;
         let time = self.ticks(at) / second;
         let e = (time * (self.to / self.from).ln() / STEPS).log10().floor() as i32;
-        round((time / 10f64.powi(e)).round() as i64, e)
+        let n = (time / 10f64.powi(e)).round() as i64;
+        round(n.saturating_add(by).max(1), e)
     }
+}
+
+/// How high the bar of `n` is, of the highest's, which is of `most`: as they are to one another
+/// while the bar of one can be seen, and beside more the closer to it, so that it still can.
+pub fn height(n: u64, most: u64) -> f64 {
+    if n == 0 || most <= 1 {
+        return if n == 0 { 0.0 } else { 1.0 };
+    }
+    let power = SEEN.ln() / (most as f64).ln();
+    (n as f64 / most as f64).powf(power.min(1.0))
 }
 
 /// `n` times ten to the power of `e` seconds, as readouts say it, without the zeros a round time
@@ -163,7 +177,7 @@ mod tests {
             }
             let drags = args["drags"].as_array().unwrap().iter();
             let limits: Vec<_> = drags
-                .map(|at| s.limit(at.as_f64().unwrap(), rate))
+                .map(|at| s.limit(at.as_f64().unwrap(), rate, 0))
                 .collect();
             assert_eq!(json!(limits), expect["limits"], "{args}");
         }
@@ -192,5 +206,24 @@ mod tests {
                 assert!((s.at(s.ticks(at)) - at).abs() < 1e-9);
             }
         }
+    }
+
+    #[test]
+    fn a_step_moves_a_limit_by_what_a_drag_does_and_never_to_nothing() {
+        let micros = Ratio::integer(1_000_000).unwrap();
+        let s = Spread::of(36, 1791, None);
+        let steps = [-1, 0, 1].map(|by| s.limit(s.at(250.0), micros, by));
+        assert_eq!(steps, ["240\u{a0}µs", "250\u{a0}µs", "260\u{a0}µs"]);
+        let one = Spread::of(1, 1, None);
+        assert_eq!(one.limit(0.0, micros, -1_000_000), "1\u{a0}ns");
+    }
+
+    #[test]
+    fn a_bar_is_as_high_as_it_counts_while_the_least_is_seen() {
+        assert_eq!([0, 1, 5, 10].map(|n| height(n, 10)), [0.0, 0.1, 0.5, 1.0]);
+        assert_eq!(height(1, 1), 1.0);
+        let least = height(1, 1_000_000);
+        assert!((least - 0.1).abs() < 1e-9, "{least}");
+        assert!(height(1000, 1_000_000) > least);
     }
 }

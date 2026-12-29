@@ -48,6 +48,21 @@ pub(super) struct Typing {
     fresh: bool,
 }
 
+/// Says under the field at `rect` why what is typed there won't do, within `across`.
+pub(crate) fn says_wrong(
+    painter: &egui::Painter,
+    p: &Palette,
+    (rect, across): (Rect, egui::Rangef),
+    why: &str,
+) {
+    let words = painter.layout_no_wrap(why.to_owned(), p.labels.clone(), p.surface);
+    let size = words.size() + vec2(16.0, 8.0);
+    let from = rect.left().min(across.max - size.x).max(across.min);
+    let plate = Rect::from_min_size(pos2(from, rect.bottom() + 4.0), size);
+    painter.rect_filled(plate, 4.0, p.ink);
+    painter.galley(plate.min + vec2(8.0, 4.0), words, p.surface);
+}
+
 impl Graph<'_> {
     /// The flags as buttons: a press on one opens the field of its time, or where the cursor is out
     /// of sight brings it into the middle.
@@ -180,12 +195,7 @@ impl Graph<'_> {
         let at = pos2(rect.left() + FLAG_PAD, rect.center().y);
         painter.text(at, Align2::LEFT_CENTER, name, p.figures.clone(), p.ink);
         if let Some(why) = &typing.wrong {
-            let words = painter.layout_no_wrap(why.clone(), p.labels.clone(), p.surface);
-            let size = words.size() + vec2(16.0, 8.0);
-            let from = rect.left().min(across.max - size.x).max(across.min);
-            let plate = Rect::from_min_size(pos2(from, rect.bottom() + 4.0), size);
-            painter.rect_filled(plate, 4.0, p.ink);
-            painter.galley(plate.min + vec2(8.0, 4.0), words, p.surface);
+            says_wrong(painter, p, (rect, across), why);
         }
         let place = Rect::from_min_max(pos2(rect.left() + left, rect.top()), rect.max);
         let font = FontSelection::FontId(p.figures.clone());
@@ -218,7 +228,7 @@ impl Graph<'_> {
 }
 
 /// Selects all of `text` in the field `id`, so typing takes its place.
-fn select_all(ui: &Ui, id: egui::Id, text: &str) {
+pub(crate) fn select_all(ui: &Ui, id: egui::Id, text: &str) {
     use egui::text::{CCursor, CCursorRange};
     let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
     let all = CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()));
