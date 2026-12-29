@@ -1581,6 +1581,37 @@ test.describe("the Open page as a viewer", () => {
     }
   });
 
+  for (const pressed of [false, true]) test(`what the name dropped down before the notes were read has them once they are${pressed ? ", and not under a press" : ""}`, async ({ page }) => {
+    let read = () => {};
+    const held = new Promise<void>((r) => (read = r));
+    await page.route("**/identify-swd.swd.jsonl", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(SWD);
+    const notes = page.locator("#brief dt", { hasText: "Notes" }).locator("+ dd");
+    const open = page.locator("#entries button").first();
+    await page.locator("#name").click();
+    await expect(notes).toHaveText("none");
+    await expect(page.locator("#edit")).toHaveCount(0);
+    await open.focus();
+    if (pressed) {
+      await open.hover();
+      await page.mouse.down();
+    }
+    read();
+    await expect(noted(page.locator("tickwave-view"))).toHaveText(IDENTIFY_NOTES);
+    if (pressed) {
+      await expect(notes).toHaveText("none");
+      // Let go off the entry, the press comes to nothing.
+      await page.locator("#about-name").hover();
+      await page.mouse.up();
+    }
+    await expect(notes).toHaveText(IDENTIFY_NOTES);
+    await expect(page.locator("#edit")).toBeVisible();
+    await expect(open).toBeFocused();
+  });
+
   test("on a phone the lists come under the plot, and the page scrolls to them", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(SWD);

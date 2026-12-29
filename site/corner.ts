@@ -77,7 +77,7 @@ export interface CornerHost {
 export class RecordingCorner {
   readonly #host: CornerHost;
   readonly #holder = byId("corner");
-  readonly #own = { name: byId("corner-name"), send: byId("corner-send") };
+  readonly #own = { name: byId("corner-name"), send: byId("corner-send"), noted: () => this.#noted() };
   readonly #name = byId("name");
   readonly #as = byId<HTMLInputElement>("save-as");
   readonly #save = byId<HTMLButtonElement>("save");
@@ -227,6 +227,17 @@ export class RecordingCorner {
     mark.ariaLabel = mark.title = said;
     byId("read-said").textContent = said;
     if (this.about.open) this.#fillDetails();
+  }
+
+  /** What the name dropped down before the notes were read says them too. Never under a press, which
+   * would lose its entry. */
+  #noted(): void {
+    if (!this.about.open) return;
+    if (document.documentElement.matches(":active")) return void setTimeout(() => this.#noted(), 100);
+    const entry = () => [...byId("entries").querySelectorAll("button")];
+    const on = entry().find((b) => b === document.activeElement)?.textContent;
+    this.#fill();
+    entry().find((b) => b.textContent === on)?.focus({ preventScroll: true });
   }
 
   /** The recording's facts, and what can be done with it, as they stand. */
