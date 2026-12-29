@@ -996,7 +996,8 @@ capture.tickwave: decode record of 2 analyses, 0 checkpoints, 230 bytes, in 0.0 
 
 It runs the decoders in the sidecar beside the recording, or else those the recording has in it, and
 changes the file itself, or writes a copy if you give it `-o`. If you saved the recording from the
-Open page with your decoders added, it has them.
+Open page with your decoders added, it has them. The page [can write the record
+too](viewer.md#sending-a-recording-to-somebody).
 
 Do this last. Bundling, merging, repairing and re-cutting a recording all drop its record. If you
 change the decoders, or get a newer tickwave, the record may not fit any more, and a view then

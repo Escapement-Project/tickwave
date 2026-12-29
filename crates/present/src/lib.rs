@@ -16,6 +16,7 @@
 //!   or in a worker of its own.
 //! - `pass`: a recipe's analyses run over a recording once, each item handed on as it closes, as
 //!   `tickwave decode` writes them.
+//! - `keep`: the decode record that a saved recording carries.
 //! - Layout: the lanes a track lays its items on (`Lanes`), and the stretches of a wire a decode
 //!   paints by who drives them (`driver_paint`).
 //! - `selected`: the side panel's Selected tab, as text.
@@ -43,6 +44,7 @@ pub mod decoding;
 mod density;
 pub mod find;
 mod index;
+pub mod keep;
 mod layout;
 pub mod levels;
 pub mod moment;

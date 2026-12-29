@@ -16,6 +16,9 @@ use escapement_tickwave_import::saleae::SampleRate;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
+mod copy;
+use copy::Copy;
+
 // The worker defines these on `globalThis.tickwaveConvert` before it calls in. Free functions,
 // rather than a JS object handed in, keep the readers' iterators `Send`, as the model needs.
 #[wasm_bindgen]
@@ -706,6 +709,9 @@ struct BundleRequest {
     /// The generators' notes to leave out, each by its id, `<source>/<id>`.
     #[serde(default)]
     without: std::collections::BTreeSet<String>,
+    /// Whether the copy is to hold what the sidecar's decoders find.
+    #[serde(default)]
+    decoded: bool,
 }
 
 /// A recording with its sidecar's files in it: the recording's first `keep` bytes, then `tail`.
@@ -713,6 +719,7 @@ struct BundleRequest {
 pub struct Bundled {
     keep: f64,
     tail: Vec<u8>,
+    record: Option<Vec<u8>>,
 }
 
 #[wasm_bindgen]
@@ -727,6 +734,12 @@ impl Bundled {
     #[wasm_bindgen(getter)]
     pub fn tail(&self) -> Vec<u8> {
         self.tail.clone()
+    }
+
+    /// The decode record in it, where it was asked to hold one and there is something to decode.
+    #[wasm_bindgen(getter)]
+    pub fn record(&self) -> Option<Vec<u8>> {
+        self.record.clone()
     }
 }
 
@@ -812,16 +825,20 @@ fn footer_at(
 /// The generators' notes that `without` names stay out. Where the recording's annotation parts lie
 /// among its data, as a recorder writes them, the copy is written again whole; else it keeps the
 /// recording's bytes up to its old tail.
+///
+/// With `decoded` the copy holds a decode record of the sidecar's decoders too, as `tickwave decode
+/// --record` writes one: the recording's own or `had`, one that an earlier copy held, where a reader
+/// takes all of it, else one written now. Without, it holds none, whether the recording did or not.
 #[wasm_bindgen]
-pub fn bundle(request: &str) -> Result<Bundled, JsError> {
+pub fn bundle(request: &str, had: Option<Vec<u8>>) -> Result<Bundled, JsError> {
+    use escapement_tickwave_format::auxiliary;
     use escapement_tickwave_format::bundle::{Tail, bundled_tail};
-    use escapement_tickwave_format::recut::Recutter;
-    use escapement_tickwave_format::writer::WriteOptions;
     hook();
     let BundleRequest {
         file,
         files,
         without,
+        decoded,
     } = serde_json::from_str(request).map_err(js)?;
     let input = file.input();
     let len = input.size();
@@ -844,50 +861,64 @@ pub fn bundle(request: &str) -> Result<Bundled, JsError> {
     leave_out(&mut files, &without, &footer.header).map_err(|e| JsError::new(&e))?;
     let record = fetch(footer.trailer.footer_offset, footer.trailer.footer_len).map_err(js)?;
     let level = Settings::default().level;
-    match bundled_tail(&record, &footer, files, level, fetch).map_err(js)? {
-        Tail::Append { keep, tail } => {
-            // As `tickwave bundle` checks its copy: the same recording, by its content id.
-            let total = keep + tail.len() as u64;
-            let copy = |at: u64| -> Result<Vec<u8>, DecodeError> {
-                let mut out = if at < keep {
-                    fetch(at, (keep - at) as u32)?
-                } else {
-                    vec![]
-                };
-                out.extend_from_slice(&tail[(at.max(keep) - keep) as usize..]);
-                Ok(out)
-            };
-            let check = footer_at(total, copy).map_err(js)?;
-            if check.header.content_id != footer.header.content_id {
-                return Err(JsError::new("bundling changed the content id"));
-            }
-            Ok(Bundled {
-                keep: keep as f64,
-                tail,
-            })
-        }
-        Tail::Recut(files) => {
-            let mut recutter = Recutter::new(WriteOptions::default().with_level(level));
-            recutter.sidecar(files);
-            let mut out = Vec::new();
-            let mut chunk = vec![0; 1 << 20];
-            let mut at = 0;
-            while at < len {
-                let n = (len - at).min(chunk.len() as u64) as usize;
-                input.read_at(at, &mut chunk[..n]);
-                recutter.feed(&chunk[..n]).map_err(js)?;
-                out.extend_from_slice(recutter.output());
-                let written = recutter.output().len();
-                recutter.consume(written);
-                at += n as u64;
-            }
-            out.extend_from_slice(&recutter.finish().map_err(js)?.tail);
-            Ok(Bundled {
-                keep: 0.0,
-                tail: out,
-            })
-        }
+    let tail = bundled_tail(&record, &footer, files.clone(), level, fetch).map_err(js)?;
+    let copy = match tail {
+        // As `tickwave bundle` checks its copy: the same recording, by its content id.
+        Tail::Append { keep, tail } => Copy::new(Arc::clone(&input), keep, tail),
+        Tail::Recut(files) => Copy::new(Arc::clone(&input), 0, recut(&*input, files, level)?),
+    };
+    if copy.footer().map_err(js)?.header.content_id != footer.header.content_id {
+        return Err(JsError::new("bundling changed the content id"));
     }
+    let (copy, record) = match decoded {
+        true => {
+            let own = auxiliary::placed(&footer, fetch).map_err(js)?;
+            let own = own.and_then(Result::ok).map(|(_, bytes)| bytes);
+            let mut done = None;
+            let mut reached = |at: i64, length: i64| {
+                let was = *done.get_or_insert_with(|| {
+                    start("decode", "", length as f64);
+                    0
+                });
+                step((at - was).max(0) as f64);
+                done = Some(at.max(was));
+            };
+            let had = own.into_iter().chain(had);
+            let copy = copy.decoded(&files, had, &mut reached);
+            copy.map_err(|e| JsError::new(&e))?
+        }
+        false => (copy, None),
+    };
+    Ok(Bundled {
+        keep: copy.keep as f64,
+        tail: copy.tail,
+        record,
+    })
+}
+
+/// The recording `input` written again whole, with the sidecar's `files` in it.
+fn recut(
+    input: &dyn Input,
+    files: std::collections::BTreeMap<String, String>,
+    level: i32,
+) -> Result<Vec<u8>, JsError> {
+    use escapement_tickwave_format::recut::Recutter;
+    use escapement_tickwave_format::writer::WriteOptions;
+    let mut recutter = Recutter::new(WriteOptions::default().with_level(level));
+    recutter.sidecar(files);
+    let (mut out, mut chunk) = (Vec::new(), vec![0; 1 << 20]);
+    let (mut at, len) = (0, input.size());
+    while at < len {
+        let n = (len - at).min(chunk.len() as u64) as usize;
+        input.read_at(at, &mut chunk[..n]);
+        recutter.feed(&chunk[..n]).map_err(js)?;
+        out.extend_from_slice(recutter.output());
+        let written = recutter.output().len();
+        recutter.consume(written);
+        at += n as u64;
+    }
+    out.extend_from_slice(&recutter.finish().map_err(js)?.tail);
+    Ok(out)
 }
 
 #[cfg(test)]

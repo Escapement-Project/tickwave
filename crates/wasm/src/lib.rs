@@ -256,14 +256,12 @@ impl Recording {
         Ok(Some(json.expect("annotations serialise")))
     }
 
-    /// Whether the file holds a decode record (DECODE-RECORD.md): written from its
-    /// sidecar's `[[decode]]` tables.
+    /// How many bytes the file's decode record is (DECODE-RECORD.md), written from its sidecar's
+    /// `[[decode]]` tables; none where it holds none.
     #[wasm_bindgen(js_name = decodeRecorded)]
-    pub fn decode_recorded(&self) -> bool {
-        self.footer
-            .header
-            .auxiliary
-            .is_some_and(|a| a.decode.is_some())
+    pub fn decode_recorded(&self) -> Option<f64> {
+        let place = self.footer.header.auxiliary?.decode?;
+        Some(place.length as f64)
     }
 
     /// Whether the file bundles a sidecar.

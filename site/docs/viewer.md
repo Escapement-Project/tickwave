@@ -505,7 +505,9 @@ The ▾ beside it has Discard the changes, which puts back what you last saved. 
 this computer it can also save the notes and decoders on their own, for a page that keeps the two
 apart. Somebody you send a sidecar to has to open it together with its recording: both files at
 once. If agents wrote some of the notes, Save agents' notes too is there as well. Without its tick,
-Save leaves them out of the file, and they stay on the page.
+Save leaves them out of the file, and they stay on the page. With Save what was decoded too, the file
+also has [its decode record](converter.md#writing-the-decode-into-the-recording), and opens with the
+decoding done.
 
 To have one file from a link too, press Send it and Download the file.
 
@@ -545,7 +547,9 @@ Press Send it in the corner, the arrow out of a box. There are two ways:
   along.
 - **The file** has your notes and decoders in it. Whoever you send it to drops it on the Open page.
   It says how many notes go along. To send it without those that agents wrote, take the tick off
-  Agents' notes too.
+  Agents' notes too. Tick What was decoded too for a long capture, and it opens with [the decoding
+  done](converter.md#writing-the-decode-into-the-recording). The page decodes all of it first, and then
+  says how much that adds to the file.
 
 If you found it in an article, press Open in tickwave there first, or look for Download beside it.
 
@@ -831,8 +835,9 @@ steps.
 on one long before it. So a view decodes the whole recording from its start, and draws the part on
 your screen ahead of that, pale and dashed. If the recording has a decode record, a copy of what the
 decoders found, there's nothing to wait for. A decoder's name says when it hasn't, as you point at
-it, and how far the decoder has come. For a long capture, [the command writes
-one](converter.md#writing-the-decode-into-the-recording).
+it, and how far the decoder has come. For a long capture, write one [with the
+command](converter.md#writing-the-decode-into-the-recording), or tick What was decoded too in [Send
+it](#sending-a-recording-to-somebody).
 
 ## Where next
 

@@ -194,6 +194,9 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .pop.send .check { display: flex; align-items: center; gap: 7px; min-height: 24px; }
 .pop.send .check input { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); }
 .pop.send .check[hidden] { display: none; }
+/* Its line is there before it says anything, so that the button under it stays. */
+#decoded-says { min-height: 1lh; }
+#decoded-says[hidden] { display: none; }
 .pop.send b { font-weight: 600; overflow-wrap: anywhere; }
 .pop.send .button { display: inline-flex; align-items: center; gap: 7px; margin-top: auto; padding: 5px 12px; font-size: 14px; }
 .pop.send .button[hidden], #share[hidden], #link-says:empty { display: none; }

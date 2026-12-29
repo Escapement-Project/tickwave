@@ -10,6 +10,7 @@ import { keepBy } from "../web/src/elements/keep-by.ts";
 import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
 import type { PageRows } from "../web/src/elements/row-setup.ts";
 import { axisOf, keptIn } from "./carry.ts";
+import { DecodedToo, type Bundle } from "./decoded.ts";
 import { briefFacts, recordingFacts } from "./facts.ts";
 import { SHEET_CSS, Sheet, closeButton, putEntries, type Entry } from "../web/src/elements/sheet.ts";
 
@@ -64,6 +65,9 @@ export interface CornerHost {
   /** What goes with the file where it has no notes. */
   goes(): Sent;
   send(): Promise<void>;
+  /** The recording with its sidecar as they stand, as Save and Send bundle it; null where that can't
+   * be read, which the page has said. */
+  whole(): Promise<Bundle | null>;
   /** What the page can do with the recording, before what the view can. */
   entries(): readonly (Entry | null)[];
   readonly rows: PageRows;
@@ -74,6 +78,8 @@ export interface CornerHost {
   /** Another name was typed for the recording to make. */
   named(): void;
 }
+
+const DECODED = "It then opens with its decoding done";
 
 export class RecordingCorner {
   readonly #host: CornerHost;
@@ -89,11 +95,14 @@ export class RecordingCorner {
   readonly about: Sheet;
   /** Whether what Save and Send write has the notes of agents too, as the reader ticks it. */
   agentsToo = true;
+  /** Whether it has what was decoded. */
+  readonly decoded: DecodedToo;
   #info: RecordingInfo | null = null;
   #file = "";
   /** What the recording to make is called while no other name is typed. */
   #stem = "";
   #view: CornerView | null = null;
+  #shown: TickwaveView | null = null;
   #stop: (() => void) | null = null;
   /** When a program last read what the page shows. */
   #read: string | null = null;
@@ -125,6 +134,14 @@ export class RecordingCorner {
       this.agentsToo = byId<HTMLInputElement>("agents-too").checked;
       this.#fillSend();
     });
+    this.decoded = new DecodedToo({
+      now: () => host.whole(),
+      changed: () => {
+        this.#more.update();
+        this.follow();
+      },
+    });
+    byId("decoded-too").addEventListener("change", () => this.decoded.tick());
     byId("copy-link").addEventListener("click", () => void this.#copy());
     byId("send-file").addEventListener("click", async () => {
       sending.shut(true);
@@ -135,7 +152,8 @@ export class RecordingCorner {
   /** Takes its place in `view`, over the recording `info` in the file `file`. */
   enter(view: TickwaveView, info: RecordingInfo, file: string): void {
     this.leave();
-    [this.#info, this.#file, this.agentsToo] = [info, file, true];
+    [this.#info, this.#file, this.#shown, this.agentsToo] = [info, file, view, true];
+    this.decoded.enter(info.decodeRecorded ?? null);
     this.#view = (view as unknown as { [CORNER](own: CornerOwn | null): CornerView })[CORNER]({ ...this.#own, rows: this.#host.rows });
     // What the page has to say of the recording stands by its name.
     this.#stop = keepBy(this.#own.name, byId("told"), "right-start");
@@ -199,6 +217,17 @@ export class RecordingCorner {
   /** The tick for agents' notes in Save's menu; null where there are none. */
   get agents(): MenuItem | null {
     return this.#byAgents ? { label: "Save agents' notes too", ticked: this.agentsToo, run: () => (this.agentsToo = !this.agentsToo) } : null;
+  }
+
+  /** Whether it has decoders, so that what they find can be kept. */
+  get #decodes(): boolean {
+    return this.#shown?.recipe != null;
+  }
+
+  /** The tick for what was decoded in Save's menu, with what it adds; null where nothing is. */
+  get decodes(): MenuItem | null {
+    const { on, says } = this.decoded;
+    return this.#decodes ? { label: "Save what was decoded too", title: says.startsWith("It can't") ? says : DECODED, ticked: on, says, run: () => this.decoded.tick() } : null;
   }
 
   /** What Send's file takes along of its notes; null where there are none. */
@@ -312,6 +341,10 @@ export class RecordingCorner {
     const goes = this.#along() ?? this.#host.goes();
     byId("agents-go").hidden = !this.#byAgents;
     byId<HTMLInputElement>("agents-too").checked = this.agentsToo;
+    byId("decoded-go").hidden = !this.#decodes;
+    byId<HTMLInputElement>("decoded-too").checked = this.decoded.on;
+    byId("decoded-says").hidden = !this.#decodes;
+    byId("decoded-says").textContent = this.decoded.says;
     const none = "none" in link;
     byId("by-link").classList.toggle("none", none);
     byId("by-link").classList.toggle("left", !none && !link.whole);

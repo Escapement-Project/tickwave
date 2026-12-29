@@ -1821,8 +1821,12 @@ dependencies = [
 name = "escapement-tickwave-convert-wasm"
 version = "0.3.0"
 dependencies = [
+ "escapement-tickwave-decode",
+ "escapement-tickwave-decoders",
  "escapement-tickwave-format",
  "escapement-tickwave-import",
+ "escapement-tickwave-present",
+ "escapement-tickwave-view",
  "serde",
  "serde_json",
  "wasm-bindgen",

@@ -19,6 +19,8 @@ export interface MenuItem {
   readonly keys?: string;
   readonly shows?: string;
   readonly gesture?: string;
+  /** Beside a choice, what it comes to. That changes while the menu is open, so its room is kept. */
+  readonly says?: string;
   readonly disabled?: boolean;
   /** Beside one that is disabled, in place of its key or gesture: what to do first, or why. */
   readonly why?: string;
@@ -43,6 +45,7 @@ export const MENU_CSS = `
 .menu-list .lit { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .menu-list input { flex: none; align-self: center; width: 14px; height: 14px; margin: 0; pointer-events: none; accent-color: var(--ink, CanvasText); }
 .menu-list .keys, .menu-list .why { color: var(--ink-2, GrayText); }
+.menu-list .says { flex: none; width: 9.5em; margin-left: auto; overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--ink-2, GrayText); font-variant-numeric: tabular-nums; }
 .menu-list .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .menu-list .of { padding: 3px 8px 5px; max-width: 26em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .menu-list [role^=menuitem] + .of { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--hair, GrayText); }
@@ -182,6 +185,7 @@ export class Menu extends Popover {
       e.setAttribute("role", tick ? "menuitemcheckbox" : "menuitem");
       e.tabIndex = -1;
       e.append(el("span", "label", item.label));
+      if (item.says !== undefined) e.append(el("span", "says", item.says));
       if (tick) {
         e.append(tick);
         e.ariaChecked = String(tick.checked);
@@ -216,6 +220,14 @@ export class Menu extends Popover {
     };
     this.list.replaceChildren(...(of === null ? [] : [head(of)]), ...this.#entries.flatMap((e, i) => (items[i].of === undefined ? [e] : [head(items[i].of), e])));
     if (of !== null) this.list.setAttribute("aria-label", of);
+  }
+
+  /** Its entries as they are now, where it's open: the one that has the focus keeps it. */
+  update(): void {
+    if (!this.shown) return;
+    const at = this.#entries.findIndex((e) => e.classList.contains("lit"));
+    this.fill();
+    this.#entries[at]?.focus({ preventScroll: true });
   }
 
   protected focusIn(at: "first" | "last"): void {

@@ -104,7 +104,7 @@ export interface Described {
   rateMissing: boolean;
 }
 
-export type Pass = "check" | "codes" | "encode" | "read";
+export type Pass = "check" | "codes" | "encode" | "read" | "decode";
 
 /** What `tickwave export` writes a recording as: a VCD or a sigrok session file. */
 export type ExportFormat = "vcd" | "sr";
@@ -211,8 +211,10 @@ export type ToWorker =
   /** The files in a zip whose names end in one of `ends` (lower case), out of their folders. */
   | { op: "unzip"; file: File; ends: string[] }
   /** `file` with `files`, its sidecar's by name, bundled in it, as `tickwave bundle` writes it, but
-   * for the generators' notes whose ids `without` has. */
-  | { op: "bundle"; file: File; files: Record<string, string>; without: readonly string[] }
+   * for the generators' notes whose ids `without` has. With `decoded`, what the sidecar's decoders
+   * find goes in it too, as `tickwave decode --record` writes that: the recording's own or `record`,
+   * which an earlier copy had, where that still holds. */
+  | { op: "bundle"; file: File; files: Record<string, string>; without: readonly string[]; decoded?: boolean; record?: Uint8Array | null }
   /** `file`, cut off before its end, finished as `tickwave repair` does, for a copy named `stem` with
    * its extension. */
   | { op: "repair"; file: File; stem: string }
@@ -228,8 +230,9 @@ export type FromWorker =
   | { op: "derived"; units: string[] }
   | { op: "edited"; text: string; hand: HandAnnotation[]; view: ViewTable }
   | { op: "unzipped"; files: File[] }
-  /** The bundled recording: `file`'s first `keep` bytes, then `tail`. */
-  | { op: "bundled"; keep: number; tail: ArrayBuffer }
+  /** The bundled recording: `file`'s first `keep` bytes, then `tail`; and what its decoders found, where
+   * that was asked for and it has decoders. */
+  | { op: "bundled"; keep: number; tail: ArrayBuffer; record?: Uint8Array }
   | { op: "repaired"; repaired: Repaired }
   /** How much of an export is done, in percent. */
   | { op: "exporting"; percent: number }
