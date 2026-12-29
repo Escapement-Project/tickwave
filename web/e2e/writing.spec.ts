@@ -144,7 +144,7 @@ test("a right click on a row of a list begins a note about it, whichever is sele
   await rows(swd).filter({ hasText: "Attaching" }).click({ button: "right" });
   expect((await entries.allTextContents())[0]).toBe("Edit…");
   await page.keyboard.press("Escape");
-  const program = rows(swd).filter({ hasText: "Read DP" }).first();
+  const program = rows(swd).filter({ hasText: "DPIDR read" });
   await program.click({ button: "right" });
   expect((await entries.allTextContents())[0]).toBe("Note this…");
   await menu("Note this…").click();
