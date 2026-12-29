@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::task::Poll;
 
 use egui::{
     Atom, Button, Color32, ColorImage, Context, FontId, Galley, IdSalt, Painter, Pos2, Response,
@@ -285,12 +286,11 @@ impl Of {
         let now = ctx.input(|i| i.time);
         let (of, length) = (viewer.read_as(), viewer.facts().length);
         if let Some(reading) = self.reading.take_if(|r| r.of == of) {
-            let (mut is, ended) = reading.alone.take();
-            if !ended {
+            let Poll::Ready(is) = reading.alone.answer() else {
                 self.reading = Some(reading);
                 return;
-            }
-            let is = is.pop().unwrap_or_else(|| Err(STOPPED.to_owned()));
+            };
+            let is = is.unwrap_or_else(|| Err(STOPPED.to_owned()));
             self.again = now + (AGAIN_TIMES * (now - reading.since)).max(AGAIN);
             self.whole = Some(Whole {
                 of: reading.of,
@@ -321,11 +321,12 @@ impl Of {
             return;
         };
         if let Some((key, alone)) = self.painting.take() {
-            let (mut parts, ended) = alone.take();
-            match parts.pop() {
-                Some(got) => self.take(ctx, viewer, (channel, &lasts, &scale), (key, got)),
-                None if ended => self.tried = Some(key),
-                None => {
+            match alone.answer() {
+                Poll::Ready(Some(got)) => {
+                    self.take(ctx, viewer, (channel, &lasts, &scale), (key, got));
+                }
+                Poll::Ready(None) => self.tried = Some(key),
+                Poll::Pending => {
                     self.painting = Some((key, alone));
                     return;
                 }

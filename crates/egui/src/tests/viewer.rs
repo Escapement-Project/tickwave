@@ -428,3 +428,40 @@ fn a_reading_of_its_own_ends_as_it_is_let_go() {
     drop(reading);
     assert_eq!(end.recv_timeout(Duration::from_secs(20)), Ok(true));
 }
+
+/// A frame can come between a thread's answer and its end: it has the answer, whole.
+#[test]
+#[cfg(feature = "decode")]
+fn an_answer_is_taken_before_its_thread_ends() {
+    use std::task::Poll;
+    let ctx = egui::Context::default();
+    let gate = Arc::new(Gate::default());
+    let v = gated(&ctx, fixture().write(), &gate, true);
+    let waits = |answers: bool| {
+        let (go, going) = std::sync::mpsc::channel::<()>();
+        let reading = v.alone(move |recording, _, give| {
+            if answers {
+                give(recording.length());
+            }
+            _ = going.recv();
+        });
+        (go, reading)
+    };
+    let within = |reading: &super::super::viewer::Alone<i64>| {
+        let t = std::time::Instant::now();
+        loop {
+            match reading.answer() {
+                Poll::Ready(is) => return is,
+                Poll::Pending => assert!(t.elapsed() < Duration::from_secs(20), "no answer"),
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let (go, reading) = waits(true);
+    assert_eq!(within(&reading), Some(v.facts().length));
+    drop(go);
+    let (go, reading) = waits(false);
+    assert_eq!(reading.answer(), Poll::Pending);
+    drop(go);
+    assert_eq!(within(&reading), None);
+}
