@@ -459,7 +459,15 @@ impl Scene {
 
     /// Puts the notes, the decoders and the persistence views back as they were last saved.
     fn discard(&mut self) {
-        self.choose("More ways to save, and to discard", "Discard the changes");
+        let shut = self.whole(vec![]);
+        self.click(at(&shut, "More ways to save, and to discard").center());
+        // The menu has the notes read, and what discards them is off until they are.
+        let (t, discards) = (Instant::now(), "Discard the changes");
+        while self.labels().get(discards).is_none_or(|(_, off)| *off) {
+            assert!(t.elapsed() < HANGS, "the notes read");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        self.press(discards);
         self.press("Discard changes");
     }
 
