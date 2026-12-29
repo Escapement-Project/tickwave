@@ -36,14 +36,11 @@ impl Capture {
     /// The sheets of what is shaped, before the graph is drawn, which would have their Escape.
     /// `idle` where the list takes changes.
     pub(super) fn shaping_sheets(&mut self, ctx: &Context, palette: &Palette, idle: bool) {
-        let (by, trimmed) = (self.adds_from.clone(), self.last_trim.is_some());
+        let trimmed = self.last_trim.is_some();
         let Some(shaping) = self.stage.shaping_mut() else {
             return;
         };
         let gone = shaping.show_sheet(ctx, palette, (idle, trimmed));
-        if let Some(by) = by {
-            shaping.show_deriving(ctx, palette, &by, idle);
-        }
         if let Some(channel) = gone {
             self.rows.set(channel, false);
         }

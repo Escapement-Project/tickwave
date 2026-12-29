@@ -2,9 +2,8 @@
 //! shows the window on screen in a page.
 
 use eframe::egui::{
-    Align, Color32, Context, CornerRadius, FontId, Label, Layout, Painter, Pos2, Rect, Response,
-    RichText, Role, Sense, Shape, Stroke, StrokeKind, TextWrapMode, Ui, Vec2, WidgetInfo,
-    WidgetText, pos2, vec2,
+    Align, Color32, Context, CornerRadius, FontId, Label, Layout, Rect, Response, RichText, Role,
+    Sense, Shape, Stroke, StrokeKind, TextWrapMode, Ui, Vec2, WidgetInfo, WidgetText, pos2, vec2,
 };
 use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::Palette;
@@ -17,6 +16,7 @@ use crate::annotation_edit::Elsewhere;
 use crate::capture::sending::{Along, Linked};
 use crate::capture::{Capture, Offer, UNREAD};
 use crate::command::Command;
+use crate::drawn::Drawing;
 use crate::look;
 
 const WIDE: f32 = 452.0;
@@ -250,25 +250,6 @@ enum Goes {
     Not,
 }
 
-/// Where a drawing in `DRAWN` lies.
-struct Drawing<'a> {
-    painter: &'a Painter,
-    from: Pos2,
-    scale: f32,
-}
-
-impl Drawing<'_> {
-    fn at(&self, [x, y]: [f32; 2]) -> Pos2 {
-        self.from + self.scale * vec2(x, y)
-    }
-
-    fn line(&self, points: &[[f32; 2]], wide: f32, ink: Color32) {
-        let on = points.iter().map(|&at| self.at(at)).collect();
-        let stroke = Stroke::new(self.scale * wide, ink);
-        self.painter.add(Shape::line(on, stroke));
-    }
-}
-
 /// How strong what a drawing is of is drawn, and what is said of it.
 const THIN: f32 = 1.3;
 const STRONG: f32 = 1.8;
@@ -315,13 +296,7 @@ const FILED: [[f32; 2]; 14] = [
 fn drawing(ui: &mut Ui, p: &Palette, draws: impl FnOnce(&Drawing<'_>)) {
     let (at, _) = ui.allocate_exact_size(vec2(ui.available_width(), TALL), Sense::hover());
     ui.painter().rect_filled(at, 5.0, p.surface);
-    let room = at.shrink(ROUND);
-    let scale = (room.width() / DRAWN.x).min(room.height() / DRAWN.y);
-    draws(&Drawing {
-        painter: ui.painter(),
-        from: room.center() - scale * DRAWN / 2.0,
-        scale,
-    });
+    draws(&Drawing::in_room(ui.painter(), at.shrink(ROUND), DRAWN));
 }
 
 /// A wave with the window over it, and over that a note left behind, or the whole struck out.

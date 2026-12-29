@@ -1,0 +1,89 @@
+//! What a channel worked out from others takes of the list, and how one joins it.
+
+use escapement_tickwave_import::convert::Settings;
+use escapement_tickwave_import::derive::{Derive, Rule};
+use escapement_tickwave_present::worked::{Choice, Make, inputs};
+
+use super::{Asked, Of, Row, Shaping};
+
+/// The zstd level of a small recording, for what is written once and read at once.
+const QUICKLY: i32 = 1;
+
+impl Shaping {
+    /// The channels there are to work from, each by its row's `source`: the capture's analog ones, and
+    /// the readings worked out from those. None for a merge.
+    pub fn choices(&self) -> Vec<Choice> {
+        if matches!(self.of, Of::Merge(_)) {
+            return Vec::new();
+        }
+        let reading = |d: &Derive| matches!(d.rule, Rule::Sensor { .. });
+        let from = |r: &&Row| r.analog && r.derived.as_ref().is_none_or(reading);
+        (self.rows.iter().filter(from))
+            .map(|r| Choice {
+                key: r.source.clone(),
+                name: r.called().to_owned(),
+                unit: r.unit.trim().to_owned(),
+                added: r.derived.is_some(),
+            })
+            .collect()
+    }
+
+    /// The name of each channel, as it is to be.
+    pub fn called(&self) -> Vec<&str> {
+        self.rows.iter().map(Row::called).collect()
+    }
+
+    /// The channel of the row `source`.
+    pub fn channel_of(&self, source: &str) -> Option<usize> {
+        let row = self.rows.iter().find(|r| r.source == source)?;
+        Some(row.channel)
+    }
+
+    /// The row of `channel` by its `source`, where a current can be worked out from it.
+    pub fn sensor(&self, channel: usize) -> Option<String> {
+        let row = self.rows.iter().find(|r| r.channel == channel)?;
+        let choices = self.choices();
+        let mut sensors = inputs(Make::Current, &choices)
+            .into_iter()
+            .flat_map(|(_, of)| of);
+        sensors
+            .any(|c| c.key == row.source)
+            .then(|| row.source.clone())
+    }
+
+    /// The channels and the settings that convert only `asked` and what it takes, each by its row's
+    /// `source`, or why it can't be worked out.
+    pub fn alone(&self, asked: &Derive) -> Result<(Vec<(String, String)>, Settings), String> {
+        self.adding(asked.clone())?;
+        let of = |source: &String| self.rows.iter().find(|r| r.source == *source);
+        let takes: Vec<&Row> = asked.operands().iter().filter_map(of).collect();
+        let readings: Vec<&Derive> = takes.iter().filter_map(|r| r.derived.as_ref()).collect();
+        let under = readings.iter().flat_map(|d| d.operands()).filter_map(of);
+        let mut stored: Vec<&Row> = takes.iter().copied().chain(under).collect();
+        stored.retain(|r| r.derived.is_none());
+        stored.sort_by_key(|r| r.channel);
+        stored.dedup_by_key(|r| r.channel);
+
+        let renamed = |d: &Derive, name: &str| d.renamed(name, |c| self.named(c));
+        let mut derived: Vec<Derive> = (readings.iter())
+            .map(|d| renamed(d, &self.named(&d.name)))
+            .collect();
+        derived.push(renamed(asked, &asked.name));
+        let called = |r: &&Row| (r.source.clone(), r.called().to_owned());
+        let settings = Settings {
+            units: (stored.iter())
+                .filter_map(|r| Some((r.called().to_owned(), r.typed_unit()?.to_owned())))
+                .collect(),
+            derived,
+            level: QUICKLY,
+            ..Settings::default()
+        };
+        Ok((stored.iter().map(called).collect(), settings))
+    }
+
+    /// Asks for the capture with the channel `asked` too, or says why that can't be worked out.
+    pub fn add(&mut self, asked: Derive) -> Result<(), String> {
+        self.asked = Some(Asked::Add(self.adding(asked)?));
+        Ok(())
+    }
+}

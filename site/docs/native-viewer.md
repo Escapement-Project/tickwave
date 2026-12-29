@@ -373,9 +373,12 @@ The name at the top left is what the file will be called, and you can type anoth
 has the title, the sample rate and how hard the file is packed. What the app left out of the capture, or
 worked out for itself, is said under the rows.
 
-A right-click on a row has Rename…, which takes you to its name. On an analog row it also has Add a
-sensor's reading from it…, which opens [the form for a
-sensor](converter.md#a-current-a-power-or-a-difference).
+For a current from a shunt, a power or a difference, press + Row and choose A channel worked out from
+others…. You fill it in [as on the page](converter.md#working-out-a-current-in-the-view), and see the
+result over the whole capture before you add it.
+
+A right-click on a row has Rename…, which takes you to its name. On a voltage it also has Work out a
+current from it…, for a sensor's output.
 
 Save asks where the recording should go, and offers the capture's own folder. The recording then
 opens in place of the capture. Shape again, under its name, takes you back to the capture as you set it
