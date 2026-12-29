@@ -6,7 +6,7 @@
 
 import init, { bundle, convert, derive, describe, editAnnotations, exportAs, merge, repair, trim, unzip } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import { handJson } from "../wasm/hand.ts";
-import { DEFAULTS, request, type Exported, type FromWorker, type HandAnnotation, type Pass, type ToWorker, type Trimmed } from "./protocol.ts";
+import { DEFAULTS, request, type Exported, type FromWorker, type HandAnnotation, type Pass, type ToWorker, type Trimmed, type ViewTable } from "./protocol.ts";
 
 // A worker's own globals, which the page's DOM types leave out.
 declare const FileReaderSync: { new (): { readAsArrayBuffer(blob: Blob): ArrayBuffer; readAsText(blob: Blob): string } };
@@ -67,8 +67,8 @@ async function answer(m: ToWorker): Promise<void> {
     await init({ module_or_path: new URL("./tickwave-convert.wasm", import.meta.url) });
     if (m.op === "edit") {
       const text = m.edit ? editAnnotations(m.text, JSON.stringify(m.edit)) : m.text;
-      const hand = (JSON.parse(handJson(text, "the TOML file").json) as { annotation?: HandAnnotation[] }).annotation ?? [];
-      post({ op: "edited", text, hand });
+      const { annotation: hand = [], view = {} } = JSON.parse(handJson(text, "the TOML file").json) as { annotation?: HandAnnotation[]; view?: ViewTable };
+      post({ op: "edited", text, hand, view });
       return;
     }
     if (m.op === "unzip") {
@@ -89,7 +89,7 @@ async function answer(m: ToWorker): Promise<void> {
     }
     if (m.op === "bundle") {
       files = [m.file];
-      const out = bundle(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, files: m.files }));
+      const out = bundle(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, files: m.files, without: m.without }));
       const keep = out.keep;
       const tail = out.tail;
       out.free();

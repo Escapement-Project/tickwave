@@ -5,7 +5,7 @@
 
 import type { Pairs, Recording as WasmRecording } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
 import type { PairsAsk, PairsPast, PairsRead } from "../pairs.ts";
-import { DISTINCT_AT_MOST, PIECE_EDGES, type Cycles, type CyclesAsk } from "../readouts.ts";
+import { DISTINCT_AT_MOST, formatValue, PIECE_EDGES, type Cycles, type CyclesAsk } from "../readouts.ts";
 import {
   aborted,
   axisTick,
@@ -14,6 +14,7 @@ import {
   isAbort,
   joined,
   named,
+  type AnalogChannel,
   type AnalogOverview,
   type Break,
   type Channel,
@@ -28,6 +29,7 @@ import {
   type Samples,
   type SourceHeader,
   type SpanStatistics,
+  type Swings,
 } from "../source.ts";
 import type { Analysis, CoreAnnotation, DeclaredOverlay, DeclaredPersistence, StoredView, Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
@@ -808,6 +810,16 @@ export class Opened implements Tenant {
 
   statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
     return this.#ask(() => this.#rec.statistics(channel, start, end, atMost), signal);
+  }
+
+  swings(channel: number, [a, b]: readonly [string, string], start: number, end: number, atMost: number, signal?: AbortSignal): Promise<Swings> {
+    const c = this.info.channels[channel] as AnalogChannel;
+    const says = (value: number) => formatValue(value, c.resolution, c.unit, c.significant);
+    return this.#ask(() => this.#rec.swings(channel, a, b, start, end, atMost, says), signal);
+  }
+
+  level(channel: number, text: string, shown: string): string | null {
+    return this.#rec.level(channel, text, shown) ?? null;
   }
 
   /** How many of digital channel `channel`'s edges lie in `[start, end)`, from the index: each

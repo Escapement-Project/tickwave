@@ -15,6 +15,8 @@ export interface SidecarShown {
   readonly hand: string | null;
   /** The view's `recipe`, where its decoders aren't the hand-written file's. */
   readonly recipe: string | null;
+  /** The generators' notes that the page has taken out of it, by id. */
+  readonly gone: readonly string[];
 }
 
 /** Writes the stretch `ask` names of `file`, the recording that `source` reads, `on` told how far
@@ -24,14 +26,20 @@ export function trimRecording(source: WasmSource, file: File, ask: Omit<TrimAsk,
     const hand = await handOf(source, file, shown, run, signal);
     let [from, sidecar]: [File, File[]] = [file, []];
     const unread: string[] = [];
-    if (hand && shown.files === null && (await source.info()).bundled) {
-      // What it includes is in the recording, and stays there.
-      const { keep, tail } = await run({ op: "bundle", file, files: { [hand.name]: hand.text } }, "bundled");
-      from = new File([file.slice(0, keep), tail], file.name);
-    } else if (hand) {
-      const read = await includedBy(hand, shown.files, signal);
-      unread.push(...read.unread);
-      sidecar = [new File([hand.text], hand.name), ...read.files];
+    if (hand) {
+      sidecar = [new File([hand.text], hand.name)];
+      const inIt = shown.files === null && (await source.info()).bundled === true;
+      if (!inIt) {
+        const read = await includedBy(hand, shown.files, signal);
+        unread.push(...read.unread);
+        sidecar.push(...read.files);
+      }
+      // What it includes is in the recording, and stays there, or some of its notes have gone.
+      if (inIt || shown.gone.length > 0) {
+        const files = Object.fromEntries(await Promise.all(sidecar.map(async (f) => [f.name, await f.text()] as const)));
+        const { keep, tail } = await run({ op: "bundle", file, files, without: shown.gone }, "bundled");
+        [from, sidecar] = [new File([file.slice(0, keep), tail], file.name), []];
+      }
     }
     let [total, done] = [0, 0];
     const { file: part, trimmed } = await run({ op: "trim", file: from, sidecar, ask }, "trimmed", (m) => {

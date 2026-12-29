@@ -4,7 +4,7 @@
 // else moves with it. Nothing is resampled: every edge and sample keeps its tick, plus the offset.
 
 import type { Cycles, CyclesAsk } from "./readouts.ts";
-import { cyclesIn, listedOnAxis, mapOf, type Channel, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics } from "./source.ts";
+import { cyclesIn, listedOnAxis, mapOf, placed, type Channel, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "./source.ts";
 
 export class ShapedSource implements Source {
   readonly #inner: Source;
@@ -88,6 +88,15 @@ export class ShapedSource implements Source {
   statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
     const [s, e] = this.#span(channel, start, end);
     return this.#inner.statistics!(channel, s, e, atMost, signal);
+  }
+
+  async swings(channel: number, levels: readonly [string, string], start: number, end: number, atMost: number, signal?: AbortSignal): Promise<Swings> {
+    const [s, e, d] = this.#span(channel, start, end);
+    return placed(await this.#inner.swings!(channel, levels, s, e, atMost, signal), (t) => t + d);
+  }
+
+  level(channel: number, text: string, shown: string): Promise<string | null> {
+    return this.#inner.level!(channel, text, shown);
   }
 
   async overview(channel: number, start: number, end: number, maxBucket: number, signal?: AbortSignal): Promise<Overview | null> {

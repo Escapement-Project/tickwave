@@ -210,6 +210,8 @@ export type DecodeRequest =
   /** A reader `expects` the errors of group `of`, or does no longer: they are among the errors no
    * more, and nothing marks them. Answers `Expected`, all a reader expects now. */
   | { id: number; op: "expect"; key: string; of: GroupKey; expects: boolean }
+  /** A reader expects the errors `all` and no others. Answers `all`. */
+  | { id: number; op: "expectOnly"; key: string; all: Expected }
   /** Where each row of the list `of` starts, in their order, and then where each ends, or starts where
    * its end isn't known: a `Float64Array`. */
   | { id: number; op: "spans"; key: string; of: RowsOf }

@@ -29,3 +29,19 @@ export function fours(n: number): Float32Array {
     return FOUR[(i % 4) ^ turn];
   });
 }
+
+/** 30 samples at 0 V and at 1 V each time, between them these many samples of a slope: up, down and
+ * so on. The first is a rise that turns back at 0.6 V. */
+const SLOPES = [40, 5, 10, 10, 20, 5];
+
+/** A voltage whose slopes last a whole number of samples, and the sample each of them begins at. */
+export function slopes(): { readonly volts: Float32Array; readonly starts: readonly number[] } {
+  const volts = [...Array<number>(30).fill(0), 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0];
+  const starts = SLOPES.map((samples, n) => {
+    volts.push(...Array<number>(30).fill(n % 2));
+    const start = volts.length - 1;
+    for (let k = 1; k <= samples; k++) volts.push(n % 2 === 0 ? k / samples : 1 - k / samples);
+    return start;
+  });
+  return { volts: Float32Array.from([...volts, ...Array<number>(60).fill(0)]), starts };
+}

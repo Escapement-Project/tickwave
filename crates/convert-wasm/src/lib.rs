@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
 use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{Keep, Pass, Progress, Settings, Step};
 use escapement_tickwave_import::derive::{self, Derive, Offered};
@@ -702,6 +703,9 @@ struct BundleRequest {
     file: FileRef,
     /// The sidecar's files by name: its hand-written `.toml` file, and files it may include.
     files: std::collections::BTreeMap<String, String>,
+    /// The generators' notes to leave out, each by its id, `<source>/<id>`.
+    #[serde(default)]
+    without: std::collections::BTreeSet<String>,
 }
 
 /// A recording with its sidecar's files in it: the recording's first `keep` bytes, then `tail`.
@@ -749,20 +753,76 @@ fn bundled_files(
     Ok(files)
 }
 
+/// Takes the notes with the ids `gone` out of a sidecar's generators' `files`. A file whose notes all
+/// go keeps its first line, as the hand-written file still includes it. Refused where the sidecar of
+/// the recording with `header` doesn't check without them.
+fn leave_out(
+    files: &mut std::collections::BTreeMap<String, String>,
+    gone: &std::collections::BTreeSet<String>,
+    header: &escapement_tickwave_format::header::Header,
+) -> Result<(), String> {
+    use escapement_tickwave_format::annotations::{
+        Included, generator_source, hand_written, include_order, line_id, resolve,
+    };
+    if gone.is_empty() {
+        return Ok(());
+    }
+    for text in files.values_mut() {
+        let Some(source) = generator_source(text) else {
+            continue;
+        };
+        let stays =
+            |line: &&str| !line_id(line).is_some_and(|id| gone.contains(&format!("{source}/{id}")));
+        *text = text.split_inclusive('\n').filter(stays).collect();
+    }
+    let hand = hand_written(files.keys().map(String::as_str))
+        .map_err(|n| format!("the sidecar holds {n} TOML files"))?;
+    let hand = &files[hand];
+    let included: Vec<Included<'_>> = (include_order(hand).unwrap_or_default().iter())
+        .filter_map(|name| files.get_key_value(name))
+        .map(|(name, text)| Included { name, text })
+        .collect();
+    match resolve(hand, &included, header, None) {
+        Ok(_) => Ok(()),
+        Err(why) => Err(format!(
+            "without the notes left out, its sidecar doesn't check: {}",
+            why.join("; ")
+        )),
+    }
+}
+
+/// The footer of a recording of `len` bytes, whose bytes from a place to its end `rest` gives.
+fn footer_at(
+    len: u64,
+    rest: impl Fn(u64) -> Result<Vec<u8>, DecodeError>,
+) -> Result<Footer, DecodeError> {
+    let mut from = len.saturating_sub(FIRST_READ as u64);
+    loop {
+        match Footer::parse(&rest(from)?, len) {
+            Err(DecodeError::NeedFrom(at)) if at < from => from = at,
+            read => return read,
+        }
+    }
+}
+
 /// Bundles a sidecar into a recording as `tickwave bundle` does, at the converter's level: a
 /// bundle the recording held is replaced. `request` is `{file: {id, name, size}, files: {name:
-/// text}}`, as JSON; of the files, the hand-written one and those it includes go in, as the CLI
-/// reads only those, and one it includes that isn't given is the one the recording holds. Where the recording's annotation parts lie among its data, as a recorder
-/// writes them, the copy is written again whole; else it keeps the recording's bytes up to its old
-/// tail.
+/// text}, without: [id]}`, as JSON. Of the files, the hand-written one and those it includes go in,
+/// as the CLI reads only those, and one it includes that isn't given is the one the recording holds.
+/// The generators' notes that `without` names stay out. Where the recording's annotation parts lie
+/// among its data, as a recorder writes them, the copy is written again whole; else it keeps the
+/// recording's bytes up to its old tail.
 #[wasm_bindgen]
 pub fn bundle(request: &str) -> Result<Bundled, JsError> {
     use escapement_tickwave_format::bundle::{Tail, bundled_tail};
-    use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
     use escapement_tickwave_format::recut::Recutter;
     use escapement_tickwave_format::writer::WriteOptions;
     hook();
-    let BundleRequest { file, files } = serde_json::from_str(request).map_err(js)?;
+    let BundleRequest {
+        file,
+        files,
+        without,
+    } = serde_json::from_str(request).map_err(js)?;
     let input = file.input();
     let len = input.size();
     let fetch = |at: u64, n: u32| -> Result<Vec<u8>, DecodeError> {
@@ -775,20 +835,13 @@ pub fn bundle(request: &str) -> Result<Bundled, JsError> {
         input.read_at(at, &mut out);
         Ok(out)
     };
-    let mut from = len.saturating_sub(FIRST_READ as u64);
-    let footer = loop {
-        let tail = fetch(from, (len - from) as u32).map_err(js)?;
-        match Footer::parse(&tail, len) {
-            Ok(footer) => break footer,
-            Err(DecodeError::NeedFrom(at)) if at < from => from = at,
-            Err(e) => return Err(js(e)),
-        }
-    };
+    let footer = footer_at(len, |from| fetch(from, (len - from) as u32)).map_err(js)?;
     let held = || {
         let held = footer.read_sidecar(fetch).map_err(|e| e.to_string())?;
         Ok(held.map(|s| s.files).unwrap_or_default())
     };
-    let files = bundled_files(files, held).map_err(|e| JsError::new(&e))?;
+    let mut files = bundled_files(files, held).map_err(|e| JsError::new(&e))?;
+    leave_out(&mut files, &without, &footer.header).map_err(|e| JsError::new(&e))?;
     let record = fetch(footer.trailer.footer_offset, footer.trailer.footer_len).map_err(js)?;
     let level = Settings::default().level;
     match bundled_tail(&record, &footer, files, level, fetch).map_err(js)? {
@@ -804,14 +857,7 @@ pub fn bundle(request: &str) -> Result<Bundled, JsError> {
                 out.extend_from_slice(&tail[(at.max(keep) - keep) as usize..]);
                 Ok(out)
             };
-            let mut from = total.saturating_sub(FIRST_READ as u64);
-            let check = loop {
-                match Footer::parse(&copy(from).map_err(js)?, total) {
-                    Ok(footer) => break footer,
-                    Err(DecodeError::NeedFrom(at)) if at < from => from = at,
-                    Err(e) => return Err(js(e)),
-                }
-            };
+            let check = footer_at(total, copy).map_err(js)?;
             if check.header.content_id != footer.header.content_id {
                 return Err(JsError::new("bundling changed the content id"));
             }
@@ -899,5 +945,58 @@ mod tests {
                 ("r.annotations.toml", "include = [\"g.jsonl\"]\n")
             ]
         );
+    }
+
+    /// Notes left out go line by line, each from the file of the generator its id names, and the file
+    /// stays, as the sidecar includes it. One that a person's note is about can't go alone.
+    #[test]
+    fn notes_left_out_go_from_their_own_file_and_what_is_left_has_to_check() {
+        let recording = include_bytes!("../../../web/fixtures/identify-swd.tickwave");
+        let footer = Footer::parse(recording, recording.len() as u64).unwrap();
+        let id = footer.header.content_id.to_string();
+        let hand = |note: &str| {
+            format!(
+                "format = \"tickwave-annotations/1\"\nrecording = \"r.tickwave\"\n\
+                 recording_id = \"{id}\"\ninclude = [\"r.agent.jsonl\", \"r.swd.jsonl\"]\n{note}"
+            )
+        };
+        let head = |source: &str| {
+            format!(
+                "{{\"format\":\"tickwave-annotations/1\",\"source\":\"{source}\",\"recording_id\":\"{id}\"}}\n"
+            )
+        };
+        let line = |id: &str| format!("{{\"id\":\"{id}\",\"start\":5,\"label\":\"{id}\"}}\n");
+        let files = |note: &str| {
+            [
+                ("r.annotations.toml", hand(note)),
+                (
+                    "r.agent.jsonl",
+                    head("agent") + &line("one") + "\n" + &line("two"),
+                ),
+                ("r.swd.jsonl", head("swd") + &line("one")),
+            ]
+            .map(|(name, text)| (name.to_owned(), text))
+            .into()
+        };
+        let left = |note: &str, gone: &[&str]| {
+            let mut files: std::collections::BTreeMap<String, String> = files(note);
+            let gone = gone.iter().map(|&id| id.to_owned()).collect();
+            leave_out(&mut files, &gone, &footer.header).map(|()| files)
+        };
+        let one = left("", &["agent/one"]).unwrap();
+        assert_eq!(one["r.agent.jsonl"], head("agent") + "\n" + &line("two"));
+        assert_eq!(one["r.swd.jsonl"], head("swd") + &line("one"));
+        let both = left("", &["agent/one", "agent/two"]).unwrap();
+        assert_eq!(both["r.agent.jsonl"], head("agent") + "\n");
+        assert_eq!(left("", &[]).unwrap(), files(""));
+
+        let mine = "\n[[annotation]]\nid = \"mine\"\nref = \"agent/one\"\n";
+        assert!(left(mine, &["agent/two"]).is_ok());
+        let why = left(mine, &["agent/one"]).unwrap_err();
+        assert!(
+            why.starts_with("without the notes left out, its sidecar doesn't check: "),
+            "{why}"
+        );
+        assert!(why.contains("agent/one"), "{why}");
     }
 }

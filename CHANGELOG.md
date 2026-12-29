@@ -255,9 +255,12 @@ annotations.
 On the Open page, a short note's card shows what its wires, the analog channels and the decoders did at
 the same moment, as an item's does.
 
+In the web viewer, a note's card lists the figures the note states in its `values`, by name.
+
 In the web viewer, say which errors you expect, such as the NAKs of a bus scan, with the crossed-out
 cross at their group's end or with a right click on one. They don't count as errors then, so the ones
-that matter stand out. That lasts until you reload the page.
+that matter stand out. Save keeps them in the recording, and every page that shows it counts them apart
+as it opens.
 
 For pages that style the parts, `foot`, `foot-button`, `shelf`, `list`, `list-kinds`, `list-rows`,
 `details`, `kept`, `context-menu`, `add-row`, `rows-below` and `channel-dialog` are new, and
@@ -327,6 +330,10 @@ rest. `tickwave look` suggests that picture where a channel's pulses stand out.
 where you see it in the viewer. `change` and `remove` do the same for a note it wrote. An agent's notes
 have a file of their own, and what you wrote stays as it was.
 `tickwave bundle` leaves an agent's notes out unless you give `--agent-notes`.
+
+On the Open page, the bin on an agent's note takes it out of the next recording you save. Save's menu
+and Send have a tick for agents' notes: without it, the file is written without them, and they stay on
+the page. Send says how many notes go along.
 
 `tickwave skill --install` puts two skills where a coding agent looks for them. One is on putting a
 recording on a web page, the other on getting one from a Saleae analyser. The commands' own `--help`
@@ -493,7 +500,7 @@ In the native viewer, press an analog channel's name in the list from A to B to 
 falls: how often, and the shortest, median and longest time. They're taken from 10 % to 90 % of its range there,
 or between two levels you type, such as "20 %" or "0.8 V", and counted as `tickwave measure --between` counts
 them. Press a time to see the slope it's of. Nothing is read for them until you ask, and Copy and Save take them
-too.
+too. The Open page's list has them too, over at most 4,000,000 samples from A to B.
 
 For Rust hosts, the present crate's `levels` reads such a level and says which value it is on a channel, and
 `Lengths::first_of` in the look crate says where a time was first measured.
@@ -611,6 +618,10 @@ Save puts your notes in the recording, in both viewers, so the file you send has
 button beside "Edit annotations" used to give the sidecar alone, and the native viewer wrote it
 beside the recording. The sidecar on its own is in the menu beside Save, or in the native viewer's File menu. There, notes
 you opened from a sidecar's file still go back to that file.
+
+On the Open page, Save also keeps the stretch on screen, the order of the rows and which channels are
+hidden, and the recording opens that way for whoever you send it to. Save how it opens, under the
+recording's name, saves only those. The page doesn't ask about them when you leave.
 
 On the Open page, the wheel over the plot zooms without a click first, and over a channel's value
 scale it zooms the values. Over a digital channel's name it scrolls the page. For page authors,

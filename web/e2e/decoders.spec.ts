@@ -1155,10 +1155,12 @@ test("on the Open page a change in a decoder's form goes into the sidecar's text
   await useRecording(view);
   await expect.poll(handed).toBe(changed);
   expect(await binds()).toBe(1);
-  // Saved, it is the text the editor holds, and the page opens with the same decoders.
+  // Saved, it is the text the editor holds with the stretch on screen, and the page opens with the
+  // same decoders.
   const [d] = await Promise.all([page.waitForEvent("download"), page.locator("#save").click()]);
-  expect(readFileSync((await d.path())!, "utf8")).toBe(changed);
-  served = changed;
+  const included = 'include = ["identify-swd.swd.jsonl"]\n';
+  served = readFileSync((await d.path())!, "utf8");
+  expect(served).toBe(changed.replace(included, `${included}\n[view]\nstart = "377.000000 ms"\nend = "377.150000 ms"\n`));
   await page.reload();
   await settled(page.locator("tickwave-view"));
   await expect.poll(() => settings(page.locator("tickwave-view"))).toMatchObject({ turnaround: 2 });

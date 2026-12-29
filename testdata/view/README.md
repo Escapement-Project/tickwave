@@ -7,7 +7,7 @@ the WASM module reads a sidecar's tables for the page. `edits.json` and `markup.
 `web/e2e/markup.spec.ts`. On the Rust side, the view core's `crates/view/tests/tables.rs` reads the files of its
 modules, egui's decode view reads `seek.json` and its graph the grips' words in `shape.json`, the
 native viewer reads `facts.json`, `explain.json`, `files.json`, `capture.json`,
-`merge-settings.json`, `carry.json`, `edits.json`, `link.json` and `markup.json`, `present` reads `decoder-name.json`, `ends.json`, `find.json`, `lines.json`, `persistence-setup.json`, `rows.json`, `spread.json`, `stretch.json`, `trail.json`, `why-none.json` and `wire.json`, the
+`merge-settings.json`, `carry.json`, `edits.json`, `link.json` and `markup.json`, `present` reads `decoder-name.json`, `ends.json`, `find.json`, `levels.json`, `lines.json`, `persistence-setup.json`, `rows.json`, `spread.json`, `stretch.json`, `trail.json`, `why-none.json` and `wire.json`, the
 decoders read `decode-moved.json`, and format, the CLI and the view core read `persistence.json`,
 each its own groups. So each pair of implementations is held to one set of cases.
 
@@ -45,6 +45,7 @@ each its own groups. So each pair of implementations is held to one set of cases
 | `lines.json` | how many of a decoder's run of lines, such as SPI's data lines, its form shows, and what so many need a channel for | `web/src/elements/lines.ts`; `lines.test.ts` | `decode`'s `LinesDecl::covering` and `check`; `present`'s tests, `crates/present/src/decoding.rs` |
 | `decoder-name.json` | what a decoder is called once a name is typed for it: its label, or none where it goes by its decoder's own name | none: the page asks the WebAssembly module | `present`'s `named`, `crates/present/src/decoding.rs`; its tests |
 | `find.json` | what a find makes of what is typed: the time it goes to, which takes a unit, and which notes and channels' names it matches | none: the page asks the WebAssembly module | `present`'s `find`, `crates/present/src/find.rs`; its tests |
+| `levels.json` | the levels an analog channel's rises and falls are timed between: how one that's typed reads, or that it's none, and which values two of them are on a channel, as they read and as they're timed at, or why there is nothing to time between | none: the page asks the WebAssembly module, which has JavaScript read the numbers and `web/src/readouts.ts` say the values; `levels.test.ts` | `present`'s `levels`, `crates/present/src/levels.rs`; its tests |
 | `spread.json` | how the times between pairs of edges spread: the scale's bars and marks, and the limit that a drag along it sets | none yet | `present`'s `spread`, `crates/present/src/spread.rs`; its tests |
 | `stretch.json` | the stretch of time a list's small traces share, from how long its rows last, and where a row stands in it | none: the page asks the WebAssembly module | `present`'s `stretch`, `crates/present/src/stretch.rs`; its tests |
 | `wire.json` | what a card says a wire did while an item lasted: its level, its edges or clocks, or who drove it | none: the page asks the WebAssembly module | `present`'s `moment`, `crates/present/src/moment.rs`; its tests |

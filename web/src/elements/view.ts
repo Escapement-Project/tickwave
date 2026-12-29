@@ -3,7 +3,7 @@
 // them; and where its sidecar has `[[decode]]` tables, a row a decoder that opens on its wires and
 // its other rows.
 
-import { around, citesItem, indexAnnotations, noteText, ofKind, type Annotation, type Measure, type MeasureKind, type Resolved, type StoredView } from "../annotations.ts";
+import { agentsIn, around, citesItem, indexAnnotations, noteText, ofKind, without, type Annotation, type Measure, type MeasureKind, type Resolved, type StoredView } from "../annotations.ts";
 import { parseChannels, parseWindow, unreadWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { reducedMotion } from "../face.ts";
 import { viewCame } from "../host.ts";
@@ -71,6 +71,7 @@ import { valueScale } from "./value-scale.ts";
 import { ADD_ROW, CSS, TOOLS_CSS } from "./view-style.ts";
 import { Writer, type Marks } from "./writer.ts";
 import { WRITING, type NoteWriter, type NoteWriting } from "./writing.ts";
+import { noteShown } from "./note-shown.ts";
 
 const HTML = `
 <div class="summary" part="summary">
@@ -946,9 +947,14 @@ export class TickwaveView extends TickwaveElement {
   /** `l`, the recording shown, has `annotations` now: the note in focus stays. */
   #reannotated(l: Loaded, annotations: Resolved): void {
     this.#plot.emptyLane = this.#tools && annotations.errors.length === 0 ? EMPTY_LANE : null;
-    this.#loaded = { ...l, annotations: this.#editor.annotate(annotations) };
+    this.#loaded = { ...l, annotations: this.#asShown(annotations) };
     this.reportSidecar(annotations);
     this.#apply();
+  }
+
+  /** `annotations` as the page has them and the view draws them. */
+  #asShown(annotations: Resolved): Resolved {
+    return this.#editor.annotate(without(annotations, this.#tools?.writer.gone ?? new Set()));
   }
 
   protected override get storedColour(): Colour | null {
@@ -1086,7 +1092,7 @@ export class TickwaveView extends TickwaveElement {
           this.#plot.emptyLane = this.#tools && list.errors.length === 0 ? EMPTY_LANE : null;
           if (at) first({ ...head, annotations: list });
           else {
-            this.#loaded = { ...this.#loaded!, annotations: this.#editor.annotate(list) };
+            this.#loaded = { ...this.#loaded!, annotations: this.#asShown(list) };
             this.#apply();
           }
           this.reportSidecar(list);
@@ -1491,7 +1497,7 @@ export class TickwaveView extends TickwaveElement {
       selection: selection && wholeTicks(selection),
       item: item && { citation: item.citation, label: item.label, start: item.start, end: item.end },
       cursors: wholeMarks(this.cursors),
-      channels: this.#plot.tracks.map((t) => t.channel.name),
+      channels: this.#rows.shown,
       // Until the decoders are bound, the tables they are to run.
       tables: analyses?.tables ?? l.annotations.decode.analyses,
       stopped: Object.fromEntries(analyses?.leftOut.map((why, k) => [analyses.leftOutIds[k], why]) ?? []),
@@ -2032,29 +2038,8 @@ export class TickwaveView extends TickwaveElement {
     return this.#loaded?.annotations.unread?.find((a) => a.id === id);
   }
 
-  /** A note in words, as its card shows it. */
   #noteShown(a: Annotation): NoteShown {
-    const info = this.#loaded!.info;
-    const time = (t: number) => formatInterval(t, info.timebase, readingStep(info));
-    const heading = noteText(a) || a.id;
-    const about = (
-      [
-        ["id", a.id === heading ? null : a.id],
-        ["kind", a.kind],
-        ["channels", a.channels?.join(", ")],
-        ["written by", a.source],
-      ] as const
-    ).flatMap(([name, value]) => (value ? [[name, value] as const] : []));
-    return {
-      id: a.id,
-      own: a.source === null,
-      heading,
-      when: [time(a.start), a.end !== null && a.end > a.start ? time(a.end - a.start) : null],
-      span: { start: a.start, end: a.end ?? a.start, channels: a.channels ?? [] },
-      text: a.text?.trim() || null,
-      about,
-      measures: this.#measures(a),
-    };
+    return noteShown(a, this.#loaded!.info, this.#tools?.writer.removes(a.id) === true, this.#measures(a));
   }
 
   /** A span about `start` to `end`, a quarter of its length either side; a point's, a few of its
@@ -2282,7 +2267,6 @@ export class TickwaveView extends TickwaveElement {
     if (!this.#loaded || !tools) return null;
     const { writer } = tools;
     const a = this.#decoding.decode?.analyses ?? null;
-    const { start, end } = this.#plot.target;
     return {
       // A capture's channels, its moves and its trims are what is to be saved.
       reset: this.shaping ? null : tools.stands.entry(),
@@ -2296,7 +2280,7 @@ export class TickwaveView extends TickwaveElement {
         disabled: !a || (!a.differs && !a.mine) || (!a.recordingTables && !a.mine),
         run: () => void this.#decoding.readerChange((d) => d.useRecordingAll(!a!.mine)),
       },
-      page: this.#forPage(Math.floor(start), Math.ceil(end)),
+      page: this.#forPage(this.#plot.target),
       keys: { label: "Keys", keys: "?", run: () => tools.keys.press(back) },
     };
   }
@@ -2345,14 +2329,14 @@ export class TickwaveView extends TickwaveElement {
     if (to.mine !== mine) void this.#decoding.readerChange((d) => d.useRecordingAll(!to.mine));
   }
 
-  /** The view as another page can show it, from `start` to `end`, for the clipboard. */
-  #forPage(start: number, end: number): MenuItem {
+  /** The view as another page can show it, on the ticks of `start` to `end`, for the clipboard. */
+  #forPage({ start, end }: { start: number; end: number }): MenuItem {
     return {
       label: "Copy for a page",
       title: "As a view of the recording that opens on it, with the rows shown",
       disabled: this.shaping || isMergePreview(this.#loaded!.src),
       why: "save it as a recording first",
-      run: () => this.#copy(viewForPage(this.#filesNamed(), [start, end], this.#plot.tracks.map((t) => t.channel.name))),
+      run: () => this.#copy(viewForPage(this.#filesNamed(), [Math.floor(start), Math.ceil(end)], this.#rows.shown)),
     };
   }
 
@@ -2422,7 +2406,7 @@ export class TickwaveView extends TickwaveElement {
     const files = this.#sidecarFiles(src);
     // One the page began and nothing is in yet is none.
     const hand = files || info.bundled || !isBlank(annotations) ? this.#annotationsText : null;
-    return { files, hand, recipe: this.#decoding.changedRecipe(annotations.decode.analyses) };
+    return { files, hand, recipe: this.#decoding.changedRecipe(annotations.decode.analyses), gone: [...(this.#tools?.writer.gone ?? [])] };
   }
 
   /** The name of the recording's file at `src`, without its extension. */
@@ -2525,9 +2509,11 @@ export class TickwaveView extends TickwaveElement {
         entries: (back) => this.#entries(back),
         decoded: () => this.#decoding.recordLine,
         notes: () => shelf.notesSaid,
+        agents: () => (this.#loaded ? agentsIn(this.#decoding.annotationsOf(this.#loaded)) : { count: 0, more: false }),
         included: async (name, text) => (await includedBy({ name, text }, this.#sidecarFiles(this.#loaded!.src), new AbortController().signal)).files,
         note: () => ({ may: writer.can, on: writer.on, can: this.#persistence.id === null }),
         pressNote: () => (writer.on ? writer.leave() : writer.write()),
+        opens: () => (this.#loaded && this.#annotated ? { shown: this.#rows.shown, window: wholeTicks(this.#plot.target), stored: this.#loaded.annotations.declared.view } : null),
       }),
       shelf,
       setup,
@@ -2763,6 +2749,7 @@ export class TickwaveView extends TickwaveElement {
         else this.#plot.invalidate();
       },
       landed: () => this.#annotationsIn(),
+      again: () => void (this.#annotating = this.#reannotate()),
       open: async (id, go) => {
         if (go) {
           this.#openNote(id);
@@ -2985,7 +2972,7 @@ export class TickwaveView extends TickwaveElement {
       return [
         { label: "Zoom to it", run: () => this.#go(this.#around(s.start, s.end, info.length), true) },
         ...(writer?.can ? [{ label: "Note this…", run: () => writer.write() }] : []),
-        this.#forPage(s.start, s.end),
+        this.#forPage(s),
         ...(trim ? [entryOf(trim)] : fileless ? [{ label: SAVE_STRETCH.title, disabled: true, why: fileless, run() {} }] : []),
       ];
     };

@@ -82,6 +82,6 @@ export async function saveAlone(page: Page): Promise<void> {
   const label = "Save the notes and decoders on their own…";
   const save = page.locator("#save");
   if (!(await save.isVisible())) await fromName(page, label);
-  else if (/^Save the notes and decoders as /.test((await save.getAttribute("title"))!)) await save.click();
+  else if (/^Save .* as /.test((await save.getAttribute("title"))!)) await save.click();
   else await fromPageMenu(page, "stage", label);
 }

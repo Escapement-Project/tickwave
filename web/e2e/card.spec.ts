@@ -492,6 +492,17 @@ test("at the same moment on a note's card: the wires it names and what the decod
   await expect.poll(async () => (await item(view))?.citation).toBe(TRANSFER);
 });
 
+test("a note's card has the figures the note states, by name and as they're written, before what it is; its number is in its heading", async ({ page }) => {
+  const sidecar = `format = "tickwave-annotations/1"\nrecording_id = "${RECORD_ID}"\n
+[[annotation]]\nid = "rates"\nstart = 377100000\nlabel = "Write"\nkind = "rate"\nvalues = { number = "3", asked = "50 MHz", read_data = "37.50 MHz" }\n`;
+  await page.route("**/fixtures/rates.annotations.toml", (route) => route.fulfill({ body: sidecar, contentType: "application/toml" }));
+  const view = await open(page, "src=fixtures/identify-swd.tickwave&annotations=fixtures/rates.annotations.toml");
+  await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("rates"));
+  const card = details(view);
+  await expect(card.locator(".heading")).toHaveText("3 Write");
+  await expect(card.locator(".figures dl > div")).toHaveText(["asked50 MHz", "read_data37.50 MHz", "idrates", "kindrate"]);
+});
+
 test("an item's card has the notes on it with what they measure, and a press opens one", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const view = await open(page, `src=${RECORD}&${READ}`);

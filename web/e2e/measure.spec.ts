@@ -853,5 +853,16 @@ for (const width of [1280, 320]) {
     await view.evaluate((v) => ((v as unknown as { names: Record<string, string> }).names = { load: "the load" }));
     await expect.poll(saidOf(view, "the load"), { timeout: 10_000 }).toMatch(/ \| 875\.0 mA \| /);
     expect(await asked("statistics")).toBe(0);
+    // How long its rises take, which needs every sample too: none past as many, and none again.
+    await row(view, "the load").locator(".opens").click();
+    const rises = measure(view).locator(".swings .swung").first();
+    await expect(rises).toHaveText(/^\d+,\d\d\d rises$/, { timeout: 10_000 });
+    await view.evaluate((v) => ((v as unknown as { names: Record<string, string> }).names = { load: "load again" }));
+    await expect(row(view, "load again")).toHaveCount(1);
+    await expect(rises).toHaveText(/^\d+,\d\d\d rises$/);
+    expect(await asked("swings")).toBe(1);
+    await select(page, view, 0.001, 0.999);
+    await expect(rises).toHaveText("too many to read: select at most 4,000,000");
+    await expect(rises).toHaveAttribute("title", /^4,[12]\d\d,\d\d\d samples$/);
   });
 }

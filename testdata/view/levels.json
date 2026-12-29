@@ -1,0 +1,52 @@
+{
+  "about": "The levels an analog channel's rises and falls are timed between: how one a reader types reads, in the place of the one shown, or none; and which values two of them are on a channel that goes from its least value to its greatest, each as it reads and as it is timed at, or why there is nothing to time between. The page's module reads the numbers with JavaScript and says the values with web/src/readouts.ts, so a row here holds those to Rust's own too.",
+  "source": "crates/present/src/levels.rs",
+  "tests": [
+    {
+      "name": "levels: one is typed in percent or in the channel's unit",
+      "rows": [
+        {"fn":"typed","args":{"text":" 20 % ","unit":"V","shown":"10\u00a0%"},"expect":"20\u00a0%"},
+        {"fn":"typed","args":{"text":"20","unit":"V","shown":"10\u00a0%"},"expect":"20\u00a0%","note":"A number alone is in what stood there."},
+        {"fn":"typed","args":{"text":"12.5%","unit":"V","shown":"0.8\u00a0V"},"expect":"12.5\u00a0%"},
+        {"fn":"typed","args":{"text":"0.8V","unit":"V","shown":"10\u00a0%"},"expect":"0.8\u00a0V"},
+        {"fn":"typed","args":{"text":"800 mV","unit":"V","shown":"10\u00a0%"},"expect":"800\u00a0mV"},
+        {"fn":"typed","args":{"text":"0.9","unit":"V","shown":"0.8\u00a0V"},"expect":"0.9\u00a0V"},
+        {"fn":"typed","args":{"text":"900","unit":"V","shown":"100\u00a0mV"},"expect":"900\u00a0mV"},
+        {"fn":"typed","args":{"text":"-1.5 V","unit":"V","shown":"10\u00a0%"},"expect":"\u22121.5\u00a0V"},
+        {"fn":"typed","args":{"text":"+.5 V","unit":"V","shown":"10\u00a0%"},"expect":".5\u00a0V"},
+        {"fn":"typed","args":{"text":"5. V","unit":"V","shown":"10\u00a0%"},"expect":"5.\u00a0V"},
+        {"fn":"typed","args":{"text":"5uA","unit":"A","shown":"10\u00a0%"},"expect":"5\u00a0\u00b5A"},
+        {"fn":"typed","args":{"text":"0.5","unit":"","shown":"10\u00a0%"},"expect":"0.5","note":"Without a unit a number alone is the value."},
+        {"fn":"typed","args":{"text":"330 m","unit":"","shown":"10\u00a0%"},"expect":"330\u00a0m","note":"A thousandth, as a readout writes it. Of a channel in metres it is a metre."},
+        {"fn":"typed","args":{"text":"400","unit":"","shown":"330\u00a0m"},"expect":"400\u00a0m"},
+        {"fn":"typed","args":{"text":"0.5 m","unit":"m","shown":"10\u00a0%"},"expect":"0.5\u00a0m"},
+        {"fn":"typed","args":{"text":"2 krpm","unit":"rpm","shown":"10\u00a0%"},"expect":"2\u00a0krpm"},
+        {"fn":"typed","args":{"text":"5 umol","unit":"mol","shown":"10\u00a0%"},"expect":"5\u00a0\u00b5mol"},
+        {"fn":"typed","args":{"text":"5 units","unit":"units","shown":"10\u00a0%"},"expect":"5\u00a0units"},
+        {"fn":"typed","args":{"text":"5 m","unit":"rpm","shown":"10\u00a0%"},"expect":null},
+        {"fn":"typed","args":{"text":"120 %","unit":"V","shown":"10\u00a0%"},"expect":null},
+        {"fn":"typed","args":{"text":"-1","unit":"V","shown":"10\u00a0%"},"expect":null},
+        {"fn":"typed","args":{"text":"0.8 A","unit":"V","shown":"10\u00a0%"},"expect":null},
+        {"fn":"typed","args":{"text":"1.2.3 V","unit":"V","shown":"10\u00a0%"},"expect":null},
+        {"fn":"typed","args":{"text":". V","unit":"V","shown":"10\u00a0%"},"expect":null},
+        {"fn":"typed","args":{"text":"half","unit":"V","shown":"10\u00a0%"},"expect":null},
+        {"fn":"typed","args":{"text":"Infinity V","unit":"V","shown":"10\u00a0%"},"expect":null},
+        {"fn":"typed","args":{"text":"","unit":"V","shown":"10\u00a0%"},"expect":null},
+        {"fn":"typed","args":{"text":"","unit":"","shown":"10\u00a0%"},"expect":null}
+      ]
+    },
+    {
+      "name": "levels: a share is the value that is said",
+      "rows": [
+        {"fn":"on","args":{"levels":["10\u00a0%","90\u00a0%"],"least":0,"greatest":3.21,"step":0.01},"expect":[["320\u00a0mV",0.32],["2.89\u00a0V",2.89]],"note":"A tenth of the way is 0.321 V, which steps of 10 mV don't tell."},
+        {"fn":"on","args":{"levels":["10\u00a0%","90\u00a0%"],"least":0,"greatest":3.21875,"step":null},"expect":[["321.9\u00a0mV",0.3219],["2.897\u00a0V",2.897]]},
+        {"fn":"on","args":{"levels":["10\u00a0%","50\u00a0%"],"least":-4096,"greatest":4096,"step":null},"expect":[["\u22123.277\u00a0kV",-3277],["0\u00a0V",0]]},
+        {"fn":"on","args":{"levels":["2\u00a0V","800\u00a0mV"],"least":0,"greatest":3.21875,"step":null},"expect":[["800\u00a0mV",0.8],["2\u00a0V",2]],"note":"The lower one is first, whichever way round they were typed."},
+        {"fn":"on","args":{"levels":["10\u00a0%","90\u00a0%"],"least":0,"greatest":3.3,"step":0.001,"unit":""},"expect":[["330\u00a0m",0.33],["2.970",2.97]],"note":"A readout puts a prefix on any unit, and on none."},
+        {"fn":"on","args":{"levels":["10\u00a0%","90\u00a0%"],"least":0,"greatest":12000,"step":null,"unit":"rpm"},"expect":[["1.200\u00a0krpm",1200],["10.80\u00a0krpm",10800]]},
+        {"fn":"on","args":{"levels":["50\u00a0%","50\u00a0%"],"least":0,"greatest":1,"step":null},"expect":"both levels are the same"},
+        {"fn":"on","args":{"levels":["10\u00a0%","90\u00a0%"],"least":3.25,"greatest":3.25,"step":null},"expect":"stays at one value"}
+      ]
+    }
+  ]
+}

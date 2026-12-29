@@ -182,8 +182,19 @@ export type Edit =
   | { op: "decode"; recipe: string }
   | { op: "decode"; tables: readonly Analysis[] }
   /** How the recording opens: from `start` to `end`, each its own where not given, and with
-   * `channels`: every one where none are listed, those the file shows where not given. */
-  | { op: "view"; channels?: readonly string[]; start?: string | number; end?: string | number };
+   * `channels`: every one where none are listed, those the file shows where not given. The errors
+   * expected by their words, and kinds of them, each `<analysis>/<kind>`: none where none are
+   * listed, those the file has where not given. */
+  | ({ op: "view" } & ViewTable);
+
+/** A file's `[view]` table, as its text has it. */
+export interface ViewTable {
+  readonly channels?: readonly string[];
+  readonly start?: string | number;
+  readonly end?: string | number;
+  readonly expected?: readonly string[];
+  readonly expected_kinds?: readonly string[];
+}
 
 /** An annotation as the hand-written file holds it, any key it has included. */
 export type HandAnnotation = Fields & Record<string, unknown>;
@@ -199,8 +210,9 @@ export type ToWorker =
   | { op: "edit"; text: string; edit: Edit | null }
   /** The files in a zip whose names end in one of `ends` (lower case), out of their folders. */
   | { op: "unzip"; file: File; ends: string[] }
-  /** `file` with `files`, its sidecar's by name, bundled in it, as `tickwave bundle` writes it. */
-  | { op: "bundle"; file: File; files: Record<string, string> }
+  /** `file` with `files`, its sidecar's by name, bundled in it, as `tickwave bundle` writes it, but
+   * for the generators' notes whose ids `without` has. */
+  | { op: "bundle"; file: File; files: Record<string, string>; without: readonly string[] }
   /** `file`, cut off before its end, finished as `tickwave repair` does, for a copy named `stem` with
    * its extension. */
   | { op: "repair"; file: File; stem: string }
@@ -214,7 +226,7 @@ export type FromWorker =
   | { op: "described"; described: Described }
   /** Each derived channel's unit. */
   | { op: "derived"; units: string[] }
-  | { op: "edited"; text: string; hand: HandAnnotation[] }
+  | { op: "edited"; text: string; hand: HandAnnotation[]; view: ViewTable }
   | { op: "unzipped"; files: File[] }
   /** The bundled recording: `file`'s first `keep` bytes, then `tail`. */
   | { op: "bundled"; keep: number; tail: ArrayBuffer }

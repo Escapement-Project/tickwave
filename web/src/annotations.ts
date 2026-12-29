@@ -13,6 +13,10 @@ export interface StoredView {
   readonly start: number | null;
   readonly end: number | null;
   readonly colour: Colour | null;
+  /** The errors that are no news here, each by what it says, and the kinds of which every one is
+   * none, each an analysis's id and the kind's name. None where a reader doesn't give them. */
+  readonly expected?: readonly string[];
+  readonly expected_kinds?: readonly (readonly [string, string])[];
 }
 
 /** An overlay a sidecar declares (ANNOTATIONS.md, "Overlays"): its traces' channels by name, as
@@ -249,6 +253,26 @@ export function placedAmong(pending: readonly Waiting[], list: readonly Annotati
     out[j] = { ...w, place: w.place - gone[Math.min(w.place - before, list.length)] };
   });
   return out;
+}
+
+/** Whether the notes of `source` are an agent's, which it writes once, as `tickwave annotations add`
+ * has it: any other generator writes its own again each time it runs. */
+export function isAgents(source: string | null): boolean {
+  return source !== null && /^agent(-|$)/.test(source);
+}
+
+/** How many of `r` agents wrote, and whether there can be more, not read yet. */
+export function agentsIn(r: Resolved): { readonly count: number; readonly more: boolean } {
+  return { count: r.list.filter((a) => isAgents(a.source)).length, more: r.partial && r.decode.generators.some(isAgents) };
+}
+
+/** `r` without the annotations whose ids `gone` has. */
+export function without(r: Resolved, gone: ReadonlySet<string>): Resolved {
+  if (gone.size === 0) return r;
+  const stays = (a: Annotation) => !gone.has(a.id);
+  const list = r.list.filter(stays);
+  const decode = { ...r.decode, pending: placedAmong(r.decode.pending, r.list, list) };
+  return { ...indexAnnotations(list, r.errors, r.partial, r.declared, r.notes, decode), unread: r.unread?.filter(stays) };
 }
 
 /** Indexes a resolved list. An alias's `ref` names the generated annotation it stands in for. */

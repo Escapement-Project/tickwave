@@ -138,6 +138,14 @@ pub struct Figures {
     pub exact: bool,
 }
 
+/// Every sort here is of the lengths alone, not of what is kept of them: a browser's module holds one
+/// sort for each type that is sorted, and has one of these.
+fn ascending(lengths: impl Iterator<Item = i64>) -> Vec<i64> {
+    let mut lengths: Vec<i64> = lengths.collect();
+    lengths.sort_unstable();
+    lengths
+}
+
 /// Spreads whole numbers over a table: lengths need no defence against a chosen one.
 #[derive(Clone, Copy, Debug, Default)]
 struct Spread(u64);
@@ -246,9 +254,9 @@ impl Lengths {
 
     /// The buckets that hold any, the shortest lengths first.
     pub(crate) fn sorted(&self) -> Vec<Bucket> {
-        let mut used = self.used.clone();
-        used.sort_unstable();
-        used.iter().map(|&i| self.buckets[i]).collect()
+        let used = self.used.iter().map(|&i| self.buckets[i].least);
+        let of = |least| self.buckets[bucket_of(least)];
+        ascending(used).into_iter().map(of).collect()
     }
 
     /// Each length that occurs, the shortest first, or `sorted` where they aren't all told apart.
@@ -256,9 +264,11 @@ impl Lengths {
         let mut lengths = self.sorted();
         if let Some(apart) = &self.apart {
             lengths.retain(|b| b.most < SHARES);
-            let one = |(&length, &(count, first))| Bucket::of(length, count, first);
-            lengths.extend(apart.iter().map(one));
-            lengths.sort_unstable_by_key(|b| b.least);
+            let one = |length| {
+                let (count, first) = apart[&length];
+                Bucket::of(length, count, first)
+            };
+            lengths.extend(ascending(apart.keys().copied()).into_iter().map(one));
         }
         lengths
     }

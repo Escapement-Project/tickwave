@@ -1278,9 +1278,11 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const o = await opened(m.key);
       return JSON.parse(o.session.found(m.errors, JSON.stringify(m.narrowed), m.rows[0], m.rows[1], JSON.stringify(m.item))) as FoundPage | null;
     }
-    case "expect": {
+    case "expect":
+    case "expectOnly": {
       const o = await opened(m.key);
-      o.session.expect(JSON.stringify(m.of), m.expects);
+      if (m.op === "expect") o.session.expect(JSON.stringify(m.of), m.expects);
+      else o.session.expectOnly(JSON.stringify(m.all));
       // The window's items wear the mark of an error no more, or again.
       o.refresh = true;
       push(o, false, true);

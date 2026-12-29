@@ -3,6 +3,8 @@
 // different modules, so they meet through a registered symbol rather than a public member. Not for
 // pages.
 
+import type { Expected } from "../decode/protocol.ts";
+
 /** `view[WRITING](writer)`: a reader can write notes, which go to `writer`; with null, no more. */
 export const WRITING: unique symbol = Symbol.for("tickwave-view/writing/1");
 
@@ -31,8 +33,13 @@ export interface NoteWriter {
   /** Puts `note` in the file: a new one, or what the reader changed of `was`. Null once it is
    * there, else why it can't be, as lines. */
   put(note: WrittenNote, was: WrittenNote | null): Promise<readonly string[] | null>;
+  /** Whether note `id`, which a program wrote, can be taken out. */
+  removes(id: string): boolean;
   /** Takes note `id` out of the file, as `put` puts one in. */
   remove(id: string): Promise<readonly string[] | null>;
+  /** Puts in the file that the reader expects the errors `all` and no others: whether it took them.
+   * Where it didn't, the page says why. */
+  expects(all: Expected): Promise<boolean>;
   /** Whether note `id` is only on the page yet, in no file another page could read. */
   added(id: string): boolean;
 }
@@ -44,4 +51,7 @@ export interface NoteWriting {
   write(): void;
   /** Shows note `id` on its card. */
   read(id: string): void;
+  /** Leaves out the programs' notes `ids` and no others: the page took them out, and the files that
+   * the view reads still have them. */
+  without(ids: readonly string[]): void;
 }

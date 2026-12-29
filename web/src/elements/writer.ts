@@ -3,7 +3,7 @@
 
 import type { Annotation, PendingAlias, Resolved } from "../annotations.ts";
 import { kindsIn } from "../annotations.ts";
-import type { Selected } from "../decode/protocol.ts";
+import type { Expected, Selected } from "../decode/protocol.ts";
 import type { Look } from "../roles.ts";
 import type { Loaded } from "./base.ts";
 import { NoteForm, type Named } from "./note-form.ts";
@@ -45,6 +45,8 @@ export interface WriterHost {
   draw(note: Annotation | null, instead: readonly string[]): void;
   /** Resolves once the notes are those of the file as it is now. */
   landed(): Promise<void>;
+  /** Has the notes read again, for other ones to be left out of them. */
+  again(): void;
   /** Shows note `id` on its card, the window as it is, or about it with `go`. */
   open(id: string, go: boolean): Promise<void>;
   /** Gives the focus to the plot. */
@@ -72,6 +74,8 @@ export class Writer implements NoteWriting {
   #before: Marks | null = null;
   #moved = 0;
   #drawing = 0;
+  /** The programs' notes that the page has taken out. */
+  gone: ReadonlySet<string> = new Set();
 
   constructor(host: WriterHost) {
     this.#host = host;
@@ -81,11 +85,30 @@ export class Writer implements NoteWriting {
   give(page: NoteWriter | null): void {
     if (page === null) this.#end();
     this.#page = page;
+    this.without([]);
+  }
+
+  without(ids: readonly string[]): void {
+    if (ids.length === 0 && this.gone.size === 0) return;
+    this.gone = new Set(ids);
+    this.#host.again();
+  }
+
+  /** Whether note `id`, which a program wrote, can be taken out. */
+  removes(id: string): boolean {
+    return this.#page?.removes(id) === true;
   }
 
   /** Whether a reader can write notes. */
   get can(): boolean {
     return this.#page !== null;
+  }
+
+  /** Puts in the page's file that the reader expects the errors `all` and no others: whether it took
+   * them, once the view has read them there. Null where no page keeps one. */
+  expects(all: Expected): Promise<boolean> | null {
+    const taken = this.#page?.expects(all);
+    return taken ? taken.then((took) => (took ? this.#host.landed().then(() => true) : false)) : null;
   }
 
   /** Whether note `id` is only on the page yet. */

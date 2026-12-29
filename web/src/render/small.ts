@@ -4,7 +4,7 @@ import type { TraceStretch } from "../decode/protocol.ts";
 import type { Palette } from "../palette.ts";
 import type { Channel, RecordingInfo, Source } from "../source.ts";
 import { canvasRatio } from "./canvas.ts";
-import { drawTrace, type TraceFrame } from "./row-trace.ts";
+import { drawTrace, PADDING, type TraceFrame } from "./row-trace.ts";
 import { rounded, type Rounded, type ValueRange } from "./scale.ts";
 import { Track } from "./track.ts";
 
@@ -47,12 +47,29 @@ export interface SmallRow {
   readonly canvas: HTMLCanvasElement;
   /** Its trace is of a stretch of the recording, with no item in it to mark. */
   readonly plain?: boolean;
+  /** Values of an analog channel to draw a dashed line at. */
+  readonly levels?: readonly number[];
 }
 
 export interface SmallHost {
   /** A trace came: the rows are to be shown again. */
   changed(): void;
   fail(e: unknown): void;
+}
+
+/** Draws a dashed line at each of `levels`, where drawTrace has that value in a small trace. */
+function drawLevels(ctx: CanvasRenderingContext2D, levels: readonly number[], { lo, hi }: Rounded, width: number, height: number, palette: Palette): void {
+  const edge = PADDING - SPARE;
+  ctx.strokeStyle = palette.ink2;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 3]);
+  ctx.beginPath();
+  for (const v of levels) {
+    const y = Math.floor(height - edge - ((v - lo) / (hi - lo)) * (height - 2 * edge)) + 0.5;
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+  }
+  ctx.stroke();
 }
 
 /** One channel around each row of a list, or several under one another, over one stretch of time
@@ -131,7 +148,7 @@ export class SmallTraces {
       const view = { start: row.start - before, end: row.start - before + length };
       const columns = Math.max(1, Math.round(width * dpr));
       for (const t of lanes) t.need(view.start, view.end, length / columns, READS);
-      const state = [lanes, ...lanes.map((t) => t.tile), scale?.lo, scale?.hi, width, height, dpr, palette, row.start, row.end, before, length];
+      const state = [lanes, ...lanes.map((t) => t.tile), scale?.lo, scale?.hi, width, height, dpr, palette, row.start, row.end, before, length, row.levels?.join()];
       const was = this.#painted.get(row.canvas);
       if (was && state.every((s, i) => s === was[i])) continue;
       this.#painted.set(row.canvas, state);
@@ -161,6 +178,7 @@ export class SmallTraces {
       if (!t.tile || (t.channel.kind === "analog" && !on.scale)) return;
       drawTrace(frame, { top: i * lane - SPARE, height: lane + 2 * SPARE }, t, { range: on.scale ?? undefined, look: null, grid, revealX: Infinity });
     });
+    if (on.scale && row.levels) drawLevels(ctx, row.levels, on.scale, width, height, palette);
   }
 
   /** What the channel reads where row `key`'s item starts, as `read` has it from the row's trace;

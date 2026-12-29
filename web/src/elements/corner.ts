@@ -2,11 +2,13 @@
 // the view has the full tools: what writes a note, and behind a ⋯ what the view itself can do. A page that is the view puts the recording's name and what sends
 // it there instead of the ⋯, and has the view's entries in a sheet of its own (`CORNER`).
 
+import type { StoredView } from "../annotations.ts";
 import type { RecordLine } from "../decode/protocol.ts";
 import { el } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { Menu, type MenuItem } from "./menu.ts";
 import type { PageRows } from "./row-setup.ts";
+import type { Ticks } from "./showing.ts";
 
 /** `view[CORNER](own)` puts the page's own in the view's corner, and gives the page what the view
  * can do; with null it takes them out. The page and the view are built into different modules, so
@@ -44,8 +46,13 @@ export interface CornerView {
   decoded(): RecordLine | null;
   /** How many notes there are, as the foot says it. */
   notes(): string;
+  /** How many of them agents wrote, and whether there can be more, not read yet. */
+  agents(): { readonly count: number; readonly more: boolean };
   /** What `hand`, the text of the sidecar's file `name`, includes of the files beside it. */
   included(name: string, hand: string): Promise<File[]>;
+  /** The channels shown, in their rows' order, and the window; and how the recording's sidecar has it
+   * open. Null until that is read. */
+  opens(): { readonly shown: readonly string[]; readonly window: Ticks; readonly stored: StoredView | null } | null;
 }
 
 export const CORNER_CSS = `.corner .file { flex: none; display: flex; align-items: center; min-width: 0; height: var(--high); box-sizing: border-box; padding: 0 8px; }

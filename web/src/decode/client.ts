@@ -280,6 +280,11 @@ export class Decoding {
     return call({ op: "expect", key: this.key, of, expects });
   }
 
+  /** A reader expects the errors `all` and no others. */
+  expectOnly(all: Expected): Promise<Expected> {
+    return call({ op: "expectOnly", key: this.key, all });
+  }
+
   /** Where each row of the list `of` starts, in their order, and then where each ends. */
   spans(of: RowsOf, signal?: AbortSignal): Promise<Float64Array> {
     return call({ op: "spans", key: this.key, of }, signal);

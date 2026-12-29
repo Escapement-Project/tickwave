@@ -151,6 +151,11 @@ You can do more with the list:
 
 - **Go to a figure.** Press the least, the greatest, the shortest or the longest, and the plot shows
   where that is. Press it again to go back.
+- **Time the slopes.** Press an analog channel's name to see how fast it rises and falls: how often,
+  and the shortest, median and longest time. They're taken from 10 % to 90 % of its range there.
+  Type other levels in the two fields, such as `20 %` or `0.8 V`, and press Enter. The dashed lines
+  on its trace are those levels. Press a time to see the slope it's of, and the name again to put it
+  all away.
 - **Count from fall to fall.** Periods run from one rise to the next. Press "rises" over them for a
   signal whose falls are the ones to time.
 - **Take it with you.** Copy puts the table on the clipboard, with its units in the heads, so a
@@ -160,7 +165,7 @@ With only cursor A placed, Measure gives every channel's value there, and the pu
 
 If the instrument lost edges in there, the list says so, as in "1 gap in span", because the counts
 leave them out. A capture from Logic 2 with more than 4,000,000 analog samples from A to B asks you to
-select fewer.
+select fewer, and so do the slopes of a channel with more, whatever it's from.
 
 You don't have to hit the right place at once:
 
@@ -344,7 +349,8 @@ The errors stand in groups, by what went wrong. Press a group to see only its ow
 
 Some errors aren't: many buses end a read with a NAK, and a probe may ask for chips that aren't
 there. Press the crossed-out cross at such a group's end, and you won't be shown those as errors
-again until you press it once more or reload the page. What's left is what you want to look at.
+again until you press it once more. What's left is what you want to look at. Save writes which errors
+you expect along with your notes, and the recording opens with them.
 
 The two sheets in the head copy the rows. The arrow into a tray downloads them as tab-separated
 text, for a spreadsheet or a script.
@@ -429,6 +435,10 @@ Point at a note for its time and its text, or click its label to go to it and op
 one also has what its wires and the decoders did at the same moment. For all the notes, press notes
 at the foot.
 
+A note can state figures of its own, such as the clock you asked for and the one you got. Its card has
+them by name. You write them [in the sidecar](../../ANNOTATIONS.md#values), and they stay as they are
+when you change the rest of the note here.
+
 ‹ and › on a note's card go through the notes of its kind, such as every time the chip said WAIT.
 
 ### Editing annotations
@@ -467,6 +477,11 @@ Order the notes in the file under the recording's name, and press the arrows bes
 Notes that a program wrote can't be changed here, because it would write over them the next time it
 runs. Press Note on the card of one, and you write your own beside it.
 
+An agent writes [its notes](converter.md#letting-an-agent-write-notes) once, so the bin on the card
+takes one of those out too, from the next recording you save. In a recording you opened from a link, or
+with `tickwave open`, it has no bin, because Save writes only your own file there. `tickwave annotations
+remove` takes it out of the files.
+
 If a note would break a rule of the sidecar's, the card says which and doesn't take it. The rest of the
 file stays as it was, comments and all.
 
@@ -477,14 +492,20 @@ beside the recording's name. What it gives you depends on where the recording ca
 
 | You opened | Save gives you |
 |---|---|
-| a capture, or a recording from this computer | one `.tickwave` file with everything in it, which opens on the stretch you have on the screen |
+| a capture, or a recording from this computer | one `.tickwave` file with everything in it |
 | a link | your notes and decoders in a sidecar, a file of their own |
 | [`tickwave open`](converter.md#opening-a-recording) | the sidecar, written beside the recording |
+
+Save also keeps the stretch you have on the screen, the order of the rows and which channels are
+hidden, and the recording opens that way for whoever you send it to. For the whole of it, press Home
+before you save. To save only those, choose Save how it opens under the recording's name. The page
+doesn't ask about them when you leave.
 
 The ▾ beside it has Discard the changes, which puts back what you last saved. For a recording from
 this computer it can also save the notes and decoders on their own, for a page that keeps the two
 apart. Somebody you send a sidecar to has to open it together with its recording: both files at
-once.
+once. If agents wrote some of the notes, Save agents' notes too is there as well. Without its tick,
+Save leaves them out of the file, and they stay on the page.
 
 To have one file from a link too, press Send it and Download the file.
 
@@ -523,6 +544,8 @@ Press Send it in the corner, the arrow out of a box. There are two ways:
   a recording you opened from an address. Your own notes aren't at that address, so they don't go
   along.
 - **The file** has your notes and decoders in it. Whoever you send it to drops it on the Open page.
+  It says how many notes go along. To send it without those that agents wrote, take the tick off
+  Agents' notes too.
 
 If you found it in an article, press Open in tickwave there first, or look for Download beside it.
 

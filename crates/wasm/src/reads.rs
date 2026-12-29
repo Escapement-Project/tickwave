@@ -36,7 +36,7 @@ const BYTES_PART: usize = 8;
 const ITEMS_AT_MOST: u64 = 1 << 26;
 
 /// Nothing raises it: a page aborts a request between its reads.
-static NEVER: AtomicBool = AtomicBool::new(false);
+pub(crate) static NEVER: AtomicBool = AtomicBool::new(false);
 
 /// What the page's recordings share.
 struct Page {
@@ -116,8 +116,18 @@ pub(crate) fn both<A, B>(a: Result<A, Error>, b: Result<B, Error>) -> Result<(A,
     }
 }
 
+/// Asks for channel `c`'s blocks over ticks `[from, to)`, every one that isn't here, for a reader
+/// that would ask for one after another.
+pub(crate) fn blocks_here(v: &view::Recording, c: usize, from: i64, to: i64) -> Result<(), Error> {
+    let mut all = Ok(());
+    for (offset, len) in v.block_ranges(c, from, to)? {
+        all = both(all, v.stored(offset, len as usize)).map(|_| ());
+    }
+    all
+}
+
 /// `[start, end)` widened to whole ticks.
-fn whole(start: f64, end: f64) -> Range<i64> {
+pub(crate) fn whole(start: f64, end: f64) -> Range<i64> {
     start.floor() as i64..end.ceil() as i64
 }
 
@@ -206,10 +216,16 @@ fn samples(
 
 /// A plain object of `fields`.
 pub(crate) fn object<const N: usize>(fields: [(&str, JsValue); N]) -> JsValue {
+    object_of(&fields)
+}
+
+/// `object`, but for the fields' count: the module has it once.
+#[inline(never)]
+fn object_of(fields: &[(&str, JsValue)]) -> JsValue {
     let o = Object::new();
     for (key, value) in fields {
         // Setting a property of a plain object doesn't fail.
-        let _ = Reflect::set(&o, &key.into(), &value);
+        let _ = Reflect::set(&o, &(*key).into(), value);
     }
     o.into()
 }

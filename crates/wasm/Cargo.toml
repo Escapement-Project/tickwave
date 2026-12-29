@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 escapement-tickwave-format = { version = "0.3.0", path = "../format", default-features = false }
+escapement-tickwave-look = { version = "0.3.0", path = "../look" }
+escapement-tickwave-present = { version = "0.3.0", path = "../present" }
 escapement-tickwave-view = { version = "0.3.0", path = "../view", default-features = false }
 js-sys = "0.3.107"
 serde = { version = "1.0.229", features = ["derive"] }

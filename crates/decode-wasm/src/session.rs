@@ -1060,6 +1060,21 @@ impl Session {
         self.begun[SearchFor::Errors as usize] += 1;
     }
 
+    /// A reader expects the errors of `named` and no others, as `expected` gives them, whatever they
+    /// expected before: a sidecar read again says so.
+    pub fn expect_only(&mut self, named: Vec<Expected>) {
+        for gone in std::mem::replace(&mut self.with.expected, named) {
+            if self.with.expected.contains(&gone) {
+                continue;
+            }
+            if let Some(of) = self.common(&gone) {
+                self.running.expect(of, false);
+            }
+        }
+        self.expect_named();
+        self.begun[SearchFor::Errors as usize] += 1;
+    }
+
     /// The errors a reader expects, as `BindWith::expected` takes them.
     pub fn expected(&self) -> Json {
         json!(self.with.expected)
@@ -1083,17 +1098,22 @@ impl Session {
     /// its errors expected again once it is.
     fn expect_named(&mut self) {
         for named in self.with.expected.clone() {
-            let of = match named {
-                Expected::Words(says) => Some(Common::Words(says)),
-                Expected::Kind { analysis, kind } => self.place(&analysis).and_then(|k| {
-                    let kind = self.running.lanes[k].schema.kind_id(&kind)?;
-                    Some(Common::Kind(k, kind))
-                }),
-            };
-            if let Some(of) = of {
+            if let Some(of) = self.common(&named) {
                 self.running.expect(of, true);
             }
         }
+    }
+
+    /// What the errors of `named` have in common, among the analyses as bound; None where the one it
+    /// names isn't there.
+    fn common(&self, named: &Expected) -> Option<Common> {
+        Some(match named {
+            Expected::Words(says) => Common::Words(says.clone()),
+            Expected::Kind { analysis, kind } => {
+                let k = self.place(analysis)?;
+                Common::Kind(k, self.running.lanes[k].schema.kind_id(kind)?)
+            }
+        })
     }
 
     /// Whether a search waits for the bytes its next piece reads (`Running::search_waits`).

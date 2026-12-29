@@ -806,6 +806,9 @@ own then, and open the recording again. After that, an agent's notes don't get i
 | change a note | `tickwave annotations change bench.tickwave agent/spike/10715161 --label "…"` |
 | take one out | `tickwave annotations remove bench.tickwave agent/spike/10715161` |
 
+The bin on an agent's note takes it out on the [Open page](viewer.md#editing-annotations) too, in a
+recording from your computer.
+
 `change` and `remove` leave a note that you wrote alone, unless they're given `--hand-written`. A
 note that wouldn't check, such as one past the end of the recording, isn't written.
 
@@ -1084,7 +1087,7 @@ them anywhere. That's also what Save on the Open page gives you. `-o` can be the
 If the sidecar isn't the one beside it, name it with `--sidecar`.
 
 [An agent's notes](#letting-an-agent-write-notes) are left out, and a line says how many. To send them
-along, give `--agent-notes`.
+along, give `--agent-notes`. The Open page sends them unless you take the tick off.
 
 In a build, `--check` says whether a recording still has the sidecar in it as it is:
 
