@@ -9,7 +9,7 @@ use std::process::Command;
 
 use common::{tickwave, vcd};
 use serde_json::{Value, json};
-use shared::{at, draw, dump, line};
+use shared::{at, draw, dump};
 use tempfile::TempDir;
 
 /// Device px to a CSS px, as `render` draws unless asked otherwise.
@@ -84,52 +84,67 @@ fn seconds(label: &str) -> f64 {
     figure.parse::<f64>().unwrap() * unit
 }
 
+/// Each row's name in a picture, from the top, and where the middle of its line is.
+fn names(svg: &str) -> Vec<(String, f64)> {
+    let named = |l: &&str| ["f-ink t600", "f-ink-2 t600"].iter().any(|c| l.contains(c));
+    let name = |l: &str| {
+        let name = l.split_once('>').unwrap().1.split_once('<').unwrap().0;
+        // A name stands 4.5 CSS px under its row's middle.
+        let y: f64 = attribute(l, "y").parse().unwrap();
+        (name.to_owned(), y - 4.5 * SCALE)
+    };
+    svg.lines().filter(named).map(name).collect()
+}
+
 /// The rows of lengths of `file` drawn with `args`.
 fn rows(file: &str, args: &[&str]) -> Vec<Row> {
     let (ok, svg, err) = tickwave(&[&["render", file, "-o", "-"], args].concat());
     assert!(ok, "{args:?}: {err}");
-    // The axis' line and then its ticks come after the last row.
-    let (plot, _) = svg.split_once(" class=\"s-ink-2\"").unwrap();
-    let (plot, axis) = plot
-        .rsplit_once("<path d=\"M")
-        .unwrap()
-        .0
-        .rsplit_once("<path d=\"M")
-        .unwrap();
-    let axis = numbers(axis);
-    let named = plot.split(" class=\"f-ink-2 t500\"").skip(1);
-    let row = |text: &str| Row {
-        plot: [axis[0], axis[2]],
-        marks: (text.lines())
-            .filter(|l| l.contains("f-ink-2 t400"))
-            .map(|l| {
-                let label = l.split_once('>').unwrap().1.split_once('<').unwrap().0;
-                // A label stands 4 CSS px under its mark.
-                let y: f64 = attribute(l, "y").parse().unwrap();
-                (seconds(label), y - 4.0 * SCALE)
-            })
-            .collect(),
-        rules: (text.lines())
-            .filter(|l| l.contains("s-hair"))
-            .flat_map(|l| numbers(attribute(l, "d")).into_iter().skip(1).step_by(4))
-            .collect(),
-        runs: (text.lines())
-            .filter(|l| l.ends_with(" class=\"f-trace\"/>"))
-            .flat_map(|l| {
-                let all = numbers(attribute(l, "d"));
-                let runs = all.chunks(5).map(|c| [c[0], c[1], c[2], c[3]]);
-                runs.collect::<Vec<_>>()
-            })
-            .collect(),
-        washes: (text.lines())
-            .filter(|l| l.contains("class=\"f-ink\""))
-            .map(|l| ["x", "width"].map(|a| attribute(l, a).parse().unwrap()))
-            .collect(),
+    let of = |class: &'static str| {
+        let class = format!(" class=\"{class}\"");
+        svg.lines().filter(move |l| l.contains(&class))
     };
-    named
-        .filter(|text| text.contains(">lengths</text>"))
-        .map(row)
-        .collect()
+    // The axis' line comes after every row's.
+    let axis = numbers(attribute(of("s-hair").next_back().unwrap(), "d"));
+    let half = (LINES * DOT + 12.0 * SCALE) / 2.0;
+    let row = |middle: f64| {
+        let here = |y: &f64| (y - middle).abs() < half;
+        Row {
+            plot: [axis[0], axis[2]],
+            marks: of("f-ink-2 t400")
+                .map(|l| {
+                    let label = l.split_once('>').unwrap().1.split_once('<').unwrap().0;
+                    // A label stands 4 CSS px under its mark.
+                    let y: f64 = attribute(l, "y").parse().unwrap();
+                    (label, y - 4.0 * SCALE)
+                })
+                .filter(|(_, y)| here(y))
+                .map(|(label, y)| (seconds(label), y))
+                .collect(),
+            rules: of("s-hair")
+                .flat_map(|l| numbers(attribute(l, "d")).into_iter().skip(1).step_by(4))
+                .filter(here)
+                .collect(),
+            runs: of("f-trace")
+                .flat_map(|l| {
+                    let all = numbers(attribute(l, "d"));
+                    let runs = all.chunks(5).map(|c| [c[0], c[1], c[2], c[3]]);
+                    runs.collect::<Vec<_>>()
+                })
+                .filter(|run| here(&run[1]))
+                .collect(),
+            washes: of("f-ink")
+                .filter(|l| l.contains("fill-opacity=\"0.12\""))
+                .map(|l| ["x", "width", "y"].map(|a| attribute(l, a).parse().unwrap()))
+                .filter(|[_, _, top]| (top + half - middle).abs() < 1.0)
+                .map(|[x, width, _]| [x, width])
+                .collect(),
+        }
+    };
+    let lengths = names(&svg)
+        .into_iter()
+        .filter(|(name, _)| name == "lengths");
+    lengths.map(|(_, middle)| row(middle)).collect()
 }
 
 /// The one row of `file`'s channel `name`, whole.
@@ -331,12 +346,10 @@ fn no_label_lies_over_another() {
         "-o",
         "-",
     ];
-    let svg = tickwave(&args).1;
-    let name = line(&svg, ">lengths<").unwrap();
-    let number = |line: &str, name| attribute(line, name).parse::<f64>().unwrap();
-    let ends = number(name, "x") + number(name, "textLength");
-    let labels = svg.lines().filter(|l| l.contains("f-ink-2 t400"));
-    assert!(labels.map(|l| number(l, "x")).all(|x| x > ends), "{name}");
+    // The marks leave the name less room than it needs.
+    let (name, _) = &names(&tickwave(&args).1)[1];
+    let cut = name.strip_suffix('…').expect("a cut name");
+    assert!("lengths".starts_with(cut) && !cut.is_empty(), "{name}");
 }
 
 /// Two edges may share a tick. That pulse is drawn as one tick long, with the rest where they belong.
@@ -385,18 +398,10 @@ fn a_row_goes_under_its_channel() {
     );
     let drawn = |args: &[&str]| tickwave(&[&["render", &file, "-o", "-"], args].concat()).1;
     let names = |args: &[&str]| -> Vec<String> {
-        let svg = drawn(args);
-        let names = svg.split(" class=\"f-ink-2 t500\"").skip(1);
-        let name = |t: &str| {
-            t.split_once('>')
-                .unwrap()
-                .1
-                .split_once('<')
-                .unwrap()
-                .0
-                .to_owned()
-        };
-        names.map(name).collect()
+        names(&drawn(args))
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
     };
     let both = ["--lengths", "top.C", "--lengths", "top.A"];
     assert_eq!(

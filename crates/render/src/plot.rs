@@ -1,7 +1,7 @@
-//! A window drawn as the web view draws it (web/src/render/plot.ts): a row a channel with its
-//! name in the column left of the plot, and the time axis under the rows. Positions are the web
-//! view's: its CSS pixels times the scale, and a row's trace in device pixels, column for column,
-//! as the canvas draws it at that device pixel ratio.
+//! A window drawn as the web view draws it (web/src/render/plot.ts): the time axis over a row a
+//! channel, their names in the column left of the plot. Positions are the web view's: its CSS pixels
+//! times the scale, and a row's trace in device pixels, column for column, as the canvas draws it at
+//! that device pixel ratio.
 
 use std::ops::Range;
 
@@ -21,8 +21,6 @@ pub(crate) const ROW: f64 = 28.0;
 pub(crate) const LEVEL_INSET: f64 = 6.0;
 const AXIS_HEIGHT: f64 = 24.0;
 const RIGHT_PAD: f64 = 10.0;
-/// Between a lane of notes and the row it lies over.
-pub(crate) const LANE_GAP: f64 = 2.0;
 /// Between axis labels, as the web's `timeAxis` keeps them.
 const AXIS_GAP: f64 = 16.0;
 /// The traces' line where the page sets no `--tickwave-line-weight`, in CSS px.
@@ -35,15 +33,15 @@ pub(crate) const UNAVAILABLE: &str = "unavailable to this version";
 const SHADES: f64 = 64.0;
 
 /// Where the plot's parts sit, in CSS px: the plot from `left` to `right`, each row's top and
-/// height, each decoded track's under them, the axis band from `axis_top`, and the whole `height`.
+/// height, the axis band from `axis_top`, over the rows or under them, and the whole `height`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Layout {
     pub width: f64,
     pub left: f64,
     pub right: f64,
     pub rows: Vec<(f64, f64)>,
-    pub tracks: Vec<(f64, f64)>,
     pub axis_top: f64,
+    pub axis_over: bool,
     pub height: f64,
 }
 
@@ -51,21 +49,59 @@ pub(crate) struct Layout {
 /// at a paper's column for more than one time on its axis.
 const NAMES: f64 = 0.4;
 
+impl Layout {
+    /// A figure `width` wide with no rows yet, its names column as wide as `names` needs, up to
+    /// `NAMES` of the width.
+    pub fn across(width: f64, names: f64) -> Self {
+        let left = names.max(40.0).min((width * NAMES).max(40.0)).ceil();
+        Self {
+            width,
+            left,
+            right: (left + 1.0).max(width - RIGHT_PAD),
+            rows: vec![],
+            axis_top: 0.0,
+            axis_over: true,
+            height: AXIS_HEIGHT,
+        }
+    }
+
+    /// It with rows of `heights`, under `flags` px for the cursors' flags, the axis, and `head` px for
+    /// the notes.
+    pub fn listed(self, flags: f64, head: f64, heights: impl Iterator<Item = f64>) -> Self {
+        let mut top = flags + AXIS_HEIGHT + head + 2.0;
+        let rows: Vec<(f64, f64)> = heights
+            .map(|height| {
+                top += height;
+                (top - height, height)
+            })
+            .collect();
+        Self {
+            rows,
+            axis_top: flags,
+            height: (top + 4.0).ceil(),
+            ..self
+        }
+    }
+
+    /// Where the notes begin, under an axis over the rows, and where the first row does.
+    pub fn notes_top(&self) -> f64 {
+        self.axis_top + AXIS_HEIGHT
+    }
+
+    pub fn rows_top(&self) -> f64 {
+        self.rows.first().map_or(self.height, |r| r.0)
+    }
+
+    /// Where its rows end.
+    pub fn foot(&self) -> f64 {
+        self.rows.last().map_or(self.height, |r| r.0 + r.1)
+    }
+}
+
 /// The layout at `width` of rows each `(above, height)`, the room above it and its own, `head` px
-/// kept over the first, and under them decoded tracks `tracks` high, their names column as wide as
-/// the `gutter` they need, up to `NAMES` of the width: plot.ts's `resize` with no heads, but for that
-/// limit, which a view has at 30 %. What draws over the first row is two px under the top.
-pub(crate) fn layout(
-    width: f64,
-    gutter: f64,
-    head: f64,
-    rows: &[(f64, f64)],
-    tracks: &[f64],
-) -> Layout {
-    let left = (gutter + 14.0)
-        .max(40.0)
-        .min((width * NAMES).max(40.0))
-        .ceil();
+/// kept over the first, and the axis under them, the names column as wide as the `gutter` it needs:
+/// a persistence view's.
+pub(crate) fn layout(width: f64, gutter: f64, head: f64, rows: &[(f64, f64)]) -> Layout {
     let mut top = 2.0 + if head > 0.0 { head } else { 4.0 };
     let rows = (rows.iter())
         .map(|&(above, height)| {
@@ -75,25 +111,13 @@ pub(crate) fn layout(
             row
         })
         .collect();
-    if !tracks.is_empty() {
-        top += crate::decoded::TRACKS_GAP;
-    }
-    let tracks = (tracks.iter())
-        .map(|&height| {
-            let track = (top, height);
-            top += height;
-            track
-        })
-        .collect();
     let axis_top = top + 2.0;
     Layout {
-        width,
-        left,
-        right: (left + 1.0).max(width - RIGHT_PAD),
         rows,
-        tracks,
         axis_top,
+        axis_over: false,
         height: (axis_top + AXIS_HEIGHT).ceil(),
+        ..Layout::across(width, gutter + 14.0)
     }
 }
 
@@ -489,9 +513,17 @@ fn trace(cols: &DigitalColumns, looks: &[Look], band: &Band, line: &mut Pen) -> 
     fills
 }
 
-/// The time axis under the rows, as plot.ts's `#drawAxis` draws it with no selection or flags: a
-/// hairline along its top, a tick at each mark and the mark's label centred under it.
-pub(crate) fn axis(text: &Text, v: &View, timebase: Ratio, s: f64, out: &mut Vec<Item>) {
+/// The time axis, as plot.ts's `#drawAxis` draws it: a hairline along its edge toward the rows, a
+/// tick at each mark there and the mark's label centred at it, but for one that a line at one of
+/// `crossed`, in CSS px, runs through.
+pub(crate) fn axis(
+    text: &Text,
+    v: &View,
+    timebase: Ratio,
+    crossed: &[f64],
+    s: f64,
+    out: &mut Vec<Item>,
+) {
     let l = v.layout;
     let w = v.window;
     let measure = |t: &str| text.width(Face::Text400, AXIS_PX as f32, t);
@@ -503,7 +535,12 @@ pub(crate) fn axis(text: &Text, v: &View, timebase: Ratio, s: f64, out: &mut Vec
         measure,
         AXIS_GAP,
     );
-    let y = l.axis_top + 0.5;
+    // From the edge toward the rows, `by` px into the band.
+    let edge = |by: f64| match l.axis_over {
+        true => l.axis_top + AXIS_HEIGHT - by,
+        false => l.axis_top + by,
+    };
+    let y = edge(0.5);
     out.push(Item::Path {
         runs: vec![vec![(l.left * s, y * s), (l.right * s, y * s)]],
         width: s,
@@ -513,7 +550,7 @@ pub(crate) fn axis(text: &Text, v: &View, timebase: Ratio, s: f64, out: &mut Vec
     let ticks: Vec<Vec<(f64, f64)>> = (axis.ticks.iter())
         .map(|t| {
             let x = ((l.left + t.x).round() + 0.5) * s;
-            vec![(x, l.axis_top * s), (x, (l.axis_top + 4.0) * s)]
+            vec![(x, edge(0.0) * s), (x, edge(4.0) * s)]
         })
         .collect();
     if !ticks.is_empty() {
@@ -525,10 +562,14 @@ pub(crate) fn axis(text: &Text, v: &View, timebase: Ratio, s: f64, out: &mut Vec
         });
     }
     for t in &axis.ticks {
+        let (middle, half) = (l.left + t.x, f64::from(t.width) / 2.0 + 2.0);
+        if crossed.iter().any(|x| (x - middle).abs() < half) {
+            continue;
+        }
         text.draw(Face::Text400, &t.label);
         out.push(Item::Text {
             x: (l.left + t.x - f64::from(t.width) / 2.0) * s,
-            y: (l.axis_top + 16.0) * s,
+            y: (l.axis_top + if l.axis_over { 14.0 } else { 16.0 }) * s,
             face: Face::Text400,
             size: AXIS_PX * s,
             paint: Paint::Role("ink-2"),
@@ -544,40 +585,30 @@ mod tests {
 
     #[test]
     fn the_plot_starts_past_the_widest_name_and_no_further_than_two_fifths_of_the_width() {
-        let two = [(0.0, ROW), (0.0, ROW)];
-        assert_eq!(layout(960.0, 40.0, 0.0, &two, &[]).left, 54.0);
-        assert_eq!(layout(960.0, 10.0, 0.0, &two, &[]).left, 40.0);
-        assert_eq!(layout(200.0, 100.0, 0.0, &two, &[]).left, 80.0);
-        let l = layout(960.0, 40.0, 0.0, &two, &[]);
-        assert_eq!(
-            (l.right, l.rows[0].0, l.axis_top, l.height),
-            (950.0, 6.0, 64.0, 88.0)
-        );
+        let left = |width, names| Layout::across(width, names).left;
+        assert_eq!(left(960.0, 54.0), 54.0);
+        assert_eq!(left(960.0, 24.0), 40.0);
+        assert_eq!(left(200.0, 114.0), 80.0);
+        assert_eq!(Layout::across(960.0, 54.0).right, 950.0);
     }
 
     #[test]
-    fn rows_stack_at_their_own_heights_with_the_room_above_each() {
-        // A lane, then an analog row with room above it for its top mark.
-        let l = layout(960.0, 40.0, 0.0, &[(0.0, 28.0), (8.0, 72.0)], &[]);
-        assert_eq!(l.rows, vec![(6.0, 28.0), (42.0, 72.0)]);
+    fn the_rows_stack_under_the_flags_the_axis_and_the_notes() {
+        let across = || Layout::across(960.0, 54.0);
+        let l = across().listed(0.0, 0.0, [28.0, 72.0].into_iter());
+        assert_eq!(l.rows, [(26.0, 28.0), (54.0, 72.0)]);
+        assert_eq!((l.axis_top, l.foot(), l.height), (0.0, 126.0, 130.0));
+        let l = across().listed(24.0, 22.0, [28.0].into_iter());
+        assert_eq!((l.axis_top, l.rows[0].0), (24.0, 72.0));
+    }
+
+    /// Room above an analog row for its top mark, and over the first for the key.
+    #[test]
+    fn a_persistence_views_axis_is_under_its_rows() {
+        let l = layout(960.0, 40.0, 0.0, &[(0.0, 28.0), (8.0, 72.0)]);
+        assert_eq!(l.rows, [(6.0, 28.0), (42.0, 72.0)]);
         assert_eq!((l.axis_top, l.height), (116.0, 140.0));
-    }
-
-    #[test]
-    fn decoded_tracks_stack_under_the_rows_four_px_below_them() {
-        // A lane ending at 34, then tracks of two lanes and one lane with its parts row.
-        let l = layout(960.0, 40.0, 0.0, &[(0.0, 28.0)], &[48.0, 48.0]);
-        assert_eq!(l.tracks, vec![(38.0, 48.0), (86.0, 48.0)]);
-        assert_eq!((l.axis_top, l.height), (136.0, 160.0));
-    }
-
-    #[test]
-    fn what_draws_over_the_first_row_sits_two_px_under_the_top() {
-        // A lane of three sub-lanes of 18 px and 4 px about them, and the gap under it: 60 px,
-        // from 2, the row from 62.
-        let l = layout(960.0, 40.0, 58.0 + LANE_GAP, &[(0.0, 28.0)], &[]);
-        assert_eq!(l.rows, vec![(62.0, 28.0)]);
-        assert_eq!((l.axis_top, l.height), (92.0, 116.0));
+        assert_eq!(layout(960.0, 40.0, 60.0, &[(0.0, 28.0)]).rows[0].0, 62.0);
     }
 
     #[test]

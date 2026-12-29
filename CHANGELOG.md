@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+`tickwave render` draws what a view shows. The time axis is over the rows, and a decoder has one row
+under its wires, where every row of every decoder stood at the figure's foot. What went wrong is red,
+in words where they fit. `--unfold i2c` draws all of a decoder's rows and its bits, and `--unfold all`
+those of every one. `--cursor 377.2ms` marks a time, and given twice, how long it is from one to the
+other. A picture of one decoded item has that item's row and bits, and leaves the other decoders on
+its wires out. For Rust hosts, `Ask::unfold` and `Ask::cursors` are new.
+
+In the native viewer, a decoder's wires stand in the decoder's own order, such as SCK, CS, MOSI and MISO,
+as they do in the web viewer. They were in the order of their names.
+
 In an article, an open view is for reading. It has the rows of what the page cites on a time axis, and
 when you press an item or a note, a card under them says what it was. The view is as tall as those two,
 where it was up to 540 px. If a decoder found errors, their count stands at the left of the axis, and a
@@ -269,7 +279,8 @@ aren't compared, and it gives the commands that read them.
 
 `tickwave edges` lists the edges of the channels you name, each with its time and how long the channel
 had been still before it. Lost samples are in the list too, and no time is given across them. It lists
-the first 40 rows and says how many there are, and `--json` has them all.
+the first 40 rows and says how many there are, and `--json` has them all. `--level-of` adds what other
+channels had just before each edge: a digital one its level, an analog one its value.
 
 Captures convert faster: a CSV of 16 digital channels in a sixth of the time. `tickwave look` takes about
 a third of the time it did, `--against` a fifth, and a question about a raw capture converts it at zstd's
@@ -281,7 +292,8 @@ after it were read one to the left.
 `tickwave measure` times a clock's periods, how long after one channel's edges another's come, and how
 long an analog channel takes from one value to another. It gives the shortest, the median, the longest
 and the mean, says so where no one of them stands for the rest, and lists each length with where it first
-comes. `tickwave viewing` ends with the commands that ask more of what you've selected.
+comes. `--level-of BUSY` has them in two rows, those that begin with BUSY low and those with it high.
+`tickwave viewing` ends with the commands that ask more of what you've selected.
 
 `tickwave render --lengths LOG` draws a row under a channel with a dot for each of its pulses: where it
 starts, and how long it lasts. In a long capture of a busy line, a single bad pulse shows below the
@@ -463,8 +475,11 @@ edited notes is gone. Close the viewer or open something else while you're writi
 used to lose what you hadn't applied.
 
 There too, you say which errors you expect, with the crossed-out cross at the end of their chip or with a
-right click on one. The viewer keeps that with how you left the recording, so they are still expected when
-you open it again.
+right click on one. They stay expected when you open the recording again. Save them, and they are for
+whoever you send it to.
+
+Save is there once you've moved to another stretch, moved a row or hidden a channel, too, and has the
+recording open that way. It used to need a change to the notes, and left a sidecar as it was.
 
 `/` finds anything: something decoded, a note or a channel, or a time you type, such as `260.3 ms`. N and P
 go to the next row of the open list and the one before. The rows of the list are marked on the strip
@@ -655,8 +670,9 @@ at a time with its bytes for a bus such as I2C or SPI, and for the others an ite
 start, its kind and its label. Several decoders share one list, in the order of time. Lines that
 repeat, one or several together, are written once, with how often they came and when the last began:
 a debug probe that asks a chip that isn't there takes five lines, not thousands. `--kinds 'swd/*'`
-lists every kind of one decoder. For Rust hosts, `present::Lines` joins items' text into lines without
-a store.
+lists every kind of one decoder. `--gaps` says how long the bus was idle before each line, and an I2C
+transfer says where a repeated START ends it. For Rust hosts, `present::Lines` joins items' text into
+lines without a store.
 
 `tickwave decode` says which items it missed when a decoder finds none, such as "found no byte in the
 1,256 edges it read". It said that it found nothing, though it may have found transfers. On an I2C bus
@@ -742,15 +758,14 @@ smaller.
 Inkscape draws the SVG of `tickwave render` in its colours. It drew all of it black.
 
 `tickwave render` draws figures for paper. `--width 85mm` gives the width in millimetres, and `--dpi`
-how finely it's drawn, 300 unless you give it. Names then print at 9 pt and axis labels at 8.25 pt,
+how finely it's drawn, 300 unless you give it. Names then print at 9.75 pt, axis labels at 8.25 pt,
 and the file carries its size. `--background white`, or a colour as `'#rrggbb'`, draws on that in
 place of the page's colour, in the ink that stands out on it. `--background none` lets what the
 figure lies on show through, and `--face` gives a PNG its ink. An image more than 65,536 pixels wide
 is refused, and so is a PNG of more than 536,870,912 pixels in all.
 
-A figure from `tickwave render` is shorter. An annotation sits right over the first row it's about,
-and a decoded row with nothing in the window takes only the height of its name. In a narrow figure
-the names have more room, up to two fifths of the width, so an overlaid row's key keeps its names.
+In a narrow figure from `tickwave render`, the names have more room, up to two fifths of the width, so
+an overlaid row's key keeps its names.
 `tickwave render --annotation` draws the annotation's own label over its span. For Rust hosts,
 `Ask::annotation` takes the place of `Ask::inset`, and `Ask::paper` and `Ask::background` are new.
 

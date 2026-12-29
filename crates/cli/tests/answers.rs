@@ -186,6 +186,7 @@ fn recordings(asked: &mut Asked) {
     asked.ask(&["edges", relay, "RELAY", "--window", "20ms..9s"]);
     asked.ask(&["edges", &middle, "B", "A:rise", "--level-of", "A"]);
     asked.ask(&["edges", &leading, "A", "--limit", "3"]);
+    asked.ask(&["edges", &energy, "DIO0", "--level-of", "V"]);
 
     asked.ask(&[
         "measure",
@@ -431,6 +432,8 @@ fn rows(asked: &mut Asked) {
     asked.ask(&["edges", &file, "A", "B", "N", "--level-of", "N"]);
     asked.ask(&["measure", &file, "B"]);
     asked.ask(&["measure", &file, "B", "--after", "A:rise"]);
+    asked.ask(&["measure", &file, "B", "--level-of", "A"]);
+    asked.ask(&["measure", &file, "B", "--level-of", "N"]);
     asked.ask(&["measure", &file, "N"]);
     asked.ask(&["measure", &file, "V", "--between", "0.5V..2.8V"]);
 }

@@ -15,7 +15,9 @@ use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_bench as bench;
 use escapement_tickwave_decoders::recipe::registry;
-use escapement_tickwave_render::{Ask, Background, Decode, Error, Values, render, render_with};
+use escapement_tickwave_render::{
+    Ask, Background, Decode, Error, Unfold, Values, render, render_with,
+};
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 
 static NEVER: AtomicBool = AtomicBool::new(false);
@@ -60,7 +62,8 @@ fn without_fonts(svg: &str) -> String {
 }
 
 /// Each case: its file, channels, window (None for the whole recording), width, oversampling, the
-/// hand-written sidecar it is opened with, where it is, and whether its decode is drawn.
+/// hand-written sidecar it is opened with, where it is, and where its decode is drawn, the decoders
+/// unfolded.
 struct Case {
     name: &'static str,
     file: &'static str,
@@ -69,7 +72,7 @@ struct Case {
     width: f64,
     oversample: Oversample,
     sidecar: Option<&'static str>,
-    decode: bool,
+    decode: Option<&'static [&'static str]>,
 }
 
 fn cases() -> Vec<Case> {
@@ -84,7 +87,7 @@ fn cases() -> Vec<Case> {
             width: 600.0,
             oversample: Oversample::default(),
             sidecar: None,
-            decode: false,
+            decode: None,
         },
         // A short window: lone edges where they sit.
         Case {
@@ -95,7 +98,7 @@ fn cases() -> Vec<Case> {
             width: 480.0,
             oversample: Oversample::default(),
             sidecar: None,
-            decode: false,
+            decode: None,
         },
         // Crowded columns: runs shaded.
         Case {
@@ -106,7 +109,7 @@ fn cases() -> Vec<Case> {
             width: 960.0,
             oversample: Oversample::default(),
             sidecar: None,
-            decode: false,
+            decode: None,
         },
         // Twenty million edges an hour: read from an overview level.
         Case {
@@ -117,7 +120,7 @@ fn cases() -> Vec<Case> {
             width: 480.0,
             oversample: by(4),
             sidecar: None,
-            decode: false,
+            decode: None,
         },
         // A gap in the middle, washed.
         Case {
@@ -128,7 +131,7 @@ fn cases() -> Vec<Case> {
             width: 480.0,
             oversample: Oversample::default(),
             sidecar: None,
-            decode: false,
+            decode: None,
         },
         // Analog rows over a lane: the columns' bands, lost samples washed, a pause a break.
         Case {
@@ -139,7 +142,7 @@ fn cases() -> Vec<Case> {
             width: 480.0,
             oversample: Oversample::default(),
             sidecar: None,
-            decode: false,
+            decode: None,
         },
         // A line through the samples, a dot on each.
         Case {
@@ -150,7 +153,7 @@ fn cases() -> Vec<Case> {
             width: 640.0,
             oversample: Oversample::default(),
             sidecar: None,
-            decode: false,
+            decode: None,
         },
         // The rails overlaid on one scale and the load's current and power each on its own:
         // bands cut along x where dashed, the load's steps whole.
@@ -162,7 +165,7 @@ fn cases() -> Vec<Case> {
             width: 360.0,
             oversample: Oversample::default(),
             sidecar: Some(OVERLAID_SIDECAR),
-            decode: false,
+            decode: None,
         },
         // Lines through the samples, dashed along their length.
         Case {
@@ -173,10 +176,10 @@ fn cases() -> Vec<Case> {
             width: 480.0,
             oversample: Oversample::default(),
             sidecar: Some(OVERLAID_SIDECAR),
-            decode: false,
+            decode: None,
         },
-        // A decode's tracks: JTAG's, JTAG-DP's and ADIv5's rows of two lanes, MEM-AP's, items
-        // apart, each with the fullest label its box holds.
+        // Decoders stacked on one another as a tree under the wires, JTAG-DP's every row, its items
+        // and ADIv5's sharing their rows' height where they overlap.
         Case {
             name: "jtag-dap-decoded",
             file: "testdata/decoders/jtag-dap.tickwave",
@@ -185,9 +188,9 @@ fn cases() -> Vec<Case> {
             width: 960.0,
             oversample: Oversample::default(),
             sidecar: Some(JTAG_DECODED),
-            decode: true,
+            decode: Some(&["dp"]),
         },
-        // One SWD transfer: its parts in the parts row, their bits where every cell holds one.
+        // One SWD transfer: its parts in the bits row, their bits where every cell holds one.
         Case {
             name: "swd-decoded-transfer",
             file: SWD,
@@ -196,7 +199,7 @@ fn cases() -> Vec<Case> {
             width: 640.0,
             oversample: Oversample::default(),
             sidecar: Some(SWD_DECODED),
-            decode: true,
+            decode: Some(&["swd"]),
         },
         // Every transfer, crowded: each row's counts, and its WAIT runs' conditions marked.
         Case {
@@ -207,9 +210,9 @@ fn cases() -> Vec<Case> {
             width: 200.0,
             oversample: Oversample::default(),
             sidecar: Some(SWD_DECODED),
-            decode: true,
+            decode: Some(&["swd"]),
         },
-        // The lane of notes over a decode's tracks: a hand-written span's bracket, an alias's
+        // The lane of notes over a decode's row: a hand-written span's bracket, an alias's
         // bracket with its item's label after its own, and a missing alias's point, dashed.
         Case {
             name: "notes-aliases",
@@ -219,7 +222,7 @@ fn cases() -> Vec<Case> {
             width: 640.0,
             oversample: Oversample::default(),
             sidecar: Some(ALIASES),
-            decode: true,
+            decode: Some(&[]),
         },
     ]
 }
@@ -251,8 +254,9 @@ fn case_svg(c: &Case) -> (Arc<Recording>, Ask, String) {
     let mut ask = Ask::new(window, channels(&rec, c.channels))
         .width(c.width)
         .oversample(c.oversample);
-    if c.decode {
-        ask = ask.decoders(registry());
+    if let Some(ids) = c.decode {
+        let ids = ids.iter().map(|id| id.to_string()).collect();
+        ask = ask.decoders(registry()).unfold(Unfold::Only(ids));
     }
     let out = svg(&rec, &ask);
     (rec, ask, out)
@@ -420,7 +424,7 @@ fn the_lanes_come_in_the_order_asked() {
         let out = svg(&rec, &ask);
         let doc = roxmltree::Document::parse(&out).unwrap();
         let names: Vec<(String, f64)> = (doc.descendants())
-            .filter(|n| n.has_tag_name("text") && n.attribute("class") == Some("f-ink-2 t500"))
+            .filter(|n| n.has_tag_name("text") && n.attribute("class") == Some(NAME))
             .map(|n| {
                 let y: f64 = n.attribute("y").unwrap().parse().unwrap();
                 (n.text().unwrap().to_owned(), y)
@@ -497,14 +501,14 @@ fn each_axis_mark_sits_at_its_time() {
         let (left, right) = plot_edges(&doc);
         let window = c.window.clone().unwrap_or(0..rec.length());
         let tb = rec.timebase();
-        // The axis's labels are under its hairline; an analog row's marks, in the same face, above.
+        // The axis's labels are over its hairline; an analog row's marks, in the same face, under.
         let axis = axis_y(&doc);
         let labels: Vec<f64> = (doc.descendants())
             .filter(|n| n.has_tag_name("text") && n.attribute("class") == Some("f-ink-2 t400"))
-            .filter(|n| attr(*n, "y") > axis)
+            .filter(|n| attr(*n, "y") < axis)
             .map(|n| seconds(n.text().unwrap()))
             .collect();
-        // The ticks, drawn last in the second ink: a decoded track's outlines come before them.
+        // The ticks, drawn last in the second ink: a decoded row's outlines come before them.
         let ticks = (doc.descendants())
             .filter(|n| n.has_tag_name("path"))
             .rfind(|n| n.attribute("class") == Some("s-ink-2"))
@@ -725,9 +729,9 @@ fn a_figure_on_paper_states_its_size_in_mm_and_sets_its_text_by_the_inch() {
         let tall: f64 = height.strip_suffix("mm").unwrap().parse().unwrap();
         assert!((tall - 85.0 * h / w).abs() < 1e-3, "{tall} mm, {w} by {h}");
         assert!((w - 85.0 / 25.4 * dpi).abs() < 1e-3, "{w}");
-        // 9 pt names and labels and 8.25 pt axis labels, 72 points an inch.
-        let points = |pt: f64| format!("{}", pt / 72.0 * dpi);
-        assert_eq!(sizes, [points(9.0), points(8.25)].into());
+        // 9.75 pt names and 8.25 pt axis labels, 72 points an inch.
+        let want = [9.75, 8.25].map(|pt| (pt / 72.0 * dpi * 1e3).round() / 1e3);
+        assert_eq!(sizes, want.map(|px: f64| px.to_string()).into());
     }
     // One for a screen: CSS px, under no unit.
     let (width, ..) = read(ask.width(480.0));
@@ -743,7 +747,7 @@ fn the_svg_embeds_a_subset_of_each_face_it_uses() {
         .find(|n| n.has_tag_name("style"))
         .and_then(|n| n.text())
         .unwrap();
-    for family in ["tickwave-text-400", "tickwave-text-500"] {
+    for family in ["tickwave-text-400", "tickwave-text-600"] {
         let at = style
             .find(&format!("@font-face{{font-family:\"{family}\""))
             .unwrap_or_else(|| panic!("{family}"));
@@ -761,10 +765,10 @@ fn the_svg_embeds_a_subset_of_each_face_it_uses() {
 }
 
 #[test]
-fn a_name_wider_than_its_room_is_squeezed_into_it_or_cut() {
+fn a_name_wider_than_its_room_is_cut() {
     use escapement_tickwave_bench::{digital_declaration, digital_file};
-    // The names column takes at most 40 % of the width: 60 px of 150, 50 of them for the name.
-    let names = ["Clock", "A rather long channel name", "Twelve chars"];
+    // The names column takes at most 40 % of the width: 60 px of 150, 46 of them for the name.
+    let names = ["Clock", "A rather long channel name", "Twelve"];
     let d = digital_declaration(&names, 1_000_000_000, "test", 6);
     let lines: Vec<Vec<i64>> = (0..3)
         .map(|k| (1..50).map(|t| t * 100 + k).collect())
@@ -774,26 +778,11 @@ fn a_name_wider_than_its_room_is_squeezed_into_it_or_cut() {
     let ask = Ask::new(0..10_000, vec![0, 1, 2]).width(150.0);
     let out = svg(&rec, &ask);
     let doc = roxmltree::Document::parse(&out).unwrap();
-    let shown: Vec<(String, Option<String>)> = (doc.descendants())
-        .filter(|n| n.has_tag_name("text") && n.attribute("class") == Some("f-ink-2 t500"))
-        .map(|n| {
-            (
-                n.text().unwrap().to_owned(),
-                n.attribute("textLength").map(str::to_owned),
-            )
-        })
-        .collect();
+    let shown: Vec<String> = texts(&doc, NAME).into_iter().map(|t| t.0).collect();
     assert_eq!(shown.len(), 3, "{shown:?}");
-    // Fits whole.
-    assert_eq!(shown[0], ("Clock".to_owned(), None));
-    // Cut to fit 50 px at its least squeeze, then squeezed into the room.
-    assert!(
-        shown[1].0.ends_with('…') && shown[1].0.len() < names[1].len(),
-        "{shown:?}"
-    );
-    // Wider than the room, but within its squeeze: whole, squeezed into 50 px, 100 device px.
-    assert_eq!(shown[2].0, "Twelve chars");
-    assert_eq!(shown[2].1.as_deref(), Some("100"));
+    assert_eq!((&*shown[0], &*shown[2]), ("Clock", "Twelve"));
+    let cut = shown[1].strip_suffix('…').expect("a cut name");
+    assert!(cut.len() > 3 && names[1].starts_with(cut), "{shown:?}");
 }
 
 #[test]
@@ -861,23 +850,23 @@ fn a_band_spans_its_values_a_lines_width_beyond_them_on_the_whole_range() {
     let rec = Arc::new(Recording::open(Arc::new(bytes), Cache::new(64 << 20)).unwrap());
     let out = svg(&rec, &Ask::new(0..3000, vec![0]).width(200.0));
     let doc = roxmltree::Document::parse(&out).unwrap();
-    // The whole range is 1 V to 2 V, in steps of a quarter of its spread. The row is 72 px from 6
-    // px down, its range 6 px inside it either end: 2 V at 12 px, 1.5 V at 42, 1 V at 72; at 2
+    // The whole range is 1 V to 2 V, in steps of a quarter of its spread. The row is 72 px from 26
+    // px down, its range 6 px inside it either end: 2 V at 32 px, 1.5 V at 62, 1 V at 92; at 2
     // device px each, a line 3 device px wide.
     let ys = band_ys(&doc);
-    for want in [22.5, 25.5, 82.5, 85.5, 142.5, 145.5] {
+    for want in [62.5, 65.5, 122.5, 125.5, 182.5, 185.5] {
         assert!(ys.contains(&want), "{want} not among {ys:?}");
     }
-    assert_eq!((ys[0], ys[ys.len() - 1]), (22.5, 145.5), "{ys:?}");
+    assert_eq!((ys[0], ys[ys.len() - 1]), (62.5, 185.5), "{ys:?}");
 }
 
 /// Each analog mark's label and its y, in device px, in the order drawn: the texts in the axis's
-/// face above it with a unit after a no-break space, which no key's channel name here has.
+/// face under it with a unit after a no-break space, which no key's channel name here has.
 fn marks(doc: &roxmltree::Document) -> Vec<(String, f64)> {
     let axis = axis_y(doc);
     (doc.descendants())
         .filter(|n| n.has_tag_name("text") && n.attribute("class") == Some("f-ink-2 t400"))
-        .filter(|n| attr(*n, "y") < axis && n.text().unwrap().contains('\u{a0}'))
+        .filter(|n| attr(*n, "y") > axis && n.text().unwrap().contains('\u{a0}'))
         .map(|n| (n.text().unwrap().to_owned(), attr(n, "y")))
         .collect()
 }
@@ -897,13 +886,13 @@ fn a_mark_labels_a_whole_range_edge_in_its_unit_with_the_digits_its_step_carries
         labels,
         ["3.305 V", "3.285 V", "1.8 mA", "1.0 mA", "6 mW", "3 mW"].map(nb)
     );
-    // The top label under its rule, the bottom one over it. V's row starts at 44 px, under the two
-    // sub-lanes the notes of the recording's bundle take, 72 tall, and its range's edges sit 6 px
-    // inside it: its top at 50 px, the label 7 px under that, and its bottom at 110 px, the
+    // The top label under its rule, the bottom one over it. V's row starts at 66 px, under the axis
+    // and the two sub-lanes the notes of the recording's bundle take, 72 tall, and its range's edges
+    // sit 6 px inside it: its top at 72 px, the label 7 px under that, and its bottom at 132 px, the
     // label's baseline 2 px under that; at 2 device px a px.
     let (_, top) = &marks(&doc)[0];
     let (_, bottom) = &marks(&doc)[1];
-    assert_eq!((*top, *bottom), (114.0, 224.0));
+    assert_eq!((*top, *bottom), (158.0, 268.0));
 }
 
 #[test]
@@ -987,6 +976,9 @@ fn every_channel(rec: &Recording) -> Ask {
     Ask::new(0..rec.length(), all).width(480.0)
 }
 
+/// The class of a row's name.
+const NAME: &str = "f-ink t600";
+
 /// The text of each element of `class`, in the order drawn, with its x and y.
 fn texts(doc: &roxmltree::Document, class: &str) -> Vec<(String, f64, f64)> {
     (doc.descendants())
@@ -999,12 +991,13 @@ fn texts(doc: &roxmltree::Document, class: &str) -> Vec<(String, f64, f64)> {
 fn an_overlaid_row_names_its_traces_in_a_key_each_after_its_dashed_swatch() {
     let out = overlaid_svg(&overlaid_sidecar(), every_channel);
     let doc = roxmltree::Document::parse(&out).unwrap();
-    // The overlays' rows, then EN's: the rails under their label, the load's two joined.
+    // The overlays' rows: the rails under their label, the load's two joined.
     let names: Vec<String> = texts(&doc, "f-ink-2 t500")
         .into_iter()
         .map(|t| t.0)
         .collect();
-    assert_eq!(names, ["Rails", "I / P", "EN"]);
+    assert_eq!(names, ["Rails", "I / P"]);
+    assert_eq!(texts(&doc, NAME).len(), 1, "EN's alone");
     let keys = texts(&doc, "f-ink-2 t400");
     let shown: Vec<&str> = (keys.iter())
         .filter(|t| t.1 < 100.0)
@@ -1121,22 +1114,22 @@ fn drawn_ys(doc: &roxmltree::Document, class: &str) -> Vec<f64> {
 fn a_shared_scale_draws_every_trace_over_one_range_and_each_its_own_over_its_own() {
     let out = overlaid_svg(&overlaid_sidecar(), every_channel);
     let doc = roxmltree::Document::parse(&out).unwrap();
-    // The rails' range is 1 V to 6 V, over the row from 6 px, no note being about them, 72 tall,
-    // less 6 px either end: V5's 5 V at 24 px, V1's 1.8 V at 62.4, at 2 device px a px, a line's
-    // half width either side.
+    // The rails' range is 1 V to 6 V, over the row from 48 px, under the axis and the lane of one
+    // note, 72 tall, less 6 px either end: V5's 5 V at 66 px, V1's 1.8 V at 104.4, at 2 device px a
+    // px, a line's half width either side.
     let near = |ys: &[f64], y: f64| ys.iter().any(|&v| (v - y).abs() <= 2.0);
     let (v5, v1) = (drawn_ys(&doc, "f-overlaid0"), drawn_ys(&doc, "f-overlaid2"));
     assert!(
-        near(&v5, 48.0) && v5.iter().all(|&y| (y - 48.0).abs() < 6.0),
+        near(&v5, 132.0) && v5.iter().all(|&y| (y - 132.0).abs() < 6.0),
         "{v5:?}"
     );
     assert!(
-        near(&v1, 124.8) && v1.iter().all(|&y| (y - 124.8).abs() < 6.0),
+        near(&v1, 208.8) && v1.iter().all(|&y| (y - 208.8).abs() < 6.0),
         "{v1:?}"
     );
-    // The load's row: I from 0 to 150 mA, P from 0 to 400 mW, each its own. Its row starts after
-    // the rails', 8 px of room and the lane of the note on I, 24 px, at 110 px, 72 tall: I at
-    // 120 mA is 4/5 up from 176 px to 116, at 128; P at about 392 mW, near its top, at 117.
+    // The load's row: I from 0 to 150 mA, P from 0 to 400 mW, each its own. Its row is right
+    // under the rails', from 120 px, 72 tall: I at 120 mA is 4/5 up from 186 px to 126, at 138; P at
+    // about 392 mW, near its top, at 127.
     let marks = marks(&doc);
     let labels: Vec<&str> = marks.iter().map(|(t, _)| t.as_str()).collect();
     let nb = |s: &'static str| s.replace(' ', "\u{a0}");
@@ -1149,14 +1142,14 @@ fn a_shared_scale_draws_every_trace_over_one_range_and_each_its_own_over_its_own
             .collect::<Vec<_>>()
     );
     let (i, p) = (drawn_ys(&doc, "f-overlaid3"), drawn_ys(&doc, "f-overlaid4"));
-    assert!(near(&i, 256.0), "I: {i:?}");
-    assert!(!near(&i, 234.0) && near(&p, 234.0), "P: {p:?}");
-    // The rails' marks at their values, as a channel's: 6 V's rule at 12 px, its label 7 px under
-    // it; 1 V's at 72 px, its label's baseline 2 px under it. The load's stacked from the row's top and
-    // bottom in the traces' order, 13 px apart, I's outermost: from 110 + 13 px down, and from
-    // 110 + 72 - 4 up.
+    assert!(near(&i, 276.0), "I: {i:?}");
+    assert!(!near(&i, 254.0) && near(&p, 254.0), "P: {p:?}");
+    // The rails' marks at their values, as a channel's: 6 V's rule at 54 px, its label 7 px under
+    // it; 1 V's at 114 px, its label's baseline 2 px under it. The load's stacked from the row's top
+    // and bottom in the traces' order, 13 px apart, I's outermost: from 120 + 13 px down, and from
+    // 120 + 72 - 4 up.
     let ys: Vec<f64> = marks.iter().map(|m| m.1).collect();
-    assert_eq!(ys, [38.0, 148.0, 246.0, 356.0, 272.0, 330.0], "{marks:?}");
+    assert_eq!(ys, [122.0, 232.0, 266.0, 376.0, 292.0, 350.0], "{marks:?}");
 }
 
 #[test]
@@ -1260,8 +1253,8 @@ fn an_overlaid_rows_own_scales_make_it_as_tall_as_its_names_column_needs() {
         Ask::new(0..rec.length(), channels(rec, &["V5", "V3", "V1"])).width(480.0)
     });
     let doc = roxmltree::Document::parse(&out).unwrap();
-    // The row from 6 px, the sidecar's one annotation being on I, 90 tall: the axis 2 px under it.
-    assert_eq!(axis_y(&doc), (6.0 + 90.0 + 2.0 + 0.5) * 2.0);
+    // The row from 26 px, the sidecar's one annotation being on I, 90 tall, and 4 px under it.
+    assert_eq!(doc.root_element().attribute("height"), Some("120"));
 }
 
 #[test]
@@ -1270,22 +1263,18 @@ fn an_empty_choice_of_overlays_draws_each_channel_in_a_row_of_its_own() {
         every_channel(rec).overlays(Some(Vec::new()))
     });
     let doc = roxmltree::Document::parse(&out).unwrap();
-    let names: Vec<String> = texts(&doc, "f-ink-2 t500")
-        .into_iter()
-        .map(|t| t.0)
-        .collect();
-    assert_eq!(names, ["V5", "V3", "V1", "I", "P", "EN"]);
+    let named = |doc: &roxmltree::Document, class: &str| -> Vec<String> {
+        texts(doc, class).into_iter().map(|t| t.0).collect()
+    };
+    assert_eq!(named(&doc, NAME), ["V5", "V3", "V1", "I", "P", "EN"]);
     assert!(!out.contains("overlaid"), "no overlaid trace");
     // Some of the declared: the rails alone.
     let rec = open_with(OVERLAID, &overlaid_sidecar());
     let rails = rec.overlays().unwrap()[..1].to_vec();
     let out = svg(&rec, &every_channel(&rec).overlays(Some(rails)));
     let doc = roxmltree::Document::parse(&out).unwrap();
-    let names: Vec<String> = texts(&doc, "f-ink-2 t500")
-        .into_iter()
-        .map(|t| t.0)
-        .collect();
-    assert_eq!(names, ["Rails", "I", "P", "EN"]);
+    assert_eq!(named(&doc, "f-ink-2 t500"), ["Rails"]);
+    assert_eq!(named(&doc, NAME), ["I", "P", "EN"]);
 }
 
 #[test]
@@ -1352,10 +1341,10 @@ fn an_overlaid_row_washes_where_any_trace_lost_data_once() {
             .collect::<Vec<_>>()
     };
     let overlaid = washes(Ask::new(0..220, vec![0, 1]));
-    assert_eq!(overlaid, [((100.0, 120.0), 12.0)]);
+    assert_eq!(overlaid, [((100.0, 120.0), 52.0)]);
     // Apart, each row its own.
     let apart = washes(Ask::new(0..220, vec![0, 1]).overlays(Some(Vec::new())));
-    assert_eq!(apart, [((100.0, 120.0), 12.0), ((100.0, 120.0), 172.0)]);
+    assert_eq!(apart, [((100.0, 120.0), 52.0), ((100.0, 120.0), 196.0)]);
 }
 
 #[test]
@@ -1390,12 +1379,12 @@ fn a_shared_scale_is_out_to_round_steps_by_its_finest_resolution() {
     // millivolts. By B's 10 mV it would be 100 mV to 110 mV.
     let labels: Vec<String> = marks(&doc).into_iter().map(|(t, _)| t).collect();
     assert_eq!(labels, ["101\u{a0}mV", "100\u{a0}mV"]);
-    // Both traces flat at the range's bottom, 6 px over the row's: (6 + 72 - 6) px at 2 device px
-    // a px.
+    // Both traces flat at the range's bottom, 6 px over the row's: (26 + 72 - 6) px at 2 device
+    // px a px.
     for k in 0..2 {
         let ys = drawn_ys(&doc, &format!("f-overlaid{k}"));
         assert!(
-            !ys.is_empty() && ys.iter().all(|&y| (y - 144.0).abs() <= 2.0),
+            !ys.is_empty() && ys.iter().all(|&y| (y - 184.0).abs() <= 2.0),
             "{k}: {ys:?}"
         );
     }
@@ -1465,24 +1454,24 @@ fn fitted_values_follow_the_window_and_mark_a_set_ranges_round_values() {
     assert_eq!(mark_labels(&rec, &past), [nb("2.0 V"), nb("1.0 V")]);
     // Four samples, 1 V to 1.003 V: narrower than the row's limit, four resolution steps, so the
     // range is 4 mV about their middle, 0.9995 V to 1.0035 V. The row's values span 60 px from
-    // 72 px up: 1 V sits an eighth of it up, at 64.5 px, and each mV 15 px higher; at 2 device px
+    // 92 px up: 1 V sits an eighth of it up, at 84.5 px, and each mV 15 px higher; at 2 device px
     // a px.
     let narrow = svg(
         &rec,
         &Ask::new(0..3, vec![0]).width(400.0).values(Values::Fit),
     );
     let doc = roxmltree::Document::parse(&narrow).unwrap();
-    assert_eq!(drawn_ys(&doc, "s-trace"), [129.0, 99.0, 69.0, 39.0]);
+    assert_eq!(drawn_ys(&doc, "s-trace"), [169.0, 139.0, 109.0, 79.0]);
     // The read holds the sample before the window too, 1.099 V at tick 99, which the line runs
     // from; the fit is the window's, 1.1 V to 1.25 V, so that sample sits 0.4 px under the row's
-    // values, and 1.25 V at their top, 12 px.
+    // values, and 1.25 V at their top, 32 px.
     let mid = svg(
         &rec,
         &Ask::new(100..250, vec![0]).width(400.0).values(Values::Fit),
     );
     let doc = roxmltree::Document::parse(&mid).unwrap();
     let ys = drawn_ys(&doc, "s-trace");
-    assert_eq!((ys[0], ys[ys.len() - 1]), (144.8, 24.0), "{ys:?}");
+    assert_eq!((ys[0], ys[ys.len() - 1]), (184.8, 64.0), "{ys:?}");
 }
 
 #[test]
@@ -1526,7 +1515,7 @@ fn fitted_marks_keep_to_the_channels_digits_one_where_its_steps_leave_one_inside
     assert_eq!(mark_labels(&rec, &narrow), [nb("1.003 V"), nb("1.000 V")]);
     // 100 mV, then 101 mV: the whole range is those two. The first half's one value fits the
     // least span, 1 mV, about it, 99.5 mV to 100.5 mV, where 100 mV is the one step inside: one
-    // mark, in the middle of the row, its label under its rule, 7 px under 42 px.
+    // mark, in the middle of the row, its label under its rule, 7 px under 62 px.
     let step: Vec<u64> = (0..2000)
         .map(|k| if k < 1000 { 100 } else { 101 })
         .collect();
@@ -1534,7 +1523,7 @@ fn fitted_marks_keep_to_the_channels_digits_one_where_its_steps_leave_one_inside
     let one = Ask::new(0..1000, vec![0]).width(400.0).values(Values::Fit);
     let out = svg(&rec, &one);
     let doc = roxmltree::Document::parse(&out).unwrap();
-    assert_eq!(marks(&doc), [(nb("100 mV"), 98.0)]);
+    assert_eq!(marks(&doc), [(nb("100 mV"), 138.0)]);
     // Each on its own scale, the ends of each fitted range to the channel's millivolts.
     let own = ramps(&two_ramps(), Some("own"));
     let ask = Ask::new(0..3, vec![0, 1]).width(300.0).values(Values::Fit);
@@ -1630,7 +1619,8 @@ fn swd_whole(width: f64) -> String {
     );
     let ask = Ask::new(0..rec.length(), channels(&rec, &["SWCLK", "SWDIO"]))
         .width(width)
-        .decoders(registry());
+        .decoders(registry())
+        .unfold(Unfold::All);
     svg(&rec, &ask)
 }
 
@@ -1660,69 +1650,35 @@ fn a_box_shows_the_fullest_label_its_room_holds_and_none_where_none_fits() {
     );
 }
 
-#[test]
-fn an_item_overlapping_one_on_its_rows_first_lane_takes_the_next() {
-    let out = case_doc("jtag-dap-decoded");
-    let doc = roxmltree::Document::parse(&out).unwrap();
-    let y = |label: &str| {
-        texts_at(&doc)
-            .into_iter()
-            .find(|(t, _)| t == label)
-            .unwrap_or_else(|| panic!("no {label}"))
-            .1
-    };
-    // JTAG-DP's read of DP 0x0C overlaps the read of AP 0x0C before it: a lane, 24 px, lower, at
-    // 2 device px a px. ADIv5's RDBUFF read overlaps AP read IDR in the same way.
-    assert_eq!(y("Read DP 0x0C: OK") - y("Read AP 0x0C: OK"), 48.0);
-    assert_eq!(y("DP read RDBUFF") - y("AP read IDR"), 48.0);
-}
-
-/// The brackets beside the plot, each down the lanes of a row: the y and height of the rule that
-/// joins its two ends, in device px.
-fn row_brackets(doc: &roxmltree::Document) -> Vec<(f64, f64)> {
-    let left = plot_edges(doc).0;
-    (doc.descendants())
-        .filter(|n| n.has_tag_name("rect") && n.attribute("class") == Some("f-ink-2"))
-        .filter(|n| attr(*n, "x") < left && attr(*n, "width") == 2.0)
-        .map(|n| (attr(n, "y"), attr(n, "height")))
-        .collect()
-}
-
+/// JTAG-DP's read of DP 0x0C overlaps the read of AP 0x0C before it, and ADIv5's RDBUFF read AP read
+/// IDR: each pair shares its row, 20 px to an item. Where none overlap, the row that stands for a
+/// decoder is 32 px and one of its others 24.
 #[test]
 fn a_decoded_row_is_as_tall_as_what_it_holds() {
-    let drawn = |window: Range<i64>| {
+    // How far each name lies under the one before it, in CSS px, each in its row's middle.
+    let steps = |window: Range<i64>| {
         let sidecar = std::fs::read_to_string(root().join(JTAG_DECODED)).unwrap();
         let rec = open_with("testdata/decoders/jtag-dap.tickwave", &sidecar);
         let ask = Ask::new(window, channels(&rec, &["TCK"]))
-            .width(960.0)
-            .decoders(registry());
-        svg(&rec, &ask)
-    };
-    // How far each name lies under the one before it, in CSS px, each on its row's first lane's
-    // middle, and the axis under the last; and the brackets.
-    let steps = |out: &str| {
-        let doc = roxmltree::Document::parse(out).unwrap();
+            .decoders(registry())
+            .unfold(Unfold::All);
+        let out = svg(&rec, &ask);
+        let doc = roxmltree::Document::parse(&out).unwrap();
         let names = [
-            "states", "TAPs", "bits", "JTAG-DP", "errors", "ADIv5", "MEM-AP",
+            "JTAG", "states", "TAPs", "bits", "JTAG-DP", "errors", "ADIv5", "MEM-AP",
         ];
-        let at = names.map(|n| text_y(&doc, n).unwrap() / 2.0 - 4.0);
-        let mut steps: Vec<f64> = at.windows(2).map(|w| w[1] - w[0]).collect();
-        steps.push(axis_y(&doc) / 2.0 - 2.5 - at[6]);
-        (steps, row_brackets(&doc).len())
+        let at = names.map(|n| text_y(&doc, n).unwrap() / 2.0);
+        at.windows(2).map(|w| w[1] - w[0]).collect::<Vec<f64>>()
     };
-    // The whole of it: each lane 24 px, JTAG-DP's and ADIv5's rows two of them, each bracketed,
-    // and the parts row, whose cells are too narrow to show, and JTAG-DP's errors, of which there
-    // are none, the 14 px of its name.
-    let whole = drawn(0..641_200);
-    assert_eq!(
-        steps(&whole),
-        (vec![24.0, 19.0, 19.0, 43.0, 19.0, 48.0, 12.0], 2)
-    );
-    // 60 to 160 us: neither has items over one another, so a lane each and no bracket, and MEM-AP
-    // none at all: its name's 14 px.
-    let short = drawn(60_000..160_000);
-    let (steps, brackets) = steps(&short);
-    assert_eq!((&steps[3..], brackets), (&[19.0, 19.0, 19.0, 7.0][..], 0));
+    let whole = [28.0, 24.0, 24.0, 32.0, 32.0, 32.0, 36.0];
+    assert_eq!(steps(0..641_200), whole);
+    let apart = [28.0, 24.0, 24.0, 28.0, 28.0, 28.0, 32.0];
+    assert_eq!(steps(60_000..160_000), apart);
+    let out = case_doc("jtag-dap-decoded");
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let y = |label: &str| text_y(&doc, label).unwrap_or_else(|| panic!("no {label}"));
+    assert_eq!(y("Read DP 0x0C: OK") - y("Read AP 0x0C: OK"), 40.0);
+    assert_eq!(y("DP read RDBUFF") - y("AP read IDR"), 40.0);
 }
 
 #[test]
@@ -1733,9 +1689,9 @@ fn a_window_too_crowded_for_its_items_draws_each_rows_counts_instead() {
             .filter(|n| n.has_tag_name("rect") && n.attribute("fill") == Some("none"))
             .count()
     };
-    // The plot at 299 px is too narrow to draw the transfers apart, at 301 not: the plot's width,
+    // At 282 px the plot is too narrow to draw the transfers apart, at 284 not: the plot's width,
     // not the figure's or its device px, decides.
-    let (crowded, apart) = (swd_whole(299.0), swd_whole(301.0));
+    let (crowded, apart) = (swd_whole(282.0), swd_whole(284.0));
     assert_eq!(outlines(&crowded), 0);
     assert!(outlines(&apart) > 100, "{}", outlines(&apart));
     // Crowded, the counts: ink at the band's opacities.
@@ -1756,7 +1712,7 @@ fn a_box_too_narrow_to_outline_draws_as_a_line() {
         .find(|(t, _)| t == "after ack")
         .unwrap()
         .1;
-    // Its lane: from 32 px above the name's baseline to 16 under it, in device px.
+    // Its row: from 32 px above the name's baseline to 16 under it, in device px.
     let lines = (doc.descendants())
         .filter(|n| n.has_tag_name("path") && n.attribute("class") == Some("s-ink-2"))
         .flat_map(|n| runs(n.attribute("d").unwrap()))
@@ -1787,8 +1743,8 @@ fn a_transfers_parts_show_their_bits_where_every_cell_holds_one() {
 #[test]
 fn a_label_fits_where_its_shaped_width_is_at_most_its_boxs_room() {
     // "Read AP 0x0C: OK, 0x24770011" shaped in Hanken Grotesk at 12 px is 170.892 px wide at 400,
-    // as HarfBuzz shapes it, and 171.420 at 500. The transfer's box less 3 px either side: at 299
-    // px, 171.149 px, which holds it; at 298, 170.170, which holds "Read AP 0x0C: OK" alone.
+    // as HarfBuzz shapes it, and 171.420 at 500. The transfer's box less 3 px either side: at 282
+    // px, 171.149 px, which holds it; at 281, 170.170, which holds "Read AP 0x0C: OK" alone.
     let at = |width: f64| {
         let rec = open_with(
             SWD,
@@ -1796,23 +1752,25 @@ fn a_label_fits_where_its_shaped_width_is_at_most_its_boxs_room() {
         );
         let ask = Ask::new(23_000..70_000, channels(&rec, &["SWCLK", "SWDIO"]))
             .width(width)
-            .decoders(registry());
+            .decoders(registry())
+            .unfold(Unfold::All);
         let out = svg(&rec, &ask);
         let doc = roxmltree::Document::parse(&out).unwrap();
-        // The transfer's box, the first outlined: inset half a px, at 2 device px a px.
-        let rect = (doc.descendants())
-            .find(|n| n.has_tag_name("rect") && n.attribute("class") == Some("s-ink-2"))
-            .unwrap();
-        let room = attr(rect, "width") / 2.0 + 1.0 - 6.0;
+        // The transfer's box, the widest outlined: inset half a px, at 2 device px a px.
+        let widest = (doc.descendants())
+            .filter(|n| n.has_tag_name("rect") && n.attribute("class") == Some("s-ink-2"))
+            .map(|n| attr(n, "width"))
+            .fold(0.0, f64::max);
+        let room = widest / 2.0 + 1.0 - 6.0;
         let label = (texts_at(&doc).into_iter())
             .map(|(t, _)| t)
             .find(|t| t.starts_with("Read AP"));
         (room, label)
     };
-    let (room, label) = at(299.0);
+    let (room, label) = at(282.0);
     assert!((room - 171.149).abs() < 1e-3, "{room}");
     assert_eq!(label.as_deref(), Some("Read AP 0x0C: OK, 0x24770011"));
-    let (room, label) = at(298.0);
+    let (room, label) = at(281.0);
     assert!((room - 170.170).abs() < 1e-3, "{room}");
     assert_eq!(label.as_deref(), Some("Read AP 0x0C: OK"));
 }
@@ -1821,7 +1779,7 @@ fn a_label_fits_where_its_shaped_width_is_at_most_its_boxs_room() {
 fn a_parts_bits_show_where_every_cell_holds_a_digits_ink_and_a_px() {
     // The fixture's clock is 1 µs, 1,000 ticks a cell. Martian Mono's "0" has 644 units of ink in
     // 1,000, 7.084 px at 11 px, so a cell takes 8.084 px for its bit to show. Over 47,000 ticks a
-    // plot 380 px wide gives cells of 8.085 px, at a figure 498 px wide; at 497, 379 px gives 8.064.
+    // plot 380 px wide gives cells of 8.085 px, at a figure 481 px wide; at 480, 379 px gives 8.064.
     let bits = |width: f64| {
         let rec = open_with(
             SWD,
@@ -1829,7 +1787,8 @@ fn a_parts_bits_show_where_every_cell_holds_a_digits_ink_and_a_px() {
         );
         let ask = Ask::new(23_000..70_000, channels(&rec, &["SWCLK", "SWDIO"]))
             .width(width)
-            .decoders(registry());
+            .decoders(registry())
+            .unfold(Unfold::All);
         let out = svg(&rec, &ask);
         let doc = roxmltree::Document::parse(&out).unwrap();
         let (left, right) = plot_edges(&doc);
@@ -1840,8 +1799,8 @@ fn a_parts_bits_show_where_every_cell_holds_a_digits_ink_and_a_px() {
             .count();
         ((right - left) / 2.0, digits)
     };
-    assert_eq!(bits(498.0), (380.0, 36));
-    assert_eq!(bits(497.0), (379.0, 0));
+    assert_eq!(bits(481.0), (380.0, 36));
+    assert_eq!(bits(480.0), (379.0, 0));
 }
 
 #[test]
@@ -1855,7 +1814,8 @@ fn a_parts_fill_takes_its_drivers_look_as_a_role_paint_does() {
         let ask = Ask::new(23_000..70_000, channels(&rec, &["SWCLK", "SWDIO"]))
             .width(640.0)
             .series(Some("verge".to_owned()))
-            .decoders(registry());
+            .decoders(registry())
+            .unfold(Unfold::All);
         svg(&rec, &ask)
     };
     let out = drawn(&swd);
@@ -1921,13 +1881,13 @@ fn the_lane_of_notes_draws_each_note_in_its_sub_lane_as_a_view_does() {
     let doc = roxmltree::Document::parse(&out).unwrap();
     let texts = texts_at(&doc);
     let at = |label: &str| texts.iter().find(|(t, _)| t == label).map(|(_, y)| *y);
-    // The lane two px under the top, each sub-lane 18 px: a label's baseline 11 px under its
-    // sub-lane's top, at 4 + 18 k + 11 px, at 2 device px a px. By start: the span first, then the
+    // The lane two px under the axis, each sub-lane 18 px: a label's baseline 11 px under its
+    // sub-lane's top, at 26 + 18 k + 11 px, at 2 device px a px. By start: the span first, then the
     // missing alias's point, then, in the same sub-lane clear of it, the transfer the read cites,
     // its own label before the item's.
-    assert_eq!(at("Hand-written"), Some(30.0));
-    assert_eq!(at("Nothing"), Some(66.0));
-    assert_eq!(at("The read: Read DP 0x00: OK, 0x6BA02477"), Some(66.0));
+    assert_eq!(at("Hand-written"), Some(74.0));
+    assert_eq!(at("Nothing"), Some(110.0));
+    assert_eq!(at("The read: Read DP 0x00: OK, 0x6BA02477"), Some(110.0));
     // A span's bracket 14 px down its sub-lane, its ends 3 px under that; a point's tick from 3 px
     // down to the sub-lane's foot, its x on a px's middle.
     let (left, right) = plot_edges(&doc);
@@ -1935,10 +1895,10 @@ fn the_lane_of_notes_draws_each_note_in_its_sub_lane_as_a_view_does() {
     let mid = |x: f64| (x.round() + 0.5) * 2.0;
     let brackets = strokes(&doc, "s-ink-2");
     let span = vec![
-        (mid(x(377.05)), 43.0),
-        (mid(x(377.05)), 37.0),
-        ((x(377.12).round() - 0.5) * 2.0, 37.0),
-        ((x(377.12).round() - 0.5) * 2.0, 43.0),
+        (mid(x(377.05)), 87.0),
+        (mid(x(377.05)), 81.0),
+        ((x(377.12).round() - 0.5) * 2.0, 81.0),
+        ((x(377.12).round() - 0.5) * 2.0, 87.0),
     ];
     assert!(
         brackets
@@ -1949,7 +1909,7 @@ fn the_lane_of_notes_draws_each_note_in_its_sub_lane_as_a_view_does() {
     // The alias whose anchor holds no transfer: its tick dashed 3 px on and 2 off, it and its
     // label in the attention ink.
     let missing = strokes(&doc, "s-attention-ink");
-    let tick = vec![(mid(x(377.06)), 50.0), (mid(x(377.06)), 80.0)];
+    let tick = vec![(mid(x(377.06)), 94.0), (mid(x(377.06)), 124.0)];
     assert_eq!(missing, [(vec![tick], Some("6 4".to_owned()))]);
     let label = (doc.descendants())
         .find(|n| n.text() == Some("Nothing"))
@@ -1964,41 +1924,23 @@ fn text_y(doc: &roxmltree::Document, label: &str) -> Option<f64> {
         .map(|(_, y)| y)
 }
 
+/// The notes about any of the rows, in one lane over them all, and no room for one where there is
+/// none.
 #[test]
-fn notes_lie_over_the_first_row_they_are_about_and_a_row_without_any_has_no_lane() {
-    let drawn = |names: &[&str], more: &str| {
-        overlaid_svg(&format!("{}{more}", overlaid_sidecar()), |rec| {
+fn the_notes_of_the_rows_shown_lie_in_one_lane_over_them() {
+    let at = |names: &[&str], labels: &[&str]| {
+        let out = overlaid_svg(&overlaid_sidecar(), |rec| {
             Ask::new(0..rec.length(), channels(rec, names)).width(480.0)
-        })
+        });
+        let doc = roxmltree::Document::parse(&out).unwrap();
+        (labels.iter()).map(|l| text_y(&doc, l)).collect::<Vec<_>>()
     };
-    let at = |svg: &str, labels: [&str; 3]| {
-        let doc = roxmltree::Document::parse(svg).unwrap();
-        labels.map(|l| text_y(&doc, l))
-    };
-    // The sidecar's one note is on I. Its row under V5's, from 6 px, 72 tall, and 8 px of room:
-    // the lane from 86 px, its label 13 px down and the row 24, at 2 device px a px. A name's
-    // baseline is 4 px under its row's middle.
-    let (name, label) = (|top: f64| (top + 36.0 + 4.0) * 2.0, "The load is on");
-    let two = drawn(&["V5", "I"], "");
-    let want = [
-        Some(name(6.0)),
-        Some((86.0 + 13.0) * 2.0),
-        Some(name(110.0)),
-    ];
-    assert_eq!(at(&two, ["V5", label, "I"]), want);
-    // I first: the lane over it, and none between it and V5.
-    let two = drawn(&["I", "V5"], "");
-    let want = [Some(30.0), Some(name(26.0)), Some(name(26.0 + 72.0 + 8.0))];
-    assert_eq!(at(&two, [label, "I", "V5"]), want);
-    // Not shown, its note isn't, nor any room for one.
-    let one = drawn(&["V5"], "");
-    assert_eq!(at(&one, [label, "I", "V5"]), [None, None, Some(name(6.0))]);
-    // A note on every channel lies over them all, and the one on I still over I.
-    let every = "\n[[annotation]]\nid = \"all\"\nstart = 2000\nend = 9000\nlabel = \"All\"\n";
-    let both = drawn(&["V5", "I"], every);
-    let lane = 26.0 + 72.0 + 8.0;
-    let want = [Some(30.0), Some(name(26.0)), Some((lane + 13.0) * 2.0)];
-    assert_eq!(at(&both, ["All", "V5", label]), want);
+    // The sidecar's one note is on I. A name's baseline is 4.5 px under its row's middle, at 2 device
+    // px a px.
+    let (name, label) = (|top: f64| Some((top + 36.0 + 4.5) * 2.0), "The load is on");
+    let all = at(&["V5", "I"], &[label, "V5", "I"]);
+    assert_eq!(all, [Some(74.0), name(48.0), name(120.0)]);
+    assert_eq!(at(&["V5"], &[label, "V5"]), [None, name(26.0)]);
 }
 
 #[test]
@@ -2020,8 +1962,8 @@ fn a_lane_has_as_many_sub_lanes_as_its_notes_need() {
         let labels = (0..spans.len()).filter(|k| text_y(&doc, &format!("N{k}")).is_some());
         (text_y(&doc, "SWCLK").unwrap(), labels.count())
     };
-    // SWCLK's row starts 8 px and 18 px a sub-lane down, its name's baseline 18 px under that.
-    let row = |sub_lanes: f64| (8.0 + 18.0 * sub_lanes + 18.0) * 2.0;
+    // SWCLK's row starts 30 px and 18 px a sub-lane down, its name's baseline 18.5 px under that.
+    let row = |sub_lanes: f64| (30.0 + 18.0 * sub_lanes + 18.5) * 2.0;
     let apart = [(0, 200_000), (300_000, 500_000), (600_000, 800_000)];
     assert_eq!(swclk(&apart), (row(1.0), 3));
     let two = [(0, 500_000), (100_000, 600_000), (700_000, 900_000)];
@@ -2052,12 +1994,12 @@ fn a_sidecar_whose_only_annotations_alias_decoded_items_takes_the_lane() {
     .decoders(registry());
     let out = svg(&rec, &ask);
     let doc = roxmltree::Document::parse(&out).unwrap();
-    // The alias in the lane's one sub-lane, and the rows under the lane: SWCLK's from 26 px, its
-    // name's baseline 4 px under the row's middle, 14 px down.
+    // The alias in the lane's one sub-lane, and the rows under the lane: SWCLK's from 48 px, its
+    // name's baseline 4.5 px under the row's middle, 14 px down.
     let texts = texts_at(&doc);
     let at = |label: &str| texts.iter().find(|(t, _)| t == label).map(|(_, y)| *y);
-    assert_eq!(at("The read: Read DP 0x00: OK, 0x6BA02477"), Some(30.0));
-    assert_eq!(at("SWCLK"), Some((26.0 + 14.0 + 4.0) * 2.0));
+    assert_eq!(at("The read: Read DP 0x00: OK, 0x6BA02477"), Some(74.0));
+    assert_eq!(at("SWCLK"), Some((48.0 + 14.0 + 4.5) * 2.0));
 }
 
 /// middle-gap decoded as a clock on A, and `more` after its `[[decode]]` table.
@@ -2090,10 +2032,10 @@ fn washes(out: &str) -> Vec<(f64, f64, f64, f64)> {
 }
 
 #[test]
-fn lost_input_a_citation_keeps_is_washed_across_its_decodes_track() {
+fn lost_input_a_citation_keeps_is_washed_across_its_decoders_row() {
     // middle-gap's A, a 10 µs clock from 400 µs, isn't known from 600 to 700 µs, and the clock
     // decoder declares that stretch lost. Decoded to the end, the decode keeps a stretch only
-    // where it keeps items: alone, its track draws no wash, only A's row does.
+    // where it keeps items: alone, its row draws no wash, only A's does.
     let draw = |rec: &Arc<Recording>| {
         let ask = Ask::new(0..rec.length(), channels(rec, &["A", "B"]))
             .width(640.0)
@@ -2110,20 +2052,18 @@ fn lost_input_a_citation_keeps_is_washed_across_its_decodes_track() {
     let doc = roxmltree::Document::parse(&out).unwrap();
     let (left, right) = plot_edges(&doc);
     let w = right - left;
-    // A's row's wash and the track's, each from 0.6 to 0.7 of the plot. The track: under the lane
-    // of the note, A's and B's rows (26 to 82) and 4 px, from 86 px, its sessions' lane 24 px, and
-    // its examples' and the parts row, with nothing in them, 14 px each; at 2 device px a px.
-    // Written to a thousandth of a device px.
+    // A's row's wash and the decoder's, each from 0.6 to 0.7 of the plot: right under A's, from 76
+    // px, 32 px tall, at 2 device px a px. Written to a thousandth of a device px.
     let near = |(a, b, c, d): (f64, f64, f64, f64), (e, f, g, h): (f64, f64, f64, f64)| {
         [a - e, b - f, c - g, d - h].iter().all(|x| x.abs() < 1e-3)
     };
-    let want = (left + 0.6 * w, 172.0, 0.1 * w, 104.0);
+    let want = (left + 0.6 * w, 152.0, 0.1 * w, 64.0);
     let all = washes(&out);
     assert_eq!(all.len(), 2, "{all:?}");
     assert!(all.iter().any(|&t| near(t, want)), "{all:?}, want {want:?}");
 }
 
-/// A table its registry can't bind draws no track, and the rest of the render is as it is without
+/// A table its registry can't bind draws no row, and the rest of the render is as it is without
 /// the table; the decode names it, for the caller to say.
 #[test]
 fn a_table_its_registry_cant_bind_is_left_out_of_the_render() {
@@ -2240,8 +2180,8 @@ fn an_analog_line_leaves_a_gap_at_a_nan_sample_and_a_sample_between_two_draws_al
 #[test]
 fn fitted_values_take_what_the_line_draws_over_the_window() {
     // k volts at tick 10 k. Over 95 µs to 125 µs the line runs from 9.5 V, where it crosses 95,
-    // to 12.5 V, where it crosses 125: the row's values, over 120 device px up from 144. The
-    // samples drawn, 90 to 130, one either side, sit 40 px a volt apart from 9.5 V's 144.
+    // to 12.5 V, where it crosses 125: the row's values, over 120 device px up from 184. The
+    // samples drawn, 90 to 130, one either side, sit 40 px a volt apart from 9.5 V's 184.
     let values: Vec<f32> = (0..20).map(|k| k as f32).collect();
     let rec = analog_f32(&values, 10);
     let out = svg(
@@ -2249,5 +2189,169 @@ fn fitted_values_take_what_the_line_draws_over_the_window() {
         &Ask::new(95..125, vec![0]).width(400.0).values(Values::Fit),
     );
     let doc = roxmltree::Document::parse(&out).unwrap();
-    assert_eq!(drawn_ys(&doc, "s-trace"), [164.0, 124.0, 84.0, 44.0, 4.0]);
+    assert_eq!(drawn_ys(&doc, "s-trace"), [204.0, 164.0, 124.0, 84.0, 44.0]);
+}
+
+/// Each row's name with what stands beside it, from the top, as a figure of `rec` that `ask` makes
+/// writes them: those left of the plot but for an analog row's marks.
+fn rows(rec: &Arc<Recording>, ask: &Ask) -> Vec<String> {
+    let out = svg(rec, ask);
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let left = plot_edges(&doc).0;
+    let mut rows: Vec<(f64, String)> = vec![];
+    for n in (doc.descendants()).filter(|n| n.has_tag_name("text") && attr(*n, "x") < left) {
+        let (y, words) = (attr(n, "y"), n.text().unwrap());
+        match rows.iter_mut().find(|(at, _)| *at == y) {
+            Some((_, row)) => row.extend([" ", words]),
+            None => rows.push((y, words.to_owned())),
+        }
+    }
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+/// A decoder has one row, at the place of its first wire and under its wires, which stand in its
+/// ports' order; those stacked on it follow, each saying what it reads. A wire not asked for is beside
+/// its decoder's name where none of them is, and every row shows where the ask unfolds it.
+#[test]
+fn decoders_have_their_rows_among_the_channels() {
+    let text = std::fs::read_to_string(root().join(JTAG_DECODED)).unwrap();
+    let rec = open_with("testdata/decoders/jtag-dap.tickwave", &text);
+    let ask =
+        |names: &[&str]| Ask::new(0..rec.length(), channels(&rec, names)).decoders(registry());
+    let stacked = [
+        "JTAG",
+        "JTAG-DP on JTAG",
+        "ADIv5 on JTAG-DP",
+        "MEM-AP on ADIv5",
+    ];
+    let all = ask(&["TDO", "TDI", "TMS", "TCK"]);
+    let wires = ["TCK", "TMS", "TDI", "TDO"];
+    assert_eq!(rows(&rec, &all), [&wires[..], &stacked].concat());
+    assert_eq!(
+        rows(&rec, &ask(&["TMS"])),
+        [&["TMS"][..], &stacked].concat()
+    );
+    let none = [&["JTAG TCK TMS TDI TDO"][..], &stacked[1..]].concat();
+    assert_eq!(rows(&rec, &ask(&[])), none);
+    let one = ask(&["TCK"]).unfold(Unfold::Only(vec!["dp".into()]));
+    let unfolded = [&["TCK"][..], &stacked[..2], &["errors"], &stacked[2..]].concat();
+    assert_eq!(rows(&rec, &one), unfolded);
+
+    // A channel no decoder reads keeps its place before or after the decoder's.
+    let rec = clock_over_the_gap("");
+    let ask =
+        |names: &[&str]| Ask::new(0..rec.length(), channels(&rec, names)).decoders(registry());
+    assert_eq!(rows(&rec, &ask(&["A", "B"])), ["A", "Clock", "B"]);
+    assert_eq!(rows(&rec, &ask(&["B", "A"])), ["B", "A", "Clock"]);
+}
+
+/// The figure of a decoded item has the row it is in, its bits and the wires it was read from, by its
+/// citation or by an alias of it.
+#[test]
+fn a_decoded_items_figure_leaves_out_the_other_decoders_on_its_wires() {
+    let text = std::fs::read_to_string(root().join(JTAG_DECODED)).unwrap();
+    let alias = "\n[[annotation]]\nid = \"scan\"\nref = \"jtag/dr-scan/75500\"\n";
+    let rec = open_with("testdata/decoders/jtag-dap.tickwave", &(text + alias));
+    for id in ["jtag/dr-scan/75500", "scan"] {
+        let ask = Ask::new(
+            60_000..160_000,
+            channels(&rec, &["TCK", "TMS", "TDI", "TDO"]),
+        )
+        .decoders(registry())
+        .annotation(id, 75_000, Some(108_500));
+        let shown = rows(&rec, &ask);
+        assert_eq!(shown, ["TCK", "TMS", "TDI", "TDO", "JTAG", "bits"], "{id}");
+    }
+}
+
+/// Each rect of what went wrong, in the fault's colour: its x and its size, in CSS px.
+fn faults(out: &str) -> Vec<(f64, f64, f64)> {
+    let doc = roxmltree::Document::parse(out).unwrap();
+    (doc.descendants())
+        .filter(|n| n.attribute("class") == Some("f-fault-fill"))
+        .map(|n| {
+            let css = |a: &str| attr(n, a) / 2.0;
+            (css("x"), css("width"), css("height"))
+        })
+        .collect()
+}
+
+/// One transfer of the SWD fixture is answered with a FAULT. Its box has a foot in the fault's colour
+/// and its words are in the fault's ink; where the transfers are only counted, the row's foot is marked
+/// where it starts. An error the recording says its reader expects is neither.
+#[test]
+fn what_went_wrong_is_marked_and_what_is_expected_isnt() {
+    let text = std::fs::read_to_string(root().join(SWD_DECODED)).unwrap();
+    let drawn = |sidecar: &str, window: Range<i64>, width: f64| {
+        let rec = open_with(SWD, sidecar);
+        let ask = Ask::new(window, channels(&rec, &["SWCLK", "SWDIO"])).width(width);
+        svg(&rec, &ask.decoders(registry()))
+    };
+    let near = 225_000..245_000;
+    let out = drawn(&text, near.clone(), 640.0);
+    let [(_, width, height)] = faults(&out)[..] else {
+        panic!("{:?}", faults(&out));
+    };
+    assert!(width > 100.0 && height == 3.0, "{width} by {height}");
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let says: Vec<String> = texts(&doc, "f-fault-ink t400")
+        .into_iter()
+        .map(|t| t.0)
+        .collect();
+    assert_eq!(says, ["Write AP 0x04: FAULT: FAULT to a write AP 0x04"]);
+    let crowded = faults(&drawn(&text, 0..1_040_010, 200.0));
+    assert_eq!(crowded.len(), 1, "{crowded:?}");
+    assert_eq!((crowded[0].1, crowded[0].2), (3.0, 3.0));
+
+    let view = "\n[view]\nexpected = [\"FAULT to a write AP 0x04\"]\n";
+    let expected = text.replacen("annotations/1.1", "annotations/1.4", 1) + view;
+    assert_eq!(faults(&drawn(&expected, near, 640.0)), []);
+    assert_eq!(faults(&drawn(&expected, 0..1_040_010, 200.0)), []);
+}
+
+/// Two cursors: a line at each, a flag with its time over the axis, and the length between them. The
+/// axis leaves out a label that a line would run through, and a cursor outside the window isn't drawn.
+#[test]
+fn cursors_say_their_times_and_how_long_it_is_between_them() {
+    let rec = open(SWD);
+    let ask = Ask::new(0..100_000, channels(&rec, &["SWCLK"])).width(640.0);
+    let read = |ask: &Ask| {
+        let out = svg(&rec, ask);
+        let doc = roxmltree::Document::parse(&out).unwrap();
+        let (left, right) = plot_edges(&doc);
+        let lines: Vec<f64> = strokes(&doc, "s-ink")
+            .iter()
+            .flat_map(|(runs, _)| runs.iter().map(|r| r[0].0))
+            .map(|x| ((x - left) / (right - left) * 1000.0).round() / 10.0)
+            .collect();
+        let says = |class: &str| -> Vec<String> {
+            let texts = texts(&doc, class).into_iter();
+            texts.map(|t| t.0.replace('\u{a0}', " ")).collect()
+        };
+        let axis = says("f-ink-2 t400");
+        (lines, says("f-surface f500"), says("f-ink f500"), axis)
+    };
+    let (lines, flags, length, axis) = read(&ask.clone().cursors(20_000, Some(65_000)));
+    assert_eq!(lines, [20.0, 65.1]);
+    assert_eq!(flags, ["A 20.000 µs", "B 65.000 µs"]);
+    assert_eq!(length, ["45.000 µs"]);
+    assert!(
+        axis.contains(&"30 µs".into()) && !axis.contains(&"20 µs".into()),
+        "{axis:?}"
+    );
+    let (lines, flags, length, _) = read(&ask.clone().cursors(20_000, Some(100_001)));
+    assert_eq!(
+        (lines.len(), &flags[..], length.len()),
+        (1, &["A 20.000 µs".to_owned()][..], 0)
+    );
+    // B before A.
+    let (_, flags, length, _) = read(&ask.cursors(65_000, Some(20_000)));
+    assert_eq!(
+        (flags, length),
+        (
+            vec!["B 20.000 µs".into(), "A 65.000 µs".into()],
+            vec!["45.000 µs".into()]
+        )
+    );
 }

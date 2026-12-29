@@ -39,6 +39,7 @@ the `at` of each entry in `first_edges`.
 | number | a value in the channel's unit, a rate, or a share, where 1 is all of it |
 | tick | a place in the recording, always a whole number |
 | length | how long something lasts, in ticks: a whole number, or a fraction |
+| reading | what a channel has at one time: a digital one its level, `true` for high, an analog one its value in its unit |
 | span | `[from, to]`, two ticks. They go into `--window` as `from..to` |
 | pair | an object with two keys: `recording` for the first recording you gave, and `against` for the other. Only `look --against` has these |
 | or null | the key is always there, and its value may be `null` |
@@ -674,8 +675,8 @@ The rows, in the order of their ticks. Those at one tick are in the order you na
 | `level` | boolean or null | the level from there on, `true` for high. It's `null` where the channel stops being known |
 | `since` | length or null | how long after the channel's last edge this is, whichever way that one went and even if it's before the window. It's `null` if there's no edge before, or if there's a gap in between |
 | `edge` | `false` or missing | only there on a row that isn't an edge |
-| `level_of` | object or missing | the levels just before `tick`. It's only there with `--level-of` |
-| `level_of.<name>` | boolean or null | the level of the channel of that name, or `null` where it isn't known |
+| `level_of` | object or missing | the levels and values just before `tick`. It's only there with `--level-of` |
+| `level_of.<name>` | reading or null | what the channel of that name has just before `tick`: for an analog one, its last sample before it. It's `null` where the channel isn't known |
 
 The last line has one key, `closing`. Its value is an object with these:
 
@@ -685,7 +686,7 @@ The last line has one key, `closing`. Its value is an object with these:
 | `of` | integer | how many there are, with those that aren't edges. It's more than `rows` only if `--limit` left some out |
 | `channels` | list of objects | the channels you asked for, then those that only `--level-of` names |
 | `channels[].name` | string | its name |
-| `channels[].starts` | boolean or null | the level at the start of the span, before an edge that lies right there. It's `null` if the channel isn't known there |
+| `channels[].starts` | reading or null | what it has at the start of the span, before an edge that lies right there. It's `null` if the channel isn't known there |
 | `channels[].edges` | integer or missing | how many edges it has of those you asked for: for `A:rise`, only the rises. `--limit` doesn't change it. A channel that only `--level-of` names doesn't have the key |
 | `channels[].known` | span or null | where it was recorded, from its first place to its last in the span, or `null` if it wasn't |
 | `channels[].unknown` | [gaps](#gaps) | where it wasn't recorded |
@@ -697,7 +698,7 @@ tickwave measure testdata/look/relay.tickwave LOG --after RELAY:edge --json
 ```
 
 ```json
-{"format":"tickwave-answer/1","tickwave":"0.3.0","command":"measure","recording":{"name":"relay.tickwave","content_id":"blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6","ticks_per_second":[1000000000,1],"length":142894399},"asked":{"channel":"LOG","edge":"edge","after":{"channel":"RELAY","edge":"edge"},"between":null,"span":[0,142894399]}}
+{"format":"tickwave-answer/1","tickwave":"0.3.0","command":"measure","recording":{"name":"relay.tickwave","content_id":"blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6","ticks_per_second":[1000000000,1],"length":142894399},"asked":{"channel":"LOG","edge":"edge","after":{"channel":"RELAY","edge":"edge"},"between":null,"level_of":null,"span":[0,142894399]}}
 {"count":8,"least":700,"p5":700,"median":700,"p95":700,"most":700,"mean":700,"mixed":false,"exact":true,"lengths":[{"count":8,"least":700,"most":700,"median":700,"total":5600,"first":10714461}]}
 {"closing":{"rows":1,"of":1,"left_out":{"no_partner":6567,"not_followed":0,"cut_off":1},"two_sources":false,"channels":[{"name":"LOG","edge":"edge","edges":6576,"known":[0,142894399],"unknown":{"count":0,"ticks":0,"samples":0,"first":[]}},{"name":"RELAY","edge":"edge","edges":8,"known":[0,142894399],"unknown":{"count":0,"ticks":0,"samples":0,"first":[]}}]}}
 ```
@@ -715,12 +716,16 @@ The first line, after [what every answer has](#what-every-answer-has):
 | `asked.between.low` | number | the lower one |
 | `asked.between.high` | number | the higher one |
 | `asked.between.unit` | string | the channel's unit, which both are in |
+| `asked.level_of` | string or null | the channel you gave with `--level-of`, or `null` without it |
 
-There's one row, or four with `--between`, which come in the order of the values of `goes`:
+There's one row, or four with `--between`, which come in the order of the values of `goes`. With
+`--level-of` there's one for low and one for high, and then one for those where the level isn't known, if
+there are any:
 
 | Key | Type | What it says |
 | --- | --- | --- |
 | `goes` | `"rise"`, `"fall"`, `"low_and_back"` or `"high_and_back"`, or missing | which way the channel goes. The last two are those that left one value and came back without reaching the other. It's only there with `--between` |
+| `level` | boolean, null or missing | the level of the `--level-of` channel where each of them begins, just before the edge it's timed from: `true` for high, `null` where it isn't known. It's only there with `--level-of` |
 | `count` | integer | how many times it was measured. It can be 0 |
 | `least` | length or null | the shortest. This and the five after it are `null` if `count` is 0 |
 | `p5` | length or null | nine tenths of them or more lie from here to `p95`. A twentieth is left out at each end |
@@ -746,10 +751,11 @@ The last line has one key, `closing`. Its value is an object with these:
 | `left_out.not_followed` | integer or missing | edges of the `--after` channel that have another of them before the next of the channel's. It's only there with `--after` |
 | `left_out.cut_off` | integer | edges whose partner may lie in a gap, or, with `--after`, outside the span. With `--between`, those with a gap on the way |
 | `two_sources` | boolean | `true` if two instruments recorded the channels and a merge lined them up. The lengths are then only as good as that, and always whole ticks but for `mean` |
-| `channels` | list of objects | the channel you asked for, then the one you gave with `--after` |
+| `channels` | list of objects | the channel you asked for, then the one you gave with `--after`, then the one with `--level-of` |
 | `channels[].name` | string | its name |
-| `channels[].edge` | `"rise"`, `"fall"` or `"edge"`, or missing | which of its edges were measured. It's missing with `--between` |
-| `channels[].edges` | integer or missing | how many of those it has in the span. It's missing with `--between` |
+| `channels[].edge` | `"rise"`, `"fall"` or `"edge"`, or missing | which of its edges were measured. It's missing with `--between`, and for the `--level-of` channel |
+| `channels[].edges` | integer or missing | how many of those it has in the span. It's missing where `edge` is |
+| `channels[].starts` | boolean, null or missing | the level at the start of the span, `true` for high, or `null` if it isn't known there. It's only there for the `--level-of` channel |
 | `channels[].samples` | integer or missing | how many samples start in the span. This and the three after it are only there with `--between` |
 | `channels[].every` | length or missing | how long it is from one sample to the next |
 | `channels[].least` | number, null or missing | the lowest value, or `null` if there are no samples |

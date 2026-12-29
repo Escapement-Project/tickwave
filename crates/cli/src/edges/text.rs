@@ -5,12 +5,14 @@ use std::io::Write;
 use anyhow::{Context, Result};
 use escapement_tickwave_format::model::Ratio;
 
-use super::{Asked, Closing, Form, Question, Row};
+use super::{Asked, Closing, Form, Has, Question, Row};
 use crate::question::{NAMED, WRITING, Which, over, unrecorded};
-use crate::words::{Clock, all_of, count, many, shown};
+use crate::words::{Clock, Values, all_of, count, many, shown};
 
 /// Room for a length of time: four figures, a point, and a unit.
 const LONG: usize = 8;
+/// And for a value: a sign, seven figures, a point and a unit.
+const VALUE: usize = 12;
 
 pub struct Text<W> {
     out: W,
@@ -19,10 +21,12 @@ pub struct Text<W> {
     widths: [usize; 3],
     /// Which edges each channel was asked for.
     edges: Vec<Which>,
+    /// How each channel beside the rows writes its values, by its name; None for a digital one.
+    values: Vec<(String, Option<Values>)>,
 }
 
 impl<W: Write> Text<W> {
-    pub fn new(out: W, question: &Question) -> Self {
+    pub fn new(out: W, question: &Question, values: Vec<(String, Option<Values>)>) -> Self {
         let clock = question.recording.clock();
         let widest = |of: &dyn Fn(i64) -> String| {
             let wide = question.asked.span.map(|tick| of(tick).chars().count());
@@ -38,7 +42,29 @@ impl<W: Write> Text<W> {
             ],
             edges: question.asked.edges.clone(),
             clock,
+            values,
             out,
+        }
+    }
+
+    fn values(&self, name: &str) -> Option<&Values> {
+        self.values.iter().find(|v| v.0 == name)?.1.as_ref()
+    }
+
+    /// How wide what stands beside the rows of channel `name` is.
+    fn beside(&self, name: &str) -> usize {
+        let head = shown(name).chars().count() + " before".len();
+        match self.values(name) {
+            Some(_) => head.max(VALUE),
+            None => head,
+        }
+    }
+
+    /// What channel `name` `has`, in words; None where it isn't known.
+    fn says(&self, name: &str, has: Has) -> Option<String> {
+        match has {
+            Has::Level(level) => level.map(|_| says(level).to_owned()),
+            Has::Value(value) => Some(self.values(name)?.say(value?)),
         }
     }
 
@@ -59,7 +85,8 @@ impl<W: Write> Form for Text<W> {
             "# tick", "time", "channel", "to", "after"
         );
         for name in &asked.level_of {
-            head += &format!("  {} before", shown(name));
+            let wide = self.beside(name);
+            head += &format!("  {:<wide$}", format!("{} before", shown(name)));
         }
         self.line(&head)
     }
@@ -75,9 +102,9 @@ impl<W: Write> Form for Text<W> {
             says(row.level),
             since.as_deref().unwrap_or("?")
         );
-        for (name, level) in &row.level_of.0 {
-            let wide = shown(name).chars().count() + " before".len();
-            line += &format!("  {:<wide$}", says(*level));
+        for (name, has) in &row.level_of.0 {
+            let (wide, says) = (self.beside(name), self.says(name, *has));
+            line += &format!("  {:<wide$}", says.as_deref().unwrap_or("?"));
         }
         line += match (row.edge, row.level) {
             (true, _) => "",
@@ -93,11 +120,8 @@ impl<W: Write> Form for Text<W> {
         let edges: Vec<Which> = self.edges.clone();
         let edges = edges.into_iter().map(Some).chain(std::iter::repeat(None));
         for (told, which) in closing.channels.iter().zip(edges) {
-            let starts = match told.starts {
-                Some(true) => "high at the start",
-                Some(false) => "low at the start",
-                None => "not known at the start",
-            };
+            let starts = self.says(&told.name, told.starts);
+            let starts = starts.as_deref().unwrap_or("not known");
             let what = which.unwrap_or(Which::Edge).word();
             let edges = match told.edges {
                 None => String::new(),
@@ -106,7 +130,7 @@ impl<W: Write> Form for Text<W> {
             };
             let unknown = unrecorded(&self.clock, &told.unknown);
             self.line(&format!(
-                "# {}: {starts}{edges}, {unknown}",
+                "# {}: {starts} at the start{edges}, {unknown}",
                 shown(&told.name)
             ))?;
         }
@@ -114,7 +138,7 @@ impl<W: Write> Form for Text<W> {
     }
 }
 
-fn says(level: Option<bool>) -> &'static str {
+pub fn says(level: Option<bool>) -> &'static str {
     match level {
         Some(true) => "high",
         Some(false) => "low",

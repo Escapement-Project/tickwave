@@ -358,6 +358,21 @@ impl Text<'_> {
         }
     }
 
+    /// The length that stands for `c`, and from where to where its lengths are if that isn't within 5 % of
+    /// it or a sample or so.
+    fn long(&self, d: &Digital, c: &Class) -> String {
+        let clock = &self.side.clock;
+        let off = (c.most.0 - c.median.0).max(c.median.0 - c.least.0);
+        let usual = clock.long(c.median.0, d.source_tick);
+        match off <= (0.05 * c.median.0).max(1.5 * d.step.0) {
+            true => usual,
+            false => {
+                let all = clock.between(c.least.0, c.most.0, d.source_tick);
+                format!("{usual} ({all})")
+            }
+        }
+    }
+
     /// The lengths that aren't pauses, the commonest first, and the one that takes the most time where
     /// that is another.
     fn classes(&self, d: &Digital, classes: &[Class]) -> String {
@@ -365,10 +380,7 @@ impl Text<'_> {
         let mut classes: Vec<&Class> = classes.iter().filter(|c| c.least.0 < pause).collect();
         classes.sort_by_key(|c| std::cmp::Reverse(c.count));
         let most = self.side.most();
-        let one = |c: &&Class| {
-            let long = self.side.clock.long(c.median.0, d.source_tick);
-            format!("{long} × {}", count(c.count))
-        };
+        let one = |c: &&Class| format!("{} × {}", self.long(d, c), count(c.count));
         let mut line = classes
             .iter()
             .take(most)
@@ -401,7 +413,7 @@ impl Text<'_> {
     }
 
     fn bursts(&mut self, d: &Digital, b: &Bursts) {
-        let long = |c: &Class| self.side.clock.long(c.median.0, d.source_tick);
+        let long = |c: &Class| self.long(d, c);
         let commonest = |k: &Burst| {
             let most = k.lengths.iter().max_by_key(|c| c.count)?;
             let all: u64 = k.lengths.iter().map(|c| c.count).sum();

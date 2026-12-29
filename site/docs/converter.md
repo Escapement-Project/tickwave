@@ -593,8 +593,9 @@ Next
 This capture was made for the example. A relay's edges put short spikes on a serial line. If you'd like
 to try the commands on it, it's `testdata/look/relay.tickwave` in tickwave's repository.
 
-- **Each channel** comes first. `8.681 us × 3,888` is 3,888 pulses of that length. An analog channel
-  has the levels it keeps to and its bursts.
+- **Each channel** comes first. `8.681 us × 3,888` is 3,888 pulses of that length, each
+  within 5% of it. If they aren't, it also says from where to where they lie, as in `1.485 ms (698.8 us
+  to 2.298 ms) × 2,598`. An analog channel has the levels it keeps to and its bursts.
 - **Which follows which** names a channel whose edges come right after another's, as data does after
   its clock. Nothing does here.
 - **Unlike the rest** has the pulses and bursts that don't fit in with the others, and the channels
@@ -702,7 +703,7 @@ known again. No time is given across that.
 | Option | What it does |
 |---|---|
 | `LOG:fall`, `LOG:rise` | only those edges of the channel. `after` still counts from the edge before, whichever way that went |
-| `--level-of FAN` | adds what another channel's level was just before each edge, such as a data line at each edge of its clock |
+| `--level-of FAN` | adds what another channel's level was just before each edge, such as a data line at each edge of its clock. For an analog channel it's the value, such as the supply's as a motor starts |
 | `--limit all` | lists every row. Without it you get the first 40, and how many there are |
 | `--json` | writes [one object a line](../../ANSWERS.md#what-edges-writes) for a script, every row of them. The last holds `closing`, and an answer without it was cut off. Where samples were lost, there are rows that aren't edges |
 
@@ -745,6 +746,7 @@ one of its own before them, not one of the relay's, so they're left out and coun
 | `CLK` | the clock's periods, from each rise to the next. `CLK:fall` goes from fall to fall |
 | `CLK:fall --after CLK:rise` | how long each high pulse is |
 | `DATA --after CLK:rise` | how long after a rise of the clock the data changes |
+| `DONE --after START:rise --level-of BUSY` | the same with `BUSY` low and with it high, each in a row of its own. The level is the one just before each is timed from |
 | `VDD --between 0.5V..2.8V` | how long an analog channel takes from one value to the other, both ways. One that turns back on the way is counted apart, with how far it got |
 
 - **`nine tenths`** is from where to where nine tenths of them lie, without the shortest and the
@@ -878,6 +880,7 @@ What you get depends on what you ask for:
 |---|---|
 | none | how many of each kind of item it found |
 | `--list` | a line for each item, with its time, its kind and its label. A UART gives its text, and a bus its transfers with their bytes |
+| `--list --gaps` | the same, with how long the bus was idle before each line, such as `+23.960 µs`. A line that starts before those above it have ended has `-` |
 | `--json` | [a line of JSON](../../DECODING.md#from-the-command-line) for each item, with its fields and its citation |
 | `--kinds dp-read,dp-write` | only those kinds, by the names the counts have. `'mem-ap/*'` is every kind of one decoder |
 | `--from 377ms --to 378ms` | only what's in that stretch |

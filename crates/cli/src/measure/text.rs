@@ -3,6 +3,7 @@
 use escapement_tickwave_format::model::Ratio;
 
 use super::{Answer, Goes, Has, LeftOut, Row, Told};
+use crate::edges::says;
 use crate::question::{Class, Ticks, over, unrecorded};
 use crate::words::{Clock, Values, count, many, shown};
 
@@ -68,6 +69,13 @@ fn goes(way: Goes) -> &'static str {
     }
 }
 
+impl Row {
+    /// What tells it from the others, where there are any: the way it goes, or a channel's level.
+    fn told_by(&self) -> Option<&'static str> {
+        self.goes.map(goes).or(self.level.map(says))
+    }
+}
+
 impl Text<'_> {
     fn long(&self, ticks: Ticks) -> String {
         self.clock.long(ticks.0, self.answer.step)
@@ -112,11 +120,9 @@ impl Text<'_> {
     }
 
     fn figures(&self) -> Vec<String> {
-        let ways = self.answer.rows[0].goes.is_some();
+        let by = self.told_by();
         let mut names = vec!["count", "least", "nine tenths", "median", "most", "mean"];
-        if ways {
-            names.insert(0, "goes");
-        }
+        names.splice(0..0, by.as_deref());
         let mut rows = Vec::new();
         for row in &self.answer.rows {
             let long = |t: Option<Ticks>| t.map_or("-".into(), |t| self.long(t));
@@ -130,12 +136,17 @@ impl Text<'_> {
                 row.mean
                     .map_or("-".into(), |mean| self.mean(mean, row.count)),
             ];
-            if let Some(way) = row.goes {
-                cells.insert(0, goes(way).into());
-            }
+            cells.splice(0..0, row.told_by().map(str::to_owned));
             rows.push(cells);
         }
-        table(&names, &rows, &[usize::from(ways)])
+        table(&names, &rows, &[usize::from(by.is_some())])
+    }
+
+    /// The head over what tells the rows apart.
+    fn told_by(&self) -> Option<String> {
+        let row = &self.answer.rows[0];
+        let level_of = self.answer.question.asked.level_of.as_deref();
+        (row.goes.map(|_| "goes".to_owned())).or(level_of.map(shown))
     }
 
     /// Periods come one after another, so their sum is right to a tick or two where nothing was cut off,
@@ -159,9 +170,10 @@ impl Text<'_> {
     fn warnings(&self) -> Vec<String> {
         let mut said = Vec::new();
         for row in &self.answer.rows {
-            let these = match row.goes {
-                Some(way) => goes(way),
-                None => "these",
+            let these = match (row.goes, self.told_by(), row.told_by()) {
+                (Some(way), ..) => goes(way).to_owned(),
+                (None, Some(channel), Some(level)) => format!("those with {channel} {level}"),
+                _ => "these".to_owned(),
             };
             if let (true, Some(p5), Some(p95)) = (row.mixed, row.p5, row.p95) {
                 said.push(format!(
@@ -194,11 +206,9 @@ impl Text<'_> {
         if rows.iter().all(|r| r.lengths.len() < 2 && !r.mixed) {
             return Vec::new();
         }
-        let ways = rows[0].goes.is_some();
+        let by = self.told_by();
         let mut names = vec!["count", "length", "first tick", "time"];
-        if ways {
-            names.insert(0, "goes");
-        }
+        names.splice(0..0, by.as_deref());
         let all: Vec<(&Row, &Class)> = rows
             .iter()
             .flat_map(|r| r.lengths.iter().map(move |c| (r, c)))
@@ -212,9 +222,7 @@ impl Text<'_> {
                 class.first.to_string(),
                 self.clock.column(class.first),
             ];
-            if let Some(way) = row.goes {
-                cells.insert(0, goes(way).into());
-            }
+            cells.splice(0..0, row.told_by().map(str::to_owned));
             lines.push(cells);
         }
         let cut = (kept.len() < all.len()).then(|| {
@@ -225,7 +233,7 @@ impl Text<'_> {
                 count(all.len() as u64)
             )
         });
-        let count = usize::from(ways);
+        let count = usize::from(by.is_some());
         let mut lines = table(&names, &lines, &[count, count + 2, count + 3]);
         lines.extend(cut);
         lines
@@ -298,7 +306,7 @@ impl Text<'_> {
     fn sampled(&self, value: f64) -> String {
         match &self.answer.closing.channels[0].has {
             Has::Samples { values, .. } => values.say(value),
-            Has::Edges { .. } => self.value(value),
+            Has::Edges { .. } | Has::Level { .. } => self.value(value),
         }
     }
 
@@ -306,6 +314,8 @@ impl Text<'_> {
         let has = match &told.has {
             Has::Edges { edge, edges: 0 } => format!("no {}s", edge.word()),
             Has::Edges { edge, edges } => many(*edges, edge.word()),
+            Has::Level { starts: None } => "not known at the start".to_owned(),
+            Has::Level { starts } => format!("{} at the start", says(*starts)),
             Has::Samples {
                 samples,
                 every,

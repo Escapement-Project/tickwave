@@ -3,6 +3,7 @@
 //! lengths. All of the answer is known before any of it is written, as JSON or by `text`.
 
 mod between;
+mod level;
 mod text;
 
 use std::io::{self, Write};
@@ -27,6 +28,7 @@ use crate::window::within;
 use crate::words::{Values, json, shown};
 
 pub use between::{Between, parse as parse_between};
+use level::Apart;
 
 type Question = question::Question<Asked>;
 
@@ -37,6 +39,7 @@ struct Asked {
     edge: Option<Which>,
     after: Option<After>,
     between: Option<Levels>,
+    level_of: Option<String>,
     span: Span,
     /// The window that was given, where it goes past the recording.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -62,6 +65,9 @@ struct Row {
     /// Which way an analog channel goes.
     #[serde(skip_serializing_if = "Option::is_none")]
     goes: Option<Goes>,
+    /// With `level_of`, what that channel has where each of them begins.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    level: Option<Option<bool>>,
     count: u64,
     least: Option<Ticks>,
     p5: Option<Ticks>,
@@ -132,6 +138,8 @@ struct Told {
 enum Has {
     /// How many edges it has of those that were measured.
     Edges { edge: Which, edges: u64 },
+    /// The level at the start of one that only tells the others apart.
+    Level { starts: Option<bool> },
     Samples {
         samples: u64,
         /// How long from one to the next.
@@ -177,7 +185,8 @@ pub fn run(asked: &MeasureArgs) -> Result<()> {
 /// What to measure, by the channels' indices.
 enum What {
     /// From each edge of the first kind to the next of the second. For periods the two are the same.
-    Edges([(usize, Which); 2]),
+    /// Told apart by the level of another channel, where there is one.
+    Edges([(usize, Which); 2], Option<usize>),
     /// From one value to another, and back.
     Values(usize, [f64; 2]),
 }
@@ -194,9 +203,14 @@ impl What {
                 Err(e) => Err(refused(of, &why(&e))),
             };
         }
+        let level_of = asked.level_of.as_deref();
+        let level_of = level_of
+            .map(|name| digital(of, of.channel(name)?))
+            .transpose()?;
         let Some(after) = &asked.after else {
             let (c, which) = picked(of, &asked.channel, Which::Rise)?;
-            return Ok(Self::Edges([(c, which.unwrap_or(Which::Rise)); 2]));
+            let ends = [(c, which.unwrap_or(Which::Rise)); 2];
+            return Ok(Self::Edges(ends, level_of));
         };
         let (c, which) = picked(of, &asked.channel, Which::Edge)?;
         let first = match picked(of, after, Which::Edge)? {
@@ -210,14 +224,17 @@ impl What {
                 return Err(refused(of, &why));
             }
         };
-        Ok(Self::Edges([first, (c, which.unwrap_or(Which::Edge))]))
+        let ends = [first, (c, which.unwrap_or(Which::Edge))];
+        Ok(Self::Edges(ends, level_of))
     }
 
     fn asked(&self, of: &Opened, span: &Range<i64>, window: Option<Span>) -> Asked {
         let info = |c: usize| &of.rec.channels()[c];
         let name = |c: usize| info(c).name.clone();
+        let mut level_of = None;
         let (channel, edge, after, between) = match *self {
-            Self::Edges([first, (c, edge)]) => {
+            Self::Edges([first, (c, edge)], level) => {
+                level_of = level.map(name);
                 let after = After {
                     channel: name(first.0),
                     edge: first.1,
@@ -235,6 +252,7 @@ impl What {
             edge,
             after,
             between,
+            level_of,
             span: question::span(span),
             window,
         }
@@ -244,15 +262,29 @@ impl What {
         // Ctrl-C ends the process, and nothing is written then.
         let cancel = AtomicBool::new(false);
         let channels = match self {
-            Self::Edges(ends) => ends.map(|e| e.0).to_vec(),
+            Self::Edges(ends, level) => ends.iter().map(|e| e.0).chain(*level).collect(),
             Self::Values(c, _) => vec![*c],
         };
         of.bar.pb_set_length(bytes(&of.rec, channels, span)?);
         match self {
-            Self::Edges(ends) => edges(of, question, *ends, span, &cancel),
+            Self::Edges(ends, level) => edges(of, question, (*ends, *level), span, &cancel),
             Self::Values(c, values) => swings(of, question, *c, *values, span, &cancel),
         }
     }
+}
+
+/// Channel `c`, where it has a level.
+fn digital(of: &Opened, c: usize) -> Result<usize> {
+    let info = &of.rec.channels()[c];
+    let why = match (&info.kind, &info.unavailable) {
+        (ChannelKind::Digital, None) => return Ok(c),
+        (_, None) => format!(
+            "channel {:?} is analog: --level-of tells them apart by a digital channel's level",
+            info.name
+        ),
+        _ => without(&of.rec, c, "a level"),
+    };
+    Err(not_told(of.path, &why))
 }
 
 /// Channel `c`, where it has values.
@@ -269,26 +301,29 @@ fn analog(of: &Opened, c: usize) -> Result<usize> {
     Err(not_told(of.path, &why))
 }
 
-/// From each edge of the first of `ends` to the next of the second.
+/// From each edge of the first of `ends` to the next of the second, told apart by the level that the
+/// channel after them has just before the first.
 fn edges(
     of: &Opened,
     question: Question,
-    ends: [(usize, Which); 2],
+    (ends, level_of): ([(usize, Which); 2], Option<usize>),
     span: &Range<i64>,
     cancel: &AtomicBool,
 ) -> Result<Answer, Error> {
     let rec = &of.rec;
-    let mut lengths = Lengths::default();
+    let mut apart = Apart::by(rec, level_of, span.start, cancel)?;
     let kinds = ends.map(|(channel, which)| PairEnd {
         channel,
         kind: which.into(),
     });
     let mut reader = PairReader::new(rec, kinds, span.clone(), cancel)?;
-    let each = &mut |p: Pair| lengths.add(p.ticks, p.from);
+    let each = &mut |p: Pair| apart.add(rec, &p, cancel);
     reader.read_each(rec, i64::MAX, cancel, each)?;
+    let starts = apart.starts();
+    let lengths = apart.lengths()?;
     let found = reader.pairs();
     let periods = ends[0] == ends[1];
-    let (m, step, apart) = match found.unit {
+    let (m, step, off) = match found.unit {
         PairUnit::Source(m) => (factor(m), m, 1.0),
         // Each of the two is off by up to a tick of its own.
         PairUnit::Axis(step) => {
@@ -321,16 +356,25 @@ fn edges(
     if !periods {
         channels.push(told(0)?);
     }
+    if let Some((c, starts)) = level_of.zip(starts) {
+        channels.push(self::told(of, c, span, Has::Level { starts })?);
+    }
+    let rows: Vec<Row> = (lengths.iter())
+        .map(|(level, lengths)| Row {
+            level: *level,
+            ..row(None, lengths, m, off, None)
+        })
+        .collect();
     Ok(Answer {
         question,
-        rows: vec![row(None, &lengths, m, apart, None)],
         closing: Closing {
-            rows: 1,
-            of: 1,
+            rows: rows.len(),
+            of: rows.len(),
             left_out,
             two_sources: matches!(found.unit, PairUnit::Axis(_)),
             channels,
         },
+        rows,
         step,
     })
 }
@@ -406,6 +450,7 @@ fn row(
     let figure = |of: &dyn Fn(&rules::Figures) -> f64| figures.as_ref().map(|f| Ticks(of(f) * m));
     Row {
         goes,
+        level: None,
         count: figures.as_ref().map_or(0, |f| f.count),
         least: figure(&|f| f.least as f64),
         p5: figure(&|f| f.p5.round()),

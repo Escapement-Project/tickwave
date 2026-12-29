@@ -13,7 +13,7 @@ use escapement_tickwave_view::readouts::{TIME_UNITS, format_scaled};
 
 use crate::Error;
 use crate::analog::{self, INSET};
-use crate::plot::{self, AXIS_PX, LABEL_PX, Layout, View};
+use crate::plot::{AXIS_PX, Layout, View};
 use crate::scene::{Item, Paint};
 use crate::text::{Face, Text};
 
@@ -22,9 +22,7 @@ const DOT: f64 = 2.0;
 /// How many dots fit one above another: an odd number, so that a steady clock's are the middle ones.
 const DOWN: usize = 43;
 pub(crate) const ROW: f64 = DOWN as f64 * DOT + 2.0 * INSET;
-const NAME: &str = "lengths";
-/// Between the row's name and its marks' labels, in CSS px.
-const GAP: f64 = 10.0;
+pub(crate) const NAME: &str = "lengths";
 /// From one label to the next, at least, in CSS px.
 const LABEL_STEP: f64 = AXIS_PX + 1.0;
 
@@ -107,20 +105,14 @@ impl Row {
         })
     }
 
-    /// The width the names column needs for it.
-    pub fn gutter(&self, text: &Text) -> f64 {
-        let name = f64::from(text.width(Face::Text500, LABEL_PX as f32, NAME));
-        name + self.marks_width(text)
-    }
-
-    /// The width of its marks' labels, and the space before them.
-    fn marks_width(&self, text: &Text) -> f64 {
+    /// The width of its marks' labels.
+    pub fn marks_width(&self, text: &Text) -> f64 {
         let Some(scale) = &self.scale else {
             return 0.0;
         };
         let widths = (scale.labels())
             .map(|(_, label)| f64::from(text.width(Face::Text400, AXIS_PX as f32, &label)));
-        GAP + widths.fold(0.0, f64::max)
+        widths.fold(0.0, f64::max)
     }
 
     /// Draws it at `rect`, with the channel's `gaps` washed as in its own row.
@@ -140,14 +132,6 @@ impl Row {
         out: &mut Vec<Item>,
     ) -> Result<(), Error> {
         let l = v.layout;
-        plot::name_in(
-            text,
-            l.left - 10.0 - self.marks_width(text),
-            rect,
-            NAME,
-            s,
-            out,
-        );
         if let Some(scale) = &self.scale {
             marks(text, l, rect.0, scale, s, out);
             Grid::read(rec, self.channel, v, scale, cancel)?.draw(l, rect.0, s, out);

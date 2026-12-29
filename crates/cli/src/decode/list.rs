@@ -5,11 +5,15 @@
 //! UART's text, and an I2C bus's transfers with their bytes.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::num::NonZeroU64;
 
 use escapement_tickwave_decode::recipe::Binding;
 use escapement_tickwave_decode::{Host, Id, KindDecl, KindId, Schema};
+use escapement_tickwave_decoders::i2c;
+use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_present::pass::{bind, faults_of, past};
 use escapement_tickwave_present::{Labels, Line as TextLine, Lines, Row};
+use escapement_tickwave_view::readouts::format_interval;
 
 use super::fold::{Folded, Line};
 use super::*;
@@ -21,6 +25,67 @@ const HELD_AT_MOST: usize = 1 << 16;
 /// Where a line comes: its start on the axis, its analysis, and the item and the byte in it that
 /// it starts at.
 type Place = (i64, usize, Id, usize);
+
+/// Says how long after all lines before it had ended each starts.
+struct Gaps {
+    timebase: Ratio,
+    /// The coarsest step the times of what is listed have, in ticks.
+    step: Ratio,
+    /// Where the last of them to end does.
+    ended: Option<i64>,
+}
+
+impl Gaps {
+    fn of(rec: &Recording, chains: &[Chain<'_>]) -> Self {
+        let steps = chains.iter().flat_map(|c| &c.runs).map(|r| r.map.m());
+        let ticks = |r: &Ratio| r.num() as f64 / r.den() as f64;
+        let coarsest = steps.max_by(|a, b| ticks(a).total_cmp(&ticks(b)));
+        Self {
+            timebase: rec.timebase(),
+            step: coarsest.unwrap_or(Ratio::whole(NonZeroU64::MIN)),
+            ended: None,
+        }
+    }
+
+    fn before(&mut self, (start, ..): Place, end: i64) -> String {
+        let after = self.ended.and_then(|ended| start.checked_sub(ended));
+        self.ended = self.ended.max(Some(end));
+        match after.filter(|&ticks| ticks >= 0) {
+            Some(ticks) => {
+                let long = format_interval(ticks, self.timebase, self.step);
+                format!("+{}", plain(long))
+            }
+            None => "-".to_owned(),
+        }
+    }
+}
+
+/// The lines on their way to `out`, in the order they start in.
+struct Written<'a, 'b> {
+    out: &'a mut Folded<'b>,
+    /// Those that wait for one that starts before them, each with where it ends on the axis.
+    held: BTreeMap<Place, (Line, i64)>,
+    held_at_most: usize,
+    gaps: Option<Gaps>,
+}
+
+impl Written<'_, '_> {
+    /// Writes those held that start before `next`, and past the most that may wait those after it.
+    fn up_to(&mut self, next: i64) -> Result<()> {
+        while let Some(first) = self.held.first_entry()
+            && (first.key().0 < next || self.held.len() > self.held_at_most)
+        {
+            self.write_first()?;
+        }
+        Ok(())
+    }
+
+    fn write_first(&mut self) -> Result<()> {
+        let (place, (mut line, end)) = self.held.pop_first().context("a line held")?;
+        line.gap = self.gaps.as_mut().map(|g| g.before(place, end));
+        Ok(self.out.push(line)?)
+    }
+}
 
 /// A wire analysis and those stacked on it, in a host of their own: a host decodes one wire
 /// analysis to its end before the next, so one host's lines could be put in order only by holding
@@ -163,8 +228,9 @@ struct Text<'a> {
     lines: Lines<'a>,
     /// Its closed items that one before them may still come to.
     waiting: BTreeMap<Id, Item>,
-    /// The bytes of each item that no line has come of yet, None for one that isn't known.
-    bytes: VecDeque<(Id, Vec<Option<u8>>)>,
+    /// Each item that no line has come of yet: where it ends, and its bytes, None for one that isn't
+    /// known.
+    bytes: VecDeque<(Id, Tick, Vec<Option<u8>>)>,
 }
 
 impl<'a> Text<'a> {
@@ -176,29 +242,33 @@ impl<'a> Text<'a> {
         }
     }
 
-    /// The lines that `item` ends, each with its bytes in hex where it's hardly text.
-    fn push(&mut self, schema: &Schema, item: &Item) -> Vec<(TextLine, Option<String>)> {
-        self.bytes.push_back((item.id, bytes_of(schema, item)));
+    /// The lines that `item` ends, each with where it ends, and its bytes in hex where it's hardly
+    /// text.
+    fn push(&mut self, schema: &Schema, item: &Item) -> Vec<(TextLine, Tick, Option<String>)> {
+        let end = item.end.unwrap_or(item.start);
+        self.bytes.push_back((item.id, end, bytes_of(schema, item)));
         let lines = self.lines.push(item);
         self.with_hex(lines)
     }
 
-    fn finish(&mut self) -> Vec<(TextLine, Option<String>)> {
+    fn finish(&mut self) -> Vec<(TextLine, Tick, Option<String>)> {
         let lines = self.lines.finish();
         self.with_hex(lines)
     }
 
-    fn with_hex(&mut self, lines: Vec<TextLine>) -> Vec<(TextLine, Option<String>)> {
+    fn with_hex(&mut self, lines: Vec<TextLine>) -> Vec<(TextLine, Tick, Option<String>)> {
         let with = |line: TextLine| {
             // Up to its last character's item, so a carriage return its text leaves out is there.
             let last = line.from.last().copied();
-            let mut bytes = vec![];
-            while let Some((id, _)) = self.bytes.front()
+            let (mut bytes, mut ends) = (vec![], line.start);
+            while let Some((id, ..)) = self.bytes.front()
                 && Some(*id) <= last
+                && let Some((_, end, its)) = self.bytes.pop_front()
             {
-                bytes.extend(self.bytes.pop_front().into_iter().flat_map(|(_, b)| b));
+                bytes.extend(its);
+                ends = ends.max(end);
             }
-            (line, hex(&bytes))
+            (line, ends, hex(&bytes))
         };
         lines.into_iter().map(with).collect()
     }
@@ -212,18 +282,20 @@ fn hex(bytes: &[Option<u8>]) -> Option<String> {
     (5 * texts < 3 * bytes.len()).then(|| in_hex(bytes))
 }
 
-/// Writes a line to `out` for each item asked for, and gives how many there were of each kind.
+/// Writes a line to `out` for each item asked for, with the gap before it where `gaps` asks for
+/// that, and gives how many there were of each kind.
 pub(super) fn write(
     registry: &Registry,
     rec: &Arc<Recording>,
     recipe: &Recipe,
     asking: &Asking<'_>,
     closed: &Closed,
+    gaps: bool,
     out: &mut dyn Write,
 ) -> Result<(Vec<Run>, Faults)> {
     let mut out = Folded::new(out);
     let wrote = write_holding(
-        HELD_AT_MOST,
+        (HELD_AT_MOST, gaps),
         registry,
         rec,
         recipe,
@@ -236,16 +308,14 @@ pub(super) fn write(
     wrote
 }
 
-fn write_holding(
-    held_at_most: usize,
-    registry: &Registry,
+/// Each wire analysis of `recipe` with those stacked on it, bound over `rec`.
+fn chains_of<'a>(
+    registry: &'a Registry,
     rec: &Arc<Recording>,
-    recipe: &Recipe,
+    recipe: &'a Recipe,
     asking: &Asking<'_>,
     closed: &Closed,
-    out: &mut Folded<'_>,
-) -> Result<(Vec<Run>, Faults)> {
-    let place = |id: &str| recipe.analyses.iter().position(|a| a.id == id);
+) -> Result<Vec<Chain<'a>>> {
     let schemas: BTreeMap<&str, &Schema> = (recipe.analyses.iter())
         .filter_map(|a| {
             let entry = registry.find(&a.decoder, a.version)?;
@@ -272,13 +342,32 @@ fn write_holding(
             over: false,
         });
     }
+    Ok(chains)
+}
+
+fn write_holding(
+    (held_at_most, gaps): (usize, bool),
+    registry: &Registry,
+    rec: &Arc<Recording>,
+    recipe: &Recipe,
+    asking: &Asking<'_>,
+    closed: &Closed,
+    out: &mut Folded<'_>,
+) -> Result<(Vec<Run>, Faults)> {
+    let place = |id: &str| recipe.analyses.iter().position(|a| a.id == id);
+    let mut chains = chains_of(registry, rec, recipe, asking, closed)?;
     let rows = Rows {
         rec,
         several: asking.wanted.len() > 1,
     };
+    let mut written = Written {
+        out,
+        held: BTreeMap::new(),
+        held_at_most,
+        gaps: gaps.then(|| Gaps::of(rec, &chains)),
+    };
     let bar = super::bar("decode", rec);
     let entered = bar.enter();
-    let mut held: BTreeMap<Place, Line> = BTreeMap::new();
     let mut steps = 0u64;
     // The chain furthest behind reads on.
     while let Some(c) = (chains.iter_mut().filter(|c| !c.over)).min_by_key(|c| c.reached()) {
@@ -302,8 +391,12 @@ fn write_holding(
                     t.waiting.insert(item.id, item);
                 } else if texts.is_empty() && listed.has(item.id.kind) {
                     let start = run.map.axis_saturating(item.start);
-                    let line = listed.with_bytes(rows.item(run, &item, wire), &bytes);
-                    held.insert((start, at, item.id, 0), line);
+                    let mut line = listed.with_bytes(rows.item(run, &item, wire), &bytes);
+                    if recipe.analyses[at].decoder == "i2c" && goes_on(&item) {
+                        line.says += ", then a repeated START";
+                    }
+                    let end = run.map.axis_saturating(item.end.unwrap_or(item.start));
+                    written.held.insert((start, at, item.id, 0), (line, end));
                 }
             }
         }
@@ -322,12 +415,15 @@ fn write_holding(
             let several = texts.len() > 1;
             for t in texts.iter_mut() {
                 let kind = &run.schema.kinds[usize::from(t.lines.kind().0)].name;
-                let mut put = |(line, hex): (TextLine, Option<String>)| {
+                let mut put = |(line, end, hex): (TextLine, Tick, Option<String>)| {
                     let start = run.map.axis_saturating(line.start);
                     let kind = (several || hex.is_some()).then_some(kind.as_ref());
                     let label = hex.unwrap_or(line.text);
                     let row = rows.text(run, kind, line.start, label);
-                    held.insert((start, at, line.at.0, line.at.1), row);
+                    let end = run.map.axis_saturating(end);
+                    written
+                        .held
+                        .insert((start, at, line.at.0, line.at.1), (row, end));
                 };
                 while let Some(first) = t.waiting.first_entry()
                     && (first.key().anchor < settled || t.waiting.len() > held_at_most)
@@ -341,21 +437,15 @@ fn write_holding(
             }
         }
         let next = chains.iter().filter(|c| !c.over).map(Chain::next).min();
-        let next = next.unwrap_or(i64::MAX);
-        while let Some(first) = held.first_entry()
-            && (first.key().0 < next || held.len() > held_at_most)
-        {
-            let (_, line) = held.pop_first().context("the line just found")?;
-            out.push(line)?;
-        }
+        written.up_to(next.unwrap_or(i64::MAX))?;
         steps += 1;
         if steps.is_multiple_of(STEPS_A_BAR) {
             let reached = chains.iter().map(Chain::reached).min().unwrap_or(0);
             bar.pb_set_position(reached.clamp(0, rec.length().max(1)) as u64);
         }
     }
-    for line in held.into_values() {
-        out.push(line)?;
+    while !written.held.is_empty() {
+        written.write_first()?;
     }
     drop(entered);
     let mut faults = Faults::default();
@@ -414,11 +504,23 @@ impl Rows<'_> {
     }
 }
 
-/// `row` as a line of a terminal, whose words part at spaces that break.
+/// Whether an I2C transfer goes on in the next, with no STOP between them: their rows look the same
+/// either way.
+fn goes_on(transfer: &Item) -> bool {
+    let ended_by = transfer.field(i2c::ENDED_BY).map(|f| &f.value);
+    transfer.id.kind == i2c::TRANSFER && ended_by == Some(&Value::Name(i2c::BY_START))
+}
+
+/// `text` for a terminal, whose words part at spaces that break.
+fn plain(text: String) -> String {
+    text.replace('\u{a0}', " ")
+}
+
+/// `row` as a line of a terminal.
 fn shown(row: Row, starts: bool) -> Line {
-    let plain = |text: String| text.replace('\u{a0}', " ");
     Line {
         time: plain(row.time),
+        gap: None,
         says: plain(match row.kind {
             Some(kind) => format!("{kind}  {}", row.label),
             None => row.label,
@@ -526,7 +628,7 @@ mod tests {
             let closed = Closed::new();
             let mut folded = Folded::new(&mut out);
             let (runs, _) = write_holding(
-                held,
+                (held, false),
                 &registry,
                 &rec,
                 &recipe,

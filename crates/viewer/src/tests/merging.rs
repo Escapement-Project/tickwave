@@ -131,13 +131,15 @@ fn the_list_heads_each_recordings_rows() {
         .map(|n| node(&all, &format!("Align {n} by")).rect)
         .to_vec();
     assert_eq!(aligns[0].x_range(), aligns[1].x_range());
-    // The page's merge note, its code marks aside.
+    // The page's merge note ends this one, which says besides what the page's own rows show.
     let page = std::fs::read_to_string(data().join("../site/pages/open.html")).unwrap();
     let (_, note) = page.split_once("<p id=\"merge-note\"").unwrap();
     let (_, note) = note.split_once('>').unwrap();
     let (note, _) = note.split_once("</p>").unwrap();
-    let note = note.replace("<code>", "").replace("</code>", "");
-    assert!(all.iter().any(|n| n.value == note), "{note}");
+    assert!(
+        !note.is_empty() && all.iter().any(|n| n.value.ends_with(note)),
+        "{note}"
+    );
     assert!(!node(&all, "Save identify-swd+energy.tickwave").off);
     let groups: Vec<(String, Vec<usize>)> = shape(&app).groups().to_vec();
     let of = |names: &[&str]| names.iter().map(|n| channel(&app, n)).collect::<Vec<_>>();

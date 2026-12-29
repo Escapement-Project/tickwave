@@ -2,7 +2,8 @@
 //! decoders with the wires they read. Decoders that share a wire stand as one group under one set
 //! of wires. The web's (`web/src/rows.ts`) is held to the same table, testdata/view/rows.json.
 
-use escapement_tickwave_decode::Schema;
+use escapement_tickwave_decode::recipe::{Input, Recipe};
+use escapement_tickwave_decode::{Definition, Schema};
 
 /// Which of `schema`'s bits rows draws the parts and bits of the items in its row `row`
 /// (`Analysis::bits`). None too for a row of summaries that hold none, such as a clock's bursts.
@@ -24,6 +25,42 @@ pub struct Analysis {
     pub bits: Vec<Option<usize>>,
     /// The row that stands for it (`Schema::lead`).
     pub lead: usize,
+}
+
+impl Analysis {
+    /// One of `schema` that is stacked on `over`, or reads `wires`.
+    pub fn of(schema: &Schema, over: Option<usize>, wires: Vec<usize>) -> Self {
+        let rows = schema.kinds.iter().map(|k| k.row + 1).max().unwrap_or(1);
+        let bits = |row| bits_row(schema, row).filter(|_| over.is_none());
+        Self {
+            over,
+            wires,
+            bits: (0..rows).map(bits).collect(),
+            lead: schema.lead.min(rows - 1),
+        }
+    }
+}
+
+/// The channels that the analysis `id` of `recipe` reads itself, in the order of the ports of its
+/// decoder, `def`, each as `channel` places it by its name.
+pub fn wires(
+    recipe: &Recipe,
+    id: &str,
+    def: &Definition,
+    channel: impl Fn(&str) -> Option<usize>,
+) -> Vec<usize> {
+    let table = recipe.analyses.iter().find(|a| a.id == id);
+    let mut wires: Vec<(Option<usize>, usize)> = (table.iter().flat_map(|a| &a.inputs))
+        .filter_map(|(port, input)| match input {
+            Input::Channel(name) => {
+                let at = def.ports.iter().position(|p| p.name == *port);
+                Some((at, channel(name)?))
+            }
+            Input::Analysis(_) => None,
+        })
+        .collect();
+    wires.sort_by_key(|&(at, _)| at);
+    wires.into_iter().map(|(_, channel)| channel).collect()
 }
 
 /// What a view has at one level: each is moved among the others as a whole.
@@ -245,6 +282,21 @@ mod tests {
         assert_eq!(rows("clock"), [None, None]);
         assert_eq!(rows("uart"), [None, Some(0), Some(0)]);
         assert_eq!(rows("spi"), [None, Some(0), Some(1), None, None]);
+    }
+
+    /// A table's inputs come in any order, as a sidecar has them by their names.
+    #[test]
+    fn a_decoders_wires_are_in_its_ports_order() {
+        let registry = escapement_tickwave_decoders::recipe::registry();
+        let inputs = "CS = \"S\", MISO = \"I\", MOSI = \"O\", SCK = \"C\"";
+        let table = crate::cells::tests::analysis("bus", "spi", inputs);
+        let recipe = Recipe::parse(&table).unwrap();
+        let def = registry.find("spi", 1).unwrap().definition();
+        let names = ["S", "I", "O", "C"];
+        let place = |name: &str| names.iter().position(|n| *n == name);
+        let read = wires(&recipe, "bus", def, place);
+        assert_eq!(read.iter().map(|&w| names[w]).collect::<String>(), "CSOI");
+        assert!(wires(&recipe, "other", def, place).is_empty());
     }
 
     fn places(v: &Value) -> Vec<usize> {

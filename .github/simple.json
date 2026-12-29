@@ -35,8 +35,6 @@
    "merge -> convert"
   ],
   "render": [
-   "decoded -> plot",
-   "plot -> decoded",
    "png -> svg",
    "svg -> png"
   ],
@@ -219,9 +217,7 @@
   "crates/present/src/density.rs Density::overview_built": 154,
   "crates/present/src/selected.rs selected": 81,
   "crates/render/src/analog.rs trace": 142,
-  "crates/render/src/decoded.rs Decode::answer": 99,
-  "crates/render/src/decoded.rs items": 174,
-  "crates/render/src/lib.rs render_with": 134,
+  "crates/render/src/lib.rs render_with": 123,
   "crates/render/src/overlaid.rs names": 84,
   "crates/render/src/persist.rs folded": 88,
   "crates/render/src/persist.rs scene": 187,
