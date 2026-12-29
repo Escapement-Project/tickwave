@@ -103,7 +103,7 @@ pub enum Landed {
     Saved {
         sidecar: Arc<Sidecar>,
         placed: bool,
-        view: Option<View>,
+        view: Option<Box<View>>,
         tables: Vec<Analysis>,
         laid: Vec<Persistence>,
     },
@@ -168,7 +168,7 @@ enum Outcome {
         sidecar: Sidecar,
         home: Home,
         said: Option<String>,
-        view: Option<View>,
+        view: Option<Box<View>>,
         tables: Vec<Analysis>,
         laid: Vec<Persistence>,
     },
@@ -195,7 +195,7 @@ enum After {
 
 impl Outcome {
     fn saved(sidecar: Sidecar, home: Home, said: Option<String>, header: &Header) -> Self {
-        let view = annotations::view(&sidecar.hand, header).ok().flatten();
+        let view = (annotations::view(&sidecar.hand, header).ok().flatten()).map(Box::new);
         let (tables, _) = annotations::analyses(&sidecar.hand, &sidecar.included(), header);
         let (laid, _) = annotations::persistences(&sidecar.hand, &sidecar.included(), header);
         Self::Saved {

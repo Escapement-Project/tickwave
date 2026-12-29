@@ -4,7 +4,7 @@
 //! a decoder's other rows away until its reader opens it, and a figure until the ask does.
 
 use escapement_tickwave_decode::Id;
-use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, tops};
+use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, tops, without};
 use escapement_tickwave_view::ChannelInfo;
 
 use crate::decoded::{Decode, Places};
@@ -103,8 +103,10 @@ pub(crate) fn list(
     folds: (&Unfold, bool),
     cited: Option<(usize, Id)>,
 ) -> Vec<Line> {
-    let of = Of::new(planned, infos, decode);
+    let mut of = Of::new(planned, infos, decode);
     let open = of.open(folds, cited);
+    let cited = open.cited.map(|(a, _)| a);
+    of.analyses = without(&of.analyses, &of.hidden(cited));
     let mut lines = vec![];
     for (block, top) in tops(of.channels.len(), &of.analyses).iter().enumerate() {
         // What a cited item's group has besides, a view offers to open; a figure can't.
@@ -172,6 +174,15 @@ impl<'a> Of<'a> {
             stack,
             analyses,
         }
+    }
+
+    /// The analyses without a row, by their places: all that are hidden, but the one `cited`.
+    fn hidden(&self, cited: Option<usize>) -> Vec<usize> {
+        let Some(d) = self.decode else { return vec![] };
+        let name = |a: usize| d.running.host.name(self.lanes[self.stack[a]].id);
+        let all = (0..self.stack.len()).filter(|&a| cited != Some(a));
+        all.filter(|&a| d.hidden.iter().any(|id| id == name(a)))
+            .collect()
     }
 
     fn open(&self, (unfold, wires): (&Unfold, bool), cited: Option<(usize, Id)>) -> Open {

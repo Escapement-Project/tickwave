@@ -619,6 +619,11 @@ value wraps inside the shelf.
 A decoded item's bits are outlined as strongly as the item, in both viewers and in `tickwave render`'s
 figures. At night, the row all but vanished as you zoomed in.
 
+A recording can open with some of its decoders hidden. `hidden_decoders` in the sidecar's `[view]` lists
+them, and `tickwave render` doesn't draw them unless you name them with `--unfold`. A hidden decoder still
+decodes. For Rust hosts, `Op::View` sets the list and `annotations::View` has it, `render::Decode::hide`
+sets it for a figure, and `rows::without` in the present crate lays out the rows that are left.
+
 The native viewer draws a dense analog trace with about 40% less work, so it keeps up better on a
 large screen. Two marks in one place no longer add up: a flat stretch is as dark zoomed out as it is
 zoomed in, and a gap one pixel wide shows in it.

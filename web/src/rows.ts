@@ -42,6 +42,22 @@ export type ViewRow =
   | { readonly kind: "bits"; readonly analysis: number; readonly bits: number }
   | { readonly kind: "more"; readonly analyses: readonly number[]; readonly wires: readonly number[] };
 
+/** `analyses` as the rows are laid out while those of `hidden` have none: their wires stand as if no
+ * decoder of theirs were there, and one stacked on them stands on what they stand on, or reads their
+ * wires. Each keeps its place. A page that cites an item of one shows it, so it isn't among `hidden`. */
+export function without(analyses: readonly RowAnalysis[], hidden: ReadonlySet<number>): RowAnalysis[] {
+  return analyses.map((of, a) => {
+    // Reading nothing and on nothing, it is in no group.
+    if (hidden.has(a)) return { ...of, over: null, wires: [] };
+    let { over, wires } = of;
+    while (over !== null && hidden.has(over)) {
+      wires = [...new Set([...wires, ...analyses[over].wires])];
+      over = analyses[over].over;
+    }
+    return { ...of, over, wires };
+  });
+}
+
 /** The wire analysis `a` stands on, itself where it reads the wires. */
 function rootOf(analyses: readonly RowAnalysis[], a: number): number {
   for (let under = analyses[a].over; under !== null; under = analyses[a].over) a = under;

@@ -2318,6 +2318,41 @@ fn what_went_wrong_is_marked_and_what_is_expected_isnt() {
     assert_eq!(faults(&drawn(&expected, 0..1_040_010, 200.0)), []);
 }
 
+/// A decoder that the recording's stored view hides has no row, and its wires stand as any channels do,
+/// but a figure of one of its items has it, and so has one told to hide none.
+#[test]
+fn a_hidden_decoder_has_no_row_but_in_a_figure_of_its_item() {
+    let text = std::fs::read_to_string(root().join(SWD_DECODED)).unwrap();
+    let view = "\n[view]\nhidden_decoders = [\"swd\"]\n";
+    let hiding = text.replacen("annotations/1.1", "annotations/1.4", 1) + view;
+    let rows = |sidecar: &str, cites: Option<&str>, hides: Option<Vec<String>>| {
+        let rec = Arc::new(open_with(SWD, sidecar));
+        let ask = Ask::new(60_000..125_000, channels(&rec, &["SWCLK", "SWDIO"])).width(640.0);
+        let ask = match cites {
+            Some(id) => ask.annotation(id, 75_000, Some(108_500)),
+            None => ask,
+        };
+        let mut decode = Decode::bind(&rec, &registry(), None, cites)
+            .unwrap()
+            .unwrap();
+        if let Some(ids) = hides {
+            decode.hide(ids);
+        }
+        let never = AtomicBool::new(false);
+        let scene = render_with(&rec, &ask, Some(decode), &never, &|_, _, _| {}).unwrap();
+        let out = scene.svg().unwrap();
+        let doc = roxmltree::Document::parse(&out).unwrap();
+        let names = texts(&doc, "f-ink t600").into_iter();
+        names.map(|t| t.0).collect::<Vec<_>>()
+    };
+    let (wires, all) = (["SWCLK", "SWDIO"], ["SWCLK", "SWDIO", "SWD"]);
+    assert_eq!(rows(&text, None, None), all);
+    assert_eq!(rows(&hiding, None, None), wires);
+    assert_eq!(rows(&hiding, Some("swd/transfer/75000"), None), all);
+    assert_eq!(rows(&hiding, None, Some(vec![])), all);
+    assert_eq!(rows(&text, None, Some(vec!["swd".into()])), wires);
+}
+
 /// Two cursors: a line at each, a flag with its time over the axis, and the length between them. The
 /// axis leaves out a label that a line would run through, and a cursor outside the window isn't drawn.
 #[test]

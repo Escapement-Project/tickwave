@@ -1255,6 +1255,24 @@ fn view_lists_the_errors_that_are_expected() {
     refused(&fixture().replace("annotations/1\"", "notes/1\""), op);
 }
 
+/// So are the decoders that are hidden, and what is expected stays as it is.
+#[test]
+fn view_lists_the_decoders_that_are_hidden() {
+    let with = |head: &str, view: &str| [head, view, A, B, C, TAIL].concat();
+    let later = HEAD.replace("annotations/1\"", "annotations/1.4\"");
+    let hide = r#"{"op": "view", "hidden_decoders": ["i2c", "spi"]}"#;
+    let hidden = "hidden_decoders = [\"i2c\", \"spi\"]\n";
+    let out = viewed(&fixture(), hide);
+    assert_eq!(out, with(&later, &format!("\n[view]\n{hidden}")));
+    let expected = "expected = [\"NAK\"]\n";
+    let out = viewed(&out, r#"{"op": "view", "expected": ["NAK"]}"#);
+    assert_eq!(out, with(&later, &format!("\n[view]\n{expected}{hidden}")));
+    let none = r#"{"op": "view", "hidden_decoders": []}"#;
+    let left = with(&later, &format!("\n[view]\n{expected}"));
+    assert_eq!(viewed(&out, none), left);
+    refused(&fixture().replace("annotations/1\"", "notes/1\""), hide);
+}
+
 /// A table under `[view]`, as a later version may write, stays where it stands, and stays the only
 /// one of its name.
 #[test]

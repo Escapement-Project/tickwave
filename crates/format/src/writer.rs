@@ -1152,6 +1152,9 @@ fn view_table(v: &View) -> serde_json::Value {
     if !v.expected_kinds.is_empty() {
         table.insert("expected_kinds".into(), kinds_expected(v).into());
     }
+    if !v.hidden_decoders.is_empty() {
+        table.insert("hidden_decoders".into(), v.hidden_decoders.clone().into());
+    }
     table.into()
 }
 
@@ -1162,7 +1165,9 @@ fn kinds_expected(v: &View) -> Vec<String> {
 
 /// The format of the hand-written file that holds `view`: the first version that has all of it.
 fn format_for(view: Option<&View>) -> String {
-    let later = view.is_some_and(|v| !v.expected.is_empty() || !v.expected_kinds.is_empty());
+    let later = view.is_some_and(|v| {
+        !(v.expected.is_empty() && v.expected_kinds.is_empty() && v.hidden_decoders.is_empty())
+    });
     let minor = if later { ".4" } else { "" };
     format!("{}{minor}", crate::annotations::FORMAT)
 }
@@ -1213,7 +1218,11 @@ pub(crate) fn bundled_files<'a>(
             ));
         }
         let kinds = kinds_expected(v);
-        for (key, list) in [("expected", &v.expected), ("expected_kinds", &kinds)] {
+        for (key, list) in [
+            ("expected", &v.expected),
+            ("expected_kinds", &kinds),
+            ("hidden_decoders", &v.hidden_decoders),
+        ] {
             if !list.is_empty() {
                 let list: Vec<String> = list.iter().map(|t| quoted(t)).collect();
                 hand.push_str(&format!("{key} = [{}]\n", list.join(", ")));

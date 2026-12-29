@@ -197,6 +197,7 @@ pub fn expecting(hand: &str, expected: &[Expected], header: &Header) -> Result<S
         end: time(was.end),
         expected: None,
         expected_kinds: None,
+        hidden_decoders: None,
     };
     edit::edit(hand, &with_expected(op, expected)).map_err(|e| e.to_string())
 }
@@ -218,6 +219,7 @@ fn view(channels: Vec<String>, window: Option<Range<i64>>, header: &Header) -> O
         end: window.as_ref().map(|w| time(w.end)),
         expected: None,
         expected_kinds: None,
+        hidden_decoders: None,
     }
 }
 
