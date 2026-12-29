@@ -146,7 +146,7 @@ interface Fold {
   readonly seq: number;
   grid: string;
   window: { readonly start: number; readonly end: number };
-  rows: readonly PersistPlace[];
+  traces: readonly PersistPlace[];
   ratio: number;
   /** What the table is taken at, and what the page resolved for it. */
   readonly at: string;
@@ -805,7 +805,7 @@ export class PersistenceView {
     const seq = ++this.#seq;
     const shaped = this.#host.shaped();
     const fold: Fold = {
-      seq, grid: "", window: { start: 0, end: 0 }, rows: [], ratio: this.#plot.ratio, at: this.#plot.at, given: "", measures: waits, shows: false,
+      seq, grid: "", window: { start: 0, end: 0 }, traces: [], ratio: this.#plot.ratio, at: this.#plot.at, given: "", measures: waits, shows: false,
       persisting: null, state: null, ended: false, shaped, recipe: null, failing: new Set(), stop: new AbortController(),
     };
     this.#fold = fold;
@@ -827,7 +827,7 @@ export class PersistenceView {
       const grid = this.#plot.grid(window);
       fold.grid = JSON.stringify(grid);
       fold.window = { start: grid.window[0], end: grid.window[1] };
-      fold.rows = this.#plot.places();
+      fold.traces = this.#plot.places();
       fold.ratio = this.#plot.ratio;
       const given = { ...this.#given(table, found.annotations, found.decoding !== null), shaped };
       fold.given = this.#givenKey(found.annotations);
@@ -936,7 +936,7 @@ export class PersistenceView {
       fold.shows = folded > 0;
       if (bitmap) {
         this.#plot.image?.bitmap.close();
-        this.#plot.image = { bitmap, at: fold.at, window: fold.window, rows: fold.rows, ratio: fold.ratio };
+        this.#plot.image = { bitmap, at: fold.at, window: fold.window, traces: fold.traces, ratio: fold.ratio };
       }
       this.#plot.invalidate();
       this.#renderKey();

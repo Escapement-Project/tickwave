@@ -302,6 +302,38 @@ test("each trace of a row that several share goes by its own ×", async ({ page 
   }
 });
 
+test("a trace taken out of a row that others share is gone from it at once, before the rest is folded anew", async ({ page }) => {
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, m: { op?: string }, ...rest: unknown[]) {
+      if (m.op === "persist" && "deaf" in window) return;
+      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
+    } as Worker["postMessage"];
+  });
+  await page.goto(ANALOG);
+  const view = viewOf(page);
+  await expect(crosses(view)).toHaveCount(4);
+  await settled(view);
+  // The lines across the last third of the plot, where nothing steps, a dashed trace's too: the rows of
+  // pixels that have ink in a third of it.
+  const lines = () =>
+    view.locator(".persistence > canvas").evaluate((c) => {
+      const { width, height } = c as HTMLCanvasElement;
+      const { data } = (c as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, width, height);
+      const inked = Array.from({ length: height }, (_, y) => {
+        let n = 0;
+        for (let x = Math.ceil((2 * width) / 3); x < width; x++) if (data[4 * (y * width + x) + 3] > 40) n++;
+        return n > width / 9;
+      });
+      return inked.filter((on, y) => on && !inked[y - 1]).length;
+    });
+  const all = await lines();
+  await page.evaluate(() => void Object.assign(window, { deaf: true }));
+  await cross(view, "V3").click();
+  await expect(crosses(view)).toHaveCount(3);
+  await expect.poll(lines).toBe(all - 1);
+});
+
 test("the strip moves the part of the recording that a view looks at, and its figures count that part; a view opened with A and B set looks from one to the other", async ({ page }) => {
   let view = await laid(page);
   const [whole, box] = [await count(view), strip(view)];

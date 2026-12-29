@@ -170,8 +170,9 @@ fn a_fold_counts_each_rise_in_its_span_and_shades_where_each_passes() {
 
     // A quarter of the way across is the anchor: every occurrence is low just before it and high
     // just after, on SWCLK's row, whose high rail is its top pixel row.
-    assert_eq!(p.size(), (400, 37));
     let image = p.image();
+    // It has each trace by itself, without the room between the rows.
+    assert_eq!(image.len(), 400 * 34 * 4);
     let zero = 100;
     assert_eq!(
         pixel(&image, 400, zero + 3, 0),
@@ -183,8 +184,8 @@ fn a_fold_counts_each_rise_in_its_span_and_shades_where_each_passes() {
     );
     assert_eq!(pixel(&image, 400, zero - 3, 0)[3], 0);
     assert_eq!(pixel(&image, 400, zero + 3, 16)[3], 0);
-    // Between the rows, nothing.
-    assert!((0..400).all(|x| pixel(&image, 400, x, 18)[3] == 0));
+    // SWDIO's comes right under it: its high rail, which it was at in some of them.
+    assert!((0..400).any(|x| pixel(&image, 400, x, 17)[3] > 0));
     // The count there, and the occurrences it is of.
     assert_eq!(
         p.count_at(zero as u32 + 3, 0),
@@ -269,7 +270,7 @@ fn overlapping() -> Vec<u8> {
 }
 
 #[test]
-fn traces_in_one_row_shade_each_over_those_before_it() {
+fn traces_in_one_row_have_an_image_each_one_under_the_other() {
     let file = overlapping();
     let (_, held) = served(file.clone());
     let body = "anchor = \"D:rise\"\naround = \"-10ms..10ms\"\nscale = \"shared\"\n\
@@ -292,10 +293,13 @@ fn traces_in_one_row_shade_each_over_those_before_it() {
     // The values each took over the window (`Fold::values`): A 1 V throughout, B 0 to 1 V.
     assert_eq!(state["shown"], json!([[1.0, 1.0], [0.0, 1.0]]));
     let image = p.image();
-    // Its top pixel row: A's 1 V both times, all of them; B's once, the floor, 51 of 255, over it.
-    assert_eq!(pixel(&image, 20, 5, 0), [204, 0, 51, 255]);
-    // Its bottom one: B's 0 V once, alone.
-    assert_eq!(pixel(&image, 20, 5, 10), [0, 0, 255, 51]);
+    assert_eq!(image.len(), 20 * 22 * 4);
+    // A's top pixel row: its 1 V both times, all of them; and its bottom one, never 0 V.
+    assert_eq!(pixel(&image, 20, 5, 0), [255, 0, 0, 255]);
+    assert_eq!(pixel(&image, 20, 5, 10)[3], 0);
+    // B's: 1 V once and 0 V once, the floor, 51 of 255, each.
+    assert_eq!(pixel(&image, 20, 5, 11), [0, 0, 255, 51]);
+    assert_eq!(pixel(&image, 20, 5, 21), [0, 0, 255, 51]);
 }
 
 /// A session of `SWD` over `held`, with alias `read` of the transfer at 377,095,057.
@@ -485,38 +489,6 @@ fn a_fold_refuses_while_a_channel_is_shaped() {
     let mut p = persist(&file, &held, kind, false, None);
     p.give(r#"{"shaped": true}"#).unwrap();
     assert_eq!(settle(&mut p)["refused"], words);
-}
-
-#[test]
-fn a_grid_whose_image_is_past_the_most_a_fold_draws_is_refused() {
-    let file = capture();
-    let (_, held) = served(file.clone());
-    let t = table(
-        &file,
-        &format!("{RISE}traces = [{{ channel = \"SWCLK\" }}]\n"),
-    );
-    let grid = |top: u32| {
-        json!({"window": [-1000, 3000], "columns": 4096, "rows": [{"top": top, "height": 16}]})
-            .to_string()
-    };
-    let open = |top: u32| {
-        Persist::new(
-            Arc::clone(&held),
-            Cache::new(1 << 20),
-            &t,
-            &grid(top),
-            &looks(1, None),
-        )
-    };
-    // 4,096 columns by 4,096 rows is the most: 2^24 pixels.
-    assert!(open(4080).is_ok());
-    let Err(why) = open(4081) else {
-        panic!("a grid one pixel row past the most");
-    };
-    assert_eq!(
-        why,
-        "the grid: an image of 4096 by 4097 pixels is past the most a fold draws"
-    );
 }
 
 /// Fetches what `p` plans, round by round, into `held`.
