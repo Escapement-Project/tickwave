@@ -4,7 +4,6 @@
 // identify-swd with its sidecar, whose notes split the crowded rows into stretches.
 
 import { test, expect } from "@playwright/test";
-import { rowMiddle } from "./rows.ts";
 
 const VIEW = "/e2e/pages/view.html?open&editor&src=fixtures/identify-jtag.tickwave";
 
@@ -99,9 +98,8 @@ test("a crowded row its notes split into stretches puts and draws each line widt
       };
     }
   });
-  // A pointer onto a row draws it.
-  const box = (await view.locator(".plot").boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + (await rowMiddle(view, null)));
+  // Waiting for the view draws its rows, where a pointer over them leaves them as they are.
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   await frames();
   const draws = await page.evaluate(() => (window as unknown as { e2eDraws: { puts: number; images: number }[] }).e2eDraws);
   expect(draws).not.toEqual([]);

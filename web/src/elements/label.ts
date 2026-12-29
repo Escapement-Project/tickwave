@@ -209,7 +209,7 @@ export class PointerLabel {
     const last = l.rows[l.rows.length - 1];
     if (this.#host.plot.tallRow !== (isTall ? row : null)) {
       this.#host.plot.tallRow = isTall ? row : null;
-      this.#host.plot.invalidate();
+      this.#host.plot.mark();
     }
     const { head } = this.#host;
     const [visible, kept, by] = [this.#visible(), head.at, head.seen(r.top) - r.top];
