@@ -1,4 +1,4 @@
-//! The Channels tab: a recording's channels, each with a tick that shows its row and the menu that
+//! The channels' panel: a recording's channels, each with a tick that shows its row and the menu that
 //! a right click on that opens; or the list that says what a converted capture's Save writes.
 
 use eframe::egui::{self, Ui};
@@ -11,7 +11,7 @@ use crate::capture_words::recording_about;
 use crate::look;
 
 impl Capture {
-    pub(super) fn channels_tab(
+    pub(super) fn channels_panel(
         &mut self,
         ui: &mut Ui,
         palette: &Palette,
@@ -20,13 +20,16 @@ impl Capture {
         if self.stage.shaping().is_some() {
             return self.shaped_channels(ui, palette, converting);
         }
-        look::head(ui, "Channels", None, |_| {});
+        let mut listed = Listed::default();
+        look::head(ui, "Channels", None, |ui| {
+            listed.shut = look::cross(ui, palette);
+        });
         look::page(ui);
         egui::ScrollArea::vertical()
             .id_salt("channels")
             .auto_shrink([false, false])
             .show(ui, |ui| self.recorded_channels(ui, palette));
-        Listed::default()
+        listed
     }
 
     fn recorded_channels(&mut self, ui: &mut Ui, palette: &Palette) {

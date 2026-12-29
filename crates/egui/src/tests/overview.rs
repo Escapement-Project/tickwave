@@ -132,6 +132,28 @@ fn the_strip_is_as_wide_as_the_plot_and_the_lens_lies_over_the_window() {
     h.state_mut().over = None;
     h.step();
     assert_eq!(drawn(&h).layout.overview, None);
+    assert_eq!(drawn(&h).corner, None);
+}
+
+/// What a host is given to draw in lies beside the strip and beside its lane, and clear of the
+/// buttons there, whatever the graph's width.
+#[test]
+fn the_corner_lies_beside_the_strip_and_past_the_buttons() {
+    let mut h = clocks(0..END);
+    for wide in [1080.0, 400.0] {
+        h.set_size(vec2(wide, 700.0));
+        h.run_steps(2);
+        let (layout, corner) = (drawn(&h).layout, drawn(&h).corner.unwrap());
+        let (strip, lane) = (strip(&h), layout.strip.unwrap());
+        assert_eq!(corner.name.y_range(), strip.y_range());
+        assert_eq!(corner.lane.y_range(), lane.y_range());
+        for part in [corner.name, corner.lane] {
+            assert_eq!(part.right(), strip.left());
+        }
+        assert_eq!(corner.name.left(), layout.rect.left());
+        let last = h.get_by_label("Show the whole capture").rect();
+        assert!((0.0..4.0).contains(&(corner.lane.left() - last.right())));
+    }
 }
 
 /// Each column over the foot is as high as the number of edges in it has it, of the busiest's, all
@@ -367,6 +389,22 @@ fn the_strips_keys_move_and_zoom_the_window() {
     near(back.end - back.start, 2 * SECOND, 2);
 }
 
+/// A picture has none of the buttons beside the strip.
+#[test]
+fn a_picture_leaves_the_buttons_out() {
+    let mut h = clocks(0..END / 2);
+    let button = h.get_by_label("Show the whole capture").rect();
+    let drawn = |h: &Harness<'_, Host>| {
+        let shapes = shapes(h);
+        let within = |s: &&ClippedShape| button.contains_rect(s.shape.visual_bounding_rect());
+        shapes.iter().filter(within).count()
+    };
+    assert!(drawn(&h) > 0);
+    h.state_mut().grips = false;
+    h.run_steps(2);
+    assert_eq!(drawn(&h), 0);
+}
+
 /// Back and forward say what they are and are off while there is nowhere to go; the host is told of
 /// a press on one. The third shows the whole recording and is off there.
 #[test]
@@ -431,9 +469,20 @@ fn a_live_strip_grows_into_its_room_and_follows_again() {
     assert_eq!(grown(&mut h, &mut live, 11_000), wide, "it has room");
     let smaller = grown(&mut h, &mut live, 20_000);
     assert!(smaller < 0.7 * wide, "{smaller} of {wide}");
+    // The toggle under it says so to who can't see that, and in the hover what a press does.
+    let toggle = h.get_by_label("Live");
+    let says = toggle.accesskit_node().description();
+    assert_eq!(says.as_deref(), Some("being recorded"));
+    toggle.hover();
+    h.run_steps(60);
+    let again = |h: &Harness<'_, Host>| texts(h).iter().any(|(t, _)| t == "End follows it again");
+    assert!(again(&h));
     let end = pos2(strip(&h).right() - 40.0, strip(&h).bottom() - 8.0);
     press(&mut h, end);
     assert_eq!(h.state().state.window, Window::Follow { span: SECOND });
+    h.get_by_label("Live").hover();
+    h.run_steps(60);
+    assert!(!again(&h), "it does");
     h.state_mut().state.window = Window::At(SECOND..2 * SECOND);
     h.run_steps(2);
     h.get(by().role(Role::Group).label("The whole capture"))

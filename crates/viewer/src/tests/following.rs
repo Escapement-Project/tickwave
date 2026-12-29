@@ -1,5 +1,5 @@
 //! Following a recording that another program is still writing: what the window shows as it grows,
-//! what the row at the foot says, and the finished recording in its place.
+//! what it says of that, and the finished recording in its place.
 
 use std::ops::Range;
 
@@ -11,13 +11,18 @@ use escapement_tickwave_format::edit::{Fields, Op};
 
 use escapement_tickwave_viewing::open::Request;
 
+use super::entries::{LEAST, WIDE, drawn as drawn_in, find, sent, tapped};
 use super::handed::{listening, request, takes};
-use super::menus::{LEAST, WIDE, drawn as drawn_in, find, sent, tapped};
 use super::*;
-use crate::capture::{FOLLOWING, GROWING, Offer, QUIET, Saves, UNFINISHED, UNFINISHED_SIDECAR};
+use crate::capture::{Offer, Saves, UNFINISHED, UNFINISHED_SIDECAR};
 use crate::testing::{HANGS, Node, Recorder, STEP};
 
 const REPAIR: &str = "Repair a copy…";
+/// What the Live toggle under the strip says of it.
+const FOLLOWING: &str = "Following";
+const GROWING: &str = "Being written";
+/// What is said beside its name.
+const QUIET: &str = "Nothing written for 10 s";
 /// CLK as a serial line: from its second edge on, a byte every ten.
 const UART: &str = r#"
 [[decode]]
@@ -111,21 +116,22 @@ impl Window {
             if done(&self.app) {
                 return nodes;
             }
-            let has = (foot(&nodes, WIDE), drawn(&self.app));
+            let has = (told(&nodes), drawn(&self.app));
             assert!(t.elapsed() < HANGS, "{what}: {has:?}");
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
 
-    /// Frames until the row at the foot says `words`.
+    /// Frames until the window says `words`, or the Live toggle does.
     fn says(&mut self, words: &str) -> Vec<Node> {
         let t = std::time::Instant::now();
         loop {
             let nodes = self.frame(vec![]);
-            if foot(&nodes, WIDE).iter().any(|(said, _)| said == words) {
+            if told(&nodes).contains(&words) || stands(&nodes) == Some(words) {
                 return nodes;
             }
-            assert!(t.elapsed() < HANGS, "{words}: {:?}", foot(&nodes, WIDE));
+            let has = (told(&nodes), stands(&nodes));
+            assert!(t.elapsed() < HANGS, "{words}: {has:?}");
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
@@ -160,18 +166,16 @@ fn capture(app: &App) -> &Capture {
     app.tab.capture.as_ref().expect("a recording open")
 }
 
-/// The words in the row at the foot, and where.
-fn foot(nodes: &[Node], size: egui::Vec2) -> Vec<(String, egui::Rect)> {
-    (nodes.iter())
-        .filter(|n| n.role == Role::Label && n.rect.top() > size.y - 80.0)
-        .map(|n| (n.value.clone(), n.rect))
-        .collect()
+/// The words the window shows.
+fn told(nodes: &[Node]) -> Vec<&str> {
+    let words = nodes.iter().filter(|n| n.role == Role::Label);
+    words.map(|n| &*n.value).collect()
 }
 
-fn said(nodes: &[Node], words: &str) -> egui::Rect {
-    let foot = foot(nodes, WIDE);
-    let found = foot.iter().find(|(said, _)| said == words);
-    found.unwrap_or_else(|| panic!("{words} in {foot:?}")).1
+/// How the recording stands, by its Live toggle.
+fn stands(nodes: &[Node]) -> Option<&str> {
+    let toggle = nodes.iter().find(|n| n.label == "Live");
+    toggle.map(|n| &*n.says)
 }
 
 /// The end moves in as it's written, the whole recording in view; a stretch the reader goes to
@@ -184,7 +188,7 @@ fn the_end_moves_in_until_the_reader_moves_the_view() {
     w.write(1_000);
     assert_eq!(w.seen(), 0..3_000 * STEP);
     let size = |w: &mut Window| {
-        let rows = w.capture().details().to_vec();
+        let rows = w.capture().details();
         let of = |label: &str| rows.iter().find(|(l, _)| l == label).unwrap().1.clone();
         (of("Length"), of("Size"))
     };
@@ -249,7 +253,7 @@ fn end_in_a_field_leaves_the_view() {
 }
 
 /// Once its writer finishes it, the recording is one like any other, as the reader has it: the
-/// window, the cursors, the rows and the tab; and its copy goes. A followed stretch stays where it
+/// window, the cursors, the rows and the panel; and its copy goes. A followed stretch stays where it
 /// was as the end came.
 #[test]
 fn the_finished_recording_takes_its_place() {
@@ -259,7 +263,7 @@ fn the_finished_recording_takes_its_place() {
     super::shaping::tick(&mut w.app, &w.ctx, &["V"]);
     let rows = w.capture().rows();
     assert_eq!(rows.len(), 1);
-    open_tab(&mut w.app, Tab::Recording);
+    open_channels(&mut w.app);
     assert_eq!(w.spools(), 1, "its copy");
     w.tap(Key::End);
     w.write(1_000);
@@ -271,12 +275,10 @@ fn the_finished_recording_takes_its_place() {
     assert_eq!(capture.window(), Some(3_600_000..4_000_000));
     assert_eq!(capture.placed(), [Some(100_000), Some(700_000)]);
     assert_eq!(capture.rows(), rows);
-    assert_eq!(capture.tab(), Some(Tab::Recording));
+    assert!(capture.channels_open);
     assert!(matches!(capture.stage, Stage::Recording));
     assert_eq!(capture.failure(), None);
-    let nodes = w.frame(vec![]);
-    let foot = foot(&nodes, WIDE);
-    assert!(foot.iter().all(|(said, _)| said != FOLLOWING), "{foot:?}");
+    assert_eq!(stands(&w.frame(vec![])), None);
     w.until("its copy gone", |app| {
         std::fs::read_dir(&app.shared.spools).unwrap().count() == 0
     });
@@ -314,32 +316,38 @@ fn no_frame_is_empty_as_the_finished_recording_comes() {
     assert!(w.capture().viewer().answer().is_some());
 }
 
-/// Ten seconds without a byte are said where Following was, in as much room, with the repair
-/// beside it; and it follows again where more comes.
+/// Ten seconds without a byte are said beside its name, with the repair under them, and put away for as
+/// long as that lasts; and it follows again where more comes.
 #[test]
-fn quiet_is_said_in_its_place_with_the_repair() {
+fn quiet_is_said_beside_the_name_with_the_repair() {
     let mut w = Window::new();
+    let repairs = |nodes: &[Node]| nodes.iter().filter(|n| n.label == REPAIR).count();
     let nodes = w.says(FOLLOWING);
-    let at = said(&nodes, FOLLOWING);
-    let buttons = |nodes: &[Node]| nodes.iter().filter(|n| n.label == REPAIR).count();
-    assert_eq!(buttons(&nodes), 0);
-    let nodes = w.says(QUIET);
-    let quiet = said(&nodes, QUIET);
-    assert_eq!(quiet.left_top(), at.left_top());
+    assert_eq!(repairs(&nodes), 0);
+    w.says(QUIET);
+    let nodes = w.frame(vec![]);
+    assert_eq!(stands(&nodes), Some("Quiet for 10 s"));
+    let quiet = nodes.iter().find(|n| n.value == QUIET).unwrap().rect;
     let repair = find(&nodes, REPAIR);
-    assert!(!repair.off);
-    assert!(quiet.right() <= repair.rect.left(), "{quiet:?} {repair:?}");
+    assert!(!repair.off && repair.rect.top() >= quiet.bottom());
+    let shut = find(&nodes, "Shut").rect.center();
+    let shut = crate::testing::click(shut);
+    let nodes = super::entries::after(&mut w.app, &w.ctx, WIDE, shut);
+    assert!(repairs(&nodes) == 0 && !told(&nodes).contains(&QUIET));
+    assert_eq!(stands(&nodes), Some("Quiet for 10 s"), "still");
+    w.recorder.as_mut().unwrap().write(1_000);
+    w.says(FOLLOWING);
+    let nodes = w.says(QUIET);
+    assert!(told(&nodes).contains(&QUIET), "anew");
     w.recorder.as_mut().unwrap().write(1_000);
     let nodes = w.says(FOLLOWING);
-    assert_eq!(said(&nodes, FOLLOWING).left_top(), at.left_top());
-    assert_eq!(buttons(&nodes), 0);
+    assert_eq!(repairs(&nodes), 0);
     w.capture().set_window(500_000..900_000);
-    let nodes = w.says(GROWING);
-    assert_eq!(said(&nodes, GROWING).left_top(), at.left_top());
+    w.says(GROWING);
 }
 
-/// All of it is in the window from its least on, whole, with nothing over anything else, a note to
-/// save or none.
+/// All of it is in the window from its least on, whole, and leaves in sight the recording's name and
+/// Save where there is a note to save.
 #[test]
 fn it_fits_a_window_of_any_width() {
     let mut w = Window::new();
@@ -350,30 +358,22 @@ fn it_fits_a_window_of_any_width() {
         w.says(QUIET);
         for width in (LEAST.x as usize..=WIDE.x as usize).step_by(20) {
             let size = egui::vec2(width as f32, LEAST.y);
-            for _ in 0..2 {
-                sent(&mut w.app, &w.ctx, size, vec![]);
+            let nodes = super::entries::after(&mut w.app, &w.ctx, size, vec![]);
+            let quiet = nodes.iter().find(|n| n.value == QUIET);
+            let of = |label: &str| find(&nodes, label).rect;
+            let row = [quiet.unwrap().rect, of(REPAIR), of("Shut")];
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            assert!(row.iter().all(|&r| window.contains_rect(r)), "{width}");
+            assert!(row[0].right() <= row[2].left(), "{width}: {row:?}");
+            let mut name: Vec<&Node> = (nodes.iter())
+                .filter(|n| n.label == "growing" && n.rect.top() > 40.0)
+                .collect();
+            name.extend(nodes.iter().filter(|n| n.label == "Save"));
+            assert_eq!(name.len(), 1 + usize::from(noted), "{width}");
+            for name in name {
+                let over = row.iter().any(|r| r.intersects(name.rect));
+                assert!(!over, "{width}: {row:?} over {:?}", name.rect);
             }
-            let out = drawn_in(&mut w.app, &w.ctx, size, vec![]);
-            let cut = out.shapes.iter().any(|s| match &s.shape {
-                egui::Shape::Text(t) => t.pos.y > size.y - 40.0 && t.galley.elided,
-                _ => false,
-            });
-            let nodes = crate::testing::nodes_of(&out);
-            out.drop_without_applying_deltas();
-            assert!(!cut, "{width}: words cut short");
-            let says = [QUIET, "Quiet for 10 s"];
-            let quiet = (foot(&nodes, size).into_iter()).find(|(said, _)| says.contains(&&**said));
-            let mut row = vec![quiet.expect("the words").1];
-            let button = |of: [&str; 2]| (nodes.iter()).find(|n| of.contains(&&*n.label));
-            row.extend(button([REPAIR, "Repair…"]).map(|n| n.rect));
-            row.extend(button(["Discard changes…", "Discard…"]).map(|n| n.rect));
-            row.extend(button(["Save", "Save"]).map(|n| n.rect));
-            assert_eq!(row.len(), if noted { 4 } else { 2 }, "{width}");
-            let apart = row.windows(2).all(|two| two[0].right() <= two[1].left());
-            assert!(
-                apart && row.last().unwrap().right() <= size.x,
-                "{width}: {row:?}"
-            );
         }
     }
 }
@@ -469,12 +469,10 @@ fn a_file_that_goes_wrong_is_said_and_what_was_drawn_stays() {
                 .failure()
                 .is_some_and(|said| said.starts_with(words))
         });
+        w.frame(vec![]);
         let nodes = w.frame(vec![]);
-        assert!(
-            foot(&nodes, WIDE)
-                .iter()
-                .any(|(said, _)| said.starts_with(words))
-        );
+        let says = told(&nodes).iter().any(|said| said.starts_with(words));
+        assert!(says, "{:?}", told(&nodes));
         assert_eq!(nodes.iter().any(|n| n.label == REPAIR), repairs, "{words}");
         assert_eq!(w.seen(), 0..3_000 * STEP, "{words}");
         w.capture().set_window(500_000..900_000);
@@ -728,9 +726,8 @@ fn notes_are_edited_and_carried_to_the_finished_recording() {
     let beside = w.dir.path().join("growing.annotations.toml");
     assert!(!beside.exists(), "nothing written unasked");
     let nodes = w.frame(vec![]);
-    let foot = foot(&nodes, WIDE);
-    let unsaved = "Changes not saved: Save puts them in the recording";
-    assert!(foot.iter().any(|(said, _)| said == unsaved), "{foot:?}");
+    let save = "Save the notes, the decoders and how it opens in growing.tickwave";
+    assert_eq!(find(&nodes, "Save").says, save);
 }
 
 /// A note made while the finished recording is on its way goes with it.

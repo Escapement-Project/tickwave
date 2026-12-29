@@ -84,9 +84,9 @@ height it is drawn. A graph with no trace and no height given is as tall as its 
 makes it taller or shorter. `Graph::row_handles(false)` turns the handles off.
 
 `Graph::grips(false)` leaves out what's drawn in the names column for the pointer to drag: the handles'
-bars, and the dots by a name whose row can move. They still take the pointer. The native
-viewer does that for the frame it takes a picture of. The `grip` module draws the same bar on a host's
-own edges, such as a panel's.
+bars, and the dots by a name whose row can move. The buttons beside the strip of `Graph::overview` go
+too. They still take the pointer. The native viewer does that for the frame it takes a picture of. The
+`grip` module draws the same bar on a host's own edges, such as a panel's.
 
 A graph in a scrolling area that shows less than its height keeps its time axis at the foot of what
 shows, and the strip for the cursors' flags at the top. The rows scroll between them.
@@ -117,6 +117,10 @@ being written; and `leads`, whether there is a window to go back to or forward t
 the strip go there, and a third shows the whole recording. The graph keeps no windows itself:
 `Shown::goes` says which way the reader asked to go, and `Shown::target` is the window the graph is
 going to, for your `present::trail::Trail`. The native viewer does both.
+
+`Shown::corner` is what the names' column has beside the strip: `name`, left of the strip and as tall,
+and `lane`, under it past the three buttons. A viewer can put the recording's name there, with what is
+done with it. The graph stays out of as much of the lane's right end as `Overview::keeps` says.
 
 `Graph::lanes_fill` gives the lanes a height to grow into. Those the reader hasn't sized share what
 the rows leave of it, as much each as an unset trace, up to 84 points. A handle moved then keeps the
@@ -695,8 +699,8 @@ holds whichever frame the focus moves in, the host's own `request_focus` include
 an egui plugin that watches the input. A graph without cursors names no Enter or Esc. The hint, and
 a row's grip's tooltip, draw the arrows where their font has them, and say them in words where it
 doesn't, as egui's own proportional fonts don't; the desktop face's fonts have them.
-`Graph::press` takes a key for the reader as the focused plot takes it, for a menu item that does
-what its key does, as the native viewer's View menu does. `Cursors::place_at` places the next
+`Graph::press` takes a key for the reader as the focused plot takes it, for a control of yours that does
+what its key does. `Cursors::place_at` places the next
 cursor at a tick, as Enter does, and `place_a_at` and `place_b_at` place one of them, keeping the
 other. `Cursors::bring_into_view` pans to a tick outside the window, as a step does. `Graph::say`
 has the plot say a line of yours for two seconds.
@@ -902,7 +906,8 @@ window needs it, and are never provisional. A chain the record doesn't give, sta
 decodes as it would without one. `Decode::record_line` gives the line a view shows above its plot
 while that happens: `said` in plain words, which analysis decodes from the start, how far it has
 come and why the record doesn't give it, and `worker` in the record's own terms, for a tooltip.
-None where the record gives every analysis.
+None where the record gives every analysis. The name of each such decoder says the same of it on
+hover, where the name opens its settings.
 
 The sidecar's aliases of decoded items are notes in the lane of notes, laid out with the recording's
 own, each at its anchor. The decode reads them from the recording its open function returns: a
@@ -983,7 +988,8 @@ decode, draw a `Shelf` yourself. `ShelfState::room` divides the view's height be
 the graph goes in `Room::above`, with `DecodedGraph::shelved` where it has decoders, and
 `Shelf::show` draws the rest after it. `Shelf::notes` takes your notes as rows and the card of the one
 chosen, and the `Asks` it returns say what the reader wants of you: to go to a note, to write one, or to
-bring a row the shelf covers into sight.
+bring a row the shelf covers into sight. `NoteCard::by` says who wrote it, and so what its card offers: the
+reader's own can be changed and removed, an agent's removed, and a program's neither, as it writes that again.
 An open shelf covers the lowest rows, and the others stay where they were. `ShelfState::marks` has the times
 of the rows listed, for `Graph::overview`.
 
@@ -1128,6 +1134,12 @@ added later lies right under the one it reads.
 `modal` draws a dialog of your own as this one is: `show` for the dialog, with a `title`, `Rows` for a
 form's names and fields, `inset` for what it says of the thing it's about, and its `buttons`, `primary`
 for the one it's for.
+
+`sheet` drops a sheet down from a control of yours, over the graph: a `Sheet` with a title and what you
+lay out in it, and `Entry`s in a `group` under a line for what can be done, each with its drawing from
+`icons`, its key, and why it can't be pressed where it can't. The control shuts it again, as do its
+cross, Escape, and a press or the focus going elsewhere, unless it `lasts`. Show it before the graph in
+the frame, or the graph takes the Escape.
 
 The filtered list is yours to use behind a button of your own, from `pick`: `pick::pick` draws
 the button a `Pick` describes and, while it is open, the field and the `Choice`s that match what is

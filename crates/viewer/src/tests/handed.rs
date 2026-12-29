@@ -237,7 +237,7 @@ fn a_window_with_another_recording_takes_it_in_a_tab() {
     assert_eq!(capture(&mut app).window(), Some(1000..3000));
     assert!(capture(&mut app).unsaved(), "as it was left");
 
-    from_menu(&mut app, &ctx, "File", "Open an address…");
+    app.act(&ctx, &eframe::Frame::_new_kittest(), Command::Address);
     let missing = copies.path().join("missing.tickwave");
     for asked in [&other, &missing] {
         assert_eq!(took(&mut app, &ctx, &places, request(asked)), Took::Not);

@@ -712,10 +712,10 @@ export class TickwaveView extends TickwaveElement {
       shades: () => this.#folds.shades,
       marks: true,
       shape: (high) => {
-        const { plotLeft, plotRight } = this.#plot.layout!;
+        const { plotLeft } = this.#plot.layout!;
         const over = (this.#plot.list?.band ?? 0) > 0;
         const crossed = (this.#lays.stood?.table.traces.length ?? 0) > 1;
-        return { head: this.#folds.height(plotRight - plotLeft, high, over), column: plotLeft, over, crossed };
+        return { head: this.#folds.height(high, over), column: plotLeft, over, crossed };
       },
       // The timeline's: the view keeps its height.
       height: () => this.#scroll.getBoundingClientRect().height + this.#under.height - this.#underRows,
@@ -1119,20 +1119,23 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** What a print has in place of the view: its plot alone, laid out for the width of a sheet. */
-  #paper: HTMLCanvasElement | null = null;
+  #paper: HTMLElement | null = null;
 
   #toPaper = (): void => {
     if (!this.#loaded || !this.palette || this.#viewer.hidden) return;
     const width = Math.min(PAPER_PX, this.#size.width);
     const sheet = this.byDay((palette) => {
-      if (this.#persistence.id !== null) return this.#persistence.picture([this.palette!.page]);
-      const sheet = this.#plot.sheet(width, this.#rows.list(width, width)!, palette, [palette.page]);
+      const list = this.#rows.list(width, width)!;
+      const sheet =
+        this.#persistence.id === null
+          ? this.#plot.sheet(width, list, palette, [palette.page])
+          : this.#persistence.sheet(width, { column: list.column, over: list.band > 0 }, palette);
       this.#rows.list(this.#size.width, this.#viewer.clientWidth);
       return sheet;
     });
     if (!sheet) return;
-    if (this.#paper) return void this.#paper.getContext("2d")!.drawImage(sheet, 0, 0);
     sheet.className = "paper";
+    this.#paper?.remove();
     this.#viewer.append((this.#paper = sheet));
   };
 
@@ -1747,7 +1750,7 @@ export class TickwaveView extends TickwaveElement {
       tables: analyses?.tables ?? l.annotations.decode.analyses,
       stopped: Object.fromEntries(analyses?.leftOut.map((why, k) => [analyses.leftOutIds[k], why]) ?? []),
       sidecar: l.annotations.decode.analyses,
-      persistence: persistence && { ...persistence, label },
+      persistence: persistence && { ...persistence, label, part: this.#lays.part },
     };
   }
 

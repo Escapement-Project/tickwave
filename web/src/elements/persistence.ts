@@ -43,6 +43,12 @@ export const PERSISTENCE_CSS = `
 .plot.persisting > :not(.persistence, .hint) { visibility: hidden; }
 .plot.persisting > .hint { z-index: 3; }
 .viewer.persisting :is(.shelf, .further, .add-row:not(.lay-row)) { display: none; }
+/* On paper, what it is of and its key, over its plot (see "sheet"). */
+.paper > .of { display: flex; flex-wrap: wrap; justify-content: end; gap: 0 24px; padding: 6px 14px; font-size: 13px; line-height: 20px; }
+.paper > .of > b { flex: 1 0 auto; max-width: 100%; }
+.paper > .of > span { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.paper .one { margin-left: 14px; }
+.paper > .of canvas { display: inline-block; margin: 0 6px; }
 /* Why there is no picture, in the middle of where it would be. */
 .persistence .none { position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 0 16px; text-align: center; font-size: 13px; color: var(--ink-2, GrayText); pointer-events: none; }
 .persistence .none[hidden] { display: none; }
@@ -135,8 +141,9 @@ const SETTLE_MS = 150;
 /** How long nothing shows before that says why, ms. */
 const SLOW_MS = 600;
 const READING = "reading the recording";
-/** A key's swatch's height, CSS px. */
+/** A key's swatch's height, CSS px, and how wide it is on paper. */
 const SWATCH_HEIGHT = 8;
+const SHEET_SHADES = 110;
 /** The pointer's reading, off the pointer. */
 const READING_GAP = 12;
 
@@ -146,7 +153,7 @@ interface Fold {
   readonly seq: number;
   grid: string;
   window: { readonly start: number; readonly end: number };
-  rows: readonly PersistPlace[];
+  traces: readonly PersistPlace[];
   ratio: number;
   /** What the table is taken at, and what the page resolved for it. */
   readonly at: string;
@@ -295,7 +302,7 @@ export class PersistenceView {
 
   /** What the table shown shows, its times in ticks from each occurrence; null while the timeline
    * is. */
-  get showing(): Showing["persistence"] {
+  get showing(): Omit<NonNullable<Showing["persistence"]>, "part"> | null {
     if (this.#id === null) return null;
     const { view, cursors } = this.#plot;
     const { a, b } = cursors;
@@ -372,6 +379,38 @@ export class PersistenceView {
   /** The plot as it stands over `colours` (`onColours`): the pointer adds nothing to its canvas. */
   picture(colours: readonly string[]): HTMLCanvasElement {
     return onColours(this.#plot.canvas, colours);
+  }
+
+  /** What a print has in place of the view: what it is of and its key in words, over its plot laid out
+   * `width` CSS pixels wide, its names as `on` has them, in the colours of `palette`; null before there
+   * is a plot. */
+  sheet(width: number, on: { readonly column: number; readonly over: boolean }, palette: Palette): HTMLElement | null {
+    const [l, table] = [this.#host.loaded(), this.#table];
+    if (!l || !table) return null;
+    const traces = this.#traces(l, this.#plot.traces.map((t) => t.range), palette);
+    const state = this.#shown?.state ?? null;
+    const folded = state?.folded.map((n) => (this.#plot.image ? n : 0)) ?? [];
+    const why = this.#anchors.anchors.map((anchor, a) => {
+      const none = state !== null && (state.complete || state.total[a] === 0);
+      return this.#instead(anchor, state) ?? (none ? this.#counted(state, a) : READING);
+    });
+    const none = folded.some((n) => n > 0) ? "" : why[0];
+    const plot = this.#plot.sheet(width, { ...on, palette, traces, none });
+    if (!plot) return null;
+    const key = why.flatMap((said, a) => {
+      if (!folded[a]) return none ? [] : [el("span", null, said)];
+      const item = el("span", null, this.#counted(state!, a));
+      item.append(el("span", "one", "1"), ...this.#swatches(a, folded[a], palette, SHEET_SHADES, traces), formatCount(folded[a]));
+      return [item];
+    });
+    for (const t of traces) if (this.#unavailable(t.channel)) key.push(el("span", null, unavailableWords(t.name)));
+    const words = this.#host.called(table);
+    const of = el("div", "of");
+    of.append(el("b", null, `${words.charAt(0).toUpperCase()}${words.slice(1)}`), ...key);
+    const sheet = el("div", null);
+    Object.assign(sheet.style, { color: palette.ink, background: palette.page });
+    sheet.append(of, plot);
+    return sheet;
   }
 
   /** Resolves once the fold shown, and any refold a move has asked for, can go no further; at once
@@ -628,9 +667,8 @@ export class PersistenceView {
 
   /** Each trace's key and scale: its look by its place in the table (`places`), as an overlaid
    * trace's, and an analog trace's unit and `ranges`. */
-  #traces(l: Loaded, ranges: readonly (PersistTrace["range"] | null)[]): PersistTrace[] {
+  #traces(l: Loaded, ranges: readonly (PersistTrace["range"] | null)[], p = this.#host.palette()): PersistTrace[] {
     const table = this.#table!;
-    const p = this.#host.palette();
     const placed = places(table.traces.map((t) => this.#kindOf(l, t.channel) === "digital"));
     const placeOf = (k: number) => placed[k];
     return table.traces.map((t, k) => {
@@ -714,6 +752,9 @@ export class PersistenceView {
 
   /** Whether the box has the height the page gives it, rather than one it keeps. */
   #follows = false;
+  /** How large the box was as it was last seen, CSS px: hidden, as for a print, it has no size, and the
+   * plot stays as it is. */
+  #room = { width: 0, height: 0 };
   /** How high the timeline stood in the box, CSS px; NaN where none did. */
   #stood = NaN;
 
@@ -722,12 +763,14 @@ export class PersistenceView {
   #layout(): void {
     const box = this.#host.plotBox;
     if (this.#follows) box.style.minHeight = "";
-    const kept = this.#follows ? box.getBoundingClientRect().height : parseFloat(box.style.height);
+    if (box.clientWidth > 0) this.#room = { width: box.clientWidth, height: box.getBoundingClientRect().height };
+    const { width } = this.#room;
+    const kept = this.#follows ? this.#room.height : parseFloat(box.style.height);
     Object.assign(this.#plot, this.#host.shape(this.#follows ? kept : this.#stood));
     // Whole pixels, as the layout's own height is: rounded up past the box, it wouldn't fit it.
-    let l = this.#plot.resize(box.clientWidth, Number.isFinite(kept) ? Math.floor(kept) : null);
+    let l = this.#plot.resize(width, Number.isFinite(kept) ? Math.floor(kept) : null);
     // The box keeps its height, but for a table it can't hold, which it grows to.
-    if (Number.isFinite(kept) && l.height > kept) l = this.#plot.resize(box.clientWidth, null);
+    if (Number.isFinite(kept) && l.height > kept) l = this.#plot.resize(width, null);
     if (!Number.isFinite(kept) || l.height > kept) box.style[this.#follows ? "minHeight" : "height"] = `${l.height}px`;
     if (!this.#waits) this.#plot.view = this.#atHome ? this.#home() : this.#clamped(this.#plot.view);
     const [top, foot] = [l.rows[0]?.top ?? 0, l.reach[1]];
@@ -805,7 +848,7 @@ export class PersistenceView {
     const seq = ++this.#seq;
     const shaped = this.#host.shaped();
     const fold: Fold = {
-      seq, grid: "", window: { start: 0, end: 0 }, rows: [], ratio: this.#plot.ratio, at: this.#plot.at, given: "", measures: waits, shows: false,
+      seq, grid: "", window: { start: 0, end: 0 }, traces: [], ratio: this.#plot.ratio, at: this.#plot.at, given: "", measures: waits, shows: false,
       persisting: null, state: null, ended: false, shaped, recipe: null, failing: new Set(), stop: new AbortController(),
     };
     this.#fold = fold;
@@ -827,7 +870,7 @@ export class PersistenceView {
       const grid = this.#plot.grid(window);
       fold.grid = JSON.stringify(grid);
       fold.window = { start: grid.window[0], end: grid.window[1] };
-      fold.rows = this.#plot.places();
+      fold.traces = this.#plot.places();
       fold.ratio = this.#plot.ratio;
       const given = { ...this.#given(table, found.annotations, found.decoding !== null), shaped };
       fold.given = this.#givenKey(found.annotations);
@@ -936,7 +979,7 @@ export class PersistenceView {
       fold.shows = folded > 0;
       if (bitmap) {
         this.#plot.image?.bitmap.close();
-        this.#plot.image = { bitmap, at: fold.at, window: fold.window, rows: fold.rows, ratio: fold.ratio };
+        this.#plot.image = { bitmap, at: fold.at, window: fold.window, traces: fold.traces, ratio: fold.ratio };
       }
       this.#plot.invalidate();
       this.#renderKey();
@@ -986,6 +1029,11 @@ export class PersistenceView {
     return state ? state.waiting : this.#before;
   }
 
+  /** How many the fold of anchor `a` has counted, in words. */
+  #counted(state: PersistState | null, a: number): string {
+    return keyWords(state?.folded[a] ?? 0, state?.total[a] ?? null, state?.complete ?? false, this.#table!.span !== null);
+  }
+
   #unavailable(name: string): boolean {
     return (this.#host.loaded()?.info.channels ?? []).some((c) => c.name === name && c.kind === "unavailable");
   }
@@ -1011,7 +1059,7 @@ export class PersistenceView {
       const total = state?.total[a] ?? null;
       const complete = state?.complete ?? false;
       const instead = this.#instead(anchor, state);
-      const said = instead ?? keyWords(folded, total, complete, spanned);
+      const said = instead ?? this.#counted(state, a);
       lines.push(said);
       if (shades !== null && folded === 0 && (instead !== null || complete || total === 0) && (complete || !this.#plot.image)) {
         none ||= said;
@@ -1020,14 +1068,7 @@ export class PersistenceView {
       const figures = shades !== null && instead === null;
       if (figures) item.append(Object.assign(document.createElement("span"), { className: "one", textContent: "1" }));
       if (figures && state === null) item.style.visibility = "hidden";
-      const looks = new Set<string>();
-      this.#anchors.of.forEach((of, k) => {
-        if (of !== a || (shades !== null && !figures) || this.#unavailable(table.traces[k].channel)) return;
-        const { colour, dash } = this.#plot.traces[k];
-        const look = shades === null ? String(k) : `${colour} ${dash?.join(" ")}`;
-        if (!looks.has(look)) item.append(this.#swatch(k, folded, p, shades ?? KEY_SWATCH));
-        looks.add(look);
-      });
+      if (shades === null || figures) item.append(...this.#swatches(a, folded, p, shades));
       // Tabular figures: a number of as many digits takes as much room whatever its digits.
       const most = (n: number) => "9".repeat(String(n).length);
       const top = Number(most(Math.max(folded, total ?? 0)));
@@ -1069,10 +1110,21 @@ export class PersistenceView {
     this.#host.label(`Persistence view of ${this.#host.called(table)}, ${this.#named!.join("; ")}. ${keys}`);
   }
 
-  /** Trace `k`'s swatch: each column shaded as a pixel a share of `folded` occurrences passed
+  /** Swatches of `folded` occurrences for the traces of anchor `a`: one for each look they have, `shades`
+   * CSS px wide, or for a key in words, each trace's own. */
+  #swatches(a: number, folded: number, p: Palette, shades: number | null, traces = this.#plot.traces): HTMLCanvasElement[] {
+    const looks = new Map<string, HTMLCanvasElement>();
+    traces.forEach((t, k) => {
+      if (this.#anchors.of[k] !== a || this.#unavailable(t.channel)) return;
+      const look = shades === null ? String(k) : `${t.colour} ${t.dash?.join(" ")}`;
+      if (!looks.has(look)) looks.set(look, this.#swatch(t, folded, p, shades ?? KEY_SWATCH));
+    });
+    return [...looks.values()];
+  }
+
+  /** Trace `t`'s swatch: each column shaded as a pixel a share of `folded` occurrences passed
    * through, from one at its left to all at its right, cut by its dash; empty before any. */
-  #swatch(k: number, folded: number, p: Palette, width: number): HTMLCanvasElement {
-    const t = this.#plot.traces[k];
+  #swatch(t: PersistTrace, folded: number, p: Palette, width: number): HTMLCanvasElement {
     const d = Math.max(1, globalThis.devicePixelRatio || 1);
     const c = document.createElement("canvas");
     const [w, h] = [Math.round(width * d), Math.round(SWATCH_HEIGHT * d)];

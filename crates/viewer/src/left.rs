@@ -13,7 +13,6 @@ use escapement_tickwave_format::annotations::{Analysis, Persistence, View};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::side::Tab;
 use crate::tabs::TabId;
 
 /// Beside the settings, which are read at each start and held short.
@@ -63,9 +62,9 @@ pub struct Left {
     /// The persistence views, as their `[[persistence]]` tables.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub laid: Option<Changed<Vec<Persistence>>>,
-    /// The panel's tab open.
-    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "tab")]
-    pub tab: Option<Tab>,
+    /// The channels' panel is open.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub channels: bool,
     /// The list open in the shelf.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lists: Option<Lists>,
@@ -103,12 +102,6 @@ pub enum Lists {
     Notes,
     /// What each channel does from A to B.
     Cursors,
-}
-
-/// None for a tab that an older viewer had.
-fn tab<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Tab>, D::Error> {
-    let there = Option::<Value>::deserialize(from)?;
-    Ok(there.and_then(|tab| serde_json::from_value(tab).ok()))
 }
 
 /// A recording as it stands, to be kept.
@@ -455,7 +448,7 @@ mod tests {
                 saved: vec![],
                 mine: vec![serde_json::from_str(LAID).unwrap()],
             }),
-            tab: Some(Tab::Recording),
+            channels: true,
             lists: Some(Lists::Decoder("swd".into())),
             expected: Some(vec![
                 Errors::Words("Parity \"odd\"".into()),
@@ -547,26 +540,24 @@ mod tests {
         assert_eq!(open(&path, "c"), left(5, None));
     }
 
-    /// A recording left by a viewer that had the decoders in a tab keeps the rest of what it was
-    /// left as.
+    /// A recording left by a viewer that had tabs beside it keeps the rest of what it was left as.
     #[test]
-    fn a_tab_of_an_older_viewer_costs_the_tab_alone() {
+    fn an_older_viewers_tab_costs_the_tab_alone() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("left.json");
         let old = r#"{"version": 1, "recordings": [
             {"id": "a", "cursors": [3, null], "tab": "decoders", "panel_shut": true},
             {"id": "b", "cursors": [4, null], "tab": "recording"}]}"#;
         std::fs::write(&path, old).unwrap();
-        let left = |at, tab| {
+        let left = |at| {
             let cursors = [Some(at), None];
             Some(Left {
                 cursors,
-                tab,
                 ..Left::default()
             })
         };
-        assert_eq!(open(&path, "a"), left(3, None));
-        assert_eq!(open(&path, "b"), left(4, Some(Tab::Recording)));
+        assert_eq!(open(&path, "a"), left(3));
+        assert_eq!(open(&path, "b"), left(4));
     }
 
     /// A file that doesn't read is begun again, one entry that doesn't costs that recording alone,

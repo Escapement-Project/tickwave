@@ -342,8 +342,8 @@ interface Folding extends Reader {
   p: PersistSession;
   /** What it was started with and given since, as JSON, for `folded` to start it over. */
   readonly made: Made;
-  /** Its image's width and height: the grid's columns, and the foot of its lowest row. */
-  readonly size: readonly [number, number];
+  /** The grid's columns, as many as its image's. */
+  readonly columns: number;
   readonly decode: string | null;
   /** Stops its fetches; aborted when it stops. */
   readonly stop: AbortController;
@@ -985,8 +985,8 @@ function stopFold(key: string): void {
 
 /** Pushes fold `f`'s image and where it stands. */
 async function pushFold(f: Folding, state: PersistState): Promise<void> {
-  const [w, h] = f.size;
-  const bitmap = w > 0 && h > 0 ? await createImageBitmap(new ImageData(f.p.image() as Uint8ClampedArray<ArrayBuffer>, w, h)) : null;
+  const image = f.p.image() as Uint8ClampedArray<ArrayBuffer>;
+  const bitmap = image.length > 0 ? await createImageBitmap(new ImageData(image, f.columns)) : null;
   if (f.stopped) {
     bitmap?.close();
     return;
@@ -1076,11 +1076,10 @@ async function persist(m: Extract<DecodeRequest, { op: "persist" }>, signal: Abo
   stopFold(m.key);
   const at = { id: m.id, op: "bind", key: m.key, url: m.url, tail: m.tail, file: m.file, timeout: m.timeout, keepBytes: m.keepBytes, tables: [], aliases: [] } as const;
   const made: Made = { table: JSON.stringify(m.table), grid: JSON.stringify(m.grid), colours: JSON.stringify(m.colours), given: [JSON.stringify(m.given)] };
-  const size = [m.grid.columns, Math.max(0, ...m.grid.rows.map((r) => r.top + r.height))] as const;
   const r = reader(m.key);
   const f = await over(r, at, signal, async (store, shared): Promise<Folding> => {
     const p = await called(r, store, () => foldOf(store.file, made), signal);
-    return { ...reader(m.key), store, shared, p, made, size, decode: m.decode ?? null, stop: new AbortController(), stopped: false };
+    return { ...reader(m.key), store, shared, p, made, columns: m.grid.columns, decode: m.decode ?? null, stop: new AbortController(), stopped: false };
   });
   folds.set(m.key, f);
   void runFold(f);

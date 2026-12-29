@@ -164,6 +164,29 @@ fn where_the_flags_fill_the_lane_one_mark_stands_with_the_names() {
     assert_eq!(h.state().pressed, [CursorTool::Measure]);
 }
 
+/// The room a host keeps for itself in the corner stays its own: that mark stands left of it, and
+/// not at all where the buttons leave it none.
+#[test]
+fn that_mark_keeps_out_of_what_the_host_draws_in() {
+    let mut h = beside(&[]);
+    h.set_size(vec2(355.0, 700.0));
+    h.run_steps(2);
+    place(&mut h, &[5 * SECOND / 2, 7 * SECOND / 2]);
+    let at = |h: &Harness<'_, Host>| {
+        (h.query_by_label_contains("A to B, 1")).map(|n| n.rect().x_range())
+    };
+    // Eight points are free at the end whatever the host has there.
+    let free = at(&h).expect("the mark").max;
+    for (keeps, end) in [(8.0, free), (9.0, free - 1.0)] {
+        h.state_mut().over.as_mut().unwrap().keeps = keeps;
+        h.run_steps(2);
+        assert_eq!(at(&h).map(|x| x.max), Some(end));
+    }
+    h.state_mut().over.as_mut().unwrap().keeps = 60.0;
+    h.run_steps(2);
+    assert_eq!(at(&h), None);
+}
+
 /// Beside one cursor there are Measure and the cross alone, and no length; where the host gave no
 /// tools, or draws a picture, the length alone; and with no cursor nothing. Every pair needs a
 /// digital row, and the scissors something for them to do.

@@ -241,7 +241,8 @@ fn every_channel_shown_has_a_row() {
     };
     assert_eq!(names(&mut scene)[..5], ["V5", "V3", "V1", "I", "P"]);
 
-    let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, SIZE);
+    let (_dir, recording) = identify_copy(false);
+    let mut scene = Scene::open(recording, None, SIZE);
     scene.add_swd();
     scene.until("the wires folded", |s| s.decoding.decode.is_some());
     scene.quiet();

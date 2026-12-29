@@ -791,7 +791,7 @@ fn a_kind_of_note_and_a_channel_of_the_panel_are_laid_over_the_others() {
     let every_dip = Some("Lay every “dip” note over the others".to_owned());
     assert_eq!(of_note(&mut scene, "a"), every_dip);
     assert_eq!(of_note(&mut scene, "c"), None, "there is one of it");
-    scene.tabs.show(crate::side::Tab::Channels);
+    scene.channels_open = true;
     scene.quiet();
     let menu = scene.menu(|s| s.press("More for EN"));
     assert_eq!(

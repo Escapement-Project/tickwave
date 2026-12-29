@@ -39,6 +39,7 @@ mod record;
 mod roles;
 mod rows;
 mod shape;
+mod sheet;
 #[cfg(feature = "decode")]
 mod stops;
 mod stretch;
@@ -695,6 +696,7 @@ pub struct Over {
     pub errors: Vec<i64>,
     pub searched: Option<i64>,
     pub says: Option<(&'static str, bool)>,
+    pub keeps: f32,
 }
 
 /// An analysis's decoded paint: its stretches, the channels it paints, the decoder's roles, and
@@ -839,6 +841,7 @@ pub fn harness_sized(
                     searched: over.searched,
                     says: over.says,
                     listed: &[],
+                    keeps: over.keeps,
                 });
             }
             graph = graph.wheel(host.wheel);

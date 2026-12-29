@@ -1,5 +1,6 @@
 mod add_row;
 mod annotating;
+mod beside;
 mod channels;
 mod decoding;
 mod folding;
@@ -14,9 +15,10 @@ mod noted;
 mod off;
 pub mod panel;
 mod readout;
-mod right_click;
+pub mod right_click;
 mod rows;
 mod saving;
+pub mod sending;
 mod shelved;
 mod showing;
 mod stage;
@@ -44,16 +46,16 @@ use escapement_tickwave_present::trail::Trail;
 use escapement_tickwave_render::{Ask, Unfold};
 
 use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
+use self::beside::Beside;
 use self::decoding::Decoding;
 use self::folding::Folding;
-pub use self::followed::{FOLLOWING, GROWING, QUIET, QUIET_SHORT};
-pub use self::left::AS_SAVED;
+pub use self::followed::QUIET;
 use self::left::Stored;
 use self::made::Again;
 use self::navigating::Navigating;
 #[cfg(test)]
 pub use self::off::{CAPTURE_SIDECAR, MERGE_UNEDITED, UNFINISHED, UNFINISHED_SIDECAR};
-pub use self::off::{NO_SETUP, Offer, Saves};
+pub use self::off::{NO_SETUP, Offer, Saves, UNREAD};
 use self::right_click::RightClick;
 use self::rows::Rows;
 use self::saving::Saving;
@@ -69,6 +71,7 @@ use crate::explain::Failure;
 use crate::export_form;
 use crate::facts;
 use crate::figure::{Figure, Shows};
+use crate::folders::filename;
 use crate::keys;
 use crate::left::Left;
 use crate::look;
@@ -76,24 +79,18 @@ use crate::merge::{Input, Merging, stem_of};
 use crate::navigation::{self, OpenAt};
 use crate::picture::Picture;
 use crate::preferences::Held;
+use crate::said::{Listed, Said};
 use crate::settings::Settings;
-use crate::side::{MARGIN, Tab, Tabs};
+use crate::side::MARGIN;
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
 
-/// Seconds of input time an open, or the plot's data, may take before the toolbar says it is
+/// Seconds of input time an open, or the plot's data, may take before the window says it is
 /// still loading: the web's `STALL_MS`.
 pub const STALL: f64 = 5.0;
+pub const STILL_LOADING: &str = "Still loading after 5 s.";
 /// The least of the rows that a panel under the plot leaves in sight.
 const ROWS_LEAST: f32 = 160.0;
-/// The View menu's entries that each do what a key of the plot does.
-pub const VIEW: [(&str, egui::Key); 3] = [
-    ("Fit the whole capture", egui::Key::Home),
-    ("Zoom in", egui::Key::ArrowUp),
-    ("Zoom out", egui::Key::ArrowDown),
-];
-/// The Fit entry's words while a persistence view shows: the web view's.
-const FIT_AROUND: &str = "Fit the window around each occurrence";
 
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
@@ -113,7 +110,11 @@ pub struct Capture {
     /// The windows the plot has shown.
     trail: Trail,
     cursors: Cursors,
-    tabs: Tabs,
+    /// The channels' panel is open.
+    pub channels_open: bool,
+    corner: Option<Beside>,
+    /// How much of its lane's right end the window draws in.
+    lane_taken: f32,
     shelf: ShelfState,
     /// Where the rows scroll to as they are next drawn, and the row that comes into sight.
     scroll: Option<f32>,
@@ -146,7 +147,7 @@ pub struct Capture {
     /// How the reader had it before `go_back` put it back as it was saved.
     before: Option<Left>,
     length: i64,
-    /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
+    /// Home, pressed for the plot with the focus elsewhere, which the graph takes as it next draws.
     pub press: Option<egui::Key>,
     pub picture: Picture,
     /// The export's form, while it is open.
@@ -157,8 +158,8 @@ pub struct Capture {
     fitted: bool,
     /// What the wheel does over the plot (`heed`).
     wheel: Wheel,
-    /// The recording's details, a label and a value a row, worked out as it opened.
-    details: Vec<(String, String)>,
+    /// What it is, as it opened, and as it has grown since.
+    described: facts::Described,
     /// What the graph drew last, for the timing log: the window, each trace's value range and
     /// where the plot lies.
     #[cfg(feature = "figures")]
@@ -411,7 +412,7 @@ impl Capture {
 
         let (tables, recipe, decode_problem) = viewer.recording(decoders_of);
         let name = opened.source.name();
-        let details = viewer.recording(|r| facts::rows(&facts::describe(r, &name, opened.size)));
+        let described = viewer.recording(|r| facts::describe(r, &name, opened.size));
         let (length, timebase, cursor_step, steps) = viewer.recording(|r| {
             let timebase = r.timebase();
             let steps = (0..r.channels().len())
@@ -435,7 +436,9 @@ impl Capture {
             state,
             trail: Trail::default(),
             cursors: Cursors::default(),
-            tabs: Tabs::default(),
+            channels_open: false,
+            corner: None,
+            lane_taken: 0.0,
             shelf: ShelfState::default(),
             scroll: None,
             reveal: None,
@@ -463,7 +466,7 @@ impl Capture {
             last_trim: None,
             fitted: false,
             wheel: Wheel::Zooms,
-            details,
+            described,
             #[cfg(feature = "figures")]
             drawn: String::new(),
         };
@@ -550,6 +553,7 @@ impl Capture {
                     aliases,
                     &tables,
                 );
+                self.folding.stand(None);
             }
             Some(Landed::Saved {
                 sidecar,
@@ -687,13 +691,6 @@ impl Capture {
         (self.annotating.sidecar.as_ref()).is_some_and(|sidecar| {
             self.viewer.recording(bundled_hand).as_ref() != Some(&sidecar.hand)
         })
-    }
-
-    /// The document's save state, where it says anything: "Changes not saved" and the like.
-    #[cfg(test)]
-    pub fn save_state(&self) -> Option<String> {
-        let state = self.annotating.editing.document()?.state();
-        (!state.is_empty()).then_some(state)
     }
 
     /// Where the recording stands among the files: its file's path, or its name in its zip's
@@ -866,23 +863,53 @@ impl Capture {
         }
     }
 
-    /// The status at the foot where no problem shows: what the navigation is under way with, else
-    /// where a copy of the notes went, or their save state while there are changes not saved, why
-    /// the decoders' change didn't go into the sidecar, or, by the list of notes, where they were
-    /// saved; what Save stored of how the recording opens, while it stands so; else what reading the
-    /// annotations left out, or what a conversion found.
-    pub fn status_line(&self) -> Option<String> {
-        let notes = self.annotating.editing.document().and_then(|d| {
-            let says = d.changed() || d.unwritten().is_some() || self.lists_notes();
-            let state = Some(d.state()).filter(|state| says && !state.is_empty());
-            let opens = d.opens_so().filter(|_| !self.opens_otherwise());
-            d.notice().map(str::to_owned).or(opens).or(state)
-        });
-        (self.navigating.status())
-            .or_else(|| self.unread())
-            .or(notes)
-            .or_else(|| self.navigating.left_out_line())
-            .or_else(|| self.found())
+    /// What there is to say of it at input time `now`, what comes first of it first: what went
+    /// wrong, what is under way, where a copy of the notes went, why the decoders' change didn't go
+    /// into the sidecar, that nothing more is written of a recording, and what a conversion found.
+    pub fn says(&self, now: f64) -> Vec<Said> {
+        let notes = self.annotating.editing.document();
+        let under_way = [
+            self.save_line(),
+            (self.stalled(now)).then(|| STILL_LOADING.to_owned()),
+            self.navigating.status(),
+            self.unread(),
+        ];
+        let copied = notes.and_then(Document::notice).map(str::to_owned);
+        let unwritten = notes.and_then(Document::unwritten).map(str::to_owned);
+        let quiet = self.following_says().filter(|&says| says == QUIET);
+        (self.failure().map(Said::Problem).into_iter())
+            .chain(under_way.into_iter().flatten().map(Said::UnderWay))
+            .chain(copied.map(Said::Notice))
+            .chain(unwritten.map(Said::Problem))
+            .chain(quiet.map(|says| Said::Notice(says.into())))
+            .chain(self.found().map(Said::Notice))
+            .collect()
+    }
+
+    /// What the last Save wrote, and how the recording opens since, while nothing has changed.
+    pub fn saved(&self) -> Option<String> {
+        if self.unsaved() {
+            return None;
+        }
+        let notes = self.annotating.editing.document();
+        let written = matches!(self.stage, Stage::Saved(_));
+        (notes.and_then(|d| d.last_saved(!self.opens_otherwise())))
+            .or_else(|| written.then(|| format!("Saved {}", self.name())))
+    }
+
+    /// Where Save puts the notes, the decoders and how it opens, after those words.
+    pub fn saves_to(&self) -> String {
+        match (self.annotating.own_sidecar(), self.source.file()) {
+            (Some((sidecar, true)), Some(recording))
+                if sidecar.path.parent() == recording.parent() =>
+            {
+                format!("to {}, beside the recording", filename(&sidecar.path))
+            }
+            (Some((sidecar, true)), _) => format!("to {}", filename(&sidecar.path)),
+            (Some((sidecar, false)), _) => format!("as {}", filename(&sidecar.path)),
+            (None, Some(recording)) => format!("in {}", filename(recording)),
+            (None, None) => format!("as {}", self.name()),
+        }
     }
 
     /// What a conversion or a merge found.
@@ -890,7 +917,7 @@ impl Capture {
         match &self.stage {
             Stage::Recording | Stage::Followed(_) => None,
             // The list says it itself.
-            Stage::Shaped(_) if self.tabs.open == Some(Tab::Channels) => None,
+            Stage::Shaped(_) if self.channels_open => None,
             Stage::Shaped(shaping) => shaping.found(),
             Stage::Saved(saved) => saved.found(),
         }
@@ -913,37 +940,13 @@ impl Capture {
         (waits && reads).then(|| "Reading the sidecar…".to_owned())
     }
 
-    /// The View menu's entries that press a key of the plot, each with its words.
-    pub fn view_entries(&self) -> [(&'static str, egui::Key); 3] {
-        VIEW.map(|(words, key)| match (key, self.folding.shown()) {
-            (egui::Key::Home, Some(_)) => (FIT_AROUND, key),
-            _ => (words, key),
-        })
-    }
-
-    /// The notes have changes that a Save of their own writes: a capture's go into the recording
-    /// its own Save writes.
-    pub fn notes_changed(&self) -> bool {
-        let changed = |d: &Document| d.changed() && !d.held();
-        (self.annotating.editing.document()).is_some_and(changed)
-    }
-
-    /// Whether the notes' changes can be put back now.
-    pub fn discards(&self) -> bool {
-        self.notes_changed()
-            && self
-                .annotating
-                .editing
-                .document()
-                .is_some_and(Document::idle)
-    }
-
-    /// Asks whether to put the notes and the decoders back as they were last saved.
+    /// Asks whether to put the notes, the decoders and the persistence views back as they were last
+    /// saved.
     pub fn ask_discard(&mut self) {
         self.leave_form(Then::Discard);
     }
 
-    /// Has the notes read, where nothing has: the File menu, which saves them elsewhere.
+    /// Has the notes read, where nothing has: for what saves them elsewhere, or adds to them.
     pub fn read_notes(&mut self, ctx: &egui::Context) {
         if self.off(Offer::Annotate).is_none() && matches!(self.annotating.editing, Editing::Idle) {
             self.open_document(ctx);
@@ -1022,7 +1025,7 @@ impl Capture {
         shaping.shape.set_groups(groups);
         shaping.shape.set_steps(self.steps.clone());
         self.stage = Stage::Shaped(Box::new(shaping));
-        self.tabs.show(Tab::Channels);
+        self.channels_open = true;
         if let Some(fields) = fields {
             self.restore_fields(fields);
         }
@@ -1083,7 +1086,7 @@ impl Capture {
         // One worked out from others stands under the first of them, as in the list.
         self.order_first(shaping.order());
         self.stage = Stage::Shaped(Box::new(shaping));
-        self.tabs.show(Tab::Channels);
+        self.channels_open = true;
     }
 
     /// `op` applied to the annotation document, once it is read: false while it isn't, or while a
@@ -1232,15 +1235,15 @@ impl Capture {
     /// Has the panel and the shelf as `shown` was left with them, its decoders opened, and the
     /// errors expected that were there, as it gives this capture its place.
     pub fn carry_view(&mut self, shown: &Capture) {
-        self.tabs = shown.tabs;
+        self.channels_open = shown.channels_open;
         self.shelf.carry(&shown.shelf);
         self.decoding.open(shown.decoding.opened().to_vec());
         self.decoding.expect(shown.decoding.expected().to_vec());
     }
 
-    /// The recording's title, or its file's name where it has none: the details' first row.
+    /// The recording's title, or its file's name where it has none.
     pub fn title(&self) -> &str {
-        (self.details.first()).map_or("", |(_, title)| title.as_str())
+        self.described.called()
     }
 
     /// Does as the reader has it in the settings, which are of every recording: before each frame that
@@ -1340,9 +1343,20 @@ impl Capture {
         self.annotating.refuse(&mut opened.annotating)
     }
 
-    /// The box of the sidecar's problems, where it has any, until closed.
-    pub fn sidecar_problems(&mut self, ui: &mut egui::Ui) {
-        self.annotating.show_problems(ui);
+    /// The sidecar's problems, where it has any, until they are put away.
+    pub fn sidecar_problems(&self) -> Option<Listed<'_>> {
+        let problems = self.annotating.problems.as_ref().filter(|p| p.shown)?;
+        Some(Listed {
+            lead: problems.lead,
+            lines: &problems.lines,
+            at: problems.path.display().to_string(),
+        })
+    }
+
+    pub fn put_problems_away(&mut self) {
+        if let Some(problems) = &mut self.annotating.problems {
+            problems.shown = false;
+        }
     }
 
     #[cfg(test)]
@@ -1415,7 +1429,9 @@ impl Capture {
         if self.nothing_shown() {
             self.cursors.poll();
             let window = (self.state.window).resolve(Some(&(0..self.length)), None);
-            let across = ui.available_rect_before_wrap().x_range();
+            let at = ui.available_rect_before_wrap();
+            let across = at.x_range();
+            self.corner.get_or_insert_with(|| Beside::alone(at));
             return Drawn {
                 plot: None,
                 shown: Shown::new(window, across.min..across.max),
@@ -1423,11 +1439,8 @@ impl Capture {
             };
         }
         let folded = self.folding.shown().is_some();
-        let whole = ui.available_height();
-        let hidden = if folded { 0 } else { self.hidden().len() };
-        self.decoding.record_line(ui, palette, hidden);
         let view = ui.available_height().max(0.0);
-        let around = whole - ui.available_height() + 2.0 * MARGIN;
+        let around = MARGIN;
         let ground = ui.painter().add(egui::Shape::Noop);
         // The graph takes the wheel over its plot for time, unless the reader has it scroll the rows;
         // over the names column it does that (`scroll_rows`), and so does the scrollbar.
@@ -1447,7 +1460,7 @@ impl Capture {
             if !folded {
                 let line = egui::vec2(ui.available_width(), add_row::TALL);
                 let layout = egui::Layout::left_to_right(egui::Align::Center);
-                ui.allocate_ui_with_layout(line, layout, |ui| self.add_row(ui, palette));
+                ui.allocate_ui_with_layout(line, layout, |ui| self.under_rows(ui, palette));
             }
             response
         });
@@ -1499,6 +1512,7 @@ impl Capture {
         overview.leads = self.trail.leads();
         overview.says = self.end_says();
         overview.listed = self.shelf.marks();
+        overview.keeps = self.lane_taken;
         let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
         let names: Vec<(usize, &str)> = typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
         let has_trace = !self.rows.traces.is_empty();
@@ -1555,6 +1569,7 @@ impl Capture {
         self.folding.folded = shown.as_ref().and_then(|s| s.persistence.clone());
         self.last_trim = shown.as_ref().and_then(|s| s.last_trim);
         if let Some(shown) = &shown {
+            self.lies_beside(ui.ctx(), shown);
             scroll_rows(ui, shown);
             self.drew(ui.ctx(), shown);
             #[cfg(feature = "figures")]
