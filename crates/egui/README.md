@@ -115,6 +115,12 @@ To move rows from a menu or a sheet of your own, ask `Shown::place_of` for the p
 `sheet::places` lays those out as entries. The reader's choice is a `Placing`, for you to make in the order
 you keep.
 
+`Graph::name_buttons` makes the names buttons, and `Shown::name_pressed` says which was pressed. With the
+`decode` feature, a `ChannelSheet` drops a sheet down there: the whole of the channel drawn small, how far
+its values go or how many edges it has, and under that what can be done with its row. `ChannelRow::of`
+gives the row. Fill in what is yours to know, such as whether the channel can be taken out, and make the
+`RowWay` the reader asks for. `ChannelRow::entries` is the same list for a menu of yours.
+
 `Graph::overview` draws the whole recording in a strip over the time axis, as wide as the plot, in a
 graph arranged like that. The window is a raised piece of it, never narrower than 10 points, and two
 curves join its ends to the plot's. Fine upright lines show how much happens on the digital channels
@@ -252,9 +258,9 @@ words yourself.
 
 With the `decode` feature, `Graph::lengths` puts a row under each channel that the `Lengths` you keep
 beside the `Viewer` shows: a dot for each pulse, where it starts and how long it lasts, the ones unlike the
-rest in orange with their length beside them. `Lengths::show` gives a channel its row or takes it away, and
-`Lengths::entry` is an entry for a menu of yours that does the same. The recording is gone over once for
-each such channel, away from your frames. A click on a dot sets your `Cursors`, if the graph has them.
+rest in orange with their length beside them. `Lengths::show` gives a channel its row or takes it away, as
+the reader asks with `RowWay::Lengths` in the channel's sheet or your menu. The recording is gone over once
+for each such channel, away from your frames. A click on a dot sets your `Cursors`, if the graph has them.
 
 ## The viewer
 

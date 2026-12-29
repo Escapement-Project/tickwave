@@ -805,11 +805,12 @@ fn the_small_traces_are_of_both_wires_or_of_a_channel_chosen() {
     let choices = |scene: &mut Scene, now: &str| {
         scene.press(&format!("Channel: {now}"));
         let nodes = scene.seen().0;
-        let named = |n: &&Node| n.role != Role::Label && n.role != Role::TextRun;
+        // The rows' names lie at the window's left.
+        let list = |n: &&Node| n.role == Role::Button && n.rect.left() > 232.0;
         let ours = ["both wires", "REQ", "ACK"];
         let of = nodes
             .iter()
-            .filter(named)
+            .filter(list)
             .filter(|n| ours.contains(&n.label.as_str()));
         let of: Vec<String> = of.map(|n| n.label.clone()).collect();
         scene.whole(vec![pressed(Key::Escape)]);

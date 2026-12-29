@@ -1,0 +1,341 @@
+//! The sheet at a channel's name (`Graph::name_buttons`): the whole of the channel drawn small, beside
+//! how far its values go or how many edges it has, over what can be done with its row, which a host's
+//! menu has in the same words (`ChannelRow::entries`).
+
+use std::borrow::Cow;
+
+use egui::{Align, Context, FontId, Label, Layout, Response, RichText, Sense, Ui, UiBuilder, vec2};
+use escapement_tickwave_view::ChannelKind;
+use escapement_tickwave_view::readouts::format_count;
+
+use crate::graph::{Place, Placing, Shown};
+use crate::icons::Mark;
+use crate::palette::Palette;
+use crate::pictures::Pictures;
+use crate::sheet::{Back, Entry, Sheet, group};
+use crate::shelf::trace::valued;
+use crate::viewer::Viewer;
+
+const WIDE: f32 = 300.0;
+/// A channel's picture, the least room for its figures from the start, and how far those are from it.
+const TALL: f32 = 44.0;
+const FIGURES: f32 = 78.0;
+const APART: f32 = 10.0;
+const FIGURE: f32 = 12.0;
+/// Between a channel's name and its picture.
+const UNDER: f32 = 2.0;
+
+const HIDES: &str = "+ Row brings it back";
+const ONLY: &str = "the only row";
+const TAKES_OUT: &str = "It's worked out from other channels, which stay as they are";
+
+/// A row of a graph as its sheet and a host's menu have it: where it is and what it shows from
+/// `ChannelRow::of`, and the rest as the host says, whose own that is.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct ChannelRow<'r> {
+    /// What the row is called.
+    pub name: Cow<'r, str>,
+    /// Its channels, an overlaid row's in its order, each with the name it shows under.
+    pub channels: Vec<(usize, &'r str)>,
+    /// Where it stands among the others.
+    pub place: Option<&'r Place>,
+    /// Whether no other row shows, so that it can't be hidden.
+    pub only: bool,
+    /// Whether its scale is another than the whole recording's; None where the reader can't set it.
+    pub zoomed: Option<bool>,
+    /// Whether a row of how long each pulse lasts is under it (`Lengths::shows`); None where it can
+    /// have none.
+    pub lengths: Option<bool>,
+    /// What there are several of in it to lay over one another: "every rise of SCL" (`Lays::every`).
+    pub every: Option<String>,
+    /// For a channel worked out from others: whether it can be taken out of the recording, or why not
+    /// now. None for one that is recorded.
+    pub out: Option<Result<(), &'r str>>,
+}
+
+/// What the reader has done with a row, by its sheet or its menu, for the host to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RowWay {
+    /// Its scale to fit what the window shows (`Y::Fit`), or with false the whole recording's.
+    Fit(bool),
+    /// A row of how long each pulse lasts under it (`Lengths::show`), or none.
+    Lengths(bool),
+    /// `ChannelRow::every` of its channel over the others (`Lays::lay`).
+    Lay,
+    Place(Placing),
+    Hide,
+    TakeOut,
+}
+
+/// One thing that can be done with a row.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct RowEntry<'r> {
+    pub mark: Mark,
+    pub words: Cow<'r, str>,
+    /// What it does where its words don't say.
+    pub says: Option<&'static str>,
+    /// None where it can't be done now.
+    pub way: Option<RowWay>,
+    /// Why not, where that isn't plain to see.
+    pub off: Option<&'r str>,
+    /// The sheet stays open for more of the same.
+    stays: bool,
+}
+
+impl<'r> ChannelRow<'r> {
+    /// The row that shows `channel` in the graph that drew `shown`, each channel under the name `named`
+    /// has for it. None where it has no row, or only a decoder's that it is folded away under.
+    pub fn of(shown: &'r Shown, channel: usize, named: impl Fn(usize) -> &'r str) -> Option<Self> {
+        let overlaid = shown.column.overlaid.iter();
+        let overlaid = overlaid.into_iter().find(|(_, of)| of.contains(&channel));
+        let (name, channels) = match overlaid {
+            Some((label, of)) => (label.as_str(), of.clone()),
+            None => (named(channel), vec![channel]),
+        };
+        let shows = |c: &usize| channels.contains(c);
+        if !shown
+            .rows
+            .iter()
+            .any(|(c, _)| c.as_ref().is_some_and(shows))
+        {
+            return None;
+        }
+        Some(Self {
+            name: name.into(),
+            place: shown.place_of(channel),
+            only: shown.channels.iter().all(|(c, _)| shows(c)),
+            channels: channels.into_iter().map(|c| (c, named(c))).collect(),
+            zoomed: None,
+            lengths: None,
+            every: None,
+            out: None,
+        })
+    }
+
+    /// What can be done with it, in the order and the groups its sheet has them in.
+    pub fn entries(&self) -> Vec<Vec<RowEntry<'_>>> {
+        let new = |mark, words: &'static str, way| RowEntry {
+            mark,
+            words: words.into(),
+            says: None,
+            way: Some(way),
+            off: None,
+            stays: true,
+        };
+        let fit = self.zoomed.map(|zoomed| {
+            let words = match zoomed {
+                true => "Back to the whole scale",
+                false => "Fit its values to the window",
+            };
+            new(Mark::Scale, words, RowWay::Fit(!zoomed))
+        });
+        let lengths = self.lengths.map(|has| {
+            let words = crate::lengths::words(has);
+            new(Mark::Lasts, words, RowWay::Lengths(!has))
+        });
+        let lay = self.every.as_ref().map(|every| RowEntry {
+            words: format!("Lay {every} over the others").into(),
+            stays: false,
+            ..new(Mark::Laid, "", RowWay::Lay)
+        });
+        let marks = [Mark::Up, Mark::Lower, Mark::Pin];
+        let places = self.place.into_iter().flat_map(Place::ways).zip(marks);
+        let places = places.map(|((words, placing), mark)| RowEntry {
+            way: placing.map(RowWay::Place),
+            ..new(mark, words, RowWay::Hide)
+        });
+        let hide = RowEntry {
+            says: Some(HIDES),
+            way: (!self.only).then_some(RowWay::Hide),
+            off: self.only.then_some(ONLY),
+            stays: false,
+            ..new(Mark::Hide, "Hide it", RowWay::Hide)
+        };
+        let out = self.out.map(|out| RowEntry {
+            says: Some(TAKES_OUT),
+            way: out.is_ok().then_some(RowWay::TakeOut),
+            off: out.err(),
+            stays: false,
+            ..new(Mark::Bin, "Take it out", RowWay::TakeOut)
+        });
+        let rest = places.chain([hide]).chain(out).collect();
+        (([fit, lengths, lay].into_iter().flatten()).map(|entry| vec![entry]))
+            .chain([rest])
+            .collect()
+    }
+}
+
+impl RowEntry<'_> {
+    /// Lays it out in a sheet. Whether it was pressed.
+    fn show(&self, ui: &mut Ui, p: &Palette) -> bool {
+        let entry = Entry::new(self.mark, &self.words)
+            .says(self.says)
+            .off(self.off)
+            .waits(self.way.is_none() && self.off.is_none());
+        if self.stays { entry.stays() } else { entry }.show(ui, p)
+    }
+}
+
+/// The sheet, which its host keeps from frame to frame.
+#[derive(Debug, Default)]
+pub struct ChannelSheet {
+    open: Option<Open>,
+    back: Back,
+}
+
+#[derive(Debug)]
+struct Open {
+    channel: usize,
+    /// The name that opened it, as last laid out.
+    by: Response,
+    pictures: Pictures,
+    /// How wide the widest figures have been.
+    figures: f32,
+}
+
+impl ChannelSheet {
+    /// Drops it down from `by`, the name of `channel`'s row (`Shown::name_pressed`), or shuts it where
+    /// that has it open.
+    pub fn toggle(&mut self, channel: usize, by: &Response) {
+        let was = self.open.take();
+        if was.is_some_and(|open| open.channel == channel) {
+            by.request_focus();
+            return;
+        }
+        self.open = Some(Open {
+            channel,
+            by: by.clone(),
+            pictures: Pictures::default(),
+            figures: FIGURES,
+        });
+    }
+
+    /// The channel it is about, while it is open.
+    pub fn channel(&self) -> Option<usize> {
+        self.open.as_ref().map(|open| open.channel)
+    }
+
+    /// Shows it while it is open, for `row`, its channel's as it is now: it shuts where that is None.
+    /// What the reader asked of the row. Call it in every frame, before the graph, which would take its
+    /// Escape.
+    pub fn show(
+        &mut self,
+        ctx: &Context,
+        p: &Palette,
+        viewer: &Viewer,
+        row: Option<&ChannelRow<'_>>,
+    ) -> Option<RowWay> {
+        self.back.give(ctx);
+        let mut open = self.open.take()?;
+        let row = row?;
+        if let Some(by) = ctx.read_response(open.by.id) {
+            open.by = by;
+        }
+        let (by, mut stays) = (open.by.clone(), true);
+        let sheet = Sheet::new(by.id.with("tickwave channel"), &by, &*row.name).wide(WIDE);
+        let asked = sheet.show(ctx, p, &mut stays, |ui| {
+            for channel in &row.channels {
+                open.whole(ui, p, viewer, (*channel, row));
+            }
+            let mut asked = None;
+            ui.spacing_mut().item_spacing.y = 6.0;
+            for entries in row.entries() {
+                group(ui, p, |ui| {
+                    for entry in entries {
+                        if entry.show(ui, p) {
+                            asked = entry.way;
+                        }
+                    }
+                });
+            }
+            asked
+        });
+        match stays {
+            true => self.open = Some(open),
+            false => self.back.shut(ctx, &by),
+        }
+        let asked = asked.flatten();
+        if asked.is_some() {
+            ctx.request_repaint();
+        }
+        asked
+    }
+}
+
+impl Open {
+    /// The whole of `channel` of `row`, and beside it how far its values go, or how many edges it has.
+    fn whole(
+        &mut self,
+        ui: &mut Ui,
+        p: &Palette,
+        viewer: &Viewer,
+        ((channel, shown), row): ((usize, &str), &ChannelRow<'_>),
+    ) {
+        let facts = viewer.facts();
+        let Some(of) = facts.channels.get(channel) else {
+            return;
+        };
+        let named = (row.channels.len() > 1 || shown != row.name).then(|| shown.to_owned());
+        let recorded = (shown != of.name).then(|| format!("recorded as {}", of.name));
+        let said: Vec<String> = named.into_iter().chain(recorded).collect();
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = UNDER;
+            if !said.is_empty() {
+                let said = RichText::new(said.join(", ")).color(p.ink_2);
+                ui.add(Label::new(said).wrap());
+            }
+            let size = vec2(ui.available_width(), TALL);
+            let (rect, trace) = ui.allocate_exact_size(size, Sense::hover());
+            let (at, beside) = rect.split_left_right_at_x(rect.right() - self.figures - APART);
+            let stretch = 0..facts.length;
+            let of_all = (channel, stretch);
+            let pictures = &mut self.pictures;
+            let reach = pictures.draw(ui, (trace.id, at), viewer, of_all, p);
+            let figures = match of.kind {
+                ChannelKind::Digital => {
+                    let edges = viewer.recording(|r| r.edge_total(channel));
+                    edges.map(edges_said).into_iter().collect()
+                }
+                _ => reach.map_or_else(Vec::new, |(least, greatest)| {
+                    let ends = [greatest, least].map(|v| valued(of, v));
+                    ends.into_iter().flatten().collect()
+                }),
+            };
+            let layout = Layout::top_down(Align::Max).with_main_justify(false);
+            let mut beside = ui.new_child(UiBuilder::new().max_rect(beside).layout(layout));
+            self.figures = self.figures.max(lay_figures(&mut beside, p, figures));
+        });
+    }
+}
+
+fn edges_said(edges: u64) -> String {
+    match edges {
+        0 => "still".to_owned(),
+        1 => "1 edge".to_owned(),
+        n => format!("{} edges", format_count(n as i64)),
+    }
+}
+
+/// Lays out `figures`, one about the middle, or the first at the top and the last at the foot. How wide
+/// the widest is.
+fn lay_figures(ui: &mut Ui, p: &Palette, figures: Vec<String>) -> f32 {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let font = FontId::new(FIGURE, p.figures.family.clone());
+    let line = ui.fonts_mut(|f| f.row_height(&font));
+    let rest = TALL - figures.len() as f32 * line;
+    let (before, between) = match figures.len() {
+        1 => (rest / 2.0, 0.0),
+        _ => (0.0, rest),
+    };
+    ui.add_space(before);
+    let mut wide = 0.0_f32;
+    for (k, figure) in figures.into_iter().enumerate() {
+        ui.add_space(if k > 0 { between } else { 0.0 });
+        let figure = RichText::new(figure).font(font.clone()).color(p.ink);
+        wide = wide.max(ui.add(Label::new(figure).extend()).rect.width());
+    }
+    wide
+}

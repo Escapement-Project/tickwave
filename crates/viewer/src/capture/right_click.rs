@@ -10,14 +10,13 @@ use eframe::egui::{
 };
 use escapement_tickwave_decode::recipe::{Analysis, Input, Recipe};
 use escapement_tickwave_egui::controls::menu_item;
-use escapement_tickwave_egui::view::ChannelKind;
 use escapement_tickwave_egui::view::format::annotations::Citation;
 use escapement_tickwave_egui::view::format::annotations::persistence::Anchor;
-use escapement_tickwave_egui::{Expected, Graph, SelectedItem, ShapeChange, Shown, Window, Y};
+use escapement_tickwave_egui::{Expected, Graph, SelectedItem, ShapeChange, Shown, Window};
 
 use super::off::UNSAVED;
 use super::writing::About;
-use super::{Capture, Offer, analog, bundled_hand};
+use super::{Capture, Offer, bundled_hand};
 use crate::annotation_edit::Elsewhere;
 use crate::browser::{self, At, Serve, Way};
 use crate::folders::filename;
@@ -221,7 +220,9 @@ impl Capture {
             if of.on.is_some() && !of.row.is_empty() {
                 ui.separator();
             }
-            self.row_items(ui, &of.row, of.tick);
+            if let Some(&channel) = of.row.first() {
+                self.row_items(ui, channel, of.tick);
+            }
         });
         let focused = ctx.memory(egui::Memory::focused);
         let Some(open) = &mut self.right_click.open else {
@@ -508,60 +509,13 @@ impl Capture {
     }
 
     /// Lays every one of `at` over the others, where there are several.
-    fn lay_entry(&mut self, ui: &mut Ui, at: &Anchor) {
+    pub(super) fn lay_entry(&mut self, ui: &mut Ui, at: &Anchor) {
         let within = self.stretch();
         let decode = self.decoding.decode.as_ref().map(|(decode, _)| decode);
         let (lays, viewer) = (&mut self.folding.lays, &self.viewer);
         if lays.offers(at) {
             let lays = |ui: &mut Ui| lays.entry(ui, viewer, decode, at, within);
             menu_item(ui, true, lays);
-        }
-    }
-
-    /// The entries of the row of `channels`, under its channel's name, or a menu for each channel
-    /// of an overlaid one, asked for at `tick`.
-    fn row_items(&mut self, ui: &mut Ui, channels: &[usize], tick: Option<i64>) {
-        if let &[channel] = channels {
-            heading(ui, &self.named()[channel].name);
-            self.channel_items(ui, channel, tick);
-            return;
-        }
-        for &channel in channels {
-            let name = self.named()[channel].name.clone();
-            ui.menu_button(name, |ui| self.channel_items(ui, channel, tick));
-        }
-    }
-
-    fn channel_items(&mut self, ui: &mut Ui, channel: usize, tick: Option<i64>) {
-        let idle = !self.saving();
-        if let Some(shaping) = self.stage.shaping_mut() {
-            if shaping.lists(channel) && menu_item(ui, idle, Button::new("Rename…")) {
-                shaping.rename(channel);
-            }
-            let reading = Button::new("Add a sensor's reading from it…");
-            if shaping.reads(channel) && menu_item(ui, idle, reading) {
-                shaping.add_reading(channel);
-            }
-        }
-        if analog(self.channels[channel].kind) {
-            let trace = self.rows.traces.iter_mut().find(|t| t.channel == channel);
-            // Kept fitted, the rows take no scale of their own.
-            let trace = trace.filter(|t| !self.fitted && t.y != Y::Fit);
-            if menu_item(ui, trace.is_some(), Button::new("Fit its values"))
-                && let Some(trace) = trace
-            {
-                trace.y = Y::Fit;
-            }
-        }
-        if self.channels[channel].kind == ChannelKind::Digital {
-            let name = &self.channels[channel].name;
-            let at = self.folding.lays.near(&self.viewer, name, tick);
-            self.lay_entry(ui, &at);
-            menu_item(ui, true, |ui: &mut Ui| self.lengths.entry(ui, channel));
-        }
-        let shows = self.rows.shows(channel);
-        if menu_item(ui, true, Button::new(if shows { "Hide" } else { "Show" })) {
-            self.rows.set(channel, !shows);
         }
     }
 }
@@ -587,7 +541,7 @@ fn short(name: &str) -> (bool, String) {
 }
 
 /// What the entries under it are for, at their words, which stand in from their buttons' edges.
-fn heading(ui: &mut Ui, name: &str) {
+pub(super) fn heading(ui: &mut Ui, name: &str) {
     let (cut, short) = short(name);
     let inset = ui.spacing().button_padding.x;
     ui.horizontal(|ui| {

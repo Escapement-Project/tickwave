@@ -108,6 +108,32 @@ fn a_row_says_what_the_host_has_for_it_until_the_pointer_reads_it() {
     assert_eq!(words_in(&h, room(&h, DIO3)), ["low"]);
 }
 
+/// However short the reader makes its row, an analog channel's reading stands under the host's
+/// fields, clear of the row's handle and of its scale's lower figure.
+#[test]
+fn an_analog_rows_reading_has_its_room_under_the_fields() {
+    let (mut h, _gate) = taking();
+    let host = h.state_mut();
+    host.height = Some(100.0);
+    host.state.heights.insert(I, 40.0);
+    host.state.y = crate::Y::Fixed {
+        low: 0.000_349_9,
+        high: 0.000_350_1,
+    };
+    h.run_steps(2);
+    h.hover_at(drawn(&h).layout.traces[0].center());
+    h.run_steps(2);
+    let (row, plot) = (drawn(&h).layout.traces[0], drawn(&h).layout.plot);
+    let beside = |r: &Rect| row.y_range().contains(r.center().y) && r.right() < plot.left();
+    let said: Vec<_> = (texts(&h).into_iter()).filter(|(_, r)| beside(r)).collect();
+    let [_, (_, lower), (_, reading)] = &said[..] else {
+        panic!("{said:?}")
+    };
+    assert!(reading.top() > rooms(&h).rows[0].1.bottom(), "{said:?}");
+    assert!(reading.bottom() <= row.bottom() - 4.0, "{said:?} in {row}");
+    assert!(reading.right() <= lower.left() - 8.0, "{said:?}");
+}
+
 #[test]
 fn the_room_over_the_names_ends_where_their_time_starts() {
     let (mut h, _gate) = taking();

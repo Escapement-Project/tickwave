@@ -2,6 +2,7 @@
 //! screen, driven a frame at a time.
 
 mod body;
+mod channel;
 mod decoding;
 mod editing;
 mod expected;
@@ -394,12 +395,6 @@ impl Scene {
         for events in testing::right_click(at) {
             self.whole(events);
         }
-        self.labels()
-    }
-
-    /// Clicks an item that opens a menu of its own, and what is labelled once it has.
-    fn open_item(&mut self, at: egui::Pos2) -> BTreeMap<String, (egui::Rect, bool)> {
-        self.click(at);
         self.labels()
     }
 

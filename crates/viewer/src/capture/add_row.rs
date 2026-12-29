@@ -5,7 +5,7 @@ use eframe::egui::{Align, Button, Context, Id, Layout, RichText, Ui, vec2};
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::icons::Mark;
 use escapement_tickwave_egui::sheet::Entry;
-use escapement_tickwave_egui::{OtherRows, Palette, Placing, RowAsk};
+use escapement_tickwave_egui::{OtherRows, Palette, RowAsk};
 
 use super::off::{OPENING, SAVING};
 use super::shelved::Reveal;
@@ -146,14 +146,6 @@ impl Capture {
     /// Whether another recording can be opened to join this one, or why not now.
     pub fn enable_joins(&mut self, off: Option<&'static str>) {
         self.joins_off = off;
-    }
-
-    /// Has rows go where the reader asked.
-    fn place_rows(&mut self, placing: Placing) {
-        match placing {
-            Placing::Move(moved) => self.rows.move_to(&moved.channels, moved.before),
-            Placing::Keep(channels, on) => self.rows.keep(&channels, on),
-        }
     }
 
     /// Has these channels shown, and brings their rows into sight.

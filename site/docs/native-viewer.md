@@ -193,8 +193,10 @@ settings over the plot, and what you change there shows at once. If you've chang
 back as the recording has them, Use the recording's settings is under the recording's name. Use my settings, in
 the same place, then brings yours back.
 
-Under a decoder's settings, Keep it at the top holds its rows there while the others scroll. The rows you keep
-are still there the next time you open the recording. They aren't saved in it.
+Press a channel's name for what you can do with its row. All of the channel is drawn small there, with how
+far its values go or how many edges it has. Keep it at the top, there or under a decoder's settings, holds
+the row in sight while the others scroll. The rows you keep are still there the next time you open the
+recording. They aren't saved in it.
 
 The decoders and your notes are at the foot, under the plot. Press one for its list. What you click there,
 or on the plot, shows on a card beside the list. If the window is too narrow for both, the card takes the
@@ -221,7 +223,7 @@ F1, and the app lists every key it has.
 | something decoded, on its row or in its list | Copy its value, Copy its citation, Note this…, Copy for a page, Lay every … over the others |
 | a note, over the plot or in the list of notes | Edit…, Copy its id, Move up in the file, Move down in the file, Copy for a page, Lay every … over the others |
 | what's from A to B | Zoom to it, Note this…, Save A to B as a recording…, Copy for a page, Open in the browser |
-| a channel | Hide, for an analog one Fit its values, and for a digital one Lay every … over the others and A row of how long each pulse lasts. A capture you haven't saved yet has more, such as Rename… |
+| a channel, on its row or its name | Move up, Move down, Keep it at the top and Hide it, for an analog one Fit its values to the window, and for a digital one A row of how long each pulse lasts and Lay every … over the others. That's what its name opens too. A capture you haven't saved yet has more, such as Rename… |
 
 In the lists, the Menu key and Shift+F10 open it too.
 
@@ -267,9 +269,9 @@ the list stays decoded, and the line under that says how much of it.
 
 ## What the page doesn't have
 
-- **Hide a channel.** [Right-click it](#right-clicking), and choose Hide. Beside + Row it says how
-  many are hidden, and + Row brings one back. If you then save, the recording opens that way for
-  others too, and they can do the same.
+- **Hide a channel.** Press its name and choose Hide it. Beside + Row it says how many are hidden, and
+  + Row brings one back. If you then save, the recording opens that way for others too, and they can do
+  the same.
 - **See where you are.** If the recording has an analog channel, all of it is drawn small under the
   rows, with the part you're looking at marked. Drag along it to move, or drag an end of the mark to
   zoom.

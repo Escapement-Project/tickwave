@@ -4,6 +4,8 @@
 
 mod annotate;
 #[cfg(feature = "decode")]
+mod channel_sheet;
+#[cfg(feature = "decode")]
 mod cite;
 mod clocks;
 mod column;
@@ -640,6 +642,9 @@ pub struct Host {
     pub order: Vec<usize>,
     /// How many of those are kept at the top, where rows can be (`Graph::kept`).
     pub kept: Option<usize>,
+    /// The sheet at the names, where a test asks for it (`Graph::name_buttons`).
+    #[cfg(feature = "decode")]
+    pub sheeted: Option<channel_sheet::Sheeted>,
     /// The rows a grip or its keys moved, in order (`Shown::rows_moved`).
     pub rows_moved: Vec<crate::RowsMoved>,
     /// Whether the names have a column of their own (`Graph::names_column`).
@@ -785,6 +790,8 @@ pub fn harness_sized(
         press: None,
         order: Vec::new(),
         kept: None,
+        #[cfg(feature = "decode")]
+        sheeted: None,
         rows_moved: Vec::new(),
         column: false,
         over: None,
@@ -821,6 +828,8 @@ pub fn harness_sized(
     let builder = if wgpu { builder.wgpu() } else { builder };
     builder.build_ui_state(
         |ui, host: &mut Host| {
+            #[cfg(feature = "decode")]
+            let sheeted = channel_sheet::before(ui, host);
             let Some(viewer) = &host.viewer else { return };
             host.id = Some(ui.make_persistent_id(IdSalt::new(SALT)));
             let decoded: Vec<crate::DecodedPaint<'_>> = (host.decoded.iter())
@@ -861,6 +870,10 @@ pub fn harness_sized(
             }
             if let Some(kept) = host.kept {
                 graph = graph.kept(kept);
+            }
+            #[cfg(feature = "decode")]
+            if let Some(open) = sheeted {
+                graph = graph.name_buttons(open);
             }
             if let Some(over) = &host.over {
                 graph = graph.overview(crate::Overview {
@@ -991,6 +1004,8 @@ pub fn harness_sized(
                 );
                 host.strip_changed |= response.changed();
             }
+            #[cfg(feature = "decode")]
+            channel_sheet::after(host);
         },
         host,
     )
@@ -1325,9 +1340,10 @@ pub fn texts(h: &Harness<'_, Host>) -> Vec<(String, Rect)> {
     shapes(h)
         .iter()
         .filter_map(|s| match &s.shape {
+            // A galley laid out from its right end stands left of its `pos`.
             Shape::Text(t) => Some((
                 t.galley.text().to_owned(),
-                Rect::from_min_size(t.pos, t.galley.size()),
+                t.galley.rect.translate(t.pos.to_vec2()),
             )),
             _ => None,
         })

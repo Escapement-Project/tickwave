@@ -19,11 +19,7 @@ fn of(scene: &Scene, names: &[&str]) -> Vec<usize> {
 #[test]
 fn a_decoder_kept_from_its_sheet_is_kept_as_the_recording_opens_again() {
     let (dir, mut scene) = super::right_click::decoded();
-    let plot = at(&scene.whole(vec![]), "The whole capture").left();
-    let name = (scene.seen().0.into_iter())
-        .find(|n| n.label == "SWD" && n.rect.left() < plot && n.rect.top() < 400.0)
-        .expect("its name in the column");
-    scene.click(name.rect.center());
+    scene.press_name("SWD");
     scene.press("Keep it at the top");
     let kept = |scene: &Scene| scene.leaving().unwrap().now.kept;
     assert_eq!(kept(&scene), ["SWCLK", "SWDIO"]);

@@ -22,12 +22,17 @@ pub fn entry(
 
 /// `entry`'s, whatever `item` draws it.
 pub fn told(ui: &mut Ui, item: impl Widget, says: Option<&str>, off: Option<&str>) -> bool {
-    menu_item(ui, off.is_none(), |ui: &mut Ui| {
+    offered(ui, item, off.is_none(), off.or(says))
+}
+
+/// `told`'s, for one that says `more` of itself, or of why it isn't `on` where that isn't plain.
+pub fn offered(ui: &mut Ui, item: impl Widget, on: bool, more: Option<&str>) -> bool {
+    menu_item(ui, on, |ui: &mut Ui| {
         let entry = ui.add(item);
         if entry.gained_focus() {
             entry.scroll_to_me(None);
         }
-        match off.or(says) {
+        match more {
             Some(words) => entry.on_hover_text(words).on_disabled_hover_text(words),
             None => entry,
         }

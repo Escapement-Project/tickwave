@@ -120,9 +120,9 @@ impl Sized {
         }
     }
 
-    /// An overlaid row, set or not, no shorter than `need`, what its names column needs: as a
-    /// trace otherwise.
-    pub(crate) fn overlaid(set: Option<f32>, least: f32, need: f32) -> Self {
+    /// A trace's row, or an overlaid one, set or not no shorter than `need`: what stands beside it
+    /// in the names' column.
+    pub(crate) fn needing(set: Option<f32>, least: f32, need: f32) -> Self {
         let low = need.max(*TRACE_LIMITS.start());
         Self {
             trace: true,

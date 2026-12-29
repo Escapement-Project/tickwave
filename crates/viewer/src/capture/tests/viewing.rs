@@ -411,8 +411,8 @@ fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
     assert!(matches!(capture.rows.traces[0].y, Y::Fixed { .. }));
 }
 
-/// A right click on a value scale fits its trace, which had a range of its own, and there's nothing
-/// to fit once it is, nor while the values are kept fitted.
+/// A right click on a value scale has its trace's: one with a range of its own goes back to the whole
+/// scale, and from that to what the window shows. Kept fitted, it has neither.
 #[test]
 fn a_right_click_on_a_scale_fits_its_trace() {
     let mut capture = Scene::energy(egui::vec2(1000.0, 700.0));
@@ -428,20 +428,22 @@ fn a_right_click_on_a_scale_fits_its_trace() {
             .expect("a scale's node");
         capture.right_click(first.center())
     };
-    let (fit, off) = offered(&mut capture)["Fit its values"];
-    assert!(!off);
-    capture.click(fit.center());
-    assert_eq!(capture.rows.traces[0].y, Y::Fit);
-    assert!(offered(&mut capture)["Fit its values"].1);
-    capture.whole(vec![pressed(egui::Key::Escape)]);
-    capture.rows.traces[0].y = range;
+    let (whole, fit) = ("Back to the whole scale", "Fit its values to the window");
+    for (words, y) in [(whole, Y::Whole), (fit, Y::Fit), (whole, Y::Whole)] {
+        let menu = offered(&mut capture);
+        assert_ne!(menu.contains_key(whole), menu.contains_key(fit));
+        capture.click(menu[words].0.center());
+        assert_eq!(capture.rows.traces[0].y, y);
+    }
     capture.fitted = true;
-    assert!(offered(&mut capture)["Fit its values"].1);
+    let menu = offered(&mut capture);
+    assert!(!menu.contains_key(whole) && !menu.contains_key(fit));
+    assert!(menu.contains_key("Hide it"));
 }
 
-/// An overlaid row's menu has one for each of its channels, and hiding one leaves the others.
+/// An overlaid row's menu is of all its channels, on its scale and on its label.
 #[test]
-fn an_overlaid_rows_menu_is_by_channel() {
+fn an_overlaid_rows_menu_is_of_all_its_channels() {
     let sidecar = fixture("overlaid.annotations.toml");
     let mut capture = Scene::open(
         fixture("overlaid.tickwave"),
@@ -454,18 +456,22 @@ fn an_overlaid_rows_menu_is_by_channel() {
         .find(|(l, _)| l.starts_with("Scale of Rails"))
         .expect("the rails' scale");
     let menu = capture.right_click(rails.center());
-    let names = ["V5", "V3", "V1"].map(|n| menu.contains_key(n));
-    assert_eq!((names, menu.contains_key("Hide")), ([true; 3], false));
-    let menu = capture.open_item(menu["V3"].0.center());
-    capture.click(menu["Hide"].0.center());
+    capture.click(menu["Fit its values to the window"].0.center());
+    let fitted: Vec<bool> = (capture.rows.traces.iter())
+        .map(|t| t.y == Y::Fit)
+        .collect();
+    assert_eq!(fitted, [true, true, true, false, false]);
+    let label = at(&capture.whole(vec![]), "Rails").center();
+    let menu = capture.right_click(label);
+    capture.click(menu["Hide it"].0.center());
     let shown = |capture: &Scene| -> Vec<String> {
         let name =
             |t: &escapement_tickwave_egui::TraceState| capture.channels[t.channel].name.clone();
         capture.rows.traces.iter().map(name).collect()
     };
-    assert_eq!(shown(&capture), ["V5", "V1", "I", "P"]);
+    assert_eq!(shown(&capture), ["I", "P"]);
     capture.whole(vec![]);
-    assert!(!capture.whole(vec![]).iter().any(|(l, _)| l == "Hide"));
+    assert!(!capture.whole(vec![]).iter().any(|(l, _)| l == "Hide it"));
 }
 
 /// A value scale the reader clicked has the focus, and Home shows its channel's whole range
