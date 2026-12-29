@@ -291,6 +291,17 @@ test("rows come from + Row and go by their ×, never the last one, and what is c
   expect(said + readFileSync(join(dir, "laid.svg"), "utf8")).toContain(n.toLocaleString("en-US"));
 });
 
+const ANALOG = `${PAGE}?src=../../fixtures/persistence-analog.bundle.tickwave&persistence=rails`;
+
+test("each trace of a row that several share goes by its own ×", async ({ page }) => {
+  await page.goto(ANALOG);
+  const view = viewOf(page);
+  for (const [name, left] of [["V3", ["V5", "EN", "V1"]], ["V5", ["EN", "V1"]]] as const) {
+    await cross(view, name).click();
+    await expect.poll(() => crosses(view).evaluateAll((a) => a.map((b) => b.getAttribute("title")))).toEqual(left.map((n) => `Take the row of ${n} away`));
+  }
+});
+
 test("the strip moves the part of the recording that a view looks at, and its figures count that part; a view opened with A and B set looks from one to the other", async ({ page }) => {
   let view = await laid(page);
   const [whole, box] = [await count(view), strip(view)];
