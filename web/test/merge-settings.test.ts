@@ -6,7 +6,7 @@ import { ratio, runTable } from "./tables.ts";
 
 runTable("merge-settings", {
   merge_settings: (a) => {
-    const inputs: MergingInput[] = a.inputs.map((i: any) => ({ name: i.name, timebase: ratio(i.timebase), q: ratio(i.q), align: i.align }));
+    const inputs: MergingInput[] = a.inputs.map((i: any) => ({ name: i.name, timebase: ratio(i.timebase), q: ratio(i.q), align: i.align, ...(i.stretch && { stretch: ratio(i.stretch) }) }));
     const rows: MergingRow[] = a.rows.map((r: any) => ({
       key: r.key,
       input: r.input,

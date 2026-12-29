@@ -57,6 +57,8 @@ export interface MergeInput {
   stem: string;
   /** The time it is moved by on the merged axis, later when positive; null for none. */
   align: string | null;
+  /** How many times as long its ticks are to be, as a ratio `a/b`; null for as long as they are. */
+  stretch: string | null;
   /** `[name, new name]`, by the recording's own names, in the order to store them; none takes
    * every channel under its own name. */
   channels: [string, string][];

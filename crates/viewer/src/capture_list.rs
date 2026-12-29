@@ -686,6 +686,7 @@ impl Shaping {
                     timebase: i.timebase,
                     q,
                     align: self.shape.align(g),
+                    stretch: Ratio::ONE,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
