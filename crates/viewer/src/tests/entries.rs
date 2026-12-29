@@ -111,7 +111,11 @@ pub(super) fn dropped(app: &mut App, ctx: &Context, size: egui::Vec2) -> Vec<Nod
     let nodes = after(app, ctx, size, vec![]);
     let file = app.tab.capture.as_ref().unwrap().name();
     let name = file.strip_suffix(".tickwave").unwrap_or(&file);
-    let name = |n: &&Node| n.label == name && n.role == Role::Button && n.rect.top() > 40.0;
+    let making = format!("{file}: what it is, and what to do with it");
+    let name = |n: &&Node| {
+        let named = n.label == name && n.rect.top() > 40.0 || n.label == making;
+        named && n.role == Role::Button
+    };
     let at = nodes.iter().find(name).unwrap().rect.center();
     after(app, ctx, size, crate::testing::click(at))
 }
@@ -171,11 +175,14 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         let shut = after(&mut app, &ctx, SIZE, vec![]);
         let shut: Vec<_> = shut.iter().map(|n| (&n.label, n.rect)).collect();
         let mut nodes = dropped(&mut app, &ctx, SIZE);
+        // What it scrolls to is there too.
         let sheet = nodes.iter().find(|n| n.role == Role::Dialog).unwrap().rect;
+        let sheet = sheet.x_range();
         let details = find(&nodes, "All details").rect.bottom();
         nodes.retain(|n| {
             [Role::Button, Role::Link].contains(&n.role)
-                && sheet.contains_rect(n.rect)
+                && sheet.contains(n.rect.left())
+                && sheet.contains(n.rect.right())
                 && !shut.contains(&(&n.label, n.rect))
                 && n.rect.top() >= details
         });

@@ -264,7 +264,11 @@ fn the_finished_recording_takes_its_place() {
     let rows = w.capture().rows();
     assert_eq!(rows.len(), 1);
     open_channels(&mut w.app);
-    assert_eq!(w.spools(), 1, "its copy");
+    assert_eq!(
+        w.spools(),
+        2,
+        "its copy, and what the row's menu read the notes over"
+    );
     w.tap(Key::End);
     w.write(1_000);
     assert_eq!(w.seen(), 2_600_000..3_000_000);
@@ -279,7 +283,7 @@ fn the_finished_recording_takes_its_place() {
     assert!(matches!(capture.stage, Stage::Recording));
     assert_eq!(capture.failure(), None);
     assert_eq!(stands(&w.frame(vec![])), None);
-    w.until("its copy gone", |app| {
+    w.until("both gone", |app| {
         std::fs::read_dir(&app.shared.spools).unwrap().count() == 0
     });
     let whole = Capture::open(&w.ctx, w.path(), None).unwrap();

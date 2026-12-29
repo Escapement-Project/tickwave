@@ -17,7 +17,7 @@ use super::adding::showing;
 use super::converting::settled;
 use super::merging::merging;
 use super::*;
-use crate::keys::{ANYWHERE, APP, CHANNELS, HELP, TABS};
+use crate::keys::{ANYWHERE, APP, CHANNELS, FIELDS, HELP, TABS};
 
 /// The app with one place's keys to try, the focus there.
 struct Scene {
@@ -444,10 +444,33 @@ fn scene(place: Place, press: Press) -> Scene {
             scene
         }
         places::HEAD => Scene::merging().at(any("Move energy.tickwave,")),
-        places::BAR if press == Press::Key(Key::End) => {
-            Scene::merging().at(any("End of what is kept of SWDIO"))
+        places::BAR => {
+            let mut scene = Scene::merging();
+            scene.click(a(Role::Button, "SWDIO"));
+            let end = match press {
+                Press::Key(Key::End) => "End of what is kept of SWDIO",
+                _ => "Start of what is kept of SWDIO",
+            };
+            scene.at(any(end))
         }
-        places::BAR => Scene::merging().at(any("Start of what is kept of SWDIO")),
+        places::KEPT => {
+            let mut scene = Scene::merging();
+            let shaping = scene.capture().stage.shaping_mut().unwrap();
+            let all = 377_050_000..500_000_000;
+            for channel in 0..7 {
+                shaping.shape.set_keep(channel, Some(all.clone()));
+            }
+            scene.still();
+            match press {
+                Press::Key(Key::End) => scene.at(a(Role::Slider, "End of what is kept")),
+                _ => scene.at(a(Role::Slider, "Start of what is kept")),
+            }
+        }
+        FIELDS => {
+            let mut scene = Scene::merging();
+            scene.click(any("Name for SWCLK"));
+            scene
+        }
         places::DRAG => {
             let mut scene = Scene::merging();
             let grip = scene.find(any("Move SWDIO,")).1;
@@ -588,10 +611,8 @@ fn scene(place: Place, press: Press) -> Scene {
     }
 }
 
-/// The strip's ends trim nothing in this window.
 fn every() -> impl Iterator<Item = &'static Keys> {
-    let all = APP.0.iter().chain(KEYS.0);
-    all.filter(|keys| keys.place != places::KEPT)
+    APP.0.iter().chain(KEYS.0)
 }
 
 /// What `test` says is wrong of each of `all`, several at a time.
@@ -694,11 +715,12 @@ fn given(place: Place, key: Key, held: Modifiers) -> bool {
 /// on what takes every key there is.
 fn typed_in(place: Place, c: char) -> bool {
     let gives = |place| KEYS.of(place).any(|k| k.presses.contains(&Press::Typed(c)));
-    gives(place) || (!FIELDS.contains(&place) && gives(places::VIEW))
+    gives(place) || (!TYPED.contains(&place) && gives(places::VIEW))
 }
 
 /// The places that are fields, which take what is typed in them.
-const FIELDS: [Place; 6] = [
+const TYPED: [Place; 7] = [
+    FIELDS,
     places::FIND,
     places::CHOICES,
     places::FORM,
@@ -744,13 +766,14 @@ fn eguis(event: &Event) -> bool {
 /// What is wrong where `scene` takes a key no table gives `place`, or acts on one.
 fn taken(place: Place, scene: impl Fn() -> Scene) -> Option<String> {
     let mut sent = lacking(place);
-    // egui's form closes at Escape, and its field at Enter, whatever is held with it.
-    let closes = match place {
-        places::FORM => Some(Key::Escape),
-        places::TIME => Some(Key::Enter),
-        _ => None,
+    // egui's own, whatever is held with them: Escape closes a sheet, and leaves a field, as Enter does.
+    let closes: &[Key] = match place {
+        places::FORM | places::BAR => &[Key::Escape],
+        places::TIME => &[Key::Enter],
+        FIELDS => &[Key::Enter, Key::Escape],
+        _ => &[],
     };
-    sent.retain(|e| !matches!(e, Event::Key { key, .. } if Some(*key) == closes));
+    sent.retain(|e| !matches!(e, Event::Key { key, .. } if closes.contains(key)));
     let mut at = scene();
     at.frame(sent.clone());
     let mut left = at.left.lock().unwrap().clone();
@@ -764,7 +787,7 @@ fn taken(place: Place, scene: impl Fn() -> Scene) -> Option<String> {
     if !gone.is_empty() {
         return Some(format!("{:?} takes {gone:?}", place.0));
     }
-    if FIELDS.contains(&place) {
+    if TYPED.contains(&place) {
         return None;
     }
     // Any key shows where the focus is, after the pointer.

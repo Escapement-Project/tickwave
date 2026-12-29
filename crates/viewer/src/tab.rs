@@ -14,6 +14,7 @@ use eframe::egui::{self, Context, Rect, Response, Ui};
 use escapement_tickwave_desktop::Pending;
 
 use crate::capture::{Capture, STALL};
+use crate::capture_list::Asked;
 use crate::command::Command;
 use crate::dialog::Dialog;
 use crate::empty;
@@ -255,8 +256,10 @@ impl Tab {
             capture.home(ui.ctx());
             capture.end(ui.ctx());
             capture.back(ui.ctx());
-            pressed.extend(body.listed.removed.map(Command::Remove));
-            pressed.extend(body.listed.add.map(Command::Derive));
+            pressed.extend(body.asked.map(|asked| match asked {
+                Asked::Remove(input) => Command::Remove(input),
+                Asked::Add(adding) => Command::Derive(adding),
+            }));
             if body.resized {
                 shared.settings.panel_width = shared.size.width as u32;
                 shared.settings.shelf_height = shared.size.shelf.map(|h| h as u32);

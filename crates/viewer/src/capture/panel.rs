@@ -5,13 +5,14 @@ use eframe::egui::{self, Id, Key, Popup, Rect, Response, Ui, UiBuilder, vec2};
 use escapement_tickwave_egui::Palette;
 
 use super::{Capture, Drawn};
-use crate::capture_list::Listed;
+use crate::capture_list::Asked;
 use crate::keys::{self, APP};
 use crate::side::{MARGIN, Room, Seat, Size};
 
 /// What `Capture::body` laid out.
 pub struct Body {
-    pub listed: Listed,
+    /// What the reader asked of a capture that is shaped that makes it anew.
+    pub asked: Option<Asked>,
     /// The reader has just set the panel's width or the shelf's height.
     pub resized: bool,
 }
@@ -19,8 +20,8 @@ pub struct Body {
 impl Capture {
     /// Lays the capture out in `ui`: its foot and the shelf over that, and above them the plot, and
     /// where it is open the channels' panel beside that in the `size` the reader gave it, or under the
-    /// plot or over it where the window is too small for both. What the panel holds takes nothing
-    /// while `converting`.
+    /// plot or over it where the window is too small for both. What a capture is shaped with takes
+    /// nothing while `converting`.
     pub fn body(
         &mut self,
         ui: &mut Ui,
@@ -60,11 +61,16 @@ impl Capture {
         if over(&at) {
             plot = plot.invisible();
         }
+        // Save writes what the list said when it was pressed, and a capture converted again takes the
+        // list as it stands once it's done.
+        let idle = !self.saving() && !converting;
         let Drawn { plot, shown, focus } = ui
-            .scope_builder(plot, |ui| self.show(ui, palette, parts.shelf.height()))
+            .scope_builder(plot, |ui| {
+                self.show(ui, palette, parts.shelf.height(), idle)
+            })
             .inner;
         self.follow_ends(&ctx);
-        let mut listed = Listed::default();
+        let mut shut = false;
         let mut within = None;
         if let Some(placed) = at.panel {
             size.ground(ui, palette, placed);
@@ -77,9 +83,9 @@ impl Capture {
             panel.shrink_clip_rect(at);
             within = Some(panel.unique_id());
             panel.spacing_mut().item_spacing.y = 0.0;
-            listed = self.channels_panel(panel, palette, converting);
+            shut = self.channels_panel(panel, palette);
         }
-        if listed.shut {
+        if shut {
             self.channels_open = false;
             if let Some(plot) = &plot {
                 plot.request_focus();
@@ -92,7 +98,7 @@ impl Capture {
         self.right_click_menu(&ctx);
         self.folding.say(&ctx, palette, parts.foot);
         Body {
-            listed,
+            asked: self.take_asked(),
             resized: resized || dragged,
         }
     }

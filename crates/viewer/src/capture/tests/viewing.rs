@@ -242,7 +242,7 @@ fn home_fits_the_capture_unless_a_text_field_has_the_focus() {
             } else {
                 edit.surrender_focus();
             }
-            capture.show(ui, &palette, 0.0);
+            capture.show(ui, &palette, 0.0, true);
             capture.home(ui.ctx());
         })
         .drop_without_applying_deltas();
@@ -302,7 +302,7 @@ channels = ["I", "range", "under_range", "DIO0"]
                 ..Default::default()
             };
             ctx.run_ui(input, |ui| {
-                capture.show(ui, &palette, 0.0);
+                capture.show(ui, &palette, 0.0, true);
                 capture.home(ui.ctx());
                 escapement_tickwave_desktop::focus_ring(ui.ctx());
             })

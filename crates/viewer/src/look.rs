@@ -2,7 +2,8 @@
 //! off their ground, and the parts of a panel.
 
 use eframe::egui::{
-    self, Button, Color32, Context, Margin, Rect, Shadow, Shape, Stroke, Theme, Ui, Vec2, vec2,
+    self, Button, Color32, Context, FontId, Margin, Rect, RichText, Shadow, Shape, Stroke, Theme,
+    Ui, Vec2, vec2,
 };
 use egui::class::HasClasses as _;
 use egui::theme::{DefaultStyle, StyleProvider};
@@ -26,12 +27,13 @@ pub(crate) const MORE: f32 = 34.0;
 
 /// Sets the viewer's buttons over the look `ctx` has, `escapement-tickwave-desktop`'s: filled with
 /// `raised`, a `hair` edge round them and `rule` along the foot, with less room in them. It asks
-/// nothing of the window, so any that wears that look can take this.
+/// nothing of the window, so any that wears that look can take this. A field is `raised` too.
 pub(crate) fn install(ctx: &Context) {
     for (theme, face) in [(Theme::Light, &DAY), (Theme::Dark, &NIGHT)] {
         ctx.style_mut_of(theme, |style| {
             style.spacing.button_padding = PADDING;
             style.spacing.interact_size.y = TARGET;
+            style.visuals.text_edit_bg_color = Some(face.raised);
             let widgets = &mut style.visuals.widgets;
             widgets.inactive.weak_bg_fill = face.raised;
             for on in [&mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
@@ -129,18 +131,6 @@ pub(crate) fn band<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     part(ui, egui::Frame::new().inner_margin(BAND_ROOM), add)
 }
 
-/// Rows from side to side of a panel, on the page, with an edge over and under them.
-pub(crate) fn rows<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let page = ui.visuals().panel_fill;
-    part(ui, egui::Frame::new().fill(page), |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        rule(ui);
-        let shown = add(ui);
-        rule(ui);
-        shown
-    })
-}
-
 /// Puts what is left of a panel on the page.
 pub(crate) fn page(ui: &Ui) {
     let under = ui.available_rect_before_wrap();
@@ -170,17 +160,24 @@ pub(crate) fn more(ui: &mut Ui, name: &str) -> Option<egui::Pos2> {
     button.clicked().then(|| button.rect.left_bottom())
 }
 
-/// A card's first row: its `name`, what it `says` after that in the quieter ink, and what `add`
-/// lays out from its right end. The words are cut to what that leaves.
-pub(crate) fn titled(
-    ui: &mut Ui,
-    palette: &Palette,
-    name: &str,
-    says: &str,
-    add: impl FnOnce(&mut Ui),
-) {
-    let name = egui::RichText::new(name).font(palette.labels.clone());
-    ends(ui, name.strong(), Some(says), add);
+/// Between the fields of a sheet.
+pub(crate) const FIELDS_APART: f32 = 8.0;
+/// The room for the words of one, and how tall it is.
+const FIELD_WORDS: f32 = 115.0;
+const FIELD: f32 = 30.0;
+
+/// A field of a sheet: `edit` beside `words`, which say what it's for, as far as the sheet goes.
+pub(crate) fn field(ui: &mut Ui, words: &str, edit: impl egui::Widget) -> egui::Response {
+    let row = vec2(ui.available_width(), FIELD);
+    let from_left = egui::Layout::left_to_right(egui::Align::Center);
+    let laid = ui.allocate_ui_with_layout(row, from_left, |ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        cell(ui, FIELD_WORDS, |ui| ui.label(words));
+        let edit = ui.add_sized(vec2(ui.available_width(), FIELD), edit);
+        crate::lines::named(ui, &edit, words);
+        edit
+    });
+    laid.inner
 }
 
 /// A row as tall as a button: `title` and what is `said` after it, cut to the room `add` leaves,
@@ -261,6 +258,11 @@ pub(crate) fn heading(ui: &mut Ui, words: &str) {
         bottom: 5,
     });
     part(ui, frame, |ui| ui.label(quiet(ui, words)));
+}
+
+/// What a sheet is called, as the name is set.
+pub fn titled(words: &str) -> RichText {
+    RichText::new(words).font(FontId::new(15.0, desktop::Role::Instruction.font().family))
 }
 
 #[cfg(test)]

@@ -145,13 +145,21 @@ fn click(app: &mut App, ctx: &Context, at: egui::Pos2) {
 }
 
 fn press(app: &mut App, ctx: &Context, label: &str) {
-    let nodes = quiet(app, ctx);
-    let at = (nodes.iter())
-        .find(|(l, _)| l == label)
-        .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
-        .1
-        .center();
-    click(app, ctx, at);
+    let place = |app: &mut App| {
+        let nodes = quiet(app, ctx);
+        (nodes.iter().find(|(l, _)| l == label))
+            .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
+            .1
+    };
+    // Once it lies still: the rows move as the shelf opens under them.
+    let mut at = place(app);
+    loop {
+        let next = place(app);
+        if std::mem::replace(&mut at, next) == next {
+            break;
+        }
+    }
+    click(app, ctx, at.center());
 }
 
 fn open_channels(app: &mut App) {
@@ -197,9 +205,11 @@ fn press_name(app: &mut App, ctx: &Context) {
     let nodes = quiet(app, ctx);
     let file = app.tab.capture.as_ref().unwrap().name();
     let name = file.strip_suffix(".tickwave").unwrap_or(&file);
+    // Beside the field for the name of a recording that Save is to make.
+    let making = format!("{file}: what it is, and what to do with it");
     // Its tab, over it, can be called the same, and its sheet, right of it, is.
     let (_, at) = (nodes.iter())
-        .filter(|(l, at)| l == name && at.top() > 40.0)
+        .filter(|(l, at)| (l == name && at.top() > 40.0) || *l == making)
         .min_by(|a, b| a.1.left().total_cmp(&b.1.left()))
         .unwrap_or_else(|| panic!("{name} in {nodes:?}"));
     click(app, ctx, at.center());
