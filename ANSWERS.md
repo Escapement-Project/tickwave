@@ -144,7 +144,7 @@ These come after [what every answer has](#what-every-answer-has):
 | `channels` | list of [channels](#a-channel) | what each channel does |
 | `follows` | list of [followers](#a-follower) | the channels whose edges come right after another's |
 | `unlike` | list of [odd things](#unlike-the-rest) | what doesn't fit in with the rest of its channel |
-| `reads_as` | list of [protocols](#a-protocol) | what a decoder read without an error |
+| `reads_as` | list of [protocols](#a-protocol) | what a decoder read with no errors, or with few |
 | `not_looked_at` | list of [things left out](#what-look-left-out) | what `look` can't say anything about |
 
 An empty list says that nothing was found, and there can still be a fault.

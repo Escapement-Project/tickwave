@@ -583,8 +583,9 @@ to try the commands on it, it's `testdata/look/relay.tickwave` in tickwave's rep
   its clock. Nothing does here.
 - **Unlike the rest** has the pulses and bursts that don't fit in with the others, and the channels
   whose edges are beside them.
-- **Reads as** has each protocol that a decoder read without an error, and the command that lists
-  what it says. It tries a few stretches of a busy channel, so the rest of it can still hold errors.
+- **Reads as** has each protocol that a decoder read, how many errors were in it, and the command that
+  lists what it says. It tries a few stretches of a busy channel, so there can be more errors in the
+  rest.
 - **What wasn't looked at** has what it left out, such as the times for which nothing was recorded.
 
 What it can't tell, it leaves out. If nothing stands out, there can still be a fault.
