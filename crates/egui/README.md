@@ -84,9 +84,9 @@ height it is drawn. A graph with no trace and no height given is as tall as its 
 makes it taller or shorter. `Graph::row_handles(false)` turns the handles off.
 
 `Graph::grips(false)` leaves out what's drawn in the names column for the pointer to drag: the handles'
-bars, and the dots by a name whose row can move. They still take the pointer. The native
-viewer does that for the frame it takes a picture of. The `grip` module draws the same bar on a host's
-own edges, such as a panel's.
+bars, and the dots by a name whose row can move. The buttons beside the strip of `Graph::overview` go
+too. They still take the pointer. The native viewer does that for the frame it takes a picture of. The
+`grip` module draws the same bar on a host's own edges, such as a panel's.
 
 A graph in a scrolling area that shows less than its height keeps its time axis at the foot of what
 shows, and the strip for the cursors' flags at the top. The rows scroll between them.
@@ -104,6 +104,17 @@ channels moved and before which, and the host changes what it gives `Graph::orde
 dragged moves as it passes the middle of its neighbour, and Escape puts it back. Moved rows slide to
 their places over 150 ms, or are there at once with `Graph::motion(false)`.
 
+`Graph::kept` keeps the first channels of `Graph::order` at the top, where they stay in sight as the
+others scroll under them. A decoder stays there with all its rows. A row then moves only among those
+kept or among the others. Where the kept ones would take over three fifths of what shows, they scroll
+with the rest. `Shown::rows` and `Shown::row_of` say of a row whether it's kept, and `Shown::rows_from`
+is where the others come into sight.
+
+To move rows from a menu or a sheet of your own, ask `Shown::place_of` for the place of a channel's row.
+`Place::ways` has what can be done with it now, up, down, and to the top or back, each with its words, and
+`sheet::places` lays those out as entries. The reader's choice is a `Placing`, for you to make in the order
+you keep.
+
 `Graph::overview` draws the whole recording in a strip over the time axis, as wide as the plot, in a
 graph arranged like that. The window is a raised piece of it, never narrower than 10 points, and two
 curves join its ends to the plot's. Fine upright lines show how much happens on the digital channels
@@ -117,6 +128,10 @@ being written; and `leads`, whether there is a window to go back to or forward t
 the strip go there, and a third shows the whole recording. The graph keeps no windows itself:
 `Shown::goes` says which way the reader asked to go, and `Shown::target` is the window the graph is
 going to, for your `present::trail::Trail`. The native viewer does both.
+
+`Shown::corner` is what the names' column has beside the strip: `name`, left of the strip and as tall,
+and `lane`, under it past the three buttons. A viewer can put the recording's name there, with what is
+done with it. The graph stays out of as much of the lane's right end as `Overview::keeps` says.
 
 `Graph::lanes_fill` gives the lanes a height to grow into. Those the reader hasn't sized share what
 the rows leave of it, as much each as an unset trace, up to 84 points. A handle moved then keeps the
@@ -695,8 +710,8 @@ holds whichever frame the focus moves in, the host's own `request_focus` include
 an egui plugin that watches the input. A graph without cursors names no Enter or Esc. The hint, and
 a row's grip's tooltip, draw the arrows where their font has them, and say them in words where it
 doesn't, as egui's own proportional fonts don't; the desktop face's fonts have them.
-`Graph::press` takes a key for the reader as the focused plot takes it, for a menu item that does
-what its key does, as the native viewer's View menu does. `Cursors::place_at` places the next
+`Graph::press` takes a key for the reader as the focused plot takes it, for a control of yours that does
+what its key does. `Cursors::place_at` places the next
 cursor at a tick, as Enter does, and `place_a_at` and `place_b_at` place one of them, keeping the
 other. `Cursors::bring_into_view` pans to a tick outside the window, as a step does. `Graph::say`
 has the plot say a line of yours for two seconds.
@@ -742,17 +757,18 @@ alignment takes any tick. Without steps, as for a capture, a move takes any tick
 
 A grip at the left of each row's name moves its channel. A drag sideways moves it in time, an edge
 of it landing on another row's edge shown within 6 points unless Alt is held, and a drag up or down
-over another row moves its row there. A bar at each end of the kept span trims it: a drag moves that
-end, landing on the channel's own edge shown within 6 points, else on the nearest whole tick. An
-edge is shown where the answer held reads the channel's columns from its edges, so a window too
-crowded for that snaps to none. With a grip's focus, ← and → move the channel about a point's worth,
-ten with Shift, and ↑ and ↓ move its row; with a bar's, ← and → move its end, and Home a start bar
-and End an end bar back to the data's own. A grip washes under the pointer and draws its own ring in
-ink with the keys' focus, and a bar shows at full ink while it is pointed at, dragged or focused.
-While it's dragged or focused, a bar says beside it what the channel keeps, as "1.200 ms to 3.400 ms".
-AccessKit reads a grip as a group named for what it moves and where that lies now, and a bar as a
-slider at its end's time. A derived channel's row, an overlaid row and the row of a channel this
-version can't read have neither.
+over another row moves its row there. While it moves its channel, it says beside the pointer by how
+much. A bar at each end of the kept span trims it: a drag moves that end, landing on the channel's
+own edge shown within 6 points, else on the nearest whole tick. An edge is shown where the answer
+held reads the channel's columns from its edges, so a window too crowded for that snaps to none.
+With a grip's focus, ← and → move the channel about a point's worth, ten with Shift, and ↑ and ↓
+move its row; with a bar's, ← and → move its end, and Home a start bar and End an end bar back to
+the data's own. A grip washes under the pointer and draws its own ring in ink with the keys' focus,
+and a bar shows at full ink while it is pointed at, dragged or focused. While it's dragged or
+focused, a bar says beside it what the channel keeps, as "1.200 ms to 3.400 ms". AccessKit reads a
+grip as a group named for what it moves and where that lies now, and a bar as a slider at its end's
+time. A derived channel's row, an overlaid row and the row of a channel this version can't read have
+neither.
 
 The graph changes the host's `ShapeState` itself and says what a frame changed in
 `Shown::shape_change`: `ShapeChange::Moved`, `Trimmed`, `TrimmedAll`, `Reordered` or `Aligned`, one a frame. A
@@ -772,6 +788,40 @@ order, and reports `ShapeChange::Aligned`. `ShapeState::moves` gives every chann
 whole move, its own and its group's alignment, and `clear` puts every channel back where the
 recording has it, keeping the groups.
 
+A recording whose clock doesn't run as the others' do can be held at one place and stretched about it.
+`ShapeState::hold` holds a group at a tick of the axis, or lets go of one that is held, and
+`Taking::hold` has the graph choose the place: the edge that the group shares with another's nearest the
+middle of the window, else that middle. A drag on the band then leaves that place where it is and moves
+the one under the pointer, and says how far the clock is off, such as "38.0 ppm slow". It lands on an edge
+as a move does, but on none in the half of the way nearest the place held, where an edge says little of a
+clock. ← and → stretch it too. A dashed line down the rows and a dot on the strip mark both places.
+`ShapeState::clock` has the stretch as a ratio, with the places, and `set_clock` puts one back.
+
+A stretch is drawn from what was read before it, with nothing moved in the recording: the viewer goes on
+reading it as it was. Once the reader lets go, make a recording with the group's ticks that long, as `tickwave
+merge --stretch` does, show that, and say with `ShapeState::set_read` how long each group's ticks are in
+it. `ShapeState::is_read` is whether the recording shown has every group as its clock is.
+
+`Graph::taking` makes the rows the table of what a host takes of a recording that isn't saved yet, as
+the native viewer's Convert does. The channels in `Taking::channels` are the ones taken, and the rows
+of the others are drawn pale. The graph leaves the names' column to the host: `Shown::rooms` has
+where each channel's name was, with room for the host's fields, each group's whole band, and the
+room over the names, where a box can take all of them. A row says `Taking::says` of its channel, and
+in its place what the channel reads while the pointer is on the plot. A row has bars at its ends
+only where `Taking::cut` names its channel. The part of a group's band beside the plot is its grip,
+and `HeadRoom::grip` is that grip's id: a field of yours that lies there takes a click and leaves
+the drag to the band. Set `Taking::pressed` while a press that began on such a field is down, so that the
+band moves only once it is a drag. A group none of whose channels the graph shows keeps its band.
+
+With `Graph::overview` too, the strip has a bar at each end of all that the channels taken keep, with
+its time in a field beside it, and what goes is hatched. Dragged in, an end cuts every channel there,
+and those not taken with them; dragged out, it takes along the channels that stood at it, and one cut
+shorter stays. It lands on an edge within 6 points unless Alt is held. With its focus, ← and → move
+it, ten times as far with Shift, Home puts the start back at the start and End the end at the end, and
+Escape takes back the last trim, a run of keys as one. A time typed goes there too, a number alone in
+the unit shown. Where both times have no room, the one of the end in use shows. Each says
+`ShapeChange::TrimmedAll`.
+
 A frame whose moves differ from those the graph last gave its viewer gives them, and the viewer
 reads its recording moved (`Recording::moved`) from its next query on; while a drag holds a grip or
 a bar, once it lets go. Until that answer lands, each row draws the answer held, moved by its
@@ -783,13 +833,13 @@ channels moved, as the native viewer does, open the recording moved in the decod
 call `Decode::restart` once the moves settle: at a drag's let-go, a key's release or a typed move.
 
 `Graph::names` shows the channels listed under names the host gives, in the names column, the
-probe's reading, AccessKit's labels and the decoder dialog's channel choosers and words, as the web
-view shows a name as it is typed. Where two channels would show under one name, the dialog's words
+probe's reading, AccessKit's labels and the decoders' sheet's channel choosers and words, as the web
+view shows a name as it is typed. Where two channels would show under one name, the sheet's words
 name them by their own. What names a channel to the recording keeps its own name: the lane of
 notes takes the annotations on it, a row draws the paints on it, and a decoder reads it.
 
-The grips' words, what AccessKit reads of a grip and what a group's grip says beside the pointer,
-are held to `testdata/view/shape.json`, which the web's shaping editor reads too.
+The grips' words, what AccessKit reads of a grip and what one says beside the pointer, are held to
+`shape.json` and `capture-rows.json` in `testdata/view`, which the web's shaping editor reads too.
 
 ## The palette
 
@@ -887,7 +937,8 @@ own decoder has decoded past them, the wire's first, and a lane stacked on it ke
 until then. A window the pass hasn't reached yet is decoded from its own start, and draws pale with
 dashed outlines until the pass gets there, its analysis's paint on the wire too: each `DecodedPaint`
 says whether its window is provisional. Checkpoints take at most 64 MiB, unless `DecodeOptions` says
-otherwise.
+otherwise. After a change of the analyses, each lane draws what it drew before until it has decoded
+the window, or for 250 ms (`DecodeOptions::keeps_drawn`).
 
 On a row of more than one lane, an item keeps its lane from frame to frame while it stays in the
 window, and one coming into view takes the first lane free. Where the window turns from provisional
@@ -902,7 +953,8 @@ window needs it, and are never provisional. A chain the record doesn't give, sta
 decodes as it would without one. `Decode::record_line` gives the line a view shows above its plot
 while that happens: `said` in plain words, which analysis decodes from the start, how far it has
 come and why the record doesn't give it, and `worker` in the record's own terms, for a tooltip.
-None where the record gives every analysis.
+None where the record gives every analysis. The name of each such decoder says the same of it on
+hover, where the name opens its settings.
 
 The sidecar's aliases of decoded items are notes in the lane of notes, laid out with the recording's
 own, each at its anchor. The decode reads them from the recording its open function returns: a
@@ -929,13 +981,16 @@ such as moved (`Recording::moved`). What the decode started with, the reader's a
 "Use my settings", the window asked for and the `DecodeState` stay. The selection is read again as
 after a change of the decoders (below).
 
-Nothing in the graph or the shelf adds a decoder, so place `Decode::menu` in a menu of your
-own, as the demo does in its top bar. It adds "Add decoder…" and "Use the recording's settings" to
-that menu. Its "Add decoder…" calls `DecodeState::add_decoder`, which a control of your own may call
-too. That opens the decoder dialog on what can be added, as the decode view next draws with its
-decode bound, and as the dialog closes the focus goes back to what had it outside the menu. Before
-you have a decode, start one with no analyses and call `add_decoder` in the same press, as the
-viewer's + Row does: the dialog opens once it binds.
+A decoder's settings and what can have a new row are in the decoders' sheet (below), which stands beside
+the name that opened it. Nothing in the graph or the shelf adds a decoder, so give your own control for a new
+row to `DecodeState::add_row`, as the demo's `+ Row` does. Before you have a decode, start one with no
+analyses and call `add_row` in the same press: the list has the decoders once that is bound.
+
+The graph shows the sheet by itself. Where more than a decoder can have a row, call `Decode::sheet` in every
+frame before you draw the graph. Its `OtherRows` has the channels you hide, which lead the list, and entries
+of your own under it, such as the viewer's for another recording. With `OtherRows::places`, a decoder's sheet
+moves its rows too, and keeps them at the top. What the reader took of all that comes back as a `RowAsk`, for
+you to make.
 
 A decoder is shut at first: one row stands for it, in the place of the wires it reads, with their
 names after its own. The row draws the items of the kind the decoder's schema leads with, and items
@@ -965,8 +1020,8 @@ couldn't know, is marked at every zoom. The pointer resting on a box shows its f
 start and length, and a click selects it, outlined in ink. A double click zooms to it, as Zoom to it
 does.
 
-Under a shelf, a decoder's name is a button that opens its analysis's decoder
-dialog (below), which also removes it. The grip before the first row moves the decoder with its wires
+Under a shelf, a decoder's name is a button that opens its analysis's settings in the decoders' sheet
+(below), which also takes it off. The grip before the first row moves the decoder with its wires
 and everything on them (`Shown::rows_moved`), and nothing decodes again. Without one, the
 names are plain text.
 
@@ -983,7 +1038,8 @@ decode, draw a `Shelf` yourself. `ShelfState::room` divides the view's height be
 the graph goes in `Room::above`, with `DecodedGraph::shelved` where it has decoders, and
 `Shelf::show` draws the rest after it. `Shelf::notes` takes your notes as rows and the card of the one
 chosen, and the `Asks` it returns say what the reader wants of you: to go to a note, to write one, or to
-bring a row the shelf covers into sight.
+bring a row the shelf covers into sight. `NoteCard::by` says who wrote it, and so what its card offers: the
+reader's own can be changed and removed, an agent's removed, and a program's neither, as it writes that again.
 An open shelf covers the lowest rows, and the others stay where they were. `ShelfState::marks` has the times
 of the rows listed, for `Graph::overview`.
 
@@ -1110,57 +1166,71 @@ goes back, the plot says so ("No next item found past this one"), and that way s
 the item until another is selected. The reader moving the window, a window you set, or another
 item selected ends the look where it is, and a step while a look is under way does nothing.
 
-The decoder dialog (`egui::Modal`) holds a decoder's ports and settings, for adding and for editing.
-It is at most 520 points wide, 16 points in from either side of a narrower screen, and its top is fixed
-so nothing in it moves as it grows or shrinks. A form taller than the screen scrolls between its title and
-its buttons. Its first control takes the focus as it opens, and what opened it takes the focus back as it
-closes. "Add decoder…" opens it on a list, filtered as you type and ranked as the web viewer's lists
-are, of what can be added, the picks made first while nothing is typed: a decoder reading the
-recording's channels, one reading an analysis already there, or a preset, which adds several at once
-and says beside its name what it is: "a stack", or "2 decoders" for a UART's two directions. A
-decoder on an analysis is offered while it doesn't read it already, and a preset while not all of it
-is there. Under the list are the sidecar's citations of items of analyses the recipe lacks, and
-where each stands. Taking one shows its form in the same dialog, a section for each decoder of a
-preset, with each port on the channel of its name, and the clock that no channel is named for on the
-channel with clearly the most edges; one added that is there already is refused, saying so. A decoder
-added later lies right under the one it reads.
+The decoders' sheet is a `sheet` (below), so the plot stays in use beside it. It scrolls where the window is too
+low for it, and Escape, its cross, a press on what opened it or a press elsewhere shuts it. For a new row it
+opens on a list, filtered as you type and ranked as the web viewer's lists are, the last picks first while
+nothing is typed: the channels you hide, a decoder reading the recording's channels, one reading an analysis
+already there, or a preset, which adds several at once and says beside its name what it is: "a stack", or "2
+decoders" for a UART's two directions. A decoder on an analysis is offered while it doesn't read it already,
+and a preset while not all of it is there. Under the list are your own entries, and the sidecar's citations of
+items of analyses the recipe lacks, with where each stands. Taking a decoder shows its form in the same sheet,
+a section for each decoder of a preset, with each port on the channel of its name, and the clock that no
+channel is named for on the channel with clearly the most edges. "Put it on", or Enter in a field, adds it,
+right under the one it reads, and shuts the sheet. One that is there already is refused, saying so.
 
-`modal` draws a dialog of your own as this one is: `show` for the dialog, with a `title`, `Rows` for a
-form's names and fields, `inset` for what it says of the thing it's about, and its `buttons`, `primary`
-for the one it's for.
+For a host that loads modules of decoders, `DecodeState::enable_modules` has the list offer one, and
+`DecodeState::take_module_asked` says when the reader asks for it. Give its decoders to `Decode::set_registry`
+and what came of it to `DecodeState::module_loaded`. The list then says so, and leads with them.
+
+`modal` draws a dialog of your own: `show` for the dialog, with a `title`, `Rows` for a form's names and
+fields, `inset` for what it says of the thing it's about, and its `buttons`, `primary` for the one it's for.
+
+`sheet` drops a sheet down from a control of yours, over the graph: a `Sheet` with a title and what you
+lay out in it, and `Entry`s in a `group` under a line for what can be done, each with its drawing from
+`icons`, its key, and why it can't be pressed where it can't. The control shuts it again, as do its
+cross, Escape, and a press or the focus going elsewhere, unless it `lasts` or that lies in what it
+`keeps`, as the graph's plot for a sheet on one of its rows. Show it before the graph in the frame, or
+the graph takes the Escape.
 
 The filtered list is yours to use behind a button of your own, from `pick`: `pick::pick` draws
 the button a `Pick` describes and, while it is open, the field and the `Choice`s that match what is
 typed, each a checkbox where the list takes several at once. It gives the place of the choice taken
 that frame. With `Pick::current` the list opens with the choice the button says lit and in sight.
 
-A decoder's name opens its analysis's form, which says the decoder and what it reads; what it takes
-from the decode record, in plain words with the worker's on hover, wrapped where the dialog is
-narrow; what it has decoded, or while it has decoded nothing, why where its channels tell: two
-ports on the same channel, or a port's channel with no edges in the recording; and where its
-decoder stopped, when and why, on one line, whole on hover. Each wire port's
-channel is a dropdown naming each channel with its edges, and each setting one control under its
-label, its key on hover, with its default beside it, what it does under it, and where it differs
-from the recording's tables, their value. Under them, each of its items the sidecar cites, and
-whether it is current, pending or missing, and why.
+`Pictures` draws small traces beside the fields of a form, such as the wire each dropdown is set to: what
+one channel did over a stretch, in a rect of yours, and for an analog channel its least and greatest
+value there. Keep one while the form is open. The viewer's thread reads them, so the first frame has
+none, and a trace whose stretch changes stays until the new one is read.
 
-Save, or Enter in a field, makes the ports and settings one change, and with none changed it closes
-the dialog, changing nothing. Reset puts every setting at its default. Cancel or Escape closes the
-dialog, though Escape with one of its dropdowns open closes the dropdown alone. A value the decoder
-doesn't take is refused: the refusal names the setting by its label, the setting is marked with what
-it takes, and the dialog stays open. A setting changed decodes that analysis's chain again, and the
-window on screen at once, provisional until the pass reaches it; changed back to what the record
-holds, the chain takes the record again.
+A decoder's name opens its analysis's form. At the top is what it's called, with its decoder's own name where
+you haven't given it another. Under that is what it has decoded, or while it has decoded nothing, why where
+its channels tell: two ports on the same channel, or a port's channel with no edges in the recording; and where
+its decoder stopped, when and why, on one line, whole on hover. Each port's channel is a dropdown naming each
+channel with its edges, beside a small trace of it over the window (`Pictures`). Each setting is one control
+under its label, its key on hover, with its default under it, and where it differs from the recording's tables,
+their value. Where the recording has settings for it, "the recording's" and "yours" go between the two for this
+decoder alone. More has the decoder and its version, what each setting does, what it takes from the decode
+record, in plain words with the worker's on hover, and each of its items the sidecar cites, with whether it is
+current, pending or missing, and why.
+
+The form acts at once, and has no Save. A dropdown's choice is made as it's taken, and what's typed on Enter, as
+its field is left or as the sheet is shut. Escape lets go of what's being typed, though with one of the
+dropdowns open it closes that alone. A value the decoder doesn't take is refused, saying what it takes, with the
+setting marked and the focus back on it once; where the sheet is shut by then, the plot says so. A setting
+changed decodes that analysis's chain again, and the window on screen at once, provisional until the pass
+reaches it; changed back to what the record holds, the chain takes the record again. "Take it off" takes off the
+decoder and what reads it.
 
 A change keeps the selection while its analysis decodes again. Once the decode has settled where
 the window holds the item, and the item isn't there, nothing is selected, and the shelf says "The
 change leaves no such item here." A change that binds the analyses afresh, one removed or a port
 moved, keeps the selection where an analysis of its id is still bound, at its place there.
 
-"Use the recording's settings", in the host's menu, puts the recording's tables back in place of the
-reader's analyses, in their order. Then it reads "Use my settings" until taken again, which puts the
-reader's back, and any other change lets the reader's go. It is offered where the reader's analyses
-differ from the recording's tables, their order included, and not where the recording has no tables.
+`Decode::settings` and `Decode::switch_settings` are for a control of yours that puts the recording's tables
+back in place of the reader's analyses, in their order: "Use the recording's settings". Then it is "Use my
+settings" until pressed again, which puts the reader's back, and any other change lets the reader's go.
+`Settings::can_switch` says whether the reader's analyses differ from the recording's tables, their order
+included.
 
 `Decode::recipe` gives the recipe as the reader has changed it, so you can save it.
 
@@ -1186,7 +1256,7 @@ at a window, in seconds, and `--repaint` draws every frame though nothing change
 demo logs its peak resident set where the system gives one.
 
 `--recipe FILE` decodes the recording as the file's `[[decode]]` tables say, with the foot and the shelf
-under the plot and the decoders' menu items (`Decode::menu`) in the ⋯ menu of its top bar.
+under the plot, and `+ Row` in its top bar, with what puts the recording's settings back.
 `--decode` opens it with nothing decoded yet, to add decoders from there.
 The decoders' recipes are in `crates/decoders/recipes/`:
 

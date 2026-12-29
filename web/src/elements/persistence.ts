@@ -2,16 +2,15 @@
 // `persistence` attribute names, drawn in the plot's box over the timeline, which it puts aside as
 // it was. The fold runs in the decode worker. This side lays the rows out, sends the grid and the
 // colours, draws each image the worker sends, and gives the key, the pointer's reading, the
-// cursors' and the selection's readout, the zoom and pan inside the table's window, and the analog
-// row's value scale.
+// cursors, the zoom and pan, and the analog row's value scale.
 
 import type { DeclaredPersistence, PersistenceAnchor, Resolved } from "../annotations.ts";
-import { Persisting, type FoldPush } from "../decode/client.ts";
+import { Persisting, type Decoding, type FoldPush } from "../decode/client.ts";
 import type { CountAt, PersistGiven, PersistLook, PersistState } from "../decode/protocol.ts";
 import { decodeTarget, withTail, type ViewDecode } from "../decode/tracks.ts";
 import { rgba, type Palette } from "../palette.ts";
-import { anchorsOf, keyWords, places, readingWords, readoutWords, rows, shade, tableLabel, unavailableWords, unreadableWords } from "../persistence.ts";
-import { formatCount, formatMarksSaid } from "../readouts.ts";
+import { anchorsOf, keyWords, places, readingWords, rows, shade, unavailableWords, unreadableWords } from "../persistence.ts";
+import { formatCount, formatInterval, formatMarksSaid } from "../readouts.ts";
 import {
   dashRuns,
   limits as overlayLimits,
@@ -23,14 +22,15 @@ import {
   wholes,
 } from "../render/overlay.ts";
 import { onColours } from "../render/canvas.ts";
-import { INSET, PersistencePlot, type PersistTrace } from "../render/persistence.ts";
+import { AXIS_HEIGHT, flagsOf, heldAt } from "../render/marks.ts";
+import { INSET, PersistencePlot, type PersistPlace, type PersistTrace } from "../render/persistence.ts";
 import { KEY_SWATCH, leastSpan } from "../render/plot.ts";
 import { clampRange, edgePlace, fitRange, type Rounded, type ScaleLimits, type ValueRange } from "../render/scale.ts";
 import { named, readingStep } from "../source.ts";
 import { browserKey } from "../keys.ts";
-import { DRAG_PX, TAP_AGAIN, type Loaded } from "./base.ts";
-import { held, lineOf } from "./dom.ts";
-import { wholeMarks, wholeTicks, type Showing } from "./showing.ts";
+import { DRAG_PX, type Loaded } from "./base.ts";
+import { el, held } from "./dom.ts";
+import { wholeMarks, wholeTicks, type Showing, type Ticks } from "./showing.ts";
 import { valueScale } from "./value-scale.ts";
 
 export const PERSISTENCE_CSS = `
@@ -42,8 +42,16 @@ export const PERSISTENCE_CSS = `
 .plot.persisting { overflow: hidden; }
 .plot.persisting > :not(.persistence, .hint) { visibility: hidden; }
 .plot.persisting > .hint { z-index: 3; }
-/* Its readout stands in the place of what adds a row. */
-.viewer.persisting :is(.shelf, .further, .add-row) { display: none; }
+.viewer.persisting :is(.shelf, .further, .add-row:not(.lay-row)) { display: none; }
+/* On paper, what it is of and its key, over its plot (see "sheet"). */
+.paper > .of { display: flex; flex-wrap: wrap; justify-content: end; gap: 0 24px; padding: 6px 14px; font-size: 13px; line-height: 20px; }
+.paper > .of > b { flex: 1 0 auto; max-width: 100%; }
+.paper > .of > span { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.paper .one { margin-left: 14px; }
+.paper > .of canvas { display: inline-block; margin: 0 6px; }
+/* Why there is no picture, in the middle of where it would be. */
+.persistence .none { position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 0 16px; text-align: center; font-size: 13px; color: var(--ink-2, GrayText); pointer-events: none; }
+.persistence .none[hidden] { display: none; }
 .key .counted { font-variant-numeric: tabular-nums; }
 .key .held { display: inline-grid; justify-items: start; }
 .key .held > span { grid-area: 1 / 1; }
@@ -51,24 +59,38 @@ export const PERSISTENCE_CSS = `
 .key canvas { display: inline-block; vertical-align: middle; margin-right: 5px; }
 `;
 
+/** A table to show. */
+export interface TableShown {
+  readonly table: DeclaredPersistence;
+  /** For one a reader sets up: the window that Home goes back to, how far the window may go, and
+   * whether the window the table has is still to come. Null for one that keeps to its own window. */
+  readonly laid: { readonly home: Ticks; readonly reach: Ticks; readonly waits: boolean } | null;
+}
+
 /** What the persistence view needs of the view or inset it draws in. */
 export interface PersistenceHost {
   readonly root: ShadowRoot;
   readonly plotBox: HTMLElement;
   readonly viewer: HTMLElement;
   readonly key: HTMLElement;
-  /** Whether the key says its counts without their words, for a place that has little room. */
-  readonly brief: boolean;
-  /** What the readout of the cursors and the selection stands after, and its least height, CSS px;
-   * null where the host has none, and no cursors or selection either. */
-  readout(): { readonly after: HTMLElement; readonly height: number } | null;
+  /** What stands over the plot beside its canvas. */
+  readonly over: readonly HTMLElement[];
+  /** How wide the key shades from the first count to the last, CSS px; null for a key in words. */
+  shades(): number | null;
+  /** Whether it has cursors. */
+  readonly marks: boolean;
+  /** How the plot is laid out: the line under its axis, null with the axis under the rows, the least
+   * its names column takes, or whether the names stand over the rows, and whether a row can be
+   * taken away. `high` is how high the page or the timeline has it, CSS px; NaN for as high as it
+   * needs. */
+  shape(high: number): { readonly head: number | null; readonly column: number; readonly over: boolean; readonly crossed: boolean };
   /** The height the plot's box keeps while a table shows, CSS px; null keeps the height the rows
    * first lay out at, each its kind's own. */
   height(): number | null;
   /** Whether the page gives the plot's box its height: a table then follows it. */
   given(): boolean;
-  /** The window a table shows first and fits to, inside which it zooms and pans: `around`, or
-   * the host's part of it for a plot `width` CSS px wide. */
+  /** The window a table that keeps to its own shows first and fits to, inside which it zooms and
+   * pans: `around`, or the host's part of it for a plot `width` CSS px wide. */
   home(around: { start: number; end: number }, width: number): { start: number; end: number };
   loaded(): Loaded | null;
   palette(): Palette | null;
@@ -78,23 +100,35 @@ export interface PersistenceHost {
   /** Whether the view shows a channel moved or trimmed, as it shapes a capture: a fold refuses
    * then. */
   shaped(): boolean;
+  /** The table `id` names; null where there is none. */
+  table(id: string): TableShown | null;
+  /** What `table` is of, in words. */
+  called(table: DeclaredPersistence): string;
   shownName(channel: string): string;
+  /** The reader moved the window of a table they set up. */
+  looked(around: Ticks): void;
+  /** Whether what the table takes of the recording is under the pointer, still to change. */
+  dragged(): boolean;
   /** The table's key says something of another width: the host fits it to its place. */
   fitKey(): void;
-  /** The table has folded `n` occurrences, of `total` where that is known, and all where `done`. */
-  counted(n: number, total: number | null, done: boolean): void;
-  /** The least its names column takes, CSS px. */
-  column(): number;
-  /** The timeline's key, back in its place. */
-  timelineKey(): void;
+  /** Where the fold of the table shown stands. */
+  stood(state: PersistState): void;
+  /** The timeline is back in the plot's place, and its key. */
+  back(): void;
   /** The table is laid out, or has gone: its edges may be others. */
   laid(): void;
+  /** The plot was drawn. */
+  drew(): void;
   /** What the plot is, for its accessible name; null gives it back to the timeline. */
   label(said: string | null): void;
+  /** Escape with no cursor to take away: whether that was for the host. */
+  escaped(): boolean;
   /** Whether the plain wheel zooms with no press first. */
   wheelAtOnce(): boolean;
   /** Says how the wheel zooms, as the timeline does. */
   hint(): void;
+  /** A finger placed a cursor, `first` where the next is B. */
+  tapped(first: boolean): void;
   emit(name: string, detail: unknown): void;
   fail(e: unknown): void;
   /** A problem `fail` told of has gone. */
@@ -104,10 +138,12 @@ export interface PersistenceHost {
 /** After the last wheel step, how long a zoom or a pan waits before it folds again, ms: as an
  * ease's step. */
 const SETTLE_MS = 150;
-/** A key's swatch's height, CSS px. */
+/** How long nothing shows before that says why, ms. */
+const SLOW_MS = 600;
+const READING = "reading the recording";
+/** A key's swatch's height, CSS px, and how wide it is on paper. */
 const SWATCH_HEIGHT = 8;
-/** The swatch's width between the counts at its ends. */
-const BRIEF_SWATCH = 64;
+const SHEET_SHADES = 110;
 /** The pointer's reading, off the pointer. */
 const READING_GAP = 12;
 
@@ -117,7 +153,15 @@ interface Fold {
   readonly seq: number;
   grid: string;
   window: { readonly start: number; readonly end: number };
+  traces: readonly PersistPlace[];
   ratio: number;
+  /** What the table is taken at, and what the page resolved for it. */
+  readonly at: string;
+  given: string;
+  /** It only finds the window the table is to have. */
+  readonly measures: boolean;
+  /** Its image shows some of it. */
+  shows: boolean;
   persisting: Persisting | null;
   state: PersistState | null;
   /** Complete, refused or stopped: it goes no further. */
@@ -133,22 +177,54 @@ interface Fold {
   readonly stop: AbortController;
 }
 
+type Which = "a" | "b";
+type Cursors = { a: number | null; b: number | null };
+
+/** A press on the plot, and what it moves: the window, a cursor it took hold of, or with `sets`, A
+ * from where it began and B with the pointer. */
+interface Drag {
+  readonly id: number;
+  readonly x: number;
+  readonly y: number;
+  readonly sets: boolean;
+  readonly held: { readonly which: Which; readonly off: number } | null;
+  readonly view: { readonly start: number; readonly end: number };
+  /** The cursors before it moved any. */
+  readonly was: Cursors;
+  moved: boolean;
+}
+
+/** The least and the greatest value of the analog channel `index`. */
+export async function valuesOf({ source, info }: Loaded, index: number): Promise<ValueRange> {
+  const ov = await source.overview(index, 0, info.length, Infinity);
+  const [mins, maxes] = ov?.kind === "analog" ? [ov.min, ov.max] : await source.samples(index, 0, info.length).then((s) => [s.values, s.values]);
+  let [lo, hi] = [Infinity, -Infinity];
+  for (const v of mins) if (v < lo) lo = v;
+  for (const v of maxes) if (v > hi) hi = v;
+  return { lo, hi };
+}
+
+/** What another of is another table to fold: all of it, but for the window around each occurrence. */
+const foldOf = (table: DeclaredPersistence) => JSON.stringify({ ...table, around: null });
+
 export class PersistenceView {
   readonly #host: PersistenceHost;
   readonly #overlay: HTMLElement;
   readonly #reading: HTMLElement;
-  readonly #readout: HTMLElement;
+  /** Why there is no picture. */
+  readonly #none = el("div", "none");
   /** The analog row's value scale, over its names column, while the table has one. */
   readonly #scale: HTMLElement;
   readonly #plot: PersistencePlot;
   #id: string | null = null;
-  /** The recording and sidecar the table was read from: another reads it again. */
-  #of: Resolved | null = null;
   #src = "";
   #table: DeclaredPersistence | null = null;
+  #laid: TableShown["laid"] = null;
   #anchors: { anchors: PersistenceAnchor[]; of: number[] } = { anchors: [], of: [] };
   #fold: Fold | null = null;
   #seq = 0;
+  /** The table changed, and the fold under way goes on until some of it shows. */
+  #due = false;
   /** The fold went with the element, off the page: `sync` folds again. */
   #letGo = false;
   /** The image shown: the fold it came from and the occurrences it shades; and where that fold
@@ -159,38 +235,37 @@ export class PersistenceView {
   #settle = 0;
   /** `tickwave-persistence` has said the table's fold completed: a refold says nothing more. */
   #announced = false;
-  #drag: { id: number; x: number; y: number; area: "row" | "axis" | "none"; selects: boolean; view: { start: number; end: number }; moved: boolean } | null = null;
+  #drag: Drag | null = null;
   #pointers = new Map<number, { x: number; y: number }>();
   #pinch: { distance: number; mid: number; view: { start: number; end: number } } | null = null;
   #wheelZooms = false;
-  #nextCursor: "a" | "b" = "a";
-  /** Cursor A was placed by a tap: its line says the next tap places B, until B is placed. */
-  #tapped = false;
+  #nextCursor: Which = "a";
   #pointer: { x: number; y: number } | null = null;
   #askSeq = 0;
   /** Problems said once a table: a refusal, a failed walk. */
   #said = new Set<string>();
   /** What the key says before the table's first fold has sent anything: what it waits for. */
   #before: string | null = null;
+  #slowly = 0;
   /** The key's lines as the plot's name says them: as a fold starts, and again as it ends. */
   #named: string[] | null = null;
   /** What sets the key's width, as the host last fitted it; null while the timeline's key shows. */
   #keyWidth: string | null = null;
   /** The traces' looks the fold shades in, as sent: fonts that load send none again. */
   #sent = "";
-  /** Whether the host has a readout, and so cursors and a selection. */
-  #marks = true;
   /** Whether the view shows its home window (`PersistenceHost.home`), which it follows as the
    * plot's width changes. */
   #atHome = true;
+  /** What each analog channel's values span, once read. */
+  readonly #spans = new Map<string, ValueRange>();
   /** By each trace's place in the table: an analog trace's whole range, its scale's limits, and
    * the resolution its marks go by, under the table's scale (overlay.ts); null for a digital one. */
   #wholes: (Rounded | null)[] = [];
   #limits: (ScaleLimits | null)[] = [];
   #marksBy: (number | null)[] = [];
-  /** The ranges the reader gave the analog row's traces, by place in the table; null shows each
-   * its whole range. */
-  #set: (ValueRange | null)[] | null = null;
+  /** The ranges the reader gave the analog row's traces, by their channels, which keep them as rows
+   * come and go. */
+  readonly #set = new Map<string, ValueRange>();
 
   constructor(host: PersistenceHost) {
     this.#host = host;
@@ -202,13 +277,10 @@ export class PersistenceView {
     this.#reading.setAttribute("part", "reading");
     this.#reading.setAttribute("aria-hidden", "true");
     this.#scale = this.#makeScale();
-    this.#overlay.append(canvas, this.#scale, this.#reading);
-    // Both join the view's shadow root while a table shows, and leave it with the table: a view
-    // without one holds what it held before.
-    this.#readout = Object.assign(document.createElement("div"), { className: "readout persist" });
-    this.#readout.setAttribute("part", "readout");
-    this.#readout.setAttribute("aria-live", "polite");
+    this.#none.hidden = true;
+    this.#overlay.append(canvas, this.#none, this.#scale, ...host.over, this.#reading);
     this.#plot = new PersistencePlot(canvas, 12);
+    this.#plot.onDraw = () => this.#id !== null && host.drew();
     this.#listen();
   }
 
@@ -217,21 +289,29 @@ export class PersistenceView {
     return this.#id;
   }
 
-  /** The edges of the plot of the table shown, CSS px; null while the timeline is. */
-  get edges(): { readonly plotLeft: number; readonly plotRight: number } | null {
-    return this.#id === null ? null : this.#plot.layout;
+  /** How far the window may go. */
+  get reach(): Ticks {
+    const { start, end } = this.#home();
+    return this.#laid?.reach ?? [start, end];
+  }
+
+  /** The plot of the table shown; null while the timeline is. */
+  get plot(): PersistencePlot | null {
+    return this.#id === null ? null : this.#plot;
   }
 
   /** What the table shown shows, its times in ticks from each occurrence; null while the timeline
    * is. */
-  get showing(): Showing["persistence"] {
+  get showing(): Omit<NonNullable<Showing["persistence"]>, "part"> | null {
     if (this.#id === null) return null;
-    const { view, selection, cursors } = this.#plot;
-    return { id: this.#id, label: this.#table?.label ?? null, window: wholeTicks(view), selection: selection && wholeTicks(selection), cursors: wholeMarks(cursors) };
+    const { view, cursors } = this.#plot;
+    const { a, b } = cursors;
+    const selection = a !== null && b !== null && a !== b ? wholeTicks({ start: a, end: b }) : null;
+    return { id: this.#id, label: this.#table?.label ?? null, window: wholeTicks(view), selection, cursors: wholeMarks(cursors) };
   }
 
-  /** Shows the table `id` names, or with null the timeline as it was. An id the sidecar doesn't
-   * have, or a table it leaves out, says so and leaves the timeline shown. */
+  /** Shows the table `id` names, as it is now, or with null the timeline as it was. An id that names
+   * none, or a table the sidecar leaves out, says so and leaves the timeline shown. */
   sync(id: string | null, annotated: boolean): void {
     const l = this.#host.loaded();
     if (id === null) {
@@ -239,27 +319,64 @@ export class PersistenceView {
       return;
     }
     if (!l || !annotated) return;
-    if (id === this.#id && l.annotations === this.#of && l.src.href === this.#src) {
-      if (this.#letGo) void this.#start();
-      return;
-    }
-    const table = l.annotations.declared.persistences.find((t) => t.id === id) ?? null;
-    if (table && this.#table && id === this.#id && l.src.href === this.#src && JSON.stringify(table) === JSON.stringify(this.#table)) {
-      this.#of = l.annotations;
-      if (this.#letGo) void this.#start();
-      return;
-    }
-    this.#of = l.annotations;
+    const shown = this.#host.table(id);
+    const same = id === this.#id && l.src.href === this.#src;
     this.#src = l.src.href;
-    if (!table) {
+    if (!shown) {
       this.#leave();
       const left = l.annotations.errors.find((e) => e.startsWith("persistence ") && e.includes(` (${JSON.stringify(id)}): `));
       // A table left out was named among the sidecar's problems as it loaded.
       if (left) this.#host.emit("tickwave-error", { message: left, error: new Error(left) });
       else this.#host.fail(new Error(`persistence ${JSON.stringify(id)}: the sidecar has no [[persistence]] table ${JSON.stringify(id)}`));
+    } else if (same) this.#take(shown, l);
+    else this.#enter(id, shown, l);
+  }
+
+  /** The table shown as it is now: folded again where it is another, or what the page resolved for
+   * it is, and moved where its window is another than the one shown. */
+  #take(shown: TableShown, l: Loaded): void {
+    const { table, laid } = shown;
+    const was = this.#table!;
+    const waited = this.#laid?.waits === true;
+    const setUp = this.#laid === null && laid !== null;
+    const other = foldOf(table) !== foldOf(was) || (laid === null && String(table.around) !== String(was.around));
+    this.#table = table;
+    this.#laid = laid;
+    const waits = laid?.waits === true;
+    if (other || laid) this.#atHome = laid === null;
+    if (other) {
+      this.#setTable(l);
+      if (!waits && laid) this.#plot.view = { start: table.around[0], end: table.around[1] };
+      this.#layout();
+      this.#shown = this.#shown && { ...this.#shown, folded: 0 };
+      this.#renderKey();
+      this.#refold();
       return;
     }
-    this.#enter(id, table, l);
+    // Each row has its × from now on.
+    if (setUp) this.#relayout();
+    const [start, end] = table.around;
+    const [from, to] = wholeTicks(this.#plot.view);
+    const moved = (start !== was.around[0] || end !== was.around[1]) && (start !== from || end !== to);
+    if (!waits && (waited || moved)) {
+      this.#plot.waits = false;
+      this.#plot.view = { start, end };
+      this.#plot.invalidate();
+      if (waited) void this.#start(true);
+      else this.#refoldIn(0);
+      return;
+    }
+    const given = this.#fold?.given;
+    if (this.#letGo) void this.#start();
+    else if (given && !l.annotations.partial && given !== this.#givenKey(l.annotations)) this.#refold();
+  }
+
+  /** Folds the table as it is now: at once, or while what it takes of the recording is dragged, once
+   * some of the fold under way shows. */
+  #refold(): void {
+    const f = this.#fold;
+    this.#due = this.#host.dragged() && f !== null && !f.ended && !f.shows && !f.measures;
+    if (!this.#due) void this.#start(true);
   }
 
   /** The plot as it stands over `colours` (`onColours`): the pointer adds nothing to its canvas. */
@@ -267,11 +384,47 @@ export class PersistenceView {
     return onColours(this.#plot.canvas, colours);
   }
 
+  /** What a print has in place of the view: what it is of and its key in words, over its plot laid out
+   * `width` CSS pixels wide, its names as `on` has them, in the colours of `palette`; null before there
+   * is a plot. */
+  sheet(width: number, on: { readonly column: number; readonly over: boolean }, palette: Palette): HTMLElement | null {
+    const [l, table] = [this.#host.loaded(), this.#table];
+    if (!l || !table) return null;
+    const traces = this.#traces(l, this.#plot.traces.map((t) => t.range), palette);
+    const state = this.#shown?.state ?? null;
+    const folded = state?.folded.map((n) => (this.#plot.image ? n : 0)) ?? [];
+    const why = this.#anchors.anchors.map((anchor, a) => {
+      const none = state !== null && (state.complete || state.total[a] === 0);
+      return this.#instead(anchor, state) ?? (none ? this.#counted(state, a) : READING);
+    });
+    const none = folded.some((n) => n > 0) ? "" : why[0];
+    const plot = this.#plot.sheet(width, { ...on, palette, traces, none });
+    if (!plot) return null;
+    const key = why.flatMap((said, a) => {
+      if (!folded[a]) return none ? [] : [el("span", null, said)];
+      const item = el("span", null, this.#counted(state!, a));
+      item.append(el("span", "one", "1"), ...this.#swatches(a, folded[a], palette, SHEET_SHADES, traces), formatCount(folded[a]));
+      return [item];
+    });
+    for (const t of traces) if (this.#unavailable(t.channel)) key.push(el("span", null, unavailableWords(t.name)));
+    const words = this.#host.called(table);
+    const of = el("div", "of");
+    of.append(el("b", null, `${words.charAt(0).toUpperCase()}${words.slice(1)}`), ...key);
+    const sheet = el("div", null);
+    Object.assign(sheet.style, { color: palette.ink, background: palette.page });
+    sheet.append(of, plot);
+    return sheet;
+  }
+
   /** Resolves once the fold shown, and any refold a move has asked for, can go no further; at once
    * with none. */
   settled(): Promise<void> {
-    if (this.#id === null || (this.#settle === 0 && (this.#fold?.ended ?? true))) return Promise.resolve();
+    if (this.#id === null || (this.#settle === 0 && !this.#waits && (this.#fold?.ended ?? true))) return Promise.resolve();
     return new Promise((resolve) => this.#waiters.push(resolve));
+  }
+
+  get #waits(): boolean {
+    return this.#laid?.waits === true;
   }
 
   /** The host reads another recording or sidecar: the fold stops, its image goes and the key counts
@@ -282,7 +435,6 @@ export class PersistenceView {
     this.#stopFold();
     clearTimeout(this.#settle);
     this.#settle = 0;
-    this.#of = null;
     this.#src = "";
     this.#shown = null;
     this.#plot.image?.bitmap.close();
@@ -290,6 +442,7 @@ export class PersistenceView {
     this.#plot.invalidate();
     this.#before = null;
     this.#named = null;
+    this.#spans.clear();
     this.#renderKey();
     this.#release();
   }
@@ -352,7 +505,7 @@ export class PersistenceView {
   #relayout(): void {
     this.#layout();
     const f = this.#fold;
-    if (!f || f.grid === "" || f.grid === JSON.stringify(this.#plot.grid())) return;
+    if (!f || f.measures || f.grid === "" || f.grid === JSON.stringify(this.#plot.grid())) return;
     this.#shown = this.#shown && { ...this.#shown, folded: 0 };
     void this.#start();
   }
@@ -398,15 +551,20 @@ export class PersistenceView {
         this.#fit();
         break;
       case "Enter": {
-        if (!this.#marks) return false;
+        if (!this.#host.marks) return false;
         const middle = Math.round((v.start + v.end) / 2);
         if (e.shiftKey && this.#plot.cursors.a !== null) this.#nextCursor = "b";
         this.#placeCursor(middle);
         break;
       }
       case "Escape":
-        if (!this.#marks) return false;
-        this.#clearMarks();
+        if (!this.#host.marks) return false;
+        if (this.#drag?.moved && (this.#drag.sets || this.#drag.held)) {
+          this.#setCursors(this.#drag.was);
+          this.#drag = null;
+        } else if (this.#plot.cursors.a === null && this.#plot.cursors.b === null) {
+          if (!this.#host.escaped()) return false;
+        } else this.clearMarks();
         break;
       default:
         return false;
@@ -415,58 +573,67 @@ export class PersistenceView {
     return true;
   }
 
-  #enter(id: string, table: DeclaredPersistence, l: Loaded): void {
+  #enter(id: string, { table, laid }: TableShown, l: Loaded): void {
     const box = this.#host.plotBox;
     if (this.#id === null) {
       // The box keeps its height for as long as a table is shown (`#layout`).
       const height = this.#host.height();
       this.#follows = this.#host.given();
+      this.#stood = height ?? NaN;
       if (height !== null && !this.#follows) box.style.height = `${height}px`;
-      const before = this.#host.readout();
-      this.#marks = before !== null;
-      if (before) {
-        this.#readout.style.minHeight = `${before.height}px`;
-        before.after.after(this.#readout);
-      }
       box.classList.add("persisting");
       this.#host.viewer.classList.add("persisting");
       box.append(this.#overlay);
       this.#overlay.hidden = false;
     }
     this.#id = id;
-    this.#table = table;
-    this.#announced = false;
-    this.#before = null;
-    this.#named = null;
-    this.#said.clear();
-    this.#anchors = anchorsOf(table);
     this.#stopFold();
     this.#shown = null;
     this.#plot.image?.bitmap.close();
     this.#plot.image = null;
     this.#plot.palette = this.#host.palette();
+    this.#plot.timebase = l.info.timebase;
+    this.#plot.at = "";
+    this.#spans.clear();
+    this.#set.clear();
+    this.#table = table;
+    this.#laid = laid;
+    this.#setTable(l);
+    this.#atHome = laid === null;
+    if (!this.#waits) this.#plot.view = { start: table.around[0], end: table.around[1] };
+    this.#layout();
+    this.#renderKey();
+    void this.#start(true);
+  }
+
+  /** The plot of the table: its rows and their looks, and what it is taken at. Another anchor's
+   * cursors are of nothing here. */
+  #setTable(l: Loaded): void {
+    const table = this.#table!;
+    this.#announced = false;
+    // Said while its window was looked for, it stands until there is something to show.
+    if (this.#before !== READING) this.#before = null;
+    this.#named = null;
+    this.#said.clear();
+    this.#anchors = anchorsOf(table);
+    const at = JSON.stringify(this.#anchors.anchors);
+    if (at !== this.#plot.at) {
+      if (this.#plot.at !== "") this.#shown = null;
+      this.#plot.at = at;
+      this.#plot.cursors = { a: null, b: null };
+      this.#nextCursor = "a";
+      this.#drag = null;
+    }
+    this.#plot.waits = this.#waits;
     const digital = table.traces.map((t) => this.#kindOf(l, t.channel) === "digital");
     const unavailable = table.traces.map((t) => this.#kindOf(l, t.channel) === "unavailable");
     this.#plot.rows = rows(digital, unavailable);
     this.#plot.scale = table.scale ?? "shared";
     const analog = table.traces.filter((_, k) => !digital[k] && !unavailable[k]);
     this.#plot.label = table.label ?? analog.map((t) => this.#host.shownName(t.channel)).join(" / ");
-    this.#plot.timebase = l.info.timebase;
     this.#plot.around = { start: table.around[0], end: table.around[1] };
-    this.#plot.view = { ...this.#plot.around };
-    this.#atHome = true;
-    this.#plot.cursors = { a: null, b: null };
-    this.#plot.selection = null;
-    this.#wholes = table.traces.map(() => null);
-    this.#limits = table.traces.map(() => null);
-    this.#marksBy = table.traces.map(() => null);
-    this.#set = null;
-    this.#plot.traces = this.#traces(l, this.#wholes);
-    this.#nextCursor = "a";
-    this.#renderReadout();
-    this.#layout();
-    this.#renderKey();
-    void this.#start(true);
+    this.#rangeWholes(l);
+    this.#plot.traces = this.#traces(l, this.#rangesShown());
   }
 
   #leave(): void {
@@ -476,22 +643,21 @@ export class PersistenceView {
     this.#settle = 0;
     this.#id = null;
     this.#table = null;
-    this.#of = null;
+    this.#laid = null;
     this.#shown = null;
+    this.#drag = this.#pinch = null;
+    this.#pointers.clear();
     this.#plot.image?.bitmap.close();
     this.#plot.image = null;
     this.#overlay.hidden = true;
     this.#reading.hidden = true;
     this.#overlay.remove();
-    this.#readout.remove();
     const box = this.#host.plotBox;
     box.style.height = box.style.minHeight = "";
     box.classList.remove("persisting");
     this.#host.viewer.classList.remove("persisting");
-    this.#readout.replaceChildren();
-    this.#readout.style.minHeight = "";
     this.#keyWidth = null;
-    this.#host.timelineKey();
+    this.#host.back();
     this.#host.laid();
     this.#host.label(null);
     this.#release();
@@ -504,14 +670,14 @@ export class PersistenceView {
 
   /** Each trace's key and scale: its look by its place in the table (`places`), as an overlaid
    * trace's, and an analog trace's unit and `ranges`. */
-  #traces(l: Loaded, ranges: readonly (PersistTrace["range"] | null)[]): PersistTrace[] {
+  #traces(l: Loaded, ranges: readonly (PersistTrace["range"] | null)[], p = this.#host.palette()): PersistTrace[] {
     const table = this.#table!;
-    const p = this.#host.palette();
     const placed = places(table.traces.map((t) => this.#kindOf(l, t.channel) === "digital"));
     const placeOf = (k: number) => placed[k];
     return table.traces.map((t, k) => {
       const c = l.info.channels.find((ch) => ch.name === t.channel);
       return {
+        channel: t.channel,
         name: this.#host.shownName(t.channel),
         colour: p ? traceColour(p, t.series ? p.seriesColour(t.series) : null, t.colour, placeOf(k)) : "",
         dash: traceDash(t.dash, placeOf(k), (name) => p?.dashToken(name) ?? null),
@@ -532,48 +698,56 @@ export class PersistenceView {
     });
   }
 
-  /** The analog traces' whole ranges, from each channel's least and greatest values, and their
-   * scales' limits, under the table's scale, as the timeline's overlaid row takes them. */
-  async #measureWholes(l: Loaded): Promise<{ wholes: (Rounded | null)[]; limits: (ScaleLimits | null)[]; marksBy: (number | null)[] }> {
-    const table = this.#table!;
-    const raws = await Promise.all(
-      table.traces.map(async (t): Promise<ValueRange | null> => {
-        const index = l.info.channels.findIndex((c) => c.name === t.channel);
-        if (index < 0 || l.info.channels[index].kind !== "analog") return null;
-        const ov = await l.source.overview(index, 0, l.info.length, Infinity);
-        const [mins, maxes] = ov?.kind === "analog" ? [ov.min, ov.max] : await l.source.samples(index, 0, l.info.length).then((s) => [s.values, s.values]);
-        let [lo, hi] = [Infinity, -Infinity];
-        for (const v of mins) if (v < lo) lo = v;
-        for (const v of maxes) if (v > hi) hi = v;
-        return { lo, hi };
+  /** The table's analog channels whose values' span isn't read yet. */
+  #unspanned(l: Loaded): string[] {
+    const names = this.#table!.traces.map((t) => t.channel);
+    return [...new Set(names)].filter((name) => this.#kindOf(l, name) === "analog" && !this.#spans.has(name));
+  }
+
+  /** Reads what the values of `channels` span, from each one's least and greatest. */
+  async #readSpans(l: Loaded, channels: readonly string[]): Promise<void> {
+    await Promise.all(
+      channels.map(async (name) => {
+        const index = l.info.channels.findIndex((c) => c.name === name);
+        const whole = await valuesOf(l, index);
+        if (this.#host.loaded() === l) this.#spans.set(name, whole);
       }),
     );
+  }
+
+  /** The analog traces' whole ranges and their scales' limits, of the spans read, under the table's
+   * scale, as the timeline's overlaid row takes them. */
+  #rangeWholes(l: Loaded): void {
+    const table = this.#table!;
     const resolution = (name: string) => {
       const c = l.info.channels.find((ch) => ch.name === name);
       return c?.kind === "analog" && c.resolution ? c.resolution : null;
     };
     const scale = table.scale ?? "shared";
-    const out = { wholes: table.traces.map((): Rounded | null => null), limits: table.traces.map((): ScaleLimits | null => null), marksBy: table.traces.map((): number | null => null) };
+    this.#wholes = table.traces.map(() => null);
+    this.#limits = table.traces.map(() => null);
+    this.#marksBy = table.traces.map(() => null);
     for (const r of this.#plot.rows) {
       if (!("analog" in r)) continue;
+      const raws = r.analog.map((k) => this.#spans.get(table.traces[k].channel) ?? null);
+      if (raws.includes(null)) continue;
       const own = r.analog.map((k) => resolution(table.traces[k].channel));
-      const got = wholes(scale, r.analog.map((k) => raws[k]), own);
+      const got = wholes(scale, raws, own);
       const limits = overlayLimits(scale, got, own);
       const by = overlayResolutions(scale, own);
       r.analog.forEach((k, i) => {
-        out.wholes[k] = got[i] ?? null;
-        out.limits[k] = limits[i] ?? null;
-        out.marksBy[k] = by[i] ?? null;
+        this.#wholes[k] = got[i] ?? null;
+        this.#limits[k] = limits[i] ?? null;
+        this.#marksBy[k] = by[i] ?? null;
       });
     }
-    return out;
   }
 
   /** Each trace's range as the plot marks it: the reader's, its edges at a place finer than its
    * marks' would be (`edgePlace`), else its whole. */
   #rangesShown(): (Rounded | null)[] {
     return this.#wholes.map((whole, k) => {
-      const set = this.#set?.[k];
+      const set = whole && this.#set.get(this.#table!.traces[k].channel);
       const place = set ? edgePlace(set, this.#marksBy[k]) : null;
       return set && place !== null ? { lo: set.lo, hi: set.hi, place } : whole;
     });
@@ -581,26 +755,37 @@ export class PersistenceView {
 
   /** Whether the box has the height the page gives it, rather than one it keeps. */
   #follows = false;
+  /** How large the box was as it was last seen, CSS px: hidden, as for a print, it has no size, and the
+   * plot stays as it is. */
+  #room = { width: 0, height: 0 };
+  /** How high the timeline stood in the box, CSS px; NaN where none did. */
+  #stood = NaN;
 
   /** Lays the plot out in the box at its kept height or the page's, or with none yet, at the rows'
    * own, which the box keeps from then on. */
   #layout(): void {
     const box = this.#host.plotBox;
     if (this.#follows) box.style.minHeight = "";
-    const kept = this.#follows ? box.getBoundingClientRect().height : parseFloat(box.style.height);
-    this.#plot.column = this.#host.column();
+    if (box.clientWidth > 0) this.#room = { width: box.clientWidth, height: box.getBoundingClientRect().height };
+    const { width } = this.#room;
+    const kept = this.#follows ? this.#room.height : parseFloat(box.style.height);
+    Object.assign(this.#plot, this.#host.shape(this.#follows ? kept : this.#stood));
     // Whole pixels, as the layout's own height is: rounded up past the box, it wouldn't fit it.
-    let l = this.#plot.resize(box.clientWidth, Number.isFinite(kept) ? Math.floor(kept) : null);
+    let l = this.#plot.resize(width, Number.isFinite(kept) ? Math.floor(kept) : null);
     // The box keeps its height, but for a table it can't hold, which it grows to.
-    if (Number.isFinite(kept) && l.height > kept) l = this.#plot.resize(box.clientWidth, null);
+    if (Number.isFinite(kept) && l.height > kept) l = this.#plot.resize(width, null);
     if (!Number.isFinite(kept) || l.height > kept) box.style[this.#follows ? "minHeight" : "height"] = `${l.height}px`;
-    this.#plot.view = this.#atHome ? this.#home() : this.#clamped(this.#plot.view);
+    if (!this.#waits) this.#plot.view = this.#atHome ? this.#home() : this.#clamped(this.#plot.view);
+    const [top, foot] = [l.rows[0]?.top ?? 0, l.reach[1]];
+    Object.assign(this.#none.style, { left: `${l.plotLeft}px`, width: `${l.plotRight - l.plotLeft}px`, top: `${top}px`, height: `${foot - top}px` });
     this.#placeScale();
     this.#host.laid();
   }
 
-  /** The window the table shows first and fits to, inside `around` (`PersistenceHost.home`). */
+  /** The window the table shows first and fits to: the one it opened with, or that inside `around`
+   * (`PersistenceHost.home`). */
   #home(): { start: number; end: number } {
+    if (this.#laid) return { start: this.#laid.home[0], end: this.#laid.home[1] };
     const l = this.#plot.layout;
     const a = { ...this.#plot.around };
     return l ? this.#host.home(a, l.plotRight - l.plotLeft) : a;
@@ -641,6 +826,10 @@ export class PersistenceView {
     return { span, occurrences, paint, roles, decode };
   }
 
+  #givenKey(a: Resolved): string {
+    return JSON.stringify(this.#given(this.#table!, a, false));
+  }
+
   /** Starts a fold of the view, in place of the one under way, whose image stays until the new one
    * has folded as many occurrences or completes. With `fresh`, the table's first. */
   async #start(fresh = false): Promise<void> {
@@ -649,50 +838,45 @@ export class PersistenceView {
     const p = this.#host.palette();
     clearTimeout(this.#settle);
     this.#settle = 0;
-    this.#letGo = false;
+    this.#letGo = this.#due = false;
     if (!table || !l || !p || !this.#plot.layout) {
       this.#release();
       return;
     }
     this.#stopFold();
+    this.#slow();
+    const waits = this.#waits;
+    // The host finds the window of a table taken at edges or notes.
+    if (waits && this.#anchors.anchors[0].by !== "decoded") return;
     const seq = ++this.#seq;
     const shaped = this.#host.shaped();
-    const fold: Fold = { seq, grid: "", window: { start: 0, end: 0 }, ratio: this.#plot.ratio, persisting: null, state: null, ended: false, shaped, recipe: null, failing: new Set(), stop: new AbortController() };
+    const fold: Fold = {
+      seq, grid: "", window: { start: 0, end: 0 }, traces: [], ratio: this.#plot.ratio, at: this.#plot.at, given: "", measures: waits, shows: false,
+      persisting: null, state: null, ended: false, shaped, recipe: null, failing: new Set(), stop: new AbortController(),
+    };
     this.#fold = fold;
     const stale = () => this.#fold !== fold;
     try {
       const target = decodeTarget(l.src);
       if (!target) throw new Error(`persistence ${JSON.stringify(table.id)}: a persistence view folds a .tickwave recording`);
-      if (fresh && this.#plot.rows.some((r) => "analog" in r)) {
-        const measured = await this.#measureWholes(l);
+      const unread = this.#unspanned(l);
+      if (unread.length > 0) {
+        await this.#readSpans(l, unread);
         if (stale()) return;
-        ({ wholes: this.#wholes, limits: this.#limits, marksBy: this.#marksBy } = measured);
+        this.#rangeWholes(l);
         this.#plot.traces = this.#traces(l, this.#rangesShown());
         this.#layout();
       }
-      const needs = table.span?.by === "annotation" || table.paint !== null || this.#anchors.anchors.some((a) => a.by === "kind");
-      // In the words the worker's key gives while it waits (`persistence::waiting_words`).
-      const waits = (said: string) => {
-        if (!fresh) return;
-        this.#before = said;
-        this.#renderKey();
-      };
-      if (needs && l.annotations.partial) waits("reading the annotations");
-      const annotations = needs ? await this.#host.annotations() : l.annotations;
-      if (stale()) return;
-      const alias = table.span?.by === "annotation" && !annotations.byId.has(table.span.id);
-      const decoded = this.#anchors.anchors.some((a) => a.by === "decoded") || alias || (table.paint !== null && l.annotations.decode.analyses.length > 0);
-      const vd = decoded ? this.#host.decode() : null;
-      if (vd && !vd.bound) waits("waiting for the decode");
-      const bound = vd ? await vd.ready.catch(() => null) : null;
-      if (stale()) return;
-      const decoding = bound ? vd!.decoding : null;
-      if (decoding) fold.recipe = vd!.analyses?.recipe ?? "";
-      const grid = this.#plot.grid();
+      const found = await this.#resolve(table, l, fold, fresh);
+      if (!found) return;
+      const window = waits ? { start: table.around[0], end: table.around[1] } : this.#plot.view;
+      const grid = this.#plot.grid(window);
       fold.grid = JSON.stringify(grid);
       fold.window = { start: grid.window[0], end: grid.window[1] };
+      fold.traces = this.#plot.places();
       fold.ratio = this.#plot.ratio;
-      const given = { ...this.#given(table, annotations, decoding !== null), shaped };
+      const given = { ...this.#given(table, found.annotations, found.decoding !== null), shaped };
+      fold.given = this.#givenKey(found.annotations);
       const located = await withTail(target);
       if (stale()) return;
       // Before the worker's first push, which can say it completed.
@@ -700,7 +884,7 @@ export class PersistenceView {
       if (fresh) this.#host.emit("tickwave-persistence", { id: table.id, folded: Array(n).fill(0), total: Array(n).fill(null), complete: false });
       const looks = this.#colours();
       this.#sent = JSON.stringify(looks);
-      const persisting = await Persisting.start(located, table, grid, looks, given, decoding, (push) => this.#pushed(fold, push), { signal: fold.stop.signal });
+      const persisting = await Persisting.start(located, table, grid, looks, given, found.decoding, (push) => this.#pushed(fold, push), { signal: fold.stop.signal });
       if (stale()) {
         void persisting.stop();
         return;
@@ -712,6 +896,41 @@ export class PersistenceView {
       this.#host.fail(e);
       this.#release();
     }
+  }
+
+  /** Has the plot say that the recording is being read, where it has nothing else to show by then. */
+  #slow(): void {
+    clearTimeout(this.#slowly);
+    this.#slowly = window.setTimeout(() => {
+      if (this.#id === null || this.#shown || this.#before !== null || this.#fold?.ended) return;
+      this.#before = READING;
+      this.#renderKey();
+    }, SLOW_MS);
+  }
+
+  /** What `fold` of `table` reads beside the recording: the annotations, whole where it needs them,
+   * and the decode, bound, where it needs decoded items. Null where another fold took its place. */
+  async #resolve(table: DeclaredPersistence, l: Loaded, fold: Fold, fresh: boolean): Promise<{ annotations: Resolved; decoding: Decoding | null } | null> {
+    const stale = () => this.#fold !== fold;
+    const needs = table.span?.by === "annotation" || table.paint !== null || this.#anchors.anchors.some((a) => a.by === "kind");
+    // In the words the worker's key gives while it waits (`persistence::waiting_words`).
+    const waits = (said: string) => {
+      if (!fresh) return;
+      this.#before = said;
+      this.#renderKey();
+    };
+    if (needs && l.annotations.partial) waits("reading the annotations");
+    const annotations = needs ? await this.#host.annotations() : l.annotations;
+    if (stale()) return null;
+    const alias = table.span?.by === "annotation" && !annotations.byId.has(table.span.id);
+    const decoded = this.#anchors.anchors.some((a) => a.by === "decoded") || alias || (table.paint !== null && l.annotations.decode.analyses.length > 0);
+    const vd = decoded ? this.#host.decode() : null;
+    if (vd && !vd.bound) waits("waiting for the decode");
+    const bound = vd ? await vd.ready.catch(() => null) : null;
+    if (stale()) return null;
+    const decoding = bound ? vd!.decoding : null;
+    if (decoding) fold.recipe = vd!.analyses?.recipe ?? "";
+    return { annotations, decoding };
   }
 
   #stopFold(): void {
@@ -741,7 +960,8 @@ export class PersistenceView {
       if (push.again) fold.failing.add(said);
       else {
         fold.ended = true;
-        this.#release();
+        if (this.#due) void this.#start(true);
+        else this.#release();
       }
       return;
     }
@@ -750,14 +970,23 @@ export class PersistenceView {
     const folded = state.folded.reduce((a, b) => a + b, 0);
     const ends = state.complete || state.refused !== null;
     const shown = this.#shown;
-    if (!shown || shown.seq === fold.seq || folded >= shown.folded || ends) {
+    if (fold.measures) {
+      bitmap?.close();
+      this.#shown = { seq: fold.seq, folded: 0, state };
+      this.#renderKey();
+      // It may give the table its window, which another fold is then of.
+      this.#host.stood(state);
+      if (this.#fold !== fold) return;
+    } else if (!shown || shown.seq === fold.seq || ends || (folded > 0 && folded >= shown.folded)) {
       this.#shown = { seq: fold.seq, folded, state };
+      fold.shows = folded > 0;
       if (bitmap) {
         this.#plot.image?.bitmap.close();
-        this.#plot.image = { bitmap, window: fold.window, ratio: fold.ratio };
+        this.#plot.image = { bitmap, at: fold.at, window: fold.window, traces: fold.traces, ratio: fold.ratio };
       }
       this.#plot.invalidate();
       this.#renderKey();
+      this.#host.stood(state);
       const at = this.#pointer;
       if (at && !this.#drag) void this.#readAt(at.x, at.y);
     } else bitmap?.close();
@@ -765,6 +994,10 @@ export class PersistenceView {
       if (!why || this.#said.has(why)) continue;
       this.#said.add(why);
       this.#host.fail(new Error(`persistence ${JSON.stringify(this.#id)}: ${why}`));
+    }
+    if (this.#due && (fold.shows || ends)) {
+      void this.#start(true);
+      return;
     }
     if (!ends || fold.ended) return;
     fold.ended = true;
@@ -784,70 +1017,81 @@ export class PersistenceView {
 
   /** Lets `settled` go, unless a refold is waiting to start. */
   #release(): void {
-    if (this.#settle !== 0) return;
+    if (this.#settle !== 0 || this.#due) return;
     for (const w of this.#waiters.splice(0)) w();
   }
 
   // The key ------------------------------------------------------------------------------------
 
+  /** What the fold of anchor `a` says in place of a count, where it says anything. */
+  #instead(anchor: PersistenceAnchor, state: PersistState | null): string | null {
+    if (state?.refused) return state.refused;
+    if (state?.failed) return `the decode failed: ${state.failed}`;
+    // A channel this version can't read: an anchor on it has no occurrence.
+    if (anchor.by === "edge" && this.#unavailable(anchor.channel)) return unreadableWords(this.#host.shownName(anchor.channel));
+    return state ? state.waiting : this.#before;
+  }
+
+  /** How many the fold of anchor `a` has counted, in words. */
+  #counted(state: PersistState | null, a: number): string {
+    return keyWords(state?.folded[a] ?? 0, state?.total[a] ?? null, state?.complete ?? false, this.#table!.span !== null);
+  }
+
+  #unavailable(name: string): boolean {
+    return (this.#host.loaded()?.info.channels ?? []).some((c) => c.name === name && c.kind === "unavailable");
+  }
+
   /** A line an anchor: a swatch a trace of it, shading from one occurrence to all of them, then
-   * its words, held as wide as their widest form so the line keeps its place as it counts. */
+   * its words, held as wide as their widest form so the line keeps its place as it counts. In
+   * shades (`PersistenceHost.shades`) a count at each end says it, and words that stand in place of
+   * a count go where the picture would be until there is one. */
   #renderKey(): void {
     const table = this.#table;
     const p = this.#host.palette();
     if (!table || !p) return;
     const state = this.#shown?.state ?? null;
     const spanned = table.span !== null;
-    const { brief } = this.#host;
+    const shades = this.#host.shades();
     const lines: string[] = [];
     // What sets the key's width: every form of every line, whatever its digits.
     const wide: string[] = [];
-    // A channel this version can't read: an anchor on it has no occurrence, and a trace on it
-    // draws nothing and has a line of its own.
-    const channels = this.#host.loaded()?.info.channels ?? [];
-    const unavailable = (name: string) => channels.some((c) => c.name === name && c.kind === "unavailable");
-    const items = this.#anchors.anchors.map((anchor, a) => {
+    let none = "";
+    const items = this.#anchors.anchors.flatMap((anchor, a) => {
       const item = document.createElement("span");
       const folded = state?.folded[a] ?? 0;
       const total = state?.total[a] ?? null;
       const complete = state?.complete ?? false;
-      const unreadable = anchor.by === "edge" && unavailable(anchor.channel) ? unreadableWords(this.#host.shownName(anchor.channel)) : null;
-      const counting =
-        state?.refused ??
-        (state?.failed ? `the decode failed: ${state.failed}` : null) ??
-        unreadable ??
-        state?.waiting ??
-        (state ? null : this.#before);
-      const said = counting ?? keyWords(folded, total, complete, spanned);
-      // The shade runs from one occurrence to all of them: a count at each end says it.
-      const figures = brief && counting === null && (folded > 0 || !complete);
+      const instead = this.#instead(anchor, state);
+      const said = instead ?? this.#counted(state, a);
+      lines.push(said);
+      if (shades !== null && folded === 0 && (instead !== null || complete || total === 0) && (complete || !this.#plot.image)) {
+        none ||= said;
+        return [];
+      }
+      const figures = shades !== null && instead === null;
       if (figures) item.append(Object.assign(document.createElement("span"), { className: "one", textContent: "1" }));
-      const looks = new Set<string>();
-      this.#anchors.of.forEach((of, k) => {
-        if (of !== a || unavailable(table.traces[k].channel)) return;
-        const { colour, dash } = this.#plot.traces[k];
-        const look = brief ? `${colour} ${dash?.join(" ")}` : String(k);
-        if (!looks.has(look)) item.append(this.#swatch(k, folded, p, brief ? BRIEF_SWATCH : KEY_SWATCH));
-        looks.add(look);
-      });
+      if (figures && state === null) item.style.visibility = "hidden";
+      if (shades === null || figures) item.append(...this.#swatches(a, folded, p, shades));
       // Tabular figures: a number of as many digits takes as much room whatever its digits.
       const most = (n: number) => "9".repeat(String(n).length);
       const top = Number(most(Math.max(folded, total ?? 0)));
       const now = figures ? formatCount(folded) : said;
       const forms = figures ? [now, formatCount(top)] : [said, keyWords(top, top, false, spanned), keyWords(top, top, true, spanned), keyWords(top, null, false, spanned)];
       item.append(held(now, forms, figures ? "counted" : "counted words"));
-      if (brief) item.title = said;
+      if (shades !== null) item.title = said;
       wide.push(...forms.map((f) => f.replace(/\d/g, "9")));
-      lines.push(said);
-      return item;
+      return [item];
     });
+    // A trace on such a channel draws nothing, and has a line of its own.
     for (const t of table.traces) {
-      if (!unavailable(t.channel)) continue;
+      if (!this.#unavailable(t.channel)) continue;
       const said = unavailableWords(this.#host.shownName(t.channel));
       items.push(Object.assign(document.createElement("span"), { textContent: said }));
       wide.push(said);
       lines.push(said);
     }
+    this.#none.textContent = none;
+    this.#none.hidden = none === "";
     // A count that goes on moves nothing: each line keeps its place, shown or left off.
     const width = JSON.stringify(wide);
     const kept = width === this.#keyWidth ? [...this.#host.key.children].map((c) => (c as HTMLElement).hidden) : null;
@@ -855,25 +1099,35 @@ export class PersistenceView {
     this.#host.key.replaceChildren(...items);
     this.#keyWidth = width;
     if (!kept) this.#host.fitKey();
-    if (state) {
-      const all = (of: readonly (number | null)[]) => of.reduce<number | null>((sum, n) => (sum === null || n === null ? null : sum + n), 0);
-      this.#host.counted(all(state.folded)!, all(state.total), state.complete);
-    }
     // The name says where the fold stands as it starts and as it ends, not each count between,
     // which a screen reader would read out at every image.
     const counting = state !== null && !state.complete && state.refused === null && !state.failed;
     if (!counting || this.#named === null) this.#named = lines;
-    const label = tableLabel(table, (c) => this.#host.shownName(c));
-    const keys = this.#marks
-      ? "Left and right arrows pan, up and down zoom, Home fits the window around each occurrence; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them."
-      : "Left and right arrows pan, up and down zoom, Home goes back to the window shown first and each analog trace's whole range.";
-    this.#host.label(`Persistence view of ${label}, ${this.#named.join("; ")}. ${keys}`);
+    this.#label(table);
   }
 
-  /** Trace `k`'s swatch: each column shaded as a pixel a share of `folded` occurrences passed
+  #label(table: DeclaredPersistence): void {
+    const keys = this.#host.marks
+      ? "Left and right arrows pan, up and down zoom, Home fits the window around each occurrence; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to set A and B, Escape clears them."
+      : "Left and right arrows pan, up and down zoom, Home goes back to the window shown first and each analog trace's whole range.";
+    this.#host.label(`Persistence view of ${this.#host.called(table)}, ${this.#named!.join("; ")}. ${keys}`);
+  }
+
+  /** Swatches of `folded` occurrences for the traces of anchor `a`: one for each look they have, `shades`
+   * CSS px wide, or for a key in words, each trace's own. */
+  #swatches(a: number, folded: number, p: Palette, shades: number | null, traces = this.#plot.traces): HTMLCanvasElement[] {
+    const looks = new Map<string, HTMLCanvasElement>();
+    traces.forEach((t, k) => {
+      if (this.#anchors.of[k] !== a || this.#unavailable(t.channel)) return;
+      const look = shades === null ? String(k) : `${t.colour} ${t.dash?.join(" ")}`;
+      if (!looks.has(look)) looks.set(look, this.#swatch(t, folded, p, shades ?? KEY_SWATCH));
+    });
+    return [...looks.values()];
+  }
+
+  /** Trace `t`'s swatch: each column shaded as a pixel a share of `folded` occurrences passed
    * through, from one at its left to all at its right, cut by its dash; empty before any. */
-  #swatch(k: number, folded: number, p: Palette, width: number): HTMLCanvasElement {
-    const t = this.#plot.traces[k];
+  #swatch(t: PersistTrace, folded: number, p: Palette, width: number): HTMLCanvasElement {
     const d = Math.max(1, globalThis.devicePixelRatio || 1);
     const c = document.createElement("canvas");
     const [w, h] = [Math.round(width * d), Math.round(SWATCH_HEIGHT * d)];
@@ -894,33 +1148,7 @@ export class PersistenceView {
     return c;
   }
 
-  // The readout and the pointer's reading ------------------------------------------------------
-
-  #renderReadout(): void {
-    const l = this.#host.loaded();
-    if (!l) return;
-    const { a, b } = this.#plot.cursors;
-    const sel = this.#plot.selection;
-    const tick = (t: number | null) => (t === null ? null : Math.round(t));
-    const said = readoutWords(tick(a), tick(b), sel && [Math.round(sel.start), Math.round(sel.end)], l.info.timebase, readingStep(l.info));
-    const item = ([name, value]: readonly [string, string]) => {
-      const s = document.createElement("span");
-      s.append(`${name} `, Object.assign(document.createElement("span"), { className: "figures", textContent: value }));
-      return s;
-    };
-    const lines = said.map((parts) => lineOf(parts.map(item)));
-    if (a !== null && b === null && this.#tapped) lines[0].append(" ", TAP_AGAIN);
-    if (lines.length > 0) {
-      const clear = Object.assign(document.createElement("button"), { type: "button", className: "clear", textContent: "Clear" });
-      clear.setAttribute("part", "clear-button");
-      clear.addEventListener("click", () => {
-        this.#clearMarks();
-        this.#host.plotBox.focus();
-      });
-      lines[lines.length - 1].append(" ", clear);
-    }
-    this.#readout.replaceChildren(...lines);
-  }
+  // The pointer's reading ----------------------------------------------------------------------
 
   /** The traces under the pointer, a line each: its time from the anchor and how many of the
    * occurrences passed through the pixel. */
@@ -976,21 +1204,25 @@ export class PersistenceView {
 
   // Controls -----------------------------------------------------------------------------------
 
-  /** `w` held inside the home window, no narrower than the closest zoom. */
+  /** `w` held inside the home window, or for a table a reader sets up, within its reach with the
+   * occurrence in sight, and no narrower than the closest zoom. */
   #clamped(w: { start: number; end: number }): { start: number; end: number } {
-    const a = this.#home();
     const l = this.#plot.layout;
-    const span = Math.min(a.end - a.start, Math.max(l ? leastSpan(l.plotRight - l.plotLeft) : 2, w.end - w.start));
-    const start = Math.min(Math.max(w.start, a.start), a.end - span);
+    const [from, to] = this.reach;
+    const span = Math.min(to - from, Math.max(l ? leastSpan(l.plotRight - l.plotLeft) : 2, w.end - w.start));
+    const [least, most] = this.#laid ? [Math.max(from, 1 - span), Math.min(0, to - span)] : [from, to - span];
+    const start = Math.min(Math.max(w.start, least), most);
     return { start, end: start + span };
   }
 
   /** The view moved: drawn at once from the last image, and folded again once it has settled
    * (`#refoldIn`). */
   #moved(to: { start: number; end: number }, ms: number | null): void {
+    if (this.#waits) return;
     this.#atHome = false;
     this.#plot.view = this.#clamped(to);
     this.#plot.invalidate();
+    if (this.#laid) this.#host.looked(wholeTicks(this.#plot.view));
     this.#refoldIn(ms);
   }
 
@@ -1029,37 +1261,82 @@ export class PersistenceView {
   /** The home window, and each analog trace's whole range. */
   #fit(): void {
     const l = this.#host.loaded();
-    if (this.#set && l) {
-      this.#set = null;
+    if (this.#set.size > 0 && l) {
+      this.#set.clear();
       this.#plot.traces = this.#traces(l, this.#rangesShown());
       this.#layout();
     }
     this.#moved(this.#home(), 0);
-    this.#atHome = true;
+    this.#atHome = this.#laid === null;
   }
 
-  /** Places cursor A, or B after it, at `tick`; A by a tap where `tap`, so its readout says the
-   * next tap places B. */
-  #placeCursor(tick: number, tap = false): void {
-    const c = this.#plot.cursors;
-    if (this.#nextCursor === "a") {
-      this.#plot.cursors = { a: tick, b: null };
-      this.#nextCursor = "b";
-      this.#tapped = tap;
-    } else {
-      this.#plot.cursors = { a: c.a, b: tick };
-      this.#nextCursor = "a";
+  /** Places cursor A, or B after it, at `tick`. */
+  #placeCursor(tick: number): void {
+    const { a } = this.#plot.cursors;
+    const first = this.#nextCursor === "a";
+    this.#setCursors(first ? { a: tick, b: null } : { a, b: tick });
+    this.#nextCursor = first ? "b" : "a";
+  }
+
+  #setCursors(to: Cursors): void {
+    this.#plot.cursors = { ...to };
+    this.#nextCursor = to.a !== null && to.b === null ? "b" : "a";
+    this.#plot.invalidate();
+  }
+
+  /** Takes A and B away. */
+  clearMarks(): void {
+    this.#setCursors({ a: null, b: null });
+  }
+
+  #tickIn(x: number): number {
+    const l = this.#plot.layout!;
+    return Math.round(this.#plot.tickAt(Math.max(l.plotLeft, Math.min(l.plotRight, x))));
+  }
+
+  /** The pointer took hold of cursor `which` by its flag, moved with it, and let it go: whether it
+   * had moved. */
+  grab(which: Which, e: PointerEvent): void {
+    const { x, y } = this.#local(e);
+    const at = this.#plot.cursors[which];
+    const l = this.#plot.layout;
+    if (at === null || !l) return;
+    const rule = Math.max(l.plotLeft, Math.min(l.plotRight, this.#plot.xAt(at)));
+    this.#drag = { id: e.pointerId, x, y, sets: false, held: { which, off: x - rule }, view: { ...this.#plot.view }, was: { ...this.#plot.cursors }, moved: false };
+  }
+
+  drag(e: PointerEvent): void {
+    const d = this.#drag;
+    const { x, y } = this.#local(e);
+    if (!d || d.id !== e.pointerId || (!d.moved && Math.hypot(x - d.x, y - d.y) < DRAG_PX)) return;
+    // Escape in the plot puts it back.
+    if (!d.moved) this.#host.plotBox.focus({ preventScroll: true });
+    d.moved = true;
+    this.#reading.hidden = true;
+    if (d.held) this.#setCursors({ ...this.#plot.cursors, [d.held.which]: this.#tickIn(x - d.held.off) });
+  }
+
+  drop(e: PointerEvent): boolean {
+    const d = this.#drag;
+    if (d?.id !== e.pointerId) return true;
+    this.#drag = null;
+    if (d.moved && e.type === "pointercancel") this.#setCursors(d.was);
+    return d.moved;
+  }
+
+  /** Puts cursor `which` at `tick` and brings it into sight, or says how far the window goes. */
+  put(which: Which, tick: number): string | null {
+    const l = this.#host.loaded();
+    if (!l) return null;
+    const [from, to] = this.reach;
+    if (tick < from || tick > to) {
+      const time = (t: number) => formatInterval(Math.round(t), l.info.timebase, readingStep(l.info));
+      return `This view goes from ${time(from)} to ${time(to)}`;
     }
-    this.#plot.invalidate();
-    this.#renderReadout();
-  }
-
-  #clearMarks(): void {
-    this.#plot.cursors = { a: null, b: null };
-    this.#plot.selection = null;
-    this.#nextCursor = "a";
-    this.#plot.invalidate();
-    this.#renderReadout();
+    this.#setCursors({ ...this.#plot.cursors, [which]: tick });
+    const { start, end } = this.#plot.view;
+    if (tick < start || tick > end) this.#panBy(tick - (start + end) / 2, 0);
+    return null;
   }
 
   // The value scale ------------------------------------------------------------------------------
@@ -1081,11 +1358,8 @@ export class PersistenceView {
     const t = this.#rowTraces();
     const l = this.#host.loaded();
     if (!t || !l) return;
-    if (to) {
-      const set = this.#wholes.map((): ValueRange | null => null);
-      t.ks.forEach((k, i) => (set[k] = clampRange(to[i], t.limits[i])));
-      this.#set = set;
-    } else this.#set = null;
+    this.#set.clear();
+    if (to) t.ks.forEach((k, i) => this.#set.set(this.#table!.traces[k].channel, clampRange(to[i], t.limits[i])));
     this.#plot.traces = this.#traces(l, this.#rangesShown());
     this.#layout();
     this.#plot.invalidate();
@@ -1123,9 +1397,10 @@ export class PersistenceView {
       const tr = this.#plot.traces[k];
       return tr.range && tr.unit !== null ? formatMarksSaid(tr.range.hi, tr.range.lo, tr.range.place, tr.unit) : "";
     };
+    const names = this.#plot.head === null ? this.#plot.label : t.ks.map((k) => this.#plot.traces[k].name).join(" / ");
     const says = this.#plot.scale === "shared" ? said(t.ks[0]) : t.ks.map((k) => `${this.#plot.traces[k].name} ${said(k)}`).join(", ");
     const keys = " Up and down move it, plus and minus zoom it, Enter fits it to what the fold shows, Home shows the whole range.";
-    s.setAttribute("aria-label", `Scale of ${this.#plot.label}${says ? `, ${says}` : ""}.${keys}`);
+    s.setAttribute("aria-label", `Scale of ${names}${says ? `, ${says}` : ""}.${keys}`);
   }
 
   /** The analog row's value scale, as an overlaid row's on the timeline (`valueScale`): its values
@@ -1156,88 +1431,11 @@ export class PersistenceView {
   /** The timeline's gestures, on the persistence view's own window: none reaches the timeline. */
   #listen(): void {
     const o = this.#overlay;
-    o.addEventListener("pointerdown", (e) => {
-      e.stopPropagation();
-      if (e.button !== 0 || !this.#plot.layout) return;
-      this.#wheelZooms ||= e.pointerType !== "touch";
-      const p = this.#local(e);
-      this.#pointers.set(e.pointerId, p);
-      o.setPointerCapture(e.pointerId);
-      if (this.#pointers.size === 2) {
-        this.#drag = null;
-        const [a, b] = [...this.#pointers.values()];
-        this.#pinch = { distance: Math.abs(a.x - b.x) || 1, mid: (a.x + b.x) / 2, view: { ...this.#plot.view } };
-        return;
-      }
-      const hit = this.#plot.hit(p.x, p.y);
-      const l = this.#plot.layout;
-      const inPlot = p.x >= l.plotLeft && p.x <= l.plotRight;
-      // A drag on the axis, or with Shift on the plot, selects; where the host has no readout,
-      // nothing does.
-      const selects = this.#marks && (hit.area === "axis" || (e.shiftKey && inPlot));
-      this.#drag = { id: e.pointerId, x: p.x, y: p.y, area: hit.area, selects, view: { ...this.#plot.view }, moved: false };
-    });
-    o.addEventListener("pointermove", (e) => {
-      e.stopPropagation();
-      const p = this.#local(e);
-      if (this.#pointers.has(e.pointerId)) this.#pointers.set(e.pointerId, p);
-      const pinch = this.#pinch;
-      const l = this.#plot.layout;
-      if (pinch && l && this.#pointers.size === 2) {
-        const [a, b] = [...this.#pointers.values()];
-        const distance = Math.abs(a.x - b.x) || 1;
-        const span = ((pinch.view.end - pinch.view.start) * pinch.distance) / distance;
-        const f = (pinch.mid - l.plotLeft) / (l.plotRight - l.plotLeft);
-        const anchor = pinch.view.start + f * (pinch.view.end - pinch.view.start);
-        const g = ((a.x + b.x) / 2 - l.plotLeft) / (l.plotRight - l.plotLeft);
-        this.#moved({ start: anchor - g * span, end: anchor - g * span + span }, null);
-        return;
-      }
-      const d = this.#drag;
-      if (d && d.id === e.pointerId && l) {
-        if (!d.moved && Math.hypot(p.x - d.x, p.y - d.y) < DRAG_PX) return;
-        d.moved = true;
-        this.#reading.hidden = true;
-        if (d.selects) {
-          const inside = (x: number) => Math.max(l.plotLeft, Math.min(l.plotRight, x));
-          this.#plot.selection = { start: this.#plot.tickAt(inside(d.x)), end: this.#plot.tickAt(inside(p.x)) };
-          this.#plot.invalidate();
-        } else {
-          o.classList.add("panning");
-          const per = (d.view.end - d.view.start) / (l.plotRight - l.plotLeft);
-          this.#moved({ start: d.view.start - (p.x - d.x) * per, end: d.view.end - (p.x - d.x) * per }, null);
-        }
-        return;
-      }
-      if (e.pointerType === "mouse" || e.pointerType === "pen") {
-        this.#pointer = p;
-        void this.#readAt(p.x, p.y);
-      }
-    });
-    const end = (e: PointerEvent) => {
-      e.stopPropagation();
-      this.#pointers.delete(e.pointerId);
-      const pinched = this.#pinch !== null;
-      if (this.#pointers.size < 2) this.#pinch = null;
-      if (pinched && this.#pointers.size === 0) void this.#start();
-      const d = this.#drag;
-      if (!d || d.id !== e.pointerId) return;
-      this.#drag = null;
-      o.classList.remove("panning");
-      if (e.type === "pointercancel") return;
-      const p = this.#local(e);
-      if (d.moved) {
-        if (d.selects) this.#renderReadout();
-        else void this.#start();
-        return;
-      }
-      const l = this.#plot.layout!;
-      if (this.#marks && p.x >= l.plotLeft && p.x <= l.plotRight && this.#plot.hit(p.x, p.y).area === "row") {
-        this.#placeCursor(Math.round(this.#plot.tickAt(p.x)), e.pointerType === "touch");
-      }
-    };
-    o.addEventListener("pointerup", end);
-    o.addEventListener("pointercancel", end);
+    o.addEventListener("pointerdown", (e) => this.#press(e));
+    o.addEventListener("pointermove", (e) => this.#move(e));
+    const lift = (e: PointerEvent) => this.#lift(e);
+    o.addEventListener("pointerup", lift);
+    o.addEventListener("pointercancel", lift);
     o.addEventListener("pointerleave", () => {
       this.#wheelZooms = false;
       this.#pointer = null;
@@ -1245,28 +1443,130 @@ export class PersistenceView {
       this.#reading.hidden = true;
     });
     o.addEventListener("dblclick", (e) => e.stopPropagation());
-    o.addEventListener(
-      "wheel",
-      (e) => {
-        e.stopPropagation();
-        const l = this.#plot.layout;
-        if (!l) return;
-        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? l.width : 1;
-        const [dx, dy] = [e.deltaX * unit, e.deltaY * unit];
-        const plain = this.#wheelZooms || (this.#host.wheelAtOnce() && this.#local(e).x >= l.plotLeft);
-        if (e.ctrlKey || e.metaKey || (plain && !e.shiftKey && Math.abs(dy) >= Math.abs(dx))) {
-          e.preventDefault();
-          this.#zoomBy(Math.exp(dy * 0.004), this.#local(e).x, SETTLE_MS);
-          return;
-        }
-        if (e.shiftKey || Math.abs(dx) > Math.abs(dy)) {
-          e.preventDefault();
-          this.#panBy((Math.abs(dx) > Math.abs(dy) ? dx : dy) * this.#plot.perPx, SETTLE_MS);
-          return;
-        }
-        this.#host.hint();
-      },
-      { passive: false },
-    );
+    o.addEventListener("wheel", (e) => this.#wheel(e), { passive: false });
+  }
+
+  /** The cursor a press at `p` takes hold of, as the timeline's do. */
+  #cursorAt(p: { x: number; y: number }, finger: boolean): Which | null {
+    const l = this.#plot.layout;
+    return l && this.#host.marks ? heldAt(this.#plot, l, flagsOf(this.#plot, l, null), p.x, p.y, finger) : null;
+  }
+
+  #press(e: PointerEvent): void {
+    e.stopPropagation();
+    const l = this.#plot.layout;
+    if (e.button !== 0 || !l) return;
+    this.#wheelZooms ||= e.pointerType !== "touch";
+    const p = this.#local(e);
+    this.#pointers.set(e.pointerId, p);
+    this.#overlay.setPointerCapture(e.pointerId);
+    if (this.#pointers.size === 2) {
+      if (this.#drag?.moved) this.#setCursors(this.#drag.was);
+      this.#drag = null;
+      const [a, b] = [...this.#pointers.values()];
+      this.#pinch = { distance: Math.abs(a.x - b.x) || 1, mid: (a.x + b.x) / 2, view: { ...this.#plot.view } };
+      return;
+    }
+    const hit = this.#plot.hit(p.x, p.y);
+    const inPlot = p.x >= l.plotLeft && p.x <= l.plotRight;
+    // A drag on the axis, or with Shift on the plot, sets A and B; where the host has no cursors,
+    // nothing does.
+    const shifted = e.shiftKey && inPlot && hit.area !== "axis";
+    const which = shifted ? null : this.#cursorAt(p, e.pointerType === "touch");
+    const held = which && { which, off: p.x - this.#plot.xAt(this.#plot.cursors[which]!) };
+    const sets = this.#host.marks && !held && (shifted || (hit.area === "axis" && inPlot));
+    this.#drag = { id: e.pointerId, x: p.x, y: p.y, sets, held, view: { ...this.#plot.view }, was: { ...this.#plot.cursors }, moved: false };
+  }
+
+  #move(e: PointerEvent): void {
+    e.stopPropagation();
+    const p = this.#local(e);
+    if (this.#pointers.has(e.pointerId)) this.#pointers.set(e.pointerId, p);
+    const l = this.#plot.layout;
+    if (!l) return;
+    if (this.#pinch && this.#pointers.size === 2) {
+      const pinch = this.#pinch;
+      const [a, b] = [...this.#pointers.values()];
+      const distance = Math.abs(a.x - b.x) || 1;
+      const span = ((pinch.view.end - pinch.view.start) * pinch.distance) / distance;
+      const f = (pinch.mid - l.plotLeft) / (l.plotRight - l.plotLeft);
+      const anchor = pinch.view.start + f * (pinch.view.end - pinch.view.start);
+      const g = ((a.x + b.x) / 2 - l.plotLeft) / (l.plotRight - l.plotLeft);
+      this.#moved({ start: anchor - g * span, end: anchor - g * span + span }, null);
+      return;
+    }
+    const d = this.#drag;
+    if (d && d.id === e.pointerId) {
+      if (d.held) this.drag(e);
+      else if (d.moved || Math.hypot(p.x - d.x, p.y - d.y) >= DRAG_PX) this.#dragged(d, p.x, l);
+      return;
+    }
+    if (e.pointerType !== "mouse" && e.pointerType !== "pen") return;
+    const on = this.#cursorAt(p, false);
+    this.#overlay.style.cursor = on ? "ew-resize" : this.#host.marks && this.#plot.hit(p.x, p.y).area === "axis" ? "col-resize" : "";
+    this.#pointer = p;
+    void this.#readAt(p.x, p.y);
+  }
+
+  /** The pointer is at `x` in drag `d`, which moves the window, or sets A and B. */
+  #dragged(d: Drag, x: number, l: { readonly plotLeft: number; readonly plotRight: number }): void {
+    d.moved = true;
+    this.#reading.hidden = true;
+    if (d.sets) {
+      const [a, b] = [this.#tickIn(d.x), this.#tickIn(x)];
+      this.#setCursors({ a, b: a === b ? null : b });
+      return;
+    }
+    this.#overlay.classList.add("panning");
+    const per = (d.view.end - d.view.start) / (l.plotRight - l.plotLeft);
+    this.#moved({ start: d.view.start - (x - d.x) * per, end: d.view.end - (x - d.x) * per }, null);
+  }
+
+  #lift(e: PointerEvent): void {
+    e.stopPropagation();
+    this.#pointers.delete(e.pointerId);
+    const pinched = this.#pinch !== null;
+    if (this.#pointers.size < 2) this.#pinch = null;
+    if (pinched && this.#pointers.size === 0) this.#refoldIn(0);
+    const d = this.#drag;
+    if (!d || d.id !== e.pointerId) return;
+    this.#overlay.classList.remove("panning");
+    if (d.held && this.drop(e)) return;
+    this.#drag = null;
+    const { a, b } = this.#plot.cursors;
+    const marks = d.sets || d.held !== null;
+    if (d.moved) {
+      if (!marks) this.#refoldIn(0);
+      // One that came back to where it began sets nothing.
+      else if (e.type === "pointercancel" || a === null || b === null) this.#setCursors(d.was);
+      return;
+    }
+    if (e.type === "pointercancel" || !this.#host.marks) return;
+    const p = this.#local(e);
+    const l = this.#plot.layout!;
+    if (p.x >= l.plotLeft && p.x <= l.plotRight && p.y > l.axisTop + AXIS_HEIGHT && p.y < l.reach[1]) {
+      this.#placeCursor(this.#tickIn(p.x));
+      if (e.pointerType === "touch") this.#host.tapped(this.#nextCursor === "b");
+    }
+  }
+
+  #wheel(e: WheelEvent): void {
+    e.stopPropagation();
+    const l = this.#plot.layout;
+    if (!l) return;
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? l.width : 1;
+    const [dx, dy] = [e.deltaX * unit, e.deltaY * unit];
+    const plain = this.#wheelZooms || (this.#host.wheelAtOnce() && this.#local(e).x >= l.plotLeft);
+    if (e.ctrlKey || e.metaKey || (plain && !e.shiftKey && Math.abs(dy) >= Math.abs(dx))) {
+      e.preventDefault();
+      this.#zoomBy(Math.exp(dy * 0.004), this.#local(e).x, SETTLE_MS);
+      return;
+    }
+    if (e.shiftKey || Math.abs(dx) > Math.abs(dy)) {
+      e.preventDefault();
+      this.#panBy((Math.abs(dx) > Math.abs(dy) ? dx : dy) * this.#plot.perPx, SETTLE_MS);
+      return;
+    }
+    this.#host.hint();
   }
 }

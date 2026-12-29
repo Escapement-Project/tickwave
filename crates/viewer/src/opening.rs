@@ -8,7 +8,7 @@ use eframe::egui::Context;
 use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::view::readouts::format_bytes;
 
-use crate::capture::{Capture, STALL};
+use crate::capture::{Capture, STALL, STILL_LOADING};
 use crate::convert::Converting;
 use crate::explain::Failure;
 use crate::http::{self, is_address};
@@ -21,7 +21,7 @@ use crate::source::{Hand, Source};
 /// What an open is of.
 #[derive(Default)]
 pub struct Opens {
-    /// As the toolbar names it.
+    /// As the row of tabs names it.
     pub name: String,
     /// The local file it is, which Repair a copy… repairs where it is cut off.
     pub file: Option<PathBuf>,
@@ -109,8 +109,6 @@ impl Opening {
         }
     }
 }
-
-pub const STILL_LOADING: &str = "Still loading after 5 s.";
 
 /// What has come of a file a server sends whole, and the size it states (`u64::MAX` where it
 /// states none).

@@ -5,27 +5,28 @@ mod leaves;
 mod opens;
 mod picks;
 mod saves;
+mod says;
 
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use eframe::egui::{self, Context, Ui};
+use eframe::egui::{self, Context, Rect, Response, Ui};
 use escapement_tickwave_desktop::Pending;
 
-use crate::capture::{Capture, STALL};
-use crate::command::Command;
+use crate::capture::{Capture, OPENING, STALL};
+use crate::capture_list::Asked;
+use crate::command::{Command, Next};
 use crate::dialog::Dialog;
+use crate::empty;
 use crate::handed::{Given, Place};
 use crate::jobs::landed;
 use crate::leaving::Leave;
-use crate::look;
-use crate::menus::NOTHING_OPEN;
 use crate::opening::Opening;
 use crate::pick_list::Set;
 use crate::reopened::Kept;
 use crate::repairing::Repairing;
+use crate::said::Heard;
 use crate::shared::Shared;
-use crate::side;
 use crate::tabs::TabId;
 use crate::unzipping::Unzipping;
 
@@ -46,6 +47,7 @@ pub struct Tab {
     pub dialog: Option<Dialog>,
     pub saving: Option<Pending<Result<(), String>>>,
     pub error: Option<String>,
+    pub heard: Heard,
     /// The recordings of the last set taken that held several, which the pick list shows.
     pub set: Option<Set>,
     /// The local file the last open found cut off, which Repair a copy… repairs.
@@ -73,9 +75,11 @@ impl Tab {
             capture.keep_following(ctx, held);
         }
         // One that opens while an ask waits keeps until it is answered, and while the export form is
-        // open until it closes: they are about the capture shown.
+        // open until it closes: they are about the capture shown. So is a Save, until it's done.
+        let saving = self.capture.as_ref().is_some_and(Capture::saving);
         if self.leaving.is_none()
             && !self.exporting()
+            && !saving
             && let Some((opening, done)) = landed(&mut self.opening, |o| &o.result)
         {
             self.land(shared, ctx, opening, done);
@@ -221,55 +225,60 @@ impl Tab {
         (self.capture.as_ref()).is_some_and(|c| c.exporting.is_some())
     }
 
-    /// The window under the toolbar: the capture with its panel and the strip of tabs, or where
-    /// none is open, the recordings opened last; and the row at the foot. `read` says what a program
-    /// asked about it.
-    pub fn under_the_bar(
+    /// The window under its tabs: the capture with its shelf, or where none is open, what can be. It
+    /// then gives what the settings drop down from, and what they stand beside.
+    pub fn under_the_tabs(
         &mut self,
         shared: &mut Shared,
         ui: &mut Ui,
         pressed: &mut Vec<Command>,
         theme: usize,
-        read: &str,
-    ) {
-        let now = ui.input(|i| i.time);
+    ) -> Option<(Response, Rect)> {
         let idle = self.busy(shared).is_none();
         let can_export = self.saving.is_none() && self.opening.is_none() && self.dialog.is_none();
-        let converting = (self.opening.as_ref()).is_some_and(|o| o.what.again.is_some());
+        // A merge made again takes over what is changed meanwhile, and comes unasked: its rows stay on.
+        let merges = (self.capture.as_ref()).is_some_and(|c| c.stage.merging().is_some());
+        let converting = !merges && (self.opening.as_ref()).is_some_and(|o| o.what.again.is_some());
+        let opening = self.opening.is_some().then_some(OPENING);
+        let joins_off = self.busy(shared).or(opening);
         let palette = shared.palettes[theme].clone();
         let frame = egui::Frame::new().fill(ui.visuals().panel_fill);
-        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            let all = ui.available_rect_before_wrap();
-            let foot = look::FOOT;
+        let shown = egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             let Some(capture) = &mut self.capture else {
-                let (at, _) = shared.size.room(ui.ctx(), all, foot, false, 0.0);
-                side::Tabs::default().strip(ui, &palette, at.strip, Some(NOTHING_OPEN));
-                let inside = egui::UiBuilder::new().max_rect(at.capture.shrink(16.0));
-                ui.scope_builder(inside, |ui| {
-                    if self.opening.is_none() {
-                        shared
-                            .recent
-                            .empty(ui, self.error.as_deref(), idle, pressed);
-                    }
-                });
-                return self.foot(shared, ui, at.foot, pressed, now);
+                let all = ui.available_rect_before_wrap();
+                let inside = egui::UiBuilder::new().max_rect(all.shrink(16.0));
+                let on = empty::On {
+                    said: self.heard(shared, ui.ctx()),
+                    recent: &mut shared.recent,
+                    idle,
+                    opening: self.opening.is_some(),
+                };
+                let from = ui.scope_builder(inside, |ui| empty::show(ui, &palette, on, pressed));
+                return Some(from.inner);
             };
             capture.enable_export(can_export);
+            capture.enable_joins(joins_off);
             capture.take_registry(&shared.registry);
-            let body = capture.body(ui, &palette, &mut shared.size, foot, (read, converting));
+            let body = capture.body(ui, &palette, &mut shared.shelf, converting);
             capture.home(ui.ctx());
             capture.end(ui.ctx());
             capture.back(ui.ctx());
-            pressed.extend(body.listed.removed.map(Command::Remove));
-            pressed.extend(body.listed.add.map(Command::Derive));
+            pressed.extend(body.asked.map(|asked| match asked {
+                Asked::Remove(input) => Command::Remove(input),
+                Asked::Add(adding) => Command::Derive(adding),
+            }));
+            if self.opening.is_none() && !capture.saving() && capture.is_stale(ui.ctx()) {
+                pressed.push(Command::MergeAgain);
+            }
+            pressed.extend(body.joins.map(|folder| Command::Open(Next::Add { folder })));
             if body.resized {
-                shared.settings.panel_width = shared.size.width as u32;
-                shared.settings.shelf_height = shared.size.shelf.map(|h| h as u32);
+                shared.settings.shelf_height = shared.shelf.map(|h| h as u32);
                 if let Some(problem) = shared.keep_settings() {
                     self.error = Some(problem);
                 }
             }
-            self.foot(shared, ui, body.foot, pressed, now);
+            None
         });
+        shown.inner
     }
 }

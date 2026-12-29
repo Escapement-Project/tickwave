@@ -36,6 +36,9 @@ export interface LabelHost {
   hoverColumn(): { top: number; height: number } | null;
   /** Past where a track's decoder stopped: the track, and what the tip says of it. */
   hoverStop(): { top: number; height: number; said: string } | null;
+  /** The pulse whose dot is under the pointer, in a row of how long each lasts: about the dot, and what it
+   * reads. */
+  hoverPulse(): { top: number; height: number; said: string } | null;
   /** The note under the pointer, if any: the lane's room, its time and label, and its text. */
   hoverNote(): { top: number; height: number; said: string; text: string | null } | null;
 }
@@ -89,7 +92,7 @@ export class PointerLabel {
       this.#showItem([ZOOM_TIP], p, column);
       return;
     }
-    const stop = this.#host.hoverStop();
+    const stop = this.#host.hoverStop() ?? this.#host.hoverPulse();
     if (!r && stop && p && l) {
       this.#showItem(stop.said.split("\n"), p, stop);
       return;

@@ -331,7 +331,7 @@ main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px va
 /* On paper, an opened recording is its name, the stretch and the plot (web/src/elements/view.ts). */
 #paper { display: none; }
 @media print {
-  .opened { --page: #fff; }
+  :root.opened { --page: #fff; }
   .opened :is(header, footer, .side, .told) { display: none !important; }
   .opened #paper { display: block; margin: 0 0 14px; color: #000; }
   #paper h1 { margin: 0; font-size: 20px; line-height: 26px; }
@@ -423,9 +423,14 @@ tickwave-view { margin: 12px 0; }
 .take-head .fold:hover { background: var(--wash); }
 .take-head .fold[aria-expanded="true"] .ic { transform: rotate(90deg); }
 .take-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.take-head .by { display: flex; align-items: center; gap: 6px; height: 24px; margin: 0 auto; padding: 0 4px 0 10px; border-radius: 12px; background: var(--ink); color: var(--page); }
-.take-head .by:has(:focus-visible) { outline: var(--focus-width) solid var(--ink); outline-offset: 2px; }
-.take-head .by:has([aria-invalid="true"]) { background: var(--fault-ink); }
+.take-head .pill { display: flex; align-items: center; height: 24px; margin: 0 auto; border-radius: 12px; background: var(--ink); color: var(--page); }
+.take-head .by { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; }
+.take-head .pill:has(.by :focus-visible) { outline: var(--focus-width) solid var(--ink); outline-offset: 2px; }
+.take-head .pill:has([aria-invalid="true"]) { background: var(--fault-ink); }
+/* As wide as the widest that it says. */
+.take-head .hold { position: relative; display: flex; align-items: center; gap: 5px; box-sizing: border-box; width: 154px; height: 20px; margin: 0 2px 0 0; padding: 0 8px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 12.5px; font-weight: 500; line-height: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.take-head .hold:hover, .take-head .hold[aria-pressed="true"] { background: color-mix(in srgb, currentColor 24%, transparent); }
+.take-head .hold:focus-visible { outline: var(--focus-width) solid var(--ink); outline-offset: 3px; }
 .take-head .align { pointer-events: none; text-align: center; box-sizing: content-box; max-width: 24ch; height: 20px; padding: 0 6px 0 0; border: 0; outline: none; background: none; color: inherit; font: 500 12.5px/20px var(--font-figures); font-variant-numeric: tabular-nums; }
 .take-head .align::placeholder { color: inherit; opacity: 1; }
 @media (max-width: 640px) {
@@ -435,7 +440,10 @@ tickwave-view { margin: 12px 0; }
   .take-row .unit.unit { width: 60px; }
   .take-head .who { flex: 1 1 0; padding: 0; }
   .take-head :is(.fold, .close) { height: 30px; background: var(--page); }
-  .take-head .by { margin: 0 0 0 4px; }
+  .take-head .pill { margin: 0 0 0 4px; }
+  .take-head .hold { width: auto; }
+  .take-head .hold:not(.off) span { display: none; }
+  .take-head .hold::after { content: ""; position: absolute; inset: -5px 0; }
 }
 .beneath { font-size: 13px; line-height: 1.45; }
 .beneath p { margin: 0 0 2px; max-width: 70em; }

@@ -1,11 +1,10 @@
 //! The persistence views on a recording or a capture, as Save writes them into the sidecar.
 
-use escapement_tickwave_format::annotations::persistence::{Anchor, Persistence, SpanOf};
+use escapement_tickwave_format::annotations::persistence::{Persistence, SpanOf};
 use escapement_tickwave_format::annotations::{self, Included};
 use escapement_tickwave_format::edit::{self, Op};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_present::persistence::{Filed, written};
-use serde_json::Value;
 
 use super::{Axis, Opens, rescale, window_in};
 
@@ -45,47 +44,6 @@ fn moved(table: &Persistence, from: Axis, to: Axis, length: i64) -> Persistence 
     table
 }
 
-/// `table` with each channel called as `channel` names it, where that keeps all it is taken by, and
-/// `decoder` keeps the one of an item; without the rows whose channel goes. None where none is left.
-pub fn named(
-    table: &Persistence,
-    channel: impl Fn(&str) -> Option<String>,
-    decoder: impl Fn(&str) -> bool,
-) -> Option<Persistence> {
-    let anchor = |at: &Anchor| match at {
-        Anchor::Edge { channel: c, edge } => Some(Anchor::Edge {
-            channel: channel(c)?,
-            edge: *edge,
-        }),
-        Anchor::Decoded { analysis, .. } => decoder(analysis).then(|| at.clone()),
-        _ => Some(at.clone()),
-    };
-    let mut table = table.clone();
-    table.anchor = anchor(&table.anchor)?;
-    if let Some(paint) = &mut table.paint {
-        paint.channel = channel(&paint.channel)?;
-    }
-    table.traces = (table.traces.into_iter())
-        .filter_map(|mut t| {
-            t.channel = channel(&t.channel)?;
-            t.anchor = match &t.anchor {
-                Some(own) => Some(anchor(own)?),
-                None => None,
-            };
-            Some(t)
-        })
-        .collect();
-    (!table.traces.is_empty()).then_some(table)
-}
-
-/// Each `[[persistence]]` table's id, in the order of `hand`.
-fn ids(hand: &str) -> Vec<Option<String>> {
-    let read = annotations::hand_keys(hand).unwrap_or_default();
-    let tables = read.get("persistence").and_then(Value::as_array);
-    let id = |t: &Value| Some(t.get("id")?.as_str()?.to_owned());
-    tables.into_iter().flatten().map(id).collect()
-}
-
 impl Opens {
     /// `hand`, the sidecar of the recording `header` describes, with the persistence views there are
     /// now in place of its own, and what Save says of that.
@@ -99,10 +57,10 @@ impl Opens {
             return Ok((hand.to_owned(), None));
         };
         let tables = laid.over(Axis::of(header.timebase, &header.sources), header.length);
-        let filed = Filed {
-            ids: ids(hand),
-            kept: annotations::persistences(hand, included, header).0,
-        };
+        let filed = Filed::of(
+            &annotations::hand_keys(hand).unwrap_or_default(),
+            annotations::persistences(hand, included, header).0,
+        );
         let left_out = match laid.left_out {
             0 => None,
             1 => Some("Left out: 1 persistence view of what isn't kept.".to_owned()),

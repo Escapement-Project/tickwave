@@ -3,7 +3,7 @@
 use super::*;
 use crate::convert::convert;
 use crate::convert::tests::{common, sigrok_at, vcd_at};
-use crate::recording::read_footer;
+use crate::input::read_footer;
 use crate::verify::verify_file;
 
 #[test]

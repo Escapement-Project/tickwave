@@ -28,6 +28,8 @@ pub const ROW: Place = Place("A row's grip");
 pub const GRIP: Place = Place("A channel's grip");
 /// Where a channel being shaped or merged is trimmed.
 pub const BAR: Place = Place("The bar at an end of a channel's data");
+/// Where all that is kept of a recording that isn't saved is trimmed (`Graph::taking`).
+pub const KEPT: Place = Place("An end of what is kept, at the strip");
 /// The grip of a group of channels that move together.
 pub const HEAD: Place = Place("A recording's grip, in a merge");
 /// While a grip, a bar or a cursor is dragged.
@@ -396,10 +398,16 @@ pub static KEYS: Table = Table(&[
         ENDS,
         "put back the start at the start's bar, the end at the end's",
     ),
+    keys(KEPT, LEFT_RIGHT, "move it, faster with Shift"),
+    keys(
+        KEPT,
+        ENDS,
+        "put back the start at the start, the end at the end",
+    ),
     keys(
         HEAD,
         LEFT_RIGHT,
-        "move the recording in time, faster with Shift",
+        "move the recording in time, or stretch it where it's held, faster with Shift",
     ),
     keys(DRAG, ESCAPE, "put back what you're dragging"),
     keys(NAME, ENTER, "open its settings"),

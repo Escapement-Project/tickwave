@@ -48,15 +48,15 @@ fn clock(dir: &tempfile::TempDir) -> PathBuf {
 }
 
 impl Scene {
-    /// Whole frames until the row of CLK's pulses is painted: what it is said to be, and where.
+    /// Whole frames until each row of pulses is painted: what the first is said to be, and where.
     #[track_caller]
     fn painted(&mut self) -> Node {
         let t = Instant::now();
         loop {
             let row = |n: &Node| n.role == Role::Image && n.label.starts_with("How long each");
-            let node = self.seen().0.into_iter().find(row);
-            if let Some(node) = node.filter(|n| n.label.ends_with("the rest")) {
-                return node;
+            let mut rows: Vec<Node> = self.seen().0.into_iter().filter(row).collect();
+            if !rows.is_empty() && rows.iter().all(|n| n.label.ends_with("the rest")) {
+                return rows.swap_remove(0);
             }
             assert!(t.elapsed() < HANGS, "the pulses painted");
             std::thread::sleep(Duration::from_millis(2));
@@ -261,8 +261,8 @@ fn a_recording_still_written_has_its_pulses_gone_over_again() {
     let source = super::Source::File(recorder.path.clone());
     let mut scene = Scene {
         capture: Capture::open_or_follow(&ctx, source, None, dir.path()).unwrap(),
-        menus: Menus::default(),
-        panel: Size::default(),
+        over: Over::default(),
+        tall: None,
         ctx,
         size: SIZE,
     };

@@ -162,7 +162,7 @@ async function resolve(recording: URL, annotations: string | null, text: string 
   decode = { ...decode, pending: placedAmong(decode.pending, list, kept) };
   const shown = new Set(kept);
   return {
-    ...indexAnnotations(kept, errors, partial, { roles: declared.roles, view: declared.view, overlays: declared.overlays, persistences: declared.persistences }, notes, decode),
+    ...indexAnnotations(kept, errors, partial, { roles: declared.roles, view: declared.view, overlays: declared.overlays, persistences: declared.persistences, called: declared.called }, notes, decode),
     unread: list.filter((a) => !shown.has(a)),
   };
 }

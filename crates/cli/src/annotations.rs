@@ -12,7 +12,7 @@ use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::decode::Footer;
 use tracing::info;
 
-use crate::recording::read_footer;
+use crate::input::read_footer;
 use crate::sidecar::{SidecarFiles, included, load_sidecar};
 use crate::words::{annotations, complain};
 use crate::{Exit, TARGET, check, persistence};

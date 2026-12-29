@@ -86,7 +86,7 @@ async function annotations(url: URL, _recording: URL, source: Source): Promise<S
   const [raw, info] = await Promise.all([rawAnnotations(url), source.info()]);
   const r = resolveRaw(raw.annotations, info.timebase);
   if (r.errors.length > 0) throw new Error(r.errors.join("\n"));
-  return { annotations: [...r.list], roles: raw.roles, view: null, overlays: [], persistences: [] };
+  return { annotations: [...r.list], roles: raw.roles, view: null, overlays: [], persistences: [], called: [] };
 }
 
 registerLoader({

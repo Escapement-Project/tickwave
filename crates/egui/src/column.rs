@@ -121,8 +121,20 @@ pub(crate) struct Placed {
     /// Over the first name: when the readings are for.
     pub corner: Rect,
     pub blocks: Vec<Block>,
+    /// How many of those the reader keeps at the top (`Graph::kept`), from the first.
+    pub kept: usize,
     /// How far each row's name is set in, in the rows' order.
     pub insets: Vec<f32>,
+}
+
+impl Placed {
+    /// The blocks that block `at` moves among: those kept at the top, or the others.
+    pub(crate) fn mates(&self, at: usize) -> Range<usize> {
+        match at < self.kept {
+            true => 0..self.kept,
+            false => self.kept..self.blocks.len(),
+        }
+    }
 }
 
 /// Rows that move as one: their places in the order, where they lie down the graph, the channels

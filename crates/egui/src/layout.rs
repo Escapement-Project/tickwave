@@ -8,7 +8,7 @@ use escapement_tickwave_view::overlay::Overlay;
 
 use crate::column::Placed;
 use crate::rows::Row;
-use crate::state::Kept;
+use crate::state::{Kept, ShapeState};
 use crate::viewer::Facts;
 
 pub(crate) const AXIS_HEIGHT: f32 = 24.0;
@@ -66,9 +66,89 @@ pub(crate) struct Layout {
     pub key: Option<Rect>,
     /// The names' column of `Graph::names_column`, where the graph has one.
     pub column: Option<Placed>,
+    /// The rows that stay in sight at the plot's top (`Graph::kept`), where any do.
+    pub stays: Option<Stays>,
+}
+
+/// The rows that stay in sight at the plot's top while the others scroll: how many, from the first,
+/// where the last of them ends, and whether others lie under them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Stays {
+    pub rows: usize,
+    pub foot: f32,
+    pub over: bool,
+}
+
+/// The rows that are drawn, and take the pointer, in one part of the plot: all of them, or while
+/// some lie under those that stay in sight, the others and those.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    Whole,
+    Others,
+    Kept,
 }
 
 impl Layout {
+    /// The parts to draw its rows in, one after the other.
+    pub(crate) fn parts(&self) -> &'static [Part] {
+        match self.stays {
+            Some(Stays { over: true, .. }) => &[Part::Others, Part::Kept],
+            _ => &[Part::Whole],
+        }
+    }
+
+    /// Whether row `r` stays in sight, an overlaid one by its first trace.
+    pub(crate) fn keeps(&self, r: Row) -> bool {
+        (self.stays).is_some_and(|s| self.order[..s.rows].contains(&r))
+    }
+
+    /// The part row `r` is in, an overlaid one by its first trace.
+    pub(crate) fn part_of(&self, r: Row) -> Part {
+        match self.parts() {
+            [Part::Whole] => Part::Whole,
+            _ if self.keeps(r) => Part::Kept,
+            _ => Part::Others,
+        }
+    }
+
+    /// Where `part` of the rows shows, with their names.
+    pub(crate) fn seen(&self, part: Part) -> Rect {
+        let rows = self.rows();
+        let foot = self.stays.map_or(rows.top(), |s| s.foot.min(rows.bottom()));
+        match part {
+            Part::Whole => rows,
+            Part::Others => rows.with_min_y(foot),
+            Part::Kept => rows.with_max_y(foot),
+        }
+    }
+
+    /// Where row `r` shows.
+    pub(crate) fn seen_of(&self, r: Row) -> Rect {
+        self.seen(self.part_of(r))
+    }
+
+    /// The row that shows at `y`.
+    pub(crate) fn row_at(&self, y: f32) -> Option<Row> {
+        (self.order.iter().copied())
+            .find(|&r| self.row(r).y_range().contains(y) && self.seen_of(r).y_range().contains(y))
+    }
+
+    /// The lane that shows at `y`.
+    pub(crate) fn lane_at(&self, y: f32) -> Option<usize> {
+        match self.row_at(y)? {
+            Row::Lane(k) => Some(k),
+            _ => None,
+        }
+    }
+
+    /// The trace whose row shows at `y`, the first of an overlaid one's.
+    pub(crate) fn trace_at(&self, y: f32) -> Option<usize> {
+        match self.row_at(y)? {
+            Row::Trace(i) => Some(i),
+            _ => None,
+        }
+    }
+
     /// What shows of the rows and of their names, between the strip and the time axis.
     pub(crate) fn rows(&self) -> Rect {
         Rect::from_x_y_ranges(self.rect.x_range(), self.plot.y_range())
@@ -174,11 +254,6 @@ impl Layout {
     pub(crate) fn later(&self, i: usize) -> bool {
         self.overlaid_of(i).is_some_and(|o| o.traces[0].0 != i)
     }
-
-    /// The row trace `i` is drawn in, its own or its overlaid row's first trace's.
-    pub(crate) fn lead(&self, i: usize) -> usize {
-        self.overlaid_of(i).map_or(i, |o| o.traces[0].0)
-    }
 }
 
 #[cfg(test)]
@@ -269,39 +344,73 @@ impl View {
         self.window.start as f64 + f64::from(x - self.left) * self.per
     }
 
-    /// The view a row draws an answer through whose channel has moved `d` ticks since it was
-    /// read: the window `d` earlier.
-    pub(crate) fn shifted(&self, d: i64) -> Self {
+    /// The view a row draws an answer through that has moved by `shift` since that was read.
+    pub(crate) fn shifted(&self, shift: Shift) -> Self {
         let w = &self.window;
         Self {
-            window: w.start.saturating_sub(d)..w.end.saturating_sub(d),
+            window: shift.back(w.start)..shift.back(w.end),
             left: self.left,
             width: self.width,
-            per: self.per,
+            per: self.per / (1.0 + shift.longer),
         }
     }
 }
 
-/// Each channel whose row draws the answer held moved, by its move since that answer was read.
+/// How a row that draws an answer read before its channel moved, or before its clock was stretched, puts
+/// that on the axis.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Shift {
+    /// A tick of the answer, and the one it lies at.
+    from: i64,
+    to: i64,
+    /// By how much longer each tick is than the answer has it.
+    longer: f64,
+}
+
+impl Shift {
+    /// Whether the answer lies where it was read.
+    pub(crate) fn is_none(self) -> bool {
+        self.from == self.to && self.longer == 0.0
+    }
+
+    /// Where the answer's tick `t` lies.
+    pub(crate) fn on(self, t: i64) -> i64 {
+        let past = t.saturating_sub(self.from);
+        let longer = (past as f64 * self.longer).round() as i64;
+        self.to.saturating_add(past).saturating_add(longer)
+    }
+
+    /// The answer's tick that lies at `t`.
+    pub(crate) fn back(self, t: i64) -> i64 {
+        let past = t.saturating_sub(self.to);
+        let longer = (past as f64 * (self.longer / (1.0 + self.longer))).round() as i64;
+        self.from.saturating_add(past).saturating_sub(longer)
+    }
+}
+
+/// Each channel whose row draws the answer held moved, and how since that answer was read.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Shifts(Vec<(usize, i64)>);
+pub(crate) struct Shifts(Vec<(usize, Shift)>);
 
 impl Shifts {
-    /// `live`'s move of each channel against `held`'s.
-    pub(crate) fn of_moves(live: &[(usize, i64)], held: &[(usize, i64)]) -> Self {
-        let at = |m: &[(usize, i64)], c: usize| m.iter().find(|x| x.0 == c).map_or(0, |x| x.1);
-        let mut shifts: Vec<(usize, i64)> = (live.iter().chain(held))
-            .map(|&(c, _)| (c, at(live, c).saturating_sub(at(held, c))))
-            .filter(|&(_, d)| d != 0)
-            .collect();
-        shifts.sort_unstable();
-        shifts.dedup();
-        Self(shifts)
+    /// Each of `channels` as `shape` has it, against `held`'s moves of those moved then.
+    pub(crate) fn since(shape: &ShapeState, channels: usize, held: &[(usize, i64)]) -> Self {
+        let moved = |c: usize| held.iter().find(|m| m.0 == c).map_or(0, |m| m.1);
+        let shifts = (0..channels).map(|c| {
+            let shift = Shift {
+                from: moved(c),
+                to: shape.moved(c),
+                longer: shape.longer(c),
+            };
+            (c, shift)
+        });
+        Self(shifts.filter(|(_, shift)| !shift.is_none()).collect())
     }
 
     /// Channel `c`'s.
-    pub(crate) fn of(&self, c: usize) -> i64 {
-        self.0.iter().find(|x| x.0 == c).map_or(0, |x| x.1)
+    pub(crate) fn of(&self, c: usize) -> Shift {
+        let shift = self.0.iter().find(|x| x.0 == c);
+        shift.map_or_else(Shift::default, |x| x.1)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -310,12 +419,12 @@ impl Shifts {
 
     /// An annotation's on `channels`, by name: its one channel's, as `Recording::moved` moves an
     /// annotation on one channel and leaves one on none or several.
-    pub(crate) fn of_named(&self, channels: &[String], facts: &Facts) -> i64 {
+    pub(crate) fn of_named(&self, channels: &[String], facts: &Facts) -> Shift {
         match channels {
             [one] if !self.is_empty() => (facts.channels.iter())
                 .position(|c| c.name == *one)
-                .map_or(0, |c| self.of(c)),
-            _ => 0,
+                .map_or_else(Shift::default, |c| self.of(c)),
+            _ => Shift::default(),
         }
     }
 }

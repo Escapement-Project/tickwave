@@ -11,6 +11,9 @@ import { ENDS_CSS } from "./trim-ends.ts";
 import { FILE_FORM_CSS } from "./file-form.ts";
 import { FOLDS_CSS } from "./folds.ts";
 import { KEYS_CSS } from "./keys-list.ts";
+import { LAY_OFFER_CSS } from "./lay-offer.ts";
+import { LAYS_LINE_CSS } from "./lays-line.ts";
+import { LAYS_ROWS_CSS } from "./lays-rows.ts";
 import { SHEET_CSS } from "./sheet.ts";
 import { OVER_CSS } from "./over.ts";
 import { ROW_HANDLES_CSS } from "./row-handles.ts";
@@ -71,15 +74,20 @@ canvas { display: block; }
   padding: 6px 12px; border-radius: 6px; background: var(--ink, CanvasText); color: var(--page, Canvas);
   font-size: 13px; opacity: 0; transition: opacity .15s; }
 .hint.shown { opacity: 1; }
+.hint button { margin: -3px -6px -3px 10px; color: inherit; border-color: currentColor; pointer-events: auto; }
+.hint:not(.shown) button { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .hint { transition: none; } }
 /* What a print has in place of all of it (view.ts's #toPaper), whole on one sheet. */
 .paper { display: none; }
 @media print {
   :host { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .summary .actions { display: none; }
-  .viewer:has(> .paper) { background: none; }
+  .viewer:has(> .paper) { background: none; overflow: hidden; }
   .viewer:has(> .paper) > :not(.paper) { display: none; }
-  .paper { display: block; width: 100%; height: auto; max-height: 90vh; object-fit: contain; object-position: left top; break-inside: avoid; }
+  .paper { display: block; break-inside: avoid; }
+  canvas.paper, .paper > canvas { width: 100%; height: auto; max-height: 90vh; object-fit: contain; object-position: left top; }
+  /* The rest is for the words over it. */
+  .paper > canvas { max-height: 84vh; }
 }
 ${readingCss(".reading")}
 .reading { z-index: 3; }
@@ -109,7 +117,7 @@ export const TOOLS_CSS = `
   border: 1px solid var(--rule, GrayText); border-radius: 6px; background: none; color: var(--ink, CanvasText); font: inherit; font-size: 13px; cursor: pointer; }
 .add-row:hover { background: var(--wash, transparent); }
 @media print { .add-row { display: none; } }
-${ROW_HANDLES_CSS}.grip { position: absolute; left: 4px; width: ${GRIP_PX}px; cursor: grab; touch-action: none; border-radius: 4px; }
+${LAYS_LINE_CSS}${LAYS_ROWS_CSS}${LAY_OFFER_CSS}${ROW_HANDLES_CSS}.grip { position: absolute; left: 4px; width: ${GRIP_PX}px; cursor: grab; touch-action: none; border-radius: 4px; }
 /* Three dots a row, in the middle of it, so each row's grip stands apart from the next. */
 .grip::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 16px; margin-top: -8px;
   background: radial-gradient(circle, var(--ink-2, GrayText) 1.2px, transparent 1.5px) center / 6px 6px repeat-y; }
@@ -121,6 +129,8 @@ ${ROW_HANDLES_CSS}.grip { position: absolute; left: 4px; width: ${GRIP_PX}px; cu
   font: 12px/16px var(--font-figures, inherit); font-variant-numeric: tabular-nums; color: var(--ink, CanvasText);
   background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); }
 /* A trim handle lies outside what its channel keeps, so a press on the data is the plot's. */
+.held-at { position: absolute; width: 0; pointer-events: none; border-left: 1.5px dashed var(--ink, CanvasText); translate: -50%; }
+.held-at::after { content: ""; position: absolute; left: -5.25px; top: calc(var(--band) - 4.5px); width: 9px; height: 9px; border-radius: 50%; background: var(--ink, CanvasText); }
 .trim { position: absolute; width: 8px; cursor: ew-resize; touch-action: none; }
 .trim.start { transform: translateX(-100%); }
 /* A finger's, at the plot's right end, comes in over the data by what the plot has no room for, and

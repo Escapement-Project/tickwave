@@ -23,9 +23,8 @@
 //!
 //! `--recipe FILE` decodes the recording as the file's `[[decode]]` tables say, through the
 //! reference decoders, and draws the decoded tracks under the graph with the side panel beside it.
-//! A track's name opens its decoder's dialog, and the ⋯ menu in the top bar adds a decoder or puts
-//! the recording's settings back (`Decode::menu`). `--decode` starts with nothing decoded, to add
-//! decoders there:
+//! A track's name opens its decoder's settings; in the top bar, `+ Row` adds a decoder, and beside it
+//! the recording's settings are put back. `--decode` starts with nothing decoded, to add decoders:
 //!
 //!     cargo run --release -p escapement-tickwave-egui --features decode,face --example demo -- \
 //!         web/fixtures/identify-swd.tickwave --recipe crates/decoders/recipes/swd.toml
@@ -98,7 +97,7 @@ struct Args {
     /// Decode the recording as this file's `[[decode]]` tables say.
     #[arg(long, requires = "recording")]
     recipe: Option<PathBuf>,
-    /// Decode the recording, starting with nothing decoded: add decoders from the ⋯ menu.
+    /// Decode the recording, starting with nothing decoded: add decoders with `+ Row`.
     #[arg(long, requires = "recording", conflicts_with = "recipe")]
     decode: bool,
 }
@@ -340,9 +339,16 @@ impl Demo {
                 };
             }
             if let Some((decode, state)) = &mut self.decode {
-                ui.menu_button("⋯", |ui| decode.menu(ui, state))
-                    .response
-                    .on_hover_text("More for the view");
+                let row = ui.button("+ Row").on_hover_text("Add a decoder");
+                if row.clicked() {
+                    state.add_row(&row);
+                }
+                if let Some(settings) = decode.settings()
+                    && settings.can_switch
+                    && ui.button(settings.switch).clicked()
+                {
+                    decode.switch_settings(state);
+                }
             }
             if let Some(failure) = self.viewer.failure() {
                 ui.colored_label(

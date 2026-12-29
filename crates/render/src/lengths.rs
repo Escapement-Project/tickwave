@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
-use escapement_tickwave_look::{Dots, Lasts, Room, Scale, Sizes};
+use escapement_tickwave_look::{Dots, Grid, Lasts, Room, Scale, Sizes};
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::readouts::format_brief;
 
@@ -85,8 +85,13 @@ impl Row {
         let l = v.layout;
         if let Some(scale) = &self.scale {
             marks(text, l, rect.0, scale, s, out);
-            let grid = ((l.right - l.left) / DOT, DOWN);
-            let dots = (self.lasts).dots(rec, v.window, grid, scale, cancel)?;
+            let grid = Grid {
+                window: v.window.clone(),
+                across: (l.right - l.left) / DOT,
+                down: DOWN,
+                scale: *scale,
+            };
+            let dots = self.lasts.dots(rec, &grid, cancel)?;
             strips(&dots, (l, rect.0), (false, Paint::Role("ink-2")), s, out);
             strips(&dots, (l, rect.0), (true, Paint::Trace), s, out);
             self.odd(rec, text, (v, rect.0), (&dots, scale), s, out)?;

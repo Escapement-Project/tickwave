@@ -78,6 +78,10 @@ export interface PersistGiven {
  * value over the window so far, [low, high], in its row's range or not, null for a digital one or
  * one with none yet. */
 export interface PersistState {
+  /** Of the table's own anchor where that is a decoded kind: what is usual of it, null until that is
+   * known, and where along the recording it was found so far. */
+  readonly usual: Usual | null;
+  readonly starts: readonly number[];
   readonly folded: readonly number[];
   readonly total: readonly (number | null)[];
   readonly complete: boolean;
@@ -85,6 +89,18 @@ export interface PersistState {
   readonly failed: string | null;
   readonly refused: string | null;
   readonly shown: readonly (readonly [number, number] | null)[];
+}
+
+/** The usual time between two of what a persistence view is taken at, or how long one usually lasts. */
+export type Usual = { readonly between: number } | { readonly lasts: number };
+
+/** A decoder as a persistence view may be taken at what it decodes: what it reads, as ports and
+ * channels, and how many it has found so far of each kind. */
+export interface LaidDecoder {
+  readonly id: string;
+  readonly shown: string;
+  readonly on: readonly (readonly [string, string])[];
+  readonly kinds: readonly (readonly [string, number])[];
 }
 
 /** A trace's count at a pixel, and the occurrences its anchor has folded. */
@@ -273,6 +289,8 @@ export type DecodeRequest =
   /** The name the page shows each channel under, by its recorded name: `Analyses`, whose `add` starts
    * each port on the channel shown under its name. */
   | { id: number; op: "names"; key: string; names: Readonly<Record<string, string>> }
+  /** What a persistence view may be taken at of what is decoded so far: `LaidDecoder[]`. */
+  | { id: number; op: "laid"; key: string }
   /** The reads the worker has made for the recording: `Fetched`. */
   | { id: number; op: "fetched"; key: string }
   /** Lets the recording go. */
@@ -341,8 +359,9 @@ export type DecodePush =
   | { push: "failed"; key: string; name: string; message: string; again: boolean }
   /** Every read `failed` told of with `again` has landed since, or is wanted no more. */
   | { push: "recovered"; key: string }
-  /** Fold `key`'s image as it grows, at most every 100 ms and once when it can go no further: its
-   * grid's pixels shaded, transferred, null for a grid of none; and where it stands. */
+  /** Fold `key`'s image as it grows, at most every 100 ms and once when it can go no further: each
+   * trace's pixels of the grid shaded, one trace under the other in the table's order, transferred,
+   * null for a grid of none; and where it stands. */
   | ({ push: "persisted"; key: string; bitmap: ImageBitmap | null } & PersistState);
 
 /** An analysis's answer as the worker posts it: an item that was in the answer posted before it is

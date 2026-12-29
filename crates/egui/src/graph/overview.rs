@@ -86,6 +86,33 @@ pub struct Overview<'a> {
     pub listed: &'a [i64],
     /// What the strip's end says of a recording still being written, and whether nothing comes.
     pub says: Option<(&'a str, bool)>,
+    /// How much of `Corner::lane` the host draws in, in points from its right end: the graph puts
+    /// nothing there.
+    pub keeps: f32,
+}
+
+/// The names' column beside the strip and beside the lane under it (`Shown::corner`), where a host
+/// can stand what it says of the recording and does with it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Corner {
+    /// Left of the strip, as tall, and with `Graph::taking` clear of the bar at its start.
+    pub name: Rect,
+    /// Left of the lane, as tall, past back, forward and the whole recording.
+    pub lane: Rect,
+}
+
+impl Corner {
+    /// Of a graph that lies as `layout` has it, where that has the strip, `clear` of what stands left
+    /// of that.
+    pub(super) fn of(layout: &Layout, clear: f32) -> Option<Self> {
+        let (strip, lane) = (layout.overview?, layout.strip?);
+        let to = strip.left();
+        Some(Self {
+            name: Rect::from_x_y_ranges(layout.gutter.left()..=to - clear, strip.y_range()),
+            lane: Rect::from_x_y_ranges(button_left(layout, 3)..=to, lane.y_range()),
+        })
+    }
 }
 
 /// Where the reader asks to go by the buttons left of the strip.
@@ -99,9 +126,9 @@ pub enum Goes {
 #[derive(Clone, Debug)]
 pub(super) struct Lies {
     pub rect: Rect,
-    extent: Range<i64>,
+    pub extent: Range<i64>,
     /// Its ticks across it, but for the room at its end.
-    view: View,
+    pub view: View,
     /// The least that an end of the lens may leave in it, where that isn't what the plot can draw:
     /// such a lens is held by its ends however narrow, from beside it too.
     pub least: Option<i64>,
@@ -180,7 +207,7 @@ struct Marked {
 
 impl Lies {
     /// Tick `t`'s place across, inside the recording.
-    fn x(&self, t: i64) -> f32 {
+    pub(super) fn x(&self, t: i64) -> f32 {
         (self.view).x(t.clamp(self.extent.start, self.extent.end) as f64)
     }
 
@@ -298,8 +325,8 @@ impl<'a> Graph<'a> {
         })
     }
 
-    /// The strip's gestures and keys, before the plot's, and those of the buttons left of it: where
-    /// they ask the host to go.
+    /// The strip's gestures and keys, before the plot's, those of the ends of what is kept, and those
+    /// of the buttons left of it: where they ask the host to go.
     pub(super) fn overview_input(
         &mut self,
         ui: &Ui,
@@ -312,6 +339,8 @@ impl<'a> Graph<'a> {
             self.strip_input(ui, id, frame, lies, memory);
         }
         let window = self.state.window.resolve(frame.extent, self.now);
+        let per = View::new(window.clone(), frame.layout.plot).per;
+        self.ends_input(ui, id, frame, (lies, per), memory);
         let whole = lies.is_none_or(|l| l.whole(&window));
         self.overview_buttons(ui, id, frame, whole)
     }
@@ -529,6 +558,9 @@ impl<'a> Graph<'a> {
             if r.clicked() {
                 pressed = Some(k);
             }
+            if !self.grips {
+                continue;
+            }
             let painter = ui.painter();
             if on && (r.hovered() || r.is_pointer_button_down_on()) {
                 painter.rect_filled(rect, ROUND, p.wash);
@@ -563,8 +595,9 @@ impl<'a> Graph<'a> {
         frame: &Frame,
         lies: Option<&Lies>,
         (view, ticks): (&View, [Option<i64>; 2]),
-        kept: &mut Kept,
+        memory: &mut Memory,
     ) {
+        let kept = &mut memory.overview;
         let layout = frame.layout;
         let (Some(strip), Some(lane)) = (layout.overview, layout.strip) else {
             return;
@@ -613,6 +646,7 @@ impl<'a> Graph<'a> {
             }
         }
         self.paint_moving(&inside, lies, strip, ticks);
+        self.pins_on_strip(&inside, strip.top(), |t| lies.x(t));
         let grown = mix(p.surface, page, 0.82);
         if self.grips {
             painter.extend(curves(lens, lane, layout.plot.x_range(), (grown, p.rule)));

@@ -1,10 +1,11 @@
 // The page's side of the decoder: a Source for each .tickwave recording, answered by one worker that
 // holds the WASM module. The worker starts when something first needs a recording.
 
-import { declaredFromCore, fromCore, NONE_DECLARED, type Analysis, type CoreAnnotation, type DeclaredOverlay, type DeclaredPersistence, type Sidecar, type StoredView, type Waiting } from "../annotations.ts";
+import { declaredFromCore, fromCore, NONE_DECLARED, type Analysis, type Called, type CoreAnnotation, type DeclaredOverlay, type DeclaredPersistence, type Sidecar, type StoredView, type Waiting } from "../annotations.ts";
 import { fileNameOf } from "../names.ts";
 import type { Role } from "../roles.ts";
 import type { PairsAsk, PairsPast, PairsRead, PairsReading } from "../pairs.ts";
+import type { DotsAsk, LengthDots, Pulse, PulseAsk } from "../render/lengths.ts";
 import type { Cycles, CyclesAsk } from "../readouts.ts";
 import type { BundledRead, Loader } from "../registry.ts";
 import { aborted, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "../source.ts";
@@ -183,6 +184,16 @@ export class WasmSource implements Source {
     };
   }
 
+  async lengthDots(channel: number, ask: DotsAsk, signal?: AbortSignal): Promise<LengthDots | null> {
+    await this.#open();
+    return call<LengthDots | null>({ op: "lengthDots", key: this.#key, channel, ask }, signal);
+  }
+
+  async pulseNear(channel: number, ask: PulseAsk): Promise<Pulse | null> {
+    await this.#open();
+    return call<Pulse | null>({ op: "pulseNear", key: this.#key, channel, ask });
+  }
+
   async statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
     await this.#open();
     return call<SpanStatistics>({ op: "statistics", key: this.#key, channel, start, end, atMost }, signal);
@@ -251,7 +262,7 @@ export class WasmSource implements Source {
     } else {
       const read = base === null ? await call<AnnotationsRead | null>({ op: "bundledText", key: this.#key, hand: text }) : null;
       if (read) {
-        return { annotations: read.list.map(fromCore), problems: read.problems, notes: read.notes, analyses: read.analyses, pending: read.pending, generators: read.generators, ...declaredFromCore(read.roles, read.view, read.overlays, read.persistences) };
+        return { annotations: read.list.map(fromCore), problems: read.problems, notes: read.notes, analyses: read.analyses, pending: read.pending, generators: read.generators, ...declaredFromCore(read.roles, read.view, read.overlays, read.persistences, read.called) };
       }
       json = await call<string>({ op: "sidecarText", key: this.#key, hand: text, base: base?.href ?? null, recordingFile: this.fileName });
     }
@@ -292,7 +303,7 @@ export class WasmSource implements Source {
         problems: read.problems,
         notes: read.notes,
         complete: read.complete,
-        declared: declaredFromCore(read.roles, read.view, read.overlays, read.persistences),
+        declared: declaredFromCore(read.roles, read.view, read.overlays, read.persistences, read.called),
         analyses: read.analyses,
         pending: read.pending,
         generators: read.generators,
@@ -303,8 +314,8 @@ export class WasmSource implements Source {
 
 /** A sidecar as the decoder resolves it whole (`Recording.resolveAnnotations`). */
 function sidecarFromCore(json: string): Sidecar {
-  const s = JSON.parse(json) as { annotations: CoreAnnotation[]; problems: string[]; pending: Waiting[]; analyses: Analysis[]; generators: string[]; notes: string[]; roles: Role[]; view: StoredView | null; overlays: DeclaredOverlay[]; persistences: DeclaredPersistence[] };
-  return { annotations: s.annotations.map(fromCore), problems: s.problems, notes: s.notes, analyses: s.analyses, pending: s.pending, generators: s.generators, ...declaredFromCore(s.roles, s.view, s.overlays, s.persistences) };
+  const s = JSON.parse(json) as { annotations: CoreAnnotation[]; problems: string[]; pending: Waiting[]; analyses: Analysis[]; generators: string[]; notes: string[]; roles: Role[]; view: StoredView | null; overlays: DeclaredOverlay[]; persistences: DeclaredPersistence[]; called: Called[] };
+  return { annotations: s.annotations.map(fromCore), problems: s.problems, notes: s.notes, analyses: s.analyses, pending: s.pending, generators: s.generators, ...declaredFromCore(s.roles, s.view, s.overlays, s.persistences, s.called) };
 }
 
 function abortOf(signal: AbortSignal): Promise<never> {

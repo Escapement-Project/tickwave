@@ -30,9 +30,9 @@ export interface Showing {
   readonly stopped: Readonly<Record<string, string>>;
   /** The sidecar's `[[decode]]` tables, as the view last read it. */
   readonly sidecar: readonly Analysis[];
-  /** The persistence view in the timeline's place: its window and its marks in ticks
-   * from each occurrence. */
-  readonly persistence: { readonly id: string; readonly label: string | null; readonly window: Ticks; readonly selection: Ticks | null; readonly cursors: Marks } | null;
+  /** The persistence view in the timeline's place: the part of the recording it looks at, null where
+   * that isn't known yet, and its window and its marks in ticks from each occurrence. */
+  readonly persistence: { readonly id: string; readonly label: string | null; readonly part: Ticks | null; readonly window: Ticks; readonly selection: Ticks | null; readonly cursors: Marks } | null;
 }
 
 /** A view that says what it shows: null until the recording is in. */

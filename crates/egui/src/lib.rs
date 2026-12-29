@@ -17,7 +17,7 @@ mod cursors;
 #[cfg(feature = "decode")]
 mod decode;
 #[cfg(feature = "decode")]
-mod dialog;
+mod decoders;
 mod draw;
 mod graph;
 pub mod grip;
@@ -25,7 +25,7 @@ pub mod grip;
     not(feature = "decode"),
     expect(dead_code, reason = "most are the shelf's and the foot's")
 )]
-mod icons;
+pub mod icons;
 mod keyboard;
 pub mod keys;
 mod layout;
@@ -38,20 +38,27 @@ mod notes;
 mod palette;
 #[cfg(feature = "decode")]
 pub mod pick;
+#[cfg(feature = "decode")]
+mod pictures;
 mod probe;
 mod rows;
+pub mod sheet;
 #[cfg(feature = "decode")]
 pub mod shelf;
+#[cfg(feature = "decode")]
+mod small;
 mod state;
 mod strip;
 mod sync;
 #[cfg(feature = "decode")]
 pub mod track;
+pub mod two_clocks;
 mod viewer;
 
 #[cfg(test)]
 mod tests;
 
+pub use cells::RowSays;
 pub use cursors::Cursors;
 #[cfg(feature = "decode")]
 pub use decode::{
@@ -59,12 +66,15 @@ pub use decode::{
     DecodedGraph, Expected, ItemMenu, Keeps, Look, Progress, Reached, RecordLine, SelectedItem,
     Settings, WINDOW_ITEMS_AT_MOST,
 };
+#[cfg(feature = "decode")]
+pub use decoders::{OtherRows, RowAsk};
 pub use draw::DecodedPaint;
 pub use escapement_tickwave_view as view;
 pub use escapement_tickwave_view::roles::Driven;
 pub use graph::{
-    CursorTool, CursorTools, Extras, Folded, FoldedAnchor, Goes, Graph, Notes, Overview, RowsMoved,
-    ShapeChange, Shown, TraceState, Wheel, typed_tick,
+    Corner, CursorTool, CursorTools, Extras, Folded, FoldedAnchor, Goes, Graph, HeadRoom, Notes,
+    Overview, Place, Placing, Rooms, RowAt, RowsMoved, ShapeChange, Shown, Taking, TraceState,
+    Wheel, typed_tick,
 };
 #[cfg(feature = "decode")]
 pub use lays::{LaySaid, Lays};
@@ -72,10 +82,12 @@ pub use lays::{LaySaid, Lays};
 pub use lengths::Lengths;
 pub use notes::{ClickedNote, WrittenNote};
 pub use palette::Palette;
+#[cfg(feature = "decode")]
+pub use pictures::Pictures;
 pub use probe::{Flag, Reading};
 #[cfg(feature = "decode")]
 pub use state::Step;
-pub use state::{ShapeState, ViewState, Window, Y};
+pub use state::{Clock, ShapeState, ViewState, Window, Y};
 pub use strip::Strip;
 pub use viewer::{Viewer, ViewerOptions};
 

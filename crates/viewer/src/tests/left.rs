@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use super::carrying::{capture, lay, view};
 use super::converting::data;
-use super::menus::{WIDE, after, find};
+use super::entries::{WIDE, after, dropped, find};
 use super::shaping::tick;
 use super::*;
 use crate::testing::{click as clicked, fixture};
@@ -273,27 +273,24 @@ fn swd(dir: &Path) -> PathBuf {
     path
 }
 
-/// The decoder `named` added in the dialog as it offers it, and in the document.
+/// The decoder that `+ Row` offers as `named` added, and in the document.
 pub(super) fn add_decoder(app: &mut App, ctx: &Context, named: &str) {
-    let before = capture(app).decoders().0.len();
-    from_menu(app, ctx, "+ Row", "Decoder…");
+    let before = capture(app).decoders().len();
+    press(app, ctx, "+ Row");
+    quiet(app, ctx);
+    // The channels named for a decoder stand after its name.
+    let typed = egui::Event::Text(named.split(", ").next().unwrap().into());
+    frame(app, ctx, vec![typed], false, None).drop_without_applying_deltas();
     let t = std::time::Instant::now();
     while !quiet(app, ctx).iter().any(|(l, _)| l == named) {
-        assert!(t.elapsed() < crate::testing::HANGS, "the dialog");
+        assert!(t.elapsed() < crate::testing::HANGS, "{named} in the list");
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     press(app, ctx, named);
-    // The dialog's Save, beside its Cancel: the toolbar has a Save too while a decoder isn't saved.
-    let nodes = quiet(app, ctx);
-    let at = |label| {
-        (nodes.iter())
-            .filter(move |(l, _)| l == label)
-            .map(|(_, r)| r.center())
-    };
-    let cancel = at("Cancel").next().expect("the dialog's Cancel");
-    let save = at("Save").find(|save| (save.y - cancel.y).abs() < 1.0);
-    click(app, ctx, save.expect("the dialog's Save"));
-    assert_eq!(capture(app).decoders().0.len(), before + 1);
+    press(app, ctx, "Put it on");
+    until(app, ctx, "the decoder", |app| {
+        (app.tab.capture.as_ref()).is_some_and(|c| c.decoders().len() == before + 1)
+    });
     unsaved(app, ctx);
 }
 
@@ -312,9 +309,9 @@ fn asks(app: &mut App, ctx: &Context) -> bool {
     stays
 }
 
-/// A decoder added and not saved is kept without asking, as the window closes and as another opens,
-/// with the tab that was open. The recording opens with it, not saved still, and Save puts it in
-/// the recording, which then opens so by itself.
+/// A decoder added and not saved is kept without asking, as the window closes and as another opens.
+/// The recording opens with it, not saved still, and Save puts it in the recording, which then opens
+/// so by itself.
 #[test]
 fn a_decoder_added_is_kept_without_asking() {
     let ctx = desktop_context();
@@ -323,20 +320,15 @@ fn a_decoder_added_is_kept_without_asking() {
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
     add_decoder(&mut app, &ctx, "SWD, SWCLK SWDIO");
     press(&mut app, &ctx, "SWD's rows");
-    press(&mut app, &ctx, "Recording");
     assert!(!asks(&mut app, &ctx));
     drop(app);
 
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
-    assert_eq!(
-        capture(&mut app).decoders(),
-        (names(&["swd"]), Some(Tab::Recording))
-    );
+    assert_eq!(capture(&mut app).decoders(), names(&["swd"]));
     let (_, state, ..) = capture(&mut app).decoding().unwrap();
     assert_eq!(state.opened(), names(&["swd"]));
     unsaved(&mut app, &ctx);
-    let changed = Some("Changes not saved: Save puts them in the recording");
-    assert_eq!(capture(&mut app).save_state().as_deref(), changed);
+    assert!(quiet(&mut app, &ctx).iter().any(|(l, _)| l == "Save"));
     // One added as another opens in its place, as one of a set's list does, is kept too.
     let other = fixture("energy.tickwave");
     let at = OpenAt::default();
@@ -349,7 +341,7 @@ fn a_decoder_added_is_kept_without_asking() {
     drop(app);
 
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
-    assert_eq!(capture(&mut app).decoders().0, names(&["swd", "clock"]));
+    assert_eq!(capture(&mut app).decoders(), names(&["swd", "clock"]));
     unsaved(&mut app, &ctx);
     capture(&mut app).set_window(500..900);
     press(&mut app, &ctx, "Save");
@@ -361,7 +353,7 @@ fn a_decoder_added_is_kept_without_asking() {
     assert!(!file(dir.path()).contains("decoders"));
     assert!(!file(dir.path()).contains("view"), "{}", file(dir.path()));
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
-    assert_eq!(capture(&mut app).decoders().0, names(&["swd", "clock"]));
+    assert_eq!(capture(&mut app).decoders(), names(&["swd", "clock"]));
     assert_eq!(capture(&mut app).window(), Some(500..900));
     assert!(!capture(&mut app).editing_changed());
 }
@@ -383,7 +375,7 @@ fn opened_as_it_was_saved_it_has_what_isnt() {
         let mut app = keeping(dir.path());
         app.shared.settings.open_as_left = as_left;
         let mut app = open_in(app, &ctx, &path, OpenAt::default());
-        assert_eq!(capture(&mut app).decoders().0, names(&["swd"]));
+        assert_eq!(capture(&mut app).decoders(), names(&["swd"]));
         assert_eq!(capture(&mut app).lays().written(), mine);
         assert!(capture(&mut app).lays().unsaved());
         assert_eq!(capture(&mut app).window(), window);
@@ -457,10 +449,10 @@ fn errors_expected_are_kept_for_the_recording() {
     says(&mut app, expected);
 
     let reset = "Reset the view to how it was saved";
-    assert_eq!(from_view(&mut app, &ctx, reset), None);
-    assert_eq!(capture(&mut app).decoders().0, names(&[]));
+    assert_eq!(from_sheet(&mut app, &ctx, reset), None);
+    assert_eq!(capture(&mut app).decoders(), names(&[]));
     let back = "Go back to how I had the view";
-    assert_eq!(from_view(&mut app, &ctx, back), None);
+    assert_eq!(from_sheet(&mut app, &ctx, back), None);
     open_list(&mut app, List::Errors);
     says(&mut app, expected);
     drop(app);
@@ -476,7 +468,7 @@ fn errors_expected_are_kept_for_the_recording() {
     open_list(&mut app, List::Errors);
     says(&mut app, expected);
     // Nothing differs from how it was saved but what is expected, which is kept alone too.
-    assert_eq!(from_view(&mut app, &ctx, reset), None);
+    assert_eq!(from_sheet(&mut app, &ctx, reset), None);
     drop(app);
     let kept = file(dir.path());
     assert!(
@@ -490,8 +482,42 @@ fn errors_expected_are_kept_for_the_recording() {
     assert_eq!(state.expected(), []);
 }
 
+/// A sidecar with SWD on its two wires.
+fn hand() -> String {
+    format!(
+        "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{SWD}\"\n\n[[decode]]\nid = \"swd\"\n\
+         decoder = \"swd\"\nversion = 1\ninputs = {{ SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }}\n"
+    )
+}
+
+/// With the decoders as the recording has them, the sheet says so in place of putting them back; with
+/// no decoders, it has nothing of them.
+#[test]
+fn the_recordings_settings_are_off_where_the_decoders_are_as_it_has_them() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let path = swd(dir.path());
+    let offered = |app: &mut App| {
+        let nodes = dropped(app, &ctx, SIZE);
+        let mut entry = nodes
+            .into_iter()
+            .filter(|n| n.label == "Use the recording's settings");
+        entry.next().map(|n| (n.off, n.says))
+    };
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    assert_eq!(offered(&mut app), None);
+    std::fs::write(dir.path().join("swd.annotations.toml"), hand()).unwrap();
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    until(&mut app, &ctx, "the decoder", |app| {
+        let capture = app.tab.capture.as_ref().unwrap();
+        capture.decoder_settings().is_some()
+    });
+    let alike = "The decoders are as the recording has them";
+    assert_eq!(offered(&mut app), Some((true, alike.to_owned())));
+}
+
 /// A decoder the reader changed, kept without a Save: the recording opens with it, its form shows the
-/// recording's own setting beside it, and the Decoders menu puts the recording's back.
+/// recording's own setting beside it, and the recording's sheet puts the recording's back.
 #[test]
 fn a_decoder_kept_is_marked_against_the_recordings() {
     let ctx = desktop_context();
@@ -503,11 +529,7 @@ fn a_decoder_kept_is_marked_against_the_recordings() {
                 "inputs": {{"SWCLK": "SWCLK", "SWDIO": "SWDIO"}}, "settings": {{{settings}}}}}"#
         )
     };
-    let hand = format!(
-        "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{SWD}\"\n\n[[decode]]\nid = \"swd\"\n\
-         decoder = \"swd\"\nversion = 1\ninputs = {{ SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }}\n"
-    );
-    std::fs::write(dir.path().join("swd.annotations.toml"), hand).unwrap();
+    std::fs::write(dir.path().join("swd.annotations.toml"), hand()).unwrap();
     let left = format!(
         r#"{{"version": 1, "recordings": [{{"id": "{SWD}", "cursors": [null, null],
             "decoders": {{"saved": [{}], "mine": [{}]}}}}]}}"#,
@@ -527,12 +549,13 @@ fn a_decoder_kept_is_marked_against_the_recordings() {
     shows(&mut app, "SWD");
     press(&mut app, &ctx, "SWD");
     shows(&mut app, "recording's: 1");
-    press(&mut app, &ctx, "Cancel");
-    press(&mut app, &ctx, "+ Row");
-    press(&mut app, &ctx, "Use the recording's settings");
+    press(&mut app, &ctx, "SWD");
+    in_sheet(&mut app, &ctx, "Use the recording's settings");
     until(&mut app, &ctx, "the recording's", |app| {
         !app.tab.capture.as_ref().unwrap().editing_changed()
     });
+    in_sheet(&mut app, &ctx, "Use my settings");
+    unsaved(&mut app, &ctx);
 }
 
 /// A note is asked about as ever, with a decoder added beside it, and the decoder is kept whatever
@@ -552,7 +575,7 @@ fn a_note_is_asked_about_and_the_decoder_beside_it_kept() {
     assert!(asks(&mut app, &ctx));
     drop(app);
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
-    assert_eq!(capture(&mut app).decoders().0, names(&["swd"]));
+    assert_eq!(capture(&mut app).decoders(), names(&["swd"]));
     unsaved(&mut app, &ctx);
     assert_eq!(capture(&mut app).document().unwrap().notes(), 0);
     // One added while another opens in its place is asked about when that has opened, though the decoder wasn't
@@ -588,12 +611,12 @@ fn a_decoder_goes_with_the_one_it_reads() {
     let copy = dir.path().join("copy.tickwave");
     std::fs::copy(&path, &copy).unwrap();
     let mut app = opened(&ctx, dir.path(), &copy, OpenAt::default());
-    assert_eq!(capture(&mut app).decoders().0, names(&["wire", "adiv5"]));
+    assert_eq!(capture(&mut app).decoders(), names(&["wire", "adiv5"]));
     drop(app);
     std::fs::write(dir.path().join(LEFT_OFF), left).unwrap();
     std::fs::write(&sidecar, head).unwrap();
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
-    assert_eq!(capture(&mut app).decoders().0, names(&[]));
+    assert_eq!(capture(&mut app).decoders(), names(&[]));
 }
 
 /// Decoders that can't be kept are asked about as they were: with nowhere to keep them, in a file
@@ -659,36 +682,27 @@ fn views_that_cannot_be_kept_are_asked_about() {
     assert!(asks(&mut app, &ctx), "cleared");
 }
 
-/// What `entry` in the View menu says where it's off; none where it's on, and is then pressed.
-fn from_view(app: &mut App, ctx: &Context, entry: &str) -> Option<String> {
-    let nodes = after(app, ctx, WIDE, vec![vec![]; 10]);
-    let nodes = after(app, ctx, WIDE, clicked(find(&nodes, "View").rect.center()));
+/// What `entry` in the recording's sheet says where it's off; none where it's on, and is then pressed.
+fn from_sheet(app: &mut App, ctx: &Context, entry: &str) -> Option<String> {
+    press_name(app, ctx);
+    let nodes = after(app, ctx, SIZE, vec![]);
     let at = find(&nodes, entry);
-    let (off, place) = (at.off, at.rect.center());
-    if !off {
-        after(app, ctx, WIDE, clicked(place));
-        return None;
+    if at.off {
+        let says = at.says.clone();
+        press_name(app, ctx);
+        return Some(says);
     }
-    let mut over = vec![vec![]; 10];
-    over.push(vec![egui::Event::PointerMoved(place)]);
-    let nodes = after(app, ctx, WIDE, over);
-    let says = (nodes.iter()).find(|n| n.value.starts_with("Nothing") || n.value.contains("first"));
-    let says = says.map(|n| n.value.clone());
-    let away = egui::pos2(WIDE.x - 5.0, WIDE.y - 5.0);
-    after(app, ctx, WIDE, clicked(away));
-    Some(says.unwrap_or_default())
+    let place = at.rect.center();
+    after(app, ctx, SIZE, clicked(place));
+    None
 }
 
-/// Reset the view to how it was saved puts the stretch, the channels and the decoders back, with the notes, the
-/// cursors and the panel where they are, and nothing is unsaved then; pressed again, as I had it. It
+/// Reset the view to how it was saved puts the stretch, the channels and the decoders back, with the
+/// notes and the cursors where they are, and nothing is unsaved then; pressed again, as I had it. It
 /// says why it's off where nothing differs, and on a capture.
 #[test]
 fn as_it_was_saved_goes_back_and_again() {
     let ctx = desktop_context();
-    ctx.global_style_mut(|s| {
-        s.interaction.tooltip_delay = 0.0;
-        s.interaction.show_tooltips_only_when_still = false;
-    });
     let dir = tempfile::tempdir().unwrap();
     let path = swd(dir.path());
     let sidecar = dir.path().join("swd.annotations.toml");
@@ -700,39 +714,37 @@ fn as_it_was_saved_goes_back_and_again() {
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
     let nothing = Some("Nothing differs from how it was saved".to_owned());
     assert_eq!(
-        from_view(&mut app, &ctx, "Reset the view to how it was saved"),
+        from_sheet(&mut app, &ctx, "Reset the view to how it was saved"),
         nothing
     );
 
     add_decoder(&mut app, &ctx, "Clock");
     tick(&mut app, &ctx, &["SWCLK"]);
-    press(&mut app, &ctx, "Recording");
     let shown = capture(&mut app);
     shown.set_window(2_000..5_000);
     let row = shown.rows()[0];
     shown.rows_mut().0.insert(row, 80.0);
     let mine = view(&mut app);
     assert_eq!(
-        from_view(&mut app, &ctx, "Reset the view to how it was saved"),
+        from_sheet(&mut app, &ctx, "Reset the view to how it was saved"),
         None
     );
     assert_eq!(view(&mut app), (names(&["SWDIO"]), Some(1_000..9_000)));
     let shown = capture(&mut app);
     assert!(shown.rows_mut().0.is_empty());
-    // The panel is as the reader has it.
-    assert_eq!(shown.decoders(), (names(&[]), Some(Tab::Recording)));
+    assert_eq!(shown.decoders(), names(&[]));
     until(&mut app, &ctx, "the text as saved", |app| {
         !app.tab.capture.as_ref().unwrap().editing_changed()
     });
 
     assert_eq!(
-        from_view(&mut app, &ctx, "Go back to how I had the view"),
+        from_sheet(&mut app, &ctx, "Go back to how I had the view"),
         None
     );
     assert_eq!(view(&mut app), mine);
     let shown = capture(&mut app);
     assert_eq!(shown.rows_mut().0.get(&row), Some(&80.0));
-    assert_eq!(shown.decoders(), (names(&["clock"]), Some(Tab::Recording)));
+    assert_eq!(shown.decoders(), names(&["clock"]));
     unsaved(&mut app, &ctx);
     add_a_note(&mut app, &ctx);
     until(&mut app, &ctx, "the note", |app| {
@@ -740,7 +752,7 @@ fn as_it_was_saved_goes_back_and_again() {
     });
     let placed = capture(&mut app).placed();
     assert_eq!(
-        from_view(&mut app, &ctx, "Reset the view to how it was saved"),
+        from_sheet(&mut app, &ctx, "Reset the view to how it was saved"),
         None
     );
     until(&mut app, &ctx, "the decoder gone", |app| {
@@ -755,14 +767,14 @@ fn as_it_was_saved_goes_back_and_again() {
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
     assert_eq!(view(&mut app), (names(&["SWDIO"]), Some(1_000..9_000)));
     assert_eq!(
-        from_view(&mut app, &ctx, "Reset the view to how it was saved"),
+        from_sheet(&mut app, &ctx, "Reset the view to how it was saved"),
         nothing
     );
 
     // Saved as it is, there is nothing to go back to.
     capture(&mut app).set_window(3_000..4_000);
     assert_eq!(
-        from_view(&mut app, &ctx, "Reset the view to how it was saved"),
+        from_sheet(&mut app, &ctx, "Reset the view to how it was saved"),
         None
     );
     add_decoder(&mut app, &ctx, "SWD, SWCLK SWDIO");
@@ -771,7 +783,7 @@ fn as_it_was_saved_goes_back_and_again() {
         !app.tab.capture.as_ref().unwrap().editing_changed()
     });
     assert_eq!(
-        from_view(&mut app, &ctx, "Reset the view to how it was saved"),
+        from_sheet(&mut app, &ctx, "Reset the view to how it was saved"),
         nothing
     );
 
@@ -780,7 +792,7 @@ fn as_it_was_saved_goes_back_and_again() {
     super::converting::settled(&mut app, &ctx, "the conversion");
     let first = Some("Save it as a recording first".to_owned());
     assert_eq!(
-        from_view(&mut app, &ctx, "Reset the view to how it was saved"),
+        from_sheet(&mut app, &ctx, "Reset the view to how it was saved"),
         first
     );
 }
@@ -824,10 +836,10 @@ fn persistence_views_are_as_they_were_left() {
     assert!(capture(&mut app).lays().unsaved());
     assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), hand);
     let reset = "Reset the view to how it was saved";
-    assert_eq!(from_view(&mut app, &ctx, reset), None);
+    assert_eq!(from_sheet(&mut app, &ctx, reset), None);
     assert_eq!(capture(&mut app).lays().written(), filed);
     let back = "Go back to how I had the view";
-    assert_eq!(from_view(&mut app, &ctx, back), None);
+    assert_eq!(from_sheet(&mut app, &ctx, back), None);
     assert_eq!(capture(&mut app).lays().written(), mine);
 }
 
@@ -875,15 +887,8 @@ fn clearing_the_list_forgets_where_the_reader_left_off() {
     app.tab.keep_left(&mut app.shared);
     assert!(file(dir.path()).contains("2000"));
 
+    app.tabs_do(&ctx, crate::tabs::Do::New);
     let nodes = after(&mut app, &ctx, WIDE, vec![]);
-    let nodes = after(
-        &mut app,
-        &ctx,
-        WIDE,
-        clicked(find(&nodes, "File").rect.center()),
-    );
-    let recent = find(&nodes, "Open recent").rect.center();
-    let nodes = after(&mut app, &ctx, WIDE, clicked(recent));
     let clear = find(&nodes, "Clear the list").rect.center();
     // egui shows no hover text within 0.1 s of a press.
     let mut over = vec![vec![]; 10];
@@ -893,6 +898,7 @@ fn clearing_the_list_forgets_where_the_reader_left_off() {
     assert!(nodes.iter().any(|n| n.value == says), "its hover text");
     after(&mut app, &ctx, WIDE, clicked(clear));
     assert!(!file(dir.path()).contains("2000"), "{}", file(dir.path()));
+    app.tabs_do(&ctx, crate::tabs::Do::Show(0));
     capture(&mut app).set_window(6_000..7_000);
     drop(app);
     assert!(!file(dir.path()).contains("6000"), "{}", file(dir.path()));

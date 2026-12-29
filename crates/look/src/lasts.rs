@@ -2,8 +2,9 @@
 //! scale, in which cells of a grid, and which pulses are unlike the rest.
 //!
 //! [`Lasts::of`] goes over the whole recording once, so a pulse is as odd in one window as in another.
-//! [`Lasts::dots`] fills a grid for one window. One pulse shows in it as well as a million in one cell,
-//! and neither the memory nor the drawing grows with the window.
+//! [`Lasts::dots`] fills a [`Grid`] for one window. One pulse shows in it as well as a million in one
+//! cell, and neither the memory nor the drawing grows with the window. A reader that has a part of the
+//! recording at a time goes over it with [`Counted`], and has a window's grid from [`Lasts::fill`].
 
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
@@ -57,6 +58,25 @@ pub struct Scale {
     hi: f64,
 }
 
+/// The pulses of a recording by how long they last, counted a part of it at a time.
+#[derive(Clone, Debug)]
+pub struct Counted {
+    channel: usize,
+    /// Of low pulses, and of high.
+    levels: [Lengths; 2],
+}
+
+/// Which cell a pulse is in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Grid {
+    pub window: Range<i64>,
+    /// How many cells wide the window is, its last one cut where that is no whole number, and how many
+    /// high.
+    pub across: f64,
+    pub down: usize,
+    pub scale: Scale,
+}
+
 /// A window's pulses in the cells of a grid, line by line from the longest down.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dots {
@@ -82,6 +102,65 @@ impl Dots {
     pub const HIGH: u8 = 2;
     /// A pulse unlike the rest, high or low.
     pub const ODD: u8 = 4;
+}
+
+impl Grid {
+    fn columns(&self) -> usize {
+        (self.across.ceil() as usize).max(1)
+    }
+
+    /// Its cells before any pulse is in them.
+    pub fn empty(&self) -> Dots {
+        Dots {
+            across: self.columns(),
+            cells: vec![0; self.columns() * self.down],
+            odd: Vec::new(),
+        }
+    }
+}
+
+impl Counted {
+    /// None yet, of digital channel `channel`.
+    pub fn new(channel: usize) -> Self {
+        let levels = <[Lengths; 2]>::default();
+        Self { channel, levels }
+    }
+
+    /// Counts those that begin in `part` too, all of them, or none where it can't read them.
+    pub fn add(
+        &mut self,
+        rec: &Recording,
+        part: &Range<i64>,
+        cancel: &AtomicBool,
+    ) -> Result<(), Error> {
+        let mut levels = <[Lengths; 2]>::default();
+        pulses(rec, self.channel, part, cancel, |p| {
+            levels[usize::from(p.level)].add(ticks(p), p.from.axis);
+        })?;
+        for (all, more) in self.levels.iter_mut().zip(&levels) {
+            all.merge(more);
+        }
+        Ok(())
+    }
+
+    /// What they come to, once all of `rec` is counted.
+    pub fn lasts(&self, rec: &Recording) -> Result<Lasts, Error> {
+        let mut both = self.levels[0].clone();
+        both.merge(&self.levels[1]);
+        let all = both.classes();
+        let unit = unit::find(&both, &all);
+        let pause = stretches::pause_of(&all).map(|pause| pause.shortest());
+        let odd = (self.levels.each_ref()).map(|level| odd_among(&level.classes(), unit, pause));
+        let (own, timebase) = (rec.mapping(self.channel)?.m(), rec.timebase());
+        let ticks = own.num() as f64 / own.den() as f64;
+        Ok(Lasts {
+            channel: self.channel,
+            tick: ticks * timebase.den() as f64 / timebase.num() as f64,
+            ends: all.first().zip(all.last()).map(|(a, b)| (a.least, b.most)),
+            unit,
+            odd,
+        })
+    }
 }
 
 /// Two edges may share a tick: a pulse shorter than one is drawn as long as one.
@@ -117,25 +196,9 @@ fn apart(classes: &[Class], few: u64) -> Vec<&Class> {
 impl Lasts {
     /// Of digital channel `channel`, over all of `rec`.
     pub fn of(rec: &Recording, channel: usize, cancel: &AtomicBool) -> Result<Self, Error> {
-        let mut levels = [Lengths::default(), Lengths::default()];
-        pulses(rec, channel, &(0..rec.length()), cancel, |p| {
-            levels[usize::from(p.level)].add(ticks(p), p.from.axis);
-        })?;
-        let mut both = levels[0].clone();
-        both.merge(&levels[1]);
-        let all = both.classes();
-        let unit = unit::find(&both, &all);
-        let pause = stretches::pause_of(&all).map(|pause| pause.shortest());
-        let odd = levels.map(|level| odd_among(&level.classes(), unit, pause));
-        let (own, timebase) = (rec.mapping(channel)?.m(), rec.timebase());
-        let ticks = own.num() as f64 / own.den() as f64;
-        Ok(Self {
-            channel,
-            tick: ticks * timebase.den() as f64 / timebase.num() as f64,
-            ends: all.first().zip(all.last()).map(|(a, b)| (a.least, b.most)),
-            unit,
-            odd,
-        })
+        let mut counted = Counted::new(channel);
+        counted.add(rec, &(0..rec.length()), cancel)?;
+        counted.lasts(rec)
     }
 
     /// Whether a pulse is unlike the channel's others by how long it lasts: no whole number of the
@@ -175,29 +238,32 @@ impl Lasts {
         Scale::over(power(shortest), power(longest))
     }
 
-    /// The pulses that begin in `window`, in a grid `down` cells high that the window is `across`
-    /// cells wide in, its last one cut where that is no whole number.
-    pub fn dots(
+    /// The pulses that begin in the window of `grid`, in its cells.
+    pub fn dots(&self, rec: &Recording, grid: &Grid, cancel: &AtomicBool) -> Result<Dots, Error> {
+        let mut dots = grid.empty();
+        self.fill(rec, grid, &grid.window, &mut dots, cancel)?;
+        Ok(dots)
+    }
+
+    /// Puts the pulses that begin in `part` of the window of `grid` into `dots`, its cells, the parts from
+    /// the first on. One that can't be read can be filled again.
+    pub fn fill(
         &self,
         rec: &Recording,
-        window: &Range<i64>,
-        (across, down): (f64, usize),
-        scale: &Scale,
+        grid: &Grid,
+        part: &Range<i64>,
+        dots: &mut Dots,
         cancel: &AtomicBool,
-    ) -> Result<Dots, Error> {
-        let columns = (across.ceil() as usize).max(1);
-        let mut dots = Dots {
-            across: columns,
-            cells: vec![0; columns * down],
-            odd: Vec::new(),
-        };
-        let each = across / (window.end - window.start).max(1) as f64;
-        pulses(rec, self.channel, window, cancel, |p| {
-            let x = (p.from.axis - window.start) as f64 * each;
-            let y = self.down(p, scale) * (down - 1) as f64;
+    ) -> Result<(), Error> {
+        let Range { start, end } = grid.window;
+        let each = grid.across / (end - start).max(1) as f64;
+        let had = dots.odd.len();
+        let filled = pulses(rec, self.channel, part, cancel, |p| {
+            let x = (p.from.axis - start) as f64 * each;
+            let y = self.down(p, &grid.scale) * (grid.down - 1) as f64;
             // A pulse at the very end of a long window can round to the place after the last cell.
-            let x = (x as usize).min(columns - 1);
-            let cell = &mut dots.cells[y.round() as usize * columns + x];
+            let x = (x as usize).min(dots.across - 1);
+            let cell = &mut dots.cells[y.round() as usize * dots.across + x];
             *cell |= if p.level { Dots::HIGH } else { Dots::LOW };
             if self.is_odd(p) {
                 *cell |= Dots::ODD;
@@ -205,8 +271,11 @@ impl Lasts {
                     dots.odd.push(*p);
                 }
             }
-        })?;
-        Ok(dots)
+        });
+        if filled.is_err() {
+            dots.odd.truncate(had);
+        }
+        filled
     }
 
     /// The pulse among those that begin in `window` whose dot is nearest to `spot`, and `reach` from it

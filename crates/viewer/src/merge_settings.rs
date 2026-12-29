@@ -3,11 +3,13 @@
 //! them; or why it can't be saved. The Open page saves a merge by the same rule
 //! (site/merge-settings.ts), both held to testdata/view/merge-settings.json.
 
+use escapement_tickwave_egui::two_clocks::Lie;
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_import::merge;
 
 use crate::capture_words::setting_time;
+use crate::merge::stretch_setting;
 
 /// A recording being merged.
 pub struct MergingInput<'a> {
@@ -20,6 +22,8 @@ pub struct MergingInput<'a> {
     pub q: Ratio,
     /// How far the view moves it, in merged ticks.
     pub align: i64,
+    /// How many times as long the view has its ticks, 1 where its clock runs as the others do.
+    pub stretch: Ratio,
 }
 
 /// A channel's row of the merge's list.
@@ -44,11 +48,12 @@ pub struct MergingRow<'a> {
     pub keep: Option<(i64, i64)>,
 }
 
-/// A recording's settings from the list: its move as a time, None where it doesn't move, and its
-/// channels taken, `[name in it, name in the merge]`, in the list's order.
+/// A recording's settings from the list: its move as a time and its stretch as a ratio, None where it
+/// has none, and its channels taken, `[name in it, name in the merge]`, in the list's order.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ChosenInput {
     pub align: Option<String>,
+    pub stretch: Option<String>,
     pub channels: Vec<(String, String)>,
 }
 
@@ -72,6 +77,7 @@ impl MergeChoice {
             inputs: (self.inputs.into_iter())
                 .map(|i| merge::InputSettings {
                     align: i.align,
+                    stretch: i.stretch,
                     channels: (i.channels.into_iter())
                         .map(|(own, to)| (own, Some(to)))
                         .collect(),
@@ -90,23 +96,24 @@ impl MergeChoice {
 
 /// `n / d` to the nearest whole number, a half going up, as JavaScript's `Math.round` takes it,
 /// held within an `i64`.
-fn round(n: i128, d: u64) -> i64 {
-    let d = i128::from(d);
-    let r = (2 * n + d).div_euclid(2 * d);
+fn round(n: i128, d: i128) -> i64 {
+    let r = n.saturating_mul(2).saturating_add(d).div_euclid(2 * d);
     r.clamp(i64::MIN.into(), i64::MAX.into()) as i64
 }
 
 /// `ticks` of something whose one tick spans `per` merged ticks, from a count of merged ticks.
 fn back(merged: i64, per: Ratio) -> i64 {
-    round(i128::from(merged) * i128::from(per.den()), per.num())
+    round(i128::from(merged) * i128::from(per.den()), per.num().into())
 }
 
 /// Where Save lands the ends of a merged channel's kept span: on its source's ticks, by way of its
 /// recording's.
 #[derive(Clone, Copy, Debug)]
 pub struct Landing {
-    /// The merged ticks one tick of its recording spans (`MergingInput::q`).
+    /// The merged ticks one tick of its recording spans (`MergingInput::q`), and where they lie as the
+    /// view reads them, which has the recording stretched.
     pub q: Ratio,
+    pub read: Lie,
     /// Where its source's ticks lie in its recording, and in the merge as the view reads it.
     pub own: Mapping,
     pub merged: Mapping,
@@ -118,7 +125,7 @@ impl Landing {
     /// ticks at or past that.
     pub fn at(&self, t: i64) -> i64 {
         self.merged
-            .axis_saturating(self.own.first_at(back(t, self.q)))
+            .axis_saturating(self.own.first_at(back(self.read.tick(t), self.q)))
     }
 }
 
@@ -149,7 +156,11 @@ pub fn merge_settings(
         match r.source {
             _ if r.offset == 0 => {}
             Some((own, step)) => {
-                offsets.push((to.to_owned(), setting_time(back(r.offset, step), own)))
+                let stretch = inputs.get(r.input).map_or(Ratio::ONE, |i| i.stretch);
+                let ticks = (i128::from(r.offset) * i128::from(step.den()))
+                    .saturating_mul(stretch.den().into());
+                let ticks = round(ticks, i128::from(step.num()) * i128::from(stretch.num()));
+                offsets.push((to.to_owned(), setting_time(ticks, own)))
             }
             None => offsets.push((to.to_owned(), setting_time(r.offset, timebase))),
         }
@@ -174,6 +185,7 @@ pub fn merge_settings(
         inputs: (inputs.iter().zip(channels))
             .map(|(i, channels)| ChosenInput {
                 align: (i.align != 0).then(|| setting_time(i.align, timebase)),
+                stretch: stretch_setting(i.stretch),
                 channels,
             })
             .collect(),
@@ -219,6 +231,7 @@ mod tests {
                 timebase: ratio(&i["timebase"]),
                 q: ratio(&i["q"]),
                 align: i["align"].as_i64().unwrap(),
+                stretch: i.get("stretch").map_or(Ratio::ONE, ratio),
             })
             .collect();
         let rows: Vec<MergingRow> = (a["rows"].as_array().unwrap().iter())
@@ -254,7 +267,7 @@ mod tests {
             let got = match chosen(&row["args"]) {
                 Ok(c) => json!({
                     "inputs": (c.inputs.iter())
-                        .map(|i| json!({"align": i.align, "channels": i.channels}))
+                        .map(|i| json!({"align": i.align, "stretch": i.stretch, "channels": i.channels}))
                         .collect::<Vec<_>>(),
                     "units": c.units,
                     "offsets": c.offsets,
@@ -266,7 +279,7 @@ mod tests {
                 failures.push(format!("{group} [{i}]: {got}"));
             }
         }
-        assert!(rows.len() >= 23, "{} rows", rows.len());
+        assert!(rows.len() >= 25, "{} rows", rows.len());
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 

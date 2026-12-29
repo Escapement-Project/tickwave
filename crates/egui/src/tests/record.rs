@@ -320,7 +320,7 @@ pub(super) fn view_through(
                 let shown = Graph::shown(&r);
                 v.plot = shown.as_ref().map(|s| s.layout.traced());
                 v.clicked_note = shown.and_then(|s| s.clicked_note);
-                super::host_menu(ui, &v.decode, &mut v.decoded);
+                super::host_add(ui, &mut v.decoded);
             },
             View {
                 viewer,
@@ -559,7 +559,7 @@ fn a_view_draws_from_the_record_what_it_draws_from_the_pass() {
             "case {k} ({window:?}): what the record draws is what the pass draws: {}",
             differ(&x, &y)
         );
-        // Each analysis's dialog: what it decoded, but for what it takes from the record.
+        // Each analysis's form: what it decoded, but for what it takes from the record.
         let status = |h: &Harness<'_, View>| -> Vec<String> {
             (super::texts_of(&h.output().shapes).into_iter())
                 .filter(|t| !t.starts_with("From the ") && !t.starts_with("Its counts from the "))
@@ -574,10 +574,9 @@ fn a_view_draws_from_the_record_what_it_draws_from_the_pass() {
                 super::open_form(h, label);
                 h.run_steps(3);
             }
-            assert_eq!(status(&a), status(&b), "case {k}: {label}'s dialog");
+            assert_eq!(status(&a), status(&b), "case {k}: {label}'s form");
             for h in [&mut a, &mut b] {
-                h.get_by_label("Cancel").click();
-                h.run_steps(2);
+                super::shut_sheet(h);
             }
         }
     }
@@ -1163,11 +1162,11 @@ fn said(d: &Decode) -> Vec<String> {
     (0..r.lanes.len()).map(|k| r.recorded(k)).collect()
 }
 
-/// An analysis's dialog's record line wraps where the screen is too narrow for it, rather than lose
+/// An analysis's form's record line wraps where the screen is too narrow for it, rather than lose
 /// its end: MEM-AP's, under SWD and ADIv5, from the pass, on a recording with no record, takes two
 /// lines of a phone's width.
 #[test]
-fn the_record_line_wraps_in_a_narrow_dialog() {
+fn the_record_line_wraps_in_a_narrow_form() {
     use egui_kittest::kittest::Queryable;
     let swd = fixture("identify-swd.tickwave");
     let recipe = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
@@ -1183,8 +1182,9 @@ fn the_record_line_wraps_in_a_narrow_dialog() {
         320.0,
     );
     h.run_steps(8);
-    // In MEM-AP's dialog, against the line on what its pass has decoded.
+    // In MEM-AP's form, against the line on what its pass has decoded.
     super::open_form(&mut h, "MEM-AP");
+    super::more(&mut h);
     let said = "From the pass, as the recording has no decode record.";
     let line = h.get_by_label(said).rect().height();
     let one = h
@@ -1196,7 +1196,7 @@ fn the_record_line_wraps_in_a_narrow_dialog() {
     assert!(line > 1.5 * one, "{line} against a line's {one}");
 }
 
-/// A setting changed in the decoder dialog leaves its chain's part of the record stale: that chain
+/// A setting changed in its form leaves its chain's part of the record stale: that chain
 /// decodes from its start with its forward pass, its window provisional until the pass is past
 /// it, while the other chain keeps the record, held. Changed back, the chain takes the record
 /// again and is held at its start.
@@ -1219,7 +1219,7 @@ fn a_setting_changed_falls_back_for_its_chain_alone_and_changed_back_takes_the_r
         ["From the recording's decode record."; 3]
     );
     // The second chain's turnaround, 1 to 2.
-    super::set_in_form(&mut h, "SWD again", &[("Turnaround cycles", "2")]);
+    super::set_in_form(&mut h, "SWD again", ("Turnaround cycles", "2"));
     let l = lanes(&h.state().decode);
     assert!(
         l[0].0 && l[1].0 && l[0].2 == Tick::MIN,
@@ -1249,7 +1249,7 @@ fn a_setting_changed_falls_back_for_its_chain_alone_and_changed_back_takes_the_r
         ["From the pass, as the decode record was made for other settings."]
     );
     // Back to 1: the record is current for the chain again.
-    super::set_in_form(&mut h, "SWD again", &[("Turnaround cycles", "1")]);
+    super::set_in_form(&mut h, "SWD again", ("Turnaround cycles", "1"));
     let l = lanes(&h.state().decode);
     assert!(all(&l), "the second chain held at its start again: {l:?}");
     assert!(
@@ -1288,7 +1288,7 @@ fn a_setting_changed_falls_back_for_its_chain_alone_and_changed_back_takes_the_r
 }
 
 /// A record whose stamps differ from what the recipe binds decodes as without one, as a file
-/// with none does, and each analysis's dialog says which.
+/// with none does, and each analysis's form says which.
 #[test]
 fn a_stale_or_missing_record_decodes_as_without_one() {
     let swd = fixture("identify-swd.tickwave");
@@ -1387,7 +1387,7 @@ fn a_broken_record_leaves_its_part_and_the_rest_stands() {
     let c = r.chains[0].drawn.as_ref().expect("a window derived");
     assert!(c.provisional, "ahead of the pass, from the window's start");
     // Bound again with the settings it has, and the record read again, as a setting changed
-    // and changed back in the decoder dialog leave it: its chain takes none of them still.
+    // and changed back in a form leave it: its chain takes none of them still.
     r.rebind(0, &[]).unwrap();
     r.reread(&Recipe::parse(SWD).unwrap(), &[0]);
     assert!(!r.held(0));
@@ -1427,8 +1427,8 @@ inputs = { clocks = { analysis = "cjtag" } }
 settings = { chain = [4] }
 "#;
 
-/// A cJTAG setting that changes only who drives, changed through the decoder dialog: the chain
-/// keeps the record's checkpoints and the dialog says so, and once settled the view draws what a
+/// A cJTAG setting that changes only who drives, changed in its form: the chain
+/// keeps the record's checkpoints and the form says so, and once settled the view draws what a
 /// view of the recording without a record draws under that setting, which isn't what it drew
 /// before.
 #[test]
@@ -1461,7 +1461,7 @@ fn an_output_only_setting_changed_keeps_the_records_checkpoints() {
             _ => panic!("not one change of settings"),
         }
     };
-    a.state_mut().decoded.dialog.change = Some(change);
+    a.state_mut().decoded.decoders.change = Some(change);
     stepped(&mut a, "decoded after the change", settled);
     let s = said(&a.state().decode);
     assert!(
@@ -1558,7 +1558,7 @@ fn a_chain_of_summaries_alone_draws_its_pass_without_a_record() {
     }
 }
 
-/// A decoder added from the decoder dialog to a chain the record gives whole, which the record
+/// A decoder added from its form to a chain the record gives whole, which the record
 /// lacks, has the chain decode from its start, the analyses there before keeping their overview;
 /// removed again, the recipe binds again and the chain takes the record whole. Zoomed out over a
 /// plot too narrow to draw the transfers apart, so no window is derived and nothing else has the
@@ -1920,7 +1920,7 @@ fn pan_to_drawn() {
 }
 
 /// Pictures of a view of the SWD fixture holding the record of the SWD, ADIv5 and MEM-AP preset,
-/// as the demo's `--decode` opens it: nothing decoded; the preset added from the dialog, the
+/// as the demo's `--decode` opens it: nothing decoded; the preset added from its form, the
 /// record in use; a transfer selected in a window from the record's checkpoint; SWD's turnaround
 /// changed, its chain decoding without the record, the window provisional; and the same with
 /// SWD's sessions, a transfer's label reading its group's count from the record.
@@ -1964,7 +1964,7 @@ fn shots() {
                             .decoded(&v.decode, &mut v.decoded)
                             .shelf(&mut v.shelf),
                     );
-                    super::host_menu(ui, &v.decode, &mut v.decoded);
+                    super::host_add(ui, &mut v.decoded);
                 },
                 View {
                     viewer,
@@ -2008,11 +2008,11 @@ fn shots() {
     h.state_mut().decoded.chosen.selected = Some((0, id));
     h.state_mut().shelf.show_item();
     shoot(&mut h, "3-window-from-the-record.png");
-    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
-    // Its dialog again, which says what the chain takes from the record now.
+    super::set_in_form(&mut h, "SWD", ("Turnaround cycles", "2"));
+    // Its form again, which says what the chain takes from the record now.
     super::open_form(&mut h, "SWD");
     shoot(&mut h, "4-setting-changed-chain-without-the-record.png");
-    h.get_by_label("Cancel").click();
+    super::shut_sheet(&mut h);
     let with = decoded(&swd, SESSIONS, SPACING);
     let mut h = shown(&with, SESSIONS);
     let inside = 380_300_000..380_500_000;

@@ -40,7 +40,7 @@ fn set_up(to: &Path) {
         },
     );
     super::shaping::tick(&mut app, &ctx, &["SWCLK"]);
-    press(&mut app, &ctx, "Save identify-swd.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
 }
 
@@ -63,7 +63,7 @@ fn the_next_capture_takes_the_last_ones_setup() {
     assert_eq!(view(&mut app).0, ["digital_3_1", "digital_3_2"]);
     let names = capture(&mut app).stage.shaping().unwrap().names();
     let names: Vec<&str> = names.iter().map(|(_, n)| n.as_str()).collect();
-    assert_eq!(names, ["SWDIO", "SWCLK", "digital_3_2"]);
+    assert_eq!(names, ["SWDIO", "SWCLK"], "the third keeps its own");
     run_until(&mut app, &ctx, SIZE, "its decoder in the notes", |app| {
         let doc = app.tab.capture.as_ref().unwrap().document();
         doc.is_some_and(|d| d.idle() && d.carrying().0.contains("[[decode]]"))
@@ -72,7 +72,7 @@ fn the_next_capture_takes_the_last_ones_setup() {
     let recipe = annotations::recipe_text(&decode.recipe().to_tables()).unwrap();
     assert!(recipe.contains("SWCLK = \"digital_3_0\""), "{recipe}");
 
-    press(&mut app, &ctx, "Save identify-swd.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     assert_eq!(view(&mut app).0, ["SWDIO", "digital_3_2"]);
     let hand = &bundled(&mut app)["next.annotations.toml"];
@@ -98,7 +98,7 @@ fn a_setup_gives_units_and_order_and_leaves_out_what_the_reader_did() {
     list.take_as(&turned);
     list.unit_as("analog_0 again", "mA");
     super::shaping::tick(&mut app, &ctx, &["analog_1 again"]);
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     let inside = bundled(&mut app)["last.annotations.toml"].clone();
     let hides_none = inside.split("[view]").next().unwrap();
@@ -113,8 +113,20 @@ fn a_setup_gives_units_and_order_and_leaves_out_what_the_reader_did() {
     let names: Vec<String> = names.into_iter().map(|(_, n)| n).collect();
     let given: Vec<String> = order.iter().map(|c| format!("{c} again")).collect();
     assert_eq!(names, given);
-    order.retain(|c| c != "digital_4_0");
     assert_eq!(view(&mut app).0, order);
+    order.retain(|c| c != "digital_4_0");
+    let taken = |app: &mut App| {
+        let (taken, _) = capture(app).takes().unwrap();
+        let rows = capture(app)
+            .rows()
+            .into_iter()
+            .filter(|c| taken.contains(c));
+        let rows: Vec<usize> = rows.collect();
+        let named =
+            |c: &usize| (capture(app).viewer()).recording(|r| r.channels()[*c].name.clone());
+        rows.iter().map(named).collect::<Vec<_>>()
+    };
+    assert_eq!(taken(&mut app), order);
     let shown = super::shaping::nodes(&mut app, &ctx);
     let unit = shown
         .iter()
@@ -145,22 +157,21 @@ fn a_setup_not_taken_says_why_and_changes_nothing() {
     assert_eq!(view(&mut app), before);
 }
 
-/// File offers a recording's setup while a capture is shaped, not over a recording.
+/// The sheet offers a recording's setup while a capture is shaped, not over a recording.
 #[test]
-fn the_file_menu_offers_a_setup_while_a_capture_is_shaped() {
+fn a_setup_is_offered_while_a_capture_is_shaped() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("out.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
     let offered = |app: &mut App| {
-        press(app, &ctx, "File");
+        press_name(app, &ctx);
         let entry = (super::shaping::nodes(app, &ctx).into_iter())
-            .find(|n| n.label == "Take names and decoders from a recording…")
-            .expect("the entry");
-        press(app, &ctx, "File");
-        !entry.off
+            .find(|n| n.label == "Take names and decoders from a recording…");
+        press_name(app, &ctx);
+        entry.is_some_and(|n| !n.off)
     };
     assert!(offered(&mut app));
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     assert!(!offered(&mut app));
 }

@@ -2,7 +2,7 @@
 // web/scripts/site.ts; "tickwave" is the tickwave.js beside this script. The project's face.js and
 // header.js run the header.
 
-import { bundledSidecar, previewMerge, readSidecar, recordingInfo, registerFile, type ChannelShape, type MergedSource, type RecordingInfo, type TickwaveView } from "tickwave";
+import { bundledSidecar, previewMerge, readSidecar, recordingInfo, registerFile, type ChannelShape, type GroupClock, type MergedSource, type RecordingInfo, type TickwaveView } from "tickwave";
 import { channelsText, parseWindow } from "../web/src/attributes.ts";
 import { CAPTURE, type CaptureOwn, type CaptureView } from "../web/src/elements/capture.ts";
 import type { ViewStands } from "../web/src/elements/corner.ts";
@@ -19,15 +19,17 @@ import { remember } from "./recent.ts";
 import { Start, type OneOf, type Refusal } from "./start.ts";
 import { NO_HAND, RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, taken, type CaptureFiles } from "./files.ts";
 import { linkQuery, stretch, type Linked } from "../web/src/link.ts";
+import { ALIKE, placeOf } from "../web/src/two-clocks.ts";
 import { mergeSettings as mergeChoice, type MergingRow } from "./merge-settings.ts";
 import { Taking, read as ticksIn, type Fields, type Head, type Row, type Taken } from "./taking.ts";
-import type { Analysis } from "../web/src/annotations.ts";
+import type { Analysis, DeclaredPersistence } from "../web/src/annotations.ts";
 import { axisOf, carriedText, carry, opening, type Kept, type Note, type Standing } from "./carry.ts";
 import { takeSetup, type Setup } from "./setup.ts";
 import { converter } from "./converter.ts";
 import type { Bundle } from "./decoded.ts";
 import { operands, renamed } from "./derive.ts";
 import { attachEditor, edited, newSidecar, type Editor, type Sidecar } from "./editor.ts";
+import { carriedLaid } from "./laid.ts";
 import { answerAt, told } from "./viewing.ts";
 import { WorkedOut, alone, captureChoices, recordingChoices } from "./worked-out.ts";
 import { RecordingCorner, problems } from "./corner.ts";
@@ -197,7 +199,13 @@ function openPage(): void {
   let linked: Linked | null = null;
   /** The window the view opened at by itself, which its address needn't name. */
   let stood: { start: number; end: number } | null = null;
-  const address = (): Linked => ({ ...linked!, persistence: here.querySelector("tickwave-view")?.getAttribute("persistence") });
+  /** The persistence views that its sidecar has, by their ids, null until it's read: a link names no
+   * other. */
+  let laid: readonly string[] | null = null;
+  const address = (): Linked => {
+    const shown = here.querySelector("tickwave-view")?.getAttribute("persistence");
+    return { ...linked!, persistence: shown != null && (laid?.includes(shown) ?? true) ? shown : null };
+  };
   const relink = () => {
     if (!linked) return;
     history.replaceState(null, "", `?${linkQuery(address())}${local ? "&local" : ""}`);
@@ -266,18 +274,18 @@ function openPage(): void {
       const title = view.summary?.title;
       if (token === opened && title) corner.title(title);
     });
-    stood = null;
+    stood = laid = null;
     view.addEventListener("tickwave-ready", () => (stood = view.window), { once: true });
     view.addEventListener("tickwave-window", () => corner.follow());
     here.append(view);
     corner.enter(view, info, name);
     view.addEventListener("tickwave-persistences", (e) => {
       if (token !== opened) return;
-      // A table the sidecar doesn't have, or no longer has, leaves the timeline shown, as the view
-      // says, and the link names none.
+      // A table that is nowhere, or no longer, leaves the timeline shown, as the view says, and the
+      // link names none.
       const asked = view.getAttribute("persistence");
-      const listed = (e as CustomEvent<{ persistences: { id: string; label: string }[] }>).detail.persistences;
-      if (asked !== null && !listed.some((t) => t.id === asked)) view.removeAttribute("persistence");
+      laid = (e as CustomEvent<{ persistences: { id: string; label: string }[] }>).detail.persistences.map((t) => t.id);
+      if (asked !== null && !laid.includes(asked) && !editor?.lays(asked)) view.removeAttribute("persistence");
       relink();
     });
     view.addEventListener("tickwave-persistence", relink);
@@ -324,7 +332,7 @@ function openPage(): void {
   /** Whether to go on where `what` puts away annotations or decoders that aren't saved, and with no
    * `what`, for another recording, a capture's settings too. */
   const leaveEdits = (what?: string) => {
-    const lost = editor?.unsaved ? "The annotations have" : reworked ? "The channels have" : what === undefined && unsavedSettings() ? "This capture has" : null;
+    const lost = editor?.unsaved ? `The ${editor.unsaved} have` : reworked ? "The channels have" : what === undefined && unsavedSettings() ? "This capture has" : null;
     return lost === null || confirm(`${lost} changes that aren't saved. ${what ?? "Open another recording"} and lose them?`);
   };
   window.addEventListener("beforeunload", (e) => {
@@ -601,6 +609,7 @@ function openPage(): void {
     named: showNames,
     shaped: shapeRow,
     aligned: alignRow,
+    hold: (name) => shapedView?.hold(name),
     open: (row) => oneChannel.toggle(row),
     remove: removeInput,
     folded: (names) => shapedRows?.fold(names),
@@ -805,9 +814,10 @@ function openPage(): void {
   }
 
   /** The capture converted again with a channel added, shown as it was. */
-  function convertedAgain(made: Conversion): void {
-    const { recipe, window } = shapedView!;
-    const notes = editor && editor.notes().length > 0 ? editor.text : null;
+  async function convertedAgain(made: Conversion): Promise<void> {
+    await editor?.settled();
+    const { recipe, window, persistence } = shapedView!;
+    const notes = editor && editor.notes().length + editor.laid().length > 0 ? editor.text : null;
     const was = captureInfo?.contentId;
     capture = made;
     const token = opened;
@@ -818,6 +828,7 @@ function openPage(): void {
       shapeCapture((view) => {
         view.setWindow(window.start, window.end);
         if (recipe) view.recipe = recipe;
+        view.persistence = persistence;
       });
     });
   }
@@ -998,6 +1009,7 @@ function openPage(): void {
   interface Carrying {
     notes: Note[];
     tables: readonly Analysis[];
+    laid: readonly DeclaredPersistence[];
     expected: Editor["expected"];
     channels: Map<string, Kept>;
     info: RecordingInfo;
@@ -1016,16 +1028,18 @@ function openPage(): void {
     const view = here.querySelector<TickwaveView>("tickwave-view");
     if (!view) return null;
     const { start, end } = view.window;
-    const aligned = view.aligns[view.groups[0]?.name] ?? 0;
+    const first = view.groups[0]?.name;
+    const lie = { align: view.aligns[first] ?? 0, stretch: view.clocks[first]?.stretch ?? ALIKE };
     const from = axisOf(await recordingInfo(view.getAttribute("src")!));
     const window: Standing["window"] = start <= 0 && end >= from.length ? null : [Math.round(start), Math.round(end)];
-    return { window, from: { ...from, origin: from.origin + aligned } };
+    return { window, from: { ...from, origin: placeOf(lie, from.origin) } };
   }
 
   /** What the saved recording carries of what the capture's sidecar holds, as Save starts. */
   function carryingAt(chosen: Settings): Carrying | null {
     const notes = editor?.notes() ?? [];
     const tables = editor?.tables() ?? [];
+    const laid = editor?.laid() ?? [];
     const text = editor?.text ?? null;
     // Not read yet, as just after Shape again: the notes kept from the last Save stay.
     if (text !== null) captureNotes = editor?.holds ? new File([text], `${stem}.annotations.toml`) : null;
@@ -1046,7 +1060,7 @@ function openPage(): void {
       const on = channels.get(stored(key));
       if (on) channels.set(key, { ...on, name: taking.nameOf(key) });
     }
-    return { notes, tables, expected: editor.expected, channels, info };
+    return { notes, tables, laid, expected: editor.expected, channels, info };
   }
 
   /** Saves the recording `written` with the capture's notes and decoders `from` in it, and shows it as
@@ -1066,6 +1080,8 @@ function openPage(): void {
     }
     if (token !== opened) return;
     const { hand, said } = holds;
+    // The persistence view that shows goes on showing, where the recording has it.
+    const shown = shapedView?.getAttribute("persistence");
     if (hand) {
       const whole = await bundled(made, { [hand.name]: hand.text });
       if (whole === null || token !== opened) return;
@@ -1081,13 +1097,13 @@ function openPage(): void {
       if (told) report.say(told);
       corner.state("Saved", `Downloaded ${file.name}`);
       return byId("name");
-    });
+    }, null, null, null, {}, holds.laid.includes(shown ?? "") ? shown : null);
   }
 
   /** The hand-written file for the sidecar of `made`, the recording Save wrote: with the capture's
-   * notes, decoders and expected errors `from`, and opening it as the view stood; none where it holds
-   * none of that. And what Save says of them. */
-  async function savedWith(made: File, from: Carrying | null): Promise<{ hand: { name: string; text: string } | null; said: string | null }> {
+   * notes, decoders, persistence views and expected errors `from`, and opening it as the view stood;
+   * none where it holds none of that. What Save says of them, and the ids of its persistence views. */
+  async function savedWith(made: File, from: Carrying | null): Promise<{ hand: { name: string; text: string } | null; said: string | null; laid: readonly string[] }> {
     const [at, hides] = [standing, hiding];
     const src = registerFile(made, []);
     const info = await recordingInfo(src);
@@ -1100,11 +1116,29 @@ function openPage(): void {
     const expects = from !== null && Object.values(from.expected).some((list) => list.length > 0);
     const said = [c && carriedText(c), opens.said, expects && "It keeps which errors you expect."].filter(Boolean).join(" ") || null;
     const noted = c !== null && (c.fields.length > 0 || c.decode.length > 0);
-    if (!noted && !opens.view && !expects) return { hand: null, said };
+    const views = from?.laid ?? [];
+    if (!noted && !opens.view && !expects && views.length === 0) return { hand: null, said, laid: [] };
     // A merge bundles its recordings' generated notes already, which its own file includes.
     const own = !noted && info.bundled === true ? await bundledSidecar(src) : null;
     const { name, text } = own ?? { name: `${made.name.replace(/\.tickwave$/i, "")}.annotations.toml`, text: await newSidecar(made.name, id, c?.fields ?? [], c?.decode ?? []) };
-    return { hand: { name, text: opens.view || expects ? await edited(text, { op: "view", ...opens.view, ...(expects && from.expected) }) : text }, said };
+    const hand = opens.view || expects ? await edited(text, { op: "view", ...opens.view, ...(expects && from.expected) }) : text;
+    if (!from || views.length === 0) return { hand: { name, text: hand }, said, laid: [] };
+    const kept = await laidInto(src, hand, views, { channels: new Map([...from.channels].map(([was, { name }]) => [was, name])), decoders: c!.decode.map((d) => d.id), from: axisOf(from.info), to });
+    const holds = noted || opens.view !== null || expects || kept.laid.length > 0;
+    return { hand: holds ? { name, text: kept.text } : null, said: [said, kept.said].filter(Boolean).join(" "), laid: kept.laid };
+  }
+
+  /** `hand`, the hand-written file of the recording `src` that Save made of a capture, with the
+   * persistence views `views` of the capture, `on` what the recording has of it. As it was where it
+   * can't have them, which Save then says. */
+  async function laidInto(src: string, hand: string, views: readonly DeclaredPersistence[], on: Parameters<typeof carriedLaid>[1]): Promise<{ text: string; said: string; laid: readonly string[] }> {
+    try {
+      const { tables, said } = await carriedLaid(views, on, hand);
+      const text = tables ? await edited(hand, { op: "persistence", tables }) : hand;
+      return { text, said, laid: (await readSidecar(src, text, null)).persistences.map((t) => t.id) };
+    } catch (e) {
+      return { text: hand, said: `The persistence views couldn't be kept: ${e instanceof Error ? e.message : e}`, laid: [] };
+    }
   }
 
   /** What the capture took of a recording's setup, under its facts; empty for nothing. */
@@ -1336,11 +1370,15 @@ function openPage(): void {
       view.shaping = true;
       taking.rows.forEach(shapeRow);
       taking.heads.forEach(alignRow);
+      const clocks = taking.clocks(saved, info.timebase);
+      view.clocks = clocks;
+      taking.fillClocks(clocks);
       giveRows();
       view.addEventListener("tickwave-shape", (e) => {
-        const d = (e as CustomEvent<{ shape: Record<string, ChannelShape>; aligns: Record<string, number>; channels: string[] }>).detail;
+        const d = (e as CustomEvent<{ shape: Record<string, ChannelShape>; aligns: Record<string, number>; clocks: Record<string, GroupClock>; channels: string[] }>).detail;
         fillShape(d.shape, d.channels);
         taking.fillAligns(d.aligns, info.timebase);
+        taking.fillClocks(d.clocks);
       });
       // What is written on the preview wouldn't come along.
       editor?.close();
@@ -1426,7 +1464,7 @@ function openPage(): void {
     const m = merged;
     if (!v || !tb || !m) return MERGE_NOT_READY;
     const shape = v.shape;
-    const aligns = v.aligns;
+    const [aligns, clocks] = [v.aligns, v.clocks];
     const info = m.mergedInfo;
     const table: MergingRow[] = taking.rows.map((r) => {
       const i = info.channels.findIndex((c) => c.name === r.key);
@@ -1445,7 +1483,7 @@ function openPage(): void {
         keep: s?.keep ?? null,
       };
     });
-    const chosen = mergeChoice(inputs.map((i, k) => ({ name: i.name, timebase: i.info.timebase, q: m.ratios[k], align: aligns[i.name] ?? 0 })), tb, table);
+    const chosen = mergeChoice(inputs.map((i, k) => ({ name: i.name, timebase: i.info.timebase, q: m.ratios[k], align: aligns[i.name] ?? 0, stretch: clocks[i.name]?.stretch })), tb, table);
     if (typeof chosen === "string") return chosen;
     const meta = metaField();
     if (typeof meta === "string") return meta;
@@ -1473,7 +1511,7 @@ function openPage(): void {
   /** Has Save stand by the name while there is something to save. */
   function showUnsaved(): void {
     const shaped = making();
-    const says = shaped ? `Save ${corner.named}.tickwave` : reworked ? `Save ${onStage?.name} with its channels, its notes and how it opens` : `Save the notes, the decoders and how it opens ${place()}`;
+    const says = shaped ? `Save ${corner.named}.tickwave` : reworked ? `Save ${onStage?.name} with its channels, its notes and how it opens` : `Save the notes, the decoders, the persistence views and how it opens ${place()}`;
     corner.unsaved(shaped || reworked !== null || (editor?.differs ?? false), says, shaped);
     corner.follow();
   }

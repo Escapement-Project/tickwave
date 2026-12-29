@@ -409,10 +409,10 @@ fn a_cited_summary_of_a_chain_of_summaries_alone_resolves_from_the_pass() {
 }
 
 /// A sidecar citing an analysis the view doesn't decode: its marker is missing, and says why.
-/// Once the decoder dialog adds the analysis under the id the sidecar names, the marker resolves
+/// Once a form adds the analysis under the id the sidecar names, the marker resolves
 /// from the pass.
 #[test]
-fn a_cited_item_of_an_analysis_added_in_the_decoder_dialog_resolves() {
+fn a_cited_item_of_an_analysis_added_in_the_sheet_resolves() {
     let swd = fixture("identify-swd.tickwave");
     let tables = TABLES
         .replace("id = \"sessions\"", "id = \"swd-sessions\"")
@@ -440,7 +440,7 @@ fn a_cited_item_of_an_analysis_added_in_the_decoder_dialog_resolves() {
     // The add list says where it stands, as adding its decoder resolves it.
     {
         use egui_kittest::kittest::Queryable;
-        super::from_host(&mut h, "Add decoder…");
+        super::from_host(&mut h, super::ADD);
         assert!(h.query_by_label_contains("missing, ").is_some());
         h.key_press(egui::Key::Escape);
         h.run_steps(2);
@@ -531,7 +531,7 @@ fn the_pointer_resting_on_a_cited_note_says_where_it_stands() {
     assert!(said(&h, &format!("{cite}: ")).is_empty());
     rest(&mut h, x - 10.0, y);
     assert!(said(&h, &format!("{cite}: ")).is_empty());
-    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
+    super::set_in_form(&mut h, "SWD", ("Turnaround cycles", "2"));
     assert!(matches!(state(h.state()), Some(Cited::Pending(_))));
     rest(&mut h, x + 1.0, y);
     let now = said(&h, &format!("{cite}: "));
@@ -973,7 +973,7 @@ fn a_click_on_a_cited_note_says_which_with_no_cursor() {
 /// The cited note draws its label from the first frame its alias resolves, in the lane of notes
 /// over the rows, and keeps it in its sub-lane while it is pending after a setting changes: the
 /// alias's own label, at the same height. Its bracket is solid while current and dashed while
-/// pending. SWD's dialog says where it stands.
+/// pending. SWD's form says where it stands.
 #[test]
 fn a_cited_note_keeps_its_sub_lane_while_pending_and_draws_its_bracket_dashed() {
     use egui_kittest::kittest::Queryable;
@@ -1057,13 +1057,14 @@ fn a_cited_note_keeps_its_sub_lane_while_pending_and_draws_its_bracket_dashed() 
         lane.is_some_and(|l| l > y),
         "the first lane at {lane:?}, the label at {y}"
     );
-    // SWD's dialog says where the transfer it cites stands.
+    // SWD's form says where the transfer it cites stands.
     super::open_form(&mut h, "SWD");
+    super::more(&mut h);
     assert!(
         h.query_by_label_contains("current, from the decode record")
             .is_some()
     );
-    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
+    super::set_in_form(&mut h, "SWD", ("Turnaround cycles", "2"));
     let pending = {
         let g = h.state().decode.lock();
         matches!(&g.phase, Phase::Running(r) if matches!(r.cites[0].state, Cited::Pending(_)))
@@ -1082,9 +1083,10 @@ fn a_cited_note_keeps_its_sub_lane_while_pending_and_draws_its_bracket_dashed() 
         ("an SWD transfer", y),
         "its own label, in its sub-lane"
     );
-    // SWD's dialog again: the transfer stands on the pass with these settings now, pending or,
-    // where the pass has passed it as the dialog opened, current.
+    // SWD's form again: the transfer stands on the pass with these settings now, pending or,
+    // where the pass has passed it as the form opened, current.
     super::open_form(&mut h, "SWD");
+    super::more(&mut h);
     assert!(
         h.query_by_label_contains("the pass with these settings")
             .is_some()

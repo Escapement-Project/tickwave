@@ -9,6 +9,7 @@ use escapement_tickwave_view::format::annotations::persistence::{
 use escapement_tickwave_view::format::annotations::{OverlayScale, overlays};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 mod views;
@@ -26,7 +27,7 @@ const FURTHEST: i64 = (1 << 53) - 1;
 const CLOCKS: [&str; 5] = ["scl", "sck", "tck", "clk", "clock"];
 
 /// A channel of the recording, `shown` as the view names it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Channel {
     pub name: String,
     pub shown: String,
@@ -38,7 +39,7 @@ pub struct Channel {
 
 /// A decoder that runs: `on` its ports, each with its channel's name, those of the decoder under
 /// it all where it's stacked; `kinds` what it decodes, with how many of each there are so far.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Decoder {
     pub id: String,
     pub shown: String,
@@ -47,7 +48,7 @@ pub struct Decoder {
 }
 
 /// The notes of a kind, and the channels they name.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Noted {
     pub kind: String,
     pub count: u64,
@@ -55,7 +56,8 @@ pub struct Noted {
 }
 
 /// What a recording holds that a persistence view may be of, each in the order the view lists it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 pub struct Holds {
     pub channels: Vec<Channel>,
     pub decoders: Vec<Decoder>,
@@ -63,7 +65,8 @@ pub struct Holds {
 }
 
 /// What is usual of what a view is taken at, in ticks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Usual {
     /// The time from one to the next.
     Between(i64),
@@ -435,6 +438,49 @@ pub struct Filed {
     /// None for a table that gives none.
     pub ids: Vec<Option<String>>,
     pub kept: Vec<Persistence>,
+}
+
+impl Filed {
+    /// Those of the recording's own file, whose keys are `hand`, of which a reader keeps `kept`.
+    pub fn of(hand: &Map<String, Value>, kept: Vec<Persistence>) -> Self {
+        let tables = hand.get("persistence").and_then(Value::as_array);
+        let id = |t: &Value| Some(t.get("id")?.as_str()?.to_owned());
+        let ids = tables.into_iter().flatten().map(id).collect();
+        Self { ids, kept }
+    }
+}
+
+/// `table` with each channel called as `channel` names it, where that keeps all it is taken by, and
+/// `decoder` keeps the one of an item; without the rows whose channel goes. None where none is left.
+pub fn renamed(
+    table: &Persistence,
+    channel: impl Fn(&str) -> Option<String>,
+    decoder: impl Fn(&str) -> bool,
+) -> Option<Persistence> {
+    let anchor = |at: &Anchor| match at {
+        Anchor::Edge { channel: c, edge } => Some(Anchor::Edge {
+            channel: channel(c)?,
+            edge: *edge,
+        }),
+        Anchor::Decoded { analysis, .. } => decoder(analysis).then(|| at.clone()),
+        _ => Some(at.clone()),
+    };
+    let mut table = table.clone();
+    table.anchor = anchor(&table.anchor)?;
+    if let Some(paint) = &mut table.paint {
+        paint.channel = channel(&paint.channel)?;
+    }
+    table.traces = (table.traces.into_iter())
+        .filter_map(|mut t| {
+            t.channel = channel(&t.channel)?;
+            t.anchor = match &t.anchor {
+                Some(own) => Some(anchor(own)?),
+                None => None,
+            };
+            Some(t)
+        })
+        .collect();
+    (!table.traces.is_empty()).then_some(table)
 }
 
 /// The tables that leave the file with `views`, as `format::edit::Op::Persistence` takes them, each

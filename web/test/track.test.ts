@@ -8,7 +8,8 @@ import { drawn } from "./overlay-fixture.ts";
 import { counts } from "../src/render/shade.ts";
 import { EDGES_AT_MOST, shareOf, TOGETHER_AT_MOST, Track, type Want } from "../src/render/track.ts";
 import { MemorySource } from "../src/memory-source.ts";
-import { ShapedSource } from "../src/shaped-source.ts";
+import { placing, ShapedSource } from "../src/shaped-source.ts";
+import { ALIKE } from "../src/two-clocks.ts";
 import type { AnalogChannel, Channel, DigitalChannel, RecordingInfo, Source } from "../src/source.ts";
 
 // A clock edge every 1,000 ticks over 2^24 ticks: overview levels of 4,096 and 65,536 ticks.
@@ -173,7 +174,8 @@ test("a row moved forgets where its edges were too many, and counts them again",
   assert.equal(track.tile?.kind, "digital-overview");
   // Moved a little, the tile moves with it and still covers a view inside what was read: the row
   // reads again rather than taking the tile for what that view wants.
-  track.moveBy({ kind: "digital", name: "D", end: BURST.length }, 1000);
+  const channel: DigitalChannel = { kind: "digital", name: "D", end: BURST.length };
+  track.lay(channel, placing(channel, { align: 0, stretch: ALIKE }), placing(channel, { align: 1000, stretch: ALIKE }));
   const [start, end] = [0.2 * BURST.length, 0.8 * BURST.length];
   track.need(start, end, (end - start) / COLUMNS);
   assert.ok(track.busy);
@@ -533,8 +535,9 @@ async function movedTrack(channel: Channel, per: number, answers: Partial<Source
   track.need(2000, 3000, per);
   await arrive();
   const { kind, start, end } = track.tile!;
+  const was = placing(channel, shaped.lie(0));
   shaped.setOffset(0, 250);
-  track.moveBy(shaped.shapedInfo.channels[0], 250);
+  track.lay(shaped.shapedInfo.channels[0], was, placing(channel, shaped.lie(0)));
   // It still covers the view, moved: nothing reads it again.
   assert.ok(track.settled(2250, 3250, per));
   assert.deepEqual([track.tile!.kind, track.tile!.start, track.tile!.end], [kind, start + 250, end + 250]);

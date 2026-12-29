@@ -29,6 +29,7 @@
 //!   times spread, and the limit a reader holds them against.
 //! - `stretch`: the stretch of time the small traces of a list share.
 //! - `trail`: where a view goes back and forward to.
+//! - `taking`: what a capture that isn't saved says at its rows.
 //! - `rank`: a filtered list's choices ranked against what a reader typed.
 //!
 //! A view fits the text to its widths and draws it. Where a choice turns on a width, as whether a
@@ -56,6 +57,7 @@ pub mod rows;
 pub mod selected;
 pub mod spread;
 pub mod stretch;
+pub mod taking;
 mod text;
 pub mod trail;
 pub mod wrong;

@@ -1,8 +1,9 @@
-//! What the capture and what is round it are drawn on, and the grips on the panels' edges.
+//! What the capture and what is round it are drawn on.
 
 use escapement_tickwave_desktop::DAY;
 
 use super::*;
+use crate::capture::body::MARGIN;
 
 /// What a frame drew by day: its filled boxes, last on top, and its text.
 struct Day {
@@ -56,18 +57,10 @@ impl Day {
             .unwrap_or_else(|| panic!("no {words} in {:?}", self.texts));
         at.left_center() - egui::vec2(3.0, 0.0)
     }
-
-    /// The bars drawn in `colour`, a grip's thickness high or wide.
-    fn bars(&self, colour: egui::Color32) -> Vec<egui::Rect> {
-        let bar = |(fill, at): &&(egui::Color32, egui::Rect)| {
-            *fill == colour && at.size().min_elem() == escapement_tickwave_egui::grip::THICK
-        };
-        self.boxes.iter().filter(bar).map(|b| b.1).collect()
-    }
 }
 
 /// The capture alone is on `surface`: its rows, its notes and its time axis. The names, the cursors'
-/// flags and the bar are on the page.
+/// flags and the recording's name are on the page.
 #[test]
 fn the_capture_alone_is_on_the_sheet() {
     let size = egui::vec2(1440.0, 900.0);
@@ -80,17 +73,17 @@ fn the_capture_alone_is_on_the_sheet() {
     for on in ["1 Marker 1", "10 ms"] {
         assert_eq!(day.under(day.beside(on)), DAY.surface, "{on}");
     }
-    for round in ["under_range", "DIO0", "File"] {
+    for round in ["under_range", "DIO0", "energy"] {
         assert_eq!(day.under(day.beside(round)), DAY.page, "{round}");
     }
     let flag = day.beside("A 10.00000 ms") - egui::vec2(10.0, 0.0);
     assert_eq!(day.under(flag), DAY.page, "beside A's flag");
 }
 
-/// The panel and the shelf are raised, and the strip and the rows at the foot are on the page with
-/// what is round the sheet, which stands off all of them as far.
+/// The shelf is raised, and the rows at the foot are on the page with what is round the sheet, which
+/// stands off the shelf.
 #[test]
-fn the_sheet_stands_off_the_panel_and_the_foot() {
+fn the_shelf_is_raised_and_the_foot_is_on_the_page() {
     if !generated("decoding.bundle.tickwave") {
         return;
     }
@@ -101,17 +94,13 @@ fn the_sheet_stands_off_the_panel_and_the_foot() {
             matches!(d.progress(), escapement_tickwave_egui::Progress::Running(_))
         })
     });
-    scene.tabs.show(Tab::Recording);
     scene.shelf.open(Some(List::Notes));
     scene.quiet();
     let day = day(&mut scene, vec![]);
-    let head = "decoding.bundle.tickwave";
     for (on, ground) in [
-        (head, DAY.raised),
         ("this window", DAY.raised),
         ("SWD", DAY.page),
         ("find", DAY.page),
-        ("Channels", DAY.page),
     ] {
         assert_eq!(day.under(day.beside(on)), ground, "{on}");
     }
@@ -120,59 +109,11 @@ fn the_sheet_stands_off_the_panel_and_the_foot() {
         .max_by(|a, b| a.1.area().total_cmp(&b.1.area()))
         .expect("the sheet")
         .1;
-    let head = day.beside(head);
+    let words = day.beside("this window");
     let raised = (day.boxes.iter())
-        .find(|(fill, at)| *fill == DAY.raised && at.contains(head))
-        .expect("the panel")
+        .find(|(fill, at)| *fill == DAY.raised && at.contains(words))
+        .expect("the shelf")
         .1;
-    let edge = raised.left() - crate::side::EDGE;
-    assert_eq!(edge - sheet.right(), MARGIN, "beside");
-    let gap = raised.bottom() - sheet.bottom();
-    assert!((MARGIN..MARGIN + 2.0).contains(&gap), "under: {gap}");
-}
-
-/// The panel shows a grip in the middle of its edge, beside the plot and under it, which stands
-/// out, longer, while the pointer is on that edge.
-#[test]
-fn the_panels_edge_shows_its_grip() {
-    for (panel, size) in [
-        ("beside", egui::vec2(1440.0, 900.0)),
-        ("under", egui::vec2(640.0, 900.0)),
-    ] {
-        let mut scene = Scene::open(fixture("energy.tickwave"), None, size);
-        scene.tabs.show(Tab::Recording);
-        scene.quiet();
-        let beside = panel == "beside";
-        // The rows' and the overview's are others, at the names and at the overview's ends.
-        let middle = |bars: Vec<egui::Rect>| -> Vec<egui::Rect> {
-            let mid = |b: &egui::Rect| match beside {
-                true => b.center().x > size.x / 2.0 && b.height() > b.width() && b.height() > 30.0,
-                false => b.width() > 30.0 && b.center().x > size.x / 3.0,
-            };
-            bars.into_iter().filter(mid).collect()
-        };
-        let long = |at: egui::Rect| at.size().max_elem();
-        let rest = middle(day(&mut scene, vec![]).bars(DAY.rule));
-        let [at] = rest[..] else {
-            panic!("{panel}: {rest:?}");
-        };
-        let along = if beside {
-            egui::vec2(1.0, 100.0)
-        } else {
-            egui::vec2(100.0, 1.0)
-        };
-        let edge = at.center() + along;
-        for _ in 0..2 {
-            let on = vec![egui::Event::PointerMoved(edge)];
-            scene.whole_output(on).drop_without_applying_deltas();
-        }
-        let day = day(&mut scene, vec![]);
-        assert_eq!(middle(day.bars(DAY.rule)), [], "{panel}: at rest no more");
-        let lit = middle(day.bars(DAY.ink));
-        let [lit] = lit[..] else {
-            panic!("{panel}: lit {lit:?}");
-        };
-        assert_eq!(lit.center(), at.center(), "{panel}: it stays where it is");
-        assert!(long(lit) > long(at), "{panel}: longer");
-    }
+    let gap = raised.top() - sheet.bottom();
+    assert!(gap >= MARGIN, "over it: {gap}");
 }

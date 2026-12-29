@@ -5,6 +5,7 @@ import { FileBytes, HttpBytes, openFresh, patient, type Bytes } from "./bytes.ts
 import { beside, isFileName, unescaped } from "../names.ts";
 import { handJson } from "./hand.ts";
 import { load, type Module } from "./instances.ts";
+import type { DotsAsk, DotsDrawn, LengthDots } from "../render/lengths.ts";
 import { Opened, setCacheBytes } from "./opened.ts";
 import { FIRST_READ, type Request, type Reply } from "./protocol.ts";
 
@@ -51,6 +52,13 @@ async function sidecar(url: string, signal: AbortSignal): Promise<{ hand: string
   return { hand: json, ...(await included(include, url, signal)) };
 }
 
+/** `dots`, what `ask` had, with their covers as an image the page draws as it is. */
+async function masked(dots: DotsDrawn | null, { start, end, tall }: DotsAsk): Promise<LengthDots | null> {
+  if (!dots) return null;
+  const { covers, wide, marks, labels, odd } = dots;
+  return { masks: await createImageBitmap(new ImageData(covers, wide)), start, end, tall, marks, labels, odd };
+}
+
 async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
   switch (m.op) {
     case "open": {
@@ -84,6 +92,10 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
       return (await recording(m.key)).pairsUnder(m.pairs, m.times);
     case "pairsClose":
       return (await recording(m.key)).pairsClose(m.pairs);
+    case "lengthDots":
+      return masked(await (await recording(m.key)).lengthDots(m.channel, m.ask, signal), m.ask);
+    case "pulseNear":
+      return (await recording(m.key)).pulseNear(m.channel, m.ask);
     case "statistics":
       return (await recording(m.key)).statistics(m.channel, m.start, m.end, m.atMost, signal);
     case "swings":
@@ -126,6 +138,7 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
 function buffers(v: unknown): Transferable[] {
   if (!v || typeof v !== "object") return [];
   if (ArrayBuffer.isView(v)) return [v.buffer as ArrayBuffer];
+  if ("masks" in v) return [v.masks as ImageBitmap];
   const views = (o: object) => Object.values(o).filter((x) => ArrayBuffer.isView(x));
   const nested = Object.values(v).flatMap((x) => (x && typeof x === "object" && !ArrayBuffer.isView(x) && !Array.isArray(x) ? views(x) : []));
   return [...new Set([...views(v), ...nested].map((x) => x.buffer as ArrayBuffer))];

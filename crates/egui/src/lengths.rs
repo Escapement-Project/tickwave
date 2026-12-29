@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::task::Poll;
 
 use egui::{
     Atom, Button, Color32, ColorImage, Context, FontId, Galley, IdSalt, Painter, Pos2, Response,
     TextureHandle, TextureOptions, Ui, Vec2,
 };
-use escapement_tickwave_look::{Dots, Lasts, Piece, Room, Scale, Sizes, Spot};
+use escapement_tickwave_look::{DotRow, Dots, Lasts, Piece, Scale};
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_brief;
@@ -19,13 +20,6 @@ use crate::icons::{self, Mark};
 use crate::palette::Palette;
 use crate::viewer::{Alone, Viewer};
 
-/// From a row's top to the dots of the longest pulses, and from those of the shortest to its foot.
-pub(crate) const INSET: f32 = 6.0;
-/// A dot's radius, and that of one unlike the rest.
-const DOT: f32 = 1.9;
-pub(crate) const ODD: f32 = 3.6;
-/// Between a dot unlike the rest and how long it is.
-const GAP: f32 = 4.0;
 /// Of a recording still written, the pulses are gone over again after this many seconds, or this many
 /// times as long as that took.
 const AGAIN: f64 = 1.0;
@@ -131,10 +125,22 @@ pub(crate) struct Place<'a> {
     pub ink: Color32,
 }
 
-impl Place<'_> {
-    /// From the dots of the longest pulses to those of the shortest, in points.
-    fn tall(&self) -> f32 {
-        (self.size[1] - 2.0 * INSET).max(1.0)
+/// The row of `size` points that shows `window`.
+fn row<'a>(lasts: &'a Lasts, scale: Scale, window: &Range<i64>, size: [f32; 2]) -> DotRow<'a> {
+    let [wide, tall] = size.map(f64::from);
+    DotRow {
+        lasts,
+        scale,
+        window: window.clone(),
+        wide,
+        tall,
+    }
+}
+
+impl Key {
+    fn row<'a>(&self, lasts: &'a Lasts, scale: Scale) -> DotRow<'a> {
+        let points = self.size.map(|px| px as f32 / self.pixels_per_point);
+        row(lasts, scale, &self.window, points)
     }
 }
 
@@ -218,15 +224,11 @@ impl Lengths {
             && let Some((lasts, scale)) = whole
         {
             pointed.at = Some(at);
-            let window = place.window.clone();
-            let spot = Spot {
-                across: f64::from(place.size[0]),
-                tall: f64::from(place.tall()),
-                at: (f64::from(at.x - from.x), f64::from(at.y - from.y - INSET)),
-            };
+            let (window, size) = (place.window.clone(), place.size);
+            let spot = (f64::from(at.x - from.x), f64::from(at.y - from.y));
             let near = move |rec: &Recording, cancel: &AtomicBool, give: &dyn Fn(_)| {
-                let spot = (&spot, f64::from(reach));
-                give((lasts.near(rec, &window, spot, &scale, cancel)).unwrap_or_default());
+                let row = row(&lasts, scale, &window, size);
+                give((row.near(rec, spot, f64::from(reach), cancel)).unwrap_or_default());
             };
             pointed.near = Some(viewer.alone(near));
         }
@@ -285,12 +287,11 @@ impl Of {
         let now = ctx.input(|i| i.time);
         let (of, length) = (viewer.read_as(), viewer.facts().length);
         if let Some(reading) = self.reading.take_if(|r| r.of == of) {
-            let (mut is, ended) = reading.alone.take();
-            if !ended {
+            let Poll::Ready(is) = reading.alone.answer() else {
                 self.reading = Some(reading);
                 return;
-            }
-            let is = is.pop().unwrap_or_else(|| Err(STOPPED.to_owned()));
+            };
+            let is = is.unwrap_or_else(|| Err(STOPPED.to_owned()));
             self.again = now + (AGAIN_TIMES * (now - reading.since)).max(AGAIN);
             self.whole = Some(Whole {
                 of: reading.of,
@@ -321,11 +322,12 @@ impl Of {
             return;
         };
         if let Some((key, alone)) = self.painting.take() {
-            let (mut parts, ended) = alone.take();
-            match parts.pop() {
-                Some(got) => self.take(ctx, viewer, (channel, &lasts, &scale), (key, got)),
-                None if ended => self.tried = Some(key),
-                None => {
+            match alone.answer() {
+                Poll::Ready(Some(got)) => {
+                    self.take(ctx, viewer, (channel, &lasts, scale), (key, got));
+                }
+                Poll::Ready(None) => self.tried = Some(key),
+                Poll::Pending => {
                     self.painting = Some((key, alone));
                     return;
                 }
@@ -352,9 +354,10 @@ impl Of {
         if has || self.tried.as_ref() == Some(&key) {
             return;
         }
-        let (of, grid) = (key.clone(), (f64::from(place.size[0]), cells(place.tall())));
+        let of = key.clone();
         let read = move |rec: &Recording, cancel: &AtomicBool, give: &dyn Fn(_)| {
-            if let Ok(dots) = lasts.dots(rec, &of.window, grid, &scale, cancel) {
+            let grid = of.row(&lasts, scale).grid();
+            if let Ok(dots) = lasts.dots(rec, &grid, cancel) {
                 let image = picture(&dots, &of);
                 give((dots, image));
             }
@@ -368,11 +371,11 @@ impl Of {
         &mut self,
         ctx: &Context,
         viewer: &Viewer,
-        (channel, lasts, scale): (usize, &Lasts, &Scale),
+        (channel, lasts, scale): (usize, &Lasts, Scale),
         (key, (dots, image)): (Key, (Dots, ColorImage)),
     ) {
         let own = viewer.recording(|r| Some((r.timebase(), r.mapping(channel).ok()?.m())));
-        let labels = own.map(|own| labels(ctx, (lasts, scale), &key, &dots, own));
+        let labels = own.map(|own| labels(ctx, &key.row(lasts, scale), &key.look, &dots, own));
         let options = TextureOptions::LINEAR;
         let mut texture = match self.drawn.take() {
             Some(drawn) => drawn.texture,
@@ -388,51 +391,26 @@ impl Of {
     }
 }
 
-/// How many cells `tall` points are down, one a point.
-fn cells(tall: f32) -> usize {
-    tall.round() as usize + 1
-}
-
 /// How long the pulses unlike the rest are, where there is room beside their dots.
 fn labels(
     ctx: &Context,
-    (lasts, scale): (&Lasts, &Scale),
-    key: &Key,
+    row: &DotRow,
+    look: &Look,
     dots: &Dots,
     (timebase, m): (Ratio, Ratio),
 ) -> Vec<Label> {
-    let points = key
-        .size
-        .map(|px| f64::from(px as f32 / key.pixels_per_point));
-    let each = points[0] / (key.window.end - key.window.start).max(1) as f64;
-    let tall = points[1] - 2.0 * f64::from(INSET);
-    let at = |p: &Piece| {
-        let x = (p.from.axis - key.window.start) as f64 * each;
-        (x, lasts.down(p, scale) * tall)
-    };
-    let places: Vec<(f64, f64)> = dots.odd.iter().map(at).collect();
     let words = |p: &Piece| {
         let long = format_brief(p.to.axis - p.from.axis, timebase, m);
-        ctx.fonts_mut(|f| f.layout_no_wrap(long, key.look.figures.clone(), key.look.ink))
+        ctx.fonts_mut(|f| f.layout_no_wrap(long, look.figures.clone(), look.ink))
     };
-    let sizes = Sizes {
-        cell: 1.0,
-        dot: f64::from(ODD),
-        gap: f64::from(GAP),
-        words: f64::from(ctx.fonts_mut(|f| f.row_height(&key.look.figures))),
-        across: points[0],
-    };
-    let mut room = Room::new(dots, sizes, &places);
-    (dots.odd.iter().zip(&places))
-        .filter_map(|(p, &(x, y))| {
-            let words = words(p);
-            let left = room.beside((x, y), f64::from(words.size().x))?;
-            Some(Label {
-                from: p.from.axis,
-                right: (left - x) as f32,
-                down: y as f32 + INSET,
-                words,
-            })
+    let high = f64::from(ctx.fonts_mut(|f| f.row_height(&look.figures)));
+    let found = row.labels(dots, high, |p| f64::from(words(p).size().x));
+    (found.into_iter())
+        .map(|label| Label {
+            from: label.pulse.from.axis,
+            right: (label.left - row.at(&label.pulse).0) as f32,
+            down: label.middle as f32,
+            words: words(&label.pulse),
         })
         .collect()
 }
@@ -440,35 +418,17 @@ fn labels(
 /// The `dots` as `key` has them drawn: the low ones, over them the high, and over those the ones unlike
 /// the rest.
 fn picture(dots: &Dots, key: &Key) -> ColorImage {
-    let [wide, tall] = key.size;
-    let ppp = key.pixels_per_point;
-    let mut image = ColorImage::filled(key.size, Color32::TRANSPARENT);
     let look = &key.look;
-    for (which, radius, ink) in [
-        (Dots::LOW, DOT, look.low),
-        (Dots::HIGH, DOT, look.high),
-        (Dots::ODD, ODD, look.odd),
+    let mut image = ColorImage::filled(key.size, Color32::TRANSPARENT);
+    for (which, ink) in [
+        (Dots::LOW, look.low),
+        (Dots::HIGH, look.high),
+        (Dots::ODD, look.odd),
     ] {
-        let radius = radius * ppp;
-        let of = dots
-            .cells
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| **c & which != 0);
-        for (k, _) in of {
-            let x = ((k % dots.across) as f32 + 0.5) * ppp;
-            let y = ((k / dots.across) as f32 + INSET) * ppp;
-            let reach = |at: f32, most: usize| {
-                let from = (at - radius - 0.5).floor().max(0.0) as usize;
-                from..((at + radius + 0.5).ceil() as usize).min(most)
-            };
-            for row in reach(y, tall) {
-                for column in reach(x, wide) {
-                    let far = (column as f32 + 0.5 - x).hypot(row as f32 + 0.5 - y);
-                    let covers = (radius + 0.5 - far).clamp(0.0, 1.0);
-                    let pixel = &mut image.pixels[row * wide + column];
-                    *pixel = pixel.blend(ink.gamma_multiply(covers));
-                }
+        let covered = dots.covers(which, key.size.into(), f64::from(key.pixels_per_point));
+        for (pixel, covers) in image.pixels.iter_mut().zip(covered) {
+            if covers > 0 {
+                *pixel = pixel.blend(ink.gamma_multiply_u8(covers));
             }
         }
     }
@@ -486,54 +446,5 @@ pub(crate) fn paint(painter: &Painter, drawn: &Drawn, y: egui::Rangef, x: impl F
         let down = y.min + label.down - label.words.size().y / 2.0;
         let at = egui::pos2(x(label.from) + label.right, down);
         painter.galley(at, Arc::clone(&label.words), Color32::PLACEHOLDER);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Each dot is a point's cell wide of its place, and one unlike the rest is larger, over the others.
-    #[test]
-    fn a_dot_is_painted_for_each_cell_that_has_a_pulse() {
-        let [high, low, odd] = [Color32::RED, Color32::GREEN, Color32::BLUE];
-        let look = Look {
-            high,
-            low,
-            odd,
-            ink: Color32::BLACK,
-            figures: FontId::default(),
-        };
-        let mut cells = vec![0; 40 * 9];
-        cells[5] = Dots::HIGH;
-        cells[8 * 40 + 15] = Dots::LOW;
-        cells[4 * 40 + 25] = Dots::HIGH | Dots::LOW;
-        cells[4 * 40 + 35] = Dots::HIGH | Dots::ODD;
-        let dots = Dots {
-            across: 40,
-            cells,
-            odd: Vec::new(),
-        };
-        for ppp in [1.0_f32, 2.0] {
-            let key = Key {
-                of: (0, 0, Vec::new()),
-                length: 40,
-                window: 0..40,
-                size: [40.0, 20.0].map(|n: f32| (n * ppp) as usize),
-                pixels_per_point: ppp,
-                look: look.clone(),
-            };
-            let image = picture(&dots, &key);
-            let at = |x: f32, y: f32| {
-                let [x, y] = [x, y].map(|n| (n * ppp) as usize);
-                image.pixels[y * key.size[0] + x]
-            };
-            let seen =
-                [(5.5, 6.2), (15.5, 14.2), (25.5, 10.2), (35.5, 10.2)].map(|(x, y)| at(x, y));
-            assert_eq!(seen, [high, low, high, odd], "at {ppp}");
-            let beside =
-                [(5.5 + 3.0, 6.2), (35.5 + 3.0, 10.2), (30.5, 10.2)].map(|(x, y)| at(x, y));
-            assert_eq!(beside, [Color32::TRANSPARENT, odd, Color32::TRANSPARENT]);
-        }
     }
 }

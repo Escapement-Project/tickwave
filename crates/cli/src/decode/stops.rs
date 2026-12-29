@@ -310,7 +310,7 @@ fn sidecar(path: &Path, body: &str) -> PathBuf {
 /// don't, with `--full` where `full`: each problem, and the exit status.
 fn checked(path: &Path, sidecar: &Path, cite: &[&str], full: bool) -> (Vec<String>, u8) {
     let registry = registry::<true>();
-    let (_, _, footer) = crate::recording::read_footer(path).unwrap();
+    let (_, _, footer) = crate::input::read_footer(path).unwrap();
     let (checked, files) = crate::sidecar::load_sidecar(&footer.header, path, sidecar).unwrap();
     let cite: Vec<String> = cite.iter().map(|&c| c.to_owned()).collect();
     let how = check::How {

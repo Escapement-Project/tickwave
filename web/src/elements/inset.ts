@@ -328,8 +328,10 @@ export class TickwaveInset extends TickwaveElement {
       plotBox: this.#frame,
       viewer: this.root.querySelector("figure")!,
       key: this.#key,
-      brief: false,
-      readout: () => null,
+      over: [],
+      shades: () => null,
+      marks: false,
+      shape: () => ({ head: null, column: 0, over: false, crossed: false }),
       // The annotation's, where the inset showed one; else the table's rows' own.
       height: () => (this.#annotation && this.#plot.layout ? this.#frame.getBoundingClientRect().height : null),
       given: () => false,
@@ -345,19 +347,28 @@ export class TickwaveInset extends TickwaveElement {
       decode: () => this.#persistenceDecode(),
       // An inset never shapes its recording.
       shaped: () => false,
+      table: (id) => {
+        const table = this.#loaded!.annotations.declared.persistences.find((t) => t.id === id);
+        return table ? { table, laid: null } : null;
+      },
+      called: (table) => tableLabel(table, (name) => this.#plot.shownName({ name })),
       shownName: (name) => this.#plot.shownName({ name }),
+      looked: () => {},
+      dragged: () => false,
       // Its foot's line holds the key alone, on as many lines as it needs.
       fitKey: () => {},
-      counted: () => {},
-      column: () => 0,
-      timelineKey: () => this.#renderKey(),
+      stood: () => {},
+      back: () => this.#renderKey(),
       laid: () => {},
+      drew: () => {},
       label: (said) => {
         this.#tableSaid = said;
         this.#labelFrame();
       },
+      escaped: () => false,
       wheelAtOnce: () => false,
       hint: () => {},
+      tapped: () => {},
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
       recovered: (m) => this.forgetProblem(m),

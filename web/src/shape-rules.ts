@@ -15,25 +15,51 @@ export interface Span {
 
 /**
  * The least further move, in ticks, that lands an edge of the rows `moving` on an edge of the rows
- * `others` within `reach` ticks; null where none is that near. Each row's edges are ascending, and
- * the rows come in the order they are drawn. An edge of `moving` counts moved `by` ticks more than
- * now, and only where that lands it in `window`; another row's edge counts wherever it lies. Of
- * moves as near, the first found wins.
+ * `others` within `reach` ticks; null where none is that near. An edge of `moving` counts moved `by`
+ * ticks more than now (`nearestEdge`).
  */
 export function snap(moving: readonly ArrayLike<number>[], others: readonly ArrayLike<number>[], by: number, window: Span, reach: number): number | null {
-  let best: number | null = null;
+  const near = nearestEdge(moving, others, (t) => t + by, window, reach);
+  return near && near.to - near.edge - by;
+}
+
+/**
+ * The edge of the rows `moving`, each edge of theirs put where `place` has it, that lies nearest an
+ * edge of the rows `others`, within `reach` ticks: where it is now, and the edge it's near. Null
+ * where none is that near. Each row's edges are ascending, and the rows come in the order they are
+ * drawn. An edge of `moving` counts only where it is put in `window`; another row's counts wherever
+ * it lies. Of edges as near, the first found wins.
+ */
+export function nearestEdge(moving: readonly ArrayLike<number>[], others: readonly ArrayLike<number>[], place: (tick: number) => number, window: Span, reach: number): { readonly edge: number; readonly to: number } | null {
+  let best: { edge: number; to: number } | null = null;
+  let least = Infinity;
   for (const mine of moving) {
     for (const theirs of others) {
       for (let i = 0; i < mine.length; i++) {
-        const at = mine[i] + by;
+        const at = place(mine[i]);
         if (at < window.from || at >= window.to) continue;
         const k = lowerBound(theirs, at);
         for (const j of [k - 1, k]) {
           if (j < 0 || j >= theirs.length) continue;
-          const d = theirs[j] - at;
-          if (Math.abs(d) <= reach && (best === null || Math.abs(d) < Math.abs(best))) best = d;
+          const d = Math.abs(theirs[j] - at);
+          if (d <= reach && d < least) [best, least] = [{ edge: mine[i], to: theirs[j] }, d];
         }
       }
+    }
+  }
+  return best;
+}
+
+/** Of the edges of the rows `moving` that lie on an edge of the rows `others`, the one in `window`
+ * nearest its middle; null where none does. */
+export function sharedEdge(moving: readonly ArrayLike<number>[], others: readonly ArrayLike<number>[], window: Span): number | null {
+  const middle = (window.from + window.to) / 2;
+  let best: number | null = null;
+  for (const mine of moving) {
+    for (let i = lowerBound(mine, window.from); i < mine.length && mine[i] < window.to; i++) {
+      const at = mine[i];
+      if (best !== null && Math.abs(at - middle) >= Math.abs(best - middle)) continue;
+      if (others.some((theirs) => theirs[lowerBound(theirs, at)] === at)) best = at;
     }
   }
   return best;

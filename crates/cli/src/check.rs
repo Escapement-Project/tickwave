@@ -1460,7 +1460,7 @@ mod tests {
         let by = crate::record::Tables::Sidecar(&case.sidecar);
         let decoded = case.rec.with_file_name("d.tickwave");
         crate::record::write(&registry(), &case.rec, Some(&decoded), by, options).unwrap();
-        let (mut file, _, footer) = crate::recording::read_footer(&decoded).unwrap();
+        let (mut file, _, footer) = crate::input::read_footer(&decoded).unwrap();
         let (_, _, opened) = crate::record::placed(&mut file, &footer)
             .unwrap()
             .unwrap()
@@ -1552,7 +1552,7 @@ inputs = { line = "other" }
             let dir = tempfile::tempdir().unwrap();
             let rec = dir.path().join("g.tickwave");
             write(&rec, 1000);
-            let (_, _, head) = crate::recording::read_footer(&rec).unwrap();
+            let (_, _, head) = crate::input::read_footer(&rec).unwrap();
             let sidecar = dir.path().join("g.annotations.toml");
             let id = head.header.content_id;
             let text = format!("format = \"{format}\"\nrecording_id = \"{id}\"\n{body}");
@@ -1565,7 +1565,7 @@ inputs = { line = "other" }
         }
 
         fn decoded(&self, cite: &[&str]) -> Decoded {
-            let (_, _, head) = crate::recording::read_footer(&self.rec).unwrap();
+            let (_, _, head) = crate::input::read_footer(&self.rec).unwrap();
             let (checked, files) =
                 crate::sidecar::load_sidecar(&head.header, &self.rec, &self.sidecar).unwrap();
             let cite: Vec<String> = cite.iter().map(|&c| c.to_owned()).collect();
@@ -1584,7 +1584,7 @@ inputs = { line = "other" }
 
         /// What `check --json --decode` prints, and how it ends.
         fn printed(&self, cite: &[&str]) -> (Result<()>, serde_json::Value) {
-            let (_, _, head) = crate::recording::read_footer(&self.rec).unwrap();
+            let (_, _, head) = crate::input::read_footer(&self.rec).unwrap();
             let (checked, files) =
                 crate::sidecar::load_sidecar(&head.header, &self.rec, &self.sidecar).unwrap();
             let cite: Vec<String> = cite.iter().map(|&c| c.to_owned()).collect();
@@ -1990,7 +1990,7 @@ ref = "groups/group/100"
     }
 
     fn swd_decoded(rec: &Path, sidecar: &Path, cite: &[String]) -> Decoded {
-        let (_, _, head) = crate::recording::read_footer(rec).unwrap();
+        let (_, _, head) = crate::input::read_footer(rec).unwrap();
         let (checked, files) = crate::sidecar::load_sidecar(&head.header, rec, sidecar).unwrap();
         decode(
             &swd_registry(),
@@ -2039,7 +2039,7 @@ ref = "groups/group/100"
         let options = crate::record::tests::options();
         let by = crate::record::Tables::Recipe(&recipe);
         crate::record::write(&swd_registry(), &rec, Some(&decoded), by, options).unwrap();
-        let (mut file, _, footer) = crate::recording::read_footer(&decoded).unwrap();
+        let (mut file, _, footer) = crate::input::read_footer(&decoded).unwrap();
         let (_, _, opened) = crate::record::placed(&mut file, &footer)
             .unwrap()
             .unwrap()
@@ -2172,7 +2172,7 @@ ref = "groups/group/100"
         );
         assert_eq!(record_exit(only), Some(BROKEN_RECORD_EXIT));
         assert_eq!(d.cited.len(), 1);
-        let (_, _, head) = crate::recording::read_footer(&rec).unwrap();
+        let (_, _, head) = crate::input::read_footer(&rec).unwrap();
         let (checked, files) = crate::sidecar::load_sidecar(&head.header, &rec, &sidecar).unwrap();
         let ended = crate::annotations::check_decoded(
             &swd_registry(),
@@ -2289,7 +2289,7 @@ ref = "groups/group/100"
         cite: &[String],
         how: How,
     ) -> Decoded {
-        let (_, _, head) = crate::recording::read_footer(rec).unwrap();
+        let (_, _, head) = crate::input::read_footer(rec).unwrap();
         let (checked, files) = crate::sidecar::load_sidecar(&head.header, rec, sidecar).unwrap();
         let hand = &files[0].1;
         decode(registry, rec, &head, hand, &[], &checked, cite, how).unwrap()
@@ -2309,7 +2309,7 @@ ref = "groups/group/100"
         cite: &[String],
         json: bool,
     ) -> (u8, Vec<u8>) {
-        let (_, _, head) = crate::recording::read_footer(rec).unwrap();
+        let (_, _, head) = crate::input::read_footer(rec).unwrap();
         let (checked, files) = crate::sidecar::load_sidecar(&head.header, rec, sidecar).unwrap();
         let mut out = vec![];
         let ended = crate::annotations::check_decoded(
@@ -2403,7 +2403,7 @@ ref = "groups/group/100"
         let by = crate::record::Tables::Sidecar(&sidecar);
         let options = crate::record::tests::options();
         crate::record::write(&swd_registry(), &rec, None, by, options).unwrap();
-        let (mut file, _, footer) = crate::recording::read_footer(&rec).unwrap();
+        let (mut file, _, footer) = crate::input::read_footer(&rec).unwrap();
         let (_, _, opened) = crate::record::placed(&mut file, &footer)
             .unwrap()
             .unwrap()

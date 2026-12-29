@@ -7,6 +7,7 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
 
 use crate::layout::{Layout, View};
+use crate::rows::Row;
 use crate::viewer::{Found, PendingSeek, Seek};
 use crate::{Palette, Viewer};
 
@@ -695,8 +696,10 @@ impl Cursors {
 
 /// The digital channel, one of `digital`, of the lane at `at`, whose channels are `lanes`.
 fn at_lane(at: Pos2, layout: &Layout, lanes: &[usize], digital: &[usize]) -> Vec<usize> {
-    let on = (layout.lanes.iter()).position(|r| layout.on_rows(at) && r.y_range().contains(at.y));
-    let lane = on.map(|k| lanes[k]).filter(|c| digital.contains(c));
+    let lane = match layout.row_at(at.y) {
+        Some(Row::Lane(k)) => Some(lanes[k]).filter(|c| digital.contains(c)),
+        _ => None,
+    };
     lane.into_iter().collect()
 }
 

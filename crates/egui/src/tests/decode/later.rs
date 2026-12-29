@@ -111,7 +111,7 @@ fn a_selection_a_decode_made_again_lacks_is_let_go() {
 fn a_decode_made_again_is_let_go_where_the_reader_changed_the_analyses() {
     let (mut h, _growing, _dir) = showing();
     let later = h.state().decode.again();
-    crate::tests::set_in_form(&mut h, "UART", &[("Data bits", "7")]);
+    crate::tests::set_in_form(&mut h, "UART", ("Data bits", "7"));
     let theirs = h.state().decode.recipe();
     assert_ne!(theirs, Recipe::parse(LINE).unwrap());
     stepped(&mut h, "decoded", |_| finished(&later));

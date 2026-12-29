@@ -9,6 +9,7 @@
 // back from the axis, but for a channel that states them (`sourceTicks`).
 
 import type { PairsAsk, PairsReading } from "./pairs.ts";
+import type { DotsAsk, LengthDots, Pulse, PulseAsk } from "./render/lengths.ts";
 import { cyclesOf, type Cycles, type CyclesAsk, type GapEnd, type SourceEdges } from "./readouts.ts";
 import { lowerBound } from "./search.ts";
 
@@ -722,6 +723,13 @@ function ratioOf(a: bigint, b: bigint): Ratio {
   return { num: Number(a / x), den: Number(b / x) };
 }
 
+/** `a × b` in lowest terms, exactly. */
+export function product(a: Ratio, b: Ratio): Ratio {
+  const r = ratioOf(BigInt(a.num) * BigInt(b.num), BigInt(a.den) * BigInt(b.den));
+  if (!Number.isSafeInteger(r.num) || !Number.isSafeInteger(r.den)) throw new RangeError(`${a.num}/${a.den} times ${b.num}/${b.den} has a term past 2^53`);
+  return r;
+}
+
 /** A source's `m` on a recording at `timebase`: how many of its ticks one of the source's lasts,
  * `stretch × R / rate` (FORMAT.md, "Times"). */
 export function mOf(timebase: Ratio, source: Pick<SourceHeader, "timebase" | "stretch">): Ratio {
@@ -977,6 +985,14 @@ export interface Source {
    * `ask.shape` stands for any move of this source's own. A source without it, one put together of
    * several recordings, can't give them. */
   pairs?(ask: PairsAsk): Promise<PairsReading>;
+
+  /** A digital channel's pulses as dots by how long each lasts, or null where it has none. The first ask
+   * goes over all of the channel, for which of them are unlike the rest. A source without it is as one
+   * without `pairs`. */
+  lengthDots?(channel: number, ask: DotsAsk, signal?: AbortSignal): Promise<LengthDots | null>;
+
+  /** The pulse whose dot is nearest to a place in such a row, or null where none is near. */
+  pulseNear?(channel: number, ask: PulseAsk): Promise<Pulse | null>;
 
   /** An analog channel's statistics over [start, end), worked out where its samples are read, so
    * none of them comes back to the caller. It reads at most `atMost` samples: a channel whose

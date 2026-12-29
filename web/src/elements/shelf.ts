@@ -52,10 +52,10 @@ export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "a
   leaving(then: () => void): void;
   /** Whether more notes than those read may be in the recording. */
   partial(): boolean;
-  /** What stands for the persistence views; null without any. */
-  folds(): Entry | null;
+  /** What stands for the persistence views; null where there can be none. */
+  lays(): Entry | null;
   /** Goes to the persistence view, or back to the timeline. */
-  pressFolds(): void;
+  pressLays(): void;
   copy(text: string | Promise<string>): void;
   /** A time known to `within` ticks. */
   about(tick: number, within: number): string;
@@ -74,8 +74,8 @@ export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "a
   listed(key: string, open: boolean): void;
 }
 
-/** The foot's entry that opens no list (folds.ts). */
-export const FOLDS = "persistence";
+/** The foot's entry that opens no list (lays.ts). */
+export const LAYS = "persistence";
 
 /** Whether list `key` measures: it takes more of the shelf's width than the others, and holds its
  * height as what it finds comes and goes. */
@@ -278,10 +278,10 @@ export class Shelf implements Under {
   /** An entry of the foot was pressed, or what else opens its list: that opens, or shuts where it
    * is the one in sight. */
   press(key: string, pressed: HTMLElement | null = this.foot.button(key)): void {
-    if (key === FOLDS) return this.#host.pressFolds();
+    if (key === LAYS) return this.#host.pressLays();
     // A persistence view covers it: a press on a list goes back to the timeline, and opens it there.
-    const covered = this.#host.folds()?.on === true;
-    if (covered) this.#host.pressFolds();
+    const covered = this.#host.lays()?.on === true;
+    if (covered) this.#host.pressLays();
     if (!this.inSight(key)) this.openList(key, pressed);
     else if (!covered) this.shutList(pressed);
   }
@@ -592,8 +592,8 @@ export class Shelf implements Under {
     const d = this.#host.decode();
     if (!d?.foot || d.footStands) this.#entered = this.#entriesOf(d);
     const [find, ...others] = this.#entered;
-    const folds = this.#host.folds();
-    return folds ? [find, folds, ...others] : this.#entered;
+    const lays = this.#host.lays();
+    return lays ? [find, lays, ...others] : this.#entered;
   }
 
   /** How many notes there are, "511+" where only some were read. */

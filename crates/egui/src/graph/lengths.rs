@@ -1,18 +1,19 @@
 //! The rows of how long each pulse lasts, one under a digital channel's own.
 
 use egui::{Align2, Id, StrokeKind};
-use escapement_tickwave_look::Piece;
+use escapement_tickwave_look::{DotRow, Piece};
 use escapement_tickwave_view::readouts::format_source_interval;
 
 use super::*;
 use crate::Lengths;
 use crate::cells;
 use crate::icons::{self, Mark};
-use crate::lengths::{self, INSET, ODD, Place, Pointed};
+use crate::lengths::{self, Place, Pointed};
 
 /// What a row says of itself, how far in from the channel's name, and the side of its cross.
 const SAYS: &str = "how long each lasts";
 const UNDER: f32 = 8.0;
+const INSET: f32 = DotRow::INSET as f32;
 const CROSS: f32 = 12.0;
 /// The widest label a scale has, but one of very long times.
 pub(super) const WIDEST: &str = "100\u{a0}µs";
@@ -67,7 +68,9 @@ pub(super) fn show(
     f: &draw::Frame<'_>,
 ) -> Option<Piece> {
     let (mut shut, mut taken, mut on) = (None, None, false);
-    for (&channel, &rect) in f.lanes.iter().zip(&f.layout.under) {
+    let whole = ui.clip_rect();
+    for (k, (&channel, &rect)) in f.lanes.iter().zip(&f.layout.under).enumerate() {
+        ui.set_clip_rect(f.layout.seen_of(Row::Under(k)).intersect(whole));
         if !rect.intersects(ui.clip_rect()) {
             continue;
         }
@@ -105,6 +108,7 @@ pub(super) fn show(
             read(&r, f, (rect, of), pointed, &pulse, viewer);
         }
     }
+    ui.set_clip_rect(whole);
     if !on {
         lengths.pointed = None;
     }
@@ -221,7 +225,7 @@ fn read(
     let ring = Stroke::new(1.5, f.palette.ink);
     let clip = rect.intersect(r.ctx.input(|i| i.viewport_rect()));
     let painter = r.ctx.layer_painter(r.layer_id).with_clip_rect(clip);
-    painter.circle_stroke(at, ODD + 1.5, ring);
+    painter.circle_stroke(at, DotRow::RING as f32, ring);
     let own = viewer.recording(|r| r.mapping(pointed.channel).map(|map| map.m()));
     let Ok(m) = own else { return };
     let long = format_source_interval(pulse.length(), f.facts.timebase, m);

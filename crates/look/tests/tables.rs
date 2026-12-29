@@ -3,15 +3,18 @@
 
 mod drawn;
 
+use std::io;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use escapement_tickwave_format::writer::WriteOptions;
 use escapement_tickwave_look::{
-    Analog, Back, Beside, Channel, Class, Digital, Dots, Lasts, Lengths, Look, Place, Spot, Unseen,
-    beside, look, pulses, swings,
+    Analog, Back, Beside, Channel, Class, Counted, Digital, Dots, Grid, Lasts, Lengths, Look,
+    Place, Spot, Unseen, beside, look, pulses, swings,
 };
-use escapement_tickwave_view::{Cache, Recording};
+use escapement_tickwave_view::{Bytes, Cache, Recording};
 use serde_json::{Map, Value, json};
 
 use drawn::{int, list};
@@ -139,12 +142,23 @@ fn drawn_dots(dots: &Dots) -> Value {
         .collect()
 }
 
+/// `span` in three, as a reader has it that fetches a part at a time.
+fn in_parts(span: &Range<i64>) -> [Range<i64>; 3] {
+    let [a, b] = [1, 2].map(|n| span.start + (span.end - span.start) * n / 3);
+    [span.start..a, a..b, b..span.end]
+}
+
 #[test]
 fn pulses_unlike_the_rest_by_how_long_they_last() {
     let cancel = AtomicBool::new(false);
     check("lasts", |test, rec| {
         let channels = (0..).zip(rec.channels()).map(|(c, info)| {
             let lasts = Lasts::of(rec, c, &cancel).unwrap();
+            let mut counted = Counted::new(c);
+            for part in in_parts(&(0..rec.length())) {
+                counted.add(rec, &part, &cancel).unwrap();
+            }
+            assert_eq!(counted.lasts(rec).unwrap(), lasts, "counted in parts");
             let mut odd = Vec::new();
             pulses(rec, c, &(0..rec.length()), &cancel, |p| {
                 if lasts.is_odd(p) {
@@ -157,7 +171,18 @@ fn pulses_unlike_the_rest_by_how_long_they_last() {
                 let scale = lasts.scale().unwrap();
                 let window = int(&grid["window"][0])..int(&grid["window"][1]);
                 let size = (int(&grid["across"]) as f64, int(&grid["down"]) as usize);
-                let dots = lasts.dots(rec, &window, size, &scale, &cancel).unwrap();
+                let cells = Grid {
+                    window: window.clone(),
+                    across: size.0,
+                    down: size.1,
+                    scale,
+                };
+                let dots = lasts.dots(rec, &cells, &cancel).unwrap();
+                let mut filled = cells.empty();
+                for part in in_parts(&window) {
+                    (lasts.fill(rec, &cells, &part, &mut filled, &cancel)).unwrap();
+                }
+                assert_eq!(filled, dots, "filled in parts");
                 said["dots"] = drawn_dots(&dots);
                 let near = grid.get("near").map(|places| {
                     let of = |p: &Value| {
@@ -380,4 +405,68 @@ fn healthy_captures_get_no_wrong_statement() {
         }
         json!(said)
     });
+}
+
+/// A recording's file without the bytes of one block, until they come.
+struct Partly {
+    file: Vec<u8>,
+    lacks: AtomicU64,
+}
+
+impl Bytes for Partly {
+    fn size(&self) -> io::Result<u64> {
+        self.file.size()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        if offset == self.lacks.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        self.file.read_at(offset, buf)
+    }
+}
+
+#[test]
+fn a_part_whose_bytes_run_out_on_the_way_is_read_again_and_counts_once() {
+    // Sixty of a level are odd, and twice as many wouldn't be.
+    let wave = json!([[60, 39, 461, 250, 250], {"any": [200, 300], "times": 40_000}]);
+    let test = json!({"channels": {"CLK": {"from": 100, "wave": wave}}});
+    // Several blocks, each of more edges than are read at a time.
+    let options = WriteOptions::default()
+        .with_block_bytes(1 << 14)
+        .with_promise_with_items(true);
+    let file = Arc::new(Partly {
+        file: drawn::recording_in(&test, options),
+        lacks: AtomicU64::new(u64::MAX),
+    });
+    let rec = &Recording::open(file.clone(), Cache::new(1 << 20)).unwrap();
+    let cancel = &AtomicBool::new(false);
+    let whole = Lasts::of(rec, 0, cancel).unwrap();
+    let window = 0..rec.length();
+    let grid = Grid {
+        window: window.clone(),
+        across: 600.0,
+        down: 65,
+        scale: whole.scale().unwrap(),
+    };
+    let dots = whole.dots(rec, &grid, cancel).unwrap();
+    assert_eq!(dots.odd.len(), 120);
+
+    let blocks = rec.block_ranges(0, window.start, window.end).unwrap();
+    assert!(blocks.len() > 1, "{blocks:?}");
+    let rec = &Recording::open(file.clone(), Cache::new(1 << 20)).unwrap();
+    let lacks = |offset| file.lacks.store(offset, Ordering::Relaxed);
+    let mut counted = Counted::new(0);
+    let mut filled = grid.empty();
+    lacks(blocks[blocks.len() - 1].0);
+    assert!(counted.add(rec, &window, cancel).is_err());
+    assert!((whole.fill(rec, &grid, &window, &mut filled, cancel)).is_err());
+    assert!(filled.cells.iter().any(|cell| *cell != 0), "some were read");
+    lacks(u64::MAX);
+    counted.add(rec, &window, cancel).unwrap();
+    whole
+        .fill(rec, &grid, &window, &mut filled, cancel)
+        .unwrap();
+    assert_eq!(counted.lasts(rec).unwrap(), whole);
+    assert_eq!(filled, dots);
 }

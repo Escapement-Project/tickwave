@@ -42,8 +42,10 @@ import { fitName } from "./fit.ts";
 import { grown, GROWS_TO } from "./heights.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { inOneLane, layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
+import { LENGTH_LETTERS, LENGTH_LINE, LENGTHS_PX, WIDEST_LENGTH, drawLengths, type DotsAsk, type LengthRow } from "./lengths.ts";
+import type { Placing } from "../shaped-source.ts";
 import { NAME_PX, drawNames, NAME_X, placed, type ListLine, type RowList, type Sized } from "./listed.ts";
-import { AXIS_HEIGHT, drawMarks, flagsOf, heldAt, type Flag } from "./marks.ts";
+import { AXIS_HEIGHT, drawMarks, flagsOf, heldAt, washMarked, type Flag } from "./marks.ts";
 import { drawTrace, lostIn, shadeLost, type Stretch, type TraceFrame, type TraceLook } from "./row-trace.ts";
 import { EDGES_AT_MOST, shareOf, Track, type Tile } from "./track.ts";
 
@@ -230,6 +232,8 @@ export type Hit =
   | { readonly area: "lane"; readonly note: NoteOut | null }
   | { readonly area: "row"; readonly row: number }
   | { readonly area: "track"; readonly analysis: number; readonly box: Box | null }
+  /** The row of how long each pulse of `channel` lasts. */
+  | { readonly area: "lengths"; readonly channel: number }
   | { readonly area: "axis" }
   | { readonly area: "none" };
 
@@ -299,6 +303,10 @@ export class Plot {
   /** The view's rows, in the order they stand, with the axis and the lane over them. Null draws
    * the channels, the tracks under them and the axis last, as an inset has them. */
   list: RowList | null = null;
+  /** What the rows of how long each pulse lasts have to draw, by channel, and the heights the reader gave
+   * them. */
+  lengths: ReadonlyMap<number, LengthRow> = new Map();
+  readonly lengthHeights = new Map<number, number>();
   /** The room each row's reading takes in the names column, by the row's id (`rowId`). */
   readings: ReadonlyMap<string, number> = new Map();
   /** The rows drawn with their key under their name, by id: what else stands by the name goes up
@@ -926,6 +934,7 @@ export class Plot {
     const rowsTop = laneTop + laneHeight + 2;
     const overlapping = new Set(list.rows.flatMap(({ row, place }) => (row.kind === "decoder" && place!.lanes > 1 ? [row.analysis] : [])));
     const sized = (row: ListLine["row"]): Sized => {
+      if (row.kind === "lengths") return { height: this.lengthHeights.get(row.of) ?? LENGTHS_PX, most: 0 };
       if (row.kind === "decoder") return { height: overlapping.has(row.analysis) ? OVERLAPPING_PX : DECODER_PX, most: DECODER_MOST };
       const plan = "channel" in row ? plans.get(row.channel) : undefined;
       if (!plan) return { height: LANE_PX, most: 0 };
@@ -1127,6 +1136,7 @@ export class Plot {
     const row = l.rows.findIndex((r) => within(r.line ?? r));
     if (row >= 0) return { area: "row", row };
     const line = l.lines.find(within);
+    if (line?.row.kind === "lengths") return { area: "lengths", channel: line.row.of };
     const analysis = line ? ("analysis" in line.row ? line.row.analysis : undefined) : l.decoded.find((r) => r.places.some(within))?.analysis;
     if (analysis !== undefined) return { area: "track", analysis, box: x >= l.plotLeft && x <= l.plotRight ? boxAt(this.#boxes, x, y) : null };
     return { area: "none" };
@@ -1438,7 +1448,7 @@ export class Plot {
       if (x1 > x0) ctx.fillRect(x0, l.rows[0].top, x1 - x0, last.top + last.height - l.rows[0].top);
     }
 
-    this.#washMarked();
+    washMarked(this.#ctx, this.palette!, this, this.layout!, this.#marksReach());
     this.#drawRules(lane, revealX);
 
     // Before the rows, whose paint leaves out what it drops.
@@ -1457,6 +1467,7 @@ export class Plot {
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = "source-over";
     }
+    for (const line of l.lines) if (line.row.kind === "lengths") this.#drawLengths(line, line.row.of);
     // Every box's ends go through this scale.
     const [{ start }, per] = [this.view, this.perPx];
     this.#boxes =
@@ -1556,7 +1567,8 @@ export class Plot {
       measure: (text, font) => this.measure(text, font),
       font: (px, weight) => this.#font(px, weight),
       readings: this.readings,
-      scale: ({ id }) => {
+      scale: ({ id, row }) => {
+        if (row.kind === "lengths") return this.measure(WIDEST_LENGTH, this.#font(AXIS_PX)) + 4;
         const r = rowOf.get(id);
         return r?.range ? this.scaleWidth(r) + 4 : 0;
       },
@@ -1649,6 +1661,41 @@ export class Plot {
     this.#drawTrace(r, r.track, r.range, null, grid, revealX);
     // Names over the rows leave the scale no column: its labels stand on the trace.
     if (over) scale();
+  }
+
+  /** What the dots of `line`, a row of how long each pulse lasts, are asked for by: `window`, else where
+   * the view is going. */
+  dotsAsk(line: ListLine, { start, end } = this.target): DotsAsk {
+    const l = this.layout!;
+    const [from, to] = [Math.floor(start), Math.ceil(end)];
+    const font = this.#font(AXIS_PX, 400, this.palette?.fontFigures);
+    return {
+      start: from,
+      end: to,
+      wide: ((to - from) * (l.plotRight - l.plotLeft)) / (end - start),
+      tall: line.height - (this.list?.band ?? 0),
+      ratio: this.#dpr,
+      high: LENGTH_LINE,
+      letters: LENGTH_LETTERS,
+      widths: Float64Array.from(LENGTH_LETTERS, (c) => this.measure(c, font)),
+    };
+  }
+
+  #drawLengths(line: ListLine, channel: number): void {
+    const l = this.layout!;
+    const band = this.list!.band;
+    drawLengths({
+      ctx: this.#ctx,
+      palette: this.palette!,
+      row: this.lengths.get(channel),
+      top: line.top + band,
+      height: line.height - band,
+      left: l.plotLeft,
+      right: l.plotRight,
+      xAt: (t) => this.xAt(t),
+      scale: (says, y) => this.#scaleLabel(says, y),
+      fonts: { text: this.#font(this.config.labelPx), scale: this.#font(AXIS_PX), figures: this.#font(AXIS_PX, 400, this.palette!.fontFigures) },
+    });
   }
 
   /** A scale's label at the right of the names column, or, with names over the rows, at the plot's
@@ -1855,10 +1902,10 @@ export class Plot {
     ctx.restore();
   }
 
-  /** Channel `index` moved by `by` ticks, as `info` now has it: its row's tiles move with it. */
-  moveChannel(info: RecordingInfo, index: number, by: number): void {
+  /** Channel `index`, which lay at `was`, lies at `now`, as `info` has it: its row's tiles go with it. */
+  layChannel(info: RecordingInfo, index: number, was: Placing, now: Placing): void {
     this.#info = info;
-    for (const t of this.tracks) if (t.index === index) t.moveBy(info.channels[index], by);
+    for (const t of this.tracks) if (t.index === index) t.lay(info.channels[index], was, now);
     this.invalidate();
   }
 
@@ -2300,17 +2347,6 @@ export class Plot {
     return [l.laneTop + l.laneHeight, this.config.axis ? l.axisTop : l.height];
   }
 
-  /** A to B, under the rows. */
-  #washMarked(): void {
-    const { a, b } = this.cursors;
-    if (a === null || b === null) return;
-    const l = this.layout!;
-    const within = (tick: number) => Math.min(l.plotRight, Math.max(l.plotLeft, this.xAt(tick)));
-    const [from, to] = [within(Math.min(a, b)), within(Math.max(a, b))];
-    const [top, bottom] = this.#marksReach();
-    this.#ctx.fillStyle = this.palette!.wash;
-    this.#ctx.fillRect(from, top, to - from, bottom - top);
-  }
 }
 
 /** Channel `name`'s index in `info`; null where it has none. */

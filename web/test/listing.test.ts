@@ -47,6 +47,7 @@ const listing = (over: Partial<Listing> = {}): Listing => ({
   order: null,
   open: new Set(),
   kept: new Set(),
+  lengths: new Set(),
   shut: new Set(),
   cited: null,
   wires: false,
@@ -55,6 +56,19 @@ const listing = (over: Partial<Listing> = {}): Listing => ({
   ...over,
 });
 const said = (from: Listing) => listOf(from).list.rows.map((r) => (r.beside ? `${r.name}: ${r.beside}` : r.name));
+
+test("a row of how long each pulse lasts stands under its channel's, and goes where that does", () => {
+  const [CLK, LED] = [0, 1];
+  const long = "how long each lasts";
+  assert.deepEqual(said(listing({ lengths: new Set([CLK, LED]) })), ["CLK", `: ${long}`, "OUT", "IN", "SPI", "FLASH: on SPI", "CLOCK", "lamp", `: ${long}`]);
+  const { rows, folded } = listOf(listing({ lengths: new Set([LED]) })).list;
+  const [lamp, under] = rows.slice(-2);
+  assert.deepEqual([under.row, under.of], [{ kind: "lengths", of: LED }, lamp.of]);
+  assert.ok(!folded.some((r) => r.kind !== "channel" && r.kind !== "wire" && r.kind !== "decoder"), "the spare height isn't shared with it");
+  // Folded, SPI has no rows for its wires.
+  const alone = { ...analyses, analyses: analyses.analyses.slice(0, 1), order: [0] };
+  assert.deepEqual(said(listing({ analyses: alone, lengths: new Set([CLK]) })), ["SPI: CLK OUT IN", "lamp"]);
+});
 
 test("decoders that share a wire stand under one set of wires, each with what it reads", () => {
   assert.deepEqual(said(listing()), ["CLK", "OUT", "IN", "SPI", "FLASH: on SPI", "CLOCK", "lamp"]);

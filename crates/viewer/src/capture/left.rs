@@ -16,7 +16,7 @@ use super::{Capture, Stage, bundled_hand};
 use crate::carry;
 use crate::left::{Changed, Errors, Leaving, Left, Lists};
 
-pub const AS_SAVED: &str = "Reset the view to how it was saved";
+const AS_SAVED: &str = "Reset the view to how it was saved";
 
 /// What the recording's stored view says of the rows and the stretch, by the recording it is of.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -123,7 +123,7 @@ impl Capture {
         matches!(self.stage, Stage::Recording | Stage::Saved(_))
     }
 
-    /// The words of the View menu's entry that puts the view and the decoders back as they were
+    /// The words of the entry that puts the view and the decoders back as they were
     /// saved, and pressed again, as the reader had them.
     pub fn back_words(&self) -> &'static str {
         match self.before.is_some() && self.unchanged() {
@@ -137,7 +137,7 @@ impl Capture {
         self.changes() == Left::default()
     }
 
-    /// What that entry does. The notes, the cursors, the panel, the shelf and the errors the
+    /// What that entry does. The notes, the cursors, the shelf and the errors the
     /// reader expects stay.
     pub fn go_back(&mut self, ctx: &egui::Context) {
         let changes = self.changes();
@@ -156,7 +156,6 @@ impl Capture {
     fn changes(&self) -> Left {
         Left {
             cursors: [None; 2],
-            tab: None,
             lists: None,
             expected: None,
             ..self.stands()
@@ -184,12 +183,11 @@ impl Capture {
         (&mut self.state.heights, &mut self.rows.traces)
     }
 
-    /// The decoders' ids, and the tab open.
+    /// The decoders' ids.
     #[cfg(test)]
-    pub fn decoders(&self) -> (Vec<String>, Option<crate::side::Tab>) {
+    pub fn decoders(&self) -> Vec<String> {
         let tables = self.decoding.running().to_tables();
-        let ids = tables.into_iter().map(|t| t.id).collect();
-        (ids, self.tab())
+        tables.into_iter().map(|t| t.id).collect()
     }
 
     /// Nothing is kept of it until it's opened again.
@@ -244,6 +242,7 @@ impl Capture {
                 .filter(|t| t.y == Y::Fit && !self.fitted)
                 .filter_map(|t| name(t.channel))
                 .collect(),
+            kept: self.rows.kept.iter().filter_map(|&c| name(c)).collect(),
             opened: opened.cloned().collect(),
             cursors: self.cursors.resolved_ticks(),
             decoders: (mine != saved).then(|| Changed {
@@ -254,7 +253,6 @@ impl Capture {
                 saved: self.folding.lays.filed().to_vec(),
                 mine: self.folding.lays.written(),
             }),
-            tab: self.tabs.open,
             lists: match self.shelf.opened() {
                 Some(List::Decoder(id)) => Some(Lists::Decoder(id.clone())),
                 Some(List::Notes) => Some(Lists::Notes),
@@ -281,9 +279,6 @@ impl Capture {
     pub fn open_as(&mut self, ctx: &egui::Context, left: Left) {
         self.stand(&left);
         self.decode_as(ctx, &left);
-        if let Some(tab) = left.tab {
-            self.tabs.show(tab);
-        }
         self.shelf.open(left.lists.clone().map(|list| match list {
             Lists::Decoder(id) => List::Decoder(id),
             Lists::Notes => List::Notes,
@@ -341,6 +336,7 @@ impl Capture {
         for trace in &mut rows.traces {
             trace.y = self.scale(trace.channel, left);
         }
+        rows.kept = left.kept.iter().filter_map(index).collect();
         self.rows = rows;
         self.decoding.open(left.opened.clone());
         self.folding.stand(left.laid.as_ref());

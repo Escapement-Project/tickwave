@@ -1,17 +1,18 @@
 //! A persistence view's fold in the decode worker (ANNOTATIONS.md, "Persistence"): the view crate's
 //! `persistence::Fold` over the recording's bytes as the worker holds them. The page gives what it
 //! resolved from its annotations; where the table needs decoded items, the view's decode session
-//! walks them and the fold takes each piece (`feed`). The counts are shaded into one image in each
-//! trace's colour on the page's face, its dash cut along x, for the worker to send the page as the
-//! fold grows.
+//! walks them and the fold takes each piece (`feed`). The counts are shaded into one image, each
+//! trace by itself in its colour on the page's face, its dash cut along x, for the worker to send
+//! the page as the fold grows.
 
 use crate::bytes::Held;
 use crate::session::Session;
 use escapement_tickwave_present::decoding::persist::Feed;
+use escapement_tickwave_present::persistence::Usual;
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::persistence::{
-    Anchor, Budget, Fold, Given, Grid, NO_DECODE, PIXELS_AT_MOST, PaintFrom, PaintSpan,
-    Persistence, Progress, Row, RowGrid, SHAPED, STEP_PIXELS, SpanOf, rows, shades, waiting_words,
+    Anchor, Budget, Fold, Given, Grid, NO_DECODE, PaintFrom, PaintSpan, Persistence, Progress,
+    RowGrid, SHAPED, STEP_PIXELS, SpanOf, shades, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{Bytes, Cache, ChannelKind, Recording};
@@ -27,6 +28,8 @@ const BATCH: u64 = 256;
 /// About the bytes a plan fetches ahead: it takes the stretch of the region whose blocks come to
 /// between half and twice this.
 const PLAN_BYTES: u64 = 4 << 20;
+/// How many equal parts of the recording `starts` tells apart: more than a view's strip has columns.
+const PARTS: i64 = 2048;
 
 /// A grid as the page lays it out (`persistence::Grid`): the window in ticks from the
 /// occurrence, its columns, and each row's top and height in device px with each trace's value
@@ -89,13 +92,14 @@ pub struct Persist {
     rec: Recording,
     table: Persistence,
     fold: Fold,
-    grid: Grid,
-    /// Each trace's row in the grid, by its place in the table; None for one that takes none.
-    row_of: Vec<Option<usize>>,
+    /// The grid's columns, as many as the image's.
+    columns: usize,
     looks: Vec<Look>,
     cancel: AtomicBool,
     /// What the view's decode session feeds the fold, where it has one.
     feed: Option<Feed>,
+    /// Where it fed the table's own anchor, a decoded kind: a tick of each of the `PARTS`.
+    starts: Vec<i64>,
     /// The span, where known: the table's ticks, what `@<id>` names once resolved, or the whole
     /// recording.
     span: Option<Range<i64>>,
@@ -143,39 +147,8 @@ impl Persist {
                 })
                 .collect(),
         );
-        let fold = Fold::new(&table, grid.clone()).map_err(|e| e.to_string())?;
-        // The image spans the rows' gaps and the room above the first, which the fold's own bound
-        // leaves out.
-        let height = (grid.rows.iter())
-            .map(|r| u64::from(r.top) + u64::from(r.height))
-            .max()
-            .unwrap_or(0);
-        if u64::from(grid.columns) * height > PIXELS_AT_MOST {
-            return Err(format!(
-                "the grid: an image of {} by {height} pixels is past the most a fold draws",
-                grid.columns
-            ));
-        }
-        let digital = |c: usize| {
-            matches!(
-                rec.channels().get(c).map(|i| &i.kind),
-                Some(ChannelKind::Digital)
-            )
-        };
-        let unavailable = |c: usize| {
-            matches!(
-                rec.channels().get(c).map(|i| &i.kind),
-                Some(ChannelKind::Unavailable)
-            )
-        };
-        let mut row_of = vec![None; table.traces().len()];
-        for (r, row) in rows(&table, digital, unavailable).into_iter().enumerate() {
-            match row {
-                Row::Digital { trace } => row_of[trace] = Some(r),
-                Row::Analog { traces } => traces.into_iter().for_each(|k| row_of[k] = Some(r)),
-                _ => {}
-            }
-        }
+        let columns = grid.columns as usize;
+        let fold = Fold::new(&table, grid).map_err(|e| e.to_string())?;
         let span = match table.span() {
             Some(SpanOf::Ticks { start, end }) => Some(*start..*end),
             Some(SpanOf::Annotation { .. }) => None,
@@ -187,11 +160,11 @@ impl Persist {
             rec,
             table,
             fold,
-            grid,
-            row_of,
+            columns,
             looks,
             cancel: AtomicBool::new(false),
             feed: None,
+            starts: vec![],
             span,
             refused: None,
             planned: planned.max(0),
@@ -249,6 +222,17 @@ impl Persist {
             return;
         };
         if let Some(given) = feed.feed(s.running_mut()) {
+            let part = |t: i64| t / (self.rec.length() / PARTS).max(1);
+            for &t in given
+                .occurrences
+                .iter()
+                .filter(|o| o.0 == 0)
+                .flat_map(|o| &o.1)
+            {
+                if self.starts.last().is_none_or(|&last| part(last) != part(t)) {
+                    self.starts.push(t);
+                }
+            }
             self.fold.give(given);
         }
         if self.span.is_none()
@@ -265,9 +249,11 @@ impl Persist {
     }
 
     /// Folds while `more` says to and the fold can go on; then where it stands, as JSON:
-    /// `{folded, total, complete, waiting, failed, refused, shown}`, `folded` and `total` by
-    /// anchor; `shown` by trace, each analog trace's least and greatest value over the window so
-    /// far as [low, high] (`Fold::values`), null for a digital one or one with none yet.
+    /// `{folded, total, complete, waiting, failed, refused, shown, usual, starts}`, `folded` and
+    /// `total` by anchor; `shown` by trace, each analog trace's least and greatest value over the
+    /// window so far as [low, high] (`Fold::values`), null for a digital one or one with none yet;
+    /// and of the table's own anchor where that is a decoded kind, what is usual of it, null until
+    /// that is known, and where along the recording it was found.
     pub fn step(&mut self, more: &mut dyn FnMut() -> bool) -> Result<Json, String> {
         if self.refusal().is_none() {
             loop {
@@ -294,10 +280,17 @@ impl Persist {
             Some(_) => None,
             None => waiting_words(&self.fold.needs(), feed.and_then(Feed::said)),
         };
+        let complete = self.fold.complete();
+        let spans = feed.map_or(&[][..], |f| f.spans());
+        let decoded = matches!(self.table.anchors()[0], Anchor::Decoded { .. });
+        let known = complete || spans.len() > 1 || spans.iter().any(|&(_, lasts)| lasts > 0);
+        let usual = (decoded && known).then(|| Usual::of(spans, self.rec.length()));
         json!({
+            "usual": usual,
+            "starts": self.starts,
             "folded": anchors.clone().map(|a| self.fold.folded(a)).collect::<Vec<_>>(),
             "total": anchors.map(|a| self.fold.total(a)).collect::<Vec<_>>(),
-            "complete": self.fold.complete(),
+            "complete": complete,
             "waiting": waiting,
             "failed": feed.and_then(Feed::failed),
             "refused": self.refusal(),
@@ -307,41 +300,20 @@ impl Persist {
         })
     }
 
-    /// The grid's width and height in device px: its columns, and to the bottom of its lowest row.
-    pub fn size(&self) -> (u32, u32) {
-        let height = (self.grid.rows.iter())
-            .map(|r| r.top.saturating_add(r.height))
-            .max()
-            .unwrap_or(0);
-        (self.grid.columns, height)
-    }
-
-    /// The counts shaded, RGBA a pixel row by row, `size` big: each trace in its colour at the
-    /// share's shade, cut by its dash (`persistence::shades`), each over the traces before it.
+    /// The counts shaded, RGBA a pixel row by row, as wide as the grid: each trace that has a row by
+    /// itself, one under the other in the table's order, in its colour at the share's shade, cut by
+    /// its dash (`persistence::shades`). So the page can turn each to another colour.
     pub fn image(&self) -> Vec<u8> {
-        let (w, h) = self.size();
-        let (w, h) = (w as usize, h as usize);
-        let mut out = vec![0u8; w * h * 4];
-        let mut alpha = Vec::new();
+        let (mut out, mut alpha) = (Vec::new(), Vec::new());
         for (k, t) in self.table.traces().iter().enumerate() {
-            let row = self.row_of[k].and_then(|r| self.grid.rows.get(r));
-            let (Some(row), Some(look)) = (row, self.looks.get(k)) else {
+            let Some(look) = self.looks.get(k) else {
                 continue;
             };
             let folded = self.fold.folded(t.anchor());
             let dash = look.dash.as_deref().unwrap_or_default();
-            shades(self.fold.counts(k), folded, w, dash, &mut alpha);
-            for (j, line) in alpha.chunks(w.max(1)).enumerate() {
-                let y = row.top as usize + j;
-                if y >= h {
-                    break;
-                }
-                for (x, &a) in line.iter().enumerate() {
-                    if a > 0 {
-                        over(&mut out[(y * w + x) * 4..][..4], look.rgb, a);
-                    }
-                }
-            }
+            shades(self.fold.counts(k), folded, self.columns, dash, &mut alpha);
+            let [r, g, b] = look.rgb;
+            out.extend(alpha.iter().flat_map(|&a| [r, g, b, a]));
         }
         out
     }
@@ -464,16 +436,4 @@ impl Persist {
         }
         out
     }
-}
-
-/// `rgb` at opacity `a` of 255 over the RGBA pixel `px`, which is not premultiplied.
-fn over(px: &mut [u8], rgb: [u8; 3], a: u8) {
-    let sa = f32::from(a) / 255.0;
-    let da = f32::from(px[3]) / 255.0;
-    let oa = sa + da * (1.0 - sa);
-    for c in 0..3 {
-        let v = (f32::from(rgb[c]) * sa + f32::from(px[c]) * da * (1.0 - sa)) / oa;
-        px[c] = v.round().clamp(0.0, 255.0) as u8;
-    }
-    px[3] = (oa * 255.0).round().clamp(0.0, 255.0) as u8;
 }

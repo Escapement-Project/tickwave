@@ -11,8 +11,8 @@ import { icon } from "./icons.ts";
  * of the cursors' flags there, and that of what is over the strip, the corner's line with the names
  * over their rows. */
 const SIZES = { page: [40, 30, 22, 8], narrow: [36, 38, 28, 50] } as const;
-/** In an article: the flags', on the axis; the corner's line on a phone; and a persistence view's key. */
-const [FLAG, LINE, KEY] = [22, 34, 30];
+/** In an article: the flags', on the axis, and the corner's line on a phone. */
+const [FLAG, LINE] = [22, 34];
 
 export const OVER_HTML = `<div class="over" hidden>
   <div class="corner" part="corner"><div class="acts">
@@ -59,8 +59,6 @@ const WORDED = 200;
 export interface OverHost {
   /** The edges of the plot in sight: the timeline's, or a persistence view's. */
   edges(): { readonly plotLeft: number; readonly plotRight: number };
-  /** Whether a persistence view shows, whose key stands here. */
-  folds(): boolean;
   /** Whether there is a window to go back to, and one to go forward to. */
   leads(): readonly [boolean, boolean];
   travel(way: "back" | "forward"): void;
@@ -108,15 +106,10 @@ export class Over {
     return [this.#size[0], this.#size[1]];
   }
 
-  /** What a persistence view's key takes over it that the timeline has no use for. */
-  get keyed(): number {
-    return this.#article ? KEY : 0;
-  }
-
   /** Takes its room, before what is under it is measured. */
   room(article: boolean, narrow: boolean): void {
     [this.#article, this.#narrow] = [article, narrow];
-    this.#size = article ? [0, this.#host.folds() ? KEY : 0, FLAG, narrow && this.#holds() ? LINE : 0] : SIZES[narrow ? "narrow" : "page"];
+    this.#size = article ? [0, 0, FLAG, narrow && this.#holds() ? LINE : 0] : SIZES[narrow ? "narrow" : "page"];
     const [strip, under, , line] = this.#size;
     this.el.hidden = false;
     this.el.style.height = `${line + strip + under}px`;

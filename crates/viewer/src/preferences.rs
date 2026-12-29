@@ -57,7 +57,7 @@ impl On<'_> {
         ui.add_space(APART);
         line(ui, "Day and night", |ui| {
             let ground = ui.visuals().window_fill;
-            reached(self.face.switch(ui, ground));
+            self.face.switch(ui, ground);
         });
         line(ui, "Size of text and controls", |ui| self.sizes(ui));
         let words = "Open a recording where I left it";
@@ -223,7 +223,7 @@ impl On<'_> {
             }
             ui.add(slider)
         });
-        let slider = reached(slider.inner);
+        let slider = slider.inner;
         slider.widget_info(|| WidgetInfo::slider(true, step as f64, words));
         if slider.changed() {
             *mb = MEMORY[step];
@@ -244,7 +244,6 @@ impl On<'_> {
         // From the right.
         for size in SIZES.into_iter().rev() {
             let (at, r) = ui.allocate_exact_size(vec2(34.0, 32.0), Sense::click());
-            let r = reached(r);
             let on = self.settings.text_percent == size;
             r.widget_info(|| WidgetInfo::selected(Is::RadioButton, true, on, format!("{size} %")));
             let ink = match on {
@@ -365,7 +364,6 @@ fn pick(
 ) -> Response {
     let wide = (WIDTH - f32::from(of - 1) * GAP) / f32::from(of);
     let (at, r) = ui.allocate_exact_size(vec2(wide, tall + 32.0), Sense::click());
-    let r = reached(r);
     r.widget_info(|| WidgetInfo::selected(Is::RadioButton, true, on, words));
     let face: &Face = look::face(ui.style());
     let ground = match (on, r.hovered()) {
@@ -390,14 +388,6 @@ fn pick(
     let bottom = egui::Align2::CENTER_BOTTOM;
     ui.painter()
         .text(foot, bottom, words, FontId::proportional(13.0), ink);
-    r
-}
-
-/// `r`, brought into sight as the keys go to it.
-fn reached(r: Response) -> Response {
-    if r.gained_focus() {
-        r.scroll_to_me(None);
-    }
     r
 }
 
@@ -447,7 +437,6 @@ fn keyed(ui: &mut Ui, says: &[(&str, bool)]) {
 /// A switch that is `on` or not.
 fn toggle(ui: &mut Ui, on: &mut bool, words: &str) {
     let (at, r) = ui.allocate_exact_size(vec2(36.0, 24.0), Sense::click());
-    let r = reached(r);
     if r.clicked() {
         *on = !*on;
     }
