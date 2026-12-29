@@ -344,7 +344,8 @@ The errors stand in groups, by what went wrong. Press a group to see only its ow
 
 Some errors aren't: many buses end a read with a NAK, and a probe may ask for chips that aren't
 there. Press the crossed-out cross at such a group's end, and you won't be shown those as errors
-again until you press it once more or reload the page. What's left is what you want to look at.
+again until you press it once more. What's left is what you want to look at. Save writes which errors
+you expect along with your notes, and the recording opens with them.
 
 The two sheets in the head copy the rows. The arrow into a tray downloads them as tab-separated
 text, for a spreadsheet or a script.

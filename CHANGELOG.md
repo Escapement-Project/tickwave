@@ -257,7 +257,8 @@ the same moment, as an item's does.
 
 In the web viewer, say which errors you expect, such as the NAKs of a bus scan, with the crossed-out
 cross at their group's end or with a right click on one. They don't count as errors then, so the ones
-that matter stand out. That lasts until you reload the page.
+that matter stand out. Save keeps them in the recording, and every page that shows it counts them apart
+as it opens.
 
 For pages that style the parts, `foot`, `foot-button`, `shelf`, `list`, `list-kinds`, `list-rows`,
 `details`, `kept`, `context-menu`, `add-row`, `rows-below` and `channel-dialog` are new, and

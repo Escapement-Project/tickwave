@@ -3,7 +3,7 @@
 
 import type { Annotation, PendingAlias, Resolved } from "../annotations.ts";
 import { kindsIn } from "../annotations.ts";
-import type { Selected } from "../decode/protocol.ts";
+import type { Expected, Selected } from "../decode/protocol.ts";
 import type { Look } from "../roles.ts";
 import type { Loaded } from "./base.ts";
 import { NoteForm, type Named } from "./note-form.ts";
@@ -86,6 +86,13 @@ export class Writer implements NoteWriting {
   /** Whether a reader can write notes. */
   get can(): boolean {
     return this.#page !== null;
+  }
+
+  /** Puts in the page's file that the reader expects the errors `all` and no others: whether it took
+   * them, once the view has read them there. Null where no page keeps one. */
+  expects(all: Expected): Promise<boolean> | null {
+    const taken = this.#page?.expects(all);
+    return taken ? taken.then((took) => (took ? this.#host.landed().then(() => true) : false)) : null;
   }
 
   /** Whether note `id` is only on the page yet. */

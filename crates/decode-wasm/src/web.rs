@@ -510,6 +510,14 @@ impl DecodeSession {
         Ok(())
     }
 
+    /// A reader expects `named`, as `expected` gives them, and no others (`Session::expect_only`).
+    #[wasm_bindgen(js_name = expectOnly)]
+    pub fn expect_only(&mut self, named: &str) -> Result<(), JsError> {
+        self.s
+            .expect_only(serde_json::from_str(named).map_err(err)?);
+        Ok(())
+    }
+
     /// The errors a reader expects, for `bind` (`Session::expected`).
     pub fn expected(&self) -> String {
         self.s.expected().to_string()

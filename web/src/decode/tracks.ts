@@ -692,6 +692,12 @@ export class ViewDecode {
     return this.#decoding ? this.#decoding.expect(of, expects) : Promise.resolve(null);
   }
 
+  /** A reader expects the errors `all` and no others, once it is bound; null where it never is. */
+  async expectOnly(all: Expected): Promise<Expected | null> {
+    await this.ready;
+    return this.#decoding ? this.#decoding.expectOnly(all) : null;
+  }
+
   /** Where each row of the list `of` starts, in their order, and then where each ends. */
   spans(of: RowsOf): Promise<Float64Array> {
     return this.#decoding ? this.#decoding.spans(of) : Promise.resolve(new Float64Array());

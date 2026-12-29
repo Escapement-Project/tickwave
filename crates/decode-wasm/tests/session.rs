@@ -6287,3 +6287,44 @@ fn what_a_reader_expects_holds_for_the_next_bind() {
     let (s, answer) = decoded("i2c", BUS, refused(), BindWith::default());
     assert_eq!(expected(&s, &answer), false);
 }
+
+/// What a sidecar read again says is expected takes the place of all that was, in the plot and in the
+/// list of errors: one it has too stays, and one of an analysis that isn't there waits for it.
+#[test]
+fn what_is_expected_is_what_was_said_last_and_nothing_before() {
+    let bytes = file("testdata/decoders/i2c.tickwave");
+    let (_, held) = served(bytes.clone());
+    let mut s = Session::bind(Arc::clone(&held), &tables(BUS), vec![]).unwrap();
+    s.window(&refused()).unwrap();
+    s.find_errors();
+    let mut said = |named: Value| {
+        s.expect_only(serde_json::from_value(named.clone()).unwrap());
+        assert_eq!(s.expected(), named);
+        errors_over(&mut s, &held, &bytes);
+        let answer = settled_answer(&mut s);
+        let marked: Vec<Value> = (answer[0]["items"].as_array().unwrap().iter())
+            .filter(|i| i.get("wrong").is_some())
+            .map(|i| i["labels"][0].clone())
+            .collect();
+        let errors = s.search(Errors);
+        (
+            json!(marked),
+            errors["found"].clone(),
+            errors["expected"].clone(),
+        )
+    };
+    let nobody = json!({"words": "No answer from 0x2C"});
+    let refused = json!({"kind": {"analysis": "bus", "kind": "refused"}});
+    let elsewhere = json!({"kind": {"analysis": "wire", "kind": "parity"}});
+    let [none, write] = [json!([]), json!(["Write 0x50, 2 bytes", "Byte refused"])];
+    assert_eq!(said(json!([nobody])), (write.clone(), json!(1), json!(1)));
+    assert_eq!(
+        said(json!([refused, elsewhere, nobody])),
+        (none, json!(0), json!(2))
+    );
+    assert_eq!(
+        said(json!([nobody, elsewhere])),
+        (write, json!(1), json!(1))
+    );
+    assert_eq!(said(json!([])).1, json!(2));
+}

@@ -182,8 +182,19 @@ export type Edit =
   | { op: "decode"; recipe: string }
   | { op: "decode"; tables: readonly Analysis[] }
   /** How the recording opens: from `start` to `end`, each its own where not given, and with
-   * `channels`: every one where none are listed, those the file shows where not given. */
-  | { op: "view"; channels?: readonly string[]; start?: string | number; end?: string | number };
+   * `channels`: every one where none are listed, those the file shows where not given. The errors
+   * expected by their words, and kinds of them, each `<analysis>/<kind>`: none where none are
+   * listed, those the file has where not given. */
+  | ({ op: "view" } & ViewTable);
+
+/** A file's `[view]` table, as its text has it. */
+export interface ViewTable {
+  readonly channels?: readonly string[];
+  readonly start?: string | number;
+  readonly end?: string | number;
+  readonly expected?: readonly string[];
+  readonly expected_kinds?: readonly string[];
+}
 
 /** An annotation as the hand-written file holds it, any key it has included. */
 export type HandAnnotation = Fields & Record<string, unknown>;
@@ -214,7 +225,7 @@ export type FromWorker =
   | { op: "described"; described: Described }
   /** Each derived channel's unit. */
   | { op: "derived"; units: string[] }
-  | { op: "edited"; text: string; hand: HandAnnotation[] }
+  | { op: "edited"; text: string; hand: HandAnnotation[]; view: ViewTable }
   | { op: "unzipped"; files: File[] }
   /** The bundled recording: `file`'s first `keep` bytes, then `tail`. */
   | { op: "bundled"; keep: number; tail: ArrayBuffer }

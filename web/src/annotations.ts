@@ -13,6 +13,10 @@ export interface StoredView {
   readonly start: number | null;
   readonly end: number | null;
   readonly colour: Colour | null;
+  /** The errors that are no news here, each by what it says, and the kinds of which every one is
+   * none, each an analysis's id and the kind's name. None where a reader doesn't give them. */
+  readonly expected?: readonly string[];
+  readonly expected_kinds?: readonly (readonly [string, string])[];
 }
 
 /** An overlay a sidecar declares (ANNOTATIONS.md, "Overlays"): its traces' channels by name, as

@@ -910,11 +910,12 @@ function openPage(): void {
     return (v.shape[name]?.offset ?? 0) + (group ? (v.aligns[group.name] ?? 0) : 0);
   }
 
-  /** The capture's notes and decoders at Save, and each channel Save keeps: its new name, its move
-   * and its kept span, in the capture's ticks. Null where there are neither notes nor decoders. */
+  /** What the capture's sidecar holds at Save, and each channel Save keeps: its new name, its move
+   * and its kept span, in the capture's ticks. Null where it holds nothing. */
   interface Carrying {
     notes: Note[];
     tables: readonly Analysis[];
+    expected: Editor["expected"];
     channels: Map<string, Kept>;
     info: RecordingInfo;
   }
@@ -938,15 +939,15 @@ function openPage(): void {
     return { window, from: { ...from, origin: from.origin + aligned } };
   }
 
-  /** What the saved recording carries of the capture's notes and decoders, as Save starts. */
+  /** What the saved recording carries of what the capture's sidecar holds, as Save starts. */
   function carryingAt(chosen: Settings): Carrying | null {
     const notes = editor?.notes() ?? [];
     const tables = editor?.tables() ?? [];
     const text = editor?.text ?? null;
     // Not read yet, as just after Shape again: the notes kept from the last Save stay.
-    if (text !== null) captureNotes = notes.length > 0 || tables.length > 0 ? new File([text], `${stem}.annotations.toml`) : null;
+    if (text !== null) captureNotes = editor?.holds ? new File([text], `${stem}.annotations.toml`) : null;
     const info = captureInfo;
-    if ((notes.length === 0 && tables.length === 0) || !info || !shapedView) return null;
+    if (!editor?.holds || !info || !shapedView) return null;
     const shape = shapedView.shape;
     const channels = new Map<string, Kept>();
     for (const [source, name] of chosen.channels) {
@@ -962,7 +963,7 @@ function openPage(): void {
       const on = channels.get(stored(key));
       if (on) channels.set(key, { ...on, name: taking.nameOf(key) });
     }
-    return { notes, tables, channels, info };
+    return { notes, tables, expected: editor.expected, channels, info };
   }
 
   /** Saves the recording `written` with the capture's notes and decoders `from` in it, and shows it as
@@ -1001,8 +1002,8 @@ function openPage(): void {
   }
 
   /** The hand-written file for the sidecar of `made`, the recording Save wrote: with the capture's
-   * notes and decoders `from`, and opening it as the view stood; none where it holds neither. And
-   * what Save says of them. */
+   * notes, decoders and expected errors `from`, and opening it as the view stood; none where it holds
+   * none of that. And what Save says of them. */
   async function savedWith(made: File, from: Carrying | null): Promise<{ hand: { name: string; text: string } | null; said: string | null }> {
     const [at, hides] = [standing, hiding];
     const src = registerFile(made, []);
@@ -1013,13 +1014,14 @@ function openPage(): void {
     const c = from && carry(from.notes, from.tables, { channels: from.channels, from: axisOf(from.info), to });
     const names = info.channels.map((ch) => ch.name);
     const opens = opening({ window: null, from: to, ...at, shown: names.filter((n) => !hides.includes(n)) }, to, names);
-    const said = [c && carriedText(c), opens.said].filter(Boolean).join(" ") || null;
+    const expects = from !== null && Object.values(from.expected).some((list) => list.length > 0);
+    const said = [c && carriedText(c), opens.said, expects && "It keeps which errors you expect."].filter(Boolean).join(" ") || null;
     const noted = c !== null && (c.fields.length > 0 || c.decode.length > 0);
-    if (!noted && !opens.view) return { hand: null, said };
+    if (!noted && !opens.view && !expects) return { hand: null, said };
     // A merge bundles its recordings' generated notes already, which its own file includes.
     const own = !noted && info.bundled === true ? await bundledSidecar(src) : null;
     const { name, text } = own ?? { name: `${made.name.replace(/\.tickwave$/i, "")}.annotations.toml`, text: await newSidecar(made.name, id, c?.fields ?? [], c?.decode ?? []) };
-    return { hand: { name, text: opens.view ? await edited(text, { op: "view", ...opens.view }) : text }, said };
+    return { hand: { name, text: opens.view || expects ? await edited(text, { op: "view", ...opens.view, ...(expects && from.expected) }) : text }, said };
   }
 
   /** What the capture took of a recording's setup, under its facts; empty for nothing. */
@@ -1512,7 +1514,7 @@ function openPage(): void {
     if (!whole) return null;
     download(whole);
     // `tickwave open` keeps it beside the recording, which a copy elsewhere doesn't change.
-    if (at?.name === hand && !saveTo) at.bundled(from, files[hand], whole.name, otherwise?.said);
+    if (at?.name === hand && !saveTo) at.bundled(from, files[hand], whole.name, otherwise);
     return { whole, hand: files[hand] };
   }
 
@@ -1527,7 +1529,7 @@ function openPage(): void {
     if (result) {
       const shown = result;
       const hand = editor?.text ?? null;
-      const holds = resultHand !== null || (editor !== null && (editor.notes().length > 0 || editor.tables().length > 0));
+      const holds = resultHand !== null || editor?.holds === true;
       if (!opens() && (hand === null || hand === resultHand || !holds)) {
         download(shown);
         corner.state("Saved", `Downloaded ${shown.name}`);
