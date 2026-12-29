@@ -137,7 +137,8 @@ for (const [how, src] of [["from the decode record", RECORD], ["behind the pass"
     // Each MEM-AP read with the DP read after it.
     await box(view).fill("ap ok dp ok");
     await found(view, "2,000", 20_000);
-    expect((await words(view))[0]).toBe("Read AP 0x0C: OK, 0x00000000 DP");
+    // The count can stand a frame before the first rows do.
+    await expect.poll(async () => (await words(view))[0]).toBe("Read AP 0x0C: OK, 0x00000000 DP");
   });
 }
 
