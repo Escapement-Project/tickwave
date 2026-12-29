@@ -506,6 +506,55 @@ fn a_name_does_nothing_to_a_terminal() {
 
 // ---- What it refuses, and how it ends ----
 
+/// A channel is called by its whole name, or by what follows a scope or a file's name in it where no other
+/// has the same there, as `decode` takes it.
+#[test]
+fn the_last_part_of_a_name_is_enough() {
+    let dir = tempfile::tempdir().unwrap();
+    let wave = json!({"from": 10, "wave": [20, 20, 20]});
+    let names = json!({"x.A": wave, "y.A": wave, "x.B": wave, "C": wave, "x.C": wave});
+    let file = draw(&dir, names);
+    let asked = |name: &str| whole(&[&file, name]).asked["channels"][0].clone();
+    assert_eq!(["B", "B:rise", "C"].map(asked), ["x.B", "x.B", "C"]);
+    let level = whole(&[&file, "C", "--level-of", "B"]);
+    assert_eq!(level.rows[0]["level_of"], json!({"x.B": false}));
+    let (status, _, err) = run(&[&file, "A"]);
+    assert_eq!(status, 5);
+    assert!(
+        err.contains("no channel \"A\"; the recording has [\"C\", \"x.A\","),
+        "{err}"
+    );
+    // The others that read a capture take it the same way.
+    let out = at(&dir, "b.svg");
+    let commands: [&[&str]; 4] = [
+        &["measure", &file, "B"],
+        &["look", &file, "B"],
+        &["look", &file, "B", "--against", &file],
+        &[
+            "render",
+            &file,
+            "--channel",
+            "B",
+            "--lengths",
+            "x.B",
+            "-o",
+            &out,
+        ],
+    ];
+    for args in commands {
+        let (ok, said, err) = tickwave(args);
+        let says = if args[0] == "render" {
+            std::fs::read_to_string(&out).unwrap()
+        } else {
+            said
+        };
+        assert!(
+            ok && says.contains("x.B") && !says.contains("y.A:"),
+            "{args:?}: {err}{says}"
+        );
+    }
+}
+
 #[test]
 fn a_name_that_reads_two_ways_is_refused_with_both() {
     let dir = tempfile::tempdir().unwrap();

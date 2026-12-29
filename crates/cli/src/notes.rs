@@ -74,7 +74,10 @@ pub fn value(text: &str) -> Result<(String, String), String> {
     let (name, figure) = text
         .split_once('=')
         .ok_or("expected NAME=FIGURE, such as low=\"6 ns\"")?;
-    Ok((name.trim().into(), figure.trim().into()))
+    // As the help and the sidecar write one: a shell that keeps the quotes gives them too.
+    let figure = figure.trim();
+    let bare = figure.strip_prefix('"').and_then(|f| f.strip_suffix('"'));
+    Ok((name.trim().into(), bare.unwrap_or(figure).trim().into()))
 }
 
 /// The sidecar a command changes: its files as they are to be, and what each held.

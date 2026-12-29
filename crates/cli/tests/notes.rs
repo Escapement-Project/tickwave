@@ -172,7 +172,8 @@ fn a_note_is_written_whole_and_changed_in_what_is_given() {
         "--value",
         "low=6 ns",
         "--value",
-        "high = 2 ns",
+        // With the quotes that the help has for a shell.
+        "high = \"2 ns\"",
         "--source",
         "agent-uart",
     ];
