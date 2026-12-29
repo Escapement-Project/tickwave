@@ -27,6 +27,8 @@ pub struct Choice<'a> {
     pub(crate) mark: Option<Mark>,
     pub(crate) ticked: Option<bool>,
     pub(crate) hint: Option<&'a str>,
+    /// The start of its hint finds it too.
+    pub(crate) by_hint: bool,
     pub(crate) heading: Option<&'a str>,
 }
 
@@ -38,6 +40,7 @@ impl<'a> Choice<'a> {
             mark: None,
             ticked: None,
             hint: None,
+            by_hint: false,
             heading: None,
         }
     }
@@ -164,10 +167,20 @@ impl<'a> Pick<'a> {
     }
 
     /// The choices that match what is `typed`, by their places, best first, and which of their
-    /// characters do.
+    /// characters do; then those that their hint alone finds.
     fn matching(&self, typed: &str) -> Vec<(usize, Vec<u32>)> {
         let labels: Vec<&str> = self.choices.iter().map(|c| c.label).collect();
-        rank(typed, &labels)
+        let mut matching = rank(typed, &labels);
+        let typed = typed.trim().to_lowercase();
+        for (k, c) in self.choices.iter().enumerate() {
+            let hint = c.hint.filter(|_| c.by_hint);
+            if hint.is_some_and(|hint| hint.starts_with(&typed))
+                && matching.iter().all(|(of, _)| *of != k)
+            {
+                matching.push((k, vec![]));
+            }
+        }
+        matching
     }
 
     /// The best match for what is `typed` among those under the list, by its place.

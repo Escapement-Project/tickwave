@@ -187,7 +187,7 @@ with why. In a small window, scroll for the rest.
 Under the name, Note [writes a note](#saving-your-notes), and Send it, the arrow out of a box beside it,
 [sends the recording](#sending-a-recording).
 
-+ Row, under the last row's name, has every row you can add: a hidden channel, [a
++ Row, under the last row's name, has every row you can add: a hidden channel or decoder, [a new
 decoder](viewer.md#adding-a-decoder), or [another recording's](#merging-recordings). A decoder's name opens its
 settings over the plot, and what you change there shows at once. If you've changed several and want them all
 back as the recording has them, Use the recording's settings is under the recording's name. Use my settings, in
@@ -197,6 +197,10 @@ Press a channel's name for what you can do with its row. All of the channel is d
 far its values go or how many edges it has. Keep it at the top, there or under a decoder's settings, holds
 the row in sight while the others scroll. The rows you keep are still there the next time you open the
 recording. They aren't saved in it.
+
+Hide it, in the same places, takes a channel or a decoder out of the way until you bring it back with + Row.
+A decoder goes on decoding while it's hidden, so you still have its list, its errors and your notes on what
+it found.
 
 The decoders and your notes are at the foot, under the plot. Press one for its list. What you click there,
 or on the plot, shows on a card beside the list. If the window is too narrow for both, the card takes the
@@ -224,7 +228,7 @@ F1, and the app lists every key it has.
 | a note, over the plot or in the list of notes | Edit…, Copy its id, Move up in the file, Move down in the file, Copy for a page, Lay every … over the others |
 | what's from A to B | Zoom to it, Note this…, Save A to B as a recording…, Copy for a page, Open in the browser |
 | a channel, on its row or its name | Move up, Move down, Keep it at the top and Hide it, for an analog one Fit its values to the window, and for a digital one A row of how long each pulse lasts and Lay every … over the others. That's what its name opens too. A capture you haven't saved yet has more, such as Rename… |
-| a decoder, on its name or on its row where nothing is decoded | Settings…, Show its wires and rows, List what it found, Move up, Move down, Keep it at the top and Take it off, which takes off every decoder that reads it too |
+| a decoder, on its name or on its row where nothing is decoded | Settings…, Show its wires and rows, List what it found, Move up, Move down, Keep it at the top, Hide it and Take it off, which takes off every decoder that reads it too |
 
 In the lists and at a decoder's name, the Menu key and Shift+F10 open it too.
 
@@ -317,8 +321,8 @@ same. It writes to your disk. Where depends on where the notes are:
 | on a recording from an address or a zip | a file you choose, the first time |
 
 The channels in your file stay as they were captured. Save also keeps the stretch you have on the
-screen, the order of the rows and which channels are hidden, and the recording opens that way for
-whoever you send it to. For the whole of it, press Home before you save. You can save those without
+screen, the order of the rows, and which channels and decoders are hidden, and the recording opens that
+way for whoever you send it to. For the whole of it, press Home before you save. You can save those without
 writing a note, by Ctrl+S or Save how it opens, under the recording's name. The app doesn't ask about them
 when you close it.
 

@@ -100,6 +100,7 @@ fn a_decoders_entries_do_what_its_name_and_its_chevron_do() {
         "Move up",
         "Move down",
         "Keep it at the top",
+        "Hide it",
         "Take it off",
     ];
     assert_eq!(words(&h, "swd"), shut);
@@ -154,6 +155,7 @@ fn shaped_a_decoders_rows_neither_fold_nor_move() {
         entries(&h, "swd"),
         [
             ("Settings…".to_owned(), false),
+            ("Hide it".to_owned(), false),
             ("Take it off".to_owned(), false)
         ]
     );

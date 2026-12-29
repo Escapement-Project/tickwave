@@ -293,6 +293,7 @@ impl Capture {
         (self.source, self.read_at, self.stage) = (opened.source, opened.read_at, opened.stage);
         opened.viewer.take_place_of(&self.viewer);
         (self.viewer, self.room, self.busy_since) = (opened.viewer, None, None);
+        let hidden = (self.stored.hidden.clone(), self.decoding.hidden().to_vec());
         (self.stored, self.described) = (opened.stored, opened.described);
         self.folding.finish(opened.folding);
         let was = std::mem::replace(&mut self.annotating, opened.annotating);
@@ -327,6 +328,7 @@ impl Capture {
             }
             (_, None) => self.decoding = opened.decoding,
         }
+        self.decoding.carry_hidden(&hidden.0, &hidden.1);
         self.read_list(ctx);
     }
 

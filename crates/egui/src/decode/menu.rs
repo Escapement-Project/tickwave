@@ -68,6 +68,13 @@ impl DecodeState {
     pub fn unfold(&mut self, id: &str, on: bool) {
         unfold(&mut self.open, id, on);
     }
+
+    /// Hides the rows of the decoder of this analysis's `id`, or with `on` false shows them again, and
+    /// leaves the others as they are (`hide`).
+    pub fn hide_rows(&mut self, id: &str, on: bool) {
+        self.hidden.retain(|of| of != id);
+        self.hidden.extend(on.then(|| id.to_owned()));
+    }
 }
 
 /// The place of the analysis of this `id` among the lanes of `r`.

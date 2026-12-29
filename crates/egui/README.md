@@ -999,11 +999,17 @@ of your own under it, such as the viewer's for another recording. With `OtherRow
 moves its rows too, and keeps them at the top. What the reader took of all that comes back as a `RowAsk`, for
 you to make.
 
+A decoder can go on decoding without its rows. Give `DecodeState::hide` the ids of those that do, as a
+sidecar's `[view]` table has them in `hidden_decoders`. A wire that no other decoder reads has a channel's row
+then. With `OtherRows::hides`, a decoder's sheet hides it, and the list has it first, to bring it back.
+`DecodeState::hidden` is what the reader made of that, for you to keep.
+
 A right click on a decoder's row, or a menu's key at its name, asks for a menu you draw:
 `DecodeState::take_row_menu` says where, and of which decoder. `Decode::decoder_row` has that one's rows, and
 `DecoderRow::entries` what can be done with them, in the words of its sheet. Say in `DecoderRow::listed`
 whether you have a list of its items open. For the `RowWay` the reader takes, there are `DecodeState::set_up`,
-`DecodeState::unfold` and `Decode::take_off`; its list and its place are yours to change.
+`DecodeState::unfold`, `DecodeState::hide_rows` and `Decode::take_off`; its list and its place are yours to
+change.
 
 A decoder is shut at first: one row stands for it, in the place of the wires it reads, with their
 names after its own. The row draws the items of the kind the decoder's schema leads with, and items

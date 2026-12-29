@@ -145,10 +145,9 @@ impl<'r> ChannelRow<'r> {
             ..RowEntry::new(Mark::Laid, "", RowWay::Lay)
         });
         let hide = RowEntry {
-            says: Some(HIDES.into()),
             way: (!self.only).then_some(RowWay::Hide),
             off: self.only.then_some(ONLY),
-            ..RowEntry::new(Mark::Hide, "Hide it", RowWay::Hide)
+            ..hides()
         };
         let out = self.out.map(|out| RowEntry {
             says: Some(TAKES_OUT.into()),
@@ -160,6 +159,14 @@ impl<'r> ChannelRow<'r> {
         (([fit, lengths, lay].into_iter().flatten()).map(|entry| vec![entry]))
             .chain([rest])
             .collect()
+    }
+}
+
+/// What hides a row.
+pub(crate) fn hides<'r>() -> RowEntry<'r> {
+    RowEntry {
+        says: Some(HIDES.into()),
+        ..RowEntry::new(Mark::Hide, "Hide it", RowWay::Hide)
     }
 }
 

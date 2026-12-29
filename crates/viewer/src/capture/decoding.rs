@@ -57,6 +57,8 @@ pub(super) struct Decoding {
     pub(super) decode: Option<(Decode, DecodeState)>,
     /// The decoders to open in a decode started, by their ids (`opened`).
     open: Vec<String>,
+    /// Those it is to have hidden (`hidden`).
+    hide: Vec<String>,
     /// The errors to expect in a decode started (`expected`).
     expect: Vec<Expected>,
     /// Those the sidecar names, as last saved, or as the capture opened with it.
@@ -93,14 +95,16 @@ pub(super) fn shapes_now(ctx: &egui::Context) -> bool {
 
 impl Decoding {
     /// No decode yet, `saved` the sidecar's tables and `problem` why others weren't read, `expected`
-    /// the errors it says are.
+    /// the errors it says are and `hide` the decoders it hides.
     pub(super) fn new(
         saved: Vec<Analysis>,
         problem: Option<String>,
         expected: Vec<Expected>,
+        hide: Vec<String>,
     ) -> Self {
         Self {
             problem,
+            hide,
             saved: Arc::new(saved),
             expect: expected.clone(),
             expect_saved: expected.clone(),
@@ -179,6 +183,29 @@ impl Decoding {
             state.open(open.clone());
         }
         self.open = open;
+    }
+
+    /// The decoders without rows, by their ids, and ids no decoder has.
+    pub(super) fn hidden(&self) -> &[String] {
+        (self.decode.as_ref()).map_or(&self.hide, |(_, state)| state.hidden())
+    }
+
+    pub(super) fn hide(&mut self, ids: Vec<String>) {
+        if let Some((_, state)) = &mut self.decode {
+            state.hide(ids.clone());
+        }
+        self.hide = ids;
+    }
+
+    /// Hides the decoders that the reader hid where `saved` were at first and `now` are, and shows
+    /// those they brought back there.
+    pub(super) fn carry_hidden(&mut self, saved: &[String], now: &[String]) {
+        let stays = |id: &&String| now.contains(id) || !saved.contains(id);
+        let mut ids: Vec<String> = self.hidden().iter().filter(stays).cloned().collect();
+        let hid = now.iter().filter(|id| !saved.contains(id));
+        let hid: Vec<String> = hid.filter(|id| !ids.contains(id)).cloned().collect();
+        ids.extend(hid);
+        self.hide(ids);
     }
 
     /// The errors the reader expects.
@@ -272,6 +299,7 @@ impl Decoding {
         let mut state = DecodeState::default();
         state.enable_modules(true);
         state.open(self.opened().to_vec());
+        state.hide(self.hidden().to_vec());
         state.expect(self.expected().to_vec());
         self.decode = Some((decode, state));
     }

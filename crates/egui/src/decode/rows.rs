@@ -16,7 +16,7 @@ use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{Item, KindId, Schema};
 use escapement_tickwave_present as present;
 use escapement_tickwave_present::decoding::{Origin, Running};
-use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, tops};
+use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, depth, tops, without};
 use escapement_tickwave_present::wrong::Wrong;
 use std::ops::Range;
 
@@ -158,9 +158,9 @@ impl Shows<'_> {
     }
 }
 
-/// The rows of a decode among a graph's, with the decoders in `open`, by their ids, opened, or
-/// `all`.
-pub(super) fn listed(of: &Of<'_>, shows: &Shows<'_>, (open, all): (&[String], bool)) -> Listed {
+/// The rows of a decode among a graph's, with the decoders `state` has open opened, or `all`, and none
+/// of those it has hidden.
+pub(super) fn listed(of: &Of<'_>, shows: &Shows<'_>, state: &DecodeState, all: bool) -> Listed {
     let r = of.r;
     // One taken out goes at once, while the rest wait to be bound without it.
     let stays = |&k: &usize| {
@@ -168,16 +168,21 @@ pub(super) fn listed(of: &Of<'_>, shows: &Shows<'_>, (open, all): (&[String], bo
         of.recipe.analyses.iter().any(|a| a.id == id)
     };
     let stack: Vec<usize> = r.stack_order().into_iter().filter(stays).collect();
-    let mut analyses = of.analyses(&stack);
+    let id = |a: usize| r.host.name(r.lanes[stack[a]].id);
+    let within = |ids: &[String]| -> Vec<usize> {
+        let has = |&a: &usize| ids.iter().any(|of| of == id(a));
+        (0..stack.len()).filter(has).collect()
+    };
+    let mut analyses = without(&of.analyses(&stack), &within(&state.hidden));
     let channels = shows.channels(&analyses);
     for w in analyses.iter_mut().flat_map(|a| &mut a.wires) {
         *w = channels.iter().position(|c| c == w).unwrap_or_default();
     }
-    let id = |a: usize| r.host.name(r.lanes[stack[a]].id);
     let open = Open {
-        analyses: (0..stack.len())
-            .filter(|&a| all || open.iter().any(|o| o == id(a)))
-            .collect(),
+        analyses: match all {
+            true => (0..stack.len()).collect(),
+            false => within(&state.open),
+        },
         hidden: (0..channels.len())
             .filter(|&c| !shows.has(channels[c]))
             .collect(),
@@ -194,9 +199,10 @@ pub(super) fn listed(of: &Of<'_>, shows: &Shows<'_>, (open, all): (&[String], bo
                 (names.join(", "), wires.map(|&w| channels[w]).collect())
             }
         };
-        let tree = matches!(top, Top::Group(all) if all.len() > 1);
+        // One that is alone on its wires has them under it.
+        let tree = matches!(top, Top::Group(all) if all.len() > 1 || analyses[all[0]].shares);
         let rows = (top.rows(&analyses, &open).into_iter())
-            .filter_map(|row| placed(r, &stack, &channels, tree, row));
+            .filter_map(|row| placed(&analyses, &stack, &channels, tree, row));
         for (is, inset) in rows {
             let row = match is {
                 Row::Channel(c) | Row::Wire(c) => ListedRow::Channel(c),
@@ -216,7 +222,7 @@ pub(super) fn listed(of: &Of<'_>, shows: &Shows<'_>, (open, all): (&[String], bo
 /// `row`, with the recording's channel or the lane of the decode it is of, and how far its name is
 /// set in, in a `tree` or not.
 fn placed(
-    r: &Running,
+    analyses: &[Analysis],
     stack: &[usize],
     channels: &[usize],
     tree: bool,
@@ -239,8 +245,8 @@ fn placed(
             (row, depth as f32 * STEP)
         }
         Row::Track { analysis, row } => {
+            let inset = depth(analyses, analysis) as f32 * STEP;
             let analysis = stack[analysis];
-            let inset = depth(r, analysis) as f32 * STEP;
             (Row::Track { analysis, row }, inset)
         }
         Row::Bits { analysis, bits } => {
@@ -260,11 +266,6 @@ fn plain<'a>(shows: &'a Shows<'_>) -> impl Iterator<Item = usize> + 'a {
         Own::Lane(k) => Some(shows.lanes[k]),
         Own::Held(_) | Own::Under(_) => None,
     })
-}
-
-/// How many analyses lane `k` is stacked on.
-fn depth(r: &Running, k: usize) -> usize {
-    std::iter::successors(r.lanes[k].reads, |&u| r.lanes[u].reads).count()
 }
 
 /// `row`, one of a decoder's, as a graph holds room for it.
@@ -456,7 +457,7 @@ pub(super) fn names(
 ) {
     let r = of.r;
     let set_up = state.set_up.take();
-    tree(ui, p, r, laid);
+    tree(ui, p, laid);
     let rows = laid.listed.rows.iter().zip(&laid.held.rows);
     for ((row, at), listed) in rows.zip(&laid.listed.listing.rows) {
         let (cell, clip) = (at.rect.with_max_x(laid.held.plot), laid.clip(at));
@@ -605,9 +606,10 @@ fn settings(
     }
 }
 
-/// The lines at the names of decoders that share wires: down from the first wire to the last
-/// decoder that reads them, a tick to each, and from each decoder to those stacked on it.
-fn tree(ui: &Ui, p: &Palette, r: &Running, laid: &Laid<'_>) {
+/// The lines at the names of decoders under the wires they share, with one that is hidden too: down
+/// from the first wire to the last decoder that reads them, a tick to each, and from each decoder to
+/// those stacked on it.
+fn tree(ui: &Ui, p: &Palette, laid: &Laid<'_>) {
     let stroke = Stroke::new(1.0, p.rule);
     let rows: Vec<(&Row, Rect, usize)> = (laid.listed.rows.iter().zip(&laid.held.rows))
         .zip(&laid.listed.listing.rows)
@@ -616,7 +618,8 @@ fn tree(ui: &Ui, p: &Palette, r: &Running, laid: &Laid<'_>) {
     for block in 0..laid.listed.listing.blocks.len() {
         let of = || rows.iter().filter(move |(_, _, b)| *b == block);
         let leads = of().filter(|(row, ..)| matches!(row, Row::Decoder { .. }));
-        if leads.count() < 2 {
+        let under = matches!(of().next(), Some((Row::Wire(_), ..)));
+        if leads.count() < 2 && !under {
             continue;
         }
         let clip = (laid.held.rows.iter().zip(&laid.listed.listing.rows))
@@ -641,23 +644,20 @@ fn tree(ui: &Ui, p: &Palette, r: &Running, laid: &Laid<'_>) {
                 line(pos2(base, y), pos2(base + REACH, y));
             }
         }
+        // The middle of the last decoder at each depth: one under it is stacked on that.
+        let mut middles: Vec<f32> = vec![];
         for (row, rect, _) in of() {
-            let Row::Decoder {
-                analysis, depth, ..
-            } = **row
-            else {
+            let Row::Decoder { depth, .. } = **row else {
                 continue;
             };
-            let under = r.lanes[analysis].reads;
-            let up = of().find(|(row, ..)| {
-                matches!(row, Row::Decoder { analysis, .. } if Some(*analysis) == under)
-            });
-            if let Some((_, up, _)) = up {
+            let y = rect.center().y;
+            middles.truncate(depth);
+            if let Some(up) = middles.last() {
                 let x = base + 3.0 + depth as f32 * STEP;
-                let y = rect.center().y;
-                line(pos2(x, up.center().y + CLEAR), pos2(x, y));
+                line(pos2(x, up + CLEAR), pos2(x, y));
                 line(pos2(x, y), pos2(x + REACH, y));
             }
+            middles.push(y);
         }
     }
 }

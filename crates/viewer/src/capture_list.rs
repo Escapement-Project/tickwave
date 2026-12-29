@@ -121,6 +121,8 @@ pub struct TakenSetup {
     /// The list's channels, in their new order, and whether each shows.
     pub rows: Vec<(usize, bool)>,
     pub decoders: Vec<Analysis>,
+    /// The ids of those that have no rows.
+    pub hidden: Vec<String>,
 }
 
 /// A capture while it is shaped: what it offered, the list's fields, the shape it and the view
@@ -1027,6 +1029,7 @@ impl Shaping {
         Some(TakenSetup {
             rows,
             decoders: taken.decoders,
+            hidden: taken.hidden,
         })
     }
 

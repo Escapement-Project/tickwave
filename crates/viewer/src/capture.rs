@@ -463,7 +463,7 @@ impl Capture {
             channels,
             rows,
             annotating: Annotating::new(opened.sidecar, opened.placed, opened.problems),
-            decoding: Decoding::new(tables, decode_problem, expected),
+            decoding: Decoding::new(tables, decode_problem, expected, stored.hidden.clone()),
             navigating: Navigating::default(),
             folding: Folding::default(),
             lengths: Lengths::default(),
@@ -1176,7 +1176,12 @@ impl Capture {
             return;
         }
         let taken = self.stage.shaping_mut().and_then(Shaping::poll_setup);
-        let Some(TakenSetup { rows, decoders }) = taken else {
+        let Some(TakenSetup {
+            rows,
+            decoders,
+            hidden,
+        }) = taken
+        else {
             return;
         };
         self.rows.put_first(rows.iter().map(|&(c, _)| c).collect());
@@ -1188,6 +1193,7 @@ impl Capture {
         }
         match Recipe::from_tables(&decoders) {
             Ok(recipe) => {
+                self.decoding.hide(hidden);
                 self.decode(ctx, recipe);
                 self.write_recipe(ctx, annotations::recipe_text(&decoders));
             }
@@ -1216,12 +1222,13 @@ impl Capture {
         }
     }
 
-    /// Has the shelf as `shown` was left with it, its decoders opened, and the
-    /// errors expected that were there, as it gives this capture its place.
+    /// Has the shelf as `shown` was left with it, its decoders opened and hidden, and the errors
+    /// expected that were there, as it gives this capture its place.
     pub fn carry_view(&mut self, shown: &Capture) {
         self.shelf.carry(&shown.shelf);
         self.decoding.open(shown.decoding.opened().to_vec());
         self.decoding.expect(shown.decoding.expected().to_vec());
+        (self.decoding).carry_hidden(&shown.stored.hidden, shown.decoding.hidden());
     }
 
     /// The recording's title, or its file's name where it has none.
@@ -1654,6 +1661,7 @@ impl Capture {
             registry: self.decoding.registry(),
             decoders: self.decoding.running(),
             expected: self.decoding.expected().to_vec(),
+            hidden: self.decoding.hidden().to_vec(),
             shows,
             width: f64::from(width),
         })

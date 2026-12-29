@@ -537,6 +537,11 @@ and Take it off. It opens on the decoder's name, or on its row where nothing is 
 Shift+F10 open it at the name. For Rust hosts, `DecodeState::take_row_menu` says that one was asked for, and
 `Decode::decoder_row` has its entries.
 
+In the native viewer you can hide a decoder too, there or in its settings. It goes on decoding, + Row brings it
+back, and Save keeps it that way. A recording saved with a decoder hidden opens so, where the app showed all of
+them, and so does a capture that takes its setup. For Rust hosts, `DecodeState::hide` hides decoders, and
+`OtherRows::hides` lets the reader do it.
+
 For Rust hosts, `Graph::name_buttons` makes the names of a graph's rows buttons, and `ChannelSheet` is a sheet
 to drop down there, with the channel drawn small and what can be done with its row.
 

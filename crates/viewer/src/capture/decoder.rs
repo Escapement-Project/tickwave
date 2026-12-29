@@ -42,6 +42,7 @@ impl Capture {
             RowWay::Open(on) => state.unfold(id, on),
             RowWay::List(on) => self.shelf.open(on.then(|| List::Decoder(id.to_owned()))),
             RowWay::Place(placing) => self.place_rows(placing),
+            RowWay::Hide => state.hide_rows(id, true),
             RowWay::TakeOut => decode.take_off(state, id),
             _ => {}
         }

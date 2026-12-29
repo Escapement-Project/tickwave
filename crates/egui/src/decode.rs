@@ -1192,6 +1192,8 @@ pub struct DecodeState {
     pub(crate) errors: Errors,
     /// The decoders opened, by their analyses' ids: each shows its every row and its wires.
     open: Vec<String>,
+    /// Those without rows, by their analyses' ids, and ids no analysis has.
+    hidden: Vec<String>,
     /// The errors the reader expects, those of decoders that are gone too.
     expected: Vec<Expected>,
     /// The rows as last listed, which hold their places while the decoders are bound again.
@@ -1332,6 +1334,19 @@ impl DecodeState {
     /// keeps `opened` from one session to the next.
     pub fn open(&mut self, open: Vec<String>) {
         self.open = open;
+    }
+
+    /// The decoders without rows, by their analyses' ids: those the host gave `hide` and those the
+    /// reader hid, but for those they brought back, put on or took off since.
+    pub fn hidden(&self) -> &[String] {
+        &self.hidden
+    }
+
+    /// Gives the decoders whose analyses' ids are in `ids` no rows, and every other its own. They go on
+    /// decoding: the shelf, the errors and what the graph draws of them stay as they are, and a wire
+    /// that no other decoder reads has a channel's row.
+    pub fn hide(&mut self, ids: Vec<String>) {
+        self.hidden = ids;
     }
 
     /// The errors the reader expects, in the order they said so.
@@ -1771,7 +1786,7 @@ fn listing(
                 facts,
                 names,
             };
-            let mut now = rows::listed(&of, shows, (&state.open, all));
+            let mut now = rows::listed(&of, shows, state, all);
             (now.run, now.all) = (g.run, all);
             if !g.rebinding {
                 state.errors.take_in(r, g.run);

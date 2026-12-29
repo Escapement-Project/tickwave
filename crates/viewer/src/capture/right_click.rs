@@ -420,7 +420,9 @@ impl Capture {
             window: self.state.window.resolve(Some(&(0..self.length)), None),
             cited: cited.filter(|cited| {
                 let of = Citation::parse(cited).map_or("", |c| c.analysis);
-                same && reached(&running, of) == reached(&saved, of)
+                // The page would give a hidden one its rows, to show the item.
+                let hidden = self.decoding.hidden().iter().any(|id| id == of);
+                same && !hidden && reached(&running, of) == reached(&saved, of)
             }),
             cursors: self.cursors.resolved_ticks(),
         };

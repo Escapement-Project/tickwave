@@ -10,6 +10,7 @@ mod expected;
 mod following;
 mod going;
 mod grounds;
+mod hidden;
 mod kept;
 mod lengths;
 mod measuring;

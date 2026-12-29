@@ -4,7 +4,7 @@ use super::right_click::words;
 use super::*;
 
 /// What the row of SWD has in its menu while it is folded and no list is open.
-const ON_SWD: [&str; 8] = [
+const ON_SWD: [&str; 9] = [
     "SWD",
     "Settings…",
     "Show its wires and rows",
@@ -12,13 +12,14 @@ const ON_SWD: [&str; 8] = [
     "Move up",
     "Move down",
     "Keep it at the top",
+    "Hide it",
     "Take it off",
 ];
 
 impl Scene {
     /// Takes `entry` from the menu of the decoder `name`, asked for at its name.
     #[track_caller]
-    fn take(&mut self, name: &str, entry: &str) {
+    pub(super) fn take(&mut self, name: &str, entry: &str) {
         let at = self.name_at(name).rect.center();
         let menu = self.right_clicked(at);
         assert_eq!(words(&menu)[0], name);

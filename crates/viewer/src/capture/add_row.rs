@@ -98,7 +98,8 @@ impl Capture {
         let places = self.stage.shaping().is_none();
         let others = (OtherRows::new().names(&names).hidden(&hidden))
             .own(&entries)
-            .places(places);
+            .places(places)
+            .hides(true);
         let asked = match &mut self.decoding.decode {
             Some((decode, state)) => decode.sheet(ctx, palette, &self.viewer, state, &others),
             None => None,

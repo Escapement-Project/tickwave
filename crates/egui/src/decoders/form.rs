@@ -14,7 +14,7 @@ use escapement_tickwave_present::decoding::{Change, held, named};
 
 use super::fields::{self, Did, Wire};
 use super::list::Taken;
-use super::{Configured, Kept, Stack, cited, cited_id, quiet, read_by};
+use super::{Configured, Kept, OtherRows, Stack, cited, cited_id, quiet, read_by};
 use crate::channel_sheet::{RowWay, asked};
 use crate::decoder_row::lasts;
 use crate::graph::Placing;
@@ -32,6 +32,8 @@ pub(super) enum Act {
     Remove,
     /// Its rows elsewhere among the others.
     Place(Placing),
+    /// The rows of the analysis of this id hidden.
+    Hide(String),
     Take(Taken),
 }
 
@@ -216,6 +218,7 @@ impl Form {
         p: &Palette,
         stack: &Stack<'_>,
         of: (&Viewer, Range<i64>),
+        others: &OtherRows<'_>,
         kept: &mut Kept,
     ) -> Act {
         let there = self.id().and_then(|id| stack.analysis(id)).map(|(_, a)| a);
@@ -246,9 +249,10 @@ impl Form {
             self.takes |= did.takes;
         }
         match there {
-            Some(a) => match asked(ui, p, lasts(a.label, stack.place_of(a))) {
+            Some(a) => match asked(ui, p, lasts(a.label, stack.place_of(a), others.hides)) {
                 Some(RowWay::TakeOut) => Act::Remove,
                 Some(RowWay::Place(placing)) => Act::Place(placing),
+                Some(RowWay::Hide) => Act::Hide(a.id.to_owned()),
                 _ => Act::Keep,
             },
             None => self.puts(ui, p, (ready, did.entered)),

@@ -20,6 +20,8 @@ pub struct Figure {
     pub registry: Arc<Registry>,
     pub decoders: Recipe,
     pub expected: Vec<Expected>,
+    /// The ids of the decoders without rows.
+    pub hidden: Vec<String>,
     pub shows: Shows,
     /// In points, which a figure's CSS px are.
     pub width: f64,
@@ -58,6 +60,7 @@ impl Figure {
                 }
             }
             decode.expect(words, &kinds);
+            decode.hide(self.hidden);
         }
         let never = AtomicBool::new(false);
         Ok(render_with(&recording, &ask, decode, &never, &|_, _, _| {})?.svg()?)

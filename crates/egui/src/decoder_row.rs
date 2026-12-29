@@ -1,6 +1,6 @@
 //! What can be done with a decoder's rows, for the sheet at its name and a host's menu.
 
-use crate::channel_sheet::{RowEntry, RowWay, placed};
+use crate::channel_sheet::{RowEntry, RowWay, hides, placed};
 use crate::graph::Place;
 use crate::icons::Mark;
 
@@ -39,17 +39,19 @@ impl DecoderRow {
         });
         vec![
             [Some(set), open, list].into_iter().flatten().collect(),
-            lasts(&self.name, self.place.as_ref()),
+            lasts(&self.name, self.place.as_ref(), true),
         ]
     }
 }
 
-/// What can be done with the rows of the decoder `name`, which stand at `place`, from its sheet.
-pub(crate) fn lasts<'r>(name: &str, place: Option<&Place>) -> Vec<RowEntry<'r>> {
+/// What can be done with the rows of the decoder `name`, which stand at `place`, from its sheet: hidden
+/// too where the host `can_hide` them.
+pub(crate) fn lasts<'r>(name: &str, place: Option<&Place>, can_hide: bool) -> Vec<RowEntry<'r>> {
     let says = format!("Take off {name}, and every decoder that reads it");
     let off = RowEntry {
         says: Some(says.into()),
         ..RowEntry::new(Mark::Bin, "Take it off", RowWay::TakeOut)
     };
-    placed(place).chain([off]).collect()
+    let hide = can_hide.then(hides);
+    placed(place).chain(hide).chain([off]).collect()
 }
