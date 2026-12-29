@@ -930,6 +930,13 @@ export class TickwaveView extends TickwaveElement {
     this.#reannotated(now, annotations);
   }
 
+  /** Once the annotations last asked for are in: a reading that another overtakes brings none. */
+  async #annotationsIn(): Promise<void> {
+    let last;
+    do await (last = this.#annotating);
+    while (last !== this.#annotating);
+  }
+
   /** The notes' lane keeps its room where the recording's load expected some, or while a page writes
    * them; where the view is for reading, only until they are in. */
   #keepLane(): void {
@@ -941,7 +948,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.emptyLane = this.#tools && annotations.errors.length === 0 ? EMPTY_LANE : null;
     this.#loaded = { ...l, annotations: this.#editor.annotate(annotations) };
     this.reportSidecar(annotations);
-    this.#apply(this.#plot.focus);
+    this.#apply();
   }
 
   protected override get storedColour(): Colour | null {
@@ -1300,8 +1307,8 @@ export class TickwaveView extends TickwaveElement {
     if (s) this.emit("tickwave-summary", s);
   }
 
-  /** Shows what is loaded; other annotations of the recording keep the note `keep` in focus. */
-  #apply(keep: string | null = null): void {
+  /** Shows what is loaded; the note in focus stays where the recording's annotations still have it. */
+  #apply(): void {
     const l = this.#loaded;
     if (!l) return;
     this.#renderSummary();
@@ -1347,8 +1354,10 @@ export class TickwaveView extends TickwaveElement {
     if (annotated) {
       this.#plot.annotate(shown, this.#decoding.aliasNotes());
       this.storedColourChanged();
-      const note = this.#under.noted && keep !== null ? shown.byId.get(keep) : undefined;
-      this.#plot.focus = keep !== null && shown.byId.has(keep) ? keep : null;
+      const { focus } = this.#plot;
+      const kept = focus === null ? undefined : shown.byId.get(focus);
+      const note = this.#under.noted ? kept : undefined;
+      if (!kept) this.#plot.focus = null;
       this.#under.setNote(note ? this.#noteShown(note) : null);
       this.#under.notesChanged();
     }
@@ -2260,7 +2269,7 @@ export class TickwaveView extends TickwaveElement {
     // What the page set in this task is taken up in a microtask queued before this one.
     await Promise.resolve();
     await this.#loading;
-    await this.#annotating;
+    await this.#annotationsIn();
     await this.#plot.whenSettled();
     await this.#decoding.whole;
     await this.#persistence.settled();
@@ -2407,7 +2416,7 @@ export class TickwaveView extends TickwaveElement {
   /** The sidecar of `l` with every change made to it here, those still on their way too. */
   async #sidecarShown({ src, info }: Loaded): Promise<SidecarShown> {
     await this.#decoding.changing();
-    await this.#annotating;
+    await this.#annotationsIn();
     const { annotations } = this.#loaded!;
     const files = this.#sidecarFiles(src);
     // One the page began and nothing is in yet is none.
@@ -2751,9 +2760,7 @@ export class TickwaveView extends TickwaveElement {
         if (lane) this.#layout(true);
         else this.#plot.invalidate();
       },
-      landed: async () => {
-        await this.#annotating;
-      },
+      landed: () => this.#annotationsIn(),
       open: async (id, go) => {
         if (go) {
           this.#openNote(id);
