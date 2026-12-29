@@ -334,6 +334,33 @@ test("a trace taken out of a row that others share is gone from it at once, befo
   await expect.poll(lines).toBe(all - 1);
 });
 
+test("a saved view is folded once as it opens, though what sets it up comes in after it shows", async ({ page }) => {
+  const sidecar = join(dir, "once.annotations.toml");
+  writeFileSync(sidecar, `${DECODED.split("[[")[0]}[[persistence]]
+id = "SWCLK-falls"
+anchor = "SWCLK:fall"
+around = "-400ns..1600ns"
+span = "0ns..400ms"
+traces = [{ channel = "SWCLK" }, { channel = "SWDIO" }]
+`);
+  await page.addInitScript(() => {
+    const folds: unknown[] = [];
+    Object.assign(window, { folds });
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, m: { op?: string }, ...rest: unknown[]) {
+      if (m.op === "persist") folds.push(m);
+      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
+    } as Worker["postMessage"];
+  });
+  const view = await open(page, SWD, sidecar);
+  await foot(view).click();
+  // The dropdowns of its sentence are what sets it up.
+  await expect(choice(view, "edge")).toHaveValue("fall");
+  await expect(crosses(view)).toHaveCount(2);
+  await settled(view);
+  expect(await page.evaluate(() => (window as unknown as { folds: unknown[] }).folds.length)).toBe(1);
+});
+
 test("the strip moves the part of the recording that a view looks at, and its figures count that part; a view opened with A and B set looks from one to the other", async ({ page }) => {
   let view = await laid(page);
   const [whole, box] = [await count(view), strip(view)];

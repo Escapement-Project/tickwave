@@ -204,8 +204,8 @@ export async function valuesOf({ source, info }: Loaded, index: number): Promise
   return { lo, hi };
 }
 
-/** What another of is another table to fold: all of it, but for the window of one a reader sets up. */
-const foldOf = ({ table, laid }: TableShown) => JSON.stringify(laid ? { ...table, around: null } : table);
+/** What another of is another table to fold: all of it, but for the window around each occurrence. */
+const foldOf = (table: DeclaredPersistence) => JSON.stringify({ ...table, around: null });
 
 export class PersistenceView {
   readonly #host: PersistenceHost;
@@ -338,13 +338,14 @@ export class PersistenceView {
     const { table, laid } = shown;
     const was = this.#table!;
     const waited = this.#laid?.waits === true;
-    const other = foldOf(shown) !== foldOf({ table: was, laid: this.#laid });
+    const setUp = this.#laid === null && laid !== null;
+    const other = foldOf(table) !== foldOf(was) || (laid === null && String(table.around) !== String(was.around));
     this.#table = table;
     this.#laid = laid;
     const waits = laid?.waits === true;
+    if (other || laid) this.#atHome = laid === null;
     if (other) {
       this.#setTable(l);
-      this.#atHome = laid === null;
       if (!waits && laid) this.#plot.view = { start: table.around[0], end: table.around[1] };
       this.#layout();
       this.#shown = this.#shown && { ...this.#shown, folded: 0 };
@@ -352,6 +353,8 @@ export class PersistenceView {
       this.#refold();
       return;
     }
+    // Each row has its × from now on.
+    if (setUp) this.#relayout();
     const [start, end] = table.around;
     const [from, to] = wholeTicks(this.#plot.view);
     const moved = (start !== was.around[0] || end !== was.around[1]) && (start !== from || end !== to);
