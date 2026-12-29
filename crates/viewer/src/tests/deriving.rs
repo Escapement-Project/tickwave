@@ -15,7 +15,7 @@ use escapement_tickwave_format::times::Time;
 
 use super::converting::{data, settled};
 use super::saving::{problem, saved};
-use super::shaping::{control, key, node, nodes, press_own, typing as typed};
+use super::shaping::{control, key, node, nodes, press_own, right_click, typing as typed};
 use super::*;
 use crate::testing::Gate;
 
@@ -244,6 +244,38 @@ fn a_channel_added_joins_the_capture_as_it_stands() {
     assert_eq!((unit("I"), unit("P")), ("A".into(), "W".into()));
 }
 
+/// A row of how long a channel's pulses last stays under it as a channel is added.
+#[test]
+fn a_row_of_pulses_stays_as_a_channel_is_added() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = shaped(&dir.path().join("x.tickwave"));
+    assert!(right_click(&mut app, &ctx, "digital_4_0"));
+    press(&mut app, &ctx, "A row of how long each pulse lasts");
+    // From the top, once they have slid to their places.
+    let rows = |app: &mut App| {
+        for _ in 0..30 {
+            quiet(app, &ctx);
+        }
+        let mut rows = nodes(app, &ctx);
+        let of = |n: &crate::testing::Node| {
+            n.label.starts_with("Move ") || n.label.starts_with("How long each pulse")
+        };
+        rows.retain(of);
+        rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        let first = |n: &crate::testing::Node| n.label.split(&[',', ':']).next().map(str::to_owned);
+        rows.iter().filter_map(first).collect::<Vec<_>>()
+    };
+    let digital = [
+        "Move digital_4_0",
+        "How long each pulse of digital_4_0 lasts",
+    ];
+    assert_eq!(rows(&mut app)[2..], digital);
+    sensor(&mut app, &ctx, "I");
+    enter(&mut app, &ctx, "Name");
+    added(&mut app, &ctx);
+    assert_eq!(rows(&mut app)[2..], digital);
+}
+
 /// With a channel added and nothing else changed, there is something to lose, and Save writes the
 /// recording the conversion that added it wrote, with no pass run.
 #[test]
@@ -309,6 +341,64 @@ fn the_sheet_says_why_and_remove_takes_one_off() {
     assert_eq!(rows(&app), ["VDD", "VI", "digital_4_0"]);
 }
 
+/// The sheet stays as a channel is added, taking nothing, and shuts once its row is there. It says why
+/// where the capture couldn't be converted again, or the window does where it was shut meanwhile.
+#[test]
+fn the_sheet_waits_for_the_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = shaped(&dir.path().join("x.tickwave"));
+    let file = dir.path().join("no folder");
+    std::fs::write(&file, "").unwrap();
+    let spools = std::mem::replace(&mut app.shared.spools, file.join("spools"));
+    let sheet = |app: &mut App| {
+        let nodes = nodes(app, &ctx);
+        let open = nodes.iter().any(|n| n.role == Role::Dialog);
+        open.then(|| node(&nodes, "Add the row").off)
+    };
+    let ended = |app: &mut App| {
+        run_until(app, &ctx, SIZE, "its end", |app| app.tab.opening.is_none());
+    };
+    sensor(&mut app, &ctx, "I");
+    enter(&mut app, &ctx, "Name");
+    ended(&mut app);
+    assert_eq!(app.tab.error, None);
+    let said = |app: &mut App| {
+        let nodes = quiet(app, &ctx);
+        nodes.iter().any(|(l, _)| l.contains("Not a directory"))
+    };
+    assert!(said(&mut app), "{:?}", quiet(&mut app, &ctx));
+    assert_eq!(sheet(&mut app), Some(false), "to try again");
+
+    let held = |app: &mut App| {
+        let gate = Gate::shut();
+        crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
+        press(app, &ctx, "Add the row");
+        until(app, &ctx, "the conversion begun", |_| {
+            gate.reached.load(Relaxed) == 1
+        });
+        crate::testing::hold_passes(&ctx, None);
+        gate
+    };
+    press(&mut app, &ctx, "Add the row");
+    press(&mut app, &ctx, "+ Row");
+    ended(&mut app);
+    let why = app.tab.error.take();
+    assert!(
+        why.as_ref()
+            .is_some_and(|why| why.contains("Not a directory")),
+        "{why:?}"
+    );
+    assert_eq!(sheet(&mut app), None);
+
+    app.shared.spools = spools;
+    form(&mut app, &ctx);
+    let gate = held(&mut app);
+    assert_eq!(sheet(&mut app), Some(true), "as it converts");
+    gate.open();
+    added(&mut app, &ctx);
+    assert_eq!(sheet(&mut app), None);
+}
+
 /// A note made while the capture is converted again for a channel isn't lost, and Cancel leaves
 /// the capture as it was, its list taking changes again and the sheet what was typed in it.
 #[test]
@@ -332,8 +422,8 @@ fn a_note_made_while_it_converts_stays() {
     assert!(app.tab.opening.is_none());
     assert_eq!(rows(&app), ["VDD", "VI", "digital_4_0"]);
 
-    form(&mut app, &ctx);
     let typed = nodes(&mut app, &ctx);
+    assert!(!node(&typed, "Add the row").off, "to try again");
     assert_eq!(
         node(&typed, "Its output").value,
         "100 mV",

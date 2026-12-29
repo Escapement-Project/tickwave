@@ -35,6 +35,9 @@ impl Capture {
         let (Some(by), Some(shaping)) = (&self.adds_from, self.stage.shaping_mut()) else {
             return;
         };
+        if idle {
+            self.works.sheet.rests();
+        }
         let choices = shaping.choices();
         let with = With {
             choices: &choices,

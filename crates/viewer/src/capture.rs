@@ -22,6 +22,7 @@ pub mod sending;
 mod shelved;
 mod showing;
 mod stage;
+mod taken_over;
 mod taking;
 mod worked_out;
 mod writing;
@@ -1148,8 +1149,7 @@ impl Capture {
     }
 
     /// Stands as `shown` does, the same capture this was converted again from to add a channel, or the
-    /// same merge made again: its list and shape, the rows' order, heights and scales, the window and
-    /// the cursors.
+    /// same merge made again: its list and shape too.
     pub fn take_over(&mut self, ctx: &egui::Context, shown: &mut Capture) {
         let (Some(shaping), Some(was)) = (self.stage.shaping_mut(), shown.stage.shaping_mut())
         else {
@@ -1157,43 +1157,7 @@ impl Capture {
         };
         shaping.take_over(was);
         let listed = shaping.order();
-        let now = |c: usize| {
-            let name = &shown.channels.get(c)?.name;
-            self.channels.iter().position(|i| i.name == *name)
-        };
-        // One added shows, and one that the reader hid stays hidden.
-        let hidden: Vec<usize> = (shown.hidden().into_iter()).filter_map(now).collect();
-        let shows = listed.iter().copied().filter(|c| !hidden.contains(c));
-        let shows: Vec<usize> = shows.collect();
-        let rest = (0..self.channels.len()).filter(|c| !listed.contains(c));
-        let order = listed.iter().copied().chain(rest).collect();
-        let mut rows = Rows::new(&self.channels, order, &shows, self.rows.scale);
-        for was in &shown.rows.traces {
-            let trace = (rows.traces.iter_mut()).find(|t| Some(t.channel) == now(was.channel));
-            if let Some(trace) = trace {
-                trace.y = was.y;
-            }
-        }
-        let heights = (shown.state.heights.iter())
-            .filter_map(|(&c, &h)| Some((now(c)?, h)))
-            .collect();
-        self.state = shown.state.clone();
-        self.state.heights = heights;
-        self.rows = rows;
-        self.cursors = std::mem::take(&mut shown.cursors);
-        self.trail = std::mem::take(&mut shown.trail);
-        self.carry_view(shown);
-        self.carry_views(shown);
-        let was = &mut shown.annotating;
-        (self.annotating.writing, self.annotating.wants) = (was.writing.take(), was.wants.take());
-        if let Some(writing) = &mut self.annotating.writing {
-            writing.channels(&self.channels);
-        }
-        self.annotating.asking = was.asking.take();
-        let writes = self.annotating.writing.is_some() || self.annotating.wants.is_some();
-        if writes || self.annotating.sidecar.is_some() {
-            self.open_document(ctx);
-        }
+        self.stand_as(ctx, shown, &listed);
     }
 
     /// Takes the names, order and decoders of the recording at `path`, once they're read.
