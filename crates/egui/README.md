@@ -258,9 +258,9 @@ words yourself.
 
 With the `decode` feature, `Graph::lengths` puts a row under each channel that the `Lengths` you keep
 beside the `Viewer` shows: a dot for each pulse, where it starts and how long it lasts, the ones unlike the
-rest in orange with their length beside them. `Lengths::show` gives a channel its row or takes it away, and
-`Lengths::entry` is an entry for a menu of yours that does the same. The recording is gone over once for
-each such channel, away from your frames. A click on a dot sets your `Cursors`, if the graph has them.
+rest in orange with their length beside them. `Lengths::show` gives a channel its row or takes it away, as
+the reader asks with `RowWay::Lengths` in the channel's sheet or your menu. The recording is gone over once
+for each such channel, away from your frames. A click on a dot sets your `Cursors`, if the graph has them.
 
 ## The viewer
 

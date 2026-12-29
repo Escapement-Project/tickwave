@@ -8,15 +8,13 @@ use std::sync::atomic::AtomicBool;
 use std::task::Poll;
 
 use egui::{
-    Atom, Button, Color32, ColorImage, Context, FontId, Galley, IdSalt, Painter, Pos2, Response,
-    TextureHandle, TextureOptions, Ui, Vec2,
+    Color32, ColorImage, Context, FontId, Galley, Painter, Pos2, TextureHandle, TextureOptions,
 };
 use escapement_tickwave_look::{DotRow, Dots, Lasts, Piece, Scale};
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_brief;
 
-use crate::icons::{self, Mark};
 use crate::palette::Palette;
 use crate::viewer::{Alone, Viewer};
 
@@ -164,22 +162,6 @@ impl Lengths {
     /// Whether `channel` has one.
     pub fn shows(&self, channel: usize) -> bool {
         self.rows.contains_key(&channel)
-    }
-
-    /// An entry for a menu of the host's that gives `channel`, a digital one, its row, or takes it away.
-    pub fn entry(&mut self, ui: &mut Ui, channel: usize) -> Response {
-        let has = self.shows(channel);
-        let id = IdSalt::new("a row of dots");
-        let button =
-            Button::new((Atom::custom(id, Vec2::splat(icons::ROOM)), words(has))).atom_ui(ui);
-        if let Some(rect) = button.rect(id) {
-            let ink = ui.style().interact(&button.response).text_color();
-            icons::draw(ui.painter(), Mark::Lasts, rect.center(), ink);
-        }
-        if button.response.clicked() {
-            self.show(channel, !has);
-        }
-        button.response
     }
 
     /// The channels that have one.

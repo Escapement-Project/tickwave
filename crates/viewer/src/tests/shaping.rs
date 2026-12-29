@@ -75,7 +75,7 @@ pub(super) fn node<'a>(nodes: &'a [crate::testing::Node], label: &str) -> &'a cr
 pub(super) fn tick(app: &mut App, ctx: &Context, channels: &[&str]) {
     for name in channels {
         match right_click(app, ctx, name) {
-            true => press(app, ctx, "Hide"),
+            true => press(app, ctx, "Hide it"),
             false => {
                 press(app, ctx, "+ Row");
                 press(app, ctx, &format!("{name}, hidden now"));
@@ -500,7 +500,7 @@ fn an_svg_has_the_capture_as_it_is_shaped() {
 
 /// A right click on a row, or on the channel's own name at it, opens a menu: Rename… puts the reader
 /// in its Name with the name there to type over, and the reading opens the form with the channel
-/// chosen, its output to type. Hide takes the row away, and Save writes the channel all the same.
+/// chosen, its output to type. "Hide it" takes the row away, and Save writes the channel all the same.
 #[test]
 fn a_right_click_on_a_row_does_what_the_list_does() {
     let (ctx, mut app) = shaped();
@@ -514,8 +514,8 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
         let items = [
             "Rename…",
             "Add a sensor's reading from it…",
-            "Fit its values",
-            "Hide",
+            "Fit its values to the window",
+            "Hide it",
         ];
         let nodes = nodes(app, &ctx);
         let offered = |i: &&str| nodes.iter().any(|n| n.label == *i && !n.off);
@@ -534,8 +534,8 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
         [
             "Rename…",
             "Add a sensor's reading from it…",
-            "Fit its values",
-            "Hide"
+            "Fit its values to the window",
+            "Hide it"
         ]
     );
     press(&mut app, &ctx, "Rename…");
@@ -543,7 +543,25 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
     typed(&mut app, "VBUS");
     let seen = quiet(&mut app, &ctx);
     assert!(top(&seen, "Move VBUS,").is_some(), "{seen:?}");
-    assert_eq!(top(&seen, "Hide"), None, "the menu closed");
+    assert_eq!(top(&seen, "Hide it"), None, "the menu closed");
+
+    // A move from there is the list's too, which Save goes by.
+    let bus = channel(&app, "analog_1");
+    let place = |app: &App| {
+        let shaping = app.tab.capture.as_ref().unwrap().stage.shaping();
+        let order = shaping.unwrap().order();
+        order.iter().position(|c| *c == bus).unwrap()
+    };
+    let was = place(&app);
+    for (way, is) in [("Move up", was - 1), ("Move down", was)] {
+        menu(&mut app, "Move VBUS,");
+        press(&mut app, &ctx, way);
+        assert_eq!(place(&app), is, "{way}");
+        // The rows slide to their places.
+        for _ in 0..30 {
+            quiet(&mut app, &ctx);
+        }
+    }
 
     menu(&mut app, "Move VBUS,");
     press(&mut app, &ctx, "Add a sensor's reading from it…");
@@ -553,8 +571,8 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
     assert_eq!(node(&seen, "Its output").value, "50 mV");
     assert_eq!(node(&seen, "From").value, "VBUS");
 
-    assert_eq!(menu(&mut app, "Move digital_4_0,"), ["Rename…", "Hide"]);
-    press(&mut app, &ctx, "Hide");
+    assert_eq!(menu(&mut app, "Move digital_4_0,"), ["Rename…", "Hide it"]);
+    press(&mut app, &ctx, "Hide it");
     let seen = quiet(&mut app, &ctx);
     assert_eq!(top(&seen, "Move digital_4_0,"), None);
     let taken = app.tab.capture.as_ref().unwrap().stage.shaping().unwrap();
@@ -567,7 +585,7 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
     for events in crate::testing::right_click(own.rect.center()) {
         frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
     }
-    press(&mut app, &ctx, "Hide");
+    press(&mut app, &ctx, "Hide it");
     let seen = quiet(&mut app, &ctx);
     assert_eq!(top(&seen, "Move digital_4_0,"), None);
 }

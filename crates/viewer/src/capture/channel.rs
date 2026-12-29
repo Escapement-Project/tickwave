@@ -1,0 +1,147 @@
+//! What can be done with a channel's row, or one that several share, from the sheet at its name and
+//! from its menu.
+
+use eframe::egui::{Button, Context, Response, Ui};
+use escapement_tickwave_egui::controls::menu_item;
+use escapement_tickwave_egui::view::format::annotations::persistence::Anchor;
+use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
+use escapement_tickwave_egui::{
+    ChannelRow, ChannelSheet, Graph, Palette, Placing, RowWay, ShapeChange, Shown, Y,
+};
+
+use super::Capture;
+use super::right_click::heading;
+use crate::row::offered;
+
+#[derive(Default)]
+pub(super) struct AtNames {
+    pub sheet: ChannelSheet,
+    /// The graph as last drawn, while there is one.
+    pub plot: Option<Response>,
+}
+
+/// A row as last drawn, and what is laid over one another of its channel's edges.
+struct Row<'r> {
+    is: ChannelRow<'r>,
+    edge: Anchor,
+}
+
+impl Row<'_> {
+    fn channels(&self) -> Vec<usize> {
+        self.is.channels.iter().map(|(c, _)| *c).collect()
+    }
+}
+
+impl Capture {
+    /// The sheet at a row's name, while it is open, before the graph is drawn, which would have its
+    /// Escape.
+    pub(super) fn channel_sheet(&mut self, ctx: &Context, palette: &Palette) {
+        let open = self.at_names.sheet.channel();
+        let open = open.filter(|_| self.folding.shown().is_none());
+        let drawn = open.and_then(|c| Some((c, self.plotted()?, self.named().into_owned())));
+        let row = (drawn.as_ref()).and_then(|(c, shown, named)| self.row(shown, named, *c, None));
+        let is = row.as_ref().map(|row| &row.is);
+        let asked = (self.at_names.sheet).show(ctx, palette, &self.viewer, is);
+        if let Some((way, row)) = asked.zip(row) {
+            self.do_to_row(&row, way);
+        }
+    }
+
+    /// What the graph drew last.
+    fn plotted(&self) -> Option<Shown> {
+        self.at_names.plot.as_ref().and_then(Graph::shown)
+    }
+
+    /// The row that shows `channel` in the graph that drew `shown`, by the names in `named`, with what
+    /// can be done with it as it is asked for at `tick`.
+    fn row<'r>(
+        &mut self,
+        shown: &'r Shown,
+        named: &'r [ChannelInfo],
+        channel: usize,
+        tick: Option<i64>,
+    ) -> Option<Row<'r>> {
+        let mut is = ChannelRow::of(shown, channel, |c| &named[c].name)?;
+        let of = |c: usize| is.channels.iter().any(|(o, _)| *o == c);
+        let mut traces = (self.rows.traces.iter())
+            .filter(|t| of(t.channel))
+            .peekable();
+        // Kept fitted, the rows take no scale of their own.
+        if !self.fitted && traces.peek().is_some() {
+            is.zoomed = Some(traces.any(|t| t.y != Y::Whole));
+        }
+        let info = &self.channels[channel];
+        let lays = &mut self.folding.lays;
+        let edge = lays.near(&self.viewer, &info.name, tick);
+        if info.kind == ChannelKind::Digital {
+            is.lengths = Some(self.lengths.shows(channel));
+            is.every = lays.offers(&edge).then(|| lays.every(&edge));
+        }
+        Some(Row { is, edge })
+    }
+
+    fn do_to_row(&mut self, row: &Row<'_>, way: RowWay) {
+        let channels = row.channels();
+        match way {
+            RowWay::Fit(on) => {
+                let traces = self.rows.traces.iter_mut();
+                for trace in traces.filter(|t| channels.contains(&t.channel)) {
+                    trace.y = if on { Y::Fit } else { Y::Whole };
+                }
+            }
+            RowWay::Lengths(on) => channels.iter().for_each(|&c| self.lengths.show(c, on)),
+            RowWay::Lay => self.folding.lays.lay(&row.edge, self.stretch()),
+            RowWay::Place(placing) => self.place_rows(placing),
+            RowWay::Hide => channels.iter().for_each(|&c| self.rows.set(c, false)),
+            // None is worked out here from others.
+            _ => {}
+        }
+    }
+
+    /// Has rows go where the reader asked.
+    pub(super) fn place_rows(&mut self, placing: Placing) {
+        match placing {
+            Placing::Move(moved) => match moved.channels[..] {
+                [channel] if self.stage.shaping().is_some() => {
+                    let before = moved.before;
+                    self.follow_shape(ShapeChange::Reordered { channel, before });
+                }
+                _ => self.rows.move_to(&moved.channels, moved.before),
+            },
+            Placing::Keep(channels, on) => self.rows.keep(&channels, on),
+        }
+    }
+
+    /// The entries of the row that shows `channel`, under its name, asked for at `tick`: those of its
+    /// sheet, after what a capture being set up has for it.
+    pub(super) fn row_items(&mut self, ui: &mut Ui, channel: usize, tick: Option<i64>) {
+        let named = self.named().into_owned();
+        let shown = self.plotted();
+        let row = (shown.as_ref()).and_then(|shown| self.row(shown, &named, channel, tick));
+        let Some(row) = row else { return };
+        heading(ui, &row.is.name);
+        let idle = !self.saving();
+        if let Some(shaping) = self.stage.shaping_mut() {
+            if shaping.lists(channel) && menu_item(ui, idle, Button::new("Rename…")) {
+                shaping.rename(channel);
+            }
+            let reading = Button::new("Add a sensor's reading from it…");
+            if shaping.reads(channel) && menu_item(ui, idle, reading) {
+                shaping.add_reading(channel);
+            }
+        }
+        for entry in row.is.entries().into_iter().flatten() {
+            match entry.way {
+                Some(RowWay::Lay) => self.lay_entry(ui, &row.edge),
+                way => {
+                    let words = Button::new(&*entry.words);
+                    if offered(ui, words, way.is_some(), entry.off.or(entry.says))
+                        && let Some(way) = way
+                    {
+                        self.do_to_row(&row, way);
+                    }
+                }
+            }
+        }
+    }
+}

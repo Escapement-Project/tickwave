@@ -322,11 +322,14 @@ fn a_note_starts_over_a_form_with_changes_once_they_are_dropped() {
 }
 
 /// What the row of SWDIO has in its menu, where `on` lies nearest a fall of it.
-const ON_SWDIO: [&str; 4] = [
+const ON_SWDIO: [&str; 7] = [
     "SWDIO",
-    "Lay every fall of SWDIO over the others",
     "A row of how long each pulse lasts",
-    "Hide",
+    "Lay every fall of SWDIO over the others",
+    "Move up",
+    "Move down",
+    "Keep it at the top",
+    "Hide it",
 ];
 
 /// Between the cursors a right click has its menu, then the row's under it by the channel's name;
@@ -375,7 +378,7 @@ fn the_nearest_of_note_stretch_and_row_has_the_menu() {
     let zoomed = Window::At(377_105_000 - 6_250..377_130_000 + 6_250);
     assert_eq!(scene.state.window, zoomed);
     let menu = scene.right_clicked(on);
-    scene.chosen(&menu, "Hide");
+    scene.chosen(&menu, "Hide it");
     assert!(
         !scene
             .rows

@@ -2,6 +2,7 @@ mod add_row;
 mod annotating;
 mod beside;
 pub mod body;
+mod channel;
 mod decoding;
 mod folding;
 mod followed;
@@ -48,6 +49,7 @@ use escapement_tickwave_render::{Ask, Unfold};
 
 use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
 use self::beside::Beside;
+use self::channel::AtNames;
 use self::decoding::Decoding;
 use self::folding::Folding;
 pub use self::followed::QUIET;
@@ -126,6 +128,7 @@ pub struct Capture {
     reveal: Option<Reveal>,
     revealed: Option<Revealed>,
     right_click: RightClick,
+    at_names: AtNames,
     timebase: Ratio,
     cursor_step: Ratio,
     /// Each channel's reading step: the ticks one tick of its source spans.
@@ -446,6 +449,7 @@ impl Capture {
             reveal: None,
             revealed: None,
             right_click: RightClick::default(),
+            at_names: AtNames::default(),
             timebase,
             cursor_step,
             steps,
@@ -1432,6 +1436,7 @@ impl Capture {
         self.watch_busy(ui.ctx());
         self.shaping_sheets(ui.ctx(), palette, idle);
         self.decoders_sheet(ui.ctx(), palette, idle);
+        self.channel_sheet(ui.ctx(), palette);
         if let Some(shaping) = self.stage.shaping() {
             self.decoding
                 .take_shape(ui.ctx(), shaping, self.channels.len());
@@ -1440,6 +1445,7 @@ impl Capture {
         let press = self.press.take();
         if self.nothing_shown() {
             self.cursors.poll();
+            self.at_names.plot = None;
             let window = (self.state.window).resolve(Some(&(0..self.length)), None);
             let at = ui.available_rect_before_wrap();
             let across = at.x_range();
@@ -1564,6 +1570,8 @@ impl Capture {
                 graph = graph.taking(taking).gutter(taking::NAMES + wider);
             }
             graph = graph.shaping(&mut shaping.shape).names(&names);
+        } else {
+            graph = graph.name_buttons(self.at_names.sheet.channel());
         }
         graph = graph.lanes_fill(height).reaches(height);
         if has_trace {
@@ -1585,6 +1593,7 @@ impl Capture {
         } else {
             ui.add(graph)
         };
+        self.at_names.plot = Some(response.clone());
         self.rows.put_back(away);
         self.right_clicked(&response);
         let shown = self.drew_graph(ui, &response);
@@ -1621,6 +1630,9 @@ impl Capture {
         if let Some(tool) = shown.tool {
             self.press_tool(tool);
             ctx.request_repaint();
+        }
+        if let Some((channel, by)) = shown.name_pressed() {
+            self.at_names.sheet.toggle(channel, by);
         }
         if let Some(moved) = &shown.rows_moved {
             self.rows.move_to(&moved.channels, moved.before);
