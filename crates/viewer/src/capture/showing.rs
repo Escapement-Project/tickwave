@@ -111,11 +111,10 @@ impl Capture {
                 }
             },
             hand: document.map(|d| d.carrying().0),
-            persistence: self.folding.persistence.as_ref().map(|id| {
-                let table = self.folding.tables.iter().find(|(t, _)| t == id);
-                let label = table.map(|(_, label)| label.clone());
+            persistence: self.folding.shown().map(|id| {
+                let label = self.folding.lays.named().map(|(name, _)| name);
                 let folded = self.folding.folded.clone().filter(|f| f.id == *id);
-                (id.clone(), label, folded)
+                (id.to_owned(), label, folded)
             }),
         }
     }

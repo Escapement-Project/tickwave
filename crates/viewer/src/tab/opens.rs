@@ -434,10 +434,10 @@ impl Tab {
     /// sidecar.
     pub fn place(&mut self, shared: &mut Shared, mut opened: Capture, over: bool) {
         opened.heed(&shared.settings);
-        // Another capture starts at the rows, as it opens; the same with another sidecar keeps the
-        // table where it still has it, and what is open.
+        // Another capture starts at the rows, as it opens; the same with another sidecar keeps its
+        // persistence views and what is open.
         if let Some(shown) = self.capture.as_ref().filter(|_| over) {
-            opened.carry_table(shown);
+            opened.carry_views(shown);
             opened.carry_view(shown);
             opened.place = opened.place.or_else(|| shown.place.clone());
         }

@@ -469,7 +469,7 @@ digital channel has, and a trace of each channel at the end of its row. Press th
 shortest or the longest to see where it is, and press it again to go back. Press "rises" to count from fall to
 fall. Copy and Save take the table with its units in the heads. With one cursor, the list has every channel's
 value there and the pulse it's in. The cursors' times and the time between them have gone from the row at the
-bottom, as the flags have them, and Clear and Copy show there only over a persistence view.
+bottom, as the flags have them, and so have Clear and Copy.
 
 A decoder's row there shows its errors, whose own rows are shut away at first. The transfer that nobody
 answered is marked in red and says "No answer from 0x48".
@@ -518,6 +518,12 @@ and it shuts. Each row has a small trace of what a channel did there, with its v
 channel's own row has. Chips narrow the list by kind, or errors by what they say, and "this window" keeps
 it to what's on screen. What you select shows beside the list. What a UART or a memory read says is there
 as lines, or as one text.
+
+The native viewer sets up persistence views, where you had to write one in a sidecar. Press persistence
+at the foot, and every rise of the clock lies over the others. A sentence on the plot says what's laid over
+the others, and its dropdowns take another edge, another channel, or a kind of decoded item or note. The
+view has rows of its own, and the strip's window says which part of the recording it looks at.
+Persistence has gone from the end of the toolbar.
 
 For hosts of the egui renderer, `Lays` holds the persistence views that a reader sets up. `Graph::lays`
 draws the one that shows, `Shelf::lays` puts their entry at the foot, and `Lays::entry` offers one in a

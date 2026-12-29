@@ -229,11 +229,15 @@ fn decoders_of(r: &Recording) -> (Vec<Analysis>, Recipe, Option<String>) {
     }
 }
 
-/// The hand-written file of the sidecar `r` has bundled, where it has one.
-fn bundled_hand(r: &Recording) -> Option<String> {
+/// The sidecar `r` has bundled, where it has one.
+fn bundled(r: &Recording) -> Option<Sidecar> {
     let bundle = r.bundled_sidecar(MAX_BUNDLE).ok()??;
-    let sidecar = Sidecar::from_bundle(PathBuf::new(), bundle.files).ok()?;
-    Some(sidecar.hand)
+    Sidecar::from_bundle(PathBuf::new(), bundle.files).ok()
+}
+
+/// Its hand-written file.
+fn bundled_hand(r: &Recording) -> Option<String> {
+    Some(bundled(r)?.hand)
 }
 
 fn analog(kind: ChannelKind) -> bool {
@@ -470,7 +474,7 @@ impl Capture {
         if !recipe.analyses.is_empty() {
             self.decode(ctx, recipe);
         }
-        (self.folding).read_tables(&self.viewer, &self.channels);
+        self.read_views();
         (self.navigating.navigation).load(ctx, vec![Arc::clone(&self.viewer)]);
     }
 
@@ -495,13 +499,13 @@ impl Capture {
     /// The persistence view shown, by its table's id.
     #[cfg(test)]
     pub fn persistence(&self) -> Option<&str> {
-        self.folding.persistence.as_deref()
+        self.folding.shown()
     }
 
-    /// Shows the persistence view `shown` shows, for Open annotations from a file…: a sidecar opened over the
-    /// capture keeps the table where it still declares it.
-    pub fn carry_table(&mut self, shown: &Capture) {
-        self.folding.show_table(shown.folding.persistence.clone());
+    /// Goes on with the persistence views of `shown`, the same recording: a sidecar opened over it
+    /// keeps the one that shows where it still declares it, and those the reader set up.
+    pub fn carry_views(&mut self, shown: &Capture) {
+        self.folding.carry(&shown.folding);
     }
 
     pub fn poll_navigation(&mut self) {
@@ -578,7 +582,6 @@ impl Capture {
         if self.show_notes() {
             return false;
         }
-        self.folding.read_tables(&self.viewer, &self.channels);
         *self.annotating.viewed() = self.annotating.read_sidecar();
         true
     }
@@ -904,14 +907,9 @@ impl Capture {
         (waits && reads).then(|| "Reading the sidecar…".to_owned())
     }
 
-    /// The bar's controls of the capture: the persistence views, where there are any.
-    pub fn controls(&mut self, ui: &mut egui::Ui) {
-        self.folding.picker(ui);
-    }
-
     /// The View menu's entries that press a key of the plot, each with its words.
     pub fn view_entries(&self) -> [(&'static str, egui::Key); 3] {
-        VIEW.map(|(words, key)| match (key, &self.folding.persistence) {
+        VIEW.map(|(words, key)| match (key, self.folding.shown()) {
             (egui::Key::Home, Some(_)) => (FIT_AROUND, key),
             _ => (words, key),
         })
@@ -1375,7 +1373,7 @@ impl Capture {
 
     /// The stretch from cursor A to B. A persistence view shows no one stretch of the recording.
     pub fn stretch(&self) -> Option<Range<i64>> {
-        (self.folding.persistence.is_none())
+        (self.folding.shown().is_none())
             .then(|| self.cursors.stretch())
             .flatten()
     }
@@ -1388,13 +1386,13 @@ impl Capture {
         let hidden = self.channels.len() - shown.len();
         let window = (self.state.window).resolve(Some(&(0..self.length)), None);
         let stretch = self.stretch();
-        let screen = self.folding.persistence.is_none().then_some(window);
+        let screen = self.folding.shown().is_none().then_some(window);
         export_form::Form::new(self.source.clone(), shown, hidden, screen, stretch, opener)
     }
 
     /// No plot is drawn. A persistence view shows its table's channels, whichever the reader chose.
     fn nothing_shown(&self) -> bool {
-        self.rows.none() && self.folding.persistence.is_none()
+        self.rows.none() && self.folding.shown().is_none()
     }
 
     /// Draws the rows in `ui`, as though it reached `covered` points further down, where the shelf
@@ -1417,7 +1415,7 @@ impl Capture {
                 focus: self.no_rows(ui, palette),
             };
         }
-        let folded = self.folding.persistence.is_some();
+        let folded = self.folding.shown().is_some();
         let whole = ui.available_height();
         let hidden = if folded { 0 } else { self.hidden().len() };
         self.decoding.record_line(ui, palette, hidden);
@@ -1449,7 +1447,14 @@ impl Capture {
         let (response, shown) = plot.inner;
         let mut drawn = response.rect;
         if let Some(shown) = &shown {
-            let at = shown.ground.with_max_y(plot.inner_rect.bottom());
+            let foot = plot.inner_rect.bottom();
+            // A persistence view's ends at its plot.
+            let foot = if folded {
+                shown.ground.bottom().min(foot)
+            } else {
+                foot
+            };
+            let at = shown.ground.with_max_y(foot);
             ui.painter().set(ground, look::sheet(palette, at));
             self.covered(
                 ui,
@@ -1510,7 +1515,7 @@ impl Capture {
         .press_scissors(cuts)
         .wheel(self.wheel)
         .value_gestures(!self.fitted)
-        .persistence(self.folding.persistence.as_deref())
+        .lays(&mut self.folding.lays)
         .grips(!self.picture.next())
         .follow_zoomed(false);
         if let Some(shaping) = self.stage.shaping_mut() {
@@ -1587,8 +1592,8 @@ impl Capture {
             return None;
         }
         let open = self.decoding.opener(&self.source, &self.annotating.viewed);
-        let shows = match &self.folding.persistence {
-            Some(id) => Shows::Persistence(id.clone()),
+        let shows = match self.folding.lays.table() {
+            Some(table) => Shows::Persistence(Box::new(table.clone())),
             None => {
                 let names = self.stage.shaping().map(Shaping::names).unwrap_or_default();
                 let heights = shown.rows.iter();

@@ -18,6 +18,7 @@ use crate::dialog::Dialog;
 use crate::handed::{Given, Place};
 use crate::jobs::landed;
 use crate::leaving::Leave;
+use crate::look;
 use crate::menus::NOTHING_OPEN;
 use crate::opening::Opening;
 use crate::pick_list::Set;
@@ -239,7 +240,7 @@ impl Tab {
         let frame = egui::Frame::new().fill(ui.visuals().panel_fill);
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             let all = ui.available_rect_before_wrap();
-            let foot = self.foot_height();
+            let foot = look::FOOT;
             let Some(capture) = &mut self.capture else {
                 let (at, _) = shared.size.room(ui.ctx(), all, foot, false, 0.0);
                 side::Tabs::default().strip(ui, &palette, at.strip, Some(NOTHING_OPEN));
@@ -251,7 +252,7 @@ impl Tab {
                             .empty(ui, self.error.as_deref(), idle, pressed);
                     }
                 });
-                return self.foot(shared, ui, &palette, at.foot, pressed, now);
+                return self.foot(shared, ui, at.foot, pressed, now);
             };
             capture.enable_export(can_export);
             capture.take_registry(&shared.registry);
@@ -268,7 +269,7 @@ impl Tab {
                     self.error = Some(problem);
                 }
             }
-            self.foot(shared, ui, &palette, body.foot, pressed, now);
+            self.foot(shared, ui, body.foot, pressed, now);
         });
     }
 }

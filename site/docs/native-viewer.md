@@ -201,7 +201,6 @@ If you know the Open page, this is where its controls are:
 | + Row, for a hidden channel | Channels |
 | Note | notes, at the foot: New… for a new one, or click a note and press the pencil |
 | the recording's name | Recording |
-| the persistence views' entry at the foot | Persistence, at the end of the toolbar. It's only there if the recording comes with one |
 | Take names and decoders from a recording…, under the capture's name | File, then Take names and decoders from a recording… |
 | Save, and Shape again under the recording's name | the right end of the bottom row |
 | the day and night switch | the [settings](#settings). It follows your desktop until you choose Day or Night |
@@ -254,6 +253,7 @@ the list stays decoded, and the line under that says how much of it.
 
 ## What the page doesn't have
 
+- **[Set up a persistence view](#setting-up-a-persistence-view)** without writing it in a sidecar.
 - **Hide a channel.** Untick it in Channels, or [right-click it](#right-clicking). A line over the
   plot says how many are hidden. If you then save, the recording opens that way for others too, and
   they can still bring the channel back.
@@ -265,6 +265,22 @@ the list stays decoded, and the line under that says how much of it.
   Edit one… opens them all the same.
 - **Measure between two recordings before you've merged them.** [Every
   pair](viewer.md#from-one-channels-edge-to-anothers) works while you're still lining them up.
+
+## Setting up a persistence view
+
+A [persistence view](viewer.md#persistence-views) lays every rise of a clock, say, or every transfer over
+the others, so the one that's late or different stands out. Press persistence at the foot, and you have
+one of the clock's rises. If no channel looks like a clock, it takes the one with the most edges. Press
+the same entry again, and the plot is back as you left it.
+
+- **What is laid over the others** is in the sentence on the plot: At every rise of SCL. Choose falls, or
+  another channel, or something decoded or a kind of note. The bin beside it takes the view away, and Undo
+  brings it back.
+- **The rows are the view's own.** + Row adds one, and the × beside a name takes that row out.
+- **How much shows around each one** is yours to zoom and drag, as in the plot. Home goes back to what it
+  opened with.
+- **Where in the recording to look** is up to the window in the strip. The strip has a mark at each place
+  that's laid over the others. Drag an end of the window, and only those inside it count.
 
 ## Saving your notes
 

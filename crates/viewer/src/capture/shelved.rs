@@ -71,6 +71,7 @@ impl Capture {
             .map(|w| w.shown(self.annotating.editing.document()));
         let mut state = std::mem::take(&mut self.shelf);
         let mut decode = self.decoding.decode.take();
+        let mut lays = std::mem::take(&mut self.folding.lays);
         let notes = Notes {
             figures: &figures,
             ..self.listed_notes(more.as_deref(), card.as_ref())
@@ -84,8 +85,10 @@ impl Capture {
             .shaped(&shape)
             .writing(writes)
             .marked(cursors)
+            .lays(&mut lays)
             .show(ui, room);
         (self.shelf, self.decoding.decode) = (state, decode);
+        self.folding.lays = lays;
         self.annotating.writing = writing;
         self.annotating.measures.read(ui.ctx(), &self.viewer);
         if self.lists_notes() {

@@ -23,6 +23,8 @@ const TARGET: f32 = 24.0;
 pub(crate) const SIDES: i8 = 12;
 const BAND: i8 = 10;
 pub(crate) const BAND_ROOM: Margin = Margin::symmetric(SIDES, BAND);
+/// The height of the row at the window's foot.
+pub(crate) const FOOT: f32 = 42.0;
 /// The width of the button of a row's menu.
 pub(crate) const MORE: f32 = 34.0;
 

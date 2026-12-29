@@ -557,6 +557,16 @@ impl Navigation {
         &self.notes
     }
 
+    /// Each note's kind, where it has one, the channels it names and where it is drawn, in order
+    /// of time.
+    pub fn kinds(&self) -> impl Iterator<Item = (&str, &[String], Range<i64>)> {
+        let catalog = self.catalog();
+        let entries = catalog
+            .into_iter()
+            .flat_map(|c| c.order.iter().map(|&i| &c.entries[i]));
+        entries.filter_map(|e| Some((e.kind()?, e.channels(), e.drawn()?)))
+    }
+
     /// The id of the note at `row` of `notes`.
     pub fn id_at(&self, row: usize) -> Option<&str> {
         let catalog = self.catalog()?;

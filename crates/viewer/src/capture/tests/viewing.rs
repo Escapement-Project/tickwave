@@ -243,7 +243,6 @@ fn home_fits_the_capture_unless_a_text_field_has_the_focus() {
                 .push(pressed_with(egui::Key::Home, egui::Modifiers::NONE));
         }
         ctx.run_ui(input, |ui| {
-            capture.controls(ui);
             let edit = ui.add(egui::TextEdit::singleline(&mut text).id_salt("search"));
             if focus {
                 edit.request_focus();
@@ -354,9 +353,6 @@ channels = ["I", "range", "under_range", "DIO0"]
                 ..Default::default()
             };
             ctx.run_ui(input, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    capture.controls(ui);
-                });
                 capture.show(ui, &palette, 0.0);
                 capture.home(ui.ctx());
                 escapement_tickwave_desktop::focus_ring(ui.ctx());

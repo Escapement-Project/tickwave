@@ -1,8 +1,7 @@
 //! The toolbar, the window's row of controls at its head; and the row at its foot: what is under
-//! way, Discard changes…, and Save, and over them the marks of a persistence view.
+//! way, Discard changes…, and Save.
 
 use eframe::egui::{self, Align, Context, Layout, Rect, Ui, UiBuilder, vec2};
-use escapement_tickwave_egui::Palette;
 
 use crate::capture::{Capture, FOLLOWING, GROWING, QUIET, QUIET_SHORT, Stage};
 use crate::command::{Command, Next};
@@ -16,9 +15,6 @@ use crate::{App, keys, lines, look};
 const REPAIR: &str = "Repair a copy…";
 const SHAPE_AGAIN: &str = "Shape again";
 
-/// The height of the row at the foot, and what the one over it adds.
-const FOOT: f32 = 42.0;
-const SECOND: f32 = 36.0;
 /// In a window narrower than this, its words are shorter.
 const NARROW: f32 = 660.0;
 /// The room at its sides, and between its groups.
@@ -48,7 +44,7 @@ enum End<'a> {
 }
 
 impl App {
-    /// The toolbar: the menus and the capture's controls.
+    /// The toolbar: the menus.
     pub(crate) fn toolbar(&mut self, ui: &mut Ui, pressed: &mut Vec<Command>) {
         let frame = egui::Frame::new()
             .fill(ui.visuals().panel_fill)
@@ -69,32 +65,19 @@ impl App {
                         at: self.behind.place(),
                     };
                     self.menus.show(ui, on, pressed);
-                    let Some(capture) = &mut tab.capture else {
-                        return;
-                    };
-                    capture.controls(ui);
                 });
             });
     }
 }
 
 impl Tab {
-    /// How tall the row at the foot is: a persistence view's marks have one of their own over it.
-    pub(crate) fn foot_height(&self) -> f32 {
-        match self.capture.as_ref().is_some_and(Capture::has_view_marks) {
-            true => FOOT + SECOND,
-            false => FOOT,
-        }
-    }
-
     /// The row at the foot, `at`: what is under way at input time `now`, and at its end Discard
-    /// changes… and Save, whose places are kept while there is nothing to save; over it the marks
-    /// of a persistence view. What was pressed goes in `pressed`.
+    /// changes… and Save, whose places are kept while there is nothing to save. What was pressed
+    /// goes in `pressed`.
     pub(crate) fn foot(
         &mut self,
         shared: &Shared,
         ui: &mut Ui,
-        palette: &Palette,
         at: Rect,
         pressed: &mut Vec<Command>,
         now: f64,
@@ -102,21 +85,9 @@ impl Tab {
         ui.painter().rect_filled(at, 0.0, ui.visuals().panel_fill);
         let edge = ui.visuals().widgets.noninteractive.bg_stroke;
         ui.painter().hline(at.x_range(), at.top() + 0.5, edge);
-        let inside = at.shrink2(vec2(SIDE, 0.0));
-        let mut row = inside.with_max_y(at.top() + FOOT);
+        let row = at.shrink2(vec2(SIDE, 0.0));
         let from_left = Layout::left_to_right(Align::Center);
         let end = self.end_width(shared, ui);
-        if at.height() > FOOT
-            && let Some(capture) = &mut self.capture
-        {
-            let build = UiBuilder::new().id_salt("marks").max_rect(row);
-            ui.scope_builder(build.layout(from_left), |ui| {
-                ui.spacing_mut().item_spacing.x = GAP;
-                capture.view_marks(ui, palette);
-            });
-            let top = row.bottom() - (FOOT - look::TALL) / 2.0;
-            row = inside.with_min_y(top).with_max_y(top + look::TALL);
-        }
         let said = self.foot_says(now);
         let ways = self.ways(ui);
         let words: Vec<&str> = ways.iter().map(|(words, _)| *words).collect();

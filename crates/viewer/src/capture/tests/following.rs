@@ -378,3 +378,39 @@ fn save_puts_them_in_the_finished_recording_or_its_sidecar() {
         w.lists(&ids);
     }
 }
+
+/// A view set up over a recording still being written takes in what is written after it, and goes on
+/// over the finished one as the reader left it.
+#[test]
+fn a_view_grows_with_the_recording_and_stays_once_it_is_finished() {
+    let mut w = Written::new();
+    w.press("persistence");
+    let counted = |s: &Scene| {
+        let folded = s.folding.folded.as_ref()?;
+        Some((folded.complete, folded.anchors[0].folded))
+    };
+    w.until("a view", |s| {
+        counted(s).is_some_and(|(all, n)| all && n > 0)
+    });
+    let (id, first) = (
+        w.folding.shown().unwrap().to_owned(),
+        counted(&w).unwrap().1,
+    );
+    w.view_item("Zoom in");
+    let zoomed = super::persistence::folded_whole(&mut w).window;
+    w.recorder.as_mut().unwrap().write(2_000);
+    w.until("more of it", |s| {
+        counted(s).is_some_and(|(all, n)| all && n > first)
+    });
+    let more = counted(&w).unwrap().1;
+    w.finish(None);
+    w.finished();
+    w.until("the finished one", |s| {
+        counted(s).is_some_and(|(all, n)| all && n >= more)
+    });
+    assert_eq!(w.folding.shown(), Some(&*id));
+    assert_eq!(super::persistence::folded_whole(&mut w).window, zoomed);
+    w.press("Take this view away");
+    w.press("Undo");
+    assert_eq!(w.folding.shown(), Some(&*id));
+}

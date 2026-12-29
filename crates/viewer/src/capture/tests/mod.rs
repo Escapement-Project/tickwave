@@ -33,6 +33,7 @@ use escapement_tickwave_import::sidecar;
 
 use super::*;
 use crate::command::Command;
+use crate::look::FOOT;
 use crate::menus::{Menus, On};
 use crate::side::Size;
 use crate::testing::{self, HANGS, Node, click, fixture, generated, labelled, nodes_of};
@@ -84,9 +85,6 @@ impl std::ops::DerefMut for Scene {
     }
 }
 
-/// The height of the row at the window's foot.
-const FOOT: f32 = 42.0;
-
 /// The window as the app draws it, but for what the app itself is under way with: the toolbar, the
 /// sidecar's problems, the capture with its panel, and the rows at the foot. Of what is pressed,
 /// only what saves the notes is done.
@@ -108,8 +106,6 @@ fn window(
             at: 0,
         };
         menus.show(ui, on, &mut pressed);
-        ui.separator();
-        capture.controls(ui);
     });
     capture.sidecar_problems(ui);
     let body = capture.body(ui, palette, panel, FOOT, ("", false));
@@ -118,7 +114,6 @@ fn window(
     let layout = egui::Layout::left_to_right(egui::Align::Center);
     let foot = egui::UiBuilder::new().max_rect(body.foot).layout(layout);
     ui.scope_builder(foot, |ui| {
-        capture.view_marks(ui, palette);
         if let Some(said) = capture.failure().or(capture.status_line()) {
             ui.label(said);
         }
