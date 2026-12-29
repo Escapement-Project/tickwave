@@ -584,7 +584,8 @@ impl Recording {
                 distinct_at_most,
                 ready: VecDeque::new(),
                 counter: None,
-                starts: Starts::default(),
+                starts: 0,
+                rises: false,
                 ended: 0,
                 again: false,
             }
@@ -618,43 +619,6 @@ struct Group {
     past: Option<i64>,
 }
 
-/// The edges that cycles start at, as the first pass meets them: how many, and where the first of
-/// the shortest periods starts and the first of the longest, each after how long it is.
-#[derive(Default)]
-struct Starts {
-    next: bool,
-    last: Option<i64>,
-    count: u64,
-    shortest: Option<(i64, i64)>,
-    longest: Option<(i64, i64)>,
-}
-
-impl Starts {
-    /// The level is `level` from here on, and no period reaches across.
-    fn from(&mut self, level: bool) {
-        (self.next, self.last) = (!level, None);
-    }
-
-    /// The next edge, which with `starts` false only closes a period.
-    #[inline]
-    fn edge(&mut self, tick: i64, starts: bool) {
-        if self.next {
-            if let Some(last) = self.last {
-                let p = tick - last;
-                if self.shortest.is_none_or(|(least, _)| p < least) {
-                    self.shortest = Some((p, last));
-                }
-                if self.longest.is_none_or(|(most, _)| p > most) {
-                    self.longest = Some((p, last));
-                }
-            }
-            self.last = Some(tick);
-            self.count += u64::from(starts);
-        }
-        self.next = !self.next;
-    }
-}
-
 /// A digital channel's cycles over a span as they are worked out, its edges never joined: each
 /// group read (`Recording.readCycles`), then counted, in order; `passed` once every one is; and
 /// where that asks for it, each again.
@@ -669,7 +633,9 @@ pub struct Cycles {
     /// The groups read and not counted yet, in the channel's source's ticks, as `ends` are.
     ready: VecDeque<Group>,
     counter: Option<PeriodCounter>,
-    starts: Starts,
+    /// How many edges a cycle starts at the first pass has met, and whether the next is one.
+    starts: usize,
+    rises: bool,
     /// How many of `ends` this pass has counted.
     ended: usize,
     again: bool,
@@ -690,9 +656,9 @@ impl Cycles {
         // Counted from fall to fall, a channel is one the other way up.
         let turned = |level: bool| level != self.falls;
         let distinct = self.distinct_at_most;
-        let starts = &mut self.starts;
+        let rises = &mut self.rises;
         let counter = (self.counter).get_or_insert_with(|| {
-            starts.from(turned(level));
+            *rises = !turned(level);
             PeriodCounter::new(turned(level), distinct)
         });
         let past = past.unwrap_or(i64::MAX);
@@ -705,14 +671,15 @@ impl Cycles {
             if self.again {
                 before.iter().for_each(|&t| counter.again(t));
             } else {
-                for &t in before {
-                    counter.edge(t);
-                    starts.edge(t, t < past);
-                }
+                before.iter().for_each(|&t| counter.edge(t));
+                // Every other edge rises, from the first where that does.
+                let within = before.partition_point(|&t| t < past);
+                self.starts += (within + usize::from(*rises)) / 2;
+                *rises ^= before.len() % 2 == 1;
             }
             if let Some(&(_, level)) = gap {
                 counter.gap(turned(level));
-                starts.from(turned(level));
+                *rises = !turned(level);
                 self.ended += 1;
             }
             rest = after;
@@ -737,8 +704,12 @@ impl Cycles {
         unchecked_return_type = "{ starts: number; shortestAt: number | null; longestAt: number | null; periods: { count: number; sourceMedian: number | null; sourceMin: number; sourceMax: number; used: number; runs: number; sourceSpan: number } | null }"
     )]
     pub fn stats(&self) -> JsValue {
-        let at = |p: Option<(i64, i64)>| p.map_or(JsValue::NULL, |(_, at)| (at as f64).into());
         let stats = self.counter.as_ref().and_then(PeriodCounter::stats);
+        let at = |of: fn(&PeriodStats) -> i64| match &stats {
+            Some(s) => (of(s) as f64).into(),
+            None => JsValue::NULL,
+        };
+        let (shortest_at, longest_at) = (at(|s| s.source_min_at), at(|s| s.source_max_at));
         let periods = stats.map_or(JsValue::NULL, |s: PeriodStats| {
             let median = s.source_median.map_or(JsValue::NULL, |m| (m as f64).into());
             object([
@@ -752,9 +723,9 @@ impl Cycles {
             ])
         });
         object([
-            ("starts", (self.starts.count as f64).into()),
-            ("shortestAt", at(self.starts.shortest)),
-            ("longestAt", at(self.starts.longest)),
+            ("starts", (self.starts as f64).into()),
+            ("shortestAt", shortest_at),
+            ("longestAt", longest_at),
             ("periods", periods),
         ])
     }

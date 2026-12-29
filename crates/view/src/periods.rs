@@ -474,6 +474,8 @@ mod tests {
             source_median: None,
             source_min: want.source_min,
             source_max: want.source_max,
+            source_min_at: want.source_min_at,
+            source_max_at: want.source_max_at,
             used: want.count,
             runs: 1,
             source_span: rising[rising.len() - 1] - rising[0],

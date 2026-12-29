@@ -377,7 +377,8 @@ viewer, on a cursor there. A period that ends just as the span does is counted, 
 rising edge to the tenth after it gives ten periods, as two cursors do.
 
 With both cursors placed, a channel in amps gives the charge between them, and one in watts the
-energy. For Rust hosts, the view crate's `total_name` says which units have such a total.
+energy. For Rust hosts, the view crate's `total_name` says which units have such a total. `PeriodStats` says
+where the shortest and the longest period start, in `source_min_at` and `source_max_at`.
 
 In the native viewer, a right click opens a menu for what's under the pointer. Something decoded can
 be copied, by what it says or by its citation. That and what's from A to B can start a note, and a note can be
