@@ -427,7 +427,8 @@ fn pressed_again_every_pair_gives_back_what_was_asked_before() {
     takes(&mut scene, "To which of its edges: rises", "falls");
     assert!(!every(&mut scene));
     scene.press(EVERY);
-    until(&mut scene, "all 38");
+    // As many as before, so by what it asks.
+    waits(&mut scene, "ACK's rises", |says| says.asked[3] == "rises");
     assert!(every(&mut scene));
     scene.cursors.place_a_at(2000);
     scene.whole(vec![]);
