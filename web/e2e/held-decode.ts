@@ -19,14 +19,14 @@ export async function holdable(page: Page): Promise<void> {
     const held: Held = ((window as unknown as { held: Held }).held = { waiting: null, only: null, asked: new Set() });
     const decoding = new WeakSet<Worker>();
     const post = Worker.prototype.postMessage as (this: Worker, ...a: unknown[]) => void;
-    Worker.prototype.postMessage = function (this: Worker, m: { op?: string; key?: string; id?: number; item?: object | null }, ...rest: unknown[]) {
+    Worker.prototype.postMessage = function (this: Worker, m: { op?: string; key?: string; id?: number; item?: object | null; window?: { around?: object | null } }, ...rest: unknown[]) {
       if (m.op !== undefined && m.key?.startsWith("decoding-") && !decoding.has(this)) {
         decoding.add(this);
         this.addEventListener("message", (e: MessageEvent<{ id?: number }>) => e.data.id !== undefined && held.asked.delete(e.data.id));
       }
       if (decoding.has(this) && m.op !== "abort" && m.id !== undefined) held.asked.add(m.id);
       const send = () => post.call(this, m, ...rest);
-      const what = `${m.op}${m.item ? " of an item" : ""}`;
+      const what = `${m.op}${m.item ? " of an item" : ""}${m.window?.around ? " around" : ""}`;
       if (held.waiting && decoding.has(this) && m.op !== "abort" && (held.only?.includes(what) ?? true)) held.waiting.push({ what, send });
       else send();
     };
@@ -34,7 +34,8 @@ export async function holdable(page: Page): Promise<void> {
 }
 
 /** Holds what the page asks its decode worker from here on; with `only`, the requests of those names
- * alone: a request's `op`, "of an item" after it where it names one. */
+ * alone: a request's `op`, "of an item" after it where it names one, and "around" where a card has
+ * more decoded than the window. */
 export const hold = (page: Page, ...only: string[]): Promise<void> =>
   page.evaluate((only) => void Object.assign((window as unknown as { held: Held }).held, { waiting: [], only: only.length > 0 ? only : null }), only);
 
