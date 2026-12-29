@@ -3,16 +3,20 @@ doesn't need their package."""
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
+import zipfile
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 from . import NotFound, Recording, _convert_one_capture, _ready
 
-__all__ = ["record"]
+__all__ = ["channels", "convert", "record"]
 
 
 class _Capture(Protocol):
@@ -24,6 +28,10 @@ class _Capture(Protocol):
         digital_channels: list[int] | None = ...,
         mso_channels: list[Any] | None = ...,
     ) -> object: ...
+
+
+class _Manager(Protocol):
+    def load_capture(self, filepath: str) -> AbstractContextManager[_Capture]: ...
 
 
 class _LogicDevice(Protocol):
@@ -40,6 +48,43 @@ class _MsoDevice(Protocol):
     def derived_digital_channels(self) -> Sequence[Any]: ...
     @property
     def instruments(self) -> Sequence[Any]: ...
+
+
+def channels(sal: str | os.PathLike[str]) -> dict[str, str]:
+    """The channels that a `.sal` holds, and their names. Each is by what an export calls its file:
+    `digital_3_0` is the first channel of the probe on a Logic MSO's port 3, `analog_0` the first
+    scope input or a Logic 8's first channel. One without a name in Logic 2 has that for a name."""
+    return {file: channel.name for file, channel in _held(sal)[0].items()}
+
+
+def convert(
+    manager: _Manager,
+    sal: str | os.PathLike[str],
+    path: str | os.PathLike[str],
+    channels: Mapping[str, str] | None = None,
+) -> Recording:
+    """Converts a `.sal` to a new recording at `path`, and opens it. Only Saleae's software reads its
+    samples, so `manager`, a `saleae.automation.Manager`, loads it and exports them.
+
+    `channels` names the channels to take, as `{"digital_3_0": "SWCLK"}`, by what the function
+    `channels` calls them. Without it, that's all of them, under the names it gives. One recorded as
+    analog and digital has one name in Logic 2: the digital one gets `_digital` after it.
+
+    The export goes to a folder beside `path` for the time it takes, so the disk needs room for the
+    raw samples too. A file already at `path` is a `FileExistsError`."""
+    path, sal = Path(path), Path(sal)
+    held, rate = _held(sal)
+    if channels is None:
+        channels = {file: channel.name for file, channel in held.items()}
+    for file in channels:
+        if file not in held:
+            raise NotFound(f"{sal} has no channel {file!r}; it has {', '.join(held)}")
+    theirs = sys.modules[type(manager).__module__]
+    wanted = [(*held[file].theirs(theirs), name, file) for file, name in channels.items()]
+    _ready(path, [(what, name) for _, _, name, what in wanted])
+    # The server has a working folder of its own.
+    with manager.load_capture(str(sal.absolute())) as capture:
+        return _record(capture, wanted, path, rate)
 
 
 def record(
@@ -68,6 +113,14 @@ def record(
     ]
     # What the conversion would refuse, before an export that can take long.
     _ready(path, [(what, what if name is None else name) for _, _, name, what in wanted])
+    return _record(capture, wanted, path, getattr(channels, "digital_sample_rate", None))
+
+
+def _record(
+    capture: _Capture, wanted: Sequence[tuple[str, Any, str | None, str]], path: Path, rate: object
+) -> Recording:
+    """What `record` says of the export and the disk. Each channel `wanted` has what the export takes
+    it by, as `_wanted` has it, its name, and what to call it in an error."""
     names = {}
     with tempfile.TemporaryDirectory(
         prefix=f"{path.name}-", dir=path.absolute().parent, ignore_cleanup_errors=True
@@ -75,8 +128,72 @@ def record(
         for by, channel, name, what in wanted:
             stem = _export(capture, folder, by, channel, what)
             names[stem] = stem if name is None else name
-        rate = getattr(channels, "digital_sample_rate", None)
         return _convert_one_capture(folder, path, names, rate)
+
+
+_SCOPE = "Oscilloscope"
+
+
+@dataclass(frozen=True)
+class _Held:
+    """A channel of a `.sal`. Its kind is `analog` or `digital`, and `port` that of a Logic MSO's
+    digital probe, from 1."""
+
+    name: str
+    kind: str
+    index: int
+    mso: bool
+    port: int | None
+
+    def theirs(self, module: Any) -> tuple[str, Any]:
+        """What the export takes for it, as `_wanted` has it. `module` has their classes."""
+        if self.port is not None:
+            return "mso", module.DigitalInstrumentChannel(self.port - 1, self.index)
+        if self.mso:
+            kind = module.ScopeChannelType[self.kind.upper()]
+            return "mso", module.ScopeChannel(self.index, kind)
+        return self.kind, self.index
+
+
+def _held(sal: str | os.PathLike[str]) -> tuple[dict[str, _Held], int | None]:
+    """The channels of a `.sal`, by their export files' names, and the digital rate where the export
+    won't have it."""
+    try:
+        with zipfile.ZipFile(sal) as file:
+            return _of(json.loads(file.read("meta.json")))
+    except (zipfile.BadZipFile, AttributeError, KeyError, TypeError, ValueError) as e:
+        raise ValueError(
+            f"{os.fspath(sal)} doesn't say which channels it has, as a .sal of Logic 2 does "
+            f"({type(e).__name__}: {e}). Load it yourself, and give `record` its channels"
+        ) from e
+
+
+def _of(meta: Any) -> tuple[dict[str, _Held], int | None]:
+    """What `_held` gives, of a `.sal`'s `meta.json`. Saleae doesn't document it, so this goes by what
+    Logic 2 writes."""
+    rows = meta["data"]["rowsSettings"]
+    names = [(row["channel"], row["name"]) for row in rows if "channel" in row]
+    held: dict[str, _Held] = {}
+    analog: list[tuple[int, str | None]] = []
+    # The analog ones first, as `_apart` looks for them.
+    for entry in sorted(meta["binData"], key=lambda entry: str(entry["type"])):
+        channel = {key: value for key, value in entry.items() if key not in ("dataId", "file")}
+        mso, kind = channel["category"] == "mso", channel["type"].lower()
+        index = channel["instrumentChannel" if mso else "deviceChannel"]
+        port = channel["instrumentPort"] if mso and channel["instrumentType"] != _SCOPE else None
+        # What Logic 2 calls one that nobody named.
+        plain = f"{index + 1 if mso else index}" if port is None else f"{port}.{index}"
+        name = next((name for of, name in names if of == channel), None)
+        if name == f"Channel {plain}":
+            name = None
+        if kind == "analog":
+            analog.append((index, name))
+        elif port is None:
+            name = _apart(index, name, analog)
+        file = f"{kind}_{index}" if port is None else f"{kind}_{port}_{index}"
+        held[file] = _Held(name or file, kind, index, mso, port)
+    rate = meta["data"].get("legacySettings", {}).get("sampleRate", {}).get("digital")
+    return held, rate
 
 
 def _wanted(channels: Any) -> Iterator[tuple[str, Any, str | None]]:
