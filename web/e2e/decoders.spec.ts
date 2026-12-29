@@ -1486,3 +1486,23 @@ test("an SPI bus changed to two data lines decodes as two again", async ({ page 
   await expect(form.getByRole("combobox", { name: "Data lines", exact: true })).toHaveValue("2");
   await expect(form.getByRole("combobox", { name: "SPI: MISO, IO1", exact: true })).toHaveValue("IO1");
 });
+
+test("a press on a button of the form does what it says, though it also takes a value typed", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const form = dialog(view);
+  /** `name` pressed with a setting just typed, and let go once the decode has it. */
+  const pressed = async (cycles: number, name: string) => {
+    await row(view, "SWD").click();
+    await form.getByRole("textbox", { name: "Turnaround cycles", exact: true }).fill(String(cycles));
+    const at = (await press(form, name).boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+    await expect.poll(() => settings(view)).toMatchObject({ turnaround: cycles });
+    await settled(view);
+    await page.mouse.up();
+  };
+  await pressed(2, "Shut");
+  await expect(form).toBeHidden();
+  await pressed(1, "Take it off");
+  await expect(row(view, "SWD")).toHaveCount(0);
+});

@@ -52,6 +52,7 @@ export class DecoderSheet {
     const top = el("div", "top");
     top.append(this.#title);
     this.el.append(top, this.#body);
+    this.el.addEventListener("pointerdown", (e) => (e.target as Element).closest("button") && this.#form?.hold());
     this.#list = new AddList({ ...host, analyses: () => host.decoding().analyses }, (add) => this.#put(new DecoderForm(host, add, new Map(), () => this.close(), () => this.#adding())), () => this.close());
     this.#sheet = new Sheet(this.el, () => this.#opener(), () => this.#opener(), "right-start", () => {}, {
       first: () => (this.#form ? (this.#form.id === null ? this.#form.first : null) : this.#list.field),

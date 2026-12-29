@@ -134,6 +134,8 @@ export class DecoderForm {
   #more = false;
   #drawn = "";
   #drawing = false;
+  /** While a button is held down. */
+  #still = false;
   readonly #pictures: Pictures;
   readonly #canvases = new Map<string, HTMLCanvasElement>();
 
@@ -182,7 +184,7 @@ export class DecoderForm {
   /** Whatever changed is in it, its focus and what is being typed kept. */
   draw(focus: string | null = null): void {
     const { analyses: a, aliases, progress } = this.#host.decoding();
-    if (!a || this.gone) return;
+    if (!a || this.gone || this.#still) return;
     const k = a.analyses.findIndex((x) => x.id === this.id);
     const drawn = JSON.stringify([this.#info ?? this.#add!.id, a.channels, a.edges, aliases?.lines ?? [], this.#held, this.#lines, this.#refused, this.#refusedKey, [...this.#host.names()], this.#yours.has(this.id ?? ""), k < 0 ? null : this.#host.place(k)]);
     if (drawn !== this.#drawn) {
@@ -199,6 +201,22 @@ export class DecoderForm {
     }
     for (const e of this.el.querySelectorAll<HTMLElement>("[data-pass]")) showPass(e, progress[k], e.dataset.whyNone ?? null);
     this.follow();
+  }
+
+  /** Stays as it is until the press on a button that has just begun is over: the press takes what
+   * was typed, and the form drawn with that would leave the button elsewhere, or another there. */
+  hold(): void {
+    this.#still = true;
+    const over = new AbortController();
+    const letGo = () => {
+      over.abort();
+      // After its click.
+      setTimeout(() => {
+        this.#still = false;
+        if (this.el.isConnected) this.draw();
+      });
+    };
+    for (const type of ["pointerup", "pointercancel"]) addEventListener(type, letGo, { capture: true, signal: over.signal });
   }
 
   /** The small traces, of the window as it stands. */
