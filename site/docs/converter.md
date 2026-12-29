@@ -482,8 +482,8 @@ with it either way, whether they're in the recording or in a sidecar beside it.
 Your own computer serves the page, and only to itself. It stays up until you press Ctrl-C. Over SSH, and
 where there's no desktop, you always get the page, and its address to open somewhere else.
 
-If you edit the notes on the page, Save the sidecar writes them beside the recording. If the file has
-changed on your disk meanwhile, it won't write over it.
+Save on the page writes your notes and decoders beside the recording. If the file has changed on your disk
+meanwhile, it won't write over it.
 
 | Option | What it does |
 |---|---|

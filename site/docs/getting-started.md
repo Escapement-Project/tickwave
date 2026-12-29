@@ -166,9 +166,9 @@ tickwave open identify-swd.tickwave
 ```
 
 If you've installed [the app](native-viewer.md), it opens there. Otherwise it opens in your browser.
-That's the same page as on the site, served from your own computer until you press Ctrl-C. Edit
-annotations has Save the sidecar there, which writes your notes and decoders beside the recording as
-`identify-swd.annotations.toml`. The next `tickwave open` reads them again.
+That's the same page as on the site, served from your own computer until you press Ctrl-C. Save there
+writes your notes and decoders beside the recording as `identify-swd.annotations.toml`. The next `tickwave
+open` reads them again.
 
 You don't need a viewer to read a bus either:
 
