@@ -144,6 +144,14 @@ impl Key {
     }
 }
 
+/// What gives a channel such a row, or takes away the one it `has`.
+pub(crate) fn words(has: bool) -> &'static str {
+    match has {
+        true => "Take away the row of how long each pulse lasts",
+        false => "A row of how long each pulse lasts",
+    }
+}
+
 impl Lengths {
     /// Gives `channel` a row under its own, or takes that away.
     pub fn show(&mut self, channel: usize, on: bool) {
@@ -161,12 +169,9 @@ impl Lengths {
     /// An entry for a menu of the host's that gives `channel`, a digital one, its row, or takes it away.
     pub fn entry(&mut self, ui: &mut Ui, channel: usize) -> Response {
         let has = self.shows(channel);
-        let words = match has {
-            true => "Take away the row of how long each pulse lasts",
-            false => "A row of how long each pulse lasts",
-        };
         let id = IdSalt::new("a row of dots");
-        let button = Button::new((Atom::custom(id, Vec2::splat(icons::ROOM)), words)).atom_ui(ui);
+        let button =
+            Button::new((Atom::custom(id, Vec2::splat(icons::ROOM)), words(has))).atom_ui(ui);
         if let Some(rect) = button.rect(id) {
             let ink = ui.style().interact(&button.response).text_color();
             icons::draw(ui.painter(), Mark::Lasts, rect.center(), ink);

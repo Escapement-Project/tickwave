@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use egui::{Context, Id, Key, Label, Response, RichText, Ui};
+use egui::{Context, Key, Label, Response, RichText, Ui};
 use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Registry};
 use escapement_tickwave_decode::{Bound, Definition, Setting, SettingDecl};
 use escapement_tickwave_present::decoding::settings::Typed;
@@ -21,7 +21,7 @@ use escapement_tickwave_view::ChannelInfo;
 
 use crate::graph::{Place, Shown};
 use crate::palette::Palette;
-use crate::sheet::Sheet;
+use crate::sheet::{Back, Sheet};
 use crate::viewer::Viewer;
 
 mod fields;
@@ -178,8 +178,7 @@ pub(crate) struct DecodersState {
     pub(crate) refused: Option<String>,
     /// The pass the sheet was last shown in.
     pub(crate) pass: u64,
-    /// The control that was given the focus as the sheet was shut.
-    back: Option<Id>,
+    pub(crate) back: Back,
 }
 
 #[derive(Debug)]
@@ -274,18 +273,6 @@ impl DecodersState {
         }
     }
 
-    /// The focus to the control that was given it in the last frame, where a click then took it off:
-    /// egui does that as it lays the control out, after the sheet.
-    pub(crate) fn give_back(&mut self, ctx: &Context) {
-        if let Some(to) = self.back.take() {
-            ctx.memory_mut(|m| {
-                if m.focused().is_none() {
-                    m.request_focus(to);
-                }
-            });
-        }
-    }
-
     /// Shows the sheet where it is open, and makes what the forms hold.
     pub(crate) fn show(
         &mut self,
@@ -360,8 +347,7 @@ impl DecodersState {
             self.open = Some(open);
             return asks;
         }
-        self.back = ctx.memory(|m| m.has_focus(by.id)).then_some(by.id);
-        ctx.request_repaint();
+        self.back.shut(ctx, &by);
         // Escape lets go of what is typed.
         if !escaped {
             self.leave(open);

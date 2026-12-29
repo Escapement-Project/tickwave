@@ -10,9 +10,7 @@ use crate::palette::Palette;
 use crate::rows::ordered;
 use crate::track::Places;
 use crate::viewer::Facts;
-use egui::{
-    Id, Painter, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
-};
+use egui::{Id, Painter, Rect, Response, Role, Sense, Shape, Stroke, Ui, WidgetInfo, pos2, vec2};
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{Item, KindId, Schema};
 use escapement_tickwave_present as present;
@@ -505,7 +503,8 @@ pub(super) fn names(
                     fold(ui, p, cell, listed.inset, who, naming, open);
                 }
                 if naming.named {
-                    settings(ui, p, at, who, &settings_says(r, k), decoders);
+                    let of = (who.0, who.1, settings_says(r, k));
+                    settings(ui, p, at, of, naming, decoders);
                 } else if was_cut {
                     cells::whole_name(ui, at, ("tickwave decoder", who.0), name);
                 }
@@ -570,7 +569,7 @@ fn fold(
     if response.hovered() {
         ui.painter().rect_filled(rect, 4.0, p.wash);
     }
-    ring(ui, p, &response);
+    cells::ring(ui, p, &response);
     cells::chevron(ui.painter(), rect.center(), is_open, p.ink);
 }
 
@@ -590,31 +589,16 @@ fn settings(
     ui: &mut Ui,
     p: &Palette,
     at: Rect,
-    (id, name): (&str, &str),
-    says: &str,
+    (id, name, says): (&str, &str, String),
+    naming: Naming,
     decoders: &mut DecodersState,
 ) {
     let base = ui.make_persistent_id(("tickwave track name", id));
-    let n = ui.interact(at.expand2(vec2(2.0, 1.0)), base, Sense::click());
-    n.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
-    // Hue-free: the ink's wash under the pointer, an ink ring for the focus.
-    if n.hovered() {
-        ui.painter().rect_filled(n.rect, 4.0, p.wash);
-    }
-    ring(ui, p, &n);
-    let n = n.on_hover_text(says);
-    let on = decoders.is_on(id);
-    (ui.ctx()).accesskit_node_builder(n.id, |node| node.set_expanded(on));
+    let is_open = decoders.is_on(id);
+    let n = cells::name_button(ui, p, (at, base), (name, &says), is_open, naming.grips);
     if n.clicked() {
         decoders.edit(id, &n);
         ui.ctx().request_repaint();
-    }
-}
-
-fn ring(ui: &Ui, p: &Palette, response: &Response) {
-    if response.has_focus() {
-        let ring = Stroke::new(1.5, p.ink);
-        (ui.painter()).rect_stroke(response.rect, 4.0, ring, StrokeKind::Outside);
     }
 }
 

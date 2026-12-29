@@ -29,7 +29,7 @@ mod rows;
 mod source;
 mod table;
 mod text;
-mod trace;
+pub(crate) mod trace;
 mod whole;
 mod writing;
 

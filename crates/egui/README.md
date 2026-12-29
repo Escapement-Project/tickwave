@@ -115,6 +115,12 @@ To move rows from a menu or a sheet of your own, ask `Shown::place_of` for the p
 `sheet::places` lays those out as entries. The reader's choice is a `Placing`, for you to make in the order
 you keep.
 
+`Graph::name_buttons` makes the names buttons, and `Shown::name_pressed` says which was pressed. With the
+`decode` feature, a `ChannelSheet` drops a sheet down there: the whole of the channel drawn small, how far
+its values go or how many edges it has, and under that what can be done with its row. `ChannelRow::of`
+gives the row. Fill in what is yours to know, such as whether the channel can be taken out, and make the
+`RowWay` the reader asks for. `ChannelRow::entries` is the same list for a menu of yours.
+
 `Graph::overview` draws the whole recording in a strip over the time axis, as wide as the plot, in a
 graph arranged like that. The window is a raised piece of it, never narrower than 10 points, and two
 curves join its ends to the plot's. Fine upright lines show how much happens on the digital channels

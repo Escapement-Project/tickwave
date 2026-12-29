@@ -507,6 +507,9 @@ With many rows, keep a decoder at the top in the native viewer, and it stays in 
 others. That's under its settings, with Move up and Move down. For Rust hosts, `Graph::kept` keeps rows and
 `Shown::place_of` says where one can go. What `Shown::rows` and `Shown::row_of` give is a `RowAt` now.
 
+For Rust hosts, `Graph::name_buttons` makes the names of a graph's rows buttons, and `ChannelSheet` is a sheet
+to drop down there, with the channel drawn small and what can be done with its row.
+
 When you change a decoder in the native viewer, its rows, the item on the card and the marks of its errors
 stay on screen until the new ones are there. They were gone for a moment. For Rust hosts, that's
 `DecodeOptions::keeps_drawn`.
