@@ -86,29 +86,7 @@ fn compare(asked: &LookArgs, other: &Path) -> Result<()> {
 
 fn against(asked: &LookArgs, of: Pair<&Opened>, names: Pair<String>) -> Result<Against> {
     let window = of.recording.window(&asked.window)?;
-    let mut asked_for = Vec::new();
-    for name in &asked.channels {
-        let is = |o: &Opened| Some(o.rec.channels()[called(&o.rec, name)?].name.clone());
-        let is = [is(of.recording), is(of.against)];
-        if is == [None, None] {
-            return Err(of.recording.no_channel(name, ""));
-        }
-        asked_for.extend(is.into_iter().flatten());
-    }
-    let wanted = |name: &String| asked_for.is_empty() || asked_for.contains(name);
-    let has = of.map(|o| o.rec.channels().iter().map(|c| c.name.clone()));
-    let has = has.map(|names| names.filter(wanted).collect::<Vec<_>>());
-    let alone = |of: &[String], other: &[String]| -> Vec<String> {
-        let of = of.iter().filter(|n| !other.contains(n));
-        of.cloned().collect()
-    };
-    let only = Pair::new(
-        alone(&has.recording, &has.against),
-        alone(&has.against, &has.recording),
-    );
-    let mut channels = has.recording;
-    channels.retain(|name| has.against.contains(name));
-
+    let (both, only) = compared(&asked.channels, of)?;
     let recorded = |o: &Opened, name| Recorded {
         name,
         ..o.recorded()
@@ -128,7 +106,7 @@ fn against(asked: &LookArgs, of: Pair<&Opened>, names: Pair<String>) -> Result<A
             span: question::span(&asked_for),
             window: past(window.clone(), &asked_for),
         },
-        in_both: channels,
+        in_both: both,
         lined_up: None,
         compared: length.map(|length| [0, length]),
         differ: Vec::new(),
@@ -167,6 +145,33 @@ fn against(asked: &LookArgs, of: Pair<&Opened>, names: Pair<String>) -> Result<A
     answer.alike = found.alike;
     answer.not_compared.extend(found.not_compared);
     Ok(answer)
+}
+
+/// The channels both have, of those `asked` for or of all, and those that only one has.
+fn compared(asked: &[String], of: Pair<&Opened>) -> Result<(Vec<String>, Pair<Vec<String>>)> {
+    let mut asked_for = Vec::new();
+    for name in asked {
+        let is = |o: &Opened| Some(o.rec.channels()[called(&o.rec, name)?].name.clone());
+        let is = [is(of.recording), is(of.against)];
+        if is == [None, None] {
+            return Err(of.recording.no_channel(name, ""));
+        }
+        asked_for.extend(is.into_iter().flatten());
+    }
+    let wanted = |name: &String| asked_for.is_empty() || asked_for.contains(name);
+    let has = of.map(|o| o.rec.channels().iter().map(|c| c.name.clone()));
+    let has = has.map(|names| names.filter(wanted).collect::<Vec<_>>());
+    let alone = |of: &[String], other: &[String]| -> Vec<String> {
+        let of = of.iter().filter(|n| !other.contains(n));
+        of.cloned().collect()
+    };
+    let only = Pair::new(
+        alone(&has.recording, &has.against),
+        alone(&has.against, &has.recording),
+    );
+    let mut both = has.recording;
+    both.retain(|name| has.against.contains(name));
+    Ok((both, only))
 }
 
 /// The recordings' names: their files', with as many folders as tell them apart.

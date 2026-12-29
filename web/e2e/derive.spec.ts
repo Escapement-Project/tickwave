@@ -179,6 +179,21 @@ test("a power before there's a current says so, and goes to work one out", async
   await expect(f.getByLabel("Shunt, Ω")).toBeVisible();
 });
 
+test("a press on what + Row drops down is heard though the decoders come while it's held", async ({ page }) => {
+  let arrived!: (r: Route) => void;
+  const asked = new Promise<Route>((done) => (arrived = done));
+  await page.route("**/tickwave-decode-worker.js", (r) => arrived(r));
+  await open(page);
+  const sheet = await addingRow(page.locator("tickwave-view"));
+  await expect(sheet.getByRole("option")).toHaveCount(0);
+  await sheet.getByRole("button", { name: ADDING }).hover();
+  await page.mouse.down();
+  await (await asked).continue();
+  await expect(sheet.getByRole("option", { name: "SWD", exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.mouse.up();
+  await expect(form(page).getByRole("button", { name: "Power" })).toBeVisible();
+});
+
 test("the window, a trim, a note and a decoder stay as a channel is added", async ({ page }) => {
   test.setTimeout(120_000);
   await open(page);

@@ -140,7 +140,9 @@ fn figures_counted_from_rises_dont_stand_under_falls() {
 fn rises_and_falls_are_read_while_they_are_asked_for() {
     const OPENS: &str = "Rise and fall times of V";
     let (mut h, gate) = listing(960_000);
-    until(&mut h, "the figures", |h| whole(h, "950"));
+    until(&mut h, "the figures and the small traces", |h| {
+        whole(h, "950") && !h.state().shelf.reading().0
+    });
     let timed = |h: &Harness<'_, Listing>| {
         let rows = rows(h).into_iter();
         rows.filter(|row| row.contains(" of V, "))
@@ -150,6 +152,7 @@ fn rises_and_falls_are_read_while_they_are_asked_for() {
     h.run_steps(20);
     std::thread::sleep(Duration::from_millis(20));
     assert_eq!(gate.0.holding(), 0, "nothing is read");
+    assert!(!h.state().shelf.reading().1, "nor was it");
     assert!(timed(&h).is_empty());
 
     h.get_by_label(OPENS).click();
