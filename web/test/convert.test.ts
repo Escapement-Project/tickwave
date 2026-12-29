@@ -210,6 +210,22 @@ for (const [what, name, to, passes, lost] of [
   });
 }
 
+for (const [what, bytes, why] of [
+  ["before anything whole", () => readFileSync(join(REPO, "web/fixtures/identify-swd.tickwave")).subarray(0, 100), "the file holds no whole declaration"],
+  ["of a trimmed one", trimmedAndCut, "it states the spans its channels keep, as a moved, trimmed or merged recording does, so it isn't repaired: make it again from its sources"],
+] as const) {
+  test(`the browser's repair says why it can't finish one cut off: ${what}`, () => {
+    const cut = join(mkdtempSync(join(OUT, "unrepairable-")), "cut.tickwave");
+    writeFileSync(cut, bytes());
+    assert.throws(() => repairFile(cut, "copy", { start: () => {}, step: () => {} }), (e: Error) => (assert.equal(e.message, why), true));
+  });
+}
+
+function trimmedAndCut(): Uint8Array {
+  const { file } = trimFile(join(REPO, "web/fixtures/identify-swd.tickwave"), { stem: "part", from: 376_700_000, to: 377_200_000, name: "part.tickwave", annotations: null });
+  return file.subarray(0, -15);
+}
+
 for (const c of table<Described>("described.json")) {
   test(`the browser's converter offers what described.json says: ${c.name}`, () => {
     const d = describeFiles(c.kind, files(c.kind, capture(c)));

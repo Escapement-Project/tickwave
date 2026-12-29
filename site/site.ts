@@ -11,6 +11,7 @@ import { toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
 import { MERGE_NOT_READY, addedUnopened, badTime, besideFacts, captureFacts, captureName, channelAbout, failed, inputName, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, notesIn, passCount, passLabel, recordingAbout, settingTime, skippedIn, stored, takenProblem, took, trimmed, unread, unreadToAdd } from "./capture.ts";
 import { ChannelSheet } from "./channel-sheet.ts";
+import { copyOf, mended, upTo, type Mended } from "./cut-off.ts";
 import { explanation, failureOf } from "./explain.ts";
 import { chosen, dropped, inFolder } from "./chosen.ts";
 import { Start, type OneOf, type Refusal } from "./start.ts";
@@ -229,7 +230,7 @@ function openPage(): void {
       info = await recordingInfo(src);
     } catch (e) {
       if (token === opened) {
-        start.refuse({ of: converted ? name : calledAt(src, name), say: converted ? `The recording was made, but it won't open: ${e instanceof Error ? e.message : e}` : explain(e, src, name) });
+        start.refuse(converted ? { of: name, say: `The recording was made, but it won't open: ${e instanceof Error ? e.message : e}` } : await refusalOf(e, src, name));
       }
       return;
     }
@@ -356,15 +357,54 @@ function openPage(): void {
     void open(src, annotations, src, true);
   }
 
-  /** Why the recording at `src`, which goes by `name`, doesn't open, or null. */
-  async function unopened(src: string, name: string): Promise<Refusal | null> {
+  /** Why the recording at `src`, which goes by `name`, doesn't open, or null; `file`, with its
+   * `sidecar`, where it is from this computer. */
+  async function unopened(src: string, name: string, file: File | null = null, sidecar: File[] = []): Promise<Refusal | null> {
     try {
       await recordingInfo(src);
       return null;
     } catch (e) {
-      return { of: calledAt(src, name), say: explain(e, src, name) };
+      return refusalOf(e, src, name, file, sidecar);
     }
   }
+
+  /** What `e` says of that recording. One cut off can be repaired: from this computer, what is left
+   * of it is read here; at an address, once the reader asks, as that fetches it whole. */
+  async function refusalOf(e: unknown, src: string, name: string, file: File | null = null, sidecar: File[] = []): Promise<Refusal> {
+    const [why, of] = [failureOf(e, src, name), calledAt(src, name)];
+    const say = explanation(why);
+    if (why.case !== "unfinished") return { of, say };
+    if (!file) return { of, say, cut: { left: null, repair: () => void repairAt(src, of) } };
+    const m = await read({ op: "repair", file, stem: copyOf(file.name) }, file.name);
+    if (m.op !== "repaired") return { of, say: explanation({ case: "unrepairable", name: of, message: failure(m) }) };
+    const made = mended(file, m.repaired);
+    const left = registerFile(made.copy, []);
+    return { of, say, cut: { left: { src: left, to: upTo(await recordingInfo(left)) }, repair: () => keepRepaired(made, sidecar) } };
+  }
+
+  /** Repairs the recording cut off at `src`, fetched whole. */
+  async function repairAt(src: string, name: string): Promise<void> {
+    const file = await fetched(src, name);
+    const why = file && (await unopened(registerFile(file, []), name, file));
+    if (why?.cut) why.cut.repair();
+    else if (why) start.refuse(why);
+  }
+
+  /** Downloads a repaired copy, and opens it. */
+  function keepRepaired({ copy, said }: Mended, sidecar: File[]): void {
+    download(copy);
+    if (!leaveEdits()) return start.back();
+    inputs = [];
+    merged = null;
+    openOne(copy, sidecar, () => {
+      corner.state("Saved", `Downloaded ${copy.name}`);
+      if (said.length > 0) report.say(`In ${copy.name}:`, said);
+      return byId("name");
+    });
+  }
+
+  /** Says why something came to nothing, where the reader looks. */
+  const amiss = (why: Refusal) => (start.shown ? start.refuse(why) : say(why.say, why.lines));
 
   /** What a set of files does: it opens, or lists its recordings, or says why it does neither. */
   type Readied = (() => void) | { list: OneOf[] } | Refusal;
@@ -393,8 +433,8 @@ function openPage(): void {
       case "refuse":
         return { of: nameOf(list, folder), say: t.say };
       case "open": {
-        const r = list[t.recording];
-        return (await unopened(registerFile(r, []), r.name)) ?? (() => openOne(r, t.sidecar.map((i) => list[i])));
+        const [r, sidecar] = [list[t.recording], t.sidecar.map((i) => list[i])];
+        return (await unopened(registerFile(r, []), r.name, r, sidecar)) ?? (() => openOne(r, sidecar));
       }
       case "pick":
         return {
@@ -444,6 +484,18 @@ function openPage(): void {
     reader = null;
     if (!worker) idle();
   };
+  /** How many the pass under way takes, how many have passed, and whether it says so. */
+  let [total, passed, counts] = [0, 0, true];
+  /** Shows a pass that starts, or that goes on. */
+  function advance(m: Extract<FromWorker, { op: "start" | "step" }>, merging = false): void {
+    if (m.op === "start") {
+      byId("pass").textContent = passLabel(m.pass, m.channel, merging);
+      [total, passed, counts] = [m.total, 0, m.pass !== "read"];
+      bar.max = Math.max(total, 1);
+    } else passed += m.n;
+    bar.value = passed;
+    byId("count").textContent = m.op === "start" || !counts ? "" : passCount(passed, total);
+  }
   /** Says that `name` is being read, for one that takes a while. */
   const sayReading = (name: string) => {
     clear();
@@ -465,14 +517,15 @@ function openPage(): void {
         if (!worker) idle();
         answer(m);
       };
-      const w = (reader = converter("tickwave reader", message, done, (why) => done({ op: "failed", message: why })));
+      const on = (m: FromWorker) => (m.op === "start" || m.op === "step" ? advance(m) : done(m));
+      const w = (reader = converter("tickwave reader", message, on, (why) => done({ op: "failed", message: why })));
     });
 
-  function openOne(r: File, sidecar: File[]): void {
+  function openOne(r: File, sidecar: File[], shown?: () => HTMLElement): void {
     // Another recording: what Save saved last is not this one.
     result = null;
     onStage = { name: r.name, file: r, sidecar, from: null };
-    void open(registerFile(r, sidecar), null, r.name, false, undefined, null, null, sidecar[0] ?? null);
+    void open(registerFile(r, sidecar), null, r.name, false, shown, null, null, sidecar[0] ?? null);
   }
 
   /** Starts one job in a worker of its own. `unmade` runs if it ends with nothing made, whatever
@@ -715,22 +768,11 @@ function openPage(): void {
     byId("pass").textContent = "Starting";
     byId("count").textContent = "";
     bar.removeAttribute("value");
-    let total = 0;
-    let taken = 0;
     job(message, (m) => {
       switch (m.op) {
         case "start":
-          byId("pass").textContent = passLabel(m.pass, m.channel, message.op === "merge");
-          total = m.total;
-          taken = 0;
-          bar.max = Math.max(total, 1);
-          bar.value = 0;
-          byId("count").textContent = "";
-          break;
         case "step":
-          taken += m.n;
-          bar.value = taken;
-          byId("count").textContent = passCount(taken, total);
+          advance(m, message.op === "merge");
           break;
         case "converted":
         case "merged":
@@ -742,8 +784,7 @@ function openPage(): void {
         case "failed":
           end();
           idle();
-          if (stage.hidden) start.refuse({ of: stem, say: failed(m.message, message.op === "merge") });
-          else say(failed(m.message, message.op === "merge"));
+          amiss({ of: stem, say: failed(m.message, message.op === "merge") });
           break;
       }
     }, unmade);
@@ -1559,7 +1600,7 @@ function openPage(): void {
       if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { name: "TickwaveHttpError" });
       return new File([await r.blob()], name);
     } catch (e) {
-      if (!stop.signal.aborted) say(explain(e instanceof TypeError ? Object.assign(new Error(), { name: "TickwaveNetworkError" }) : e, src, name));
+      if (!stop.signal.aborted) amiss({ of: name, say: explain(e instanceof TypeError ? Object.assign(new Error(), { name: "TickwaveNetworkError" }) : e, src, name) });
       return null;
     } finally {
       clearTimeout(slow);

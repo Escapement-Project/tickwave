@@ -427,8 +427,8 @@ If the element has a message, it's one of these:
   your own site.
 - **"… no trailer at the end: a tickwave recording cut off or still being written, or not one at
   all"** Often it's a page that the server sends in place of a missing file. Open the recording's
-  address in the browser to see what comes back. If the file really was cut off, [`tickwave
-  repair`](../site/docs/converter.md#repairing-a-recording) finishes it.
+  address in the browser to see what comes back. If the file really was cut off, the Open page can
+  [repair a copy](../site/docs/converter.md#repairing-a-recording).
 - **"… no loader reads it; tickwave.js reads .tickwave files"** `src` names the capture itself, such
   as a `.sr`. Convert it on the Open page first.
 - **"no annotation the-frist-read"** The sidecar has no note with that id, so check the spelling. If

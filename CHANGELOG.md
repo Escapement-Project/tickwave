@@ -98,6 +98,10 @@ What can't be opened says why in that place, and for Logic 2's own `.sal` file t
 are drawn, with a button for the folder they write. A large file says that it's being read, and Cancel
 stops that.
 
+The Open page draws what is left of a recording that was cut off, and says how far it goes. Press Repair a
+copy, and you download the copy that `tickwave repair` makes, which also opens. One at an address is
+downloaded whole only then. If it can't be repaired, the page says why.
+
 A folder or a `.zip` with several recordings lists them, each with a small trace, its length and how many
 channels it has. Open another… shows the list again.
 

@@ -2,10 +2,14 @@
 // it is until something takes its place.
 
 import { test, expect, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { tickwaveCommand } from "../test/cli.ts";
 import { another, refused } from "./corner.ts";
 import { addNote } from "./note.ts";
+import { noted } from "./shelf.ts";
 
 const PAGE = "/dist/site/open.html";
 const LINKED = `${PAGE}?src=fixtures/session50-cut.tickwave`;
@@ -171,6 +175,105 @@ test("the examples are drawn small, each from end to end, and read only as they 
   expect(inked.most).toBeGreaterThan(5 * inked.idle);
   expect(inked.at).toBeGreaterThan(0.71);
   expect(inked.at).toBeLessThan(0.8);
+});
+
+/** The first `to` bytes of a fixture, as its recorder left them where it stopped there. */
+const cutAt = (of: string, to: number) => sized("cut.tickwave", readFileSync(`fixtures/${of}.tickwave`).subarray(0, to));
+
+/** The copy `tickwave repair` makes of `cut`, and its id. */
+function repaired(cut: Buffer): { bytes: Buffer; id: string } {
+  const dir = mkdtempSync(join(tmpdir(), "tickwave-repair-"));
+  try {
+    writeFileSync(join(dir, "cut.tickwave"), cut);
+    const copy = join(dir, "cut-repaired.tickwave");
+    execFileSync(...tickwaveCommand("repair", join(dir, "cut.tickwave"), "-o", copy), { stdio: "ignore" });
+    const [program, args] = tickwaveCommand("info", copy);
+    return { bytes: readFileSync(copy), id: /blake3:\w+/.exec(execFileSync(program, args, { encoding: "utf8" }))![0] };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a recording cut off is drawn up to where it goes, and Repair a copy downloads the copy the command writes, and opens it", async ({ page }) => {
+  await page.goto(PAGE);
+  // Cut within its footer, so all it recorded is there.
+  const cut = cutAt("identify-swd", 4700);
+  const whole = repaired(cut.buffer);
+  const notes = `format = "tickwave-annotations/1.1"\nrecording_id = "${whole.id}"\n\n[[annotation]]\nid = "mine"\nstart = "100 ms"\nend = "110 ms"\nchannels = ["SWCLK"]\nlabel = "Mine"\n`;
+  await page.locator("#files").setInputFiles([cut, sized("cut.annotations.toml", Buffer.from(notes))]);
+  await expect(refused(page)).toHaveText(/^cut\.tickwave is a tickwave recording cut off before its end/);
+  await expect(page.locator("#left-to")).toHaveText("What there is goes up to 523.583100 ms.");
+  await expect(page.locator("#left .small.drawn")).toBeVisible();
+  await expect(page.locator("#stays")).toBeVisible();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Repair a copy" }).click()]);
+  expect(download.suggestedFilename()).toBe("cut-repaired.tickwave");
+  expect(readFileSync(await download.path()).equals(whole.bytes), "the copy is the CLI's").toBe(true);
+  await expect(name(page)).toHaveText("cut-repaired");
+  await expect(start(page)).toBeHidden();
+  await expect(page.locator("#found")).toBeHidden();
+  // The notes chosen beside the file go on beside the copy.
+  await expect(noted(page.locator("tickwave-view"))).toHaveText("1");
+  // Another refusal has nothing to repair.
+  await page.locator("#files").setInputFiles(sized("notes.txt", Buffer.from("words")));
+  await expect(page.locator("#refused-name")).toHaveText("notes.txt");
+  for (const id of ["#left", "#left-to", "#repair", "#stays"]) await expect(page.locator(id)).toBeHidden();
+});
+
+test("what a repaired copy lacks is said by its name; keeping what isn't saved downloads the copy and stays on the recording", async ({ page }) => {
+  await page.goto(LINKED);
+  await page.locator('tickwave-view [part="plot"]').press("Enter");
+  await addNote(page.locator("tickwave-view"), "Mine");
+  let [yes, asked] = [false, 0];
+  page.on("dialog", (d) => void (asked++, yes ? d.accept() : d.dismiss()));
+  const mend = () => Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Repair a copy" }).click()]);
+  // Its hand-written notes, bundled in it, end up in no copy.
+  const cut = cutAt("identify-swd.bundle", -10);
+  await page.locator("#files").setInputFiles(cut);
+  await mend();
+  await expect(start(page)).toBeHidden();
+  await expect(page.locator("#save")).toBeVisible();
+  expect([asked, await name(page).textContent()]).toEqual([1, "session50-cut"]);
+  yes = true;
+  await page.locator("#files").setInputFiles(cut);
+  await mend();
+  await expect(page.locator("#found p").first()).toHaveText("In cut-repaired.tickwave:");
+  await expect(page.locator("#found li")).toHaveText([/^left out what the bundled hand-written file holds: first-wait, attach, /]);
+  await expect(name(page)).not.toHaveText("session50-cut");
+});
+
+test("a recording cut off at its address is fetched whole only once the reader repairs it", async ({ page }) => {
+  const cut = cutAt("identify-swd", 4700).buffer;
+  const whole: boolean[] = [];
+  await page.route("**/fixtures/cut-off.tickwave*", async (route) => {
+    const r = /^bytes=(\d*)-(\d*)$/.exec(route.request().headers()["range"] ?? "");
+    whole.push(r === null);
+    if (!r) return route.fulfill({ status: 200, body: cut });
+    const [from, to] = r[1] === "" ? [Math.max(0, cut.length - Number(r[2])), cut.length - 1] : [Number(r[1]), Math.min(r[2] === "" ? Infinity : Number(r[2]), cut.length - 1)];
+    await route.fulfill({ status: 206, headers: { "content-range": `bytes ${from}-${to}/${cut.length}` }, body: cut.subarray(from, to + 1) });
+  });
+  await page.goto(`${PAGE}?src=fixtures/cut-off.tickwave`);
+  await expect(page.locator("#refused-name")).toHaveText("cut-off.tickwave");
+  await expect(page.locator("#left")).toBeHidden();
+  expect(whole).not.toContain(true);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Repair a copy" }).click()]);
+  expect(whole.filter(Boolean)).toHaveLength(1);
+  expect(readFileSync(await download.path()).equals(repaired(cut).bytes), "the copy is the CLI's").toBe(true);
+  await expect(name(page)).toHaveText("cut-off-repaired");
+});
+
+test("one cut off before anything whole was written can't be repaired, and says why; in a list, one cut off says so", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(cutAt("identify-swd", 100));
+  await expect(refused(page)).toHaveText("cut.tickwave is a tickwave recording cut off before its end, or still being written. It can't be repaired: the file holds no whole declaration.");
+  await expect(page.locator("#repair")).toBeHidden();
+  await page.locator("#files").setInputFiles([cutAt("identify-swd", 4700), sized("energy.tickwave", readFileSync("fixtures/energy.tickwave"))]);
+  const row = page.locator("#pick-list button", { hasText: "cut.tickwave" });
+  await expect(row.locator(".quiet")).toHaveText("Cut off before its end");
+  await row.click();
+  await expect(page.locator("#left .small.drawn")).toBeVisible();
+  await page.getByRole("button", { name: "Back to the list" }).click();
+  await expect(row).toBeVisible();
+  await expect(page.locator("#repair")).toBeHidden();
 });
 
 test("a GitHub attachment's address given over a recording shows its steps, and going back brings the recording's link back", async ({ page }) => {

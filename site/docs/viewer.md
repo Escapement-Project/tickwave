@@ -754,8 +754,12 @@ From your computer:
 - **"… is a tickwave recording cut off before its end, or still being written."** If it's still
   being written, wait, or open it in the [native
   viewer](native-viewer.md#a-recording-thats-still-being-written), which shows it as it grows. Otherwise
-  the program that wrote it stopped early, and [`tickwave
-  repair`](converter.md#repairing-a-recording) finishes it.
+  the program that wrote it stopped early. Press Repair a copy, and you download a finished recording
+  of what there is, such as `capture-repaired.tickwave`, which also opens. Yours stays as it is. The
+  command [`tickwave repair`](converter.md#repairing-a-recording) makes the same copy.
+- **"… It can't be repaired: …"** The page then says why. Often the file stops before the first of
+  its data was written, so there's nothing to save. If the recording was cut, moved or merged, make
+  it again from its captures.
 - **"… couldn't be unzipped"** Two files in the zip have the same name, or it has a password, or
   it's compressed in an unusual way. The page says which. Zip the files again.
 
@@ -768,6 +772,9 @@ When some of it is missing:
   how a table has to look.
 - **"Left out: …: a sidecar opens only with the recording it names"** You chose a sidecar with a
   capture. Open it with the recording it was made for.
+- **"In …-repaired.tickwave: left out what the bundled hand-written file holds: …"** The recording you
+  repaired had notes of yours saved in it, and the copy doesn't have them. The line lists them, so you
+  can write them again.
 - **"The sidecar has problems, so the recording shows without what breaks a rule:"** The list under
   it says what to mend. If it says the sidecar is for another recording, you have the wrong one of
   the two. If you're writing the sidecar yourself, its `recording_id` is the Content id, which the

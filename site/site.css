@@ -62,10 +62,10 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .start .split .menu-button { padding: 8px 10px; }
 .start .split .button { background: var(--ink); border-color: var(--ink); color: var(--page); }
 .start .split .menu-button.button { border-left: 1px solid var(--page); }
-/* The folder Logic 2 wrote is the way on from its own file, so choosing others steps back. */
-#folder-it-wrote:not([hidden]) { background: var(--ink); border-color: var(--ink); color: var(--page); }
-#folder-it-wrote:not([hidden]) + .split .button { background: transparent; border-color: var(--rule); color: var(--ink); }
-#folder-it-wrote:not([hidden]) + .split .menu-button.button { border-left: 0; }
+/* What was refused can have a way on of its own, so choosing other files steps back. */
+.way:not([hidden]) { background: var(--ink); border-color: var(--ink); color: var(--page); }
+.way:not([hidden]) ~ .split .button { background: transparent; border-color: var(--rule); color: var(--ink); }
+.way:not([hidden]) ~ .split .menu-button.button { border-left: 0; }
 #why-lines { font-size: 15px; text-align: left; }
 #why-lines:empty { display: none; }
 #why-lines ul { padding-left: 20px; }
@@ -83,6 +83,12 @@ button.primary:hover, .button:hover { background: var(--wash); }
 /* A recording in small: its traces are a mask, so they take the page's ink by day and by night. */
 .small { position: relative; display: block; overflow: hidden; background: var(--surface); }
 .small.drawn::before { content: ""; position: absolute; inset: 0; background: var(--ink); mask: var(--drawn) center / 100% 100% no-repeat; }
+/* What is left of a recording cut off, up to a torn edge: how much is lost, nobody knows. */
+.torn { position: relative; width: 100%; height: 132px; --tear: 72%; }
+.torn .small { width: var(--tear); height: 100%; }
+.torn .lost { position: absolute; inset: 0 0 0 calc(var(--tear) - 12px); background: repeating-linear-gradient(-45deg, var(--rule) 0 1px, transparent 1px 7px), var(--page); clip-path: polygon(12px 0, 0 11px, 12px 22px, 0 33px, 12px 44px, 0 55px, 12px 66px, 0 77px, 12px 88px, 0 99px, 12px 110px, 0 121px, 12px 132px, 100% 100%, 100% 0); }
+.torn svg { position: absolute; top: 0; left: calc(var(--tear) - 12px); width: 12px; height: 132px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+#left-to b { font-family: var(--font-figures); font-variant-numeric: tabular-nums; font-weight: 600; }
 /* The recordings a zip or a folder holds, to open one at a time. */
 #pick-list { box-sizing: border-box; width: 100%; max-height: 50dvh; overflow: auto; padding: 3px; list-style: none; display: grid; gap: 4px; text-align: left; }
 #pick-list li { margin: 0; }

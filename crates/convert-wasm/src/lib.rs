@@ -573,12 +573,12 @@ struct RepairReport {
 
 /// Finishes a recording cut off before its end, as `tickwave repair` does. `request` is `{file,
 /// stem, level}`, as JSON, and the report is `{keep, said}`: the copy is the file's first `keep`
-/// bytes, then those given here.
+/// bytes, then those given here. An error says why it can't be repaired, and not that it can't.
 #[wasm_bindgen]
 pub fn repair(request: &str) -> Result<MergedFile, JsError> {
     use escapement_tickwave_format::writer::WriteOptions;
     use escapement_tickwave_import::input::in_order;
-    use escapement_tickwave_import::repair::{Copied, mend};
+    use escapement_tickwave_import::repair::{Copied, Error, mend};
     hook();
     let r: RepairRequest = serde_json::from_str(request).map_err(js)?;
     let input = r.file.input();
@@ -596,7 +596,12 @@ pub fn repair(request: &str) -> Result<MergedFile, JsError> {
     let options = WriteOptions::default().with_level(r.level);
     let memory = || Ok(std::io::Cursor::new(Vec::new()));
     let file = &mut in_order(&*input);
-    let mended = mend(file, &r.stem, options, memory, &mut progress).map_err(js)?;
+    let mended = mend(file, &r.stem, options, memory, &mut progress).map_err(|e| match e {
+        Error::Repair(e) => js(e),
+        // Its words follow the file's name.
+        e @ (Error::Shaped | Error::Damaged { .. }) => js(format!("it {e}")),
+        e => js(e),
+    })?;
     let (keep, file) = match mended.copy {
         Copied::Kept { keep, tail } => (keep, tail),
         Copied::Recut { out, .. } => (0, out.into_inner()),

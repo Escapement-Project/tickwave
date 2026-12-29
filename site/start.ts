@@ -17,6 +17,14 @@ export interface Refusal {
   readonly of: string;
   readonly say: string;
   readonly lines?: readonly string[];
+  readonly cut?: Cut;
+}
+
+/** A recording cut off before its end. */
+export interface Cut {
+  /** What is left of it, once it has been read: its address on this page, and how far it goes. */
+  readonly left: { readonly src: string; readonly to: string } | null;
+  repair(): void;
 }
 
 /** A recording of a set: its file, its address on this page, and its sidecar's files. */
@@ -49,12 +57,14 @@ export class Start {
   #set: readonly OneOf[] = [];
   /** What is refused was pressed in the list. */
   #ofSet = false;
+  #cut: Cut | null = null;
 
   constructor(host: StartHost) {
     this.#host = host;
     const folder = byId<HTMLInputElement>("folder");
     splitMenu("choose", "More ways to choose", () => [{ label: "Choose a folder", run: () => folder.click() }]);
     byId("folder-it-wrote").addEventListener("click", () => folder.click());
+    byId("repair").addEventListener("click", () => this.#cut?.repair());
     chosen(folder, (files) => host.take(...inFolder(files)));
     for (const id of ["files", "attached-file"]) chosen(byId<HTMLInputElement>(id), (files) => host.take(files, null));
     this.#drops();
@@ -105,13 +115,21 @@ export class Start {
     byId("told").append(this.#running);
   }
 
-  refuse({ of, say, lines = [] }: Refusal): void {
+  refuse({ of, say, lines = [], cut }: Refusal): void {
     this.#ofSet = this.#shows === "pick" || (this.#shows === "refused" && this.#ofSet);
     byId("refused-name").textContent = of;
     byId("why").textContent = say;
     byId("why-lines").replaceChildren(...linesOf(lines));
     byId("steps").hidden = say !== LOGIC2_OWN;
+    this.#cut = cut ?? null;
     this.#put("refused", byId("refused"));
+    const left = cut?.left;
+    byId("left").hidden = byId("left-to").hidden = !left;
+    if (!left) return;
+    byId("left-to").querySelector("b")!.textContent = left.to;
+    const small = Object.assign(document.createElement("i"), { className: "small" });
+    byId("left").querySelector(".small")!.replaceWith(small);
+    sketch(small, left.src, () => {});
   }
 
   /** Lists `set`, to open one at a time. */
@@ -139,7 +157,7 @@ export class Start {
     const facts = Object.assign(document.createElement("span"), { className: "quiet", textContent: "\u00a0" });
     row.append(small, Object.assign(document.createElement("b"), { textContent: file.name }), facts);
     const beside = sidecar.length > 0 ? ", with its annotations" : "";
-    sketch(small, src, (info) => (facts.textContent = info ? brief(info) + beside : "It doesn't open"));
+    sketch(small, src, (info, e) => (facts.textContent = info ? brief(info) + beside : (e as Error).name === "TickwaveUnfinished" ? "Cut off before its end" : "It doesn't open"));
     row.addEventListener("click", () => {
       if (this.#host.open()?.file === file) this.back();
       else this.#host.take([file, ...sidecar], null);
@@ -154,6 +172,7 @@ export class Start {
     this.#shows = what;
     for (const s of SHOWS) byId(s).hidden = s !== what;
     byId("folder-it-wrote").hidden = what !== "refused" || byId("steps").hidden;
+    byId("repair").hidden = byId("stays").hidden = what !== "refused" || this.#cut === null;
     const open = this.#host.open();
     root.classList.toggle("opened", open !== null);
     root.classList.toggle("choosing", open !== null);

@@ -4,6 +4,7 @@
 /** A failed open, as far as its words need it. */
 export type Failure =
   | { readonly case: "not-recording" | "unfinished" | "no-loader"; readonly name: string }
+  | { readonly case: "unrepairable"; readonly name: string; readonly message: string }
   | { readonly case: "network"; readonly name: string; readonly host: string; readonly crossOrigin: boolean }
   | { readonly case: "http"; readonly url: string; readonly status: string | null }
   | { readonly case: "other"; readonly message: string };
@@ -35,6 +36,8 @@ export function explanation(f: Failure): string {
       return `${f.name} isn't a tickwave recording. The viewer reads .tickwave files, and converts a capture into one first.`;
     case "unfinished":
       return `${f.name} is a tickwave recording cut off before its end, or still being written. The command tickwave repair finishes it.`;
+    case "unrepairable":
+      return `${f.name} is a tickwave recording cut off before its end, or still being written. It can't be repaired: ${f.message}.`;
     case "no-loader":
       return `${f.name} doesn't end in .tickwave. The viewer reads .tickwave files: give the file's own address, or download it and open it from here.`;
     case "network":

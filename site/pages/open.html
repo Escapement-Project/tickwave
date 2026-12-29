@@ -113,7 +113,9 @@
   </div>
   <div id="refused" class="says" role="group" tabindex="-1" aria-labelledby="refused-name" aria-describedby="why" hidden>
     <h1 id="refused-name"></h1>
+    <div id="left" class="torn" hidden><i class="small"></i><i class="lost"></i><svg viewBox="0 0 12 132" aria-hidden="true"><path d="M12 0 0 11 12 22 0 33 12 44 0 55 12 66 0 77 12 88 0 99 12 110 0 121 12 132"/></svg></div>
     <p id="why"></p>
+    <p id="left-to" hidden>What there is goes up to <b></b>.</p>
     <div id="why-lines"></div>
     <ol id="steps" class="steps3" hidden>
       <li><svg viewBox="0 0 120 64" aria-hidden="true"><path d="M3 3h114v58H3z"/><path d="M3 12h114M12 24h70M12 34h70M12 44h70" class="q"/><rect x="88" y="47" width="25" height="10" rx="3" class="on"/></svg><span>Options, at the lower right</span></li>
@@ -135,7 +137,8 @@
     <p class="quiet">It opens in your browser, and nothing is uploaded. If your browser unzipped it, choose the <code>.tickwave</code> file inside.</p>
     <p id="attached-share" class="share"></p>
   </section>
-  <p class="choose"><button id="folder-it-wrote" type="button" class="button" hidden>Choose the folder it wrote</button><span class="split"><label class="button">Choose files<input id="files" type="file" multiple></label><span id="choose-more"></span></span><input id="folder" type="file" webkitdirectory hidden></p>
+  <p class="choose"><button id="folder-it-wrote" type="button" class="button way" hidden>Choose the folder it wrote</button><button id="repair" type="button" class="button way" hidden>Repair a copy</button><span class="split"><label class="button">Choose files<input id="files" type="file" multiple></label><span id="choose-more"></span></span><input id="folder" type="file" webkitdirectory hidden></p>
+  <p id="stays" class="quiet" hidden>This file stays as it is.</p>
   <section id="running" class="running" aria-live="polite" hidden>
     <p><span id="pass"></span> <span id="count" class="quiet"></span></p>
     <progress id="bar"></progress>
