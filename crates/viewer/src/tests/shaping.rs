@@ -67,10 +67,10 @@ pub(super) fn node<'a>(nodes: &'a [crate::testing::Node], label: &str) -> &'a cr
         .unwrap_or_else(|| panic!("{label}"))
 }
 
-/// Ticks each of `channels` in the Channels tab, on or off as it was, and closes it. One of a list
+/// Ticks each of `channels` in the Channels panel, on or off as it was, and shuts it. One of a list
 /// that says what is taken shows and hides from its menu.
 pub(super) fn tick(app: &mut App, ctx: &Context, channels: &[&str]) {
-    open_tab(app, Tab::Channels);
+    open_channels(app);
     for name in channels {
         let tick = (nodes(app, ctx).into_iter())
             .find(|n| n.role == egui::accesskit::Role::CheckBox && n.label == *name);
@@ -87,7 +87,7 @@ pub(super) fn tick(app: &mut App, ctx: &Context, channels: &[&str]) {
         let shows = nodes(app, ctx).iter().any(|n| n.label == "Hide");
         press(app, ctx, if shows { "Hide" } else { "Show" });
     }
-    app.tab.capture.as_mut().unwrap().press_tab(Tab::Channels);
+    app.tab.capture.as_mut().unwrap().channels_open = false;
 }
 
 /// The top of the node whose label starts `start`, where one shows.
@@ -155,7 +155,7 @@ pub(super) fn focus_where(app: &mut App, ctx: &Context, what: &str, is: impl Fn(
     panic!("{what} never focused");
 }
 
-/// The row at the foot, or the list, says `said`, among whatever else.
+/// Whether `said` is said, beside the capture's name or in its list, among whatever else.
 fn says(app: &mut App, ctx: &Context, said: &str) -> bool {
     quiet(app, ctx).iter().any(|(l, _)| l.contains(said))
 }
@@ -163,8 +163,8 @@ fn says(app: &mut App, ctx: &Context, said: &str) -> bool {
 /// Time opens a channel's move and trim under its row and closes them again, in its place, and
 /// the columns keep their widths. A move and a trim typed there go into the view's shape, the
 /// trim held inside the channel's data, and the fields show them as the shape has them. A time
-/// that reads as no time leaves the shape as it was, marks its field and says why on the toolbar's
-/// line; one that reads clears that.
+/// that reads as no time leaves the shape as it was, marks its field and says why; one
+/// that reads clears that.
 #[test]
 fn a_channels_time_fields_take_its_move_and_trim() {
     let (ctx, mut app) = shaped();
@@ -556,13 +556,12 @@ fn a_shaped_capture_takes_no_sidecar() {
         app.tab.capture.as_ref().unwrap().unsaved(),
         "a change to lose"
     );
-    press(&mut app, &ctx, "File");
+    press_name(&mut app, &ctx);
     let entries = nodes(&mut app, &ctx);
-    assert!(
-        node(&entries, "Open annotations from a file…").off,
-        "off while shaped"
-    );
-    press(&mut app, &ctx, "File");
+    node(&entries, "Take names and decoders from a recording…");
+    let annotations = "Open annotations from a file…";
+    assert!(entries.iter().all(|n| n.label != annotations));
+    press_name(&mut app, &ctx);
     let dir = tempfile::tempdir().unwrap();
     let notes = dir.path().join("notes.annotations.toml");
     std::fs::write(&notes, "format = \"tickwave-annotations/1\"\n").unwrap();
@@ -631,7 +630,7 @@ fn closing_the_app_leaves_no_spool() {
     let to = dir.path().join("saved.tickwave");
     let mut app = decoding_swd(&ctx);
     crate::testing::set_save_to(&ctx, to.clone());
-    press(&mut app, &ctx, "Save identify-swd.tickwave");
+    press(&mut app, &ctx, "Save");
     super::saving::saved(&mut app, &ctx);
     let Stage::Saved(saved) = &app.tab.capture.as_ref().unwrap().stage else {
         panic!("saved");
@@ -687,7 +686,7 @@ pub(super) fn started(app: &mut App, ctx: &Context, n: usize) {
 /// 1000 later, it is 1000 later and its citation follows its tick; SWCLK alone 1000 later, the
 /// first item is the one Save's recording decodes, a transfer at 377,141,060. Each citation selects
 /// a span starting the same way before its item's tick, and the item selected goes as its tick
-/// moves. Moved, the line over the plot is the decode record's own, as unmoved. A Time typed starts
+/// moves. Moved, what the sheet says of the decode record is as unmoved. A Time typed starts
 /// the decode again as it lands. A name typed for SWCLK in the list renames nothing the decode
 /// reads, which takes the moves by channel index: the move stays, and the decode doesn't start
 /// again.
@@ -745,8 +744,8 @@ fn decoders_read_the_capture_moved_as_the_plot_does() {
     // "Decoded from the start, as ...", or "Decoding from the start, 72 %, as ..." while it runs.
     let own =
         |l: &str| l.starts_with("Decod") && l.ends_with("as the recording has no decode record");
-    let said = quiet(&mut app, &ctx);
-    assert!(said.iter().any(|(l, _)| own(l)), "moved: {said:?}");
+    let line = (app.tab.capture.as_ref()).and_then(|c| c.decoded_from());
+    assert!(line.as_ref().is_some_and(|l| own(&l.said)), "moved");
     press(&mut app, &ctx, "Time of digital_3_0");
     type_into(&mut app, &ctx, "Name for digital_3_0", "CLK");
     for _ in 0..4 {
@@ -1003,7 +1002,7 @@ fn escape_takes_back_the_trim_just_made() {
         frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
     }
     assert!(shape(&app).keep(c).is_some());
-    let escape = super::menus::tapped(egui::Key::Escape, egui::Modifiers::NONE);
+    let escape = super::entries::tapped(egui::Key::Escape, egui::Modifiers::NONE);
     frame(&mut app, &ctx, escape, false, None).drop_without_applying_deltas();
     quiet(&mut app, &ctx);
     assert_eq!(shape(&app).keep(c), None);

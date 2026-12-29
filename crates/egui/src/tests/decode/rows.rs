@@ -6,8 +6,9 @@ use super::{
     SESSIONS_CLOCK, SWD_TABLE, ViewState, Viewer, Window, finished, opening, palette, registry,
     two_sources,
 };
-use crate::tests::flat;
+use crate::tests::{flat, record};
 use egui::{Pos2, Rect};
+use egui_kittest::kittest::NodeT;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_view::format::annotations::Included;
 
@@ -37,9 +38,13 @@ fn arranged(recipe: &str) -> Harness<'static, Arranged> {
 
 /// `arranged`, with `annotations`, TOML tables, as the recording's sidecar.
 fn annotated(recipe: &str, annotations: &str) -> Harness<'static, Arranged> {
+    arranged_from(two_sources(), recipe, annotations)
+}
+
+/// `annotated`, of the recording `file`.
+fn arranged_from(file: Vec<u8>, recipe: &str, annotations: &str) -> Harness<'static, Arranged> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("two.tickwave");
-    let file = two_sources();
     let id = Footer::parse_file(&file).unwrap().header.content_id;
     let hand =
         format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n{annotations}");
@@ -644,6 +649,31 @@ fn a_long_name_is_cut_before_its_reading_and_whole_under_the_pointer() {
     h.hover_at(name_at.center());
     h.run_steps(60);
     h.get_by_label(NAME);
+}
+
+/// A decoder's name says on hover where its items come from while that isn't the decode record
+/// alone, and how far the pass is.
+#[test]
+fn a_decoders_name_says_what_the_decode_record_leaves_to_the_pass() {
+    let named = |h: &mut Harness<'_, Arranged>| {
+        let at = h.get_by_label("SWD").rect().center();
+        h.hover_at(at);
+        h.run_steps(60);
+    };
+    let mut h = arranged(SWD_TABLE);
+    named(&mut h);
+    let said = h.get_by_label_contains("its ports and settings");
+    let said = said.accesskit_node().value().unwrap_or_default();
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines[0], "SWD: its ports and settings");
+    assert!(lines[1].starts_with("From the pass, as "), "{lines:?}");
+    assert!(lines[2].starts_with("decoded: "), "{lines:?}");
+    assert_eq!(lines.len(), 3, "{lines:?}");
+
+    let file = record::decoded(&two_sources(), SWD_TABLE, 1 << 12);
+    let mut h = arranged_from(file, SWD_TABLE, "");
+    named(&mut h);
+    h.get_by_label("SWD: its ports and settings");
 }
 
 /// A decoder's wires have no row while it is shut, and the lane of notes still has what is noted on

@@ -80,8 +80,8 @@ pub(super) fn bundled(app: &mut App) -> std::collections::BTreeMap<String, Strin
         .expect("a sidecar in the recording")
 }
 
-/// The list of notes of a shaped capture holds them for the recording Save writes: it has no save
-/// and no discard of its own. A note on the capture is a change to lose, and is changed where the
+/// The notes on a shaped capture are held for the recording Save writes: they have no other ways to be
+/// saved, and no discard. A note on the capture is a change to lose, and is changed where the
 /// plot draws it.
 #[test]
 fn a_shaped_capture_holds_its_notes() {
@@ -92,9 +92,8 @@ fn a_shaped_capture_holds_its_notes() {
     );
     annotations(&mut app, &ctx);
     let shown = quiet(&mut app, &ctx);
-    for gone in ["Save", "Discard changes…"] {
-        assert!(!shown.iter().any(|(l, _)| l == gone), "{gone}");
-    }
+    let has = |label: &str| shown.iter().any(|(l, _)| l == label);
+    assert!(has("Save") && !has("More ways to save, and to discard"));
     assert!(!capture(&mut app).unsaved(), "no notes yet");
     edit(
         &mut app,
@@ -200,7 +199,7 @@ fn save_carries_the_notes_into_the_recording() {
         tables: None,
     };
     edit(&mut app, &ctx, op);
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
 
     let said = "The recording holds 2 notes and 1 decoder from the capture, 1 outside what was \
@@ -237,14 +236,14 @@ fn save_carries_the_notes_into_the_recording() {
 
     edit(&mut app, &ctx, note(0, "since", (5000, 6000), &[]));
     assert!(capture(&mut app).unsaved());
-    press(&mut app, &ctx, "Shape again");
+    in_sheet(&mut app, &ctx, "Shape again");
     assert!(says(&mut app, &ctx, LOSE_ON_SHAPE_AGAIN));
     press(&mut app, &ctx, "Keep editing");
     assert!(
         capture(&mut app).stage.saved().is_some(),
         "the saved recording stays"
     );
-    press(&mut app, &ctx, "Shape again");
+    in_sheet(&mut app, &ctx, "Shape again");
     press(&mut app, &ctx, "Shape again without saving");
     let back = capture(&mut app);
     assert!(back.stage.shaping().is_some(), "the capture");
@@ -304,7 +303,7 @@ fn save_without_the_channel_that_began_first_cuts_where_the_view_shows() {
     let burst = (105_000, 114_001);
     edit(&mut app, &ctx, note(0, "on-d", burst, &["digital_0"]));
     edit(&mut app, &ctx, note(1, "every", burst, &[]));
-    press(&mut app, &ctx, "Save mso.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     let shown = capture(&mut app);
     let header = crate::annotation_bundle::footer(&std::fs::read(&to).unwrap()).unwrap();
@@ -345,7 +344,8 @@ pub(super) fn lay(
     quiet(app, ctx);
     let count = counted(app, ctx);
     if changed {
-        from_menu(app, ctx, "View", "Zoom in");
+        capture(app).press = Some(egui::Key::ArrowUp);
+        quiet(app, ctx);
         assert_eq!(counted(app, ctx), count, "zoomed");
     }
     count
@@ -394,7 +394,7 @@ fn a_captures_save_keeps_the_persistence_views() {
     let rises = on(&mut app, ("digital_0", Edge::Rise), part, true);
     assert!(rises > 0);
     let around = capture(&mut app).lays().written()[1].around;
-    press(&mut app, &ctx, "Save mso.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     let said = "It keeps your persistence views. Left out: 1 persistence view of what isn't kept.";
     assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
@@ -446,7 +446,7 @@ fn a_saved_capture_opens_as_the_view_stood() {
     super::shaping::tick(&mut app, &ctx, &["VTREF"]);
     let window = 30_000..42_000;
     capture(&mut app).set_window(window.clone());
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     let said = "It opens on the window shown, with 1 channel hidden.";
     assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
@@ -465,11 +465,11 @@ fn a_saved_capture_opens_as_the_view_stood() {
     );
     assert!(!text.contains("[["), "{text}");
 
-    press(&mut app, &ctx, "Shape again");
+    in_sheet(&mut app, &ctx, "Shape again");
     super::shaping::tick(&mut app, &ctx, &["VTREF"]);
     // Zoomed out past both ends.
     capture(&mut app).set_window(-1_000..1 << 40);
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     let none =
         (capture(&mut app).viewer()).recording(|r| r.bundled_sidecar(1 << 20).unwrap().is_none());
@@ -492,7 +492,7 @@ fn a_channel_moved_past_the_end_makes_no_window() {
         .unwrap();
     list.shape.set_offset(last, 500);
     capture(&mut app).set_window(0..length);
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     let (longer, none) = (capture(&mut app).viewer())
         .recording(|r| (r.length(), r.bundled_sidecar(1 << 20).unwrap().is_none()));
@@ -518,7 +518,7 @@ fn a_channel_left_out_is_none_of_those_a_recording_opens_with() {
         says(&mut app, &ctx, "1 channel hidden"),
         "of those Save writes"
     );
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     assert_eq!(view(&mut app).0, ["analog_0"]);
     let said = "It opens with 1 channel hidden.";
@@ -548,7 +548,7 @@ fn a_save_over_a_file_keeps_its_link_and_its_permissions() {
         if noted {
             edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
         }
-        press(&mut app, &ctx, "Save swd50-cut.tickwave");
+        press(&mut app, &ctx, "Save");
         saved(&mut app, &ctx);
         assert_eq!(names(dir.path()), ["folder", "link.tickwave"], "{noted}");
         assert!(to.is_symlink(), "{noted}");
@@ -565,15 +565,14 @@ fn a_save_over_a_file_keeps_its_link_and_its_permissions() {
 }
 
 /// Save writes one file, the notes in it under a sidecar's own name, with a new file's mode. It
-/// opens with nothing left to save, so the bar says what it holds, the toolbar says nothing, and
-/// Shape again asks nothing.
+/// opens with nothing left to save, so what it holds is said, and Shape again asks nothing.
 #[test]
 fn save_writes_one_file_with_the_notes_in_it() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("bundled.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
     edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     run_until(&mut app, &ctx, SIZE, "the save", |app| {
         app.tab.capture.as_ref().unwrap().stage.saved().is_some()
     });
@@ -590,14 +589,13 @@ fn save_writes_one_file_with_the_notes_in_it() {
     assert_eq!(super::saving::names(dir.path()), ["bundled.tickwave"]);
     let said = "The recording holds 1 note from the capture.";
     assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
-    assert!(!capture(&mut app).notes_changed(), "nothing new to save");
     #[cfg(unix)]
     assert_eq!(
         file_mode(&to),
         new_file_mode(dir.path()),
         "a new file's mode"
     );
-    press(&mut app, &ctx, "Shape again");
+    in_sheet(&mut app, &ctx, "Shape again");
     assert!(capture(&mut app).stage.shaping().is_some(), "no ask");
 }
 
@@ -609,7 +607,7 @@ fn notes_saved_since_are_asked_about_as_the_capture_is_shaped_again() {
     let to = dir.path().join("x.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
     edit(&mut app, &ctx, note(0, "first", (100, 200), &[]));
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     edit(&mut app, &ctx, note(1, "second", (5000, 6000), &[]));
     annotations(&mut app, &ctx);
@@ -624,7 +622,7 @@ fn notes_saved_since_are_asked_about_as_the_capture_is_shaped_again() {
     let mut other = super::adding::showing(&ctx, &to);
     assert_eq!(held(&mut other), [true, true]);
 
-    press(&mut app, &ctx, "Shape again");
+    in_sheet(&mut app, &ctx, "Shape again");
     assert!(says(&mut app, &ctx, LEAVE_ON_SHAPE_AGAIN));
     assert!(capture(&mut app).stage.shaping().is_none(), "asked first");
     press(&mut app, &ctx, "Shape again without them");
@@ -632,40 +630,9 @@ fn notes_saved_since_are_asked_about_as_the_capture_is_shaped_again() {
     let list = capture(&mut app).stage.shaping_mut().expect("the capture");
     let (moved, _) = list.channel_named("analog_0").unwrap();
     list.shape.set_offset(moved, 1000);
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     drop(app);
     let mut other = super::adding::showing(&ctx, &to);
     assert_eq!(held(&mut other), [true, false]);
-}
-
-/// In a narrow window Shape again stays where it is as a note is made on the recording Save wrote,
-/// and Save and "Changes not saved: …" come beside it.
-#[test]
-fn shape_again_keeps_its_place_as_save_comes_in_a_narrow_window() {
-    let dir = tempfile::tempdir().unwrap();
-    let to = dir.path().join("narrow.tickwave");
-    let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
-    edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
-    annotations(&mut app, &ctx);
-    let narrow = egui::vec2(640.0, 800.0);
-    let at = |app: &mut App, label: &str| {
-        let mut nodes = Vec::new();
-        for _ in 0..3 {
-            nodes = run_until(app, &ctx, narrow, "a narrow frame", |_| true);
-        }
-        let found = nodes.iter().find(|(l, _)| l == label);
-        found.unwrap_or_else(|| panic!("{label} in {nodes:?}")).1
-    };
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
-    saved(&mut app, &ctx);
-    let again = at(&mut app, "Shape again");
-    edit(&mut app, &ctx, note(1, "since", (5000, 6000), &[]));
-    let said = at(
-        &mut app,
-        "Changes not saved: Save puts them in the recording",
-    );
-    assert!(said.right() < again.left(), "{said:?}");
-    assert_eq!(at(&mut app, "Shape again"), again);
-    assert!(at(&mut app, "Save").left() > again.right());
 }

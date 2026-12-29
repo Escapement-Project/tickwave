@@ -250,9 +250,9 @@ and the plot, dark on white. With a persistence view open, the stretch is the pa
 looks at, and over the plot you get what it's of, how many occurrences it counts and what its shades
 stand for.
 
-In the native viewer, choose Save a picture… from the File menu. If the name you give ends in `.svg`,
-you get an SVG, which stays sharp at any size. It has all your rows, those you'd have to scroll to as
-well, folded, ordered and scaled as you have them. On the page, `tickwave render` is the way to one.
+In the native viewer, it's under the recording's name too. If the name you give ends in `.svg`, you get an
+SVG, which stays sharp at any size. It has all your rows, those you'd have to scroll to as well, folded,
+ordered and scaled as you have them. On the page, `tickwave render` is the way to one.
 
 ### Sending only a part of it
 

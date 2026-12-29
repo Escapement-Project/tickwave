@@ -1,5 +1,5 @@
-//! A recording's details as the Open page lists them under "All details" (site/facts.ts): a label
-//! and a value a row, both held to testdata/view/facts.json.
+//! What a recording is, as the Open page says it at a glance and under "All details"
+//! (site/facts.ts): a label and a value a row, both held to testdata/view/facts.json.
 
 use std::collections::BTreeMap;
 
@@ -111,29 +111,107 @@ fn channel_facts(c: &Channel, timebase: Ratio, step: Ratio) -> String {
     }
 }
 
-const LENGTH: &str = "Length";
-const SIZE: &str = "Size";
+/// `text`, where it says anything.
+fn given(text: &Option<String>) -> Option<String> {
+    text.clone().filter(|text| !text.is_empty())
+}
+
+/// A source's format by the name its captures go by; another keeps its own.
+fn format_name(format: &str) -> &str {
+    match format {
+        "saleae-binary-0" | "saleae-binary-1" => "a Saleae export",
+        "sigrok-sr" => "a sigrok session",
+        "vcd" => "a value change dump",
+        "csv" => "a CSV table",
+        own => own,
+    }
+}
+
+impl Described {
+    /// The tick its times are read to, in the recording's.
+    fn step(&self) -> Ratio {
+        let sources = self.sources.iter().map(|s| (s.stretch, s.timebase));
+        finest(self.timebase, sources)
+    }
+
+    /// Its title, or its file's name where it has none.
+    pub fn called(&self) -> &str {
+        let title = self.title.as_deref().filter(|t| !t.is_empty());
+        title.unwrap_or(&self.name)
+    }
+
+    /// The capture its first source was converted from, and how many other sources it has.
+    fn converted_from(&self) -> Option<String> {
+        let (first, others) = self.sources.split_first()?;
+        let mut from = format_name(first.format.as_str()).to_owned();
+        if let Some((file, more)) = first.files.split_first() {
+            from += &format!(": {file}");
+            if !more.is_empty() {
+                from += &format!(" and {} more", more.len());
+            }
+        }
+        match others.len() {
+            0 => {}
+            1 => from += ", and 1 other source",
+            n => from += &format!(", and {n} other sources"),
+        }
+        Some(from)
+    }
+}
+
+/// What the recording is, at a glance: `notes` is how many it has, in words.
+pub fn brief(d: &Described, notes: &str) -> Vec<(String, String)> {
+    let step = d.step();
+    let name = |kind: &Kind| match kind {
+        Kind::Digital => "digital",
+        Kind::Analog { .. } => "analog",
+        Kind::Unavailable => "unavailable",
+    };
+    let kinds: Vec<String> = ["digital", "analog", "unavailable"]
+        .into_iter()
+        .map(|of| {
+            (
+                d.channels.iter().filter(|c| name(&c.kind) == of).count(),
+                of,
+            )
+        })
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, of)| format!("{n} {of}"))
+        .collect();
+    let or_none = |says: &str, none: &str| match says == none {
+        true => "none".to_owned(),
+        false => says.to_owned(),
+    };
+    let mut rows = vec![
+        ("Length", format_interval(d.length, d.timebase, step)),
+        ("Channels", or_none(&kinds.join(", "), "")),
+        ("Notes", or_none(notes, "0")),
+        ("Resolution", format_tick(d.timebase, step)),
+    ];
+    let made_by = d.sources.first().and_then(|s| given(&s.converter));
+    rows.extend(made_by.map(|by| ("Made by", by)));
+    rows.extend(d.converted_from().map(|from| ("Converted from", from)));
+    rows.extend(d.content_id.clone().map(|id| ("Content id", id)));
+    (rows.into_iter())
+        .map(|(label, value)| (label.to_owned(), value))
+        .collect()
+}
 
 /// The recording's details, a label and a value a row.
 pub fn rows(d: &Described) -> Vec<(String, String)> {
-    let step = finest(
-        d.timebase,
-        d.sources.iter().map(|s| (s.stretch, s.timebase)),
-    );
-    let title = d.title.as_deref().filter(|t| !t.is_empty());
+    let step = d.step();
     let channels: Vec<String> = (d.channels.iter())
         .map(|c| channel_facts(c, d.timebase, c.step.unwrap_or(step)))
         .collect();
     let mut rows = vec![
-        ("Recording".into(), title.unwrap_or(&d.name).to_owned()),
-        (LENGTH.into(), format_interval(d.length, d.timebase, step)),
+        ("Recording".into(), d.called().to_owned()),
+        ("Length".into(), format_interval(d.length, d.timebase, step)),
         ("One tick".into(), format_tick(d.timebase, step)),
         ("Channels".into(), channels.join(", ")),
     ];
     if let Some(bytes) = d.bytes {
-        rows.push((SIZE.into(), format_bytes(bytes)));
+        rows.push(("Size".into(), format_bytes(bytes)));
     }
-    let given = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
     for s in &d.sources {
         let from: Vec<String> = (given(&s.title).into_iter())
             .chain([s.format.as_str().to_owned()])
@@ -166,22 +244,6 @@ pub fn rows(d: &Described) -> Vec<(String, String)> {
         rows.push(("Content id".into(), id.clone()));
     }
     rows
-}
-
-/// Puts in the `rows` of a recording that grows how long it is by now, in ticks of `timebase` read
-/// by `step`, and how many bytes.
-pub fn grown(
-    rows: &mut [(String, String)],
-    (timebase, step): (Ratio, Ratio),
-    (length, bytes): (i64, u64),
-) {
-    for (label, value) in rows {
-        match label.as_str() {
-            LENGTH => *value = format_interval(length, timebase, step),
-            SIZE => *value = format_bytes(bytes),
-            _ => {}
-        }
-    }
 }
 
 /// `r` as the details read it, `name` its file's or address's and `bytes` its size where known.
@@ -348,6 +410,7 @@ mod tests {
             for (i, row) in group["rows"].as_array().unwrap().iter().enumerate() {
                 let a = &row["args"];
                 let got = match row["fn"].as_str().unwrap() {
+                    "brief" => brief(&described(&a["info"]), a["notes"].as_str().unwrap()),
                     "facts" => rows(&described(&a["info"])),
                     "facts_of" => of_fixture(a["fixture"].as_str().unwrap()),
                     other => panic!("facts.json has no {other}"),
@@ -364,7 +427,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 8, "{checked} rows");
+        assert!(checked >= 16, "{checked} rows");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 

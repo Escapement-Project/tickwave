@@ -188,6 +188,26 @@ fn a_kind_of_note_is_laid_over_itself() {
     assert_eq!(h.state().lays.shown(), Some("dip"));
 }
 
+/// A host's place beside the strip goes with the strip while such a view is there.
+#[test]
+fn the_corner_stays_by_the_strip_over_a_view() {
+    let mut h = host(&[]);
+    h.state_mut().viewer = Some(analog(3));
+    let none: &[String] = &[];
+    let notes = [500..500, 1400..1400, 2300..2300].map(|at| ("dip", none, at));
+    h.state_mut().lays.noted(notes);
+    h.run_steps(2);
+    let corner = |h: &H| h.state().shown.as_ref().unwrap().corner.unwrap();
+    let rows = corner(&h);
+    h.get_by_role_and_label(Role::Button, "persistence").click();
+    until(&mut h, "folded", |h| folded(h).is_some());
+    assert_eq!(corner(&h), rows);
+    h.set_size(vec2(420.0, 700.0));
+    h.run_steps(3);
+    assert_eq!(corner(&h).name.right(), strip(&h).left());
+    assert!(corner(&h).name.right() < rows.name.right());
+}
+
 /// A view of a recording being written takes in what comes, its picture there all along and its
 /// window where it was.
 #[test]
