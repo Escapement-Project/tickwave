@@ -253,7 +253,7 @@ fn end_in_a_field_leaves_the_view() {
 }
 
 /// Once its writer finishes it, the recording is one like any other, as the reader has it: the
-/// window, the cursors, the rows and the panel; and its copy goes. A followed stretch stays where it
+/// window, the cursors and the rows; and its copy goes. A followed stretch stays where it
 /// was as the end came.
 #[test]
 fn the_finished_recording_takes_its_place() {
@@ -263,8 +263,11 @@ fn the_finished_recording_takes_its_place() {
     super::shaping::tick(&mut w.app, &w.ctx, &["V"]);
     let rows = w.capture().rows();
     assert_eq!(rows.len(), 1);
-    open_channels(&mut w.app);
-    assert_eq!(w.spools(), 1, "its copy");
+    assert_eq!(
+        w.spools(),
+        2,
+        "its copy, and what the row's menu read the notes over"
+    );
     w.tap(Key::End);
     w.write(1_000);
     assert_eq!(w.seen(), 2_600_000..3_000_000);
@@ -275,11 +278,10 @@ fn the_finished_recording_takes_its_place() {
     assert_eq!(capture.window(), Some(3_600_000..4_000_000));
     assert_eq!(capture.placed(), [Some(100_000), Some(700_000)]);
     assert_eq!(capture.rows(), rows);
-    assert!(capture.channels_open);
     assert!(matches!(capture.stage, Stage::Recording));
     assert_eq!(capture.failure(), None);
     assert_eq!(stands(&w.frame(vec![])), None);
-    w.until("its copy gone", |app| {
+    w.until("both gone", |app| {
         std::fs::read_dir(&app.shared.spools).unwrap().count() == 0
     });
     let whole = Capture::open(&w.ctx, w.path(), None).unwrap();

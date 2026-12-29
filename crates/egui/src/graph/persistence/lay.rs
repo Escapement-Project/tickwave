@@ -352,8 +352,7 @@ impl Graph<'_> {
         }
         let window = part.state.window.resolve(extent.as_ref(), None);
         let view = View::new(window.clone(), layout.plot);
-        let kept = &mut memory.overview;
-        part.paint_overview(ui, id, &frame, lies.as_ref(), (&view, [None; 2]), kept);
+        part.paint_overview(ui, id, &frame, lies.as_ref(), (&view, [None; 2]), memory);
         lays.strip = state;
         if lays.strip.window != before
             && let Some(e) = extent
@@ -664,7 +663,7 @@ impl Graph<'_> {
         });
         shown.plot = across;
         shown.ground = layout.ground();
-        shown.corner = Corner::of(layout);
+        (shown.corner, shown.rooms) = (Corner::of(layout, 0.0), None);
         shown.settle();
         shown.persistence = Some(folded);
         memory.shown = Some(shown);

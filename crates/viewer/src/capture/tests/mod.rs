@@ -1,6 +1,7 @@
 //! The capture's tests, by what they cover, and what more than one of them uses: a capture on a
 //! screen, driven a frame at a time.
 
+mod body;
 mod decoding;
 mod editing;
 mod expected;
@@ -14,7 +15,6 @@ mod notes;
 mod opening;
 mod opens;
 mod pairs;
-mod panel;
 mod persistence;
 mod picture;
 mod right_click;
@@ -38,7 +38,6 @@ use crate::command::Command;
 use crate::corner::entries::Off;
 use crate::corner::{Corner, Of};
 use crate::said::Heard;
-use crate::side::Size;
 use crate::tabs::TabId;
 use crate::testing::{self, HANGS, Node, click, fixture, generated, labelled, nodes_of};
 use crate::told::{self, Told};
@@ -71,7 +70,8 @@ fn opened_with(path: &Path) -> Vec<Option<String>> {
 struct Scene {
     capture: Capture,
     over: Over,
-    panel: Size,
+    /// How tall the reader set the shelf.
+    tall: Option<f32>,
     ctx: egui::Context,
     size: egui::Vec2,
 }
@@ -99,12 +99,12 @@ impl std::ops::DerefMut for Scene {
 }
 
 /// The window as the app draws it, but for what the app itself is under way with: the corner, what
-/// there is to say beside it, and the capture with its panel. Of what is pressed, only what saves
+/// there is to say beside it, and the capture. Of what is pressed, only what saves
 /// the notes or takes them back is done.
 fn window(
     over: &mut Over,
     capture: &mut Capture,
-    panel: &mut Size,
+    tall: &mut Option<f32>,
     ui: &mut egui::Ui,
     palette: &Palette,
 ) {
@@ -133,7 +133,7 @@ fn window(
             over.heard.put_away(said.words().to_owned());
         }
     }
-    capture.body(ui, palette, panel, false);
+    capture.body(ui, palette, tall, false);
     capture.home(&ctx);
     capture.back(&ctx);
     for command in pressed {
@@ -169,7 +169,7 @@ impl Scene {
         Self {
             capture,
             over: Over::default(),
-            panel: Size::default(),
+            tall: None,
             ctx,
             size,
         }
@@ -245,13 +245,13 @@ impl Scene {
             ..Default::default()
         };
         let (capture, over, ctx) = (&mut self.capture, &mut self.over, &self.ctx);
-        let panel = &mut self.panel;
+        let tall = &mut self.tall;
         capture.picture.before(&mut input);
         crate::testing::as_frame(|| {
             capture.keep_following(ctx, false);
             capture.poll_navigation();
             ctx.run_ui(input, |ui| {
-                window(over, capture, panel, ui, palette);
+                window(over, capture, tall, ui, palette);
             })
         })
     }
@@ -294,10 +294,10 @@ impl Scene {
             ..Default::default()
         };
         let (capture, over) = (&mut self.capture, &mut self.over);
-        let panel = &mut self.panel;
+        let tall = &mut self.tall;
         capture.poll_navigation();
         let out = self.ctx.run_ui(input, |ui| {
-            window(over, capture, panel, ui, &palette);
+            window(over, capture, tall, ui, &palette);
             escapement_tickwave_desktop::focus_ring(ui.ctx());
         });
         let mut nodes = labelled(&out);
@@ -434,7 +434,7 @@ impl Scene {
     /// document has read the sidecar and the list the recording's annotations.
     fn annotations(&mut self) {
         self.shelf.open(Some(List::Notes));
-        self.panel.shelf = Some(560.0);
+        self.tall = Some(560.0);
         self.until("the sidecar read", |s| {
             s.annotating.editing.document().is_some()
         });
@@ -446,15 +446,6 @@ impl Scene {
         self.capture.press = Some(key);
         self.whole(vec![]);
         self.whole(vec![]);
-    }
-
-    /// `entry` of what the recording's name drops down.
-    fn in_sheet(&mut self, entry: &str) {
-        // The name is drawn a frame after the strip beside it.
-        self.whole(vec![]);
-        let name = self.capture.name();
-        let name = name.strip_suffix(".tickwave").unwrap_or(&name);
-        self.choose(name, entry);
     }
 
     /// Puts the notes, the decoders and the persistence views back as they were last saved.

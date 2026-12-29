@@ -73,7 +73,7 @@ fn made(dir: &tempfile::TempDir) -> (PathBuf, Vec<i64>) {
 fn listed(dir: &tempfile::TempDir, size: egui::Vec2) -> (Scene, Vec<i64>) {
     let (path, starts) = made(dir);
     let mut scene = Scene::open(path, None, size);
-    scene.panel.shelf = Some(420.0);
+    scene.tall = Some(420.0);
     scene.cursors.place_a_at(EVERY);
     scene
         .cursors

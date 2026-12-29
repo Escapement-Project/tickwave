@@ -7,7 +7,7 @@ use common::*;
 use escapement_tickwave_decode::{
     Host, Item, KindId, Measure, Setting, Span, Status, Tick, Time, Value, name,
 };
-use escapement_tickwave_decoders::{cjtag, jtag};
+use escapement_tickwave_decoders::{cjtag, tap};
 
 /// TMS bits that make a DR scan from Run-Test/Idle shifting `n` bits, back to Run-Test/Idle; a
 /// zero-bit scan where `n` is 0.
@@ -116,7 +116,7 @@ impl Gen {
     fn jscan(&mut self, tms: &[u8]) {
         for &b in tms {
             self.bit(b == 1, 25, 25, 0);
-            self.tap = jtag::step(self.tap, b == 1);
+            self.tap = tap::step(self.tap, b == 1);
         }
     }
 
@@ -157,7 +157,7 @@ impl Gen {
     fn clock(&mut self, tms: bool, tdi: bool, tdo: bool) {
         let shifting = self.packet(tms, tdi, tdo);
         self.previous_shift = shifting;
-        self.tap = jtag::step(self.tap, tms);
+        self.tap = tap::step(self.tap, tms);
     }
 
     /// One Scan Packet, framed as the TAP's state frames it, the TAP left where it is: whether

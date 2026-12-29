@@ -32,6 +32,7 @@ use escapement_tickwave_view::{
 };
 
 mod analog;
+mod colour;
 mod cursors;
 mod decoded;
 mod drivers;

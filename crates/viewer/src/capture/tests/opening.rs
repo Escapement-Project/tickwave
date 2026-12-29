@@ -252,7 +252,7 @@ fn a_zipped_recording_decodes_and_edits_through_its_bytes() {
     let mut scene = Scene {
         capture,
         over: Over::default(),
-        panel: Size::default(),
+        tall: None,
         ctx: ctx.clone(),
         size: egui::vec2(1000.0, 600.0),
     };
@@ -309,7 +309,7 @@ fn by_address(
     let scene = Scene {
         capture,
         over: Over::default(),
-        panel: Size::default(),
+        tall: None,
         ctx,
         size,
     };

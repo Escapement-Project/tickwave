@@ -42,7 +42,7 @@ impl Written {
         let mut scene = Scene {
             capture,
             over: Over::default(),
-            panel: Size::default(),
+            tall: None,
             ctx,
             size: egui::vec2(1600.0, 900.0),
         };

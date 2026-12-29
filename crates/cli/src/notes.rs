@@ -20,14 +20,14 @@ use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::input::needs_recording;
-use crate::recording::read_footer;
+use crate::input::read_footer;
 use crate::sidecar::{
-    Note, SidecarFiles, no_note, note_in, read_sidecar, reported, resolve_bundled, resolve_files,
-    sidecar_beside,
+    Note, SidecarFiles, bundled, no_note, note_in, read_sidecar, reported, resolve_bundled,
+    resolve_files, sidecar_beside,
 };
 use crate::window::Place;
 use crate::words::{annotations, as_argument, json, quoted, shown, there_are};
-use crate::{AddArgs, ChangeArgs, Exit, NOT_THERE, NoteArgs, REFUSED, RemoveArgs, record};
+use crate::{AddArgs, ChangeArgs, Exit, NOT_THERE, NoteArgs, REFUSED, RemoveArgs};
 
 /// How long a command starts over for where others write to the same sidecar. It takes milliseconds
 /// where one or two do.
@@ -153,7 +153,7 @@ impl<'a> Sidecar<'a> {
             return Ok(sidecar);
         }
         let hand = name_of(&sidecar.path);
-        let Some((_, mut files)) = record::bundled(recording, file, footer)? else {
+        let Some((_, mut files)) = bundled(recording, file, footer)? else {
             let start = Op::Start {
                 recording: name_of(recording),
                 recording_id: footer.header.content_id.to_string(),
@@ -359,7 +359,7 @@ fn update(
                     name_of(recording)
                 );
             }
-            let bundle = record::bundled(recording, &mut file, &footer)?;
+            let bundle = bundled(recording, &mut file, &footer)?;
             if bundle.is_some_and(|(_, bundle)| !crate::bundle::alike(&bundle, &sidecar.files)) {
                 let file = quoted(&shown(&as_argument(recording)));
                 answer += &format!(

@@ -39,7 +39,7 @@ fn uart() -> Option<(tempfile::TempDir, Scene)> {
     fs::write(sidecar::beside(&recording), SIDECAR).unwrap();
     let mut scene = Scene::open(recording, None, SIZE);
     // Room for the form with all of its fields.
-    scene.panel.shelf = Some(420.0);
+    scene.tall = Some(420.0);
     scene.catalogued();
     scene.quiet();
     Some((dir, scene))
@@ -408,7 +408,7 @@ fn what_takes_the_card_asks_first_and_goes_on_once_the_note_is_dropped() {
         s.annotations();
         s.shelf.open(Some(List::Decoder("tx".into())));
         // Room for the decoder's rows.
-        s.panel.shelf = Some(300.0);
+        s.tall = Some(300.0);
         s.go_to_byte();
         s.note();
         s.types("Unfinished");

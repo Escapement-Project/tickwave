@@ -213,8 +213,7 @@ impl Graph<'_> {
                 ..Tool::of(does, Mark::Scissors, "Save A to B as a recording…")
             });
         }
-        let last = memory.last_trim.as_ref().map(LastTrim::change);
-        let trimmed = last == Some(ShapeChange::TrimmedAll);
+        let trimmed = memory.last_trim.as_ref().is_some_and(LastTrim::to_stretch);
         let title = "Keep only A to B of every channel";
         Some(Tool {
             undoes: trimmed.then_some("Put back what each channel kept"),

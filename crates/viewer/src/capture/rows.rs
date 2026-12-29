@@ -19,6 +19,13 @@ pub(super) struct Rows {
     analog: Vec<bool>,
 }
 
+/// Rows that a frame draws none of, as they were.
+#[derive(Default)]
+pub(super) struct Away {
+    traces: Vec<TraceState>,
+    lanes: Vec<usize>,
+}
+
 impl Rows {
     /// The rows of `channels` in `order`, those of `shown` showing, each trace at `scale`.
     pub fn new(channels: &[ChannelInfo], order: Vec<usize>, shown: &[usize], scale: Y) -> Self {
@@ -71,6 +78,27 @@ impl Rows {
             self.lanes.extend(new.then_some(channel));
             self.lanes.sort_by_key(|&c| place(c));
         }
+    }
+
+    /// Takes the rows of `channels` out, for a frame that draws none of them.
+    pub fn take_out(&mut self, channels: &[usize]) -> Away {
+        let of = |c: usize| channels.contains(&c);
+        Away {
+            traces: self.traces.extract_if(.., |t| of(t.channel)).collect(),
+            lanes: self.lanes.extract_if(.., |c| of(*c)).collect(),
+        }
+    }
+
+    /// Puts back what `take_out` took.
+    pub fn put_back(&mut self, away: Away) {
+        if away.traces.is_empty() && away.lanes.is_empty() {
+            return;
+        }
+        let place = |c: usize| self.order.iter().position(|&o| o == c);
+        self.traces.extend(away.traces);
+        self.traces.sort_by_key(|t| place(t.channel));
+        self.lanes.extend(away.lanes);
+        self.lanes.sort_by_key(|&c| place(c));
     }
 
     /// Puts the rows of `first` first, in that order, the rest after them as they were.

@@ -1,7 +1,8 @@
-//! `+ Row`, under the last row's name: what can have a row and has none.
+//! `+ Row`, under the last row's name: what can have a row and has none; and beside it, what is said
+//! of the rows.
 
 use eframe::egui::containers::menu::MenuButton;
-use eframe::egui::{Button, Id, RichText, ScrollArea, Ui};
+use eframe::egui::{Align, Button, Id, Layout, RichText, ScrollArea, Ui, vec2};
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::controls::menu_item;
@@ -10,25 +11,45 @@ use super::Capture;
 use super::shelved::Reveal;
 use crate::look;
 
-/// Its line under the rows.
+/// Its least height under the rows.
 pub(super) const TALL: f32 = 28.0;
 /// The most of its menu that the channels take before they scroll.
 const CHANNELS: f32 = 320.0;
+/// Over the words beside it, so that the first line is level with its own.
+const BESIDE: f32 = 6.0;
 
 impl Capture {
     /// The channels with no row, in the order of the rows.
     pub(super) fn hidden(&self) -> Vec<usize> {
-        let hides = |&c: &usize| self.saves(c) && !self.rows.shows(c);
+        let shaping = self.stage.shaping();
+        let holds = |c| shaping.is_none_or(|shaping| shaping.holds(c));
+        let hides = |&c: &usize| holds(c) && !self.rows.shows(c);
         self.rows.order.iter().copied().filter(hides).collect()
     }
 
-    /// The button, and beside it how many channels it can show.
-    pub(super) fn under_rows(&mut self, ui: &mut Ui, palette: &Palette) {
-        self.add_row(ui, palette);
-        let hidden = self.hidden().len();
-        if hidden > 0 {
-            let s = if hidden == 1 { "" } else { "s" };
-            ui.label(look::quiet(ui, format!("{hidden} channel{s} hidden")));
+    /// The button, and beside it how many channels it can show and what is said of a capture that is
+    /// shaped, whose fields take changes while `idle`.
+    pub(super) fn under_rows(&mut self, ui: &mut Ui, palette: &Palette, idle: bool) {
+        let row = Layout::left_to_right(Align::Min);
+        let laid = ui.allocate_ui_with_layout(vec2(ui.available_width(), 0.0), row, |ui| {
+            ui.set_min_height(TALL);
+            self.add_row(ui, palette);
+            ui.vertical(|ui| {
+                ui.add_space(BESIDE);
+                let hidden = self.hidden().len();
+                if hidden > 0 {
+                    let s = if hidden == 1 { "" } else { "s" };
+                    ui.label(look::quiet(ui, format!("{hidden} channel{s} hidden")));
+                }
+                if let Some(shaping) = self.stage.shaping_mut() {
+                    shaping.beneath(ui, palette, idle);
+                }
+            });
+        });
+        let tall = laid.response.rect.height();
+        if self.under_rows != tall {
+            self.under_rows = tall;
+            ui.request_repaint();
         }
     }
 
@@ -39,10 +60,12 @@ impl Capture {
         let (response, _) = MenuButton::from_button(button).ui(ui, |ui| {
             self.hidden_items(ui);
             self.decoder_items(ui);
+            self.shaping_items(ui);
         });
-        response
-            .on_hover_text("Show a hidden channel, or add a decoder")
-            .id
+        let id = response.id;
+        self.adds_from = Some(response.clone());
+        response.on_hover_text("Show a hidden channel, or add a decoder");
+        id
     }
 
     fn hidden_items(&mut self, ui: &mut Ui) {
@@ -82,6 +105,19 @@ impl Capture {
             && let Some((decode, state)) = &mut self.decoding.decode
         {
             decode.switch_settings(state);
+        }
+    }
+
+    /// What a capture that isn't saved can have besides.
+    fn shaping_items(&mut self, ui: &mut Ui) {
+        let idle = !self.saving();
+        let Some(shaping) = self.stage.shaping_mut().filter(|s| s.derives()) else {
+            return;
+        };
+        ui.separator();
+        let words = "A channel worked out from others…";
+        if menu_item(ui, idle, Button::new(words)) {
+            shaping.derive();
         }
     }
 

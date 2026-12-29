@@ -76,6 +76,8 @@ pub enum Mark {
     Eye,
     /// Another recording joined on to this one.
     Join,
+    /// Moved along the time.
+    Move,
     /// To how it was.
     Back,
 }
@@ -334,6 +336,12 @@ const JOIN: &[&[[f32; 2]]] = &[
     &[[8.0, 8.5], [8.0, 15.5]],
 ];
 
+const MOVE: &[&[[f32; 2]]] = &[
+    &[[1.8, 8.0], [14.2, 8.0]],
+    &[[4.6, 5.2], [1.8, 8.0], [4.6, 10.8]],
+    &[[11.4, 5.2], [14.2, 8.0], [11.4, 10.8]],
+];
+
 const BACK: &[&[[f32; 2]]] = &[
     &[[6.5, 3.0], [3.0, 6.5], [6.5, 10.0]],
     &[
@@ -424,6 +432,7 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
         Mark::Eye => EYE,
         Mark::Keyboard => KEYBOARD,
         Mark::Join => JOIN,
+        Mark::Move => MOVE,
         Mark::Back => BACK,
     }
 }

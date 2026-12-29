@@ -145,10 +145,34 @@ fn save_with_nothing_changed_writes_the_first_conversion() {
 
     in_sheet(&mut app, &ctx, "Shape again");
     let again = save(&mut app, &ctx);
-    assert_eq!((again.rect, again.says), (before.rect, before.says));
+    assert_eq!(again.rect, before.rect);
+    assert_eq!(again.says, "Save kept.tickwave", "as it was called");
     let capture = app.tab.capture.as_ref().unwrap();
     assert!(capture.stage.shaping().is_some() && capture.stage.saved().is_none());
     assert_eq!(capture.save_destination(), to, "where the last Save wrote");
+}
+
+/// The name typed is the one Save offers, without what a file's can't have, beside the capture;
+/// emptied, it is the capture's own. Enter in its field saves.
+#[test]
+fn the_name_typed_is_what_save_calls_it() {
+    use super::shaping::typing;
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("kept.tickwave");
+    let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
+    let field = "Save it as";
+    for (typed, is) in [("bench/1.tickwave", "bench_1"), ("", "swd50-cut")] {
+        typing(&mut app, &ctx, field, typed);
+        assert_eq!(save(&mut app, &ctx).says, format!("Save {is}.tickwave"));
+        let offered = data().join(format!("saleae/{is}.tickwave"));
+        let capture = app.tab.capture.as_ref().unwrap();
+        assert_eq!(capture.save_destination(), offered);
+    }
+    typing(&mut app, &ctx, field, "kept");
+    let enter = vec![super::shaping::key(egui::Key::Enter)];
+    frame(&mut app, &ctx, enter, false, None).drop_without_applying_deltas();
+    saved(&mut app, &ctx);
+    assert_eq!(names(dir.path()), ["kept.tickwave"]);
 }
 
 /// A change in the list or the view converts the capture again for Save, with the names, the
@@ -285,9 +309,10 @@ fn a_save_cancelled_leaves_the_capture_and_no_file() {
     assert_eq!(names(dir.path()), ["cancelled.tickwave"]);
 }
 
-/// What the list can't save is said beside its name in the Open page's words, and Save
-/// writes nothing: no channel taken, a name emptied, two channels under one name, a metadata line
-/// that isn't one, and a version 0 export's rate that isn't one, which the conversion refuses.
+/// What the list can't save is said beside its name in the Open page's words, and Save writes
+/// nothing: no channel taken, two channels under one name, a field left empty giving its channel's
+/// own, a metadata line that isn't one, and a version 0 export's rate that isn't one, which the
+/// conversion refuses.
 #[test]
 fn save_says_what_the_list_cant_save() {
     let dir = tempfile::tempdir().unwrap();
@@ -304,9 +329,9 @@ fn save_says_what_the_list_cant_save() {
     let cases = [
         (Vec::new(), "", "Take at least one channel."),
         (
-            named(&[("digital_3_0", "SWCLK"), ("digital_3_1", " ")]),
+            named(&[("digital_3_0", "digital_3_1"), ("digital_3_1", " ")]),
             "",
-            "Give digital_3_1 a name.",
+            "Two channels are named digital_3_1: each needs its own name.",
         ),
         (
             named(&[("digital_3_0", "SWD"), ("digital_3_1", "SWD")]),

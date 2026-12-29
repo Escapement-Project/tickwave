@@ -12,7 +12,7 @@ use escapement_tickwave_egui::icons::{self, Mark, ROOM};
 use escapement_tickwave_egui::sheet::{Entry, Sheet, Stands, group};
 
 use super::save::AGENTS_TOO;
-use super::{Dropped, lane, titled};
+use super::{Dropped, lane};
 use crate::annotation_edit::Elsewhere;
 use crate::capture::sending::{Along, Linked};
 use crate::capture::{Capture, Offer, UNREAD};
@@ -57,7 +57,7 @@ impl Sending {
         (capture, asked): (&mut Capture, Option<&'static str>),
         pressed: &mut Vec<Command>,
     ) {
-        let sheet = Sheet::new(Dropped::Send.id(), by, titled(lane::SEND));
+        let sheet = Sheet::new(Dropped::Send.id(), by, look::titled(lane::SEND));
         let sheet = sheet.stands(by.rect, Stands::Under).wide(WIDE);
         sheet.show(ctx, p, open, |ui| {
             // What the file takes along needs them read.

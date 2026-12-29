@@ -24,6 +24,10 @@
 //! start, after lost input or after Test-Logic-Reset, which loads IDCODE or BYPASS.
 
 use crate::cjtag;
+use crate::packed::Packed;
+use crate::tap::{
+    ALL, IDLE, RESET, SHIFT_DR, SHIFT_IR, STATES, UPDATE_DR, UPDATE_IR, single, step,
+};
 use escapement_tickwave_decode::{
     Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType, Factory,
     FieldId, FieldType, Got, Id, InputDecl, InputId, KindDecl, KindId, Label, MAX_BITS, Mode, Need,
@@ -83,51 +87,6 @@ pub const NEEDS_TDO: Need = Need(0);
 pub const GAP_CUT: Cause = Cause(0);
 pub const ENDS_MID_SCAN: Cause = Cause(1);
 pub const RESET_CUT: Cause = Cause(2);
-
-pub const STATES: [&str; 16] = [
-    "Test-Logic-Reset",
-    "Run-Test/Idle",
-    "Select-DR",
-    "Capture-DR",
-    "Shift-DR",
-    "Exit1-DR",
-    "Pause-DR",
-    "Exit2-DR",
-    "Update-DR",
-    "Select-IR",
-    "Capture-IR",
-    "Shift-IR",
-    "Exit1-IR",
-    "Pause-IR",
-    "Exit2-IR",
-    "Update-IR",
-];
-/// The next state for TMS low and high.
-const NEXT: [[u8; 2]; 16] = [
-    [1, 0],
-    [1, 2],
-    [3, 9],
-    [4, 5],
-    [4, 5],
-    [6, 8],
-    [6, 7],
-    [4, 8],
-    [1, 2],
-    [10, 0],
-    [11, 12],
-    [11, 12],
-    [13, 15],
-    [13, 14],
-    [11, 15],
-    [1, 2],
-];
-const RESET: u8 = 0;
-const IDLE: u8 = 1;
-const SHIFT_DR: u8 = 4;
-const UPDATE_DR: u8 = 8;
-const SHIFT_IR: u8 = 11;
-const UPDATE_IR: u8 = 15;
-const ALL: u16 = 0xFFFF;
 
 pub fn schema() -> Schema {
     let state = || FieldType::Name(STATES.map(name).to_vec());
@@ -330,44 +289,6 @@ fn definition() -> Definition {
                 )
                 .entries("TAP"),
         ])
-}
-
-/// The states possible after one TCK rise with `tms`, from a set of possible states.
-pub fn step(set: u16, tms: bool) -> u16 {
-    NEXT.iter()
-        .enumerate()
-        .filter(|(s, _)| set & (1 << s) != 0)
-        .fold(0, |n, (_, next)| n | 1 << next[usize::from(tms)])
-}
-
-pub(crate) fn single(set: u16) -> Option<u8> {
-    (set.count_ones() == 1).then(|| set.trailing_zeros() as u8)
-}
-
-/// Bits packed as a field holds them, the first `MAX_BITS` of those given.
-pub(crate) struct Packed {
-    bytes: [u8; Self::BYTES],
-    n: u32,
-}
-
-impl Packed {
-    const BYTES: usize = MAX_BITS as usize / 8;
-
-    pub fn of(bits: impl IntoIterator<Item = bool>) -> Self {
-        let mut to = Self {
-            bytes: [0; Self::BYTES],
-            n: 0,
-        };
-        for bit in bits.into_iter().take(MAX_BITS as usize) {
-            to.bytes[to.n as usize / 8] |= u8::from(bit) << (to.n % 8);
-            to.n += 1;
-        }
-        to
-    }
-
-    pub fn val(&self) -> Val<'_> {
-        Val::Bits(&self.bytes, self.n)
-    }
 }
 
 /// A line's level, and the tick it was read at.

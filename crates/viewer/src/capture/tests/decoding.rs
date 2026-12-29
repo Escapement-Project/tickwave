@@ -315,7 +315,7 @@ fn a_decoder_change_during_another_goes_in_after_it() {
     capture.write_in_field(HERE, "Mine");
     capture.press("Add the note");
     // Off the end of the rows, where a decoder is added.
-    capture.panel.shelf = Some(200.0);
+    capture.tall = Some(200.0);
     capture.add_swd();
     capture.until("the decoders queued", |c| {
         c.annotating.editing.document().unwrap().queued()

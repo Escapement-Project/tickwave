@@ -746,17 +746,18 @@ alignment takes any tick. Without steps, as for a capture, a move takes any tick
 
 A grip at the left of each row's name moves its channel. A drag sideways moves it in time, an edge
 of it landing on another row's edge shown within 6 points unless Alt is held, and a drag up or down
-over another row moves its row there. A bar at each end of the kept span trims it: a drag moves that
-end, landing on the channel's own edge shown within 6 points, else on the nearest whole tick. An
-edge is shown where the answer held reads the channel's columns from its edges, so a window too
-crowded for that snaps to none. With a grip's focus, ← and → move the channel about a point's worth,
-ten with Shift, and ↑ and ↓ move its row; with a bar's, ← and → move its end, and Home a start bar
-and End an end bar back to the data's own. A grip washes under the pointer and draws its own ring in
-ink with the keys' focus, and a bar shows at full ink while it is pointed at, dragged or focused.
-While it's dragged or focused, a bar says beside it what the channel keeps, as "1.200 ms to 3.400 ms".
-AccessKit reads a grip as a group named for what it moves and where that lies now, and a bar as a
-slider at its end's time. A derived channel's row, an overlaid row and the row of a channel this
-version can't read have neither.
+over another row moves its row there. While it moves its channel, it says beside the pointer by how
+much. A bar at each end of the kept span trims it: a drag moves that end, landing on the channel's
+own edge shown within 6 points, else on the nearest whole tick. An edge is shown where the answer
+held reads the channel's columns from its edges, so a window too crowded for that snaps to none.
+With a grip's focus, ← and → move the channel about a point's worth, ten with Shift, and ↑ and ↓
+move its row; with a bar's, ← and → move its end, and Home a start bar and End an end bar back to
+the data's own. A grip washes under the pointer and draws its own ring in ink with the keys' focus,
+and a bar shows at full ink while it is pointed at, dragged or focused. While it's dragged or
+focused, a bar says beside it what the channel keeps, as "1.200 ms to 3.400 ms". AccessKit reads a
+grip as a group named for what it moves and where that lies now, and a bar as a slider at its end's
+time. A derived channel's row, an overlaid row and the row of a channel this version can't read have
+neither.
 
 The graph changes the host's `ShapeState` itself and says what a frame changed in
 `Shown::shape_change`: `ShapeChange::Moved`, `Trimmed`, `TrimmedAll`, `Reordered` or `Aligned`, one a frame. A
@@ -776,6 +777,25 @@ order, and reports `ShapeChange::Aligned`. `ShapeState::moves` gives every chann
 whole move, its own and its group's alignment, and `clear` puts every channel back where the
 recording has it, keeping the groups.
 
+`Graph::taking` makes the rows the table of what a host takes of a recording that isn't saved yet, as
+the native viewer's Convert does. The channels in `Taking::channels` are the ones taken, and the rows
+of the others are drawn pale. The graph leaves the names' column to the host: `Shown::rooms` has
+where each channel's name was, with room for the host's fields, each group's whole band, and the
+room over the names, where a box can take all of them. A row says `Taking::says` of its channel, and
+in its place what the channel reads while the pointer is on the plot. A row has bars at its ends
+only where `Taking::cut` names its channel. The part of a group's band beside the plot is its grip,
+and `HeadRoom::grip` is that grip's id: a field of yours that lies there takes a click and leaves
+the drag to the band. A group none of whose channels the graph shows keeps its band.
+
+With `Graph::overview` too, the strip has a bar at each end of all that the channels taken keep, with
+its time in a field beside it, and what goes is hatched. Dragged in, an end cuts every channel there,
+and those not taken with them; dragged out, it takes along the channels that stood at it, and one cut
+shorter stays. It lands on an edge within 6 points unless Alt is held. With its focus, ← and → move
+it, ten times as far with Shift, Home puts the start back at the start and End the end at the end, and
+Escape takes back the last trim, a run of keys as one. A time typed goes there too, a number alone in
+the unit shown. Where both times have no room, the one of the end in use shows. Each says
+`ShapeChange::TrimmedAll`.
+
 A frame whose moves differ from those the graph last gave its viewer gives them, and the viewer
 reads its recording moved (`Recording::moved`) from its next query on; while a drag holds a grip or
 a bar, once it lets go. Until that answer lands, each row draws the answer held, moved by its
@@ -792,8 +812,8 @@ view shows a name as it is typed. Where two channels would show under one name, 
 name them by their own. What names a channel to the recording keeps its own name: the lane of
 notes takes the annotations on it, a row draws the paints on it, and a decoder reads it.
 
-The grips' words, what AccessKit reads of a grip and what a group's grip says beside the pointer,
-are held to `testdata/view/shape.json`, which the web's shaping editor reads too.
+The grips' words, what AccessKit reads of a grip and what one says beside the pointer, are held to
+`shape.json` and `capture-rows.json` in `testdata/view`, which the web's shaping editor reads too.
 
 ## The palette
 
@@ -891,7 +911,8 @@ own decoder has decoded past them, the wire's first, and a lane stacked on it ke
 until then. A window the pass hasn't reached yet is decoded from its own start, and draws pale with
 dashed outlines until the pass gets there, its analysis's paint on the wire too: each `DecodedPaint`
 says whether its window is provisional. Checkpoints take at most 64 MiB, unless `DecodeOptions` says
-otherwise.
+otherwise. After a change of the analyses, each lane draws what it drew before until it has decoded
+the window, or for 250 ms (`DecodeOptions::keeps_drawn`).
 
 On a row of more than one lane, an item keeps its lane from frame to frame while it stays in the
 window, and one coming into view takes the first lane free. Where the window turns from provisional
@@ -1138,8 +1159,9 @@ for the one it's for.
 `sheet` drops a sheet down from a control of yours, over the graph: a `Sheet` with a title and what you
 lay out in it, and `Entry`s in a `group` under a line for what can be done, each with its drawing from
 `icons`, its key, and why it can't be pressed where it can't. The control shuts it again, as do its
-cross, Escape, and a press or the focus going elsewhere, unless it `lasts`. Show it before the graph in
-the frame, or the graph takes the Escape.
+cross, Escape, and a press or the focus going elsewhere, unless it `lasts` or that lies in what it
+`keeps`, as the graph's plot for a sheet on one of its rows. Show it before the graph in the frame, or
+the graph takes the Escape.
 
 The filtered list is yours to use behind a button of your own, from `pick`: `pick::pick` draws
 the button a `Pick` describes and, while it is open, the field and the `Choice`s that match what is

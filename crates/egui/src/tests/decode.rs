@@ -3,6 +3,7 @@
 //! graph, on tickwave's own SWD capture.
 
 mod card;
+mod changed;
 mod expected;
 mod find;
 mod hosted;

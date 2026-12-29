@@ -50,6 +50,8 @@ pub(crate) const SMALLER: f32 = 1.5;
 const HANDLE_CLEAR: f32 = 4.0;
 /// The opacity of the surface over the part of a channel a trim leaves out, as the web view's.
 const FADE: f32 = 0.7;
+/// The same of a row whose channel isn't taken.
+const PALE: f32 = 0.6;
 /// A pulse's span marks: how far inside the lane's levels, as the web's sit, and their heads'
 /// length.
 const MARK_OFF: f32 = 3.0;
@@ -371,6 +373,8 @@ pub(crate) struct Frame<'a> {
     pub shifts: &'a Shifts,
     /// Each channel's kept span on the axis: its row fades outside it.
     pub fades: &'a [(usize, Range<i64>)],
+    /// The channels whose rows are drawn pale (`Graph::taking`).
+    pub pale: &'a [usize],
     /// The names the rows show channels under (`Graph::names`).
     pub names: &'a [(usize, &'a str)],
     /// The channels the sidecar has been seen to paint, whose names have the key under them where
@@ -435,12 +439,17 @@ fn lost_bands(
         .collect()
 }
 
-/// The parts of `rect` outside channel `c`'s kept span, faded under the surface.
+/// The parts of `rect` outside channel `c`'s kept span, or all of it where the channel isn't taken,
+/// faded under the surface.
 fn fade(ui: &Ui, f: &Frame, c: usize, rect: Rect) {
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    if f.pale.contains(&c) {
+        painter.rect_filled(rect, 0.0, f.palette.surface.gamma_multiply(PALE));
+        return;
+    }
     let Some((_, kept)) = f.fades.iter().find(|k| k.0 == c) else {
         return;
     };
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     let veil = f.palette.surface.gamma_multiply(FADE);
     let (a, b) = (f.view.x(kept.start as f64), f.view.x(kept.end as f64));
     for (x0, x1) in [

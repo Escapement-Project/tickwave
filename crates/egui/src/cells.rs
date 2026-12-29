@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align2, AsIdSalt, Color32, FontId, Galley, Painter, Pos2, Rangef, Rect, Sense, Stroke, Ui,
-    pos2, vec2,
+    Align2, AsIdSalt, Color32, FontId, Galley, Painter, Pos2, Rangef, Rect, Sense, Stroke,
+    TextStyle, Ui, pos2, vec2,
 };
 
 use crate::column::{Column, Moment, Placed};
@@ -21,6 +21,12 @@ const NAME_AFTER: f32 = 45.0;
 /// Between a cell's words, and at the column's right.
 const GAP: f32 = 8.0;
 const PAD: f32 = 10.0;
+/// The height that a host's field takes at a row (`Graph::taking`), and from the row's left, where
+/// its room starts, right of the grip.
+pub(crate) const FIELD: f32 = 28.0;
+pub(crate) const ROOM_AT: f32 = 16.0;
+/// How large what a row says beside them is.
+const SAID: f32 = 11.5;
 /// In a key, a role's line, and how far roles are apart.
 const SWATCH: f32 = 12.0;
 const ROLES_APART: f32 = 8.0;
@@ -118,13 +124,82 @@ pub(crate) fn reads_to(gutter: Rangef) -> f32 {
     gutter.max - PAD
 }
 
-/// The cells of the graph's own rows, each with what its channels read at `moment`; and where the
-/// line of each row's name is down, by its place.
+/// What a channel's row says of it, quietly, in the place of what the channel reads: an analog one
+/// over the host's fields, a digital one at the right of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowSays {
+    pub channel: usize,
+    pub words: String,
+    /// More of it, where the pointer rests on the words.
+    pub more: String,
+    /// In ink and in the figures' font: what the reader has made of the channel, not what it holds.
+    pub made: bool,
+}
+
+/// What a row whose fields are the host's says and reads: `reading` a line each, else `says`. `y`
+/// is the middle of its fields, `right` where its words end, and `analog` whether they lie over
+/// and under those.
+struct Given<'g> {
+    rect: Rect,
+    y: f32,
+    right: f32,
+    analog: bool,
+    reading: &'g [String],
+    says: Option<&'g RowSays>,
+}
+
+impl Given<'_> {
+    /// How far under the middle of the fields the next line is, each `line` tall.
+    fn under(&self, line: f32) -> f32 {
+        (FIELD + line) / 2.0
+    }
+
+    fn paint(&self, ui: &Ui, p: &Palette, line: f32) {
+        let painter = ui.painter();
+        let past = if self.analog { self.under(line) } else { 0.0 };
+        if !self.reading.is_empty() {
+            let words = match self.analog {
+                true => on_a_line(self.reading),
+                false => self.reading.concat(),
+            };
+            let room = self.right - self.rect.left() - ROOM_AT;
+            let (words, _) = cut(painter, &words, &p.figures, p.ink, room);
+            let at = pos2(
+                self.right - words.size().x,
+                self.y + past - words.size().y / 2.0,
+            );
+            painter.galley(at, words, p.ink);
+            return;
+        }
+        let Some(says) = self.says.filter(|s| !s.words.is_empty()) else {
+            return;
+        };
+        let (family, ink) = match says.made {
+            true => (p.figures.family.clone(), p.ink),
+            false => (TextStyle::Body.resolve(ui.style()).family, p.ink_2),
+        };
+        let font = FontId::new(SAID, family);
+        let words = painter.layout_no_wrap(says.words.clone(), font, ink);
+        let left = match self.analog {
+            true => self.rect.left() + ROOM_AT + 24.0,
+            false => self.right - words.size().x,
+        };
+        let at = pos2(left, self.y - past - words.size().y / 2.0);
+        let over = Rect::from_min_size(at, words.size());
+        painter.galley(at, words, ink);
+        if !says.more.is_empty() {
+            whole_name(ui, over, ("tickwave row says", says.channel), &says.more);
+        }
+    }
+}
+
+/// The cells of the graph's own rows, each with what its channels read at `moment`, their names left
+/// to a host that has `says` for them; and where the line of each row's name is down, by its place.
 pub(crate) fn rows(
     ui: &Ui,
     f: &Frame,
     placed: &Placed,
-    column: &Column,
+    (column, says): (&Column, Option<&[RowSays]>),
     moment: Option<&Moment>,
 ) -> Vec<f32> {
     let (l, p) = (f.layout, f.palette);
@@ -157,6 +232,19 @@ pub(crate) fn rows(
         let y = rect.center().y - key.lines as f32 * line / 2.0;
         lines[place] = y;
         let reading = moment.and_then(|m| probe::said_at(f, channel, m.tick));
+        if let Some(says) = says {
+            let given = Given {
+                rect,
+                y,
+                right,
+                analog: matches!(r, Row::Trace(_)),
+                reading: reading.as_deref().unwrap_or_default(),
+                says: says.iter().find(|s| s.channel == channel),
+            };
+            given.paint(ui, p, line);
+            key.paint(painter, p, pos2(from, y + given.under(line)), line);
+            continue;
+        }
         let cell = Cell {
             rect,
             y,
@@ -324,8 +412,8 @@ fn overlaid(
 
 /// What the corner says: when the readings under it are for, a cross before it where a condition
 /// marks what they are of. How long that lasts goes before any of the time does: a time that lost
-/// its first digits would read as another.
-pub(crate) fn corner(painter: &Painter, p: &Palette, rect: Rect, moment: &Moment) {
+/// its first digits would read as another. Where it starts.
+pub(crate) fn corner(painter: &Painter, p: &Palette, rect: Rect, moment: &Moment) -> f32 {
     let ink = Color32::PLACEHOLDER;
     let lay = |text: &str, font: &FontId, room: f32| {
         let mut job = LayoutJob::simple_singleline(text.to_owned(), font.clone(), ink);
@@ -357,7 +445,9 @@ pub(crate) fn corner(painter: &Painter, p: &Palette, rect: Rect, moment: &Moment
         let stroke = Stroke::new(1.5, p.attention_ink);
         painter.line_segment([at + vec2(-d, -d), at + vec2(d, d)], stroke);
         painter.line_segment([at + vec2(-d, d), at + vec2(d, -d)], stroke);
+        return at.x - d;
     }
+    at.x + BETWEEN
 }
 
 #[cfg(test)]

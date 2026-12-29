@@ -5,6 +5,7 @@
 pub mod about;
 pub mod entries;
 mod lane;
+mod making;
 mod save;
 mod send;
 
@@ -22,7 +23,9 @@ use escapement_tickwave_egui::sheet::{Sheet, Stands};
 
 use crate::asked::Read;
 use crate::capture::Capture;
+use crate::capture_list::Shaping;
 use crate::command::Command;
+use crate::look;
 use crate::preferences;
 use crate::tabs::TabId;
 
@@ -106,8 +109,11 @@ impl Corner {
         // Right of all that stands in it, which stays in sight.
         let stands = at.name.with_max_x(at.name.right() - CLEAR);
         let saving = save::Stands::of(of.capture, of.off.asked);
-        let save_at = stands.with_min_x(stands.right() - save::WIDE);
+        let save_at = stands.with_min_x(stands.right() - saving.wide());
         let eye_at = save_at.left() - GAP - SQUARE;
+        if of.capture.stage.shaping().is_some_and(Shaping::stores) {
+            self.open = Some(Dropped::About);
+        }
         let (name, eye) = over(ui, at.name, "the recording's name", |ui| {
             let named = Named {
                 file: &of.capture.name(),
@@ -115,7 +121,13 @@ impl Corner {
                 open: self.open == Some(Dropped::About),
                 unsaved: saving.changes(),
             };
-            let name = named.show(ui, palette);
+            let name = match making::show(ui, palette, &named, &mut *of.capture) {
+                Some((drops, saves)) => {
+                    pressed.extend(saves.then_some(Command::Save(None)));
+                    drops
+                }
+                None => named.show(ui, palette),
+            };
             let said = of.read.said.as_deref();
             let eye = said.map(|said| (eye(ui, palette, eye_at, said), said));
             let saves = (&mut *of.capture, &saving, of.off.asked);
@@ -141,7 +153,7 @@ impl Corner {
                 self.toggle(Dropped::Read);
             }
             let mut open = self.open == Some(Dropped::Read);
-            let sheet = Sheet::new(Dropped::Read.id(), eye, titled("Read by a program"));
+            let sheet = Sheet::new(Dropped::Read.id(), eye, look::titled("Read by a program"));
             let sheet = sheet.stands(stands, Stands::Beside);
             sheet.show(ui.ctx(), palette, &mut open, |ui| {
                 ui.add(Label::new(*said).wrap());
@@ -228,7 +240,7 @@ impl Corner {
             return;
         };
         let mut open = self.has_settings();
-        let sheet = Sheet::new(Dropped::Settings.id(), &by, titled("Settings"))
+        let sheet = Sheet::new(Dropped::Settings.id(), &by, look::titled("Settings"))
             .stands(at, Stands::Beside)
             .wide(preferences::WIDTH + SIDES)
             .lasts(true)
@@ -268,9 +280,8 @@ fn over<R>(ui: &mut Ui, at: Rect, salt: &str, add: impl FnOnce(&mut Ui) -> R) ->
     add(&mut ui.new_child(inside))
 }
 
-/// What a sheet is called, as the name is set.
-fn titled(words: &str) -> RichText {
-    RichText::new(words).font(FontId::new(15.0, desktop::Role::Instruction.font().family))
+fn name_font() -> FontId {
+    FontId::new(14.0, desktop::Role::Instruction.font().family)
 }
 
 /// The button that is the recording's name.
@@ -284,12 +295,11 @@ struct Named<'a> {
 
 impl Named<'_> {
     /// Its words are the file's name short of its extension, cut to its room.
-    fn show(self, ui: &mut Ui, p: &Palette) -> Response {
+    fn show(&self, ui: &mut Ui, p: &Palette) -> Response {
         let file = self.file;
         let words = file.strip_suffix(".tickwave").unwrap_or(file);
-        let font = FontId::new(14.0, desktop::Role::Instruction.font().family);
         let around = BEFORE + APART + ARROW + AFTER;
-        let text = WidgetText::from(RichText::new(words).font(font)).into_galley(
+        let text = WidgetText::from(RichText::new(words).font(name_font())).into_galley(
             ui,
             Some(TextWrapMode::Truncate),
             self.room - around - AFTER - DOT,
@@ -318,6 +328,11 @@ impl Named<'_> {
             let dot = pos2(rect.right() - AFTER - DOT / 2.0, middle);
             painter.circle_filled(dot, DOT / 2.0, p.attention_fill);
         }
-        r.on_hover_text(format!("{file}: what it is, and what to do with it"))
+        r.on_hover_text(self.says())
+    }
+
+    /// What it drops down.
+    fn says(&self) -> String {
+        format!("{}: what it is, and what to do with it", self.file)
     }
 }

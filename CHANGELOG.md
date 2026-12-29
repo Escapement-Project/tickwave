@@ -78,9 +78,8 @@ The web viewer saves a part of a recording as a recording of its own, as `tickwa
 cursors A and B on its ends and press the scissors between their flags. It has the notes and decoders
 from A to B, even those you haven't saved, and the form says how many notes came along.
 
-What was left out of a capture shows under its rows in the web viewer, and above its list of channels
-in the native one, where it came after them. A capture you add to a merge says what was left out of it
-too.
+What was left out of a capture shows under its rows in both viewers. A capture you add to a merge says
+what was left out of it too.
 
 For Rust hosts, `repair::mend` in `escapement-tickwave-import` finishes a cut-off recording from anything
 that reads and seeks, and leaves writing the copy to you. What `Repaired` and `Recut` said of the
@@ -448,9 +447,9 @@ click was on. `Decode::set_recorded` says which decoders the recording has, wher
 others.
 
 In the native viewer, the capture stands apart from what's round it, and a button looks like one. What
-you can drag has a grip you can see: a row's height, a decoder's place, each end of the stretch shown in
-the overview, and the edge of a panel. The cursors' flags have a strip over the rows, clear of every
-label. Where the rows don't all fit, the time axis stays in sight as they scroll.
+you can drag has a grip you can see: a row's height, a decoder's place, and each end of the stretch
+shown in the overview. The cursors' flags have a strip over the rows, clear of every label. Where the
+rows don't all fit, the time axis stays in sight as they scroll.
 
 For Rust hosts, the graph draws the grips, and `Graph::grips(false)` leaves them out. `Palette` has
 `grip` and `raised`, `Shown::ground` is where the capture is drawn, and the `grip` module draws one on an
@@ -497,10 +496,25 @@ an address. A copy of a recording that you've added nothing to is the same file,
 an empty sidecar put in it.
 
 What you can do with a recording is under its name too, in the native viewer as on the Open page: open
-another, add one, export it, take a picture, open the channels' panel, or change the settings. What you
-can't do now says why. The File, View and Help menus are gone, and with them Alt+F, Alt+V and Alt+H. Every
-other key is as it was. An empty tab has the ways to open something, what you opened last, the settings,
-the keys and About tickwave.
+another, add one, export it, take a picture, or change the settings. What you can't do now says why. The
+File, View and Help menus are gone, and with them Alt+F, Alt+V and Alt+H. Every other key is as it was.
+An empty tab has the ways to open something, what you opened last, the settings, the keys and About
+tickwave.
+
+You set a capture up in its rows in the native viewer too, as on the Open page. Each has a tick to leave
+the channel out, its name and its unit, and says how many edges it has. Press the name a channel has in
+the capture to move it or trim it to a time you type. The strip has a bar at each end that trims the
+whole capture. The recordings of a merge each have a band over their rows, which lines them up when you
+drag it. What the file will be called is a field at the upper left, and the title, the sample rate and
+the encoding are behind the arrow there. The panel beside the plot is gone, with its lists of channels,
+and the plot has its room.
+
+When you change a decoder in the native viewer, its rows, the item on the card and the marks of its errors
+stay on screen until the new ones are there. They were gone for a moment. For Rust hosts, that's
+`DecodeOptions::keeps_drawn`.
+
+For Rust hosts, `Graph::taking` makes the rows such a table, with room for fields of your own. `sheet` has
+`Sheet::keeps`, for one that stays open while what it's about is dragged.
 
 The flags of cursors A and B have their times on them there. Press one and type another time, such as
 "5.2 ms". A cursor that's out of sight leaves its flag at that end, and a press on it brings the cursor
@@ -508,11 +522,11 @@ into view.
 
 In the native viewer too, a drag along the time axis, or with Shift on the plot, sets cursors A and B,
 where it made a selection beside them. What took the selection takes A to B. Beside the flags you can
-measure it, find every pair of edges like its two, save it as a recording, or take A and B away. M and E do
-the first two, and the button "Every pair like this" is gone. In a capture you haven't saved yet, the
-scissors there trim every channel to A to B, and put it back when pressed again, so "Trim to the selection"
-is gone from the list of channels. Move and Select are gone from the toolbar. While you trim one channel,
-the end you drag says what it keeps.
+measure it, find every pair of edges like its two, save it as a recording, or take A and B away. M and E
+do the first two, and the button "Every pair like this" is gone. In a capture you haven't saved yet, the
+scissors there trim every channel to A to B, and put it back when pressed again, so "Trim to the
+selection" is gone. Move and Select are gone from the toolbar. While you trim one channel, the end you
+drag says what it keeps.
 
 In a persistence view too, in both viewers, a drag sets cursors A and B at its two ends. It selected a span
 of its own beside them.
@@ -623,11 +637,8 @@ every row.
 New… over the list of notes writes one, and Alt+↑ and Alt+↓ move one in its file. The list is in order of
 time, where it followed the file. "+ Row" under the rows brings a hidden channel back or adds a decoder.
 
-Two tabs down the right edge open a panel beside the plot: Channels and Recording. They have what was in
-the toolbar's menus and in panels under and beside the plot. Each channel has a ⋯ with the menu of its row.
-The panel's edge drags. The dialogs have room round what they hold, their fields in line, and at night a
-darker window behind them, not a brighter one. In a small window, the buttons of a decoder's settings stay
-in sight.
+The dialogs have room round what they hold, their fields in line, and at night a darker window behind
+them, not a brighter one. In a small window, the buttons of a decoder's settings stay in sight.
 
 For Rust hosts, the `panel` module, `Place` and `DecodedGraph::panel` are gone. `DecodedGraph::shelf` draws
 the foot and the lists, and the `shelf` module's `Shelf` does for a host with notes of its own, or with

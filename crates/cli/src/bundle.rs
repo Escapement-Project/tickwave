@@ -19,10 +19,12 @@ use escapement_tickwave_import::repair::listed;
 use escapement_tickwave_import::sidecar::{lines, take_agents};
 use tracing::{info, warn};
 
+use crate::input::read_footer;
 use crate::output::{copy_then, write_atomically};
-use crate::recording::{footer_of, read_footer};
+use crate::recording::{self, footer_of};
 use crate::sidecar::{
-    SidecarFiles, included, load_sidecar, read_sidecar, reported, resolve_bundled, say_later,
+    SidecarFiles, bundled, included, load_sidecar, read_sidecar, reported, resolve_bundled,
+    say_later,
 };
 use crate::words::{annotations, complain};
 use crate::{Exit, TARGET, record};
@@ -133,12 +135,12 @@ impl Bundled {
                 .filter(|&e| e <= total)
                 .with_context(|| format!("bytes {at} to {at} + {len} past the copy's end"))?;
             match &mut *self {
-                Bundled::Whole(copy, _) => record::fetch(copy)(at, len),
+                Bundled::Whole(copy, _) => recording::fetch(copy)(at, len),
                 Bundled::Append { keep, tail } => {
                     let mut out = Vec::with_capacity(len as usize);
                     if at < *keep {
                         let upto = end.min(*keep);
-                        out.extend(record::fetch(file)(at, (upto - at) as u32)?);
+                        out.extend(recording::fetch(file)(at, (upto - at) as u32)?);
                     }
                     if end > *keep {
                         let from = (at.max(*keep) - *keep) as usize;
@@ -169,13 +171,14 @@ impl Bundled {
 /// What bundling `files` into the recording open as `file`, with footer `head`, changes, at the
 /// converter's level.
 fn bundled_tail(file: &mut fs::File, head: &Footer, files: SidecarFiles) -> Result<Tail> {
-    let footer_record = record::fetch(file)(head.trailer.footer_offset, head.trailer.footer_len)?;
+    let footer_record =
+        recording::fetch(file)(head.trailer.footer_offset, head.trailer.footer_len)?;
     escapement_tickwave_format::bundle::bundled_tail(
         &footer_record,
         head,
         files.into_iter().collect(),
         bundle_level(),
-        record::fetch(file),
+        recording::fetch(file),
     )
 }
 
@@ -220,7 +223,7 @@ fn replaced_ids(
     head: &Footer,
     kept: &Checked,
 ) -> Result<Vec<String>> {
-    let Some((_, files)) = record::bundled(path, file, head)? else {
+    let Some((_, files)) = bundled(path, file, head)? else {
         return Ok(Vec::new());
     };
     let held = resolve_lenient(&files[0].1, &included(&files), &head.header, None);
@@ -320,8 +323,8 @@ fn bundle_check(recording: &Path, sidecar: &Path, agents: bool) -> Result<()> {
     let (_, files, _) = to_bundle(&head, sidecar, (checked, files), agents)?;
     let mut copy = Bundled::of(recording, &mut file, &head, files)?;
     let footer_record =
-        record::fetch(&mut file)(head.trailer.footer_offset, head.trailer.footer_len)?;
-    let ours = auxiliary_free(&footer_record, &head, record::fetch(&mut file))?;
+        recording::fetch(&mut file)(head.trailer.footer_offset, head.trailer.footer_len)?;
+    let ours = auxiliary_free(&footer_record, &head, recording::fetch(&mut file))?;
     let mut copy_file = file.try_clone()?;
     let copy_head = copy.footer(&mut copy_file)?;
     let copy_record = copy.fetch(&mut copy_file)(
@@ -354,7 +357,7 @@ fn bundle_check(recording: &Path, sidecar: &Path, agents: bool) -> Result<()> {
     };
     let at = first_difference(
         &ours,
-        &mut record::fetch(&mut file),
+        &mut recording::fetch(&mut file),
         &theirs,
         &mut copy.fetch(&mut copy_file),
     )?;

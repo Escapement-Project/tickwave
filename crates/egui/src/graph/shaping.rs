@@ -64,12 +64,13 @@ pub(super) enum ShapeDrag {
         was: Option<(i64, i64)>,
     },
     /// A group's grip's: its group, the tick under the pointer where it took hold, the group's
-    /// alignment then, and whether the pointer has been in the plot since: the grip lies past its
-    /// left edge, so a drag left from it isn't held at that edge.
+    /// alignment then, whether it has moved it, and whether the pointer has been in the plot since:
+    /// the grip lies past its left edge, so a drag left from it isn't held at that edge.
     Head {
         group: usize,
         tick: f64,
         align: i64,
+        moved: bool,
         been: bool,
     },
 }
@@ -81,14 +82,28 @@ pub(super) enum End {
 }
 
 /// What a channel keeps, None for all of it.
-type Keep = Option<Range<i64>>;
+pub(super) type Keep = Option<Range<i64>>;
+
+/// Whether a channel holds data of its own, and not another's or some this version can't read.
+pub(super) fn own_kind(kind: &ChannelKind) -> bool {
+    matches!(kind, ChannelKind::Digital | ChannelKind::Analog)
+}
+
+/// What made a trim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum By {
+    /// The bar at an end of a channel's own part.
+    Bar(usize, End),
+    /// An end of all that is kept, which was at this tick before.
+    Kept(End, i64),
+    /// Every channel's, to the stretch from A to B.
+    Stretch,
+}
 
 /// The trim made last. A keep the host has set since, or a move, is past taking back.
 #[derive(Clone, Debug)]
 pub(super) struct LastTrim {
-    /// The channel and the end of the bar that made it; None for every channel's to the stretch
-    /// from A to B.
-    by: Option<(usize, End)>,
+    by: By,
     /// Each channel trimmed, with what it kept before and what it keeps.
     kept: Vec<(usize, Keep, Keep)>,
     /// The shape's moves as it was made.
@@ -96,12 +111,21 @@ pub(super) struct LastTrim {
 }
 
 impl LastTrim {
+    pub(super) fn new(by: By, kept: Vec<(usize, Keep, Keep)>, shape: &ShapeState) -> Self {
+        let moves = shape.moves();
+        Self { by, kept, moves }
+    }
+
     /// As a host hears of it.
     pub(super) fn change(&self) -> ShapeChange {
         match self.by {
-            Some((channel, _)) => ShapeChange::Trimmed { channel },
-            None => ShapeChange::TrimmedAll,
+            By::Bar(channel, _) => ShapeChange::Trimmed { channel },
+            By::Kept(..) | By::Stretch => ShapeChange::TrimmedAll,
         }
+    }
+
+    pub(super) fn to_stretch(&self) -> bool {
+        self.by == By::Stretch
     }
 
     pub(super) fn stands(&self, shape: &ShapeState) -> bool {
@@ -110,7 +134,17 @@ impl LastTrim {
 
     /// What its channel kept before it, where the bar at `end` of channel `c` made it.
     fn before(&self, c: usize, end: End) -> Option<Keep> {
-        (self.by == Some((c, end))).then(|| self.kept.first().and_then(|(_, was, _)| was.clone()))
+        (self.by == By::Bar(c, end)).then(|| self.kept.first().and_then(|(_, was, _)| was.clone()))
+    }
+
+    /// Where `end` of all that is kept was before it, and what each channel kept, where that end made
+    /// it.
+    pub(super) fn before_end(&self, end: End) -> Option<(i64, Vec<(usize, Keep)>)> {
+        let By::Kept(by, edge) = self.by else {
+            return None;
+        };
+        let was = self.kept.iter().map(|(c, was, _)| (*c, was.clone()));
+        (by == end).then(|| (edge, was.collect()))
     }
 }
 
@@ -126,6 +160,22 @@ struct ShapeFrame<'f> {
     origin: Option<Pos2>,
     alt: bool,
     keyboard: bool,
+}
+
+impl<'f> ShapeFrame<'f> {
+    fn of(ui: &Ui, frame: &'f Frame<'f>, view: &'f View, channels: &'f [usize]) -> Self {
+        let keyboard = keyboard::keyboard_last(ui.ctx());
+        ui.input(|i| Self {
+            frame,
+            id: frame.response.id,
+            view,
+            channels,
+            pointer: i.pointer.interact_pos(),
+            origin: i.pointer.press_origin(),
+            alt: i.modifiers.alt,
+            keyboard,
+        })
+    }
 }
 
 /// What the grips and bars made in a frame.
@@ -178,6 +228,8 @@ struct Bar {
 #[derive(Default)]
 pub(super) struct Controls {
     grips: Vec<(Rect, bool, bool)>,
+    /// The groups', each its whole band, with `Graph::taking`.
+    bands: Vec<(Rect, bool, bool)>,
     bars: Vec<(Rect, f32, bool)>,
     says: Option<Says>,
 }
@@ -251,6 +303,13 @@ fn aligned_by(aligned: i64, timebase: Ratio, step: Ratio, snapped: bool) -> Stri
     )
 }
 
+/// What a channel's grip says beside the pointer as it drags, as `aligned_by` says it of a
+/// recording's. testdata/view/capture-rows.json's `moved_by` holds it.
+fn moved_by(moved: i64, timebase: Ratio, step: Ratio, snapped: bool) -> String {
+    let on = if snapped { ", on an edge" } else { "" };
+    format!("Moved by {}{on}", format_interval(moved, timebase, step))
+}
+
 /// A grip over `rect`, named `label`. Drags only, so egui gives the drag at the press, as the web's
 /// grip moves from the first pixel, rather than once the pointer leaves its click distance.
 fn grip_widget(ui: &Ui, rect: Rect, id: Id, label: impl Fn() -> String) -> Response {
@@ -273,6 +332,19 @@ fn end_grip(ui: &Ui, rect: Rect, g: &Response, keyboard: bool) -> (Rect, bool, b
         ui.ctx().set_cursor_icon(CursorIcon::Grab);
     }
     (rect, g.hovered() || g.dragged(), g.has_focus() && keyboard)
+}
+
+/// The id of group `group`'s grip in the graph `graph`.
+pub(super) fn head_id(graph: Id, group: usize) -> Id {
+    graph.with(("head", group))
+}
+
+/// Each group's first head band, from the top: the one its grip goes on.
+pub(super) fn first_heads(layout: &Layout) -> Vec<Head> {
+    (layout.heads.iter().enumerate())
+        .filter(|&(k, h)| !layout.heads[..k].iter().any(|o| o.group == h.group))
+        .map(|(_, h)| h.clone())
+        .collect()
 }
 
 impl Graph<'_> {
@@ -306,8 +378,7 @@ impl Graph<'_> {
             .filter_map(|(nth, (place, r))| {
                 let channel = channels[nth];
                 let kind = &facts.channels.get(channel)?.kind;
-                let shapes = matches!(kind, ChannelKind::Digital | ChannelKind::Analog);
-                shapes.then(|| Shaped {
+                own_kind(kind).then(|| Shaped {
                     place,
                     nth,
                     channel,
@@ -400,12 +471,13 @@ impl Graph<'_> {
         if self.shape.is_none() {
             return Vec::new();
         }
-        let mut bands: Vec<(Id, Rect)> = (Self::first_heads(layout).iter())
-            .map(|h| (id.with(("head", h.group)), Self::head_grip_rect(layout, h)))
+        let mut bands: Vec<(Id, Rect)> = (first_heads(layout).iter())
+            .map(|h| (head_id(id, h.group), self.head_grip_rect(layout, h)))
             .collect();
         for row in self.shaped_rows(layout, facts) {
             let c = row.channel;
             bands.push((id.with(("grip", c)), Self::grip_rect(layout, row.rect)));
+            let drawn = drawn.filter(|_| self.barred(c));
             let bars = drawn.and_then(|v| self.bars(facts, c, row.rect, v));
             for bar in bars.map_or_else(Vec::new, |(_, bars)| bars) {
                 bands.push((id.with(("trim", c, bar.end as u8)), bar.rect));
@@ -433,12 +505,15 @@ impl Graph<'_> {
             .map_or(0, |m| m.1)
     }
 
+    /// How far channel `channel` has moved since the answer `held` holds.
+    pub(super) fn moved_since(&self, held: &Held, channel: usize) -> i64 {
+        (self.whole_move(channel)).saturating_sub(Self::held_offset(held, channel))
+    }
+
     /// Channel `channel`'s edges as drawn, `less` ticks earlier: `held_edges` at the channel's
     /// whole move now, where they were read at another.
-    fn drawn_edges(&self, held: &Held, channel: usize, less: i64) -> Option<Vec<i64>> {
-        let d = (self.whole_move(channel))
-            .saturating_sub(Self::held_offset(held, channel))
-            .saturating_sub(less);
+    pub(super) fn drawn_edges(&self, held: &Held, channel: usize, less: i64) -> Option<Vec<i64>> {
+        let d = self.moved_since(held, channel).saturating_sub(less);
         let edges = Self::held_edges(held, channel)?;
         Some(edges.into_iter().map(|t| t.saturating_add(d)).collect())
     }
@@ -543,35 +618,20 @@ impl Graph<'_> {
         };
         (memory.last_trim).take_if(|t| !t.stands(shape));
         let channels = self.row_channels(f.layout);
-        let (pointer, origin, alt) = ui.input(|i| {
-            (
-                i.pointer.interact_pos(),
-                i.pointer.press_origin(),
-                i.modifiers.alt,
-            )
-        });
-        let f = ShapeFrame {
-            frame: f,
-            id: f.response.id,
-            view,
-            channels: &channels,
-            pointer,
-            origin,
-            alt,
-            keyboard: keyboard::keyboard_last(ui.ctx()),
-        };
+        let f = ShapeFrame::of(ui, f, view, &channels);
         let mut made = Made::default();
         let scissors = super::tools::scissors(f.id);
         let mut left = f.frame.response.lost_focus()
             || ui.memory(|m| m.had_focus_last_frame(scissors) && !m.has_focus(scissors));
-        let mut heads = Self::first_heads(f.frame.layout).into_iter().peekable();
+        let mut heads = first_heads(f.frame.layout).into_iter().peekable();
         for row in self.shaped_rows(f.frame.layout, f.frame.facts) {
             while let Some(head) = heads.next_if(|h| h.place <= row.place) {
                 self.head_grip(ui, &head, &f, memory, &mut made);
             }
             self.row_grip(ui, &row, &f, memory, &mut made);
-            let (span, bars) = self
-                .bars(f.frame.facts, row.channel, row.rect, view)
+            let (span, bars) = (self.barred(row.channel))
+                .then(|| self.bars(f.frame.facts, row.channel, row.rect, view))
+                .flatten()
                 .unwrap_or_default();
             for bar in bars {
                 left |= self.row_bar(ui, row.channel, (&span, &bar), &f, memory, &mut made);
@@ -585,22 +645,7 @@ impl Graph<'_> {
         if made.edits.iter().any(moved) {
             memory.last_trim = None;
         }
-        let mut taken_back = None;
-        if memory.last_trim.is_some()
-            && self.escaped(ui, left)
-            && let Some(t) = memory.last_trim.take()
-        {
-            taken_back = t.by.is_none().then_some(ShapeChange::TrimmedAll);
-            let kept = t.kept.into_iter();
-            made.edits
-                .extend(kept.map(|(c, was, _)| Edit::Keep(c, was)));
-            made.dragging = false;
-        }
-        // A drag that ended, or whose control is gone, holds the moves no longer.
-        if !made.dragging && memory.shape_drag.take().is_some() {
-            memory.holding = false;
-        }
-        let change = taken_back.or_else(|| made.change());
+        let mut change = made.change();
         if let Some(shape) = self.shape.as_deref_mut() {
             for edit in made.edits {
                 match edit {
@@ -610,7 +655,26 @@ impl Graph<'_> {
                 }
             }
         }
+        if memory.last_trim.is_some() && self.escaped(ui, left) {
+            change = self.take_back(memory);
+            made.dragging = false;
+        }
+        // A drag that ended, or whose control is gone, holds the moves no longer.
+        if !made.dragging && memory.shape_drag.take().is_some() {
+            memory.holding = false;
+        }
         (change, made.controls)
+    }
+
+    /// Puts back what the channels trimmed last kept before.
+    pub(super) fn take_back(&mut self, memory: &mut Memory) -> Option<ShapeChange> {
+        let last = memory.last_trim.take()?;
+        let shape = self.shape.as_deref_mut()?;
+        let change = last.change();
+        for (c, was, _) in last.kept {
+            shape.set_keep(c, was);
+        }
+        Some(change)
     }
 
     /// Row `row`'s grip. Its drag sideways moves its channel, an edge of it landing on another
@@ -640,25 +704,7 @@ impl Graph<'_> {
         };
         let g = grip_widget(ui, rect, f.id.with(("grip", c)), label);
         if g.has_focus() {
-            let mut now = offset;
-            for (key, shift) in KEYS.taken(ui.ctx(), keys::GRIP) {
-                let by = key_step(f.view.per, shift, self.own_step(c));
-                match key {
-                    Key::ArrowLeft | Key::ArrowRight => {
-                        let sign = if key == Key::ArrowLeft { -1 } else { 1 };
-                        now = self.landed(c, now.saturating_add(sign * by));
-                        made.edits.push(Edit::Offset(c, now));
-                    }
-                    Key::ArrowUp => {
-                        let to = row.nth.checked_sub(1);
-                        made.reordered = to.and_then(|to| self.reordered(f.channels, row.nth, to));
-                    }
-                    Key::ArrowDown => {
-                        made.reordered = self.reordered(f.channels, row.nth, row.nth + 1);
-                    }
-                    _ => {}
-                }
-            }
+            self.grip_keys(ui, row, f, made);
         }
         if g.drag_started_by(PointerButton::Primary)
             && let Some(o) = f.origin
@@ -680,12 +726,16 @@ impl Graph<'_> {
             && let Some(p) = f.pointer
         {
             made.dragging = true;
-            let to = (then as f64 + f64::from(p.x - from) * f.view.per).round() as i64;
-            let to = match (f.alt, held) {
-                (false, Some(h)) => to.saturating_add(self.snap_move(h, f.channels, c, to, f.view)),
-                _ => to,
+            let free = (then as f64 + f64::from(p.x - from) * f.view.per).round() as i64;
+            let by = match (f.alt, held) {
+                (false, Some(h)) => self.snap_move(h, f.channels, c, free, f.view),
+                _ => 0,
             };
-            let to = self.landed(c, to);
+            let to = self.landed(c, free.saturating_add(by));
+            if to != then {
+                let words = moved_by(to, facts.timebase, Self::step(held, c), by != 0);
+                made.controls.says = Some(Says::by_pointer(p, words));
+            }
             if to != offset {
                 made.edits.push(Edit::Offset(c, to));
             }
@@ -699,6 +749,29 @@ impl Graph<'_> {
             }
         }
         made.controls.grips.push(end_grip(ui, rect, &g, f.keyboard));
+    }
+
+    /// The keys of row `row`'s grip, which has the focus.
+    fn grip_keys(&self, ui: &Ui, row: &Shaped, f: &ShapeFrame<'_>, made: &mut Made) {
+        let (c, mut now) = (row.channel, self.offset(row.channel));
+        for (key, shift) in KEYS.taken(ui.ctx(), keys::GRIP) {
+            let by = key_step(f.view.per, shift, self.own_step(c));
+            match key {
+                Key::ArrowLeft | Key::ArrowRight => {
+                    let sign = if key == Key::ArrowLeft { -1 } else { 1 };
+                    now = self.landed(c, now.saturating_add(sign * by));
+                    made.edits.push(Edit::Offset(c, now));
+                }
+                Key::ArrowUp => {
+                    let to = row.nth.checked_sub(1);
+                    made.reordered = to.and_then(|to| self.reordered(f.channels, row.nth, to));
+                }
+                Key::ArrowDown => {
+                    made.reordered = self.reordered(f.channels, row.nth, row.nth + 1);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Bar `bar` of channel `c`, whose own data spans `span`. Its drag sets its end of the kept
@@ -810,7 +883,7 @@ impl Graph<'_> {
     /// The trim that the bar `by` has just made.
     fn trimmed(&self, by: (usize, End), was: Keep, now: Keep) -> LastTrim {
         LastTrim {
-            by: Some(by),
+            by: By::Bar(by.0, by.1),
             kept: vec![(by.0, was, now)],
             moves: (self.shape.as_deref()).map_or_else(Vec::new, ShapeState::moves),
         }
@@ -848,33 +921,24 @@ impl Graph<'_> {
         stretch: &Range<i64>,
         memory: &mut Memory,
     ) -> bool {
-        let (Some(shape), Some(spans)) = (self.shape.as_deref_mut(), facts.spans.as_ref()) else {
+        if facts.spans.is_none() {
+            return false;
+        }
+        if memory.last_trim.as_ref().is_some_and(LastTrim::to_stretch) {
+            return self.take_back(memory).is_some();
+        }
+        let Some(shape) = self.shape.as_deref_mut() else {
             return false;
         };
-        if let Some(t) = memory.last_trim.take_if(|t| t.by.is_none()) {
-            for (c, was, _) in t.kept {
-                shape.set_keep(c, was);
-            }
-            return true;
-        }
-        let own = |k: &ChannelKind| matches!(k, ChannelKind::Digital | ChannelKind::Analog);
         let mut kept = Vec::new();
-        for (c, span) in spans.iter().enumerate() {
-            let own = facts.channels.get(c).is_some_and(|i| own(&i.kind));
-            let Some(span) = span.clone().filter(|_| own) else {
-                continue;
-            };
+        for (c, span) in Self::own_spans(facts) {
             let d = shape.moved(c);
             let keep = stretch.start.saturating_sub(d)..stretch.end.saturating_sub(d);
-            let keep = held_keep(keep, span);
+            let keep = held_keep(keep, span.clone());
             kept.push((c, shape.keep(c), keep.clone()));
             shape.set_keep(c, keep);
         }
-        memory.last_trim = Some(LastTrim {
-            by: None,
-            kept,
-            moves: shape.moves(),
-        });
+        memory.last_trim = Some(LastTrim::new(By::Stretch, kept, shape));
         true
     }
 
@@ -885,21 +949,17 @@ impl Graph<'_> {
 
     /// Escape this frame, taken: pressed by the host, or by the reader where a control or the plot
     /// `left` the focus for it.
-    fn escaped(&mut self, ui: &Ui, left: bool) -> bool {
+    pub(super) fn escaped(&mut self, ui: &Ui, left: bool) -> bool {
         let host = self.press.take_if(|k| *k == Key::Escape).is_some();
         host || left && KEYS.take(ui.ctx(), keys::DRAG, Key::Escape)
     }
 
-    /// Each group's first head band, from the top: the one its grip goes on.
-    fn first_heads(layout: &Layout) -> Vec<Head> {
-        (layout.heads.iter().enumerate())
-            .filter(|&(k, h)| !layout.heads[..k].iter().any(|o| o.group == h.group))
-            .map(|(_, h)| h.clone())
-            .collect()
-    }
-
-    /// The grip on head band `head`, at the names column's left.
-    fn head_grip_rect(layout: &Layout, head: &Head) -> Rect {
+    /// The grip on head band `head`, at the names column's left, or with `taking` all of it beside the
+    /// plot.
+    fn head_grip_rect(&self, layout: &Layout, head: &Head) -> Rect {
+        if self.taking.is_some() {
+            return head.rect.with_min_x(layout.plot.left());
+        }
         let left = layout.gutter.left();
         Rect::from_min_max(
             pos2(left, head.rect.top()),
@@ -969,7 +1029,6 @@ impl Graph<'_> {
             layout,
             facts,
             held,
-            extent,
             ..
         } = *f.frame;
         let g = head.group;
@@ -977,9 +1036,9 @@ impl Graph<'_> {
         let name = shape.groups().get(g).map_or("", |(name, _)| name.as_str());
         let mine = (f.channels.iter().copied()).filter(|&c| shape.group_of(c) == Some(g));
         let step = Self::coarsest(held, mine);
-        let rect = Self::head_grip_rect(layout, head);
+        let rect = self.head_grip_rect(layout, head);
         let label = || grip_label(name, now, facts.timebase, step, true);
-        let r = grip_widget(ui, rect, f.id.with(("head", g)), label);
+        let r = grip_widget(ui, rect, head_id(f.id, g), label);
         let mut to = None;
         if r.has_focus() {
             for (key, shift) in KEYS.taken(ui.ctx(), keys::HEAD) {
@@ -998,48 +1057,19 @@ impl Graph<'_> {
                 group: g,
                 tick: f.view.tick(o.x),
                 align: now,
+                moved: false,
                 been: false,
             });
             memory.holding = true;
         }
-        if r.dragged_by(PointerButton::Primary)
-            && let Some(ShapeDrag::Head {
-                group,
-                tick,
-                align,
-                been,
-            }) = &mut memory.shape_drag
-            && *group == g
-            && let Some(p) = f.pointer
-        {
-            made.dragging = true;
-            let plot = layout.plot;
-            *been |= p.x > plot.left() + EDGE;
-            let edge = match p.x {
-                _ if !*been => 0.0,
-                x if x <= plot.left() + EDGE => -1.0,
-                x if x >= plot.right() - EDGE => 1.0,
-                _ => 0.0,
-            };
-            let free = (*align as f64 + f.view.tick(p.x) - *tick).round() as i64;
-            let landed = match (f.alt, held) {
-                (false, Some(h)) => {
-                    free.saturating_add(self.snap_group(h, f.channels, g, free, SNAP, f.view))
-                }
-                _ => free,
-            };
-            to = Some(landed);
-            let words = aligned_by(landed, facts.timebase, step, landed != free);
-            made.controls.says = Some(Says::by_pointer(p, words));
-            if edge != 0.0 {
-                let dt = ui.input(|i| i.unstable_dt).min(EDGE_FRAME);
-                self.pan(f.view, -edge * plot.width() * dt, extent, memory);
-                ui.ctx().request_repaint();
-            }
+        if r.dragged_by(PointerButton::Primary) {
+            to = self.head_drag(ui, (g, step), f, memory, made).or(to);
         }
         // Let go short of an edge: within the wider reach, it lands on it.
+        let moved = matches!(memory.shape_drag,
+            Some(ShapeDrag::Head { group, moved: true, .. }) if group == g);
         if r.drag_stopped()
-            && matches!(memory.shape_drag, Some(ShapeDrag::Head { group, .. }) if group == g)
+            && moved
             && !f.alt
             && let Some(h) = held
         {
@@ -1050,13 +1080,76 @@ impl Graph<'_> {
         if let Some(to) = to.filter(|&t| t != now) {
             made.edits.push(Edit::Align(g, to));
         }
-        made.controls.grips.push(end_grip(ui, rect, &r, f.keyboard));
+        let drawn = end_grip(ui, rect, &r, f.keyboard);
+        match self.taking {
+            Some(_) => made.controls.bands.push(drawn),
+            None => made.controls.grips.push(drawn),
+        }
+    }
+
+    /// Group `g`'s alignment as the pointer has its grip, whose words read by `step`, snapped unless
+    /// Alt is held and said beside the pointer; held at the plot's edge, it scrolls the window.
+    fn head_drag(
+        &mut self,
+        ui: &Ui,
+        (g, step): (usize, Ratio),
+        f: &ShapeFrame<'_>,
+        memory: &mut Memory,
+        made: &mut Made,
+    ) -> Option<i64> {
+        let Frame {
+            layout,
+            facts,
+            held,
+            extent,
+            ..
+        } = *f.frame;
+        let p = f.pointer?;
+        let Some(ShapeDrag::Head {
+            group,
+            tick,
+            align,
+            moved,
+            been,
+        }) = &mut memory.shape_drag
+        else {
+            return None;
+        };
+        if *group != g {
+            return None;
+        }
+        made.dragging = true;
+        let plot = layout.plot;
+        *been |= p.x > plot.left() + EDGE;
+        let edge = match p.x {
+            _ if !*been => 0.0,
+            x if x <= plot.left() + EDGE => -1.0,
+            x if x >= plot.right() - EDGE => 1.0,
+            _ => 0.0,
+        };
+        let free = (*align as f64 + f.view.tick(p.x) - *tick).round() as i64;
+        let landed = match (f.alt, held) {
+            (false, Some(h)) => {
+                free.saturating_add(self.snap_group(h, f.channels, g, free, SNAP, f.view))
+            }
+            _ => free,
+        };
+        *moved |= landed != *align;
+        let words = aligned_by(landed, facts.timebase, step, landed != free);
+        made.controls.says = Some(Says::by_pointer(p, words));
+        if edge != 0.0 {
+            let dt = ui.input(|i| i.unstable_dt).min(EDGE_FRAME);
+            self.pan(f.view, -edge * plot.width() * dt, extent, memory);
+            ui.ctx().request_repaint();
+        }
+        Some(landed)
     }
 
     /// Each head band's group name, at the labels' size in ink right of the grips' column, over a
-    /// hairline that runs from past it to the plot's right edge, as the web view's `#drawHeads`.
+    /// hairline that runs from past it to the plot's right edge, as the web view's `#drawHeads`. With
+    /// `taking`, the host says it.
     pub(super) fn paint_heads(&self, ui: &Ui, layout: &Layout) {
-        let Some(shape) = self.shape.as_deref() else {
+        let Some(shape) = self.shape.as_deref().filter(|_| self.taking.is_none()) else {
             return;
         };
         let p = self.palette;
@@ -1085,6 +1178,7 @@ impl Graph<'_> {
         let p = self.palette;
         let clip = layout.rect.intersect(ui.clip_rect());
         let painter = ui.painter().with_clip_rect(clip);
+        self.paint_bands(ui, layout, &controls.bands);
         for &(rect, hot, ring) in controls.grips.iter().filter(|_| self.grips) {
             if hot {
                 painter.rect_filled(rect, 4.0, p.wash);
@@ -1141,39 +1235,43 @@ mod tests {
         Ratio::new(n(0), n(1)).unwrap()
     }
 
-    /// The grips' words as testdata/view/shape.json has them, which the web's shaping editor is
-    /// held to too: its `grip_label` and `aligned_by` rows. The view core's tests read the rest.
+    /// The groups of rows of testdata/view's `file`.
+    fn table(file: &str) -> Vec<Value> {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/view/");
+        let table = std::fs::read_to_string(format!("{path}{file}")).unwrap();
+        let table: Value = serde_json::from_str(&table).unwrap();
+        table["tests"].as_array().unwrap().clone()
+    }
+
+    /// The grips' words as shape.json's `grip_label` and `aligned_by` rows have them, and
+    /// capture-rows.json's `moved_by`, which the web's shaping editor is held to too.
     #[test]
-    fn a_grip_says_what_the_shared_table_says() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../testdata/view/shape.json"
-        );
-        let table: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    fn a_grip_says_what_the_shared_tables_say() {
         let (mut failures, mut rows) = (Vec::new(), 0);
-        for group in table["tests"].as_array().unwrap() {
+        for group in table("shape.json")
+            .iter()
+            .chain(&table("capture-rows.json"))
+        {
             let name = group["name"].as_str().unwrap();
             for (i, row) in group["rows"].as_array().unwrap().iter().enumerate() {
                 let a = &row["args"];
                 let f = row["fn"].as_str().unwrap();
-                if !["grip_label", "aligned_by"].contains(&f) {
+                if !["grip_label", "aligned_by", "moved_by"].contains(&f) {
                     continue;
                 }
                 let (timebase, step) = (ratio(&a["timebase"]), ratio(&a["step"]));
+                let ticks = |v: &Value| v.as_i64().unwrap();
+                let on = |a: &Value| a["snapped"].as_bool().unwrap();
                 let got = match f {
                     "grip_label" => grip_label(
                         a["name"].as_str().unwrap(),
-                        a["moved"].as_i64().unwrap(),
+                        ticks(&a["moved"]),
                         timebase,
                         step,
                         a["group"].as_bool().unwrap(),
                     ),
-                    _ => aligned_by(
-                        a["aligned"].as_i64().unwrap(),
-                        timebase,
-                        step,
-                        a["snapped"].as_bool().unwrap(),
-                    ),
+                    "aligned_by" => aligned_by(ticks(&a["aligned"]), timebase, step, on(a)),
+                    _ => moved_by(ticks(&a["moved"]), timebase, step, on(a)),
                 };
                 rows += 1;
                 if got != row["expect"] {
@@ -1181,7 +1279,7 @@ mod tests {
                 }
             }
         }
-        assert!(rows >= 10, "{rows} rows");
+        assert!(rows >= 12, "{rows} rows");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

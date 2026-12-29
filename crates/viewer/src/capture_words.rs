@@ -7,11 +7,12 @@ use std::ops::Range;
 
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::readouts::{
-    TIME_UNITS, format_bytes, format_count, format_interval, format_scaled, format_source_interval,
-    round_at, tick_place, unit_for,
+    TIME_UNITS, format_bytes, format_count, format_scaled, format_source_interval, round_at,
+    tick_place, unit_for,
 };
 use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_import::convert::Pass;
+pub use escapement_tickwave_present::taking::{exact_time, time_of};
 
 use crate::files::Kind;
 
@@ -237,31 +238,6 @@ fn within(scaled: i128, p: i32, whole: i64, timebase: Ratio) -> Option<bool> {
         ),
     };
     Some(text.checked_sub(tick)?.checked_abs()?.checked_mul(100)? <= bound)
-}
-
-/// A move or a kept span's end as a Time field writes it: a time that reads back as the same tick,
-/// or ticks.
-pub fn time_of(ticks: i64, timebase: Ratio) -> String {
-    let sign = if ticks < 0 { "-" } else { "" };
-    let Ok(whole) = i64::try_from(ticks.unsigned_abs()) else {
-        return ticks.to_string();
-    };
-    match exact_time(whole, timebase) {
-        Some(text) => format!("{sign}{text}"),
-        None => format!("{sign}{whole}"),
-    }
-}
-
-/// `tick` as a time with its unit, where that reads back as the same tick.
-pub fn exact_time(tick: i64, timebase: Ratio) -> Option<String> {
-    let text = typed_time(tick, timebase);
-    let back = parse_time(&text).and_then(|spec| to_ticks(&spec, timebase));
-    (back == Some(tick)).then_some(text)
-}
-
-/// `tick` as a time with its unit, in characters a field takes: its no-break space a space.
-pub fn typed_time(tick: i64, timebase: Ratio) -> String {
-    format_interval(tick, timebase, Ratio::ONE).replace('\u{a0}', " ")
 }
 
 /// A Time field that reads as no time, by its channel's name in the capture.

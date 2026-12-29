@@ -159,7 +159,12 @@ impl Shows<'_> {
 /// `all`.
 pub(super) fn listed(of: &Of<'_>, shows: &Shows<'_>, (open, all): (&[String], bool)) -> Listed {
     let r = of.r;
-    let stack = r.stack_order();
+    // One taken out goes at once, while the rest wait to be bound without it.
+    let stays = |&k: &usize| {
+        let id = r.host.name(r.lanes[k].id);
+        of.recipe.analyses.iter().any(|a| a.id == id)
+    };
+    let stack: Vec<usize> = r.stack_order().into_iter().filter(stays).collect();
     let mut analyses = of.analyses(&stack);
     let channels = shows.channels(&analyses);
     for w in analyses.iter_mut().flat_map(|a| &mut a.wires) {

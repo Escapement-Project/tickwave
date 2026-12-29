@@ -768,9 +768,9 @@ fn what_is_under_a_right_click_is_laid_over_the_others() {
 }
 
 /// A note with a kind has the entry in its menu where there are several of that kind, and a channel
-/// in its menu in the panel, as every rise of it.
+/// in its row's menu, as every rise of it.
 #[test]
-fn a_kind_of_note_and_a_channel_of_the_panel_are_laid_over_the_others() {
+fn a_kind_of_note_and_a_channel_are_laid_over_the_others() {
     let dir = tempfile::tempdir().unwrap();
     let note = |id: &str, kind: &str, at: i64| {
         format!("\n[[annotation]]\nid = \"{id}\"\nkind = \"{kind}\"\nstart = {at}\n")
@@ -791,9 +791,10 @@ fn a_kind_of_note_and_a_channel_of_the_panel_are_laid_over_the_others() {
     let every_dip = Some("Lay every “dip” note over the others".to_owned());
     assert_eq!(of_note(&mut scene, "a"), every_dip);
     assert_eq!(of_note(&mut scene, "c"), None, "there is one of it");
-    scene.channels_open = true;
-    scene.quiet();
-    let menu = scene.menu(|s| s.press("More for EN"));
+    let row = (scene.channels.iter())
+        .position(|c| c.name == "EN")
+        .unwrap();
+    let menu = scene.menu(|s| s.right_click.ask_row(egui::pos2(300.0, 300.0), row));
     assert_eq!(
         lays(&menu).as_deref(),
         Some("Lay every rise of EN over the others")

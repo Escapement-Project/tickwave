@@ -90,15 +90,14 @@ channels = ["DIO0", "I", "range"]
     );
 }
 
-/// Channels this version can't read are lanes, shown with the rest, and the panel of
-/// channels lists them apart.
+/// Channels this version can't read are lanes, shown with the rest.
 #[test]
-fn unavailable_channels_are_lanes_the_channels_panel_lists() {
+fn unavailable_channels_are_lanes() {
     let recording = PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../web/fixtures/unavailable.tickwave"
     ));
-    let mut capture = Scene::open(recording, None, egui::vec2(1000.0, 700.0));
+    let capture = Scene::open(recording, None, egui::vec2(1000.0, 700.0));
     let names = |capture: &Capture, of: &[usize]| -> Vec<String> {
         of.iter()
             .map(|&c| capture.channels[c].name.clone())
@@ -108,32 +107,12 @@ fn unavailable_channels_are_lanes_the_channels_panel_lists() {
         names(&capture, &capture.rows.lanes),
         ["V", "D", "E", "P", "Q"]
     );
-    capture.in_sheet("Channels");
-    let nodes = capture.whole(vec![]);
-    let top = |label: &str| {
-        (nodes.iter())
-            .find(|(l, _)| l == label)
-            .map(|(_, r)| r.top())
-            .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
-    };
-    let from_top = [
-        "Digital lanes",
-        "D",
-        "Unavailable to this version",
-        "V",
-        "E",
-        "P",
-        "Q",
-    ];
-    let tops: Vec<f32> = from_top.iter().map(|l| top(l)).collect();
-    assert!(tops.is_sorted(), "{from_top:?} at {tops:?}");
 }
 
-/// The Channels menu lists a stored view's traces in its order, then those it hides by index,
-/// and its lanes the same way: energy viewed as P, DIO0, I and under_range, hiding V and
-/// range.
+/// The rows are in a stored view's order, and `+ Row` lists what it hides by index: energy viewed as P,
+/// DIO0, I and under_range, hiding V and range.
 #[test]
-fn the_channels_menu_lists_a_stored_views_order_then_the_channels_it_hides() {
+fn the_rows_are_in_a_stored_views_order_and_what_it_hides_is_under_add_row() {
     let dir = tempfile::tempdir().unwrap();
     let sidecar = dir.path().join("view.toml");
     fs::write(
@@ -165,20 +144,9 @@ channels = ["P", "DIO0", "I", "under_range"]
     );
     let nodes = capture.whole(vec![]);
     at(&nodes, "2 channels hidden");
-    capture.in_sheet("Channels");
+    capture.press("+ Row");
     let nodes = capture.whole(vec![]);
-    let from_top = [
-        "Analog and derived traces",
-        "P",
-        "I",
-        "V",
-        "Digital lanes",
-        "DIO0",
-        "under_range",
-        "range",
-    ];
-    let tops: Vec<f32> = from_top.iter().map(|l| at(&nodes, l).top()).collect();
-    assert!(tops.is_sorted(), "{from_top:?} at {tops:?}");
+    assert!(at(&nodes, "V").top() < at(&nodes, "range").top());
 }
 
 /// Beside "+ Row" stands how many channels are hidden; the plot stays where it is as they come and
@@ -242,7 +210,7 @@ fn home_fits_the_capture_unless_a_text_field_has_the_focus() {
             } else {
                 edit.surrender_focus();
             }
-            capture.show(ui, &palette, 0.0);
+            capture.show(ui, &palette, 0.0, true);
             capture.home(ui.ctx());
         })
         .drop_without_applying_deltas();
@@ -302,7 +270,7 @@ channels = ["I", "range", "under_range", "DIO0"]
                 ..Default::default()
             };
             ctx.run_ui(input, |ui| {
-                capture.show(ui, &palette, 0.0);
+                capture.show(ui, &palette, 0.0, true);
                 capture.home(ui.ctx());
                 escapement_tickwave_desktop::focus_ring(ui.ctx());
             })

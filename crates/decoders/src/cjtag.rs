@@ -34,7 +34,7 @@
 
 mod tap7;
 
-use crate::jtag::Packed;
+use crate::packed::Packed;
 use escapement_tickwave_decode::{
     Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType, Factory,
     FieldId, FieldType, Id, KindDecl, KindId, Label, Measure, Notation, Out, PortDecl, Reason,

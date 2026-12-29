@@ -4,9 +4,10 @@ use super::{
     Decode, DecodeOptions, DecodeState, Duration, Graph, Harness, Instant, PathBuf, Recipe,
     ViewState, Viewer, Window, finished, opened, opening, palette, registry,
 };
+use crate::decode::Change;
 use crate::tests::flat;
 use egui::{Color32, Rect, Shape, pos2};
-use escapement_tickwave_decode::{HostOptions, Item};
+use escapement_tickwave_decode::{HostOptions, Item, Setting, Time};
 use escapement_tickwave_present as present;
 use std::ops::Range;
 
@@ -64,7 +65,11 @@ fn bus(name: &str, recipe: &str) -> Harness<'static, Bus> {
                 state: ViewState::default(),
                 decode: Decode::start(
                     &ctx,
-                    DecodeOptions::default(),
+                    // However long the machine is at it.
+                    DecodeOptions {
+                        keeps_drawn: Some(Duration::MAX),
+                        ..DecodeOptions::default()
+                    },
                     registry(),
                     Recipe::parse(recipe).unwrap(),
                     opening(path),
@@ -372,6 +377,72 @@ fn every_error_of_the_capture_is_marked_and_stays_as_it_is_read_again() {
         assert_eq!(marks(&h, 0), found);
         after += usize::from(later.is_none());
         std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// A setting that leaves the errors as they are leaves their marks in every frame while it is made,
+/// and one that has none left takes them off.
+#[test]
+fn the_marks_stay_while_a_setting_changes_that_leaves_the_errors() {
+    let mut h = bus("i2c", I2C);
+    let extent = h.state().viewer.answer().unwrap().extent.clone().unwrap();
+    h.state_mut().state.window = Window::At(0..2_000 * extent.end);
+    h.run_steps(3);
+    searched(&mut h);
+    let found = marks(&h, 0);
+    assert_eq!(found[0].len(), 2);
+    let asked = |h: &mut Harness<'_, Bus>, change| {
+        h.state_mut().decoded.dialog.change = Some(change);
+        h.step();
+    };
+    let held = Setting::Time(Time::us(60));
+    asked(&mut h, Change::Settings(0, vec![("held".into(), held)]));
+    let t = Instant::now();
+    let mut rest = 0;
+    while rest < 20 {
+        assert!(t.elapsed() < Duration::from_secs(20), "decoded again");
+        assert_eq!(marks(&h, 0), found);
+        h.step();
+        let done = finished(&h.state().decode) && !h.state().decode.busy();
+        rest += usize::from(done);
+    }
+    // Every pulse of the clock is a glitch now.
+    let pulse = Setting::Time(Time::ms(1));
+    asked(&mut h, Change::Settings(0, vec![("pulse".into(), pulse)]));
+    searched(&mut h);
+    until(&mut h, "none left", |v| finished(&v.decode));
+    assert_ne!(marks(&h, 0), found);
+}
+
+/// The marks of a decoder that stays go to its new place with it as the one before it is taken off,
+/// and those of that one go with it.
+#[test]
+fn the_marks_go_with_their_decoder() {
+    let swapped = I2C.replace("bus", "swapped");
+    let swapped = swapped.replace(r#"SCL = "SCL", SDA = "SDA""#, r#"SCL = "SDA", SDA = "SCL""#);
+    let mut h = bus("i2c", &[&swapped, I2C].concat());
+    let extent = h.state().viewer.answer().unwrap().extent.clone().unwrap();
+    // The row counts its items over a window that has them apart.
+    h.state_mut().state.window = Window::At(0..2_000 * extent.end);
+    h.run_steps(3);
+    searched(&mut h);
+    let lanes = |h: &Harness<'_, Bus>| h.state().decoded.errors.lanes.clone();
+    let [first, second] = lanes(&h).try_into().expect("two");
+    assert!(!second.is_empty() && first != second, "{first:?}");
+    h.state_mut().decoded.dialog.change = Some(Change::Remove(0));
+    h.step();
+    let t = Instant::now();
+    let mut rest = 0;
+    while rest < 20 {
+        assert!(t.elapsed() < Duration::from_secs(20), "bound again");
+        let bound = !h.state().decode.lock().rebinding;
+        h.step();
+        if bound {
+            assert_eq!(lanes(&h), std::slice::from_ref(&second));
+            assert_eq!(h.state().decoded.errors.all, second);
+            assert_eq!(marks(&h, 0)[0].len(), 2);
+        }
+        rest += usize::from(bound && !h.state().decode.busy());
     }
 }
 

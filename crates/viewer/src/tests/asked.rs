@@ -242,7 +242,7 @@ fn a_capture_not_saved_is_told_by_its_files() {
     let (ctx, mut app) = super::carrying::shaped(&source, &to);
     let (_dir, places) = listening(&ctx, &mut app);
     type_into(&mut app, &ctx, "Name for analog_0", "supply");
-    press(&mut app, &ctx, "Time of analog_0");
+    super::shaping::press_own(&mut app, &ctx, "analog_0");
     type_into(&mut app, &ctx, "Move analog_0 by", "-40 ns");
     type_into(&mut app, &ctx, "Keep analog_0 from", "10 µs");
     edit(&mut app, &ctx, note(0, "here", (100, 200), &[]));

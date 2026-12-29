@@ -15,8 +15,8 @@ use crate::command::Command;
 use crate::row::entry;
 use crate::{keys, lines, look};
 
-/// The width of its place, which is kept whatever stands there.
-pub const WIDE: f32 = 68.0;
+/// The width of its place, which a recording keeps for it whatever stands there.
+const WIDE: f32 = 68.0;
 const TALL: f32 = 28.0;
 const WORDS: f32 = 13.0;
 /// The room at the sides of its word, and right of what became of it.
@@ -53,7 +53,7 @@ impl Stands {
             return capture.saved().map_or(Self::Nothing, Self::Saved);
         }
         let says = match making {
-            Some(shaping) => format!("Save {}", shaping.recording),
+            Some(shaping) => format!("Save {}", shaping.recording()),
             None => {
                 let to = capture.saves_to();
                 format!("Save the notes, the decoders and how it opens {to}")
@@ -63,6 +63,15 @@ impl Stands {
             changes: making.is_none(),
             says,
             off: capture.to_save().err().or(asked),
+        }
+    }
+
+    /// How much of the corner's right end it has: what isn't a recording yet has no other ways to
+    /// save.
+    pub fn wide(&self) -> f32 {
+        match self {
+            Self::Save { changes: false, .. } => WIDE - MORE,
+            _ => WIDE,
         }
     }
 

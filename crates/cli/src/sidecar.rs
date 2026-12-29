@@ -2,6 +2,7 @@
 //! includes, checked against the recording's header.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -17,8 +18,9 @@ pub use escapement_tickwave_import::sidecar::{
 use tracing::warn;
 
 use crate::input::{Data, needs_recording};
+use crate::recording::fetch;
 use crate::words::{complain, there_are};
-use crate::{Exit, NOT_THERE, NOT_TOLD, TARGET, record};
+use crate::{Exit, NOT_THERE, NOT_TOLD, TARGET};
 
 /// The sidecar `given` for the recording at `path`, else the one beside it, which has to be there.
 pub fn given_or_beside(path: &Path, given: Option<PathBuf>) -> Result<PathBuf> {
@@ -57,10 +59,56 @@ pub fn say_later_merged(recording: &Path, bundled: bool, files: &BTreeMap<String
         return;
     };
     let name = match bundled {
-        true => record::bundled_name(recording, hand),
+        true => bundled_name(recording, hand),
         false => recording.with_file_name(hand),
     };
     say_later(&name, &[(hand.to_owned(), files[hand].clone())]);
+}
+
+/// The sidecar bundled in the recording at `path`, whose footer is `footer`, its hand-written file
+/// first, and the name its problems are reported under; None where it bundles none.
+pub fn bundled(
+    path: &Path,
+    file: &mut (impl Read + Seek),
+    footer: &Footer,
+) -> Result<Option<(PathBuf, SidecarFiles)>> {
+    let sidecar = footer.read_sidecar(fetch(file))?;
+    sidecar.map(|s| hand_first(path, s.files)).transpose()
+}
+
+/// `files`, bundled in the recording at `path`, as `bundled` gives them.
+fn hand_first(path: &Path, mut files: BTreeMap<String, String>) -> Result<(PathBuf, SidecarFiles)> {
+    let hand = match annotations::hand_written(files.keys().map(String::as_str)) {
+        Ok(hand) => hand.to_owned(),
+        Err(n) => bail!(
+            "{}: its bundled sidecar holds {n} TOML files, not one",
+            path.display()
+        ),
+    };
+    let name = bundled_name(path, &hand);
+    let first = files.remove_entry(&hand);
+    Ok((name, first.into_iter().chain(files).collect()))
+}
+
+/// The name a sidecar bundled in the recording at `path` goes by, `hand` its hand-written file.
+fn bundled_name(path: &Path, hand: &str) -> PathBuf {
+    PathBuf::from(format!("{} (bundled {hand})", path.display()))
+}
+
+/// `say_later` of the sidecar bundled in the recording at `path`, for a command that reads
+/// of it only what it shows. A generator's lines are read only where its first line names a later
+/// version. A bundle that doesn't read is for what reads it to report.
+pub fn say_later_bundled(path: &Path, file: &mut (impl Read + Seek), footer: &Footer) {
+    let Ok(Some(heads)) = footer.read_bundle(fetch(file)) else {
+        return;
+    };
+    let files = match heads.values().any(|t| annotations::later_generator(t)) {
+        true => bundled(path, file, footer),
+        false => hand_first(path, heads).map(Some),
+    };
+    if let Ok(Some((name, files))) = files {
+        say_later(&name, &files);
+    }
 }
 
 /// Where a note of a sidecar is: from `start` to `end`, or one place where it has no end.
@@ -90,7 +138,7 @@ pub fn notes_of(
 ) -> Result<Option<(PathBuf, annotations::Checked)>> {
     let (name, checked) = match given {
         Some((name, files)) => (name.to_owned(), resolve_files(&footer.header, path, files)),
-        None => match record::bundled(path, file, footer)? {
+        None => match bundled(path, file, footer)? {
             Some((name, files)) => (name, resolve_bundled(&footer.header, &files)),
             None => return Ok(None),
         },

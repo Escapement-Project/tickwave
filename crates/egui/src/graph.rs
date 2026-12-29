@@ -35,12 +35,14 @@ use crate::state::{Kept, ShapeState, ViewState, Window, Y};
 use crate::viewer::{Facts, Held, Landed, Measure, Measured, Request, Viewer, raw_whole};
 
 mod column;
+mod ends;
 mod flags;
 #[cfg(feature = "decode")]
 mod lengths;
 pub(crate) mod overview;
 mod persistence;
 mod shaping;
+mod taking;
 mod tools;
 
 pub(crate) use self::column::HeldRows;
@@ -49,6 +51,7 @@ pub use self::flags::typed_tick;
 #[cfg(feature = "decode")]
 pub(crate) use self::flags::{says_wrong, select_all};
 pub use self::overview::{Corner, Goes, Overview};
+pub use self::taking::{HeadRoom, Rooms, Taking};
 pub use self::tools::{CursorTool, CursorTools};
 
 #[cfg(test)]
@@ -228,6 +231,8 @@ pub struct Graph<'a> {
     overlays: Option<&'a [Overlay]>,
     /// The moves and kept spans the rows draw at (`shaping`).
     shape: Option<&'a mut ShapeState>,
+    /// What a host takes of a recording that isn't saved, by the rows (`taking`).
+    taking: Option<Taking<'a>>,
     /// The names the rows show channels under, by channel (`names`).
     names: &'a [(usize, &'a str)],
     /// The persistence view drawn in place of the rows, by its table's id (`persistence`).
@@ -319,6 +324,7 @@ impl<'a> Graph<'a> {
             note_rules: false,
             overlays: None,
             shape: None,
+            taking: None,
             names: &[],
             persistence: None,
             #[cfg(feature = "decode")]
@@ -909,7 +915,7 @@ pub enum ShapeChange {
     /// Group `group`'s alignment in the host's `ShapeState`.
     Aligned { group: usize },
     /// What every channel keeps: the stretch from A to B, or what it kept before that
-    /// (`Graph::cursor_tools`).
+    /// (`Graph::cursor_tools`), or by an end of all that is kept (`Graph::taking`).
     TrimmedAll,
 }
 
@@ -941,6 +947,8 @@ pub struct Shown {
     pub ground: Rect,
     /// Where a host can draw beside the strip, with `Graph::overview`.
     pub corner: Option<Corner>,
+    /// Where a host stands what it has at the rows, with `Graph::taking`.
+    pub rooms: Option<Rooms>,
     /// The columns the lanes were drawn in, from the answer held; none before one has come. A
     /// track bins its density in them, so a bin lies under the column it counts.
     pub grid: Option<Grid>,
@@ -983,8 +991,8 @@ pub struct Shown {
     /// both moves a row's channel and its row says it reordered it.
     pub shape_change: Option<ShapeChange>,
     /// The trim Escape takes back, on the plot or pressed by the host (`Graph::press`): the last a
-    /// bar made (`ShapeChange::Trimmed`), or that of every channel to the stretch from A to B
-    /// (`ShapeChange::TrimmedAll`), until a channel moves or a cursor does.
+    /// bar made (`ShapeChange::Trimmed`), or that of every channel to the stretch from A to B or by an
+    /// end of all that is kept (`ShapeChange::TrimmedAll`), until a channel moves or a cursor does.
     pub last_trim: Option<ShapeChange>,
     /// Where each channel's row lies down the graph, as `rows` has them, in their order: a trace of
     /// an overlaid row has that one, and a wire folded away under a decoder the decoder's first.
@@ -1065,6 +1073,7 @@ impl Shown {
             picture: Rect::NOTHING,
             ground: Rect::NOTHING,
             corner: None,
+            rooms: None,
             grid: None,
             reading: None,
             cursor_span: None,
@@ -1267,6 +1276,8 @@ struct Memory {
     shape_drag: Option<shaping::ShapeDrag>,
     /// The trim a bar made last, which Escape takes back, until a channel moves or a mark changes.
     last_trim: Option<shaping::LastTrim>,
+    /// The ends of all that is kept, at the strip's (`Graph::taking`).
+    ends: ends::Ends,
     /// The last frame showed a persistence table: a frame without one drops its fold.
     folding: bool,
     /// What `names_column` keeps, and `overview`.
@@ -1527,11 +1538,11 @@ impl<'a> Graph<'a> {
         let plan = self.plan((label_row, figure_row), facts, notes, &keys);
         let gutter = self.gutter_width(ui, facts, &plan);
         // With `shaping`, room for the bars past the plot's end.
-        let bar = self.shape.as_ref().map_or(0.0, |_| shaping::BAR);
+        let bar = self.bars_room();
         let height = self.height_of(ui, &plan);
         let width = ui.available_width().max(gutter + 40.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        let banded = HEAD * plan.heads.len() as f32;
+        let banded = self.band() * plan.heads.len() as f32;
         let down = self.down(rect, ui.clip_rect(), &plan, banded);
         let plot = Rect::from_x_y_ranges(rect.left() + gutter..=rect.right() - bar, down.plot);
         let across = |top: f32, height: f32| {
@@ -1594,12 +1605,17 @@ impl<'a> Graph<'a> {
             under: vec![Rect::NOTHING; self.lanes.len()],
             heads: Vec::new(),
         };
-        for (place, (&r, &h)) in plan.order.iter().zip(heights).enumerate() {
-            if let Some(&(_, group)) = plan.heads.iter().find(|&&(p, _)| p == place) {
-                let rect = across(top, HEAD).with_min_x(left);
+        let band = self.band();
+        let mut heads = plan.heads.iter().peekable();
+        let mut head = |rows: &mut RowRects, top: &mut f32, row: usize| {
+            while let Some(&(place, group)) = heads.next_if(|h| h.0 <= row) {
+                let rect = across(*top, band).with_min_x(left);
                 rows.heads.push(Head { group, place, rect });
-                top += HEAD;
+                *top += band;
             }
+        };
+        for (place, (&r, &h)) in plan.order.iter().zip(heights).enumerate() {
+            head(&mut rows, &mut top, place);
             let row = across(top, h);
             match r {
                 Row::Trace(i) => match plan.overlaid.iter().find(|o| o.traces[0].0 == i) {
@@ -1612,6 +1628,7 @@ impl<'a> Graph<'a> {
             }
             top += h;
         }
+        head(&mut rows, &mut top, plan.order.len());
         rows
     }
 
@@ -1809,9 +1826,13 @@ impl<'a> Graph<'a> {
                     Row::Lane(k) => {
                         let c = self.lanes[k];
                         let row = Sized::new(false, set(c), least);
-                        match keys.iter().find(|(k, _)| *k == c) {
-                            Some((_, n)) => row.keyed((1 + n) as f32 * label_row + 6.0),
-                            None => row,
+                        let lines = keys.iter().find(|(k, _)| *k == c).map(|k| k.1 as f32);
+                        match (self.taking, lines) {
+                            (None, None) => row,
+                            (None, Some(n)) => row.keyed((1.0 + n) * label_row + 6.0),
+                            (Some(_), n) => {
+                                row.keyed(taking::TAKEN_LANE + n.unwrap_or(0.0) * label_row)
+                            }
                         }
                     }
                     Row::Held(k) => {
@@ -1830,7 +1851,7 @@ impl<'a> Graph<'a> {
         };
         let heads = self.headed(&order, &traces);
         let (over, strip) = (self.over(), self.strip());
-        let around = over + strip + band + HEAD * heads.len() as f32 + AXIS_HEIGHT + key;
+        let around = over + strip + band + self.band() * heads.len() as f32 + AXIS_HEIGHT + key;
         let least = around + rows::least(&sized, self.fixed());
         let grows = self.lanes_fill.map(|height| height - around);
         if let Some(room) = grows {
@@ -1880,6 +1901,7 @@ impl<'a> Graph<'a> {
             }
             above = g;
         }
+        self.with_empty(&mut heads, shape.groups().len(), order.len());
         heads
     }
 
@@ -3248,10 +3270,8 @@ impl Widget for Graph<'_> {
             .and_then(|(l, p)| l.at(p));
         let paints = held.as_ref().map_or(&[][..], |h| &h.answer.markers.paints);
         let roles = self.roles(&facts);
-        let fades = self
-            .shape
-            .as_deref()
-            .map_or_else(Vec::new, ShapeState::kept);
+        let fades = (self.shape.as_deref()).map_or_else(Vec::new, ShapeState::kept);
+        let pale = self.left_out();
         let painted = memory.column.painted.clone();
         let stretch = apart(ticks);
         #[cfg(feature = "decode")]
@@ -3284,6 +3304,7 @@ impl Widget for Graph<'_> {
             overlays: self.overlays_in(&facts),
             shifts: &shifts,
             fades: &fades,
+            pale: &pale,
             names: self.names,
             painted: &painted,
             item: (self.column.as_ref()).and_then(|c| c.at.as_ref()?.span.as_ref()),
@@ -3307,15 +3328,14 @@ impl Widget for Graph<'_> {
             probe::LaidOut::of(ui, probed, word, self.palette)
         });
         drawn.read = (probed.as_ref().zip(laid.as_ref())).map(|(r, laid)| r.on_row(!laid.tall));
-        let held_rows = self.paint_rows(ui, rows, &drawn, hover, &grips);
+        let mut named = self.paint_rows(ui, rows, &drawn, hover, &grips);
         #[cfg(feature = "decode")]
         let pulse = lengths.and_then(|l| {
             clipped(ui, rows, |ui| {
                 self::lengths::show(ui, id, l, self.viewer, &drawn)
             })
         });
-        let kept = &mut memory.overview;
-        self.paint_overview(ui, id, &frame, lies.as_ref(), (&view, ticks), kept);
+        self.paint_overview(ui, id, &frame, lies.as_ref(), (&view, ticks), &mut memory);
         self.paint_cursors(ui, &frame, &view, on_cursor, &beside);
         self.paint_handles(ui, &layout, &handles);
         clipped(ui, rows, |ui| self.paint_controls(ui, &layout, &controls));
@@ -3344,6 +3364,7 @@ impl Widget for Graph<'_> {
         }
         self.paint_hint(ui, &layout, &mut memory, time);
         // Over all else, as a field is.
+        let trimmed = self.paint_ends(ui, id, &frame, lies.as_ref(), &mut memory);
         let typed = self.type_time(ui, id, &frame, &view, &mut memory);
         memory.shown = Some(Shown {
             reading: probed.map(|x| x.reading),
@@ -3357,8 +3378,8 @@ impl Widget for Graph<'_> {
             menu_row,
             rows_moved,
             goes,
-            shape_change: shape_change.or(beside.trimmed),
-            held: held_rows,
+            shape_change: shape_change.or(beside.trimmed).or(trimmed),
+            held: named.held.take(),
             last_trim: memory.last_trim.as_ref().map(shaping::LastTrim::change),
             channels: self.channel_rows(&layout),
             marks: ticks,
@@ -3372,7 +3393,8 @@ impl Widget for Graph<'_> {
             ),
             traces: traces.iter().map(|r| (r.channel, r.y)).collect(),
             ground: layout.ground(),
-            corner: Corner::of(&layout),
+            corner: Corner::of(&layout, self.bar_clear()),
+            rooms: self.rooms(id, &layout, &named),
             picture: self.picture(&layout, notes.as_ref()),
             grid: held.as_ref().map(|h| h.answer.grid),
             window: view.window.clone(),

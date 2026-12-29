@@ -137,7 +137,7 @@ impl Capture {
         self.changes() == Left::default()
     }
 
-    /// What that entry does. The notes, the cursors, the panel, the shelf and the errors the
+    /// What that entry does. The notes, the cursors, the shelf and the errors the
     /// reader expects stay.
     pub fn go_back(&mut self, ctx: &egui::Context) {
         let changes = self.changes();
@@ -156,7 +156,6 @@ impl Capture {
     fn changes(&self) -> Left {
         Left {
             cursors: [None; 2],
-            channels: false,
             lists: None,
             expected: None,
             ..self.stands()
@@ -184,12 +183,11 @@ impl Capture {
         (&mut self.state.heights, &mut self.rows.traces)
     }
 
-    /// The decoders' ids, and whether the channels' panel is open.
+    /// The decoders' ids.
     #[cfg(test)]
-    pub fn decoders(&self) -> (Vec<String>, bool) {
+    pub fn decoders(&self) -> Vec<String> {
         let tables = self.decoding.running().to_tables();
-        let ids = tables.into_iter().map(|t| t.id).collect();
-        (ids, self.channels_open)
+        tables.into_iter().map(|t| t.id).collect()
     }
 
     /// Nothing is kept of it until it's opened again.
@@ -254,7 +252,6 @@ impl Capture {
                 saved: self.folding.lays.filed().to_vec(),
                 mine: self.folding.lays.written(),
             }),
-            channels: self.channels_open,
             lists: match self.shelf.opened() {
                 Some(List::Decoder(id)) => Some(Lists::Decoder(id.clone())),
                 Some(List::Notes) => Some(Lists::Notes),
@@ -281,7 +278,6 @@ impl Capture {
     pub fn open_as(&mut self, ctx: &egui::Context, left: Left) {
         self.stand(&left);
         self.decode_as(ctx, &left);
-        self.channels_open |= left.channels;
         self.shelf.open(left.lists.clone().map(|list| match list {
             Lists::Decoder(id) => List::Decoder(id),
             Lists::Notes => List::Notes,

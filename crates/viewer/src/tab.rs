@@ -14,6 +14,7 @@ use eframe::egui::{self, Context, Rect, Response, Ui};
 use escapement_tickwave_desktop::Pending;
 
 use crate::capture::{Capture, STALL};
+use crate::capture_list::Asked;
 use crate::command::Command;
 use crate::dialog::Dialog;
 use crate::empty;
@@ -222,7 +223,7 @@ impl Tab {
         (self.capture.as_ref()).is_some_and(|c| c.exporting.is_some())
     }
 
-    /// The window under its tabs: the capture with its panel, or where none is open, what can be. It
+    /// The window under its tabs: the capture with its shelf, or where none is open, what can be. It
     /// then gives what the settings drop down from, and what they stand beside.
     pub fn under_the_tabs(
         &mut self,
@@ -251,15 +252,16 @@ impl Tab {
             };
             capture.enable_export(can_export);
             capture.take_registry(&shared.registry);
-            let body = capture.body(ui, &palette, &mut shared.size, converting);
+            let body = capture.body(ui, &palette, &mut shared.shelf, converting);
             capture.home(ui.ctx());
             capture.end(ui.ctx());
             capture.back(ui.ctx());
-            pressed.extend(body.listed.removed.map(Command::Remove));
-            pressed.extend(body.listed.add.map(Command::Derive));
+            pressed.extend(body.asked.map(|asked| match asked {
+                Asked::Remove(input) => Command::Remove(input),
+                Asked::Add(adding) => Command::Derive(adding),
+            }));
             if body.resized {
-                shared.settings.panel_width = shared.size.width as u32;
-                shared.settings.shelf_height = shared.size.shelf.map(|h| h as u32);
+                shared.settings.shelf_height = shared.shelf.map(|h| h as u32);
                 if let Some(problem) = shared.keep_settings() {
                     self.error = Some(problem);
                 }

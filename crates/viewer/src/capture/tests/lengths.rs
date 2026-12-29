@@ -262,7 +262,7 @@ fn a_recording_still_written_has_its_pulses_gone_over_again() {
     let mut scene = Scene {
         capture: Capture::open_or_follow(&ctx, source, None, dir.path()).unwrap(),
         over: Over::default(),
-        panel: Size::default(),
+        tall: None,
         ctx,
         size: SIZE,
     };

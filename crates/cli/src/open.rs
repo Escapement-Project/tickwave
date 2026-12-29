@@ -50,7 +50,7 @@ use tower_http::services::ServeFile;
 use tracing::{info, warn};
 
 use self::pages::{MAX_REPORT, Pages};
-use crate::recording::read_footer;
+use crate::input::read_footer;
 use crate::sidecar::{
     read_sidecar, resolve_files, resolve_sidecar, say_later, say_unread, sidecar_beside,
     with_includes,

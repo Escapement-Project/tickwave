@@ -1,15 +1,15 @@
 //! The viewer's own look, over the one `escapement-tickwave-desktop` installs: its buttons stand up
-//! off their ground, and the parts of a panel.
+//! off their ground, and the parts of a sheet.
 
 use eframe::egui::{
-    self, Button, Color32, Context, Margin, Rect, Shadow, Shape, Stroke, Theme, Ui, Vec2, vec2,
+    self, Button, Color32, Context, FontId, Rect, RichText, Shadow, Shape, Stroke, Theme, Ui, Vec2,
+    vec2,
 };
 use egui::class::HasClasses as _;
 use egui::theme::{DefaultStyle, StyleProvider};
 use egui::widget_style::{ButtonStyle, StyleArgs, WidgetState};
 use escapement_tickwave_desktop::{self as desktop, DAY, Face, NIGHT};
 use escapement_tickwave_egui::Palette;
-use escapement_tickwave_egui::icons::{self, Mark};
 use escapement_tickwave_egui::modal::PRIMARY;
 
 /// The room inside a button, which makes it `TALL`.
@@ -17,21 +17,16 @@ const PADDING: Vec2 = vec2(11.0, 5.0);
 pub(crate) const TALL: f32 = 28.0;
 /// The least height of what takes the pointer.
 const TARGET: f32 = 24.0;
-/// The room at the sides of what a panel holds, and over and under a band of it.
-pub(crate) const SIDES: i8 = 12;
-const BAND: i8 = 10;
-pub(crate) const BAND_ROOM: Margin = Margin::symmetric(SIDES, BAND);
-/// The width of the button of a row's menu.
-pub(crate) const MORE: f32 = 34.0;
 
 /// Sets the viewer's buttons over the look `ctx` has, `escapement-tickwave-desktop`'s: filled with
 /// `raised`, a `hair` edge round them and `rule` along the foot, with less room in them. It asks
-/// nothing of the window, so any that wears that look can take this.
+/// nothing of the window, so any that wears that look can take this. A field is `raised` too.
 pub(crate) fn install(ctx: &Context) {
     for (theme, face) in [(Theme::Light, &DAY), (Theme::Dark, &NIGHT)] {
         ctx.style_mut_of(theme, |style| {
             style.spacing.button_padding = PADDING;
             style.spacing.interact_size.y = TARGET;
+            style.visuals.text_edit_bg_color = Some(face.raised);
             let widgets = &mut style.visuals.widgets;
             widgets.inactive.weak_bg_fill = face.raised;
             for on in [&mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
@@ -123,86 +118,22 @@ pub(crate) fn sheet(palette: &Palette, at: Rect) -> Shape {
     Shape::Vec(vec![ground, top, foot, left, right])
 }
 
-/// A part of a panel from side to side of it, on `raised` as its ground is, with room round what
-/// `add` lays out.
-pub(crate) fn band<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    part(ui, egui::Frame::new().inner_margin(BAND_ROOM), add)
-}
+/// Between the fields of a sheet.
+pub(crate) const FIELDS_APART: f32 = 8.0;
+/// The room for the words of one, and how tall it is.
+const FIELD_WORDS: f32 = 115.0;
+const FIELD: f32 = 30.0;
 
-/// Rows from side to side of a panel, on the page, with an edge over and under them.
-pub(crate) fn rows<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let page = ui.visuals().panel_fill;
-    part(ui, egui::Frame::new().fill(page), |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        rule(ui);
-        let shown = add(ui);
-        rule(ui);
-        shown
-    })
-}
-
-/// Puts what is left of a panel on the page.
-pub(crate) fn page(ui: &Ui) {
-    let under = ui.available_rect_before_wrap();
-    (ui.painter()).rect_filled(under, 0.0, ui.visuals().panel_fill);
-}
-
-/// One of `rows`: what `add` lays out, with a rule under it.
-pub(crate) fn entry<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let frame = egui::Frame::new().inner_margin(Margin::symmetric(SIDES, 5));
-    let shown = part(ui, frame, add);
-    let at = ui.cursor().top() - 0.5;
-    let edge = ui.visuals().widgets.noninteractive.bg_stroke;
-    let faint = Stroke::new(edge.width, edge.color.gamma_multiply(0.6));
-    ui.painter().hline(ui.max_rect().x_range(), at, faint);
-    shown
-}
-
-/// The button of `name`'s menu, and where the menu goes once it is pressed: the same one a right
-/// click on `name` opens.
-pub(crate) fn more(ui: &mut Ui, name: &str) -> Option<egui::Pos2> {
-    let button = ui.scope(|ui| {
-        ui.spacing_mut().button_padding.x = 0.0;
-        ui.add(Button::new("⋯").min_size(vec2(MORE, TALL)))
-    });
-    let button = button.inner;
-    crate::lines::named(ui, &button, &format!("More for {name}"));
-    button.clicked().then(|| button.rect.left_bottom())
-}
-
-/// A card's first row: its `name`, what it `says` after that in the quieter ink, and what `add`
-/// lays out from its right end. The words are cut to what that leaves.
-pub(crate) fn titled(
-    ui: &mut Ui,
-    palette: &Palette,
-    name: &str,
-    says: &str,
-    add: impl FnOnce(&mut Ui),
-) {
-    let name = egui::RichText::new(name).font(palette.labels.clone());
-    ends(ui, name.strong(), Some(says), add);
-}
-
-/// A row as tall as a button: `title` and what is `said` after it, cut to the room `add` leaves,
-/// which lays out from the right end.
-pub(crate) fn ends<R>(
-    ui: &mut Ui,
-    title: egui::RichText,
-    says: Option<&str>,
-    add: impl FnOnce(&mut Ui) -> R,
-) -> R {
-    let size = vec2(ui.available_width(), TALL);
-    let from_right = egui::Layout::right_to_left(egui::Align::Center);
-    let laid = ui.allocate_ui_with_layout(size, from_right, |ui| {
-        let added = add(ui);
-        let from_left = egui::Layout::left_to_right(egui::Align::Center);
-        ui.with_layout(from_left, |ui| {
-            ui.add(egui::Label::new(title).truncate());
-            if let Some(says) = says {
-                ui.add(egui::Label::new(quiet(ui, says)).truncate());
-            }
-        });
-        added
+/// A field of a sheet: `edit` beside `words`, which say what it's for, as far as the sheet goes.
+pub(crate) fn field(ui: &mut Ui, words: &str, edit: impl egui::Widget) -> egui::Response {
+    let row = vec2(ui.available_width(), FIELD);
+    let from_left = egui::Layout::left_to_right(egui::Align::Center);
+    let laid = ui.allocate_ui_with_layout(row, from_left, |ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        cell(ui, FIELD_WORDS, |ui| ui.label(words));
+        let edit = ui.add_sized(vec2(ui.available_width(), FIELD), edit);
+        crate::lines::named(ui, &edit, words);
+        edit
     });
     laid.inner
 }
@@ -215,52 +146,14 @@ pub(crate) fn cell<R>(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui) -> R) -
     add(&mut ui.new_child(egui::UiBuilder::new().max_rect(at).layout(from_left)))
 }
 
-/// `add` in `frame`, across `ui`, whose own spacing is none between a panel's parts.
-fn part<R>(ui: &mut Ui, frame: egui::Frame, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let spacing = ui.ctx().global_style().spacing.item_spacing;
-    let laid = frame.show(ui, |ui| {
-        ui.spacing_mut().item_spacing = spacing;
-        ui.set_width(ui.available_width());
-        add(ui)
-    });
-    laid.inner
-}
-
-/// A rule from side to side of `ui`, a point high.
-pub(crate) fn rule(ui: &mut Ui) {
-    let edge = ui.visuals().widgets.noninteractive.bg_stroke;
-    let (_, at) = ui.allocate_space(vec2(ui.available_width(), 1.0));
-    ui.painter().hline(at.x_range(), at.center().y, edge);
-}
-
-/// A panel's head: its `title`, what it `says` after that in the quieter ink, and what `add` lays
-/// out from its right end, over a rule. The title is cut to what they leave.
-pub(crate) fn head(ui: &mut Ui, title: &str, says: Option<&str>, add: impl FnOnce(&mut Ui)) {
-    band(ui, |ui| {
-        ends(ui, desktop::text(desktop::Role::Action, title), says, add);
-    });
-    rule(ui);
-}
-
-/// The cross in the head of the channels' panel, and whether it was pressed.
-pub(crate) fn cross(ui: &mut Ui, palette: &Palette) -> bool {
-    icons::plain(ui, palette, Mark::Shut, "Shut the channels").clicked()
-}
-
 /// `text` as a label beside a value, or what is said of a name: smaller, in the quieter ink.
 pub(crate) fn quiet(ui: &Ui, text: impl Into<String>) -> egui::RichText {
     desktop::text(desktop::Role::Label, text).color(ui.visuals().weak_text_color())
 }
 
-/// The heading of some of a panel's rows.
-pub(crate) fn heading(ui: &mut Ui, words: &str) {
-    let frame = egui::Frame::new().inner_margin(Margin {
-        left: SIDES,
-        right: SIDES,
-        top: 12,
-        bottom: 5,
-    });
-    part(ui, frame, |ui| ui.label(quiet(ui, words)));
+/// What a sheet is called, as the name is set.
+pub fn titled(words: &str) -> RichText {
+    RichText::new(words).font(FontId::new(15.0, desktop::Role::Instruction.font().family))
 }
 
 #[cfg(test)]
