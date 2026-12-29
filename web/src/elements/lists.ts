@@ -263,9 +263,11 @@ abstract class Search extends Lists {
     return this.page?.groups.reduce((n, g) => n + (g.expected ? 0 : g.count), 0) ?? this.at()?.found ?? null;
   }
 
+  /** Over where the page its count is of was: what the decode says comes before or after that. */
   override get done(): number | null {
     const at = this.at();
-    return !at || at.over ? null : Math.min(1, at.at / this.host.length());
+    if (this.page?.over ?? at?.over ?? true) return null;
+    return at ? Math.min(1, at.at / this.host.length()) : 0;
   }
 
   override get says(): string {
@@ -281,11 +283,17 @@ abstract class Search extends Lists {
     if (!d) return null;
     this.#seen = JSON.stringify(this.at(), ["n", "found", "at", "over"]);
     const [spans, page] = await Promise.all([d.spans(this.#of()), d.found(this.errors, { group: this.group }, [0, 0], null)]);
+    if (!this.took(page)) return spans;
     this.page = page;
     // Errors that the reader expects now have no rows to narrow it to.
     if (this.group === null || !page?.groups.some((g) => g.expected && same(g.of, this.group))) return spans;
     this.group = null;
     return this.read();
+  }
+
+  /** Whether what it says is of `page` from now on. */
+  protected took(_page: FoundPage | null): boolean {
+    return true;
   }
 
   override went(): boolean {
@@ -376,6 +384,7 @@ export class FindList extends Search {
   #seq = 0;
   #notes: readonly Annotation[] = [];
   #fixed: readonly Row[] = [];
+  #again = false;
 
   constructor(host: ListsHost) {
     super(host);
@@ -386,6 +395,7 @@ export class FindList extends Search {
     f.setAttribute("aria-label", "Find");
     f.setAttribute("part", "list-find");
     f.addEventListener("input", () => {
+      this.#again = false;
       this.group = null;
       host.changed();
     });
@@ -510,6 +520,21 @@ export class FindList extends Search {
     this.#asked = null;
     this.#seq++;
     this.group = null;
+    this.#again = false;
+  }
+
+  /** The notes changed, whose words it looks through too: it looks again, through items that are as
+   * they were, and says what it came to until that is over. */
+  renoted(): void {
+    const again = this.#again || this.page?.over === true;
+    this.stale();
+    this.#again = again;
+  }
+
+  protected override took(page: FoundPage | null): boolean {
+    if (this.#again && page?.over === false) return false;
+    this.#again = false;
+    return true;
   }
 }
 

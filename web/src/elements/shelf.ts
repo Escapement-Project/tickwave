@@ -667,7 +667,7 @@ export class Shelf implements Under {
     this.#card.render();
     if (this.#open === "notes") this.#list.reload();
     if (this.#open === "find") {
-      this.#sources.get("find")?.stale();
+      (this.#sources.get("find") as FindList).renoted();
       this.#list.reload();
     }
     this.foots();

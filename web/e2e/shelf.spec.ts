@@ -998,6 +998,99 @@ for (const when of ["its recording is read", "its sidecar is read", "its decode 
     await expect.poll(() => shown(view), { timeout: 20_000 }).toEqual(want);
   });
 
+test("a find's count that says all of them says so while it looks again for a note whose words came", async ({ page }) => {
+  // The worker's word that it found the note's item waits until the find has them all. Of the find
+  // that begins again then, the first page comes as one of a long recording does: with some of them.
+  await page.addInitScript(() => {
+    const aside: (() => void)[] = [];
+    let [found, some] = [false, false];
+    const go = () => aside.splice(0).forEach((f) => f());
+    Object.assign(window, { found: () => ((found = true), go()) });
+    const passed = new WeakSet<Event>();
+    window.Worker = class extends Worker {
+      constructor(...a: ConstructorParameters<typeof Worker>) {
+        super(...a);
+        this.addEventListener("message", (e: MessageEvent<{ push?: string; finding?: { over: boolean } | null; value?: { groups?: { count: number }[] } | null }>) => {
+          if (passed.has(e)) return;
+          const again = (data: unknown) => {
+            const m = new MessageEvent("message", { data });
+            passed.add(m);
+            this.dispatchEvent(m);
+          };
+          const page = found && !some && e.data.value?.groups ? e.data.value : null;
+          if (page) {
+            some = true;
+            e.stopImmediatePropagation();
+            again({ ...e.data, value: { ...page, over: false, groups: [{ ...page.groups![0], count: 12 }] } });
+            setTimeout(go, 500);
+          } else if (e.data.push === "aliases" ? !found : found && !some && e.data.finding?.over) {
+            e.stopImmediatePropagation();
+            aside.push(() => again(e.data));
+          }
+        });
+      }
+    };
+  });
+  const view = await open(page, `src=${PLAIN}&annotations=fixtures/persistence.annotations.toml&${READ}`);
+  await find(view, "read dp");
+  await expect(count(view)).toHaveText(/^all [\d,]+$/, { timeout: 20_000 });
+  await settled(view);
+  const said = await view.evaluateHandle((v) => {
+    const said: string[] = [];
+    const count = v.shadowRoot!.querySelector(".list .count")!;
+    new MutationObserver(() => said.push(count.textContent!)).observe(count, { childList: true, characterData: true, subtree: true });
+    return said;
+  });
+  const all = Number((await count(view).textContent())!.replace(/\D/g, ""));
+  await page.evaluate(() => (window as unknown as { found(): void }).found());
+  await expect(count(view)).toHaveText(`all ${all + 1}`);
+  expect(await said.jsonValue()).toEqual([`all ${all + 1}`]);
+});
+
+test("a find typed while the recording is still decoded says no count of all before it has looked through it", async ({ page }) => {
+  // What the worker says of its progress after it has answered the find comes late.
+  await page.addInitScript(() => {
+    let [find, answered] = [-1, false];
+    const passed = new WeakSet<Event>();
+    window.Worker = class extends Worker {
+      constructor(...a: ConstructorParameters<typeof Worker>) {
+        super(...a);
+        this.addEventListener("message", (e: MessageEvent<{ id?: number; push?: string }>) => {
+          if (passed.has(e)) return;
+          if (e.data.id === find) answered = true;
+          if (!answered || e.data.push !== "progress") return;
+          e.stopImmediatePropagation();
+          const again = new MessageEvent("message", { data: e.data });
+          passed.add(again);
+          setTimeout(() => this.dispatchEvent(again), 500);
+        });
+      }
+      override postMessage(m: { id: number; typed?: string; notes?: number[] }, ...rest: unknown[]): void {
+        if (m.typed && m.notes) find = m.id;
+        (super.postMessage as (...a: unknown[]) => void)(m, ...rest);
+      }
+    };
+  });
+  const view = await open(page, "src=fixtures/swd-long.tickwave&window=0%2010000000");
+  await openList(view, "find");
+  const said = await view.evaluateHandle((v) => {
+    const said: string[] = [];
+    const count = v.shadowRoot!.querySelector(".list .count")!;
+    new MutationObserver(() => said.push(count.textContent!)).observe(count, { childList: true, characterData: true, subtree: true });
+    return said;
+  });
+  await view.evaluate(async (v, recipe) => {
+    const viewer = v as unknown as Viewer;
+    viewer.recipe = recipe;
+    while (viewer.decoders.length === 0) await new Promise((r) => setTimeout(r, 1));
+    const field = v.shadowRoot!.querySelector<HTMLInputElement>("input.find")!;
+    field.value = "read";
+    field.dispatchEvent(new Event("input"));
+  }, SWD);
+  await expect(count(view)).toHaveText("all 4,000", { timeout: 30_000 });
+  expect((await said.jsonValue()).filter((s) => s.startsWith("all"))).toEqual(["all 4,000"]);
+});
+
 for (const [key, text] of [["notes", ""], ["find", "read dp"]] as const)
   test(`the ${key} list, read before the decode has found the item a note stands for, has the item's words on it once it is found`, async ({ page }) => {
     // The worker's word that it found one, held until the list stands without it.
