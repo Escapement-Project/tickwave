@@ -491,7 +491,7 @@ In the native viewer, press an analog channel's name in the list from A to B to 
 falls: how often, and the shortest, median and longest time. They're taken from 10 % to 90 % of its range there,
 or between two levels you type, such as "20 %" or "0.8 V", and counted as `tickwave measure --between` counts
 them. Press a time to see the slope it's of. Nothing is read for them until you ask, and Copy and Save take them
-too.
+too. The Open page's list has them too, over at most 4,000,000 samples from A to B.
 
 For Rust hosts, the present crate's `levels` reads such a level and says which value it is on a channel, and
 `Lengths::first_of` in the look crate says where a time was first measured.

@@ -151,6 +151,11 @@ You can do more with the list:
 
 - **Go to a figure.** Press the least, the greatest, the shortest or the longest, and the plot shows
   where that is. Press it again to go back.
+- **Time the slopes.** Press an analog channel's name to see how fast it rises and falls: how often,
+  and the shortest, median and longest time. They're taken from 10 % to 90 % of its range there.
+  Type other levels in the two fields, such as `20 %` or `0.8 V`, and press Enter. The dashed lines
+  on its trace are those levels. Press a time to see the slope it's of, and the name again to put it
+  all away.
 - **Count from fall to fall.** Periods run from one rise to the next. Press "rises" over them for a
   signal whose falls are the ones to time.
 - **Take it with you.** Copy puts the table on the clipboard, with its units in the heads, so a
@@ -160,7 +165,7 @@ With only cursor A placed, Measure gives every channel's value there, and the pu
 
 If the instrument lost edges in there, the list says so, as in "1 gap in span", because the counts
 leave them out. A capture from Logic 2 with more than 4,000,000 analog samples from A to B asks you to
-select fewer.
+select fewer, and so do the slopes of a channel with more, whatever it's from.
 
 You don't have to hit the right place at once:
 

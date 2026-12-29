@@ -1530,6 +1530,17 @@ digits, is on hover. Then come the least, the greatest and the mean between the 
 many samples there are on the mean's hover, and for a channel in A its charge, or in W its energy.
 Where the recording gives the channel no unit, "no unit" stands under its name.
 
+The name of an analog channel is a button: under it open how long its rises and falls take between
+two levels, 10 % and 90 % of its range from A to B until the reader types others, in percent or in
+the channel's unit. Enter sets a level, Escape puts the old one back, and one that can't be read says
+so beside its field. There are the rises and the falls, a row each: how many, and the shortest, the
+median and the longest, timed and counted as `tickwave measure --between` does. Over them is how many
+turned back before the other level, and how many aren't timed, being under way at A or B or with lost
+samples in them: which of the two, and how many of each, is on hover. A press on a time goes to that
+slope. Nothing is read for them until the name is pressed, and then every sample from A to B, at most
+4,000,000 over all the rows open. A channel worked out from others has no samples of its own, so its
+name is no button.
+
 A digital channel has its edges from A to B, its rises, the shortest, median and longest of its
 periods, and the running clock, with how many periods that's of on hover. A period that ends on the
 later cursor counts. A press on "rises" counts the falls and the periods from fall to fall, and
@@ -1546,9 +1557,10 @@ With one cursor, the list is what each channel reads at it: an analog channel's 
 a digital channel is in, with the figures the pointer gives.
 
 Copy takes the list as text, its columns tab-separated: first the cursors' times, how long A to B is
-and its rate, then a table of the analog channels of each unit and one of the digital ones. The
-units are in the heads, so a cell holds a number alone, and what's said in words is in the last
-column. Download saves the same as `a-to-b.tsv`, or `at-a.tsv` at one cursor.
+and its rate, then a table of the analog channels of each unit, with one of their rises and falls where
+those are open, and one of the digital ones. The units are in the heads, so a cell holds a number
+alone, and what's said in words is in the last column. Download saves the same as `a-to-b.tsv`, or
+`at-a.tsv` at one cursor.
 
 The running clock is the mean of the periods inside Tukey's fences, as the sidecar's measures
 define it, so it keeps a clock's jitter and quantisation, and drops pauses. The figures come from a

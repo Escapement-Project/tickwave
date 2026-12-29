@@ -28,6 +28,7 @@ import {
   type Samples,
   type SourceHeader,
   type SpanStatistics,
+  type Swings,
 } from "../source.ts";
 import type { Analysis, CoreAnnotation, DeclaredOverlay, DeclaredPersistence, StoredView, Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
@@ -808,6 +809,14 @@ export class Opened implements Tenant {
 
   statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
     return this.#ask(() => this.#rec.statistics(channel, start, end, atMost), signal);
+  }
+
+  swings(channel: number, [a, b]: readonly [string, string], start: number, end: number, atMost: number, signal?: AbortSignal): Promise<Swings> {
+    return this.#ask(() => this.#rec.swings(channel, a, b, start, end, atMost), signal);
+  }
+
+  level(channel: number, text: string, shown: string): string | null {
+    return this.#rec.level(channel, text, shown) ?? null;
   }
 
   /** How many of digital channel `channel`'s edges lie in `[start, end)`, from the index: each

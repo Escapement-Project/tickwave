@@ -6,9 +6,10 @@ import { formatDuty, type PulseFigures } from "../probe.ts";
 import { clockNote, formatClockRate, formatCount, formatDifference, formatSourceInterval, formatValue, NBSP, plainFigure, prefixedUnits, RATE_UNITS, TIME_UNITS, type CyclesAsk, type Unit } from "../readouts.ts";
 import { channelM, type AnalogChannel, type DigitalChannel, type Ratio, type SpanStatistics } from "../source.ts";
 import type { Between } from "./measured.ts";
+import type { SwingGoes } from "./swing-rows.ts";
 
 /** What of a row has a place on the plot. */
-export type Goes = "least" | "greatest" | "shortest" | "longest";
+export type Goes = "least" | "greatest" | "shortest" | "longest" | SwingGoes;
 
 export interface Cell {
   readonly says: string;
@@ -23,8 +24,8 @@ export interface Cell {
 export const COLUMNS = 6;
 
 /** A figure still to come, and one there is none of. */
-const WAITS: Cell = { says: "\u2026" };
-const NONE: Cell = { says: "\u2013" };
+export const WAITS: Cell = { says: "\u2026" };
+export const NONE: Cell = { says: "\u2013" };
 const BLANK: Cell = { says: "" };
 
 const some = (cell: Cell, n: number): Cell[] => Array.from({ length: n }, () => cell);
@@ -54,6 +55,9 @@ export interface AnalogRead {
 
 const known = (v: number | null | undefined): v is number => v !== null && v !== undefined && Number.isFinite(v);
 
+/** What is said of a span of `n` samples, more than the `atMost` that are read. */
+export const tooMany = (n: number, atMost: number): Cell => ({ says: `too many to read: select at most ${formatCount(atMost)}`, title: `${formatCount(n)} samples` });
+
 /** An analog channel's cells. Over a span of more samples than `atMost`, which are too many to
  * read, it says so in place of its statistics. */
 export function analogCells(c: AnalogChannel, { at, statistics: s }: AnalogRead, atMost: number): Cell[] {
@@ -66,7 +70,7 @@ export function analogCells(c: AnalogChannel, { at, statistics: s }: AnalogRead,
   if (at.length === 1) return ends;
   if (known(a) && known(b)) ends[1] = { ...ends[1], title: `\u0394 ${formatDifference(a, b, c.resolution, c.unit, c.significant)} from A` };
   if (!c.statistics || s === null) return [...ends, ...some(BLANK, 4)];
-  if (s?.integral === null) return [...ends, { says: `too many to read: select at most ${formatCount(atMost)}`, title: `${formatCount(s.samples)} samples`, wide: 4 }];
+  if (s?.integral === null) return [...ends, { ...tooMany(s.samples, atMost), wide: 4 }];
   const placed = (cell: Cell, goes: Goes): Cell => (cell === WAITS || cell === NONE ? cell : { ...cell, goes });
   const mean = value(s && s.mean);
   return [
@@ -126,7 +130,7 @@ const digitsOf = (figure: string): number => figure.replace(/\D/g, "").length;
 
 /** The widest a figure of analog channel `c` gets, whose values lie in `range`: the digits of the
  * value furthest from 0, or its significant figures before the range is in, and a prefix. */
-function widestValue(c: AnalogChannel, range: { lo: number; hi: number } | null, resolution: number | null, unit: string): string {
+export function widestValue(c: AnalogChannel, range: { lo: number; hi: number } | null, resolution: number | null, unit: string): string {
   const furthest = range && Math.max(Math.abs(range.lo), Math.abs(range.hi));
   const digits = furthest && Number.isFinite(furthest) ? digitsOf(formatValue(furthest, resolution, "", c.significant)) : (c.significant ?? 4);
   return `${range && range.lo >= 0 ? "" : "\u2212"}${widest(digits, `m${unit}`)}`;
@@ -139,12 +143,21 @@ export function widestAnalog(c: AnalogChannel, range: { lo: number; hi: number }
   return [value, value, value, value, value, totalled(c) ? widestValue(c, null, null, c.statistics!.unit) : ""];
 }
 
+/** How many of channel `c`'s source's ticks the axis's `long` are. */
+export function ownTicks(c: AnalogChannel | DigitalChannel, long: number): number {
+  const m = channelM(c);
+  return Math.max(1, Math.floor((long * m.den) / m.num));
+}
+
+/** The widest a time of channel `c` gets over at most `long` ticks. */
+export const widestTime = (c: AnalogChannel | DigitalChannel, long: number, timebase: Ratio): string =>
+  widest(digitsOf(formatSourceInterval(ownTicks(c, long), timebase, channelM(c))), "ms");
+
 /** The widest a time, a rate and a duty of a digital channel get over at most `long` ticks. */
 function widestTimes(c: DigitalChannel, long: number, timebase: Ratio): readonly [period: string, rate: string, duty: string] {
-  const m = channelM(c);
-  const own = Math.max(1, Math.floor((long * m.den) / m.num));
+  const own = ownTicks(c, long);
   return [
-    widest(digitsOf(formatSourceInterval(own, timebase, m)), "ms"),
+    widestTime(c, long, timebase),
     // Its last digit is sure to a tick of those it is worked out over: it may have one more than
     // their number has.
     widest(String(own).length + 1, "MHz"),
@@ -218,8 +231,8 @@ function block(first: string, columns: readonly Column[], last: string, rows: re
     for (const cell of r.cells) {
       const c = columns[figures.length];
       if (!c) break;
-      // A level is a word in a column of its own.
-      const [figure, words] = c.head === "level" && !cell.wide ? [cell.says, ""] : plain(cell.says, c);
+      // A level is a word in a column of its own, and so is which way one goes.
+      const [figure, words] = (c.head === "level" || c.head === "goes") && !cell.wide ? [cell.says, ""] : plain(cell.says, c);
       figures.push(figure, ...Array<string>((cell.wide ?? 1) - 1).fill(""));
       if (words) notes.push(words);
     }
@@ -229,10 +242,13 @@ function block(first: string, columns: readonly Column[], last: string, rows: re
   return [[first, ...heads, ...(last ? [last] : []), "note"].join("\t"), ...lines];
 }
 
+/** The heads of how an analog channel goes between two levels, a row each way. */
+const SWING_HEADS = ["goes", "low", "high", "count", "shortest", "median", "longest", "turned back"] as const;
+
 /** The table as text, a tab between its columns, with the units in its heads: first the cursors at
  * `ends` and what is between them, each as it is shown, then a block of the analog channels of each
- * unit, then one of the digital ones. */
-export function copiedTable(ends: { readonly a: string; readonly b: string | null; readonly long: string | null; readonly rate: string | null }, rows: readonly Copied[], from: CyclesAsk["from"]): string {
+ * unit and one of those `swings` timed in it, then one of the digital ones. */
+export function copiedTable(ends: { readonly a: string; readonly b: string | null; readonly long: string | null; readonly rate: string | null }, rows: readonly Copied[], from: CyclesAsk["from"], swings: readonly Copied[] = []): string {
   const both = ends.b !== null;
   const times = [["A", ends.a, MS], ["B", ends.b, MS], ["length", ends.long, MS], ["rate", ends.rate, HZ]] as const;
   const there = times.filter(([, says]) => says !== null);
@@ -247,6 +263,11 @@ export function copiedTable(ends: { readonly a: string; readonly b: string | nul
     const heads = analogHeads([c], both);
     const columns = heads.slice(0, 5).map((head) => ({ head, ...value }));
     blocks.push(block("channel", total ? [...columns, { head: heads[5], units: total, to: largest(total, of, [5]) }] : columns, both ? "samples" : "", of));
+    const timed = swings.filter((r) => r.channel.kind === "analog" && r.channel.unit === unit);
+    if (timed.length === 0) continue;
+    const level = { units, to: largest(units, timed, [1, 2]) };
+    const each = [PLAIN, level, level, PLAIN, MS, MS, MS, PLAIN];
+    blocks.push(block("channel", SWING_HEADS.map((head, i) => ({ head, ...each[i] })), "", timed));
   }
   const digital = rows.filter((r) => r.channel.kind === "digital");
   if (digital.length > 0) {

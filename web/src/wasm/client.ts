@@ -7,7 +7,7 @@ import type { Role } from "../roles.ts";
 import type { PairsAsk, PairsPast, PairsRead, PairsReading } from "../pairs.ts";
 import type { Cycles, CyclesAsk } from "../readouts.ts";
 import type { BundledRead, Loader } from "../registry.ts";
-import { aborted, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics } from "../source.ts";
+import { aborted, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "../source.ts";
 import type { Version } from "./bytes.ts";
 import type { AnnotationsRead } from "./opened.ts";
 import { FIRST_READ, MAX_DECODED, type Reply, type Request } from "./protocol.ts";
@@ -186,6 +186,16 @@ export class WasmSource implements Source {
   async statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
     await this.#open();
     return call<SpanStatistics>({ op: "statistics", key: this.#key, channel, start, end, atMost }, signal);
+  }
+
+  async swings(channel: number, levels: readonly [string, string], start: number, end: number, atMost: number, signal?: AbortSignal): Promise<Swings> {
+    await this.#open();
+    return call<Swings>({ op: "swings", key: this.#key, channel, levels, start, end, atMost }, signal);
+  }
+
+  async level(channel: number, text: string, shown: string): Promise<string | null> {
+    await this.#open();
+    return call<string | null>({ op: "level", key: this.#key, channel, text, shown });
   }
 
   async samples(channel: number, start: number, end: number, signal?: AbortSignal): Promise<Samples> {

@@ -13,7 +13,7 @@ use js_sys::Array;
 use wasm_bindgen::prelude::*;
 
 use crate::Recording;
-use crate::reads::{both, f64s, object, ticks_of};
+use crate::reads::{blocks_here, both, f64s, object, ticks_of};
 
 static NEVER: AtomicBool = AtomicBool::new(false);
 
@@ -128,14 +128,7 @@ impl Recording {
             let v = pairs.shaped.as_ref().unwrap_or(v);
             let mut all = Ok(true);
             for &c in &pairs.channels {
-                let blocks = v.block_ranges(c, from, to).and_then(|ranges| {
-                    let mut got = Ok(true);
-                    for (offset, len) in ranges {
-                        got = both(got, v.stored(offset, len as usize)).map(|_| true);
-                    }
-                    got
-                });
-                all = both(all, blocks).map(|_| true);
+                all = both(all, blocks_here(v, c, from, to)).map(|_| true);
             }
             all
         })

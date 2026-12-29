@@ -6,7 +6,7 @@
 // alignment. Nothing is resampled: every edge and sample keeps its tick, mapped.
 
 import type { Cycles, CyclesAsk } from "./readouts.ts";
-import { channelStart, cut, cyclesIn, firstAt, listedOnAxis, mapOf, mulDivFloor, tickOf, type Channel, type DigitalChannel, type Edges, type Gap, type Overview, type Ratio, type RecordingInfo, type Samples, type Source, type SpanStatistics } from "./source.ts";
+import { channelStart, cut, cyclesIn, firstAt, listedOnAxis, mapOf, mulDivFloor, placed, tickOf, type Channel, type DigitalChannel, type Edges, type Gap, type Overview, type Ratio, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "./source.ts";
 
 export interface MergeInput {
   readonly source: Source;
@@ -263,10 +263,27 @@ export class MergedSource implements Source {
   /** The input's over the same time, each end to within one of the input's ticks. Only a channel
    * whose info gives `statistics` is asked. */
   statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
+    const { source, c, s, e } = this.#sampled(channel, start, end);
+    return source.statistics!(c, s, e, atMost, signal);
+  }
+
+  /** As `statistics` takes the same time: its times are in the source's ticks, which a merge leaves
+   * as they are. */
+  async swings(channel: number, levels: readonly [string, string], start: number, end: number, atMost: number, signal?: AbortSignal): Promise<Swings> {
+    const { source, c, s, e, q } = this.#sampled(channel, start, end);
+    return placed(await source.swings!(c, levels, s, e, atMost, signal), (t) => scaled(t, q));
+  }
+
+  level(channel: number, text: string, shown: string): Promise<string | null> {
     const { input, channel: c } = this.#origins[channel];
-    const { num, den } = this.#ratios[input];
-    const s = Math.max(0, mulDivFloor(Math.floor(start), den, num));
-    return this.#inputs[input].source.statistics!(c, s, Math.max(s, inputAtOrAfter(Math.ceil(end), { num, den })), atMost, signal);
+    return this.#inputs[input].source.level!(c, text, shown);
+  }
+
+  #sampled(channel: number, start: number, end: number): { source: Source; c: number; s: number; e: number; q: Ratio } {
+    const { input, channel: c } = this.#origins[channel];
+    const q = this.#ratios[input];
+    const s = Math.max(0, mulDivFloor(Math.floor(start), q.den, q.num));
+    return { source: this.#inputs[input].source, c, s, e: Math.max(s, inputAtOrAfter(Math.ceil(end), q)), q };
   }
 
   async overview(channel: number, start: number, end: number, maxBucket: number, signal?: AbortSignal): Promise<Overview | null> {
