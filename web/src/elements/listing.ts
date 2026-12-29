@@ -46,10 +46,8 @@ export interface Listing {
   /** Where the page writes the channels' names itself (capture.ts): what long ones add to the names
    * column, CSS px. */
   readonly given: number | null;
-  /** The plot's width, and the view's: the panel opening beside the plot takes from the plot's, and
-   * leaves the names column as wide as it was. */
+  /** The view's width: what opens beside the plot leaves the names as they were. */
   readonly width: number;
-  readonly view: number;
 }
 
 /** A thing the reader moves whole: the channels it holds, its shown ones and the others. */
@@ -132,7 +130,7 @@ export function listOf(from: Listing): Listed {
       rows,
       folded: tops.flatMap((top) => rowsIn(top, { ...open, analyses: new Set() })),
       heads: new Map(heads),
-      column: !wide ? OVER_COLUMN : from.given !== null ? WIDE.column + from.given : from.view >= WIDE.at ? WIDE.column : COLUMN,
+      column: !wide ? OVER_COLUMN : from.given !== null ? WIDE.column + from.given : from.width >= WIDE.at ? WIDE.column : COLUMN,
       band: wide ? 0 : from.given !== null ? GIVEN_BAND : BAND,
       kept: kept.length,
       moving: null,

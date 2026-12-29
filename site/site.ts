@@ -305,16 +305,15 @@ function openPage(): void {
     joins = !link;
     const next = converted?.(view) ?? view;
     showUnsaved();
-    // Once the view has drawn it comes into sight with the focus, so its keys work at once. After a
-    // conversion the focus goes to `next`, unless the reader has gone on to a channel's name.
+    // Once the view has drawn it has the focus, so its keys work at once. After a conversion the
+    // focus goes to `next`, unless the reader has gone on to a channel's name.
     view.addEventListener(
       "tickwave-ready",
       () => {
         if (link && !local) void remember(src, annotations, calledAt(src, name), info);
-        // In one step, and not under a press: a button that moves away before the release loses it.
-        // Nor from what the corner has dropped down, which shuts as the focus leaves it.
+        // Not under a press, whose own focus stays, nor from what the corner has dropped down, which
+        // shuts as the focus leaves it.
         if (token !== opened || corner.open || document.documentElement.matches(":active")) return;
-        view.scrollIntoView({ block: "nearest", behavior: "instant" });
         if (next === view || !document.activeElement || document.activeElement === document.body) next.focus({ preventScroll: true });
       },
       { once: true },

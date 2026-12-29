@@ -31,7 +31,8 @@ export const SHEET_CSS = `
 .entries span.more { flex: 0 0 100%; box-sizing: border-box; padding-left: 25px; }
 .entries kbd.more { padding: 1px 5px; border: 1px solid var(--rule, GrayText); border-radius: 4px; font: 500 11px/14px var(--font-figures, monospace); }
 @media (max-width: 640px) {
-  .pop { left: 0; right: 0; bottom: 0; width: auto; max-width: none; max-height: 82dvh; border-radius: 14px 14px 0 0; padding: 16px 16px 20px; font-size: 15px; }
+  /* The one sheet there is: it covers a view's own at half, with the foot under that. */
+  .pop { left: 0; right: 0; bottom: 0; width: auto; max-width: none; min-height: calc(48svh + 58px); max-height: 82dvh; border-radius: 14px 14px 0 0; padding: 16px 16px 20px; font-size: 15px; }
   .close { width: 40px; height: 40px; }
   .entries button { min-height: 44px; }
 }

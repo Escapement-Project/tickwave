@@ -53,7 +53,6 @@ const listing = (over: Partial<Listing> = {}): Listing => ({
   cited: null,
   wires: false,
   width: 1000,
-  view: 1000,
   ...over,
 });
 const said = (from: Listing) => listOf(from).list.rows.map((r) => (r.beside ? `${r.name}: ${r.beside}` : r.name));
@@ -145,15 +144,14 @@ test("an open decoder leaves the shut rows' list as it was, which the rows' heig
   assert.ok(listOf(listing({ open: new Set(["spi"]) })).list.rows.length > shut.length);
 });
 
-test("the names' column goes by the view's width, so the panel opening beside the plot leaves it, until the names go over their rows", () => {
-  const column = (view: number, width: number) => {
-    const { list } = listOf(listing({ view, width }));
+test("the names' column goes by the view's width, until the names go over their rows", () => {
+  const column = (width: number) => {
+    const { list } = listOf(listing({ width }));
     return [list.column, list.band];
   };
-  const [wide] = column(1000, 1000);
-  assert.deepEqual(column(1000, 700), [wide, 0]);
-  const [narrower] = column(800, 700);
-  assert.ok(narrower < wide);
-  const [margin, band] = column(1000, 600);
+  const [wide, none] = column(1000);
+  const [narrower] = column(700);
+  assert.ok(narrower < wide && none === 0);
+  const [margin, band] = column(600);
   assert.ok(margin < narrower && band > 0);
 });

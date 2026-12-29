@@ -285,7 +285,7 @@ export const LIST_CSS = `
 .narrow .list .l1 :is(.seg, button) { flex: none; }
 /* With no room to spare it takes none, the space beside it included: the kinds read whole. */
 .narrow .list .l1 .gap { margin-left: -6px; }
-.narrow .shelf .sq { width: 40px; height: 40px; }
+.shelf.narrow .sq { width: 40px; height: 40px; }
 .narrow .list .field { flex: 1 1 auto; }
 /* What narrows the list has a line of its own there, which scrolls. */
 .narrow .list .l2 { display: flex; flex-wrap: wrap; gap: 0; padding: 0 4px 0 14px; }
@@ -298,7 +298,7 @@ export const LIST_CSS = `
 .narrow .list .said { flex: none; }
 .narrow .list .chip { flex: none; height: 34px; border-radius: 17px; }
 .narrow .list span.chip .expects { min-width: 38px; justify-content: center; }
-.narrow .list .seg button, .narrow .shelf .plain { height: 36px; }
+.narrow .list .seg button, .shelf.narrow .plain { height: 36px; }
 .narrow .list .plain > span { display: none; }
 .narrow .list .l2 .plain { height: 40px; border-color: transparent; }
 .narrow .list .row { height: ${TALL_ROW}px; grid-template: "icon time value" 22px "icon words trace" 1fr / 18px minmax(0, 1fr) auto; gap: 0 8px; padding-block: 4px; }

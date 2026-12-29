@@ -185,8 +185,8 @@ export class RowsList {
     this.#order = null;
   }
 
-  /** The rows for a plot `width` wide in a view of `view`, before it lays them out. */
-  list(width: number, view: number): RowList | null {
+  /** The rows for a view `width` wide, before it lays them out. */
+  list(width: number): RowList | null {
     const info = this.#host.info();
     if (!info) return null;
     const { plot } = this.#host;
@@ -207,7 +207,6 @@ export class RowsList {
       wires: this.#host.article() || own != null,
       given: own?.wider ?? null,
       width,
-      view,
     });
     this.#listed = listed;
     const moving = this.#moving ? this.#blockOf(this.#moving.channel) : -1;

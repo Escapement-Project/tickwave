@@ -107,6 +107,7 @@ export const CORNER_CSS = `.corner .file { flex: none; display: flex; align-item
 .corner .note { padding: 0 8px 0 6px; font-size: 13px; }
 .corner.tight .note { padding: 0; }
 .corner.tight .note > span { display: none; }
+@media (pointer: coarse) { .corner.tight .acts :is(.forward, .note) { display: none; } }
 .narrow .corner .file { flex: 1 1 0; height: 100%; }
 .narrow .corner .file + .acts { flex: none; padding-left: 0; }
 .narrow .corner :is(.file + .acts .forward, .note) { display: none; }
@@ -175,6 +176,11 @@ export class Corner {
 
   progressed(): void {
     this.#own?.progressed();
+  }
+
+  /** Whether its note button is in sight; what the corner has no room for is in the page's sheet. */
+  get noting(): boolean {
+    return this.#note.checkVisibility();
   }
 
   /** Says whether a note is being written, or can be. */

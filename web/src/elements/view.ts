@@ -133,6 +133,9 @@ const ROWS_DRAGGED = 90;
  * then this share of the view, between these, and on a phone this share. */
 const SHELF_FIRST = 200;
 const SHELF_SHARE = { of: 0.42, least: 246, most: 420, phone: 0.48 } as const;
+/** The least width and height, CSS pixels, of a view that has it under the rows although the names
+ * stand beside them: a phone turned sideways is less, and has it beside the rows. */
+const UNDER = { width: 1000, height: 420 } as const;
 /** The most time between the two presses of a double click, ms. */
 const DOUBLE_MS = 500;
 interface Drag {
@@ -1125,12 +1128,12 @@ export class TickwaveView extends TickwaveElement {
     if (!this.#loaded || !this.palette || this.#viewer.hidden) return;
     const width = Math.min(PAPER_PX, this.#size.width);
     const sheet = this.byDay((palette) => {
-      const list = this.#rows.list(width, width)!;
+      const list = this.#rows.list(width)!;
       const sheet =
         this.#persistence.id === null
           ? this.#plot.sheet(width, list, palette, [palette.page])
           : this.#persistence.sheet(width, { column: list.column, over: list.band > 0 }, palette);
-      this.#rows.list(this.#size.width, this.#viewer.clientWidth);
+      this.#rows.list(this.#viewer.clientWidth);
       return sheet;
     });
     if (!sheet) return;
@@ -1900,15 +1903,18 @@ export class TickwaveView extends TickwaveElement {
       this.rowsDrawn(this.#plot.layout);
       return;
     }
-    this.#plot.list = this.#rows.list(this.#size.width, this.#viewer.clientWidth);
+    this.#plot.list = this.#rows.list(this.#viewer.clientWidth);
     const narrow = (this.#plot.list?.band ?? 0) > 0;
     const tools = this.#tools;
     this.#over.room(this.#article, narrow);
     this.#viewer.classList.toggle("narrow", narrow);
     this.#viewer.classList.toggle("in-article", this.#article);
     const given = this.#givenHeight();
-    tools?.shelf.fit(this.#viewer.clientWidth, given && this.#viewer.clientHeight, narrow);
+    const aside = tools !== null && !narrow && given !== null && this.#viewer.clientWidth < UNDER.width && this.#viewer.clientHeight < UNDER.height;
+    this.#viewer.classList.toggle("aside", aside);
+    tools?.shelf.fit(this.#viewer.clientWidth, given && this.#viewer.clientHeight, narrow ? "sheet" : aside ? "aside" : "under");
     this.#given = given;
+    this.#plot.scant = narrow || aside;
     const l = this.#plot.resize(this.#size.width, given && given - this.#underRows);
     this.rowsDrawn(l);
     this.#over.place(l.plotLeft, l.plotRight, getComputedStyle(this.#viewer).backgroundColor, this.#flags);
@@ -1968,17 +1974,20 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** What the shelf takes at most of the `all` that it and the rows share, by itself and at a drag,
-   * where the page gives the view a height, `given`, and where it doesn't. However few the rows are:
-   * one that comes would take its height from an open shelf. */
-  #shelfRoom(all: number, given: boolean): [number, number] {
+   * and how tall a phone's sheet is that covers all but the foot, where the page gives the view a
+   * height, `given`, and where it doesn't. However few the rows are: one that comes would take its
+   * height from an open shelf. */
+  #shelfRoom(all: number, given: boolean): [number, number, number] {
     const { of, least, most, phone } = SHELF_SHARE;
     const share = (h: number) => (this.#viewer.classList.contains("narrow") ? h * phone : Math.max(least, Math.min(most, h * of)));
+    const high = this.#viewer.clientHeight;
     const room = all - ROWS_DRAGGED;
+    const whole = Math.min(high, innerHeight) - this.#tools!.shelf.foot.el.offsetHeight - 4;
     if (given) {
-      const left = Math.min(share(this.#viewer.clientHeight), all - this.#rowsLeft);
-      return [Math.min(Math.max(SHELF_FIRST, left), room), room];
+      const left = Math.min(share(high), all - this.#rowsLeft);
+      return [Math.min(Math.max(SHELF_FIRST, left), room), room, whole];
     }
-    return [share(innerHeight), Math.max(share(innerHeight), room)];
+    return [share(innerHeight), Math.max(share(innerHeight), room), whole];
   }
 
   /** The height of what stands under the rows changed, and nothing else: the rows give it its room, or take it back. */
@@ -2036,7 +2045,7 @@ export class TickwaveView extends TickwaveElement {
     const foot = scrollTop + clientHeight;
     const below = classList.contains("capped") ? (this.#plot.layout?.lines ?? []).filter((l) => l.top + l.height / 2 > foot).length : 0;
     // On a phone the sheet takes the place.
-    this.#further.hidden = below === 0 || (this.#under.shown && this.#viewer.classList.contains("narrow"));
+    this.#further.hidden = below === 0 || (this.#under.shown && this.#viewer.matches(".narrow, .aside"));
     const says = `${below} more ${below === 1 ? "row" : "rows"} ↓`;
     const button = this.#further.firstElementChild!;
     if (button.textContent !== says) button.textContent = says;
@@ -2523,7 +2532,7 @@ export class TickwaveView extends TickwaveElement {
     return {
       // A capture's channels, its moves and its trims are what is to be saved.
       reset: this.shaping ? null : tools.stands.entry(),
-      note: this.#viewer.classList.contains("narrow") && writer.can && !writer.on
+      note: !tools.corner.noting && writer.can && !writer.on
         ? { label: "Write a note", title: "From A to B where they are set", disabled: this.#persistence.id !== null, run: () => writer.write() } : null,
       picture: { label: "Save a picture of this window", title: "The plot as it stands, as a PNG", run: () => void this.#savePicture() },
       export: this.hasAttribute("download") ? { label: "Export as VCD or sigrok…", ...this.#exports(back) } : null,

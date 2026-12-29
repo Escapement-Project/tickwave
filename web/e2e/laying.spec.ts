@@ -178,7 +178,7 @@ test("in a low view the foot's entry stays under the pointer that pressed it, an
   await foot(view).click();
   await expect(lays(view)).toBeVisible();
   await settled(view);
-  // The sentence's line keeps its height as rows make the plot higher.
+  // The sentence's line keeps its height, however many rows share the plot's.
   const line = await lays(view).evaluate((e) => (e as HTMLElement).offsetHeight);
   for (const n of [2, 3]) {
     await view.locator('[part~="lay-row"]').click();
@@ -186,7 +186,6 @@ test("in a low view the foot's entry stays under the pointer that pressed it, an
     await expect(crosses(view)).toHaveCount(n);
   }
   await settled(view);
-  expect((await heights())[0]).toBeGreaterThan(was[0]);
   expect(await lays(view).evaluate((e) => (e as HTMLElement).offsetHeight)).toBe(line);
   await foot(view).click();
   await expect(lays(view)).toBeHidden();

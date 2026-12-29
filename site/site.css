@@ -173,6 +173,8 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .saving .menu-button { padding: 0 5px; }
 .saving .button[hidden] { display: none; }
 .saving .menu-button.button { background: var(--ink); border-color: var(--ink); color: var(--page); border-left: 1px solid var(--page); }
+/* Where a finger's buttons leave the name little, only what is there has a place, over the name's end. */
+@media (max-width: 640px), (pointer: coarse) { .saving { width: auto; } }
 #edit-state { color: var(--ink-2); padding-right: 6px; }
 /* Served by `tickwave open`: that a program read the page. Its room is kept, so nothing moves as it
    comes. */
@@ -303,31 +305,42 @@ main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px va
 }
 
 .opened main.wrap { max-width: none; padding: 0; display: flex; flex-direction: column; }
-/* The header leaves as a recording comes into sight. */
 .opened tickwave-view { margin: 0; scroll-margin: 0; }
 /* The corner says what the view's summary would. */
 .opened tickwave-view::part(summary) { display: none; }
 .opened tickwave-view::part(viewer) { border: 0; border-radius: 0; }
-.opened #view { border-bottom: 1px solid var(--hair); }
 /* The notes' list. */
-.side { container: side / inline-size; padding: 14px 16px; }
+.side { container: side / inline-size; box-sizing: border-box; max-height: 50svh; overflow: auto; padding: 14px 16px; background: var(--surface); border: solid var(--hair); border-width: 1px 0 0; }
 .side:not(:has(> .editor:not([hidden]))) { display: none; }
 .side > .editor { border-top: 0; padding: 0; margin: 0; }
 .side h2 { margin-top: 0; }
 .side > * > .close { float: right; }
-/* With the room for it, the recording takes the window: the lists stand beside it, and rows that
-   don't fit scroll between the view's axis and its foot. */
-@media (min-width: 901px) and (min-height: 480px) {
+/* The recording takes the window: rows that don't fit scroll between the view's axis and its foot,
+   and the page doesn't scroll. The height is the least the window has, so that a phone's address bar
+   moves nothing as it comes and goes. */
+.opened { overscroll-behavior: none; }
+.opened main.wrap { flex: none; height: calc(100svh - var(--header)); }
+.opened footer { display: none; }
+.opened .stage.over { outline-offset: -6px; }
+.opened .stage { flex: 1 1 auto; min-height: 0; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+.opened .stage[hidden] { display: none; }
+.opened #view { min-width: 0; min-height: 0; overflow: auto; display: grid; grid-template-rows: minmax(0, 1fr); }
+.opened tickwave-view { --tickwave-toolbar-top: 0px; min-width: 0; }
+/* With the room for it, the notes' list stands beside the view. */
+@media (min-width: 901px) {
   .choosing .start { top: var(--header); }
-  .opened main.wrap { flex: none; height: calc(100dvh - var(--header)); }
-  .opened footer { display: none; }
-  .opened .stage.over { outline-offset: -6px; }
-  .opened .stage { flex: 1 1 auto; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; }
-  .opened .stage[hidden] { display: none; }
-  .opened #view { min-width: 0; overflow: auto; border-bottom: 0; display: grid; grid-template-rows: minmax(0, 1fr); }
-  .opened tickwave-view { --tickwave-toolbar-top: 0px; min-width: 0; }
-  .side { box-sizing: border-box; width: clamp(360px, 32vw, 520px); overflow: auto; background: var(--surface); border: solid var(--hair); border-width: 0 0 0 1px; }
+  .opened .stage { grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; }
+  .side { width: clamp(360px, 32vw, 520px); max-height: none; border-width: 0 0 0 1px; }
 }
+/* On a phone the header keeps one line then: the places, and where they leave it room, the switch. */
+@media (max-width: 520px) {
+  .opened header .wrap { grid-template: minmax(40px, auto) / minmax(0, 1fr) auto; grid-template-areas: "nav face"; gap: 0 8px; padding-block: 2px; }
+  .opened .brand { display: none; }
+  .opened header :is(nav a, .switch) { padding-block: 9px; }
+  .opened header nav .product::after { top: calc(100% - 3px); }
+  .opened header nav .product > a[aria-current]::after { top: calc(100% - 4px); }
+}
+@media (max-width: 359px) { .opened .switch { display: none; } }
 /* On paper, an opened recording is its name, the stretch and the plot (web/src/elements/view.ts). */
 #paper { display: none; }
 @media print {
@@ -362,8 +375,6 @@ main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px va
 @media (max-width: 520px) {
   .elements { grid-template-columns: minmax(0, 1fr); }
   .elements > div { gap: 2px; }
-  /* Clear of the header, which comes back over the page as it scrolls up. */
-  html.opened { scroll-padding-top: 56px; }
 }
 
 /* What only a script makes true goes unsaid without one (the head's script sets .js). */

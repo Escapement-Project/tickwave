@@ -27,10 +27,20 @@ const WIDE = 900;
 /** The least height the reader can drag it to, and how far under that a drag shuts it. */
 const LEAST = 180;
 const SHUT_UNDER = 70;
-/** What its pull takes over it on a phone. */
+/** What its pull takes over it on a phone, and how far from where it stood it comes to rest at its
+ * next stop. */
 const PULL = 14;
+const TO_STOP = { away: 70, whole: 40 } as const;
+/** What a finger drags a sheet by, besides its pull: a list's, a card's and a form's own head. */
+const HEAD = ".l1, .stepper, .named, .who.of-form";
+/** Its share of the width beside the rows, CSS pixels. */
+const ASIDE = { of: 0.45, least: 288, most: 400 } as const;
 /** What an arrow key moves its edge by. */
 const STEP = 27;
+
+/** Where it stands: between the rows and the foot, as a phone's sheet, or on a phone turned sideways
+ * beside the rows. */
+export type Stands = "under" | "sheet" | "aside";
 
 /** What the shelf asks of its view, besides what its list and its details do. */
 export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "analysis" | "go" | "rest" | "shut">, Omit<ActsHost, "analysis" | "go" | "canStep" | "pin" | "place" | "step" | "toList"> {
@@ -90,9 +100,20 @@ export const SHELF_CSS = `
 .shelf > .pull::after { content: ""; position: absolute; left: 22px; right: 22px; top: 4px; height: 3px; border-radius: 2px; background: var(--rule, GrayText); }
 .shelf > .pull:hover::after, .shelf > .pull:focus-visible::after { background: var(--ink, CanvasText); }
 .shelf > .pull:focus-visible { outline-offset: -1px; }
-.narrow > .shelf { border-radius: 14px 14px 0 0; padding-top: ${PULL}px; }
+/* A phone's sheet: at half it takes its room from the rows, and what is more lies over them. */
+.narrow > .shelf { z-index: 4; border-radius: 14px 14px 0 0; padding-top: ${PULL}px; overflow: hidden; }
+.narrow > .shelf:not(.dragged) { transition: height .16s ease-out, margin-top .16s ease-out; }
 .narrow > .shelf > .pull { top: 0; height: 24px; width: 140px; margin-left: -70px; }
 .narrow > .shelf > .pull::after { left: 48px; right: 48px; top: 6px; height: 4px; }
+.narrow > .shelf :is(${HEAD}) { touch-action: none; }
+@media (prefers-reduced-motion: reduce) { .narrow > .shelf:not(.dragged) { transition: none; } }
+.aside { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) auto; }
+.aside > .stage { grid-area: 2 / 1; }
+.aside > .further { grid-area: 2 / 1; align-self: end; }
+.aside > .shelf { grid-area: 1 / 2 / 3 / 3; min-height: 0; border-top: 0; border-left: 1px solid var(--rule, GrayText); animation-name: come; }
+.aside > .shelf > .pull { display: none; }
+.aside > .foot { grid-area: 3 / 1 / 4 / 3; }
+@keyframes come { from { transform: translateX(24px); opacity: 0; } }
 ${FOOT_CSS}${LIST_CSS}${CARD_TOOLS_CSS}${MEASURE_CSS}${SPREAD_CSS}${PAIRS_CSS}`;
 
 export class Shelf implements Under {
@@ -121,14 +142,20 @@ export class Shelf implements Under {
   /** Where there is room for one of them alone, whether that is what is selected. */
   #front: "list" | "details" = "list";
   #wide = true;
-  #narrow = false;
+  #stands: Stands = "under";
+  /** Whether the sheet is whole, and not at half: a list stays so, while a card shows its traces. */
+  readonly #whole = { list: false, details: false };
+  /** How tall the sheet is, or comes to be; and under the finger that drags it. */
+  #high = 0;
+  #dragged: number | null = null;
   /** The view's width, and its height where its page gives it one. */
   #view: readonly [number, number | null] = [0, null];
   /** The height the reader dragged it to; the tallest it has stood since it opened, in a view this
    * size. */
   #set: number | null = null;
   #tall = 0;
-  /** What it may take: by itself, and at a drag. */
+  /** What its view gives it (`limit`), and what it may take of that: by itself, and at a drag. */
+  #offered: [share: number, room: number, whole: number] = [0, 0, 0];
   #most = 0;
   #room = 0;
   /** An ask for the foot's counts is under way, and one more is wanted. */
@@ -259,7 +286,7 @@ export class Shelf implements Under {
   }
 
   get top(): number {
-    return this.foot.el.getBoundingClientRect().top - this.height;
+    return this.foot.el.getBoundingClientRect().top - (this.#stands === "sheet" ? this.#high : this.el.offsetHeight);
   }
 
   get below(): boolean {
@@ -521,7 +548,7 @@ export class Shelf implements Under {
   #stand(pressed: HTMLElement | null, make: () => void = () => {}): void {
     const listed = this.#open !== null;
     const writing = this.#form !== null;
-    const pinned = this.#pinned !== null && this.#pinned.citation !== this.#card.selected?.citation && !this.#narrow && !writing;
+    const pinned = this.#pinned !== null && this.#pinned.citation !== this.#card.selected?.citation && this.#stands === "under" && !writing;
     const detailed = this.#detailed || writing;
     const cards = detailed || pinned;
     const both = this.#wide && listed && cards;
@@ -535,6 +562,7 @@ export class Shelf implements Under {
     this.el.dataset.as = now;
     const focused = (this.el.getRootNode() as ShadowRoot).activeElement;
     this.#host.changing(() => {
+      if (details && this.#card.el.hidden) this.#whole.details = false;
       this.#list.el.hidden = !list;
       this.#card.el.hidden = !details || !detailed;
       this.#kept.el.hidden = !details || !pinned;
@@ -543,7 +571,7 @@ export class Shelf implements Under {
       this.el.classList.toggle("both", both);
       this.el.classList.toggle("marks", measures(this.#open));
       this.el.hidden = !list && !details;
-      if (this.el.hidden) this.#tall = 0;
+      if (this.el.hidden) [this.#tall, this.#whole.list] = [0, false];
       make();
     }, pressed);
     if (details && focused && this.#list.el.contains(focused) && !list) this.#card.el.focus({ preventScroll: true });
@@ -762,30 +790,49 @@ export class Shelf implements Under {
 
   // Its height -----------------------------------------------------------------------------------
 
-  /** The view is `width` wide, `height` high where its page says so, and as narrow as a phone where
-   * `narrow`. */
-  fit(width: number, height: number | null, narrow: boolean): void {
-    this.#list.narrow = this.#marks.narrow = this.#narrow = narrow;
+  /** The view is `width` wide, and `height` high where its page says so. */
+  fit(width: number, height: number | null, stands: Stands): void {
+    const narrow = stands !== "under";
+    this.#list.narrow = this.#marks.narrow = narrow;
+    this.el.classList.toggle("narrow", narrow);
     if (width !== this.#view[0] || height !== this.#view[1]) this.#tall = 0;
     this.#view = [width, height];
-    const wide = width >= WIDE;
-    this.el.style.setProperty("--panel", `${Math.floor(wide ? width / 2 : width)}px`);
-    if (wide !== this.#wide) {
-      this.#wide = wide;
+    const wide = !narrow && width >= WIDE;
+    const aside = stands === "aside" ? Math.round(Math.max(ASIDE.least, Math.min(ASIDE.most, width * ASIDE.of))) : null;
+    this.el.style.width = aside === null ? "" : `${aside}px`;
+    this.el.style.setProperty("--panel", `${aside ?? Math.floor(wide ? width / 2 : width)}px`);
+    if (wide !== this.#wide || stands !== this.#stands) {
+      [this.#wide, this.#stands] = [wide, stands];
       this.#stand(null);
     }
-    this.foot.fit(narrow);
+    this.foot.fit(stands === "sheet");
   }
 
-  /** Holds it to `share` by itself, and to `room` where the reader drags it; its height then. In a
-   * view that stays as it is, one that is open gives up none of its height. */
-  limit(share: number, room: number): number {
+  /** Holds it to `share` by itself, and to `room` where the reader drags it, a phone's sheet to
+   * `whole`; what it takes from the rows then. In a view that stays as it is, one that is open gives
+   * up none of its height. */
+  limit(share: number, room: number, whole: number): number {
+    this.#offered = [share, room, whole];
+    const { style } = this.el;
+    if (this.#stands === "aside") {
+      Object.assign(style, { minHeight: "", maxHeight: "", height: "", marginTop: "" });
+      return 0;
+    }
     // What stands over a list's rows may take all of its share.
-    const least = this.#list.least + (this.#narrow ? PULL : 0);
+    const least = this.#list.least;
+    if (this.#stands === "sheet") {
+      const half = Math.round(Math.max(share, Math.min(least + PULL, room)));
+      [this.#most, this.#room] = [half, Math.round(whole)];
+      const height = (this.#high = this.#dragged ?? (this.#isWhole ? this.#room : half));
+      Object.assign(style, { minHeight: "", maxHeight: "", height: `${height}px`, marginTop: `${Math.min(0, half - height)}px` });
+      this.#pull.setAttribute("aria-valuenow", String(height));
+      this.#pull.setAttribute("aria-valuemax", String(this.#room));
+      return this.el.hidden ? 0 : Math.min(height, half);
+    }
+    style.marginTop = "";
     const most = Math.max(share, Math.min(Math.max(this.#tall, least), room));
     [this.#most, this.#room] = [most, room];
     if (this.el.hidden) return 0;
-    const { style } = this.el;
     const set = this.#set === null ? null : Math.round(Math.max(LEAST, Math.min(this.#set, room)));
     style.height = set === null ? "" : `${set}px`;
     style.maxHeight = set === null ? `${Math.round(most)}px` : "";
@@ -801,13 +848,28 @@ export class Shelf implements Under {
     return height;
   }
 
+  /** What it takes from the rows. */
   get height(): number {
-    return this.el.offsetHeight;
+    if (this.#stands === "aside" || this.el.hidden) return 0;
+    return this.#stands === "sheet" ? Math.min(this.#high, this.#most) : this.el.offsetHeight;
+  }
+
+  get #isWhole(): boolean {
+    return this.#whole[this.#list.el.hidden ? "details" : "list"];
+  }
+
+  /** The sheet comes to rest at half, or `whole`. */
+  #rest(whole: boolean): void {
+    this.#whole[this.#list.el.hidden ? "details" : "list"] = whole;
+    this.#dragged = null;
+    this.el.classList.remove("dragged");
+    this.limit(...this.#offered);
+    this.#host.sized();
   }
 
   #drag(to: number | null): void {
     this.#set = to;
-    this.limit(this.#most, this.#room);
+    this.limit(...this.#offered);
     this.#host.sized();
   }
 
@@ -818,33 +880,57 @@ export class Shelf implements Under {
     p.setAttribute("aria-orientation", "horizontal");
     p.setAttribute("aria-label", "Height of the shelf");
     p.setAttribute("aria-valuemin", String(LEAST));
+    const { el } = this;
     let drag: { readonly id: number; readonly y: number; readonly from: number; moved: boolean; to: number } | null = null;
-    p.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0) return;
-      drag = { id: e.pointerId, y: e.clientY, from: this.height, moved: false, to: this.height };
-      p.setPointerCapture(e.pointerId);
+    /** The click that ends a drag, which some browsers give what is under the pointer, is none. */
+    let dragged = false;
+    const sheet = () => this.#stands === "sheet";
+    el.addEventListener("pointerdown", (e) => {
+      const on = e.target as Element;
+      if (e.button !== 0 || !e.isPrimary || !(on === p || (sheet() && on.closest(HEAD) && !on.closest("button, select, input, textarea, label, a")))) return;
+      dragged = false;
+      drag = { id: e.pointerId, y: e.clientY, from: el.offsetHeight, moved: false, to: el.offsetHeight };
+      if (on === p) p.setPointerCapture(e.pointerId);
     });
-    p.addEventListener("pointermove", (e) => {
+    el.addEventListener("pointermove", (e) => {
       if (drag?.id !== e.pointerId || (!drag.moved && Math.abs(e.clientY - drag.y) < DRAG_PX)) return;
+      if (!drag.moved && !p.hasPointerCapture(e.pointerId)) el.setPointerCapture(e.pointerId);
       drag.moved = true;
       drag.to = drag.from + drag.y - e.clientY;
-      this.#drag(drag.to);
+      if (!sheet()) return this.#drag(drag.to);
+      el.classList.add("dragged");
+      this.#dragged = Math.round(Math.max(0, Math.min(drag.to, this.#room)));
+      this.limit(...this.#offered);
+      this.#host.sized();
     });
-    p.addEventListener("pointerup", (e) => {
+    el.addEventListener("pointerup", (e) => {
       if (drag?.id !== e.pointerId) return;
-      const { moved, to } = drag;
+      const { moved, from, to } = drag;
       drag = null;
-      if (moved && to < LEAST - SHUT_UNDER) {
-        this.#set = null;
-        this.shut();
-      }
+      if (!moved) return;
+      dragged = true;
+      const away = sheet() ? to < this.#most - TO_STOP.away : to < LEAST - SHUT_UNDER;
+      if (sheet()) this.#rest(!away && (this.#isWhole ? from - to < TO_STOP.away : to - from > TO_STOP.whole));
+      if (!away) return;
+      this.#set = null;
+      this.shut();
     });
-    p.addEventListener("pointercancel", () => (drag = null));
-    p.addEventListener("dblclick", () => this.#drag(null));
+    el.addEventListener("pointercancel", (e) => {
+      if (drag?.id !== e.pointerId) return;
+      drag = null;
+      if (sheet()) this.#rest(this.#isWhole);
+    });
+    p.addEventListener("click", () => {
+      if (sheet() && !dragged) this.#rest(!this.#isWhole);
+    });
+    p.addEventListener("dblclick", () => {
+      if (!sheet()) this.#drag(null);
+    });
     p.addEventListener("keydown", (e) => {
       const by = e.key === "ArrowUp" ? STEP : e.key === "ArrowDown" ? -STEP : null;
       if (by === null && e.key !== "Enter") return;
       e.preventDefault();
+      if (sheet()) return this.#rest(by === null ? !this.#isWhole : by > 0);
       this.#drag(by === null ? null : Math.max(LEAST, Math.min(this.#room, this.height + by)));
     });
   }

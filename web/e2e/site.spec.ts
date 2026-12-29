@@ -156,8 +156,8 @@ test.describe("the viewer", () => {
     expect(await shown()).toBe(stretch);
   });
 
-  test("the plain wheel zooms the plot and an analog scale with no click first, and over the other channels' names it scrolls the page", async ({ page }) => {
-    await page.setViewportSize({ width: 800, height: 500 });
+  test("the plain wheel zooms the plot and an analog scale with no click first, and over the other channels' names it scrolls the rows", async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 360 });
     await page.goto(`${SITE}open.html?src=fixtures/session50-cut.tickwave`);
     await viewReady(page);
     const view = page.locator("tickwave-view");
@@ -165,7 +165,8 @@ test.describe("the viewer", () => {
     const label = () => view.locator(".plot > .scale").first().getAttribute("aria-label");
     await view.locator(".plot").scrollIntoViewIfNeeded();
     const box = (await view.locator(".plot").boundingBox())!;
-    const at = await page.evaluate(() => scrollY);
+    const scrolled = () => view.locator(".scroll").evaluate((s) => s.scrollTop);
+    const at = await scrolled();
     const [whole, range] = [await span(), await label()];
     await page.mouse.move(box.x + box.width * 0.7, box.y + 40);
     await page.mouse.wheel(0, -300);
@@ -177,11 +178,11 @@ test.describe("the viewer", () => {
     await page.mouse.wheel(0, -300);
     await expect.poll(label).not.toBe(range);
     expect(await span()).toBe(zoomed);
-    expect(await page.evaluate(() => scrollY)).toBe(at);
+    expect(await scrolled()).toBe(at);
     const last = (await view.locator(".plot > .scale").last().boundingBox())!;
     await page.mouse.move(box.x + 6, last.y + last.height + 12);
     await page.mouse.wheel(0, 200);
-    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(at);
+    await expect.poll(scrolled).toBeGreaterThan(at);
     expect(await span()).toBe(zoomed);
     // Nothing said a click comes first. The plot has the focus here, so the hint may say its keys.
     await expect(view.locator(".hint")).not.toContainText("Click the plot");
@@ -1632,13 +1633,14 @@ test.describe("the Open page as a viewer", () => {
     await expect(page.locator("#file-says")).toHaveText("Its 5 notes go along");
   });
 
-  test("on a phone the lists come under the plot, and the page scrolls to them", async ({ page }) => {
+  test("on a phone the notes' list comes under the view, which gives it the room", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(SWD);
     await notesBeside(page);
     const [plot, editor] = [await boxOf(page.locator("#view")), await boxOf(page.locator("#editor"))];
     expect(editor.y).toBeGreaterThanOrEqual(plot.y + plot.height);
-    expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight > 844])).toEqual([390, true]);
+    expect(editor.y + editor.height).toBeGreaterThan(700);
+    expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])).toEqual([390, 844]);
   });
 
   for (const [button, sheet] of [["name", "about"], ["send", "sending"]] as const)

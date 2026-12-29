@@ -102,16 +102,6 @@ test("a press held on the recording's name as the recording arrives is taken: th
   await expect(page.locator("#about")).toBeVisible();
 });
 
-test("a recording comes into sight in one step as it arrives, so a press after it lands where it was aimed", async ({ page }) => {
-  // Low enough that the recording comes in under the window's foot.
-  await page.setViewportSize({ width: 390, height: 300 });
-  const arrive = await arriving(page);
-  const at = await arrive();
-  expect(at).toBeGreaterThan(0);
-  await page.waitForTimeout(SCROLLED);
-  expect(await page.evaluate(() => scrollY)).toBe(at);
-});
-
 test("a new annotation covers the span between the cursors, whichever is first", async ({ page }) => {
   await page.goto(IDENTIFY);
   const view = await viewReady(page);

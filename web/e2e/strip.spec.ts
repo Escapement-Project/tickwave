@@ -246,38 +246,6 @@ test("what is kept in sight has the viewer's background, as a page sets it, and 
   await expect(kept).toHaveCount(0);
 });
 
-// Narrower than where the recording takes the window, and the page scrolls.
-for (const width of [860, 390])
-  test(`on the Open page at ${width}, the strip stops ${width === 860 ? "under the header" : "at the window's top as the header scrolls away, which comes back over it"}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 700 });
-    await page.goto("/dist/site/open.html?src=/fixtures/octal.tickwave");
-    const view = page.locator("tickwave-view");
-    await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
-    await settled(view);
-    await page.addStyleTag({ content: "body { padding-bottom: 1500px; }" });
-    const header = () => page.locator("header").evaluate((h) => h.getBoundingClientRect().bottom);
-    // The strip past where it stops, with rows under it: at 390 the header goes away first, on the
-    // page's scroll event, which comes with the next frame.
-    await scrollPage(page, 90);
-    await scrollPage(page, (await rectOf(view, ".strip")).top - (await header()) + 60);
-    await scrollPage(page, 0);
-    const at = () => rectOf(view, ".strip").then((r) => r.top);
-    expect((await rectOf(view, ".plot")).top).toBeLessThan((await rectOf(view, ".over")).bottom - 20);
-    if (width === 860) {
-      expect(await header()).toBeGreaterThan(40);
-      expect((await rectOf(view, ".over")).top).toBeCloseTo(await header(), 0);
-      return;
-    }
-    expect(await header()).toBeLessThanOrEqual(0);
-    expect(await at()).toBeCloseTo(0, 0);
-    // A scroll up brings the header back once the reader has done something, and the strip stays.
-    await page.keyboard.press("Shift");
-    await scrollPage(page, -20);
-    await expect.poll(header).toBeGreaterThan(30);
-    expect(await at()).toBeCloseTo(0, 0);
-    expect(await page.evaluate(() => !!document.elementFromPoint(60, 15)!.closest("header"))).toBe(true);
-  });
-
 test("a window that moves draws neither the recording nor the marks in the strip again", async ({ page }) => {
   const { view } = await open(page);
   const drew = await view.evaluate(async (v) => {

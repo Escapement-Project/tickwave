@@ -302,6 +302,8 @@ export class Plot {
   /** The lane has no more lines than its notes need where they lie closest, two at most, and none
    * without a note: as in a view for reading. */
   snug = false;
+  /** On a phone the rows need the room: two lines of notes at most. */
+  scant = false;
   /** What the lane's lines were last counted for, and how many that gave. */
   #counted: { readonly of: readonly unknown[]; readonly lines: number } = { of: [], lines: 0 };
   /** The view's rows, in the order they stand, with the axis and the lane over them. Null draws
@@ -926,7 +928,7 @@ export class Plot {
   #laneLines(width: number): number {
     const { lanes } = this.config;
     const notes = this.laneNotes();
-    if (!this.snug || lanes === 0) return this.keepLane || notes.length > 0 ? lanes : 0;
+    if (!this.snug || lanes === 0) return this.keepLane || notes.length > 0 ? (this.scant ? Math.min(lanes, 2) : lanes) : 0;
     // More may lie anywhere until every one is read.
     if (this.annotations?.partial) return 2;
     if (notes.length === 0) return this.keepLane ? 1 : 0;

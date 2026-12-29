@@ -336,16 +336,6 @@ test("the wheel that scrolls the rows scrolls those over the plot and never the 
   expect(along.end - along.start).toBeCloseTo(zoomed.end - zoomed.start, 0);
 });
 
-test("in a window whose page has the rows, the wheel that scrolls them scrolls the page", async ({ page }) => {
-  await page.setViewportSize({ width: 800, height: 485 });
-  await page.addInitScript((k) => localStorage.setItem(k, '{"wheel":"scroll"}'), KEPT);
-  const view = await open(page, OCTAL);
-  const plot = (await view.locator(".plot").boundingBox())!;
-  await page.mouse.move(plot.x + 500, plot.y + 120);
-  await page.mouse.wheel(0, 100);
-  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(50);
-});
-
 test("analog rows fit the window as that is chosen, and have their whole scale again as it is let go", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const view = await open(page, ENERGY, `&window=${encodeURIComponent("50 us 450 us")}`);
