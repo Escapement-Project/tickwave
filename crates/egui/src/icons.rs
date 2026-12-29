@@ -1,5 +1,6 @@
-//! The drawings on the shelf, the foot and beside the cursors' flags: strokes the painter draws, so
-//! that no font has to hold them.
+//! The drawings that stand beside words or in place of them, on the shelf, at the foot, beside the
+//! cursors' flags and in a sheet (`sheet::Entry`), for a host's own controls too: strokes the painter
+//! draws, so that no font has to hold them.
 
 use egui::{
     Align2, Button, Color32, Id, Painter, Pos2, Response, Role, Sense, Shape, Stroke, StrokeKind,
@@ -11,7 +12,8 @@ use crate::palette::Palette;
 
 /// What a drawing stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Mark {
+#[non_exhaustive]
+pub enum Mark {
     Find,
     Error,
     /// What a decoder reads.
@@ -57,11 +59,38 @@ pub(super) enum Mark {
     Laid,
     /// How long each pulse lasts, one unlike the rest.
     Lasts,
+    /// To write a note.
+    AddNote,
+    /// To give what is open to somebody else, by its address or as a file.
+    Send,
+    Link,
+    File,
+    /// What was asked is done.
+    Done,
+    /// Settings.
+    Sliders,
+    Keyboard,
+    /// Another recording joined on to this one.
+    Join,
+    /// To how it was.
+    Back,
 }
 
 /// The side of the square a drawing is given in.
 const SIDE: f32 = 16.0;
 const WEIGHT: f32 = 1.5;
+
+const DECODER: &[&[[f32; 2]]] = &[
+    &[
+        [1.0, 12.5],
+        [4.0, 12.5],
+        [4.0, 3.5],
+        [8.0, 3.5],
+        [8.0, 12.5],
+    ],
+    &[[8.0, 12.5], [12.0, 12.5], [12.0, 3.5], [15.0, 3.5]],
+    &[[1.0, 3.5], [2.0, 3.5]],
+];
 
 /// Two sheets, the one behind as far as it shows.
 const COPY: &[&[[f32; 2]]] = &[
@@ -154,21 +183,140 @@ const LAID: &[&[[f32; 2]]] = &[
     &[[7.1, 12.0], [7.1, 4.0], [8.9, 4.0], [8.9, 12.0]],
 ];
 
+/// Pulses over their line, one far above the others.
+const LASTS: &[[f32; 2]] = &[
+    [3.2, 10.0],
+    [6.0, 9.6],
+    [8.6, 10.2],
+    [10.6, 4.0],
+    [13.0, 9.8],
+];
+
+/// A sheet with a tail, and a plus on it.
+const ADD_NOTE: &[&[[f32; 2]]] = &[
+    &[
+        [2.5, 3.0],
+        [13.5, 3.0],
+        [13.5, 10.5],
+        [8.2, 10.5],
+        [5.0, 13.4],
+        [5.0, 10.5],
+        [2.5, 10.5],
+        [2.5, 3.0],
+    ],
+    &[[8.0, 4.8], [8.0, 8.7]],
+    &[[6.0, 6.75], [10.0, 6.75]],
+];
+
+/// Out of a tray, upwards.
+const SEND: &[&[[f32; 2]]] = &[
+    &[[8.0, 10.0], [8.0, 2.0]],
+    &[[5.0, 4.8], [8.0, 1.9], [11.0, 4.8]],
+    &[
+        [4.8, 7.2],
+        [3.0, 7.2],
+        [3.0, 13.8],
+        [13.0, 13.8],
+        [13.0, 7.2],
+        [11.2, 7.2],
+    ],
+];
+
+/// Two rings of a chain, each open where the other goes through it.
+const LINK: &[&[[f32; 2]]] = &[
+    &[
+        [6.6, 9.4],
+        [7.5, 10.0],
+        [8.5, 10.2],
+        [9.5, 10.0],
+        [10.4, 9.4],
+        [12.8, 7.0],
+        [13.5, 5.8],
+        [13.5, 4.5],
+        [12.8, 3.3],
+        [11.6, 2.5],
+        [10.2, 2.5],
+        [9.0, 3.2],
+        [7.9, 4.3],
+    ],
+    &[
+        [9.4, 6.6],
+        [8.5, 6.0],
+        [7.5, 5.8],
+        [6.5, 6.0],
+        [5.6, 6.6],
+        [3.2, 9.0],
+        [2.5, 10.2],
+        [2.5, 11.5],
+        [3.2, 12.7],
+        [4.4, 13.5],
+        [5.8, 13.5],
+        [7.0, 12.8],
+        [8.1, 11.7],
+    ],
+];
+
+/// A sheet of paper, its corner turned.
+const FILE: &[&[[f32; 2]]] = &[
+    &[
+        [4.0, 1.8],
+        [9.4, 1.8],
+        [12.8, 5.0],
+        [12.8, 14.2],
+        [4.0, 14.2],
+        [4.0, 1.8],
+    ],
+    &[[9.2, 1.8], [9.2, 5.2], [12.8, 5.2]],
+];
+
+/// Two lines, each with a knob on it.
+const SLIDERS: &[&[[f32; 2]]] = &[
+    &[[2.0, 5.0], [8.0, 5.0]],
+    &[[12.5, 5.0], [14.0, 5.0]],
+    &[[2.0, 11.0], [3.5, 11.0]],
+    &[[8.0, 11.0], [14.0, 11.0]],
+];
+
+const KEYBOARD: &[&[[f32; 2]]] = &[
+    &[
+        [1.8, 4.0],
+        [14.2, 4.0],
+        [14.2, 12.0],
+        [1.8, 12.0],
+        [1.8, 4.0],
+    ],
+    &[[5.2, 9.5], [10.8, 9.5]],
+];
+
+const JOIN: &[&[[f32; 2]]] = &[
+    &[[2.0, 3.5], [14.0, 3.5]],
+    &[[2.0, 6.8], [14.0, 6.8]],
+    &[[4.5, 12.0], [11.5, 12.0]],
+    &[[8.0, 8.5], [8.0, 15.5]],
+];
+
+const BACK: &[&[[f32; 2]]] = &[
+    &[[6.5, 3.0], [3.0, 6.5], [6.5, 10.0]],
+    &[
+        [3.0, 6.5],
+        [9.2, 6.5],
+        [10.6, 6.8],
+        [11.7, 7.6],
+        [12.5, 8.7],
+        [12.8, 10.1],
+        [12.5, 11.5],
+        [11.7, 12.6],
+        [10.6, 13.4],
+        [9.2, 13.7],
+        [7.0, 13.7],
+    ],
+];
+
 fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
     match mark {
         Mark::Error | Mark::Shut => &[&[[3.5, 3.5], [12.5, 12.5]], &[[12.5, 3.5], [3.5, 12.5]]],
         Mark::Find => &[&[[10.2, 10.2], [14.0, 14.0]]],
-        Mark::Decoder => &[
-            &[
-                [1.0, 12.5],
-                [4.0, 12.5],
-                [4.0, 3.5],
-                [8.0, 3.5],
-                [8.0, 12.5],
-            ],
-            &[[8.0, 12.5], [12.0, 12.5], [12.0, 3.5], [15.0, 3.5]],
-            &[[1.0, 3.5], [2.0, 3.5]],
-        ],
+        Mark::Decoder => DECODER,
         Mark::Text => &[
             &[[2.0, 4.0], [6.0, 8.0], [2.0, 12.0]],
             &[[8.5, 12.0], [14.0, 12.0]],
@@ -227,16 +375,25 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
         ],
         Mark::Laid => LAID,
         Mark::Lasts => &[&[[2.0, 13.5], [14.0, 13.5]]],
+        Mark::AddNote => ADD_NOTE,
+        Mark::Send => SEND,
+        Mark::Link => LINK,
+        Mark::File => FILE,
+        Mark::Done => &[&[[3.0, 8.4], [6.4, 12.0], [13.0, 4.4]]],
+        Mark::Sliders => SLIDERS,
+        Mark::Keyboard => KEYBOARD,
+        Mark::Join => JOIN,
+        Mark::Back => BACK,
     }
 }
 
-/// Draws `mark` about `at` in `ink`.
-pub(super) fn draw(painter: &Painter, mark: Mark, at: Pos2, ink: Color32) {
+/// Draws `mark` about `at` in `ink`, `ROOM` on a side.
+pub fn draw(painter: &Painter, mark: Mark, at: Pos2, ink: Color32) {
     sized(painter, (mark, SIDE), at, ink);
 }
 
 /// `draw`, with the side of its square.
-pub(super) fn sized(painter: &Painter, (mark, side): (Mark, f32), at: Pos2, ink: Color32) {
+pub fn sized(painter: &Painter, (mark, side): (Mark, f32), at: Pos2, ink: Color32) {
     let (corner, scale) = (at - Vec2::splat(side / 2.0), side / SIDE);
     let stroke = Stroke::new(WEIGHT * scale, ink);
     for points in strokes(mark) {
@@ -245,25 +402,21 @@ pub(super) fn sized(painter: &Painter, (mark, side): (Mark, f32), at: Pos2, ink:
         painter.add(Shape::line(on, stroke));
     }
     let at = |[x, y]: [f32; 2]| corner + scale * vec2(x, y);
-    let dots: &[[f32; 2]] = match mark {
-        Mark::More => &[[3.5, 8.0], [8.0, 8.0], [12.5, 8.0]],
-        Mark::Lasts => &[
-            [3.2, 10.0],
-            [6.0, 9.6],
-            [8.6, 10.2],
-            [10.6, 4.0],
-            [13.0, 9.8],
-        ],
-        _ => &[],
+    let (dots, dot): (&[[f32; 2]], f32) = match mark {
+        Mark::More => (&[[3.5, 8.0], [8.0, 8.0], [12.5, 8.0]], 1.3),
+        Mark::Lasts => (LASTS, 1.3),
+        Mark::Keyboard => (&[[4.6, 6.8], [8.0, 6.8], [11.4, 6.8]], 0.75),
+        _ => (&[], 0.0),
     };
-    for &dot in dots {
-        painter.circle_filled(at(dot), scale * 1.3, ink);
+    for &dot_at in dots {
+        painter.circle_filled(at(dot_at), scale * dot, ink);
     }
     let round: &[([f32; 2], f32)] = match mark {
         Mark::Find => &[([6.8, 6.8], 4.6)],
         Mark::Time | Mark::Stop => &[([8.0, 8.0], 6.2)],
         Mark::Stopwatch => &[([8.0, 9.3], 4.9)],
         Mark::Scissors => &[([4.0, 4.1], 1.9), ([4.0, 11.9], 1.9)],
+        Mark::Sliders => &[([10.2, 5.0], 1.9), ([5.8, 11.0], 1.9)],
         _ => &[],
     };
     for &(c, r) in round {
@@ -271,16 +424,30 @@ pub(super) fn sized(painter: &Painter, (mark, side): (Mark, f32), at: Pos2, ink:
     }
 }
 
-/// The room a drawing takes at the left of words.
-pub(super) const ROOM: f32 = SIDE;
+/// The side of a drawing, and so the room it takes at the left of words.
+pub const ROOM: f32 = SIDE;
+
+/// The side of a button of `plain`.
+pub const SQUARE: f32 = 28.0;
+
+/// A button that is `mark` alone, called `name`, with no edge: the pointer on it washes it.
+pub fn plain(ui: &mut Ui, p: &Palette, mark: Mark, name: &str) -> Response {
+    let (rect, r) = ui.allocate_exact_size(Vec2::splat(SQUARE), Sense::click());
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), name));
+    if r.hovered() || r.is_pointer_button_down_on() {
+        ui.painter().rect_filled(rect, 6.0, p.wash);
+    }
+    draw(ui.painter(), mark, rect.center(), ink(ui, p));
+    r.on_hover_text(name)
+}
 
 /// A button that is `mark` alone, called `name`.
-pub(super) fn button(ui: &mut Ui, p: &Palette, mark: Mark, name: &str) -> Response {
+pub(crate) fn button(ui: &mut Ui, p: &Palette, mark: Mark, name: &str) -> Response {
     pressed(ui, p, mark, name, false)
 }
 
 /// `button`, which looks pressed where it is `on`.
-pub(super) fn pressed(ui: &mut Ui, p: &Palette, mark: Mark, name: &str, on: bool) -> Response {
+pub(crate) fn pressed(ui: &mut Ui, p: &Palette, mark: Mark, name: &str, on: bool) -> Response {
     let tall = button_height(ui);
     let button = Button::selectable(on, "").frame_when_inactive(true);
     let response = ui.add(button.min_size(vec2(tall, tall)));
@@ -294,11 +461,11 @@ pub(super) fn pressed(ui: &mut Ui, p: &Palette, mark: Mark, name: &str, on: bool
 }
 
 /// How wide a button of `keyed` is.
-pub(super) const KEYED: f32 = 46.0;
+pub(crate) const KEYED: f32 = 46.0;
 
 /// A button that is `mark` with the key that does the same beside it, before it where `before`:
 /// called `name`, of this `id`, and there to press where it `can` be.
-pub(super) fn keyed(
+pub(crate) fn keyed(
     ui: &mut Ui,
     p: &Palette,
     (mark, key, before): (Mark, &str, bool),
@@ -345,6 +512,6 @@ fn ink(ui: &Ui, p: &Palette) -> Color32 {
 }
 
 /// Calls the control whose response is `response` `name`, for a reader that doesn't see it.
-pub(super) fn named(response: &Response, name: &str) {
+pub(crate) fn named(response: &Response, name: &str) {
     (response.ctx).accesskit_node_builder(response.id, |n| n.set_label(name));
 }

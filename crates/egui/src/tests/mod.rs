@@ -39,6 +39,7 @@ mod record;
 mod roles;
 mod rows;
 mod shape;
+mod sheet;
 #[cfg(feature = "decode")]
 mod stops;
 mod stretch;

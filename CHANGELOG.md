@@ -528,7 +528,8 @@ of a drag in a persistence view.
 
 For Rust hosts, `Graph::overview` draws that strip, `Shown::goes` says when the reader asks to go back or
 forward, and `typed_tick` reads a time as a flag does. `Shown::corner` is the room beside the strip, for
-what you say of the recording. `Track::wrong` and `Track::errors` mark errors on a track, in the
+what you say of the recording. `sheet` drops one down from a control of yours, with facts and what can be done,
+and `icons` has the drawings beside its words. `Track::wrong` and `Track::errors` mark errors on a track, in the
 `Palette`'s new `fault_fill` and `fault_ink`.
 
 In the native viewer, a line at the foot says what the recording holds: how many items each decoder found,

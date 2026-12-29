@@ -25,7 +25,7 @@ pub mod grip;
     not(feature = "decode"),
     expect(dead_code, reason = "most are the shelf's and the foot's")
 )]
-mod icons;
+pub mod icons;
 mod keyboard;
 pub mod keys;
 mod layout;
@@ -40,6 +40,7 @@ mod palette;
 pub mod pick;
 mod probe;
 mod rows;
+pub mod sheet;
 #[cfg(feature = "decode")]
 pub mod shelf;
 mod state;
