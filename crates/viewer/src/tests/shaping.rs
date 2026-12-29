@@ -155,7 +155,7 @@ pub(super) fn focus_where(app: &mut App, ctx: &Context, what: &str, is: impl Fn(
     panic!("{what} never focused");
 }
 
-/// The row at the foot, or the list, says `said`, among whatever else.
+/// Whether `said` is said, beside the capture's name or in its list, among whatever else.
 fn says(app: &mut App, ctx: &Context, said: &str) -> bool {
     quiet(app, ctx).iter().any(|(l, _)| l.contains(said))
 }
@@ -163,8 +163,8 @@ fn says(app: &mut App, ctx: &Context, said: &str) -> bool {
 /// Time opens a channel's move and trim under its row and closes them again, in its place, and
 /// the columns keep their widths. A move and a trim typed there go into the view's shape, the
 /// trim held inside the channel's data, and the fields show them as the shape has them. A time
-/// that reads as no time leaves the shape as it was, marks its field and says why on the toolbar's
-/// line; one that reads clears that.
+/// that reads as no time leaves the shape as it was, marks its field and says why; one
+/// that reads clears that.
 #[test]
 fn a_channels_time_fields_take_its_move_and_trim() {
     let (ctx, mut app) = shaped();
@@ -630,7 +630,7 @@ fn closing_the_app_leaves_no_spool() {
     let to = dir.path().join("saved.tickwave");
     let mut app = decoding_swd(&ctx);
     crate::testing::set_save_to(&ctx, to.clone());
-    press(&mut app, &ctx, "Save identify-swd.tickwave");
+    press(&mut app, &ctx, "Save");
     super::saving::saved(&mut app, &ctx);
     let Stage::Saved(saved) = &app.tab.capture.as_ref().unwrap().stage else {
         panic!("saved");

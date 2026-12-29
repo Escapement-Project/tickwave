@@ -5,7 +5,6 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use eframe::egui;
 use escapement_tickwave_egui::shelf::NoteCard;
 use escapement_tickwave_egui::view::format::annotations::{self, MeasureKind};
 use escapement_tickwave_egui::view::readouts::{Measure, format_count};
@@ -27,10 +26,9 @@ pub(super) const OWN_LEAD: &str =
     "The sidecar has problems, so the recording shows the annotations it holds:";
 /// The lead over the problems of a sidecar opened over the capture shown, which keeps its own.
 pub(super) const REFUSED_LEAD: &str = "The sidecar has problems, so it wasn't opened:";
-/// The most the problems' list takes of the window's height; past it, it scrolls.
-const PROBLEMS_HEIGHT: f32 = 96.0;
-/// A sidecar with problems: where it is, a line a problem, the lead over them, and whether
-/// its box is shown.
+
+/// A sidecar with problems: where it is, a line a problem, the lead over them, and whether they
+/// show: until the reader puts them away.
 pub(super) struct SidecarProblems {
     pub(super) path: PathBuf,
     pub(super) lines: Vec<String>,
@@ -135,45 +133,6 @@ impl Annotating {
             ..problems
         });
         true
-    }
-
-    /// The sidecar's problems under the toolbar, from the capture's first frame until closed: the
-    /// lead, then a line a problem, scrolling past a few.
-    pub(super) fn show_problems(&mut self, ui: &mut egui::Ui) {
-        let Some(problems) = self.problems.as_mut().filter(|p| p.shown) else {
-            return;
-        };
-        egui::Panel::top("sidecar problems")
-            .resizable(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(ui.visuals().panel_fill)
-                    .inner_margin(egui::Margin::symmetric(16, 8)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let lead =
-                        egui::RichText::new(problems.lead).color(ui.visuals().error_fg_color);
-                    ui.label(lead)
-                        .on_hover_text(problems.path.display().to_string());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Close").clicked() {
-                            problems.shown = false;
-                        }
-                    });
-                });
-                // At least its bound where the lines fill it: the panel is as tall as its first
-                // frame's content, which a scroll area otherwise sizes to the room it is offered.
-                egui::ScrollArea::vertical()
-                    .id_salt("sidecar problems")
-                    .max_height(PROBLEMS_HEIGHT)
-                    .min_scrolled_height(PROBLEMS_HEIGHT)
-                    .show(ui, |ui| {
-                        for line in &problems.lines {
-                            ui.label(line);
-                        }
-                    });
-            });
     }
 
     /// What the card of `shown` says, and why the reader can't write now where they can't. What it

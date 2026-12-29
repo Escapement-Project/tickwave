@@ -49,7 +49,7 @@ values = {{ evidence = "17" }}
     let sidecar = Some(Arc::new(Sidecar::load(path.clone()).unwrap().0));
     let mut document =
         Document::open(capture.clone(), Arc::clone(&viewer), sidecar, placed(true)).unwrap();
-    assert_eq!(document.state(), "");
+    assert_eq!(document.last_saved(true), None);
     let label = |viewer: &Viewer| {
         viewer.recording(|r| {
             let page = r.markers(i64::MIN..i64::MAX, None, 100);
@@ -73,7 +73,7 @@ values = {{ evidence = "17" }}
     ));
     let updated = hand.replace("label = \"Ready\"", "label = \"Ready to read\"");
     assert_eq!(document.hand, updated);
-    assert_eq!(document.state(), "Changes not saved");
+    assert!(document.changed() && document.last_saved(true).is_none());
     assert_eq!(
         label(&viewer).as_deref(),
         Some("Ready to read"),
@@ -96,7 +96,10 @@ values = {{ evidence = "17" }}
         panic!("saved");
     };
     assert_eq!(saved.hand, updated);
-    assert_eq!(document.state(), "Saved capture.annotations.toml");
+    assert_eq!(
+        document.last_saved(false).as_deref(),
+        Some("Saved capture.annotations.toml")
+    );
     assert_eq!(fs::read_to_string(&path).unwrap(), updated);
     assert_eq!(
         fs::read_to_string(dir.path().join("events.jsonl")).unwrap(),
@@ -113,7 +116,7 @@ values = {{ evidence = "17" }}
         },
     );
     finish(&mut document);
-    assert_eq!(document.state(), "Changes not saved");
+    assert!(document.changed() && document.last_saved(true).is_none());
     document.write(&ctx, path.clone(), Output::Sidecar, false);
     assert!(matches!(finish(&mut document), Some(Landed::Saved { .. })));
     assert!(fs::read_to_string(&path).unwrap().contains("Ready again"));
@@ -622,7 +625,7 @@ fn save_puts_the_notes_in_the_recording() {
         };
         document.apply(&ctx, Op::Insert { index: 0, fields });
         finish(document);
-        assert_eq!(document.state(), IN_RECORDING);
+        assert!(document.changed() && document.last_saved(true).is_none());
     };
     for (note, shown) in [("first", "SWDIO"), ("second", "SWCLK")] {
         insert(&mut document, note);
@@ -634,9 +637,12 @@ fn save_puts_the_notes_in_the_recording() {
             "{:?}",
             document.problem
         );
-        assert_eq!(document.state(), "Saved capture.tickwave");
+        assert_eq!(
+            document.last_saved(false).as_deref(),
+            Some("Saved capture.tickwave")
+        );
         let said = "Saved capture.tickwave. It opens with 1 channel hidden.";
-        assert_eq!(document.opens_so().as_deref(), Some(said));
+        assert_eq!(document.last_saved(true).as_deref(), Some(said));
         assert_eq!(held()["capture.annotations.toml"], document.hand);
         assert!(document.hand.contains(&format!("id = \"{note}\"")));
         assert!(
@@ -820,7 +826,7 @@ fn discarding_puts_the_baseline_back_in_the_viewer() {
     let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
     let mut document =
         Document::open(capture.clone(), Arc::clone(&viewer), None, placed(true)).unwrap();
-    assert_eq!(document.state(), "");
+    assert_eq!(document.last_saved(true), None);
     let ids = |viewer: &Viewer| {
         viewer.recording(|r| {
             let page = r.markers(i64::MIN..i64::MAX, None, 100);
@@ -838,7 +844,6 @@ fn discarding_puts_the_baseline_back_in_the_viewer() {
     document.apply(&ctx, Op::Insert { index: 0, fields });
     finish(&mut document);
     assert!(ids(&viewer).contains(&"here".to_owned()));
-    assert_eq!(document.state(), IN_RECORDING);
     assert!(document.changed() && document.notes_changed());
     document.discard(&ctx);
     assert!(matches!(
@@ -900,7 +905,7 @@ fn a_held_document_shows_its_notes_moved_and_keeps_them_unmoved() {
         held: true,
     };
     let mut document = Document::open(capture, viewer, Some(sidecar), mode).unwrap();
-    assert_eq!(document.state(), "", "no save state");
+    assert_eq!(document.last_saved(true), None);
     assert_eq!(document.notes(), 2);
     let shape = |document: &mut Document, by| {
         assert!(document.shaped(vec![("SWCLK".into(), by)]));

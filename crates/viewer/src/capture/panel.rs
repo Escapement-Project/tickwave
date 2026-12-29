@@ -1,5 +1,5 @@
 //! The capture as the window lays it out: the plot, the channels' panel beside it, and under them the
-//! shelf and the foot.
+//! shelf with its foot.
 
 use eframe::egui::{self, Id, Key, Popup, Rect, Response, Ui, UiBuilder, vec2};
 use escapement_tickwave_egui::Palette;
@@ -11,24 +11,21 @@ use crate::side::{MARGIN, Room, Seat, Size};
 
 /// What `Capture::body` laid out.
 pub struct Body {
-    /// Left under all of it, for the window's own row.
-    pub foot: Rect,
     pub listed: Listed,
     /// The reader has just set the panel's width or the shelf's height.
     pub resized: bool,
 }
 
 impl Capture {
-    /// Lays the capture out in `ui`, over a row `foot` tall that it leaves: its own foot and the
-    /// shelf over that, and above them the plot, and where it is open the channels' panel beside
-    /// that in the `size` the reader gave it, or under the plot or over it where the window is too
-    /// small for both. What the panel holds takes nothing while `converting`.
+    /// Lays the capture out in `ui`: its foot and the shelf over that, and above them the plot, and
+    /// where it is open the channels' panel beside that in the `size` the reader gave it, or under the
+    /// plot or over it where the window is too small for both. What the panel holds takes nothing
+    /// while `converting`.
     pub fn body(
         &mut self,
         ui: &mut Ui,
         palette: &Palette,
         size: &mut Size,
-        foot: f32,
         converting: bool,
     ) -> Body {
         let ctx = ui.ctx().clone();
@@ -39,9 +36,8 @@ impl Capture {
         self.folding.take_notes(&self.navigating.navigation);
         self.shelf.set_height(size.shelf);
         let all = ui.available_rect_before_wrap();
-        let below = all.with_min_y((all.bottom() - foot).max(all.top()));
-        let parts = self.shelf.room(all.with_max_y(below.top()));
-        let mut room = |open| size.room(&ctx, parts.above, 0.0, open, self.keeps);
+        let parts = self.shelf.room(all);
+        let mut room = |open| size.room(&ctx, parts.above, open, self.keeps);
         let (mut at, resized) = room(self.channels_open);
         // Over the plot, it leaves the recording's name in sight.
         if let (Some((Seat::Over, panel, _)), Some(corner)) = (&mut at.panel, self.beside()) {
@@ -94,9 +90,8 @@ impl Capture {
         self.ask_of_note(&ctx, palette);
         self.leave_panel(ui, plot.as_ref(), within, over(&at), popup);
         self.right_click_menu(&ctx);
-        self.folding.say(&ctx, palette, below);
+        self.folding.say(&ctx, palette, parts.foot);
         Body {
-            foot: below,
             listed,
             resized: resized || dragged,
         }

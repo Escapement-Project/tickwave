@@ -37,10 +37,11 @@ use crate::asked::Read;
 use crate::command::Command;
 use crate::corner::entries::Off;
 use crate::corner::{Corner, Of};
-use crate::look::FOOT;
+use crate::said::Heard;
 use crate::side::Size;
 use crate::tabs::TabId;
 use crate::testing::{self, HANGS, Node, click, fixture, generated, labelled, nodes_of};
+use crate::told::{self, Told};
 
 /// What a figure reads before it is read.
 const WAITING: &str = "…";
@@ -79,6 +80,7 @@ struct Scene {
 #[derive(Default)]
 struct Over {
     corner: Corner,
+    heard: Heard,
     tab: TabId,
 }
 
@@ -96,9 +98,9 @@ impl std::ops::DerefMut for Scene {
     }
 }
 
-/// The window as the app draws it, but for what the app itself is under way with: the sidecar's
-/// problems, the corner, the capture with its panel, and the rows at the foot. Of what is pressed,
-/// only what saves the notes is done.
+/// The window as the app draws it, but for what the app itself is under way with: the corner, what
+/// there is to say beside it, and the capture with its panel. Of what is pressed, only what saves
+/// the notes or takes them back is done.
 fn window(
     over: &mut Over,
     capture: &mut Capture,
@@ -106,8 +108,8 @@ fn window(
     ui: &mut egui::Ui,
     palette: &Palette,
 ) {
+    let ctx = ui.ctx().clone();
     let mut pressed = Vec::new();
-    capture.sidecar_problems(ui);
     let of = Of {
         tab: over.tab,
         capture: &mut *capture,
@@ -115,29 +117,30 @@ fn window(
         off: Off::default(),
     };
     over.corner.show(ui, palette, of, &mut pressed);
-    let body = capture.body(ui, palette, panel, FOOT, false);
-    capture.home(ui.ctx());
-    capture.back(ui.ctx());
-    let layout = egui::Layout::left_to_right(egui::Align::Center);
-    let foot = egui::UiBuilder::new().max_rect(body.foot).layout(layout);
-    ui.scope_builder(foot, |ui| {
-        if let Some(said) = capture.failure().or(capture.status_line()) {
-            ui.label(said);
+    if let Some((takes, name)) = over.corner.takes(&ctx) {
+        let now = ctx.input(|i| i.time);
+        let said = over.heard.first(&ctx, capture.says(now));
+        let told = Told {
+            said: said.as_ref(),
+            way: None,
+            listed: capture.sidecar_problems(),
+        };
+        let does = told::show(&ctx, palette, takes, name, &told);
+        if does.shut_listed {
+            capture.put_problems_away();
         }
-        if capture.notes_changed() {
-            let discard = egui::Button::new("Discard changes…");
-            if ui.add_enabled(capture.discards(), discard).clicked() {
-                capture.ask_discard();
-            }
-            let on = capture.to_save().is_ok();
-            if ui.add_enabled(on, egui::Button::new("Save")).clicked() {
-                pressed.push(Command::Save(None));
-            }
+        if let Some(said) = said.filter(|_| does.shut) {
+            over.heard.put_away(said.words().to_owned());
         }
-    });
+    }
+    capture.body(ui, palette, panel, false);
+    capture.home(&ctx);
+    capture.back(&ctx);
     for command in pressed {
-        if let Command::Save(to) = command {
-            capture.save_notes(ui.ctx(), None, to);
+        match command {
+            Command::Save(to) => capture.save_notes(&ctx, None, to),
+            Command::Discard => capture.ask_discard(),
+            _ => {}
         }
     }
 }
@@ -409,7 +412,7 @@ impl Scene {
     }
 
     /// Clicks the node labelled `label`, a frame for each of the click's events. Of several, the
-    /// one that is on: a dialog's Save is labelled as the toolbar's behind it, which is off, and the
+    /// one that is on: a dialog's Save is labelled as the one by the name behind it, which is off, and the
     /// nodes come in no order.
     fn press(&mut self, label: &str) {
         // A dialog's first frame measures it and shows none of it.
@@ -452,6 +455,18 @@ impl Scene {
         let name = self.capture.name();
         let name = name.strip_suffix(".tickwave").unwrap_or(&name);
         self.choose(name, entry);
+    }
+
+    /// Puts the notes, the decoders and the persistence views back as they were last saved.
+    fn discard(&mut self) {
+        self.choose("More ways to save, and to discard", "Discard the changes");
+        self.press("Discard changes");
+    }
+
+    /// What there is to say of the capture first, whether its box shows it yet or not.
+    fn line(&self) -> Option<String> {
+        let said = self.capture.says(self.ctx.input(|i| i.time));
+        said.first().map(|said| said.words().to_owned())
     }
 
     /// `entry` of `menu` chosen: what opening the menu brings, and not what else has that name.

@@ -151,8 +151,7 @@ fn an_applied_change_shows_in_the_lane_without_a_save() {
     capture.catalog_holds("mine");
     assert_eq!(fs::read_to_string(&sidecar).unwrap(), before, "no save");
     assert!(capture.unsaved());
-    capture.press("Discard changes…");
-    capture.press("Discard changes");
+    capture.discard();
     capture.landed();
     capture.lane_holds("mine", false);
     assert!(!capture.unsaved());
@@ -218,8 +217,8 @@ fn save_keeps_the_view_and_reopens_nothing() {
     assert!(Arc::ptr_eq(&viewer, &capture.viewer), "the same viewer");
     assert_eq!(capture.sidecar_path(), Some(sidecar.as_path()));
     assert_eq!(
-        capture.save_state().as_deref(),
-        Some("Saved identify-swd.annotations.toml")
+        capture.saved().as_deref(),
+        Some("Saved identify-swd.annotations.toml. It opens on the window shown.")
     );
 }
 
@@ -241,32 +240,36 @@ fn a_copy_saved_with_the_notes_opens_as_the_view_stands() {
     assert_eq!(copy.state.window, window);
 }
 
-/// The save state at the foot while the list of notes is open, in the web's words: nothing until
-/// there is a note, then that it's not saved and where Save puts it, then "Saved" and the
-/// recording's file until the next change.
+/// What stands beside the name for what isn't saved: nothing until there is a note, then Save, that
+/// says where it puts them, then what it wrote until the next change.
 #[test]
-fn the_save_state_reads_changed_then_saved() {
+fn save_comes_with_a_note_and_then_what_it_wrote() {
     let (_dir, recording) = identify_copy(false);
     let mut capture = Scene::open(recording.clone(), None, egui::vec2(1600.0, 900.0));
     capture.annotations();
-    let state = |capture: &mut Scene| {
-        let says = heard(&capture.whole(vec![]));
-        (says.into_iter()).find(|l| l.starts_with("Saved ") || l.starts_with("Changes not saved"))
+    let stands = |capture: &mut Scene| {
+        let nodes = capture.seen().0;
+        let mut there = nodes.iter().filter(|n| {
+            let words = [&n.label, &n.value];
+            words.iter().any(|w| *w == "Save" || *w == "Saved") && n.rect.top() < 100.0
+        });
+        there
+            .next()
+            .map(|n| format!("{}{}: {}", n.label, n.value, n.says))
     };
-    assert_eq!(state(&mut capture), None);
-    let changed = Some("Changes not saved: Save puts them in the recording");
+    assert_eq!(stands(&mut capture), None);
+    let save = "Save: Save the notes, the decoders and how it opens in identify-swd.tickwave";
     capture.place_cursors([377_000_000, 377_100_000]);
     capture.add_note("Mine");
-    assert_eq!(state(&mut capture).as_deref(), changed);
+    assert_eq!(stands(&mut capture).as_deref(), Some(save));
+    assert_eq!(capture.saved(), None);
     capture.press("Save");
     capture.landed();
-    assert_eq!(
-        state(&mut capture).as_deref(),
-        Some("Saved identify-swd.tickwave")
-    );
-    assert!(!capture.unsaved());
+    assert_eq!(stands(&mut capture).as_deref(), Some("Saved: "));
+    let wrote = "Saved identify-swd.tickwave";
+    assert_eq!(capture.saved().as_deref(), Some(wrote));
     capture.add_note("Mine");
-    assert_eq!(state(&mut capture).as_deref(), changed);
+    assert_eq!(stands(&mut capture).as_deref(), Some(save));
     // The recording on its own has the notes saved, and not the one since.
     let mut again = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     again.annotations();
@@ -315,71 +318,18 @@ fn a_lane_never_given_a_note_goes_with_the_form() {
     }
 }
 
-/// The status at the foot where no problem shows: what the navigation is under way with, else the
-/// save state while there are changes not saved, else what reading the
-/// annotations left out. The capture
-/// is unavailable.tickwave with a sidecar of its own holding a note on V, a channel this
-/// version can't read: left out by the sidecar given at open and by the previewed one alike.
+/// What went wrong is said before what is under way, and what a note is looked for by after both.
 #[test]
-fn the_foot_says_the_state_only_while_unsaved() {
-    let dir = tempfile::tempdir().unwrap();
-    let recording = dir.path().join("unavailable.tickwave");
-    fs::copy(fixture("unavailable.tickwave"), &recording).unwrap();
-    let ctx = context();
-    let id = Viewer::open(&ctx, &recording)
-        .unwrap()
-        .recording(|r| r.content_id())
-        .unwrap();
-    fs::write(
-        sidecar::beside(&recording),
-        format!(
-            "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n\
-             [[annotation]]\nid = \"on-v\"\nstart = 1000\nchannels = [\"V\"]\n"
-        ),
-    )
-    .unwrap();
-    let mut capture = Scene::new(&ctx, recording, None, egui::vec2(1600.0, 900.0));
-    assert_eq!(capture.failure(), None);
-    capture.catalogued();
-    let left = Some("1 left out of the annotations".to_owned());
-    assert_eq!(capture.status_line(), left);
-    capture.annotations();
-    capture.place_cursors([10_000, 20_000]);
-    capture.add_note("Mine");
-    capture.catalog_holds("mine");
-    let unsaved = Some("Changes not saved");
-    assert_eq!(capture.status_line().as_deref(), unsaved);
-    capture.navigating.target = Some("mine".into());
-    assert_eq!(
-        capture.status_line().as_deref(),
-        Some("Reading annotations…")
+fn what_went_wrong_is_said_first() {
+    let mut capture = Scene::open(
+        fixture("unavailable.tickwave"),
+        None,
+        egui::vec2(1600.0, 900.0),
     );
-    capture.navigating.target = None;
-    capture.press("Save");
-    capture.landed();
-    assert!(!capture.unsaved());
-    let saved = Some("Saved unavailable.annotations.toml");
-    assert_eq!(capture.status_line().as_deref(), saved);
-    capture.shelf.open(None);
-    assert_eq!(capture.status_line(), left, "saved: no state words");
-}
-
-/// New… keeps its place as the state line goes from saying nothing to "Changes
-/// not saved".
-#[test]
-fn new_holds_its_place_as_the_state_line_fills() {
-    if !generated("identify-swd.swd.jsonl") {
-        return;
-    }
-    let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.annotations();
-    let nodes = capture.whole(vec![]);
-    assert_eq!(capture.save_state(), None, "says nothing");
-    let before = *at(&nodes, "New…");
-    capture.place_cursors([377_000_000, 377_100_000]);
-    capture.add_note("Mine");
-    let nodes = capture.whole(vec![]);
-    assert_eq!(capture.save_state().as_deref(), Some("Changes not saved"));
-    assert_eq!(*at(&nodes, "New…"), before);
+    capture.catalogued();
+    assert_eq!(capture.line(), None, "what reading left out is in the list");
+    capture.navigating.target = Some("mine".into());
+    assert_eq!(capture.line().as_deref(), Some("Reading annotations…"));
+    capture.navigating.problem = Some("no such note".into());
+    assert_eq!(capture.line().as_deref(), Some("no such note"));
 }

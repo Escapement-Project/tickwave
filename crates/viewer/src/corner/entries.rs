@@ -6,7 +6,7 @@ use escapement_tickwave_egui::icons::Mark;
 use escapement_tickwave_egui::sheet::{Entry, group};
 
 use crate::annotation_edit::Elsewhere;
-use crate::capture::{Capture, NO_SETUP, Offer, Saves, UNREAD};
+use crate::capture::{Capture, NO_SETUP, Offer, Saves, Stage, UNREAD};
 use crate::command::{Command, Next};
 use crate::help::Page;
 use crate::keys;
@@ -88,8 +88,17 @@ fn files(ui: &mut Ui, p: &Palette, (capture, off): (&Capture, Off), pressed: &mu
     if annotations.says(Some(ANNOTATIONS)).off(reads).show(ui, p) {
         pressed.push(Command::Open(Next::Annotations));
     }
-    // With the notes changed, Save is there for both.
-    if !capture.notes_changed() && capture.to_save() == Ok(Saves::Notes) {
+    if matches!(capture.stage, Stage::Saved(_)) {
+        let again = Entry::new(Mark::Scissors, "Shape again");
+        if again.off(off.asked).show(ui, p) {
+            pressed.push(Command::Open(Next::ShapeAgain));
+        }
+    }
+    // With something changed, Save stands beside the name, with these behind it.
+    if capture.editing_changed() {
+        return;
+    }
+    if capture.to_save() == Ok(Saves::Notes) {
         let save = Entry::new(Mark::Save, "Save how it opens").key(Some(keys::SAVE));
         if save.says(Some(AS_IT_STANDS)).off(off.asked).show(ui, p) {
             pressed.push(Command::Save(None));

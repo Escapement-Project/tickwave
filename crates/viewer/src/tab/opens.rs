@@ -232,7 +232,7 @@ impl Tab {
     }
 
     /// Converts the capture `chosen` names among `items` on a worker as the open under way, and
-    /// opens it, the toolbar saying how far each pass has got.
+    /// opens it, saying how far each pass has got.
     pub fn convert(
         &mut self,
         shared: &mut Shared,
@@ -339,9 +339,8 @@ impl Tab {
         });
     }
 
-    /// Merges what `adding` merges on a worker as the open under way, the toolbar saying how far
-    /// each pass has got; Cancel puts it away and leaves what is shown. The merge's list has
-    /// `fields`.
+    /// Merges what `adding` merges on a worker as the open under way, saying how far each pass has got;
+    /// Cancel puts it away and leaves what is shown. The merge's list has `fields`.
     pub fn merge(
         &mut self,
         shared: &mut Shared,

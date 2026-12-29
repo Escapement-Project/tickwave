@@ -2,13 +2,13 @@
 
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    Align, CollapsingHeader, Context, FontId, Id, Label, Layout, Rect, Response, RichText,
-    TextStyle, Ui, WidgetText, vec2,
+    Align, CollapsingHeader, Context, FontId, Label, Layout, Rect, Response, RichText, TextStyle,
+    Ui, WidgetText, vec2,
 };
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::sheet::{Sheet, Stands};
 
-use super::{Of, entries, titled};
+use super::{Dropped, Of, entries, titled};
 use crate::command::Command;
 use crate::facts;
 use crate::lines::text_width;
@@ -32,7 +32,7 @@ pub fn show(
     pressed: &mut Vec<Command>,
 ) {
     let file = of.capture.name();
-    let sheet = Sheet::new(Id::unique("what the recording is"), by, titled(&file));
+    let sheet = Sheet::new(Dropped::About.id(), by, titled(&file));
     let sheet = sheet.stands(at, Stands::Beside);
     sheet.show(ctx, palette, open, |ui| {
         let capture = &mut *of.capture;

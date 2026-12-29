@@ -8,7 +8,7 @@ use escapement_tickwave_egui::shelf::Note;
 use escapement_tickwave_egui::view::format::annotations::{Citation, Measure};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::notes::text;
-use escapement_tickwave_egui::view::readouts::{format_count, format_interval};
+use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::view::time::{TimeSpec, parse_span, to_ticks};
 use escapement_tickwave_egui::{Aliased, Decode, Look, Viewer};
 
@@ -769,12 +769,6 @@ impl Navigation {
 
 /// The timebase times are given at, and the finest source's tick, their last digit.
 pub type Tick = (Ratio, Ratio);
-
-/// "3 left out of the annotations", the count thousands separated: one form for one and for
-/// many, as the list holds later versions' notes as well as annotations.
-pub fn left_out_words(n: usize) -> String {
-    format!("{} left out of the annotations", format_count(n as i64))
-}
 
 /// What `Navigation::selected` gives.
 pub struct Selected<'a> {

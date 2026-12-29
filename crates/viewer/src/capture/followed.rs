@@ -19,13 +19,13 @@ use crate::following::{Following, Stands, Started};
 use crate::keys;
 use crate::source::{Hand, Source};
 
-/// The row at the foot's words: while the view follows the end, while it holds still, and where
-/// nothing more comes.
-pub const FOLLOWING: &str = "Following";
-pub const GROWING: &str = "Being written";
+/// The words at the strip's end: while the view follows the recording's, while it holds still, and
+/// where nothing more comes.
+const FOLLOWING: &str = "Following";
+const GROWING: &str = "Being written";
+const QUIET_SHORT: &str = "Quiet for 10 s";
+/// `QUIET_SHORT`, by the recording's name.
 pub const QUIET: &str = "Nothing written for 10 s";
-/// `QUIET`, in a narrow window and at the strip's end.
-pub const QUIET_SHORT: &str = "Quiet for 10 s";
 /// How often, at most, the list takes in the annotations that come.
 const LIST: Duration = Duration::from_secs(1);
 
@@ -164,7 +164,7 @@ impl Capture {
         }
     }
 
-    /// How the file followed stands, for the row at the foot, where it's followed.
+    /// How the file followed stands, where it's followed.
     pub fn following_says(&self) -> Option<&'static str> {
         let followed = self.stage.followed()?;
         let follows = matches!(self.state.window, Window::Follow { .. });

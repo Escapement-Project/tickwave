@@ -175,7 +175,7 @@ fn a_decoder_added_in_the_dialog_goes_into_the_sidecar() {
     assert_eq!(capture.decoding.starts, starts, "not started again");
     let (decode, _) = capture.decoding.decode.as_ref().unwrap();
     assert_eq!(decode.recipe(), capture.decoding.recipe);
-    assert_eq!(capture.save_state().as_deref(), Some("Changes not saved"));
+    assert!(capture.unsaved());
 }
 
 /// A decoder this viewer lacks is left out and named, and the rest decode. A change in the dialog
@@ -228,14 +228,14 @@ fn a_decoders_change_is_refused_where_it_would_drop_a_broken_table() {
     capture.add_swd();
     let says = "The decoders' change can't go into the sidecar: decode \"broken\": input \"SWCLK\": \
                 no channel \"NOPE\"";
-    capture.until("refused", |c| c.status_line().as_deref() == Some(says));
+    capture.until("refused", |c| c.line().as_deref() == Some(says));
     let doc = capture.annotating.editing.document().unwrap();
     assert_eq!(doc.text(), text);
 }
 
 /// Decoders that can't be written as tables are refused as a change the file can't take:
-/// the sidecar is read first, nothing is written, and with the editor closed the toolbar says
-/// why. No recipe fails `recipe_text` (every setting is a bool, a whole number, a string, a
+/// the sidecar is read first, nothing is written, and with the editor closed why is said.
+/// No recipe fails `recipe_text` (every setting is a bool, a whole number, a string, a
 /// list of whole numbers or a finite decimal), so the refusal is handed in as the capture
 /// hands it on.
 #[test]
@@ -251,11 +251,11 @@ fn decoders_that_cant_be_written_say_why() {
     let says = "The decoders' change can't go into the sidecar: the recipe: a value TOML \
                 can't hold";
     let t = Instant::now();
-    while capture.status_line().as_deref() != Some(says) {
+    while capture.line().as_deref() != Some(says) {
         assert!(
             t.elapsed() < Duration::from_secs(20),
             "{:?}",
-            capture.status_line()
+            capture.line()
         );
         capture.whole(vec![]);
         std::thread::sleep(Duration::from_millis(2));
@@ -278,8 +278,7 @@ fn discarding_a_decoder_change_puts_the_decoders_back() {
     capture.add_swd();
     capture.until("the tables written", |c| c.unsaved());
     capture.annotations();
-    capture.press("Discard changes…");
-    capture.press("Discard changes");
+    capture.discard();
     capture.landed();
     for _ in 0..30 {
         capture.whole(vec![]);
@@ -375,13 +374,13 @@ fn a_decoders_change_the_sidecar_cant_take_says_so() {
     let t = Instant::now();
     let line = loop {
         capture.whole(vec![]);
-        if let Some(line) = capture.status_line().filter(|l| l.starts_with(lead)) {
+        if let Some(line) = capture.line().filter(|l| l.starts_with(lead)) {
             break line;
         }
         assert!(
             t.elapsed() < Duration::from_secs(20),
             "{:?}",
-            capture.status_line()
+            capture.line()
         );
         std::thread::sleep(Duration::from_millis(2));
     };
@@ -513,7 +512,7 @@ inputs = {{ SWCLK = "SWCLK", SWDIO = "SWDIO" }}
     assert_eq!(says(&mut capture), None);
 }
 
-/// A sidecar's table whose decoder a module gives is left out, and the toolbar says why, until the
+/// A sidecar's table whose decoder a module gives is left out, which is said with why, until the
 /// decoders the window has loaded are given to the capture: it decodes then, with nothing changed in
 /// the document.
 #[test]
@@ -548,7 +547,7 @@ fn a_table_a_modules_decoder_reads_decodes_once_the_window_has_it() {
         matches!(decode.0.progress(), Progress::Running(lanes) if lanes.len() == 1)
     });
     assert_eq!(capture.failure(), None);
-    assert_eq!(capture.save_state(), None, "nothing written");
+    assert!(!capture.unsaved(), "nothing written");
 }
 
 /// The reader's decoders read on in a finished recording with the sidecar it has, which the one

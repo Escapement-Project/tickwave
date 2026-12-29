@@ -1,4 +1,4 @@
-//! The channels' panel beside the capture, and where it lies with the capture and the row at the foot.
+//! The channels' panel beside the capture, and where it lies with the capture.
 
 use eframe::egui::{Context, CursorIcon, Id, Rect, Sense, Stroke, Ui};
 use escapement_tickwave_egui::{Palette, grip};
@@ -26,11 +26,10 @@ pub enum Seat {
     Over,
 }
 
-/// Where what is under the toolbar lies.
+/// Where what is under the row of tabs lies.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Room {
     pub capture: Rect,
-    pub foot: Rect,
     /// The panel, its seat, and its edge where it meets the capture.
     pub panel: Option<(Seat, Rect, Rect)>,
 }
@@ -69,29 +68,18 @@ impl Size {
         Id::unique("the edge of the panel")
     }
 
-    /// Lays out `all`: a row `foot` tall across it, and over that the capture, with the panel where it
-    /// is `open`. Under the capture, the panel leaves it `keeps`. Follows the panel's edge first;
-    /// whether the reader has just let go of it.
-    pub fn room(
-        &mut self,
-        ctx: &Context,
-        all: Rect,
-        foot: f32,
-        open: bool,
-        keeps: f32,
-    ) -> (Room, bool) {
-        let foot = all.with_min_y((all.bottom() - foot).max(all.top()));
-        let above = all.with_max_y(foot.top());
+    /// Lays out `all`: the capture, with the panel where it is `open`. Under the capture, the panel
+    /// leaves it `keeps`. Follows the panel's edge first; whether the reader has just let go of it.
+    pub fn room(&mut self, ctx: &Context, all: Rect, open: bool, keeps: f32) -> (Room, bool) {
         let mut room = Room {
-            capture: above,
-            foot,
+            capture: all,
             panel: None,
         };
         if !open {
             return (room, false);
         }
-        let widest = above.width() - EDGE - PLOT_LEAST - 2.0 * MARGIN;
-        let tallest = above.height() - EDGE - keeps;
+        let widest = all.width() - EDGE - PLOT_LEAST - 2.0 * MARGIN;
+        let tallest = all.height() - EDGE - keeps;
         let seat = match (widest >= NARROWEST, tallest >= LOWEST) {
             (true, _) => Seat::Beside,
             (_, true) => Seat::Under,
@@ -111,8 +99,8 @@ impl Size {
                 resized |= edge.drag_stopped();
                 if let Some(at) = edge.interact_pointer_pos() {
                     let at = match seat {
-                        Seat::Beside => above.right() - at.x,
-                        _ => above.bottom() - at.y,
+                        Seat::Beside => all.right() - at.x,
+                        _ => all.bottom() - at.y,
                     };
                     if edge.drag_started() {
                         self.held = at - now;
@@ -128,16 +116,16 @@ impl Size {
         }
         let (capture, edge_at, panel) = match seat {
             Seat::Beside => {
-                let x = above.right() - self.width.clamp(NARROWEST, widest).floor();
-                let edge = above.with_max_x(x).with_min_x(x - EDGE);
-                (above.with_max_x(x - EDGE), edge, above.with_min_x(x))
+                let x = all.right() - self.width.clamp(NARROWEST, widest).floor();
+                let edge = all.with_max_x(x).with_min_x(x - EDGE);
+                (all.with_max_x(x - EDGE), edge, all.with_min_x(x))
             }
             Seat::Under => {
-                let y = above.bottom() - self.height.clamp(LOWEST, tallest).floor();
-                let edge = above.with_max_y(y).with_min_y(y - EDGE);
-                (above.with_max_y(y - EDGE), edge, above.with_min_y(y))
+                let y = all.bottom() - self.height.clamp(LOWEST, tallest).floor();
+                let edge = all.with_max_y(y).with_min_y(y - EDGE);
+                (all.with_max_y(y - EDGE), edge, all.with_min_y(y))
             }
-            Seat::Over => (above, above.with_max_y(above.top()), above),
+            Seat::Over => (all, all.with_max_y(all.top()), all),
         };
         room.capture = capture;
         room.panel = Some((seat, panel, edge_at));

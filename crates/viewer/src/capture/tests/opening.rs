@@ -6,9 +6,8 @@ use escapement_tickwave_egui::Progress;
 use super::*;
 use crate::capture::annotating::REFUSED_LEAD;
 
-/// A sidecar with three problems opens the capture with the rest of it, and lists them under the
-/// toolbar from the first frame, under the web's lead, a line each, in place of the toolbar's
-/// one-line notice. Close puts the box away.
+/// A sidecar with three problems opens the capture with the rest of it, and lists them beside its name
+/// as soon as that shows, under the web's lead, a line each. The box's cross puts it away.
 #[test]
 fn a_sidecars_problems_are_listed_a_line_each_and_the_box_closes() {
     let dir = tempfile::tempdir().unwrap();
@@ -42,14 +41,14 @@ kind = "mark"
         ),
     )
     .unwrap();
-    // The desktop face, whose Close is taller than the lead: the box cut its list off in it.
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    assert_eq!(capture.failure(), None, "no toolbar notice");
+    assert_eq!(capture.failure(), None, "nothing else is said");
     let shown = capture.viewer.recording(|r| {
         r.load_markers().unwrap();
         r.marker_count()
     });
     assert_eq!(shown, 1, "the one that holds");
+    capture.quiet();
     let nodes = capture.whole(vec![]);
     let labels = heard(&nodes);
     let lead = (labels.iter())
@@ -96,7 +95,7 @@ kind = "mark"
         );
     }
     assert_eq!(drawn.len(), 3);
-    capture.click(at(&nodes, "Close").center());
+    capture.click(at(&nodes, "Shut").center());
     let labels = heard(&capture.whole(vec![]));
     assert!(!labels.iter().any(|l| l == PROBLEMS_LEAD), "{labels:?}");
     assert!(
@@ -127,6 +126,7 @@ fn an_include_that_doesnt_read_is_listed_with_why() {
         r.marker_count()
     });
     assert_eq!(shown, 1, "the hand-written file's");
+    capture.quiet();
     let labels = heard(&capture.whole(vec![]));
     let lines: Vec<&str> = (labels.iter())
         .filter(|l| l.contains("odd.jsonl"))
@@ -202,6 +202,7 @@ start = 999999999999
     assert!(notes > 0);
     let mut opened = Capture::open(&ctx, recording, Some(sidecar)).unwrap();
     assert!(shown.refuse_sidecar(&mut opened));
+    shown.quiet();
     let nodes = shown.whole(vec![]);
     let labels = heard(&nodes);
     let lead = (labels.iter())
@@ -226,7 +227,7 @@ start = 999999999999
     assert_eq!(shown.failure(), None, "no one-line error");
     assert_eq!(shown.sidecar_path(), Some(own.as_path()));
     assert_eq!(shown.capture.annotations(), notes, "its own annotations");
-    shown.click(at(&nodes, "Close").center());
+    shown.click(at(&nodes, "Shut").center());
     let nodes = shown.whole(vec![]);
     let labels = heard(&nodes);
     assert!(!labels.iter().any(|l| l == REFUSED_LEAD), "{labels:?}");

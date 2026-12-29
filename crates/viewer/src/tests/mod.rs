@@ -7,7 +7,7 @@ use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::shelf::List;
 
 use crate::address::NOT_AN_ADDRESS;
-use crate::capture::{Capture, Offer, Stage};
+use crate::capture::{Capture, Offer, STILL_LOADING, Stage};
 use crate::dialog::Wants;
 use crate::empty::{HINT, WIDTH as EMPTY_WIDTH};
 use crate::folders::filename;
@@ -16,13 +16,12 @@ use crate::leaving::{
     LEAVE_ON_SHAPE_AGAIN, LOSE_CAPTURE_ON_CLOSE, LOSE_CAPTURE_ON_OPEN, LOSE_ON_CLOSE, LOSE_ON_OPEN,
     LOSE_ON_SHAPE_AGAIN, Leave,
 };
-use crate::opening::{Opening, STILL_LOADING, takes_place};
+use crate::opening::{Opening, takes_place};
 use crate::pick_list::Set;
 use crate::repairing::Repairing;
 use crate::source::{At, Item};
 use crate::tabs::Do;
 use crate::testing::{NOBODY, generated, labelled};
-use crate::toolbar::Said;
 
 /// A capture read with a sidecar Open annotations chose over the shown one takes its place
 /// where the sidecar opened, and not where none of it is the recording's; a capture opened
@@ -210,6 +209,20 @@ fn press_name(app: &mut App, ctx: &Context) {
 fn in_sheet(app: &mut App, ctx: &Context, entry: &str) {
     press_name(app, ctx);
     press(app, ctx, entry);
+}
+
+/// Frames until one shows what is labelled `label`, and its nodes: what is under way is said once it
+/// has lasted a moment.
+fn comes(app: &mut App, ctx: &Context, label: &str) -> Vec<(String, egui::Rect)> {
+    let t = std::time::Instant::now();
+    loop {
+        let nodes = quiet(app, ctx);
+        if nodes.iter().any(|(l, _)| l == label) {
+            return nodes;
+        }
+        assert!(t.elapsed() < crate::testing::HANGS, "{label} in {nodes:?}");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
 }
 
 /// Frames until `done`, each with a moment for the workers.
@@ -643,8 +656,7 @@ fn zip(name: &str) -> PathBuf {
 }
 
 /// A zip opens as its files would, whichever tool wrote it: its recording with the sidecar
-/// beside it in the zip, said to stand beside the zip. The toolbar says it is unzipping
-/// meanwhile.
+/// beside it in the zip, said to stand beside the zip. That it is unzipping is said meanwhile.
 #[test]
 fn a_zip_opens_as_its_files_would_whichever_tool_wrote_it() {
     let ctx = desktop_context();
@@ -652,9 +664,7 @@ fn a_zip_opens_as_its_files_would_whichever_tool_wrote_it() {
         let mut app = app(None);
         dropping(&mut app, &ctx, &[zip(name)]);
         assert!(app.tab.unzipping.is_some(), "{name}");
-        let nodes = quiet(&mut app, &ctx);
-        let said = format!("Unzipping {name}…");
-        assert!(nodes.iter().any(|(l, _)| *l == said), "{name}: {nodes:?}");
+        comes(&mut app, &ctx, &format!("Unzipping {name}…"));
         run_until(&mut app, &ctx, SIZE, name, |app| {
             app.tab.unzipping.is_none() && app.tab.opening.is_none()
         });
@@ -815,42 +825,9 @@ fn site(files: Vec<(String, Vec<u8>)>) -> crate::http::tests::Server {
     })
 }
 
-/// The toolbar's line, by the labels of the last frame drawn.
-fn foot_says(app: &mut App, ctx: &Context, words: &str) -> bool {
+/// Whether the window says `words`.
+fn tells(app: &mut App, ctx: &Context, words: &str) -> bool {
     quiet(app, ctx).iter().any(|(l, _)| l == words)
-}
-
-/// A problem too long for the row at the foot shows whole over the plot, which stays, until
-/// Dismiss. What fits the row has no box.
-#[test]
-fn a_problem_cut_short_shows_whole_until_dismissed() {
-    let ctx = desktop_context();
-    let path = crate::testing::fixtures().join("energy.tickwave");
-    let mut app = app(Some(Capture::open(&ctx, path, None).unwrap()));
-    let plot = |nodes: &[(String, egui::Rect)]| {
-        let mut plots = nodes.iter().filter(|(l, _)| l.starts_with("Plot."));
-        plots.next().expect("the plot").1
-    };
-    let shown = |nodes: &[(String, egui::Rect)], words: &str| {
-        nodes.iter().filter(|(l, _)| l == words).count()
-    };
-    let before = plot(&quiet(&mut app, &ctx));
-    let long = "Could not open broken.tickwave: no trailer at the end: a tickwave recording cut \
-                off or still being written, or not one at all, and what else there is to say \
-                of it in the words of whatever read it, which go on for longer than the row at \
-                the foot has room for beside what else it holds";
-    app.tab.error = Some(long.into());
-    // The box is measured in its first frame.
-    quiet(&mut app, &ctx);
-    let nodes = quiet(&mut app, &ctx);
-    assert_eq!(shown(&nodes, long), 2, "in the row, and whole: {nodes:?}");
-    assert_eq!(plot(&nodes), before, "the plot stays");
-    press(&mut app, &ctx, "Dismiss");
-    let nodes = quiet(&mut app, &ctx);
-    assert_eq!((shown(&nodes, long), app.tab.error.as_deref()), (0, None));
-    app.tab.error = Some("No".into());
-    let nodes = quiet(&mut app, &ctx);
-    assert_eq!((shown(&nodes, "No"), shown(&nodes, "Dismiss")), (1, 0));
 }
 
 /// Open an address… opens the recording at the address given with the sidecar at the one
@@ -960,8 +937,7 @@ fn a_sidecar_address_that_fails_leaves_the_recording_opened() {
             capture.annotation_failure(),
             Some(format!("Could not load annotations from {sidecar}: {says}")),
         );
-        let nodes = quiet(&mut app, &ctx);
-        assert!(nodes.iter().any(|(l, _)| *l == says), "{nodes:?}");
+        comes(&mut app, &ctx, &says);
     }
 }
 
@@ -1043,7 +1019,7 @@ fn open_an_address_shows_its_form_and_says_what_isnt_an_address() {
         form.sidecar = sidecar.into();
         press(&mut app, &ctx, "Open");
         assert!(app.tab.opening.is_none(), "{recording}");
-        assert!(foot_says(&mut app, &ctx, NOT_AN_ADDRESS), "{recording}");
+        assert!(tells(&mut app, &ctx, NOT_AN_ADDRESS), "{recording}");
     }
     press(&mut app, &ctx, "Cancel");
     assert!(app.shared.address.is_none());
@@ -1082,7 +1058,7 @@ fn an_address_that_fails_says_why_in_the_open_pages_words() {
             app.tab.opening.is_none()
         });
         assert_eq!(app.tab.error.as_deref(), Some(says.as_str()), "{url}");
-        assert!(foot_says(&mut app, &ctx, &says), "{url}");
+        assert!(tells(&mut app, &ctx, &says), "{url}");
         assert_eq!(app.tab.repairable, None, "{url}");
     }
 }
@@ -1148,13 +1124,9 @@ fn a_new_open_replaces_one_under_way_leaving_no_spool() {
     }
     let ctx = desktop_context();
     let (_server, spools, mut app) = dribbling(&ctx);
-    let nodes = quiet(&mut app, &ctx);
-    assert!(
-        nodes
-            .iter()
-            .any(|(l, _)| l.starts_with("Opening swd-long.tickwave: ") && l.contains(" of ")),
-        "{nodes:?}"
-    );
+    let nodes = comes(&mut app, &ctx, "Stop");
+    let said = |l: &str| l.starts_with("Opening swd-long.tickwave: ") && l.contains(" of ");
+    assert!(nodes.iter().any(|(l, _)| said(l)), "{nodes:?}");
     let dir = copies(&[("identify-swd.tickwave", "identify-swd.tickwave")]);
     app.tab.open(
         &mut app.shared,
@@ -1181,6 +1153,7 @@ fn stop_stops_an_address_and_leaves_no_spool() {
     }
     let ctx = desktop_context();
     let (_server, spools, mut app) = dribbling(&ctx);
+    comes(&mut app, &ctx, "Stop");
     press(&mut app, &ctx, "Stop");
     assert!(app.tab.opening.is_none());
     emptied(&mut app, &ctx, spools.path());
@@ -1222,6 +1195,7 @@ fn an_open_slow_to_answer_says_it_is_still_loading_after_five_seconds() {
         OpenAt::default(),
     );
     let said = |nodes: &[(String, egui::Rect)], w: &str| nodes.iter().any(|(l, _)| l == w);
+    frame_at(&mut app, &ctx, 100.0);
     let early = frame_at(&mut app, &ctx, 104.9);
     assert!(said(&early, "Opening slow.tickwave"), "{early:?}");
     assert!(!said(&early, STILL_LOADING));
@@ -1233,7 +1207,7 @@ fn an_open_slow_to_answer_says_it_is_still_loading_after_five_seconds() {
 /// The plot's data that hasn't come after 5 s of input time says it is still loading, and a
 /// read that fails says the data did not load.
 #[test]
-fn data_slow_or_failing_to_come_says_so_on_the_toolbar() {
+fn data_slow_or_failing_to_come_says_so() {
     use crate::http::tests::{Reply, head, ranged, serve, written_once};
     let file = written_once();
     let tail = format!("bytes=-{}", 32 << 10);
@@ -1278,11 +1252,13 @@ fn data_slow_or_failing_to_come_says_so_on_the_toolbar() {
     );
     assert!(!said(&first, STILL_LOADING));
     frame_at(&mut app, &ctx, 204.9);
-    let late = frame_at(&mut app, &ctx, 205.0);
+    frame_at(&mut app, &ctx, 205.0);
+    frame_at(&mut app, &ctx, 205.4);
+    let late = frame_at(&mut app, &ctx, 205.41);
     assert!(said(&late, STILL_LOADING), "{late:?}");
     failing.store(true, Ordering::SeqCst);
     let t = std::time::Instant::now();
-    let mut time = 205.0;
+    let mut time = 205.41;
     loop {
         time += 0.016;
         let nodes = frame_at(&mut app, &ctx, time);
@@ -1522,15 +1498,14 @@ fn time_to_first_frame() {
     std::fs::write(out, table).unwrap();
 }
 
-/// The toolbar's line says what is under way before a problem, and a problem before the
-/// capture's status.
+/// What is under way is said before a problem, once it has lasted.
 #[test]
-fn the_toolbar_line_says_what_is_under_way_before_a_problem() {
+fn what_is_under_way_is_said_before_a_problem() {
     let ctx = desktop_context();
     let mut app = app(None);
-    assert!(app.tab.foot_says(0.0).is_none());
+    let said = |nodes: &[(String, egui::Rect)], w: &str| nodes.iter().any(|(l, _)| l == w);
     app.tab.error = Some("broken".into());
-    assert!(matches!(app.tab.foot_says(0.0), Some(Said::Problem(p)) if p == "broken"));
+    assert!(said(&frame_at(&mut app, &ctx, 1.0), "broken"));
     let server = crate::http::tests::serve(|_| crate::http::tests::Reply::Silent);
     app.tab.open_address(
         &mut app.shared,
@@ -1540,12 +1515,16 @@ fn the_toolbar_line_says_what_is_under_way_before_a_problem() {
         OpenAt::default(),
     );
     app.tab.error = Some("broken".into());
-    let said = app.tab.foot_says(0.0);
-    assert!(matches!(said, Some(Said::Live(l)) if l == "Opening slow.tickwave"));
+    for (at, says) in [(1.1, "broken"), (1.5, "Opening slow.tickwave")] {
+        let nodes = frame_at(&mut app, &ctx, at);
+        for words in ["broken", "Opening slow.tickwave"] {
+            assert_eq!(said(&nodes, words), words == says, "{at}: {words}");
+        }
+    }
     app.tab.opening = None;
 }
 
-/// A zip the viewer can't take says why on the toolbar, in the Open page's words.
+/// A zip the viewer can't take says why, in the Open page's words.
 #[test]
 fn a_zip_it_cannot_take_says_why() {
     let ctx = desktop_context();
@@ -1633,75 +1612,6 @@ fn choosing_from_the_list_with_unsaved_changes_asks_first() {
     assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
 }
 
-/// A line on the toolbar takes the room left on the controls' row, cut to fit: with a
-/// capture shown in a window too narrow for the words, a failed open of another file leaves
-/// the toolbar one row high and the plot where it was.
-#[test]
-fn a_long_line_leaves_the_toolbar_and_the_plot_in_place() {
-    let fixtures = crate::testing::fixtures();
-    let ctx = Context::default();
-    dressed(&ctx);
-    ctx.enable_accesskit();
-    let shown = Capture::open(&ctx, fixtures.join("energy.tickwave"), None).unwrap();
-    let mut app = app(Some(shown));
-    let size = egui::vec2(1500.0, 700.0);
-    let drawn = |app: &mut App| {
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-            ..Default::default()
-        };
-        let mut eframe = eframe::Frame::_new_kittest();
-        let out = crate::testing::as_frame(|| {
-            ctx.run_ui(input, |ui| {
-                eframe::App::logic(app, ui.ctx(), &mut eframe);
-                eframe::App::ui(app, ui, &mut eframe)
-            })
-        });
-        let nodes = labelled(&out);
-        out.drop_without_applying_deltas();
-        nodes
-    };
-    let at = |nodes: &[(String, egui::Rect)], label: &str| {
-        (nodes.iter())
-            .find(|(l, _)| l.starts_with(label))
-            .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
-            .1
-    };
-    for _ in 0..5 {
-        drawn(&mut app);
-    }
-    let before = drawn(&mut app);
-    let dir = tempfile::tempdir().unwrap();
-    let missing = dir
-        .path()
-        .join("a-recording-whose-name-is-long-enough-not-to-fit.tickwave");
-    app.tab
-        .open(&mut app.shared, &ctx, missing, None, OpenAt::default());
-    let t = std::time::Instant::now();
-    let after = loop {
-        let nodes = drawn(&mut app);
-        if app.tab.opening.is_none() {
-            break drawn(&mut app);
-        }
-        assert!(
-            t.elapsed() < std::time::Duration::from_secs(20),
-            "{nodes:?}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    };
-    let error = app.tab.error.clone().expect("the open failed");
-    // The box under the toolbar says it too, whole.
-    let said = after.iter().filter(|(l, _)| *l == error).map(|(_, r)| *r);
-    let line = said.max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
-    let foot = size.y - 42.0..size.y;
-    assert!(
-        foot.contains(&line.center().y),
-        "in the row at the foot: {line:?}"
-    );
-    assert!(line.right() <= size.x, "cut to the window: {line:?}");
-    assert_eq!(at(&after, "Plot."), at(&before, "Plot."), "the plot stays");
-}
-
 /// Frames of `app` in a window `size` points, the app's logic run in each, until `done`.
 /// Returns the last frame's labelled nodes.
 fn run_until(
@@ -1734,8 +1644,8 @@ fn run_until(
     }
 }
 
-/// A local file cut off opens on what it has, and Repair a copy… is offered of it, leaving the
-/// toolbar and the plot where they were; another failure offers nothing. The copy written opens,
+/// A local file cut off opens on what it has, and Repair a copy… is offered of it, leaving the plot
+/// where it was; another failure offers nothing. The copy written opens,
 /// and the file repaired keeps its bytes.
 #[test]
 fn a_cut_off_file_offers_a_repaired_copy_that_opens() {
@@ -1833,8 +1743,8 @@ fn a_repair_never_writes_over_the_file_it_repairs() {
     assert_eq!(std::fs::read(&cut).unwrap(), bytes);
 }
 
-/// While a copy is written, Stop repair stands where Repair a copy… was, and stops it: its
-/// words come to the toolbar's line.
+/// While a copy is written, Stop repair stands under how far it is, and stops it, which is said in its
+/// place.
 #[test]
 fn stop_repair_stops_the_copy() {
     let ctx = Context::default();
@@ -1842,12 +1752,9 @@ fn stop_repair_stops_the_copy() {
     ctx.enable_accesskit();
     let mut app = app(None);
     let from = PathBuf::from("cut.tickwave");
+    app.tab.error = Some("cut.tickwave is cut off.".into());
     app.tab.repairable = Some(from.clone());
-    let offered = quiet(&mut app, &ctx);
-    let place = (offered.iter())
-        .find(|(l, _)| l == "Repair a copy…")
-        .unwrap()
-        .1;
+    assert!(tells(&mut app, &ctx, "Repair a copy…"));
     let result = Pending::cancellable(&ctx, "held repair", |stop| {
         while !stop.load(Ordering::Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -1862,11 +1769,9 @@ fn stop_repair_stops_the_copy() {
         read: Arc::new(AtomicU64::new(40)),
         result,
     });
-    let running = quiet(&mut app, &ctx);
-    let stop = (running.iter())
-        .find(|(l, _)| l == "Stop repair")
-        .unwrap()
-        .1;
+    let running = comes(&mut app, &ctx, "Stop repair");
+    let is = |label: &str| running.iter().any(|(l, _)| l == label);
+    assert!(is("Repairing cut.tickwave: 40 %") && !is("Repair a copy…"));
     // Nothing else opens meanwhile: the copy opens once it is written.
     let fixtures = crate::testing::fixtures();
     frame(
@@ -1880,14 +1785,6 @@ fn stop_repair_stops_the_copy() {
     assert!(
         app.tab.opening.is_none(),
         "a drop opens nothing while the copy is written"
-    );
-    let end = |r: egui::Rect| (r.right(), r.y_range());
-    assert_eq!(end(stop), end(place), "at Repair a copy…'s end");
-    assert!(
-        running
-            .iter()
-            .any(|(l, _)| l == "Repairing cut.tickwave: 40 %"),
-        "{running:?}"
     );
     press(&mut app, &ctx, "Stop repair");
     run_until(&mut app, &ctx, SIZE, "the stop", |app| {
@@ -1908,7 +1805,8 @@ fn repair_a_copy_asks_first_where_changes_arent_saved() {
     let cut = dir.path().join("cut.tickwave");
     let bytes = std::fs::read(crate::testing::fixture("swd50-cut.tickwave")).unwrap();
     std::fs::write(&cut, &bytes[..60_000]).unwrap();
-    app.tab.repairable = Some(cut);
+    (app.tab.error, app.tab.repairable) = (Some("It is cut off.".into()), Some(cut));
+    comes(&mut app, &ctx, "Repair a copy…");
     press(&mut app, &ctx, "Repair a copy…");
     assert!(matches!(app.tab.leaving, Some(Leave::Open(Next::Repair))));
     assert!(app.tab.dialog.is_none(), "no file dialog before the answer");
@@ -1920,11 +1818,10 @@ fn repair_a_copy_asks_first_where_changes_arent_saved() {
     assert!(app.tab.capture.as_ref().is_some_and(Capture::unsaved));
 }
 
-/// An open that fails says why in the Open page's words: on the toolbar's line, read out as
-/// it changes, and with nothing shown, in full in the empty window too, under what it says,
-/// which keeps its place.
+/// An open that fails says why in the Open page's words, read out as it comes: with nothing shown, in
+/// the middle of the window, under what that says, which keeps its place.
 #[test]
-fn a_failed_open_says_why_on_the_toolbar_and_in_the_empty_window() {
+fn a_failed_open_says_why_in_the_empty_window() {
     let dir = tempfile::tempdir().unwrap();
     let notes = dir.path().join("notes.tickwave");
     std::fs::write(&notes, "not a recording\n".repeat(4000)).unwrap();
@@ -1967,12 +1864,7 @@ fn a_failed_open_says_why_on_the_toolbar_and_in_the_empty_window() {
         })
         .collect();
     out.drop_without_applying_deltas();
-    assert_eq!(
-        shown.iter().filter(|(_, live)| *live).count(),
-        1,
-        "the toolbar's line, read out: {shown:?}"
-    );
-    assert_eq!(shown.len(), 2, "and in the window: {shown:?}");
+    assert_eq!(shown, [(said.to_owned(), true)], "once, read out");
     let nodes = quiet(&mut app, &ctx);
     let widest = (nodes.iter())
         .filter(|(l, _)| l == said)
@@ -2053,7 +1945,6 @@ mod deriving;
 mod entries;
 mod exporting;
 mod following;
-mod foot;
 mod handed;
 mod keys;
 mod left;
@@ -2063,5 +1954,8 @@ mod recent;
 mod saving;
 mod setup;
 mod shaping;
+mod sizes;
 mod tabs;
+mod told;
+mod unsaved;
 mod writing;

@@ -77,7 +77,7 @@ fn key(key: Key, modifiers: Modifiers) -> Event {
     }
 }
 
-const CTRL: Modifiers = Modifiers {
+pub(super) const CTRL: Modifiers = Modifiers {
     ctrl: true,
     command: true,
     ..Modifiers::NONE
@@ -107,7 +107,7 @@ pub(super) fn focused(nodes: &[Node]) -> &str {
 }
 
 /// Clicks the name of the recording `app` shows, in a window `size` points, and what shows then.
-fn dropped(app: &mut App, ctx: &Context, size: egui::Vec2) -> Vec<Node> {
+pub(super) fn dropped(app: &mut App, ctx: &Context, size: egui::Vec2) -> Vec<Node> {
     let nodes = after(app, ctx, size, vec![]);
     let file = app.tab.capture.as_ref().unwrap().name();
     let name = file.strip_suffix(".tickwave").unwrap_or(&file);
@@ -271,63 +271,7 @@ fn a_sheet_taller_than_the_window_scrolls() {
     }
 }
 
-/// Save stands at the foot's end while the notes have changes, and Discard changes… before it.
-/// Nothing else in the window moves as they come and go, however the foot wraps, what it says last
-/// of all; nor does anything as the sheet drops down.
-#[test]
-fn nothing_moves_as_save_comes_and_goes() {
-    let dir = copies(&[("identify-swd.tickwave", "identify-swd.tickwave")]);
-    let ctx = desktop_context();
-    let mut app = showing(&ctx, &dir.path().join("identify-swd.tickwave"));
-    edit(&mut app, &ctx, note(0, "a-note", (100, 200), &[]));
-    let long = "A line the toolbar cuts short, as there are more words in it than it has room for.";
-    let sizes = (0..=20).map(|k| egui::vec2(480.0 + 40.0 * k as f32, 500.0));
-    let sizes: Vec<_> = sizes.chain([LEAST]).collect();
-    // What shows at each size, but for Save and Discard, and where.
-    let shown = |app: &mut App, saves: bool| -> Vec<Vec<(String, egui::Rect)>> {
-        let each = |&size: &egui::Vec2| {
-            app.tab.error = Some(long.into());
-            let mut nodes = after(app, &ctx, size, vec![]);
-            let save = nodes.iter().position(|n| n.label == "Save");
-            let save = save.map(|k| nodes.remove(k).rect.right());
-            assert_eq!(save, saves.then_some(size.x - 12.0), "Save's end, {size}");
-            let had = nodes.len();
-            nodes.retain(|n| !n.label.starts_with("Discard"));
-            assert_eq!(had - nodes.len(), usize::from(saves), "Discard, {size}");
-            let mut said: Vec<_> = (nodes.into_iter())
-                .filter(|n| n.role != Role::TextRun)
-                .map(|n| (n.label.replace(", not saved", "") + &n.value, n.rect))
-                .filter(|(words, _)| !words.is_empty())
-                .collect();
-            said.sort_by(|a, b| (&a.0, a.1.top()).partial_cmp(&(&b.0, b.1.top())).unwrap());
-            said
-        };
-        sizes.iter().map(each).collect()
-    };
-    let changed = shown(&mut app, true);
-    after(&mut app, &ctx, WIDE, vec![tapped(Key::S, CTRL)]);
-    run_until(&mut app, &ctx, SIZE, "the save", |app| {
-        !capture_of(app).unsaved()
-    });
-    let saved = shown(&mut app, false);
-    for ((changed, saved), size) in changed.iter().zip(&saved).zip(&sizes) {
-        assert_eq!(changed, saved, "{size}");
-    }
-
-    let shut = after(&mut app, &ctx, LEAST, vec![]);
-    let open = dropped(&mut app, &ctx, LEAST);
-    find(&open, "All details");
-    for control in [
-        "identify-swd",
-        "The whole capture",
-        "Forward again",
-        "+ Row",
-    ] {
-        assert_eq!(find(&open, control).rect, find(&shut, control).rect);
-    }
-}
-
-fn capture_of(app: &App) -> &Capture {
+pub(super) fn capture_of(app: &App) -> &Capture {
     app.tab.capture.as_ref().unwrap()
 }
 
@@ -360,21 +304,26 @@ fn the_save_key_saves_what_there_is_to_save() {
     assert!(to.exists());
 }
 
-/// The foot says where a copy of the notes went, or why it didn't.
+/// It says where a copy of the notes went, or why it didn't.
 #[test]
-fn the_foot_says_what_became_of_a_copy() {
+fn it_says_what_became_of_a_copy() {
     let (dir, ctx, mut app) = shown(true);
     let to = dir.path().join("copy.tickwave");
     let gone = dir.path().join("no such folder").join("copy.tickwave");
     for (to, says) in [(&to, "Saved "), (&gone, "")] {
         crate::testing::set_save_to(&ctx, to.clone());
-        let entry = "Save a copy of the recording with the notes…";
-        in_sheet(&mut app, &ctx, entry);
+        press(&mut app, &ctx, "More ways to save, and to discard");
+        press(
+            &mut app,
+            &ctx,
+            "Save a copy of the recording with the notes…",
+        );
         run_until(&mut app, &ctx, SIZE, "the copy", |app| {
             capture_of(app).document().unwrap().idle()
         });
         let failed = capture_of(&app).failure();
         assert_eq!(failed.is_none(), to.exists(), "{failed:?}");
+        quiet(&mut app, &ctx);
         let said = quiet(&mut app, &ctx);
         let name = to.display().to_string();
         let line = failed.unwrap_or(format!("{says}{name}"));
@@ -383,7 +332,7 @@ fn the_foot_says_what_became_of_a_copy() {
 }
 
 /// A to B is saved with its notes, unsaved ones too, by a right click between them, and the one shown
-/// stays. The foot says where it went.
+/// stays. It says where it went.
 #[test]
 fn a_to_b_is_saved_as_a_recording() {
     let (dir, ctx, mut app) = shown(true);
@@ -403,6 +352,7 @@ fn a_to_b_is_saved_as_a_recording() {
         capture_of(app).document().unwrap().idle()
     });
     assert_eq!(capture_of(&app).failure(), None);
+    quiet(&mut app, &ctx);
     let said = quiet(&mut app, &ctx);
     let line = format!("Saved {}, with 1 annotation", to.display());
     assert!(said.iter().any(|(l, _)| *l == line), "{line} in {said:?}");

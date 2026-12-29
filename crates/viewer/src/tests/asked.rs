@@ -11,7 +11,7 @@ use crate::asked::READ;
 use crate::corner::about::READ_BY;
 
 /// The app of `ctx` listening in a folder of its own.
-fn listening(ctx: &Context, app: &mut App) -> (tempfile::TempDir, Places) {
+pub(super) fn listening(ctx: &Context, app: &mut App) -> (tempfile::TempDir, Places) {
     let dir = tempfile::tempdir().unwrap();
     // On Windows the last part of the path alone tells it from another test's.
     let name = dir.path().file_name().unwrap();
@@ -30,7 +30,7 @@ fn asked(app: &mut App, ctx: &Context, places: &Places) -> Found {
 }
 
 /// The one view in the one answer.
-fn seen(app: &mut App, ctx: &Context, places: &Places) -> Viewing {
+pub(super) fn seen(app: &mut App, ctx: &Context, places: &Places) -> Viewing {
     let mut found = asked(app, ctx, places);
     assert_eq!((found.replies.len(), found.silent.len()), (1, 0));
     let mut reply = found.replies.remove(0);
@@ -271,7 +271,7 @@ fn a_capture_not_saved_is_told_by_its_files() {
     );
     assert_eq!(shown.unsaved_notes, 1);
 
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     let shown = seen(&mut app, &ctx, &places);
     assert!(shown.recording.saved && shown.recording.made_of.is_empty());

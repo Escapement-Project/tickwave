@@ -17,10 +17,12 @@ pub enum Command {
     Save(Option<Elsewhere>),
     /// Cancel, while a Save runs.
     CancelSave,
-    /// Discard changes….
+    /// Discard the changes.
     Discard,
     /// Stop, while an address opens, or Cancel, while a capture converts.
     Stop,
+    /// Stop repair, while a copy is written.
+    StopRepair,
     /// Close, on the pick list.
     ClosePicks,
     /// Remove, on a merge's recording at this place.

@@ -78,8 +78,8 @@ fn enter_rate(app: &mut App, ctx: &Context, rate: &str) {
     }
 }
 
-/// What the form says once it has: the live lines under its buttons, from the top. The toolbar's
-/// are above them and the readout's in the window's lower half.
+/// What the form says once it has: the live lines under its buttons, from the top. The
+/// others are above them, or in the window's lower half.
 fn answer(app: &mut App, ctx: &Context) -> Vec<String> {
     let buttons = f64::from(node(&drawn(app, ctx).0, "Export").rect.max.y);
     let under = buttons..f64::from(SIZE.y / 2.0);
@@ -240,7 +240,7 @@ fn a_stopped_export_leaves_no_file() {
     let gate = held(&mut app, &ctx);
     quiet(&mut app, &ctx);
     let (during, focused) = drawn(&mut app, &ctx);
-    assert!(says(&during, "Writing"), "the bar");
+    assert!(says(&during, "Writing"));
     assert_eq!(focused, "Cancel");
     for control in ["Format", "Time", "Sample rate", "Export"] {
         assert!(node(&during, control).off, "{control}");

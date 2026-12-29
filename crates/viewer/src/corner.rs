@@ -4,6 +4,7 @@
 
 pub mod about;
 pub mod entries;
+mod save;
 
 use std::path::PathBuf;
 
@@ -25,9 +26,11 @@ use crate::tabs::TabId;
 
 /// How tall what stands in it is.
 const TALL: f32 = 28.0;
-/// The room in the name's button, before its words and after its arrow, and between those.
+/// The dot after the name's arrow that says something isn't saved.
+const DOT: f32 = 8.0;
+/// The room in the name's button, before its words and after its arrow or dot, and between those.
 const BEFORE: f32 = 6.0;
-const AFTER: f32 = 4.0;
+const AFTER: f32 = 3.0;
 const APART: f32 = 5.0;
 const ARROW: f32 = 13.0;
 /// What it leaves before the strip, and between what stands in it.
@@ -43,6 +46,16 @@ enum Dropped {
     /// Who has read what the window shows.
     Read,
     Settings,
+}
+
+impl Dropped {
+    fn id(self) -> Id {
+        Id::unique(match self {
+            Self::About => "what the recording is",
+            Self::Read => "who has read what the window shows",
+            Self::Settings => "the settings",
+        })
+    }
 }
 
 /// What it has dropped down, one at a time, from frame to frame.
@@ -86,21 +99,24 @@ impl Corner {
         };
         // Right of all that stands in it, which stays in sight.
         let stands = at.name.with_max_x(at.name.right() - CLEAR);
-        let file = of.capture.name();
-        let eye_at = at.name.right() - CLEAR - SQUARE;
+        let saving = save::Stands::of(of.capture, of.off.asked);
+        let save_at = stands.with_min_x(stands.right() - save::WIDE);
+        let eye_at = save_at.left() - GAP - SQUARE;
         let (name, eye) = over(ui, at.name, "the recording's name", |ui| {
-            let room = eye_at - GAP - ui.max_rect().left();
-            let name = name(
-                ui,
-                palette,
-                &file,
-                (room, self.open == Some(Dropped::About)),
-            );
+            let named = Named {
+                file: &of.capture.name(),
+                room: eye_at - ui.max_rect().left(),
+                open: self.open == Some(Dropped::About),
+                unsaved: saving.changes(),
+            };
+            let name = named.show(ui, palette);
             let said = of.read.said.as_deref();
-            (
-                name,
-                said.map(|said| (eye(ui, palette, eye_at, said), said)),
-            )
+            let eye = said.map(|said| (eye(ui, palette, eye_at, said), said));
+            let saves = (&mut *of.capture, &saving, of.off.asked);
+            if save::show(ui, palette, save_at, saves, pressed) {
+                name.request_focus();
+            }
+            (name, eye)
         });
         if name.clicked() {
             self.toggle(Dropped::About);
@@ -119,8 +135,7 @@ impl Corner {
                 self.toggle(Dropped::Read);
             }
             let mut open = self.open == Some(Dropped::Read);
-            let id = Id::unique("who has read what the window shows");
-            let sheet = Sheet::new(id, eye, titled("Read by a program"));
+            let sheet = Sheet::new(Dropped::Read.id(), eye, titled("Read by a program"));
             let sheet = sheet.stands(stands, Stands::Beside);
             sheet.show(ui.ctx(), palette, &mut open, |ui| {
                 ui.add(Label::new(*said).wrap());
@@ -139,6 +154,15 @@ impl Corner {
         if self.open == Some(what) && !open {
             self.open = None;
         }
+    }
+
+    /// What it takes of the window with what has dropped down from it, and its name, in a frame that
+    /// has drawn it.
+    pub fn takes(&self, ctx: &Context) -> Option<(Rect, Id)> {
+        let (name, stands) = self.from.as_ref()?;
+        let dropped = (self.open).and_then(|open| ctx.memory(|m| m.area_rect(open.id())));
+        let right = dropped.map_or(stands.right(), |sheet| sheet.right().max(stands.right()));
+        Some((stands.with_max_x(right), name.id))
     }
 
     /// Has the settings drop down from `by` in this frame, beside `at`: with nothing open there is no
@@ -175,7 +199,7 @@ impl Corner {
             return;
         };
         let mut open = self.has_settings();
-        let sheet = Sheet::new(Id::unique("the settings"), &by, titled("Settings"))
+        let sheet = Sheet::new(Dropped::Settings.id(), &by, titled("Settings"))
             .stands(at, Stands::Beside)
             .wide(preferences::WIDTH + SIDES)
             .lasts(true)
@@ -220,28 +244,51 @@ fn titled(words: &str) -> RichText {
     RichText::new(words).font(FontId::new(15.0, desktop::Role::Instruction.font().family))
 }
 
-/// The button that `file`'s name is, short of its extension, cut to `room`.
-fn name(ui: &mut Ui, p: &Palette, file: &str, (room, open): (f32, bool)) -> Response {
-    let words = file.strip_suffix(".tickwave").unwrap_or(file);
-    let font = FontId::new(14.0, desktop::Role::Instruction.font().family);
-    let around = BEFORE + APART + ARROW + AFTER;
-    let text = WidgetText::from(RichText::new(words).font(font)).into_galley(
-        ui,
-        Some(TextWrapMode::Truncate),
-        room - around,
-        TextStyle::Button,
-    );
-    let size = vec2(text.size().x + around, TALL);
-    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, words));
-    ui.ctx()
-        .accesskit_node_builder(r.id, |n| n.set_expanded(open));
-    if open || r.hovered() || r.is_pointer_button_down_on() {
-        ui.painter().rect_filled(rect, 6.0, p.wash);
+/// The button that is the recording's name.
+struct Named<'a> {
+    file: &'a str,
+    /// The most it takes, which has the dot's in it whether that is there or not.
+    room: f32,
+    open: bool,
+    unsaved: bool,
+}
+
+impl Named<'_> {
+    /// Its words are the file's name short of its extension, cut to its room.
+    fn show(self, ui: &mut Ui, p: &Palette) -> Response {
+        let file = self.file;
+        let words = file.strip_suffix(".tickwave").unwrap_or(file);
+        let font = FontId::new(14.0, desktop::Role::Instruction.font().family);
+        let around = BEFORE + APART + ARROW + AFTER;
+        let text = WidgetText::from(RichText::new(words).font(font)).into_galley(
+            ui,
+            Some(TextWrapMode::Truncate),
+            self.room - around - AFTER - DOT,
+            TextStyle::Button,
+        );
+        let dot = if self.unsaved { AFTER + DOT } else { 0.0 };
+        let size = vec2(text.size().x + around + dot, TALL);
+        let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+        r.widget_info(|| WidgetInfo::labeled(Role::Button, true, words));
+        ui.ctx().accesskit_node_builder(r.id, |n| {
+            n.set_expanded(self.open);
+            if self.unsaved {
+                n.set_description("Changes not saved");
+            }
+        });
+        let painter = ui.painter();
+        if self.open || r.hovered() || r.is_pointer_button_down_on() {
+            painter.rect_filled(rect, 6.0, p.wash);
+        }
+        let middle = rect.center().y;
+        let at = pos2(rect.left() + BEFORE, middle - text.size().y / 2.0);
+        let arrow = at.x + text.size().x + APART + ARROW / 2.0;
+        painter.galley(at, text, p.ink);
+        icons::sized(painter, (Mark::Down, ARROW), pos2(arrow, middle), p.ink);
+        if self.unsaved {
+            let dot = pos2(rect.right() - AFTER - DOT / 2.0, middle);
+            painter.circle_filled(dot, DOT / 2.0, p.attention_fill);
+        }
+        r.on_hover_text(format!("{file}: what it is, and what to do with it"))
     }
-    let arrow = pos2(rect.right() - AFTER - ARROW / 2.0, rect.center().y);
-    icons::sized(ui.painter(), (Mark::Down, ARROW), arrow, p.ink);
-    let at = pos2(rect.left() + BEFORE, rect.center().y - text.size().y / 2.0);
-    ui.painter().galley(at, text, p.ink);
-    r.on_hover_text(format!("{file}: what it is, and what to do with it"))
 }

@@ -472,6 +472,11 @@ there too where the decode record leaves decoders to start from the beginning, w
 strip of tabs at the window's right edge is gone, so the plot is wider. How many channels are hidden stands
 beside + Row.
 
+Save stands beside that name while something isn't saved, with a dot on the name, and nothing moves as it
+comes and goes. The arrow on it discards the changes, or saves the notes somewhere else. What went wrong,
+what is under way and what was written are said beside the name, in full, and the bar at the bottom of the
+window is gone.
+
 What you can do with a recording is under its name too, in the native viewer as on the Open page: open
 another, add one, export it, take a picture, open the channels' panel, or change the settings. What you
 can't do now says why. The File, View and Help menus are gone, and with them Alt+F, Alt+V and Alt+H. Every
@@ -597,9 +602,9 @@ time, where it followed the file. "+ Row" under the rows brings a hidden channel
 
 Two tabs down the right edge open a panel beside the plot: Channels and Recording. They have what was in
 the toolbar's menus and in panels under and beside the plot. Each channel has a ⋯ with the menu of its row.
-The panel's edge drags. Save, what's under way and what went wrong are in the row at the bottom. The
-dialogs have room round what they hold, their fields in line, and at night a darker window behind them, not
-a brighter one. In a small window, the buttons of a decoder's settings stay in sight.
+The panel's edge drags. The dialogs have room round what they hold, their fields in line, and at night a
+darker window behind them, not a brighter one. In a small window, the buttons of a decoder's settings stay
+in sight.
 
 For Rust hosts, the `panel` module, `Place` and `DecodedGraph::panel` are gone. `DecodedGraph::shelf` draws
 the foot and the lists, and the `shelf` module's `Shelf` does for a host with notes of its own, or with
@@ -692,8 +697,8 @@ In a live recording, a digital channel is known to its own promise or its last e
 last level up to the end of the channel that had got furthest.
 
 A tab of the native viewer with nothing open has the last ten things you opened, to open again. Ctrl+N
-opens another window beside the one you have. Save is a button while your notes have changes, and Ctrl+S
-saves at any time. F1 lists every key, and About tickwave has the version and the licences.
+opens another window beside the one you have. Ctrl+S saves at any time. F1 lists every key, and About
+tickwave has the version and the licences.
 
 The native viewer opens a recording as you left it: the stretch, the channels, the cursors, and the
 decoders you added, saved or not. Reset the view to how it was saved, under the recording's name, goes
@@ -750,10 +755,7 @@ page prints the recording's name and the stretch over it, and nothing else of th
 colours the browser prints the page in. From a dark page the traces printed white on white, and the right
 of a wide plot was cut off.
 
-Where the window is narrow, the native viewer puts the buttons at the bottom on a line of their own,
-where its edge cut the last one off.
-
-Once you trim a capture, the line beside Save says how much of it Save writes. Recording details say
+Once you trim a capture, both viewers say how much of it Save writes. Recording details say
 where in its capture a trimmed recording starts, as its own times start at 0.
 
 In both viewers, Enter in the panel's List takes its first row where none is marked. In the native

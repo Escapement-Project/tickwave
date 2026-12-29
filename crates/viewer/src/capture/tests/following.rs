@@ -314,7 +314,7 @@ fn the_finished_recording_waits_for_a_questions_answer() {
     assert!(w.document().text().contains("label = \"Half\""));
 }
 
-/// Discard changes… takes back the reader's notes and decoders, and leaves the writer's: while the
+/// Discarding takes back the reader's notes and decoders, and leaves the writer's: while the
 /// recording is written, and once it's finished.
 #[test]
 fn discard_takes_back_what_the_reader_put_on_it() {
@@ -333,8 +333,7 @@ fn discard_takes_back_what_the_reader_put_on_it() {
             w.finish(None);
             w.finished();
         }
-        w.press("Discard changes…");
-        w.press("Discard changes");
+        w.discard();
         w.has(&[MARK]);
         w.until("the decoders gone", |s| running(s) == 0);
         w.landed();
@@ -419,7 +418,7 @@ fn a_view_grows_with_the_recording_and_stays_once_it_is_finished() {
     w.press("Undo");
     assert_eq!(w.folding.shown(), Some(&*id));
     w.until("the sidecar", |s| s.to_save() == Ok(Saves::Notes));
-    w.in_sheet("Save how it opens");
+    w.press("Save");
     w.until("the save", |s| {
         s.to_save() == Err(annotation_edit::NOTHING_TO_SAVE)
     });

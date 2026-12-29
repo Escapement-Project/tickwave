@@ -48,7 +48,7 @@ use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
 use self::beside::Beside;
 use self::decoding::Decoding;
 use self::folding::Folding;
-pub use self::followed::{FOLLOWING, GROWING, QUIET, QUIET_SHORT};
+pub use self::followed::QUIET;
 use self::left::Stored;
 use self::made::Again;
 use self::navigating::Navigating;
@@ -70,6 +70,7 @@ use crate::explain::Failure;
 use crate::export_form;
 use crate::facts;
 use crate::figure::{Figure, Shows};
+use crate::folders::filename;
 use crate::keys;
 use crate::left::Left;
 use crate::look;
@@ -77,6 +78,7 @@ use crate::merge::{Input, Merging, stem_of};
 use crate::navigation::{self, OpenAt};
 use crate::picture::Picture;
 use crate::preferences::Held;
+use crate::said::{Listed, Said};
 use crate::settings::Settings;
 use crate::side::MARGIN;
 use crate::sidecar::Sidecar;
@@ -85,6 +87,7 @@ use crate::source::{Hand, Loaded, Source};
 /// Seconds of input time an open, or the plot's data, may take before the window says it is
 /// still loading: the web's `STALL_MS`.
 pub const STALL: f64 = 5.0;
+pub const STILL_LOADING: &str = "Still loading after 5 s.";
 /// The least of the rows that a panel under the plot leaves in sight.
 const ROWS_LEAST: f32 = 160.0;
 
@@ -546,6 +549,7 @@ impl Capture {
                     aliases,
                     &tables,
                 );
+                self.folding.stand(None);
             }
             Some(Landed::Saved {
                 sidecar,
@@ -683,13 +687,6 @@ impl Capture {
         (self.annotating.sidecar.as_ref()).is_some_and(|sidecar| {
             self.viewer.recording(bundled_hand).as_ref() != Some(&sidecar.hand)
         })
-    }
-
-    /// The document's save state, where it says anything: "Changes not saved" and the like.
-    #[cfg(test)]
-    pub fn save_state(&self) -> Option<String> {
-        let state = self.annotating.editing.document()?.state();
-        (!state.is_empty()).then_some(state)
     }
 
     /// Where the recording stands among the files: its file's path, or its name in its zip's
@@ -862,23 +859,53 @@ impl Capture {
         }
     }
 
-    /// The status at the foot where no problem shows: what the navigation is under way with, else
-    /// where a copy of the notes went, or their save state while there are changes not saved, why
-    /// the decoders' change didn't go into the sidecar, or, by the list of notes, where they were
-    /// saved; what Save stored of how the recording opens, while it stands so; else what reading the
-    /// annotations left out, or what a conversion found.
-    pub fn status_line(&self) -> Option<String> {
-        let notes = self.annotating.editing.document().and_then(|d| {
-            let says = d.changed() || d.unwritten().is_some() || self.lists_notes();
-            let state = Some(d.state()).filter(|state| says && !state.is_empty());
-            let opens = d.opens_so().filter(|_| !self.opens_otherwise());
-            d.notice().map(str::to_owned).or(opens).or(state)
-        });
-        (self.navigating.status())
-            .or_else(|| self.unread())
-            .or(notes)
-            .or_else(|| self.navigating.left_out_line())
-            .or_else(|| self.found())
+    /// What there is to say of it at input time `now`, what comes first of it first: what went
+    /// wrong, what is under way, where a copy of the notes went, why the decoders' change didn't go
+    /// into the sidecar, that nothing more is written of a recording, and what a conversion found.
+    pub fn says(&self, now: f64) -> Vec<Said> {
+        let notes = self.annotating.editing.document();
+        let under_way = [
+            self.save_line(),
+            (self.stalled(now)).then(|| STILL_LOADING.to_owned()),
+            self.navigating.status(),
+            self.unread(),
+        ];
+        let copied = notes.and_then(Document::notice).map(str::to_owned);
+        let unwritten = notes.and_then(Document::unwritten).map(str::to_owned);
+        let quiet = self.following_says().filter(|&says| says == QUIET);
+        (self.failure().map(Said::Problem).into_iter())
+            .chain(under_way.into_iter().flatten().map(Said::UnderWay))
+            .chain(copied.map(Said::Notice))
+            .chain(unwritten.map(Said::Problem))
+            .chain(quiet.map(|says| Said::Notice(says.into())))
+            .chain(self.found().map(Said::Notice))
+            .collect()
+    }
+
+    /// What the last Save wrote, and how the recording opens since, while nothing has changed.
+    pub fn saved(&self) -> Option<String> {
+        if self.unsaved() {
+            return None;
+        }
+        let notes = self.annotating.editing.document();
+        let written = matches!(self.stage, Stage::Saved(_));
+        (notes.and_then(|d| d.last_saved(!self.opens_otherwise())))
+            .or_else(|| written.then(|| format!("Saved {}", self.name())))
+    }
+
+    /// Where Save puts the notes, the decoders and how it opens, after those words.
+    pub fn saves_to(&self) -> String {
+        match (self.annotating.own_sidecar(), self.source.file()) {
+            (Some((sidecar, true)), Some(recording))
+                if sidecar.path.parent() == recording.parent() =>
+            {
+                format!("to {}, beside the recording", filename(&sidecar.path))
+            }
+            (Some((sidecar, true)), _) => format!("to {}", filename(&sidecar.path)),
+            (Some((sidecar, false)), _) => format!("as {}", filename(&sidecar.path)),
+            (None, Some(recording)) => format!("in {}", filename(recording)),
+            (None, None) => format!("as {}", self.name()),
+        }
     }
 
     /// What a conversion or a merge found.
@@ -909,24 +936,8 @@ impl Capture {
         (waits && reads).then(|| "Reading the sidecar…".to_owned())
     }
 
-    /// The notes have changes that a Save of their own writes: a capture's go into the recording
-    /// its own Save writes.
-    pub fn notes_changed(&self) -> bool {
-        let changed = |d: &Document| d.changed() && !d.held();
-        (self.annotating.editing.document()).is_some_and(changed)
-    }
-
-    /// Whether the notes' changes can be put back now.
-    pub fn discards(&self) -> bool {
-        self.notes_changed()
-            && self
-                .annotating
-                .editing
-                .document()
-                .is_some_and(Document::idle)
-    }
-
-    /// Asks whether to put the notes and the decoders back as they were last saved.
+    /// Asks whether to put the notes, the decoders and the persistence views back as they were last
+    /// saved.
     pub fn ask_discard(&mut self) {
         self.leave_form(Then::Discard);
     }
@@ -1328,9 +1339,20 @@ impl Capture {
         self.annotating.refuse(&mut opened.annotating)
     }
 
-    /// The box of the sidecar's problems, where it has any, until closed.
-    pub fn sidecar_problems(&mut self, ui: &mut egui::Ui) {
-        self.annotating.show_problems(ui);
+    /// The sidecar's problems, where it has any, until they are put away.
+    pub fn sidecar_problems(&self) -> Option<Listed<'_>> {
+        let problems = self.annotating.problems.as_ref().filter(|p| p.shown)?;
+        Some(Listed {
+            lead: problems.lead,
+            lines: &problems.lines,
+            at: problems.path.display().to_string(),
+        })
+    }
+
+    pub fn put_problems_away(&mut self) {
+        if let Some(problems) = &mut self.annotating.problems {
+            problems.shown = false;
+        }
     }
 
     #[cfg(test)]

@@ -215,7 +215,7 @@ fn no_note_is_written_while_a_view_shows() {
 }
 
 /// A capture asked for a table by `--persistence` shows it; one the sidecar lacks shows the
-/// rows, and the toolbar's line says why. With no channel chosen, the table shows all the same.
+/// rows, and says why. With no channel chosen, the table shows all the same.
 #[test]
 fn the_flag_shows_a_table_or_says_the_sidecar_lacks_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -360,10 +360,10 @@ fn a_view_set_up_is_saved_and_opens_the_same() {
     scene.plot_key(egui::Key::ArrowUp);
     scene.folding.show_table(Some("EN-falls".into()));
     let zoomed = folded_whole(&mut scene);
-    scene.in_sheet("Save how it opens");
+    scene.press("Save");
     scene.until("the save", |s| s.to_save() == nothing);
     let said = "Saved tabled.annotations.toml. It keeps your persistence views.";
-    assert!(scene.says(said), "{:?}", scene.status_line());
+    assert_eq!(scene.saved().as_deref(), Some(said));
     let saved = fs::read_to_string(&sidecar).unwrap();
     assert!(saved.starts_with(before.trim_end()), "{saved}");
 
@@ -384,7 +384,26 @@ fn a_view_set_up_is_saved_and_opens_the_same() {
         again.press("Take this view away");
     }
     assert_eq!(again.to_save(), Ok(Saves::Notes));
-    again.in_sheet("Save how it opens");
+    again.press("Save");
     again.until("the save", |s| s.to_save() == nothing);
     assert_eq!(fs::read_to_string(&sidecar).unwrap(), before);
+}
+
+/// Views changed alone are something to save, and discarding puts them back.
+#[test]
+fn discarding_puts_changed_views_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = tabled(dir.path());
+    scene.catalogued();
+    let nothing = Err(annotation_edit::NOTHING_TO_SAVE);
+    scene.folding.show_table(Some("en".into()));
+    let was = folded_whole(&mut scene).window;
+    scene.plot_key(egui::Key::ArrowUp);
+    assert_ne!(folded_whole(&mut scene).window, was);
+    assert!(scene.editing_changed());
+    scene.discard();
+    scene.until("the discard", |s| s.to_save() == nothing);
+    assert!(!scene.editing_changed());
+    scene.folding.show_table(Some("en".into()));
+    assert_eq!(folded_whole(&mut scene).window, was);
 }

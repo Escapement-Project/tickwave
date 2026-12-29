@@ -101,10 +101,9 @@ fn the_panel_has_the_seat_there_is_room_for() {
     let keeps = 230.0;
     let seat = |w: f32, h: f32| {
         let all = Rect::from_min_size(pos2(0.0, 46.0), vec2(w, h));
-        let (room, _) = Size::default().room(&ctx, all, FOOT, true, keeps);
+        let (room, _) = Size::default().room(&ctx, all, true, keeps);
         let (seat, panel, edge) = room.panel.unwrap();
         let plot = room.capture;
-        assert_eq!(room.foot.top(), 46.0 + h - FOOT);
         match seat {
             Seat::Beside => {
                 assert!(plot.width() >= 480.0 && panel.width() >= 360.0);
@@ -123,9 +122,9 @@ fn the_panel_has_the_seat_there_is_room_for() {
     // The panel's least, its edge, and the plot's least with room round it.
     assert_eq!(seat(873.0, 550.0), Seat::Beside);
     assert_eq!(seat(872.0, 550.0), Seat::Under);
-    // The foot's 42, the edge, 240, and what the plot keeps.
-    assert_eq!(seat(700.0, 521.0), Seat::Under);
-    assert_eq!(seat(700.0, 520.0), Seat::Over);
+    // The edge, 240, and what the plot keeps.
+    assert_eq!(seat(700.0, 479.0), Seat::Under);
+    assert_eq!(seat(700.0, 478.0), Seat::Over);
 }
 
 /// In the plot's place, it leaves the recording's name in sight, which drops down what that is.

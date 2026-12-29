@@ -109,9 +109,6 @@ pub enum Landed {
     },
 }
 
-/// The save state of notes kept in the recording, in the web's words.
-const IN_RECORDING: &str = "Changes not saved: Save puts them in the recording";
-
 pub struct Document {
     capture: Source,
     viewer: Arc<Viewer>,
@@ -428,28 +425,14 @@ impl Document {
         others
     }
 
-    /// The save state, in the web's words (`showState`). Where the decoders' last change didn't go
-    /// into the sidecar, why, until the next change.
-    pub fn state(&self) -> String {
-        if let Some(why) = &self.unwritten {
-            why.clone()
-        } else if self.held {
-            String::new()
-        } else if self.changed() {
-            match self.home {
-                Home::File { .. } => "Changes not saved".into(),
-                Home::Recording { .. } => IN_RECORDING.into(),
-            }
-        } else {
-            self.done.clone().unwrap_or_default()
-        }
-    }
-
-    /// What the last save said where it stored how the recording opens, which holds while that shows
-    /// as it did.
-    pub fn opens_so(&self) -> Option<String> {
-        let (saved, how) = (self.done.as_ref()?, self.opens_so.as_ref()?);
-        (!self.changed()).then(|| format!("{saved}. {how}"))
+    /// What the last save wrote, until the next change; and how the recording opens since, where that
+    /// save stored it and it still shows `so`.
+    pub fn last_saved(&self, so: bool) -> Option<String> {
+        let saved = self.done.as_ref().filter(|_| !self.changed())?;
+        Some(match self.opens_so.as_ref().filter(|_| so) {
+            Some(how) => format!("{saved}. {how}"),
+            None => saved.clone(),
+        })
     }
 
     /// Why the last change made elsewhere didn't go into the sidecar.

@@ -49,6 +49,7 @@ mod recent;
 mod reopened;
 mod repairing;
 mod row;
+mod said;
 mod save;
 mod settings;
 mod setup;
@@ -61,7 +62,7 @@ mod tab;
 mod tabs;
 #[cfg(test)]
 mod testing;
-mod toolbar;
+mod told;
 mod unzipping;
 mod window;
 
@@ -247,6 +248,11 @@ impl App {
                 tab.opening = None;
                 self.stopped();
             }
+            Command::StopRepair => {
+                if let Some(repairing) = &tab.repairing {
+                    repairing.result.cancel();
+                }
+            }
             Command::ClosePicks => tab.set = None,
             Command::Remove(place) => tab.remove(shared, ctx, place),
             Command::Derive(adding) => tab.add_channel(shared, ctx, adding),
@@ -277,7 +283,7 @@ impl App {
         }
     }
 
-    /// The recording's corner, before the recording.
+    /// The recording's corner, before the recording, and what there is to say beside it.
     fn cornered(&mut self, ui: &mut Ui, pressed: &mut Vec<Command>, theme: usize) {
         let (tab, shared) = (&mut self.tab, &self.shared);
         let off = Off {
@@ -294,7 +300,11 @@ impl App {
             read: &self.asking.read(),
             off,
         };
-        self.corner.show(ui, &shared.palettes[theme], of, pressed);
+        let palette = &shared.palettes[theme];
+        self.corner.show(ui, palette, of, pressed);
+        if let Some(takes) = self.corner.takes(ui.ctx()) {
+            tab.tell(shared, ui.ctx(), palette, takes, pressed);
+        }
     }
 
     /// The window over the recording, and the settings, with what the reader sets there.
@@ -442,12 +452,8 @@ impl eframe::App for App {
         if let Some(capture) = &mut self.tab.capture {
             capture.heed(&self.shared.settings);
         }
-        let (tab, shared) = (&mut self.tab, &mut self.shared);
-        if let Some(capture) = &mut tab.capture {
-            capture.sidecar_problems(ui);
-        }
-        if let Some(set) = &tab.set {
-            set.show(ui, tab.busy(shared).is_none(), &mut pressed);
+        if let Some(set) = &self.tab.set {
+            set.show(ui, self.tab.busy(&self.shared).is_none(), &mut pressed);
         }
         self.cornered(ui, &mut pressed, theme);
         let (tab, shared) = (&mut self.tab, &mut self.shared);

@@ -283,7 +283,7 @@ pub(super) fn add_decoder(app: &mut App, ctx: &Context, named: &str) {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     press(app, ctx, named);
-    // The dialog's Save, beside its Cancel: the toolbar has a Save too while a decoder isn't saved.
+    // The dialog's Save, beside its Cancel: one stands by the name too while a decoder isn't saved.
     let nodes = quiet(app, ctx);
     let at = |label| {
         (nodes.iter())
@@ -332,8 +332,7 @@ fn a_decoder_added_is_kept_without_asking() {
     let (_, state, ..) = capture(&mut app).decoding().unwrap();
     assert_eq!(state.opened(), names(&["swd"]));
     unsaved(&mut app, &ctx);
-    let changed = Some("Changes not saved: Save puts them in the recording");
-    assert_eq!(capture(&mut app).save_state().as_deref(), changed);
+    assert!(quiet(&mut app, &ctx).iter().any(|(l, _)| l == "Save"));
     // One added as another opens in its place, as one of a set's list does, is kept too.
     let other = fixture("energy.tickwave");
     let at = OpenAt::default();

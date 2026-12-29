@@ -40,7 +40,7 @@ fn set_up(to: &Path) {
         },
     );
     super::shaping::tick(&mut app, &ctx, &["SWCLK"]);
-    press(&mut app, &ctx, "Save identify-swd.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
 }
 
@@ -72,7 +72,7 @@ fn the_next_capture_takes_the_last_ones_setup() {
     let recipe = annotations::recipe_text(&decode.recipe().to_tables()).unwrap();
     assert!(recipe.contains("SWCLK = \"digital_3_0\""), "{recipe}");
 
-    press(&mut app, &ctx, "Save identify-swd.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     assert_eq!(view(&mut app).0, ["SWDIO", "digital_3_2"]);
     let hand = &bundled(&mut app)["next.annotations.toml"];
@@ -98,7 +98,7 @@ fn a_setup_gives_units_and_order_and_leaves_out_what_the_reader_did() {
     list.take_as(&turned);
     list.unit_as("analog_0 again", "mA");
     super::shaping::tick(&mut app, &ctx, &["analog_1 again"]);
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     let inside = bundled(&mut app)["last.annotations.toml"].clone();
     let hides_none = inside.split("[view]").next().unwrap();
@@ -159,7 +159,7 @@ fn a_setup_is_offered_while_a_capture_is_shaped() {
         entry.is_some_and(|n| !n.off)
     };
     assert!(offered(&mut app));
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     assert!(!offered(&mut app));
 }

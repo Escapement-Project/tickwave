@@ -136,7 +136,7 @@ gets a tab of its own if the file or its notes have changed on your disk since y
 ### A recording that's still being written
 
 Open a `.tickwave` file while a program is still recording into it. You see what there is so far, and the
-end moves along as more comes. The bottom row says "Following".
+end moves along as more comes. The right end of the strip at the top says "Following".
 
 - **Move or zoom, and the view stays where you put it.** Press End, or Live beside the time axis, to
   follow the end again.
@@ -147,8 +147,8 @@ end moves along as more comes. The bottom row says "Following".
 - **When it's finished, you have the finished recording.** It opens in place of the one you were
   following, on the same stretch, with your cursors, notes and decoders.
 
-If nothing comes for ten seconds, the row says so. Whatever was writing it may have crashed. Press Repair
-a copy… beside that, and you get a finished recording of what there is, such as
+If nothing comes for ten seconds, a box beside the recording's name says so. Whatever was writing it may
+have crashed. Press Repair a copy… in the box, and you get a finished recording of what there is, such as
 `capture-repaired.tickwave`. Yours stays as it is.
 
 The app only follows a file on your disk, not one at an address or in a zip.
@@ -192,6 +192,10 @@ The decoders and your notes are at the foot, under the plot. Press one for its l
 or on the plot, shows on a card beside the list. If the window is too narrow for both, the card takes the
 list's place, and the arrow at its top brings the list back. Drag the bar over them to give them more room.
 
+What the app has to say stands in a box beside the name, over the plot: what's still loading, what went
+wrong, where a copy went. If there's something you can do about it, the button for that is in the box.
+The × puts the box away.
+
 Save a picture of this window… gives you a PNG of the rows that the window shows, so make the window taller
 for more. Name it `.svg` for an SVG, which has them all.
 
@@ -200,7 +204,6 @@ If you know the Open page, a few of its controls are somewhere else here:
 | On the Open page | In the app |
 |---|---|
 | Note | notes, at the foot: New… for a new one, or click a note and press the pencil |
-| Save, and Shape again under the recording's name | the right end of the bottom row |
 | the day and night switch | the [settings](#settings). It follows your desktop until you choose Day or Night |
 
 [The keys](viewer.md#keys) are the same, except that Decoders has no tabs to go through, and that End
@@ -300,8 +303,8 @@ you don't save, they're still there next time, on this computer. One you've only
 
 Press Note on the card of what you've selected, or New… over the list of notes, and you write one [as on
 the page](viewer.md#editing-annotations): cursors A and B are its two ends. On a note's own card, the pencil
-changes it and the bin takes it out. Once you've changed something, there's a Save button at the right end
-of the bottom row, and Ctrl+S does the same. It writes to your disk. Where depends on where the notes are:
+changes it and the bin takes it out. Once you've changed something, there's a Save button beside the
+recording's name, and Ctrl+S does the same. It writes to your disk. Where depends on where the notes are:
 
 | Your notes are | Save writes |
 |---|---|
@@ -315,8 +318,8 @@ whoever you send it to. For the whole of it, press Home before you save. You can
 writing a note, by Ctrl+S or Save how it opens, under the recording's name. The app doesn't ask about them
 when you close it.
 
-If you close a tab or the window before you've saved, the app asks. Discard changes…, beside Save, takes
-you back to the last save.
+If you close a tab or the window before you've saved, the app asks. To go back to the last save, press the
+arrow on Save and choose Discard the changes. That puts back the decoders and the persistence views too.
 
 The list goes by time, and the file keeps an order of its own. To move a note in the file, click it and
 press Alt+↑ or Alt+↓.
@@ -328,7 +331,7 @@ file to only has them if you save.
 If another program changed the notes on your disk in the meantime, Save says they "changed on disk",
 and doesn't write over them. Save yours as a copy, as below, and open the file again.
 
-There are more ways under the recording's name:
+There are more ways behind the arrow on Save, and under the recording's name while there's nothing to save:
 
 - **Save the notes and decoders on their own…** puts them in a sidecar, for a page that keeps the two
   apart. Save writes that file from then on.
@@ -344,9 +347,8 @@ list: Rename… to its name, and on an analog row, Add a sensor's reading from i
 sensor](converter.md#a-current-a-power-or-a-difference).
 
 Save asks where the recording should go, and offers the capture's own folder. The recording then
-opens in place of the capture, and Save becomes Shape again, which takes you back to the list as you
-left it. If you've added notes to the recording since, they aren't on the capture, so the app asks
-first.
+opens in place of the capture. Shape again, under its name, takes you back to the list as you left it. If
+you've added notes to the recording since, they aren't on the capture, so the app asks first.
 
 ## Merging recordings
 
@@ -361,8 +363,8 @@ comes along](converter.md#what-comes-along) says what happens to each one's note
 
 ## When something won't open
 
-The reason is in red at the bottom. If it doesn't fit there, a box shows all of it. [When a
-recording won't open or convert](viewer.md#when-a-recording-wont-open-or-convert) says what to do
+The reason is in a box beside the recording's name, or in the middle of a tab that has nothing open.
+[When a recording won't open or convert](viewer.md#when-a-recording-wont-open-or-convert) says what to do
 about each one. These are the app's own:
 
 - **"… is a tickwave recording cut off before its end, or still being written."** If it's at an address

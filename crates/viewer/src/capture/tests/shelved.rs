@@ -22,7 +22,7 @@ fn the_rows_a_shelf_covers_come_over_it_when_asked_for() {
     if !generated("identify-swd.swd.jsonl") {
         return;
     }
-    let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, vec2(1440.0, 654.0));
+    let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, vec2(1440.0, 612.0));
     scene.catalogued();
     scene.quiet();
     assert!(covered(&mut scene).is_none());
@@ -75,6 +75,7 @@ fn a_list_is_kept_to_what_lies_from_a_to_b() {
 #[test]
 fn an_item_picked_in_the_list_has_its_row_come_over_the_shelf() {
     let (_dir, mut scene) = super::right_click::decoded();
+    scene.size.y = 858.0;
     let decoded = &mut scene.decoding.decode.as_mut().unwrap().1;
     decoded.open(vec!["wire".to_owned()]);
     scene.panel.shelf = Some(616.0);

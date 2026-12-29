@@ -105,7 +105,7 @@ fn a_capture_saved_enters_the_list() {
     let from = data().join("import/demo-logic.vcd");
     dropping(&mut app, &ctx, std::slice::from_ref(&from));
     settled(&mut app, &ctx, "the conversion");
-    press(&mut app, &ctx, "Save demo-logic.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     assert_eq!(kept(dir.path()), [text(&to), text(&from)]);
 }

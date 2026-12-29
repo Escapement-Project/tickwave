@@ -12,11 +12,13 @@ use escapement_tickwave_egui::keys::Press;
 use crate::command::{Command, Next};
 use crate::help::Page;
 use crate::keys;
-use crate::lines::text_width;
+use crate::lines::{self, text_width};
 use crate::links::{self, ABOUT, DOCUMENTS, link, links};
 use crate::recent::{MOST, Recent};
+use crate::said::{Said, Way};
+use crate::told::offered;
 
-/// The most its words and errors take across.
+/// The most its words take across.
 pub const WIDTH: f32 = 560.0;
 /// What it says opens: the Open page's words.
 pub const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
@@ -29,15 +31,18 @@ const APART: f32 = 2.0;
 const BEFORE: f32 = 12.0;
 /// How tall its foot is, and what stands there before the links.
 const FOOT: f32 = 32.0;
+/// About how tall what is said of an open is, with its button.
+const LINES: f32 = 54.0;
 const SETTINGS: &str = "Settings…";
 const KEYS: &str = "Keys";
 
 pub struct On<'a> {
+    /// What there is to say, and what the reader can do about it.
+    pub said: Option<(Said, Option<Way>)>,
     pub recent: &'a mut Recent,
-    pub error: Option<&'a str>,
     /// Nothing waits on the reader or is under way: it takes a press.
     pub idle: bool,
-    /// Something opens in it, which its place is left to.
+    /// Something opens in it: that is all there is to say.
     pub opening: bool,
 }
 
@@ -46,15 +51,19 @@ pub fn show(ui: &mut Ui, p: &Palette, on: On<'_>, pressed: &mut Vec<Command>) ->
     let all = ui.max_rect();
     let (above, foot) = all.split_top_bottom_at_y((all.bottom() - FOOT).max(all.top()));
     on.recent.follow(ui.ctx());
-    if !on.opening {
-        let build = UiBuilder::new().id_salt("what opens").max_rect(above);
-        ui.scope_builder(build, |ui| {
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                let middle = Layout::top_down(Align::Center);
-                ui.with_layout(middle, |ui| what_opens(ui, &on, pressed));
-            })
-        });
-    }
+    let build = UiBuilder::new().id_salt("what opens").max_rect(above);
+    ui.scope_builder(build, |ui| {
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let middle = Layout::top_down(Align::Center);
+            ui.with_layout(middle, |ui| match on.opening {
+                true => {
+                    ui.add_space((ui.available_height() - LINES).max(0.0) / 2.0);
+                    says(ui, &on.said, pressed);
+                }
+                false => what_opens(ui, &on, pressed),
+            });
+        })
+    });
     let column = Vec2::new(WIDTH.min(all.width()), all.height());
     let column = Rect::from_center_size(all.center(), column);
     (the_foot(ui, p, foot, pressed), column)
@@ -95,14 +104,30 @@ fn what_opens(ui: &mut Ui, on: &On<'_>, pressed: &mut Vec<Command>) {
             });
         });
     }
-    // The line of the row at the window's foot is the one read out.
-    if let Some(error) = on.error {
-        ui.add_space(12.0);
-        let error = RichText::new(error).color(ui.visuals().error_fg_color);
-        ui.allocate_ui_with_layout(vec2(width, 0.0), middle, |ui| {
-            ui.add(Label::new(error).wrap())
-        });
-    }
+    ui.add_space(12.0);
+    says(ui, &on.said, pressed);
+}
+
+/// What is `said`, and the button for what the reader can do about it.
+fn says(ui: &mut Ui, said: &Option<(Said, Option<Way>)>, pressed: &mut Vec<Command>) {
+    let Some((said, way)) = said else {
+        return;
+    };
+    let width = WIDTH.min(ui.available_width());
+    let middle = Layout::top_down(Align::Center);
+    ui.allocate_ui_with_layout(vec2(width, 0.0), middle, |ui| {
+        let words = RichText::new(said.words());
+        let words = match said {
+            Said::Problem(_) => words.color(ui.visuals().error_fg_color),
+            _ => words,
+        };
+        let line = ui.add(Label::new(words).wrap());
+        lines::live(ui, line.id);
+        if let &Some(way) = way {
+            ui.add_space(4.0);
+            pressed.extend(offered(ui, way));
+        }
+    });
 }
 
 /// The ways to choose what opens, side by side in the middle.
