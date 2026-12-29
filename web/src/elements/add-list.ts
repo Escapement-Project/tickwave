@@ -62,7 +62,7 @@ export const ADD_LIST_CSS = `
 .decoder-dialog .options { display: grid; align-content: start; flex: 0 1 auto; margin: 0 -8px; max-height: 20em; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .decoder-dialog .options.waiting { height: 20em; }
 .decoder-dialog [role=option] { display: flex; align-items: center; gap: 9px; min-height: 28px; padding: 2px 8px; border-radius: 6px; cursor: pointer; }
-.decoder-dialog [role=option].lit { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+.decoder-dialog [role=option].lit, .decoder-dialog .entries .lit { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .decoder-dialog [role=option] .ic { color: var(--ink-2, GrayText); }
 .decoder-dialog [role=option] .matched { text-decoration: underline; text-underline-offset: .2em; }
 .decoder-dialog [role=option] .aside { margin-left: auto; padding-left: 12px; text-align: right; color: var(--ink-2, GrayText); }
@@ -82,6 +82,8 @@ export class AddList {
   readonly #modules: HTMLInputElement;
   #shown: readonly Shown[] = [];
   #lit = 0;
+  /** The best match among the ways under the list, where nothing in the list is one: Enter takes it. */
+  #way: Entry | null = null;
   #asked = 0;
   /** Settles once the list shows the choices for what is typed. */
   #filtering: Promise<void> = Promise.resolve();
@@ -108,7 +110,7 @@ export class AddList {
   begin(): void {
     this.field.value = "";
     this.#say("");
-    this.#shown = [];
+    [this.#shown, this.#way] = [[], null];
     this.#fill();
     this.#filter();
   }
@@ -142,14 +144,17 @@ export class AddList {
   async #ask(asked: number, lit?: string): Promise<void> {
     this.#offered = this.#host.analyses();
     const all = this.#addable();
+    const ways = this.#ways().filter((w) => !w.disabled);
+    let way: Entry | undefined;
     let shown: Shown[] = all.map((add) => ({ add, matched: [] }));
     const typed = this.field.value;
     if (typed.trim() !== "") {
-      const ranked = await this.#host.rank(typed, all.map((x) => x.label));
+      const ranked = await this.#host.rank(typed, [...all, ...ways].map((x) => x.label));
       if (asked !== this.#asked) return;
-      shown = ranked.order.map((k, i) => ({ add: all[k], matched: ranked.matched[i] }));
+      shown = ranked.order.flatMap((k, i) => (k < all.length ? [{ add: all[k], matched: ranked.matched[i] }] : []));
+      if (shown.length === 0) way = ways[ranked.order[0] - all.length];
     }
-    this.#shown = shown;
+    [this.#shown, this.#way] = [shown, way ?? null];
     this.#lit = Math.max(0, shown.findIndex((s) => s.add.id === lit));
     this.#fill();
   }
@@ -174,20 +179,27 @@ export class AddList {
       return o;
     };
     const some = this.#shown.length > 0;
-    const none = cannot !== null ? `Decoders: ${cannot}` : some ? null : this.field.value.trim() !== "" ? "Nothing matches" : this.#offered ? "Every row is here" : "…";
+    const none = cannot !== null ? `Decoders: ${cannot}` : some || this.#way ? null : this.field.value.trim() !== "" ? "Nothing matches" : this.#offered ? "Every row is here" : "…";
     this.#options.classList.toggle("waiting", this.#offered === null && cannot === null);
     const choices = this.#shown.map(({ add: { icon, label, hint }, matched }) => [icon, label, hint, matched]);
     // The decoders can come while one of them is held down.
     keep(this.#options, none === null ? choices : [...choices, none], (i) => (i < choices.length ? row(i) : el("div", "none", none!)));
     this.#light(this.#lit);
-    const others: readonly Entry[] = [
+    const ways = this.#ways();
+    putEntries(this.#others, [ways], () => {});
+    for (const [i, b] of this.#others.querySelectorAll("button").entries()) b.classList.toggle("lit", ways[i].label === this.#way?.label);
+  }
+
+  /** The ways to a row that isn't in the list: those the page makes, and a decoder from a module. */
+  #ways(): readonly Entry[] {
+    const cannot = this.#host.cannot();
+    return [
       ...this.#host.more().map((e) => ({ ...e, run: () => {
         this.#shut();
         e.run();
       } })),
       { id: "module", icon: "file", label: "A decoder from a module…", title: "A WASM module of decoders, for this page until it closes", disabled: cannot !== null, why: cannot ?? undefined, run: () => this.#modules.click() },
     ];
-    putEntries(this.#others, [others], () => {});
   }
 
   /** Choice `i` lit, and brought into the list's own sight. */
@@ -209,11 +221,13 @@ export class AddList {
     e.preventDefault();
   }
 
-  /** Takes the choice lit for what is typed, once the filter has answered for it. */
+  /** Takes the choice lit for what is typed, or the way, once the filter has answered for it. */
   async #enter(): Promise<void> {
     const asked = this.#asked;
     await this.#filtering;
-    if (asked === this.#asked) this.#take(this.#lit);
+    if (asked !== this.#asked) return;
+    if (this.#way && this.el.isConnected) this.#way.run();
+    else this.#take(this.#lit);
   }
 
   #take(i: number): void {
