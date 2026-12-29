@@ -345,9 +345,10 @@ as the side panel's list, takes in only what changed.
 
 ## Checkpoints and windows
 
-The forward pass decodes each chain from the recording's start to its end. As it goes, the host
-keeps checkpoints of the chain: each decoder's state and each store's open items. It takes them
-between steps, spaced by time or by the edges taken, within a byte budget.
+The forward pass decodes each chain from the recording's start to its end. The chains take turns,
+the one that has come least far first, so all of them are decoded as far at any moment. As it goes,
+the host keeps checkpoints of the chain: each decoder's state and each store's open items. It takes
+them between steps, spaced by time or by the edges taken, within a byte budget.
 
 A view that needs the items of a window asks the host to derive it. The host starts a window chain
 beside the forward pass, from the latest checkpoint before the window, and runs it until nothing

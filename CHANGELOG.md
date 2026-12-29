@@ -861,6 +861,9 @@ A decode goes on by itself after a read fails, in both viewers. It tries again e
 and says why until then. Before, one failed read stopped it until you changed something. In the
 native viewer, a slow server no longer holds up the window while it decodes.
 
+With several decoders, both viewers fill in what they decode from the left for all of them together, where
+one decoder finished before the next began. So the first errors and what you search for show sooner.
+
 In the native viewer, a problem that doesn't fit its row shows whole in a box over it, with
 Repair a copy… where that helps, until you press Dismiss. It was cut to "…", and the button could lie
 past the window's edge. The count of notes that have no room keeps all its digits.
