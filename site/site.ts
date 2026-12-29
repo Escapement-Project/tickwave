@@ -24,6 +24,7 @@ import type { Analysis } from "../web/src/annotations.ts";
 import { axisOf, carriedText, carry, opening, type Kept, type Note, type Standing } from "./carry.ts";
 import { takeSetup, type Setup } from "./setup.ts";
 import { converter } from "./converter.ts";
+import type { Bundle } from "./decoded.ts";
 import { operands, renamed } from "./derive.ts";
 import { attachEditor, edited, newSidecar, type Editor, type Sidecar } from "./editor.ts";
 import { answerAt, told } from "./viewing.ts";
@@ -1403,6 +1404,7 @@ function openPage(): void {
     },
     goes: () => (here.querySelector<TickwaveView>("tickwave-view")?.recipe ? { says: "Its decoders go along", whole: true } : { says: "No notes in it yet", whole: false }),
     send,
+    whole,
     entries,
     rows: {
       entries: (opener) => [
@@ -1416,7 +1418,7 @@ function openPage(): void {
       { label: "Discard the changes", run: () => void discard() },
       ...(linked && !saveTo ? [] : [onTheirOwn]),
       // By its address, or served by `tickwave open`, Save writes no file that has them.
-      ...[linked ? null : corner.agents].filter((i) => i !== null),
+      ...(linked ? [] : [corner.agents, corner.decodes]).filter((i) => i !== null),
     ],
     named: showUnsaved,
     details: () => [...(tookSaid ? [["Written", tookSaid] as const] : []), ...(storedSaid ? [["Stored", storedSaid] as const] : [])],
@@ -1473,12 +1475,24 @@ function openPage(): void {
     return files;
   }
 
+  /** The generators' notes that stay out of what Save and Send write. */
+  const without = (of = editor) => (of ? [...of.agents.gone, ...(corner.agentsToo ? [] : of.agents.left)] : []);
+
+  /** The recording on the page with its sidecar, as they stand. */
+  async function whole(): Promise<Bundle | null> {
+    await editor?.settled();
+    const file = result ?? (linked ? await fetched(linked.src, sentName()) : onStage?.file);
+    const files = file ? await sidecarFiles() : null;
+    return file && files ? { op: "bundle", file, files, without: without() } : null;
+  }
+
   /** `file` with `files`, its sidecar's, bundled in it, under its own name: a bundle is a recording.
-   * The generators' notes `without` stay out. Null where it can't be, which the page then says. */
-  function bundled(file: File, files: Record<string, string>, without: readonly string[] = []): Promise<File | null> {
+   * The generators' notes `left` stay out. Null where it can't be, which the page then says. */
+  function bundled(file: File, files: Record<string, string>, left: readonly string[] = []): Promise<File | null> {
     return new Promise((done) =>
-      job({ op: "bundle", file, files, without }, (m) => {
-        if (m.op === "bundled") {
+      job(corner.decoded.asked({ op: "bundle", file, files, without: left }), (m) => {
+        if (corner.decoded.hears(m)) corner.state(corner.decoded.says);
+        else if (m.op === "bundled") {
           end();
           done(new File([file.slice(0, m.keep), m.tail], file.name));
         } else if (m.op === "failed") {
@@ -1510,7 +1524,9 @@ function openPage(): void {
     }
     // The page couldn't read which notes are agents', and has said why.
     if (!corner.agentsToo && at?.text == null) return null;
-    const whole = await bundled(file, files, at ? [...at.agents.gone, ...(corner.agentsToo ? [] : at.agents.left)] : []);
+    await corner.decoded.settled();
+    if (at !== editor) return null;
+    const whole = await bundled(file, files, without(at));
     if (!whole) return null;
     download(whole);
     // `tickwave open` keeps it beside the recording, which a copy elsewhere doesn't change.
@@ -1530,7 +1546,7 @@ function openPage(): void {
       const shown = result;
       const hand = editor?.text ?? null;
       const holds = resultHand !== null || editor?.holds === true;
-      const less = !corner.agentsToo || (editor?.agents.gone.length ?? 0) > 0;
+      const less = !corner.agentsToo || (editor?.agents.gone.length ?? 0) > 0 || corner.decoded.differs;
       if (!opens() && !less && (hand === null || hand === resultHand || !holds)) {
         download(shown);
         corner.state("Saved", `Downloaded ${shown.name}`);
@@ -1538,7 +1554,10 @@ function openPage(): void {
       }
       const saved = await saveWithSidecar(shown);
       // One without the agents' notes is a copy: they are still on the page.
-      if (saved && result === shown && corner.agentsToo) [result, resultHand] = [saved.whole, saved.hand];
+      if (saved && result === shown && corner.agentsToo) {
+        [result, resultHand] = [saved.whole, saved.hand];
+        corner.decoded.saved();
+      }
       return;
     }
     [standing, hiding] = [now, []];
@@ -1573,7 +1592,7 @@ function openPage(): void {
     const file = linked ? await fetched(linked.src, sentName()) : onStage?.file;
     if (!file) return;
     const beside = linked ? linked.annotations != null : onStage!.sidecar.length > 0;
-    if ((beside || editor?.altered || !corner.agentsToo) && (await editor?.read()) != null) await saveWithSidecar(file);
+    if ((beside || editor?.altered || !corner.agentsToo || corner.decoded.differs) && (await editor?.read()) != null) await saveWithSidecar(file);
     // Where the notes couldn't be read, the page has said why, and the agents' can't be left out.
     else if (corner.agentsToo) download(file);
   }
