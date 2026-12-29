@@ -33,6 +33,11 @@ export class Hidden {
     return this.#host.all().filter((name) => this.has(name));
   }
 
+  /** As the stored view is to list them: those too that can have no row here. */
+  get listed(): string[] {
+    return [...this.#host.stored().filter((name) => !this.#back.has(name)), ...this.stand.hid];
+  }
+
   /** Those that came back of the ones the stored view leaves out, which go under the others. */
   get back(): string[] {
     return this.#host.stored().filter((name) => !this.has(name));

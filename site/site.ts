@@ -1032,7 +1032,7 @@ function openPage(): void {
     const lie = { align: view.aligns[first] ?? 0, stretch: view.clocks[first]?.stretch ?? ALIKE };
     const from = axisOf(await recordingInfo(view.getAttribute("src")!));
     const window: Standing["window"] = start <= 0 && end >= from.length ? null : [Math.round(start), Math.round(end)];
-    return { window, from: { ...from, origin: placeOf(lie, from.origin) } };
+    return { window, from: { ...from, origin: placeOf(lie, from.origin) }, hidden: corner.hiddenDecoders };
   }
 
   /** What the saved recording carries of what the capture's sidecar holds, as Save starts. */
@@ -1112,7 +1112,8 @@ function openPage(): void {
     const to = axisOf(info);
     const c = from && carry(from.notes, from.tables, { channels: from.channels, from: axisOf(from.info), to });
     const names = info.channels.map((ch) => ch.name);
-    const opens = opening({ window: null, from: to, ...at, shown: names.filter((n) => !hides.includes(n)) }, to, names);
+    const hidden = at?.hidden.filter((id) => c?.decode.some((d) => d.id === id)) ?? [];
+    const opens = opening({ window: null, from: to, ...at, shown: names.filter((n) => !hides.includes(n)), hidden }, to, names);
     const expects = from !== null && Object.values(from.expected).some((list) => list.length > 0);
     const said = [c && carriedText(c), opens.said, expects && "It keeps which errors you expect."].filter(Boolean).join(" ") || null;
     const noted = c !== null && (c.fields.length > 0 || c.decode.length > 0);
@@ -1167,6 +1168,7 @@ function openPage(): void {
       channels: info.channels.flatMap((c) => (c.kind === "unavailable" || (c.kind === "analog" && c.derived) ? [] : [{ name: c.name, sourceName: c.sourceName ?? c.name, unit: c.kind === "analog" ? c.unit : null }])),
       shown: sidecar?.view?.channels ?? null,
       decoders: sidecar?.analyses ?? [],
+      hidden: sidecar?.view?.hidden_decoders ?? [],
     };
   }
 
@@ -1201,7 +1203,9 @@ function openPage(): void {
     showTaken();
     showNames();
     saySetup(taken.said);
-    if (taken.decoders.length > 0) await editor?.decode(taken.decoders);
+    if (taken.decoders.length === 0) return;
+    corner.hideDecoders(taken.hidden);
+    await editor?.decode(taken.decoders);
   }
 
   const setupFiles = byId<HTMLInputElement>("setup-files");

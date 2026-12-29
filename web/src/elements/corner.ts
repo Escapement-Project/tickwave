@@ -86,6 +86,10 @@ export interface CornerView {
   /** The channels shown, in their rows' order, and the window; and how the recording's sidecar has it
    * open. Null until that is read. */
   opens(): { readonly shown: readonly string[]; readonly window: Ticks; readonly stored: StoredView | null } | null;
+  /** The decoders without a row, by their ids. */
+  hiddenDecoders(): readonly string[];
+  /** These alone have none from now on. */
+  hideDecoders(ids: readonly string[]): void;
   /** How the reader has it, and the channels shown in their rows' order. */
   stands(): ViewStands | null;
   /** Takes up `to`, from the first it draws where its recording isn't in yet. */

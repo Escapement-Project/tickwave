@@ -235,10 +235,11 @@ A second capture comes in under a line with its name. Drag the line to line it u
 fold its rows away, or take it out there. Shape again keeps each capture's alignment, where all but the
 first one's were lost.
 
-Keep a channel or a decoder at the top, and it stays in sight while the other rows scroll. Hide a channel
-you don't need. Both are at the row's name, and Hide it is on a right click too. A right click on a
-channel also fits its values to the window or renames it, and one on a note copies its id or a phrase
-that shows it in a page.
+Keep a channel or a decoder at the top, and it stays in sight while the other rows scroll. Hide one you
+don't need. A decoder goes on decoding while it's hidden, and Save keeps it that way. Both are at the
+row's name and on a right click, with Move up and Move down. A right click on a decoder also has its
+settings, its list and Take it off. On a channel it fits its values to the window or renames it, and on a
+note it copies its id or a phrase that shows it in a page.
 
 For a recording from your computer, Open annotations from a file… under its name takes a sidecar you left
 out.

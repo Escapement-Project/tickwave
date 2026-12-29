@@ -214,6 +214,8 @@ export interface ViewTable {
   readonly end?: string | number;
   readonly expected?: readonly string[];
   readonly expected_kinds?: readonly string[];
+  /** As the file has them where not given. */
+  readonly hidden_decoders?: readonly string[];
 }
 
 /** An annotation as the hand-written file holds it, any key it has included. */

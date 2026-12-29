@@ -80,13 +80,17 @@ a Mac) to zoom. On a touch screen, a finger moving up or down scrolls the page.
 To put a row somewhere else, drag it by the dots before its name.
 
 A row's name opens what you can do with it. Keep it at the top holds it there while the others scroll,
-so you can keep a chip select or a clock in sight. Hide it takes a channel out of the way, and a right
-click on the row has that too.
+so you can keep a chip select or a clock in sight. Hide it takes a channel or a decoder out of the way.
+A right click on the name, or on an empty part of the row, has all of that too. On a touch screen, hold
+your finger there.
 
-A recording can open on one stretch, or with some of its channels hidden, because [whoever made it
-set it up that way](../../ANNOTATIONS.md#the-stored-view). Home shows the rest of the time. For the
-rest of the channels, press + Row, under the last row's name. Those that are hidden are at the top of
-its list, one by one and all together.
+A decoder you hide goes on decoding. You still have its list, its errors and your notes on what it found,
+and its lines keep their rows.
+
+A recording can open on one stretch, or with some of its rows hidden, because [whoever made it set it up
+that way](../../ANNOTATIONS.md#the-stored-view). Home shows the rest of the time. For the rest of the
+rows, press + Row, under the last row's name. Those that are hidden are at the top of its list, and with
+several channels hidden, there's an entry that brings back all of them.
 
 ## Reading a channel
 
@@ -510,7 +514,7 @@ beside the recording's name. What it gives you depends on where the recording ca
 | a link | your notes and decoders in a sidecar, a file of their own |
 | [`tickwave open`](converter.md#opening-a-recording) | the sidecar, written beside the recording |
 
-Save also keeps the stretch you have on the screen, the order of the rows and which channels are
+Save also keeps the stretch you have on the screen, the order of the rows and which of them are
 hidden, and the recording opens that way for whoever you send it to. For the whole of it, press Home
 before you save. To save only those, choose Save how it opens under the recording's name. The page
 doesn't ask about them when you leave.

@@ -264,7 +264,17 @@ export class RecordingCorner {
     const [info, at] = [this.#info, this.#view?.opens()];
     if (!info || !at) return null;
     const axis = axisOf(info);
-    return keptIn(at.stored, { shown: at.shown, window: at.window, from: axis }, axis, info.channels.map((c) => c.name));
+    return keptIn(at.stored, { shown: at.shown, hidden: this.hiddenDecoders, window: at.window, from: axis }, axis, info.channels.map((c) => c.name));
+  }
+
+  /** The decoders `ids` have no row from now on, and every other one has. */
+  hideDecoders(ids: readonly string[]): void {
+    this.#view?.hideDecoders(ids);
+  }
+
+  /** The decoders without a row, by their ids. */
+  get hiddenDecoders(): readonly string[] {
+    return this.#view?.hiddenDecoders() ?? [];
   }
 
   /** The view as the reader has it, for one that takes its place to `stand` so. */

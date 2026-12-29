@@ -1,8 +1,13 @@
 // What a right click on a decoder's row offers, and a decoder that is hidden: its row gone while it goes
-// on, and brought back by + Row and by a link. Which rows a view has then is testdata/view/rows.json's.
+// on, brought back by + Row and by a link, and saved so with the recording. Which rows a view has then is
+// testdata/view/rows.json's, and what is saved of it testdata/view/carry.json's.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { about, entry as inName } from "./corner.ts";
 import { addingRow } from "./menus.ts";
 import { rowMiddle, rowNames } from "./rows.ts";
 import { details, entry, list, openList, rows as listed } from "./shelf.ts";
@@ -232,6 +237,67 @@ test("a view in an article has no menu at a decoder's name", async ({ page }) =>
   const plot = (await view.locator(".drawing").boundingBox())!;
   await page.mouse.click(plot.x + 20, plot.y + (await rowMiddle(view, "SWD")), { button: "right" });
   await expect(menu(view)).toBeHidden();
+});
+
+test.describe("on the Open page", () => {
+  let dir = "";
+  test.beforeAll(() => void (dir = mkdtempSync(join(tmpdir(), "decoder-menu-"))));
+  test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  const OPENS = "Save how it opens";
+  async function opened(page: Page, file: string): Promise<Locator> {
+    await page.goto("/dist/site/open.html");
+    await page.locator("#files").setInputFiles(file);
+    const view = page.locator("#stage tickwave-view");
+    await settled(view);
+    return view;
+  }
+  async function saved(page: Page, name: string): Promise<string> {
+    await about(page);
+    const [d] = await Promise.all([page.waitForEvent("download"), inName(page, OPENS).click()]);
+    const path = join(dir, name);
+    await d.saveAs(path);
+    return path;
+  }
+  /** What the `[view]` table of the sidecar in the recording at `path` hides of the decoders. */
+  const hides = (path: string) => {
+    const read = (...of: string[]) => execFileSync(process.execPath, ["scripts/bundled.ts", path, ...of], { encoding: "utf8" });
+    return /^hidden_decoders = .*$/m.exec(read((JSON.parse(read()) as string[]).find((f) => f.endsWith(".toml"))!))?.[0] ?? null;
+  };
+
+  test("a recording saved with a decoder hidden opens so, and as before once it is back", async ({ page }) => {
+    let view = await opened(page, "fixtures/sessions.bundle.tickwave");
+    await expect(nameOf(view, "SWD")).toBeVisible({ timeout: 30_000 });
+    const all = await rowNames(view);
+    await take(view, "SWD", "Hide it");
+    const without = await rowNames(view);
+    expect(all).toContain("SWD");
+    expect(without).toEqual(["SWCLK", "SWDIO", "SWD sessions, on SWD"]);
+    await expect(page.locator("#name")).not.toHaveClass(/unsaved/);
+    const first = await saved(page, "hidden.tickwave");
+    await expect(page.locator("#edit-state")).toHaveAttribute("title", /with 1 decoder hidden\.$/);
+    expect(hides(first)).toBe('hidden_decoders = ["swd"]');
+
+    view = await opened(page, first);
+    await expect.poll(() => rowNames(view), { timeout: 30_000 }).toEqual(without);
+    await about(page);
+    await expect(inName(page, OPENS)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    expect(await hidden(page, view)).toEqual(["SWD"]);
+    await take(view, "SWD sessions", "Hide it");
+    await expect.poll(() => rowNames(view)).toEqual(["SWCLK", "SWDIO"]);
+    await about(page);
+    await inName(page, "Reset the view to how it was saved").click();
+    await expect.poll(() => rowNames(view)).toEqual(without);
+    await about(page);
+    await inName(page, "Go back to how I had the view").click();
+    await expect.poll(() => rowNames(view)).toEqual(["SWCLK", "SWDIO"]);
+    await bringBack(view, "SWD sessions");
+    await expect(nameOf(view, "SWD sessions")).toBeVisible();
+    await bringBack(view, "SWD");
+    await expect.poll(() => rowNames(view)).toEqual(all);
+    expect(hides(await saved(page, "back.tickwave"))).toBeNull();
+  });
 });
 
 test.describe("a touch screen", () => {

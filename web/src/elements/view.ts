@@ -2811,6 +2811,11 @@ export class TickwaveView extends TickwaveElement {
         stand: (to) => this.#standLike(to),
         pictures: capture.pictures,
         opens: () => (this.#loaded && this.#annotated ? { shown: this.#rows.shown, window: wholeTicks(this.#plot.target), stored: this.#loaded.annotations.declared.view } : null),
+        hiddenDecoders: () => this.#hiddenDecoders.listed,
+        hideDecoders: (ids) => {
+          this.#hiddenDecoders.stand = { shown: [], hid: ids };
+          this.#layout(true);
+        },
       }),
       shelf,
       setup,
