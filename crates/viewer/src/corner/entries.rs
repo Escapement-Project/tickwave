@@ -107,20 +107,10 @@ fn files(ui: &mut Ui, p: &Palette, (capture, off): (&Capture, Off), pressed: &mu
     let writes = capture.off(Offer::CopyNotes).or(off.asked);
     let reading = writes == Some(UNREAD);
     let writes = writes.filter(|_| !reading);
-    for (words, to) in [
-        (
-            "Save the notes and decoders on their own…",
-            Elsewhere::Sidecar,
-        ),
-        (
-            "Save a copy of the recording with the notes…",
-            Elsewhere::Copy,
-        ),
-    ] {
-        let save = Entry::new(Mark::Save, words).off(writes).waits(reading);
-        if save.show(ui, p) {
-            pressed.push(Command::Save(Some(to)));
-        }
+    // Send has the copy with them in it.
+    let alone = Entry::new(Mark::Save, "Save the notes and decoders on their own…");
+    if alone.off(writes).waits(reading).show(ui, p) {
+        pressed.push(Command::Save(Some(Elsewhere::Sidecar)));
     }
 }
 

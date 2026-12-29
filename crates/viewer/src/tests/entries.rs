@@ -144,7 +144,6 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Open another…",
         "Open annotations from a file…",
         "Save the notes and decoders on their own…",
-        "Save a copy of the recording with the notes…",
     ];
     let taking = ["Open another…", "Take names and decoders from a recording…"];
     let unsaved = "Save it as a recording first";
@@ -225,23 +224,17 @@ fn noted(app: &mut App, ctx: &Context) {
 }
 
 /// What saves a recording's notes elsewhere needs them read, and the sheet has them read as it opens,
-/// whatever else is open: the entries come on in it.
+/// whatever else is open: the entry comes on in it.
 #[test]
 fn the_sheet_has_the_notes_read() {
     let ctx = desktop_context();
     let mut app = showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
-    let saves = [
-        "Save the notes and decoders on their own…",
-        "Save a copy of the recording with the notes…",
-    ];
     let capture = app.tab.capture.as_ref().unwrap();
     assert!(capture.document().is_none() && capture.off(Offer::CopyNotes).is_some());
     dropped(&mut app, &ctx, SIZE);
     noted(&mut app, &ctx);
     let nodes = after(&mut app, &ctx, SIZE, vec![]);
-    for save in saves {
-        assert!(!find(&nodes, save).off, "{save}");
-    }
+    assert!(!find(&nodes, "Save the notes and decoders on their own…").off);
 }
 
 /// In a window as small as it can be, every entry comes into sight as Tab goes to it.

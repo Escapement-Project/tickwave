@@ -233,7 +233,7 @@ fn a_copy_saved_with_the_notes_opens_as_the_view_stands() {
     capture.state.window = window.clone();
     let to = dir.path().join("copy.tickwave");
     crate::testing::set_save_to(&capture.ctx, to.clone());
-    capture.in_sheet("Save a copy of the recording with the notes…");
+    capture.choose("Send it", "Save the file");
     capture.landed();
     let copy = Capture::open(&capture.ctx, to, None).ok().unwrap();
     assert_eq!(copy.rows(), [1]);

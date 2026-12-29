@@ -812,6 +812,32 @@ fn notes_are_not_saved_in_a_recording_with_a_sidecar_beside_it_since() {
     assert_eq!(document.problem, None);
 }
 
+/// A copy is offered a name that says whether it has notes the recording hasn't.
+#[test]
+fn a_copy_is_named_for_what_it_adds() {
+    let dir = tempfile::tempdir().unwrap();
+    let capture = dir.path().join("capture.tickwave");
+    fs::write(
+        &capture,
+        include_bytes!("../../../../web/fixtures/identify-swd.tickwave"),
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+    let home = placed(true);
+    let mut document = Document::open(capture.clone(), viewer, None, home).unwrap();
+    let offered = |document: &Document| filename(&document.offered(Output::RecordingCopy));
+    assert_eq!(offered(&document), "capture-copy.tickwave");
+    let fields = Fields {
+        id: Some("mine".into()),
+        start: Some(Time::Ticks(377_100_000)),
+        ..Fields::default()
+    };
+    document.apply(&ctx, Op::Insert { index: 0, fields });
+    finish(&mut document);
+    assert_eq!(offered(&document), "capture-annotated.tickwave");
+}
+
 /// Discarding puts the baseline back in the document and in the viewer.
 #[test]
 fn discarding_puts_the_baseline_back_in_the_viewer() {

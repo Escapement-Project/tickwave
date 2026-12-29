@@ -477,6 +477,11 @@ comes and goes. The arrow on it discards the changes, or saves the notes somewhe
 what is under way and what was written are said beside the name, in full, and the bar at the bottom of the
 window is gone.
 
+Under the name are Note, which writes one from cursor A to B, and Send. Send saves the recording as a file,
+and says what goes along with it, or copies a link to the stretch on screen if you opened the recording from
+an address. A copy of a recording that you've added nothing to is the same file, byte for byte, where it had
+an empty sidecar put in it.
+
 What you can do with a recording is under its name too, in the native viewer as on the Open page: open
 another, add one, export it, take a picture, open the channels' panel, or change the settings. What you
 can't do now says why. The File, View and Help menus are gone, and with them Alt+F, Alt+V and Alt+H. Every

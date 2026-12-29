@@ -117,18 +117,7 @@ impl Document {
             }
             Output::Stretch { .. } => ("Save the stretch", "Recording", "tickwave"),
         };
-        let recording = self.capture.path();
-        let named = |end: &str| {
-            let stem = recording.file_stem().unwrap_or_default().to_string_lossy();
-            recording.with_file_name(format!("{stem}-{end}.tickwave"))
-        };
-        let offered = match output {
-            Output::Sidecar => sidecar::beside(&recording),
-            Output::SidecarCopy => self.baseline.path.clone(),
-            Output::RecordingCopy => named("annotated"),
-            Output::Stretch { .. } => named("part"),
-            Output::Recording => recording,
-        };
+        let offered = self.offered(output);
         let mut dialog = AsyncFileDialog::new()
             .set_title(title)
             .set_file_name(filename(&offered))
@@ -146,6 +135,29 @@ impl Document {
         match crate::picker::save_file(ctx, dialog) {
             Ok(picked) => self.dialog = Some((picked, output)),
             Err(error) => self.problem = Some(format!("Could not show the file dialog: {error}")),
+        }
+    }
+
+    /// Where the dialog for `output` starts.
+    pub(super) fn offered(&self, output: Output) -> PathBuf {
+        let recording = self.capture.path();
+        let named = |end: &str| {
+            let stem = recording.file_stem().unwrap_or_default().to_string_lossy();
+            recording.with_file_name(format!("{stem}-{end}.tickwave"))
+        };
+        match output {
+            Output::Sidecar => sidecar::beside(&recording),
+            Output::SidecarCopy => self.baseline.path.clone(),
+            Output::RecordingCopy => {
+                let baseline = Arc::clone(&self.baseline);
+                let kept = opening(&self.opens, &self.hand, baseline, &self.home, &self.header);
+                match kept.is_ok_and(|(hand, was, _)| as_it_came(&self.home, &was, &hand)) {
+                    true => named("copy"),
+                    false => named("annotated"),
+                }
+            }
+            Output::Stretch { .. } => named("part"),
+            Output::Recording => recording,
         }
     }
 
@@ -216,6 +228,11 @@ impl Document {
                     let expected = viewer
                         .recording(|r| r.content_id())
                         .ok_or("Recording has no content ID.")?;
+                    if output == Output::RecordingCopy && as_it_came(&home, &baseline, &hand) {
+                        annotation_bundle::copy(&capture, &path, expected, over)
+                            .map_err(message)?;
+                        return Ok(Outcome::Copied(path));
+                    }
                     let files = baseline.bundle_files(hand.clone());
                     let written = match &home {
                         Home::Recording { at: Some(at), has } if output == Output::Recording => {
@@ -244,6 +261,19 @@ impl Document {
             }
         });
     }
+}
+
+/// Whether `hand` adds nothing to a recording that has nothing of a sidecar: a copy is the file as it
+/// is then.
+fn as_it_came(home: &Home, baseline: &Sidecar, hand: &str) -> bool {
+    let had = !matches!(
+        home,
+        Home::Recording {
+            has: Has::Nothing,
+            ..
+        }
+    );
+    !had && baseline.files.is_empty() && baseline.hand == hand
 }
 
 /// The capture on disk is the one `viewer` shows.

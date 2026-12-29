@@ -197,7 +197,9 @@ fn the_foot_says_a_single_note_as_one() {
         scene.catalogued();
         scene.quiet();
         let nodes = scene.seen().0;
-        let entry = nodes.iter().find(|n| n.label.contains(" note"));
+        let entry = (nodes.iter()).find(|n| {
+            n.label.starts_with(|c: char| c.is_ascii_digit()) && n.label.contains(" note")
+        });
         let entry = entry.expect("an entry for the notes");
         (entry.label.clone(), entry.rect)
     };

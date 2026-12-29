@@ -39,9 +39,9 @@ impl Capture {
         let parts = self.shelf.room(all);
         let mut room = |open| size.room(&ctx, parts.above, open, self.keeps);
         let (mut at, resized) = room(self.channels_open);
-        // Over the plot, it leaves the recording's name in sight.
+        // Over the plot, it leaves the recording's corner in sight.
         if let (Some((Seat::Over, panel, _)), Some(corner)) = (&mut at.panel, self.beside()) {
-            panel.min.y = corner.name.bottom() + MARGIN;
+            panel.min.y = corner.lane.bottom() + MARGIN;
         }
         let over = |at: &Room| matches!(at.panel, Some((Seat::Over, ..)));
         // A picture is of the plot, which the panel would lie over.

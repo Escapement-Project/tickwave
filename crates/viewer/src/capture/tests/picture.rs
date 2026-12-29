@@ -116,6 +116,7 @@ fn a_picture_is_the_plot_alone_once_the_menu_has_closed() {
     }
     let entry = "Save a picture of this window…";
     assert_eq!(t.holds(entry), None, "the sheet has shut");
+    assert_eq!(t.holds("Note"), None, "it has nothing to press");
 }
 
 /// What only the pointer needs is no part of a picture: the frame it is taken from leaves the plot's

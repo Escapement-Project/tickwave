@@ -184,6 +184,9 @@ Under that is what you can do with the recording, as on the Open page: open anot
 it, take a picture of it, or change the [settings](#settings). What you can't do right now is there too,
 with why. In a small window, scroll for the rest.
 
+Under the name, Note [writes a note](#saving-your-notes), and Send it, the arrow out of a box beside it,
+[sends the recording](#sending-a-recording).
+
 Channels, among those, opens a panel beside the plot: which rows show and, for a capture, their names,
 units and times. Drag the panel's edge to make it wider. In a small window it goes under the plot, or over
 it. The × at its top closes it.
@@ -199,12 +202,8 @@ The × puts the box away.
 Save a picture of this window… gives you a PNG of the rows that the window shows, so make the window taller
 for more. Name it `.svg` for an SVG, which has them all.
 
-If you know the Open page, a few of its controls are somewhere else here:
-
-| On the Open page | In the app |
-|---|---|
-| Note | notes, at the foot: New… for a new one, or click a note and press the pencil |
-| the day and night switch | the [settings](#settings). It follows your desktop until you choose Day or Night |
+If you know the Open page, its day and night switch is in the [settings](#settings) here. The app follows
+your desktop until you choose Day or Night.
 
 [The keys](viewer.md#keys) are the same, except that Decoders has no tabs to go through, and that End
 follows a recording that's being written. Home and End also work if you haven't clicked in the plot. Press
@@ -301,10 +300,11 @@ you don't save, they're still there next time, on this computer. One you've only
 
 ## Saving your notes
 
-Press Note on the card of what you've selected, or New… over the list of notes, and you write one [as on
-the page](viewer.md#editing-annotations): cursors A and B are its two ends. On a note's own card, the pencil
-changes it and the bin takes it out. Once you've changed something, there's a Save button beside the
-recording's name, and Ctrl+S does the same. It writes to your disk. Where depends on where the notes are:
+Press Note, under the recording's name or on the card of what you've selected, and you write one [as on the
+page](viewer.md#editing-annotations): cursors A and B are its two ends. Press it again to let the note go. On
+a note's own card, the pencil changes it and the bin takes it out. Once you've changed something, there's a
+Save button beside the recording's name, and Ctrl+S does the same. It writes to your disk. Where depends on
+where the notes are:
 
 | Your notes are | Save writes |
 |---|---|
@@ -331,13 +331,26 @@ file to only has them if you save.
 If another program changed the notes on your disk in the meantime, Save says they "changed on disk",
 and doesn't write over them. Save yours as a copy, as below, and open the file again.
 
-There are more ways behind the arrow on Save, and under the recording's name while there's nothing to save:
+There are more ways to save:
 
 - **Save the notes and decoders on their own…** puts them in a sidecar, for a page that keeps the two
-  apart. Save writes that file from then on.
-- **Save a copy of the recording with the notes…** leaves the file you opened as it is.
+  apart. Save writes that file from then on. It's behind the arrow on Save, or under the recording's name
+  while there's nothing to save.
+- **Save a copy of the recording with the notes…**, behind the arrow on Save, leaves the file you opened as
+  it is. [Send](#sending-a-recording) makes the same copy.
 - **Save A to B as a recording…** does too, and the new file only has the stretch. It's the scissors between
   the flags of A and B, and in what a right-click there gives you.
+
+## Sending a recording
+
+Press Send it, under the recording's name:
+
+- **The file** has your notes and decoders in it, whether you've saved them or not. The recording you have
+  open stays as it is. If you've added nothing, the new file is the one you opened, byte for byte.
+- **A link to this window** opens the recording on the Open page, at the stretch you have on screen. It only
+  works for a recording you opened from an address. What you haven't put at that address doesn't go along.
+- **Copy for a page and Open in the browser** are the two [a right-click has](#right-clicking), for all that's
+  on screen.
 
 ## Naming and trimming a capture
 

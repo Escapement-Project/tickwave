@@ -15,9 +15,10 @@ mod noted;
 mod off;
 pub mod panel;
 mod readout;
-mod right_click;
+pub mod right_click;
 mod rows;
 mod saving;
+pub mod sending;
 mod shelved;
 mod showing;
 mod stage;
@@ -112,6 +113,8 @@ pub struct Capture {
     /// The channels' panel is open.
     pub channels_open: bool,
     corner: Option<Beside>,
+    /// How much of its lane's right end the window draws in.
+    lane_taken: f32,
     shelf: ShelfState,
     /// Where the rows scroll to as they are next drawn, and the row that comes into sight.
     scroll: Option<f32>,
@@ -435,6 +438,7 @@ impl Capture {
             cursors: Cursors::default(),
             channels_open: false,
             corner: None,
+            lane_taken: 0.0,
             shelf: ShelfState::default(),
             scroll: None,
             reveal: None,
@@ -1508,6 +1512,7 @@ impl Capture {
         overview.leads = self.trail.leads();
         overview.says = self.end_says();
         overview.listed = self.shelf.marks();
+        overview.keeps = self.lane_taken;
         let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
         let names: Vec<(usize, &str)> = typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
         let has_trace = !self.rows.traces.is_empty();

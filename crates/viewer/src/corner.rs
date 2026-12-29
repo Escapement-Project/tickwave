@@ -4,7 +4,9 @@
 
 pub mod about;
 pub mod entries;
+mod lane;
 mod save;
+mod send;
 
 use std::path::PathBuf;
 
@@ -45,6 +47,8 @@ enum Dropped {
     About,
     /// Who has read what the window shows.
     Read,
+    /// How to send it.
+    Send,
     Settings,
 }
 
@@ -53,6 +57,7 @@ impl Dropped {
         Id::unique(match self {
             Self::About => "what the recording is",
             Self::Read => "who has read what the window shows",
+            Self::Send => "how to send the recording",
             Self::Settings => "the settings",
         })
     }
@@ -64,6 +69,7 @@ pub struct Corner {
     /// The tab and the recording it is of.
     of: Option<(TabId, PathBuf)>,
     open: Option<Dropped>,
+    sending: send::Sending,
     /// The settings have yet to take the focus, and what had it as a key opened them.
     opening: bool,
     back: Option<Id>,
@@ -142,7 +148,30 @@ impl Corner {
             });
             self.keep(Dropped::Read, open);
         }
+        self.show_lane(ui, palette, (at.lane, of), pressed);
         self.from = Some((name, stands));
+    }
+
+    /// Lays out what stands under the name, in `lane`, and what drops down from Send there.
+    fn show_lane(
+        &mut self,
+        ui: &mut Ui,
+        palette: &Palette,
+        (lane, of): (Rect, Of<'_>),
+        pressed: &mut Vec<Command>,
+    ) {
+        of.capture.leaves_lane(lane::Stands::of(lane).wide);
+        let mut open = self.open == Some(Dropped::Send);
+        let Some(send) = lane::show(ui, palette, lane, (of.capture, open)) else {
+            return self.keep(Dropped::Send, false);
+        };
+        if send.clicked() {
+            self.toggle(Dropped::Send);
+            open = !open;
+        }
+        let (by, what) = ((&send, &mut open), (of.capture, of.off.asked));
+        self.sending.show(ui.ctx(), palette, by, what, pressed);
+        self.keep(Dropped::Send, open);
     }
 
     fn toggle(&mut self, what: Dropped) {

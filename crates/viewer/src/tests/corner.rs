@@ -5,7 +5,8 @@ use egui::{Key, Modifiers};
 use super::entries::{WIDE, after, find, focused, tapped};
 use super::*;
 
-/// Tab comes to the name before the graph beside it, and Enter drops its sheet down.
+/// Tab comes to the name and what is under it before the graph beside them, and Enter drops the name's
+/// sheet down.
 #[test]
 fn tab_comes_to_the_name_before_the_graph() {
     let ctx = desktop_context();
@@ -22,12 +23,11 @@ fn tab_comes_to_the_name_before_the_graph() {
         );
         stops.push(focused(&nodes).to_owned());
     }
-    assert_eq!(stops[stops.len() - 2], "identify-swd", "{stops:?}");
-    let presses = [
-        tapped(Key::Tab, Modifiers::SHIFT),
-        tapped(Key::Enter, Modifiers::NONE),
-    ];
-    let nodes = after(&mut app, &ctx, WIDE, presses.into());
+    let corner = ["identify-swd", "Write a note", "Send it"];
+    assert_eq!(stops[stops.len() - 4..stops.len() - 1], corner, "{stops:?}");
+    let mut presses = vec![tapped(Key::Tab, Modifiers::SHIFT); 3];
+    presses.push(tapped(Key::Enter, Modifiers::NONE));
+    let nodes = after(&mut app, &ctx, WIDE, presses);
     find(&nodes, "All details");
 }
 

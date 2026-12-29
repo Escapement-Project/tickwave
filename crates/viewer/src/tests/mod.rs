@@ -1952,6 +1952,7 @@ mod merging;
 mod preferences;
 mod recent;
 mod saving;
+mod sending;
 mod setup;
 mod shaping;
 mod sizes;
