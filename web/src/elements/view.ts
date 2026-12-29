@@ -23,7 +23,7 @@ import { isAbort, named, readingStep, sourceEdges, type RecordingInfo } from "..
 import { parseTime, toTicks, type TimeSpec } from "../time.ts";
 import { DRAG_PX, TAP_AGAIN, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { browserKey } from "../keys.ts";
-import { SNAP_PX, ShapingEditor, type ChannelGroup, type ChannelShape } from "./shaping.ts";
+import { SNAP_PX, ShapingEditor, type ChannelGroup, type ChannelShape, type GroupClock } from "./shaping.ts";
 import { includedBy, type SidecarShown } from "../convert/trim.ts";
 import { isMergePreview } from "../merge-preview.ts";
 import { isRegistered, registeredName, registeredSidecar, WasmSource } from "../wasm/client.ts";
@@ -224,12 +224,13 @@ function sameItem(a: Picked | null, b: Picked | null): boolean {
   return a === null || b === null ? a === b : a.analysis === b.analysis && sameKey(a.key, b.key);
 }
 
-export type { ChannelGroup, ChannelShape } from "./shaping.ts";
+export type { ChannelGroup, ChannelShape, GroupClock } from "./shaping.ts";
 
 /** What a page sets by property that is one recording's: `#pageSet`. */
 interface PageSet {
   shape?: Record<string, ChannelShape>;
   aligns?: Record<string, number>;
+  clocks?: Record<string, GroupClock | null>;
   recipe?: string;
   item?: string;
   selection?: Marks;
@@ -934,6 +935,25 @@ export class TickwaveView extends TickwaveElement {
     this.#giving(() => (this.#editor.aligns = v || {}));
   }
 
+  /** The groups whose clocks don't run as the others do, by name: each is held at the first of its
+   * `pins`, and stretched about it. Setting one stretches that group, and null lets it go. Only of a
+   * merge's preview (`previewMerge`). */
+  get clocks(): Record<string, GroupClock> {
+    return this.#editor.clocks;
+  }
+
+  set clocks(v: Record<string, GroupClock | null>) {
+    this.#pageSet.clocks = { ...this.#pageSet.clocks, ...v };
+    this.#giving(() => (this.#editor.clocks = v || {}));
+  }
+
+  /** Holds group `name` where an edge of it in sight lies on another group's, or else in the middle
+   * of the window: from then on its grip stretches it about that place. One that is held is let go,
+   * and that place stays where it is. */
+  hold(name: string): void {
+    this.#editor.hold(name);
+  }
+
   /** Sets what the recording shown takes at once. Why it can't waits for the update, as it may be
    * for another recording. */
   #giving(set: () => void): void {
@@ -1084,7 +1104,7 @@ export class TickwaveView extends TickwaveElement {
       if (this.#askedSrc !== null) {
         if (this.#pendingFor !== src) this.#pendingWindow = null;
         this.#pendingMarks = given.selection ?? null;
-        this.#editor.otherRecording(given.shape ?? null, given.aligns ?? null);
+        this.#editor.otherRecording(given.shape ?? null, given.aligns ?? null, given.clocks ?? null);
         this.#decoding.otherRecording();
       }
       this.#askedSrc = src;
@@ -2631,6 +2651,7 @@ export class TickwaveView extends TickwaveElement {
         listed: shelf.starts,
         picked: middleOf(shelf.pair ?? this.#decoding.selectedFull ?? this.#noteAt(this.#plot.focus)),
         cursors: this.#plot.cursors,
+        pins: this.#editor.pinned,
       }),
       holds: () => this.#persistence.id === null,
       go: (to, glide) => this.#go(to, glide),

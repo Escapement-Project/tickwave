@@ -350,7 +350,14 @@ axis, each under a line with its name. + Row has both entries too.
 Drag that line sideways to line the capture up with the first. It moves all of its channels, and
 catches on edges as a single one does. You can also type the time in the line, such as +184.9123 ms.
 The chevron before the name folds the capture's rows away, and the × after it takes the capture out
-again. Save then [merges](#merging-recordings) them. If you want a decoder on the result, save first,
+again.
+
+If the two line up at one event and are apart at a later one, their clocks don't run alike. Go back to
+the first event and press Hold it here in the capture's line. Then find an event as far from there as
+you can, and drag the line again. This time the capture stretches from the place you held, and the line
+says how far its clock is off, such as 38.0 ppm slow. Press that to let go.
+
+Save then [merges](#merging-recordings) them. If you want a decoder on the result, save first,
 because the page decodes one file at a time.
 
 ### Large captures
@@ -427,7 +434,8 @@ gone. If you merged three or more, `info` leaves the option out, but `tickwave v
 
 Without a periodic signal, use two events far apart. `--align 2=1s@1.0016s,9s@9.0024s` says that
 what the second recording has at 1 s belongs at 1.0016 s, and what it has at 9 s at 9.0024 s. That
-gives both the move and the stretch, and the farther apart the two are, the better.
+gives both the move and the stretch, and the farther apart the two are, the better. On the Open page, you
+[do it by dragging](#adding-another-capture).
 
 ### Laying runs over each other
 

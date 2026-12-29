@@ -16,6 +16,7 @@ import {
   type Samples,
   type Source,
 } from "../source.ts";
+import type { Placing } from "../shaped-source.ts";
 import type { ValueRange } from "./scale.ts";
 import { counts } from "./shade.ts";
 
@@ -94,22 +95,36 @@ function samplesIn(c: AnalogChannel, start: number, end: number): number {
 
 type Pending = { mode: Mode; start: number; end: number; per: number; most: number; abort: AbortController; since: number };
 
-/** `t` moved by `by` ticks, as `ShapedSource` moves an answer: the gaps it lists with it, and no
- * source tick. Samples go by index, so theirs move with the channel's first sample. */
-function moved(t: Tile, by: number): Tile {
-  const moves = listedOnAxis(t.data.listed, (x) => x + by);
+/** Each tile laid somewhere else: the one read, and where the channel lay then. A drag lays the row out
+ * a frame at a time, and each goes by the read, so nothing rounded adds up. */
+const asRead = new WeakMap<Tile, { readonly read: Tile; readonly was: Placing }>();
+
+/** `t`, of a channel that lay at `was`, where it lies `now`, as `ShapedSource` lays an answer: the gaps
+ * it lists with it, and no source tick. Samples go by index, so theirs move with the channel's first
+ * sample. */
+function laid(t: Tile, was: Placing, now: Placing): Tile {
+  const from = asRead.get(t) ?? { read: t, was };
+  const place = (x: number) => now.place(from.was.tick(x));
+  const { read } = from;
+  const moves = listedOnAxis(read.data.listed, place);
   const listed = moves && { listed: moves };
-  switch (t.kind) {
-    case "edges":
-      return { ...t, start: t.start + by, end: t.end + by, data: { ...t.data, ticks: t.data.ticks.map((x) => x + by), ...listed } };
-    case "samples":
-      // The columns' runs are kept by this object (columns.ts, `tileRuns`).
-      return { ...t, start: t.start + by, end: t.end + by, data: listed ? { ...t.data, ...listed } : t.data };
-    case "digital-overview":
-      return { ...t, start: t.start + by, end: t.end + by, data: { ...t.data, start: t.data.start + by, ...listed } };
-    case "analog-overview":
-      return { ...t, start: t.start + by, end: t.end + by, data: { ...t.data, start: t.data.start + by, ...listed } };
-  }
+  const ends = { start: place(read.start), end: place(read.end) };
+  const bucketed = <D extends DigitalOverview | AnalogOverview>(d: D): D => ({ ...d, start: place(d.start), bucket: (d.bucket / from.was.times) * now.times, ...listed });
+  const out = ((): Tile => {
+    switch (read.kind) {
+      case "edges":
+        return { ...read, ...ends, data: { ...read.data, ticks: read.data.ticks.map(place), ...listed } };
+      case "samples":
+        // The columns' runs are kept by this object (columns.ts, `tileRuns`).
+        return { ...read, ...ends, data: listed ? { ...read.data, ...listed } : read.data };
+      case "digital-overview":
+        return { ...read, ...ends, data: bucketed(read.data) };
+      case "analog-overview":
+        return { ...read, ...ends, data: bucketed(read.data) };
+    }
+  })();
+  asRead.set(out, from);
+  return out;
 }
 
 export class Track {
@@ -176,14 +191,15 @@ export class Track {
     this.#base = this.#level ?? this.#base;
   }
 
-  /** The channel moved by `by` ticks, now `channel`: the tiles in hand move with it, so the row
-   * draws on while a read lands where the channel now is. One under way would land where it was. */
-  moveBy(channel: Channel, by: number): void {
+  /** The channel, which lay at `was`, is now `channel` and lies at `now`: the tiles in hand go with it,
+   * so the row draws on while a read lands where the channel now is. One under way would land where it
+   * was. */
+  lay(channel: Channel, was: Placing, now: Placing): void {
     this.channel = channel;
-    if (this.tile) this.tile = moved(this.tile, by);
-    if (this.#base) this.#base = moved(this.#base, by);
-    if (this.#level) this.#level = moved(this.#level, by) as Overviewed;
-    if (this.#over) this.#over = moved(this.#over, by);
+    if (this.tile) this.tile = laid(this.tile, was, now);
+    if (this.#base) this.#base = laid(this.#base, was, now);
+    if (this.#level) this.#level = laid(this.#level, was, now) as Overviewed;
+    if (this.#over) this.#over = laid(this.#over, was, now);
     this.#overAsked?.abort.abort();
     this.#overAsked = null;
     this.#counted = null;

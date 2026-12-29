@@ -2,7 +2,7 @@
 // web/scripts/site.ts; "tickwave" is the tickwave.js beside this script. The project's face.js and
 // header.js run the header.
 
-import { bundledSidecar, previewMerge, readSidecar, recordingInfo, registerFile, type ChannelShape, type MergedSource, type RecordingInfo, type TickwaveView } from "tickwave";
+import { bundledSidecar, previewMerge, readSidecar, recordingInfo, registerFile, type ChannelShape, type GroupClock, type MergedSource, type RecordingInfo, type TickwaveView } from "tickwave";
 import { channelsText, parseWindow } from "../web/src/attributes.ts";
 import { CAPTURE, type CaptureOwn, type CaptureView } from "../web/src/elements/capture.ts";
 import type { ViewStands } from "../web/src/elements/corner.ts";
@@ -19,6 +19,7 @@ import { remember } from "./recent.ts";
 import { Start, type OneOf, type Refusal } from "./start.ts";
 import { NO_HAND, RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, taken, type CaptureFiles } from "./files.ts";
 import { linkQuery, stretch, type Linked } from "../web/src/link.ts";
+import { ALIKE, placeOf } from "../web/src/two-clocks.ts";
 import { mergeSettings as mergeChoice, type MergingRow } from "./merge-settings.ts";
 import { Taking, read as ticksIn, type Fields, type Head, type Row, type Taken } from "./taking.ts";
 import type { Analysis } from "../web/src/annotations.ts";
@@ -601,6 +602,7 @@ function openPage(): void {
     named: showNames,
     shaped: shapeRow,
     aligned: alignRow,
+    hold: (name) => shapedView?.hold(name),
     open: (row) => oneChannel.toggle(row),
     remove: removeInput,
     folded: (names) => shapedRows?.fold(names),
@@ -1016,10 +1018,11 @@ function openPage(): void {
     const view = here.querySelector<TickwaveView>("tickwave-view");
     if (!view) return null;
     const { start, end } = view.window;
-    const aligned = view.aligns[view.groups[0]?.name] ?? 0;
+    const first = view.groups[0]?.name;
+    const lie = { align: view.aligns[first] ?? 0, stretch: view.clocks[first]?.stretch ?? ALIKE };
     const from = axisOf(await recordingInfo(view.getAttribute("src")!));
     const window: Standing["window"] = start <= 0 && end >= from.length ? null : [Math.round(start), Math.round(end)];
-    return { window, from: { ...from, origin: from.origin + aligned } };
+    return { window, from: { ...from, origin: placeOf(lie, from.origin) } };
   }
 
   /** What the saved recording carries of what the capture's sidecar holds, as Save starts. */
@@ -1336,11 +1339,15 @@ function openPage(): void {
       view.shaping = true;
       taking.rows.forEach(shapeRow);
       taking.heads.forEach(alignRow);
+      const clocks = taking.clocks(saved, info.timebase);
+      view.clocks = clocks;
+      taking.fillClocks(clocks);
       giveRows();
       view.addEventListener("tickwave-shape", (e) => {
-        const d = (e as CustomEvent<{ shape: Record<string, ChannelShape>; aligns: Record<string, number>; channels: string[] }>).detail;
+        const d = (e as CustomEvent<{ shape: Record<string, ChannelShape>; aligns: Record<string, number>; clocks: Record<string, GroupClock>; channels: string[] }>).detail;
         fillShape(d.shape, d.channels);
         taking.fillAligns(d.aligns, info.timebase);
+        taking.fillClocks(d.clocks);
       });
       // What is written on the preview wouldn't come along.
       editor?.close();
@@ -1426,7 +1433,7 @@ function openPage(): void {
     const m = merged;
     if (!v || !tb || !m) return MERGE_NOT_READY;
     const shape = v.shape;
-    const aligns = v.aligns;
+    const [aligns, clocks] = [v.aligns, v.clocks];
     const info = m.mergedInfo;
     const table: MergingRow[] = taking.rows.map((r) => {
       const i = info.channels.findIndex((c) => c.name === r.key);
@@ -1445,7 +1452,7 @@ function openPage(): void {
         keep: s?.keep ?? null,
       };
     });
-    const chosen = mergeChoice(inputs.map((i, k) => ({ name: i.name, timebase: i.info.timebase, q: m.ratios[k], align: aligns[i.name] ?? 0 })), tb, table);
+    const chosen = mergeChoice(inputs.map((i, k) => ({ name: i.name, timebase: i.info.timebase, q: m.ratios[k], align: aligns[i.name] ?? 0, stretch: clocks[i.name]?.stretch })), tb, table);
     if (typeof chosen === "string") return chosen;
     const meta = metaField();
     if (typeof meta === "string") return meta;

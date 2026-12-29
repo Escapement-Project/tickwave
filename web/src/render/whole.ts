@@ -140,6 +140,8 @@ export interface Marks {
   /** Where the item or the note selected starts. */
   readonly picked: number | null;
   readonly cursors: { readonly a: number | null; readonly b: number | null };
+  /** Where a merge's recordings are held. */
+  readonly pins: readonly number[];
 }
 
 /** The columns, a CSS px each, that the ticks of `lists` fall in on a strip `w` wide, each once. */
@@ -160,6 +162,11 @@ export function drawStripMarks(ctx: CanvasRenderingContext2D, p: Palette, m: Mar
   if (m.listed) for (const x of columnsOf([m.listed], whole, w)) ctx.fillRect(x - 1, 0, 3, 6);
   if (m.picked !== null) ctx.fillRect(at(m.picked) - 1.5, 0, 3, 13);
   for (const t of [m.cursors.a, m.cursors.b]) if (t !== null) for (let y = 0; y < h; y += 5) ctx.fillRect(at(t) - 0.5, y, 1, 3);
+  for (const t of m.pins) {
+    ctx.beginPath();
+    ctx.arc(at(t), 4, 4, 0, 2 * Math.PI);
+    ctx.fill();
+  }
 }
 
 /** What isn't searched yet, along the foot from `from`. */

@@ -222,9 +222,10 @@ export function inputName(name: string, names: readonly string[]): string {
 /** The merged recording's name, without .tickwave: the recordings' stems, joined by +. */
 export const mergedName = (stems: readonly string[]) => stems.join("+");
 
-/** The accessible names of a recording's alignment field, of its × and of the control that puts its
- * rows away, on its head. */
+/** The accessible names of a recording's alignment field, of what holds it where it is, `drift` how far
+ * its clock is off, of its × and of the control that puts its rows away, on its head. */
 export const alignLabel = (name: string) => `Align ${name} by`;
+export const holdLabel = (name: string, drift = "") => `Hold ${name} where it is${drift && `, its clock ${drift}`}`;
 export const removeLabel = (name: string) => `Remove ${name}`;
 export const foldLabel = (name: string) => `${name}: its rows`;
 

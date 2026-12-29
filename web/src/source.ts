@@ -723,6 +723,13 @@ function ratioOf(a: bigint, b: bigint): Ratio {
   return { num: Number(a / x), den: Number(b / x) };
 }
 
+/** `a × b` in lowest terms, exactly. */
+export function product(a: Ratio, b: Ratio): Ratio {
+  const r = ratioOf(BigInt(a.num) * BigInt(b.num), BigInt(a.den) * BigInt(b.den));
+  if (!Number.isSafeInteger(r.num) || !Number.isSafeInteger(r.den)) throw new RangeError(`${a.num}/${a.den} times ${b.num}/${b.den} has a term past 2^53`);
+  return r;
+}
+
 /** A source's `m` on a recording at `timebase`: how many of its ticks one of the source's lasts,
  * `stretch × R / rate` (FORMAT.md, "Times"). */
 export function mOf(timebase: Ratio, source: Pick<SourceHeader, "timebase" | "stretch">): Ratio {
