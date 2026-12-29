@@ -86,6 +86,32 @@ pub struct Overview<'a> {
     pub listed: &'a [i64],
     /// What the strip's end says of a recording still being written, and whether nothing comes.
     pub says: Option<(&'a str, bool)>,
+    /// How much of `Corner::lane` the host draws in, in points from its right end: the graph puts
+    /// nothing there.
+    pub keeps: f32,
+}
+
+/// The names' column beside the strip and beside the lane under it (`Shown::corner`), where a host
+/// can stand what it says of the recording and does with it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Corner {
+    /// Left of the strip, as tall.
+    pub name: Rect,
+    /// Left of the lane, as tall, past back, forward and the whole recording.
+    pub lane: Rect,
+}
+
+impl Corner {
+    /// Of a graph that lies as `layout` has it, where that has the strip.
+    pub(super) fn of(layout: &Layout) -> Option<Self> {
+        let (strip, lane) = (layout.overview?, layout.strip?);
+        let to = strip.left();
+        Some(Self {
+            name: Rect::from_x_y_ranges(layout.gutter.left()..=to, strip.y_range()),
+            lane: Rect::from_x_y_ranges(button_left(layout, 3)..=to, lane.y_range()),
+        })
+    }
 }
 
 /// Where the reader asks to go by the buttons left of the strip.
@@ -528,6 +554,9 @@ impl<'a> Graph<'a> {
             r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, on, name));
             if r.clicked() {
                 pressed = Some(k);
+            }
+            if !self.grips {
+                continue;
             }
             let painter = ui.painter();
             if on && (r.hovered() || r.is_pointer_button_down_on()) {

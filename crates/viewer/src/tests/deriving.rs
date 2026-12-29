@@ -194,7 +194,7 @@ fn a_channel_added_joins_the_capture_as_it_stands() {
     let shape = &mut list(&mut app).shape;
     shape.set_offset(vi, 0);
     shape.set_keep(vi, None);
-    press(&mut app, &ctx, "Save session50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     let shown = app.tab.capture.as_ref().unwrap();
     let units: Vec<(String, String)> = (shown.viewer()).recording(|r| {
@@ -224,7 +224,7 @@ fn save_writes_what_adding_converted() {
     assert!(app.tab.capture.as_ref().unwrap().capture_changed());
     let gate = Gate::shut();
     crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
-    press(&mut app, &ctx, "Save session50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     assert_eq!(gate.reached.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
@@ -282,6 +282,7 @@ fn a_note_made_while_it_converts_stays() {
     };
     sensor(&mut app, &ctx, "I");
     let gate = begin(&mut app);
+    comes(&mut app, &ctx, "Cancel");
     press(&mut app, &ctx, "Cancel");
     gate.open();
     assert!(app.tab.opening.is_none());
@@ -356,7 +357,7 @@ fn a_merge_takes_an_added_channel_as_the_list_has_it() {
     merged.sort();
     let all = ["AMPS", "SWCLK", "SWDIO", "VDD", "VI", "digital_4_0"];
     assert_eq!(merged, all);
-    press(&mut app, &ctx, "Save session50-cut+identify-swd.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     let header = Footer::parse_file(&std::fs::read(&to).unwrap())
         .unwrap()
@@ -364,7 +365,7 @@ fn a_merge_takes_an_added_channel_as_the_list_has_it() {
     let derived: Vec<&str> = header.derived.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(derived, ["AMPS"]);
 
-    press(&mut app, &ctx, "Shape again");
+    in_sheet(&mut app, &ctx, "Shape again");
     settled(&mut app, &ctx, "the merge again");
     keyed(
         &mut app,

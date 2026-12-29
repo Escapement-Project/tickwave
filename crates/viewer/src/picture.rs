@@ -1,6 +1,6 @@
-//! File's "Save a picture…": the plot as the window shows it, taken from a frame drawn after the menu
-//! has closed and with the pointer gone, so it holds nothing either adds. With it goes what an SVG of
-//! that frame is drawn from.
+//! "Save a picture of this window…": the plot as the window shows it, taken from a frame drawn after the
+//! sheet has closed and with the pointer gone, so it holds nothing either adds. With it goes what an SVG
+//! of that frame is drawn from.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -18,7 +18,7 @@ const GROWING: &str =
 pub enum Picture {
     #[default]
     None,
-    /// The menu asked for one.
+    /// The reader asked for one.
     Asked,
     /// The next frame is the one to take: its pointer is gone.
     Next,

@@ -8,9 +8,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use escapement_tickwave_files::{Original, same_file};
-use escapement_tickwave_format::annotations::{
-    Annotation, Checked, Pending, generator_source, resolve_lenient,
-};
+use escapement_tickwave_format::annotations::{Annotation, Checked, Pending, resolve_lenient};
 use escapement_tickwave_format::bundle::Tail;
 use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
 use escapement_tickwave_format::header::TRAILER_LEN;
@@ -18,13 +16,13 @@ use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::writer::WriteOptions;
 use escapement_tickwave_import::convert::Settings;
 use escapement_tickwave_import::repair::listed;
+use escapement_tickwave_import::sidecar::{lines, take_agents};
 use tracing::{info, warn};
 
 use crate::output::{copy_then, write_atomically};
 use crate::recording::{footer_of, read_footer};
 use crate::sidecar::{
-    SidecarFiles, included, is_agents, load_sidecar, read_sidecar, reported, resolve_bundled,
-    say_later,
+    SidecarFiles, included, load_sidecar, read_sidecar, reported, resolve_bundled, say_later,
 };
 use crate::words::{annotations, complain};
 use crate::{Exit, TARGET, record};
@@ -47,29 +45,6 @@ pub fn run(
 /// Each file of an agent's that had notes, by its name, and how many.
 type Taken = Vec<(String, usize)>;
 
-/// Takes the notes of agents out of a sidecar's `files`, but for each file's first line, as the
-/// hand-written file includes it all the same.
-fn take_agents(files: &mut SidecarFiles) -> Taken {
-    let mut taken = Vec::new();
-    for (name, text) in &mut files[1..] {
-        if !generator_source(text).is_some_and(|source| is_agents(&source)) {
-            continue;
-        }
-        let head = lines(text).next().map(|line| format!("{line}\n"));
-        let notes = lines(text).count().saturating_sub(1);
-        if notes > 0 {
-            *text = head.unwrap_or_default();
-            taken.push((name.clone(), notes));
-        }
-    }
-    taken
-}
-
-/// The lines of a generator's file: a blank one is none.
-fn lines(text: &str) -> impl Iterator<Item = &str> {
-    text.lines().filter(|line| !line.trim().is_empty())
-}
-
 /// Whether `bundle`, what a recording bundles, is the sidecar `files` as a bundle has it, with the
 /// notes of agents or without.
 pub fn alike(bundle: &SidecarFiles, files: &SidecarFiles) -> bool {
@@ -81,7 +56,7 @@ pub fn alike(bundle: &SidecarFiles, files: &SidecarFiles) -> bool {
                 .all(|(name, text)| of(name).is_some_and(|(_, t)| lines(t).eq(lines(text))))
     };
     let mut without = files.clone();
-    take_agents(&mut without);
+    take_agents(&mut without[1..]);
     same(files) || same(&without)
 }
 
@@ -95,7 +70,7 @@ fn to_bundle(
 ) -> Result<(Checked, SidecarFiles, Taken)> {
     let taken = match agents {
         true => Vec::new(),
-        false => take_agents(&mut files),
+        false => take_agents(&mut files[1..]),
     };
     if taken.is_empty() {
         return Ok((checked, files, taken));

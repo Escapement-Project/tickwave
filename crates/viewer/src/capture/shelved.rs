@@ -10,9 +10,9 @@ use escapement_tickwave_egui::shelf::{Asks, NoteCard, Notes, Room, Shelf};
 use escapement_tickwave_egui::view::readouts::format_count;
 use escapement_tickwave_egui::{Palette, Shown, Window};
 
+use super::Capture;
 use super::right_click::On;
 use super::writing::About;
-use super::{Capture, Offer};
 use crate::annotation_edit::Document;
 use crate::capture_list::Shaping;
 use crate::navigation;
@@ -127,8 +127,7 @@ impl Capture {
             chosen: navigation.selected_row(),
             card,
             figures: &[],
-            may_write: (self.off(Offer::Annotate).is_none())
-                .then(|| self.off(Offer::NewNote).map_or(Ok(()), Err)),
+            may_write: self.may_note(),
             more,
         }
     }

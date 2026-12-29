@@ -13,11 +13,12 @@ use crate::graph::Shown;
 use crate::shelf::act::Act;
 use crate::shelf::icons::{self, Mark};
 use crate::shelf::rows::Key as RowKey;
-use crate::shelf::{Did, NoteCard, Scene, Writes};
+use crate::shelf::{By, Did, NoteCard, Scene, Writes};
 
 /// How large the rest of a note's words is set, by the labels.
 const TEXT: f32 = 14.0 / 13.0;
-const ABOUT: &str =
+const ABOUT: &str = "Write one of your own about it";
+const AGAIN: &str =
     "Write one of your own about it: its program writes this one again each time it runs";
 
 /// The card of note `n`, which says `note`.
@@ -136,32 +137,42 @@ impl One<'_> {
 
     /// Changing it and doing away with it, or writing one about it, and the cursors on its ends.
     fn acts(&self, ui: &mut Ui, did: &mut Did) {
-        let (p, note) = (self.sheet.inks.p, self.of.note);
+        let note = self.of.note;
         ui.horizontal(|ui| {
             if self.sheet.scene.notes.may_write.is_some() {
-                let off = note.off;
-                if note.generated {
-                    note_on(ui, off.map_or(Ok(()), Err), ABOUT, Writes::AboutNote, did);
-                } else {
-                    for (mark, name, what) in [
-                        (Mark::Pencil, "Change the note", Writes::Change),
-                        (Mark::Bin, "Remove the note", Writes::Remove),
-                    ] {
-                        let button = |ui: &mut Ui| icons::button(ui, p, mark, name);
-                        let r: Response = ui.add_enabled_ui(off.is_none(), button).inner;
-                        if r.clicked() {
-                            did.acts.push(Act::Write(what));
-                        }
-                        if what == Writes::Remove && self.sheet.how.focus == Some(Focus::Bin) {
-                            r.request_focus();
-                        }
-                        r.on_disabled_hover_text(off.unwrap_or_default());
+                let tip = match note.by {
+                    By::Reader => None,
+                    By::Program => Some(AGAIN),
+                    By::Agent => Some(ABOUT),
+                };
+                match tip {
+                    Some(tip) => {
+                        let may = note.off.map_or(Ok(()), Err);
+                        note_on(ui, may, tip, Writes::AboutNote, did);
                     }
+                    None => self.act(ui, (Mark::Pencil, "Change the note", Writes::Change), did),
+                }
+                if note.by != By::Program {
+                    self.act(ui, (Mark::Bin, "Remove the note", Writes::Remove), did);
                 }
             }
             if let Some(at) = self.at() {
                 self.sheet.measure(ui, at, did);
             }
         });
+    }
+
+    /// The button that does `what`, where the reader can write now.
+    fn act(&self, ui: &mut Ui, (mark, name, what): (Mark, &str, Writes), did: &mut Did) {
+        let (p, off) = (self.sheet.inks.p, self.of.note.off);
+        let button = |ui: &mut Ui| icons::button(ui, p, mark, name);
+        let r: Response = ui.add_enabled_ui(off.is_none(), button).inner;
+        if r.clicked() {
+            did.acts.push(Act::Write(what));
+        }
+        if what == Writes::Remove && self.sheet.how.focus == Some(Focus::Bin) {
+            r.request_focus();
+        }
+        r.on_disabled_hover_text(off.unwrap_or_default());
     }
 }

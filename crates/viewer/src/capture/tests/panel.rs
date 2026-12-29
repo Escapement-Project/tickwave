@@ -1,31 +1,12 @@
-//! The panel at the right, the strip of tabs that opens it, and the room the two leave the plot.
+//! The channels' panel, and the room it leaves the plot.
 
 use super::*;
 use crate::side::Seat;
-use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, Rect, Vec2, pos2, vec2};
 
 const WIDE: Vec2 = vec2(1440.0, 900.0);
 /// Too low and too narrow for a panel beside the plot or under it.
 const SMALL: Vec2 = vec2(700.0, 600.0);
-
-/// The strip's tabs: each one's words, its place, and whether it is the one open.
-fn strip(scene: &mut Scene) -> Vec<(String, Rect, bool)> {
-    let out = scene.whole_output(vec![]);
-    let update = out.platform_output.accesskit_update.as_ref().unwrap();
-    let edge = scene.size.x - crate::side::STRIP;
-    let mut tabs: Vec<_> = (update.nodes.iter())
-        .filter(|(_, n)| n.role() == Role::Tab)
-        .filter_map(|(_, n)| {
-            let at = testing::rect(n.bounds()?);
-            Some((n.label()?.to_owned(), at, n.is_selected() == Some(true)))
-        })
-        .filter(|(_, at, _)| at.left() >= edge)
-        .collect();
-    out.drop_without_applying_deltas();
-    tabs.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
-    tabs
-}
 
 fn plot(scene: &mut Scene) -> Rect {
     let nodes = scene.whole(vec![]);
@@ -53,78 +34,31 @@ fn rows(scene: &mut Scene, name: &str) -> Option<Rect> {
     row
 }
 
+/// Its cross shuts it, and the plot has its room and the focus.
 #[test]
-fn a_press_on_a_tab_opens_it_and_another_press_closes_it() {
+fn the_panels_cross_gives_the_plot_its_room_back() {
     let mut scene = Scene::open(fixture("energy.tickwave"), None, WIDE);
     scene.quiet();
-    let was = strip(&mut scene);
-    let places: Vec<Rect> = was.iter().map(|t| t.1).collect();
-    assert_eq!(was.iter().filter(|t| t.2).count(), 0, "none at first");
     let alone = plot(&mut scene);
-    for (k, tab) in Tab::ALL.into_iter().enumerate() {
-        scene.click(places[k].center());
-        let now = strip(&mut scene);
-        assert_eq!(now.iter().map(|t| t.1).collect::<Vec<_>>(), places);
-        let open: Vec<_> = (now.iter()).filter(|t| t.2).map(|t| &t.0[..]).collect();
-        assert_eq!(open, [tab.words()]);
-        assert!(plot(&mut scene).right() < alone.right() - 400.0, "{tab:?}");
-    }
-    scene.click(places[places.len() - 1].center());
-    assert_eq!(scene.tab(), None);
-    assert_eq!(strip(&mut scene), was);
-    assert_eq!(plot(&mut scene), alone);
-}
-
-/// Tab comes to the strip once and leaves it with the next press; ↑ and ↓ go through it, round its
-/// ends, and open nothing; Enter opens the tab they came to and closes it.
-#[test]
-fn the_strip_is_one_tab_stop_which_the_arrows_go_through() {
-    let mut scene = Scene::open(fixture("energy.tickwave"), None, WIDE);
+    scene.channels_open = true;
     scene.quiet();
-    let named = |l: &Option<String>| Tab::ALL.iter().any(|t| l.as_deref() == Some(t.words()));
-    let mut stops = Vec::new();
-    for _ in 0..60 {
-        scene.whole(vec![pressed(Key::Tab)]);
-        stops.push(focused(&mut scene));
-    }
-    let round = (stops.iter().skip(1))
-        .position(|s| *s == stops[0])
-        .expect("round the window");
-    let of_strip = stops[..=round].iter().filter(|l| named(l)).count();
-    assert_eq!(of_strip, 1, "{:?}", &stops[..=round]);
-
-    scene.focus_on(pressed(Key::Tab), "Channels");
-    for (key, to) in [
-        (Key::ArrowDown, "Recording"),
-        (Key::ArrowUp, "Channels"),
-        (Key::ArrowUp, "Recording"),
-        (Key::ArrowDown, "Channels"),
-        (Key::End, "Recording"),
-        (Key::Home, "Channels"),
-        (Key::End, "Recording"),
-    ] {
-        scene.whole(vec![pressed(key)]);
-        scene.whole(vec![]);
-        assert_eq!(focused(&mut scene).as_deref(), Some(to), "{key:?}");
-        assert_eq!(scene.tab(), None, "{key:?} opens nothing");
-    }
-    for open in [Some(Tab::Recording), None] {
-        scene.whole(vec![pressed(Key::Enter)]);
-        scene.whole(vec![]);
-        assert_eq!(scene.tab(), open);
-        assert_eq!(focused(&mut scene).as_deref(), Some("Recording"));
-    }
+    assert!(plot(&mut scene).right() < alone.right() - 400.0);
+    scene.press("Shut the channels");
+    assert!(!scene.channels_open);
+    assert_eq!(plot(&mut scene), alone);
+    let on = focused(&mut scene);
+    assert!(on.is_some_and(|l| l.starts_with("Plot.")));
 }
 
-/// From whatever of a tab has the focus, Escape gives it to the plot: the panel stays beside it,
+/// From whatever of the panel has the focus, Escape gives it to the plot: the panel stays beside it,
 /// and goes where it lies over it.
 #[test]
 fn escape_in_the_panel_goes_back_to_the_plot() {
-    let (tab, control) = (Tab::Channels, "More for SWCLK");
+    let control = "More for SWCLK";
     for size in [WIDE, SMALL] {
         let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, size);
         scene.place_cursors([377_100_000, 377_130_000]);
-        scene.tabs.show(tab);
+        scene.channels_open = true;
         scene.quiet();
         scene.focus_on(pressed(Key::Tab), control);
         scene.whole(vec![pressed(Key::Escape)]);
@@ -132,10 +66,9 @@ fn escape_in_the_panel_goes_back_to_the_plot() {
         let on = focused(&mut scene);
         assert!(
             on.as_deref().is_some_and(|l| l.starts_with("Plot.")),
-            "{size:?} {tab:?}: {on:?}"
+            "{size:?}: {on:?}"
         );
-        let stays = (size == WIDE).then_some(tab);
-        assert_eq!(scene.tab(), stays, "{size:?}");
+        assert_eq!(scene.channels_open, size == WIDE, "{size:?}");
         assert!(scene.cursors.ticks()[0].is_some(), "not the plot's Escape");
     }
     // The shelf's gives it to the plot too, its list as it was.
@@ -152,12 +85,12 @@ fn escape_in_the_panel_goes_back_to_the_plot() {
     assert_eq!(scene.shelf.opened(), Some(&List::Notes));
 
     let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, WIDE);
-    scene.tabs.show(Tab::Channels);
+    scene.channels_open = true;
     scene.quiet();
-    scene.focus_on(pressed(Key::Tab), "View");
+    scene.focus_on(pressed(Key::Tab), "identify-swd");
     scene.whole(vec![pressed(Key::Escape)]);
     scene.whole(vec![]);
-    assert_eq!(focused(&mut scene), None, "from the bar it lets go");
+    assert_eq!(focused(&mut scene), None, "from the name it lets go");
 }
 
 /// Beside the plot where the window is wide enough, under it where the rows keep their room, else
@@ -168,19 +101,17 @@ fn the_panel_has_the_seat_there_is_room_for() {
     let keeps = 230.0;
     let seat = |w: f32, h: f32| {
         let all = Rect::from_min_size(pos2(0.0, 46.0), vec2(w, h));
-        let (room, _) = Size::default().room(&ctx, all, FOOT, true, keeps);
+        let (room, _) = Size::default().room(&ctx, all, true, keeps);
         let (seat, panel, edge) = room.panel.unwrap();
-        let (left, plot) = (w - crate::side::STRIP, room.capture);
-        assert_eq!(room.strip.left(), left);
-        assert_eq!(room.foot.top(), 46.0 + h - FOOT);
+        let plot = room.capture;
         match seat {
             Seat::Beside => {
                 assert!(plot.width() >= 480.0 && panel.width() >= 360.0);
-                assert_eq!(plot.width() + edge.width() + panel.width(), left);
+                assert_eq!(plot.width() + edge.width() + panel.width(), w);
             }
             Seat::Under => {
                 assert!(plot.height() >= keeps && panel.height() >= 240.0);
-                assert_eq!((plot.width(), panel.width()), (left, left));
+                assert_eq!((plot.width(), panel.width()), (w, w));
             }
             Seat::Over => assert_eq!(panel, plot),
         }
@@ -188,15 +119,30 @@ fn the_panel_has_the_seat_there_is_room_for() {
     };
     assert_eq!(seat(1440.0, 850.0), Seat::Beside);
     assert_eq!(seat(1100.0, 650.0), Seat::Beside);
-    // The strip's 84, the panel's least, its edge, and the plot's least with room round it.
-    assert_eq!(seat(957.0, 550.0), Seat::Beside);
-    assert_eq!(seat(956.0, 550.0), Seat::Under);
-    // The foot's 42, the edge, 240, and what the plot keeps.
-    assert_eq!(seat(700.0, 521.0), Seat::Under);
-    assert_eq!(seat(700.0, 520.0), Seat::Over);
+    // The panel's least, its edge, and the plot's least with room round it.
+    assert_eq!(seat(873.0, 550.0), Seat::Beside);
+    assert_eq!(seat(872.0, 550.0), Seat::Under);
+    // The edge, 240, and what the plot keeps.
+    assert_eq!(seat(700.0, 479.0), Seat::Under);
+    assert_eq!(seat(700.0, 478.0), Seat::Over);
 }
 
-/// Wherever rows show, 160 points of them do, whatever tab is open.
+/// In the plot's place, it leaves the recording's name in sight, which drops down what that is.
+#[test]
+fn the_panel_over_the_plot_leaves_the_name() {
+    let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, SMALL);
+    scene.channels_open = true;
+    scene.quiet();
+    assert_eq!(rows(&mut scene, "SWCLK"), None, "over the plot");
+    let nodes = scene.whole(vec![]);
+    let (name, shut) = (at(&nodes, "identify-swd"), at(&nodes, "Shut the channels"));
+    assert!(name.bottom() < shut.top(), "{name:?} {shut:?}");
+    scene.press("identify-swd");
+    let nodes = scene.whole(vec![]);
+    at(&nodes, "All details");
+}
+
+/// Wherever rows show, 160 points of them do, with the panel open too.
 #[test]
 fn the_rows_keep_their_room() {
     let recordings = [
@@ -219,21 +165,18 @@ fn the_rows_keep_their_room() {
             .chain((620..900).step_by(20).map(|h| vec2(700.0, h as f32)))
         {
             let mut scene = Scene::open(fixture(name), None, size);
-            scene.tabs.close();
             scene.quiet();
             let alone = rows(&mut scene, row).expect("the rows");
             assert!(alone.height() >= 160.0, "{name} {size:?}: {alone:?}");
-            for tab in Tab::ALL {
-                scene.tabs.show(tab);
-                for _ in 0..3 {
-                    scene.whole(vec![]);
-                }
-                let left = rows(&mut scene, row);
-                assert!(size != SMALL || left.is_none(), "{name} {tab:?}: {left:?}");
-                if let Some(left) = left {
-                    assert!(left.height() >= 160.0, "{name} {size:?} {tab:?}: {left:?}");
-                    under += (size.x == 700.0) as usize;
-                }
+            scene.channels_open = true;
+            for _ in 0..3 {
+                scene.whole(vec![]);
+            }
+            let left = rows(&mut scene, row);
+            assert!(size != SMALL || left.is_none(), "{name}: {left:?}");
+            if let Some(left) = left {
+                assert!(left.height() >= 160.0, "{name} {size:?}: {left:?}");
+                under += (size.x == 700.0) as usize;
             }
         }
     }
@@ -241,14 +184,14 @@ fn the_rows_keep_their_room() {
 }
 
 /// The pointer takes the edge where it is and the panel's width follows it, within what leaves the
-/// plot its room; every tab has that width.
+/// plot its room.
 #[test]
-fn a_drag_of_the_edge_sets_the_width_of_every_tab() {
+fn a_drag_of_the_edge_sets_the_panels_width() {
     let mut scene = Scene::open(fixture("energy.tickwave"), None, WIDE);
-    scene.tabs.show(Tab::Channels);
+    scene.channels_open = true;
     scene.quiet();
     assert_eq!(scene.panel.width, 468.0);
-    let edge = |scene: &Scene| WIDE.x - crate::side::STRIP - scene.panel.width - 4.5;
+    let edge = |scene: &Scene| WIDE.x - scene.panel.width - 4.5;
     let drag = |scene: &mut Scene, by: f32| {
         // Off the edge's middle, which must not jump to the pointer.
         let from = pos2(edge(scene) + 3.0, 400.0);
@@ -270,12 +213,10 @@ fn a_drag_of_the_edge_sets_the_width_of_every_tab() {
     assert!(widest > 700.0, "{widest}");
     let left = plot(&mut scene);
     assert!(left.width() >= crate::side::PLOT_LEAST - 1.0, "{left:?}");
-    scene.tabs.show(Tab::Recording);
-    assert_eq!(plot(&mut scene), left);
     // A width kept from a wider window: the drag starts from what this one shows.
     scene.panel.width = 5000.0;
     scene.quiet();
-    let from = pos2(WIDE.x - crate::side::STRIP - widest - 4.5, 400.0);
+    let from = pos2(WIDE.x - widest - 4.5, 400.0);
     for events in [
         vec![Event::PointerMoved(from)],
         vec![button(from, true)],
@@ -293,7 +234,7 @@ fn a_drag_of_the_edge_sets_the_width_of_every_tab() {
 fn assistive_technology_moves_the_edge() {
     use egui::accesskit::{Action, ActionData};
     let mut scene = Scene::open(fixture("energy.tickwave"), None, WIDE);
-    scene.tabs.show(Tab::Recording);
+    scene.channels_open = true;
     let edge = |scene: &mut Scene, events: Vec<Event>| {
         scene.whole(events);
         let out = scene.whole_output(vec![]);
@@ -383,41 +324,11 @@ fn a_click_on_the_plot_stands_what_is_there_in_the_shelf() {
     assert_eq!(scene.written(HERE).value, "typed");
 }
 
-/// Where a tab was scrolled to is there when it is shown again.
-#[test]
-fn a_tab_keeps_its_scroll_while_another_shows() {
-    if !generated("identify-swd.swd.jsonl") {
-        return;
-    }
-    let size = vec2(1440.0, 420.0);
-    let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, size);
-    scene.tabs.show(Tab::Recording);
-    scene.quiet();
-    let details = |scene: &mut Scene| -> Vec<(String, Rect)> {
-        let of_tab = Rect::from_min_max(pos2(900.0, 100.0), pos2(1340.0, 340.0));
-        let mut rows = scene.seen().1;
-        rows.retain(|(_, at)| of_tab.contains_rect(*at));
-        rows
-    };
-    let was = details(&mut scene);
-    scene.turn(pos2(1200.0, 200.0), -60.0);
-    let turned = details(&mut scene);
-    assert!(turned.len() > 3 && turned != was, "{turned:?}");
-    scene.tabs.show(Tab::Channels);
-    scene.whole(vec![]);
-    assert_ne!(details(&mut scene), turned, "another shows");
-    scene.tabs.close();
-    scene.whole(vec![]);
-    scene.tabs.show(Tab::Recording);
-    scene.whole(vec![]);
-    assert_eq!(details(&mut scene), turned);
-}
-
-/// The bar's controls, the panel's and the shelf's are of one height.
+/// The corner's controls, the panel's and the shelf's are of one height.
 #[test]
 fn what_is_pressed_is_28_high() {
     let (_dir, mut scene) = super::right_click::decoded();
-    scene.tabs.show(Tab::Channels);
+    scene.channels_open = true;
     for (list, controls) in [
         (List::Notes, &["New…"][..]),
         (
@@ -435,7 +346,7 @@ fn what_is_pressed_is_28_high() {
         scene.whole(vec![]);
         scene.whole(vec![]);
         let nodes = scene.seen().0;
-        for control in ["File", "View", "More for SWCLK"].iter().chain(controls) {
+        for control in ["identify-swd", "More for SWCLK"].iter().chain(controls) {
             let found = (nodes.iter())
                 .filter(|n| n.role != egui::accesskit::Role::Label)
                 .find(|n| n.label.split(':').next() == Some(*control));

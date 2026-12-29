@@ -30,6 +30,26 @@ pub fn write(
     files: BTreeMap<String, String>,
     over: bool,
 ) -> Result<Sidecar, Error> {
+    let (out, notes) = bundled(capture, staged(capture, path, over)?, expected, files)?;
+    out.place()?;
+    Ok(notes)
+}
+
+/// Writes the recording `capture` holds at `path` as it is; over a file there where `over`.
+pub fn copy(capture: &Source, path: &Path, expected: ContentId, over: bool) -> Result<(), Error> {
+    let mut out = staged(capture, path, over)?;
+    let source = capture.bytes()?;
+    chunks(&*source, source.size()?, &mut |chunk| {
+        Ok(out.write_all(chunk)?)
+    })?;
+    if footer(out.file())?.header.content_id != expected {
+        return Err(io::Error::other("The capture changed while it was copied.").into());
+    }
+    Ok(out.place()?)
+}
+
+/// What becomes a copy of the recording `capture` holds, at `path`, over a file there where `over`.
+fn staged(capture: &Source, path: &Path, over: bool) -> Result<Staged, Error> {
     if over && same_file(&capture.path(), path) {
         let why = "The copy can't take the place of the recording it copies.";
         return Err(io::Error::other(why).into());
@@ -46,13 +66,10 @@ pub fn write(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    let out = match over {
+    Ok(match over {
         true => Staged::replacing(path)?,
         false => Staged::creating(path)?,
-    };
-    let (out, notes) = bundled(capture, out, expected, files)?;
-    out.place()?;
-    Ok(notes)
+    })
 }
 
 /// Puts `files` in the recording at `path`, in the place of the notes `held` it had, None for none:

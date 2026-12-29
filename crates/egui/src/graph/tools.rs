@@ -370,7 +370,8 @@ impl Graph<'_> {
             let wide = widths.map(|w| w + BETWEEN).sum::<f32>() - BETWEEN;
             // Where the flags fill the lane, that mark stands left of it, in the names' column.
             let aside = || {
-                let left = across.min - CLEAR - wide;
+                let keeps = self.overview.as_ref().map_or(0.0, |o| o.keeps);
+                let left = across.min - keeps.max(CLEAR) - wide;
                 let room = form == Form::Alone && left >= overview::button_left(layout, 3);
                 room.then_some((left, layout.strip?.center().y))
             };

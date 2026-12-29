@@ -57,8 +57,7 @@ fn says(nodes: &[Node], words: &str) -> bool {
 }
 
 fn open_form(app: &mut App, ctx: &Context) {
-    press(app, ctx, "File");
-    press(app, ctx, "Export as VCD or sigrok…");
+    in_sheet(app, ctx, "Export as VCD or sigrok…");
     quiet(app, ctx);
     assert!(app.tab.exporting(), "the form");
 }
@@ -79,8 +78,8 @@ fn enter_rate(app: &mut App, ctx: &Context, rate: &str) {
     }
 }
 
-/// What the form says once it has: the live lines under its buttons, from the top. The toolbar's
-/// are above them and the readout's in the window's lower half.
+/// What the form says once it has: the live lines under its buttons, from the top. The
+/// others are above them, or in the window's lower half.
 fn answer(app: &mut App, ctx: &Context) -> Vec<String> {
     let buttons = f64::from(node(&drawn(app, ctx).0, "Export").rect.max.y);
     let under = buttons..f64::from(SIZE.y / 2.0);
@@ -221,20 +220,17 @@ fn what_no_file_holds_yet_is_saved_first() {
     let other = desktop_context();
     let (_dir, merge) = merging(&other);
     for (ctx, mut app) in [(ctx, shaped), (other, merge)] {
-        press(&mut app, &ctx, "File");
+        press_name(&mut app, &ctx);
         let (nodes, _) = drawn(&mut app, &ctx);
         let entry = node(&nodes, "Export as VCD or sigrok…");
         assert!(entry.off);
-        let hover = vec![egui::Event::PointerMoved(entry.rect.center())];
-        frame(&mut app, &ctx, hover, false, None).drop_without_applying_deltas();
-        let said = (0..120).any(|_| says(&drawn(&mut app, &ctx).0, "Save it as a recording first"));
-        assert!(said, "why it is off");
+        assert_eq!(entry.says, "Save it as a recording first");
     }
 }
 
 /// Cancel stops an export, which leaves no file and the form as it was; its controls wait meanwhile
 /// and its buttons stay in place. Escape stops one and closes the form, and the focus goes back to
-/// the menu.
+/// the recording's name.
 #[test]
 fn a_stopped_export_leaves_no_file() {
     let (dir, ctx, mut app) = opened("energy.tickwave");
@@ -244,7 +240,7 @@ fn a_stopped_export_leaves_no_file() {
     let gate = held(&mut app, &ctx);
     quiet(&mut app, &ctx);
     let (during, focused) = drawn(&mut app, &ctx);
-    assert!(says(&during, "Writing"), "the bar");
+    assert!(says(&during, "Writing"));
     assert_eq!(focused, "Cancel");
     for control in ["Format", "Time", "Sample rate", "Export"] {
         assert!(node(&during, control).off, "{control}");
@@ -270,7 +266,7 @@ fn a_stopped_export_leaves_no_file() {
         !app.tab.exporting()
     });
     quiet(&mut app, &ctx);
-    assert_eq!(drawn(&mut app, &ctx).1, "File");
+    assert_eq!(drawn(&mut app, &ctx).1, "energy");
 }
 
 /// The window closing part way through waits for the export to take its partial file away.

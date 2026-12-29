@@ -7,7 +7,7 @@ use super::analog;
 
 pub(super) struct Rows {
     /// Every channel, in the stored view's order and then the recording's: the graph's rows keep
-    /// it, analog and digital interleaved, and the Channels menu lists each kind in it.
+    /// it, analog and digital interleaved, and the panel of channels lists each kind in it.
     pub order: Vec<usize>,
     pub traces: Vec<TraceState>,
     /// The channels drawn as lanes: the digital ones, and those this version can't read, whose rows

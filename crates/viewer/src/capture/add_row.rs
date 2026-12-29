@@ -22,8 +22,18 @@ impl Capture {
         self.rows.order.iter().copied().filter(hides).collect()
     }
 
+    /// The button, and beside it how many channels it can show.
+    pub(super) fn under_rows(&mut self, ui: &mut Ui, palette: &Palette) {
+        self.add_row(ui, palette);
+        let hidden = self.hidden().len();
+        if hidden > 0 {
+            let s = if hidden == 1 { "" } else { "s" };
+            ui.label(look::quiet(ui, format!("{hidden} channel{s} hidden")));
+        }
+    }
+
     /// The button, whose menu has the channels hidden and then the decoders. Its id.
-    pub(super) fn add_row(&mut self, ui: &mut Ui, palette: &Palette) -> Id {
+    fn add_row(&mut self, ui: &mut Ui, palette: &Palette) -> Id {
         let words = RichText::new("+ Row").font(palette.labels.clone());
         let button = Button::new(words.color(palette.ink_2)).frame_when_inactive(false);
         let (response, _) = MenuButton::from_button(button).ui(ui, |ui| {

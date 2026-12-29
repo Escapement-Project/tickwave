@@ -242,7 +242,7 @@ fn a_capture_is_served_once_it_is_saved() {
     click(&mut app, &ctx, egui::pos2(2.0, SIZE.y - 2.0));
     let to = dir.path().join("saved.tickwave");
     crate::testing::set_save_to(&ctx, to.clone());
-    press(&mut app, &ctx, "Save identify-swd.tickwave");
+    press(&mut app, &ctx, "Save");
     super::saving::saved(&mut app, &ctx);
     choose(&mut app, &ctx, "digital_3_0");
     let given = dir.path().join("given");

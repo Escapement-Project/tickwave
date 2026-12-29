@@ -19,6 +19,7 @@ use escapement_tickwave_viewing::{
 };
 
 use super::Capture;
+use crate::annotation_edit::Document;
 use crate::sidecar::Sidecar;
 use crate::source::{At, Source};
 
@@ -42,6 +43,8 @@ pub struct Showing {
     saved: Saved,
     /// The hand-written file as it stands; None where the editor hasn't read it, so has no change.
     hand: Option<String>,
+    /// How many notes of agents the reader has taken out that Save hasn't.
+    agents_gone: usize,
     persistence: Option<(String, Option<String>, Option<Folded>)>,
 }
 
@@ -111,6 +114,7 @@ impl Capture {
                 }
             },
             hand: document.map(|d| d.carrying().0),
+            agents_gone: document.map_or(0, Document::agents_gone),
             persistence: self.folding.shown().map(|id| {
                 let label = self.folding.lays.named().map(|(name, _)| name);
                 let folded = self.folding.folded.clone().filter(|f| f.id == *id);
@@ -256,7 +260,7 @@ impl Showing {
                 }
             }),
             unsaved_notes,
-            removed_notes,
+            removed_notes: removed_notes + self.agents_gone,
         }
     }
 }

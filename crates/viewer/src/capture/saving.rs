@@ -58,8 +58,8 @@ impl Saving {
 }
 
 impl Capture {
-    /// Whether the shaped capture or merge can be saved as the list stands; where it can't, the
-    /// row at the foot says why.
+    /// Whether the shaped capture or merge can be saved as the list stands; where it can't, why is
+    /// said.
     pub fn save_check(&mut self) -> bool {
         let Some(shaping) = self.stage.shaping_mut() else {
             return false;
@@ -86,8 +86,8 @@ impl Capture {
             .unwrap_or_else(|| self.path())
     }
 
-    /// Saves the shaped capture or merge to `destination` on a worker; where the list can't be
-    /// saved, the row at the foot says why.
+    /// Saves the shaped capture or merge to `destination` on a worker, or says why the list can't be
+    /// saved.
     pub fn start_save(&mut self, ctx: &egui::Context, destination: PathBuf) {
         let Some(plan) = self.plan(destination) else {
             return;
@@ -148,7 +148,7 @@ impl Capture {
     }
 
     /// The recording a Save under way wrote, opened, and what the Save found, once it's done. Where
-    /// it wrote is where the next Save offers. One that failed says why in the row at the foot.
+    /// it wrote is where the next Save offers. One that failed says why.
     pub fn poll_save(&mut self) -> Option<(Capture, Written)> {
         let done = self.saving.as_ref()?.result.poll()?;
         let destination = self.saving.take()?.destination;

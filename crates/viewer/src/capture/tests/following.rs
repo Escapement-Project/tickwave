@@ -41,7 +41,7 @@ impl Written {
         let capture = Capture::open_or_follow(&ctx, source, None, dir.path()).unwrap();
         let mut scene = Scene {
             capture,
-            menus: Menus::default(),
+            over: Over::default(),
             panel: Size::default(),
             ctx,
             size: egui::vec2(1600.0, 900.0),
@@ -314,7 +314,7 @@ fn the_finished_recording_waits_for_a_questions_answer() {
     assert!(w.document().text().contains("label = \"Half\""));
 }
 
-/// Discard changes… takes back the reader's notes and decoders, and leaves the writer's: while the
+/// Discarding takes back the reader's notes and decoders, and leaves the writer's: while the
 /// recording is written, and once it's finished.
 #[test]
 fn discard_takes_back_what_the_reader_put_on_it() {
@@ -333,8 +333,7 @@ fn discard_takes_back_what_the_reader_put_on_it() {
             w.finish(None);
             w.finished();
         }
-        w.press("Discard changes…");
-        w.press("Discard changes");
+        w.discard();
         w.has(&[MARK]);
         w.until("the decoders gone", |s| running(s) == 0);
         w.landed();
@@ -396,7 +395,7 @@ fn a_view_grows_with_the_recording_and_stays_once_it_is_finished() {
         w.folding.shown().unwrap().to_owned(),
         counted(&w).unwrap().1,
     );
-    w.view_item("Zoom in");
+    w.plot_key(egui::Key::ArrowUp);
     let zoomed = super::persistence::folded_whole(&mut w).window;
     assert_eq!(
         w.to_save(),
@@ -419,7 +418,7 @@ fn a_view_grows_with_the_recording_and_stays_once_it_is_finished() {
     w.press("Undo");
     assert_eq!(w.folding.shown(), Some(&*id));
     w.until("the sidecar", |s| s.to_save() == Ok(Saves::Notes));
-    w.choose("File", "Save");
+    w.press("Save");
     w.until("the save", |s| {
         s.to_save() == Err(annotation_edit::NOTHING_TO_SAVE)
     });

@@ -545,9 +545,9 @@ for one that you have in a tab behind another in the app. Without its name you g
 `--json` prints it all for a program, with `"behind": true` on the tabs behind. `--recipe` prints only
 the decoders, as [a recipe](#keeping-the-settings-in-a-file).
 
-You can tell when it has happened. From the first time a program asks, an eye stays on the app's
-toolbar, or beside the recording's name on a page, until you close it. The recording's details say
-when it was last read.
+You can tell when it has happened. From the first time a program asks, an eye stays beside the
+recording's name, in the app and on a page, until you close it. The recording's details say when it was
+last read.
 
 The exit status says what the command found:
 

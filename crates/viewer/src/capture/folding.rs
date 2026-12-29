@@ -46,7 +46,7 @@ impl Folding {
     }
 
     /// Takes in the views the sidecar declares now. Where the one shown is gone, the rows show again
-    /// and the toolbar's line says why.
+    /// and why is said.
     pub(super) fn read(&mut self, filed: Vec<Persistence>) {
         let was = self.shown().map(str::to_owned);
         self.lays.read(filed);
@@ -78,7 +78,7 @@ impl Folding {
     }
 
     /// Shows the persistence view `id` in the graph's place, or the rows with None; one there isn't
-    /// shows the rows, and the toolbar's line says so.
+    /// shows the rows, and says so.
     pub(super) fn show_table(&mut self, id: Option<String>) {
         let there = self.lays.show(id.as_deref());
         self.problem = id

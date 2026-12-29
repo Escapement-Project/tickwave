@@ -1,11 +1,12 @@
 //! The recordings, captures and addresses opened last: what enters the list, and what opens again from
-//! the File menu and from the empty window.
+//! a tab with nothing open.
 
+use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 
 use super::adding::showing;
 use super::converting::{data, settled};
-use super::menus::{LEAST, WIDE, after, alt, find, focused, labels, tapped};
+use super::entries::{LEAST, WIDE, after, find, focused, labels, tapped};
 use super::saving::saved;
 use super::*;
 use crate::http::tests::{Reply, head, ranged, serve};
@@ -104,7 +105,7 @@ fn a_capture_saved_enters_the_list() {
     let from = data().join("import/demo-logic.vcd");
     dropping(&mut app, &ctx, std::slice::from_ref(&from));
     settled(&mut app, &ctx, "the conversion");
-    press(&mut app, &ctx, "Save demo-logic.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     assert_eq!(kept(dir.path()), [text(&to), text(&from)]);
 }
@@ -157,59 +158,56 @@ fn an_address_leaves_the_list_once_it_is_gone() {
     assert_eq!(kept(dir.path()), [none]);
 }
 
-/// Open recent in the File menu opens beside it, by the pointer and the keys, with what another
-/// window opened meanwhile; ← comes back out, and Clear the list empties it.
+/// A new tab lists them by the pointer and the keys, with what another window opened while the list was
+/// out of sight or the reader in that window, and Clear the list empties it.
 #[test]
-fn the_file_menu_opens_a_recent_one() {
+fn a_new_tab_opens_a_recent_one() {
     let ctx = desktop_context();
     let dir = tempfile::tempdir().unwrap();
     let (swd, energy) = (fixture("identify-swd.tickwave"), fixture("energy.tickwave"));
     let mut app = listing(dir.path(), &[text(&swd)]);
     after(&mut app, &ctx, WIDE, vec![]);
-    Recent::load(Some(dir.path().join("tickwave-viewer.json"))).add(&text(&energy));
-    let keys = |app: &mut App, keys: &[Key]| {
-        let events = keys.iter().map(|&k| tapped(k, Modifiers::NONE)).collect();
-        after(app, &ctx, WIDE, events)
-    };
-    after(&mut app, &ctx, WIDE, vec![alt(Key::F)]);
-    let nodes = keys(&mut app, &[Key::ArrowDown, Key::ArrowDown]);
-    assert_eq!(focused(&nodes), "Open recent");
-    let nodes = keys(&mut app, &[Key::ArrowRight]);
-    assert_eq!(focused(&nodes), "energy.tickwave");
+    let another = || Recent::load(Some(dir.path().join("tickwave-viewer.json")));
+    another().add(&text(&energy));
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    assert!(
+        !labels(&nodes).contains(&"energy.tickwave"),
+        "not looked for"
+    );
+    let back = vec![vec![egui::Event::WindowFocused(true)]];
+    let nodes = after(&mut app, &ctx, WIDE, back);
     assert_eq!(find(&nodes, "energy.tickwave").says, text(&energy));
-    let nodes = keys(&mut app, &[Key::ArrowLeft]);
-    assert_eq!(focused(&nodes), "Open recent");
-    assert!(labels(&nodes).contains(&"Open… Ctrl+O"), "File stays open");
-    keys(&mut app, &[Key::ArrowRight]);
-    keys(&mut app, &[Key::ArrowDown, Key::Enter]);
+    let mut stops = 0;
+    while focused(&after(&mut app, &ctx, WIDE, vec![])) != "identify-swd.tickwave" {
+        stops += 1;
+        assert!(stops < 20, "Tab never came to it");
+        after(
+            &mut app,
+            &ctx,
+            WIDE,
+            vec![tapped(Key::Tab, Modifiers::NONE)],
+        );
+    }
+    after(
+        &mut app,
+        &ctx,
+        WIDE,
+        vec![tapped(Key::Enter, Modifiers::NONE)],
+    );
     open(&mut app, &ctx, "the second");
     let name = |app: &App| app.tab.capture.as_ref().unwrap().source.name();
     assert_eq!(name(&app), "identify-swd.tickwave");
     assert_eq!(kept(dir.path()), [text(&swd), text(&energy)]);
-    let nodes = after(&mut app, &ctx, WIDE, vec![]);
-    assert!(!labels(&nodes).contains(&"Open recent"), "the menus shut");
 
-    let on = |app: &mut App, words: &str| {
-        let nodes = after(app, &ctx, WIDE, vec![]);
-        let at = find(&nodes, words).rect.center();
-        after(app, &ctx, WIDE, click(at))
-    };
-    on(&mut app, "File");
-    on(&mut app, "Open recent");
-    on(&mut app, "energy.tickwave");
-    open(&mut app, &ctx, "the other");
-    assert_eq!(name(&app), "energy.tickwave");
-    on(&mut app, "File");
-    on(&mut app, "Open recent");
-    let nodes = on(&mut app, "Clear the list");
-    assert!(!labels(&nodes).contains(&"Open recent"), "the menus shut");
+    let demo = text(&data().join("import/demo-logic.vcd"));
+    another().add(&demo);
+    app.tabs_do(&ctx, Do::New);
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    find(&nodes, "demo-logic.vcd");
+    let clear = find(&nodes, "Clear the list").rect.center();
+    let nodes = after(&mut app, &ctx, WIDE, click(clear));
+    assert!(!labels(&nodes).contains(&"Open recent"));
     assert_eq!(kept(dir.path()), [""; 0]);
-    assert_eq!(name(&app), "energy.tickwave", "what's shown stays");
-    let nodes = on(&mut app, "File");
-    assert_eq!(
-        find(&nodes, "Open recent").says,
-        "Nothing has been opened yet"
-    );
 }
 
 /// With the notes changed, one of the list opens beside them.
@@ -217,9 +215,8 @@ fn the_file_menu_opens_a_recent_one() {
 fn a_recent_one_opens_beside_what_is_there() {
     let (_dir, ctx, mut app) = shown(true);
     app.shared.recent.add(&text(&fixture("energy.tickwave")));
-    let nodes = after(&mut app, &ctx, WIDE, vec![alt(Key::F)]);
-    let at = find(&nodes, "Open recent").rect.center();
-    let nodes = after(&mut app, &ctx, WIDE, click(at));
+    app.tabs_do(&ctx, Do::New);
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
     let at = find(&nodes, "energy.tickwave").rect.center();
     after(&mut app, &ctx, WIDE, click(at));
     open(&mut app, &ctx, "the recent one");
@@ -289,24 +286,53 @@ fn a_recent_one_replaces_a_pick_list() {
     assert!(app.tab.set.is_none());
 }
 
-/// Open… on the empty window asks for files, as the File menu's does, and not while it has asked.
+/// An empty tab has every key and About tickwave at its foot, where a recording's name would have
+/// them.
 #[test]
-fn the_empty_window_has_a_button_that_opens() {
+fn the_empty_windows_foot_has_what_the_name_would() {
+    let ctx = desktop_context();
+    let mut app = app(None);
+    for (link, shows) in [("Keys", "Every key"), ("About tickwave", "The licence")] {
+        for shown in [true, false] {
+            let nodes = after(&mut app, &ctx, SIZE, vec![]);
+            let by = |n: &&crate::testing::Node| n.role == Role::Link && n.label == link;
+            let at = nodes.iter().find(by).unwrap().rect.center();
+            let nodes = after(&mut app, &ctx, SIZE, click(at));
+            let has = nodes.iter().any(|n| n.label.starts_with(shows));
+            assert_eq!(has, shown, "{link}");
+        }
+    }
+}
+
+/// An empty tab opens files, a folder or an address, each by a button of its own in the middle, and none
+/// while it waits for an answer.
+#[test]
+fn the_empty_window_has_the_ways_to_open() {
     let ctx = desktop_context();
     let dir = tempfile::tempdir().unwrap();
+    let ways = ["Open…", "Open a folder…", "Open an address…"];
     for places in [vec![], vec![text(&fixture("identify-swd.tickwave"))]] {
-        let mut app = listing(dir.path(), &places);
-        let nodes = after(&mut app, &ctx, WIDE, vec![vec![]]);
-        let button = find(&nodes, "Open…");
-        assert!(!button.off);
-        let pressed = after(&mut app, &ctx, WIDE, click(button.rect.center()));
-        assert!(matches!(
-            app.tab.dialog,
-            Some(Dialog {
-                wants: Wants::Files { add: false },
-                ..
-            })
-        ));
-        assert!(find(&pressed, "Open…").off);
+        for way in ways {
+            let mut app = listing(dir.path(), &places);
+            let nodes = after(&mut app, &ctx, WIDE, vec![vec![]]);
+            let button = find(&nodes, way);
+            assert!(!button.off);
+            let [left, right] = [find(&nodes, ways[0]).rect, find(&nodes, ways[2]).rect];
+            let middle = (left.left() + right.right()) / 2.0;
+            assert!((middle - WIDE.x / 2.0).abs() < 2.0, "{middle}");
+            let pressed = after(&mut app, &ctx, WIDE, click(button.rect.center()));
+            match way {
+                "Open…" => {
+                    let wants = &app.tab.dialog.as_ref().unwrap().wants;
+                    assert!(matches!(wants, Wants::Files { add: false }));
+                }
+                "Open a folder…" => {
+                    let wants = &app.tab.dialog.as_ref().unwrap().wants;
+                    assert!(matches!(wants, Wants::Folder { add: false }));
+                }
+                _ => assert!(app.shared.address.is_some()),
+            }
+            assert!(ways.iter().all(|way| find(&pressed, way).off), "{way}");
+        }
     }
 }

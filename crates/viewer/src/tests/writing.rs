@@ -114,15 +114,15 @@ fn shape_again_waits_for_the_note() {
         &dir.path().join("x.tickwave"),
     );
     edit(&mut app, &ctx, note(0, "first", (100, 200), &[]));
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     write_a_note(&mut app, &ctx);
-    press(&mut app, &ctx, "Shape again");
+    in_sheet(&mut app, &ctx, "Shape again");
     assert!(asks(&mut app, &ctx, DROP));
     assert!(capture(&mut app).stage.shaping().is_none());
     press(&mut app, &ctx, "Keep writing");
     assert_eq!(written(&mut app, &ctx).as_deref(), Some("Mine"));
-    press(&mut app, &ctx, "Shape again");
+    in_sheet(&mut app, &ctx, "Shape again");
     assert!(asks(&mut app, &ctx, DROP));
     press(&mut app, &ctx, "Drop it");
     quiet(&mut app, &ctx);
