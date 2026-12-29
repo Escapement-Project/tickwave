@@ -253,6 +253,36 @@ test("a name its column can't hold is cut, clear of a figure beside it, with the
   expect(fits).toBe(true);
 });
 
+test("the ring on a row's name goes round its words alone, clear of what the row reads, and stays as that comes and goes", async ({ page }) => {
+  const view = await open(page, "src=fixtures/identify-swd.tickwave&editor");
+  const long = "The clock of the debug port, from the probe";
+  await view.evaluate((v, name) => void ((v as unknown as { names: object }).names = { SWCLK: name }), long);
+  const ring = async (name: string) => {
+    const button = view.getByRole("button", { name, exact: true });
+    await button.focus();
+    await expect(button).toBeFocused();
+    return (await button.boundingBox())!;
+  };
+  const words = (text: string) => view.evaluate((_, text) => {
+    const c = document.createElement("canvas").getContext("2d")!;
+    c.font = `600 13px ${getComputedStyle(document.body).fontFamily}`;
+    return c.measureText(text).width;
+  }, text);
+  const alone = await ring("SWDIO");
+  expect(Math.abs(alone.width - 8 - (await words("SWDIO")))).toBeLessThan(6);
+  const plot = (await view.locator(".plot").boundingBox())!;
+  await page.mouse.move(plot.x + plot.width * 0.6, plot.y + (await rowMiddle(view, long)));
+  for (const name of ["SWDIO", long]) {
+    await expect.poll(() => readingOf(view, name)).toMatch(/^(low|high)$/);
+    const at = await ring(name);
+    const middle = at.y + at.height / 2;
+    const reads = await view.locator(".row-reading").filter({ hasText: /low|high/ }).evaluateAll((rs) => rs.map((r) => r.getBoundingClientRect().toJSON() as DOMRect));
+    const reading = reads.find((r) => Math.abs(r.y + r.height / 2 - middle) < 2)!;
+    expect(at.x + at.width).toBeLessThan(reading.x);
+  }
+  expect(await ring("SWDIO")).toEqual(alone);
+});
+
 test("a press on an analog row's scale fits the row to the window, and the next goes back; the view moving leaves the scale as it is", async ({ page }) => {
   const view = await open(page, "src=fixtures/energy.tickwave&editor");
   const scale = view.locator(".scale").first();

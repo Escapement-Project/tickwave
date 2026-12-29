@@ -422,14 +422,15 @@ export class RowsList {
     fold.setAttribute("aria-label", what);
     fold.title = open ? "Fold into one row" : row.kind === "more" ? "Show them all" : "Show its wires and rows";
     const end = nameEnd(line, list, width, 0);
-    // Over a row, only as wide as its words: a finger on the trace under it would press it.
-    const wide = list.band > 0 ? Math.min(end - x, this.#host.plot.nameWidth(line.name) + 8) : end - x;
     const article = this.#host.article();
     const sets = !article && (row.kind === "decoder" || (own && this.#host.capture()?.own == null));
     const names = row.kind === "more" || sets;
     button.hidden = !names;
     name.hidden = names || given !== null;
     const over = names ? button : name;
+    // Only as wide as its words: a finger on the trace under one would press it, and its ring would
+    // cross what the row reads.
+    const wide = names || list.band > 0 ? Math.min(end - x, this.#host.plot.nameWidth(line.name) + 8) : end - x;
     Object.assign(over.style, { left: `${x - 4}px`, width: `${Math.max(0, wide)}px` });
     const whole = line.beside ? `${line.name}, ${line.beside}` : line.name;
     over.title = row.kind === "decoder" ? `${whole}${article ? "" : ": its ports and settings"}${this.#recorded(row.analysis)}` : sets ? `${whole}: its scale and place` : whole;
@@ -595,7 +596,7 @@ export class RowsList {
     const taken = new Map<string, number>();
     for (const cell of this.#cells.values()) {
       const said = tick === null ? null : this.#says(cell.line, tick, inside ? null : (item?.key ?? null));
-      const { reading, line } = cell;
+      const { button, reading, line } = cell;
       // The text alone is changed, in a box of its own: as the view pans, every frame reads anew.
       const words = reading.firstChild as Text;
       if (words.data !== (said ?? "")) {
@@ -609,6 +610,9 @@ export class RowsList {
       const across = nameEnd(line, list, l.width, 0) - nameX(line);
       const room = named ? across - 8 - Math.min(plot.nameWidth(line.name), across / 2) : across;
       const width = said === null ? had : Math.max(had, Math.min(room, this.#wide(said === "low" ? "high" : said)));
+      // The name is drawn cut short of the reading, and its button with it.
+      const most = width === 0 ? "" : `${Math.max(0, across - width)}px`;
+      if (button.style.maxWidth !== most) button.style.maxWidth = most;
       if (width === 0) continue;
       taken.set(line.id, width);
       if (reading.style.width !== `${width}px`) reading.style.width = `${width}px`;
