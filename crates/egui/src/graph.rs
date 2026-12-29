@@ -619,8 +619,9 @@ impl<'a> Graph<'a> {
     }
 
     /// Whether what can be dragged in the names column is drawn there: each row's handle, a grip of
-    /// `shaping`, a decoder's place among its siblings. On by default; a host taking a picture of the
-    /// graph turns it off for that frame, and each still takes the pointer.
+    /// `shaping`, a decoder's place among its siblings; and the buttons beside `overview`'s strip. On by
+    /// default; a host taking a picture of the graph turns it off for that frame, and each still takes
+    /// the pointer.
     pub fn grips(mut self, on: bool) -> Self {
         self.grips = on;
         self

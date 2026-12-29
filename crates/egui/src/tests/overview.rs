@@ -389,6 +389,22 @@ fn the_strips_keys_move_and_zoom_the_window() {
     near(back.end - back.start, 2 * SECOND, 2);
 }
 
+/// A picture has none of the buttons beside the strip.
+#[test]
+fn a_picture_leaves_the_buttons_out() {
+    let mut h = clocks(0..END / 2);
+    let button = h.get_by_label("Show the whole capture").rect();
+    let drawn = |h: &Harness<'_, Host>| {
+        let shapes = shapes(h);
+        let within = |s: &&ClippedShape| button.contains_rect(s.shape.visual_bounding_rect());
+        shapes.iter().filter(within).count()
+    };
+    assert!(drawn(&h) > 0);
+    h.state_mut().grips = false;
+    h.run_steps(2);
+    assert_eq!(drawn(&h), 0);
+}
+
 /// Back and forward say what they are and are off while there is nowhere to go; the host is told of
 /// a press on one. The third shows the whole recording and is off there.
 #[test]

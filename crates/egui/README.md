@@ -84,9 +84,9 @@ height it is drawn. A graph with no trace and no height given is as tall as its 
 makes it taller or shorter. `Graph::row_handles(false)` turns the handles off.
 
 `Graph::grips(false)` leaves out what's drawn in the names column for the pointer to drag: the handles'
-bars, and the dots by a name whose row can move. They still take the pointer. The native
-viewer does that for the frame it takes a picture of. The `grip` module draws the same bar on a host's
-own edges, such as a panel's.
+bars, and the dots by a name whose row can move. The buttons beside the strip of `Graph::overview` go
+too. They still take the pointer. The native viewer does that for the frame it takes a picture of. The
+`grip` module draws the same bar on a host's own edges, such as a panel's.
 
 A graph in a scrolling area that shows less than its height keeps its time axis at the foot of what
 shows, and the strip for the cursors' flags at the top. The rows scroll between them.

@@ -555,6 +555,9 @@ impl<'a> Graph<'a> {
             if r.clicked() {
                 pressed = Some(k);
             }
+            if !self.grips {
+                continue;
+            }
             let painter = ui.painter();
             if on && (r.hovered() || r.is_pointer_button_down_on()) {
                 painter.rect_filled(rect, ROUND, p.wash);
