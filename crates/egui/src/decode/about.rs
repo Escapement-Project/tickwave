@@ -157,7 +157,7 @@ impl ReadAs {
             let store = |s: Option<&Store>| s.map(Store::revision);
             [
                 store(Some(r.source(k, of.window).store)),
-                store(r.summaries_of(k)),
+                store(r.summaries_drawn(k).map(|(s, _)| s)),
                 store(r.listed_store(k)),
             ]
         };
@@ -570,9 +570,8 @@ impl Held {
             let end = i.end.map_or(i64::MAX, |t| an.map.axis_saturating(t));
             an.map.axis_saturating(i.start) < stretch.end && stretch.start < end
         };
-        for summary in
-            (r.summaries_of(k).into_iter()).flat_map(|s| s.items().values().filter(meets))
-        {
+        let summaries = r.summaries_drawn(k).into_iter();
+        for summary in summaries.flat_map(|(s, _)| s.items().values().filter(meets)) {
             items.entry(summary.id).or_insert_with(|| summary.clone());
             if items.len() > HELD {
                 return None;

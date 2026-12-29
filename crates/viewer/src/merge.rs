@@ -478,7 +478,7 @@ mod tests {
                     inputs: inputs.clone(),
                     channels: channels.clone(),
                 };
-                Shaping::merging(merging, "m".into(), infos, known.clone(), &mappings, tb)
+                Shaping::merging(merging, "m", infos, known.clone(), &mappings, tb)
             };
             let (mut held, mut apart) = (0, 0);
             for _ in 0..60 {

@@ -536,12 +536,10 @@ impl Capture {
         if let Some(shaping) = self.stage.shaping_mut() {
             if shaping.lists(channel) && menu_item(ui, idle, Button::new("Rename…")) {
                 shaping.rename(channel);
-                self.channels_open = true;
             }
             let reading = Button::new("Add a sensor's reading from it…");
             if shaping.reads(channel) && menu_item(ui, idle, reading) {
                 shaping.add_reading(channel);
-                self.channels_open = true;
             }
         }
         if analog(self.channels[channel].kind) {

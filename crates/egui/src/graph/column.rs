@@ -84,6 +84,17 @@ pub(super) struct Down {
     pub room: f32,
 }
 
+/// Where a frame drew the names.
+#[derive(Default)]
+pub(super) struct Named {
+    /// How far down each row's is, by its place.
+    pub lines: Vec<f32>,
+    /// Where what says when they read starts, over them.
+    pub when: Option<f32>,
+    /// Where a decode draws the rows it listed, over the graph's own and under its cursors.
+    pub held: Option<HeldRows>,
+}
+
 impl<'a> Graph<'a> {
     /// Arranges the graph as tickwave's own viewer has it. The time axis and the lane of notes lie
     /// over the rows and stay in sight while those scroll. The names stand in a column as wide for
@@ -439,20 +450,27 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// The names with what they read at `moment`, their grips, and where a decode draws the
-    /// rows it listed, over the graph's own and under its cursors.
+    /// The names with what they read at `moment`, and their grips.
     fn paint_column(
         &self,
         ui: &Ui,
         f: &draw::Frame<'_>,
         moment: Option<&Moment>,
         grips: &[(Rect, bool, bool)],
-    ) -> Option<HeldRows> {
-        let (column, layout) = (self.column.as_ref()?, f.layout);
-        let placed = layout.column.as_ref()?;
-        let lines = cells::rows(ui, f, placed, column, moment);
+    ) -> Named {
+        let layout = f.layout;
+        let Some((column, placed)) = self.column.as_ref().zip(layout.column.as_ref()) else {
+            return Named::default();
+        };
+        let says = self.taking.map(|t| t.says);
+        let lines = cells::rows(ui, f, placed, (column, says), moment);
         self.paint_grips(ui, grips);
-        let listing = column.listing?;
+        let Some(listing) = column.listing else {
+            return Named {
+                lines,
+                ..Named::default()
+            };
+        };
         let traces: Vec<usize> = self.trace_channels().collect();
         let across = |y: Rangef| Rect::from_x_y_ranges(layout.rect.x_range(), y);
         let mut held = 0;
@@ -469,7 +487,7 @@ impl<'a> Graph<'a> {
                 across(layout.held[held - 1].y_range())
             }
         });
-        Some(HeldRows {
+        let held = HeldRows {
             rows: rows.collect(),
             plot: layout.plot.left(),
             clip: ui.clip_rect(),
@@ -477,11 +495,16 @@ impl<'a> Graph<'a> {
             washed: f.item.is_some(),
             at: moment.map(|m| m.tick),
             plots: ui.painter().add(egui::Shape::Noop),
-        })
+        };
+        Named {
+            lines,
+            held: Some(held),
+            ..Named::default()
+        }
     }
 
-    /// The rows in `clip`, with their heads, and with the column what the names read and when, the
-    /// lane of notes over them, and where a decode draws the rows it listed.
+    /// The rows in `clip`, with their heads, and with the column what the names read and when, and the
+    /// lane of notes over them.
     pub(super) fn paint_rows(
         &self,
         ui: &mut Ui,
@@ -489,9 +512,9 @@ impl<'a> Graph<'a> {
         f: &draw::Frame<'_>,
         hover: Option<Pos2>,
         grips: &[(Rect, bool, bool)],
-    ) -> Option<HeldRows> {
+    ) -> Named {
         let moment = self.moment(f, hover);
-        let held = clipped(ui, clip, |ui| {
+        let mut named = clipped(ui, clip, |ui| {
             draw::graph(ui, f);
             self.paint_heads(ui, f.layout);
             self.paint_column(ui, f, moment.as_ref(), grips)
@@ -502,11 +525,12 @@ impl<'a> Graph<'a> {
                     notes.lane(ui, self.palette);
                 }
                 if let Some(moment) = &moment {
-                    cells::corner(ui.painter(), self.palette, placed.corner, moment);
+                    let from = cells::corner(ui.painter(), self.palette, placed.corner, moment);
+                    named.when = Some(from);
                 }
             });
         }
-        held
+        named
     }
 
     /// The channels shown, by name, which the lane of notes takes annotations on.

@@ -1,7 +1,7 @@
 mod add_row;
 mod annotating;
 mod beside;
-mod channels;
+pub mod body;
 mod decoding;
 mod folding;
 mod followed;
@@ -13,7 +13,6 @@ mod measures;
 mod navigating;
 mod noted;
 mod off;
-pub mod panel;
 mod readout;
 pub mod right_click;
 mod rows;
@@ -22,12 +21,14 @@ pub mod sending;
 mod shelved;
 mod showing;
 mod stage;
+mod taking;
 mod writing;
 
 use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::SystemTime;
 
 use eframe::egui;
@@ -81,7 +82,6 @@ use crate::picture::Picture;
 use crate::preferences::Held;
 use crate::said::{Listed, Said};
 use crate::settings::Settings;
-use crate::side::MARGIN;
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
 
@@ -89,8 +89,6 @@ use crate::source::{Hand, Loaded, Source};
 /// still loading: the web's `STALL_MS`.
 pub const STALL: f64 = 5.0;
 pub const STILL_LOADING: &str = "Still loading after 5 s.";
-/// The least of the rows that a panel under the plot leaves in sight.
-const ROWS_LEAST: f32 = 160.0;
 
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
@@ -110,8 +108,9 @@ pub struct Capture {
     /// The windows the plot has shown.
     trail: Trail,
     cursors: Cursors,
-    /// The channels' panel is open.
-    pub channels_open: bool,
+    /// How tall what stands under the rows is, as last drawn, and the button there.
+    under_rows: f32,
+    adds_from: Option<egui::Response>,
     corner: Option<Beside>,
     /// How much of its lane's right end the window draws in.
     lane_taken: f32,
@@ -120,10 +119,6 @@ pub struct Capture {
     scroll: Option<f32>,
     reveal: Option<Reveal>,
     revealed: Option<Revealed>,
-    /// The focus was in the panel as the last frame ended.
-    in_panel: bool,
-    /// The least height a panel under the plot leaves it, as last drawn.
-    keeps: f32,
     right_click: RightClick,
     timebase: Ratio,
     cursor_step: Ratio,
@@ -194,8 +189,6 @@ impl Opened {
 
 /// What `Capture::show` drew.
 struct Drawn {
-    /// The graph, where there is one.
-    plot: Option<egui::Response>,
     shown: Shown,
     /// What takes the focus from the shelf.
     focus: egui::Id,
@@ -436,15 +429,14 @@ impl Capture {
             state,
             trail: Trail::default(),
             cursors: Cursors::default(),
-            channels_open: false,
+            under_rows: add_row::TALL,
+            adds_from: None,
             corner: None,
             lane_taken: 0.0,
             shelf: ShelfState::default(),
             scroll: None,
             reveal: None,
             revealed: None,
-            in_panel: false,
-            keeps: ROWS_LEAST,
             right_click: RightClick::default(),
             timebase,
             cursor_step,
@@ -715,9 +707,9 @@ impl Capture {
     /// What it was opened as: a file's name, a capture's before it's converted, or a merge's.
     pub fn name(&self) -> String {
         let shaping = self.stage.shaping();
-        match shaping.map(|shaping| (shaping.first(), &shaping.recording)) {
+        match shaping.map(|shaping| (shaping.first(), shaping)) {
             Some((Some(first), _)) => first.name.clone(),
-            Some((None, recording)) => recording.clone(),
+            Some((None, merging)) => merging.recording(),
             None => self.source.name(),
         }
     }
@@ -916,9 +908,8 @@ impl Capture {
     fn found(&self) -> Option<String> {
         match &self.stage {
             Stage::Recording | Stage::Followed(_) => None,
-            // The list says it itself.
-            Stage::Shaped(_) if self.channels_open => None,
-            Stage::Shaped(shaping) => shaping.found(),
+            // It's said under the rows.
+            Stage::Shaped(_) => None,
             Stage::Saved(saved) => saved.found(),
         }
     }
@@ -996,10 +987,9 @@ impl Capture {
         self.stage.shaping().map(Shaping::table_fields)
     }
 
-    /// Shapes the merge this recording previews, as `merging` merged it: the list a head row a
-    /// recording, the graph a head band a recording, the rows grouped by recording, and the
-    /// list's `fields` as they were. Reads where each channel's data lies, so it belongs off the
-    /// frame.
+    /// Shapes the merge this recording previews, as `merging` merged it: the graph has a band a
+    /// recording over its rows, and the list its `fields` as they were. Reads where each channel's
+    /// data lies, so it belongs off the frame.
     pub fn start_merging(&mut self, merging: Merging, fields: Option<TableFields>) {
         let index = |name: &str| self.channels.iter().position(|c| c.name == name);
         let groups: Vec<(String, Vec<usize>)> = (merging.inputs.iter().enumerate())
@@ -1016,7 +1006,7 @@ impl Capture {
         self.order_first(groups.iter().flat_map(|(_, cs)| cs.clone()).collect());
         let mut shaping = Shaping::merging(
             merging,
-            self.source.name(),
+            &self.source.name(),
             &self.channels,
             self.spans(),
             &self.mappings(),
@@ -1024,11 +1014,31 @@ impl Capture {
         );
         shaping.shape.set_groups(groups);
         shaping.shape.set_steps(self.steps.clone());
-        self.stage = Stage::Shaped(Box::new(shaping));
-        self.channels_open = true;
+        self.shape(shaping);
         if let Some(fields) = fields {
             self.restore_fields(fields);
         }
+    }
+
+    /// Has the rows be `shaping`'s table.
+    fn shape(&mut self, mut shaping: Shaping) {
+        shaping.edges = self.edges();
+        for c in (0..self.channels.len()).filter(|&c| !shaping.holds(c)) {
+            self.rows.set(c, false);
+        }
+        self.stage = Stage::Shaped(Box::new(shaping));
+    }
+
+    /// How many edges each digital channel has, which its index counts.
+    fn edges(&self) -> Vec<Option<u64>> {
+        let digital = |c: &ChannelInfo| c.kind == ChannelKind::Digital;
+        let going = AtomicBool::new(false);
+        let count = |r: &Recording, c| r.edge_count(c, 0, r.length(), &going).ok();
+        let each = self.channels.iter().enumerate();
+        (self.viewer).recording(|r| {
+            each.map(|(c, of)| count(r, c).filter(|_| digital(of)))
+                .collect()
+        })
     }
 
     /// Puts the rows of `first` first in a recording just opened, whose traces' scales are as they start.
@@ -1039,24 +1049,10 @@ impl Capture {
         self.rows = Rows::new(&self.channels, order, &shown, self.rows.scale);
     }
 
-    /// `fields`, kept from another list, on this one: each channel shown as its row is taken.
+    /// `fields`, kept from another list, on this one.
     pub fn restore_fields(&mut self, fields: TableFields) {
-        let Some(shaping) = self.stage.shaping_mut() else {
-            return;
-        };
-        for (channel, taken) in shaping.restore_fields(&fields) {
-            self.rows.set(channel, taken);
-        }
-        self.show_derived();
-    }
-
-    /// A merge's derived channels shown while both their operands' rows are taken, as the Open page
-    /// shows them, and any with a row of its own while that is taken.
-    fn show_derived(&mut self) {
-        for channel in 0..self.channels.len() {
-            if matches!(self.channels[channel].kind, ChannelKind::Derived { .. }) {
-                self.rows.set(channel, self.saves(channel));
-            }
+        if let Some(shaping) = self.stage.shaping_mut() {
+            shaping.restore_fields(&fields);
         }
     }
 
@@ -1085,8 +1081,7 @@ impl Capture {
         let shaping = Shaping::new(first, &self.channels, spans, self.timebase, begin_s);
         // One worked out from others stands under the first of them, as in the list.
         self.order_first(shaping.order());
-        self.stage = Stage::Shaped(Box::new(shaping));
-        self.channels_open = true;
+        self.shape(shaping);
     }
 
     /// `op` applied to the annotation document, once it is read: false while it isn't, or while a
@@ -1139,16 +1134,18 @@ impl Capture {
         let (Some(shaping), Some(was)) = (self.stage.shaping_mut(), shown.stage.shaping()) else {
             return;
         };
-        let taken = shaping.take_over(was);
+        shaping.take_over(was);
+        let listed = shaping.order();
         let now = |c: usize| {
             let name = &shown.channels.get(c)?.name;
             self.channels.iter().position(|i| i.name == *name)
         };
-        let rest = (0..self.channels.len()).filter(|c| !taken.iter().any(|(t, _)| t == c));
-        let order = taken.iter().map(|&(c, _)| c).chain(rest).collect();
-        let shows: Vec<usize> = (taken.iter())
-            .filter_map(|&(c, taken)| taken.then_some(c))
-            .collect();
+        // One added shows, and one that the reader hid stays hidden.
+        let hidden: Vec<usize> = (shown.hidden().into_iter()).filter_map(now).collect();
+        let shows = listed.iter().copied().filter(|c| !hidden.contains(c));
+        let shows: Vec<usize> = shows.collect();
+        let rest = (0..self.channels.len()).filter(|c| !listed.contains(c));
+        let order = listed.iter().copied().chain(rest).collect();
         let mut rows = Rows::new(&self.channels, order, &shows, self.rows.scale);
         for was in &shown.rows.traces {
             let trace = (rows.traces.iter_mut()).find(|t| Some(t.channel) == now(was.channel));
@@ -1232,10 +1229,9 @@ impl Capture {
         }
     }
 
-    /// Has the panel and the shelf as `shown` was left with them, its decoders opened, and the
+    /// Has the shelf as `shown` was left with it, its decoders opened, and the
     /// errors expected that were there, as it gives this capture its place.
     pub fn carry_view(&mut self, shown: &Capture) {
-        self.channels_open = shown.channels_open;
         self.shelf.carry(&shown.shelf);
         self.decoding.open(shown.decoding.opened().to_vec());
         self.decoding.expect(shown.decoding.expected().to_vec());
@@ -1417,9 +1413,11 @@ impl Capture {
     }
 
     /// Draws the rows in `ui`, as though it reached `covered` points further down, where the shelf
-    /// lies over them: they stand where they stood as that comes and goes.
-    fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, covered: f32) -> Drawn {
+    /// lies over them: they stand where they stood as that comes and goes. The fields of what is shaped
+    /// take changes while `idle`.
+    fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, covered: f32, idle: bool) -> Drawn {
         self.watch_busy(ui.ctx());
+        self.shaping_sheets(ui.ctx(), palette, idle);
         if let Some(shaping) = self.stage.shaping() {
             self.decoding
                 .take_shape(ui.ctx(), shaping, self.channels.len());
@@ -1433,14 +1431,12 @@ impl Capture {
             let across = at.x_range();
             self.corner.get_or_insert_with(|| Beside::alone(at));
             return Drawn {
-                plot: None,
                 shown: Shown::new(window, across.min..across.max),
                 focus: self.no_rows(ui, palette),
             };
         }
         let folded = self.folding.shown().is_some();
         let view = ui.available_height().max(0.0);
-        let around = MARGIN;
         let ground = ui.painter().add(egui::Shape::Noop);
         // The graph takes the wheel over its plot for time, unless the reader has it scroll the rows;
         // over the names column it does that (`scroll_rows`), and so does the scrollbar.
@@ -1452,28 +1448,30 @@ impl Capture {
         if let Some(offset) = self.scroll.take() {
             area = area.vertical_scroll_offset(offset);
         }
-        let adds = if folded { 0.0 } else { add_row::TALL };
+        let adds = if folded { 0.0 } else { self.under_rows };
         let height = (view + covered - adds).max(0.0);
         let plot = area.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let response = self.graph(ui, palette, (height, around + adds), press);
-            if !folded {
-                let line = egui::vec2(ui.available_width(), add_row::TALL);
-                let layout = egui::Layout::left_to_right(egui::Align::Center);
-                ui.allocate_ui_with_layout(line, layout, |ui| self.under_rows(ui, palette));
+            let (response, shown) = self.graph(ui, palette, height, press);
+            if let Some(shown) = &shown {
+                self.fields_at_rows(ui, palette, (&response, shown), idle);
             }
-            response
+            if !folded {
+                self.under_rows(ui, palette, idle);
+            }
+            (response, shown)
         });
         let (response, shown) = plot.inner;
         let mut drawn = response.rect;
         if let Some(shown) = &shown {
-            let foot = plot.inner_rect.bottom();
-            // A persistence view's ends at its plot.
-            let foot = if folded {
-                shown.ground.bottom().min(foot)
-            } else {
-                foot
+            // A persistence view's ends at its plot, and what is said of a capture that is shaped lies
+            // under its rows, from side to side.
+            let foot = match (folded, self.stage.shaping()) {
+                (true, _) => shown.ground.bottom(),
+                (false, Some(_)) => drawn.bottom(),
+                (false, None) => f32::INFINITY,
             };
+            let foot = foot.min(plot.inner_rect.bottom());
             let at = shown.ground.with_max_y(foot);
             ui.painter().set(ground, look::sheet(palette, at));
             self.covered(
@@ -1496,18 +1494,20 @@ impl Capture {
         Drawn {
             focus: response.id,
             shown: shown.unwrap_or_else(|| Shown::new(window(), across.min..across.max)),
-            plot: Some(response),
         }
     }
 
-    /// The graph, `height` tall, with `around` points round it that aren't its own, and what it drew.
+    /// The graph, `height` tall, and what it drew.
     fn graph(
         &mut self,
         ui: &mut egui::Ui,
         palette: &Palette,
-        (height, around): (f32, f32),
+        height: f32,
         press: Option<egui::Key>,
     ) -> (egui::Response, Option<Shown>) {
+        let away = self.rows.take_out(&self.left_out());
+        let table = self.takes();
+        let wider = (self.stage.shaping()).map_or(0.0, |shaping| shaping.wider(ui, palette));
         let mut overview = Overview::default();
         overview.leads = self.trail.leads();
         overview.says = self.end_says();
@@ -1541,6 +1541,12 @@ impl Capture {
         .grips(!self.picture.next())
         .follow_zoomed(false);
         if let Some(shaping) = self.stage.shaping_mut() {
+            // Each channel's own row, whatever its recording lays over another.
+            graph = graph.overlays(Some(&[]));
+            if let Some((taken, says)) = &table {
+                let taking = shaping.taking(taken, says);
+                graph = graph.taking(taking).gutter(taking::NAMES + wider);
+            }
             graph = graph.shaping(&mut shaping.shape).names(&names);
         }
         graph = graph.lanes_fill(height).reaches(height);
@@ -1558,14 +1564,20 @@ impl Capture {
             }
         }
         graph = graph.writing(written);
-        self.keeps = around + graph.round_rows(ui.ctx()) + ROWS_LEAST;
         let response = if let Some((decode, state)) = &mut self.decoding.decode {
             ui.add(graph.decoded(decode, state).shelved())
         } else {
             ui.add(graph)
         };
+        self.rows.put_back(away);
         self.right_clicked(&response);
-        let shown = Graph::shown(&response);
+        let shown = self.drew_graph(ui, &response);
+        (response, shown)
+    }
+
+    /// Follows the graph just drawn: what it shows, and what the reader did on it.
+    fn drew_graph(&mut self, ui: &mut egui::Ui, response: &egui::Response) -> Option<Shown> {
+        let shown = Graph::shown(response);
         self.folding.folded = shown.as_ref().and_then(|s| s.persistence.clone());
         self.last_trim = shown.as_ref().and_then(|s| s.last_trim);
         if let Some(shown) = &shown {
@@ -1577,7 +1589,7 @@ impl Capture {
                 self.drawn = figures_of(shown, response.rect);
             }
         }
-        (response, shown)
+        shown
     }
 
     /// Follows what the reader did on the graph `shown` drew.
@@ -1618,10 +1630,14 @@ impl Capture {
         let shows = match self.folding.lays.table() {
             Some(table) => Shows::Persistence(Box::new(table.clone())),
             None => {
-                let names = self.stage.shaping().map(Shaping::names).unwrap_or_default();
+                let shaping = self.stage.shaping();
+                let names = shaping.map(Shaping::names).unwrap_or_default();
+                let away = self.left_out();
+                let drawn = self.rows.shown().filter(|c| !away.contains(c));
                 let heights = shown.rows.iter();
                 let heights = heights.filter_map(|(c, y)| Some(((*c)?, f64::from(y.span()))));
-                let ask = Ask::new(shown.window.clone(), self.rows.shown().collect())
+                let ask = Ask::new(shown.window.clone(), drawn.collect())
+                    .overlays(shaping.map(|_| Vec::new()))
                     .unfold(Unfold::Only(self.decoding.opened().to_vec()))
                     .as_window()
                     .cursors(self.cursors.ticks())

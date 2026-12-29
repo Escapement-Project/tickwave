@@ -54,7 +54,6 @@ mod save;
 mod settings;
 mod setup;
 mod shared;
-mod side;
 mod sidecar;
 mod source;
 mod spool;

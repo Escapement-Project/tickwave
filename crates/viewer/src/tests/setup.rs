@@ -63,7 +63,7 @@ fn the_next_capture_takes_the_last_ones_setup() {
     assert_eq!(view(&mut app).0, ["digital_3_1", "digital_3_2"]);
     let names = capture(&mut app).stage.shaping().unwrap().names();
     let names: Vec<&str> = names.iter().map(|(_, n)| n.as_str()).collect();
-    assert_eq!(names, ["SWDIO", "SWCLK", "digital_3_2"]);
+    assert_eq!(names, ["SWDIO", "SWCLK"], "the third keeps its own");
     run_until(&mut app, &ctx, SIZE, "its decoder in the notes", |app| {
         let doc = app.tab.capture.as_ref().unwrap().document();
         doc.is_some_and(|d| d.idle() && d.carrying().0.contains("[[decode]]"))
@@ -113,8 +113,20 @@ fn a_setup_gives_units_and_order_and_leaves_out_what_the_reader_did() {
     let names: Vec<String> = names.into_iter().map(|(_, n)| n).collect();
     let given: Vec<String> = order.iter().map(|c| format!("{c} again")).collect();
     assert_eq!(names, given);
-    order.retain(|c| c != "digital_4_0");
     assert_eq!(view(&mut app).0, order);
+    order.retain(|c| c != "digital_4_0");
+    let taken = |app: &mut App| {
+        let (taken, _) = capture(app).takes().unwrap();
+        let rows = capture(app)
+            .rows()
+            .into_iter()
+            .filter(|c| taken.contains(c));
+        let rows: Vec<usize> = rows.collect();
+        let named =
+            |c: &usize| (capture(app).viewer()).recording(|r| r.channels()[*c].name.clone());
+        rows.iter().map(named).collect::<Vec<_>>()
+    };
+    assert_eq!(taken(&mut app), order);
     let shown = super::shaping::nodes(&mut app, &ctx);
     let unit = shown
         .iter()

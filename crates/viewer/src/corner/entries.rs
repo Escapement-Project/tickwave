@@ -114,7 +114,7 @@ fn files(ui: &mut Ui, p: &Palette, (capture, off): (&Capture, Off), pressed: &mu
     }
 }
 
-/// What adds to its rows, and the panel of its channels.
+/// What adds to its rows.
 fn rows(ui: &mut Ui, p: &Palette, (capture, off): (&mut Capture, Off), pressed: &mut Vec<Command>) {
     let opening = off.opening.then_some(OPENING);
     let add = capture.off(Offer::Add).or(off.busy).or(opening);
@@ -129,10 +129,6 @@ fn rows(ui: &mut Ui, p: &Palette, (capture, off): (&mut Capture, Off), pressed: 
         {
             pressed.push(Command::Open(Next::Add { folder }));
         }
-    }
-    let channels = Entry::new(Mark::Order, "Channels").on(capture.channels_open);
-    if channels.show(ui, p) {
-        capture.channels_open = !capture.channels_open;
     }
 }
 

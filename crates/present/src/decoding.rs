@@ -22,6 +22,7 @@
 pub mod cite;
 mod foot;
 pub mod given;
+mod kept;
 mod laid;
 mod offers;
 mod part;
@@ -192,6 +193,10 @@ pub struct DecodeOptions {
     /// piece only once the host has fetched its bytes (`Running::plan_search`) and says so
     /// (`Running::search_on`).
     pub fetches: bool,
+    /// How long an analysis whose decoder changes goes on drawing what it drew, at most, while it
+    /// has yet to decode the window: its host lets go of it then (`Running::let_go_of_kept`). None
+    /// where the host keeps what it drew itself.
+    pub keeps_drawn: Option<Duration>,
 }
 
 impl Default for DecodeOptions {
@@ -204,6 +209,7 @@ impl Default for DecodeOptions {
             list_at_most: LIST_ITEMS_AT_MOST,
             tally_within: None,
             fetches: false,
+            keeps_drawn: None,
         }
     }
 }
@@ -331,6 +337,8 @@ pub struct Running {
     expected: Vec<Common>,
     /// Whether its host fetches the recording's bytes ahead (`DecodeOptions::fetches`).
     fetches: bool,
+    /// What lanes draw from before their decoder changed.
+    kept: kept::Kept,
     /// The analyses as bound, and the registry they bind through: what an alias's channels and
     /// measure come from.
     recipe: Recipe,
@@ -610,6 +618,7 @@ impl Running {
             searched: 0,
             expected: vec![],
             fetches: options.fetches,
+            kept: kept::Kept::new(options.keeps_drawn.is_some()),
             recipe: recipe.clone(),
             registry: registry.clone(),
             left_out,
@@ -1373,8 +1382,11 @@ impl Running {
         let lane = self.lanes.get(k).ok_or(NO_SUCH_ANALYSIS)?;
         let (id, root) = (lane.id, lane.root);
         let whole = self.host.finished(self.lanes[root].id).is_some();
+        // The host retires its chains as it binds it.
+        let drawn = self.drawn(|l| l.root == root);
         (self.host.rebind(id, &given)).map_err(|e| e.to_string())?;
         self.restarted(root, whole);
+        self.go_on_drawing(drawn);
         Ok(())
     }
 
@@ -1393,6 +1405,14 @@ impl Running {
         let whole: Vec<bool> = (self.lanes.iter())
             .map(|l| self.host.finished(l.id).is_some())
             .collect();
+        let read = |l: &&Lane| {
+            let id = self.host.name(l.id);
+            let is = |i: &recipe::Input| matches!(i, recipe::Input::Analysis(up) if up == id);
+            planned.inputs.iter().any(|(_, i)| is(i))
+        };
+        let chain = self.lanes.iter().find(read).map(|l| l.root);
+        // The host retires its chains where it decodes it again.
+        let drawn = self.drawn(|l| Some(l.root) == chain);
         let a = (planned.add(&mut self.host, registry, &self.recording, &bound, &[]))
             .map_err(|e| e.to_string())?;
         self.lane(a)?;
@@ -1402,6 +1422,7 @@ impl Running {
             && self.host.run_id(self.lanes[up].id) != runs[up]
         {
             self.restarted(root, whole[root]);
+            self.go_on_drawing(drawn);
         } else {
             self.searches_restarted(root);
         }
@@ -1797,7 +1818,10 @@ impl Running {
     pub fn take_in(&mut self, asked: &Asked) -> Result<bool, String> {
         self.look_for(asked);
         match self.derive_window(asked) {
-            Ok(()) => Ok(true),
+            Ok(()) => {
+                self.kept.asked(&asked.window);
+                Ok(true)
+            }
             Err(NotYet::Unread) => Ok(false),
             Err(NotYet::Failed(why)) => Err(why),
         }
@@ -2201,7 +2225,8 @@ impl Running {
             self.walk_failed(why);
         }
         self.searches_step();
-        self.look_on() || swapped || cited
+        let answered = self.answered();
+        self.look_on() || swapped || cited || answered
     }
 
     /// Tallies what each lane's forward run closed since the last step, afresh where the run is a
@@ -2680,6 +2705,15 @@ impl Running {
         self.lanes[k].reach
     }
 
+    /// The summary items lane `k` draws in the rows of summary kinds of a crowded window, with
+    /// their reach: `summaries_of`, or those from before its decoder changed, as `source`.
+    pub fn summaries_drawn(&self, k: usize) -> Option<(&Store, Reach)> {
+        match self.kept.of(k) {
+            Some(held) => held.summaries.as_ref().map(|(s, reach)| (s, *reach)),
+            None => Some((self.summaries_of(k)?, self.summary_reach(k))),
+        }
+    }
+
     /// Lane `k`'s item `id` as the window `window` shows it (`shown_item`), else as the span decoded
     /// for a list holds it: one chosen there may be among the window's counts.
     pub fn item_in(&self, k: usize, window: &Range<i64>, id: &Id) -> Option<&Item> {
@@ -2736,8 +2770,12 @@ impl Running {
     }
 
     /// What lane `k` draws over `window`: the chain it draws (`Chains::of`) where that meets the
-    /// window, else its summaries and its counts.
+    /// window, else its summaries and its counts; what it drew before its decoder changed, until
+    /// it has decoded the window (`DecodeOptions::keeps_drawn`).
     pub fn source(&self, k: usize, window: &Range<i64>) -> Source<'_> {
+        if let Some(held) = self.kept.of(k) {
+            return held.source();
+        }
         let lane = &self.lanes[k];
         let stopped = self.host.stopped(lane.id);
         let chain = self.chain_over(k, window).and_then(|c| {

@@ -162,6 +162,9 @@ struct Feeding {
 
 pub(crate) struct Inner {
     pub(crate) phase: Phase,
+    /// The decode in `phase` is the one before a change, which is drawn until a worker has bound
+    /// `recipe` in its place. No worker runs it, and no other change is made to it.
+    pub(crate) rebinding: bool,
     /// Why the last read failed, while the worker waits to make it again. The analyses stay as
     /// they were.
     unread: Option<String>,
@@ -210,6 +213,7 @@ impl Decode {
     ) -> Self {
         let inner = Inner {
             phase: Phase::Binding,
+            rebinding: false,
             unread: None,
             shown: None,
             recorded: recipe.clone(),
@@ -228,11 +232,12 @@ impl Decode {
     /// Starts a worker on what `inner` asks for.
     fn with(
         ctx: &egui::Context,
-        options: DecodeOptions,
+        mut options: DecodeOptions,
         registry: Arc<Registry>,
         inner: Inner,
         open: Arc<Open>,
     ) -> Self {
+        options.keeps_drawn.get_or_insert(BEFORE_AT_MOST);
         let d = Self {
             shared: Arc::new(Shared {
                 inner: Mutex::new(inner),
@@ -250,14 +255,19 @@ impl Decode {
             options,
             workers: Mutex::new(vec![]),
         };
-        d.spawn(&mut d.lock(), None);
+        d.spawn(&mut d.lock(), None, false);
         d
     }
 
     /// Runs a worker in place of the one whose turn it is, without waiting for that one to end;
-    /// from what a bind made already gave, else binding first.
-    fn spawn(&self, g: &mut Inner, bound: Option<Result<Running, Unbound>>) {
-        (g.phase, g.unread) = (Phase::Binding, None);
+    /// from what a bind made already gave, else binding first. The decode it replaces is drawn
+    /// until then where that `goes_on`.
+    fn spawn(&self, g: &mut Inner, bound: Option<Result<Running, Unbound>>, goes_on: bool) {
+        g.rebinding = goes_on && matches!(g.phase, Phase::Running(_));
+        if !g.rebinding {
+            g.phase = Phase::Binding;
+        }
+        g.unread = None;
         let turn = self.shared.pass_on();
         let shared = Arc::clone(&self.shared);
         let (open, registry) = (Arc::clone(&self.open), self.registry());
@@ -289,7 +299,7 @@ impl Decode {
     pub fn release(&self) {
         let mut g = self.lock();
         self.shared.pass_on();
-        (g.phase, g.unread) = (Phase::Released, None);
+        (g.phase, g.rebinding, g.unread) = (Phase::Released, false, None);
         let workers = std::mem::take(&mut *self.lock_workers());
         drop(g);
         for worker in workers {
@@ -323,11 +333,11 @@ impl Decode {
             }
             return match bound {
                 Ok(bound) => {
-                    self.spawn(&mut g, Some(Ok(bound)));
+                    self.spawn(&mut g, Some(Ok(bound)), false);
                     Ok(())
                 }
                 Err(why) => {
-                    self.spawn(&mut g, Some(Err(Unbound::of(&why))));
+                    self.spawn(&mut g, Some(Err(Unbound::of(&why))), false);
                     g.phase = Phase::Refused(why.to_string());
                     Err(why)
                 }
@@ -347,7 +357,7 @@ impl Decode {
         {
             state.reselect = Some(carried);
         }
-        self.rebuild(self.recipe());
+        self.rebuild(self.recipe(), false);
     }
 
     /// A second decode, of the recording as the opener gives it now, beside this one, which goes on
@@ -358,6 +368,7 @@ impl Decode {
         let g = self.lock();
         let inner = Inner {
             phase: Phase::Binding,
+            rebinding: false,
             unread: None,
             shown: self.shared.asked().clone().or_else(|| g.shown.clone()),
             recipe: g.recipe.clone(),
@@ -440,10 +451,15 @@ impl Decode {
         let afresh = {
             let mut g = self.lock();
             *unpoisoned(self.registry.lock()) = Arc::clone(&registry);
-            let Inner { phase, recipe, .. } = &mut *g;
+            let Inner {
+                phase,
+                rebinding,
+                recipe,
+                ..
+            } = &mut *g;
             match phase {
-                Phase::Running(r) => r.take_registry(&registry, recipe),
-                Phase::Binding | Phase::Refused(_) => true,
+                Phase::Running(r) if !*rebinding => r.take_registry(&registry, recipe),
+                Phase::Running(_) | Phase::Binding | Phase::Refused(_) => true,
                 Phase::Released => false,
             }
         };
@@ -463,12 +479,13 @@ impl Decode {
         self.lock().recorded = recorded;
     }
 
-    /// Binds `recipe` in place of the one bound, on the worker, from the beginning.
-    fn rebuild(&self, recipe: Recipe) {
+    /// Binds `recipe` in place of the one bound, on the worker, from the beginning. That one is
+    /// drawn meanwhile where it `goes_on`, as a decode of the same recording.
+    fn rebuild(&self, recipe: Recipe, goes_on: bool) {
         let mut g = self.lock();
         (g.recipe, g.refused) = (recipe, None);
         g.opens += 1;
-        self.spawn(&mut g, None);
+        self.spawn(&mut g, None, goes_on);
     }
 
     /// Has the worker look for every error of the recording, behind what a view shows of it.
@@ -536,6 +553,7 @@ impl Decode {
             return Progress::Refused(why.clone());
         }
         match &g.phase {
+            Phase::Running(_) if g.rebinding => Progress::Binding,
             Phase::Binding => Progress::Binding,
             Phase::Refused(why) => Progress::Refused(why.clone()),
             Phase::Released => Progress::Released,
@@ -594,9 +612,7 @@ impl Decode {
     /// there is no bound decode. The first call after each bind includes every alias.
     pub fn take_alias_changes(&self) -> Option<Vec<Aliased>> {
         let mut inner = self.lock();
-        let Phase::Running(running) = &mut inner.phase else {
-            return None;
-        };
+        let running = inner.settled()?;
         Some(
             running
                 .take_changed()
@@ -613,15 +629,18 @@ impl Decode {
         state: &mut DecodeState,
         citation: &str,
     ) -> Result<Option<Range<i64>>, String> {
-        let (requested, target) = match &mut self.lock().phase {
-            Phase::Running(running) => (
+        let mut g = self.lock();
+        let rebinding = g.rebinding;
+        let (requested, target) = match &mut g.phase {
+            Phase::Running(running) if !rebinding => (
                 running.request_citation(citation)?,
                 running.citation_target(citation)?,
             ),
-            Phase::Binding => return Ok(None),
+            Phase::Running(_) | Phase::Binding => return Ok(None),
             Phase::Refused(why) => return Err(why.clone()),
             Phase::Released => return Err("the decoder has been released".into()),
         };
+        drop(g);
         if requested {
             self.wake();
         }
@@ -708,6 +727,7 @@ impl Decode {
         let g = self.lock();
         let asked = self.shared.asked();
         match &g.phase {
+            Phase::Running(_) if g.rebinding => true,
             Phase::Binding => true,
             Phase::Refused(_) | Phase::Released => false,
             Phase::Running(r) => {
@@ -769,10 +789,20 @@ impl Drop for Decode {
 pub(crate) struct InnerGuard<'a>(MutexGuard<'a, Inner>);
 
 impl Inner {
-    /// The decode, and the recipe it was bound from: none while there is none bound.
+    /// The decode to draw, and the recipe the reader has: none while there is none bound. While a
+    /// change binds, the decode is the one before it.
     pub(crate) fn bound(&mut self) -> Option<(&mut Running, &Recipe)> {
         match &mut self.phase {
             Phase::Running(r) => Some((r, &self.recipe)),
+            _ => None,
+        }
+    }
+
+    /// The decode of `recipe`, for what reads or changes that one alone: none while another's is
+    /// drawn in its place.
+    fn settled(&mut self) -> Option<&mut Running> {
+        match &mut self.phase {
+            Phase::Running(r) if !self.rebinding => Some(r),
             _ => None,
         }
     }
@@ -847,6 +877,30 @@ fn read_beside(shared: &Shared, r: &mut Running, (shown, finds): (bool, bool)) {
     }
 }
 
+/// Puts `running` in the place of what `shared` has, which it goes on drawing until it has decoded
+/// the window itself. False where turn `turn` is over.
+fn install(shared: &Shared, turn: u64, mut running: Running) -> bool {
+    let mut g = lock(shared);
+    if !shared.is_turn(turn) {
+        return false;
+    }
+    running.write_values(g.values);
+    running.set_list_at_most(g.list_at_most);
+    if let Phase::Running(was) = &g.phase {
+        running.go_on_from(was);
+    }
+    let was = std::mem::replace(&mut g.phase, Phase::Running(Box::new(running)));
+    (g.rebinding, g.run) = (false, g.run + 1);
+    let shown = g.shown.clone();
+    drop(g);
+    // Dropping a long decode takes a while, which the view would wait for.
+    drop(was);
+    if let Some(s) = shown {
+        shared.asked().get_or_insert(s);
+    }
+    true
+}
+
 /// The worker of turn `turn`: runs the host `bound`, or the one `bind` gives, or shows why there
 /// is none, until its turn passes. It makes each read the decode needs without holding `shared`'s
 /// lock, and under it hands the read back, takes in the window the view asks for and what the
@@ -865,18 +919,8 @@ fn work(
         return;
     };
     running.read_apart();
-    let mut g = lock(shared);
-    if !shared.is_turn(turn) {
+    if !install(shared, turn, running) {
         return;
-    }
-    running.write_values(g.values);
-    running.set_list_at_most(g.list_at_most);
-    g.phase = Phase::Running(Box::new(running));
-    g.run += 1;
-    let shown = g.shown.clone();
-    drop(g);
-    if let Some(s) = shown {
-        shared.asked().get_or_insert(s);
     }
     ctx.request_repaint();
     let mut repainted = Instant::now();
@@ -884,6 +928,7 @@ fn work(
     let mut idle = false;
     let mut made: Option<Read> = None;
     let mut failed: Vec<Failed> = vec![];
+    let mut before = Before::default();
     // The window last asked for, in or not, and why the decode refused it.
     let mut tried: Option<Asked> = None;
     let mut refused = None;
@@ -950,8 +995,10 @@ fn work(
             .or_else(|| failed.first().map(|f| f.why.clone()));
         let says = *unread != said;
         *unread = said;
+        let rests = shown.is_some() && next.is_none() && !(ran || drawn || fed);
+        let let_go = before.let_go(r, rests, options);
         drop(g);
-        if drawn || says {
+        if drawn || says || let_go {
             ctx.request_repaint();
         } else if ran && repainted.elapsed() >= options.repaint_every {
             ctx.request_repaint();
@@ -977,6 +1024,28 @@ fn work(
     }
 }
 
+/// `DecodeOptions::keeps_drawn`, unless the host says otherwise: past it, how far the pass has come
+/// says more.
+const BEFORE_AT_MOST: Duration = Duration::from_millis(250);
+
+/// Since when a decode has drawn from before a change of the decoders.
+#[derive(Default)]
+pub(crate) struct Before(Option<Instant>);
+
+impl Before {
+    /// Has `r` draw what it has decoded by now, where it `rests`, with nothing left to run, or has
+    /// drawn from before for long enough. Whether that changes what it draws.
+    pub(crate) fn let_go(&mut self, r: &mut Running, rests: bool, options: &DecodeOptions) -> bool {
+        if !(0..r.lanes.len()).any(|k| r.keeps(k)) {
+            self.0 = None;
+            return false;
+        }
+        let since = self.0.get_or_insert_with(Instant::now).elapsed();
+        let long = options.keeps_drawn.is_none_or(|most| since >= most);
+        (rests || long) && r.let_go_of_kept()
+    }
+}
+
 /// The host `bound`, or the one `bind` gives, asked again every `RETRY` where a read of the recording
 /// kept it from binding. None once it is told why there is none, or turn `turn` has passed.
 fn bound_or_told(
@@ -995,7 +1064,7 @@ fn bound_or_told(
         if !shared.is_turn(turn) {
             return None;
         }
-        g.phase = Phase::Refused(why);
+        (g.phase, g.rebinding) = (Phase::Refused(why), false);
         drop(g);
         ctx.request_repaint();
         if !unread {
@@ -1105,13 +1174,15 @@ pub struct DecodeState {
     /// The selection across a change of the analyses, until the decode says whether the change
     /// left it.
     reselect: Option<Reselect>,
+    /// The analyses are being bound afresh for a change: what is selected, for its place in them.
+    rebound: Option<Option<Reselect>>,
     /// The lanes each analysis's items took on its track last frame, by the analysis's id.
     kept: BTreeMap<AnalysisId, Kept>,
     /// What each analysis's errors happened to on the row that stands for it, by its id, as its
     /// store last changed.
     wrong: Wrongs,
     /// The errors found so far.
-    errors: Errors,
+    pub(crate) errors: Errors,
     /// The decoders opened, by their analyses' ids: each shows its every row and its wires.
     open: Vec<String>,
     /// The errors the reader expects, those of decoders that are gone too.
@@ -1597,13 +1668,7 @@ fn tracked(
         order,
     };
     let of = (&facts, names);
-    let mut g = decode.lock();
-    if expected::settle(&mut g.phase, &state.expected) {
-        decode.wake();
-        ui.ctx().request_repaint();
-    }
-    let (painting, at) = listing(&g, of, &shows, all, painted, state);
-    drop(g);
+    let (painting, at) = listing(decode, of, &shows, all, painted, state);
     let listed = state.listed.clone();
     let graph = graph.erring(&state.errors.all, state.errors.searched);
     let response = add(ui, graph, &painting, listed.as_ref(), at);
@@ -1614,6 +1679,11 @@ fn tracked(
     let (tb, length) = viewer.recording(|r| (r.timebase(), r.length()));
     let asked = asks(ui.ctx(), (viewer, decode), state, &shown);
     let g = decode.lock();
+    if listed.as_ref().is_some_and(|l| l.run != g.run) {
+        // Drawn again, or this frame would have none of their items.
+        ui.ctx()
+            .request_discard("the decoders were bound as the graph was drawn");
+    }
     if let Phase::Running(r) = &g.phase
         && let Some(laid) = laid(listed.as_ref(), &shown, g.run)
     {
@@ -1652,6 +1722,34 @@ fn tracked(
     response
 }
 
+/// Lets go of what was read of the analyses before a change once those it made are bound, and
+/// finds what is selected among them: the shelf goes on showing it in the same frame.
+fn rebound(g: &Inner, state: &mut DecodeState) {
+    match &g.phase {
+        Phase::Running(r) if g.rebinding => {
+            // Another item selected meanwhile goes across in its place.
+            if let Some(carried) = &mut state.rebound {
+                *carried = carry(r, &state.chosen);
+            }
+        }
+        Phase::Binding => {}
+        phase => {
+            let Some(carried) = state.rebound.take() else {
+                return;
+            };
+            state.chosen.forget();
+            if let (Phase::Running(r), Some(Reselect::Rebinding(name, id))) = (phase, &carried) {
+                let k = (r.lanes.iter()).position(|l| r.host.name(l.id) == name);
+                state.chosen.selected = k.map(|k| (k, *id));
+            }
+            if let Phase::Running(r) = phase {
+                state.errors.move_to(r);
+            }
+            state.reselect = carried;
+        }
+    }
+}
+
 /// Asks `decode` for what `shown` shows, and for what is around the item selected.
 fn asks(
     ctx: &egui::Context,
@@ -1686,13 +1784,19 @@ fn moved_on(ctx: &egui::Context, id: Id, state: &DecodeState, said: Option<Strin
 /// what the graph draws from the decode, `painted` the channels a host paints instead, and what the
 /// names read at.
 fn listing(
-    g: &Inner,
+    decode: &Decode,
     (facts, names): (&Facts, &[(usize, &str)]),
     shows: &Shows<'_>,
     all: bool,
     painted: Option<&[String]>,
     state: &mut DecodeState,
 ) -> (Painting, Option<Moment>) {
+    let mut g = decode.lock();
+    rebound(&g, state);
+    if expected::settle(&mut g.phase, &state.expected) {
+        decode.wake();
+        decode.ctx.request_repaint();
+    }
     match &g.phase {
         Phase::Running(r) => {
             let of = Of {
@@ -1703,7 +1807,9 @@ fn listing(
             };
             let mut now = rows::listed(&of, shows, (&state.open, all));
             now.run = g.run;
-            state.errors.take_in(r, g.run);
+            if !g.rebinding {
+                state.errors.take_in(r, g.run);
+            }
             state.listed = Some(now);
             let painting = painting(r, facts, state.shown.as_ref(), painted);
             (painting, moment(r, state))
@@ -1749,7 +1855,7 @@ fn add(
 }
 
 /// The rows `listed`, where the graph `shown` laid them; none where the decode, in its run `run`,
-/// was bound again since they were listed, and the next frame draws in them.
+/// was bound again since they were listed, and the next pass draws in them.
 fn laid<'a>(listed: Option<&'a Listed>, shown: &'a Shown, run: u64) -> Option<Laid<'a>> {
     let listed = listed.filter(|l| l.run == run)?;
     let held = shown.held.as_ref()?;
@@ -1961,7 +2067,8 @@ fn reselect(r: &Running, state: &mut DecodeState, window: &Range<i64>, settled: 
     let src = r.source(k, window);
     let at = lane.map.axis(id.anchor);
     let held = at.is_some_and(|at| window.contains(&at));
-    let decoded = settled && !src.provisional && !src.to_counts && src.settled > id.anchor;
+    let decoded =
+        settled && !(r.keeps(k) || src.provisional || src.to_counts) && src.settled > id.anchor;
     if !(held && decoded) {
         state.reselect = Some(Reselect::Decoding(k, id));
     } else if !src.store.items().contains_key(&id) {
@@ -2221,7 +2328,7 @@ fn decoder_rows(
     .stopped(src.stopped.map(|s| (s.at, r.stop_tip(k, s))))
     .parts(lane.reads.is_none())
     .provisional(src.provisional)
-    .summaries((r.summaries_of(k)).map(|s| (s.items(), r.summary_reach(k))))
+    .summaries((r.summaries_drawn(k)).map(|(s, reach)| (s.items(), reach)))
     .to_counts(src.to_counts)
     .wrong(Some(wrong))
     .errs(&is_error)
@@ -2259,7 +2366,7 @@ fn pressed(
 ) {
     let lane = &r.lanes[k];
     let held = |id: ItemId| {
-        let summaries = r.summaries_of(k).map(|s| s.items());
+        let summaries = r.summaries_drawn(k).map(|(s, _)| s.items());
         [Some(r.source(k, window).items), summaries]
             .into_iter()
             .flatten()
@@ -2479,6 +2586,26 @@ pub(crate) fn place(
     Some(on_axis(&lane.map, start, end))
 }
 
+/// Takes the tables `recorded` in place of the reader's analyses in `recipe`, which `mine` keeps,
+/// or without them the reader's back: what to bind afresh, and whether anything changed. None where
+/// there is nothing to go back to.
+fn switched(
+    r: &mut Running,
+    (recipe, mine): (&mut Recipe, &mut Option<Recipe>),
+    recorded: Option<&Recipe>,
+    refused: &mut Option<String>,
+    registry: &Registry,
+) -> Option<(Option<Recipe>, bool)> {
+    let to = recorded.or(mine.as_ref())?.clone();
+    let theirs = recipe.clone();
+    let afresh = r.take_recipe(recipe, &to, refused, registry);
+    let made = refused.is_none() && afresh.is_none() && *recipe != theirs;
+    if refused.is_none() {
+        *mine = recorded.map(|_| mine.take().unwrap_or(theirs));
+    }
+    Some((afresh, made))
+}
+
 /// The decoder dialog where open, its channels under the names the graph shows them under,
 /// `names` on `viewer`'s channels; then what it, a track's name or the host's menu asked of the
 /// decode this frame: the recording's tables in place of the reader's analyses or the reader's
@@ -2491,6 +2618,10 @@ fn dialog(
     (viewer, names): (&Viewer, &[(usize, &str)]),
 ) {
     let mut g = decode.lock();
+    // A change waits for the one that is being bound.
+    if g.rebinding {
+        return;
+    }
     let Inner {
         phase,
         recipe,
@@ -2544,29 +2675,17 @@ fn dialog(
         change = Dialog::new(palette, &mut state.dialog).show(ui, &stack);
     }
     let change = change.or_else(|| state.dialog.change.take());
-    // The recording's tables in place of the reader's analyses, or the reader's back.
-    if let Some(on) = state.dialog.switch.take() {
-        let to = match on {
-            true => Some(recorded.clone()),
-            false => mine.clone(),
-        };
-        if let Some(to) = to {
-            let theirs = recipe.clone();
-            let carried = carry(r, &state.chosen);
-            let afresh = r.take_recipe(recipe, &to, refused, registry);
-            let made = refused.is_none() && afresh.is_none() && *recipe != theirs;
-            if refused.is_none() {
-                match on {
-                    true => {
-                        mine.get_or_insert(theirs);
-                    }
-                    false => *mine = None,
-                }
-            }
-            drop(g);
-            decode.changed(state, afresh, carried, made);
-            return;
-        }
+    if change.is_none() && state.dialog.switch.is_none() {
+        return;
+    }
+    let carried = carry(r, &state.chosen);
+    if let Some(on) = state.dialog.switch.take()
+        && let recorded = on.then_some(&*recorded)
+        && let Some((afresh, made)) = switched(r, (recipe, mine), recorded, refused, registry)
+    {
+        drop(g);
+        decode.changed(state, afresh, carried, made);
+        return;
     }
     let Some(change) = change else {
         return;
@@ -2584,7 +2703,6 @@ fn dialog(
         other => other,
     };
     let unchanged = r.unchanged(&change);
-    let carried = carry(r, &state.chosen);
     let rebound = r.apply(change, recipe, refused, registry);
     let made = refused.is_none() && !unchanged;
     // A change of the reader's own lets go of what "Use the recording's settings" kept.
@@ -2608,11 +2726,10 @@ impl Decode {
         carried: Option<Reselect>,
         made: bool,
     ) {
-        state.errors = Errors::default();
+        (state.errors).change(self.options.keeps_drawn.unwrap_or_default());
         if let Some(recipe) = afresh {
-            state.chosen.forget();
-            state.reselect = carried;
-            self.rebuild(recipe);
+            state.rebound = Some(carried);
+            self.rebuild(recipe, true);
         } else {
             if made {
                 state.hold_selection();

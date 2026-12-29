@@ -71,19 +71,20 @@ impl Capture {
         match checked {
             Ok(()) => true,
             Err(why) => {
-                shaping.problem = Some(why);
+                shaping.cannot_save(why);
                 false
             }
         }
     }
 
-    /// Where Save offers to write: where it last wrote, else where the converted capture stands,
-    /// `<stem>.tickwave` beside the capture; a merge's, its recordings' stems joined by `+` beside
-    /// the first.
+    /// Where Save offers to write: where it last wrote, else beside the capture, or a merge's first
+    /// recording, by the name it's to have.
     pub fn save_destination(&self) -> PathBuf {
-        (self.stage.shaping())
-            .and_then(|s| s.last.clone())
-            .unwrap_or_else(|| self.path())
+        let at = self.path();
+        match self.stage.shaping() {
+            Some(shaping) => shaping.destination(at),
+            None => at,
+        }
     }
 
     /// Saves the shaped capture or merge to `destination` on a worker, or says why the list can't be
@@ -159,7 +160,7 @@ impl Capture {
         };
         match done.unwrap_or_else(stopped) {
             Ok(written) => {
-                shaping.last = Some(destination);
+                shaping.saved_to(destination);
                 Some(written)
             }
             Err(why) => {

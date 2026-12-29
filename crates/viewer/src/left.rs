@@ -62,9 +62,6 @@ pub struct Left {
     /// The persistence views, as their `[[persistence]]` tables.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub laid: Option<Changed<Vec<Persistence>>>,
-    /// The channels' panel is open.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub channels: bool,
     /// The list open in the shelf.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lists: Option<Lists>,
@@ -448,7 +445,6 @@ mod tests {
                 saved: vec![],
                 mine: vec![serde_json::from_str(LAID).unwrap()],
             }),
-            channels: true,
             lists: Some(Lists::Decoder("swd".into())),
             expected: Some(vec![
                 Errors::Words("Parity \"odd\"".into()),
@@ -540,13 +536,13 @@ mod tests {
         assert_eq!(open(&path, "c"), left(5, None));
     }
 
-    /// A recording left by a viewer that had tabs beside it keeps the rest of what it was left as.
+    /// A recording left by a viewer that had a panel beside it keeps the rest of what it was left as.
     #[test]
-    fn an_older_viewers_tab_costs_the_tab_alone() {
+    fn an_older_viewers_panel_costs_the_panel_alone() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("left.json");
         let old = r#"{"version": 1, "recordings": [
-            {"id": "a", "cursors": [3, null], "tab": "decoders", "panel_shut": true},
+            {"id": "a", "cursors": [3, null], "tab": "decoders", "channels": true},
             {"id": "b", "cursors": [4, null], "tab": "recording"}]}"#;
         std::fs::write(&path, old).unwrap();
         let left = |at| {

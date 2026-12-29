@@ -99,12 +99,6 @@ fn note_and_send_stand_under_the_name() {
         }
     }
 
-    // So the channels' panel leaves them in sight where it has room over the plot alone.
-    open_channels(&mut app);
-    let nodes = after(&mut app, &ctx, LEAST, vec![]);
-    let send = nodes.iter().find(is_send).unwrap().rect;
-    assert!(find(&nodes, "Shut the channels").rect.top() >= send.bottom());
-
     let has = |app: &mut App, ctx: &Context| {
         let nodes = after(app, ctx, WIDE, vec![]);
         let note = nodes.iter().any(|n| n.label == NOTE);

@@ -8,10 +8,11 @@ use eframe::egui::{
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::sheet::{Sheet, Stands};
 
-use super::{Dropped, Of, entries, titled};
+use super::{Dropped, Of, entries};
 use crate::command::Command;
 use crate::facts;
 use crate::lines::text_width;
+use crate::look;
 
 /// The label of when a program last read what the window shows.
 pub const READ_BY: &str = "Read by programs";
@@ -32,7 +33,7 @@ pub fn show(
     pressed: &mut Vec<Command>,
 ) {
     let file = of.capture.name();
-    let sheet = Sheet::new(Dropped::About.id(), by, titled(&file));
+    let sheet = Sheet::new(Dropped::About.id(), by, look::titled(&file));
     let sheet = sheet.stands(at, Stands::Beside);
     sheet.show(ctx, palette, open, |ui| {
         let capture = &mut *of.capture;
@@ -43,6 +44,11 @@ pub fn show(
             let said = ui.add(Label::new(figured(&line.said, ui, palette)).wrap());
             said.on_hover_text(line.worker);
         }
+        let idle = !capture.saving();
+        if let Some(shaping) = capture.stage.shaping_mut() {
+            ui.add_enabled_ui(idle, |ui| shaping.storing(ui));
+        }
+        let what = capture.described();
         let all = RichText::new("All details").color(palette.ink);
         CollapsingHeader::new(all).show_unindented(ui, |ui| {
             let mut all = facts::rows(what);
