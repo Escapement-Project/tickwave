@@ -57,19 +57,6 @@
    "statistics -> cache",
    "statistics -> read",
    "statistics -> recording"
-  ],
-  "viewing": [
-   "ask -> ends",
-   "ask -> places",
-   "ask -> wire",
-   "ends -> ask",
-   "ends -> listen",
-   "ends -> places",
-   "listen -> ends",
-   "listen -> places",
-   "listen -> wire",
-   "places -> ends",
-   "wire -> ends"
   ]
  },
  "long": {
