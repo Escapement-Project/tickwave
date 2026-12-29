@@ -1243,6 +1243,31 @@ test("on a phone the key keeps its room, under the dropdown where there is none 
   }
 });
 
+test("a view made narrower as a font comes puts the key under what it is of, its rows making room for that once", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const table = `[[persistence]]\nid = "two"\nanchor = "SWCLK:rise"\naround = "-1us..3us"\ntraces = [{ channel = "SWCLK" }, { channel = "SWCLK", anchor = "SWDIO:edge" }]\n`;
+  await page.route("**/two.toml", (r) => r.fulfill({ contentType: "text/plain", body: `${readFileSync("fixtures/persistence.annotations.toml", "utf8").split("[[persistence]]")[0]}\n${table}` }));
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto("/dist/site/open.html?src=../../fixtures/identify-swd.tickwave&annotations=../../fixtures/two.toml&persistence=two");
+  const view = page.locator("#stage tickwave-view");
+  await expect(view.locator(".key .counted").first()).toBeVisible();
+  await view.evaluate((v) => (v as View).settled());
+  // In one go, before the timeline is laid out at the new width.
+  const [before, after] = await view.evaluate((v) => {
+    const at = <E extends HTMLElement>(selector: string) => v.shadowRoot!.querySelector<E>(selector)!;
+    // Where the rows begin, which what is said in place of a picture stands from.
+    const read = () => ({ under: at(".folds").classList.contains("tall"), rows: parseFloat(at(".persistence .none").style.top) });
+    const before = read();
+    v.style.width = "800px";
+    document.fonts.dispatchEvent(new Event("loadingdone"));
+    return [before, read()];
+  });
+  expect([before.under, after.under]).toEqual([false, true]);
+  expect(after.rows).toBeGreaterThan(before.rows + 10);
+  expect(errors).toEqual([]);
+});
+
 test("while the recording is slow to come, the plot says that it is being read, and then has the picture", async ({ page }, info) => {
   const tag = `slow-${info.project.name}-${info.repeatEachIndex}-${info.retry}`;
   const src = `${BUNDLE}?by=decode&after=0&stall=3000&tag=${tag}`;

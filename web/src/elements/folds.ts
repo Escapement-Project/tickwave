@@ -72,13 +72,14 @@ export class Folds {
     return this.#narrow ? SHADES.narrow : SHADES.wide;
   }
 
-  /** Its height in a plot `room` CSS px wide and `high` CSS px high; NaN for one as high as it needs. */
-  height(room: number, high: number, narrow: boolean): number {
-    [this.#room, this.#narrow] = [room, narrow];
+  /** Its height in a plot `high` CSS px high; NaN for one as high as it needs. Whether its key goes under
+   * its words is as `place` last found: found here too, by a width that isn't the plot's yet, the two
+   * would undo each other without end. */
+  height(high: number, narrow: boolean): number {
+    this.#narrow = narrow;
     this.#render();
     this.#low = high <= LOW.plot;
     this.el.classList.toggle("low", this.#low);
-    this.fit();
     return (this.#low ? LOW.line : LINE) + (this.#tall ? MORE : 0);
   }
 

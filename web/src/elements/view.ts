@@ -685,10 +685,10 @@ export class TickwaveView extends TickwaveElement {
       shades: () => this.#folds.shades,
       marks: true,
       shape: (high) => {
-        const { plotLeft, plotRight } = this.#plot.layout!;
+        const { plotLeft } = this.#plot.layout!;
         const over = (this.#plot.list?.band ?? 0) > 0;
         const crossed = (this.#lays.stood?.table.traces.length ?? 0) > 1;
-        return { head: this.#folds.height(plotRight - plotLeft, high, over), column: plotLeft, over, crossed };
+        return { head: this.#folds.height(high, over), column: plotLeft, over, crossed };
       },
       // The timeline's: the view keeps its height.
       height: () => this.#scroll.getBoundingClientRect().height + this.#under.height - this.#underRows,
