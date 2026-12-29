@@ -2318,8 +2318,9 @@ fn what_went_wrong_is_marked_and_what_is_expected_isnt() {
     assert_eq!(faults(&drawn(&expected, 0..1_040_010, 200.0)), []);
 }
 
-/// A decoder that the recording's stored view hides has no row, and its wires stand as any channels do,
-/// but a figure of one of its items has it, and so has one told to hide none.
+/// A decoder that the recording's stored view hides has no row, its wires stand as any channels do, and
+/// one that reads it stands on them in its place; but a figure of one of its items has it, and so has one
+/// told to hide none.
 #[test]
 fn a_hidden_decoder_has_no_row_but_in_a_figure_of_its_item() {
     let text = std::fs::read_to_string(root().join(SWD_DECODED)).unwrap();
@@ -2343,14 +2344,28 @@ fn a_hidden_decoder_has_no_row_but_in_a_figure_of_its_item() {
         let out = scene.svg().unwrap();
         let doc = roxmltree::Document::parse(&out).unwrap();
         let names = texts(&doc, "f-ink t600").into_iter();
-        names.map(|t| t.0).collect::<Vec<_>>()
+        // Two of its px to a CSS px.
+        names.map(|t| (t.0, t.1 / 2.0)).collect::<Vec<_>>()
     };
-    let (wires, all) = (["SWCLK", "SWDIO"], ["SWCLK", "SWDIO", "SWD"]);
+    let named = |rows: &[(&str, f64)]| -> Vec<(String, f64)> {
+        rows.iter().map(|&(name, x)| (name.into(), x)).collect()
+    };
+    // One alone starts further left than a tree, and each in a tree further right than what it's on.
+    let wires = named(&[("SWCLK", 6.0), ("SWDIO", 6.0)]);
+    let all = named(&[("SWCLK", 22.0), ("SWDIO", 22.0), ("SWD", 22.0)]);
     assert_eq!(rows(&text, None, None), all);
     assert_eq!(rows(&hiding, None, None), wires);
     assert_eq!(rows(&hiding, Some("swd/transfer/75000"), None), all);
     assert_eq!(rows(&hiding, None, Some(vec![])), all);
     assert_eq!(rows(&text, None, Some(vec!["swd".into()])), wires);
+
+    let sessions = "\n[[decode]]\nid = \"sessions\"\ndecoder = \"swd-sessions\"\nversion = 1\n\
+                    inputs = { transfers = { analysis = \"swd\" } }\n";
+    let on = |x| [all.clone(), named(&[("SWD sessions", x)])].concat();
+    assert_eq!(rows(&(text.clone() + sessions), None, None), on(31.0));
+    let mut without = on(22.0);
+    without.remove(2);
+    assert_eq!(rows(&(hiding + sessions), None, None), without);
 }
 
 /// Two cursors: a line at each, a flag with its time over the axis, and the length between them. The
