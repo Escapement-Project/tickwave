@@ -248,9 +248,9 @@ pub(crate) fn read(
     let (channel, moved) = match row {
         Row::Trace(i) => {
             let mut row = f.layout.row_traces(i).map(|t| &f.traces[t]);
-            (f.traces[i].channel, row.any(|t| t.shift != 0))
+            (f.traces[i].channel, row.any(|t| !t.shift.is_none()))
         }
-        Row::Lane(k) => (f.lanes[k], f.shifts.of(f.lanes[k]) != 0),
+        Row::Lane(k) => (f.lanes[k], !f.shifts.of(f.lanes[k]).is_none()),
         Row::Held(_) | Row::Under(_) => return None,
     };
     let (grid, around) = (held.answer.grid, &held.answer.around);
@@ -327,7 +327,7 @@ pub(crate) fn read(
 /// there, or a column with both levels in it.
 pub(crate) fn said_at(f: &Frame<'_>, c: usize, tick: i64) -> Option<Vec<String>> {
     let held = f.held?;
-    let tick = tick.saturating_sub(f.shifts.of(c));
+    let tick = f.shifts.of(c).back(tick);
     let (grid, around) = (&held.answer.grid, &held.answer.around);
     let k = column_of(grid, tick).filter(|_| around.contains(&tick))?;
     let gone = |lost: &[Range<i64>]| lost.iter().any(|l| l.contains(&tick));

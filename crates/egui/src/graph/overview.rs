@@ -646,6 +646,7 @@ impl<'a> Graph<'a> {
             }
         }
         self.paint_moving(&inside, lies, strip, ticks);
+        self.pins_on_strip(&inside, strip.top(), |t| lies.x(t));
         let grown = mix(p.surface, page, 0.82);
         if self.grips {
             painter.extend(curves(lens, lane, layout.plot.x_range(), (grown, p.rule)));

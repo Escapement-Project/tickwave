@@ -777,6 +777,20 @@ order, and reports `ShapeChange::Aligned`. `ShapeState::moves` gives every chann
 whole move, its own and its group's alignment, and `clear` puts every channel back where the
 recording has it, keeping the groups.
 
+A recording whose clock doesn't run as the others' do can be held at one place and stretched about it.
+`ShapeState::hold` holds a group at a tick of the axis, or lets go of one that is held, and
+`Taking::hold` has the graph choose the place: the edge that the group shares with another's nearest the
+middle of the window, else that middle. A drag on the band then leaves that place where it is and moves
+the one under the pointer, and says how far the clock is off, such as "38.0 ppm slow". It lands on an edge
+as a move does, but on none in the half of the way nearest the place held, where an edge says little of a
+clock. ← and → stretch it too. A dashed line down the rows and a dot on the strip mark both places.
+`ShapeState::clock` has the stretch as a ratio, with the places, and `set_clock` puts one back.
+
+A stretch is drawn from what was read before it, with nothing moved in the recording: the viewer goes on
+reading it as it was. Once the reader lets go, make a recording with the group's ticks that long, as `tickwave
+merge --stretch` does, show that, and say with `ShapeState::set_read` how long each group's ticks are in
+it. `ShapeState::is_read` is whether the recording shown has every group as its clock is.
+
 `Graph::taking` makes the rows the table of what a host takes of a recording that isn't saved yet, as
 the native viewer's Convert does. The channels in `Taking::channels` are the ones taken, and the rows
 of the others are drawn pale. The graph leaves the names' column to the host: `Shown::rooms` has
@@ -785,7 +799,8 @@ room over the names, where a box can take all of them. A row says `Taking::says`
 in its place what the channel reads while the pointer is on the plot. A row has bars at its ends
 only where `Taking::cut` names its channel. The part of a group's band beside the plot is its grip,
 and `HeadRoom::grip` is that grip's id: a field of yours that lies there takes a click and leaves
-the drag to the band. A group none of whose channels the graph shows keeps its band.
+the drag to the band. Set `Taking::pressed` while a press that began on such a field is down, so that the
+band moves only once it is a drag. A group none of whose channels the graph shows keeps its band.
 
 With `Graph::overview` too, the strip has a bar at each end of all that the channels taken keep, with
 its time in a field beside it, and what goes is hatched. Dragged in, an end cuts every channel there,

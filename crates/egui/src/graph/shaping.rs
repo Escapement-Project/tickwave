@@ -14,12 +14,14 @@ use escapement_tickwave_view::readouts::format_interval;
 use escapement_tickwave_view::shape::{held_keep, key_step, snap};
 use escapement_tickwave_view::{ChannelKind, Drawn};
 
+use super::clocks::{Stretched, held_label};
 use super::{Frame, Graph, Memory, ShapeChange, ShapeState};
 use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
 use crate::layout::{Head, Layout, View, shown_name};
 use crate::rows::Row;
+use crate::two_clocks::Lie;
 use crate::viewer::{Facts, Held};
 
 /// A grip's width, at the names column's left, as the web view's `GRIP_PX`.
@@ -63,13 +65,13 @@ pub(super) enum ShapeDrag {
         end: End,
         was: Option<(i64, i64)>,
     },
-    /// A group's grip's: its group, the tick under the pointer where it took hold, the group's
-    /// alignment then, whether it has moved it, and whether the pointer has been in the plot since:
-    /// the grip lies past its left edge, so a drag left from it isn't held at that edge.
+    /// A group's grip's: its group, the tick under the pointer where it took hold, where the group lay
+    /// then, whether it has moved it, and whether the pointer has been in the plot since: the grip lies
+    /// past its left edge, so a drag left from it isn't held at that edge.
     Head {
         group: usize,
         tick: f64,
-        align: i64,
+        lie: Lie,
         moved: bool,
         been: bool,
     },
@@ -196,7 +198,7 @@ impl Made {
         let edits = self.edits.iter().rev().map(|e| match *e {
             Edit::Offset(channel, _) => (0, ShapeChange::Moved { channel }),
             Edit::Keep(channel, _) => (1, ShapeChange::Trimmed { channel }),
-            Edit::Align(group, _) => (2, ShapeChange::Aligned { group }),
+            Edit::Align(group, _) | Edit::Stretch(group, _) => (2, ShapeChange::Aligned { group }),
         });
         (self.reordered).or(edits
             .min_by_key(|&(kind, _)| kind)
@@ -261,6 +263,20 @@ enum Edit {
     Offset(usize, i64),
     Keep(usize, Keep),
     Align(usize, i64),
+    Stretch(usize, Stretched),
+}
+
+impl Edit {
+    /// Whether it leaves a group of `shape` elsewhere than it lies. Any other edit is one.
+    fn changes(&self, shape: &ShapeState) -> bool {
+        match self {
+            Self::Align(g, to) => shape.align(*g) != *to,
+            Self::Stretch(g, to) => {
+                shape.align(*g) != to.align || shape.clock(*g) != Some(&to.clock)
+            }
+            Self::Offset(..) | Self::Keep(..) => true,
+        }
+    }
 }
 
 /// Where a channel or a recording lies, `moved` ticks from where it was recorded, `step` the ticks
@@ -350,7 +366,7 @@ pub(super) fn first_heads(layout: &Layout) -> Vec<Head> {
 impl Graph<'_> {
     /// The channel each row of the order stands for: its trace's, an overlaid row's first's, or
     /// its lane's.
-    fn row_channels(&self, layout: &Layout) -> Vec<usize> {
+    pub(super) fn row_channels(&self, layout: &Layout) -> Vec<usize> {
         let traces: Vec<usize> = self.trace_channels().collect();
         (layout.order.iter())
             .filter_map(|&r| match r {
@@ -363,7 +379,7 @@ impl Graph<'_> {
 
     /// The rows of channels, a decode's and those of pulse lengths left out, each with its place in
     /// the order.
-    fn own_rows(layout: &Layout) -> impl Iterator<Item = (usize, Row)> {
+    pub(super) fn own_rows(layout: &Layout) -> impl Iterator<Item = (usize, Row)> {
         (layout.order.iter().copied().enumerate())
             .filter(|(_, r)| !matches!(r, Row::Held(_) | Row::Under(_)))
     }
@@ -408,10 +424,10 @@ impl Graph<'_> {
             .map_or(ticks, |s| s.landed(channel, ticks))
     }
 
-    /// The channel's whole move in the host's shape, its group's alignment with its own: where its
-    /// row draws it.
-    fn whole_move(&self, channel: usize) -> i64 {
-        self.shape.as_deref().map_or(0, |s| s.moved(channel))
+    /// Where the recording's tick `t` of `channel` lies as its row draws it, moved as the host's shape has
+    /// it.
+    fn onto(&self, channel: usize, t: i64) -> i64 {
+        (self.shape.as_deref()).map_or(t, |s| s.onto(channel, t))
     }
 
     /// Row `rect`'s grip, at the names column's left, clear of the height handles on the rows'
@@ -438,11 +454,10 @@ impl Graph<'_> {
         let kept = (self.shape.as_deref())
             .and_then(|s| s.keep(channel))
             .unwrap_or_else(|| span.clone());
-        let d = self.whole_move(channel);
         let bars = [(End::Start, kept.start), (End::End, kept.end)]
             .into_iter()
             .filter_map(|(end, own)| {
-                let x = view.x(own.saturating_add(d) as f64);
+                let x = view.x(self.onto(channel, own) as f64);
                 let shown = x >= rect.left() - 1.0 && x <= rect.right() + 1.0;
                 let (line, across) = match end {
                     End::Start => (x - 1.0, x - BAR..=x),
@@ -498,47 +513,36 @@ impl Graph<'_> {
         Some(spans.iter().flat_map(|s| s.ticks.iter().copied()).collect())
     }
 
-    /// Channel `channel`'s move in the answer `held` holds.
-    fn held_offset(held: &Held, channel: usize) -> i64 {
-        (held.moves.iter())
-            .find(|m| m.0 == channel)
-            .map_or(0, |m| m.1)
+    /// Where tick `t` of channel `channel`, as the answer `held` has it, lies as its row draws it.
+    pub(super) fn drawn_at(&self, held: &Held, channel: usize, t: i64) -> i64 {
+        let read = held.moves.iter().find(|m| m.0 == channel);
+        self.onto(channel, t.saturating_sub(read.map_or(0, |m| m.1)))
     }
 
-    /// How far channel `channel` has moved since the answer `held` holds.
-    pub(super) fn moved_since(&self, held: &Held, channel: usize) -> i64 {
-        (self.whole_move(channel)).saturating_sub(Self::held_offset(held, channel))
-    }
-
-    /// Channel `channel`'s edges as drawn, `less` ticks earlier: `held_edges` at the channel's
-    /// whole move now, where they were read at another.
-    pub(super) fn drawn_edges(&self, held: &Held, channel: usize, less: i64) -> Option<Vec<i64>> {
-        let d = self.moved_since(held, channel).saturating_sub(less);
-        let edges = Self::held_edges(held, channel)?;
-        Some(edges.into_iter().map(|t| t.saturating_add(d)).collect())
+    /// Channel `channel`'s edges as drawn: `held_edges` where the channel lies now.
+    pub(super) fn drawn_edges(&self, held: &Held, channel: usize) -> Option<Vec<i64>> {
+        let edges = Self::held_edges(held, channel)?.into_iter();
+        Some(edges.map(|t| self.drawn_at(held, channel, t)).collect())
     }
 
     /// The view's whole ticks, its last, at the plot's right edge, among them, as the web's
     /// `[ceil(start), floor(end) + 1)`: where a snap looks for edges.
-    fn snap_window(view: &View) -> Range<i64> {
+    pub(super) fn snap_window(view: &View) -> Range<i64> {
         view.window.start..view.window.end.saturating_add(1)
     }
 
     /// The further move that lands an edge of `channel`, its own move set to `to`, on an edge of
     /// another of `rows` as drawn, within `SNAP` points across `view`: the web's `#snapMove`.
     fn snap_move(&self, held: &Held, rows: &[usize], channel: usize, to: i64, view: &View) -> i64 {
-        let Some(mine) = Self::held_edges(held, channel) else {
+        let Some(mine) = self.drawn_edges(held, channel) else {
             return 0;
         };
         let others: Vec<Vec<i64>> = (rows.iter())
             .filter(|&&c| c != channel)
-            .filter_map(|&c| self.drawn_edges(held, c, 0))
+            .filter_map(|&c| self.drawn_edges(held, c))
             .collect();
         let others: Vec<&[i64]> = others.iter().map(Vec::as_slice).collect();
-        let align = self
-            .whole_move(channel)
-            .saturating_sub(self.offset(channel));
-        let by = (to.saturating_add(align)).saturating_sub(Self::held_offset(held, channel));
+        let by = to.saturating_sub(self.offset(channel));
         let window = Self::snap_window(view);
         snap(&[&mine], &others, by, window, SNAP * view.per).unwrap_or(0)
     }
@@ -547,17 +551,14 @@ impl Graph<'_> {
     /// ticks: on the channel's own nearest edge as drawn within `SNAP` points, else `tick` to the
     /// nearest whole tick, as the web view's `#snapped` rounds it.
     fn bar_end(&self, held: Option<&Held>, channel: usize, tick: f64, view: &View) -> i64 {
-        let d = self.whole_move(channel);
+        let at = tick.round() as i64;
         let edge = held.and_then(|h| {
-            let drawn = self.drawn_edges(h, channel, 0)?;
-            let at = tick.round() as i64;
+            let drawn = self.drawn_edges(h, channel)?;
             let window = Self::snap_window(view);
             snap(&[&[at]], &[&drawn], 0, window, SNAP * view.per).map(|by| at.saturating_add(by))
         });
-        match edge {
-            Some(e) => e.saturating_sub(d),
-            None => (tick - d as f64).round() as i64,
-        }
+        let to = edge.unwrap_or(at);
+        (self.shape.as_deref()).map_or(to, |s| s.back(channel, to))
     }
 
     /// The reorder that puts the row at `at` of the rows' `channels` at `to`, or as near it as
@@ -620,6 +621,8 @@ impl Graph<'_> {
         let channels = self.row_channels(f.layout);
         let f = ShapeFrame::of(ui, f, view, &channels);
         let mut made = Made::default();
+        let holds = self.taking.and_then(|t| t.hold);
+        let held = holds.and_then(|g| self.hold_group(g, (f.frame.held, &channels), view));
         let scissors = super::tools::scissors(f.id);
         let mut left = f.frame.response.lost_focus()
             || ui.memory(|m| m.had_focus_last_frame(scissors) && !m.has_focus(scissors));
@@ -641,17 +644,24 @@ impl Graph<'_> {
         for head in heads {
             self.head_grip(ui, &head, &f, memory, &mut made);
         }
-        let moved = |e: &Edit| matches!(e, Edit::Offset(..) | Edit::Align(..));
-        if made.edits.iter().any(moved) {
+        if let Some(shape) = self.shape.as_deref() {
+            made.edits.retain(|e| e.changes(shape));
+        }
+        let moved = |e: &Edit| !matches!(e, Edit::Keep(..));
+        if held.is_some() || made.edits.iter().any(moved) {
             memory.last_trim = None;
         }
-        let mut change = made.change();
+        let mut change = made.change().or(held);
         if let Some(shape) = self.shape.as_deref_mut() {
             for edit in made.edits {
                 match edit {
                     Edit::Offset(c, d) => shape.set_offset(c, d),
                     Edit::Keep(c, k) => shape.set_keep(c, k),
                     Edit::Align(g, a) => shape.set_align(g, a),
+                    Edit::Stretch(g, to) => {
+                        shape.set_align(g, to.align);
+                        shape.set_clock(g, Some(to.clock));
+                    }
                 }
             }
         }
@@ -793,7 +803,7 @@ impl Graph<'_> {
             f.id.with(("trim", c, bar.end as u8)),
             Sense::drag(),
         );
-        let at = bar.own.saturating_add(self.whole_move(c));
+        let at = self.onto(c, bar.own);
         b.widget_info(|| {
             let which = match bar.end {
                 End::Start => "Start",
@@ -893,17 +903,14 @@ impl Graph<'_> {
     /// is, `kept` of its own data.
     fn says_kept(&self, c: usize, kept: &Range<i64>, bar: &Bar, f: &ShapeFrame<'_>) -> Says {
         let Frame { facts, held, .. } = *f.frame;
-        let moved = self.whole_move(c);
-        let times = [kept.start, kept.end].map(|t| {
-            let at = t.saturating_add(moved);
-            format_interval(at, facts.timebase, Self::step(held, c))
-        });
+        let times = [kept.start, kept.end]
+            .map(|t| format_interval(self.onto(c, t), facts.timebase, Self::step(held, c)));
         // Where the change this frame puts the bar.
         let own = match bar.end {
             End::Start => kept.start,
             End::End => kept.end,
         };
-        let x = f.view.x(own.saturating_add(moved) as f64);
+        let x = f.view.x(self.onto(c, own) as f64);
         Says {
             at: pos2(x, bar.rect.top()),
             up: 0.0,
@@ -932,8 +939,7 @@ impl Graph<'_> {
         };
         let mut kept = Vec::new();
         for (c, span) in Self::own_spans(facts) {
-            let d = shape.moved(c);
-            let keep = stretch.start.saturating_sub(d)..stretch.end.saturating_sub(d);
+            let keep = shape.back(c, stretch.start)..shape.back(c, stretch.end);
             let keep = held_keep(keep, span.clone());
             kept.push((c, shape.keep(c), keep.clone()));
             shape.set_keep(c, keep);
@@ -979,7 +985,7 @@ impl Graph<'_> {
 
     /// The further move that lands an edge of group `group`'s rows, aligned at `to`, on an edge of
     /// another of the rows `channels` shown, within `px` points across `view`: the web's
-    /// `#snapGroup`. Each row's edges as drawn, its group's alignment taken off the group's own.
+    /// `#snapGroup`.
     fn snap_group(
         &self,
         held: &Held,
@@ -989,29 +995,27 @@ impl Graph<'_> {
         px: f64,
         view: &View,
     ) -> i64 {
-        let Some(shape) = self.shape.as_deref() else {
-            return 0;
-        };
-        let now = shape.align(group);
-        let (mut mine, mut others) = (Vec::new(), Vec::new());
-        for &c in channels {
-            let (rows, less) = match shape.group_of(c) == Some(group) {
-                true => (&mut mine, now),
-                false => (&mut others, 0),
-            };
-            rows.extend(self.drawn_edges(held, c, less));
-        }
+        let (mine, others) = self.edges_of(held, channels, group);
         let mine: Vec<&[i64]> = mine.iter().map(Vec::as_slice).collect();
         let others: Vec<&[i64]> = others.iter().map(Vec::as_slice).collect();
+        let now = self.shape.as_deref().map_or(0, |s| s.align(group));
         let window = Self::snap_window(view);
-        snap(&mine, &others, to, window, px * view.per).unwrap_or(0)
+        snap(
+            &mine,
+            &others,
+            to.saturating_sub(now),
+            window,
+            px * view.per,
+        )
+        .unwrap_or(0)
     }
 
     /// Group `head.group`'s grip, on its head band: a drag sideways moves every channel of the
     /// group in time, by the ticks the pointer has crossed, an edge of it landing on another row's
     /// edge shown within `SNAP` points, and on its let-go within `RELEASE_SNAP`, unless Alt is
-    /// held; beside the pointer it says the alignment. Held at the plot's edge, or past it, toward
-    /// where it went, it scrolls the window that way a plot's width a second, and the alignment
+    /// held; beside the pointer it says the alignment. A group that is held it stretches about that
+    /// place instead (`stretched`), and says by how much. Held at the plot's edge, or past it, toward
+    /// where it went, it scrolls the window that way a plot's width a second, and the group
     /// follows the tick under the pointer. With its focus, ← → move the group a point's worth of
     /// ticks, ten with Shift.
     fn head_grip(
@@ -1032,23 +1036,18 @@ impl Graph<'_> {
             ..
         } = *f.frame;
         let g = head.group;
-        let now = shape.align(g);
         let name = shape.groups().get(g).map_or("", |(name, _)| name.as_str());
         let mine = (f.channels.iter().copied()).filter(|&c| shape.group_of(c) == Some(g));
         let step = Self::coarsest(held, mine);
         let rect = self.head_grip_rect(layout, head);
-        let label = || grip_label(name, now, facts.timebase, step, true);
+        let label = || match shape.clock(g) {
+            Some(clock) => held_label(name, clock),
+            None => grip_label(name, shape.align(g), facts.timebase, step, true),
+        };
         let r = grip_widget(ui, rect, head_id(f.id, g), label);
-        let mut to = None;
+        let mut edit = None;
         if r.has_focus() {
-            for (key, shift) in KEYS.taken(ui.ctx(), keys::HEAD) {
-                let by = key_step(f.view.per, shift, Ratio::ONE);
-                let at = to.unwrap_or(now);
-                to = Some(match key {
-                    Key::ArrowLeft => at.saturating_sub(by),
-                    _ => at.saturating_add(by),
-                });
-            }
+            edit = self.head_keys(ui, g, f);
         }
         if r.drag_started_by(PointerButton::Primary)
             && let Some(o) = f.origin
@@ -1056,30 +1055,21 @@ impl Graph<'_> {
             memory.shape_drag = Some(ShapeDrag::Head {
                 group: g,
                 tick: f.view.tick(o.x),
-                align: now,
+                lie: shape.lie(g),
                 moved: false,
                 been: false,
             });
             memory.holding = true;
         }
         if r.dragged_by(PointerButton::Primary) {
-            to = self.head_drag(ui, (g, step), f, memory, made).or(to);
+            edit = self.head_drag(ui, (g, step), f, memory, made).or(edit);
         }
-        // Let go short of an edge: within the wider reach, it lands on it.
         let moved = matches!(memory.shape_drag,
             Some(ShapeDrag::Head { group, moved: true, .. }) if group == g);
-        if r.drag_stopped()
-            && moved
-            && !f.alt
-            && let Some(h) = held
-        {
-            let landed =
-                now.saturating_add(self.snap_group(h, f.channels, g, now, RELEASE_SNAP, f.view));
-            to = Some(landed);
+        if r.drag_stopped() && moved && !f.alt {
+            edit = self.head_let_go(g, f).or(edit);
         }
-        if let Some(to) = to.filter(|&t| t != now) {
-            made.edits.push(Edit::Align(g, to));
-        }
+        made.edits.extend(edit);
         let drawn = end_grip(ui, rect, &r, f.keyboard);
         match self.taking {
             Some(_) => made.controls.bands.push(drawn),
@@ -1087,8 +1077,37 @@ impl Graph<'_> {
         }
     }
 
-    /// Group `g`'s alignment as the pointer has its grip, whose words read by `step`, snapped unless
-    /// Alt is held and said beside the pointer; held at the plot's edge, it scrolls the window.
+    /// What the keys of group `g`'s grip, which has the focus, make of where it lies.
+    fn head_keys(&self, ui: &Ui, g: usize, f: &ShapeFrame<'_>) -> Option<Edit> {
+        let keys = KEYS.taken(ui.ctx(), keys::HEAD).into_iter();
+        let by = keys.fold(0i64, |by, (key, shift)| {
+            let step = key_step(f.view.per, shift, Ratio::ONE);
+            match key {
+                Key::ArrowLeft => by.saturating_sub(step),
+                _ => by.saturating_add(step),
+            }
+        });
+        let shape = self.shape.as_deref().filter(|_| by != 0)?;
+        if shape.clock(g).is_some() {
+            return Some(Edit::Stretch(g, self.stretched_by(g, by, f.view)?));
+        }
+        Some(Edit::Align(g, shape.align(g).saturating_add(by)))
+    }
+
+    /// Let go short of an edge: within the wider reach, group `g` lands on it.
+    fn head_let_go(&self, g: usize, f: &ShapeFrame<'_>) -> Option<Edit> {
+        let (held, shape) = (f.frame.held?, self.shape.as_deref()?);
+        if shape.clock(g).is_some() {
+            let landed = self.stretch_let_go(g, (held, f.channels), (f.view, RELEASE_SNAP));
+            return Some(Edit::Stretch(g, landed?));
+        }
+        let now = shape.align(g);
+        let by = self.snap_group(held, f.channels, g, now, RELEASE_SNAP, f.view);
+        (by != 0).then(|| Edit::Align(g, now.saturating_add(by)))
+    }
+
+    /// Where the pointer has group `g`'s grip, whose words read by `step`, snapped unless Alt is held and
+    /// said beside the pointer; held at the plot's edge, it scrolls the window.
     fn head_drag(
         &mut self,
         ui: &Ui,
@@ -1096,7 +1115,7 @@ impl Graph<'_> {
         f: &ShapeFrame<'_>,
         memory: &mut Memory,
         made: &mut Made,
-    ) -> Option<i64> {
+    ) -> Option<Edit> {
         let Frame {
             layout,
             facts,
@@ -1108,7 +1127,7 @@ impl Graph<'_> {
         let Some(ShapeDrag::Head {
             group,
             tick,
-            align,
+            lie,
             moved,
             been,
         }) = &mut memory.shape_drag
@@ -1119,6 +1138,13 @@ impl Graph<'_> {
             return None;
         }
         made.dragging = true;
+        let still = match self.taking {
+            Some(taking) if taking.pressed => !ui.input(|i| i.pointer.is_decidedly_dragging()),
+            _ => f.origin == Some(p) && !*moved,
+        };
+        if still {
+            return None;
+        }
         let plot = layout.plot;
         *been |= p.x > plot.left() + EDGE;
         let edge = match p.x {
@@ -1127,22 +1153,34 @@ impl Graph<'_> {
             x if x >= plot.right() - EDGE => 1.0,
             _ => 0.0,
         };
-        let free = (*align as f64 + f.view.tick(p.x) - *tick).round() as i64;
-        let landed = match (f.alt, held) {
-            (false, Some(h)) => {
-                free.saturating_add(self.snap_group(h, f.channels, g, free, SNAP, f.view))
-            }
-            _ => free,
+        let shape = self.shape.as_deref()?;
+        let (edit, words) = if shape.clock(g).is_some() {
+            let own = lie.tick(tick.round() as i64);
+            let to = f.view.tick(p.x).round() as i64;
+            let snaps = (held.filter(|_| !f.alt), f.channels);
+            let to = self.stretched((g, *lie), (own, to), snaps, (f.view, SNAP))?;
+            *moved |= to.clock.stretch != lie.stretch;
+            let words = to.words();
+            (Edit::Stretch(g, to), words)
+        } else {
+            let free = (lie.align as f64 + f.view.tick(p.x) - *tick).round() as i64;
+            let landed = match (f.alt, held) {
+                (false, Some(h)) => {
+                    free.saturating_add(self.snap_group(h, f.channels, g, free, SNAP, f.view))
+                }
+                _ => free,
+            };
+            *moved |= landed != lie.align;
+            let words = aligned_by(landed, facts.timebase, step, landed != free);
+            (Edit::Align(g, landed), words)
         };
-        *moved |= landed != *align;
-        let words = aligned_by(landed, facts.timebase, step, landed != free);
         made.controls.says = Some(Says::by_pointer(p, words));
         if edge != 0.0 {
             let dt = ui.input(|i| i.unstable_dt).min(EDGE_FRAME);
             self.pan(f.view, -edge * plot.width() * dt, extent, memory);
             ui.ctx().request_repaint();
         }
-        Some(landed)
+        Some(edit)
     }
 
     /// Each head band's group name, at the labels' size in ink right of the grips' column, over a

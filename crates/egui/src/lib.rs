@@ -48,6 +48,7 @@ mod strip;
 mod sync;
 #[cfg(feature = "decode")]
 pub mod track;
+pub mod two_clocks;
 mod viewer;
 
 #[cfg(test)]
@@ -77,7 +78,7 @@ pub use palette::Palette;
 pub use probe::{Flag, Reading};
 #[cfg(feature = "decode")]
 pub use state::Step;
-pub use state::{ShapeState, ViewState, Window, Y};
+pub use state::{Clock, ShapeState, ViewState, Window, Y};
 pub use strip::Strip;
 pub use viewer::{Viewer, ViewerOptions};
 

@@ -19,7 +19,7 @@ use escapement_tickwave_view::scale::{Marks, ValueRange, mark_places};
 use escapement_tickwave_view::shade::{self, Look};
 use escapement_tickwave_view::{AnalogColumns, ChannelKind, Cut, Drawn, Paint, Point, StripAnswer};
 
-use crate::layout::{KEY_GAP, Layout, Overlaid, Shifts, View, row_label, shown_name};
+use crate::layout::{KEY_GAP, Layout, Overlaid, Shift, Shifts, View, row_label, shown_name};
 use crate::notes::{CitedMarker, Drawing};
 use crate::palette::{PROVISIONAL_DASH, Palette};
 use crate::rows::Row;
@@ -291,7 +291,7 @@ pub(crate) struct TraceRow<'a> {
     pub channel: usize,
     pub rect: Rect,
     /// The channel's move since the answer held was read, which the row draws it moved by.
-    pub shift: i64,
+    pub shift: Shift,
     pub y: (f64, f64),
     /// What its scale labels over `y`: marks at their values, or under an overlaid row's own
     /// scale the range's ends; none where no round value falls inside.
@@ -1382,7 +1382,7 @@ fn stretches<'p>(
         .filter(|q| q.channels.is_empty() || q.channels.iter().any(|n| n == name))
         .map(|q| {
             let d = f.shifts.of_named(&q.channels, f.facts);
-            let at = |t: i64| column(t.saturating_add(d));
+            let at = |t: i64| column(d.on(t));
             (at(q.span.start), at(q.span.end), q.role.as_str())
         })
         .collect();
@@ -1551,8 +1551,7 @@ fn overlaid(ui: &Ui, f: &Frame, pens: &Pens, o: &Overlaid, px: f32) {
         .filter_map(|row| row.data.as_ref().map(|t| (row.shift, t)))
         .flat_map(|(d, t)| {
             let lost = t.lost(&f.view.shifted(d).window);
-            lost.into_iter()
-                .map(move |r| r.start.saturating_add(d)..r.end.saturating_add(d))
+            lost.into_iter().map(move |r| d.on(r.start)..d.on(r.end))
         })
         .collect();
     lost.sort_by_key(|r| r.start);
