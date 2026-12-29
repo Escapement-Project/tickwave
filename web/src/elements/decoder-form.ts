@@ -62,6 +62,7 @@ export const DECODER_FORM_CSS = `
 .decoder-dialog .default { font-size: 12px; line-height: 16px; }
 .decoder-dialog .rows-of { display: grid; gap: 4px; }
 .decoder-dialog .rows-of .typed { display: flex; gap: 6px; align-items: center; }
+.decoder-dialog .rows-of .typed > .quiet { white-space: nowrap; }
 .decoder-dialog .rows-of button { min-height: 26px; padding: 0 8px; }
 @media (pointer: coarse) {
   .decoder-dialog summary { padding-block: 10px; }
