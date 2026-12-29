@@ -210,7 +210,7 @@
   "crates/import/src/sigrok.rs Metadata::parse": 135,
   "crates/import/src/sigrok.rs Session::read_with": 128,
   "crates/import/src/vcd.rs Dump::read": 82,
-  "crates/present/src/decoding.rs Running::apply": 121,
+  "crates/present/src/decoding.rs Running::apply": 88,
   "crates/present/src/decoding.rs Running::wanted": 89,
   "crates/present/src/decoding/given.rs analysis": 98,
   "crates/present/src/decoding/persist.rs Feed::feed": 89,

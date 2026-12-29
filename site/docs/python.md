@@ -81,22 +81,27 @@ a single name there, so its digital half gets `_digital` after it: `VDD` and `VD
 
 Save the `.sal` first, as above: if anything fails inside the `with`, the capture is gone once it ends.
 
-A `.sal` you load later doesn't say which channels it has, so name the ones you want:
+If all you have is the `.sal`, convert that. Saleae's software has to read it, so give the `Manager`
+too:
 
 ```python
-from saleae.automation import DigitalInstrumentChannel
-
-channels = {
-    DigitalInstrumentChannel(2, 0): "SWCLK",
-    DigitalInstrumentChannel(2, 1): "SWDIO",
-}
-with manager.load_capture("/home/you/boot.sal") as capture:
-    rec = tickwave.saleae.record(capture, channels, "boot.tickwave")
+rec = tickwave.saleae.convert(manager, "boot.sal", "boot.tickwave")
 ```
 
-For a `.sal` from a Logic 8 or a Logic Pro, give a `LogicDeviceConfiguration` with those channels
-instead, and with the `digital_sample_rate` it was captured at. Their export doesn't say that rate, and
-without it the converter [works it out from the edges](converter.md#the-sample-rate).
+You get every channel in it, under the names they have in Logic 2. To see what's there before you wait
+for an export, `tickwave.saleae.channels("boot.sal")` lists them, without Saleae's software:
+
+```python
+{'analog_0': 'VDD', 'digital_3_0': 'digital_3_0', 'digital_3_1': 'digital_3_1'}
+```
+
+Nobody named the last two, so they're called what an export calls their files: port 3, channels 0 and
+1. Give `convert` the ones you want and what to call them, and you get only those:
+
+```python
+rec = tickwave.saleae.convert(manager, "boot.sal", "boot.tickwave",
+                              {"digital_3_0": "SWCLK", "digital_3_1": "SWDIO"})
+```
 
 An MSO's two digital ports start a little apart. Each channel has all that its port recorded, and
 [`unknown`](#where-nothing-was-recorded) covers the time before the later one began.

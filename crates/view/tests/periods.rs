@@ -48,8 +48,8 @@ fn on_axis(level: bool, ticks: &[i64], gap_ends: &[(i64, bool)]) -> SourceEdges 
 /// sets the level, and the period after it starts a run. `PeriodStats` is built only in the view
 /// core, so its fields are written over one period's.
 fn sorted_stats(level: bool, ticks: &[i64], gap_ends: &[(i64, bool)]) -> Option<PeriodStats> {
-    // Each period, and whether a gap came since the period before.
-    let mut periods: Vec<(i64, bool)> = Vec::new();
+    // Each period, whether a gap came since the period before, and where it starts.
+    let mut periods: Vec<(i64, bool, i64)> = Vec::new();
     let (mut high, mut rose, mut gapped) = (level, None, false);
     let mut ends = gap_ends.iter().peekable();
     for &t in ticks {
@@ -61,7 +61,7 @@ fn sorted_stats(level: bool, ticks: &[i64], gap_ends: &[(i64, bool)]) -> Option<
         }
         if !high {
             if let Some(r) = rose {
-                periods.push((t - r, gapped));
+                periods.push((t - r, gapped, r));
                 gapped = false;
             }
             rose = Some(t);
@@ -82,7 +82,7 @@ fn sorted_stats(level: bool, ticks: &[i64], gap_ends: &[(i64, bool)]) -> Option<
     let mut s = period_stats(&on_axis(false, &[0, 1, 2], &[])).expect("one period");
     (s.used, s.runs, s.source_span) = (0, 0, 0);
     let mut in_run = false;
-    for &(p, after_gap) in &periods {
+    for &(p, after_gap, _) in &periods {
         in_run &= !after_gap;
         if p as f64 >= lo && p as f64 <= hi {
             s.used += 1;
@@ -98,6 +98,8 @@ fn sorted_stats(level: bool, ticks: &[i64], gap_ends: &[(i64, bool)]) -> Option<
     s.count = count as u64;
     s.source_median = Some(sorted[(count - 1) >> 1]);
     (s.source_min, s.source_max) = (sorted[0], sorted[count - 1]);
+    let first = |long: i64| periods.iter().find(|p| p.0 == long).expect("it occurs").2;
+    (s.source_min_at, s.source_max_at) = (first(s.source_min), first(s.source_max));
     Some(s)
 }
 

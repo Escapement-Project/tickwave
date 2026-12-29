@@ -272,7 +272,8 @@ there from the start.
    channels come first.
 2. Choose one, and check that each input is on the right channel. The form starts on the channels
    with matching names. It draws a small trace of each, and its list says how many edges they have.
-3. If you have several of the same kind, give it a Name of its own, such as Debug console.
+3. If you have several of the same kind, give it a Name of its own at the top of the form, such as
+   Debug console.
 4. Press Put it on.
 
 [Getting started](getting-started.md#read-the-bus) has pictures of each step.
@@ -389,6 +390,9 @@ Each setting has its default under it. What they do is under More, with where th
 from. A change counts as soon as you make it, and for one you type, once you press Enter or leave the
 field. The capture is then decoded again. If the decoder can't take what you typed, the form says why.
 
+The Name at the top is what its row, its count at the foot and its lists call it. Type another at any
+time, or empty the field to go back to the decoder's own. The citations of its items stay as they are.
+
 Take it off, in the same form, takes the decoder away, with any that read it.
 
 Your changes last until you reload the page. To keep them, [save the recording or its
@@ -498,13 +502,18 @@ from your computer. Those stay in your browser, and nothing is uploaded.
   You can name its channels, move them and trim them in their rows before you save ([Converting in a
   browser](converter.md#converting-in-a-browser)).
 - **A zip** of any of these opens as the files would. The folders in it don't matter, but no two
-  files can have the same name. If it holds several recordings, you get a list to choose from.
-- **An address** has to be on a site that lets other sites read its files. GitHub Pages does.
+  files can have the same name. If it holds several recordings, you get a list of them to choose
+  from, each with its length and how many channels it has.
+- **An address** has to be on a site that lets other sites read its files. GitHub Pages does. The last
+  few you opened are under Opened before, which only your browser keeps. Clear the list there forgets
+  them.
 
-You can drop another file on the page at any time, or press the recording's name and Open another….
-To put a second capture on the same time axis as the one you have, choose Add a recording to this
-one… there, and line them up by hand. If you opened a recording without its sidecar, choose Open
-annotations from a file… there.
+To open another, press the recording's name and choose Open another…. The one you have stays until
+the next one opens. If it came from a list, you get the list again.
+
+To put a second capture on the same time axis as one from your computer, drop it on the view, or
+choose Add a recording to this one… at the name. Then line them up by hand. If you opened a recording
+without its sidecar, choose Open annotations from a file… there.
 
 ## Sending a recording to somebody
 
@@ -737,7 +746,7 @@ From an address:
 From your computer:
 
 - **"tickwave doesn't read Logic 2's own .sal files."** Export the raw data from Logic 2, in the
-  binary format, and open the folder it writes.
+  binary format, and open the folder it writes. The page shows where to click.
 - **"tickwave doesn't read DSView's own .dsl files."** Open it in DSView, choose File, then Export,
   and open the CSV or VCD file it writes.
 - **"There's nothing here to open or convert."** It isn't a kind of file tickwave reads. [Opening a
@@ -747,8 +756,12 @@ From your computer:
 - **"… is a tickwave recording cut off before its end, or still being written."** If it's still
   being written, wait, or open it in the [native
   viewer](native-viewer.md#a-recording-thats-still-being-written), which shows it as it grows. Otherwise
-  the program that wrote it stopped early, and [`tickwave
-  repair`](converter.md#repairing-a-recording) finishes it.
+  the program that wrote it stopped early. Press Repair a copy, and you download a finished recording
+  of what there is, such as `capture-repaired.tickwave`, which also opens. Yours stays as it is. The
+  command [`tickwave repair`](converter.md#repairing-a-recording) makes the same copy.
+- **"… It can't be repaired: …"** The page then says why. Often the file stops before the first of
+  its data was written, so there's nothing to save. If the recording was cut, moved or merged, make
+  it again from its captures.
 - **"… couldn't be unzipped"** Two files in the zip have the same name, or it has a password, or
   it's compressed in an unusual way. The page says which. Zip the files again.
 
@@ -761,6 +774,9 @@ When some of it is missing:
   how a table has to look.
 - **"Left out: …: a sidecar opens only with the recording it names"** You chose a sidecar with a
   capture. Open it with the recording it was made for.
+- **"In …-repaired.tickwave: left out what the bundled hand-written file holds: …"** The recording you
+  repaired had notes of yours saved in it, and the copy doesn't have them. The line lists them, so you
+  can write them again.
 - **"The sidecar has problems, so the recording shows without what breaks a rule:"** The list under
   it says what to mend. If it says the sidecar is for another recording, you have the wrong one of
   the two. If you're writing the sidecar yourself, its `recording_id` is the Content id, which the

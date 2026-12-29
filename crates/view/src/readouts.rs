@@ -581,6 +581,10 @@ pub struct PeriodStats {
     pub source_median: Option<i64>,
     pub source_min: i64,
     pub source_max: i64,
+    /// The rising edges that the first of the shortest periods starts at, and the first of the
+    /// longest.
+    pub source_min_at: i64,
+    pub source_max_at: i64,
     /// The running clock: the periods inside Tukey's fences. The fences keep a clock's jitter
     /// and quantisation, and drop pauses and stretched cycles that occur in fewer than a quarter
     /// of the periods. `used` periods, in `runs` runs of consecutive periods, summing to
@@ -808,8 +812,9 @@ pub struct PeriodCounter {
     rising: bool,
     last: Option<i64>,
     count: u64,
-    min: i64,
-    max: i64,
+    /// The first shortest period and the first longest, each with where it starts.
+    min: (i64, i64),
+    max: (i64, i64),
     /// The periods' sum, and how many runs between gaps they came in: a period since the last
     /// gap when `in_run`.
     sum: i64,
@@ -828,8 +833,8 @@ impl PeriodCounter {
             rising: !level,
             last: None,
             count: 0,
-            min: i64::MAX,
-            max: i64::MIN,
+            min: (i64::MAX, 0),
+            max: (i64::MIN, 0),
             sum: 0,
             runs: 0,
             in_run: false,
@@ -843,7 +848,7 @@ impl PeriodCounter {
     pub fn edge(&mut self, tick: i64) {
         if self.rising {
             if let Some(last) = self.last {
-                self.period(tick - last);
+                self.period(last, tick - last);
             }
             self.last = Some(tick);
         }
@@ -861,10 +866,15 @@ impl PeriodCounter {
         (*last, *rising, *in_run) = (None, !level, false);
     }
 
-    fn period(&mut self, p: i64) {
+    /// The next period, `p` long from `at`.
+    fn period(&mut self, at: i64, p: i64) {
         self.count += 1;
-        self.min = self.min.min(p);
-        self.max = self.max.max(p);
+        if p < self.min.0 {
+            self.min = (p, at);
+        }
+        if p > self.max.0 {
+            self.max = (p, at);
+        }
         self.sum += p;
         if !self.in_run {
             self.runs += 1;
@@ -930,13 +940,15 @@ impl PeriodCounter {
         if count == 0 {
             return None;
         }
-        let (min, max) = (self.min, self.max);
+        let ((min, min_at), (max, max_at)) = (self.min, self.max);
         let (Some(counts), Some(f)) = (&self.tally.counts, &self.fence) else {
             return Some(PeriodStats {
                 count,
                 source_median: None,
                 source_min: min,
                 source_max: max,
+                source_min_at: min_at,
+                source_max_at: max_at,
                 used: count,
                 runs: self.runs,
                 source_span: self.sum,
@@ -947,6 +959,8 @@ impl PeriodCounter {
             source_median: Some(counts.at((count - 1) / 2)),
             source_min: min,
             source_max: max,
+            source_min_at: min_at,
+            source_max_at: max_at,
             used: f.used,
             runs: f.runs,
             source_span: f.span,

@@ -847,12 +847,13 @@ impl Running {
     }
 
     /// Whether the analyses under recipe `to` differ from those under recipe `from`: one added or
-    /// left out, one bound otherwise, the tables in another order, as a move leaves them, or
-    /// settings that decode differently (`differs`).
+    /// left out, one bound otherwise or called otherwise, the tables in another order, as a move
+    /// leaves them, or settings that decode differently (`differs`).
     pub fn recipe_differs(&self, from: &Recipe, to: &Recipe) -> bool {
         // The same analyses, in the same order: ports in a table in whatever order.
         let same = |a: &Planned, b: &Planned| {
             (a.id == b.id && a.decoder == b.decoder && a.version == b.version)
+                && a.label == b.label
                 && a.inputs.len() == b.inputs.len()
                 && a.inputs.iter().all(|i| b.inputs.contains(i))
         };
@@ -904,6 +905,10 @@ impl Running {
             };
             if self.settings_in(k, now) != self.settings_in(k, to) {
                 changes.push(Change::Settings(k, self.settings_of(k, &a.settings)));
+            }
+            let was = now.analyses.iter().find(|b| b.id == a.id);
+            if was.is_some_and(|b| b.label != a.label) {
+                changes.push(Change::Name(k, a.label.clone()));
             }
         }
         // Each group of siblings in `to`'s order: a move each, made in turn, puts each in place.
@@ -1334,12 +1339,17 @@ impl Running {
     }
 
     /// Whether `change` changes nothing: settings, given with no port, that the analysis is bound
-    /// with already, each it takes as the table would give it. `apply` makes no such change, and
-    /// a host keeps what "Use the recording's settings" kept, as no change of the reader's.
+    /// with already, each it takes as the table would give it, or the name it has. `apply` makes no
+    /// such change, and a host keeps what "Use the recording's settings" kept, as no change of the
+    /// reader's.
     pub fn unchanged(&self, change: &Change) -> bool {
         let (k, settings) = match change {
             Change::Settings(k, s) => (*k, s),
             Change::Edit(k, ports, s) if ports.is_empty() => (*k, s),
+            Change::Name(k, label) => {
+                let table = self.place(&self.recipe, *k);
+                return table.is_some_and(|t| self.recipe.analyses[t].label == *label);
+            }
             _ => return false,
         };
         let Some(id) = self.lanes.get(k).map(|l| l.id) else {
@@ -2938,6 +2948,9 @@ pub enum Change {
     /// analysis it reads, or the wire analyses), with everything stacked on it: its table and
     /// theirs go together before or after the sibling's. Nothing decodes again.
     Move(usize, usize),
+    /// The analysis at this place called this, or by its decoder's name: what is typed read by
+    /// `named`. Nothing decodes again.
+    Name(usize, Option<String>),
 }
 
 /// Why a change of an analysis the decode doesn't hold is refused.
@@ -2951,10 +2964,18 @@ impl Change {
             | Self::Remove(k)
             | Self::Input(k, ..)
             | Self::Edit(k, ..)
-            | Self::Move(k, _) => Some(*k),
+            | Self::Move(k, _)
+            | Self::Name(k, _) => Some(*k),
             Self::Add(_) => None,
         }
     }
+}
+
+/// The label `typed` gives a decoder whose own name is `own`, without the spaces around it: none
+/// where nothing is left, or its own name. The cases are in testdata/view/decoder-name.json.
+pub fn named(typed: &str, own: &str) -> Option<String> {
+    let typed = typed.trim();
+    (!typed.is_empty() && typed != own).then(|| typed.to_owned())
 }
 
 /// `added` without each analysis that one in `now` stands for already: the same decoder, of the
@@ -3245,61 +3266,80 @@ impl Running {
                 Ok(()) => *refused = None,
                 Err(why) => *refused = Some(why.to_owned()),
             },
-            Change::Edit(k, inputs, settings) => {
-                let def = self.host.definition(self.lanes[k].id);
-                for (port, channel) in &inputs {
-                    let Some(decl) = def.ports.iter().find(|p| p.name == port.as_str()) else {
-                        *refused = Some(format!("{} has no port {port}", def.name));
-                        return None;
-                    };
-                    match channel {
-                        Some(c) if !self.channels.contains(c) => {
-                            *refused = Some(format!("the recording has no channel {c}"));
-                            return None;
-                        }
-                        None if !decl.optional => {
-                            *refused = Some(format!("{port} needs a channel"));
-                            return None;
-                        }
-                        _ => {}
-                    }
-                }
-                // Every port as the change leaves it, as lines go from one count to another together.
-                let id = self.host.name(self.lanes[k].id);
-                let was = recipe.analyses.iter().find(|a| a.id == id);
-                let wrong = def.wrong_lines(|p| {
-                    let moved = inputs.iter().rev().find(|(n, _)| p.name == n.as_str());
-                    match moved {
-                        Some((_, channel)) => channel.is_some(),
-                        None => was.is_some_and(|a| a.channel(&p.name).is_some()),
-                    }
-                });
-                if let Some(wrong) = wrong {
-                    *refused = Some(wrong.to_string());
-                    return None;
-                }
+            Change::Name(k, label) => {
                 *refused = None;
-                let tick = self.host.settings(self.lanes[k].id).tick();
-                let mut to = recipe.clone();
-                if let Some(a) = to.analyses.iter_mut().find(|a| a.id == id) {
-                    for (port, channel) in inputs {
-                        let at = a.inputs.iter().position(|(n, _)| *n == port);
-                        match (at, channel) {
-                            (Some(at), Some(c)) => a.inputs[at].1 = recipe::Input::Channel(c),
-                            (Some(at), None) => drop(a.inputs.remove(at)),
-                            (None, Some(c)) => a.inputs.push((port, recipe::Input::Channel(c))),
-                            (None, None) => {}
-                        }
-                    }
-                    // Only where the form gave them: a port alone keeps the settings as they are.
-                    if !settings.is_empty() {
-                        a.settings = not_default(def, settings, tick);
-                    }
-                }
-                return Some(to);
+                let at = self.place(recipe, k)?;
+                let a = &mut recipe.analyses[at];
+                a.label = label;
+                let own = registry.find(&a.decoder, a.version);
+                self.lanes[k].name = (a.label.clone())
+                    .or_else(|| Some(own?.label.clone()))
+                    .unwrap_or_else(|| a.decoder.clone());
+                self.recipe = recipe.clone();
             }
+            Change::Edit(k, inputs, settings) => match self.rewired(k, inputs, settings, recipe) {
+                Ok(to) => {
+                    *refused = None;
+                    return Some(to);
+                }
+                Err(why) => *refused = Some(why),
+            },
         }
         None
+    }
+
+    /// `recipe` with analysis `k`'s ports on `inputs` and with `settings`, for the host to bind
+    /// afresh, or why it can't be.
+    fn rewired(
+        &self,
+        k: usize,
+        inputs: Vec<(String, Option<String>)>,
+        settings: Vec<(String, Setting)>,
+        recipe: &Recipe,
+    ) -> Result<Recipe, String> {
+        let def = self.host.definition(self.lanes[k].id);
+        for (port, channel) in &inputs {
+            let decl = (def.ports.iter().find(|p| p.name == port.as_str()))
+                .ok_or_else(|| format!("{} has no port {port}", def.name))?;
+            match channel {
+                Some(c) if !self.channels.contains(c) => {
+                    return Err(format!("the recording has no channel {c}"));
+                }
+                None if !decl.optional => return Err(format!("{port} needs a channel")),
+                _ => {}
+            }
+        }
+        // Every port as the change leaves it, as lines go from one count to another together.
+        let id = self.host.name(self.lanes[k].id);
+        let was = recipe.analyses.iter().find(|a| a.id == id);
+        let wrong = def.wrong_lines(|p| {
+            let moved = inputs.iter().rev().find(|(n, _)| p.name == n.as_str());
+            match moved {
+                Some((_, channel)) => channel.is_some(),
+                None => was.is_some_and(|a| a.channel(&p.name).is_some()),
+            }
+        });
+        if let Some(wrong) = wrong {
+            return Err(wrong.to_string());
+        }
+        let tick = self.host.settings(self.lanes[k].id).tick();
+        let mut to = recipe.clone();
+        if let Some(a) = to.analyses.iter_mut().find(|a| a.id == id) {
+            for (port, channel) in inputs {
+                let at = a.inputs.iter().position(|(n, _)| *n == port);
+                match (at, channel) {
+                    (Some(at), Some(c)) => a.inputs[at].1 = recipe::Input::Channel(c),
+                    (Some(at), None) => drop(a.inputs.remove(at)),
+                    (None, Some(c)) => a.inputs.push((port, recipe::Input::Channel(c))),
+                    (None, None) => {}
+                }
+            }
+            // Only where the form gave them: a port alone keeps the settings as they are.
+            if !settings.is_empty() {
+                a.settings = not_default(def, settings, tick);
+            }
+        }
+        Ok(to)
     }
 
     /// Takes recipe `to` in place of `recipe`, the analyses as the reader has them, every table in
@@ -4007,6 +4047,54 @@ inputs = { transfers = { analysis = "wire" } }
         assert!(!r.rows_exact(&alone));
     }
 
+    /// What a decoder is called by what is typed, as testdata/view/decoder-name.json gives it.
+    #[test]
+    fn a_decoder_is_named_as_the_shared_table_says() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/view/decoder-name.json"
+        );
+        let table: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let tests = table["tests"].as_array().unwrap();
+        for row in tests.iter().flat_map(|t| t["rows"].as_array().unwrap()) {
+            assert_eq!(row["fn"], "named");
+            let args = ["typed", "own"].map(|a| row["args"][a].as_str().unwrap());
+            assert_eq!(named(args[0], args[1]).as_deref(), row["expect"].as_str());
+        }
+    }
+
+    /// Named anew, a decoder's lane is called that and its table says so, and its items stay as
+    /// they were decoded. A name taken away leaves it its decoder's own. Another recipe that only
+    /// names it otherwise is taken as that change.
+    #[test]
+    fn a_decoder_named_anew_decodes_nothing_again() {
+        let (mut r, mut recipe) = swd();
+        let registry = escapement_tickwave_decoders::recipe::registry();
+        while r.host.step().unwrap() | r.after_step() {}
+        let run = r.host.run_id(r.lanes[0].id);
+        let (table, items) = (recipe.clone(), r.items(0));
+        assert!(items > 0);
+        let mut refused = Some("a change before".to_owned());
+        let name = |s: &str| Change::Name(0, Some(s.into()));
+        assert_eq!(
+            r.apply(name("Port"), &mut recipe, &mut refused, &registry),
+            None
+        );
+        assert_eq!((&refused, r.lanes[0].name.as_str()), (&None, "Port"));
+        assert_eq!(recipe.analyses[0].label.as_deref(), Some("Port"));
+        assert!(r.unchanged(&name("Port")) && !r.unchanged(&name("Bus")));
+        let to = r.recipe_changes(&recipe, &table);
+        assert_eq!(to, Ok(Taking::Changes(vec![Change::Name(0, None)])));
+        assert_eq!(
+            r.take_recipe(&mut recipe, &table, &mut refused, &registry),
+            None
+        );
+        assert_eq!((&refused, r.lanes[0].name.as_str()), (&None, "SWD"));
+        assert_eq!(recipe, table);
+        assert_eq!((r.host.run_id(r.lanes[0].id), r.items(0)), (run, items));
+    }
+
     /// A reader's notation is of the values the decoder leaves to the view, in every word shown of an
     /// item. What the decoder writes in a notation of its own stays, and so does what an error says,
     /// a field of another item that it names too.
@@ -4111,6 +4199,7 @@ inputs = { transfers = { analysis = "wire" } }
             Change::Input(5, "SWCLK".into(), None),
             Change::Remove(5),
             Change::Move(5, 0),
+            Change::Name(5, Some("Port".into())),
         ] {
             let mut refused = None;
             let afresh = r.apply(change.clone(), &mut recipe, &mut refused, &registry);

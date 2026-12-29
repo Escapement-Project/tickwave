@@ -7,6 +7,7 @@ use anyhow::Result;
 use escapement_tickwave_format::header::{Header, SourceHeader};
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_import::drift;
+use escapement_tickwave_import::repair::Rewritten;
 use escapement_tickwave_view::ChannelInfo;
 use escapement_tickwave_view::readouts::{
     MINUS, NBSP, TIME_UNITS, Unit, finest_step, format_count, format_scaled, format_value,
@@ -435,16 +436,6 @@ pub fn describe_drift(h: &Header, d: &drift::Drift, origins: &[Origin]) -> Strin
     )
 }
 
-/// `names` as a line lists them: the first few, and how many more.
-pub fn listed(names: &[String]) -> String {
-    const SHOWN: usize = 8;
-    let shown = names[..names.len().min(SHOWN)].join(", ");
-    match names.len().saturating_sub(SHOWN) {
-        0 => shown,
-        more => format!("{shown} and {more} more"),
-    }
-}
-
 /// `names` as an error says what there is, for one asked for that isn't there: the first 40, and how
 /// many more.
 pub fn there_are(names: &[&str]) -> String {
@@ -456,34 +447,12 @@ pub fn there_are(names: &[&str]) -> String {
     }
 }
 
-/// What repair or a re-cut says of what it wrote again: each annotation line it left out, as it
-/// would not resolve, what it carried that this version doesn't know, by generator, the samples it
-/// left out of a derived channel's operand, as the other holds none beside them, and what the
-/// hand-written file of a cut-off recording's bundle held, which the copy doesn't.
-pub struct Rewritten {
-    pub left_out: Vec<String>,
-    pub carried: Vec<String>,
-    pub trimmed: Vec<String>,
-    pub hand_written: Vec<String>,
-}
-
-impl Rewritten {
-    pub fn report(&self) {
-        for why in &self.left_out {
-            warn!(target: TARGET, "left out an annotation that would not resolve: {why}");
-        }
-        for what in &self.carried {
-            info!(target: TARGET, "{what}");
-        }
-        for what in &self.trimmed {
-            warn!(target: TARGET, "{what}");
-        }
-        if !self.hand_written.is_empty() {
-            warn!(
-                target: TARGET,
-                "left out what the bundled hand-written file holds: {}",
-                listed(&self.hand_written)
-            );
+/// Says what a repair or a re-cut left out or carried of what it wrote again.
+pub fn report(of: &Rewritten) {
+    for (lost, line) in of.lines() {
+        match lost {
+            true => warn!(target: TARGET, "{line}"),
+            false => info!(target: TARGET, "{line}"),
         }
     }
 }

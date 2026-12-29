@@ -3,6 +3,7 @@
 
 import { TickwaveInset } from "./elements/inset.ts";
 import { TickwaveRef } from "./elements/ref.ts";
+import { SMALL, smallRecording } from "./elements/small-recording.ts";
 import { TickwaveView } from "./elements/view.ts";
 import { registerLoader } from "./registry.ts";
 import { tickwaveLoader } from "./wasm/client.ts";
@@ -21,6 +22,7 @@ export { TickwaveInset, TickwaveRef, TickwaveView };
 export type { ChannelGroup, ChannelShape, Summary } from "./elements/view.ts";
 
 registerLoader(tickwaveLoader);
+Object.assign(TickwaveView, { [SMALL]: smallRecording });
 
 for (const [name, element] of [
   ["tickwave-inset", TickwaveInset],

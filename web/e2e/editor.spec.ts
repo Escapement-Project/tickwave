@@ -308,8 +308,6 @@ test("the note on the card stays where its view changes while its decode is boun
   await expect(details(view).locator(".heading")).toHaveText(/^A name/);
   await show("first-wait");
   await expect(details(view).locator(".heading")).toHaveText("The target answers WAIT");
-  // The card has all it reads: the clock's jump would have the decode go in the middle of that.
-  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   const kept = await view.evaluateHandle((v) => ({ v, at: v.parentElement! }));
   await kept.evaluate(({ v }) => v.remove());
   await page.clock.fastForward(11_000);

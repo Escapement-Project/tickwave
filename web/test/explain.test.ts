@@ -11,6 +11,8 @@ function failure(a: Record<string, unknown>): Failure {
     case "unfinished":
     case "no-loader":
       return { case: a.case, name: a.name as string };
+    case "unrepairable":
+      return { case: "unrepairable", name: a.name as string, message: a.message as string };
     case "network":
       return { case: "network", name: a.name as string, host: a.host as string, crossOrigin: a.cross_origin as boolean };
     case "http":

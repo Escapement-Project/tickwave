@@ -7,7 +7,7 @@
 //! file, such as a pipe or `/dev/stdout`.
 
 use std::fs::{self, File, Metadata, TryLockError};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -331,6 +331,18 @@ impl Write for Staged {
 
     fn flush(&mut self) -> io::Result<()> {
         self.file().flush()
+    }
+}
+
+impl Read for Staged {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        self.file().read(into)
+    }
+}
+
+impl Seek for Staged {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.file().seek(to)
     }
 }
 

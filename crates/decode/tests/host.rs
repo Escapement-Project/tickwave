@@ -1324,6 +1324,35 @@ fn another_line_is_read_while_a_read_is_out() {
     assert!(h.next_read(|_| true).is_none(), "both are out");
 }
 
+/// The passes grow together, a line with many edges and one with few: each read is of the one that
+/// has come least far.
+#[test]
+fn the_pass_that_has_come_least_far_reads_next() {
+    let mut h = Host::default();
+    let mut add = |of: &'static str, line: Line| {
+        let source = Noted(line, Reads::default(), None);
+        let input = InputSpec::Wire {
+            source: Box::new(Few1(source)),
+            local: None,
+        };
+        h.add(name(of), Factory::edges::<Pulses>(), input, &[], all())
+            .unwrap()
+    };
+    let many = add("many", line(80, 3, 20, vec![]));
+    let few = add("few", line(16, 3, 100, vec![]));
+    let mut turns = vec![];
+    while let Some(mut read) = h.next_read(|_| true) {
+        let of = read.run().analysis;
+        let going = [many, few].into_iter().filter(|&a| h.finished(a).is_none());
+        let least = going.map(|a| h.consumed(a)).min();
+        assert_eq!(Some(h.consumed(of)), least, "{turns:?}");
+        turns.push(of);
+        read.read();
+        assert!(h.take(read).unwrap());
+    }
+    assert!(turns.windows(2).filter(|t| t[0] != t[1]).count() > 20);
+}
+
 /// What a read gave is dropped where the run it was for is gone, and its source reads on for the
 /// run that took its place.
 #[test]

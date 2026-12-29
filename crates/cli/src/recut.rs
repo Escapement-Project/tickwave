@@ -13,7 +13,7 @@ use tracing::info;
 use crate::TARGET;
 use crate::input::{READS_RECORDINGS, needs_recording};
 use crate::output::say_replaced;
-use crate::words::{Rewritten, say_details, size};
+use crate::words::{report, say_details, size};
 
 pub fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<()> {
     let len = fs::metadata(input)
@@ -35,13 +35,7 @@ pub fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<
         }
         Err(e) => return Err(e.into()),
     };
-    Rewritten {
-        left_out: recut.left_out,
-        carried: recut.carried,
-        trimmed: recut.trimmed,
-        hand_written: recut.hand_written,
-    }
-    .report();
+    report(&recut.rewritten);
     if recut.replaced {
         say_replaced(output);
     }

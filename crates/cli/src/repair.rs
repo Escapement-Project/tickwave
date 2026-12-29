@@ -12,7 +12,7 @@ use tracing::info;
 use crate::TARGET;
 use crate::input::{READS_RECORDINGS, needs_recording};
 use crate::output::say_replaced;
-use crate::words::{Rewritten, annotations, say_details, seconds};
+use crate::words::{annotations, report, say_details, seconds};
 
 pub fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
     let len = fs::metadata(file)
@@ -41,13 +41,7 @@ pub fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
         }
         info!(target: TARGET, "{}: {}", g.path.display(), annotations(g.lines));
     }
-    Rewritten {
-        left_out: repaired.left_out,
-        carried: repaired.carried,
-        trimmed: repaired.trimmed,
-        hand_written: repaired.hand_written,
-    }
-    .report();
+    report(&repaired.rewritten);
     if repaired.replaced {
         say_replaced(output);
     }

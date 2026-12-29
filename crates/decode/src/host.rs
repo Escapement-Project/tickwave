@@ -1227,9 +1227,10 @@ impl Host {
     /// step, and everything else may change. `may` is asked of every run that has input to read
     /// and whose last read is back. None where it allows none.
     pub fn next_read(&mut self, mut may: impl FnMut(RunId) -> bool) -> Option<WireRead> {
-        // The newest window chain's before older ones', and the last analysis's pass before the
-        // others'. A chain whose window has settled is done.
-        let (mut window, mut forward) = (None::<RunId>, None);
+        // The newest window chain's before older ones', and of the passes the one that has come
+        // least far, so that what needs all of them, such as a search, sees them grow together.
+        // A chain whose window has settled is done.
+        let (mut window, mut forward) = (None::<RunId>, None::<(Tick, RunId)>);
         for a in &self.analyses {
             for r in a.windows.iter().filter(|r| a.reads_on(r)) {
                 let here = self.chain_of(r.id).is_some_and(|c| c.source.is_some());
@@ -1239,10 +1240,13 @@ impl Host {
                 }
             }
             if a.reads_on(&a.run) && a.has_source() && may(a.run.id) {
-                forward = Some(a.run.id);
+                let at = a.run.consumed;
+                if forward.is_none_or(|(least, _)| at < least) {
+                    forward = Some((at, a.run.id));
+                }
             }
         }
-        let next = match (window, forward) {
+        let next = match (window, forward.map(|(_, run)| run)) {
             (Some(w), Some(_)) if self.window_streak < self.options.window_steps => {
                 self.window_streak += 1;
                 Some(w)

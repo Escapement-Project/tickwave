@@ -93,6 +93,13 @@ class Capture:
     def __init__(self, holds: dict[str, Path]):
         self.holds = holds
         self.asked: list[list[str]] = []
+        self.closed = False
+
+    def __enter__(self) -> "Capture":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.closed = True
 
     def export_raw_data_binary(
         self,
@@ -129,3 +136,16 @@ class Capture:
         if isinstance(channel, DigitalInstrumentChannel):
             return f"digital_{channel.port_index + 1}_{channel.index}"
         raise TypeError("Unsupported MSO channel type")
+
+
+class Manager:
+    """`captures` has what loading each `.sal` gives, by its whole path: the server's folder is
+    another than the script's."""
+
+    def __init__(self, captures: dict[str, Capture]):
+        self.captures = captures
+
+    def load_capture(self, filepath: str) -> Capture:
+        if filepath not in self.captures:
+            raise InvalidRequestError(f"{filepath} isn't there")
+        return self.captures[filepath]

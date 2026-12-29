@@ -1360,6 +1360,7 @@ export class TickwaveView extends TickwaveElement {
       if (!kept) this.#plot.focus = null;
       this.#under.setNote(note ? this.#noteShown(note) : null);
       this.#under.notesChanged();
+      this.#tools?.corner.noted();
     }
     this.#decoding.decodeFor(l);
     if (fresh || annotated) this.#plot.overlays = overlaysIn(l.annotations.declared.overlays, (name) => channelIndex(l.info, name));

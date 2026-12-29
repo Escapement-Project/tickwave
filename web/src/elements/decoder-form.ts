@@ -43,6 +43,8 @@ export const DECODER_FORM_CSS = `
 .decoder-dialog .either button[aria-pressed=true] { background: var(--ink, CanvasText); color: var(--page, Canvas); }
 .decoder-dialog .either button[aria-disabled=true] { opacity: .45; cursor: default; }
 /* A long name wraps before it takes a dropdown's room. */
+.decoder-dialog .naming { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; }
+.decoder-dialog .naming > label { font-weight: 600; }
 .decoder-dialog .wires { display: grid; grid-template-columns: fit-content(7em) minmax(0, 1fr) 132px; gap: 6px 10px; align-items: center; }
 .decoder-dialog .wires > label { font-weight: 600; overflow-wrap: anywhere; }
 .decoder-dialog .wires > canvas { width: 132px; height: 24px; background: var(--wash, transparent); }
@@ -125,7 +127,7 @@ export class DecoderForm {
   readonly #lines: Record<string, number> = {};
   /** The settings the reader had before they pressed "the recording's". */
   readonly #yours: Map<string, Record<string, unknown>>;
-  /** What it is to be called, while it is added. */
+  /** What is typed for its name and not taken yet. */
   #name: string | null = null;
   #refused: string | null = null;
   #refusedKey: string | null = null;
@@ -134,6 +136,8 @@ export class DecoderForm {
   #more = false;
   #drawn = "";
   #drawing = false;
+  /** While a button is held down. */
+  #still = false;
   readonly #pictures: Pictures;
   readonly #canvases = new Map<string, HTMLCanvasElement>();
 
@@ -182,9 +186,9 @@ export class DecoderForm {
   /** Whatever changed is in it, its focus and what is being typed kept. */
   draw(focus: string | null = null): void {
     const { analyses: a, aliases, progress } = this.#host.decoding();
-    if (!a || this.gone) return;
+    if (!a || this.gone || this.#still) return;
     const k = a.analyses.findIndex((x) => x.id === this.id);
-    const drawn = JSON.stringify([this.#info ?? this.#add!.id, a.channels, a.edges, aliases?.lines ?? [], this.#held, this.#lines, this.#refused, this.#refusedKey, [...this.#host.names()], this.#yours.has(this.id ?? ""), k < 0 ? null : this.#host.place(k)]);
+    const drawn = JSON.stringify([this.#info ?? this.#add!.id, a.channels, a.edges, aliases?.lines ?? [], this.#held, this.#lines, this.#name, this.#refused, this.#refusedKey, [...this.#host.names()], this.#yours.has(this.id ?? ""), k < 0 ? null : this.#host.place(k)]);
     if (drawn !== this.#drawn) {
       this.#drawn = drawn;
       const active = (this.el.getRootNode() as ShadowRoot | Document).activeElement as HTMLElement | null;
@@ -201,19 +205,36 @@ export class DecoderForm {
     this.follow();
   }
 
+  /** Stays as it is until the press on a button that has just begun is over: the press takes what
+   * was typed, and the form drawn with that would leave the button elsewhere, or another there. */
+  hold(): void {
+    this.#still = true;
+    const over = new AbortController();
+    const letGo = () => {
+      over.abort();
+      // After its click.
+      setTimeout(() => {
+        this.#still = false;
+        if (this.el.isConnected) this.draw();
+      });
+    };
+    for (const type of ["pointerup", "pointercancel"]) addEventListener(type, letGo, { capture: true, signal: over.signal });
+  }
+
   /** The small traces, of the window as it stands. */
   follow(): void {
     if (!this.el.isConnected) return;
     for (const [, canvas] of this.#canvases) this.#pictures.draw(canvas, canvas.dataset.channel ?? null, this.#host.window());
   }
 
-  /** The first of its controls. */
+  /** The first of its controls that it needs: a name it can do without. */
   get first(): HTMLElement | null {
-    return this.el.querySelector<HTMLElement>("[data-key]");
+    return this.el.querySelector<HTMLElement>("[data-key]:not(#form-name)");
   }
 
   /** What is typed and not taken is let go. */
   letGo(): void {
+    this.#name = null;
     for (const h of this.#held) for (const list of [h.inputs, h.given]) for (const key of Object.keys(list)) delete list[key];
   }
 
@@ -228,6 +249,7 @@ export class DecoderForm {
     const out: HTMLElement[] = [];
     let ready = true;
     const tables = this.#tables;
+    if (tables.length === 1) out.push(this.#naming(a, tables[0].table));
     const from = tables.map(({ table }) => moduleOf(table.decoder)).find((f) => f !== undefined);
     if (from !== undefined) out.push(el("p", "quiet line", `from ${from}`));
     if (info) {
@@ -259,7 +281,6 @@ export class DecoderForm {
         out.push(grid);
       }
     }
-    if (this.#add?.tables.length === 1) out.push(this.#naming());
     const more = this.#moreOf(info, aliases, tables.flatMap((x) => x.settings));
     if (more) out.push(more);
     const status = el("div", "status", this.#refused === null ? "" : `Not done: ${this.#refused}`);
@@ -415,21 +436,26 @@ export class DecoderForm {
     return cell;
   }
 
-  /** What it is to be called: `label` in its table. */
-  #naming(): HTMLElement {
-    const own = this.#host.decoding().analyses!.decoders.find((d) => d.name === this.#add!.tables[0].decoder)?.label ?? "";
-    const cell = el("div", "setting all");
+  /** What `table` is called: the name given for it, over its decoder's own. */
+  #naming(a: Analyses, table: Analysis): HTMLElement {
+    const own = a.decoders.find((d) => d.name === table.decoder && d.version === table.version)?.label ?? "";
+    const cell = el("div", "naming");
     const label = el("label", null, "Name");
     const field = el("input", null);
-    Object.assign(field, { type: "text", id: "form-name", spellcheck: false, autocomplete: "off", placeholder: own, value: this.#name ?? "" });
-    field.dataset.key = "form name";
+    Object.assign(field, { type: "text", id: "form-name", spellcheck: false, autocomplete: "off", placeholder: own, value: this.#name ?? this.#called ?? "" });
     label.htmlFor = field.id;
     field.addEventListener("input", () => (this.#name = field.value));
+    field.addEventListener("change", () => !this.#drawing && this.#take());
     field.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.isComposing) void this.#put();
+      if (e.key === "Enter" && !e.isComposing && this.#add) void this.#put();
     });
     cell.append(label, field);
     return cell;
+  }
+
+  /** The name the reader or the recording gave the decoder that is there. */
+  get #called(): string | null {
+    return this.#host.decoding().analyses?.tables.find((t) => t.id === this.id)?.label ?? null;
   }
 
   /** What the decoder is, where its result comes from, its citations, and what its settings do. */
@@ -483,11 +509,15 @@ export class DecoderForm {
   #take(focus = false): void {
     if (this.id === null) return;
     const [{ inputs, given }] = this.#held;
-    const asked = { inputs: { ...inputs }, given: { ...given } };
+    const asked = { inputs: { ...inputs }, given: { ...given }, name: this.#name };
     this.#making = this.#making.then(() => this.#make(asked, focus)).catch((e) => this.#host.fail(e));
   }
 
-  async #make(asked: Held, focus: boolean): Promise<void> {
+  async #make(asked: Held & { readonly name: string | null }, focus: boolean): Promise<void> {
+    if (asked.name !== null && this.#info) {
+      if (asked.name !== (this.#called ?? "")) await this.#host.change({ name: { analysis: this.id!, to: asked.name } });
+      if (this.#name === asked.name) this.#name = null;
+    }
     const info = this.#info;
     const a = this.#host.decoding().analyses;
     if (!info || !a) return;
@@ -530,10 +560,9 @@ export class DecoderForm {
   async #put(): Promise<void> {
     const add = this.#add!;
     if (this.el.querySelector(".puts .primary")?.getAttribute("aria-disabled") === "true") return;
-    const label = this.#name?.trim();
     const tables = add.tables.map((table, t) => ({
       ...table,
-      ...(label ? { label } : {}),
+      ...(this.#name === null ? {} : { label: this.#name }),
       inputs: this.#inputs(t, table.inputs),
       settings: { ...table.settings, ...this.#held[t].given },
     }));

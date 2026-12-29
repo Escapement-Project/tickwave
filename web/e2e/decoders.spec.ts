@@ -880,6 +880,8 @@ test("the keys: Tab goes from a row's grip to its chevron, then the decoder's na
   await expect(d).toBeFocused();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
+  await expect(d.getByRole("textbox", { name: "Name", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(d.getByRole("combobox", { name: "SPI: SCK" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(d).toBeHidden();
@@ -1096,6 +1098,8 @@ test("a decoder the page lacks is left out and named, and the others decode; on 
   await settled(view);
   expect((await decoders(view)).map(([id]) => id)).toEqual(["wire"]);
   await expect(view.locator(".notice")).toHaveText('decode "swo" does not bind: swo: no decoder itm of major version 3; this tickwave has no decoder of that name');
+  // In a window this low it stands over the form's own.
+  await page.locator("#problem").getByRole("button", { name: "Shut" }).click();
   await edit(view, "SWD", { "Turnaround cycles": "2" });
   const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText);
   await expect.poll(handed).toBe(sidecar.replace(wire, `${wire}settings = { turnaround = 2 }\n`));
@@ -1485,4 +1489,24 @@ test("an SPI bus changed to two data lines decodes as two again", async ({ page 
   await row(view, "SPI").click();
   await expect(form.getByRole("combobox", { name: "Data lines", exact: true })).toHaveValue("2");
   await expect(form.getByRole("combobox", { name: "SPI: MISO, IO1", exact: true })).toHaveValue("IO1");
+});
+
+test("a press on a button of the form does what it says, though it also takes a value typed", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const form = dialog(view);
+  /** `name` pressed with a setting just typed, and let go once the decode has it. */
+  const pressed = async (cycles: number, name: string) => {
+    await row(view, "SWD").click();
+    await form.getByRole("textbox", { name: "Turnaround cycles", exact: true }).fill(String(cycles));
+    const at = (await press(form, name).boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+    await expect.poll(() => settings(view)).toMatchObject({ turnaround: cycles });
+    await settled(view);
+    await page.mouse.up();
+  };
+  await pressed(2, "Shut");
+  await expect(form).toBeHidden();
+  await pressed(1, "Take it off");
+  await expect(row(view, "SWD")).toHaveCount(0);
 });

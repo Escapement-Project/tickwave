@@ -3,7 +3,7 @@
 // for byte, from the same capture and settings (../test/cli.ts).
 
 import { test, expect, type Download, type Locator, type Page } from "@playwright/test";
-import { about, another, entry, facts, factsSay, fromName, saveAlone, sendFile, storing } from "./corner.ts";
+import { about, another, entry, facts, factsSay, fromName, refused, saveAlone, sendFile, storing } from "./corner.ts";
 import { menuButton, menuItems, openTimes } from "./menus.ts";
 import { notesBeside } from "./lists.ts";
 import { addNote, channel, editNote, ends, label, noteButton, press, put, typeEnd } from "./note.ts";
@@ -203,11 +203,11 @@ test("a CSV file converts, and the line under its rows names a column whose time
   const saved = await save(page);
   expect(saved.equals(cli(["csv", scope])), "the saved recording is the CLI's").toBe(true);
 
-  const problem = page.locator("#problem");
+  const problem = page.locator("#refused");
   await page.locator("#files").setInputFiles(table("log.csv", "Time [s],D\n0,1\nend,0\n"));
-  await expect(problem).toHaveText('log.csv couldn\'t be read: row 3, column 1: "end" is no time, which is a number, such as 0.0015');
+  await expect(problem).toContainText('log.csv couldn\'t be read: row 3, column 1: "end" is no time, which is a number, such as 0.0015');
   await page.locator("#files").setInputFiles(table("clock.csv", "When,D\n2026-12-25 10:00,1\n"));
-  await expect(problem).toHaveText(/^clock\.csv couldn't be read: row 2, column 1: "2026-12-25 10:00" is no time/);
+  await expect(problem).toContainText(/clock\.csv couldn't be read: row 2, column 1: "2026-12-25 10:00" is no time/);
   await page.locator("#files").setInputFiles(table("uneven.csv", "Time [s],A\n0,1.5\n1,2.5\n5,1.5\n9,2.5\n"));
   await expect(problem).toContainText("uneven.csv has no channels tickwave can take.");
   await expect(problem).toContainText("A: its samples do not lie evenly in time");
@@ -223,17 +223,17 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
   const problem = page.locator("#problem");
 
   await page.locator("#files").setInputFiles(notes);
-  await expect(problem).toHaveText(/^There's nothing here to open or convert/);
+  await expect(refused(page)).toHaveText(/^There's nothing here to open or convert/);
   const sal = join(dir, "session.sal");
   writeFileSync(sal, "PK");
   await page.locator("#files").setInputFiles(sal);
-  await expect(problem).toHaveText(/^tickwave doesn't read Logic 2's own .sal files\..*Export Raw Data/);
+  await expect(refused(page)).toHaveText(/^tickwave doesn't read Logic 2's own .sal files\..*Export Raw Data/);
   const dsl = join(dir, "bench.dsl");
   writeFileSync(dsl, "PK");
   await page.locator("#files").setInputFiles(dsl);
-  await expect(problem).toHaveText(/^tickwave doesn't read DSView's own .dsl files\. In DSView, open bench\.dsl, choose File, then Export/);
+  await expect(refused(page)).toHaveText(/^tickwave doesn't read DSView's own .dsl files\. In DSView, open bench\.dsl, choose File, then Export/);
   await page.locator("#files").setInputFiles([join(DATA, "import/marker.sr"), join(DATA, "import/marker.vcd")]);
-  await expect(problem).toHaveText(/^Choose one capture at a time/);
+  await expect(refused(page)).toHaveText(/^Choose one capture at a time/);
   // A sidecar chosen with a capture: the capture converts, and its list says what it left out.
   const sidecar = join(dir, "marker.annotations.toml");
   writeFileSync(sidecar, "");
@@ -309,7 +309,8 @@ test("a sidecar chosen alone over a converted capture is refused in words, and t
   const moved = await move.inputValue();
   await noteAtA(page, "Kept");
   await page.locator("#files").setInputFiles({ name: "notes.annotations.toml", mimeType: "text/plain", buffer: Buffer.from('format = "tickwave-annotations/1"\n') });
-  await expect(page.locator("#problem")).toHaveText(SIDECAR_ALONE);
+  await expect(refused(page)).toHaveText(SIDECAR_ALONE);
+  await page.keyboard.press("Escape");
   expect(asked).toEqual([]);
   await expect(page.locator("#stage tickwave-view")).toBeVisible();
   await expect(page.locator("#notes li")).toHaveCount(1);
