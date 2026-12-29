@@ -1,14 +1,12 @@
 //! The asker's end: every viewer open asked at once.
 
-use std::fmt;
 use std::io;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Instant;
 
 use crate::answer::Reply;
-use crate::ends::{self, Connected};
-use crate::places::{Places, Way};
+use crate::ends::{self, CantLook, Connected, Places, Way};
 use crate::wire;
 
 /// The most viewers asked. A user's folder holds a socket for each viewer open, and one for each
@@ -30,32 +28,6 @@ pub struct Silent {
     pub pid: Option<u32>,
     /// Why, to follow "it".
     pub why: String,
-}
-
-/// This program may not look, so it can't say whether a viewer is open.
-#[derive(Debug)]
-pub struct CantLook {
-    /// What was refused.
-    pub what: String,
-    /// It was refused leave, as a sandbox refuses it, and didn't fail another way.
-    pub refused: bool,
-}
-
-impl fmt::Display for CantLook {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.what)
-    }
-}
-
-impl std::error::Error for CantLook {}
-
-impl CantLook {
-    pub(crate) fn new(doing: &str, error: &io::Error) -> Self {
-        Self {
-            what: format!("{doing}: {error}"),
-            refused: error.kind() == io::ErrorKind::PermissionDenied,
-        }
-    }
 }
 
 /// Asks every viewer this user has open what it shows.

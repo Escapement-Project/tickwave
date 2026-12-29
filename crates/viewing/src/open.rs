@@ -19,9 +19,8 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::ask::MOST;
-use crate::ends::{self, Connected, Knocker, Stream};
-use crate::listen::{CantListen, Listener};
-use crate::places::{Places, Way};
+use crate::ends::{self, CantListen, Connected, Knocker, Places, Stream, Way};
+use crate::listen::Listener;
 use crate::wire::{TAKEN_WITHIN, invalid, read_line, write_all};
 
 /// The format of a request and its answer.
