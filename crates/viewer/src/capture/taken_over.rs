@@ -1,0 +1,72 @@
+//! A capture that takes the place of the one shown and has its channels, but for some worked out from
+//! the others: it stands as that one does.
+
+use eframe::egui;
+
+use super::Capture;
+use super::rows::Rows;
+
+impl Capture {
+    /// Stands as `shown` does: its rows in the order `listed`, their heights and scales and which stay
+    /// at the top, the window and the cursors, what is open beside the plot, and the note being
+    /// written. A channel listed that `shown` hasn't shows.
+    pub(super) fn stand_as(&mut self, ctx: &egui::Context, shown: &mut Capture, listed: &[usize]) {
+        let place = |of: &str| self.channels.iter().position(|c| c.name == of);
+        let places: Vec<Option<usize>> = shown.channels.iter().map(|c| place(&c.name)).collect();
+        let now = |c: usize| places.get(c).copied().flatten();
+        // One that the reader hid stays hidden.
+        let hides = |c: &usize| !shown.rows.shows(*c);
+        let hidden: Vec<usize> = (shown.rows.order.iter().copied())
+            .filter(hides)
+            .filter_map(now)
+            .collect();
+        let shows = listed.iter().copied().filter(|c| !hidden.contains(c));
+        let shows: Vec<usize> = shows.collect();
+        let rest = (0..self.channels.len()).filter(|c| !listed.contains(c));
+        let order = listed.iter().copied().chain(rest).collect();
+        let mut rows = Rows::new(&self.channels, order, &shows, self.rows.scale);
+        for was in &shown.rows.traces {
+            let trace = (rows.traces.iter_mut()).find(|t| Some(t.channel) == now(was.channel));
+            if let Some(trace) = trace {
+                trace.y = was.y;
+            }
+        }
+        rows.kept = shown.rows.kept.iter().filter_map(|&c| now(c)).collect();
+        self.rows = rows;
+        for channel in shown.lengths.channels().filter_map(now) {
+            self.lengths.show(channel, true);
+        }
+        self.state = shown.state.clone();
+        let heights = [
+            &mut self.state.heights,
+            &mut self.state.overlay_heights,
+            &mut self.state.length_heights,
+        ];
+        for heights in heights {
+            let of = std::mem::take(heights).into_iter();
+            *heights = of.filter_map(|(c, h)| Some((now(c)?, h))).collect();
+        }
+        self.cursors = std::mem::take(&mut shown.cursors);
+        self.trail = std::mem::take(&mut shown.trail);
+        self.carry_view(shown);
+        self.carry_views(shown);
+        if let Some(note) = shown.navigating.navigation.selected_id() {
+            self.navigating.navigation.select_id(&note);
+        }
+        self.carry_note(ctx, shown);
+    }
+
+    /// Goes on with the note that `shown` was writing, or was about to, and what it asked of one.
+    fn carry_note(&mut self, ctx: &egui::Context, shown: &mut Capture) {
+        let was = &mut shown.annotating;
+        (self.annotating.writing, self.annotating.wants) = (was.writing.take(), was.wants.take());
+        if let Some(writing) = &mut self.annotating.writing {
+            writing.channels(&self.channels);
+        }
+        self.annotating.asking = was.asking.take();
+        let writes = self.annotating.writing.is_some() || self.annotating.wants.is_some();
+        if writes || self.annotating.sidecar.is_some() {
+            self.open_document(ctx);
+        }
+    }
+}

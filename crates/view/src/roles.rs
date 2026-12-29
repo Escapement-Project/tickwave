@@ -81,7 +81,7 @@ pub fn rgb(text: &str) -> Option<[u8; 3]> {
 
 /// Role `name`'s look among `roles`, the order the sidecar declares them in, each field from the
 /// first that gives it: `host`, then the declaration. A colour neither gives is the place's: the
-/// first role takes the trace's colour and the rest ink. A dash neither gives is solid, and a
+/// first role that declares none takes the trace's colour and the rest ink. A dash neither gives is solid, and a
 /// weight the declaration's. `night` picks a declared colour's night face. None for a role
 /// `roles` doesn't hold: a paint naming one draws as if it painted nothing.
 pub fn look<C>(roles: &[Role], name: &str, host: Host<C>, night: bool) -> Option<Look<C>> {
@@ -92,7 +92,7 @@ pub fn look<C>(roles: &[Role], name: &str, host: Host<C>, night: bool) -> Option
     let colour = match (host.colour, stored) {
         (Some(c), _) => LookColour::Host(c),
         (None, Some(c)) => LookColour::Stored(c),
-        (None, None) if at == 0 => LookColour::Trace,
+        (None, None) if roles[..at].iter().all(|r| r.colour.is_some()) => LookColour::Trace,
         (None, None) => LookColour::Ink,
     };
     let dash = match host.dash {

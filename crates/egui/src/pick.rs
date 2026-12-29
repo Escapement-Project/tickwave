@@ -101,6 +101,20 @@ pub struct Pick<'a> {
     /// What the list says under its choices, where there is something; and where it has none, in
     /// place of what it says then.
     pub(crate) says: Option<&'a str>,
+    /// The words of what stands under the list and can be pressed: what is typed finds these too, where
+    /// no choice matches.
+    pub(crate) under: &'a [&'a str],
+}
+
+/// What came of a filtered list in a frame.
+#[derive(Default)]
+pub(crate) struct Filtered {
+    /// The place among the choices of the one taken.
+    pub(crate) taken: Option<usize>,
+    /// The place of what Enter takes among those `Pick::under` it, and whether it was pressed.
+    pub(crate) under: Option<(usize, bool)>,
+    /// How tall the choices are together.
+    pub(crate) tall: f32,
 }
 
 impl<'a> Pick<'a> {
@@ -125,6 +139,7 @@ impl<'a> Pick<'a> {
             tall: (TALL, false),
             reach: 0.0,
             says: None,
+            under: &[],
         }
     }
 
@@ -153,6 +168,12 @@ impl<'a> Pick<'a> {
     fn matching(&self, typed: &str) -> Vec<(usize, Vec<u32>)> {
         let labels: Vec<&str> = self.choices.iter().map(|c| c.label).collect();
         rank(typed, &labels)
+    }
+
+    /// The best match for what is `typed` among those under the list, by its place.
+    fn beneath(&self, typed: &str) -> Option<usize> {
+        let ranked = (!typed.trim().is_empty()).then(|| rank(typed, self.under));
+        ranked?.first().map(|(k, _)| *k)
     }
 }
 
@@ -192,7 +213,7 @@ pub fn pick(ui: &mut Ui, palette: &Palette, p: &Pick<'_>) -> (Response, Option<u
         .width(WIDTH)
         .show(|ui| {
             // Named by the button that opened it, for assistive technology.
-            (taken, _) = filtered(ui, palette, p, opening, Some(button.id));
+            taken = filtered(ui, palette, p, opening, Some(button.id)).taken;
         });
     if taken.is_some() && !multi {
         Popup::close_id(ui.ctx(), id.with("popup"));
@@ -202,16 +223,15 @@ pub fn pick(ui: &mut Ui, palette: &Palette, p: &Pick<'_>) -> (Response, Option<u
 
 /// The field and the choices that match what is typed there, best first: what `pick` opens, and
 /// the list of what can have a row. Typed afresh, the field focused, where `opening`; named by `by`
-/// where given, else by its hint. The place among the choices of the one taken this frame, and how
-/// tall they are together.
+/// where given, else by its hint.
 pub(crate) fn filtered(
     ui: &mut Ui,
     palette: &Palette,
     p: &Pick<'_>,
     opening: bool,
     by: Option<Id>,
-) -> (Option<usize>, f32) {
-    let mut taken = None;
+) -> Filtered {
+    let mut took = Filtered::default();
     let mut t: Typed = ui.data_mut(|d| d.get_temp(p.id).unwrap_or_default());
     if opening {
         t = Typed::default();
@@ -249,9 +269,15 @@ pub(crate) fn filtered(
             t.lit = (t.lit + shown.len() - 1) % shown.len();
         }
     }
-    if field.lost_focus() && enter {
-        taken = shown.get(t.lit).map(|(c, _)| *c);
+    let entered = field.lost_focus() && enter;
+    if entered {
+        took.taken = shown.get(t.lit).map(|(c, _)| *c);
         field.request_focus();
+        // What the focus goes to as the list shuts would be pressed by it in this frame.
+        ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+    }
+    if shown.is_empty() {
+        took.under = p.beneath(&t.text).map(|k| (k, entered));
     }
     // The pointer lights only what is in sight.
     let brings = opening || field.changed() || down || up;
@@ -265,13 +291,19 @@ pub(crate) fn filtered(
             if whole {
                 ui.set_min_height(most);
             }
-            choices(ui, palette, p, &shown, (&mut t, brings))
+            let pressed = choices(ui, palette, p, &shown, (&mut t, brings));
+            let none = shown.is_empty() && took.under.is_none();
+            if let Some(says) = p.says.or(none.then_some("Nothing matches")) {
+                let words = RichText::new(says).color(palette.ink_2);
+                in_line(ui).show(ui, |ui| ui.add(Label::new(words).wrap()));
+            }
+            pressed
         });
-    taken = pressed.inner.or(taken);
-    let tall = under.min_rect().height();
-    ui.allocate_space(vec2(ui.available_width(), tall));
+    took.taken = pressed.inner.or(took.taken);
+    took.tall = under.min_rect().height();
+    ui.allocate_space(vec2(ui.available_width(), took.tall));
     ui.data_mut(|d| d.insert_temp(p.id, t));
-    (taken, tall)
+    took
 }
 
 /// Those of the choices that are `shown`, by their places and with what matched of each, the lit one
@@ -303,11 +335,6 @@ fn choices(
         if r.clicked() {
             pressed = Some(*c);
         }
-    }
-    let none = shown.is_empty().then_some("Nothing matches");
-    if let Some(says) = p.says.or(none) {
-        let words = RichText::new(says).color(palette.ink_2);
-        in_line(ui).show(ui, |ui| ui.add(Label::new(words).wrap()));
     }
     pressed
 }

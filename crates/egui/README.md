@@ -871,7 +871,7 @@ host's own look for a role, by its name: a `view::roles::Host` whose colour, wei
 win over the role's declaration, as a page's `--tickwave-role-<name>` properties do. A weight
 outside 0 to 4, or a dash outside the bounds a declaration's is held to, is left to the declaration,
 and `Dash::Solid` draws a dashed role solid. A role's colour that neither gives comes from its place
-among the declared roles: the first takes the trace's, the rest `ink`.
+among the declared roles: the first that declares none takes the trace's, the rest `ink`.
 
 `series` holds the host's colour for each series an overlaid trace may name, as a page's
 `--series-<name>` tokens do, over the trace's own colour. `dashes` holds the host's line patterns

@@ -85,7 +85,7 @@ pub(super) fn tick(app: &mut App, ctx: &Context, channels: &[&str]) {
 }
 
 /// Opens the menu of the row of the channel shown as `name`, where it has one.
-fn right_click(app: &mut App, ctx: &Context, name: &str) -> bool {
+pub(super) fn right_click(app: &mut App, ctx: &Context, name: &str) -> bool {
     let (row, grip) = (format!("Move {name}"), format!("Move {name},"));
     // One that a merge's recording works out has its name alone.
     let is = |n: &crate::testing::Node| {

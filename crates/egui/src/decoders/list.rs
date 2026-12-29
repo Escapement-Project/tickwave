@@ -237,16 +237,27 @@ impl List {
             self.lead(&offers);
         }
         let can = self.choices(&hidden, &offers);
-        let taken = self.pick(ui, p, decoders, &can);
         let cannot = match decoders {
             Decoders::None(why) => Some(*why),
             _ => None,
         };
+        let module = Entry::new(Mark::File, FROM_A_MODULE).off(cannot);
+        let module = self.modules.then_some(module);
+        let ways: Vec<Entry<'_>> = others.own.iter().copied().chain(module).collect();
+        let (taken, lit) = self.pick(ui, p, decoders, &can, &ways);
         let mut own = None;
-        if !others.own.is_empty() || self.modules {
+        if !ways.is_empty() {
             sheet::group(ui, p, |ui| {
-                own = (others.own.iter()).position(|entry| entry.show(ui, p));
-                self.module(ui, p, cannot);
+                for (k, way) in ways.into_iter().enumerate() {
+                    let found = lit.filter(|(l, _)| *l == k);
+                    let way = way.lit(found.is_some());
+                    let entered = found.is_some_and(|(_, entered)| entered);
+                    match k == others.own.len() {
+                        true => self.module(ui, p, way, entered),
+                        false if way.show(ui, p) || entered => own = Some(k),
+                        false => {}
+                    }
+                }
             });
         }
         if let Decoders::Some(stack) = decoders {
@@ -267,14 +278,15 @@ impl List {
     }
 
     /// The field and the choices that match it, and under them what came of a module. The place of
-    /// the choice taken.
+    /// the choice taken; and where none matches, that of the way that does, and whether Enter took it.
     fn pick(
         &mut self,
         ui: &mut Ui,
         p: &Palette,
         decoders: &Decoders<'_>,
         can: &[Can],
-    ) -> Option<usize> {
+        ways: &[Entry<'_>],
+    ) -> (Option<usize>, Option<(usize, bool)>) {
         let choices: Vec<Choice<'_>> = (can.iter())
             .map(|c| Choice {
                 hint: c.hint.as_deref(),
@@ -294,6 +306,10 @@ impl List {
         pick.such_as = Some("I2C, CAN, a hidden channel");
         pick.says = says.as_deref();
         pick.reach = REACH;
+        let (places, words): (Vec<usize>, Vec<&str>) = (ways.iter().enumerate())
+            .filter_map(|(k, way)| Some((k, way.takes()?)))
+            .unzip();
+        pick.under = &words;
         let said = (!self.loaded.is_empty()).then(|| {
             let words = RichText::new(&self.loaded).color(p.ink);
             Label::new(words).wrap()
@@ -314,26 +330,22 @@ impl List {
             false => (pick::TALL, waits),
         };
         let opening = std::mem::take(&mut self.opening);
-        let (taken, tall) = pick::filtered(ui, p, &pick, opening, None);
+        let took = pick::filtered(ui, p, &pick, opening, None);
         match said {
             Some(said) => _ = ui.add(said),
-            None => self.tall = tall,
+            None => self.tall = took.tall,
         }
-        taken
+        (took.taken, took.under.map(|(k, on)| (places[k], on)))
     }
 
     /// The entry that has the host load a module, which leaves the sheet open for what comes of it.
-    fn module(&mut self, ui: &mut Ui, p: &Palette, cannot: Option<&str>) {
-        if !self.modules {
-            return;
-        }
-        let entry = Entry::new(Mark::File, FROM_A_MODULE).off(cannot);
+    fn module(&mut self, ui: &mut Ui, p: &Palette, entry: Entry<'_>, entered: bool) {
         // It would lie over what came of the module, with the pointer still here.
         let tip = "A WASM module of decoders, for this window until it closes";
         let entry = entry.says(self.loaded.is_empty().then_some(tip));
         let own = UiBuilder::new().closable();
         let pressed = ui.scope_builder(own, |ui| entry.show(ui, p)).inner;
-        self.module_asked |= pressed;
+        self.module_asked |= pressed || entered;
     }
 }
 
