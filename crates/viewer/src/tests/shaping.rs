@@ -353,7 +353,10 @@ fn the_list_follows_the_view() {
     let capture = app.tab.capture.as_ref().unwrap();
     let said = capture.stage.shaping().unwrap().says();
     let said = said.iter().find(|s| s.channel == digital).unwrap();
-    assert_eq!(said.words.replace('\u{a0}', " "), format!("↔ +{shown}"));
+    assert_eq!(
+        said.words,
+        escapement_tickwave_present::taking::moved_said(moved, tb)
+    );
 
     let order = |app: &mut App| {
         let seen = quiet(app, &ctx);

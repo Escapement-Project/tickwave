@@ -26,10 +26,13 @@ pub fn kept_said(taken: usize, of: usize) -> String {
     format!("{taken} of {of} kept")
 }
 
-/// How far a channel is moved, `ticks` later, at its row.
+/// How far a channel is moved, `ticks` later, at its row: four figures, which it has room for. Its
+/// sheet has the move to the tick.
 pub fn moved_said(ticks: i64, timebase: Ratio) -> String {
     let sign = if ticks < 0 { '\u{2212}' } else { '+' };
-    let far = time_of(ticks.saturating_abs(), timebase).replace(' ', "\u{a0}");
+    let far = ticks.saturating_abs();
+    let step = Ratio::new(far.unsigned_abs().max(1000), 1000).expect("neither is 0");
+    let far = format_interval(far, timebase, step);
     format!("\u{2194} {sign}{far}")
 }
 
@@ -88,7 +91,7 @@ mod tests {
                 wrong.push(format!("{a}: {said:?}"));
             }
         }
-        assert_eq!(read, 12, "the table's words");
+        assert_eq!(read, 14, "the table's words");
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }
