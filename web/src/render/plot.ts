@@ -36,9 +36,10 @@ import {
   type Grid,
 } from "./columns.ts";
 import { boxAt, DASH, drawTracks, LANE_PX, PALE, sameKey, stacked, trackGutter, trackHeight, NOTHING_DECODED, type Box, type Decoded, type DecodedPaint, type Picked, type TrackPlace, type TrackRow } from "./decoded.ts";
-import { reducedMotion } from "../face.ts";
+import { onPaper, reducedMotion } from "../face.ts";
 import { LONGEST_SIDE, canvasRatio, clear, onColours, tallestCanvas } from "./canvas.ts";
 import { fitName } from "./fit.ts";
+import { drawHeld, inOneSheet } from "./strips.ts";
 import { grown, GROWS_TO } from "./heights.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { inOneLane, layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
@@ -280,7 +281,7 @@ export interface TrackSource {
 
 export class Plot {
   readonly canvas: HTMLCanvasElement;
-  readonly #ctx: CanvasRenderingContext2D;
+  #ctx: CanvasRenderingContext2D;
   readonly config: PlotConfig;
   readonly #host: PlotHost;
   #info: RecordingInfo | null = null;
@@ -339,6 +340,11 @@ export class Plot {
   #ease: { from: { start: number; end: number }; to: { start: number; end: number }; t0: number; ms: number } | null = null;
   /** How long the last three draws took, in milliseconds, the last first. */
   #drawn = [0, 0, 0];
+  /** The rows as last drawn, while only what lies under or over them changes (`mark`); null until a frame
+   * of those needs them. */
+  #still: HTMLCanvasElement | null = null;
+  /** What the rows show may have changed since they were drawn. */
+  #stale = true;
   cursors: { readonly a: number | null; readonly b: number | null } = { a: null, b: null };
   /** The view stands flags of its own over the axis, so the cursors' rules start at its top, and only
    * a picture has flags drawn. */
@@ -1280,11 +1286,21 @@ export class Plot {
   }
 
   invalidate(): void {
-    if (this.#frame) return;
+    this.#stale = true;
     // The first change before a frame sends its reads now, not at the frame; the frame's draw asks
     // again for where the view has gone since.
-    this.#need();
-    this.#frame = requestAnimationFrame(() => {
+    if (!this.#frame) this.#need();
+    this.#ask();
+  }
+
+  /** Draws again for what lies under or over the rows alone: a cursor, the row or the note under the
+   * pointer, a reading. The rows stay as they are drawn, so what changes them calls `invalidate`. */
+  mark(): void {
+    this.#ask();
+  }
+
+  #ask(): void {
+    this.#frame ||= requestAnimationFrame(() => {
       // Before `#frame` clears, so the layout's own `invalidate` asks for no second frame.
       if (this.#held ? this.#ready() : this.#rangeless && this.layout?.rows.some((r) => r.track.channel.kind === "analog" && !r.range && this.wholeRange(r.track))) {
         this.#inFrame = true;
@@ -1295,7 +1311,7 @@ export class Plot {
         }
       }
       this.#frame = 0;
-      this.drawNow();
+      this.#drawFrame(!this.#stale);
     });
   }
 
@@ -1384,6 +1400,11 @@ export class Plot {
   }
 
   drawNow(): void {
+    this.#drawFrame(false);
+  }
+
+  /** With `still`, the rows as they were last drawn. */
+  #drawFrame(still: boolean): void {
     const l = this.layout;
     const p = this.palette;
     if (!l || !p || !this.info) return;
@@ -1393,14 +1414,16 @@ export class Plot {
       return;
     }
     const began = performance.now();
+    if (!still) this.#still = null;
+    this.#stale = false;
     this.#eased();
     this.#layout = this.#sliding();
     try {
-      this.#draw(this.#layout, p);
+      this.#draw(this.#layout, p, still);
     } finally {
       this.#layout = l;
     }
-    this.#drawn = [performance.now() - began, this.#drawn[0], this.#drawn[1]];
+    if (!still) this.#drawn = [performance.now() - began, this.#drawn[0], this.#drawn[1]];
 
     this.#host.onDraw();
     this.#watchStall();
@@ -1411,7 +1434,7 @@ export class Plot {
     }
   }
 
-  #draw(l: Layout, p: Palette): void {
+  #draw(l: Layout, p: Palette, still = false): void {
     const ctx = this.#ctx;
     const dpr = this.#dpr;
     // A picture gets its ground once it is drawn.
@@ -1456,43 +1479,10 @@ export class Plot {
     // Rows, each group's under its head.
     this.#drawHeads();
     if (this.list) this.#drawNames(this.list, l);
-    for (const r of l.rows) {
-      this.#drawRow(r, grid, revealX);
-      if (!this.pale.has(r.track.index)) continue;
-      // Thinned, whatever ground the canvas lies on.
-      ctx.globalCompositeOperation = "destination-out";
-      ctx.globalAlpha = 0.6;
-      ctx.fillStyle = p.ink;
-      ctx.fillRect(l.plotLeft, r.top, l.plotRight - l.plotLeft, r.height - 1);
-      ctx.globalAlpha = 1;
-      ctx.globalCompositeOperation = "source-over";
-    }
-    for (const line of l.lines) if (line.row.kind === "lengths") this.#drawLengths(line, line.row.of);
-    // Every box's ends go through this scale.
-    const [{ start }, per] = [this.view, this.perPx];
-    this.#boxes =
-      l.decoded.length > 0
-        ? drawTracks({
-            ctx,
-            palette: p,
-            rows: l.decoded,
-            answers: this.decoded.answers,
-            kept: this.decoded.kept,
-            errors: this.decoded.errors,
-            plotLeft: l.plotLeft,
-            plotRight: l.plotRight,
-            dpr,
-            view: this.view,
-            timebase: this.info!.timebase,
-            xAt: (t) => l.plotLeft + (t - start) / per,
-            measure: (text, font) => this.measure(text, font),
-            font: (px, weight, family) => this.#font(px, weight, family),
-            labelPx: this.config.labelPx,
-            openMark: this.config.openMark,
-            roleColour: (name) => this.lookOf(name)?.colour ?? null,
-            selected: this.#outlines ? this.selectedItem : null,
-          })
-        : [];
+    // A row drawn pale takes some of the ground with it, one with no list has its name in it, and paper takes
+    // them as shapes.
+    if (still && this.list && this.pale.size === 0 && !onPaper()) this.#drawStill(() => this.#drawRows(l, p, grid, revealX));
+    else this.#drawRows(l, p, grid, revealX);
     // What the reader is moving, faded under the page's colour as a trim's rest is.
     for (const line of this.list?.moving == null ? [] : l.lines) {
       if (line.of !== this.list!.moving) continue;
@@ -1507,6 +1497,70 @@ export class Plot {
     this.#drawLane(revealX);
     if (this.config.axis) this.#drawAxis();
     this.#drawMarks();
+  }
+
+  /** Draws the rows once with `rows` on a canvas of their own, and from there until they are drawn again. */
+  #drawStill(rows: () => void): void {
+    const ctx = this.#ctx;
+    const { width, height } = this.canvas;
+    if (!this.#still) {
+      this.#still = Object.assign(document.createElement("canvas"), { width, height });
+      this.#ctx = this.#still.getContext("2d")!;
+      this.#ctx.setTransform(this.#dpr, 0, 0, this.#dpr, 0, 0);
+      this.#ctx.textBaseline = "alphabetic";
+      try {
+        rows();
+      } finally {
+        this.#ctx = ctx;
+      }
+    }
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.#still, 0, 0);
+    ctx.restore();
+  }
+
+  /** Every row's traces, the lengths under them and the tracks. */
+  #drawRows(l: Layout, p: Palette, grid: Grid, revealX: number): void {
+    const ctx = this.#ctx;
+    inOneSheet(ctx, () => l.rows.forEach((r) => {
+      this.#drawRow(r, grid, revealX);
+      if (!this.pale.has(r.track.index)) return;
+      drawHeld(ctx);
+      // Thinned, whatever ground the canvas lies on.
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.globalAlpha = 0.6;
+      ctx.fillStyle = p.ink;
+      ctx.fillRect(l.plotLeft, r.top, l.plotRight - l.plotLeft, r.height - 1);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
+    }));
+    for (const line of l.lines) if (line.row.kind === "lengths") this.#drawLengths(line, line.row.of);
+    // Every box's ends go through this scale.
+    const [{ start }, per] = [this.view, this.perPx];
+    this.#boxes =
+      l.decoded.length > 0
+        ? drawTracks({
+            ctx,
+            palette: p,
+            rows: l.decoded,
+            answers: this.decoded.answers,
+            kept: this.decoded.kept,
+            errors: this.decoded.errors,
+            plotLeft: l.plotLeft,
+            plotRight: l.plotRight,
+            dpr: this.#dpr,
+            view: this.view,
+            timebase: this.info!.timebase,
+            xAt: (t) => l.plotLeft + (t - start) / per,
+            measure: (text, font) => this.measure(text, font),
+            font: (px, weight, family) => this.#font(px, weight, family),
+            labelPx: this.config.labelPx,
+            openMark: this.config.openMark,
+            roleColour: (name) => this.lookOf(name)?.colour ?? null,
+            selected: this.#outlines ? this.selectedItem : null,
+          })
+        : [];
   }
 
   #watchStall(): void {
@@ -1888,6 +1942,7 @@ export class Plot {
     // Faded under the page's colour: still there to trim back to.
     const l = this.layout!;
     const ctx = this.#ctx;
+    drawHeld(ctx);
     const x0 = Math.max(l.plotLeft, this.xAt(channelStart(track.channel)));
     const x1 = Math.min(l.plotRight, this.xAt(track.channel.end), revealX);
     ctx.save();

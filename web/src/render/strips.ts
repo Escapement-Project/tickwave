@@ -124,7 +124,7 @@ export class Bands {
         }
       }
     }
-    drawSheet(ctx, pixels, columns, this.#left, rows.flatMap(({ at }, row) => at.map(([y, h]) => [row, y, h] as const)));
+    drawSheet(ctx, { pixels, columns, left: this.#left, at: rows.flatMap(({ at }, row) => at.map(([y, h]) => [row, y, h] as const)) });
   }
 }
 
@@ -148,12 +148,57 @@ function depthsOf(y0: number, y1: number, line: number): { readonly box: number;
 
 let sheet: CanvasRenderingContext2D | null = null;
 
+/** Rows of pixels, `columns` a row, and where they go: each of `at` a row, and the device-pixel rows it
+ * is stretched over, from column `left` on. */
+interface Sheet {
+  readonly pixels: Uint32Array<ArrayBuffer>;
+  readonly columns: number;
+  readonly left: number;
+  readonly at: readonly (readonly [row: number, y: number, height: number])[];
+}
+
+/** What `drawSheet` was given for `ctx` and holds until `drawHeld`, within `inOneSheet`. */
+let held: { readonly ctx: CanvasRenderingContext2D; readonly sheets: Sheet[] } | null = null;
+
+/** Has the browser take in all that `draw` gives `drawSheet` for `ctx` as one image at its end, where it
+ * would take in one a row. What has to lie over some of it calls `drawHeld` first. */
+export function inOneSheet(ctx: CanvasRenderingContext2D, draw: () => void): void {
+  held = { ctx, sheets: [] };
+  try {
+    draw();
+    drawHeld(ctx);
+  } finally {
+    held = null;
+  }
+}
+
+/** Draws what `inOneSheet` holds back of `ctx` so far. */
+export function drawHeld(ctx: CanvasRenderingContext2D): void {
+  if (held?.ctx !== ctx || held.sheets.length === 0) return;
+  const sheets = held.sheets.splice(0);
+  const columns = Math.max(...sheets.map((s) => s.columns));
+  const rows = sheets.map((s) => s.pixels.length / s.columns);
+  const pixels = new Uint32Array(columns * rows.reduce((a, b) => a + b, 0));
+  let from = 0;
+  const all = sheets.map((s, k) => {
+    for (let row = 0; row < rows[k]; row++) pixels.set(s.pixels.subarray(row * s.columns, (row + 1) * s.columns), (from + row) * columns);
+    const first = from;
+    from += rows[k];
+    return { ...s, at: s.at.map(([row, y, height]) => [first + row, y, height] as const) };
+  });
+  put(ctx, pixels, columns, all);
+}
+
 /** `colour` ([red, green, blue, alpha], as `rgba` gives it) as an image's pixel, its alpha left 0. */
 export const inkOf = ([r, g, b]: readonly [number, number, number, number]): number => r | (g << 8) | (b << 16);
 
-/** Draws rows of an image of `pixels`, `columns` a row, from device-pixel column `left` on: each of
- * `at` a row, and the device-pixel rows it is stretched over. */
-export function drawSheet(ctx: CanvasRenderingContext2D, pixels: Uint32Array<ArrayBuffer>, columns: number, left: number, at: readonly (readonly [row: number, y: number, height: number])[]): void {
+export function drawSheet(ctx: CanvasRenderingContext2D, s: Sheet): void {
+  if (held?.ctx === ctx) held.sheets.push(s);
+  else put(ctx, s.pixels, s.columns, [s]);
+}
+
+/** Draws `sheets` from an image of `pixels`, `columns` a row. */
+function put(ctx: CanvasRenderingContext2D, pixels: Uint32Array<ArrayBuffer>, columns: number, sheets: readonly Omit<Sheet, "pixels">[]): void {
   const image = new ImageData(new Uint8ClampedArray(pixels.buffer), columns);
   sheet ??= document.createElement("canvas").getContext("2d")!;
   const { canvas } = sheet;
@@ -163,6 +208,6 @@ export function drawSheet(ctx: CanvasRenderingContext2D, pixels: Uint32Array<Arr
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = false;
-  for (const [row, y, height] of at) if (height > 0) ctx.drawImage(canvas, 0, row, columns, 1, left, y, columns, height);
+  for (const { columns, left, at } of sheets) for (const [row, y, height] of at) if (height > 0) ctx.drawImage(canvas, 0, row, columns, 1, left, y, columns, height);
   ctx.restore();
 }
