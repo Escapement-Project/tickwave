@@ -4,6 +4,7 @@
 // else moves with it. Nothing is resampled: every edge and sample keeps its tick, plus the offset.
 
 import type { Cycles, CyclesAsk } from "./readouts.ts";
+import type { Pulse, PulseAsk } from "./render/lengths.ts";
 import { cyclesIn, listedOnAxis, mapOf, placed, type Channel, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "./source.ts";
 
 export class ShapedSource implements Source {
@@ -82,6 +83,22 @@ export class ShapedSource implements Source {
   get pairs(): Source["pairs"] {
     const inner = this.#inner;
     return inner.pairs && ((ask) => inner.pairs!(ask));
+  }
+
+  get lengthDots(): Source["lengthDots"] {
+    const inner = this.#inner;
+    if (!inner.lengthDots) return undefined;
+    return async (channel, ask, signal) => {
+      const d = this.#offsets[channel];
+      const got = await inner.lengthDots!(channel, { ...ask, start: ask.start - d, end: ask.end - d }, signal);
+      return got && { ...got, start: got.start + d, end: got.end + d, labels: got.labels.map((l) => ({ ...l, from: l.from + d })) };
+    };
+  }
+
+  async pulseNear(channel: number, ask: PulseAsk): Promise<Pulse | null> {
+    const d = this.#offsets[channel];
+    const got = await this.#inner.pulseNear!(channel, { ...ask, start: ask.start - d, end: ask.end - d });
+    return got && { ...got, from: got.from + d, to: got.to + d };
   }
 
   /** The capture's over the same time. Only a channel whose info gives `statistics` is asked. */

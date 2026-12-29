@@ -23,6 +23,8 @@ export interface Stand {
   /** By the plot's channel or overlay. */
   readonly heights: readonly (readonly [number, number])[];
   readonly overlays: readonly (readonly [number, number])[];
+  /** The channels with a row of how long each pulse lasts, by name, and the heights the reader gave those. */
+  readonly lengths: readonly (readonly [string, number | null])[];
   readonly ranges: readonly (readonly [number, ValueRange])[];
   /** Whether the decoders run on the reader's settings, where the recording has some. */
   readonly mine: boolean;

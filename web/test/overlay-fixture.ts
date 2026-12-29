@@ -20,6 +20,7 @@ export const palette: Palette = {
   attention: "#000000",
   fault: "#000000",
   faultFill: "#000000",
+  attentionFill: "#000000",
   trace: TRACE,
   ink2: INK2,
   night: false,

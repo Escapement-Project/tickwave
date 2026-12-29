@@ -2,6 +2,7 @@
 // name, what stands after the name and whether it folds, and what a reader moves whole.
 
 import type { Analyses, AnalysisInfo } from "../decode/protocol.ts";
+import { LENGTHS_NAME } from "../render/lengths.ts";
 import type { ListRow, RowList } from "../render/listed.ts";
 import { rowsOf, topsOf, wiresOf, type OpenRows, type RowAnalysis, type Top, type ViewRow } from "../rows.ts";
 import type { RecordingInfo } from "../source.ts";
@@ -31,6 +32,8 @@ export interface Listing {
   readonly order: readonly string[] | null;
   /** The channels whose rows stay at the top, by name. */
   readonly kept: ReadonlySet<string>;
+  /** The digital channels with a row of how long each pulse lasts, under their own. */
+  readonly lengths: ReadonlySet<number>;
   /** The groups whose rows are put away, by name: their heads stay. */
   readonly shut: ReadonlySet<string>;
   /** The analyses open, by id. */
@@ -108,7 +111,10 @@ export function listOf(from: Listing): Listed {
     const own = rowsIn(top, open);
     const citing = "group" in top && top.group.includes(citedAt) && row >= 0;
     if (citing && cited!.all) own.push({ kind: "more", analyses: [], wires: [] });
-    return own.map((r) => listed(from, r, { of, top, own, reads: wires, citing: citing ? turn[citedAt] : -1, flat: open.cited !== null && citing }));
+    return own.flatMap((r) => {
+      const line = listed(from, r, { of, top, own, reads: wires, citing: citing ? turn[citedAt] : -1, flat: open.cited !== null && citing });
+      return "channel" in r && from.lengths.has(r.channel) ? [line, { ...line, row: { kind: "lengths", of: r.channel }, name: "", beside: LENGTHS_NAME }] : [line];
+    });
   });
   const wide = from.width >= BESIDE_AT;
   const heads = tops.flatMap((top, of) => {

@@ -2,7 +2,8 @@
 // gives its row a height.
 
 import { browserKey } from "../keys.ts";
-import type { Plot, Row } from "../render/plot.ts";
+import { LENGTHS_LIMITS } from "../render/lengths.ts";
+import type { Plot } from "../render/plot.ts";
 import type { KeptHead } from "./kept-head.ts";
 
 /** The heights a reader can give a row, in CSS pixels. */
@@ -23,6 +24,19 @@ export const ROW_HANDLES_CSS = `.row-handle { position: absolute; left: 0; heigh
 .row-handle:hover::after, .row-handle:focus-visible::after, .row-handle.dragging::after { opacity: 1; }
 `;
 
+/** A row a reader can give a height. */
+interface Sizable {
+  readonly top: number;
+  readonly height: number;
+  readonly name: string;
+  /** The place of what holds it among the rows, where the view lists them. */
+  readonly of: number | undefined;
+  readonly limits: readonly [number, number];
+  /** Where the height it was given is kept: an overlaid row's is the overlay's, whichever of its channels
+   * the view shows. */
+  readonly kept: readonly [Map<number, number>, number];
+}
+
 export interface RowHandlesHost {
   readonly plot: Plot;
   readonly plotBox: HTMLElement;
@@ -42,7 +56,27 @@ export class RowHandles {
 
   /** The row whose handle `on` is, or -1. */
   rowOf(on: EventTarget | null): number {
-    return this.#els.indexOf(on as HTMLElement);
+    const at = this.#els.indexOf(on as HTMLElement);
+    return at < (this.#host.plot.layout?.rows.length ?? 0) ? at : -1;
+  }
+
+  /** The plot's rows, then those of pulse lengths. Each kind has limits, and an overlaid row no less than
+   * its names column needs. */
+  #sizable(): Sizable[] {
+    const { plot } = this.#host;
+    const l = plot.layout;
+    const rows = (l?.rows ?? []).map((r, i): Sizable => {
+      const [least, most] = LIMITS[r.track.channel.kind];
+      const kept = r.overlay ? ([plot.overlayHeights, r.overlay.index] as const) : ([plot.heights, r.track.index] as const);
+      return { top: r.top, height: r.height, name: plot.rowName(r), of: r.line?.of, limits: [Math.max(least, plot.rowLeast(i) ?? 0), most], kept };
+    });
+    const band = plot.list?.band ?? 0;
+    const lengths = (l?.lines ?? []).flatMap(({ row, top, height, of }): Sizable[] => {
+      if (row.kind !== "lengths") return [];
+      const name = `the pulse lengths of ${plot.shownName(plot.info!.channels[row.of])}`;
+      return [{ top: top + band, height: height - band, name, of, limits: LENGTHS_LIMITS, kept: [plot.lengthHeights, row.of] }];
+    });
+    return [...rows, ...lengths];
   }
 
   /** Puts one on each row, where the plot laid them out. */
@@ -50,19 +84,20 @@ export class RowHandles {
     const { plot, plotBox, head } = this.#host;
     const l = plot.layout;
     if (!l) return;
-    while (this.#els.length > l.rows.length) this.#els.pop()!.remove();
-    while (this.#els.length < l.rows.length) {
+    const all = this.#sizable();
+    while (this.#els.length > all.length) this.#els.pop()!.remove();
+    while (this.#els.length < all.length) {
       this.#els.push(this.#handle(this.#els.length));
     }
-    l.rows.forEach((r, i) => {
+    all.forEach((r, i) => {
       const h = this.#els[i];
-      const into = r.line && head.holds(r.line.of) ? head.rows : plotBox;
+      const into = r.of !== undefined && head.holds(r.of) ? head.rows : plotBox;
       if (h.parentNode !== into) into.append(h);
-      const [min, max] = this.#limits(i);
+      const [min, max] = r.limits;
       h.style.top = `${r.top + r.height}px`;
       h.classList.toggle("last", r.top + r.height > l.height - 2);
       h.style.width = `${Math.max(LEAST_PX, l.plotLeft)}px`;
-      h.setAttribute("aria-label", `Height of ${plot.rowName(r)}`);
+      h.setAttribute("aria-label", `Height of ${r.name}`);
       h.setAttribute("aria-valuenow", String(Math.round(r.height)));
       h.setAttribute("aria-valuemin", String(min));
       h.setAttribute("aria-valuemax", String(max));
@@ -82,7 +117,7 @@ export class RowHandles {
     // The plot's own handlers pan, measure and place cursors: none of that while on a handle.
     h.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
-      const r = this.#host.plot.layout?.rows[row];
+      const r = this.#sizable()[row];
       if (e.button !== 0 || !r) return;
       drag = { id: e.pointerId, y: e.clientY, height: r.height };
       h.setPointerCapture(e.pointerId);
@@ -106,9 +141,9 @@ export class RowHandles {
       this.#setHeight(row, null);
     });
     h.addEventListener("keydown", (e) => {
-      const r = this.#host.plot.layout?.rows[row];
+      const r = this.#sizable()[row];
       if (!r || browserKey(e)) return;
-      const [min, max] = this.#limits(row);
+      const [min, max] = r.limits;
       const step = STEP[e.shiftKey ? 1 : 0];
       let to: number | null;
       if (e.key === "ArrowUp") to = r.height - step;
@@ -124,35 +159,23 @@ export class RowHandles {
     return h;
   }
 
-  /** Row `row`'s least and greatest height: its kind's, and no less than an overlaid row's names
-   * column needs. */
-  #limits(row: number): readonly [number, number] {
-    const r = this.#host.plot.layout?.rows[row];
-    const [min, max] = LIMITS[r?.track.channel.kind ?? "analog"];
-    return [Math.max(min, this.#host.plot.rowLeast(row) ?? 0), max];
-  }
-
-  /** Gives row `row` a height, within its limits, or its default for null. An overlaid row's is the
-   * overlay's, whichever of its channels the view shows. */
+  /** Gives row `row` a height, within its limits, or its default for null. */
   #setHeight(row: number, height: number | null): void {
-    const r = this.#host.plot.layout?.rows[row];
+    const r = this.#sizable()[row];
     if (!r) return;
-    const [min, max] = this.#limits(row);
-    const kept = (of: Row) => (of.overlay ? ([this.#host.plot.overlayHeights, of.overlay.index] as const) : ([this.#host.plot.heights, of.track.index] as const));
-    const [heights, key] = kept(r);
-    const over = this.#host.plot.layout!.rows.slice(0, row);
+    const [min, max] = r.limits;
+    const [heights, key] = r.kept;
+    const over = this.#sizable().map((o, i) => [o, i] as const).filter(([o]) => o.top < r.top);
     if (height === null) heights.delete(key);
     else heights.set(key, Math.round(Math.max(min, Math.min(max, height))));
     this.#host.layout();
     if (height === null) return;
     // Rows that share the plot's spare height share it anew. Those over this one are held as they
     // were, so that its edge follows the pointer.
-    const moved = over.filter((o, i) => Math.abs(this.#host.plot.layout!.rows[i].height - o.height) > 0.01);
+    const now = this.#sizable();
+    const moved = over.filter(([o, i]) => Math.abs(now[i].height - o.height) > 0.01);
     if (moved.length === 0) return;
-    for (const o of moved) {
-      const [its, name] = kept(o);
-      its.set(name, o.height);
-    }
+    for (const [{ kept: [its, name], height }] of moved) its.set(name, height);
     this.#host.layout();
   }
 }

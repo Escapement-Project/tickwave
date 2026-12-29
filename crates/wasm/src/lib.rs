@@ -2,6 +2,7 @@
 //! asks for a span of a channel at a time (`reads`), or for the annotations the file bundles; where
 //! a call lacks bytes, it says which, and JavaScript fetches those, hands them in and asks again.
 
+mod lengths;
 mod pairs;
 mod reads;
 mod swings;

@@ -955,7 +955,7 @@ give it.
   `row-reading`), `rows-below` (what says that rows are left under what's in sight), `shelf` and in
   it `details`, the card of what's selected, and `notice`.
 - **A view with `shaping`**: `strip` (the whole recording, over the time axis), `row-grip`,
-  `row-handle`, `add-row` (the button under the rows), `keys-dialog` (the list of the keys), and its
+  `row-handle`, `row-out` (the × of a row of pulse lengths), `add-row` (the button under the rows), `keys-dialog` (the list of the keys), and its
   foot and shelf: `foot`, each `foot-button` in it, `shelf`, in it `list`, with
   `list-kinds`, `list-find` and `list-rows`, and `details`, the card of what's selected (the one
   kept beside it is a `details` too, and also `kept`); and what's measured: `measure`, what each
@@ -1403,6 +1403,14 @@ digital row up to 84 px and an analog one up to 320. They share it as they are w
 shut, so opening one moves none of the rows over it, and rows that need more than the height scroll.
 A row whose height the reader has set stays as it is, and as they set it, so do the rows over it. A
 click or a drag under the rows does what it does on them.
+
+A view with `shaping` can give a digital channel a second row, by a right click on its own or from its
+sheet: a dot for each pulse, where it begins across and how long it lasts up, as [`tickwave render
+--lengths`](../site/docs/render.md#how-long-the-pulses-last) draws it. High pulses are in the trace's
+colour, low ones in `--ink-2`, and those unlike the channel's others in `--attention-fill`. The label at a
+dot reads its pulse, and a press on it sets the cursors on the pulse's two ends. The row is 76 px high, or
+what its handle sets, and its `::part(row-out)` takes it away. The first dots wait until all of the channel
+has been read. A view of several recordings that aren't merged into one yet offers no such row.
 
 ### The strip
 

@@ -7,10 +7,13 @@ import type { Palette } from "../palette.ts";
 import { grown } from "./heights.ts";
 import { elide } from "./fit.ts";
 
+/** A row of a view: one of rows.ts's, or under the digital channel `of`, how long each of its pulses lasts. */
+export type ShownRow = ViewRow | { readonly kind: "lengths"; readonly of: number };
+
 /** A row of a view's list, with what its names column says. A channel is its place in the recording,
  * an overlaid row its first trace's. */
 export interface ListRow {
-  readonly row: ViewRow;
+  readonly row: ShownRow;
   /** The place, among what the reader moves as a whole, of what it belongs to. */
   readonly of: number;
   readonly name: string;
@@ -49,8 +52,9 @@ export interface ListLine extends ListRow {
 }
 
 /** What tells a row from every other of its list, whatever is open. */
-export function rowId(row: ViewRow): string {
+export function rowId(row: ShownRow): string {
   if (row.kind === "channel" || row.kind === "wire") return `c${row.channel}`;
+  if (row.kind === "lengths") return `l${row.of}`;
   if (row.kind === "bits") return `b${row.analysis}.${row.bits}`;
   if (row.kind === "more") return `m${row.analyses.join(".")}`;
   return `t${row.analysis}.${row.row}`;
@@ -65,7 +69,7 @@ export interface Sized {
 /** `list`'s rows from `top` on, each as high as `sized` says or, for those of the folded list,
  * with its share of `room`, and where the bands of its `heads` stand, each `head` high, by their
  * places. Only the first rows that end by `tallest`, one at least. */
-export function placed(list: RowList, top: number, room: number | null, tallest: number, sized: (row: ViewRow) => Sized, head: number): { readonly lines: ListLine[]; readonly heads: ReadonlyMap<number, number> } {
+export function placed(list: RowList, top: number, room: number | null, tallest: number, sized: (row: ShownRow) => Sized, head: number): { readonly lines: ListLine[]; readonly heads: ReadonlyMap<number, number> } {
   const folded = list.folded.map(sized);
   const taken = folded.reduce((sum, s) => sum + s.height + list.band, list.heads.size * head);
   const shared = grown(folded.map((s) => s.height), folded.map((s) => s.most), room === null ? 0 : Math.max(0, room - taken));
@@ -114,7 +118,8 @@ const GAP = 8;
 
 /** Where `line`'s name starts. */
 export function nameX(line: ListRow): number {
-  const channel = line.row.kind === "channel" || (line.row.kind === "wire" && line.depth === null);
+  const { kind } = line.row;
+  const channel = kind === "channel" || (line.depth === null && (kind === "wire" || kind === "lengths"));
   return (channel ? NAME_X : NAME_IN) + (line.depth ?? 0) * STEP;
 }
 
@@ -153,7 +158,8 @@ export interface DrawNames {
 
 /** How far right a row's name may go. */
 export function nameEnd(line: ListLine, list: RowList, width: number, scale: number): number {
-  return (list.band > 0 ? width - 10 : list.column - 8) - (line.row.kind === "channel" || line.row.kind === "wire" ? scale : 0);
+  const scaled = ["channel", "wire", "lengths"].includes(line.row.kind);
+  return (list.band > 0 ? width - 10 : list.column - 8) - (scaled ? scale : 0);
 }
 
 const SWATCH_PX = 14;

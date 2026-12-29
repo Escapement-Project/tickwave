@@ -3,9 +3,10 @@
 // overview blocks they place, fetched by range and decoded on demand, kept in an LRU. Runs in the
 // worker; the unit tests run it in Node.
 
-import type { Pairs, Recording as WasmRecording } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
+import type { Pairs, PulseLengths, Recording as WasmRecording } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
 import type { PairsAsk, PairsPast, PairsRead } from "../pairs.ts";
 import { DISTINCT_AT_MOST, formatValue, PIECE_EDGES, type Cycles, type CyclesAsk } from "../readouts.ts";
+import type { DotsAsk, DotsDrawn, Pulse, PulseAsk } from "../render/lengths.ts";
 import {
   aborted,
   axisTick,
@@ -38,6 +39,9 @@ import type { FileTail } from "./client.ts";
 import { handJson } from "./hand.ts";
 import { Budget, faulted, type Module, type Tenant, type WasmApi } from "./instances.ts";
 import { FIRST_READ } from "./protocol.ts";
+
+/** How long a request that goes over a channel may go on before the others have their turn. */
+const TURN_MS = 40;
 
 /** The length of the magic a recording starts with. */
 const MAGIC_LEN = 8;
@@ -610,6 +614,8 @@ export class Opened implements Tenant {
     // Freed at once: the glue would have the collector come round again for it.
     this.#awake?.rec.free();
     this.#awake = null;
+    // What they hold is the instance's.
+    this.#lengths.clear();
   }
 
   /** Drops the instance now that no element shows the recording, or once the requests reading it have
@@ -732,12 +738,7 @@ export class Opened implements Tenant {
         const cycles = rec.cycles(channel, start, end, closing, from === "fall", groupEdges, distinctAtMost);
         return cycles && ([cycles, rec] as const);
       }, signal);
-      /** `f`, in the instance that counts: what is counted goes with it, where another request's fault
-       * ends it. */
-      const counting = <T>(f: () => T) => (rec: WasmRecording): T => {
-        if (rec !== mine) throw fault(this.#name, "while it counted cycles");
-        return f();
-      };
+      const counting = <T>(f: () => T) => this.#only(mine, "while it counted cycles", f);
       const read = (g: number) => this.#ask(counting(() => mine.readCycles(cycles, g)), signal);
       const { groups } = cycles;
       do {
@@ -755,6 +756,84 @@ export class Opened implements Tenant {
       const stats = this.#in(counting(() => cycles.stats()));
       cycles.free();
       return stats;
+    });
+  }
+
+  /** `f`, in the instance `mine` alone: what it goes on with goes with that, where another request's fault
+   * ends it. */
+  #only<T>(mine: WasmRecording, doing: string, f: () => T): (rec: WasmRecording) => T {
+    return (rec) => {
+      if (rec !== mine) throw fault(this.#name, doing);
+      return f();
+    };
+  }
+
+  /** Digital channels' pulses by how long they last, by the channel: of `parts`, those before `next` are
+   * counted, in the instance `rec`. */
+  readonly #lengths = new Map<number, { readonly rec: WasmRecording; readonly of: PulseLengths; readonly parts: Float64Array; next: number }>();
+
+  /** Those of digital `channel` with all its parts counted, on from where a request that was given up left
+   * off. */
+  async #counted(channel: number, edges: number, signal?: AbortSignal) {
+    this.#digital(channel);
+    let l = this.#lengths.get(channel);
+    if (!l || l.rec !== this.#awake?.rec) {
+      l = await this.#ask((rec) => {
+        const parts = rec.parts(channel, 0, this.info.length, edges);
+        return parts && { rec, of: rec.pulseLengths(channel), parts, next: 0 };
+      }, signal);
+      this.#lengths.set(channel, l);
+    }
+    const { rec, of, parts, next } = l;
+    const mine = l;
+    await this.#inParts(channel, mine.rec, parts, next, (k) => {
+      // Another request may have counted it since.
+      if (mine.next > k) return true;
+      const counted = rec.countLengths(of, parts[k], parts[k + 1]);
+      if (counted) mine.next = k + 1;
+      return counted;
+    }, signal);
+    return mine;
+  }
+
+  /** Has `read` go over `parts` of digital `channel` from the one at `k`, in the instance `rec`. A part's
+   * bytes are asked for while the one before it is read, and other requests have their turn between. */
+  async #inParts(channel: number, rec: WasmRecording, parts: Float64Array, k: number, read: (k: number) => boolean | undefined, signal?: AbortSignal): Promise<void> {
+    const ask = (f: () => boolean | undefined) => this.#ask(this.#only(rec, "while it went over pulses", f), signal);
+    const here = (k: number) => ask(() => k + 1 >= parts.length || rec.here(channel, parts[k], parts[k + 1]));
+    let next = here(k);
+    let turn = performance.now();
+    for (; k + 1 < parts.length; k++) {
+      await next;
+      next = here(k + 1);
+      // Awaited with its own part; a throw before then would leave it unhandled.
+      next.catch(() => {});
+      await ask(() => read(k));
+      if (performance.now() - turn < TURN_MS) continue;
+      await new Promise((go) => setTimeout(go));
+      turn = performance.now();
+    }
+  }
+
+  /** The dots of digital `channel`'s pulses, in parts of `edges` edges or so; null where it has none. */
+  lengthDots(channel: number, { start, end, wide, tall, ratio, high, letters, widths }: DotsAsk, signal?: AbortSignal, edges = PIECE_EDGES): Promise<DotsDrawn | null> {
+    return this.#reading(async () => {
+      const { rec, of } = await this.#counted(channel, edges, signal);
+      const only = <T>(f: () => T) => this.#only(rec, "while it drew pulses", f);
+      const dots = this.#in(only(() => rec.pulseDots(of, start, end, wide, tall)));
+      if (!dots) return null;
+      const parts = await this.#ask(only(() => rec.parts(channel, Math.max(0, start), Math.min(this.info.length, end), edges)), signal);
+      await this.#inParts(channel, rec, parts, 0, (k) => rec.fillDots(of, dots, parts[k], parts[k + 1]), signal);
+      const drawn = await this.#ask(only(() => rec.drawnDots(of, dots, ratio, high, letters, widths)), signal);
+      dots.free();
+      return drawn;
+    });
+  }
+
+  pulseNear(channel: number, { start, end, wide, tall, x, y, reach }: PulseAsk): Promise<Pulse | null> {
+    return this.#reading(async () => {
+      const { rec, of } = await this.#counted(channel, PIECE_EDGES);
+      return this.#ask(this.#only(rec, "while it looked for a pulse", () => rec.pulseNear(of, start, end, wide, tall, x, y, reach)));
     });
   }
 

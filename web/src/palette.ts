@@ -23,6 +23,8 @@ export interface Palette {
   readonly wash: string;
   /** The page's attention ink, `--attention-ink`: a decoded item's condition. */
   readonly attention: string;
+  /** `--attention-fill`, for marks: what stands out and is no fault. */
+  readonly attentionFill: string;
   /** The page's fault ink, `--fault-ink`, for words, and `--fault-fill`, for marks: what went wrong. */
   readonly fault: string;
   readonly faultFill: string;
@@ -170,6 +172,7 @@ export function resolvePalette(probe: HTMLElement, series: string | null, stored
     night,
     wash: read(`var(--wash, color-mix(in srgb, ${inkExpr} 12%, transparent))`, "rgba(0, 0, 0, 0.12)"),
     attention: token("--attention-ink"),
+    attentionFill: read("var(--attention-fill, var(--attention-ink, CanvasText))", "rgb(0, 0, 0)"),
     fault: read(FAULT, "rgb(0, 0, 0)"),
     faultFill: read(`var(--fault-fill, ${FAULT})`, "rgb(0, 0, 0)"),
     trace: read(seriesExpr, ink),
