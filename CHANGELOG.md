@@ -506,9 +506,17 @@ name, over the plot, which you can still use. There's a small trace beside each 
 soon as you make it, so Save, Cancel and Reset are gone. Switch between the recording's settings and yours at
 the top, and give the decoder a name of its own.
 
-With many rows, keep a decoder at the top in the native viewer, and it stays in sight as you scroll the
-others. That's under its settings, with Move up and Move down. For Rust hosts, `Graph::kept` keeps rows and
+Press a channel's name in the native viewer for what you can do with its row: fit its scale to what the
+window shows, see how long each pulse lasts, lay its edges over one another, move it or hide it. All of
+the channel is drawn small there, with how far its values go or how many edges it has. A right-click on
+the row has the same, in the same words.
+
+With many rows, keep a channel or a decoder at the top in the native viewer, and it stays in sight as you
+scroll the others. That's at its name, with Move up and Move down. For Rust hosts, `Graph::kept` keeps rows and
 `Shown::place_of` says where one can go. What `Shown::rows` and `Shown::row_of` give is a `RowAt` now.
+
+For Rust hosts, `Graph::name_buttons` makes the names of a graph's rows buttons, and `ChannelSheet` is a sheet
+to drop down there, with the channel drawn small and what can be done with its row.
 
 When you change a decoder in the native viewer, its rows, the item on the card and the marks of its errors
 stay on screen until the new ones are there. They were gone for a moment. For Rust hosts, that's

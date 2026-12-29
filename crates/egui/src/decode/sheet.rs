@@ -63,7 +63,7 @@ impl Decode {
         others: &OtherRows<'_>,
     ) -> Option<RowAsk> {
         state.decoders.pass = ctx.cumulative_pass_nr();
-        state.decoders.give_back(ctx);
+        state.decoders.back.give(ctx);
         let made = self.make_asked(state);
         if !state.decoders.shows() {
             return None;

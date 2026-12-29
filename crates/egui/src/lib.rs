@@ -11,6 +11,8 @@
 //! core's own.
 
 mod cells;
+#[cfg(feature = "decode")]
+mod channel_sheet;
 mod column;
 pub mod controls;
 mod cursors;
@@ -59,6 +61,8 @@ mod viewer;
 mod tests;
 
 pub use cells::RowSays;
+#[cfg(feature = "decode")]
+pub use channel_sheet::{ChannelRow, ChannelSheet, RowEntry, RowWay};
 pub use cursors::Cursors;
 #[cfg(feature = "decode")]
 pub use decode::{

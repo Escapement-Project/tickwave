@@ -75,6 +75,14 @@ pub(crate) struct InColumn {
     pub held: Option<HeldRows>,
     /// The rows from the top, as the reader moves them.
     pub places: Vec<Place>,
+    /// The channel of the name pressed in that frame, and the name's button.
+    pub pressed: Option<(usize, egui::Response)>,
+    /// The overlaid rows, each by its label and its channels.
+    #[cfg_attr(
+        not(feature = "decode"),
+        expect(dead_code, reason = "a channel's sheet reads them")
+    )]
+    pub overlaid: Vec<(String, Vec<usize>)>,
 }
 
 /// What a row is from frame to frame: a channel's, or a decode's by its key.
@@ -130,6 +138,8 @@ pub(super) struct Named {
     pub when: Option<f32>,
     /// Where a decode draws the rows it listed, over the graph's own and under its cursors.
     pub held: Option<HeldRows>,
+    /// What was done at the names.
+    pub presses: cells::Presses,
 }
 
 impl<'a> Graph<'a> {
@@ -158,6 +168,15 @@ impl<'a> Graph<'a> {
     /// takes one across.
     pub fn kept(mut self, channels: usize) -> Self {
         self.kept = Some(channels);
+        self
+    }
+
+    /// Has each channel's name in the column of `names_column` be a button, for a sheet of the host's
+    /// with what can be done with its row (`ChannelSheet`): `Shown::name_pressed` says which was
+    /// pressed. `open` is the channel whose sheet shows. An overlaid row's is its label. The names that
+    /// `taking` leaves to the host stay the host's.
+    pub fn name_buttons(mut self, open: Option<usize>) -> Self {
+        self.name_buttons = Some(open);
         self
     }
 
@@ -606,6 +625,7 @@ impl<'a> Graph<'a> {
         let rows = layout.order.iter();
         let mut lines: Vec<f32> = rows.map(|&r| layout.row(r).center().y).collect();
         let mut parts = Vec::new();
+        let mut presses = cells::Presses::default();
         for &part in layout.parts() {
             f.part = part;
             let clip = clip.intersect(layout.seen(part));
@@ -613,8 +633,14 @@ impl<'a> Graph<'a> {
                 draw::graph(ui, f);
                 self.paint_heads(ui, layout);
                 if let Some((column, placed)) = self.column.as_ref().zip(layout.column.as_ref()) {
-                    let says = self.taking.map(|t| t.says);
-                    cells::rows(ui, f, placed, (column, says), moment.as_ref(), &mut lines);
+                    let names = cells::Names {
+                        column,
+                        says: self.taking.map(|t| t.says),
+                        buttons: self.name_buttons,
+                        grips: self.grips,
+                    };
+                    let of = (placed, &names);
+                    cells::rows(ui, f, of, moment.as_ref(), &mut lines, &mut presses);
                 }
                 let plots = ui.painter().add(egui::Shape::Noop);
                 parts.push(HeldPart { clip, plots });
@@ -636,6 +662,7 @@ impl<'a> Graph<'a> {
             lines,
             when: None,
             held,
+            presses,
         };
         if let Some(placed) = &layout.column {
             clipped(ui, f.visible, |ui| {
@@ -651,10 +678,18 @@ impl<'a> Graph<'a> {
         named
     }
 
-    pub(super) fn in_column(&self, layout: &Layout, named: &mut Named) -> InColumn {
+    pub(super) fn in_column(&self, layout: &Layout, facts: &Facts, named: &mut Named) -> InColumn {
+        let overlaid = layout.overlaid.iter().filter_map(|o| {
+            let row = Row::Trace(o.traces.first()?.0);
+            let channel = |&(t, _): &(usize, usize)| self.trace_channels().nth(t);
+            let channels = o.traces.iter().filter_map(channel).collect();
+            Some((self.row_name(layout, facts, row), channels))
+        });
         InColumn {
             held: named.held.take(),
             places: self.places(layout),
+            pressed: named.presses.name.take(),
+            overlaid: overlaid.collect(),
         }
     }
 

@@ -82,6 +82,38 @@ enum Shuts {
     Away,
 }
 
+/// The control given the focus as its sheet was shut, for what shows sheets by several.
+#[cfg_attr(
+    not(feature = "decode"),
+    expect(dead_code, reason = "a decode's sheets do")
+)]
+#[derive(Debug, Default)]
+pub(crate) struct Back(Option<Id>);
+
+#[cfg_attr(
+    not(feature = "decode"),
+    expect(dead_code, reason = "a decode's sheets do")
+)]
+impl Back {
+    /// The sheet of `by` was shut.
+    pub fn shut(&mut self, ctx: &Context, by: &Response) {
+        self.0 = ctx.memory(|m| m.has_focus(by.id)).then_some(by.id);
+        ctx.request_repaint();
+    }
+
+    /// The focus to it in the next frame, where a click took it off: egui does that as it lays the
+    /// control out, after the sheet.
+    pub fn give(&mut self, ctx: &Context) {
+        if let Some(to) = self.0.take() {
+            ctx.memory_mut(|m| {
+                if m.focused().is_none() {
+                    m.request_focus(to);
+                }
+            });
+        }
+    }
+}
+
 impl<'a> Sheet<'a> {
     /// The sheet `id` titled `title`, 340 points wide, right of `by`.
     pub fn new(id: Id, by: &'a Response, title: impl Into<WidgetText>) -> Self {

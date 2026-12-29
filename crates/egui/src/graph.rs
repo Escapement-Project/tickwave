@@ -254,6 +254,8 @@ pub struct Graph<'a> {
     fed: bool,
     /// The names' column (`names_column`).
     column: Option<Column<'a>>,
+    /// Its names are buttons, and the channel whose sheet shows (`name_buttons`).
+    name_buttons: Option<Option<usize>>,
     /// The whole recording small over the rows (`overview`).
     overview: Option<Overview<'a>>,
 }
@@ -341,6 +343,7 @@ impl<'a> Graph<'a> {
             lengths: None,
             fed: false,
             column: None,
+            name_buttons: None,
             overview: None,
         }
     }
@@ -1074,6 +1077,12 @@ impl Shown {
         places.find(|place| place.channels.contains(&channel))
     }
 
+    /// The channel whose name was pressed in that frame, an overlaid row's first, and the name's
+    /// button, with `Graph::name_buttons`.
+    pub fn name_pressed(&self) -> Option<(usize, &Response)> {
+        self.column.pressed.as_ref().map(|(c, by)| (*c, by))
+    }
+
     /// The channel whose row shows at `y`.
     #[cfg(feature = "decode")]
     pub(crate) fn channel_at(&self, y: f32) -> Option<usize> {
@@ -1095,6 +1104,7 @@ impl Shown {
         self.goes = None;
         self.shape_change = None;
         self.last_trim = None;
+        self.column.pressed = None;
         #[cfg(feature = "decode")]
         {
             self.entered = None;
@@ -1862,11 +1872,11 @@ impl<'a> Graph<'a> {
                     && let Some(o) = overlaid.iter().find(|o| o.traces[0].0 == i)
                 {
                     let set = self.state.height(Kept::of(overlays, o));
-                    return Sized::overlaid(set, least, self.needs(o, (label_row, figure_row)));
+                    return Sized::needing(set, least, self.needs(o, (label_row, figure_row)));
                 }
                 let set = |c: usize| self.state.heights.get(&c).copied();
                 match r {
-                    Row::Trace(i) => Sized::new(true, set(traces[i]), least),
+                    Row::Trace(i) => Sized::needing(set(traces[i]), least, self.words(label_row)),
                     Row::Lane(k) => {
                         let c = self.lanes[k];
                         let row = Sized::new(false, set(c), least);
@@ -3419,11 +3429,11 @@ impl Widget for Graph<'_> {
             escaped: escaped || beside.escaped,
             tool: beside.tool,
             menu_note,
-            menu_row,
+            menu_row: menu_row.or_else(|| named.presses.menu.take()),
             rows_moved,
             goes,
             shape_change: shape_change.or(beside.trimmed).or(trimmed),
-            column: self.in_column(&layout, &mut named),
+            column: self.in_column(&layout, &facts, &mut named),
             last_trim: memory.last_trim.as_ref().map(shaping::LastTrim::change),
             channels: self.channel_rows(&layout),
             marks: ticks,
