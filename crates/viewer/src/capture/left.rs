@@ -242,6 +242,7 @@ impl Capture {
                 .filter(|t| t.y == Y::Fit && !self.fitted)
                 .filter_map(|t| name(t.channel))
                 .collect(),
+            kept: self.rows.kept.iter().filter_map(|&c| name(c)).collect(),
             opened: opened.cloned().collect(),
             cursors: self.cursors.resolved_ticks(),
             decoders: (mine != saved).then(|| Changed {
@@ -335,6 +336,7 @@ impl Capture {
         for trace in &mut rows.traces {
             trace.y = self.scale(trace.channel, left);
         }
+        rows.kept = left.kept.iter().filter_map(index).collect();
         self.rows = rows;
         self.decoding.open(left.opened.clone());
         self.folding.stand(left.laid.as_ref());

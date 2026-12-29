@@ -6,7 +6,8 @@ use super::{
     SESSIONS_CLOCK, SWD_TABLE, ViewState, Viewer, Window, finished, opening, palette, registry,
     two_sources,
 };
-use crate::tests::{flat, record};
+use crate::tests::{SHEET_STEPS, flat, open_form, record};
+use crate::{Placing, RowAsk};
 use egui::{Pos2, Rect};
 use egui_kittest::kittest::NodeT;
 use escapement_tickwave_format::decode::Footer;
@@ -20,14 +21,30 @@ struct Arranged {
     decoded: DecodeState,
     lanes: Vec<usize>,
     order: Vec<usize>,
+    /// How many of those are kept at the top (`Graph::kept`).
+    kept: usize,
+    /// Where the graph begins to show, as in a scroll area.
+    from: f32,
     names: Vec<(usize, &'static str)>,
     motion: bool,
     shape: Option<crate::ShapeState>,
+    /// Whether a decoder's sheet has the ways to move its rows (`OtherRows::places`).
+    places: bool,
     /// Whether it has the whole recording over the rows (`Graph::overview`).
     over: bool,
     shown: Option<crate::Shown>,
     /// The recording's directory, there as long as it is read.
     _dir: tempfile::TempDir,
+}
+
+impl Arranged {
+    fn moved(&mut self, m: crate::RowsMoved) {
+        self.order.retain(|c| !m.channels.contains(c));
+        let at = m.before;
+        let at = at.and_then(|b| self.order.iter().position(|&c| c == b));
+        let at = at.unwrap_or(self.order.len());
+        self.order.splice(at..at, m.channels);
+    }
 }
 
 /// SWCLK, SWDIO, CLK2 and DIO2, a wire's four transfers and the same later on another, over their
@@ -57,9 +74,21 @@ fn arranged_from(file: Vec<u8>, recipe: &str, annotations: &str) -> Harness<'sta
         .build_ui_state(
             |ui, v: &mut Arranged| {
                 let palette = palette();
+                let others = crate::OtherRows::new().places(v.places);
+                let asked =
+                    (v.decode).sheet(ui.ctx(), &palette, &v.viewer, &mut v.decoded, &others);
+                match asked {
+                    Some(RowAsk::Placed(Placing::Move(m))) => v.moved(m),
+                    Some(RowAsk::Placed(Placing::Keep(rows, on))) => {
+                        assert_eq!(v.order[..rows.len()], rows);
+                        v.kept = if on { rows.len() } else { 0 };
+                    }
+                    asked => assert!(asked.is_none(), "{asked:?}"),
+                }
                 let mut graph = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
                     .lanes(&v.lanes)
                     .order(&v.order)
+                    .kept(v.kept)
                     .names(&v.names)
                     .motion(v.motion);
                 if let Some(shape) = &mut v.shape {
@@ -69,12 +98,12 @@ fn arranged_from(file: Vec<u8>, recipe: &str, annotations: &str) -> Harness<'sta
                     graph = graph.overview(crate::Overview::default());
                 }
                 let graph = (graph.decoded(&v.decode, &mut v.decoded)).shelved();
+                let whole = ui.clip_rect();
+                ui.set_clip_rect(whole.with_min_y(v.from));
                 v.shown = Graph::shown(&ui.add(graph));
+                ui.set_clip_rect(whole);
                 if let Some(m) = v.shown.as_ref().and_then(|s| s.rows_moved.clone()) {
-                    v.order.retain(|c| !m.channels.contains(c));
-                    let at = m.before.and_then(|b| v.order.iter().position(|&c| c == b));
-                    let at = at.unwrap_or(v.order.len());
-                    v.order.splice(at..at, m.channels);
+                    v.moved(m);
                 }
             },
             Arranged {
@@ -93,9 +122,12 @@ fn arranged_from(file: Vec<u8>, recipe: &str, annotations: &str) -> Harness<'sta
                 decoded: DecodeState::default(),
                 lanes: vec![0, 1, 2, 3],
                 order: vec![0, 1, 2, 3],
+                kept: 0,
+                from: 0.0,
                 names: vec![],
                 motion: false,
                 shape: None,
+                places: false,
                 over: false,
                 shown: None,
                 _dir: dir,
@@ -130,7 +162,8 @@ fn column(h: &Harness<'_, Arranged>) -> Vec<(f32, Vec<(String, Rect)>)> {
         .filter_map(|s| match &s.shape {
             egui::Shape::Text(t) => {
                 let at = Rect::from_min_size(t.pos, t.galley.size());
-                (at.left() < left && at.top() > top).then(|| {
+                let shows = s.clip_rect.contains(at.center());
+                (shows && at.left() < left && at.top() > top).then(|| {
                     let said: String = t.galley.rows.iter().map(|r| r.text()).collect();
                     (said, at)
                 })
@@ -319,7 +352,7 @@ fn decoders_that_share_wires_are_a_tree_under_them() {
     assert_eq!(ends.len(), 4);
     assert_eq!(ends[1..], [middle(&h, "SWD"), clock, sessions]);
     for k in [2, 1] {
-        h.state_mut().decoded.dialog.change = Some(crate::decode::Change::Remove(k));
+        h.state_mut().decoded.decoders.change = Some(crate::decode::Change::Remove(k));
         still(&mut h);
     }
     assert_eq!(names(&h), ["SWD", "CLK2", "DIO2"]);
@@ -395,6 +428,82 @@ fn the_arrows_move_the_rows_of_the_grip_with_the_focus() {
     assert_eq!(h.state().order, [2, 0, 1, 3]);
 }
 
+/// A decoder's sheet moves its rows with their wires a place at a time, off where they have nowhere to
+/// go, and keeps them at the top. It stays open, and the entry pressed has the focus still, though it
+/// then says the other thing. It has none of them where the host doesn't ask for them.
+#[test]
+fn a_decoders_sheet_moves_its_rows_and_keeps_them_at_the_top() {
+    const UP: &str = "Move up";
+    const DOWN: &str = "Move down";
+    const KEEP: &str = "Keep it at the top";
+    const LET: &str = "Let it scroll with the rest";
+    let mut h = arranged(SWD_TABLE);
+    open_form(&mut h, "SWD");
+    assert!(h.query_by_label("Take it off").is_some());
+    assert!(
+        [UP, DOWN, KEEP]
+            .iter()
+            .all(|w| h.query_by_label(w).is_none())
+    );
+    h.state_mut().places = true;
+    h.run_steps(SHEET_STEPS);
+    let off =
+        |h: &Harness<'_, Arranged>, words| h.get_by_label(words).accesskit_node().is_disabled();
+    let place = |h: &Harness<'_, Arranged>, words| h.get_by_label(words).rect();
+    let press = |h: &mut Harness<'_, Arranged>, words| {
+        let was = place(h, "Take it off");
+        h.get_by_label(words).click();
+        h.run_steps(SHEET_STEPS);
+        assert_eq!(
+            place(h, "Take it off"),
+            was,
+            "the sheet stays as its row goes"
+        );
+        (h.state().order.clone(), h.state().kept)
+    };
+    assert!(off(&h, UP) && !off(&h, DOWN));
+    assert_eq!(press(&mut h, DOWN), (vec![2, 0, 1, 3], 0));
+    assert!(!off(&h, UP) && !off(&h, DOWN));
+    assert_eq!(press(&mut h, DOWN), (vec![2, 3, 0, 1], 0));
+    assert!(!off(&h, UP) && off(&h, DOWN));
+    for _ in 0..2 {
+        press(&mut h, UP);
+    }
+    assert_eq!(press(&mut h, KEEP), (vec![0, 1, 2, 3], 2));
+    assert!(off(&h, UP) && off(&h, DOWN), "it is alone at the top");
+    assert!(h.get_by_label(LET).accesskit_node().is_focused());
+    assert_eq!(press(&mut h, LET), (vec![0, 1, 2, 3], 0));
+    assert!(h.get_by_label(KEEP).accesskit_node().is_focused());
+}
+
+/// While the rows are shaped each channel's has a place of its own among its group's, a decoder's
+/// wires too, and none can be kept.
+#[test]
+fn shaped_each_channel_has_a_place_among_its_groups() {
+    let mut h = arranged(SWD_TABLE);
+    let whole = |h: &Harness<'_, Arranged>, c| {
+        let place = h.state().shown.as_ref().unwrap().place_of(c);
+        place.expect("a row").clone()
+    };
+    let of = |h: &Harness<'_, Arranged>, c| {
+        let place = whole(h, c);
+        let to = |m: Option<crate::RowsMoved>| m.map(|m| (m.channels, m.before));
+        (place.channels, place.kept, to(place.up), to(place.down))
+    };
+    let swd = vec![0, 1];
+    let down = Some((swd.clone(), Some(3)));
+    assert_eq!(of(&h, 1), (swd, Some(false), None, down));
+    let mut shape = crate::ShapeState::default();
+    shape.set_groups(vec![("a".into(), vec![0, 1, 2]), ("b".into(), vec![3])]);
+    h.state_mut().shape = Some(shape);
+    h.run_steps(3);
+    let to = |c, before| Some((vec![c], Some(before)));
+    assert_eq!(of(&h, 0), (vec![0], None, None, to(0, 2)));
+    assert_eq!(of(&h, 1), (vec![1], None, to(1, 0), to(1, 3)));
+    assert_eq!(of(&h, 2), (vec![2], None, to(2, 1), None));
+    assert_eq!(of(&h, 3), (vec![3], None, None, None));
+}
+
 /// Moved, a row slides to its place, quick at first, each frame on the way asking for the next;
 /// with motion off it is there at once.
 #[test]
@@ -463,6 +572,65 @@ fn a_grips_tooltip_names_its_keys_in_words_where_the_font_lacks_arrows() {
 fn in_the_desktop_face_a_grips_tooltip_names_its_keys_by_arrows() {
     let h = grip_said(true);
     h.get_by_label("Move CLK2: drag it up or down, or press \u{2191} or \u{2193}");
+}
+
+/// A decoder kept at the top is drawn there over the rows that pass under it, takes the pointer, and
+/// opens and shuts; and one that passes under a kept row neither shows there nor takes a press.
+#[test]
+fn a_decoder_kept_at_the_top_is_whole_there_and_one_under_a_kept_row_is_not() {
+    // Where its items' words are drawn, clipped.
+    let words = |h: &Harness<'_, Arranged>| -> Vec<Rect> {
+        let left = h.state().shown.as_ref().unwrap().plot.start;
+        (flat(&h.output().shapes).iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text().starts_with("Write DP") => {
+                    let at = Rect::from_min_size(t.pos, t.galley.size()).intersect(s.clip_rect);
+                    (at.left() > left && at.is_positive()).then_some(at)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let mut h = arranged(SWD_TABLE);
+    let (row, lane) = (over(&h, 2_110.0), rows(&h)[1]);
+    let there = words(&h);
+    assert!(!there.is_empty() && lane > row.y);
+    let host = h.state_mut();
+    (host.kept, host.from) = (1, 40.0);
+    h.run_steps(3);
+    let at = over(&h, 2_110.0);
+    assert!(
+        at.y > row.y + 20.0 && rows(&h)[1] < at.y,
+        "the clock passes under it"
+    );
+    let by = egui::vec2(0.0, at.y - row.y);
+    let moved: Vec<Rect> = there.iter().map(|r| r.translate(by)).collect();
+    assert_eq!(words(&h), moved);
+    assert_eq!(names(&h)[0], "SWD");
+    crate::tests::click(&mut h, at);
+    h.run_steps(2);
+    let id = first_write(&h).id;
+    let chosen = &h.state().decoded.chosen;
+    assert_eq!(chosen.selected, Some((0, id)));
+    assert!(chosen.row.is_some_and(|row| row.kept));
+    h.get_by_label("SWD's rows").click();
+    h.run_steps(2);
+    assert_eq!(h.state().decoded.opened(), ["swd"]);
+
+    // CLK2 kept, and the decoder under it.
+    let mut h = arranged(SWD_TABLE);
+    let host = h.state_mut();
+    (host.order, host.kept, host.from) = (vec![2, 0, 1, 3], 1, 40.0);
+    h.run_steps(3);
+    let (l, at) = (&h.state().shown.as_ref().unwrap().layout, over(&h, 2_110.0));
+    let kept = l.lanes[l.lanes.len() - 2];
+    assert!(kept.contains(at), "the decoder's middle is under the clock");
+    let foot = kept.bottom();
+    assert!(words(&h).iter().all(|r| r.top() >= foot));
+    assert_eq!(names(&h)[0], "CLK2");
+    crate::tests::click(&mut h, at);
+    h.run_steps(2);
+    assert_eq!(h.state().decoded.chosen.selected, None);
 }
 
 /// Where the pointer is over tick `t`, on the first decoder's row.

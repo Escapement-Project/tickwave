@@ -421,46 +421,19 @@ fn the_decodes_opener_reads_the_documents_text_as_it_opens() {
     assert!(text.contains("id = \"mine\""));
 }
 
-/// With no decode, `+ Row` offers a decoder, and one press starts a decode of none and opens the
-/// decoder dialog once it binds.
+/// With no decode, one press of `+ Row` starts a decode of none and lists what can be added once it
+/// binds; what is typed goes to the list, with no press on its field.
 #[test]
-fn add_decoder_with_no_decode_opens_the_dialog_in_one_press() {
+fn new_row_with_no_decode_lists_the_decoders_in_one_press() {
     let mut capture = Scene::open(fixture("energy.tickwave"), None, egui::vec2(1400.0, 900.0));
     assert!(capture.decoding.decode.is_none());
-    let at = |nodes: &[(String, egui::Rect)], label: &str| {
-        (nodes.iter())
-            .find(|(l, _)| l == label)
-            .map(|(_, r)| r.center())
-            .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
-    };
-    capture.choose("+ Row", "Decoder…");
+    capture.press("+ Row");
     assert!(capture.decoding.decode.is_some(), "a decode of none");
-    let t = Instant::now();
-    loop {
-        let nodes = capture.whole(vec![]);
-        // The dialog's heading over what can be added.
-        if nodes.iter().any(|(l, _)| l == "Add decoder") {
-            break;
-        }
-        assert!(
-            t.elapsed() < Duration::from_secs(20),
-            "the dialog: {nodes:?}"
-        );
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    // What is typed goes to the list, with no press on its field, and Cancel stays by the list.
-    capture.whole(vec![]);
-    let nodes = capture.whole(vec![]);
-    let last = at(&nodes, "Clock").y;
-    let cancel = at(&nodes, "Cancel").y;
-    assert!(
-        cancel - last < 200.0,
-        "Cancel at {cancel}, a choice at {last}"
-    );
+    capture.heard_until("the list", |said| said.iter().any(|l| l == "Clock"));
     capture.whole(vec![egui::Event::Text("uart".to_owned())]);
-    let nodes = capture.whole(vec![]);
-    assert!(nodes.iter().any(|(l, _)| l == "UART"), "{nodes:?}");
-    assert!(nodes.iter().all(|(l, _)| l != "Clock"), "{nodes:?}");
+    let said = heard(&capture.whole(vec![]));
+    assert!(said.iter().any(|l| l == "UART"), "{said:?}");
+    assert!(said.iter().all(|l| l != "Clock"), "{said:?}");
 }
 
 /// identify-swd with its decoders and no decode record: the sheet of its name says so in plain
@@ -503,8 +476,8 @@ inputs = {{ SWCLK = "SWCLK", SWDIO = "SWDIO" }}
     };
     assert_eq!(says(&mut capture), None, "not over the plot");
     capture.press("capture");
-    capture.whole(vec![]);
-    let line = says(&mut capture).expect("in the sheet");
+    capture.heard_until("in the sheet", |all| all.iter().any(|l| l == said));
+    let line = says(&mut capture).unwrap();
     capture.whole(vec![egui::Event::PointerMoved(line.center())]);
     // Past the moment after a press in which nothing says more.
     for _ in 0..10 {

@@ -194,21 +194,22 @@ impl Given<'_> {
 }
 
 /// The cells of the graph's own rows, each with what its channels read at `moment`, their names left
-/// to a host that has `says` for them; and where the line of each row's name is down, by its place.
+/// to a host that has `says` for them; and in `lines` how far down the line of each's name is, by its
+/// place.
 pub(crate) fn rows(
     ui: &Ui,
     f: &Frame,
     placed: &Placed,
     (column, says): (&Column, Option<&[RowSays]>),
     moment: Option<&Moment>,
-) -> Vec<f32> {
+    lines: &mut [f32],
+) {
     let (l, p) = (f.layout, f.palette);
     let painter = ui.painter();
     let gutter = l.gutter.x_range();
-    let mut lines: Vec<f32> = l.order.iter().map(|&r| l.row(r).center().y).collect();
     for (place, &r) in l.order.iter().enumerate() {
         let rect = Rect::from_x_y_ranges(gutter, l.row(r).y_range());
-        if !rect.intersects(ui.clip_rect()) {
+        if !f.draws(r) || !rect.intersects(ui.clip_rect()) {
             continue;
         }
         let read = (f.read.as_ref()).is_some_and(|read| read.row == r);
@@ -262,7 +263,6 @@ pub(crate) fn rows(
         }
         key.paint(painter, p, pos2(from, y + line), line);
     }
-    lines
 }
 
 /// Shows `name` whole where the pointer rests on what `at` shows of it.

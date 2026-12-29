@@ -271,6 +271,32 @@ fn it_grows_with_what_it_holds() {
     assert_eq!(sheet(&h).unwrap().height(), whole);
 }
 
+/// One beside its control near the window's foot goes up as far as what it holds takes, further as that
+/// grows, and stays there as it shrinks.
+#[test]
+fn one_beside_its_control_goes_up_as_it_grows() {
+    let mut h = shown();
+    h.state_mut().at = Pos2::new(10.0, 500.0);
+    h.run_steps(2);
+    press(&mut h, "Opener");
+    let tops = [2, 12, 2].map(|lines| {
+        h.state_mut().lines = lines;
+        // In the frame it grows in already.
+        h.step();
+        let sheet = sheet(&h).unwrap();
+        assert!(sheet.bottom() <= 594.0, "{lines}: {sheet:?}");
+        (sheet.top(), 592.0 - sheet.bottom())
+    });
+    let [(few, _), (many, below), (again, _)] = tops;
+    assert!(many < few && few < 500.0, "{tops:?}");
+    assert!(below.abs() <= 2.0, "no further than it takes: {tops:?}");
+    assert_eq!(again, many);
+    // Shut and opened again, it is as high as what it holds now takes.
+    press(&mut h, "Opener");
+    press(&mut h, "Opener");
+    assert_eq!(sheet(&h).unwrap().top(), few);
+}
+
 /// Tab past its last control shuts it, and the focus stays where it went.
 #[test]
 fn the_focus_going_elsewhere_shuts_it() {

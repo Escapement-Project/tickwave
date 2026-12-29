@@ -13,9 +13,9 @@ use std::time::SystemTime;
 use eframe::egui::{self, Context, Rect, Response, Ui};
 use escapement_tickwave_desktop::Pending;
 
-use crate::capture::{Capture, STALL};
+use crate::capture::{Capture, OPENING, STALL};
 use crate::capture_list::Asked;
-use crate::command::Command;
+use crate::command::{Command, Next};
 use crate::dialog::Dialog;
 use crate::empty;
 use crate::handed::{Given, Place};
@@ -239,6 +239,8 @@ impl Tab {
         // A merge made again takes over what is changed meanwhile, and comes unasked: its rows stay on.
         let merges = (self.capture.as_ref()).is_some_and(|c| c.stage.merging().is_some());
         let converting = !merges && (self.opening.as_ref()).is_some_and(|o| o.what.again.is_some());
+        let opening = self.opening.is_some().then_some(OPENING);
+        let joins_off = self.busy(shared).or(opening);
         let palette = shared.palettes[theme].clone();
         let frame = egui::Frame::new().fill(ui.visuals().panel_fill);
         let shown = egui::CentralPanel::default().frame(frame).show(ui, |ui| {
@@ -255,6 +257,7 @@ impl Tab {
                 return Some(from.inner);
             };
             capture.enable_export(can_export);
+            capture.enable_joins(joins_off);
             capture.take_registry(&shared.registry);
             let body = capture.body(ui, &palette, &mut shared.shelf, converting);
             capture.home(ui.ctx());
@@ -267,6 +270,7 @@ impl Tab {
             if self.opening.is_none() && !capture.saving() && capture.is_stale(ui.ctx()) {
                 pressed.push(Command::MergeAgain);
             }
+            pressed.extend(body.joins.map(|folder| Command::Open(Next::Add { folder })));
             if body.resized {
                 shared.settings.shelf_height = shared.shelf.map(|h| h as u32);
                 if let Some(problem) = shared.keep_settings() {

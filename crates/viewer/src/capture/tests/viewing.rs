@@ -146,7 +146,7 @@ channels = ["P", "DIO0", "I", "under_range"]
     at(&nodes, "2 channels hidden");
     capture.press("+ Row");
     let nodes = capture.whole(vec![]);
-    assert!(at(&nodes, "V").top() < at(&nodes, "range").top());
+    assert!(at(&nodes, "V, hidden now").top() < at(&nodes, "range, hidden now").top());
 }
 
 /// Beside "+ Row" stands how many channels are hidden; the plot stays where it is as they come and

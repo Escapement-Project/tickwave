@@ -289,7 +289,6 @@ impl App {
         let off = Off {
             asked: tab.asked(shared),
             busy: tab.busy(shared),
-            opening: tab.opening.is_some(),
         };
         let Some(capture) = &mut tab.capture else {
             return;
@@ -409,13 +408,11 @@ impl eframe::App for App {
         }
         self.tab.wake(&mut self.shared, ctx);
         for tab in self.behind.row_mut(&mut self.tab) {
-            if let Some((by, name, gave)) = &loaded
+            if let Some((name, gave)) = &loaded
                 && let Some(capture) = &mut tab.capture
             {
                 capture.take_registry(&self.shared.registry);
-                if tab.id == *by {
-                    capture.module_loaded(name, gave.clone());
-                }
+                capture.module_loaded(name, gave.clone());
             }
             tab.go_on(&mut self.shared, ctx);
         }

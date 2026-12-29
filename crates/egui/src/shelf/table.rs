@@ -38,10 +38,10 @@ use self::copy::{Ends, Row};
 pub(super) use self::go::{around, light};
 use self::read::{Cursors, stretch};
 use super::act::Act;
-use super::trace::{self, Look};
 use super::{Did, Export, Scene};
 use crate::graph::Shown;
 use crate::palette::Palette;
+use crate::small::{self, Look};
 use crate::viewer::{Alone, Viewer};
 
 /// How much of A to B a trace shows on either side of it.
@@ -82,7 +82,7 @@ struct Line {
     /// are none.
     levels: Option<Result<[Value; 2], String>>,
     swings: Option<Got<slopes::Between, Result<slopes::Swings, String>>>,
-    trace: Option<Got<(Range<i64>, u32), trace::Read>>,
+    trace: Option<Got<(Range<i64>, u32), small::Read>>,
     look: Option<Look>,
     cells: Vec<Cell>,
     note: String,
@@ -369,7 +369,7 @@ impl Table {
             }
             Part::Trace(answer) => {
                 let (over, columns, _) = &job.ask.traces;
-                let is = trace::Read::of(answer.map(|answer| *answer));
+                let is = small::Read::of(answer.map(|answer| *answer));
                 let of = (over.clone(), *columns);
                 line.trace = Some(Got { of, at, is });
             }

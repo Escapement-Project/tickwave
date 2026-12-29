@@ -1,10 +1,10 @@
 //! A decoder that broke a rule and was stopped, as the view shows it: the track shaded from there
-//! on, with a tip that says why, and the same on the dialog's line and in the List.
+//! on, with a tip that says why, and the same on its form's line and in the List.
 
 use std::time::{Duration, Instant};
 
 use super::record::{View, opening_with, stepped, texts_of_view, view_through};
-use super::{open_form, palette};
+use super::{more, open_form, palette};
 use crate::decode::{Decode, DecodeOptions, Phase};
 use egui::{Pos2, Rect, Shape, pos2};
 use egui_kittest::Harness;
@@ -199,9 +199,10 @@ fn the_list_and_the_line_above_the_plot_say_where_a_decoder_stopped() {
 /// On a phone's width, where the whole of it takes two lines: a line that grew as the decoder
 /// stopped would move the form under it.
 #[test]
-fn the_dialogs_line_says_where_a_decoder_stopped_on_one_line() {
+fn a_forms_line_says_where_a_decoder_stopped_on_one_line() {
     let mut h = view(100_000..102_000, 320.0);
     open_form(&mut h, "Beats");
+    more(&mut h);
     let said = format!("stopped at 59.901\u{a0}ms, 600 items: {WHY}");
     let line = h.get_by_label(&said);
     let one = h.get_by_label("beats decoder, version 1").rect().height();

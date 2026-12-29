@@ -114,7 +114,7 @@ fn a_setting_changed_while_a_reopen_binds_is_decoded_with() {
     let reopened = apart(move || d.reopen().map_err(|why| why.to_string()));
     until("the bind waits", || gate.holding() > 0);
     let turnaround = vec![("turnaround".to_owned(), Setting::Int(2))];
-    h.state_mut().decoded.dialog.change = Some(crate::decode::Change::Settings(0, turnaround));
+    h.state_mut().decoded.decoders.change = Some(crate::decode::Change::Settings(0, turnaround));
     h.run_steps(2);
     let asked = h.state().decode.recipe();
     assert_eq!(asked.analyses[0].settings.len(), 1, "the recipe has it");

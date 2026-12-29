@@ -17,7 +17,7 @@ mod cursors;
 #[cfg(feature = "decode")]
 mod decode;
 #[cfg(feature = "decode")]
-mod dialog;
+mod decoders;
 mod draw;
 mod graph;
 pub mod grip;
@@ -38,11 +38,15 @@ mod notes;
 mod palette;
 #[cfg(feature = "decode")]
 pub mod pick;
+#[cfg(feature = "decode")]
+mod pictures;
 mod probe;
 mod rows;
 pub mod sheet;
 #[cfg(feature = "decode")]
 pub mod shelf;
+#[cfg(feature = "decode")]
+mod small;
 mod state;
 mod strip;
 mod sync;
@@ -62,12 +66,15 @@ pub use decode::{
     DecodedGraph, Expected, ItemMenu, Keeps, Look, Progress, Reached, RecordLine, SelectedItem,
     Settings, WINDOW_ITEMS_AT_MOST,
 };
+#[cfg(feature = "decode")]
+pub use decoders::{OtherRows, RowAsk};
 pub use draw::DecodedPaint;
 pub use escapement_tickwave_view as view;
 pub use escapement_tickwave_view::roles::Driven;
 pub use graph::{
     Corner, CursorTool, CursorTools, Extras, Folded, FoldedAnchor, Goes, Graph, HeadRoom, Notes,
-    Overview, Rooms, RowsMoved, ShapeChange, Shown, Taking, TraceState, Wheel, typed_tick,
+    Overview, Place, Placing, Rooms, RowAt, RowsMoved, ShapeChange, Shown, Taking, TraceState,
+    Wheel, typed_tick,
 };
 #[cfg(feature = "decode")]
 pub use lays::{LaySaid, Lays};
@@ -75,6 +82,8 @@ pub use lays::{LaySaid, Lays};
 pub use lengths::Lengths;
 pub use notes::{ClickedNote, WrittenNote};
 pub use palette::Palette;
+#[cfg(feature = "decode")]
+pub use pictures::Pictures;
 pub use probe::{Flag, Reading};
 #[cfg(feature = "decode")]
 pub use state::Step;

@@ -3,7 +3,7 @@
 use eframe::egui::{Context, Rect, Vec2, vec2};
 use escapement_tickwave_egui::shelf::Writes;
 use escapement_tickwave_egui::view::readouts::format_count;
-use escapement_tickwave_egui::{RecordLine, Shown};
+use escapement_tickwave_egui::{RecordLine, Settings, Shown};
 
 use super::writing::{About, Then};
 use super::{Capture, Offer};
@@ -98,6 +98,20 @@ impl Capture {
         match navigation.left_out().len() {
             0 => count,
             n => format!("{count}, {} left out", format_count(n as i64)),
+        }
+    }
+
+    /// Whose settings its decoders have. None where it has none, and the recording gives it none.
+    pub fn decoder_settings(&self) -> Option<Settings> {
+        let (decode, _) = self.decoding.decode.as_ref()?;
+        let any = !decode.recipe().analyses.is_empty() || !self.decoding.saved.is_empty();
+        decode.settings().filter(|_| any)
+    }
+
+    /// The recording's settings in place of the reader's, or the reader's back.
+    pub fn switch_settings(&mut self) {
+        if let Some((decode, state)) = &mut self.decoding.decode {
+            decode.switch_settings(state);
         }
     }
 

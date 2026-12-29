@@ -238,7 +238,7 @@ fn a_picture_is_written_as_the_window_painted_it() {
 
 /// What an SVG writes in the faces of its rows' names, from the top: each with where its middle is, in
 /// points.
-fn names(svg: &str) -> Vec<(String, f32)> {
+pub(super) fn names(svg: &str) -> Vec<(String, f32)> {
     let named = svg.lines().filter(|l| l.contains(" t600\""));
     let name = |l: &str| {
         let y = l.split_once(" y=\"").unwrap().1.split_once('"').unwrap().0;

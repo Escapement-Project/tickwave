@@ -36,6 +36,8 @@ mod aside;
 mod edge;
 mod fold;
 #[cfg(feature = "decode")]
+mod picture;
+#[cfg(feature = "decode")]
 mod small;
 
 #[cfg(feature = "decode")]
@@ -51,6 +53,8 @@ pub(crate) use fold::whole;
 pub(crate) use fold::{At, FoldAsk, FoldState, Folding, Image, Of};
 #[cfg(feature = "decode")]
 pub(crate) use fold::{Fed, FoldPost};
+#[cfg(feature = "decode")]
+pub(crate) use picture::{Ask as PictureAsk, Of as PictureOf, Read as PictureRead};
 #[cfg(feature = "decode")]
 pub(crate) use small::{Ask as SmallAsk, Small, Smalls, Value};
 
@@ -403,6 +407,8 @@ pub(crate) struct Slot {
     /// What a card shows of the channels around its item.
     #[cfg(feature = "decode")]
     arounds: aside::Aside<around::Ask>,
+    #[cfg(feature = "decode")]
+    pictures: aside::Aside<picture::Ask>,
     /// The newest pulse a graph asked to have measured, not yet started, by its ask's number.
     measure: Option<(u64, Measure)>,
     /// The measurement running, which a newer ask or `cancel_measure` cancels.
@@ -461,6 +467,7 @@ impl Slot {
         {
             self.smalls.cancel();
             self.arounds.cancel();
+            self.pictures.cancel();
         }
     }
 
@@ -802,6 +809,8 @@ impl Viewer {
                 smalls: Default::default(),
                 #[cfg(feature = "decode")]
                 arounds: Default::default(),
+                #[cfg(feature = "decode")]
+                pictures: Default::default(),
                 measuring: None,
                 measured: None,
                 measures: 0,
@@ -1047,6 +1056,7 @@ impl Viewer {
         {
             slot.smalls.cancel();
             slot.arounds.cancel();
+            slot.pictures.cancel();
         }
         slot.cancel_measure();
         cancel(slot.running.as_ref());
@@ -1393,6 +1403,11 @@ fn answer(shared: &Shared) {
                 #[cfg(feature = "decode")]
                 if slot.smalls.waits() {
                     slot = aside::aside_job::<small::Ask>(shared, slot);
+                    continue;
+                }
+                #[cfg(feature = "decode")]
+                if slot.pictures.waits() {
+                    slot = aside::aside_job::<picture::Ask>(shared, slot);
                     continue;
                 }
                 if slot.fold.due() {
@@ -1771,6 +1786,8 @@ mod tests {
             smalls: Default::default(),
             #[cfg(feature = "decode")]
             arounds: Default::default(),
+            #[cfg(feature = "decode")]
+            pictures: Default::default(),
             measure: None,
             measuring: None,
             measured: None,

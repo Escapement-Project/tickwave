@@ -37,8 +37,8 @@ pub struct Shared {
     /// The decoders any recording's tables may name: those built in, and those of the modules
     /// loaded since the window opened.
     pub registry: Arc<Registry>,
-    /// A module loading: for the tab that asked, by its file's name.
-    loading: Option<(TabId, String, Pending<Loaded>)>,
+    /// A module loading, by its file's name.
+    loading: Option<(String, Pending<Loaded>)>,
     /// Where a zip's deflated files are unzipped to: the user's cache folder's `tickwave`.
     pub spools: PathBuf,
     /// Open an address…'s form, while it shows.
@@ -138,7 +138,7 @@ impl Shared {
     }
 
     /// Loads the module at `path` on a worker, for `poll_module`; or says why it can't.
-    pub fn load_module(&mut self, ctx: &Context, by: TabId, path: PathBuf) -> Option<String> {
+    pub fn load_module(&mut self, ctx: &Context, path: PathBuf) -> Option<String> {
         let name = filename(&path);
         let started = Pending::spawn(ctx, "tickwave module", move || {
             let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
@@ -148,13 +148,13 @@ impl Shared {
             escapement_tickwave_external::load(&bytes, Arc::new(hear)).map_err(|e| e.to_string())
         });
         let started = started.map_err(|why| format!("Could not load {name}: {why}"));
-        start(&mut self.loading, started.map(|result| (by, name, result)))
+        start(&mut self.loading, started.map(|result| (name, result)))
     }
 
     /// The decoders of a module that has loaded join the others, for each capture open and each
-    /// opened after it: the tab that asked, the module's name, and theirs, or why it gave none.
-    pub fn poll_module(&mut self) -> Option<(TabId, String, Result<Vec<String>, String>)> {
-        let ((by, name, _), loaded) = landed(&mut self.loading, |(_, _, loading)| loading)?;
+    /// opened after it: the module's name, and theirs, or why it gave none.
+    pub fn poll_module(&mut self) -> Option<(String, Result<Vec<String>, String>)> {
+        let ((name, _), loaded) = landed(&mut self.loading, |(_, loading)| loading)?;
         let loaded = loaded.unwrap_or_else(|Stopped| Err("its loader stopped".into()));
         let gave = loaded.map(|decoders| {
             let names = (decoders.iter())
@@ -163,7 +163,7 @@ impl Shared {
             escapement_tickwave_external::put(Arc::make_mut(&mut self.registry), decoders);
             names
         });
-        Some((by, name, gave))
+        Some((name, gave))
     }
 
     /// Lets go of what stopped being served; why, where the command failed.

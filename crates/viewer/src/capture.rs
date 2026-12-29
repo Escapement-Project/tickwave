@@ -55,8 +55,10 @@ use self::left::Stored;
 use self::made::Again;
 use self::navigating::Navigating;
 #[cfg(test)]
-pub use self::off::{CAPTURE_SIDECAR, MERGE_UNEDITED, UNFINISHED, UNFINISHED_SIDECAR};
-pub use self::off::{NO_SETUP, Offer, Saves, UNREAD};
+pub use self::off::{
+    BY_ADDRESS, CAPTURE_SIDECAR, MERGE_UNEDITED, SAVING, UNFINISHED, UNFINISHED_SIDECAR,
+};
+pub use self::off::{NO_SETUP, OPENING, Offer, Saves, UNREAD};
 use self::right_click::RightClick;
 use self::rows::Rows;
 use self::saving::Saving;
@@ -111,6 +113,10 @@ pub struct Capture {
     /// How tall what stands under the rows is, as last drawn, and the button there.
     under_rows: f32,
     adds_from: Option<egui::Response>,
+    /// Why no other recording can join this one now, and whether the reader asked for one, from a
+    /// folder where true.
+    joins_off: Option<&'static str>,
+    joins: Option<bool>,
     corner: Option<Beside>,
     /// How much of its lane's right end the window draws in.
     lane_taken: f32,
@@ -204,7 +210,7 @@ fn figures_of(shown: &Shown, rect: egui::Rect) -> String {
         let _ = write!(out, " {lo}..{hi}");
     }
     // The strip and the axis are over the first row.
-    let top = rect.top() + shown.rows.first().map_or(0.0, |(_, row)| row.min);
+    let top = rect.top() + shown.rows.first().map_or(0.0, |(_, row)| row.at.min);
     let (p, foot) = (&shown.plot, rect.bottom());
     let _ = write!(out, " ; {} {} {top} {foot}", p.start, p.end);
     out
@@ -431,6 +437,8 @@ impl Capture {
             cursors: Cursors::default(),
             under_rows: add_row::TALL,
             adds_from: None,
+            joins_off: None,
+            joins: None,
             corner: None,
             lane_taken: 0.0,
             shelf: ShelfState::default(),
@@ -599,6 +607,8 @@ impl Capture {
         }
         let text = annotations::recipe_text(&recipe.to_tables());
         self.decoding.recipe = recipe;
+        // It was of the tables that these take the place of.
+        self.decoding.problem = None;
         self.write_recipe(ctx, text);
     }
 
@@ -1380,7 +1390,7 @@ impl Capture {
         (self.decoding.decode.as_mut()).is_some_and(|(_, state)| state.take_module_asked())
     }
 
-    /// Says in the decoder dialog what came of the module named `file`.
+    /// Has the decoders' sheet say what came of the module named `file`.
     pub fn module_loaded(&mut self, file: &str, gave: Result<Vec<String>, String>) {
         if let Some((_, state)) = &mut self.decoding.decode {
             state.module_loaded(file, gave);
@@ -1421,6 +1431,7 @@ impl Capture {
     fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, covered: f32, idle: bool) -> Drawn {
         self.watch_busy(ui.ctx());
         self.shaping_sheets(ui.ctx(), palette, idle);
+        self.decoders_sheet(ui.ctx(), palette, idle);
         if let Some(shaping) = self.stage.shaping() {
             self.decoding
                 .take_shape(ui.ctx(), shaping, self.channels.len());
@@ -1521,6 +1532,7 @@ impl Capture {
         let has_trace = !self.rows.traces.is_empty();
         let written = self.annotating.writing.as_ref().map(Writing::plotted);
         let (tools, cuts) = (self.tools(), std::mem::take(&mut self.right_click.cuts));
+        let (order, kept) = self.rows.drawn();
         let mut graph = Graph::traces(
             &self.viewer,
             &mut self.state,
@@ -1528,8 +1540,9 @@ impl Capture {
             &mut self.rows.traces,
         )
         .lanes(&self.rows.lanes)
-        .order(&self.rows.order)
+        .order(&order)
         .names_column(true)
+        .kept(kept)
         .overview(overview)
         .cursors(&mut self.cursors)
         .press(press)
@@ -1636,9 +1649,11 @@ impl Capture {
                 let shaping = self.stage.shaping();
                 let names = shaping.map(Shaping::names).unwrap_or_default();
                 let away = self.left_out();
-                let drawn = self.rows.shown().filter(|c| !away.contains(c));
+                let (drawn, _) = self.rows.drawn();
+                let shows = |c: &usize| self.rows.shows(*c) && !away.contains(c);
+                let drawn = drawn.into_iter().filter(shows);
                 let heights = shown.rows.iter();
-                let heights = heights.filter_map(|(c, y)| Some(((*c)?, f64::from(y.span()))));
+                let heights = heights.filter_map(|(c, y)| Some(((*c)?, f64::from(y.at.span()))));
                 let ask = Ask::new(shown.window.clone(), drawn.collect())
                     .overlays(shaping.map(|_| Vec::new()))
                     .unfold(Unfold::Only(self.decoding.opened().to_vec()))
