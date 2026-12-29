@@ -521,8 +521,9 @@ as lines, or as one text.
 
 The native viewer sets up persistence views, where you had to write one in a sidecar. Press persistence
 at the foot, and every rise of the clock lies over the others. A sentence on the plot says what's laid over
-the others, and its dropdowns take another edge, another channel, or a kind of decoded item or note. The
-view has rows of its own, and the strip's window says which part of the recording it looks at.
+the others, and its dropdowns take another edge, another channel, or a kind of decoded item or note. Or
+right-click an edge, an item or a note, and choose Lay every … over the others. The view has rows of its
+own, and the strip's window says which part of the recording it looks at.
 Persistence has gone from the end of the toolbar.
 
 For hosts of the egui renderer, `Lays` holds the persistence views that a reader sets up. `Graph::lays`

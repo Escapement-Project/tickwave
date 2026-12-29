@@ -482,6 +482,13 @@ impl Navigation {
         Some(entry.title())
     }
 
+    /// The kind of the note `id`, where it has one.
+    pub fn kind(&self, id: &str) -> Option<&str> {
+        (self.catalog()?.entries.iter())
+            .find(|e| e.id == id)?
+            .kind()
+    }
+
     /// Reads the annotations that the recordings of the viewers `from` have, on a worker.
     pub fn load(&mut self, ctx: &egui::Context, from: Vec<Arc<Viewer>>) {
         if !matches!(self.list, List::Idle) {

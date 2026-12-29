@@ -42,8 +42,12 @@ impl Scene {
         self.whole(vec![]);
         let was = self.seen().0;
         opens(self);
-        // The first frame measures it, the next places it.
-        self.whole(vec![]);
+        // The first frame measures it, the next places it; and the edge a row's entry is of is found
+        // a frame or two later.
+        for _ in 0..5 {
+            self.whole(vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
         let nodes = self.seen().0;
         let area = |m: &egui::Memory| m.area_rect(egui::Id::unique("right click"));
         let area = self.ctx.memory(area).expect("a menu");
@@ -157,6 +161,7 @@ fn a_decoded_items_menu_copies_its_value_and_citation() {
         "Copy as text",
         "Zoom to it",
         "Note this…",
+        "Lay every SWD transfer over the others",
         "Copy for a page",
     ];
     assert_eq!(words(&menu), entries);
@@ -316,6 +321,9 @@ fn a_note_starts_over_a_form_with_changes_once_they_are_dropped() {
     assert_eq!(scene.written(HERE).value, "");
 }
 
+/// What the row of SWDIO has in its menu, where `on` lies nearest a fall of it.
+const ON_SWDIO: [&str; 3] = ["SWDIO", "Lay every fall of SWDIO over the others", "Hide"];
+
 /// Between the cursors a right click has its menu, then the row's under it by the channel's name;
 /// off it, the row's alone. On a note in it, the note's, whose place in the file is known by then:
 /// the menu between them had the notes read.
@@ -323,28 +331,24 @@ fn a_note_starts_over_a_form_with_changes_once_they_are_dropped() {
 fn the_nearest_of_note_stretch_and_row_has_the_menu() {
     let (_dir, mut scene) = decoded();
     let on = scene.on_row("SWDIO");
-    assert_eq!(words(&scene.right_clicked(on)), ["SWDIO", "Hide"]);
+    assert_eq!(words(&scene.right_clicked(on)), ON_SWDIO);
     scene.whole(vec![pressed(egui::Key::Escape)]);
     scene.place_cursors([377_105_000, 377_130_000]);
     let menu = scene.right_clicked(on);
-    assert_eq!(
-        words(&menu),
-        [
-            "A to B, 25.000 µs",
-            "Zoom to it",
-            "Note this…",
-            "Copy for a page",
-            "Save A to B as a recording…",
-            "Open in the browser",
-            "SWDIO",
-            "Hide"
-        ]
-    );
+    let of_the_stretch = [
+        "A to B, 25.000 µs",
+        "Zoom to it",
+        "Note this…",
+        "Copy for a page",
+        "Save A to B as a recording…",
+        "Open in the browser",
+    ];
+    assert_eq!(words(&menu), [&of_the_stretch[..], &ON_SWDIO].concat());
     scene.whole(vec![pressed(egui::Key::Escape)]);
     // The middle is at 377.1175 ms.
     scene.place_cursors([377_120_000, 377_130_000]);
     let menu = scene.right_clicked(on);
-    assert_eq!(words(&menu), ["SWDIO", "Hide"]);
+    assert_eq!(words(&menu), ON_SWDIO);
     scene.whole(vec![pressed(egui::Key::Escape)]);
     scene.place_cursors([377_105_000, 377_130_000]);
     let note = scene.drawn("The <ack>");
@@ -693,7 +697,7 @@ fn the_arrows_go_into_the_menu_and_leave_the_plot() {
     scene.right_clicked(on);
     scene.whole(vec![pressed(egui::Key::ArrowDown)]);
     scene.whole(vec![]);
-    assert_eq!(at(&mut scene).as_deref(), Some("Hide"));
+    assert_eq!(at(&mut scene).as_deref(), Some(ON_SWDIO[1]));
     assert_eq!(scene.state.window, shown);
     scene.whole(vec![pressed(egui::Key::Escape)]);
     scene.whole(vec![]);
@@ -726,4 +730,67 @@ fn a_decoder_of_items_reads_the_channels_under_them() {
     assert_eq!(read("dap"), ["RESET", "IO", "CLK"]);
     assert_eq!(read("round"), ["X"]);
     assert!(read("none").is_empty());
+}
+
+/// Chooses "Lay `every` over the others" in the menu at `on`, and goes back to the rows. The view it
+/// went to, by its id, and how many that took.
+fn laid(scene: &mut Scene, on: egui::Pos2, every: &str) -> (String, u64) {
+    let menu = scene.right_clicked(on);
+    scene.chosen(&menu, &format!("Lay {every} over the others"));
+    let folded = super::persistence::folded_whole(scene);
+    scene.folding.show_table(None);
+    scene.whole(vec![]);
+    (folded.id, folded.anchors[0].folded)
+}
+
+/// A right click lays what is under it over the others: the edge of a wire nearest it, or a decoded
+/// kind; from A to B, those of that part. The view there is already shows again.
+#[test]
+fn what_is_under_a_right_click_is_laid_over_the_others() {
+    let (_dir, mut scene) = decoded();
+    let on = scene.on_row("SWDIO");
+    let falls = laid(&mut scene, on, "every fall of SWDIO");
+    assert_eq!(falls.0, "SWDIO-falls");
+    assert_eq!(laid(&mut scene, on, "every fall of SWDIO"), falls);
+    let track = scene.on_track("SWD");
+    let transfers = laid(&mut scene, track, "every SWD transfer");
+    assert_eq!(transfers.0, "wire-transfer");
+    scene.place_cursors([377_105_000, 377_130_000]);
+    let part = laid(&mut scene, on, "every fall of SWDIO");
+    assert_eq!(part.0, "SWDIO-falls-2");
+    assert!(0 < part.1 && part.1 < falls.1, "{part:?} of {falls:?}");
+    assert!(!scene.folding.lays.unsaved(), "opened and left");
+}
+
+/// A note with a kind has the entry in its menu where there are several of that kind, and a channel
+/// in its menu in the panel, as every rise of it.
+#[test]
+fn a_kind_of_note_and_a_channel_of_the_panel_are_laid_over_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let note = |id: &str, kind: &str, at: i64| {
+        format!("\n[[annotation]]\nid = \"{id}\"\nkind = \"{kind}\"\nstart = {at}\n")
+    };
+    let notes = note("a", "dip", 3_000) + &note("b", "dip", 9_000) + &note("c", "once", 5_000);
+    let mut scene = super::persistence::tabled_with(dir.path(), &notes);
+    scene.catalogued();
+    scene.whole(vec![]);
+    let lays = |menu: &[(String, egui::Rect, bool)]| {
+        let mut words = words(menu).into_iter();
+        words.find(|w| w.starts_with("Lay ")).map(str::to_owned)
+    };
+    let of_note = |scene: &mut Scene, id| {
+        let menu = lays(&scene.asked(id));
+        scene.whole(vec![pressed(egui::Key::Escape)]);
+        menu
+    };
+    let every_dip = Some("Lay every “dip” note over the others".to_owned());
+    assert_eq!(of_note(&mut scene, "a"), every_dip);
+    assert_eq!(of_note(&mut scene, "c"), None, "there is one of it");
+    scene.tabs.show(crate::side::Tab::Channels);
+    scene.quiet();
+    let menu = scene.menu(|s| s.press("More for EN"));
+    assert_eq!(
+        lays(&menu).as_deref(),
+        Some("Lay every rise of EN over the others")
+    );
 }

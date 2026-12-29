@@ -9,8 +9,8 @@ use super::*;
 const SIZE: egui::Vec2 = egui::vec2(1400.0, 900.0);
 
 /// The overlaid fixture's sidecar with two persistence views, "en" (EN's edges, no label) and
-/// "rails" (labelled Rails), written into `dir`.
-fn tabled_sidecar(dir: &Path) -> PathBuf {
+/// "rails" (labelled Rails), and `more` after them, written into `dir`.
+fn tabled_sidecar(dir: &Path, more: &str) -> PathBuf {
     let bytes = fs::read(fixture("overlaid.tickwave")).unwrap();
     let id = escapement_tickwave_egui::view::format::decode::Footer::parse_file(&bytes)
         .unwrap()
@@ -22,7 +22,7 @@ fn tabled_sidecar(dir: &Path) -> PathBuf {
          traces = [{{ channel = \"EN\" }}]\n\n\
          [[persistence]]\nid = \"rails\"\nlabel = \"Rails\"\nanchor = \"EN:edge\"\n\
          around = \"-2ms..4ms\"\nscale = \"shared\"\n\
-         traces = [{{ channel = \"V5\" }}, {{ channel = \"V3\" }}]\n"
+         traces = [{{ channel = \"V5\" }}, {{ channel = \"V3\" }}]\n{more}"
     );
     let path = dir.join("tabled.annotations.toml");
     fs::write(&path, text).unwrap();
@@ -31,7 +31,12 @@ fn tabled_sidecar(dir: &Path) -> PathBuf {
 
 /// The overlaid fixture opened with `tabled_sidecar`, on a screen 1400 by 900.
 pub(super) fn tabled(dir: &Path) -> Scene {
-    let sidecar = tabled_sidecar(dir);
+    tabled_with(dir, "")
+}
+
+/// `tabled`, with `more` in the sidecar.
+pub(super) fn tabled_with(dir: &Path, more: &str) -> Scene {
+    let sidecar = tabled_sidecar(dir, more);
     Scene::open(fixture("overlaid.tickwave"), Some(sidecar), SIZE)
 }
 

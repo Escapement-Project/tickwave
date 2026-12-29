@@ -212,14 +212,17 @@ follows a recording that's being written. Home and End also work if you haven't 
 
 | What you right-click | What you can do |
 |---|---|
-| something decoded, on its row or in its list | Copy its value, Copy its citation, Note this…, Copy for a page |
-| a note, over the plot or in the list of notes | Edit…, Copy its id, Move up in the file, Move down in the file, Copy for a page |
+| something decoded, on its row or in its list | Copy its value, Copy its citation, Note this…, Copy for a page, Lay every … over the others |
+| a note, over the plot or in the list of notes | Edit…, Copy its id, Move up in the file, Move down in the file, Copy for a page, Lay every … over the others |
 | what's from A to B | Zoom to it, Note this…, Save A to B as a recording…, Copy for a page, Open in the browser |
-| a channel | Hide, and for an analog one Fit its values. A capture you haven't saved yet has more, such as Rename… |
+| a channel | Hide, for an analog one Fit its values, and for a digital one Lay every … over the others. A capture you haven't saved yet has more, such as Rename… |
 
 In the lists, the Menu key and Shift+F10 open it too. For a channel, so does the ⋯ beside its name in
 Channels.
 
+- **Lay every rise of SCL over the others** opens [a persistence view](#setting-up-a-persistence-view)
+  of the edge nearest the pointer, and has a small picture of it. On something decoded it's every one of
+  that kind, such as every I2C transfer, and with cursors A and B set, only those between them.
 - **Note this…** starts a note on that stretch. For something decoded, it also fills in the channels it
   was read from.
 - **Save A to B as a recording…** writes that stretch to a file of its own, [with its notes and
@@ -281,6 +284,9 @@ the same entry again, and the plot is back as you left it.
   opened with.
 - **Where in the recording to look** is up to the window in the strip. The strip has a mark at each place
   that's laid over the others. Drag an end of the window, and only those inside it count.
+
+To have a second view beside the first, go back to the plot and [right-click](#right-clicking) what you
+want it of. A dropdown before the sentence then has both.
 
 ## Saving your notes
 
