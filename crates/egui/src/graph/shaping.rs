@@ -82,14 +82,28 @@ pub(super) enum End {
 }
 
 /// What a channel keeps, None for all of it.
-type Keep = Option<Range<i64>>;
+pub(super) type Keep = Option<Range<i64>>;
+
+/// Whether a channel holds data of its own, and not another's or some this version can't read.
+pub(super) fn own_kind(kind: &ChannelKind) -> bool {
+    matches!(kind, ChannelKind::Digital | ChannelKind::Analog)
+}
+
+/// What made a trim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum By {
+    /// The bar at an end of a channel's own part.
+    Bar(usize, End),
+    /// An end of all that is kept, which was at this tick before.
+    Kept(End, i64),
+    /// Every channel's, to the stretch from A to B.
+    Stretch,
+}
 
 /// The trim made last. A keep the host has set since, or a move, is past taking back.
 #[derive(Clone, Debug)]
 pub(super) struct LastTrim {
-    /// The channel and the end of the bar that made it; None for every channel's to the stretch
-    /// from A to B.
-    by: Option<(usize, End)>,
+    by: By,
     /// Each channel trimmed, with what it kept before and what it keeps.
     kept: Vec<(usize, Keep, Keep)>,
     /// The shape's moves as it was made.
@@ -97,12 +111,21 @@ pub(super) struct LastTrim {
 }
 
 impl LastTrim {
+    pub(super) fn new(by: By, kept: Vec<(usize, Keep, Keep)>, shape: &ShapeState) -> Self {
+        let moves = shape.moves();
+        Self { by, kept, moves }
+    }
+
     /// As a host hears of it.
     pub(super) fn change(&self) -> ShapeChange {
         match self.by {
-            Some((channel, _)) => ShapeChange::Trimmed { channel },
-            None => ShapeChange::TrimmedAll,
+            By::Bar(channel, _) => ShapeChange::Trimmed { channel },
+            By::Kept(..) | By::Stretch => ShapeChange::TrimmedAll,
         }
+    }
+
+    pub(super) fn to_stretch(&self) -> bool {
+        self.by == By::Stretch
     }
 
     pub(super) fn stands(&self, shape: &ShapeState) -> bool {
@@ -111,7 +134,17 @@ impl LastTrim {
 
     /// What its channel kept before it, where the bar at `end` of channel `c` made it.
     fn before(&self, c: usize, end: End) -> Option<Keep> {
-        (self.by == Some((c, end))).then(|| self.kept.first().and_then(|(_, was, _)| was.clone()))
+        (self.by == By::Bar(c, end)).then(|| self.kept.first().and_then(|(_, was, _)| was.clone()))
+    }
+
+    /// Where `end` of all that is kept was before it, and what each channel kept, where that end made
+    /// it.
+    pub(super) fn before_end(&self, end: End) -> Option<(i64, Vec<(usize, Keep)>)> {
+        let By::Kept(by, edge) = self.by else {
+            return None;
+        };
+        let was = self.kept.iter().map(|(c, was, _)| (*c, was.clone()));
+        (by == end).then(|| (edge, was.collect()))
     }
 }
 
@@ -345,8 +378,7 @@ impl Graph<'_> {
             .filter_map(|(nth, (place, r))| {
                 let channel = channels[nth];
                 let kind = &facts.channels.get(channel)?.kind;
-                let shapes = matches!(kind, ChannelKind::Digital | ChannelKind::Analog);
-                shapes.then(|| Shaped {
+                own_kind(kind).then(|| Shaped {
                     place,
                     nth,
                     channel,
@@ -473,12 +505,15 @@ impl Graph<'_> {
             .map_or(0, |m| m.1)
     }
 
+    /// How far channel `channel` has moved since the answer `held` holds.
+    pub(super) fn moved_since(&self, held: &Held, channel: usize) -> i64 {
+        (self.whole_move(channel)).saturating_sub(Self::held_offset(held, channel))
+    }
+
     /// Channel `channel`'s edges as drawn, `less` ticks earlier: `held_edges` at the channel's
     /// whole move now, where they were read at another.
-    fn drawn_edges(&self, held: &Held, channel: usize, less: i64) -> Option<Vec<i64>> {
-        let d = (self.whole_move(channel))
-            .saturating_sub(Self::held_offset(held, channel))
-            .saturating_sub(less);
+    pub(super) fn drawn_edges(&self, held: &Held, channel: usize, less: i64) -> Option<Vec<i64>> {
+        let d = self.moved_since(held, channel).saturating_sub(less);
         let edges = Self::held_edges(held, channel)?;
         Some(edges.into_iter().map(|t| t.saturating_add(d)).collect())
     }
@@ -610,22 +645,7 @@ impl Graph<'_> {
         if made.edits.iter().any(moved) {
             memory.last_trim = None;
         }
-        let mut taken_back = None;
-        if memory.last_trim.is_some()
-            && self.escaped(ui, left)
-            && let Some(t) = memory.last_trim.take()
-        {
-            taken_back = t.by.is_none().then_some(ShapeChange::TrimmedAll);
-            let kept = t.kept.into_iter();
-            made.edits
-                .extend(kept.map(|(c, was, _)| Edit::Keep(c, was)));
-            made.dragging = false;
-        }
-        // A drag that ended, or whose control is gone, holds the moves no longer.
-        if !made.dragging && memory.shape_drag.take().is_some() {
-            memory.holding = false;
-        }
-        let change = taken_back.or_else(|| made.change());
+        let mut change = made.change();
         if let Some(shape) = self.shape.as_deref_mut() {
             for edit in made.edits {
                 match edit {
@@ -635,7 +655,26 @@ impl Graph<'_> {
                 }
             }
         }
+        if memory.last_trim.is_some() && self.escaped(ui, left) {
+            change = self.take_back(memory);
+            made.dragging = false;
+        }
+        // A drag that ended, or whose control is gone, holds the moves no longer.
+        if !made.dragging && memory.shape_drag.take().is_some() {
+            memory.holding = false;
+        }
         (change, made.controls)
+    }
+
+    /// Puts back what the channels trimmed last kept before.
+    pub(super) fn take_back(&mut self, memory: &mut Memory) -> Option<ShapeChange> {
+        let last = memory.last_trim.take()?;
+        let shape = self.shape.as_deref_mut()?;
+        let change = last.change();
+        for (c, was, _) in last.kept {
+            shape.set_keep(c, was);
+        }
+        Some(change)
     }
 
     /// Row `row`'s grip. Its drag sideways moves its channel, an edge of it landing on another
@@ -844,7 +883,7 @@ impl Graph<'_> {
     /// The trim that the bar `by` has just made.
     fn trimmed(&self, by: (usize, End), was: Keep, now: Keep) -> LastTrim {
         LastTrim {
-            by: Some(by),
+            by: By::Bar(by.0, by.1),
             kept: vec![(by.0, was, now)],
             moves: (self.shape.as_deref()).map_or_else(Vec::new, ShapeState::moves),
         }
@@ -882,33 +921,24 @@ impl Graph<'_> {
         stretch: &Range<i64>,
         memory: &mut Memory,
     ) -> bool {
-        let (Some(shape), Some(spans)) = (self.shape.as_deref_mut(), facts.spans.as_ref()) else {
+        if facts.spans.is_none() {
+            return false;
+        }
+        if memory.last_trim.as_ref().is_some_and(LastTrim::to_stretch) {
+            return self.take_back(memory).is_some();
+        }
+        let Some(shape) = self.shape.as_deref_mut() else {
             return false;
         };
-        if let Some(t) = memory.last_trim.take_if(|t| t.by.is_none()) {
-            for (c, was, _) in t.kept {
-                shape.set_keep(c, was);
-            }
-            return true;
-        }
-        let own = |k: &ChannelKind| matches!(k, ChannelKind::Digital | ChannelKind::Analog);
         let mut kept = Vec::new();
-        for (c, span) in spans.iter().enumerate() {
-            let own = facts.channels.get(c).is_some_and(|i| own(&i.kind));
-            let Some(span) = span.clone().filter(|_| own) else {
-                continue;
-            };
+        for (c, span) in Self::own_spans(facts) {
             let d = shape.moved(c);
             let keep = stretch.start.saturating_sub(d)..stretch.end.saturating_sub(d);
-            let keep = held_keep(keep, span);
+            let keep = held_keep(keep, span.clone());
             kept.push((c, shape.keep(c), keep.clone()));
             shape.set_keep(c, keep);
         }
-        memory.last_trim = Some(LastTrim {
-            by: None,
-            kept,
-            moves: shape.moves(),
-        });
+        memory.last_trim = Some(LastTrim::new(By::Stretch, kept, shape));
         true
     }
 
@@ -919,7 +949,7 @@ impl Graph<'_> {
 
     /// Escape this frame, taken: pressed by the host, or by the reader where a control or the plot
     /// `left` the focus for it.
-    fn escaped(&mut self, ui: &Ui, left: bool) -> bool {
+    pub(super) fn escaped(&mut self, ui: &Ui, left: bool) -> bool {
         let host = self.press.take_if(|k| *k == Key::Escape).is_some();
         host || left && KEYS.take(ui.ctx(), keys::DRAG, Key::Escape)
     }
@@ -1036,8 +1066,10 @@ impl Graph<'_> {
             to = self.head_drag(ui, (g, step), f, memory, made).or(to);
         }
         // Let go short of an edge: within the wider reach, it lands on it.
+        let moved = matches!(memory.shape_drag,
+            Some(ShapeDrag::Head { group, moved: true, .. }) if group == g);
         if r.drag_stopped()
-            && matches!(memory.shape_drag, Some(ShapeDrag::Head { group, moved: true, .. }) if group == g)
+            && moved
             && !f.alt
             && let Some(h) = held
         {

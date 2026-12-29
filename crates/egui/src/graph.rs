@@ -35,6 +35,7 @@ use crate::state::{Kept, ShapeState, ViewState, Window, Y};
 use crate::viewer::{Facts, Held, Landed, Measure, Measured, Request, Viewer, raw_whole};
 
 mod column;
+mod ends;
 mod flags;
 #[cfg(feature = "decode")]
 mod lengths;
@@ -914,7 +915,7 @@ pub enum ShapeChange {
     /// Group `group`'s alignment in the host's `ShapeState`.
     Aligned { group: usize },
     /// What every channel keeps: the stretch from A to B, or what it kept before that
-    /// (`Graph::cursor_tools`).
+    /// (`Graph::cursor_tools`), or by an end of all that is kept (`Graph::taking`).
     TrimmedAll,
 }
 
@@ -990,8 +991,8 @@ pub struct Shown {
     /// both moves a row's channel and its row says it reordered it.
     pub shape_change: Option<ShapeChange>,
     /// The trim Escape takes back, on the plot or pressed by the host (`Graph::press`): the last a
-    /// bar made (`ShapeChange::Trimmed`), or that of every channel to the stretch from A to B
-    /// (`ShapeChange::TrimmedAll`), until a channel moves or a cursor does.
+    /// bar made (`ShapeChange::Trimmed`), or that of every channel to the stretch from A to B or by an
+    /// end of all that is kept (`ShapeChange::TrimmedAll`), until a channel moves or a cursor does.
     pub last_trim: Option<ShapeChange>,
     /// Where each channel's row lies down the graph, as `rows` has them, in their order: a trace of
     /// an overlaid row has that one, and a wire folded away under a decoder the decoder's first.
@@ -1275,6 +1276,8 @@ struct Memory {
     shape_drag: Option<shaping::ShapeDrag>,
     /// The trim a bar made last, which Escape takes back, until a channel moves or a mark changes.
     last_trim: Option<shaping::LastTrim>,
+    /// The ends of all that is kept, at the strip's (`Graph::taking`).
+    ends: ends::Ends,
     /// The last frame showed a persistence table: a frame without one drops its fold.
     folding: bool,
     /// What `names_column` keeps, and `overview`.
@@ -1535,7 +1538,7 @@ impl<'a> Graph<'a> {
         let plan = self.plan((label_row, figure_row), facts, notes, &keys);
         let gutter = self.gutter_width(ui, facts, &plan);
         // With `shaping`, room for the bars past the plot's end.
-        let bar = self.shape.as_ref().map_or(0.0, |_| shaping::BAR);
+        let bar = self.bars_room();
         let height = self.height_of(ui, &plan);
         let width = ui.available_width().max(gutter + 40.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
@@ -3332,8 +3335,7 @@ impl Widget for Graph<'_> {
                 self::lengths::show(ui, id, l, self.viewer, &drawn)
             })
         });
-        let kept = &mut memory.overview;
-        self.paint_overview(ui, id, &frame, lies.as_ref(), (&view, ticks), kept);
+        self.paint_overview(ui, id, &frame, lies.as_ref(), (&view, ticks), &mut memory);
         self.paint_cursors(ui, &frame, &view, on_cursor, &beside);
         self.paint_handles(ui, &layout, &handles);
         clipped(ui, rows, |ui| self.paint_controls(ui, &layout, &controls));
@@ -3362,6 +3364,7 @@ impl Widget for Graph<'_> {
         }
         self.paint_hint(ui, &layout, &mut memory, time);
         // Over all else, as a field is.
+        let trimmed = self.paint_ends(ui, id, &frame, lies.as_ref(), &mut memory);
         let typed = self.type_time(ui, id, &frame, &view, &mut memory);
         memory.shown = Some(Shown {
             reading: probed.map(|x| x.reading),
@@ -3375,7 +3378,7 @@ impl Widget for Graph<'_> {
             menu_row,
             rows_moved,
             goes,
-            shape_change: shape_change.or(beside.trimmed),
+            shape_change: shape_change.or(beside.trimmed).or(trimmed),
             held: named.held.take(),
             last_trim: memory.last_trim.as_ref().map(shaping::LastTrim::change),
             channels: self.channel_rows(&layout),
@@ -3390,7 +3393,7 @@ impl Widget for Graph<'_> {
             ),
             traces: traces.iter().map(|r| (r.channel, r.y)).collect(),
             ground: layout.ground(),
-            corner: Corner::of(&layout),
+            corner: Corner::of(&layout, self.bar_clear()),
             rooms: self.rooms(id, &layout, &named),
             picture: self.picture(&layout, notes.as_ref()),
             grid: held.as_ref().map(|h| h.answer.grid),

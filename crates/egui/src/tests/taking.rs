@@ -3,11 +3,11 @@
 //! one channel in its own row, and the band that drags a group.
 
 use egui::{Modifiers, Vec2, vec2};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::shape::{PER, align, landed_moved, pulsed, shape, shaped};
 use super::*;
-use crate::{RowSays, ShapeChange};
+use crate::{CursorTools, Cursors, RowSays, ShapeChange};
 
 const DIO0: usize = 3;
 const DIO1: usize = 4;
@@ -169,4 +169,205 @@ fn a_groups_band_drags_it_and_a_press_alone_leaves_it() {
         -530 * MS,
         "one that moved lands on it"
     );
+}
+
+const START: &str = "Start of what is kept";
+const END: &str = "End of what is kept";
+
+/// `taking` with the strip over the rows, over the whole recording: 20 s.
+fn ends() -> (Harness<'static, Host>, Arc<Gate>) {
+    let (mut h, gate) = taking();
+    h.state_mut().over = Some(Over::default());
+    h.state_mut().state.window = crate::Window::At(0..20 * SECOND);
+    answered(&mut h, 0..20 * SECOND);
+    h.run_steps(2);
+    (h, gate)
+}
+
+/// Ticks a point across the strip, which is as wide as the plot.
+fn per(h: &Harness<'_, Host>) -> f64 {
+    20.0 * SECOND as f64 / f64::from(drawn(h).layout.plot.width())
+}
+
+fn keeps(h: &mut Harness<'_, Host>) -> Vec<(usize, Option<Range<i64>>)> {
+    let shape = shape(h);
+    [I, DIO0, DIO2, DIO3].map(|c| (c, shape.keep(c))).to_vec()
+}
+
+fn press(h: &mut Harness<'_, Host>, modifiers: Modifiers, key: egui::Key) {
+    h.key_press_modifiers(modifiers, key);
+    h.run_steps(2);
+}
+
+/// Dragged in from the strip's start, the end cuts every channel there, those that aren't taken with
+/// them, on an edge within six points unless Alt is held. A part of one channel that starts later
+/// stays; dragged back out, the end takes the others with it, and past where that one starts, it too.
+#[test]
+fn an_end_dragged_along_the_strip_cuts_every_channel() {
+    let (mut h, _gate) = ends();
+    shape(&mut h).set_keep(DIO0, Some(9 * SECOND..15 * SECOND));
+    h.run_steps(2);
+    let bar = h.get_by_label(START).rect();
+    let plot = drawn(&h).layout.plot;
+    assert_eq!(bar.right(), plot.left(), "outside what is kept");
+    // Three points past the rise at 5 s, two past DIO3's fall after it.
+    let by = (5 * SECOND) as f64 / per(&h) + 3.0;
+    let from = bar.center();
+    drag(&mut h, from, vec2(by as f32, 0.0), Modifiers::NONE);
+    let last = h.state().shape_changes.last().copied();
+    assert_eq!(last, Some(ShapeChange::TrimmedAll));
+    let rest = |k: &(usize, Option<Range<i64>>)| k.1.as_ref().map(|k| k.start);
+    let starts = |h: &mut Harness<'_, Host>| keeps(h).iter().map(rest).collect::<Vec<_>>();
+    let fall = Some(5 * SECOND + 30 * MS);
+    assert_eq!(starts(&mut h), [fall, Some(9 * SECOND), fall, fall]);
+    let at = h.get_by_label(START).rect().center();
+    drag(&mut h, at, vec2(20.0, 0.0), Modifiers::ALT);
+    let free = fall.map(|t| t + (20.0 * per(&h)).round() as i64);
+    assert_eq!(starts(&mut h), [free, Some(9 * SECOND), free, free]);
+    let at = h.get_by_label(START).rect().center();
+    drag(&mut h, at, vec2(-600.0, 0.0), Modifiers::ALT);
+    assert_eq!(starts(&mut h), [None, Some(9 * SECOND), None, None]);
+}
+
+/// A press on an end that lets go where it was cuts nothing, though an edge is within a snap of it.
+#[test]
+fn a_press_on_an_end_cuts_nothing() {
+    let (mut h, _gate) = ends();
+    let off = SECOND + (3.0 * per(&h)) as i64;
+    for c in [I, UNDER, DIO0, DIO1, DIO2, DIO3] {
+        shape(&mut h).set_keep(c, Some(off..19 * SECOND));
+    }
+    h.run_steps(2);
+    let was = keeps(&mut h);
+    let at = h.get_by_label(START).rect().center();
+    drag(&mut h, at, Vec2::ZERO, Modifiers::NONE);
+    assert_eq!(keeps(&mut h), was);
+    assert_eq!(h.state().shape_changes, []);
+}
+
+/// Its keys move an end about a point of the plot, ten with Shift, and Home puts the start back. Escape
+/// takes back the whole run, and leaves the focus.
+#[test]
+fn an_ends_keys_move_it_and_escape_takes_the_run_back() {
+    let (mut h, _gate) = ends();
+    h.get_by_label(END).focus();
+    h.run_steps(2);
+    let step = per(&h).round() as i64;
+    press(&mut h, Modifiers::NONE, egui::Key::ArrowLeft);
+    press(&mut h, Modifiers::SHIFT, egui::Key::ArrowLeft);
+    let end = 20 * SECOND - 11 * step;
+    let kept = |c: usize, k: &[(usize, Option<Range<i64>>)]| {
+        let of = k.iter().find(|k| k.0 == c).unwrap();
+        of.1.as_ref().map(|k| k.end)
+    };
+    let now = keeps(&mut h);
+    assert!(
+        kept(DIO3, &now).is_some_and(|e| (e - end).abs() <= SECOND / 1000),
+        "{now:?}"
+    );
+    press(&mut h, Modifiers::NONE, egui::Key::Escape);
+    assert!(keeps(&mut h).iter().all(|k| k.1.is_none()));
+    assert!(h.get_by_label(END).is_focused());
+    press(&mut h, Modifiers::NONE, egui::Key::ArrowLeft);
+    assert!(keeps(&mut h).iter().all(|k| k.1.is_some()));
+    press(&mut h, Modifiers::NONE, egui::Key::End);
+    assert!(keeps(&mut h).iter().all(|k| k.1.is_none()));
+    h.get_by_label(START).focus();
+    h.run_steps(2);
+    for (key, all) in [(egui::Key::ArrowRight, false), (egui::Key::Home, true)] {
+        press(&mut h, Modifiers::NONE, key);
+        assert!(keeps(&mut h).iter().all(|k| k.1.is_none() == all));
+    }
+}
+
+/// Types `text` in the field of the time `label` and presses Enter.
+fn type_time(h: &mut Harness<'_, Host>, label: &str, text: &str) {
+    let at = h.get_by_label(label).rect().center();
+    h.hover_at(at);
+    h.step();
+    button(h, at, true);
+    button(h, at, false);
+    h.run_steps(2);
+    h.event(egui::Event::Text(text.into()));
+    h.run_steps(2);
+    press(h, Modifiers::NONE, egui::Key::Enter);
+}
+
+/// A time typed over an end's puts it there, a number alone in the unit it was in. One that is none
+/// says so under the field, and with no channel taken there is nothing to cut.
+#[test]
+fn a_time_typed_at_an_end_puts_it_there() {
+    let (mut h, _gate) = ends();
+    let first = "Time of the start of what is kept";
+    type_time(&mut h, first, "1500 ms");
+    let cut = SECOND * 3 / 2..20 * SECOND;
+    assert_eq!(keeps(&mut h)[3], (DIO3, Some(cut)));
+    type_time(&mut h, "Time of the end of what is kept", "12");
+    assert_eq!(keeps(&mut h)[3], (DIO3, Some(SECOND * 3 / 2..12 * SECOND)));
+    let says = |h: &Harness<'_, Host>, words: &str| texts(h).iter().any(|(t, _)| t == words);
+    type_time(&mut h, first, "soon");
+    assert!(says(&h, "Write a time as \"12.4 ms\""));
+    assert_eq!(keeps(&mut h)[3], (DIO3, Some(SECOND * 3 / 2..12 * SECOND)));
+    press(&mut h, Modifiers::NONE, egui::Key::Escape);
+    assert!(!says(&h, "Write a time as \"12.4 ms\"") && !says(&h, "soon"));
+    h.state_mut().taking.as_mut().unwrap().channels.clear();
+    h.run_steps(2);
+    type_time(&mut h, first, "1 s");
+    assert!(says(&h, "Take a channel first"));
+}
+
+/// Where both times have no room, the one of the end in use shows, and the bars stay.
+#[test]
+fn only_the_time_of_the_end_in_use_shows_where_both_have_no_room() {
+    let (mut h, _gate) = ends();
+    let times = |h: &Harness<'_, Host>| {
+        let fields = h.query_all_by_label_contains("of what is kept");
+        let fields = fields.filter_map(|n| n.accesskit_node().label());
+        fields.filter(|l| l.starts_with("Time")).collect::<Vec<_>>()
+    };
+    let (first, last) = (
+        "Time of the start of what is kept",
+        "Time of the end of what is kept",
+    );
+    assert_eq!(times(&h), [first, last]);
+    let near = (10.0 * per(&h)) as i64;
+    // Too near the start of the recording for a time outside.
+    for c in [I, UNDER, DIO0, DIO1, DIO2, DIO3] {
+        shape(&mut h).set_keep(c, Some(near..3 * near));
+    }
+    h.run_steps(3);
+    assert_eq!(times(&h), Vec::<String>::new());
+    for (bar, time) in [(START, first), (END, last)] {
+        let at = h.get_by_label(bar).rect().center();
+        h.hover_at(at);
+        h.run_steps(3);
+        assert_eq!(times(&h), [time]);
+    }
+}
+
+/// The name beside the strip ends short of its first bar, what the page has next stands under the
+/// graph, and the trim an end made isn't the scissors': they keep A to B, not put back what was there.
+#[test]
+fn the_ends_leave_the_name_its_room_and_the_scissors_their_own_trim() {
+    let (mut h, _gate) = ends();
+    let bar = h.get_by_label(START).rect();
+    let corner = drawn(&h).corner.unwrap();
+    assert!(corner.name.right() < bar.left());
+    assert!(h.state().next >= h.state().rect.bottom());
+    let mut cursors = Cursors::default();
+    for t in [2 * SECOND, 8 * SECOND] {
+        cursors.place_at(t);
+    }
+    h.state_mut().cursors = Some(cursors);
+    h.state_mut().tools = Some(CursorTools::default());
+    h.run_steps(3);
+    let from = bar.center();
+    drag(&mut h, from, vec2(60.0, 0.0), Modifiers::ALT);
+    assert!(keeps(&mut h).iter().all(|k| k.1.is_some()));
+    let (keep, back) = (
+        "Keep only A to B of every channel",
+        "Put back what each channel kept",
+    );
+    h.run_steps(3);
+    assert!(h.query_by_label(keep).is_some() && h.query_by_label(back).is_none());
 }

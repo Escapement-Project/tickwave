@@ -787,6 +787,15 @@ only where `Taking::cut` names its channel. The part of a group's band beside th
 and `HeadRoom::grip` is that grip's id: a field of yours that lies there takes a click and leaves
 the drag to the band. A group none of whose channels the graph shows keeps its band.
 
+With `Graph::overview` too, the strip has a bar at each end of all that the channels taken keep, with
+its time in a field beside it, and what goes is hatched. Dragged in, an end cuts every channel there,
+and those not taken with them; dragged out, it takes along the channels that stood at it, and one cut
+shorter stays. It lands on an edge within 6 points unless Alt is held. With its focus, ← and → move
+it, ten times as far with Shift, Home puts the start back at the start and End the end at the end, and
+Escape takes back the last trim, a run of keys as one. A time typed goes there too, a number alone in
+the unit shown. Where both times have no room, the one of the end in use shows. Each says
+`ShapeChange::TrimmedAll`.
+
 A frame whose moves differ from those the graph last gave its viewer gives them, and the viewer
 reads its recording moved (`Recording::moved`) from its next query on; while a drag holds a grip or
 a bar, once it lets go. Until that answer lands, each row draws the answer held, moved by its

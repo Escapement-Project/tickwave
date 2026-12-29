@@ -588,8 +588,10 @@ fn scene(place: Place, press: Press) -> Scene {
     }
 }
 
+/// The strip's ends trim nothing in this window.
 fn every() -> impl Iterator<Item = &'static Keys> {
-    APP.0.iter().chain(KEYS.0)
+    let all = APP.0.iter().chain(KEYS.0);
+    all.filter(|keys| keys.place != places::KEPT)
 }
 
 /// What `test` says is wrong of each of `all`, several at a time.

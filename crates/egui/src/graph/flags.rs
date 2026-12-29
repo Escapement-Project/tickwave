@@ -9,7 +9,7 @@ use super::*;
 use crate::cursors::FLAG_PAD;
 
 /// What is said of text that isn't a time, as the web view says it.
-const HOW: &str = "Write a time as \"12.4 ms\"";
+pub(super) const HOW: &str = "Write a time as \"12.4 ms\"";
 /// The field's least width, in points.
 const FIELD: f32 = 120.0;
 
