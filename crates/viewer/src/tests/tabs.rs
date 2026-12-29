@@ -204,20 +204,20 @@ fn shutting_one_that_isnt_saved_asks_by_its_name() {
 fn closing_the_window_asks_about_all_that_isnt_saved() {
     let stays = egui::ViewportCommand::CancelClose;
     let close = |app: &mut App, ctx: &Context| commands(frame(app, ctx, vec![], true, None));
-    let (ctx, mut app) = window(&THREE);
+    let (ctx, mut app) = window(&[THREE[2], THREE[0], THREE[1]]);
     assert!(!close(&mut app, &ctx).contains(&stays));
     changed(&mut app, &ctx);
-    app.tabs_do(&ctx, Do::Show(0));
+    app.tabs_do(&ctx, Do::Show(1));
     assert!(close(&mut app, &ctx).contains(&stays));
-    assert_eq!(row(&app), "energy phased [identify-swd]");
+    assert_eq!(row(&app), "identify-swd energy [phased]");
     assert_eq!(asked(&mut app, &ctx).as_deref(), Some(LOSE_ON_CLOSE));
     press(&mut app, &ctx, "Keep editing");
 
-    app.tabs_do(&ctx, Do::Show(0));
+    app.tabs_do(&ctx, Do::Show(1));
     changed(&mut app, &ctx);
     assert!(close(&mut app, &ctx).contains(&stays));
-    let words = "energy.tickwave and identify-swd.tickwave have changes that aren't saved. Close \
-                 the window and lose them?";
+    let words = "energy.tickwave and phased.tickwave have changes that aren't saved. Close the \
+                 window and lose them?";
     assert_eq!(asked(&mut app, &ctx).as_deref(), Some(words));
     press(&mut app, &ctx, "Keep editing");
     assert_eq!(asked(&mut app, &ctx), None);
