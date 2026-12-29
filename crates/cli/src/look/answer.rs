@@ -271,7 +271,7 @@ pub struct Near {
 pub struct Reading {
     pub decoder: &'static str,
     pub channels: Vec<Port>,
-    /// What it read without an error, and where. The first is what shows the protocol.
+    /// What it read, and where. The first is what shows the protocol.
     pub read: Vec<Stretch>,
     /// Where it was tried and doesn't read as this.
     pub not_so: Vec<Span>,
@@ -279,7 +279,7 @@ pub struct Reading {
     pub measured_rate: Option<f64>,
     /// What `tickwave decode -d` takes.
     pub recipe: String,
-    /// Others that read it equally well.
+    /// Others that read it equally well, or with a few errors more.
     pub or_recipes: Vec<String>,
 }
 
@@ -317,6 +317,9 @@ pub struct Counts {
     /// I2C's transfers that a repeated START ends, in place of a STOP.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub joined: Option<u64>,
+    /// What the decoder found wrong, such as a UART's framing errors.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub errors: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]

@@ -365,9 +365,28 @@ fn a_line_that_is_no_uart_is_not_read_as_one() {
     let dir = tempfile::tempdir().unwrap();
     let plain = |b: &u8| (0..8).map(|k| b >> k & 1 == 1).collect::<Vec<bool>>();
     let sent = |bytes: &[u8]| serial(bytes.iter().map(plain), 8681);
-    // A byte whose stop bit is low, among good ones.
-    let mut frames: Vec<Vec<bool>> = TEXT.iter().map(plain).collect();
-    frames[30].extend([false, true]);
+    let mut few: Vec<Vec<bool>> = TEXT[..30].iter().map(plain).collect();
+    few[20].extend([false, true]);
+    // Bits that are mostly high, with a rest after each 200: few of the stop bits are low by chance.
+    let mut x = 1u32;
+    let bits = (0..20_000).map(|k| {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        k % 230 >= 200 || x % 10 > 0
+    });
+    let mut mostly_high = Wire::new(true);
+    (1_000_000..)
+        .step_by(8681)
+        .zip(bits)
+        .for_each(|(t, bit)| mostly_high.set(t, bit));
+    // Every third byte has a low stop bit.
+    let long = TEXT.repeat(8);
+    let thirds = long.iter().enumerate().map(|(k, b)| {
+        let more = if k % 3 == 0 { &[false, true][..] } else { &[] };
+        [&plain(b), more].concat()
+    });
+    let thirds: Vec<Vec<bool>> = thirds.collect();
     // Bytes of eight clock pulses, with a pause of three between.
     let mut clock = Wire::new(false);
     let mut t = 1_000_000;
@@ -380,8 +399,10 @@ fn a_line_that_is_no_uart_is_not_read_as_one() {
         t += 3000;
     }
     let lines = [
-        ("a wrong stop bit", true, serial(frames.into_iter(), 8681)),
+        ("mostly high", true, mostly_high.edges),
+        ("wrong too often", true, serial(thirds.into_iter(), 8681)),
         ("fifteen bytes", true, sent(&TEXT[..15])),
+        ("a wrong one of thirty", true, serial(few.into_iter(), 8681)),
         (
             "four bytes over and over",
             true,
@@ -398,6 +419,55 @@ fn a_line_that_is_no_uart_is_not_read_as_one() {
         let read = reads_as(&[&dump(&dir, &[("L", starts, edges)])]);
         assert_eq!(read, [""; 0], "{what}");
     }
+}
+
+/// How many errors are in what `file` first reads as, where it reads as `recipe`.
+fn errors(file: &str, recipe: &str) -> Value {
+    let told = answer(&[file]);
+    let read = &told["reads_as"][0];
+    assert_eq!(read["recipe"], recipe, "{read}");
+    read["read"][0]["errors"].clone()
+}
+
+/// A line with a fault is the one somebody looks at. It's read where so much of it is right that it can't
+/// be by chance, and how much is wrong is said.
+#[test]
+fn a_bus_with_a_fault_is_read_and_says_how_much_is_wrong() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = |b: &u8| (0..8).map(|k| b >> k & 1 == 1).collect::<Vec<bool>>();
+    let mut frames: Vec<Vec<bool>> = TEXT.iter().map(plain).collect();
+    frames[30].extend([false, true]);
+    let file = dump(&dir, &[("L", true, serial(frames.into_iter(), 8681))]);
+    assert_eq!(errors(&file, "uart:line=top.L,baud=115200"), 1);
+    let text = said(&[&file]);
+    let says = line(&text, "UART, top.L").unwrap();
+    assert!(
+        says.contains(" bytes throughout, 1 decoding error, at 115,2"),
+        "{says}"
+    );
+    assert!(!text.contains("but not as"), "{text}");
+
+    // Eight clocks in the last byte of twenty messages.
+    let write: &[(u8, bool)] = &[(0xA0, true), (0x10, true), (0x5A, true)];
+    let [mut clock, data] = i2c(&[write; 20]);
+    let cut = clock.edges.len() - 3;
+    clock.edges.drain(cut..cut + 2);
+    let file = pair(&dir, ["C", "D"], [clock, data], [true, true]);
+    assert_eq!(errors(&file, "i2c:scl=top.C,sda=top.D"), 1);
+
+    let file = pair(&dir, ["C", "D"], swd(&READS.repeat(8), true), [false, true]);
+    assert_eq!(errors(&file, "swd:swclk=top.C,swdio=top.D"), 1);
+
+    // An error flag, what it breaks off, and a frame cut short.
+    let spec = "can:rx=CAN,bitrate=500000,data_bitrate=2000000";
+    assert_eq!(errors(CAN, spec), 3);
+
+    // Without a parity bit there is less to be wrong. The line has one, and says so among the others.
+    let read = reads_as(&["../../testdata/decoders/uart.tickwave"]);
+    let rx = "uart:line=RX,baud=57600";
+    let of_rx: Vec<_> = read.iter().filter(|r| r.starts_with(rx)).collect();
+    let seven = format!("{rx},data=7,parity=odd,inverted=on");
+    assert!(of_rx.len() > 1 && of_rx.contains(&&seven), "{of_rx:?}");
 }
 
 /// A log that floods the wire, captured from the midst of a byte on. It's read from where a byte is found.
@@ -426,21 +496,13 @@ fn a_line_that_never_rests_is_read_from_its_first_whole_byte() {
         let bytes = read["read"][0]["bytes"].as_u64().unwrap();
         assert!(bytes + at / 86_810 >= 399, "{bits}: {bytes} bytes");
     }
-    // A stop bit is low in the midst of it, and one line only has a UART's lengths.
-    let wrong = frames().enumerate().map(|(k, mut f)| {
-        f.extend(if k == 200 { &[false, true][..] } else { &[] });
-        f
-    });
+    // A line that only has a UART's lengths.
     let lengths = (0..2000).scan(1_000_000, |t, k| {
         *t += (u64::from(scattered(k)) % 5 + 1) * 8681;
         Some(*t)
     });
-    for (what, edges) in [
-        ("a wrong stop bit", serial(wrong, 8681)),
-        ("no bytes", lengths.collect()),
-    ] {
-        assert_eq!(reads_as(&[&from(&edges, 4)]), [""; 0], "{what}");
-    }
+    let edges: Vec<u64> = lengths.collect();
+    assert_eq!(reads_as(&[&from(&edges, 4)]), [""; 0]);
 }
 
 #[test]
@@ -467,8 +529,7 @@ fn can_is_read_where_every_frame_is_whole() {
         let file = dump(&dir, &[("CAN", starts, edges)]);
         assert_eq!(reads_as(&[&file]), [""; 0], "{what}");
     }
-    // All of it has an error flag and a frame cut short. Two frames are too few.
-    assert_eq!(reads_as(&[CAN]), [""; 0]);
+    // Two frames are too few.
     let few = "2400us..2650us";
     let text = said(&[CAN, "--window", few]);
     assert!(line(&text, "CAN, CAN").is_none(), "{text}");
@@ -554,10 +615,10 @@ fn a_recording_may_end_in_the_middle_of_something() {
     assert_eq!(reads_as(&[&path]), ["i2c:scl=top.A,sda=top.B"]);
 }
 
-/// The fixtures of buses that `look` doesn't try, or that hold faults: none reads as another.
+/// The fixtures of buses that `look` doesn't try, or that are mostly faults: none reads as another.
 #[test]
 fn no_bus_reads_as_another() {
-    for name in ["cjtag", "i2c", "jtag-dap", "spi", "uart"] {
+    for name in ["cjtag", "i2c", "jtag-dap", "spi"] {
         let file = format!("../../testdata/decoders/{name}.tickwave");
         assert_eq!(reads_as(&[&file]), [""; 0], "{name}");
     }

@@ -303,7 +303,7 @@ Bursts unlike the kind that nearly all are of:
 | `not_so` | list of spans | the stretches where it was tried, and that don't read as this |
 | `measured_rate` | number or null | the line's rate going by its pulses, in bits a second, to four figures. Only a UART has it, and it's `null` for the rest |
 | `recipe` | string | what `tickwave decode -d` takes to read it |
-| `or_recipes` | list of strings | others that read it just as well, such as 7 bits and a parity bit for 8 bits |
+| `or_recipes` | list of strings | others that read it just as well, or with a few errors more, such as 7 bits and a parity bit for 8 bits |
 
 ### A reading
 
@@ -319,6 +319,7 @@ A count that the protocol doesn't have is missing.
 | `waits` | integer or missing | how many of SWD's transfers were answered with WAIT. It's missing if none were |
 | `faults` | integer or missing | how many were answered with FAULT. It's missing if none were |
 | `joined` | integer or missing | how many of I2C's transfers end with a repeated START instead of a STOP |
+| `errors` | integer or missing | how many errors the decoder found, such as a UART's framing errors. It's missing if there are none |
 
 ### What `look` left out
 
@@ -473,8 +474,8 @@ A channel that does something else, or does it more often:
 | `channel` | string | the channel |
 | `edges` | pair of [edge lists](#an-edge-list) | what it does in each |
 
-A protocol that only one of them reads as, that isn't answered in one, or whose transfers end
-otherwise:
+A protocol that only one of them reads as, that isn't answered or has errors in one, or whose transfers
+end otherwise:
 
 | Key | Type | What it says |
 | --- | --- | --- |

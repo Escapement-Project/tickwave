@@ -646,9 +646,11 @@ impl Text<'_> {
                         true => " throughout".to_owned(),
                         false => format!(" from {over}, {tried}"),
                     };
-                    format!(
-                        "  {name}, {on}: {read}{over}{answers}, none with a decoding error{rate}"
-                    )
+                    let sound = match counts.errors {
+                        None => ", none with a decoding error",
+                        Some(_) => "",
+                    };
+                    format!("  {name}, {on}: {read}{over}{answers}{sound}{rate}")
                 }
                 _ => format!("    and {read} from {over}{answers}"),
             });
@@ -897,7 +899,7 @@ fn how_many(c: &Counts) -> String {
     all_of(&read, 3)
 }
 
-/// How many weren't answered as they should be, after a comma each.
+/// How many weren't answered as they should be, and what was wrong, after a comma each.
 fn answers(c: &Counts) -> String {
     let mut line = String::new();
     let answers = [
@@ -913,6 +915,9 @@ fn answers(c: &Counts) -> String {
             true => format!(", {all} {}", how.trim_start_matches("not ")),
             false => format!(", {} {how}", count(n)),
         };
+    }
+    if let Some(n) = c.errors {
+        line += &format!(", {}", many(n, "decoding error"));
     }
     line
 }

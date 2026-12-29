@@ -745,6 +745,7 @@ fn sum(r: &Reading) -> Counts {
             (&mut all.waits, c.waits),
             (&mut all.faults, c.faults),
             (&mut all.joined, c.joined),
+            (&mut all.errors, c.errors),
         ] {
             *all = all.map(|a| a + n.unwrap_or(0)).or(n);
         }
@@ -752,19 +753,23 @@ fn sum(r: &Reading) -> Counts {
     all
 }
 
-/// Whether some of the transfers are so in one and none in the other, where that tells, or many more of them.
+/// Whether some of the transfers, a UART's bytes or CAN's frames are so in one and none in the other, where that tells, or many more of them.
 fn shares_differ(read: &Pair<Counts>, of: fn(&Counts) -> Option<u64>, none_tells: bool) -> bool {
-    let transfers = |c: &Counts| c.transfers.unwrap_or(0).max(1) as f64;
-    let shares = (read.as_ref()).map(|c| of(c).unwrap_or(0) as f64 / transfers(c));
+    let all = |c: &Counts| c.transfers.or(c.bytes).or(c.frames);
+    let all = |c: &Counts| all(c).unwrap_or(0).max(1) as f64;
+    let shares = (read.as_ref()).map(|c| of(c).unwrap_or(0) as f64 / all(c));
     let none = shares.any(|s| s == 0.0) && shares.any(|s| s > 0.0);
     none_tells && none || (shares.recording - shares.against).abs() > APART
 }
 
-/// Whether some aren't answered in one and all are in the other, or many more of them. A target that has a
-/// few of them wait does so in one run and not in the next.
+/// Whether some aren't answered in one and all are in the other, or many more of them, or are wrong. A
+/// target that has a few of them wait does so in one run and not in the next.
 fn answered_otherwise(read: &Pair<Counts>) -> bool {
     let differ = |of, none_tells| shares_differ(read, of, none_tells);
-    differ(|c| c.unanswered, true) || differ(|c| c.faults, true) || differ(|c| c.waits, false)
+    differ(|c| c.unanswered, true)
+        || differ(|c| c.faults, true)
+        || differ(|c| c.errors, true)
+        || differ(|c| c.waits, false)
 }
 
 /// Whether a repeated START ends some transfers in one and none in the other, or many more of them. A device
