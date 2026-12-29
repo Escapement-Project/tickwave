@@ -341,9 +341,10 @@ export class RecordingCorner {
     if (this.about.open) this.#fillDetails();
   }
 
-  /** What the name dropped down before the notes were read says them too. Never under a press, which
-   * would lose its entry. */
+  /** What the name or Send dropped down before the notes were read says them too: under the name never
+   * under a press, which would lose its entry. */
   #noted(): void {
+    if (this.#sending.open) this.#fillSend();
     if (!this.about.open) return;
     if (document.documentElement.matches(":active")) return void setTimeout(() => this.#noted(), 100);
     const entry = () => [...byId("entries").querySelectorAll("button")];
