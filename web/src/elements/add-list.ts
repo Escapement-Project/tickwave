@@ -4,7 +4,7 @@
 
 import type { Analysis } from "../annotations.ts";
 import type { Analyses, Ranked, SettingInfo } from "../decode/protocol.ts";
-import { el } from "./dom.ts";
+import { el, keep } from "./dom.ts";
 import { decoderIcon, icon, type IconName } from "./icons.ts";
 import { putEntries, type Entry } from "./sheet.ts";
 
@@ -56,7 +56,7 @@ export const moduleOf = (decoder: string): string | undefined => modules.get(dec
 export const ADD_LIST_CSS = `
 .decoder-dialog .adding { display: flex; flex-direction: column; gap: 12px; }
 .decoder-dialog .adding > * { flex: none; }
-.decoder-dialog .options { display: grid; flex: 0 1 auto; margin: 0 -8px; max-height: 20em; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.decoder-dialog .options { display: grid; align-content: start; flex: 0 1 auto; margin: 0 -8px; max-height: 20em; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .decoder-dialog .options.waiting { height: 20em; }
 .decoder-dialog [role=option] { display: flex; align-items: center; gap: 9px; min-height: 28px; padding: 2px 8px; border-radius: 6px; cursor: pointer; }
 .decoder-dialog [role=option].lit { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
@@ -84,8 +84,6 @@ export class AddList {
   #filtering: Promise<void> = Promise.resolve();
   /** The analyses the choices were made from. */
   #offered: Analyses | null = null;
-  /** What each part shows now, for `#put`. */
-  readonly #shows = new Map<HTMLElement, string>();
 
   /** `pick` is handed what opens a form; `shut` puts the list away. */
   constructor(host: AddListHost, pick: (add: Addable) => void, shut: () => void) {
@@ -108,7 +106,6 @@ export class AddList {
     this.field.value = "";
     this.#say("");
     this.#shown = [];
-    this.#shows.clear();
     this.#fill();
     this.#filter();
   }
@@ -153,19 +150,11 @@ export class AddList {
     this.#fill();
   }
 
-  /** Has `make` fill `part`, unless it shows `what` already. The decoders can come while a button is
-   * held down, and one that is replaced then does nothing when it's let go. */
-  #put(part: HTMLElement, what: unknown, make: () => void): void {
-    const now = JSON.stringify(what);
-    if (this.#shows.get(part) === now) return;
-    this.#shows.set(part, now);
-    make();
-  }
-
   /** The choices for what is typed, the one lit marked, and what stands under them. */
   #fill(): void {
     const cannot = this.#host.cannot();
-    const rows = () => this.#shown.map(({ add, matched }, i) => {
+    const row = (i: number) => {
+      const { add, matched } = this.#shown[i];
       const o = el("div", null);
       o.setAttribute("role", "option");
       o.id = `decoder-dialog-option-${i}`;
@@ -179,12 +168,13 @@ export class AddList {
       o.addEventListener("click", () => this.#take(i));
       o.addEventListener("pointermove", () => this.#light(i));
       return o;
-    });
+    };
     const some = this.#shown.length > 0;
     const none = cannot !== null ? `Decoders: ${cannot}` : some ? null : this.field.value.trim() !== "" ? "Nothing matches" : this.#offered ? "Every row is here" : "…";
     this.#options.classList.toggle("waiting", this.#offered === null && cannot === null);
     const choices = this.#shown.map(({ add: { icon, label, hint }, matched }) => [icon, label, hint, matched]);
-    this.#put(this.#options, [choices, none], () => this.#options.replaceChildren(...rows(), ...(none === null ? [] : [el("div", "none", none)])));
+    // The decoders can come while one of them is held down.
+    keep(this.#options, none === null ? choices : [...choices, none], (i) => (i < choices.length ? row(i) : el("div", "none", none!)));
     this.#light(this.#lit);
     const others: readonly Entry[] = [
       ...this.#host.more().map((e) => ({ ...e, run: () => {
@@ -193,7 +183,7 @@ export class AddList {
       } })),
       { id: "module", icon: "file", label: "A decoder from a module…", title: "A WASM module of decoders, for this page until it closes", disabled: cannot !== null, why: cannot ?? undefined, run: () => this.#modules.click() },
     ];
-    this.#put(this.#others, others, () => putEntries(this.#others, [others], () => {}));
+    putEntries(this.#others, [others], () => {});
   }
 
   /** Choice `i` lit, and brought into the list's own sight. */
