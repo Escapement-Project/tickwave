@@ -1,7 +1,7 @@
 //! A cursor's time typed at its flag, with `Graph::overview`.
 
 use egui::accesskit::Invalid;
-use egui::{Align2, FontSelection, Frame as Around, Margin, TextEdit};
+use egui::{Align2, FontSelection, Frame as Around, Margin, TextEdit, UiBuilder, Widget};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::time::{to_ticks, typed_time};
 
@@ -206,7 +206,7 @@ impl Graph<'_> {
             .frame(Around::NONE)
             .margin(Margin::ZERO)
             .align(Align2::LEFT_CENTER);
-        let field = ui.put(place, edit);
+        let field = put_over(ui, place, edit);
         if typing.fresh {
             field.request_focus();
             select_all(ui, field.id, &typing.text);
@@ -225,6 +225,14 @@ impl Graph<'_> {
         });
         field
     }
+}
+
+/// `widget` at `at`, over what is drawn there. `Ui::put` would have what the page lays out next stand
+/// under it.
+pub(super) fn put_over(ui: &mut Ui, at: Rect, widget: impl Widget) -> Response {
+    let fills = egui::Layout::centered_and_justified(egui::Direction::TopDown);
+    let build = UiBuilder::new().max_rect(at).layout(fills);
+    ui.new_child(build).add(widget)
 }
 
 /// Selects all of `text` in the field `id`, so typing takes its place.

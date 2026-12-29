@@ -582,8 +582,10 @@ fn a_time_typed_at_a_flag_puts_its_cursor_there() {
         let at = flags(h)[0].1.center();
         // Apart from the last press, or egui takes the two for a double click.
         h.run_steps(60);
+        let next = h.state().next;
         press(h, at);
         assert!(h.query_by_label("Time of cursor A").is_some());
+        assert_eq!(h.state().next, next, "what is under the graph stays there");
         h.event(Event::Text(text.into()));
         h.step();
         h.key_press(Key::Enter);

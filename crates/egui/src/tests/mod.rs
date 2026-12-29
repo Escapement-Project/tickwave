@@ -690,6 +690,8 @@ pub struct Host {
     pub persistence: Option<&'static str>,
     /// Where the graph drew in the last frame.
     pub rect: egui::Rect,
+    /// Where what the page has next then stands, from the top.
+    pub next: f32,
 }
 
 /// What a test host's `Graph::taking` is given.
@@ -799,6 +801,7 @@ pub fn harness_sized(
         shape_changes: Vec::new(),
         persistence: None,
         rect: egui::Rect::NOTHING,
+        next: 0.0,
     };
     let builder = Harness::builder()
         .with_size(size)
@@ -941,6 +944,7 @@ pub fn harness_sized(
             let response = ui.add(graph);
             ui.set_clip_rect(whole);
             host.rect = response.rect;
+            host.next = ui.cursor().top();
             host.scroll_left += ui.input(|i| i.smooth_scroll_delta);
             host.changed |= response.changed();
             host.shown = Graph::shown(&response);
