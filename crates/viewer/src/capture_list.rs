@@ -17,12 +17,13 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Ui, UiBuilder};
 use escapement_tickwave_desktop::Pending;
+use escapement_tickwave_egui::two_clocks::Lie;
 use escapement_tickwave_egui::view::ChannelInfo;
 use escapement_tickwave_egui::view::ChannelKind;
 use escapement_tickwave_egui::view::format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::shape::{ChannelShape, held_keep};
-use escapement_tickwave_egui::{Palette, ShapeChange, ShapeState, Shown};
+use escapement_tickwave_egui::{Clock, Palette, ShapeChange, ShapeState, Shown};
 use escapement_tickwave_format::annotations::Analysis;
 use escapement_tickwave_import::capture::Described;
 use escapement_tickwave_import::convert::Settings;
@@ -176,6 +177,10 @@ pub struct Shaping {
     asked: Option<Asked>,
     /// The channel whose fields had the focus as they were last drawn.
     held: Option<usize>,
+    /// The recording whose Hold it here was pressed, for the graph to hold it as it's next drawn.
+    holds: Option<usize>,
+    /// The stretches that the merge was last to be made again with.
+    merged_for: Option<Vec<Ratio>>,
 }
 
 /// What the fields at the rows asked for in a frame, besides what they changed in the list.
@@ -280,17 +285,36 @@ struct Head {
 }
 
 /// The list's fields, kept across a merge's previews: each row's, by its name in the capture or
-/// the merge, and each head's alignment and whether it is folded, by its recording's name, times as
-/// times with a unit, since a tick count would be another time on another merge's time axis; the
-/// name to save as, where one is typed; and the title, encoding and metadata.
+/// the merge, and each head's, by its recording's name, times as times with a unit, since a tick count
+/// would be another time on another merge's time axis; the name to save as, where one is typed; and
+/// the title, encoding and metadata.
 pub struct TableFields {
     rows: Vec<RowFields>,
-    heads: Vec<(String, String, bool)>,
+    heads: Vec<HeadFields>,
     save_as: Option<String>,
     rest: Rest,
 }
 
+/// A merge's head's fields: its alignment, whether it is folded, and where its recording is held its
+/// stretch and its pins.
+struct HeadFields {
+    name: String,
+    align: String,
+    folded: bool,
+    clock: Option<(Ratio, Vec<String>)>,
+}
+
 impl TableFields {
+    fn head(&self, name: &str) -> Option<&HeadFields> {
+        self.heads.iter().find(|h| h.name == name)
+    }
+
+    /// How many times as long the recording `name` has its ticks.
+    pub fn stretch(&self, name: &str) -> Ratio {
+        let clock = self.head(name).and_then(|h| h.clock.as_ref());
+        clock.map_or(Ratio::ONE, |c| c.0)
+    }
+
     /// A merge's fields with those of the channels worked out on a capture of it, which have no
     /// rows in it: `added` as `Shaping::added_as` gave them.
     pub fn add(&mut self, added: &[(String, Option<String>)]) {
@@ -406,9 +430,13 @@ impl Shaping {
         let inputs = &merging.inputs;
         let landing = |(info, merged): (&ChannelInfo, &Option<Mapping>)| {
             let c = merging.channels.iter().find(|c| c.name == info.name)?;
-            let q = axis_ratio(Ratio::ONE, timebase, inputs.get(c.input)?.timebase)?;
+            let input = inputs.get(c.input)?;
             Some(Landing {
-                q,
+                q: axis_ratio(Ratio::ONE, timebase, input.timebase)?,
+                read: Lie {
+                    align: 0,
+                    stretch: input.stretch,
+                },
                 own: c.mapping?,
                 merged: (*merged)?,
             })
@@ -469,6 +497,21 @@ impl Shaping {
         }
     }
 
+    /// Takes how the merge has its recordings stretched, and each channel's step without that, of
+    /// `channels` whose steps in it are `steps`: an own move lands on the ticks its source's clock says.
+    pub fn set_clocks(&mut self, channels: &[ChannelInfo], steps: &[Ratio]) {
+        let Of::Merge(merging) = &self.of else {
+            return;
+        };
+        let step = |(info, &step): (&ChannelInfo, &Ratio)| {
+            let c = merging.channels.iter().find(|c| c.name == info.name);
+            c.and_then(|c| c.source).map_or(step, |(_, step)| step)
+        };
+        self.shape
+            .set_steps(channels.iter().zip(steps).map(step).collect());
+        self.set_read();
+    }
+
     /// A list of `rows` with nothing typed, moved or said yet.
     fn of(
         stem: String,
@@ -509,6 +552,8 @@ impl Shaping {
             storing: None,
             asked: None,
             held: None,
+            holds: None,
+            merged_for: None,
         }
     }
 
@@ -677,8 +722,11 @@ impl Shaping {
     }
 
     /// This list as `shown`'s stands, which it was converted again from to add a channel: each
-    /// row's fields, its place, move and trim, and the rest of the list.
-    pub fn take_over(&mut self, shown: &Self) {
+    /// row's fields, its place, move and trim, and the rest of the list; or whose merge was made again.
+    pub fn take_over(&mut self, shown: &mut Self) {
+        if self.merged().is_some() {
+            return self.go_on_as(shown);
+        }
         self.restore_fields(&shown.table_fields());
         let place = |r: &Row| shown.rows.iter().position(|s| s.source == r.source);
         for row in self.rows.iter().filter(|r| r.derived.is_none()) {
@@ -702,6 +750,49 @@ impl Shaping {
         self.last.clone_from(&shown.last);
         self.stem.clone_from(&shown.stem);
         self.save_as.clone_from(&shown.save_as);
+    }
+
+    /// Is `shown`, the list of the merge that this one's was made again from, but of the recording this
+    /// one is of: that comes unasked, so what the reader has open or types in stays so.
+    fn go_on_as(&mut self, shown: &mut Self) {
+        std::mem::swap(self, shown);
+        let kept = |r: &Row| (r.channel, self.kept_own(r.channel));
+        let kept: Vec<_> = self.rows.iter().map(kept).collect();
+        std::mem::swap(&mut self.of, &mut shown.of);
+        std::mem::swap(&mut self.spans, &mut shown.spans);
+        std::mem::swap(&mut self.landings, &mut shown.landings);
+        self.set_read();
+        for (c, keep) in kept {
+            let read = self.shape.read(c);
+            let keep = keep.map(|k| read.place(k.start)..read.place(k.end));
+            self.shape.set_keep(c, keep);
+        }
+    }
+
+    /// The shape's word on how the merge has its recordings stretched.
+    fn set_read(&mut self) {
+        let Of::Merge(merging) = &self.of else {
+            return;
+        };
+        for (g, input) in merging.inputs.iter().enumerate() {
+            self.shape.set_read(g, input.stretch);
+        }
+    }
+
+    fn kept_own(&self, channel: usize) -> Option<Range<i64>> {
+        kept_own(&self.shape, channel)
+    }
+
+    /// Whether the merge is to be made again, as the clocks of its recordings aren't what it has them
+    /// at. Says so once for the same clocks, so that a merge that fails isn't asked for again.
+    pub fn is_stale(&mut self) -> bool {
+        let of = |g| self.shape.lie(g).stretch;
+        let clocks: Vec<Ratio> = (0..self.heads.len()).map(of).collect();
+        let stale = !self.shape.is_read() && self.merged_for.as_ref() != Some(&clocks);
+        if stale {
+            self.merged_for = Some(clocks);
+        }
+        stale
     }
 
     /// Each channel moved or trimmed, as the recording Save writes has it: the shape, a merge's
@@ -758,7 +849,7 @@ impl Shaping {
                     timebase: i.timebase,
                     q,
                     align: self.shape.align(g),
-                    stretch: Ratio::ONE,
+                    stretch: self.shape.lie(g).stretch,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -775,7 +866,7 @@ impl Shaping {
                 name: r.called(),
                 typed_unit: &r.unit,
                 offset: self.shape.offset(r.channel),
-                keep: self.shape.keep(r.channel).map(|k| (k.start, k.end)),
+                keep: self.kept_own(r.channel).map(|k| (k.start, k.end)),
             })
             .collect();
         let chosen = merge_settings(&inputs, tb, &rows)?;
@@ -1002,7 +1093,7 @@ impl Shaping {
         let tb = self.timebase;
         for row in &mut self.rows {
             let d = self.shape.offset(row.channel);
-            let keep = self.shape.keep(row.channel);
+            let keep = kept_own(&self.shape, row.channel);
             row.written = [
                 if d == 0 {
                     String::new()
@@ -1041,8 +1132,10 @@ impl Shaping {
         let c = row.channel;
         self.shape.set_offset(c, offset.unwrap_or(0));
         if let Some(span) = self.spans.get(c).cloned().flatten() {
-            let keep = (from.is_some() || to.is_some())
-                .then(|| from.unwrap_or(i64::MIN)..to.unwrap_or(i64::MAX));
+            let read = self.shape.read(c);
+            let keep = (from.is_some() || to.is_some()).then(|| {
+                from.map_or(i64::MIN, |t| read.place(t))..to.map_or(i64::MAX, |t| read.place(t))
+            });
             self.shape
                 .set_keep(c, keep.and_then(|k| held_keep(k, span)));
         }
@@ -1068,7 +1161,16 @@ impl Shaping {
                 })
                 .collect(),
             heads: (self.heads.iter())
-                .map(|h| (h.name.clone(), time(unsigned(&h.align)), h.folded))
+                .enumerate()
+                .map(|(g, h)| HeadFields {
+                    name: h.name.clone(),
+                    align: time(unsigned(&h.align)),
+                    folded: h.folded,
+                    clock: self.shape.clock(g).map(|c| {
+                        let pins = c.pins.iter().map(|&t| time_of(t, tb));
+                        (c.stretch, pins.collect())
+                    }),
+                })
                 .collect(),
             save_as: (self.stem() != self.stem).then(|| self.save_as.clone()),
             rest: self.rest.clone(),
@@ -1089,10 +1191,18 @@ impl Shaping {
                 }
             }
         }
-        for head in &mut self.heads {
-            let kept = fields.heads.iter().find(|(name, ..)| *name == head.name);
+        for (g, head) in self.heads.iter_mut().enumerate() {
+            let kept = fields.head(&head.name);
             (head.align, head.folded) =
-                kept.map_or_else(Default::default, |(_, a, folded)| (a.clone(), *folded));
+                kept.map_or_else(Default::default, |k| (k.align.clone(), k.folded));
+            let clock = kept.and_then(|k| k.clock.as_ref()).map(|(stretch, pins)| {
+                let pins = pins.iter().filter_map(|t| ticks_of(t, self.timebase).ok()?);
+                Clock {
+                    stretch: *stretch,
+                    pins: pins.collect(),
+                }
+            });
+            self.shape.set_clock(g, clock);
         }
         if let Some(save_as) = &fields.save_as {
             self.save_as.clone_from(save_as);
@@ -1313,6 +1423,13 @@ impl Shaping {
 fn unsigned(align: &str) -> &str {
     let align = align.trim();
     align.strip_prefix('+').unwrap_or(align)
+}
+
+/// What `shape` keeps of `channel`'s data, in ticks as long as its own clock says.
+fn kept_own(shape: &ShapeState, channel: usize) -> Option<Range<i64>> {
+    let read = shape.read(channel);
+    let keep = shape.keep(channel)?;
+    Some(read.tick(keep.start)..read.tick(keep.end))
 }
 
 /// The `parts` there are, as one line.

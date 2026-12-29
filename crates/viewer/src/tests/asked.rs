@@ -193,7 +193,13 @@ fn the_reader_is_told_that_a_program_read_it() {
     let (_dir, places) = listening(&ctx, &mut app);
     press(&mut app, &ctx, "identify-swd");
     press(&mut app, &ctx, "All details");
-    let before = quiet(&mut app, &ctx);
+    // The sheet goes up as they unfold in it.
+    let mut before = quiet(&mut app, &ctx);
+    let still = (0..100).any(|_| {
+        let next = quiet(&mut app, &ctx);
+        std::mem::replace(&mut before, next.clone()) == next
+    });
+    assert!(still, "the sheet never lay still: {before:?}");
     let has = |nodes: &[(String, egui::Rect)], start: &str| {
         nodes.iter().any(|(l, _)| l.starts_with(start))
     };

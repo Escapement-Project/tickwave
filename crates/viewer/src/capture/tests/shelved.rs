@@ -86,7 +86,10 @@ fn an_item_picked_in_the_list_has_its_row_come_over_the_shelf() {
     }
     let shelf = node(&mut scene, "Height of the shelf").top();
     let clock = node(&mut scene, "Height of SWCLK");
-    let row = |scene: &Scene| scene.decoding.decode.as_ref().unwrap().1.chosen.row;
+    let row = |scene: &Scene| {
+        let row = scene.decoding.decode.as_ref().unwrap().1.chosen.row;
+        row.map(|row| row.at)
+    };
     assert_eq!(row(&scene), None);
     let rows = scene.rows_in_sight();
     scene.click(rows[1].rect.center());
@@ -115,7 +118,7 @@ fn an_item_cited_has_its_row_over_the_shelf() {
     scene.quiet();
     let shelf = node(&mut scene, "Height of the shelf").top();
     let state = &scene.decoding.decode.as_ref().unwrap().1;
-    let at = state.chosen.row.expect("its row");
+    let at = state.chosen.row.expect("its row").at;
     assert!(at.max <= shelf + 1.0, "{at:?} over {shelf}");
 }
 
@@ -138,7 +141,7 @@ fn an_item_clicked_where_the_shelf_opens_has_its_row_over_it() {
         let shelf = node(&mut scene, "Height of the shelf").top();
         assert_eq!(at.y > shelf, moves, "{at:?} {shelf}");
         let state = &scene.decoding.decode.as_ref().unwrap().1;
-        let row = state.chosen.row.expect("its row");
+        let row = state.chosen.row.expect("its row").at;
         assert!(
             row.max <= shelf + 1.0 && row.min > 0.0,
             "{row:?} over {shelf}"
@@ -157,8 +160,7 @@ fn a_hidden_channel_comes_back_from_the_rows_end() {
         let shut = scene.whole(vec![]);
         scene.press("+ Row");
         let open = scene.whole(vec![]);
-        let new =
-            |n: &&(String, egui::Rect)| ["SWCLK", "SWDIO"].contains(&&*n.0) && !shut.contains(n);
+        let new = |n: &&(String, egui::Rect)| n.0.ends_with(", hidden now") && !shut.contains(n);
         open.iter().filter(new).cloned().collect::<Vec<_>>()
     };
     assert_eq!(had(&mut scene), [], "both have a row");
@@ -174,12 +176,25 @@ fn a_hidden_channel_comes_back_from_the_rows_end() {
     let [(name, at)] = &offered[..] else {
         panic!("{offered:?}")
     };
-    assert_eq!(name, "SWDIO");
+    assert_eq!(name, "SWDIO, hidden now");
     assert!(!scene.rows.shows(channel));
     scene.click(at.center());
     assert!(scene.rows.shows(channel));
     scene.quiet();
     assert!(node(&mut scene, "Height of SWDIO").height() >= 0.0);
+}
+
+/// With no row left, `+ Row` stands where the rows were, and what it lists brings them all back.
+#[test]
+fn with_no_row_left_they_all_come_back_at_once() {
+    let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, vec2(1440.0, 900.0));
+    scene.quiet();
+    for channel in 0..2 {
+        scene.rows.set(channel, false);
+    }
+    scene.press("+ Row");
+    scene.press("All 2 hidden channels");
+    assert!((0..2).all(|channel| scene.rows.shows(channel)));
 }
 
 /// The foot says one note as one, in the room that more of them take.

@@ -12,6 +12,8 @@ use escapement_tickwave_present::selected::{self, Panelled, Selected};
 use escapement_tickwave_present::{self as present, Found, Index, Labels, READ_AT_MOST};
 use escapement_tickwave_view::format::mapping::Mapping;
 
+use crate::graph::RowAt;
+
 use super::about::{About, Moment, Of, ReadAs};
 
 /// How long an item or a note stands before what lies further around it is decoded, in seconds: not
@@ -45,9 +47,9 @@ impl Analysis<'_> {
 pub struct Chosen {
     /// The item selected, by the place of its analysis.
     pub selected: Option<(usize, Id)>,
-    /// Where the row that draws it lies down the graph, as last drawn: the one that stands for its
-    /// decoder where its own is shut away.
-    pub row: Option<egui::Rangef>,
+    /// The row that draws it, as last drawn: the one that stands for its decoder where its own is
+    /// shut away.
+    pub row: Option<RowAt>,
     /// What the pointer rests on in the shelf this frame: its span on its items' timeline.
     pub lit: Option<Span>,
     /// That item as the window's decode last held it, which a shelf shows once it no longer does.

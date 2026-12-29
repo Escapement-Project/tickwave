@@ -185,9 +185,7 @@ fn a_decoders_unsaved_setting_is_told_from_the_saved_one() {
     let named = scene.whole(vec![]).into_iter().filter(|n| n.0 == "UART");
     let name = named.min_by(|a, b| a.1.top().total_cmp(&b.1.top()));
     scene.click(name.unwrap().1.center());
-    scene.heard_until("the dialog", |said| said.iter().any(|l| l == "Baud rate"));
-    scene.retype("Baud rate", "57600");
-    scene.press("Save");
+    scene.set("Baud rate", "57600");
     scene.until("the change", |s| s.unsaved());
     let shown = viewing(&scene);
     let decoder = &shown.decoders[0];

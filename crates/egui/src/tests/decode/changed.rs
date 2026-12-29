@@ -60,7 +60,7 @@ fn words(h: &Harness<'_, Configuring>) -> BTreeSet<String> {
 /// The words `h` draws in every frame of `change`, of those it draws both before it and after.
 fn across(h: &mut Harness<'static, Configuring>, change: Change) -> (usize, BTreeSet<String>) {
     let before = words(h);
-    h.state_mut().decoded.dialog.change = Some(change);
+    h.state_mut().decoded.decoders.change = Some(change);
     let mut frames = vec![];
     let t = Instant::now();
     let mut rest = 0;

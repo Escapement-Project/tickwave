@@ -392,7 +392,7 @@ fn the_marks_stay_while_a_setting_changes_that_leaves_the_errors() {
     let found = marks(&h, 0);
     assert_eq!(found[0].len(), 2);
     let asked = |h: &mut Harness<'_, Bus>, change| {
-        h.state_mut().decoded.dialog.change = Some(change);
+        h.state_mut().decoded.decoders.change = Some(change);
         h.step();
     };
     let held = Setting::Time(Time::us(60));
@@ -429,7 +429,7 @@ fn the_marks_go_with_their_decoder() {
     let lanes = |h: &Harness<'_, Bus>| h.state().decoded.errors.lanes.clone();
     let [first, second] = lanes(&h).try_into().expect("two");
     assert!(!second.is_empty() && first != second, "{first:?}");
-    h.state_mut().decoded.dialog.change = Some(Change::Remove(0));
+    h.state_mut().decoded.decoders.change = Some(Change::Remove(0));
     h.step();
     let t = Instant::now();
     let mut rest = 0;

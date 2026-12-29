@@ -426,7 +426,7 @@ impl Graph<'_> {
     }
 
     /// Draws the cursors, `lit` the one the pointer is on or drags, and what stands beside their
-    /// flags.
+    /// flags. Under them, where groups are held.
     pub(super) fn paint_cursors(
         &self,
         ui: &Ui,
@@ -435,6 +435,7 @@ impl Graph<'_> {
         lit: Option<usize>,
         beside: &Beside,
     ) {
+        self.paint_pins(ui, frame.layout, view);
         let clock = (frame.facts.timebase, frame.facts.step);
         if let Some(cursors) = &self.cursors {
             let length = beside.shown.is_none();

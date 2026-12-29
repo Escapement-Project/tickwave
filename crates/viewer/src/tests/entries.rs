@@ -133,8 +133,6 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
     recording.tab.capture.as_mut().unwrap().read_notes(&ctx);
     noted(&mut recording, &ctx);
     let after_files = [
-        "Add a recording to this one…",
-        "Add a Logic 2 export to this one…",
         "Reset the view to how it was saved",
         "Save a picture of this window…",
         "Export as VCD or sigrok…",

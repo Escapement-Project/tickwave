@@ -5,6 +5,7 @@
 mod annotate;
 #[cfg(feature = "decode")]
 mod cite;
+mod clocks;
 mod column;
 mod cursors;
 #[cfg(feature = "decode")]
@@ -17,6 +18,7 @@ mod grips;
 mod groups;
 mod heads;
 mod host;
+mod kept;
 mod keys;
 mod lanes;
 #[cfg(feature = "decode")]
@@ -33,6 +35,8 @@ mod persist_moved;
 mod persistence;
 #[cfg(feature = "decode")]
 mod pick;
+#[cfg(feature = "decode")]
+mod pictures;
 mod probe;
 #[cfg(feature = "decode")]
 mod record;
@@ -634,6 +638,8 @@ pub struct Host {
     pub press: Option<egui::Key>,
     /// The rows' order, by channel (`Graph::order`), as the column's grips move them.
     pub order: Vec<usize>,
+    /// How many of those are kept at the top, where rows can be (`Graph::kept`).
+    pub kept: Option<usize>,
     /// The rows a grip or its keys moved, in order (`Shown::rows_moved`).
     pub rows_moved: Vec<crate::RowsMoved>,
     /// Whether the names have a column of their own (`Graph::names_column`).
@@ -700,6 +706,9 @@ pub struct Taken {
     pub channels: Vec<usize>,
     pub says: Vec<crate::RowSays>,
     pub cut: Option<usize>,
+    /// Asked for in the next frame alone.
+    pub hold: Option<usize>,
+    pub pressed: bool,
 }
 
 /// What a test host's `Graph::overview` is given.
@@ -775,6 +784,7 @@ pub fn harness_sized(
         scroll_left: Vec2::ZERO,
         press: None,
         order: Vec::new(),
+        kept: None,
         rows_moved: Vec::new(),
         column: false,
         over: None,
@@ -849,6 +859,9 @@ pub fn harness_sized(
             if host.column {
                 graph = graph.names_column(true);
             }
+            if let Some(kept) = host.kept {
+                graph = graph.kept(kept);
+            }
             if let Some(over) = &host.over {
                 graph = graph.overview(crate::Overview {
                     leads: over.leads,
@@ -921,11 +934,13 @@ pub fn harness_sized(
             if !host.names.is_empty() {
                 graph = graph.names(&host.names);
             }
-            if let Some(taken) = &host.taking {
+            if let Some(taken) = &mut host.taking {
                 graph = graph.taking(crate::Taking {
                     channels: &taken.channels,
                     says: &taken.says,
                     cut: taken.cut,
+                    hold: taken.hold.take(),
+                    pressed: taken.pressed,
                 });
             }
             #[cfg(feature = "decode")]
@@ -1319,33 +1334,69 @@ pub fn texts(h: &Harness<'_, Host>) -> Vec<(String, Rect)> {
         .collect()
 }
 
-/// The label a test host gives the menu it places a decode view's items in (`Decode::menu`).
+/// What a test host calls its control for a new row.
 #[cfg(feature = "decode")]
-pub const HOST_MENU: &str = "Host";
+pub const ADD: &str = "+ Row";
 
-/// The menu a test host places, over the screen's foot at its left so it moves nothing of the
-/// decode view and stays in sight: a button `HOST_MENU` names, which holds a decode view's items.
+/// A test host's control `ADD`, over the screen's corner at the end of the axis, where it moves
+/// nothing.
 #[cfg(feature = "decode")]
-pub fn host_menu(ui: &mut egui::Ui, decode: &crate::Decode, state: &mut crate::DecodeState) {
-    let id = ui.make_persistent_id("test host menu");
-    egui::Area::new(id)
-        .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(4.0, -4.0))
+pub fn host_add(ui: &mut egui::Ui, state: &mut crate::DecodeState) {
+    egui::Area::new(egui::Id::unique("test host add"))
+        .anchor(egui::Align2::LEFT_TOP, [0.0; 2])
         .show(ui.ctx(), |ui| {
-            ui.menu_button(HOST_MENU, |ui| decode.menu(ui, state));
+            let row = ui.button(ADD);
+            if row.clicked() {
+                state.add_row(&row);
+            }
         });
 }
 
-/// Whether the decoder dialog shows a form: its Save.
+/// The one that switches whose settings the decoders have, over the end of the foot.
+#[cfg(feature = "decode")]
+pub fn host_switch(ui: &mut egui::Ui, decode: &crate::Decode, state: &mut crate::DecodeState) {
+    egui::Area::new(egui::Id::unique("test host switch"))
+        .anchor(egui::Align2::RIGHT_BOTTOM, [0.0; 2])
+        .show(ui.ctx(), |ui| {
+            let Some(settings) = decode.settings() else {
+                return;
+            };
+            let switch = egui::Button::new(settings.switch).wrap_mode(egui::TextWrapMode::Extend);
+            if ui.add_enabled(settings.can_switch, switch).clicked() {
+                decode.switch_settings(state);
+            }
+        });
+}
+
+/// Whether the decoders' sheet shows a form: what takes its decoder off, or puts it on.
 #[cfg(feature = "decode")]
 pub fn form_open<S>(h: &Harness<'_, S>) -> bool {
     use egui_kittest::kittest::Queryable;
-    h.query_by_label("Save").is_some()
+    ["Take it off", "Put it on"]
+        .iter()
+        .any(|words| h.query_by_label(words).is_some())
 }
 
-/// The frames a click on what opens the decoder dialog takes to show it: the one that takes the
-/// click, the dialog's first, which only sizes it, and the one that shows it.
+/// The sheet of this title, where it is open.
 #[cfg(feature = "decode")]
-pub const DIALOG_STEPS: usize = 3;
+pub fn sheet_titled<'a, S>(
+    h: &'a Harness<'_, S>,
+    title: &'a str,
+) -> Option<egui_kittest::Node<'a>> {
+    use egui_kittest::kittest::Queryable;
+    h.query_by_role_and_label(egui::accesskit::Role::Dialog, title)
+}
+
+/// Whether the decoders' sheet shows what can have a row.
+#[cfg(feature = "decode")]
+pub fn list_open<S>(h: &Harness<'_, S>) -> bool {
+    sheet_titled(h, "Add a row").is_some()
+}
+
+/// The frames a click on what opens a sheet takes to show it: the one that takes the click, the
+/// sheet's first, which only sizes it, and the one that shows it.
+#[cfg(feature = "decode")]
+pub const SHEET_STEPS: usize = 3;
 
 /// The name of the decoder `label` in the names column. Its entry in the foot, which looks pressed or
 /// not, can have the same name.
@@ -1357,97 +1408,121 @@ pub fn in_the_column<'a, S>(h: &'a Harness<'_, S>, label: &'a str) -> egui_kitte
     h.get(button.predicate(|n| n.toggled().is_none()))
 }
 
-/// The decoder dialog opened on the form of the analysis `label` names, from its name in the column.
+/// The form of the analysis `label` names, opened from its name in the column.
 #[cfg(feature = "decode")]
 pub fn open_form<S>(h: &mut Harness<'_, S>, label: &str) {
     in_the_column(h, label).click();
-    h.run_steps(DIALOG_STEPS);
+    h.run_steps(SHEET_STEPS);
 }
 
-/// The decoder `label` removed, from its settings.
+/// The sheet that is open shut, with nothing typed that isn't made.
+#[cfg(feature = "decode")]
+pub fn shut_sheet<S>(h: &mut Harness<'_, S>) {
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+}
+
+/// The decoder `label` taken off, from its form.
 #[cfg(feature = "decode")]
 pub fn remove_decoder<S>(h: &mut Harness<'_, S>, label: &str) {
     use egui_kittest::kittest::Queryable;
     open_form(h, label);
-    h.get_by_label("Remove").click();
-    h.run_steps(DIALOG_STEPS);
+    h.get_by_label("Take it off").click();
+    h.run_steps(SHEET_STEPS);
 }
 
-/// The test host's menu's item `item` taken.
+/// The test host's control `item` pressed.
 #[cfg(feature = "decode")]
 pub fn from_host<S>(h: &mut Harness<'_, S>, item: &str) {
     use egui_kittest::kittest::Queryable;
-    h.get_by_label(HOST_MENU).click();
-    h.run_steps(2);
     h.get_by_label(item).click();
-    h.run_steps(DIALOG_STEPS);
+    h.run_steps(SHEET_STEPS);
 }
 
-/// In the decoder dialog: the form of the analysis `label` names opened, each setting `values`
-/// names by its label typed as given, and the form saved, as one change.
+/// The setting `name` names in the form that is open, `text` typed in it and Enter not pressed yet.
 #[cfg(feature = "decode")]
-pub fn set_in_form<S>(h: &mut Harness<'_, S>, label: &str, values: &[(&str, &str)]) {
+pub fn type_setting<S>(h: &mut Harness<'_, S>, name: &str, text: &str) {
     use egui::accesskit::Role;
     use egui_kittest::kittest::{Queryable, by};
+    let field = || by().label(name).role(Role::TextInput);
+    h.get(field()).focus();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get(field()).type_text(text);
+    h.run_steps(1);
+}
+
+/// The setting `name` of the analysis `label` typed as given in its form, taken with Enter, and the
+/// sheet shut.
+#[cfg(feature = "decode")]
+pub fn set_in_form<S>(h: &mut Harness<'_, S>, label: &str, (name, text): (&str, &str)) {
     if !form_open(h) {
         open_form(h, label);
     }
-    for (name, text) in values {
-        let field = || by().label(name).role(Role::TextInput);
-        h.get(field()).focus();
-        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-        h.get(field()).type_text(text);
-        h.run_steps(1);
-    }
-    // Enter in the last field saves, as Save does.
+    type_setting(h, name, text);
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
+    shut_sheet(h);
 }
 
-/// The decoder dialog's add list, opened from the test host's menu: the choice `words` names taken,
-/// the last of its name, as a track's may be too.
+/// The choice `words` names taken from the list of what can have a row, opened from the test host's
+/// control: the last of its name, as a track's may be too.
 #[cfg(feature = "decode")]
 pub fn take_from_list<S>(h: &mut Harness<'_, S>, words: &str) {
     use egui_kittest::kittest::{NodeT, Queryable};
-    from_host(h, "Add decoder…");
+    from_host(h, ADD);
     // The channels named for a decoder go after its name; a preset's own has commas too.
     let named = |label: String| match label.strip_prefix(words) {
         Some(on) => on.is_empty() || on.strip_prefix(", ").is_some_and(|on| !on.contains(", ")),
         None => false,
     };
-    (h.get_all_by_role(egui::accesskit::Role::Button))
-        .rfind(|n| n.accesskit_node().label().is_some_and(named))
-        .unwrap_or_else(|| panic!("the list's {words}"))
-        .click();
+    let choice = |h: &Harness<'_, S>, act: fn(&egui_kittest::Node<'_>)| {
+        let choice = (h.get_all_by_role(egui::accesskit::Role::Button))
+            .rfind(|n| n.accesskit_node().label().is_some_and(named));
+        act(&choice.unwrap_or_else(|| panic!("the list's {words}")));
+    };
+    choice(h, |c| c.scroll_to_me());
+    h.run_steps(8);
+    choice(h, |c| c.click());
     h.run_steps(2);
 }
 
-/// From the test host's "Add decoder…": the choice `words` names taken, its form saved, and the
-/// rows slid to where the decoder puts them.
+/// The choice `words` names taken from that list and put on, and the rows slid to where the decoder
+/// puts them.
 #[cfg(feature = "decode")]
 pub fn add_from_list<S>(h: &mut Harness<'_, S>, words: &str) {
     use egui_kittest::kittest::Queryable;
     take_from_list(h, words);
-    h.get_by_label("Save").click();
+    h.get_by_label("Put it on").click();
     h.run_steps(4);
 }
 
-/// What each analysis `labels` names takes from the decode record, in plain words, as its decoder
-/// dialog says it: each opened in turn, and closed again.
+/// What each analysis `labels` names takes from the decode record, in plain words, as its form says it
+/// under More: each opened in turn, and shut again.
 #[cfg(feature = "decode")]
 pub fn record_lines<S>(h: &mut Harness<'_, S>, labels: &[&str]) -> Vec<String> {
     use egui_kittest::kittest::{NodeT, Queryable};
     let mut out = vec![];
     for label in labels {
         open_form(h, label);
+        more(h);
         // A text's words are its node's value.
         let said = (h.query_all_by_label_contains("From "))
             .filter(|n| n.accesskit_node().role() == egui::accesskit::Role::Label)
             .filter_map(|n| n.accesskit_node().value())
             .collect::<Vec<_>>();
         out.push(said.join(" | "));
-        h.get_by_label("Cancel").click();
-        h.run_steps(2);
+        shut_sheet(h);
     }
     out
+}
+
+/// What the form that is open has under More, in sight: a form keeps how the reader left it.
+#[cfg(feature = "decode")]
+pub fn more<S>(h: &mut Harness<'_, S>) {
+    use egui_kittest::kittest::Queryable;
+    if h.query_by_label_contains(" decoder, version ").is_none() {
+        h.get_by_label("More").click();
+        // It opens in a movement.
+        h.run_steps(20);
+    }
 }

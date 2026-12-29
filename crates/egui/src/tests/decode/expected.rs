@@ -434,7 +434,7 @@ fn what_is_expected_outlasts_the_decoder_it_is_of() {
         h.state_mut().decoded.expect(vec![expects.clone()]);
         let marked = "3 errors, 30 more that you expect";
         until(&mut h, "expected", |h| said(h)[1] == marked);
-        super::super::set_in_form(&mut h, "UART", &[("Baud rate", "115201")]);
+        super::super::set_in_form(&mut h, "UART", ("Baud rate", "115201"));
         until(&mut h, "with another rate", |h| said(h)[1] == marked);
         super::super::remove_decoder(&mut h, "UART");
         // While the recipe is bound anew the foot has none either, and the menu nothing to put back.

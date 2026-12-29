@@ -11,6 +11,7 @@ use egui::{
 };
 
 use crate::Palette;
+use crate::graph::{Place, Placing};
 use crate::icons::{self, Mark};
 use crate::keys::Press;
 use crate::modal::words_font;
@@ -21,7 +22,7 @@ const TOP: f32 = 14.0;
 const APART: f32 = 8.0;
 /// Between a sheet's parts.
 const BETWEEN: f32 = 12.0;
-/// The least height it has the room for before it moves up.
+/// The least height it has the room for before it moves up, while how high it is isn't known.
 const LEAST: f32 = 320.0;
 const ROUND: u8 = 8;
 const TITLE: f32 = 15.0;
@@ -37,7 +38,8 @@ const OFF: f32 = 0.45;
 pub enum Stands {
     /// Under it, from its left edge, or over it where there is more room there.
     Under,
-    /// Right of it, from its top.
+    /// Right of it, from its top, or higher where it goes past the window's end: up as it grows, and
+    /// where it is as it shrinks, so that a field typed in stays.
     Beside,
 }
 
@@ -63,7 +65,16 @@ struct Last {
     pass: u64,
     /// The focus was in it: egui drops that at Escape before the sheet can read it.
     focus: bool,
+    /// Where what it stands by began, and the highest it has been since.
+    top: f32,
+    tall: f32,
+    /// How far down from there it stands, where a press in it moved that (`Entry::stays`).
+    down: f32,
 }
+
+/// The entry of a sheet that was pressed last and left it open.
+#[derive(Clone, Copy)]
+struct Pressed(Id);
 
 /// What shuts a sheet, and whether the focus goes back to its control.
 enum Shuts {
@@ -138,7 +149,7 @@ impl<'a> Sheet<'a> {
     /// or `add` calls `Ui::close`. The title takes the focus as it opens, and its control has it back.
     /// Call it in every frame, before what else takes Escape there, with its control laid out already.
     pub fn show<R>(
-        self,
+        mut self,
         ctx: &Context,
         palette: &Palette,
         open: &mut bool,
@@ -163,7 +174,11 @@ impl<'a> Sheet<'a> {
             ctx.request_repaint();
             return None;
         }
-        let (at, corner, room) = self.place(ctx.content_rect());
+        let (top, down) = (self.at.top(), self.down(ctx, last));
+        self.at = self.at.translate(vec2(0.0, down));
+        let stood = last.filter(|last| (last.top + last.down - self.at.top()).abs() < 0.5);
+        let least = stood.map_or(LEAST, |last| last.tall);
+        let (at, corner, room) = self.place(ctx.content_rect(), least);
         let shown = Area::new(self.id)
             .order(Order::Middle)
             .pivot(corner)
@@ -188,14 +203,37 @@ impl<'a> Sheet<'a> {
                     })
                     .inner
             });
-        let focus = self.has_focus(ctx);
-        ctx.data_mut(|d| d.insert_temp(self.id, Last { pass, focus }));
+        let (inner, tall) = shown.inner;
+        let last = Last {
+            pass,
+            focus: self.has_focus(ctx),
+            top,
+            down,
+            tall: stood.map_or(tall, |last| last.tall.max(tall)),
+        };
+        ctx.data_mut(|d| d.insert_temp(self.id, last));
+        if self.stands == Stands::Beside && self.place(ctx.content_rect(), last.tall).0 != at {
+            ctx.request_discard("a sheet's height");
+        }
         if shown.response.should_close() {
             *open = false;
             self.give_back(ctx);
             ctx.request_repaint();
         }
-        Some(shown.inner)
+        Some(inner)
+    }
+
+    /// How far down from its place it stands now: what its entries do to that leaves it where it is, so
+    /// that they can be pressed again.
+    fn down(&self, ctx: &Context, last: Option<Last>) -> f32 {
+        let Some(last) = last else {
+            return 0.0;
+        };
+        let pressed = ctx.data(|d| d.get_temp::<Pressed>(self.id));
+        match pressed.is_some_and(|by| ctx.memory(|m| m.has_focus(by.0))) {
+            true => last.down + last.top - self.at.top(),
+            false => last.down,
+        }
     }
 
     fn give_back(&self, ctx: &Context) {
@@ -223,14 +261,15 @@ impl<'a> Sheet<'a> {
         })
     }
 
-    /// Its title and its cross over what `add` lays out, which scrolls where `room` is too low.
+    /// Its title and its cross over what `add` lays out, which scrolls where `room` is too low; and how
+    /// high all of it is.
     fn lay<R>(
         &self,
         ui: &mut Ui,
         p: &Palette,
         (room, opens): (egui::Vec2, bool),
         add: impl FnOnce(&mut Ui) -> R,
-    ) -> R {
+    ) -> (R, f32) {
         ui.set_width(room.x);
         // The area gives it what it took last, which what grows in it would be cut to.
         ui.set_max_height(room.y);
@@ -261,10 +300,10 @@ impl<'a> Sheet<'a> {
                 }
             })
         });
-        let tall = room.y - title.response.rect.height() - BETWEEN;
-        ScrollArea::vertical()
+        let over = title.response.rect.height() + BETWEEN;
+        let held = ScrollArea::vertical()
             .id_salt(self.id)
-            .max_height(tall)
+            .max_height(room.y - over)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 let inside = Margin {
@@ -280,22 +319,25 @@ impl<'a> Sheet<'a> {
                         added
                     })
                     .inner
-            })
-            .inner
+            });
+        (held.inner, over + held.content_size.y)
     }
 
     /// Where it stands in `window`, by which of its corners, and the size it can have there: moved
-    /// to the left where it is too wide for its place, and up where that is too low.
-    fn place(&self, window: Rect) -> (Pos2, Align2, egui::Vec2) {
+    /// to the left where it is too wide for its place, and up where there is less than `tall` under it.
+    fn place(&self, window: Rect, tall: f32) -> (Pos2, Align2, egui::Vec2) {
         let window = window.shrink(APART);
         let wide = self.wide.min(window.width());
         let across = |x: f32| x.min(window.right() - wide).max(window.left());
-        let least = LEAST.min(window.height());
         let (x, y) = match self.stands {
             Stands::Under => (self.at.left(), self.at.bottom() + APART),
             Stands::Beside => (self.at.right() + APART, self.at.top()),
         };
         let (under, over) = (window.bottom() - y, self.at.top() - APART - window.top());
+        let least = match self.stands {
+            Stands::Under => LEAST,
+            Stands::Beside => tall,
+        };
         if self.stands == Stands::Under && under < least && over > under {
             let at = pos2(across(x), window.top() + over);
             return (at, Align2::LEFT_BOTTOM, vec2(wide, over));
@@ -348,6 +390,7 @@ pub struct Entry<'a> {
     off: Option<&'a str>,
     waits: bool,
     on: Option<bool>,
+    stays: bool,
 }
 
 impl<'a> Entry<'a> {
@@ -360,6 +403,7 @@ impl<'a> Entry<'a> {
             off: None,
             waits: false,
             on: None,
+            stays: false,
         }
     }
 
@@ -393,7 +437,15 @@ impl<'a> Entry<'a> {
         self
     }
 
-    /// Lays it out, and whether it was pressed, which shuts the sheet.
+    /// The sheet stays open as it is pressed, and where it is, though what it stands by moves. The
+    /// entry has the focus from then on, whatever it says next: no other in the sheet that stays may
+    /// have its mark.
+    pub fn stays(mut self) -> Self {
+        self.stays = true;
+        self
+    }
+
+    /// Lays it out, and whether it was pressed, which shuts the sheet unless it `stays`.
     pub fn show(self, ui: &mut Ui, p: &Palette) -> bool {
         let font = words_font(ui);
         let quiet = FontId::new(p.labels.size, font.family.clone());
@@ -408,7 +460,10 @@ impl<'a> Entry<'a> {
         let first = (words.size().y + 8.0).max(TALL - under);
         let (rect, _) = ui.allocate_exact_size(vec2(wide, first + under), Sense::hover());
         let row = rect.expand2(vec2(INSIDE, 0.0));
-        let id = ui.make_persistent_id(("entry", self.words));
+        let id = match self.stays {
+            true => ui.make_persistent_id(("entry", self.mark)),
+            false => ui.make_persistent_id(("entry", self.words)),
+        };
         let r = ui.interact(row, id, Sense::click());
         let enabled = self.off.is_none() && !self.waits && ui.is_enabled();
         r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, self.words));
@@ -447,7 +502,13 @@ impl<'a> Entry<'a> {
             r.on_hover_text(says);
         }
         if pressed {
-            ui.close();
+            match self.stays {
+                true => {
+                    ui.memory_mut(|m| m.request_focus(id));
+                    ui.data_mut(|d| d.insert_temp(ui.layer_id().id, Pressed(id)));
+                }
+                false => ui.close(),
+            }
         }
         pressed
     }
@@ -466,6 +527,20 @@ fn reached(ui: &Ui) {
 fn laid(ui: &Ui, words: &str, font: FontId, room: f32) -> Arc<Galley> {
     let words = WidgetText::from(RichText::new(words).font(font));
     words.into_galley(ui, Some(TextWrapMode::Wrap), room, TextStyle::Body)
+}
+
+/// Lays out what can be done with the rows at `place` among the others (`Shown::place_of`), and what of
+/// it was pressed. The sheet stays open, for more than one step.
+pub fn places(ui: &mut Ui, p: &Palette, place: &Place) -> Option<Placing> {
+    let marks = [Mark::Up, Mark::Lower, Mark::Pin];
+    let mut asked = None;
+    for ((words, way), mark) in place.ways().into_iter().zip(marks) {
+        let entry = Entry::new(mark, words).waits(way.is_none()).stays();
+        if entry.show(ui, p) {
+            asked = way;
+        }
+    }
+    asked
 }
 
 /// Lays out entries that belong together, under a line.

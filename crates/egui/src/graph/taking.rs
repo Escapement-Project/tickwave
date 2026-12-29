@@ -28,6 +28,13 @@ pub struct Taking<'a> {
     pub says: &'a [RowSays],
     /// The channel whose ends are dragged in its own row.
     pub cut: Option<usize>,
+    /// The group that the reader asked in this frame to have held, or where it is held, let go of
+    /// (`ShapeState::hold`): at the edge it shares with another group's nearest the middle of the
+    /// window, else at that middle.
+    pub hold: Option<usize>,
+    /// Whether the press under way began on what the host draws over a group's band. The band is dragged
+    /// by it only once it is no click.
+    pub pressed: bool,
 }
 
 /// Where a host stands its fields by a graph's rows (`Graph::taking`).

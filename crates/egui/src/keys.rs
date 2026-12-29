@@ -407,7 +407,7 @@ pub static KEYS: Table = Table(&[
     keys(
         HEAD,
         LEFT_RIGHT,
-        "move the recording in time, faster with Shift",
+        "move the recording in time, or stretch it where it's held, faster with Shift",
     ),
     keys(DRAG, ESCAPE, "put back what you're dragging"),
     keys(NAME, ENTER, "open its settings"),

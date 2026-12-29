@@ -7,6 +7,8 @@ use std::ops::Range;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::shape::{ChannelShape, on_source_ticks};
 
+use crate::two_clocks::Lie;
+
 /// The time on screen, in ticks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Window {
@@ -149,8 +151,22 @@ pub struct ShapeState {
     keeps: Keyed<Range<i64>>,
     groups: Vec<(String, Vec<usize>)>,
     aligns: Keyed<i64>,
+    /// The groups held, and how each is stretched.
+    clocks: Keyed<Clock>,
+    /// The stretch the recording shown has each group's ticks at already, 1 where none is given.
+    read: Keyed<Ratio>,
     /// Each channel's step, by index: the axis ticks one tick of its source spans.
     steps: Vec<Ratio>,
+}
+
+/// How a group is held whose clock doesn't run as the others' do (`ShapeState::hold`): dragged anywhere
+/// but where it's held, it stretches about that place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clock {
+    /// How many times as long its ticks are on the axis as its clock says.
+    pub stretch: Ratio,
+    /// Where it is held, by its own tick, and after that the tick it was stretched at last.
+    pub pins: Vec<i64>,
 }
 
 /// Values by channel or group, in key order: a shape holds a handful, so a sorted list does
@@ -249,6 +265,8 @@ impl ShapeState {
     /// list; one past the last goes.
     pub fn set_groups(&mut self, groups: Vec<(String, Vec<usize>)>) {
         self.aligns.0.retain(|&(g, _)| g < groups.len());
+        self.clocks.0.retain(|&(g, _)| g < groups.len());
+        self.read.0.retain(|&(g, _)| g < groups.len());
         self.groups = groups;
     }
 
@@ -271,6 +289,117 @@ impl ShapeState {
             0 => self.aligns.remove(group),
             _ => self.aligns.insert(group, ticks),
         }
+    }
+
+    /// How group `group` is held; None where it isn't.
+    pub fn clock(&self, group: usize) -> Option<&Clock> {
+        self.clocks.get(group)
+    }
+
+    /// Holds group `group` as `clock` says; None lets go of it, its ticks as long as its clock says
+    /// they are and its alignment as it is. A group past the last takes none.
+    pub fn set_clock(&mut self, group: usize, clock: Option<Clock>) {
+        match clock {
+            Some(clock) if group < self.groups.len() => self.clocks.insert(group, clock),
+            _ => self.clocks.remove(group),
+        }
+    }
+
+    /// Holds group `group` at the axis tick `at`; or where it is held, lets go of it, and the place it
+    /// was held at stays where it is.
+    pub fn hold(&mut self, group: usize, at: i64) {
+        let lie = self.lie(group);
+        let Some(&pin) = self.clock(group).and_then(|c| c.pins.first()) else {
+            let (stretch, pins) = (lie.stretch, vec![lie.tick(at)]);
+            return self.set_clock(group, Some(Clock { stretch, pins }));
+        };
+        self.set_clock(group, None);
+        self.set_align(group, lie.alike(pin).align);
+    }
+
+    /// Where group `group`'s ticks lie on the axis, each as long as its own clock says it is.
+    pub fn lie(&self, group: usize) -> Lie {
+        Lie {
+            align: self.align(group),
+            stretch: self.clock(group).map_or(Ratio::ONE, |c| c.stretch),
+        }
+    }
+
+    /// The recording shown has group `group`'s ticks `stretch` times as long as its clock says: a merge
+    /// made with that stretch. While the group's clock has another one, its rows are drawn from what
+    /// was read, stretched to where they lie; the host then gives a recording with that stretch.
+    pub fn set_read(&mut self, group: usize, stretch: Ratio) {
+        match stretch {
+            _ if group >= self.groups.len() => {}
+            Ratio::ONE => self.read.remove(group),
+            _ => self.read.insert(group, stretch),
+        }
+    }
+
+    /// Whether the recording shown has every group's ticks as long as its clock is held to have them.
+    pub fn is_read(&self) -> bool {
+        (0..self.groups.len()).all(|g| self.lie(g).stretch == self.read_stretch(g))
+    }
+
+    /// Where the ticks of channel `channel`, each as long as its own clock says, lie in the recording
+    /// shown.
+    pub fn read(&self, channel: usize) -> Lie {
+        let group = self.group_of(channel);
+        Lie {
+            align: 0,
+            stretch: group.map_or(Ratio::ONE, |g| self.read_stretch(g)),
+        }
+    }
+
+    fn read_stretch(&self, group: usize) -> Ratio {
+        self.read.get(group).copied().unwrap_or(Ratio::ONE)
+    }
+
+    /// Group `of`'s stretch as it's held and as the recording shown has it, where they differ.
+    fn apart(&self, of: Option<usize>) -> Option<(Ratio, Ratio)> {
+        let (held, read) = (self.lie(of?).stretch, self.read_stretch(of?));
+        (held != read).then_some((held, read))
+    }
+
+    /// By how much longer channel `channel`'s ticks are to be than the recording shown has them: 0
+    /// where it has them right.
+    pub(crate) fn longer(&self, channel: usize) -> f64 {
+        let Some((held, read)) = self.apart(self.group_of(channel)) else {
+            return 0.0;
+        };
+        let of = |a: u64, b: u64| i128::from(a) * i128::from(b);
+        let whole = of(held.den(), read.num());
+        (of(held.num(), read.den()) - whole) as f64 / whole as f64
+    }
+
+    /// Where tick `t` of channel `channel` as the recording shown has it lies on the axis, moved and
+    /// stretched.
+    pub(crate) fn onto(&self, channel: usize, t: i64) -> i64 {
+        let align = self.moved(channel);
+        let Some((stretch, read)) = self.apart(self.group_of(channel)) else {
+            return t.saturating_add(align);
+        };
+        let own = Lie {
+            align: 0,
+            stretch: read,
+        }
+        .tick(t);
+        Lie { align, stretch }.place(own)
+    }
+
+    /// The first tick of channel `channel`, as the recording shown has it, that lies at axis tick `t` or
+    /// later: `onto` undone.
+    pub(crate) fn back(&self, channel: usize, t: i64) -> i64 {
+        let align = self.moved(channel);
+        let Some((stretch, read)) = self.apart(self.group_of(channel)) else {
+            return t.saturating_sub(align);
+        };
+        let own = Lie { align, stretch }.tick(t);
+        Lie {
+            align: 0,
+            stretch: read,
+        }
+        .place(own)
     }
 
     /// Every channel moved, by index, with its whole move: its own and its group's alignment.
@@ -309,12 +438,13 @@ impl ShapeState {
         !self.keeps.0.is_empty()
     }
 
-    /// Every channel where the recording has it, each kept whole, and every group unaligned. The
-    /// groups stay.
+    /// Every channel where the recording has it, each kept whole, and every group unaligned and held
+    /// nowhere. The groups stay.
     pub fn clear(&mut self) {
         self.offsets.0.clear();
         self.keeps.0.clear();
         self.aligns.0.clear();
+        self.clocks.0.clear();
     }
 
     /// The group channel `channel` is in: the first that lists it.
@@ -331,10 +461,7 @@ impl ShapeState {
     /// Each channel's kept span where its row shows it: moved with the channel.
     pub(crate) fn kept(&self) -> Vec<(usize, Range<i64>)> {
         (self.keeps.0.iter())
-            .map(|&(c, ref k)| {
-                let d = self.moved(c);
-                (c, k.start.saturating_add(d)..k.end.saturating_add(d))
-            })
+            .map(|&(c, ref k)| (c, self.onto(c, k.start)..self.onto(c, k.end)))
             .collect()
     }
 }

@@ -394,7 +394,7 @@ impl Head<'_> {
             if let (List::Decoder(id), Some(_)) = (self.open, self.lane) {
                 let set = ui.add(Button::new("Set up"));
                 if set.clicked() {
-                    did.acts.push(Act::SetUp(id.clone(), set.id));
+                    did.acts.push(Act::SetUp(id.clone(), set));
                 }
             }
         };

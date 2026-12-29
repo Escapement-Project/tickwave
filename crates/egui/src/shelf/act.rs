@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use egui::{Id, Pos2, Ui};
+use egui::{Pos2, Response, Ui};
 use escapement_tickwave_decode::Id as ItemId;
 use escapement_tickwave_present::decoding::{Common, Running, bring};
 
@@ -29,8 +29,8 @@ pub(super) enum Act {
     Pairs(Does),
     /// The channel of the small traces.
     Trace(usize),
-    /// The decoder dialog on the analysis of this id, for the control that asked.
-    SetUp(String, Id),
+    /// The settings of the analysis of this id, by the control that asked.
+    SetUp(String, Response),
     /// To what a row stands for, which lies there.
     Go(RowKey, Range<i64>),
     /// To an item that a link of the selected one names.
@@ -139,7 +139,7 @@ impl Shelf<'_> {
             Act::Trace(channel) => self.state.channel = Some(channel),
             Act::SetUp(id, opener) => {
                 if let Some((_, state)) = &mut self.decoded {
-                    state.set_up(&id, opener);
+                    state.edit_decoder(&id, &opener);
                 }
             }
             Act::Go(key, at) => self.go_to(r, (key, at), asks),

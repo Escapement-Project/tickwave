@@ -4,13 +4,12 @@
 
 use crate::cells::{self, Cell};
 use crate::column::{self, ListedRow, Listing, Moment};
-use crate::dialog::DialogState;
-use crate::graph::{HeldRows, clipped};
+use crate::decoders::DecodersState;
+use crate::graph::{HeldRow, HeldRows, RowAt, clipped};
 use crate::palette::Palette;
 use crate::rows::ordered;
 use crate::track::Places;
 use crate::viewer::Facts;
-use egui::layers::ShapeIdx;
 use egui::{
     Id, Painter, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
@@ -290,16 +289,35 @@ fn held(r: &Running, row: &Row) -> ListedRow {
 pub(super) struct Laid<'a> {
     pub(super) listed: &'a Listed,
     pub(super) held: &'a HeldRows,
-    /// The plot's part of what shows of the rows.
+    /// The plot, as far as the rows show.
     pub(super) plot: Rect,
 }
 
 impl Laid<'_> {
-    /// Each row of analysis `k` with its rect across the graph.
-    fn of(&self, k: usize) -> impl Iterator<Item = (&Row, Rect)> {
+    /// Each row of analysis `k`, and where it lies.
+    fn of(&self, k: usize) -> impl Iterator<Item = (&Row, &HeldRow)> {
         (self.listed.rows.iter().zip(&self.held.rows))
             .filter(move |(row, _)| analysis(row) == Some(k))
-            .map(|(row, rect)| (row, *rect))
+    }
+
+    /// `row` across the plot.
+    fn across(&self, row: &HeldRow) -> Rect {
+        Rect::from_x_y_ranges(self.plot.x_range(), row.rect.y_range())
+    }
+
+    /// The part the rows of analysis `k` show in, by its place among the graph's.
+    pub(super) fn part(&self, k: usize) -> usize {
+        self.of(k).next().map_or(0, |(_, at)| self.part_of(at))
+    }
+
+    /// The part `row` shows in: the last where that is of those kept.
+    fn part_of(&self, row: &HeldRow) -> usize {
+        usize::from(row.kept && self.held.parts.len() > 1)
+    }
+
+    /// What shows of the rows that `row` is one of.
+    fn clip(&self, row: &HeldRow) -> Rect {
+        self.held.parts[self.part_of(row)].clip
     }
 
     /// Whether what the reader moves as `block` has rows for its wires.
@@ -315,8 +333,8 @@ impl Laid<'_> {
             lanes: vec![Rect::NOTHING; schema.layout().0],
             parts: vec![Rect::NOTHING; schema.bits_rows().len()],
         };
-        for (row, rect) in self.of(k) {
-            let rect = Rect::from_x_y_ranges(self.plot.x_range(), rect.y_range());
+        for (row, at) in self.of(k) {
+            let rect = self.across(at);
             places.shown.push(rect);
             match *row {
                 Row::Decoder { row, .. } | Row::Track { row, .. } => {
@@ -333,33 +351,36 @@ impl Laid<'_> {
 
     /// Where the row of analysis `k`, of `schema`, lies that draws items of `kind`: the first one it
     /// has where that is shut away.
-    pub(super) fn row_of(&self, schema: &Schema, k: usize, kind: KindId) -> Option<egui::Rangef> {
+    pub(super) fn row_of(&self, schema: &Schema, k: usize, kind: KindId) -> Option<RowAt> {
         let own = schema.kind(kind)?.row;
         let draws =
             |r: &Row| matches!(r, Row::Decoder { row, .. } | Row::Track { row, .. } if *row == own);
         let mut rows = self.of(k).filter(|(row, _)| draws(row));
-        let (_, rect) = rows.next().or_else(|| self.of(k).next())?;
-        Some(rect.y_range())
+        let (_, row) = rows.next().or_else(|| self.of(k).next())?;
+        Some(RowAt {
+            at: row.rect.y_range(),
+            kept: row.kept,
+        })
     }
 
     /// What the reader does on the plot over the rows of analysis `id`, its lane `k`.
     pub(super) fn respond(&self, ui: &mut Ui, k: usize, id: &str) -> Option<Response> {
         let base = ui.make_persistent_id(("tickwave decoded rows", id));
-        clipped(ui, self.held.clip, |ui| {
+        clipped(ui, self.held.parts[self.part(k)].clip, |ui| {
             // Clicks, not the focus: the plot is the Tab stop, and its drags pass through.
             (self.of(k).enumerate())
-                .map(|(n, (_, rect))| {
-                    let rect = Rect::from_x_y_ranges(self.plot.x_range(), rect.y_range());
-                    ui.interact(rect, base.with(n), Sense::CLICK)
-                })
+                .map(|(n, (_, at))| ui.interact(self.across(at), base.with(n), Sense::CLICK))
                 .reduce(|a, b| a.union(b))
         })
     }
 
-    /// Puts `shapes` where the graph kept a place for what the rows draw: under its cursors.
-    pub(super) fn paint(&self, ui: &Ui, at: ShapeIdx, shapes: Vec<Shape>) {
-        let painter = ui.painter().with_clip_rect(self.plot);
-        painter.set(at, Shape::Vec(shapes));
+    /// Puts `shapes`, those of each part's rows, where the graph kept a place for what they draw: under
+    /// its cursors.
+    pub(super) fn paint(&self, ui: &Ui, shapes: Vec<Vec<Shape>>) {
+        for (part, shapes) in self.held.parts.iter().zip(shapes) {
+            let painter = ui.painter().with_clip_rect(self.plot.intersect(part.clip));
+            painter.set(part.plots, Shape::Vec(shapes));
+        }
     }
 }
 
@@ -419,7 +440,7 @@ pub(super) struct Naming {
 
 /// The names of the decode's rows in the graph's column, with their chevrons, what each reads, and
 /// the lines of the trees. A chevron opens its decoder's rows and shuts them, in `open`; a name
-/// opens its settings in `dialog`.
+/// opens its settings in `decoders`' sheet.
 pub(super) fn names(
     ui: &mut Ui,
     p: &Palette,
@@ -427,17 +448,17 @@ pub(super) fn names(
     laid: &Laid<'_>,
     window: &Range<i64>,
     naming: Naming,
-    (open, dialog, wrong): (&mut Vec<String>, &mut DialogState, &mut Wrongs),
+    (open, decoders, wrong): (&mut Vec<String>, &mut DecodersState, &mut Wrongs),
 ) {
     let r = of.r;
-    let painter = ui.painter().with_clip_rect(laid.held.clip);
-    tree(&painter, p, r, laid);
+    tree(ui, p, r, laid);
     let rows = laid.listed.rows.iter().zip(&laid.held.rows);
-    for ((row, rect), listed) in rows.zip(&laid.listed.listing.rows) {
-        let cell = rect.with_max_x(laid.held.plot);
-        if !cell.intersects(laid.held.clip) {
+    for ((row, at), listed) in rows.zip(&laid.listed.listing.rows) {
+        let (cell, clip) = (at.rect.with_max_x(laid.held.plot), laid.clip(at));
+        if !cell.intersects(clip) {
             continue;
         }
+        let painter = ui.painter().with_clip_rect(clip);
         let Some(k) = analysis(row) else { continue };
         let lane = &r.lanes[k];
         let decoder = matches!(row, Row::Decoder { .. });
@@ -479,12 +500,12 @@ pub(super) fn names(
         let (at, was_cut) = drawn.paint(&painter, p);
         if decoder {
             let who = (r.host.name(lane.id), name);
-            clipped(ui, laid.held.clip, |ui| {
+            clipped(ui, clip, |ui| {
                 if naming.folds && opens(r, k) {
                     fold(ui, p, cell, listed.inset, who, naming, open);
                 }
                 if naming.named {
-                    settings(ui, p, at, who, &settings_says(r, k), dialog);
+                    settings(ui, p, at, who, &settings_says(r, k), decoders);
                 } else if was_cut {
                     cells::whole_name(ui, at, ("tickwave decoder", who.0), name);
                 }
@@ -571,7 +592,7 @@ fn settings(
     at: Rect,
     (id, name): (&str, &str),
     says: &str,
-    dialog: &mut DialogState,
+    decoders: &mut DecodersState,
 ) {
     let base = ui.make_persistent_id(("tickwave track name", id));
     let n = ui.interact(at.expand2(vec2(2.0, 1.0)), base, Sense::click());
@@ -582,8 +603,11 @@ fn settings(
     }
     ring(ui, p, &n);
     let n = n.on_hover_text(says);
+    let on = decoders.is_on(id);
+    (ui.ctx()).accesskit_node_builder(n.id, |node| node.set_expanded(on));
     if n.clicked() {
-        dialog.edit(id, base);
+        decoders.edit(id, &n);
+        ui.ctx().request_repaint();
     }
 }
 
@@ -596,12 +620,11 @@ fn ring(ui: &Ui, p: &Palette, response: &Response) {
 
 /// The lines at the names of decoders that share wires: down from the first wire to the last
 /// decoder that reads them, a tick to each, and from each decoder to those stacked on it.
-fn tree(painter: &Painter, p: &Palette, r: &Running, laid: &Laid<'_>) {
+fn tree(ui: &Ui, p: &Palette, r: &Running, laid: &Laid<'_>) {
     let stroke = Stroke::new(1.0, p.rule);
-    let line = |a, b| _ = painter.line_segment([a, b], stroke);
     let rows: Vec<(&Row, Rect, usize)> = (laid.listed.rows.iter().zip(&laid.held.rows))
         .zip(&laid.listed.listing.rows)
-        .map(|((row, rect), l)| (row, *rect, l.block))
+        .map(|((row, at), l)| (row, at.rect, l.block))
         .collect();
     for block in 0..laid.listed.listing.blocks.len() {
         let of = || rows.iter().filter(move |(_, _, b)| *b == block);
@@ -609,7 +632,12 @@ fn tree(painter: &Painter, p: &Palette, r: &Running, laid: &Laid<'_>) {
         if leads.count() < 2 {
             continue;
         }
-        let base = laid.held.rows[0].left() + TREE;
+        let clip = (laid.held.rows.iter().zip(&laid.listed.listing.rows))
+            .find(|(_, l)| l.block == block)
+            .map_or(Rect::NOTHING, |(at, _)| laid.clip(at));
+        let painter = ui.painter().with_clip_rect(clip);
+        let line = |a, b| _ = painter.line_segment([a, b], stroke);
+        let base = laid.held.rows[0].rect.left() + TREE;
         let on_wires = |row: &Row| match *row {
             Row::Wire(_) => true,
             Row::Decoder { depth, .. } => depth == 0,

@@ -21,9 +21,10 @@ const SET_A_AND_B: &str = "Set A and B first: drag along the time axis";
 const FROM_ITS_FILE: &str =
     "A stretch is saved from a recording's file: download this one, then open it";
 const NO_CHANNEL: &str = "Choose a channel to display first";
-const SAVING: &str = "It's being saved";
+pub const SAVING: &str = "It's being saved";
+pub const OPENING: &str = "Something is still opening";
 const IN_A_VIEW: &str = "Go back to the timeline first";
-const BY_ADDRESS: &str =
+pub const BY_ADDRESS: &str =
     "A recording opened by its address can't be merged: download it, then open the file";
 pub(super) const WRITING: &str = "Add the note you're writing first, or drop it";
 pub const UNREAD: &str = "The notes are being read";

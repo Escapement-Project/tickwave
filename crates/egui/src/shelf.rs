@@ -893,7 +893,7 @@ impl<'a> Shelf<'a> {
         if let Some(beam) = &beam {
             self.join(ui, room, (under, beam));
         }
-        let joined = beam.is_some() && self.shown.held.is_some();
+        let joined = beam.is_some() && self.shown.column.held.is_some();
         self.light(ui, room.above, joined);
         if let Some((resized, lit)) = edge {
             asks.resized = resized;

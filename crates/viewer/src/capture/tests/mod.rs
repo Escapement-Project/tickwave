@@ -8,6 +8,7 @@ mod expected;
 mod following;
 mod going;
 mod grounds;
+mod kept;
 mod lengths;
 mod measuring;
 mod navigating;
@@ -657,29 +658,45 @@ impl Scene {
         nodes.iter().any(|n| n.label == words || n.value == words)
     }
 
-    /// Types `text` into the dialog's field that `label` names, in place of what it holds.
-    fn retype(&mut self, label: &str, text: &str) {
-        let at = field(&self.seen().0, label).rect.center();
+    /// Sets the field `label` of the decoder's form that is open to `text`, and shuts the form.
+    fn set(&mut self, label: &str, text: &str) {
+        self.heard_until(label, |said| said.iter().any(|l| l == label));
+        // It goes up as it is first laid out.
+        self.whole(vec![]);
+        let at = self.field(label).unwrap().rect.center();
         self.click(at);
         self.whole(vec![pressed_with(egui::Key::A, egui::Modifiers::COMMAND)]);
         self.whole(vec![egui::Event::Text(text.into())]);
+        self.whole(vec![pressed(egui::Key::Enter)]);
+        self.whole(vec![pressed(egui::Key::Escape)]);
     }
 
-    /// The decode of none, its dialog's SWD added and saved: a decoder change the sidecar
-    /// takes.
+    fn field(&mut self, label: &str) -> Option<Node> {
+        let role = egui::accesskit::Role::TextInput;
+        let nodes = self.seen().0;
+        nodes
+            .into_iter()
+            .find(|n| n.role == role && n.label == label)
+    }
+
+    /// The SWD of a recording's two wires added: a decoder change the sidecar takes.
     fn add_swd(&mut self) {
         self.add_decoder("SWD, SWCLK SWDIO");
     }
 
-    /// The decoder the list calls `named` added through the rows' own menu, and the dialog saved.
+    /// The decoder that `+ Row` offers as `named` added.
     fn add_decoder(&mut self, named: &str) {
         // The rows move as the lane of notes comes over them.
         self.catalogued();
         self.until("the view", |s| s.viewer_answered() && !s.viewer_busy());
-        self.choose("+ Row", "Decoder…");
-        self.heard_until("the dialog", |said| said.iter().any(|l| l == named));
+        self.press("+ Row");
+        self.whole(vec![]);
+        // The channels named for a decoder stand after its name.
+        let words = named.split(", ").next().unwrap();
+        self.whole(vec![egui::Event::Text(words.into())]);
+        self.heard_until("the list", |said| said.iter().any(|l| l == named));
         self.press(named);
-        self.press("Save");
+        self.press("Put it on");
     }
 
     /// Where the first row's handle lies: lower while the lane of notes is laid out over the
@@ -796,27 +813,6 @@ fn form_field<'a>(nodes: &'a [Node], name: &str) -> &'a Node {
         fields.find(|n| n.label == name)
     };
     found.unwrap_or_else(|| panic!("{name} in the form"))
-}
-
-/// The field or button in the dialog's row that `label` names: the first control right of it.
-fn field<'a>(nodes: &'a [Node], label: &str) -> &'a Node {
-    use egui::accesskit::Role;
-    let name = (nodes.iter())
-        .find(|n| n.role == Role::Label && (n.label == label || n.value == label))
-        .unwrap_or_else(|| panic!("{label}'s label"));
-    let y = name.rect.center().y;
-    (nodes.iter())
-        .filter(|n| {
-            matches!(
-                n.role,
-                Role::TextInput | Role::MultilineTextInput | Role::Button | Role::ComboBox
-            ) && n.rect.left() > name.rect.right()
-                && n.rect.top() <= y + 12.0
-                && n.rect.bottom() >= y - 12.0
-        })
-        // One on the label's own line before one near it: a list's chips go on under the form.
-        .min_by_key(|n| ((n.rect.center().y - y).abs() > 3.0, n.rect.left() as i32))
-        .unwrap_or_else(|| panic!("{label}'s field"))
 }
 
 fn pressed(key: egui::Key) -> egui::Event {

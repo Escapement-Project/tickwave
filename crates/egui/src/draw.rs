@@ -19,7 +19,7 @@ use escapement_tickwave_view::scale::{Marks, ValueRange, mark_places};
 use escapement_tickwave_view::shade::{self, Look};
 use escapement_tickwave_view::{AnalogColumns, ChannelKind, Cut, Drawn, Paint, Point, StripAnswer};
 
-use crate::layout::{KEY_GAP, Layout, Overlaid, Shifts, View, row_label, shown_name};
+use crate::layout::{KEY_GAP, Layout, Overlaid, Part, Shift, Shifts, View, row_label, shown_name};
 use crate::notes::{CitedMarker, Drawing};
 use crate::palette::{PROVISIONAL_DASH, Palette};
 use crate::rows::Row;
@@ -291,7 +291,7 @@ pub(crate) struct TraceRow<'a> {
     pub channel: usize,
     pub rect: Rect,
     /// The channel's move since the answer held was read, which the row draws it moved by.
-    pub shift: i64,
+    pub shift: Shift,
     pub y: (f64, f64),
     /// What its scale labels over `y`: marks at their values, or under an overlaid row's own
     /// scale the range's ends; none where no round value falls inside.
@@ -342,6 +342,8 @@ pub(crate) struct Frame<'a> {
     /// The graph's part of what the host shows; the painter reaches the rows alone.
     pub visible: Rect,
     pub layout: &'a Layout,
+    /// The rows it draws this time.
+    pub part: Part,
     pub view: &'a View,
     pub traces: &'a [TraceRow<'a>],
     pub named_traces: bool,
@@ -388,6 +390,11 @@ pub(crate) struct Frame<'a> {
 impl Frame<'_> {
     pub(crate) fn name(&self, c: usize) -> &str {
         shown_name(self.names, self.facts, c)
+    }
+
+    /// Whether row `r`, an overlaid one by its first trace, is one it draws this time.
+    pub(crate) fn draws(&self, r: Row) -> bool {
+        self.part == Part::Whole || self.layout.part_of(r) == self.part
     }
 
     fn across(&self, from: f64, to: f64, px: f32) -> Option<(f32, f32)> {
@@ -1382,7 +1389,7 @@ fn stretches<'p>(
         .filter(|q| q.channels.is_empty() || q.channels.iter().any(|n| n == name))
         .map(|q| {
             let d = f.shifts.of_named(&q.channels, f.facts);
-            let at = |t: i64| column(t.saturating_add(d));
+            let at = |t: i64| column(d.on(t));
             (at(q.span.start), at(q.span.end), q.role.as_str())
         })
         .collect();
@@ -1436,9 +1443,12 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
     let px = 1.0 / ui.ctx().pixels_per_point();
     let field = l.plot;
     let painter = ui.painter();
-    // The time axis and the key, which lie past the rows.
+    // The time axis and the key, which lie past the rows, and are drawn with the first part of them.
+    let first = f.part != Part::Kept;
     let mut under = painter.clone();
-    under.set_clip_rect(f.visible);
+    if first {
+        under.set_clip_rect(f.visible);
+    }
     painter.rect_filled(field, 0.0, p.surface);
     let (times, names) = {
         let _span = tracing::debug_span!("axes").entered();
@@ -1452,38 +1462,23 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
     let pens = Pens::of(f);
     for (i, row) in (f.traces.iter().enumerate())
         .filter(|(i, row)| row.rect.intersects(ui.clip_rect()) && !l.later(*i))
+        .filter(|(i, _)| f.draws(Row::Trace(*i)))
     {
         match l.overlaid_of(i) {
             Some(o) => overlaid(ui, f, &pens, o, px),
             None => trace_row(ui, f, &pens, &pens.plain, row, px, true),
         }
     }
-    for (&c, rect) in f.lanes.iter().zip(&l.lanes) {
+    let lanes = f.lanes.iter().zip(&l.lanes).enumerate();
+    for (_, (&c, rect)) in lanes.filter(|(k, _)| f.draws(Row::Lane(*k))) {
         let _span = tracing::debug_span!("lane", channel = c).entered();
         match f.facts.channels.get(c).map(|c| &c.kind) {
             Some(ChannelKind::Unavailable) => unavailable(ui, f, *rect),
             _ => lane(ui, f, &pens, c, *rect, px),
         }
     }
-    // From A to B the time axis is washed too, where the drag that sets them is; and an item that
-    // is A to B is washed the once.
-    let stretch = f.stretch.map(|s| (s, field.union(l.axis), &under));
-    let item = f.item.filter(|&s| f.stretch != Some(s));
-    for (s, over, painter) in stretch.into_iter().chain(item.map(|s| (s, field, painter))) {
-        if let Some((a, b)) = f.across(s.start as f64, s.end as f64, px) {
-            painter.rect_filled(Rect::from_x_y_ranges(a..=b, over.y_range()), 0.0, p.wash);
-        }
-    }
-    if let Some(s) = f.lit
-        && let Some((a, b)) = f.across(s.start as f64, s.end as f64, px)
-    {
-        let b = b.max(a + 1.0);
-        painter.rect_filled(Rect::from_x_y_ranges(a..=b, field.y_range()), 0.0, p.wash);
-        for x in [a, b] {
-            painter.vline(x, field.y_range(), Stroke::new(1.0, p.ink_2));
-        }
-    }
-    if let Some(read) = &f.read {
+    washes(f, painter, &under, px);
+    if let Some(read) = f.read.as_ref().filter(|read| f.draws(read.row)) {
         if read.wash {
             painter.rect_filled(read.rect, 0.0, p.wash);
         }
@@ -1508,9 +1503,34 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
         }
     };
     names.into_iter().for_each(|label| write(painter, label));
-    times.into_iter().for_each(|label| write(&under, label));
-    if let Some(rect) = l.key {
+    let times = times.into_iter().filter(|_| first);
+    times.for_each(|label| write(&under, label));
+    if let Some(rect) = l.key.filter(|_| first) {
         key(&under, f, rect);
+    }
+}
+
+/// The stretches marked, washed over the rows with `painter`, and with `under` over the time axis.
+fn washes(f: &Frame, painter: &egui::Painter, under: &egui::Painter, px: f32) {
+    let (l, p) = (f.layout, f.palette);
+    let field = l.plot;
+    // From A to B the time axis is washed too, where the drag that sets them is; and an item that
+    // is A to B is washed the once.
+    let stretch = f.stretch.map(|s| (s, field.union(l.axis), under));
+    let item = f.item.filter(|&s| f.stretch != Some(s));
+    for (s, over, painter) in stretch.into_iter().chain(item.map(|s| (s, field, painter))) {
+        if let Some((a, b)) = f.across(s.start as f64, s.end as f64, px) {
+            painter.rect_filled(Rect::from_x_y_ranges(a..=b, over.y_range()), 0.0, p.wash);
+        }
+    }
+    if let Some(s) = f.lit
+        && let Some((a, b)) = f.across(s.start as f64, s.end as f64, px)
+    {
+        let b = b.max(a + 1.0);
+        painter.rect_filled(Rect::from_x_y_ranges(a..=b, field.y_range()), 0.0, p.wash);
+        for x in [a, b] {
+            painter.vline(x, field.y_range(), Stroke::new(1.0, p.ink_2));
+        }
     }
 }
 
@@ -1551,8 +1571,7 @@ fn overlaid(ui: &Ui, f: &Frame, pens: &Pens, o: &Overlaid, px: f32) {
         .filter_map(|row| row.data.as_ref().map(|t| (row.shift, t)))
         .flat_map(|(d, t)| {
             let lost = t.lost(&f.view.shifted(d).window);
-            lost.into_iter()
-                .map(move |r| r.start.saturating_add(d)..r.end.saturating_add(d))
+            lost.into_iter().map(move |r| d.on(r.start)..d.on(r.end))
         })
         .collect();
     lost.sort_by_key(|r| r.start);
@@ -1757,7 +1776,7 @@ fn axes(ui: &Ui, f: &Frame, painter: &egui::Painter) -> Vec<Label> {
     let hair = Stroke::new(1.0, p.hair);
     let mut labels = Vec::new();
     painter.line_segment([l.gutter.right_top(), l.gutter.right_bottom()], hair);
-    for (place, &r) in l.order.iter().enumerate() {
+    for (place, &r) in l.order.iter().enumerate().filter(|(_, r)| f.draws(**r)) {
         let head = l.heads.iter().find(|h| h.place == place);
         let top = head.map_or_else(|| l.row(r).top(), |h| h.rect.top());
         if top > l.plot.top() {
@@ -1767,6 +1786,7 @@ fn axes(ui: &Ui, f: &Frame, painter: &egui::Painter) -> Vec<Label> {
     for (i, row) in f.traces.iter().enumerate() {
         let rect = row.rect;
         if l.later(i)
+            || !f.draws(Row::Trace(i))
             || rect.bottom() < ui.clip_rect().top()
             || rect.top() > ui.clip_rect().bottom()
         {

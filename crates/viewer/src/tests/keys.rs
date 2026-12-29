@@ -533,9 +533,9 @@ fn scene(place: Place, press: Press) -> Scene {
             scene
         }
         places::MENU => {
-            let mut scene = swd();
-            super::shaping::tick(&mut scene.app, &scene.ctx, &["SWCLK"]);
-            let mut scene = scene.at(a(Role::Button, "+ Row"));
+            let (dir, ctx, app) = shown(true);
+            let mut scene =
+                Scene::new(ctx, app, Some(dir)).at(a(Role::Button, super::unsaved::WAYS));
             scene.press_key(Key::Enter);
             scene.press_key(Key::ArrowDown);
             scene
@@ -678,6 +678,8 @@ fn also(place: Place) -> &'static [Place] {
         places::SHELF => &[places::SHELF_ANY],
         // M too: it's there with a cursor placed.
         places::TABLE => &[places::SHELF, places::SHELF_ANY, places::VIEW],
+        // Of what a note has made unsaved, which stands selected where A is.
+        places::MENU => &[places::SHELF_ANY, places::VIEW],
         places::FIND | places::LIMIT | places::LEVEL => &[places::SHELF],
         places::DRAG => &[places::GRIP],
         _ => &[],
