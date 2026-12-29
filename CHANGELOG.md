@@ -530,7 +530,8 @@ For Rust hosts, `Graph::overview` draws that strip, `Shown::goes` says when the 
 forward, and `typed_tick` reads a time as a flag does. `Shown::corner` is the room beside the strip, for
 what you say of the recording. `sheet` drops one down from a control of yours, with facts and what can be done,
 and `icons` has the drawings beside its words. `Track::wrong` and `Track::errors` mark errors on a track, in the
-`Palette`'s new `fault_fill` and `fault_ink`.
+`Palette`'s new `fault_fill` and `fault_ink`. A decoder's name says on hover what the decode record gives of the
+decoder, and how far its pass is, where the record doesn't give it whole.
 
 In the native viewer, a line at the foot says what the recording holds: how many items each decoder found,
 how many errors, and your notes. Press one and a list of them opens over it, under the rows. Press it again

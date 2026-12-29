@@ -906,7 +906,8 @@ window needs it, and are never provisional. A chain the record doesn't give, sta
 decodes as it would without one. `Decode::record_line` gives the line a view shows above its plot
 while that happens: `said` in plain words, which analysis decodes from the start, how far it has
 come and why the record doesn't give it, and `worker` in the record's own terms, for a tooltip.
-None where the record gives every analysis.
+None where the record gives every analysis. The name of each such decoder says the same of it on
+hover, where the name opens its settings.
 
 The sidecar's aliases of decoded items are notes in the lane of notes, laid out with the recording's
 own, each at its anchor. The decode reads them from the recording its open function returns: a
