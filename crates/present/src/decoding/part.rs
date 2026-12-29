@@ -199,16 +199,18 @@ impl Running {
     }
 
     /// The span to read for a part of the list of `of` in place of `at`, which came to have only
-    /// `found` of its rows: None where those will do, or are all there are. A kind counted with
+    /// those `found` of its rows: None where those will do, or are all there are. A kind counted with
     /// others may have few where the counts say many, or none; so may a part of a line. It reaches
     /// nine times as far, so that what was read before is little of what is.
     pub(super) fn rows_further(
         &self,
         rows: &RowsOf,
         (at, of): (&Range<i64>, &Range<i64>),
-        found: usize,
+        found: impl Iterator,
     ) -> Option<Range<i64>> {
-        if at == of || found as u64 >= self.around(false) / 4 {
+        let enough = self.around(false) as usize / 4;
+        // Asked after each step: no more are counted than that takes.
+        if at == of || found.take(enough).count() >= enough {
             return None;
         }
         let first = self.rows_before(rows, of, at.start);

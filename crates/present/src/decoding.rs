@@ -1762,7 +1762,7 @@ impl Running {
         let l = self.listing.as_ref()?;
         let of = l.part_of.as_ref()?;
         let kept = s.kept(l.lane)?.items().keys();
-        let found = kept.filter(|id| l.rows.kinds.contains(&id.kind)).count();
+        let found = kept.filter(|id| l.rows.kinds.contains(&id.kind));
         self.rows_further(&l.rows, (&l.axis, of), found)
     }
 
@@ -3855,6 +3855,18 @@ inputs = { transfers = { analysis = "wire" } }
             }
         }
         assert!(reached > 0, "none had to");
+    }
+
+    /// Whether a part has enough rows is asked after each step, of a million of them too.
+    #[test]
+    fn a_part_with_many_rows_has_no_more_of_them_counted_than_do() {
+        let (r, _) = swd();
+        let rows = RowsOf::every(0, r.lanes[0].schema.kinds.len());
+        let mut counted = 0;
+        let found = (0..1_000_000).inspect(|_| counted += 1);
+        let further = r.rows_further(&rows, (&(0..1), &(0..r.recording.length())), found);
+        assert_eq!(further, None);
+        assert!(counted < 10_000, "{counted} of them");
     }
 
     /// A long list has the rows around the sight first, and once they are there as many more as may be
