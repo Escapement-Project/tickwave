@@ -1,22 +1,29 @@
-//! A capture converted as it opened, while it is shaped: the list in the Channels tab that
-//! describes it, as the Open page's form does, and what the conversion found. The list and the view
-//! edit one shape: a channel's move and trim in its Time fields, its name as typed, whether it is
-//! taken, and its row's place. The list's fields are what Save converts the capture with. A merge
-//! being made has the same list, its rows under a head row a recording, which gives the recording's
-//! alignment in time and Remove; Save merges the recordings with its fields.
+//! A capture converted as it opened, while it is shaped: the list of what is taken of it, whose
+//! fields stand at the graph's rows as the Open page has them, and what the conversion found. The
+//! list and the view edit one shape: a channel's move and trim in its sheet, its name as typed,
+//! whether it is taken, and its row's place. The list's fields are what Save converts the capture
+//! with. A merge being made has the same list, its rows under a head a recording, which gives the
+//! recording's alignment in time and takes it out; Save merges the recordings with its fields.
+
+mod beneath;
+mod heads;
+mod rows;
+mod sheet;
+mod storing;
 
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use eframe::egui::{self, RichText, Ui};
+use eframe::egui::{self, Ui, UiBuilder};
 use escapement_tickwave_desktop::Pending;
+use escapement_tickwave_egui::two_clocks::Lie;
 use escapement_tickwave_egui::view::ChannelInfo;
 use escapement_tickwave_egui::view::ChannelKind;
 use escapement_tickwave_egui::view::format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::shape::{ChannelShape, held_keep};
-use escapement_tickwave_egui::{Palette, ShapeChange, ShapeState};
+use escapement_tickwave_egui::{Clock, Palette, ShapeChange, ShapeState, Shown};
 use escapement_tickwave_format::annotations::Analysis;
 use escapement_tickwave_import::capture::Described;
 use escapement_tickwave_import::convert::Settings;
@@ -24,45 +31,23 @@ use escapement_tickwave_import::derive::{self, Derive};
 use escapement_tickwave_import::merge;
 
 use crate::capture_words::{
-    Trimmed, Unreadable, align_label, bad_time, beside_facts, capture_facts, channel_about,
-    merging_facts, merging_heading, meta_of, not_merged, notes_in, recording_about, remove_label,
-    setting_time, skipped_in, stored, taken_problem, ticks_of, time_of, took, trimmed,
+    Trimmed, Unreadable, bad_time, beside_facts, capture_facts, channel_about, merging_facts,
+    merging_heading, meta_of, not_merged, notes_in, recording_about, setting_time, skipped_in,
+    stored, taken_problem, ticks_of, time_of, took, trimmed,
 };
 use crate::carry::Kept;
 use crate::convert::{Adding, First};
 use crate::derive_form;
-use crate::lines::{live, named, text_width};
-use crate::look;
-use crate::merge::Merging;
+use crate::folders::filename;
+use crate::merge::{Merging, stem_of};
 use crate::merge_settings::{Landing, MergingInput, MergingRow, merge_settings};
 use crate::save::{CapturePlan, Carry, Chosen};
 use crate::setup::{self, Setup};
 
-/// The width of a row's tick, and of its Unit field.
-const TICK_WIDTH: f32 = 24.0;
-const UNIT_WIDTH: f32 = 56.0;
-/// Between the list's columns.
-const GAP: f32 = 8.0;
 /// The most a block aims for, in KiB, as the command line's `--block-kib` takes, and the zstd
 /// levels it takes.
 const MOST_BLOCK_KIB: u32 = 2048;
 const LEVELS: std::ops::RangeInclusive<i32> = 1..=22;
-/// A row's Time fields: what each shows, and what it is named for a screen reader before and
-/// after the channel's name.
-const TIMES: [(&str, &str, &str); 3] = [
-    ("Moved by", "Move", "by"),
-    ("Keep from", "Keep", "from"),
-    ("Keep to", "Keep", "to"),
-];
-/// Under a merge's rows: the Open page's merge note.
-const MERGE_NOTE: &str = "Each recording heads its own rows. Drag its grip, by its name, sideways \
-                          to move the whole recording in time and line it up with the others: an \
-                          edge of it lands on another's edge when they come within a few pixels, \
-                          and anywhere with Alt held. Its Aligned by field takes the time too. A \
-                          channel's own grip moves only that channel, and keeps it among its \
-                          recording's rows. Times here are each recording's own, such as -40 ns. \
-                          A recording's generated annotations come with it; annotations written \
-                          by hand don't, as their times are the recording's own.";
 
 /// A channel the capture offers, and what the list says to do with it.
 struct Row {
@@ -77,12 +62,11 @@ struct Row {
     /// Its place in the capture: "digital, 15,286 edges"; in its recording: "analog, V".
     about: String,
     take: bool,
+    /// The name it gets as typed, empty while that is the one it has.
     name: String,
     unit: String,
     /// The unit the capture gives it, where it gives one.
     own_unit: String,
-    /// Its Time fields are open under it.
-    times_open: bool,
     /// Moved by, Keep from and Keep to as typed, and as the shape last wrote them: a field left
     /// with other text takes it.
     times: [String; 3],
@@ -105,14 +89,23 @@ impl Row {
             analog,
             about,
             take: true,
-            name: name.to_owned(),
+            name: String::new(),
             unit: unit.to_owned(),
             own_unit: unit.to_owned(),
-            times_open: false,
             times: Default::default(),
             written: Default::default(),
             unreadable: [false; 3],
             derived: None,
+        }
+    }
+
+    /// The name it gets: the one typed, else the one it has.
+    fn called(&self) -> &str {
+        let typed = self.name.trim();
+        if typed.is_empty() {
+            &self.source
+        } else {
+            typed
         }
     }
 }
@@ -154,16 +147,20 @@ pub struct Shaping {
     /// Where Save lands each merged channel's trim, by channel. None for a capture's, whose ticks
     /// are its source's.
     landings: Vec<Option<Landing>>,
-    /// A merge's channels `Merging::added` says otherwise of than their own names, by channel. They
-    /// have no rows.
+    derived_in: Vec<DerivedIn>,
+    /// Those of them that `Merging::added` says otherwise of than their own names.
     added: Vec<(usize, Option<String>)>,
     timebase: Ratio,
     /// The source's own time at a capture's tick 0, in seconds, where it states one.
     begin_s: Option<f64>,
     /// What shaping last couldn't do, in the Open page's words, until it next does something.
     pub problem: Option<String>,
-    /// The recording's name, `<stem>.tickwave`, which Save offers.
-    pub recording: String,
+    /// What Save is to call the recording, without `.tickwave`, as typed; and what it is called
+    /// while nothing else is.
+    save_as: String,
+    stem: String,
+    /// How many edges each digital channel has, by channel, where the recording says.
+    pub edges: Vec<Option<u64>>,
     of: Of,
     /// A merge's head rows, one a recording.
     heads: Vec<Head>,
@@ -171,8 +168,69 @@ pub struct Shaping {
     pub last: Option<PathBuf>,
     /// The form for a channel worked out from the capture's.
     deriving: derive_form::Form,
-    /// The channel whose Name takes the focus as the list is next drawn.
+    /// The channel whose name takes the focus as the rows are next drawn.
     naming: Option<usize>,
+    /// The channel whose sheet is open, at its row.
+    opened: Option<sheet::Opened>,
+    /// The field of how it is stored that the reader is to be put in, once that shows.
+    storing: Option<Storing>,
+    asked: Option<Asked>,
+    /// The channel whose fields had the focus as they were last drawn.
+    held: Option<usize>,
+    /// The recording whose Hold it here was pressed, for the graph to hold it as it's next drawn.
+    holds: Option<usize>,
+    /// The stretches that the merge was last to be made again with.
+    merged_for: Option<Vec<Ratio>>,
+}
+
+/// What the fields at the rows asked for in a frame, besides what they changed in the list.
+#[derive(Default)]
+pub struct AtRows {
+    /// The channel whose menu was asked for, and where it goes.
+    pub menu: Option<(usize, egui::Pos2)>,
+    /// The reader left them for the plot.
+    pub left: bool,
+}
+
+/// A channel of a merge that one of its recordings works out. It has nothing to type.
+struct DerivedIn {
+    channel: usize,
+    /// Its name in its recording.
+    own: String,
+    operands: [usize; 2],
+}
+
+fn derived_in(merging: &Merging, channels: &[ChannelInfo]) -> Vec<DerivedIn> {
+    let worked = merging.channels.iter().filter(|c| c.derived);
+    let worked = worked.filter_map(|c| {
+        let channel = channels.iter().position(|i| i.name == c.name)?;
+        let ChannelKind::Derived { operands: (a, b) } = channels[channel].kind else {
+            return None;
+        };
+        let own = c.own.clone();
+        let operands = [a, b];
+        Some(DerivedIn {
+            channel,
+            own,
+            operands,
+        })
+    });
+    worked.collect()
+}
+
+/// What the reader asks that makes the capture or the merge anew.
+pub enum Asked {
+    /// The merge's recording to take out, by its place.
+    Remove(usize),
+    /// The capture to convert again, with a channel added.
+    Add(Adding),
+}
+
+/// A field of how a recording is stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Storing {
+    Rate,
+    Meta,
 }
 
 /// The title, the encoding and the metadata, as typed.
@@ -201,54 +259,6 @@ fn given(typed: &str) -> Option<String> {
     Some(typed.trim().to_owned()).filter(|t| !t.is_empty())
 }
 
-/// What was pressed in the list.
-#[derive(Default)]
-pub struct Listed {
-    /// Each channel whose Take changed, and whether it is taken now; a channel worked out from
-    /// others whose Remove was pressed isn't.
-    pub taken: Vec<(usize, bool)>,
-    /// The merge's recording whose Remove was pressed, by its place.
-    pub removed: Option<usize>,
-    /// The form added a channel: the capture is to be converted again with these.
-    pub add: Option<Adding>,
-    /// Each channel of no row whose tick changed, and whether it shows now.
-    pub shown: Vec<(usize, bool)>,
-    /// The channel whose menu was asked for, and where.
-    pub menu: Option<(usize, egui::Pos2)>,
-}
-
-/// A channel's row that says only whether it shows.
-pub struct Ticked {
-    pub channel: usize,
-    pub name: String,
-    pub about: String,
-    pub shown: bool,
-}
-
-impl Ticked {
-    /// The tick, what the channel is, and the button of its menu. Whether the tick changed, and
-    /// where the menu goes once it's asked for.
-    pub fn show(&mut self, ui: &mut Ui, palette: &Palette) -> (bool, Option<egui::Pos2>) {
-        let row = |ui: &mut Ui| {
-            let room = ui.available_width() - look::MORE - ui.spacing().item_spacing.x;
-            let from_right = egui::Layout::right_to_left(egui::Align::Center);
-            let from_left = egui::Layout::left_to_right(egui::Align::Center);
-            let ticked = |ui: &mut Ui| {
-                ui.label(look::quiet(ui, &self.about));
-                let tick = |ui: &mut Ui| {
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                    let words = RichText::new(&self.name).font(palette.labels.clone());
-                    ui.checkbox(&mut self.shown, words).changed()
-                };
-                ui.with_layout(from_left, tick).inner
-            };
-            let changed = look::cell(ui, room, |ui| ui.with_layout(from_right, ticked).inner);
-            (changed, look::more(ui, &self.name))
-        };
-        look::entry(ui, |ui| ui.horizontal(row).inner)
-    }
-}
-
 /// What the list shapes.
 enum Of {
     /// A capture: what its first conversion gave, or the one that added a channel, with its reader
@@ -268,19 +278,43 @@ struct Head {
     align: String,
     written: String,
     unreadable: bool,
+    /// The alignment has the focus, to type one.
+    typing: bool,
+    /// Its rows are put away under it.
+    folded: bool,
 }
 
 /// The list's fields, kept across a merge's previews: each row's, by its name in the capture or
-/// the merge, and each head's alignment, by its recording's name, times as times with a unit,
-/// since a tick count would be another time on another merge's time axis; and the title,
-/// encoding and metadata.
+/// the merge, and each head's, by its recording's name, times as times with a unit, since a tick count
+/// would be another time on another merge's time axis; the name to save as, where one is typed; and
+/// the title, encoding and metadata.
 pub struct TableFields {
     rows: Vec<RowFields>,
-    aligns: Vec<(String, String)>,
+    heads: Vec<HeadFields>,
+    save_as: Option<String>,
     rest: Rest,
 }
 
+/// A merge's head's fields: its alignment, whether it is folded, and where its recording is held its
+/// stretch and its pins.
+struct HeadFields {
+    name: String,
+    align: String,
+    folded: bool,
+    clock: Option<(Ratio, Vec<String>)>,
+}
+
 impl TableFields {
+    fn head(&self, name: &str) -> Option<&HeadFields> {
+        self.heads.iter().find(|h| h.name == name)
+    }
+
+    /// How many times as long the recording `name` has its ticks.
+    pub fn stretch(&self, name: &str) -> Ratio {
+        let clock = self.head(name).and_then(|h| h.clock.as_ref());
+        clock.map_or(Ratio::ONE, |c| c.0)
+    }
+
     /// A merge's fields with those of the channels worked out on a capture of it, which have no
     /// rows in it: `added` as `Shaping::added_as` gave them.
     pub fn add(&mut self, added: &[(String, Option<String>)]) {
@@ -289,7 +323,7 @@ impl TableFields {
             self.rows.push(RowFields {
                 source: own.clone(),
                 take: to.is_some(),
-                name: to.clone().unwrap_or_else(|| own.clone()),
+                name: to.clone().filter(|to| to != own).unwrap_or_default(),
                 unit: String::new(),
                 times: Default::default(),
             });
@@ -363,8 +397,8 @@ impl Shaping {
             took,
             stored: stored(codes),
             begin_s,
-            recording: first.recording.clone(),
             ..Self::of(
+                stem_of(&first.recording),
                 Of::Capture {
                     first: Chosen {
                         units: first.added.units.clone(),
@@ -380,14 +414,14 @@ impl Shaping {
         }
     }
 
-    /// The list of what `merging` merged into the recording `recording`, a head row a recording
-    /// with its channels' rows under it, every channel taken under its name in the merge with the
-    /// converter's defaults. A derived channel has no row: it shows while its operands are
-    /// taken. `channels` are the recording's channels, `spans` where each one's data lies,
+    /// The list of what `merging` merged into the recording `recording`, a head a recording with
+    /// its channels' rows under it, every channel taken under its name in the merge with the
+    /// converter's defaults. A derived channel has no row here: it is taken while its operands
+    /// are. `channels` are the recording's channels, `spans` where each one's data lies,
     /// `mappings` where each one's source's ticks lie, and `timebase` its ticks a second.
     pub fn merging(
         merging: Merging,
-        recording: String,
+        recording: &str,
         channels: &[ChannelInfo],
         spans: Vec<Option<Range<i64>>>,
         mappings: &[Option<Mapping>],
@@ -396,9 +430,13 @@ impl Shaping {
         let inputs = &merging.inputs;
         let landing = |(info, merged): (&ChannelInfo, &Option<Mapping>)| {
             let c = merging.channels.iter().find(|c| c.name == info.name)?;
-            let q = axis_ratio(Ratio::ONE, timebase, inputs.get(c.input)?.timebase)?;
+            let input = inputs.get(c.input)?;
             Some(Landing {
-                q,
+                q: axis_ratio(Ratio::ONE, timebase, input.timebase)?,
+                read: Lie {
+                    align: 0,
+                    stretch: input.stretch,
+                },
                 own: c.mapping?,
                 merged: (*merged)?,
             })
@@ -446,15 +484,42 @@ impl Shaping {
             facts: merging_facts(&facts),
             beside_facts: beside_facts(&skipped, &notes),
             landings,
+            derived_in: derived_in(&merging, channels),
             added,
-            recording,
             heads,
-            ..Self::of(Of::Merge(merging), rows, spans, timebase)
+            ..Self::of(
+                stem_of(recording),
+                Of::Merge(merging),
+                rows,
+                spans,
+                timebase,
+            )
         }
     }
 
+    /// Takes how the merge has its recordings stretched, and each channel's step without that, of
+    /// `channels` whose steps in it are `steps`: an own move lands on the ticks its source's clock says.
+    pub fn set_clocks(&mut self, channels: &[ChannelInfo], steps: &[Ratio]) {
+        let Of::Merge(merging) = &self.of else {
+            return;
+        };
+        let step = |(info, &step): (&ChannelInfo, &Ratio)| {
+            let c = merging.channels.iter().find(|c| c.name == info.name);
+            c.and_then(|c| c.source).map_or(step, |(_, step)| step)
+        };
+        self.shape
+            .set_steps(channels.iter().zip(steps).map(step).collect());
+        self.set_read();
+    }
+
     /// A list of `rows` with nothing typed, moved or said yet.
-    fn of(of: Of, rows: Vec<Row>, spans: Vec<Option<Range<i64>>>, timebase: Ratio) -> Self {
+    fn of(
+        stem: String,
+        of: Of,
+        rows: Vec<Row>,
+        spans: Vec<Option<Range<i64>>>,
+        timebase: Ratio,
+    ) -> Self {
         Self {
             name: String::new(),
             facts: String::new(),
@@ -470,17 +535,68 @@ impl Shaping {
             shape: ShapeState::default(),
             spans,
             landings: Vec::new(),
+            derived_in: Vec::new(),
             added: Vec::new(),
             timebase,
             begin_s: None,
             problem: None,
-            recording: String::new(),
+            save_as: stem.clone(),
+            stem,
+            edges: Vec::new(),
             of,
             heads: Vec::new(),
             last: None,
             deriving: Default::default(),
             naming: None,
+            opened: None,
+            storing: None,
+            asked: None,
+            held: None,
+            holds: None,
+            merged_for: None,
         }
+    }
+
+    /// What Save calls the recording: the name typed, without what a file's can't have, else its
+    /// own.
+    fn stem(&self) -> String {
+        let typed = stem_of(self.save_as.trim()).replace(['/', '\\'], "_");
+        if typed.is_empty() {
+            return self.stem.clone();
+        }
+        typed
+    }
+
+    /// What Save is to call the recording as typed, to type in, and what it is called while nothing
+    /// is.
+    pub fn save_as(&mut self) -> (&mut String, &str) {
+        (&mut self.save_as, &self.stem)
+    }
+
+    /// The name of the recording Save makes.
+    pub fn recording(&self) -> String {
+        format!("{}.tickwave", self.stem())
+    }
+
+    /// Where Save offers to write: where it last wrote, else beside what it is of, which is at `at`,
+    /// by the name it's to have.
+    pub fn destination(&self, at: PathBuf) -> PathBuf {
+        match &self.last {
+            Some(last) if self.stem() == self.stem => last.clone(),
+            last => (last.as_ref().unwrap_or(&at)).with_file_name(self.recording()),
+        }
+    }
+
+    /// Takes where a Save has just written, whose name it goes by from here.
+    pub fn saved_to(&mut self, destination: PathBuf) {
+        self.stem = stem_of(&filename(&destination));
+        self.save_as.clone_from(&self.stem);
+        self.last = Some(destination);
+    }
+
+    /// What the reader asked for since the last call that makes it anew.
+    pub fn take_asked(&mut self) -> Option<Asked> {
+        self.asked.take()
     }
 
     /// What the capture's first conversion gave, where the list shapes a capture.
@@ -506,7 +622,7 @@ impl Shaping {
     pub fn chosen(&self) -> Result<Chosen, String> {
         let (added, taken): (Vec<&Row>, Vec<&Row>) =
             (self.rows.iter().filter(|r| r.take)).partition(|r| r.derived.is_some());
-        let named = |r: &&Row| (r.source.clone(), r.name.trim().to_owned());
+        let named = |r: &&Row| (r.source.clone(), r.called().to_owned());
         let channels: Vec<(String, String)> = taken.iter().map(named).collect();
         // A channel worked out from others is of no use alone.
         let mut every = channels.clone();
@@ -517,7 +633,7 @@ impl Shaping {
             return Err(problem);
         }
         let derived = (added.iter())
-            .filter_map(|r| Some((r.derived.as_ref()?).renamed(r.name.trim(), |c| self.named(c))))
+            .filter_map(|r| Some((r.derived.as_ref()?).renamed(r.called(), |c| self.named(c))))
             .collect();
         let meta = meta_of(&self.rest.meta)?;
         let units = (taken.iter().zip(&channels))
@@ -563,8 +679,8 @@ impl Shaping {
 
     /// The name typed for the row of `source`, or its own where none is.
     fn named(&self, source: &str) -> String {
-        let typed = (self.rows.iter().find(|r| r.source == source)).map(|r| r.name.trim());
-        typed.filter(|n| !n.is_empty()).unwrap_or(source).to_owned()
+        let row = self.rows.iter().find(|r| r.source == source);
+        row.map_or(source, Row::called).to_owned()
     }
 
     /// The conversion that adds `asked`, a channel worked out from the rows it names by their
@@ -606,9 +722,11 @@ impl Shaping {
     }
 
     /// This list as `shown`'s stands, which it was converted again from to add a channel: each
-    /// row's fields, its place, move and trim, and the rest of the list. The channels in the
-    /// rows' order, and whether each is taken.
-    pub fn take_over(&mut self, shown: &Self) -> Vec<(usize, bool)> {
+    /// row's fields, its place, move and trim, and the rest of the list; or whose merge was made again.
+    pub fn take_over(&mut self, shown: &mut Self) {
+        if self.merged().is_some() {
+            return self.go_on_as(shown);
+        }
         self.restore_fields(&shown.table_fields());
         let place = |r: &Row| shown.rows.iter().position(|s| s.source == r.source);
         for row in self.rows.iter().filter(|r| r.derived.is_none()) {
@@ -630,7 +748,51 @@ impl Shaping {
         self.write_times();
         self.rate.clone_from(&shown.rate);
         self.last.clone_from(&shown.last);
-        self.rows.iter().map(|r| (r.channel, r.take)).collect()
+        self.stem.clone_from(&shown.stem);
+        self.save_as.clone_from(&shown.save_as);
+    }
+
+    /// Is `shown`, the list of the merge that this one's was made again from, but of the recording this
+    /// one is of: that comes unasked, so what the reader has open or types in stays so.
+    fn go_on_as(&mut self, shown: &mut Self) {
+        std::mem::swap(self, shown);
+        let kept = |r: &Row| (r.channel, self.kept_own(r.channel));
+        let kept: Vec<_> = self.rows.iter().map(kept).collect();
+        std::mem::swap(&mut self.of, &mut shown.of);
+        std::mem::swap(&mut self.spans, &mut shown.spans);
+        std::mem::swap(&mut self.landings, &mut shown.landings);
+        self.set_read();
+        for (c, keep) in kept {
+            let read = self.shape.read(c);
+            let keep = keep.map(|k| read.place(k.start)..read.place(k.end));
+            self.shape.set_keep(c, keep);
+        }
+    }
+
+    /// The shape's word on how the merge has its recordings stretched.
+    fn set_read(&mut self) {
+        let Of::Merge(merging) = &self.of else {
+            return;
+        };
+        for (g, input) in merging.inputs.iter().enumerate() {
+            self.shape.set_read(g, input.stretch);
+        }
+    }
+
+    fn kept_own(&self, channel: usize) -> Option<Range<i64>> {
+        kept_own(&self.shape, channel)
+    }
+
+    /// Whether the merge is to be made again, as the clocks of its recordings aren't what it has them
+    /// at. Says so once for the same clocks, so that a merge that fails isn't asked for again.
+    pub fn is_stale(&mut self) -> bool {
+        let of = |g| self.shape.lie(g).stretch;
+        let clocks: Vec<Ratio> = (0..self.heads.len()).map(of).collect();
+        let stale = !self.shape.is_read() && self.merged_for.as_ref() != Some(&clocks);
+        if stale {
+            self.merged_for = Some(clocks);
+        }
+        stale
     }
 
     /// Each channel moved or trimmed, as the recording Save writes has it: the shape, a merge's
@@ -648,12 +810,13 @@ impl Shaping {
     }
 
     /// The list or the view differs from the capture as it is, or can't be saved as it stands: what
-    /// a Save would write isn't the capture as first converted. Never so of a merge, whose
-    /// preview is left without asking.
+    /// a Save would write isn't the capture as first converted, or has another name. Never so of a
+    /// merge, whose preview is left without asking.
     pub fn changed(&self) -> bool {
         match &self.of {
             Of::Capture { from, .. } => {
-                self.chosen().as_ref() != Ok(&Chosen::plain(&from.described))
+                self.stem() != self.stem
+                    || self.chosen().as_ref() != Ok(&Chosen::plain(&from.described))
             }
             Of::Merge(_) => false,
         }
@@ -686,7 +849,7 @@ impl Shaping {
                     timebase: i.timebase,
                     q,
                     align: self.shape.align(g),
-                    stretch: Ratio::ONE,
+                    stretch: self.shape.lie(g).stretch,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -700,10 +863,10 @@ impl Shaping {
                 unit: r.analog.then_some(r.own_unit.as_str()),
                 source: source(&r.source),
                 take: r.take,
-                name: &r.name,
+                name: r.called(),
                 typed_unit: &r.unit,
                 offset: self.shape.offset(r.channel),
-                keep: self.shape.keep(r.channel).map(|k| (k.start, k.end)),
+                keep: self.kept_own(r.channel).map(|k| (k.start, k.end)),
             })
             .collect();
         let chosen = merge_settings(&inputs, tb, &rows)?;
@@ -752,7 +915,7 @@ impl Shaping {
                 on = next;
             }
             if let Some((_, k)) = kept.iter().find(|(source, _)| *source == on.source) {
-                let name = row.name.trim().to_owned();
+                let name = row.called().to_owned();
                 kept.push((row.source.clone(), Kept { name, ..k.clone() }));
             }
         }
@@ -834,7 +997,7 @@ impl Shaping {
         let channels: Vec<setup::Channel> = (self.rows.iter())
             .map(|r| setup::Channel {
                 source: r.source.clone(),
-                name: r.name.trim().to_owned(),
+                name: r.called().to_owned(),
                 analog: r.analog,
             })
             .collect();
@@ -853,12 +1016,13 @@ impl Shaping {
             .map(|(row, new)| {
                 let hidden = new.given.as_ref().is_some_and(|g| g.hidden);
                 if let Some(given) = new.given {
-                    row.name = given.name;
+                    let other = given.name != row.source;
+                    row.name = if other { given.name } else { String::new() };
                     if let Some(unit) = given.unit.filter(|u| !u.is_empty()) {
                         row.unit = unit;
                     }
                 }
-                (row.channel, row.take && !hidden)
+                (row.channel, !hidden)
             })
             .collect();
         Some(TakenSetup {
@@ -887,9 +1051,10 @@ impl Shaping {
     fn write_aligns(&mut self) {
         for (g, head) in self.heads.iter_mut().enumerate() {
             let ticks = self.shape.align(g);
+            let sign = if ticks > 0 { "+" } else { "" };
             head.written = match ticks {
                 0 => String::new(),
-                ticks => time_of(ticks, self.timebase),
+                ticks => format!("{sign}{}", time_of(ticks, self.timebase)),
             };
             head.align = head.written.clone();
             head.unreadable = false;
@@ -907,7 +1072,7 @@ impl Shaping {
     /// `take_align`, the field left as typed: whether it read.
     fn read_align(&mut self, g: usize) -> bool {
         let head = &mut self.heads[g];
-        match ticks_of(&head.align, self.timebase) {
+        match ticks_of(unsigned(&head.align), self.timebase) {
             Ok(ticks) => {
                 head.unreadable = false;
                 self.problem = None;
@@ -928,7 +1093,7 @@ impl Shaping {
         let tb = self.timebase;
         for row in &mut self.rows {
             let d = self.shape.offset(row.channel);
-            let keep = self.shape.keep(row.channel);
+            let keep = kept_own(&self.shape, row.channel);
             row.written = [
                 if d == 0 {
                     String::new()
@@ -967,8 +1132,10 @@ impl Shaping {
         let c = row.channel;
         self.shape.set_offset(c, offset.unwrap_or(0));
         if let Some(span) = self.spans.get(c).cloned().flatten() {
-            let keep = (from.is_some() || to.is_some())
-                .then(|| from.unwrap_or(i64::MIN)..to.unwrap_or(i64::MAX));
+            let read = self.shape.read(c);
+            let keep = (from.is_some() || to.is_some()).then(|| {
+                from.map_or(i64::MIN, |t| read.place(t))..to.map_or(i64::MAX, |t| read.place(t))
+            });
             self.shape
                 .set_keep(c, keep.and_then(|k| held_keep(k, span)));
         }
@@ -993,17 +1160,26 @@ impl Shaping {
                     times: r.times.each_ref().map(|t| time(t)),
                 })
                 .collect(),
-            aligns: (self.heads.iter())
-                .map(|h| (h.name.clone(), time(&h.align)))
+            heads: (self.heads.iter())
+                .enumerate()
+                .map(|(g, h)| HeadFields {
+                    name: h.name.clone(),
+                    align: time(unsigned(&h.align)),
+                    folded: h.folded,
+                    clock: self.shape.clock(g).map(|c| {
+                        let pins = c.pins.iter().map(|&t| time_of(t, tb));
+                        (c.stretch, pins.collect())
+                    }),
+                })
                 .collect(),
+            save_as: (self.stem() != self.stem).then(|| self.save_as.clone()),
             rest: self.rest.clone(),
         }
     }
 
     /// `fields` on this list, each row's and head's by its name, into the shape, as the Open
-    /// page restores them, then each row's and head's shape taken. Each row's channel, and
-    /// whether it is taken.
-    pub fn restore_fields(&mut self, fields: &TableFields) -> Vec<(usize, bool)> {
+    /// page restores them, then each row's and head's shape taken.
+    pub fn restore_fields(&mut self, fields: &TableFields) {
         for row in &mut self.rows {
             if let Some(kept) = fields.rows.iter().find(|k| k.source == row.source) {
                 row.take = kept.take;
@@ -1015,9 +1191,21 @@ impl Shaping {
                 }
             }
         }
-        for head in &mut self.heads {
-            let kept = fields.aligns.iter().find(|(name, _)| *name == head.name);
-            head.align = kept.map(|(_, a)| a.clone()).unwrap_or_default();
+        for (g, head) in self.heads.iter_mut().enumerate() {
+            let kept = fields.head(&head.name);
+            (head.align, head.folded) =
+                kept.map_or_else(Default::default, |k| (k.align.clone(), k.folded));
+            let clock = kept.and_then(|k| k.clock.as_ref()).map(|(stretch, pins)| {
+                let pins = pins.iter().filter_map(|t| ticks_of(t, self.timebase).ok()?);
+                Clock {
+                    stretch: *stretch,
+                    pins: pins.collect(),
+                }
+            });
+            self.shape.set_clock(g, clock);
+        }
+        if let Some(save_as) = &fields.save_as {
+            self.save_as.clone_from(save_as);
         }
         self.rest.clone_from(&fields.rest);
         // Every one read, whether or not one before it didn't.
@@ -1036,7 +1224,6 @@ impl Shaping {
         if aligned {
             self.write_aligns();
         }
-        self.rows.iter().map(|r| (r.channel, r.take)).collect()
     }
 
     /// Whether the recording's channel `channel` is taken; None where the list doesn't say.
@@ -1069,172 +1256,9 @@ impl Shaping {
         said([&took, &self.stored, ""])
     }
 
-    /// The capture as the list's heading names it.
+    /// The capture as it was before it's converted, or what a merge is.
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    /// The list, in the Channels tab: under a head with the capture's name, Take none or Take all,
-    /// what the capture offers and what the reader left out, a
-    /// row a channel, a merge's under a head row a recording, those of the `others`, the form for a
-    /// channel worked out from a capture's, the rate where the capture records none, Title, and
-    /// Encoding; and at its foot what the conversion found. It takes nothing unless `idle`.
-    pub fn list(
-        &mut self,
-        ui: &mut egui::Ui,
-        palette: &Palette,
-        others: Vec<Ticked>,
-        idle: bool,
-    ) -> Listed {
-        let mut listed = Listed::default();
-        let name = self.name.clone();
-        look::head(ui, &name, None, |ui| {
-            ui.add_enabled_ui(idle, |ui| {
-                listed.taken = self.take_all(ui);
-            });
-        });
-        if let Some(found) = self.found() {
-            let frame = egui::Frame::new().inner_margin(look::BAND_ROOM);
-            egui::Panel::bottom("what the conversion found")
-                .frame(frame)
-                .show(ui, |ui| {
-                    let found = ui.add(egui::Label::new(look::quiet(ui, found)).wrap());
-                    live(ui, found.id);
-                });
-        }
-        egui::ScrollArea::vertical()
-            .id_salt("capture list")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.add_enabled_ui(idle, |ui| self.draw(ui, palette, others, &mut listed));
-            });
-        listed
-    }
-
-    fn draw(
-        &mut self,
-        ui: &mut egui::Ui,
-        palette: &Palette,
-        others: Vec<Ticked>,
-        listed: &mut Listed,
-    ) {
-        look::band(ui, |ui| {
-            let beside = look::quiet(ui, &self.beside_facts);
-            for text in [(&self.facts).into(), beside, (&self.taken).into()] {
-                if !text.is_empty() {
-                    let said = ui.add(egui::Label::new(text).wrap());
-                    live(ui, said.id);
-                }
-            }
-        });
-        // What each channel worked out from others says it's from, by the names typed.
-        let about: Vec<Option<String>> = (self.rows.iter())
-            .map(|r| Some((r.derived.as_ref()?).renamed("", |c| self.named(c)).about()))
-            .collect();
-        for (row, about) in self.rows.iter_mut().zip(about) {
-            if let Some(about) = about {
-                row.about = about;
-            }
-        }
-        let widths = self.widths(ui);
-        // A capture's rows, under no head; a merge's, each recording's under its head, in the
-        // list's order.
-        let rows = &mut self.rows;
-        let naming = self.naming.take().filter(|_| ui.is_enabled());
-        let (mut take_times, mut take_align, mut take_away) = (None, None, None);
-        column_heads(ui, widths);
-        look::rows(ui, |ui| {
-            let mut every = |ui: &mut egui::Ui, of: Option<usize>, listed: &mut Listed| {
-                for (r, row) in rows.iter_mut().enumerate().filter(|(_, r)| r.input == of) {
-                    match row_ui(ui, row, widths, naming, listed) {
-                        Some(InRow::Times) => take_times = Some(r),
-                        Some(InRow::Remove) => take_away = Some(r),
-                        None => {}
-                    }
-                }
-            };
-            every(ui, None, listed);
-            for (g, head) in self.heads.iter_mut().enumerate() {
-                let (aligned, removed) = head_ui(ui, head, palette);
-                take_align = take_align.or(aligned.then_some(g));
-                listed.removed = listed.removed.or(removed.then_some(g));
-                every(ui, Some(g), listed);
-            }
-        });
-        if let Some(r) = take_times {
-            self.take_times(r);
-        }
-        if let Some(g) = take_align {
-            self.take_align(g);
-        }
-        if let Some(r) = take_away {
-            (listed.taken).extend(self.take_away(r).map(|c| (c, false)));
-        }
-        if !others.is_empty() {
-            look::heading(ui, "Derived in the recordings");
-            look::rows(ui, |ui| {
-                for mut other in others {
-                    let (changed, menu) = other.show(ui, palette);
-                    (listed.shown).extend(changed.then_some((other.channel, other.shown)));
-                    listed.menu = listed.menu.or(menu.map(|at| (other.channel, at)));
-                }
-            });
-        }
-        look::band(ui, |ui| {
-            if self.merged().is_some() {
-                ui.add(egui::Label::new(look::quiet(ui, MERGE_NOTE)).wrap());
-            }
-            let choices = self.choices();
-            if !choices.is_empty()
-                && let Some(asked) = self.deriving.show(ui, &choices, look::TALL)
-            {
-                match self.adding(asked) {
-                    Ok(adding) => {
-                        self.deriving = Default::default();
-                        listed.add = Some(adding);
-                    }
-                    Err(why) => self.deriving.problem = Some(why),
-                }
-            }
-            self.rest(ui);
-        });
-    }
-
-    /// The list's fields that are of no one channel.
-    fn rest(&mut self, ui: &mut egui::Ui) {
-        if self.rate_missing {
-            ui.label("Sample rate");
-            let rate = egui::TextEdit::singleline(&mut self.rate).hint_text("from the edges");
-            let rate = ui.add(rate.desired_width(160.0));
-            named(ui, &rate, "Sample rate");
-            let how = "This export doesn't record its digital channels' sample rate. Leave it \
-                       empty to infer it from the edges, or give the rate the capture ran at, \
-                       such as 50M.";
-            ui.add(egui::Label::new(look::quiet(ui, how)).wrap());
-        }
-        ui.label("Title");
-        let title = egui::TextEdit::singleline(&mut self.rest.title).desired_width(f32::INFINITY);
-        let title = ui.add(title);
-        named(ui, &title, "Title");
-        egui::CollapsingHeader::new("Encoding")
-            .id_salt("capture encoding")
-            .show(ui, |ui| {
-                ui.label("zstd level");
-                let level = ui.add(egui::DragValue::new(&mut self.rest.level).range(LEVELS));
-                named(ui, &level, "zstd level");
-                ui.label("Block size, in KiB");
-                let block = ui
-                    .add(egui::DragValue::new(&mut self.rest.block_kib).range(1..=MOST_BLOCK_KIB));
-                named(ui, &block, "Block size, in KiB");
-                ui.label("Metadata, one key = value a line");
-                let meta = ui.add(
-                    egui::TextEdit::multiline(&mut self.rest.meta)
-                        .hint_text("firmware = verge")
-                        .desired_rows(3)
-                        .desired_width(f32::INFINITY),
-                );
-                named(ui, &meta, "Metadata, one key = value a line");
-            });
     }
 
     /// Whether the list has a row for `channel`.
@@ -1242,7 +1266,14 @@ impl Shaping {
         self.rows.iter().any(|r| r.channel == channel)
     }
 
-    /// Puts the reader in `channel`'s Name, as the list is next drawn.
+    /// Whether `channel` can have a row in the view: one of the list's, or one that a merge derives,
+    /// where the capture it was worked out on took it.
+    pub fn holds(&self, channel: usize) -> bool {
+        let derives = || self.merged().is_some() && self.taken(channel) != Some(false);
+        self.lists(channel) || derives()
+    }
+
+    /// Puts the reader in `channel`'s name, as its row is next drawn.
     pub fn rename(&mut self, channel: usize) {
         self.naming = Some(channel);
     }
@@ -1296,42 +1327,55 @@ impl Shaping {
         Some(self.rows.remove(r).channel)
     }
 
-    /// The columns' widths: Take's, Name's, which has what the others leave, Unit's, Time's button
-    /// as wide as its widest words, and the menu's.
-    fn widths(&self, ui: &egui::Ui) -> [f32; 5] {
-        let button = egui::TextStyle::Button.resolve(ui.style());
-        let mut words = vec!["Time ▸", "Time ▾"];
-        if self.rows.iter().any(|r| r.derived.is_some()) {
-            words.push("Remove");
+    /// Lays the list's fields out in the room that the graph `shown` has for them, over which they are
+    /// drawn, `idle` where they take changes.
+    pub fn at_rows(&mut self, ui: &mut Ui, p: &Palette, shown: &Shown, idle: bool) -> AtRows {
+        let mut asked = AtRows::default();
+        let Some(rooms) = &shown.rooms else {
+            return asked;
+        };
+        let all = ui.clip_rect();
+        let mut inside = UiBuilder::new().max_rect(all);
+        if !idle {
+            inside = inside.disabled();
         }
-        let time = widest(ui, &words, &button) + 2.0 * ui.spacing().button_padding.x;
-        let others = TICK_WIDTH + UNIT_WIDTH + time + look::MORE + 4.0 * GAP;
-        let whole = ui.available_width() - 2.0 * f32::from(look::SIDES);
-        let name = (whole - others).max(0.0);
-        [TICK_WIDTH, name, UNIT_WIDTH, time, look::MORE]
+        let mut ui = ui.new_child(inside);
+        let names = shown.plot.start;
+        self.on_heads(&mut ui, p, rooms, names);
+        self.fields(&mut ui, p, (rooms, all, names), &mut asked);
+        asked
     }
 
-    /// Take none while every channel is taken, else Take all: one button whose words swap, as
-    /// wide as the wider of them so it keeps its place. The channels whose Take it changed.
-    fn take_all(&mut self, ui: &mut egui::Ui) -> Vec<(usize, bool)> {
-        let every = self.rows.iter().all(|r| r.take);
-        let words = if every { "Take none" } else { "Take all" };
-        let font = egui::TextStyle::Button.resolve(ui.style());
-        let room =
-            widest(ui, &["Take none", "Take all"], &font) + 2.0 * ui.spacing().button_padding.x;
-        let mut changed = Vec::new();
-        if ui
-            .add(egui::Button::new(words).min_size(egui::vec2(room, 0.0)))
-            .clicked()
-        {
-            for row in &mut self.rows {
-                if row.take == every {
-                    row.take = !every;
-                    changed.push((row.channel, row.take));
-                }
+    /// Whether it can have a channel worked out from the capture's.
+    pub fn derives(&self) -> bool {
+        !self.choices().is_empty()
+    }
+
+    /// Opens the form for one.
+    pub fn derive(&mut self) {
+        self.deriving.open();
+    }
+
+    /// The form while it is open, in a sheet that `by` drops down, `idle` where it takes one.
+    pub fn show_deriving(
+        &mut self,
+        ctx: &egui::Context,
+        p: &Palette,
+        by: &egui::Response,
+        idle: bool,
+    ) {
+        let choices = self.choices();
+        let asked = self.deriving.show(ctx, p, by, (&choices, idle));
+        let Some(asked) = asked else {
+            return;
+        };
+        match self.adding(asked) {
+            Ok(adding) => {
+                self.deriving = Default::default();
+                self.asked = Some(Asked::Add(adding));
             }
+            Err(why) => self.deriving.problem = Some(why),
         }
-        changed
     }
 }
 
@@ -1346,14 +1390,15 @@ impl Shaping {
         for row in &mut self.rows {
             row.take = place(row).is_some();
             if let Some(i) = place(row) {
-                row.name = channels[i].1.clone();
+                let (own, to) = &channels[i];
+                row.name = if own == to { String::new() } else { to.clone() };
             }
         }
     }
 
     /// The unit typed for the channel named `name`.
     pub fn unit_as(&mut self, name: &str, unit: &str) {
-        if let Some(row) = self.rows.iter_mut().find(|r| r.name == name) {
+        if let Some(row) = self.rows.iter_mut().find(|r| r.called() == name) {
             row.unit = unit.into();
         }
     }
@@ -1369,9 +1414,22 @@ impl Shaping {
 
     /// The recording's channel the row named `name` stands for, and where its data lies.
     pub fn channel_named(&self, name: &str) -> Option<(usize, Range<i64>)> {
-        let row = self.rows.iter().find(|r| r.name == name)?;
+        let row = self.rows.iter().find(|r| r.called() == name)?;
         Some((row.channel, self.spans.get(row.channel)?.clone()?))
     }
+}
+
+/// An alignment without the + that one is shown with.
+fn unsigned(align: &str) -> &str {
+    let align = align.trim();
+    align.strip_prefix('+').unwrap_or(align)
+}
+
+/// What `shape` keeps of `channel`'s data, in ticks as long as its own clock says.
+fn kept_own(shape: &ShapeState, channel: usize) -> Option<Range<i64>> {
+    let read = shape.read(channel);
+    let keep = shape.keep(channel)?;
+    Some(read.tick(keep.start)..read.tick(keep.end))
 }
 
 /// The `parts` there are, as one line.
@@ -1391,127 +1449,7 @@ fn notes(described: &Described) -> Vec<String> {
     described.notes.iter().map(ToString::to_string).collect()
 }
 
-/// What was done in a row of the list.
-enum InRow {
-    /// A Time field was left with other text than the shape wrote, which the shape then takes.
-    Times,
-    /// Remove was pressed.
-    Remove,
-}
-
-/// What stands over each column of `widths`.
-fn column_heads(ui: &mut egui::Ui, widths: [f32; 5]) {
-    let height = ui.text_style_height(&egui::TextStyle::Small).ceil() + 4.0;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = GAP;
-        ui.add_space(f32::from(look::SIDES));
-        for (words, width) in ["", "Name", "Unit", "Time", ""].into_iter().zip(widths) {
-            cell(ui, width, height, |ui| {
-                ui.label(look::quiet(ui, words));
-            });
-        }
-    });
-}
-
-/// A channel's row, `widths` its columns', what it is in the capture under its Name, and its Time
-/// fields under that while open. Its Name takes the focus where it is `naming`. One worked out from
-/// others says its unit and has Remove for Time: it lies where they do.
-fn row_ui(
-    ui: &mut egui::Ui,
-    row: &mut Row,
-    widths: [f32; 5],
-    naming: Option<usize>,
-    listed: &mut Listed,
-) -> Option<InRow> {
-    let [take, name, unit, time, _] = widths;
-    let tall = |width| egui::vec2(width, look::TALL);
-    let (mut removed, mut left) = (false, false);
-    look::entry(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP;
-            cell(ui, take, look::TALL, |ui| {
-                let take = ui.checkbox(&mut row.take, "");
-                let label = format!("Take {}", row.source);
-                take.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::CheckBox, true, row.take, &label)
-                });
-                if take.changed() {
-                    listed.taken.push((row.channel, row.take));
-                }
-            });
-            let label = format!("Name for {}", row.source);
-            let edit = field(ui, &mut row.name, tall(name), &label);
-            if naming == Some(row.channel) {
-                take_whole(&edit, &row.name);
-                edit.scroll_to_me(None);
-            }
-            cell(ui, unit, look::TALL, |ui| {
-                if row.derived.is_some() {
-                    ui.label(&row.unit);
-                } else if row.analog {
-                    let label = format!("Unit for {}", row.source);
-                    field(ui, &mut row.unit, tall(unit), &label);
-                }
-            });
-            if row.derived.is_some() {
-                let remove = ui.add(egui::Button::new("Remove").min_size(tall(time)));
-                named(ui, &remove, &format!("Remove {}", row.source));
-                removed = remove.clicked();
-            } else {
-                let words = match row.times_open {
-                    true => "Time ▾",
-                    false => "Time ▸",
-                };
-                let button = ui.add(egui::Button::new(words).min_size(tall(time)));
-                let label = format!("Time of {}", row.source);
-                let open = row.times_open;
-                ui.ctx().accesskit_node_builder(button.id, |node| {
-                    node.set_label(label);
-                    node.set_expanded(open);
-                });
-                if button.clicked() {
-                    row.times_open = !row.times_open;
-                }
-            }
-            if let Some(at) = look::more(ui, &row.source) {
-                listed.menu = Some((row.channel, at));
-            }
-        });
-        let under = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
-            ui.horizontal(|ui| {
-                ui.add_space(take + GAP);
-                ui.spacing_mut().item_spacing.x = GAP;
-                add(ui);
-            });
-        };
-        ui.spacing_mut().interact_size.y = 0.0;
-        under(ui, &mut |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            ui.label(look::quiet(ui, &row.own).color(ui.visuals().text_color()));
-            ui.add(egui::Label::new(look::quiet(ui, &row.about)).truncate());
-        });
-        if row.times_open {
-            let width = ((ui.available_width() - take - 3.0 * GAP) / 3.0).floor();
-            under(ui, &mut |ui| {
-                for (k, (shown, before, after)) in TIMES.into_iter().enumerate() {
-                    ui.vertical(|ui| {
-                        ui.label(look::quiet(ui, shown));
-                        let label = format!("{before} {} {after}", row.source);
-                        let edit = field(ui, &mut row.times[k], tall(width), &label);
-                        say_unreadable(ui, &edit, row.unreadable[k]);
-                        left |= edit.lost_focus() && row.times != row.written;
-                    });
-                }
-            });
-        }
-    });
-    match removed {
-        true => Some(InRow::Remove),
-        false => left.then_some(InRow::Times),
-    }
-}
-
+/// Marks `edit` as one whose text says none of what it is for, where that is so.
 fn say_unreadable(ui: &egui::Ui, edit: &egui::Response, unreadable: bool) {
     if unreadable {
         ui.ctx().accesskit_node_builder(edit.id, |node| {
@@ -1520,61 +1458,14 @@ fn say_unreadable(ui: &egui::Ui, edit: &egui::Response, unreadable: bool) {
     }
 }
 
-/// A merge's recording's head row: its name with Remove, and under them Aligned by, its figures
-/// tabular. Whether the field was left with other text than the shape wrote, which the shape then
-/// takes, and whether Remove was pressed.
-fn head_ui(ui: &mut egui::Ui, head: &mut Head, palette: &Palette) -> (bool, bool) {
-    let (mut aligned, mut removed) = (false, false);
-    look::entry(ui, |ui| {
-        look::titled(ui, palette, &head.name, "", |ui| {
-            let remove = ui.button("Remove");
-            named(ui, &remove, &remove_label(&head.name));
-            removed = remove.clicked();
-        });
-        ui.horizontal(|ui| {
-            ui.label(look::quiet(ui, "Aligned by"));
-            let text = egui::TextEdit::singleline(&mut head.align).font(palette.figures.clone());
-            let edit = ui.add_sized([ui.available_width(), look::TALL], text);
-            named(ui, &edit, &align_label(&head.name));
-            say_unreadable(ui, &edit, head.unreadable);
-            aligned = edit.lost_focus() && head.align != head.written;
-        });
-    });
-    (aligned, removed)
-}
-
-/// The widest of `texts` in `font`: the width a control takes so it keeps its place as its words
-/// change.
-fn widest(ui: &egui::Ui, texts: &[&str], font: &egui::FontId) -> f32 {
-    (texts.iter())
-        .map(|t| text_width(ui, t, font))
-        .fold(0.0, f32::max)
-}
-
-/// A cell of the list's table, `width` wide whatever it holds.
-fn cell(ui: &mut egui::Ui, width: f32, height: f32, add: impl FnOnce(&mut egui::Ui)) {
-    let layout = egui::Layout::left_to_right(egui::Align::Center);
-    ui.allocate_ui_with_layout(egui::vec2(width, height), layout, |ui| {
-        ui.set_min_size(egui::vec2(width, height));
-        add(ui);
-    });
-}
-
-/// A text field `size` large, named `label` for a screen reader.
-fn field(ui: &mut egui::Ui, text: &mut String, size: egui::Vec2, label: &str) -> egui::Response {
-    let edit = ui.add_sized(size, egui::TextEdit::singleline(text));
-    named(ui, &edit, label);
-    edit
-}
-
-/// Puts the reader in `edit` with all of its `text` selected.
-pub(crate) fn take_whole(edit: &egui::Response, text: &str) {
+/// Puts the reader in the field `edit` with all of its `text` selected.
+pub(crate) fn take_whole(ctx: &egui::Context, edit: egui::Id, text: &str) {
     let all = egui::text::CCursorRange::two(
         egui::text::CCursor::new(0),
         egui::text::CCursor::new(text.chars().count()),
     );
-    let mut state = egui::text_edit::TextEditState::load(&edit.ctx, edit.id).unwrap_or_default();
+    let mut state = egui::text_edit::TextEditState::load(ctx, edit).unwrap_or_default();
     state.cursor.set_char_range(Some(all));
-    state.store(&edit.ctx, edit.id);
-    edit.request_focus();
+    state.store(ctx, edit);
+    ctx.memory_mut(|m| m.request_focus(edit));
 }

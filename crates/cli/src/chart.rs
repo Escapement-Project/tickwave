@@ -628,7 +628,7 @@ fn pick(
 ) -> Result<Picked> {
     let recording = dir.join(&s.recording);
     let sidecar = dir.join(&s.annotations);
-    let (_, _, footer) = crate::recording::read_footer(&recording)?;
+    let (_, _, footer) = crate::input::read_footer(&recording)?;
     let (checked, files) = crate::sidecar::load_sidecar(&footer.header, &recording, &sidecar)?;
     let (resolved, broken) =
         check::resolved(registry, &recording, &footer, &sidecar, &files, &checked)?;
@@ -1021,7 +1021,7 @@ mod tests {
         let recording = dir.path().join("clock.tickwave");
         let sidecar = record::Tables::Sidecar(&dir.path().join("clock.annotations.toml"));
         let registry = escapement_tickwave_decoders::recipe::registry();
-        let (mut file, _, footer) = crate::recording::read_footer(&recording).unwrap();
+        let (mut file, _, footer) = crate::input::read_footer(&recording).unwrap();
         let recipe = record::recipe_of(&recording, &mut file, &footer, sidecar).unwrap();
         let open = Recording::open(Arc::new(file), Cache::new(CACHE)).unwrap();
         let options = record::tests::options();

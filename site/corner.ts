@@ -18,6 +18,7 @@ import { DecodedToo, type Bundle } from "./decoded.ts";
 import { briefFacts, recordingFacts } from "./facts.ts";
 import { PageSettings } from "./settings.ts";
 import { SHEET_CSS, Sheet, closeButton, putEntries, type Entry } from "../web/src/elements/sheet.ts";
+import { SHOWING, type Shows } from "../web/src/elements/showing.ts";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -340,9 +341,10 @@ export class RecordingCorner {
     if (this.about.open) this.#fillDetails();
   }
 
-  /** What the name dropped down before the notes were read says them too. Never under a press, which
-   * would lose its entry. */
+  /** What the name or Send dropped down before the notes were read says them too: under the name never
+   * under a press, which would lose its entry. */
   #noted(): void {
+    if (this.#sending.open) this.#fillSend();
     if (!this.about.open) return;
     if (document.documentElement.matches(":active")) return void setTimeout(() => this.#noted(), 100);
     const entry = () => [...byId("entries").querySelectorAll("button")];
@@ -411,11 +413,13 @@ export class RecordingCorner {
 
   /** What a print says over the plot: the recording's name, and which stretch of it that is. */
   #toPaper(): void {
-    const [info, window] = [this.#info, this.#shown?.window];
+    const [info, showing] = [this.#info, (this.#shown as (TickwaveView & Shows) | null)?.[SHOWING]?.()];
     byId("paper-name").textContent = byId("shown-name").textContent;
-    if (!info || !window || this.#shown?.persistence) return void (byId("paper-stretch").textContent = "");
-    const { start, end } = window;
-    const time = (tick: number, of = end - start) => formatInterval(Math.round(tick), info.timebase, { num: Math.max(1, Math.round(of / 1000)), den: 1 });
+    // For a persistence view, the part of the recording it looks at.
+    const stretch = showing?.persistence ? showing.persistence.part : showing?.window;
+    if (!info || !stretch) return void (byId("paper-stretch").textContent = "");
+    const [start, end] = stretch;
+    const time = (tick: number, of = end - start) => formatInterval(tick, info.timebase, { num: Math.max(1, Math.round(of / 1000)), den: 1 });
     const all = time(info.length, info.length);
     byId("paper-stretch").textContent = start <= 0 && end >= info.length ? `All of it, ${all}` : `${time(start)} to ${time(end)}, of ${all}`;
   }

@@ -4,6 +4,7 @@ use std::time::SystemTime;
 
 use escapement_tickwave_format::edit::{Fields, Op};
 use escapement_tickwave_format::times::Time;
+use escapement_tickwave_format::writer::generator_file;
 use escapement_tickwave_viewing::{At, Viewing};
 use serde_json::json;
 
@@ -184,9 +185,7 @@ fn a_decoders_unsaved_setting_is_told_from_the_saved_one() {
     let named = scene.whole(vec![]).into_iter().filter(|n| n.0 == "UART");
     let name = named.min_by(|a, b| a.1.top().total_cmp(&b.1.top()));
     scene.click(name.unwrap().1.center());
-    scene.heard_until("the dialog", |said| said.iter().any(|l| l == "Baud rate"));
-    scene.retype("Baud rate", "57600");
-    scene.press("Save");
+    scene.set("Baud rate", "57600");
     scene.until("the change", |s| s.unsaved());
     let shown = viewing(&scene);
     let decoder = &shown.decoders[0];
@@ -284,6 +283,46 @@ fn the_notes_not_saved_are_counted() {
     assert_eq!(counts(&scene), (2, 1));
     save(&mut scene);
     assert_eq!(counts(&scene), (0, 0));
+}
+
+/// An agent's note goes with the bin on its card once the reader has said so, and is counted until
+/// Save takes it out of the agent's file. A program's has no bin.
+#[test]
+fn an_agents_note_is_taken_out_on_its_card() {
+    let (dir, recording) = identify_copy(false);
+    let text = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{CONTENT}\"\n\
+         include = [\"identify-swd.agent.jsonl\", \"identify-swd.events.jsonl\"]\n"
+    );
+    fs::write(sidecar::beside(&recording), text).unwrap();
+    let of = |source: &str, ids: &[&str]| {
+        let line = |id: &&str| format!("{{\"id\":\"{id}\",\"start\":377200000}}");
+        let lines: Vec<String> = ids.iter().map(line).collect();
+        generator_file(source, None, CONTENT.parse().unwrap(), &lines)
+    };
+    let agent = dir.path().join("identify-swd.agent.jsonl");
+    fs::write(&agent, of("agent", &["one", "two"])).unwrap();
+    let events = dir.path().join("identify-swd.events.jsonl");
+    fs::write(events, of("events", &["ready"])).unwrap();
+    let mut scene = Scene::open(recording, None, egui::vec2(1400.0, 900.0));
+    scene.annotations();
+    scene.press_row("events/ready");
+    scene.quiet();
+    assert!(scene.says("Note") && !scene.says("Remove the note"));
+
+    scene.press_row("agent/one");
+    scene.quiet();
+    scene.press("Remove the note");
+    scene.press("Remove it");
+    scene.landed();
+    assert_eq!(viewing(&scene).removed_notes, 1);
+    assert_eq!(
+        fs::read_to_string(&agent).unwrap(),
+        of("agent", &["one", "two"])
+    );
+    save(&mut scene);
+    assert_eq!(viewing(&scene).removed_notes, 0);
+    assert_eq!(fs::read_to_string(&agent).unwrap(), of("agent", &["two"]));
 }
 
 /// A persistence view is given with its own window, span and cursors, which count from the anchor.

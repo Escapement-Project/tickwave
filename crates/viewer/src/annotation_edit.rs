@@ -11,7 +11,7 @@ use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::Error;
 use escapement_tickwave_egui::{Expected, Palette, Viewer};
 use escapement_tickwave_format::annotations::{
-    self, Analysis, Annotation, Checked, Included, Persistence, View,
+    self, Analysis, Annotation, Checked, Included, Persistence, View, persistence::SpanOf,
 };
 use escapement_tickwave_format::edit::{self, Fields, Op};
 use escapement_tickwave_format::header::Header;
@@ -42,6 +42,7 @@ pub const HELD: &str = "Save puts the notes in the recording it writes.";
 pub const NOTHING_TO_SAVE: &str = "There's nothing to save";
 const UNDER_WAY: &str = "The notes' last change is still under way";
 pub const GONE: &str = "The note is no longer in the file";
+const LAID_OVER: &str = "A persistence view lies over it, in the sidecar.";
 
 /// The sidecar document, from the first time the reader writes a note or changes the decoders.
 #[derive(Default)]
@@ -109,9 +110,6 @@ pub enum Landed {
     },
 }
 
-/// The save state of notes kept in the recording, in the web's words.
-const IN_RECORDING: &str = "Changes not saved: Save puts them in the recording";
-
 pub struct Document {
     capture: Source,
     viewer: Arc<Viewer>,
@@ -120,6 +118,11 @@ pub struct Document {
     header: Arc<Header>,
     /// The sidecar as last saved, or as the capture read it: what discarding puts back.
     baseline: Arc<Sidecar>,
+    /// The baseline without the agents' notes that the reader has taken out, `gone`, by their ids.
+    standing: Arc<Sidecar>,
+    gone: Vec<String>,
+    /// What is written elsewhere than Save writes has the notes of agents too.
+    agents_too: bool,
     home: Home,
     /// The capture is shaped: its notes go into the recording Save writes, so the document saves no
     /// file of its own, and each note is drawn moved with its one channel, while the file holds it
@@ -178,6 +181,8 @@ enum Outcome {
 }
 
 struct Applied {
+    /// The note of an agent's that went, and the sidecar without it.
+    taken: Option<(String, Arc<Sidecar>)>,
     hand: String,
     entries: Vec<Fields>,
     list: List,
@@ -344,7 +349,10 @@ impl Document {
             capture,
             viewer,
             header,
-            baseline: Arc::clone(&baseline),
+            standing: Arc::clone(&baseline),
+            baseline,
+            gone: Vec::new(),
+            agents_too: true,
             home,
             held,
             moves: Vec::new(),
@@ -366,14 +374,33 @@ impl Document {
         })
     }
 
-    /// The text differs from the baseline's: changes not saved.
+    /// The text differs from the baseline's, or an agent's note has gone: changes not saved.
     pub fn changed(&self) -> bool {
-        self.hand != self.baseline.hand
+        self.hand != self.baseline.hand || !self.gone.is_empty()
     }
 
     /// The notes differ from the baseline's, whatever the decoders do.
     pub fn notes_changed(&self) -> bool {
-        self.entries != self.saved_entries
+        self.entries != self.saved_entries || !self.gone.is_empty()
+    }
+
+    /// How many notes of agents the reader has taken out that Save hasn't.
+    pub fn agents_gone(&self) -> usize {
+        self.gone.len()
+    }
+
+    /// How many notes agents wrote.
+    pub fn agents(&self) -> usize {
+        self.list.agents
+    }
+
+    /// Whether they are in what is written elsewhere than Save writes.
+    pub fn agents_too(&self) -> bool {
+        self.agents_too
+    }
+
+    pub fn set_agents_too(&mut self, too: bool) {
+        self.agents_too = too;
     }
 
     /// The capture is shaped, and the notes go into the recording Save writes.
@@ -428,28 +455,14 @@ impl Document {
         others
     }
 
-    /// The save state, in the web's words (`showState`). Where the decoders' last change didn't go
-    /// into the sidecar, why, until the next change.
-    pub fn state(&self) -> String {
-        if let Some(why) = &self.unwritten {
-            why.clone()
-        } else if self.held {
-            String::new()
-        } else if self.changed() {
-            match self.home {
-                Home::File { .. } => "Changes not saved".into(),
-                Home::Recording { .. } => IN_RECORDING.into(),
-            }
-        } else {
-            self.done.clone().unwrap_or_default()
-        }
-    }
-
-    /// What the last save said where it stored how the recording opens, which holds while that shows
-    /// as it did.
-    pub fn opens_so(&self) -> Option<String> {
-        let (saved, how) = (self.done.as_ref()?, self.opens_so.as_ref()?);
-        (!self.changed()).then(|| format!("{saved}. {how}"))
+    /// What the last save wrote, until the next change; and how the recording opens since, where that
+    /// save stored it and it still shows `so`.
+    pub fn last_saved(&self, so: bool) -> Option<String> {
+        let saved = self.done.as_ref().filter(|_| !self.changed())?;
+        Some(match self.opens_so.as_ref().filter(|_| so) {
+            Some(how) => format!("{saved}. {how}"),
+            None => saved.clone(),
+        })
     }
 
     /// Why the last change made elsewhere didn't go into the sidecar.
@@ -553,12 +566,39 @@ impl Document {
         self.edit(ctx, op, After::Note);
     }
 
-    /// Takes annotation `id` out of the file, as `put` puts one in.
+    /// Takes annotation `id` out of the file, as `put` puts one in, or an agent's out of the agent's.
     pub fn remove(&mut self, ctx: &egui::Context, id: &str) {
         match self.place(id) {
             Some((index, _)) => self.edit(ctx, Op::Remove { index }, After::Note),
+            None if self.generated(id).is_some_and(List::is_agents) => self.take_out(ctx, id),
             None => self.wrote = Some(Err(GONE.into())),
         }
+    }
+
+    /// Takes the agent's note `id` out of the file it is in, which Save then writes.
+    fn take_out(&mut self, ctx: &egui::Context, id: &str) {
+        let about = |e: &&Fields| e.target.as_deref() == Some(id);
+        if let Some(mine) = self.entries.iter().find(about) {
+            let mine = mine.id.as_deref().unwrap_or_default();
+            let why = format!("Your note {mine} is about this one. Remove yours first.");
+            self.wrote = Some(Err(why));
+            return;
+        }
+        let standing = Arc::clone(&self.standing);
+        let viewer = Arc::clone(&self.viewer);
+        let header = Arc::clone(&self.header);
+        let (hand, id) = (self.hand.clone(), id.to_owned());
+        self.run(ctx, "apply annotations", After::Note, move || {
+            let (laid, _) = annotations::persistences(&hand, &standing.included(), &header);
+            let over = |span: &SpanOf| matches!(span, SpanOf::Annotation { id: of } if *of == id);
+            if laid.iter().any(|view| view.span.as_ref().is_some_and(over)) {
+                return Err(LAID_OVER.into());
+            }
+            let without = Arc::new(Sidecar::clone(&standing).without(std::slice::from_ref(&id)));
+            let applied = applied(hand, &without, (&viewer, &header), false)?;
+            let taken = Some((id, without));
+            Ok(Outcome::Applied(Some(Applied { taken, ..applied })))
+        });
     }
 
     /// How what `put` or `remove` began went, once it has landed: the viewer reads it then, or it
@@ -584,7 +624,7 @@ impl Document {
         Arc::new(Sidecar {
             path: self.baseline.path.clone(),
             hand: self.hand.clone(),
-            files: self.baseline.files.clone(),
+            files: self.standing.files.clone(),
         })
     }
 
@@ -660,35 +700,26 @@ impl Document {
         after: After,
         change: impl FnOnce(&str, &[Included<'_>], &Header) -> Result<String, String> + Send + 'static,
     ) {
-        let baseline = Arc::clone(&self.baseline);
+        let standing = Arc::clone(&self.standing);
         let viewer = Arc::clone(&self.viewer);
         let header = Arc::clone(&self.header);
         let hand = self.hand.clone();
         let decoders = after == After::Decoders;
         // A change of these taken back leaves the text as it was saved, its version too.
-        let back = matches!(after, After::Decoders | After::Expected) && !self.notes_changed();
+        let back = matches!(after, After::Decoders | After::Expected)
+            && self.entries == self.saved_entries;
         self.run(ctx, "apply annotations", after, move || {
-            let included = baseline.included();
+            let included = standing.included();
             let mut edited = change(&hand, &included, &header)?;
-            if back && says_alike(&baseline.hand, &edited, &included, &header) {
-                edited.clone_from(&baseline.hand);
+            if back && says_alike(&standing.hand, &edited, &included, &header) {
+                edited.clone_from(&standing.hand);
             }
             // The decoders' own tables coming back, or an Apply that changes nothing.
             if edited == hand {
                 return Ok(Outcome::Applied(None));
             }
-            let hand = edited;
-            baseline.check_size(&hand)?;
-            let checked = check(&hand, &included, &header, decoders)?;
-            let entries = edit::fields(&hand).map_err(message)?;
-            let list = List::build(&entries, checked.annotations);
-            let aliases = preview(&viewer, Some((hand.as_str(), included.as_slice())))?;
-            Ok(Outcome::Applied(Some(Applied {
-                hand,
-                entries,
-                list,
-                aliases,
-            })))
+            let applied = applied(edited, &standing, (&viewer, &header), decoders)?;
+            Ok(Outcome::Applied(Some(applied)))
         });
     }
 
@@ -756,6 +787,12 @@ impl Document {
         landed
     }
 
+    /// Every note of an agent's that the baseline has is there.
+    fn put_back(&mut self) {
+        self.standing = Arc::clone(&self.baseline);
+        self.gone.clear();
+    }
+
     fn landed(
         &mut self,
         outcome: Result<Result<Outcome, String>, Stopped>,
@@ -781,6 +818,7 @@ impl Document {
                 // With how the recording opens, where it went into that.
                 self.hand.clone_from(&sidecar.hand);
                 self.baseline = Arc::clone(&sidecar);
+                self.put_back();
                 self.home = home;
                 self.saved_entries.clone_from(&self.entries);
                 return Some(Landed::Saved {
@@ -797,6 +835,10 @@ impl Document {
             Ok(Ok(Outcome::Trimmed(said))) => self.notice = Some(said),
             Ok(Ok(Outcome::Applied(applied))) => {
                 let shown = applied.map(|applied| {
+                    if let Some((id, without)) = applied.taken {
+                        self.gone.push(id);
+                        self.standing = without;
+                    }
                     self.hand = applied.hand;
                     self.entries = applied.entries;
                     self.list = applied.list;
@@ -818,6 +860,7 @@ impl Document {
                 tables,
             })) => {
                 self.hand = self.baseline.hand.clone();
+                self.put_back();
                 self.entries.clone_from(&self.saved_entries);
                 self.list = list;
                 self.unwritten = None;
@@ -828,6 +871,28 @@ impl Document {
         }
         None
     }
+}
+
+/// The sidecar `hand` with the files of `standing`, checked, and in the plot.
+fn applied(
+    hand: String,
+    standing: &Sidecar,
+    (viewer, header): (&Viewer, &Header),
+    decoders: bool,
+) -> Result<Applied, String> {
+    standing.check_size(&hand)?;
+    let included = standing.included();
+    let checked = check(&hand, &included, header, decoders)?;
+    let entries = edit::fields(&hand).map_err(message)?;
+    let list = List::build(&entries, checked.annotations);
+    let aliases = preview(viewer, Some((hand.as_str(), included.as_slice())))?;
+    Ok(Applied {
+        taken: None,
+        hand,
+        entries,
+        list,
+        aliases,
+    })
 }
 
 /// The sidecar the recording at `capture` bundles, or one begun for it, and which of the two it is.

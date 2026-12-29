@@ -72,13 +72,14 @@ export class Folds {
     return this.#narrow ? SHADES.narrow : SHADES.wide;
   }
 
-  /** Its height in a plot `room` CSS px wide and `high` CSS px high; NaN for one as high as it needs. */
-  height(room: number, high: number, narrow: boolean): number {
-    [this.#room, this.#narrow] = [room, narrow];
+  /** Its height in a plot `high` CSS px high; NaN for one as high as it needs. Whether its key goes under
+   * its words is as `place` last found: found here too, by a width that isn't the plot's yet, the two
+   * would undo each other without end. */
+  height(high: number, narrow: boolean): number {
+    this.#narrow = narrow;
     this.#render();
     this.#low = high <= LOW.plot;
     this.el.classList.toggle("low", this.#low);
-    this.fit();
     return (this.#low ? LOW.line : LINE) + (this.#tall ? MORE : 0);
   }
 
@@ -128,7 +129,8 @@ export class Folds {
   /** Shows the parts of the key its place holds whole, under what it is of where there isn't the room
    * beside. Whether the line's height is another for it. */
   fit(): boolean {
-    if (!this.#left || this.#room <= 0) return false;
+    // Hidden, nothing in it has a width.
+    if (!this.#left || this.#room <= 0 || this.el.clientWidth === 0) return false;
     const was = this.#tall;
     const wide = (e: HTMLElement) => {
       e.style.flex = "none";

@@ -289,7 +289,9 @@ fn what_no_channel_can_hold_is_skipped() {
 #[test]
 fn headers_that_repeat_and_levels_with_a_unit() {
     let s = sheet("; CSV\nmicroseconds,logic,logic,logic (column 3)\n1,1,0,0\n2,0,1,1\n");
-    let names: Vec<String> = s.channels().map(|c| c.name).collect();
+    let names: Vec<String> = (s.recording().channels.into_iter())
+        .map(|c| c.name)
+        .collect();
     assert_eq!(
         names,
         ["logic", "logic (column 3)", "logic (column 3) (column 4)"]
@@ -316,7 +318,12 @@ fn text_in_every_row_and_a_late_decimal_comma() {
     assert_eq!(skipped(&s)[0].0, "event");
     let s = sheet("Time [s];A;event\n0;1;a\n0,5;0,5;b,c\n1;0;d\n");
     assert_eq!(s.recording().timebase, Ratio::integer(10).unwrap());
-    assert_eq!(s.channels().map(|c| c.count).collect::<Vec<_>>(), [Some(3)]);
+    let channels = s.recording().channels;
+    let counts = channels.iter().map(|c| match &c.data {
+        ChannelData::Digital(d) => d.count,
+        ChannelData::Analog(a) => a.count,
+    });
+    assert_eq!(counts.collect::<Vec<_>>(), [3]);
 }
 
 /// Rows at one time come to the last of them, as a VCD's changes do.

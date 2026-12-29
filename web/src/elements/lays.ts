@@ -14,7 +14,7 @@ import { edgesOf, NOWHERE, someOf, spread, USUAL_OF, type Along } from "./lays-e
 import { LAYS } from "./shelf.ts";
 import { anchorKey, HOLDS_NOTHING, type Ask, type Holds, type Laying, type LayingPage, type Setup, type Stand, type Stood } from "./laying.ts";
 import type { TableShown } from "./persistence.ts";
-import type { Ticks } from "./showing.ts";
+import { wholeTicks, type Ticks } from "./showing.ts";
 
 export interface LaysHost {
   loaded(): Loaded | null;
@@ -481,6 +481,12 @@ export class Lays implements Laying {
   get within(): { readonly start: number; readonly end: number } {
     const { shown } = this;
     return this.#part((shown === null ? null : this.table(shown)?.table.span) ?? null);
+  }
+
+  /** The same in whole ticks; null where a decoded item names it, whose place the notes don't have. */
+  get part(): Ticks | null {
+    const span = this.shown === null ? null : this.table(this.shown)?.table.span;
+    return span?.by === "annotation" && !this.#host.loaded()?.annotations.byId.has(span.id) ? null : wholeTicks(this.within);
   }
 
   #part(span: DeclaredPersistence["span"]): { readonly start: number; readonly end: number } {

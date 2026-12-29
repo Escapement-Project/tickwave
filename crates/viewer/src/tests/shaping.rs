@@ -1,11 +1,9 @@
-//! A converted capture shaped from its list and from its view, which edit one shape: a channel's
-//! Time fields take its move and trim and show those the view's grips and bars make, a row moved
-//! in the view moves in the list, Take shows and hides a channel, a name typed shows in the view,
-//! and the scissors beside the cursors trim every channel.
+//! A converted capture shaped at its rows, whose fields and the view edit one shape: a channel's
+//! sheet takes its move and trim and shows those the view's grips and bars make, a channel not taken
+//! keeps its row, a name typed names it, and the scissors beside the cursors trim every channel.
 //!
 //! swd50-cut ticks a nanosecond. Its analog channels hold 50,000 samples from tick 0, and
-//! digital_4_0 is known to 11,031,886 (`tickwave info`). The list's first rows and their Time
-//! fields show in the test's window; a field the list scrolls past takes no click.
+//! digital_4_0 is known to 11,031,886 (`tickwave info`).
 
 use egui::accesskit;
 use escapement_tickwave_egui::Progress;
@@ -64,30 +62,73 @@ pub(super) fn nodes(app: &mut App, ctx: &Context) -> Vec<crate::testing::Node> {
 pub(super) fn node<'a>(nodes: &'a [crate::testing::Node], label: &str) -> &'a crate::testing::Node {
     (nodes.iter())
         .find(|n| n.label == label)
-        .unwrap_or_else(|| panic!("{label}"))
+        .unwrap_or_else(|| {
+            panic!(
+                "{label} in {:?}",
+                nodes.iter().map(|n| &n.label).collect::<Vec<_>>()
+            )
+        })
 }
 
-/// Ticks each of `channels` in the Channels tab, on or off as it was, and closes it. One of a list
-/// that says what is taken shows and hides from its menu.
+/// Hides each of `channels`, by the names shown, from its row's menu, or where it is hidden shows it
+/// from `+ Row`.
 pub(super) fn tick(app: &mut App, ctx: &Context, channels: &[&str]) {
-    open_tab(app, Tab::Channels);
     for name in channels {
-        let tick = (nodes(app, ctx).into_iter())
-            .find(|n| n.role == egui::accesskit::Role::CheckBox && n.label == *name);
-        if let Some(tick) = tick {
-            click(app, ctx, tick.rect.center());
-            continue;
+        match right_click(app, ctx, name) {
+            true => press(app, ctx, "Hide"),
+            false => {
+                press(app, ctx, "+ Row");
+                press(app, ctx, &format!("{name}, hidden now"));
+            }
         }
-        let capture = app.tab.capture.as_ref().unwrap();
-        let typed = capture.stage.shaping().unwrap().names();
-        let own = |c: usize| (capture.viewer()).recording(|r| r.channels()[c].name.clone());
-        let named = typed.iter().find(|(_, typed)| typed == name);
-        let own = named.map_or_else(|| (*name).to_owned(), |(c, _)| own(*c));
-        press(app, ctx, &format!("More for {own}"));
-        let shows = nodes(app, ctx).iter().any(|n| n.label == "Hide");
-        press(app, ctx, if shows { "Hide" } else { "Show" });
     }
-    app.tab.capture.as_mut().unwrap().press_tab(Tab::Channels);
+}
+
+/// Opens the menu of the row of the channel shown as `name`, where it has one.
+fn right_click(app: &mut App, ctx: &Context, name: &str) -> bool {
+    let (row, grip) = (format!("Move {name}"), format!("Move {name},"));
+    // One that a merge's recording works out has its name alone.
+    let is = |n: &crate::testing::Node| {
+        let named = n.value == name && n.rect.left() < SIZE.x / 8.0 && n.rect.top() > 60.0;
+        n.label == row || n.label.starts_with(&grip) || named
+    };
+    let Some(row) = place(app, ctx, is) else {
+        return false;
+    };
+    let at = egui::pos2(SIZE.x / 2.0, row.center().y);
+    for events in crate::testing::right_click(at) {
+        frame(app, ctx, events, false, None).drop_without_applying_deltas();
+    }
+    true
+}
+
+/// Presses the capture's own name for a channel, at its row: its sheet drops down, or goes.
+pub(super) fn press_own(app: &mut App, ctx: &Context, own: &str) {
+    let at = place(app, ctx, |n| {
+        n.role == accesskit::Role::Button && n.label == own
+    });
+    click(app, ctx, at.unwrap_or_else(|| panic!("{own}")).center());
+    // It stands where its size, which its first frame gives, has room.
+    for _ in 0..3 {
+        quiet(app, ctx);
+    }
+}
+
+/// Where the node lies that `is` finds, where there is one, once it lies still: the rows move with the
+/// window's size, and as the shelf opens under them.
+fn place(
+    app: &mut App,
+    ctx: &Context,
+    is: impl Fn(&crate::testing::Node) -> bool,
+) -> Option<egui::Rect> {
+    let mut last = None;
+    loop {
+        let now = nodes(app, ctx).iter().find(|n| is(n)).map(|n| n.rect);
+        if now == last {
+            return now;
+        }
+        last = now;
+    }
 }
 
 /// The top of the node whose label starts `start`, where one shows.
@@ -115,9 +156,16 @@ pub(super) fn type_into(app: &mut App, ctx: &Context, label: &str, text: &str) {
     quiet(app, ctx);
 }
 
+/// A click on the control labelled `label`, not on the words beside it that read the same.
+pub(super) fn control(app: &mut App, ctx: &Context, label: &str) {
+    let at = node(&nodes(app, ctx), label).rect.center();
+    click(app, ctx, at);
+    quiet(app, ctx);
+}
+
 /// `text` typed into the field labelled `label` in place of what it held, the field still focused.
-fn typing(app: &mut App, ctx: &Context, label: &str, text: &str) {
-    press(app, ctx, label);
+pub(super) fn typing(app: &mut App, ctx: &Context, label: &str, text: &str) {
+    control(app, ctx, label);
     let all = egui::Event::Key {
         key: egui::Key::A,
         physical_key: None,
@@ -139,8 +187,11 @@ pub(super) fn focus(app: &mut App, ctx: &Context, start: &str) {
     focus_where(app, ctx, start, |l| l.starts_with(start));
 }
 
-/// Tab until the focus is on a node whose label `is` the one wanted, `what`.
+/// Tab until the focus is on a node whose label `is` the one wanted, `what`, unless it is.
 pub(super) fn focus_where(app: &mut App, ctx: &Context, what: &str, is: impl Fn(&str) -> bool) {
+    if (nodes(app, ctx).iter()).any(|n| n.focused && is(&n.label)) {
+        return;
+    }
     for _ in 0..160 {
         let out = frame(app, ctx, vec![key(egui::Key::Tab)], false, None);
         let update = out.platform_output.accesskit_update.as_ref().unwrap();
@@ -155,41 +206,30 @@ pub(super) fn focus_where(app: &mut App, ctx: &Context, what: &str, is: impl Fn(
     panic!("{what} never focused");
 }
 
-/// The row at the foot, or the list, says `said`, among whatever else.
+/// Whether `said` is said, beside the capture's name or in its list, among whatever else.
 fn says(app: &mut App, ctx: &Context, said: &str) -> bool {
     quiet(app, ctx).iter().any(|(l, _)| l.contains(said))
 }
 
-/// Time opens a channel's move and trim under its row and closes them again, in its place, and
-/// the columns keep their widths. A move and a trim typed there go into the view's shape, the
-/// trim held inside the channel's data, and the fields show them as the shape has them. A time
-/// that reads as no time leaves the shape as it was, marks its field and says why on the toolbar's
-/// line; one that reads clears that.
+/// A channel's own name drops its sheet down and puts it away again, and no row moves for it. A move
+/// and a trim typed there go into the view's shape, the trim held inside the channel's data, and the
+/// fields show them as the shape has them. A time that reads as no time leaves the shape as it was,
+/// marks its field and says why; one that reads clears that.
 #[test]
 fn a_channels_time_fields_take_its_move_and_trim() {
     let (ctx, mut app) = shaped();
     let analog = channel(&app, "analog_0");
-    let before = nodes(&mut app, &ctx);
-    press(&mut app, &ctx, "Time of analog_0");
+    let rows = |nodes: &[crate::testing::Node]| -> Vec<(String, egui::Rect)> {
+        let at_rows = ["Take ", "Name for ", "Unit for ", "Move analog_1,"];
+        (nodes.iter())
+            .filter(|n| at_rows.iter().any(|w| n.label.starts_with(w)))
+            .map(|n| (n.label.clone(), n.rect))
+            .collect()
+    };
+    let before = rows(&nodes(&mut app, &ctx));
+    press_own(&mut app, &ctx, "analog_0");
     let after = nodes(&mut app, &ctx);
-    let time = node(&after, "Time of analog_0");
-    assert_eq!(
-        time.rect,
-        node(&before, "Time of analog_0").rect,
-        "Time stays"
-    );
-    // The rows under it move down a line; the columns keep their widths.
-    for column in [
-        "Name for analog_1",
-        "Unit for analog_1",
-        "Time of digital_4_0",
-    ] {
-        assert_eq!(
-            node(&after, column).rect.x_range(),
-            node(&before, column).rect.x_range(),
-            "{column}"
-        );
-    }
+    assert_eq!(rows(&after), before, "the rows stay");
     for field in ["Move analog_0 by", "Keep analog_0 from", "Keep analog_0 to"] {
         assert_eq!(
             node(&after, field).value,
@@ -201,7 +241,8 @@ fn a_channels_time_fields_take_its_move_and_trim() {
         let out = frame(app, &ctx, vec![], false, None);
         let update = out.platform_output.accesskit_update.as_ref().unwrap();
         let open = (update.nodes.iter())
-            .find(|(_, n)| n.label() == Some("Time of analog_0"))
+            .filter(|(_, n)| n.role() == accesskit::Role::Button)
+            .find(|(_, n)| n.label() == Some("analog_0"))
             .and_then(|(_, n)| n.is_expanded());
         out.drop_without_applying_deltas();
         open
@@ -251,20 +292,53 @@ fn a_channels_time_fields_take_its_move_and_trim() {
     assert_eq!(shape(&app).offset(analog), 0);
     assert_eq!(value(&mut app, "Move analog_0 by"), "", "a move of none");
 
-    press(&mut app, &ctx, "Time of analog_0");
+    press_own(&mut app, &ctx, "analog_0");
     assert_eq!(expanded(&mut app), Some(false));
     let shut = nodes(&mut app, &ctx);
     assert!(!shut.iter().any(|n| n.label == "Move analog_0 by"));
-    assert_eq!(node(&shut, "Time of analog_0").rect, time.rect);
+    assert_eq!(rows(&shut), before);
 }
 
-/// The list follows the view: a channel moved by its grip's keys shows its move in its Time
-/// field, and a row moved up in the view moves up in the list.
+/// Escape in a channel's sheet puts back a time that was typed and not taken, and what shuts it
+/// otherwise takes it.
+#[test]
+fn a_time_typed_is_taken_as_its_sheet_shuts_but_for_escape() {
+    let (ctx, mut app) = shaped();
+    let analog = channel(&app, "analog_0");
+    for (shuts, typed, taken) in [
+        ("Escape", "-20", 0),
+        ("the name", "-40", -40),
+        ("another name", "-80", -80),
+    ] {
+        press_own(&mut app, &ctx, "analog_0");
+        typing(&mut app, &ctx, "Move analog_0 by", typed);
+        match shuts {
+            "Escape" => {
+                let escape = super::entries::tapped(egui::Key::Escape, egui::Modifiers::NONE);
+                frame(&mut app, &ctx, escape, false, None).drop_without_applying_deltas();
+            }
+            "the name" => press_own(&mut app, &ctx, "analog_0"),
+            _ => {
+                press_own(&mut app, &ctx, "analog_1");
+                press_own(&mut app, &ctx, "analog_1");
+            }
+        }
+        let shut = nodes(&mut app, &ctx);
+        assert!(
+            !shut.iter().any(|n| n.label == "Move analog_0 by"),
+            "{shuts}"
+        );
+        assert_eq!(shape(&app).offset(analog), taken, "{shuts}");
+    }
+}
+
+/// The rows follow the view: a channel moved by its grip's keys shows its move in its sheet and at
+/// its row, and a row moved up has its fields go with it.
 #[test]
 fn the_list_follows_the_view() {
     let (ctx, mut app) = shaped();
     let digital = channel(&app, "digital_4_0");
-    press(&mut app, &ctx, "Time of digital_4_0");
+    press_own(&mut app, &ctx, "digital_4_0");
     focus(&mut app, &ctx, "Move digital_4_0,");
     for events in [vec![key(egui::Key::ArrowRight)], vec![]] {
         frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
@@ -276,6 +350,10 @@ fn the_list_follows_the_view() {
         .clone();
     let tb = (app.tab.capture.as_ref().unwrap().viewer()).recording(|r| r.timebase());
     assert_eq!(ticks_of(&shown, tb), Ok(Some(moved)), "{shown}");
+    let capture = app.tab.capture.as_ref().unwrap();
+    let said = capture.stage.shaping().unwrap().says();
+    let said = said.iter().find(|s| s.channel == digital).unwrap();
+    assert_eq!(said.words.replace('\u{a0}', " "), format!("↔ +{shown}"));
 
     let order = |app: &mut App| {
         let seen = quiet(app, &ctx);
@@ -295,38 +373,84 @@ fn the_list_follows_the_view() {
         quiet(&mut app, &ctx);
     }
     let (list, view) = order(&mut app);
-    assert!(list[1] < list[0], "the list: {list:?}");
+    assert!(list[1] < list[0], "the fields: {list:?}");
     assert!(view[1] < view[0], "the view: {view:?}");
 }
 
-/// Take shows a channel in the view and takes it away again, its row back in its place, and the
-/// first trace shown again first among the traces, which supplies the overview; with none taken,
-/// the view says to choose one.
+/// A channel not taken keeps its row, its fields and its grip, drawn in a paler ink, as Save leaves
+/// it out; and naming one takes it. The tick over the rows takes every one, or none where all are,
+/// and says how many.
 #[test]
-fn take_shows_and_hides_a_channel() {
+fn a_channel_not_taken_keeps_its_row() {
     let (ctx, mut app) = shaped();
-    let [a0, a1] = ["analog_0", "analog_1"].map(|c| channel(&app, c));
-    press(&mut app, &ctx, "Take analog_0");
-    press(&mut app, &ctx, "Take analog_0");
-    assert_eq!(app.tab.capture.as_ref().unwrap().trace_order(), [a0, a1]);
-    press(&mut app, &ctx, "Take analog_1");
-    let seen = quiet(&mut app, &ctx);
-    assert_eq!(top(&seen, "Move analog_1"), None);
-    assert!(top(&seen, "Move analog_0").is_some() && top(&seen, "Move digital_4_0").is_some());
-    press(&mut app, &ctx, "Take all");
-    let seen = quiet(&mut app, &ctx);
-    let tops = ["Move analog_0", "Move analog_1", "Move digital_4_0"].map(|g| top(&seen, g));
-    let [Some(a), Some(b), Some(c)] = tops else {
-        panic!("{tops:?}")
+    let every = ["analog_0", "analog_1", "digital_4_0"];
+    let [a0, a1, d] = every.map(|c| channel(&app, c));
+    let taken = |app: &App| {
+        let list = app.tab.capture.as_ref().unwrap().stage.shaping().unwrap();
+        [a0, a1, d].map(|c| list.taken(c) == Some(true))
     };
-    assert!(a < b && b < c, "in its place: {tops:?}");
-    press(&mut app, &ctx, "Take none");
-    let seen = quiet(&mut app, &ctx);
-    assert!(
-        seen.iter()
-            .any(|(l, _)| l == "Choose a channel to display.")
-    );
-    assert_eq!(top(&seen, "Move analog_0"), None);
+    let rows = |app: &mut App| {
+        let seen = nodes(app, &ctx);
+        let of = |c: &str| {
+            let row = [format!("Take {c}"), format!("Name for {c}")];
+            let grip = |n: &&crate::testing::Node| n.label.starts_with(&format!("Move {c},"));
+            let grip = seen.iter().find(grip).unwrap().rect;
+            (row.map(|l| node(&seen, &l).rect), grip)
+        };
+        every.map(of)
+    };
+    let before = rows(&mut app);
+    assert_eq!(taken(&app), [true; 3]);
+    press(&mut app, &ctx, "3 of 3 kept");
+    assert_eq!(taken(&app), [false; 3]);
+    assert_eq!(rows(&mut app), before);
+    type_into(&mut app, &ctx, "Name for analog_1", "");
+    assert_eq!(taken(&app), [false; 3], "an empty name is none");
+    type_into(&mut app, &ctx, "Name for analog_1", "VDD");
+    assert_eq!(taken(&app), [false, true, false]);
+    press(&mut app, &ctx, "1 of 3 kept");
+    assert_eq!(taken(&app), [true; 3], "the rest too");
+    press(&mut app, &ctx, "Take analog_0");
+    assert_eq!(taken(&app), [false, true, true]);
+    node(&nodes(&mut app, &ctx), "2 of 3 kept");
+    let order = app.tab.capture.as_ref().unwrap().trace_order();
+    assert_eq!(order, [a0, a1], "both traces drawn");
+}
+
+/// Enter in a row's field puts the reader in the next channel's name with the whole of it to type
+/// over, past a unit, and from the last one nowhere; Escape puts them back at the plot.
+#[test]
+fn enter_goes_to_the_next_name_and_escape_to_the_plot() {
+    let (ctx, mut app) = shaped();
+    let on = |app: &mut App| {
+        let seen = nodes(app, &ctx);
+        let on = seen.iter().find(|n| n.focused);
+        on.map(|n| n.label.clone()).unwrap_or_default()
+    };
+    let entered = |app: &mut App, text: &str| {
+        for events in [
+            vec![egui::Event::Text(text.into())],
+            vec![key(egui::Key::Enter)],
+            vec![],
+        ] {
+            frame(app, &ctx, events, false, None).drop_without_applying_deltas();
+        }
+    };
+    press(&mut app, &ctx, "Unit for analog_0");
+    entered(&mut app, "mV");
+    assert_eq!(on(&mut app), "Name for analog_1");
+    entered(&mut app, "VDD");
+    assert_eq!(on(&mut app), "Name for digital_4_0");
+    entered(&mut app, "CLK");
+    assert!(!on(&mut app).starts_with("Name for"));
+    let list = app.tab.capture.as_ref().unwrap().stage.shaping().unwrap();
+    let names: Vec<String> = list.names().into_iter().map(|(_, n)| n).collect();
+    assert_eq!(names, ["VDD", "CLK"], "each typed over");
+    press(&mut app, &ctx, "Name for analog_1");
+    let escape = super::entries::tapped(egui::Key::Escape, egui::Modifiers::NONE);
+    frame(&mut app, &ctx, escape, false, None).drop_without_applying_deltas();
+    let at = on(&mut app);
+    assert!(at.starts_with("Plot."), "{at}");
 }
 
 /// A name typed for a channel shows in the view as it is typed; emptied, the channel's own.
@@ -341,17 +465,11 @@ fn a_name_typed_shows_in_the_view() {
     assert!(top(&quiet(&mut app, &ctx), "Move analog_0").is_some());
 }
 
-/// An SVG of a capture not yet saved has its rows as they stand: the names typed, and no row for a
-/// channel left out.
-#[test]
-fn an_svg_has_the_capture_as_it_is_shaped() {
-    let (ctx, mut app) = shaped();
-    type_into(&mut app, &ctx, "Name for analog_0", "VTREF");
-    press(&mut app, &ctx, "Take analog_1");
-    quiet(&mut app, &ctx);
+/// The SVG saved of what shows.
+pub(super) fn svg(app: &mut App, ctx: &Context) -> String {
     app.tab.capture.as_mut().unwrap().picture = Picture::Next;
     let asked = (0..5).find_map(|_| {
-        let out = frame(&mut app, &ctx, vec![], false, None);
+        let out = frame(app, ctx, vec![], false, None);
         let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
         let asked = commands.iter().find_map(|c| match c {
             egui::ViewportCommand::Screenshot(callback) => Some(callback.clone()),
@@ -364,14 +482,25 @@ fn an_svg_has_the_capture_as_it_is_shaped() {
         .expect("a picture asked for")
         .complete(Arc::new(egui::ColorImage::default()));
     let taken = app.tab.capture.as_mut().unwrap().picture.take().unwrap();
-    let svg = taken.figure.unwrap().svg().unwrap();
+    taken.figure.unwrap().svg().unwrap()
+}
+
+/// An SVG of a capture not yet saved has the rows that Save writes: the names typed, and no row for a
+/// channel left out, though the window has one.
+#[test]
+fn an_svg_has_the_capture_as_it_is_shaped() {
+    let (ctx, mut app) = shaped();
+    type_into(&mut app, &ctx, "Name for analog_0", "VTREF");
+    press(&mut app, &ctx, "Take analog_1");
+    quiet(&mut app, &ctx);
+    let svg = svg(&mut app, &ctx);
     assert!(svg.contains(">VTREF<") && svg.contains(">digital_4_0<"));
     assert!(!svg.contains("analog_"), "the typed name, and one left out");
 }
 
-/// A right click on a row opens a menu of what the list does for its channel: Rename… puts the
-/// reader in its Name with the name there to type over, and the reading opens the form under the
-/// list with the channel chosen, its output to type. Hide takes the row away, and its Take stays.
+/// A right click on a row, or on the channel's own name at it, opens a menu: Rename… puts the reader
+/// in its Name with the name there to type over, and the reading opens the form with the channel
+/// chosen, its output to type. Hide takes the row away, and Save writes the channel all the same.
 #[test]
 fn a_right_click_on_a_row_does_what_the_list_does() {
     let (ctx, mut app) = shaped();
@@ -431,13 +560,16 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
     let taken = app.tab.capture.as_ref().unwrap().stage.shaping().unwrap();
     assert_eq!(taken.taken(channel(&app, "digital_4_0")), Some(true));
 
-    // Its row in the list has the same menu, which now shows it.
-    press(&mut app, &ctx, "More for digital_4_0");
-    let offered = nodes(&mut app, &ctx);
-    assert!(offered.iter().all(|n| n.label != "Hide"), "{offered:?}");
-    press(&mut app, &ctx, "Show");
+    press(&mut app, &ctx, "+ Row");
+    press(&mut app, &ctx, "digital_4_0, hidden now");
+    let seen = nodes(&mut app, &ctx);
+    let own = seen.iter().find(|n| n.label == "digital_4_0").unwrap();
+    for events in crate::testing::right_click(own.rect.center()) {
+        frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
+    }
+    press(&mut app, &ctx, "Hide");
     let seen = quiet(&mut app, &ctx);
-    assert!(top(&seen, "Move digital_4_0,").is_some(), "{seen:?}");
+    assert_eq!(top(&seen, "Move digital_4_0,"), None);
 }
 
 /// Before Save, the list A to B calls a channel by the name typed for it, as its row does: its own
@@ -474,11 +606,11 @@ fn the_list_a_to_b_has_the_names_the_rows_show() {
 }
 
 /// The scissors beside the cursors have every channel keep A to B where the view draws it, a moved
-/// channel's moved with it, and the Time fields show it.
+/// channel's moved with it, and its sheet shows it.
 #[test]
 fn the_scissors_trim_every_channel_to_a_to_b() {
     let (ctx, mut app) = shaped();
-    press(&mut app, &ctx, "Time of analog_1");
+    press_own(&mut app, &ctx, "analog_1");
     type_into(&mut app, &ctx, "Move analog_1 by", "-40");
     app.tab
         .capture
@@ -556,13 +688,12 @@ fn a_shaped_capture_takes_no_sidecar() {
         app.tab.capture.as_ref().unwrap().unsaved(),
         "a change to lose"
     );
-    press(&mut app, &ctx, "File");
+    press_name(&mut app, &ctx);
     let entries = nodes(&mut app, &ctx);
-    assert!(
-        node(&entries, "Open annotations from a file…").off,
-        "off while shaped"
-    );
-    press(&mut app, &ctx, "File");
+    node(&entries, "Take names and decoders from a recording…");
+    let annotations = "Open annotations from a file…";
+    assert!(entries.iter().all(|n| n.label != annotations));
+    press_name(&mut app, &ctx);
     let dir = tempfile::tempdir().unwrap();
     let notes = dir.path().join("notes.annotations.toml");
     std::fs::write(&notes, "format = \"tickwave-annotations/1\"\n").unwrap();
@@ -631,7 +762,7 @@ fn closing_the_app_leaves_no_spool() {
     let to = dir.path().join("saved.tickwave");
     let mut app = decoding_swd(&ctx);
     crate::testing::set_save_to(&ctx, to.clone());
-    press(&mut app, &ctx, "Save identify-swd.tickwave");
+    press(&mut app, &ctx, "Save");
     super::saving::saved(&mut app, &ctx);
     let Stage::Saved(saved) = &app.tab.capture.as_ref().unwrap().stage else {
         panic!("saved");
@@ -687,8 +818,8 @@ pub(super) fn started(app: &mut App, ctx: &Context, n: usize) {
 /// 1000 later, it is 1000 later and its citation follows its tick; SWCLK alone 1000 later, the
 /// first item is the one Save's recording decodes, a transfer at 377,141,060. Each citation selects
 /// a span starting the same way before its item's tick, and the item selected goes as its tick
-/// moves. Moved, the line over the plot is the decode record's own, as unmoved. A Time typed starts
-/// the decode again as it lands. A name typed for SWCLK in the list renames nothing the decode
+/// moves. Moved, what the sheet says of the decode record is as unmoved. A time typed starts
+/// the decode again as it lands. A name typed for SWCLK at its row renames nothing the decode
 /// reads, which takes the moves by channel index: the move stays, and the decode doesn't start
 /// again.
 #[test]
@@ -724,8 +855,8 @@ fn decoders_read_the_capture_moved_as_the_plot_does() {
         decoded(&mut app, &ctx, "swd/transfer/377096057"),
         at(377_096_057)
     );
-    // A Time typed lands on Enter, not as it is typed.
-    press(&mut app, &ctx, "Time of digital_3_1");
+    // A time typed lands on Enter, not as it is typed.
+    press_own(&mut app, &ctx, "digital_3_1");
     typing(&mut app, &ctx, "Move digital_3_1 by", "0");
     for _ in 0..4 {
         quiet(&mut app, &ctx);
@@ -745,9 +876,8 @@ fn decoders_read_the_capture_moved_as_the_plot_does() {
     // "Decoded from the start, as ...", or "Decoding from the start, 72 %, as ..." while it runs.
     let own =
         |l: &str| l.starts_with("Decod") && l.ends_with("as the recording has no decode record");
-    let said = quiet(&mut app, &ctx);
-    assert!(said.iter().any(|(l, _)| own(l)), "moved: {said:?}");
-    press(&mut app, &ctx, "Time of digital_3_0");
+    let line = (app.tab.capture.as_ref()).and_then(|c| c.decoded_from());
+    assert!(line.as_ref().is_some_and(|l| own(&l.said)), "moved");
     type_into(&mut app, &ctx, "Name for digital_3_0", "CLK");
     for _ in 0..4 {
         quiet(&mut app, &ctx);
@@ -918,8 +1048,8 @@ fn gone(app: &mut App, ctx: &Context) {
 
 /// Decoders on a shaped capture read each channel over what its trim keeps, as
 /// testdata/view/decode-moved.json holds them to Save's recording: SWCLK kept from inside the first
-/// transfers, typed as its Time, the first item is the one at 377,230,978, and the transfer selected
-/// before it goes; the Time emptied, it is back; and every channel trimmed to A to B from there
+/// transfers, typed in its sheet, the first item is the one at 377,230,978, and the transfer selected
+/// before it goes; the time emptied, it is back; and every channel trimmed to A to B from there
 /// on, gone again. Each starts the decode once.
 #[test]
 fn decoders_read_the_capture_trimmed_as_save_writes_it() {
@@ -929,13 +1059,15 @@ fn decoders_read_the_capture_trimmed_as_save_writes_it() {
     assert!(decoded(&mut app, &ctx, first).is_ok());
     let clk = channel(&app, "digital_3_0");
     let n = app.tab.capture.as_ref().unwrap().starts();
-    press(&mut app, &ctx, "Time of digital_3_0");
+    press_own(&mut app, &ctx, "digital_3_0");
     type_into(&mut app, &ctx, "Keep digital_3_0 from", "377.145057 ms");
     let end = shape(&app).keep(clk).unwrap().end;
     assert_eq!(shape(&app).keep(clk), Some(377_145_057..end));
     started(&mut app, &ctx, n + 1);
     gone(&mut app, &ctx);
+    node(&nodes(&mut app, &ctx), "Keep digital_3_0 from");
     assert!(decoded(&mut app, &ctx, kept).is_ok());
+    node(&nodes(&mut app, &ctx), "Keep digital_3_0 from");
     type_into(&mut app, &ctx, "Keep digital_3_0 from", "");
     assert_eq!(shape(&app).keep(clk), None);
     started(&mut app, &ctx, n + 2);
@@ -979,12 +1111,13 @@ fn trimming(
     kept
 }
 
-/// Escape takes back the trim a bar just made, and the channel's Time in the list with it.
+/// Escape takes back the trim a bar just made, and the time in the channel's sheet with it.
 #[test]
 fn escape_takes_back_the_trim_just_made() {
     const BAR: &str = "Start of what is kept of digital_4_0";
     let (ctx, mut app) = shaped();
     let c = channel(&app, "digital_4_0");
+    press_own(&mut app, &ctx, "digital_4_0");
     quiet(&mut app, &ctx);
     let bar = node(&nodes(&mut app, &ctx), BAR).rect.center();
     let button = |at, pressed| egui::Event::PointerButton {
@@ -1003,7 +1136,7 @@ fn escape_takes_back_the_trim_just_made() {
         frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
     }
     assert!(shape(&app).keep(c).is_some());
-    let escape = super::menus::tapped(egui::Key::Escape, egui::Modifiers::NONE);
+    let escape = super::entries::tapped(egui::Key::Escape, egui::Modifiers::NONE);
     frame(&mut app, &ctx, escape, false, None).drop_without_applying_deltas();
     quiet(&mut app, &ctx);
     assert_eq!(shape(&app).keep(c), None);
@@ -1019,6 +1152,7 @@ fn a_trim_bar_starts_the_decode_again_once_let_go() {
     let mut app = decoding_swd(&ctx);
     let kept = "swd/transfer/377230978";
     let clk = channel(&app, "digital_3_0");
+    press_own(&mut app, &ctx, "digital_3_0");
     let n = app.tab.capture.as_ref().unwrap().starts();
     let end = 523_583_070;
     let shaping = app

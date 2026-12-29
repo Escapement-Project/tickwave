@@ -17,8 +17,9 @@ use tracing::info;
 
 use crate::TARGET;
 use crate::convert::{about, capture_file};
+use crate::input::read_footer;
 use crate::progress::Bars;
-use crate::recording::{is_recording, read_footer};
+use crate::recording::is_recording;
 use crate::words::{Origin, describe_drift, number_of, origins};
 
 /// The capture at `against` imported as the source `source` of the recording `h` says it was: its

@@ -4,13 +4,14 @@ use std::sync::Arc;
 
 use eframe::egui;
 use escapement_tickwave_desktop::{Pending, Stopped};
-use escapement_tickwave_egui::shelf::Note;
+use escapement_tickwave_egui::shelf::{By, Note};
 use escapement_tickwave_egui::view::format::annotations::{Citation, Measure};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::notes::text;
-use escapement_tickwave_egui::view::readouts::{format_count, format_interval};
+use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::view::time::{TimeSpec, parse_span, to_ticks};
 use escapement_tickwave_egui::{Aliased, Decode, Look, Viewer};
+use escapement_tickwave_import::sidecar::is_agents;
 
 #[derive(Default)]
 pub struct OpenAt {
@@ -770,12 +771,6 @@ impl Navigation {
 /// The timebase times are given at, and the finest source's tick, their last digit.
 pub type Tick = (Ratio, Ratio);
 
-/// "3 left out of the annotations", the count thousands separated: one form for one and for
-/// many, as the list holds later versions' notes as well as annotations.
-pub fn left_out_words(n: usize) -> String {
-    format!("{} left out of the annotations", format_count(n as i64))
-}
-
 /// What `Navigation::selected` gives.
 pub struct Selected<'a> {
     pub id: &'a str,
@@ -790,9 +785,13 @@ pub struct Selected<'a> {
 }
 
 impl Selected<'_> {
-    /// A program wrote it, which writes it again each time it runs.
-    pub fn generated(&self) -> bool {
-        self.about.iter().any(|(what, _)| *what == WRITER)
+    /// Who wrote it.
+    pub fn by(&self) -> By {
+        match self.about.iter().find(|(what, _)| *what == WRITER) {
+            Some((_, source)) if is_agents(source) => By::Agent,
+            Some(_) => By::Program,
+            None => By::Reader,
+        }
     }
 }
 

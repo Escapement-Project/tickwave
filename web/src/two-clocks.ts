@@ -1,6 +1,6 @@
 // Two recordings of a merge whose clocks don't run alike: one is held at a place both have, and moved
 // anywhere else it stretches about that place. The native viewer goes by the same rule
-// (crates/present/src/two_clocks.rs), both held to testdata/view/two-clocks.json.
+// (crates/egui/src/two_clocks.rs), both held to testdata/view/two-clocks.json.
 
 import { mulDivFloor, type Ratio } from "./source.ts";
 

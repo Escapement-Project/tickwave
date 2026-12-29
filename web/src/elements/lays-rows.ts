@@ -25,7 +25,8 @@ const NAME = 74;
 const PICTURE = 24;
 
 export const LAYS_ROWS_CSS = `
-.crosses { position: absolute; inset: 0; pointer-events: none; }
+/* Over an analog row's scale, which takes the presses at its names. */
+.crosses { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 /* With a pointer, only that of the name it is at. */
 .cross { position: absolute; opacity: 0; display: grid; place-items: center; width: ${CROSS}px; height: ${CROSS}px; min-height: 0; margin: ${-CROSS / 2}px; padding: 0; border: 0; color: var(--ink-2, GrayText); pointer-events: auto; }
 .cross:is(:hover, :focus-visible) { color: var(--ink, CanvasText); }

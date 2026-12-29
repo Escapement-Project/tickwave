@@ -1,28 +1,20 @@
-//! The recordings, captures and addresses opened last, which the File menu and the empty window open
-//! again. The list is in the settings file and nowhere else.
+//! The recordings, captures and addresses opened last, which a tab with nothing open opens again. The
+//! list is in the settings file and nowhere else.
 
 use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
-use eframe::egui::{Align, Button, Label, Layout, RichText, ScrollArea, TextStyle, Ui, Vec2, vec2};
-use escapement_tickwave_desktop::{self as desktop, Role, text};
+use eframe::egui::{Context, Event, Ui};
+use escapement_tickwave_desktop as desktop;
 use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, Next};
 use crate::files::{self, CaptureFiles, Kind, SIDECAR_ALONE, Taken};
 use crate::folders::{filename, own_files};
 use crate::http::{self, is_address};
-use crate::keys;
 use crate::settings::settings_problem;
 use crate::source::{At, Item};
 
-const MOST: usize = 10;
-/// The most the empty window's words and errors take across.
-pub const EMPTY_WIDTH: f32 = 560.0;
-/// What the empty window says opens: the Open page's words.
-pub const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
-                    .toml and .jsonl files if it has them. Or convert a capture: a Saleae \
-                    export's folder, a sigrok .sr file, or a .vcd or .csv file. A folder or a \
-                    .zip of any of these opens too.";
+pub const MOST: usize = 10;
 /// What Clear the list does beside.
 const CLEARS: &str = "Also forgets where you left off in each recording";
 
@@ -41,7 +33,9 @@ pub struct Recent {
     file: Option<PathBuf>,
     places: Vec<String>,
     /// There was a list as the window opened.
-    began: bool,
+    pub began: bool,
+    /// The last frame that showed it.
+    shown: u64,
     /// The list couldn't be kept, which the window has said once.
     unkept: bool,
 }
@@ -57,8 +51,19 @@ impl Recent {
         recent
     }
 
-    /// Reads the list again, for what other windows opened.
-    pub fn read(&mut self) {
+    /// Called in each frame that shows it: reads it again as it comes in sight, and as the reader
+    /// comes back to the window, for what other windows opened.
+    pub fn follow(&mut self, ctx: &Context) {
+        let pass = ctx.cumulative_pass_nr();
+        let hidden = std::mem::replace(&mut self.shown, pass) + 1 < pass;
+        let back = |e: &Event| matches!(e, Event::WindowFocused(true));
+        if hidden || ctx.input(|i| i.events.iter().any(back)) {
+            self.read();
+        }
+    }
+
+    /// Reads the list again.
+    fn read(&mut self) {
         if !self.unkept
             && let Some(file) = &self.file
             && let Ok(kept) = desktop::kept::<Kept>(file)
@@ -154,64 +159,6 @@ impl Recent {
         if entry(ui, "Clear the list", CLEARS) {
             pressed.push(Command::Forget);
         }
-    }
-
-    /// The window with nothing open: what opens, Open…, the list, and `error` in full. It takes
-    /// nothing unless `idle`.
-    pub fn empty(&self, ui: &mut Ui, error: Option<&str>, idle: bool, pressed: &mut Vec<Command>) {
-        const AROUND: Vec2 = vec2(8.0, 5.0);
-        const APART: f32 = 2.0;
-        const BEFORE: f32 = 12.0;
-        // The words stand where a full list leaves them: they hold still as it gets shorter.
-        let row = ui.text_style_height(&TextStyle::Body) + 2.0 * AROUND.y + APART;
-        let list = match self.began {
-            true => (MOST + 2) as f32 * row,
-            false => 0.0,
-        };
-        let open = row + BEFORE;
-        let above = (ui.available_height() - 50.0 - open - list).max(0.0) / 2.0;
-        let width = EMPTY_WIDTH.min(ui.available_width());
-        let shown = |ui: &mut Ui| {
-            ui.add_space(above);
-            ui.label(text(Role::Title, "Open a capture"));
-            let middle = Layout::top_down(Align::Center);
-            ui.allocate_ui_with_layout(vec2(width, 0.0), middle, |ui| {
-                ui.add(Label::new(HINT).wrap())
-            });
-            ui.add_space(BEFORE);
-            let pick = ui.add_enabled(idle, Button::new("Open…"));
-            if pick.on_hover_text(keys::OPEN.text(ui.ctx())).clicked() {
-                pressed.push(Command::Open(Next::Pick));
-            }
-            if !self.is_empty() {
-                ui.add_space(16.0);
-                let rows = Layout::top_down_justified(Align::Min);
-                ui.allocate_ui_with_layout(vec2(width, 0.0), rows, |ui| {
-                    ui.spacing_mut().button_padding = AROUND;
-                    ui.spacing_mut().item_spacing.y = APART;
-                    ui.horizontal(|ui| {
-                        ui.add_space(AROUND.x);
-                        ui.label(text(Role::Label, "Open recent"));
-                    });
-                    self.entries(ui, pressed, |ui, words, says| {
-                        let button = Button::new(words).frame_when_inactive(false).truncate();
-                        let button = ui.add_enabled(idle, button);
-                        button.on_hover_text(says).clicked()
-                    });
-                });
-            }
-            // The toolbar's line is the one read out.
-            if let Some(error) = error {
-                ui.add_space(12.0);
-                let error = RichText::new(error).color(ui.visuals().error_fg_color);
-                ui.allocate_ui_with_layout(vec2(width, 0.0), middle, |ui| {
-                    ui.add(Label::new(error).wrap())
-                });
-            }
-        };
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.with_layout(Layout::top_down(Align::Center), shown);
-        });
     }
 }
 

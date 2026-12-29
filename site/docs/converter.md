@@ -434,7 +434,7 @@ gone. If you merged three or more, `info` leaves the option out, but `tickwave v
 
 Without a periodic signal, use two events far apart. `--align 2=1s@1.0016s,9s@9.0024s` says that
 what the second recording has at 1 s belongs at 1.0016 s, and what it has at 9 s at 9.0024 s. That
-gives both the move and the stretch, and the farther apart the two are, the better. On the Open page, you
+gives both the move and the stretch, and the farther apart the two are, the better. In either viewer, you
 [do it by dragging](#adding-another-capture).
 
 ### Laying runs over each other
@@ -545,9 +545,9 @@ for one that you have in a tab behind another in the app. Without its name you g
 `--json` prints it all for a program, with `"behind": true` on the tabs behind. `--recipe` prints only
 the decoders, as [a recipe](#keeping-the-settings-in-a-file).
 
-You can tell when it has happened. From the first time a program asks, an eye stays on the app's
-toolbar, or beside the recording's name on a page, until you close it. The recording's details say
-when it was last read.
+You can tell when it has happened. From the first time a program asks, an eye stays beside the
+recording's name, in the app and on a page, until you close it. The recording's details say when it was
+last read.
 
 The exit status says what the command found:
 

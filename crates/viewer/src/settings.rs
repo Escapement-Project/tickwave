@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::folders;
-use crate::side::WIDTH;
 
 /// What the settings offer of `decoded_mb`, and of `text_percent`.
 pub const MEMORY: [u32; 8] = [25, 50, 100, 200, 400, 800, 1600, 3200];
@@ -44,8 +43,6 @@ pub struct Settings {
     pub text_percent: u32,
     /// A recording opens as the reader left it, rather than as it was saved.
     pub open_as_left: bool,
-    /// The width of the panel beside the capture, in points, one for every tab.
-    pub panel_width: u32,
     /// The height of the shelf over the foot, in points, where the reader set one.
     pub shelf_height: Option<u32>,
 }
@@ -59,7 +56,6 @@ impl Default for Settings {
             decoded_mb: 100,
             text_percent: 100,
             open_as_left: true,
-            panel_width: WIDTH as u32,
             shelf_height: None,
         }
     }
@@ -128,7 +124,6 @@ mod tests {
         let on = Settings {
             keep_values_fitted: true,
             values: Values::Binary,
-            panel_width: 520,
             shelf_height: Some(200),
             ..Settings::default()
         };

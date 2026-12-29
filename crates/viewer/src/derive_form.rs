@@ -1,12 +1,15 @@
-//! The form under a capture's list for a channel worked out from its others: a sensor's reading,
-//! power, or a difference, as the Open page's form asks for one (escapement-tickwave-import's
-//! `derive`, which says whether the figures make one).
+//! The form for a channel worked out from a capture's others: a sensor's reading, power, or a
+//! difference, as the Open page's form asks for one (escapement-tickwave-import's `derive`, which says
+//! whether the figures make one).
 
 use eframe::egui;
+use escapement_tickwave_egui::Palette;
+use escapement_tickwave_egui::sheet::{Sheet, Stands};
 use escapement_tickwave_import::derive::{Derive, Rule};
 
 use crate::keys::{self, VIEWS};
 use crate::lines::{named, text_width};
+use crate::look;
 
 /// A channel to work from.
 pub struct Choice {
@@ -57,36 +60,54 @@ pub struct Form {
 /// A field for a figure, and the name's.
 const FIGURE_WIDTH: f32 = 88.0;
 const NAME_WIDTH: f32 = 96.0;
+const TITLE: &str = "A channel worked out from others";
 
 impl Form {
-    /// Opens it for a sensor's reading from the channel `key`.
-    pub fn sensor(&mut self, key: String) {
+    pub fn open(&mut self) {
         self.open = true;
-        self.what = What::Sensor;
-        self.from[0] = key;
         self.fresh = true;
         self.problem = None;
     }
 
-    /// The button that opens and shuts the form, and the form while it is open, its controls
-    /// `height` tall. What Add asked for, each channel by its key.
-    pub fn show(&mut self, ui: &mut egui::Ui, choices: &[Choice], height: f32) -> Option<Derive> {
-        let open = ui.button("Add a channel worked out from these");
-        let expanded = self.open;
-        (ui.ctx()).accesskit_node_builder(open.id, |node| node.set_expanded(expanded));
-        if open.clicked() {
-            self.open = !self.open;
-            self.problem = None;
-        }
-        if !self.open {
-            return None;
-        }
+    /// Opens it for a sensor's reading from the channel `key`.
+    pub fn sensor(&mut self, key: String) {
+        self.open();
+        self.what = What::Sensor;
+        self.from[0] = key;
+    }
+
+    /// The form while it is open, in a sheet that `by` drops down, `idle` where it takes one. What Add
+    /// asked for, each channel by its key.
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        p: &Palette,
+        by: &egui::Response,
+        (choices, idle): (&[Choice], bool),
+    ) -> Option<Derive> {
+        let mut open = self.open;
+        let sheet = Sheet::new(
+            egui::Id::unique("a channel to add"),
+            by,
+            look::titled(TITLE),
+        );
+        let sheet = sheet.stands(by.rect, Stands::Under);
+        let asked = sheet.show(ctx, p, &mut open, |ui| {
+            ui.add_enabled_ui(idle, |ui| self.fields(ui, choices, look::TALL))
+                .inner
+        });
+        self.open = open;
+        asked.flatten()
+    }
+
+    /// Its fields, `height` tall, and what Add asked for.
+    fn fields(&mut self, ui: &mut egui::Ui, choices: &[Choice], height: f32) -> Option<Derive> {
         let offered: Vec<&Choice> = (choices.iter())
             .filter(|c| self.what == What::Power || !c.added)
             .collect();
         self.settle(&offered);
         let was = self.what;
-        let (mut add, mut shut) = (false, false);
+        let mut add = false;
         ui.horizontal_wrapped(|ui| {
             ui.set_min_height(height);
             ui.label("What");
@@ -98,9 +119,6 @@ impl Form {
                     }
                 });
             named(ui, &what.response, "What");
-            if open.clicked() {
-                what.response.request_focus();
-            }
             let words = match self.what {
                 What::Sensor => ["From", ""],
                 What::Power => ["Voltage", "Current"],
@@ -116,7 +134,6 @@ impl Form {
                 named(ui, &edit, label);
                 if edit.lost_focus() {
                     add |= VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Enter);
-                    shut |= VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Escape);
                 }
                 edit
             };
@@ -143,11 +160,6 @@ impl Form {
             let color = ui.visuals().error_fg_color;
             let said = ui.add(egui::Label::new(egui::RichText::new(problem).color(color)).wrap());
             crate::lines::live(ui, said.id);
-        }
-        if shut {
-            self.open = false;
-            self.problem = None;
-            open.request_focus();
         }
         add.then(|| self.asked()).flatten()
     }

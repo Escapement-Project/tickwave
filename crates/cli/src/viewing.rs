@@ -17,7 +17,7 @@ use escapement_tickwave_viewing::{
 };
 use serde_json::{Value, json};
 
-use crate::recording::read_footer;
+use crate::input::read_footer;
 use crate::{Exit, ViewingArgs};
 use commands::commands;
 

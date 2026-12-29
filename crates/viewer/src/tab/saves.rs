@@ -102,6 +102,7 @@ impl Tab {
         let Some(capture) = &mut self.capture else {
             return;
         };
+        self.heard.again();
         let saves = match to {
             Some(to) => {
                 let offer = match to {
@@ -123,9 +124,9 @@ impl Tab {
         }
     }
 
-    /// Save on the capture bar: where the list can be saved, asks where, offering where the last
-    /// Save wrote, `<stem>.tickwave` beside the capture or a merge's name beside its first
-    /// recording; where it can't, the toolbar says why.
+    /// Save of a capture: where its list can be saved, asks where, offering where the last Save wrote,
+    /// `<stem>.tickwave` beside the capture or a merge's name beside its first recording; where it
+    /// can't, says why.
     pub fn save_capture(&mut self, ctx: &Context, frame: &eframe::Frame) {
         let Some(capture) = &mut self.capture else {
             return;
@@ -152,8 +153,7 @@ impl Tab {
         self.ask(Wants::Save, picked.map(Picked::One));
     }
 
-    /// Saves the shaped capture or merge to `destination`, the toolbar's line saying why where it
-    /// can't.
+    /// Saves the shaped capture or merge to `destination`, or says why it can't.
     pub fn start_save(&mut self, ctx: &Context, destination: PathBuf) {
         if let Some(capture) = &mut self.capture {
             capture.start_save(ctx, destination);

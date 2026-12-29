@@ -10,13 +10,13 @@ fn open(recording: &Path) -> Scene {
     Scene::open(recording.to_owned(), None, egui::vec2(1600.0, 900.0))
 }
 
-/// Saves, and gives what the foot says of it.
+/// Saves, and gives what is said of it.
 fn save(scene: &mut Scene) -> Option<String> {
     assert_eq!(scene.to_save(), Ok(Saves::Notes));
     let Scene { capture, ctx, .. } = &mut *scene;
     capture.save_notes(ctx, None, None);
     scene.until("the save", |s| s.to_save() == NOTHING);
-    scene.status_line()
+    scene.saved()
 }
 
 /// The stretch shown, a row moved or one hidden is something to save, where the notes go, and no
@@ -33,7 +33,10 @@ fn how_it_stands_is_something_to_save() {
         scene.quiet();
         assert_eq!(scene.to_save(), NOTHING);
         scene.state.window = Window::At(PART);
-        assert!(!scene.unsaved() && !scene.notes_changed(), "a pan is none");
+        assert!(
+            !scene.unsaved() && !scene.editing_changed(),
+            "a pan is none"
+        );
         let file = match beside {
             true => "identify-swd.annotations.toml",
             false => "identify-swd.tickwave",
@@ -41,7 +44,8 @@ fn how_it_stands_is_something_to_save() {
         let said = format!("Saved {file}. It opens on the window shown.");
         assert_eq!(save(&mut scene), Some(said));
         scene.state.window = Window::At(PART.start..PART.end + 1);
-        assert_eq!(scene.status_line(), None, "it isn't what opens");
+        let wrote = format!("Saved {file}");
+        assert_eq!(scene.saved(), Some(wrote), "it isn't what opens");
 
         let mut scene = open(&recording);
         assert_eq!(scene.state.window, Window::At(PART));

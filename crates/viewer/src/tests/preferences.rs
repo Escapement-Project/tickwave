@@ -6,8 +6,8 @@ use escapement_tickwave_egui::Y;
 
 use super::adding::showing;
 use super::carrying::capture;
+use super::entries::{LEAST, WIDE, after, find, focused, labels, sent, tapped};
 use super::left::add_decoder;
-use super::menus::{LEAST, WIDE, after, find, focused, labels, sent, tapped};
 use super::*;
 use crate::settings::Values;
 use crate::testing::{Node, click as clicked, fixture, generated};
@@ -49,7 +49,8 @@ fn wheel(by: egui::Vec2) -> Vec<Vec<Event>> {
 #[test]
 fn the_settings_open_over_the_recording_and_shut() {
     let ctx = desktop_context();
-    let mut app = showing(&ctx, &fixture("identify-swd.tickwave"));
+    let dir = copies(&[("identify-swd.tickwave", "identify-swd.tickwave")]);
+    let mut app = showing(&ctx, &dir.path().join("identify-swd.tickwave"));
     let before = after(&mut app, &ctx, WIDE, vec![vec![]]);
     let plot = find(&before, "Plot.").rect;
     after(&mut app, &ctx, WIDE, clicked(plot.center()));
@@ -81,6 +82,60 @@ fn the_settings_open_over_the_recording_and_shut() {
     let nodes = after(&mut empty, &ctx, WIDE, asked());
     let says = |n: &Node| n.value.contains("150,000 items at most");
     assert!(nodes.iter().any(says));
+}
+
+/// The sheet that the recording's name drops down has them too: they come in its place, beside the name,
+/// stay while the plot is used, and go with their cross. What the name drops down takes their place.
+#[test]
+fn the_settings_drop_down_from_the_name() {
+    let ctx = desktop_context();
+    let mut app = showing(&ctx, &fixture("identify-swd.tickwave"));
+    let nodes = after(&mut app, &ctx, SIZE, vec![vec![]]);
+    let name = |n: &&Node| n.label == "identify-swd";
+    let name = nodes.iter().find(name).unwrap().rect;
+    in_sheet(&mut app, &ctx, "Settings…");
+    let open = after(&mut app, &ctx, SIZE, vec![]);
+    let sheet = |nodes: &[Node]| {
+        let mut sheets = nodes.iter().filter(|n| n.role == Role::Dialog);
+        let sheet = sheets.next().map(|n| (n.label.clone(), n.rect));
+        assert!(sheets.next().is_none(), "one at a time");
+        sheet
+    };
+    let (title, at) = sheet(&open).unwrap();
+    assert_eq!(title, "Settings");
+    assert!(
+        at.left() > name.right() && at.top() <= name.bottom(),
+        "{at:?}"
+    );
+    assert_eq!(focused(&open), "zooms in time");
+    let plot = find(&open, "Plot.").rect.center_bottom() - egui::vec2(-300.0, 20.0);
+    let open = after(&mut app, &ctx, SIZE, clicked(plot));
+    assert!(sheet(&open).is_some(), "a setting is tried on the plot");
+    press_name(&mut app, &ctx);
+    let (title, _) = sheet(&after(&mut app, &ctx, SIZE, vec![])).unwrap();
+    assert_eq!(title, "identify-swd.tickwave");
+    let open = after(&mut app, &ctx, SIZE, asked());
+    let cross = |n: &&Node| n.label == "Shut" && at.contains_rect(n.rect);
+    let cross = open.iter().find(cross).unwrap().rect.center();
+    let shut = after(&mut app, &ctx, SIZE, clicked(cross));
+    assert_eq!(sheet(&shut), None);
+    assert_eq!(focused(&shut), "identify-swd");
+}
+
+/// With nothing open they come from the tab's foot, and what stands in its middle stays in sight.
+#[test]
+fn the_settings_open_from_an_empty_tab() {
+    let ctx = desktop_context();
+    let mut app = super::app(None);
+    let nodes = after(&mut app, &ctx, SIZE, vec![vec![]]);
+    let settings = find(&nodes, "Settings…").rect;
+    let middle = find(&nodes, "Open an address…").rect;
+    let open = after(&mut app, &ctx, SIZE, clicked(settings.center()));
+    let sheet = find(&open, "Settings").rect;
+    assert!(sheet.left() > middle.right(), "{sheet:?} on {middle:?}");
+    assert_eq!(find(&open, "Settings…").rect, settings);
+    let shut = after(&mut app, &ctx, SIZE, clicked(settings.center()));
+    assert!(!labels(&shut).contains(&"decimal"));
 }
 
 /// In the smallest window the keys go through all of them, each in sight as it has the focus.
@@ -164,7 +219,7 @@ fn decoded_values_and_the_memory_are_as_the_reader_has_them() {
     until(&mut app, &ctx, "the decode", |app| {
         all(app) == Some(("SWD".into(), 32_003))
     });
-    let [swd, sessions] = capture(&mut app).decoders().0.try_into().unwrap();
+    let [swd, sessions] = capture(&mut app).decoders().try_into().unwrap();
     open_list(&mut app, List::Decoder(sessions));
     after(&mut app, &ctx, WIDE, vec![vec![]]);
     assert_eq!(all(&app).unwrap().0, "SWD sessions");

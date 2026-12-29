@@ -1,12 +1,14 @@
 //! The capture's tests, by what they cover, and what more than one of them uses: a capture on a
 //! screen, driven a frame at a time.
 
+mod body;
 mod decoding;
 mod editing;
 mod expected;
 mod following;
 mod going;
 mod grounds;
+mod kept;
 mod lengths;
 mod measuring;
 mod navigating;
@@ -14,7 +16,6 @@ mod notes;
 mod opening;
 mod opens;
 mod pairs;
-mod panel;
 mod persistence;
 mod picture;
 mod right_click;
@@ -33,11 +34,14 @@ use escapement_tickwave_egui::shelf::List;
 use escapement_tickwave_import::sidecar;
 
 use super::*;
+use crate::asked::Read;
 use crate::command::Command;
-use crate::look::FOOT;
-use crate::menus::{Menus, On};
-use crate::side::Size;
+use crate::corner::entries::Off;
+use crate::corner::{Corner, Of};
+use crate::said::Heard;
+use crate::tabs::TabId;
 use crate::testing::{self, HANGS, Node, click, fixture, generated, labelled, nodes_of};
+use crate::told::{self, Told};
 
 /// What a figure reads before it is read.
 const WAITING: &str = "…";
@@ -66,10 +70,19 @@ fn opened_with(path: &Path) -> Vec<Option<String>> {
 /// reads as the capture.
 struct Scene {
     capture: Capture,
-    menus: Menus,
-    panel: Size,
+    over: Over,
+    /// How tall the reader set the shelf.
+    tall: Option<f32>,
     ctx: egui::Context,
     size: egui::Vec2,
+}
+
+/// What the window has over the capture.
+#[derive(Default)]
+struct Over {
+    corner: Corner,
+    heard: Heard,
+    tab: TabId,
 }
 
 impl std::ops::Deref for Scene {
@@ -86,52 +99,49 @@ impl std::ops::DerefMut for Scene {
     }
 }
 
-/// The window as the app draws it, but for what the app itself is under way with: the toolbar, the
-/// sidecar's problems, the capture with its panel, and the rows at the foot. Of what is pressed,
-/// only what saves the notes is done.
+/// The window as the app draws it, but for what the app itself is under way with: the corner, what
+/// there is to say beside it, and the capture. Of what is pressed, only what saves
+/// the notes or takes them back is done.
 fn window(
-    menus: &mut Menus,
+    over: &mut Over,
     capture: &mut Capture,
-    panel: &mut Size,
+    tall: &mut Option<f32>,
     ui: &mut egui::Ui,
     palette: &Palette,
 ) {
+    let ctx = ui.ctx().clone();
     let mut pressed = Vec::new();
-    ui.horizontal_wrapped(|ui| {
-        let on = On {
-            capture: Some(&mut *capture),
-            recent: &mut crate::recent::Recent::default(),
-            asked: None,
-            busy: None,
-            opening: false,
-            at: 0,
+    let of = Of {
+        tab: over.tab,
+        capture: &mut *capture,
+        read: &Read::default(),
+        off: Off::default(),
+    };
+    over.corner.show(ui, palette, of, &mut pressed);
+    if let Some((takes, name)) = over.corner.takes(&ctx) {
+        let now = ctx.input(|i| i.time);
+        let said = over.heard.first(&ctx, capture.says(now));
+        let told = Told {
+            said: said.as_ref(),
+            way: None,
+            listed: capture.sidecar_problems(),
         };
-        menus.show(ui, on, &mut pressed);
-    });
-    capture.sidecar_problems(ui);
-    let body = capture.body(ui, palette, panel, FOOT, ("", false));
-    capture.home(ui.ctx());
-    capture.back(ui.ctx());
-    let layout = egui::Layout::left_to_right(egui::Align::Center);
-    let foot = egui::UiBuilder::new().max_rect(body.foot).layout(layout);
-    ui.scope_builder(foot, |ui| {
-        if let Some(said) = capture.failure().or(capture.status_line()) {
-            ui.label(said);
+        let does = told::show(&ctx, palette, takes, name, &told);
+        if does.shut_listed {
+            capture.put_problems_away();
         }
-        if capture.notes_changed() {
-            let discard = egui::Button::new("Discard changes…");
-            if ui.add_enabled(capture.discards(), discard).clicked() {
-                capture.ask_discard();
-            }
-            let on = capture.to_save().is_ok();
-            if ui.add_enabled(on, egui::Button::new("Save")).clicked() {
-                pressed.push(Command::Save(None));
-            }
+        if let Some(said) = said.filter(|_| does.shut) {
+            over.heard.put_away(said.words().to_owned());
         }
-    });
+    }
+    capture.body(ui, palette, tall, false);
+    capture.home(&ctx);
+    capture.back(&ctx);
     for command in pressed {
-        if let Command::Save(to) = command {
-            capture.save_notes(ui.ctx(), None, to);
+        match command {
+            Command::Save(to) => capture.save_notes(&ctx, None, to),
+            Command::Discard => capture.ask_discard(),
+            _ => {}
         }
     }
 }
@@ -159,8 +169,8 @@ impl Scene {
         let ctx = ctx.clone();
         Self {
             capture,
-            menus: Menus::default(),
-            panel: Size::default(),
+            over: Over::default(),
+            tall: None,
             ctx,
             size,
         }
@@ -235,14 +245,14 @@ impl Scene {
             events,
             ..Default::default()
         };
-        let (capture, menus, ctx) = (&mut self.capture, &mut self.menus, &self.ctx);
-        let panel = &mut self.panel;
+        let (capture, over, ctx) = (&mut self.capture, &mut self.over, &self.ctx);
+        let tall = &mut self.tall;
         capture.picture.before(&mut input);
         crate::testing::as_frame(|| {
             capture.keep_following(ctx, false);
             capture.poll_navigation();
             ctx.run_ui(input, |ui| {
-                window(menus, capture, panel, ui, palette);
+                window(over, capture, tall, ui, palette);
             })
         })
     }
@@ -284,11 +294,11 @@ impl Scene {
             events,
             ..Default::default()
         };
-        let (capture, menus) = (&mut self.capture, &mut self.menus);
-        let panel = &mut self.panel;
+        let (capture, over) = (&mut self.capture, &mut self.over);
+        let tall = &mut self.tall;
         capture.poll_navigation();
         let out = self.ctx.run_ui(input, |ui| {
-            window(menus, capture, panel, ui, &palette);
+            window(over, capture, tall, ui, &palette);
             escapement_tickwave_desktop::focus_ring(ui.ctx());
         });
         let mut nodes = labelled(&out);
@@ -403,7 +413,7 @@ impl Scene {
     }
 
     /// Clicks the node labelled `label`, a frame for each of the click's events. Of several, the
-    /// one that is on: a dialog's Save is labelled as the toolbar's behind it, which is off, and the
+    /// one that is on: a dialog's Save is labelled as the one by the name behind it, which is off, and the
     /// nodes come in no order.
     fn press(&mut self, label: &str) {
         // A dialog's first frame measures it and shows none of it.
@@ -425,15 +435,38 @@ impl Scene {
     /// document has read the sidecar and the list the recording's annotations.
     fn annotations(&mut self) {
         self.shelf.open(Some(List::Notes));
-        self.panel.shelf = Some(560.0);
+        self.tall = Some(560.0);
         self.until("the sidecar read", |s| {
             s.annotating.editing.document().is_some()
         });
         self.catalogued();
     }
 
-    fn view_item(&mut self, item: &str) {
-        self.choose("View", item);
+    /// `key` pressed on the plot.
+    fn plot_key(&mut self, key: egui::Key) {
+        self.capture.press = Some(key);
+        self.whole(vec![]);
+        self.whole(vec![]);
+    }
+
+    /// Puts the notes, the decoders and the persistence views back as they were last saved.
+    fn discard(&mut self) {
+        let shut = self.whole(vec![]);
+        self.click(at(&shut, "More ways to save, and to discard").center());
+        // The menu has the notes read, and what discards them is off until they are.
+        let (t, discards) = (Instant::now(), "Discard the changes");
+        while self.labels().get(discards).is_none_or(|(_, off)| *off) {
+            assert!(t.elapsed() < HANGS, "the notes read");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        self.press(discards);
+        self.press("Discard changes");
+    }
+
+    /// What there is to say of the capture first, whether its box shows it yet or not.
+    fn line(&self) -> Option<String> {
+        let said = self.capture.says(self.ctx.input(|i| i.time));
+        said.first().map(|said| said.words().to_owned())
     }
 
     /// `entry` of `menu` chosen: what opening the menu brings, and not what else has that name.
@@ -442,7 +475,7 @@ impl Scene {
         self.click(at(&shut, menu).center());
         let open = self.whole(vec![]);
         let (_, at) = (open.iter())
-            .find(|n| n.0.starts_with(entry) && !shut.contains(n))
+            .rfind(|n| n.0.starts_with(entry) && !shut.contains(n))
             .unwrap_or_else(|| panic!("{entry} in {open:?}"));
         self.click(at.center());
         self.whole(vec![]);
@@ -625,29 +658,45 @@ impl Scene {
         nodes.iter().any(|n| n.label == words || n.value == words)
     }
 
-    /// Types `text` into the dialog's field that `label` names, in place of what it holds.
-    fn retype(&mut self, label: &str, text: &str) {
-        let at = field(&self.seen().0, label).rect.center();
+    /// Sets the field `label` of the decoder's form that is open to `text`, and shuts the form.
+    fn set(&mut self, label: &str, text: &str) {
+        self.heard_until(label, |said| said.iter().any(|l| l == label));
+        // It goes up as it is first laid out.
+        self.whole(vec![]);
+        let at = self.field(label).unwrap().rect.center();
         self.click(at);
         self.whole(vec![pressed_with(egui::Key::A, egui::Modifiers::COMMAND)]);
         self.whole(vec![egui::Event::Text(text.into())]);
+        self.whole(vec![pressed(egui::Key::Enter)]);
+        self.whole(vec![pressed(egui::Key::Escape)]);
     }
 
-    /// The decode of none, its dialog's SWD added and saved: a decoder change the sidecar
-    /// takes.
+    fn field(&mut self, label: &str) -> Option<Node> {
+        let role = egui::accesskit::Role::TextInput;
+        let nodes = self.seen().0;
+        nodes
+            .into_iter()
+            .find(|n| n.role == role && n.label == label)
+    }
+
+    /// The SWD of a recording's two wires added: a decoder change the sidecar takes.
     fn add_swd(&mut self) {
         self.add_decoder("SWD, SWCLK SWDIO");
     }
 
-    /// The decoder the list calls `named` added through the rows' own menu, and the dialog saved.
+    /// The decoder that `+ Row` offers as `named` added.
     fn add_decoder(&mut self, named: &str) {
         // The rows move as the lane of notes comes over them.
         self.catalogued();
         self.until("the view", |s| s.viewer_answered() && !s.viewer_busy());
-        self.choose("+ Row", "Decoder…");
-        self.heard_until("the dialog", |said| said.iter().any(|l| l == named));
+        self.press("+ Row");
+        self.whole(vec![]);
+        // The channels named for a decoder stand after its name.
+        let words = named.split(", ").next().unwrap();
+        self.whole(vec![egui::Event::Text(words.into())]);
+        self.heard_until("the list", |said| said.iter().any(|l| l == named));
         self.press(named);
-        self.press("Save");
+        self.press("Put it on");
     }
 
     /// Where the first row's handle lies: lower while the lane of notes is laid out over the
@@ -764,27 +813,6 @@ fn form_field<'a>(nodes: &'a [Node], name: &str) -> &'a Node {
         fields.find(|n| n.label == name)
     };
     found.unwrap_or_else(|| panic!("{name} in the form"))
-}
-
-/// The field or button in the dialog's row that `label` names: the first control right of it.
-fn field<'a>(nodes: &'a [Node], label: &str) -> &'a Node {
-    use egui::accesskit::Role;
-    let name = (nodes.iter())
-        .find(|n| n.role == Role::Label && (n.label == label || n.value == label))
-        .unwrap_or_else(|| panic!("{label}'s label"));
-    let y = name.rect.center().y;
-    (nodes.iter())
-        .filter(|n| {
-            matches!(
-                n.role,
-                Role::TextInput | Role::MultilineTextInput | Role::Button | Role::ComboBox
-            ) && n.rect.left() > name.rect.right()
-                && n.rect.top() <= y + 12.0
-                && n.rect.bottom() >= y - 12.0
-        })
-        // One on the label's own line before one near it: a list's chips go on under the form.
-        .min_by_key(|n| ((n.rect.center().y - y).abs() > 3.0, n.rect.left() as i32))
-        .unwrap_or_else(|| panic!("{label}'s field"))
 }
 
 fn pressed(key: egui::Key) -> egui::Event {

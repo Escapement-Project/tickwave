@@ -25,10 +25,10 @@ use tracing::span::EnteredSpan;
 use tracing::{info, info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
+use crate::RenderArgs;
 use crate::question::{called, digital, no_channel};
 use crate::sidecar::{self, Note, SidecarFiles};
 use crate::words::{complain, number_of, seconds};
-use crate::{RenderArgs, record};
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
 const CACHE: usize = 64 << 20;
@@ -311,7 +311,7 @@ fn table_of(
     // A given sidecar was checked whole, so only a bundled one can have left the table out.
     let (name, files) = match sidecar {
         Some((s, _)) => bail!("{}: no [[persistence]] table {id:?}", s.display()),
-        None => match record::bundled(path, file, footer)? {
+        None => match sidecar::bundled(path, file, footer)? {
             Some(bundled) => bundled,
             None => bail!(
                 "{}: bundles no sidecar to find [[persistence]] {id:?} in; give --sidecar",
@@ -561,7 +561,7 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
             sidecar::load_sidecar(&footer.header, path, s)?.1,
         )),
         None => {
-            record::say_later(path, &mut file, &footer);
+            sidecar::say_later_bundled(path, &mut file, &footer);
             None
         }
     };

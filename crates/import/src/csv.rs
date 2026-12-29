@@ -41,7 +41,6 @@ use escapement_tickwave_format::model::{
 };
 use escapement_tickwave_format::record::MAX_CHANNELS;
 
-use crate::capture::Offered;
 use crate::input::{self, Input, in_order};
 use crate::levels::{Bit, Known, Level};
 use crate::text::Text;
@@ -260,24 +259,6 @@ impl Sheet {
             extra,
             channels,
             skipped,
-        })
-    }
-
-    /// The channels it offers.
-    pub fn channels(&self) -> impl Iterator<Item = Offered> {
-        self.channels.iter().map(|c| match &c.data {
-            Data::Digital(known, _) => Offered {
-                name: c.name.clone(),
-                analog: false,
-                count: Some(known.count),
-                unit: None,
-            },
-            Data::Analog(a) => Offered {
-                name: c.name.clone(),
-                analog: true,
-                count: Some(a.count),
-                unit: Some(a.unit.clone()),
-            },
         })
     }
 

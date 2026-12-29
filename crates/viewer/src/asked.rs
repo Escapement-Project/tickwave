@@ -12,8 +12,17 @@ use crate::behind::Behind;
 use crate::capture::Showing;
 use crate::tab::Tab;
 
-/// What the toolbar's mark says on hover, before the time.
+/// What the eye by the recording's name says, before the time.
 pub const READ: &str = "A program on this computer has read what this viewer shows";
+
+/// What the reader is told of the programs that read what the window shows.
+#[derive(Default)]
+pub struct Read {
+    /// The details' line on it.
+    pub line: String,
+    /// What the eye by the recording's name says, once one has.
+    pub said: Option<String>,
+}
 
 type Waiting = Mutex<Vec<SyncSender<Shown>>>;
 
@@ -121,46 +130,16 @@ impl Asking {
         self.used
     }
 
-    /// The details' line on it.
-    pub fn line(&self) -> String {
-        match (&self.last, &*lock(&self.listening)) {
+    /// What the reader is told of it.
+    pub fn read(&self) -> Read {
+        let line = match (&self.last, &*lock(&self.listening)) {
             (Some(last), _) => format!("Last at {last}, by `tickwave viewing`"),
             (None, Listening::Cant(why)) => format!("They can't read it: {why}"),
             (None, _) => "Not since the viewer opened".into(),
-        }
-    }
-
-    /// The toolbar's mark that a program has read what's shown: from the first time until the
-    /// window closes. It stands in the toolbar's right `margin`, beside its first row, so no
-    /// control moves as it comes.
-    pub fn mark(&self, ui: &mut egui::Ui, margin: f32) {
-        let Some(last) = &self.last else { return };
-        let button =
-            ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
-        let rect = egui::Rect::from_min_size(
-            ui.max_rect().right_top(),
-            egui::vec2(margin, button.max(ui.spacing().interact_size.y)),
-        );
-        let id = ui.scope_id().with("read mark");
-        let response = ui.interact(rect, id, egui::Sense::hover());
-        // An eye: two arcs that meet at the corners, and the pupil.
-        let stroke = egui::Stroke::new(1.25, ui.visuals().weak_text_color());
-        let (c, half) = (rect.center(), egui::vec2(6.5, 4.0));
-        let lid = |side: f32| {
-            (0..=12)
-                .map(|i| {
-                    let x = i as f32 / 6.0 - 1.0;
-                    c + egui::vec2(x * half.x, side * half.y * (1.0 - x * x))
-                })
-                .collect()
         };
-        ui.painter().line(lid(-1.0), stroke);
-        ui.painter().line(lid(1.0), stroke);
-        ui.painter().circle_filled(c, 1.75, stroke.color);
-        let said = format!("{READ}. Last at {last}.");
-        let named = said.clone();
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &named));
-        response.on_hover_text(said);
+        let said = (self.last.as_ref())
+            .map(|last| format!("{READ}. Last at {last}, by `tickwave viewing`."));
+        Read { line, said }
     }
 }
 

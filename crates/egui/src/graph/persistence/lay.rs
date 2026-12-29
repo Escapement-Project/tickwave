@@ -13,7 +13,7 @@ use escapement_tickwave_view::persistence::Persistence;
 
 use super::super::names;
 use super::super::overview::{LANE, OVER, STRIP};
-use super::super::{Frame, Graph, Memory, Overview, Shown};
+use super::super::{Corner, Frame, Graph, Memory, Overview, Shown};
 use super::controls::{Areas, Persist};
 use super::{Laid, Of, Table, draw_axis, draw_rows, draw_rule, fold_is, grid, stretched};
 use crate::column::{self, Placed};
@@ -273,11 +273,13 @@ impl Graph<'_> {
             notes: None,
             key: None,
             column: Some(Placed {
+                kept: 0,
                 marks: scale,
                 corner: Rect::from_x_y_ranges(names, corner),
                 blocks: Vec::new(),
                 insets: Vec::new(),
             }),
+            stays: None,
         };
         Lain {
             areas: Areas {
@@ -352,8 +354,7 @@ impl Graph<'_> {
         }
         let window = part.state.window.resolve(extent.as_ref(), None);
         let view = View::new(window.clone(), layout.plot);
-        let kept = &mut memory.overview;
-        part.paint_overview(ui, id, &frame, lies.as_ref(), (&view, [None; 2]), kept);
+        part.paint_overview(ui, id, &frame, lies.as_ref(), (&view, [None; 2]), memory);
         lays.strip = state;
         if lays.strip.window != before
             && let Some(e) = extent
@@ -664,6 +665,7 @@ impl Graph<'_> {
         });
         shown.plot = across;
         shown.ground = layout.ground();
+        (shown.corner, shown.rooms) = (Corner::of(layout, 0.0), None);
         shown.settle();
         shown.persistence = Some(folded);
         memory.shown = Some(shown);

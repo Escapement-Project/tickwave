@@ -43,20 +43,12 @@
 //! moves only with TCKC low.
 
 use super::{FORMAT_UNFRAMED, READY_DELAY, SSD_UNKNOWN, TRANSPORT};
-use crate::jtag;
+use crate::tap::{
+    self, CAPTURE_DR, IDLE, PAUSE_DR, PAUSE_IR, RESET, SELECT_DR, SELECT_IR, SHIFT_DR, SHIFT_IR,
+    UPDATE_DR,
+};
 use escapement_tickwave_decode::Cause;
 
-const TLR: u8 = 0;
-const RTI: u8 = 1;
-const SELECT_DR: u8 = 2;
-const CAPTURE_DR: u8 = 3;
-const SHIFT_DR: u8 = 4;
-const PAUSE_DR: u8 = 6;
-const UPDATE_DR: u8 = 8;
-const SELECT_IR: u8 = 9;
-const SHIFT_IR: u8 = 11;
-const PAUSE_IR: u8 = 13;
-const ALL: u16 = 0xFFFF;
 /// The Selection Alert, first bit (the start bit, 0) in bit 0 (10.5.1.2).
 const SELECTION_ALERT: u128 = 0x19BC_0EA2_E3DD_AFE9_8685_2D95_6209_F392;
 /// The alert's 128 bits, then the four padding bits before its Selection Sequence.
@@ -448,7 +440,7 @@ impl Default for Tap7 {
     fn default() -> Self {
         Self {
             protocol: Protocol::Unknown,
-            tap: ALL,
+            tap: tap::ALL,
             shifts: None,
             zbs: 0,
             level: None,
@@ -518,7 +510,7 @@ impl Tap7 {
     }
 
     fn tap(&self) -> Option<u8> {
-        jtag::single(self.tap)
+        tap::single(self.tap)
     }
 
     /// How many bits of a Selection Alert have matched, its padding included: 1 at its start bit.
@@ -578,7 +570,7 @@ impl Tap7 {
             } else {
                 Protocol::Standard
             },
-            tap: 1 << if start_up { RTI } else { TLR },
+            tap: 1 << if start_up { IDLE } else { RESET },
             offline_start: start_up,
             dsel_alerts: self.dsel_alerts,
             ..Self::default()
@@ -626,7 +618,7 @@ impl Tap7 {
     /// registers commands store may change unseen.
     fn lose(&mut self) {
         self.protocol = Protocol::Unknown;
-        self.tap = ALL;
+        self.tap = tap::ALL;
         self.sredge = None;
         self.cgm = None;
         self.cgmc = None;
@@ -837,7 +829,7 @@ impl Tap7 {
         if self.jscan == Some(3)
             && self.ssde != Some(false)
             && !value
-            && state.is_some_and(|s| matches!(s, RTI | PAUSE_IR | PAUSE_DR))
+            && state.is_some_and(|s| matches!(s, IDLE | PAUSE_IR | PAUSE_DR))
             && self.ssd_path()
         {
             self.ssd = None;
@@ -879,7 +871,7 @@ impl Tap7 {
     /// members' count are taken (13.8.4.2.1, table 13-6).
     fn tick(&mut self, state: Option<u8>) {
         self.ssd_late = self.ssd;
-        if state != Some(RTI) {
+        if state != Some(IDLE) {
             return;
         }
         match self.ssd_late {
@@ -974,7 +966,7 @@ impl Tap7 {
             }
             self.ssd_execute(run, out);
         }
-        let supporting = matches!(state, RTI | PAUSE_IR | PAUSE_DR);
+        let supporting = matches!(state, IDLE | PAUSE_IR | PAUSE_DR);
         if !supporting || tms || tdi || !self.ssd_path() {
             return;
         }
@@ -1019,7 +1011,7 @@ impl Tap7 {
         };
         let ir = run.state == PAUSE_IR;
         let state = match kind {
-            _ if run.state == RTI => Some(Ssd::SelectAll),
+            _ if run.state == IDLE => Some(Ssd::SelectAll),
             SsdKind::SelectAll => Some(Ssd::SelectAll),
             SsdKind::DeselectAll if ir => Some(Ssd::DeselectedIr),
             SsdKind::DeselectAll => Some(Ssd::DeselectedDr),
@@ -1030,7 +1022,7 @@ impl Tap7 {
                 (false, false) => Ssd::NotSelectedDr,
             }),
         };
-        if run.state == RTI {
+        if run.state == IDLE {
             self.sgcc = match kind {
                 SsdKind::DeselectAll => Some(Count::None),
                 SsdKind::SelectAll => Some(Count::Many),
@@ -1081,7 +1073,7 @@ impl Tap7 {
             }
             8 => {
                 let need = match ec & 3 {
-                    0 => 1 << TLR | 1 << RTI,
+                    0 => 1 << RESET | 1 << IDLE,
                     1 => 1 << SELECT_DR,
                     2 => 1 << PAUSE_IR,
                     _ => 1 << PAUSE_DR,
@@ -1275,7 +1267,7 @@ impl Tap7 {
         out: &mut Vec<Ev>,
     ) -> bool {
         let before = self.tap();
-        self.tap = jtag::step(self.tap, tms);
+        self.tap = tap::step(self.tap, tms);
         let after = self.tap();
         if std::mem::take(&mut self.parking) {
             // The Deselection Alert parks the TAPC where this bit takes it (10.6.1).
@@ -1314,10 +1306,10 @@ impl Tap7 {
             }
             _ => {}
         }
-        if after == Some(SELECT_IR) || after == Some(TLR) {
+        if after == Some(SELECT_IR) || after == Some(RESET) {
             self.exit_level(out);
         }
-        if after == Some(TLR) && before != Some(TLR) {
+        if after == Some(RESET) && before != Some(RESET) {
             // A Type-4 reset: the registers as table 9-2 gives them, and the default scan format,
             // whose Standard Protocol the Advanced Protocol gives way to (table 11-8).
             self.registers_reset();
@@ -1327,7 +1319,7 @@ impl Tap7 {
             }
             out.push(Ev::DefaultFormat);
         }
-        if self.level == Some(6) && after == Some(RTI) && before != Some(RTI) {
+        if self.level == Some(6) && after == Some(IDLE) && before != Some(IDLE) {
             self.parking = self.dsel_alerts != Some(false);
         }
         writes

@@ -1,10 +1,9 @@
 //! Save on a shaped capture: the recording the first conversion wrote where nothing changed, else
 //! the capture converted again with the list's settings and the view's moves and trims, put in
-//! place whole; Cancel in Save's place while it runs; Shape again in its place after;
-//! what the list can't save said on the toolbar's line; and the ask before a changed capture is
-//! lost. Every row of testdata/import/converted.json goes through the list and Save, and the
-//! recording saved has the facts the CLI's has. The tests write where `testing::set_save_to` says, so no
-//! file dialog opens.
+//! place whole; Cancel while it runs; Shape again after; what the list can't save, said beside the
+//! capture's name; and the ask before a changed capture is lost. Every row of
+//! testdata/import/converted.json goes through the list and Save, and the recording saved has the facts
+//! the CLI's has. The tests write where `testing::set_save_to` says, so no file dialog opens.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,7 +31,7 @@ impl Progress for Quiet {
 }
 
 /// `capture` dropped on the window and converted, Save writing to `to`.
-fn shaped(capture: &Path, to: &Path) -> (Context, App) {
+pub(super) fn shaped(capture: &Path, to: &Path) -> (Context, App) {
     let ctx = desktop_context();
     let mut app = app(None);
     crate::testing::set_save_to(&ctx, to.to_owned());
@@ -47,7 +46,7 @@ fn shaped(capture: &Path, to: &Path) -> (Context, App) {
     (ctx, app)
 }
 
-fn shaping(app: &mut App) -> &mut crate::capture_list::Shaping {
+pub(super) fn shaping(app: &mut App) -> &mut crate::capture_list::Shaping {
     app.tab
         .capture
         .as_mut()
@@ -77,14 +76,6 @@ pub(super) fn problem(app: &App) -> Option<String> {
     app.tab.capture.as_ref()?.stage.shaping()?.problem.clone()
 }
 
-/// The node labelled `label`'s place.
-fn place(nodes: &[(String, egui::Rect)], label: &str) -> egui::Rect {
-    (nodes.iter())
-        .find(|(l, _)| l == label)
-        .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
-        .1
-}
-
 /// The names in `dir`, in order.
 pub(super) fn names(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = (std::fs::read_dir(dir).unwrap())
@@ -94,15 +85,25 @@ pub(super) fn names(dir: &Path) -> Vec<String> {
     names
 }
 
-/// The toolbar's line says `said`.
+/// Whether `said` is said beside the capture's name.
 fn says(app: &mut App, ctx: &Context, said: &str) -> bool {
+    quiet(app, ctx);
     quiet(app, ctx).iter().any(|(l, _)| l == said)
+}
+
+/// Save, beside the capture's name.
+pub(super) fn save(app: &mut App, ctx: &Context) -> crate::testing::Node {
+    let out = frame(app, ctx, vec![], false, None);
+    let nodes = crate::testing::nodes_of(&out);
+    out.drop_without_applying_deltas();
+    (nodes.into_iter().find(|n| n.label == "Save")).expect("Save")
 }
 
 /// With the list and the view as the first conversion left them, Save writes the recording that
 /// conversion wrote, byte for byte and with no pass run, where the reader chose, and shows it,
-/// Shape again in Save's place. Shape again shows the capture as it was, Save back in that place, and the next Save
-/// offers where the last wrote. A capture only converted and looked at asks nothing on leaving.
+/// with what that came to beside its name. Shape again shows the capture as it was, Save back in its
+/// place, and the next Save offers where the last wrote. A capture only converted and looked at asks
+/// nothing on leaving.
 #[test]
 fn save_with_nothing_changed_writes_the_first_conversion() {
     let dir = tempfile::tempdir().unwrap();
@@ -119,12 +120,12 @@ fn save_with_nothing_changed_writes_the_first_conversion() {
         Source::Converted(c) => std::fs::read(c.spool.path()).unwrap(),
         _ => panic!("not a converted capture"),
     };
-    let before = quiet(&mut app, &ctx);
-    let save = place(&before, "Save swd50-cut.tickwave");
+    let before = save(&mut app, &ctx);
+    assert_eq!(before.says, "Save swd50-cut.tickwave");
     // A conversion would write the same bytes: a pass run would stop here.
     let gate = Gate::shut();
     crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     assert_eq!(gate.reached.load(std::sync::atomic::Ordering::Relaxed), 0);
     gate.open();
@@ -137,17 +138,41 @@ fn save_with_nothing_changed_writes_the_first_conversion() {
     let shown = app.tab.capture.as_ref().unwrap();
     assert!(shown.stage.shaping().is_none());
     assert_eq!(shown.source.file(), Some(to.as_path()));
+    quiet(&mut app, &ctx);
     let after = quiet(&mut app, &ctx);
-    let again = place(&after, "Shape again");
-    assert_eq!(again.y_range(), save.y_range(), "in Save's row");
     assert!(after.iter().any(|(l, _)| l.contains(", converted in ")));
+    assert!(!after.iter().any(|(l, _)| l == "Save"), "{after:?}");
 
-    press(&mut app, &ctx, "Shape again");
-    let again = quiet(&mut app, &ctx);
-    assert_eq!(place(&again, "Save swd50-cut.tickwave"), save);
+    in_sheet(&mut app, &ctx, "Shape again");
+    let again = save(&mut app, &ctx);
+    assert_eq!(again.rect, before.rect);
+    assert_eq!(again.says, "Save kept.tickwave", "as it was called");
     let capture = app.tab.capture.as_ref().unwrap();
     assert!(capture.stage.shaping().is_some() && capture.stage.saved().is_none());
     assert_eq!(capture.save_destination(), to, "where the last Save wrote");
+}
+
+/// The name typed is the one Save offers, without what a file's can't have, beside the capture;
+/// emptied, it is the capture's own. Enter in its field saves.
+#[test]
+fn the_name_typed_is_what_save_calls_it() {
+    use super::shaping::typing;
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("kept.tickwave");
+    let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
+    let field = "Save it as";
+    for (typed, is) in [("bench/1.tickwave", "bench_1"), ("", "swd50-cut")] {
+        typing(&mut app, &ctx, field, typed);
+        assert_eq!(save(&mut app, &ctx).says, format!("Save {is}.tickwave"));
+        let offered = data().join(format!("saleae/{is}.tickwave"));
+        let capture = app.tab.capture.as_ref().unwrap();
+        assert_eq!(capture.save_destination(), offered);
+    }
+    typing(&mut app, &ctx, field, "kept");
+    let enter = vec![super::shaping::key(egui::Key::Enter)];
+    frame(&mut app, &ctx, enter, false, None).drop_without_applying_deltas();
+    saved(&mut app, &ctx);
+    assert_eq!(names(dir.path()), ["kept.tickwave"]);
 }
 
 /// A change in the list or the view converts the capture again for Save, with the names, the
@@ -170,7 +195,7 @@ fn save_after_a_change_converts_with_the_list() {
         app.tab.capture.as_ref().unwrap().unsaved(),
         "a change to lose"
     );
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
 
     let mut files: Vec<PathBuf> = (std::fs::read_dir(&export).unwrap())
@@ -205,8 +230,8 @@ fn save_after_a_change_converts_with_the_list() {
     );
 }
 
-/// While Save converts, Cancel stands in Save's place and the bar says each pass where the facts
-/// were, as a live region. Cancel leaves the shaped capture as it was and nothing in the
+/// While Save converts, each pass is said beside the capture's name, as a live region, with Cancel,
+/// and Save stays where it is, off. Cancel leaves the shaped capture as it was and nothing in the
 /// destination's folder; the next Save writes it.
 #[test]
 fn a_save_cancelled_leaves_the_capture_and_no_file() {
@@ -216,9 +241,8 @@ fn a_save_cancelled_leaves_the_capture_and_no_file() {
     shaping(&mut app).fields_as("", "a title", "", 19, 1024);
     let gate = Gate::shut();
     crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
-    let before = quiet(&mut app, &ctx);
-    let save = place(&before, "Save swd50-cut.tickwave");
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    let before = save(&mut app, &ctx);
+    press(&mut app, &ctx, "Save");
     let t = std::time::Instant::now();
     while gate.reached.load(std::sync::atomic::Ordering::Relaxed) == 0 {
         assert!(
@@ -229,6 +253,7 @@ fn a_save_cancelled_leaves_the_capture_and_no_file() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     let said = "Checking the export's edges";
+    comes(&mut app, &ctx, said);
     let off = |out: &egui::FullOutput, label: &str| {
         (crate::testing::nodes_of(out).into_iter())
             .find(|n| n.label.starts_with(label))
@@ -250,7 +275,9 @@ fn a_save_cancelled_leaves_the_capture_and_no_file() {
     out.drop_without_applying_deltas();
     assert_eq!(during_off, [Some(true); 2], "off while Save runs");
     assert!(live, "the pass, read out: {during:?}");
-    assert_eq!(place(&during, "Cancel"), save, "in Save's place");
+    let held = save(&mut app, &ctx);
+    assert_eq!((held.rect, held.off), (before.rect, true));
+    assert_eq!(held.says, "It's being saved");
 
     press(&mut app, &ctx, "Cancel");
     gate.open();
@@ -268,24 +295,24 @@ fn a_save_cancelled_leaves_the_capture_and_no_file() {
         );
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    assert_eq!(
-        place(&quiet(&mut app, &ctx), "Save swd50-cut.tickwave"),
-        save
-    );
+    let after = save(&mut app, &ctx);
+    assert_eq!((after.rect, after.off), (before.rect, false));
+    assert_eq!(after.says, before.says);
     let out = frame(&mut app, &ctx, vec![], false, None);
     let on = fields.map(|l| off(&out, l));
     out.drop_without_applying_deltas();
     assert_eq!(on, [Some(false); 2], "on again");
 
     crate::testing::hold_passes(&ctx, None);
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     assert_eq!(names(dir.path()), ["cancelled.tickwave"]);
 }
 
-/// What the list can't save is said on the toolbar's line in the Open page's words, and Save
-/// writes nothing: no channel taken, a name emptied, two channels under one name, a metadata line
-/// that isn't one, and a version 0 export's rate that isn't one, which the conversion refuses.
+/// What the list can't save is said beside its name in the Open page's words, and Save writes
+/// nothing: no channel taken, two channels under one name, a field left empty giving its channel's
+/// own, a metadata line that isn't one, and a version 0 export's rate that isn't one, which the
+/// conversion refuses.
 #[test]
 fn save_says_what_the_list_cant_save() {
     let dir = tempfile::tempdir().unwrap();
@@ -302,9 +329,9 @@ fn save_says_what_the_list_cant_save() {
     let cases = [
         (Vec::new(), "", "Take at least one channel."),
         (
-            named(&[("digital_3_0", "SWCLK"), ("digital_3_1", " ")]),
+            named(&[("digital_3_0", "digital_3_1"), ("digital_3_1", " ")]),
             "",
-            "Give digital_3_1 a name.",
+            "Two channels are named digital_3_1: each needs its own name.",
         ),
         (
             named(&[("digital_3_0", "SWD"), ("digital_3_1", "SWD")]),
@@ -327,7 +354,7 @@ fn save_says_what_the_list_cant_save() {
         list.take_as(&taken);
         let rate = if said.contains("rate") { "50x" } else { "" };
         list.fields_as(rate, "", meta, 19, 1024);
-        press(&mut app, &ctx, "Save identify-swd.tickwave");
+        press(&mut app, &ctx, "Save");
         run_until(&mut app, &ctx, SIZE, said, |app| problem(app).is_some());
         assert!(says(&mut app, &ctx, said), "{said}: {:?}", problem(&app));
         assert_eq!(names(dir.path()), ["identify-swd"], "{said}");
@@ -407,7 +434,7 @@ fn leaving_a_changed_capture_asks_first() {
             .is_some_and(|c| c.stage.shaping().is_some())
     );
 
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     assert!(!app.tab.capture.as_ref().unwrap().unsaved(), "saved");
     let out = frame(&mut app, &ctx, vec![], true, None);
@@ -426,20 +453,7 @@ fn leaving_a_capture_with_a_decoder_names_decoders() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("decoded.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/identify-swd"), &to);
-    from_menu(&mut app, &ctx, "+ Row", "Decoder…");
-    let t = std::time::Instant::now();
-    while !quiet(&mut app, &ctx).iter().any(|(l, _)| l == "Clock") {
-        assert!(
-            t.elapsed() < std::time::Duration::from_secs(20),
-            "the dialog"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-    press(&mut app, &ctx, "Clock");
-    press(&mut app, &ctx, "Save");
-    run_until(&mut app, &ctx, SIZE, "the decoder held", |app| {
-        app.tab.capture.as_ref().unwrap().unsaved()
-    });
+    super::left::add_decoder(&mut app, &ctx, "Clock");
     // The ask's words, as drawn.
     let asked = |app: &mut App| {
         let said = quiet(app, &ctx);
@@ -590,8 +604,7 @@ fn every_conversion_the_cli_makes_saves_alike() {
             assert_eq!(to, ticks(&keep[2]).unwrap_or(span.end), "{name}: {n}'s end");
         }
 
-        let save = format!("Save {}", list.recording);
-        press(&mut app, &ctx, &save);
+        press(&mut app, &ctx, "Save");
         saved(&mut app, &ctx);
         let expect = &case["expect"];
         let capture = app.tab.capture.as_ref().unwrap();
@@ -650,7 +663,7 @@ fn a_save_under_way_goes_with_the_window() {
     shaping(&mut app).fields_as("", "a title", "", 19, 1024);
     let gate = Gate::shut();
     crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    press(&mut app, &ctx, "Save");
     run_until(&mut app, &ctx, SIZE, "the first pass", |_| {
         gate.reached.load(std::sync::atomic::Ordering::Relaxed) > 0
     });
@@ -670,7 +683,7 @@ fn a_save_under_way_goes_with_the_window() {
     opener.join().unwrap();
 }
 
-/// Save over the capture it converts is refused in the bar's words, and the capture stays.
+/// Save over the capture it converts is refused in words, and the capture stays.
 #[test]
 fn a_save_over_its_capture_is_refused() {
     let dir = tempfile::tempdir().unwrap();
@@ -678,7 +691,7 @@ fn a_save_over_its_capture_is_refused() {
     std::fs::copy(data().join("import/demo-mixed.sr"), &capture).unwrap();
     let held = std::fs::read(&capture).unwrap();
     let (ctx, mut app) = shaped(&capture, &capture);
-    press(&mut app, &ctx, "Save demo-mixed.tickwave");
+    press(&mut app, &ctx, "Save");
     run_until(&mut app, &ctx, SIZE, "the refusal", |app| {
         problem(app).is_some()
     });
@@ -765,8 +778,7 @@ fn a_move_off_a_round_time_saves() {
     list.shape.set_offset(c, 1);
     let chosen = list.chosen().unwrap();
     assert_eq!(chosen.offsets, [("D0".to_owned(), "32 µs".to_owned())]);
-    let save = format!("Save {}", list.recording);
-    press(&mut app, &ctx, &save);
+    press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
     let capture = app.tab.capture.as_ref().unwrap();
     let moved = capture.viewer().recording(|r| {

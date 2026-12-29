@@ -24,7 +24,7 @@ const SAVE: &str = "Save what it shows…";
 /// `recording` with its cursors placed, and the list as tall as its rows.
 fn listed(recording: PathBuf, a: i64, b: Option<i64>) -> Scene {
     let mut scene = Scene::open(recording, None, SIZE);
-    scene.panel.shelf = Some(420.0);
+    scene.tall = Some(420.0);
     place(&mut scene, a, b);
     scene.list_cursors();
     scene
@@ -231,7 +231,7 @@ fn the_figures_are_what_the_samples_make() {
 fn every_channel_shown_has_a_row() {
     let sidecar = fixture("overlaid.annotations.toml");
     let mut scene = Scene::open(fixture("overlaid.tickwave"), Some(sidecar), SIZE);
-    scene.panel.shelf = Some(420.0);
+    scene.tall = Some(420.0);
     place(&mut scene, 1_000, Some(2_000));
     scene.list_cursors();
     let names = |s: &mut Scene| -> Vec<String> {
@@ -241,7 +241,8 @@ fn every_channel_shown_has_a_row() {
     };
     assert_eq!(names(&mut scene)[..5], ["V5", "V3", "V1", "I", "P"]);
 
-    let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, SIZE);
+    let (_dir, recording) = identify_copy(false);
+    let mut scene = Scene::open(recording, None, SIZE);
     scene.add_swd();
     scene.until("the wires folded", |s| s.decoding.decode.is_some());
     scene.quiet();

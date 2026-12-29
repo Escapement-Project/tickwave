@@ -6,7 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use escapement_tickwave_format::annotations::{Included, include_order};
+use escapement_tickwave_format::annotations::{Included, generator_source, include_order, line_id};
 
 /// A sidecar's files by name: the hand-written file and its text, then each file it includes.
 pub type Files = Vec<(String, String)>;
@@ -69,9 +69,122 @@ pub fn included(files: &[(String, String)]) -> Vec<Included<'_>> {
         .collect()
 }
 
+/// What an agent's notes go by as a generator's, alone or with a name after a dash.
+pub const AGENT: &str = "agent";
+
+/// Whether generator `source`'s notes are an agent's, which writes each once: any other generator writes
+/// its own again each time it runs.
+pub fn is_agents(source: &str) -> bool {
+    (source.strip_prefix(AGENT)).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+}
+
+/// Takes the notes of agents out of the files `included`, but for each file's first line, as the
+/// hand-written file includes it all the same. Each file that had any, by its name, and how many.
+pub fn take_agents(included: &mut [(String, String)]) -> Vec<(String, usize)> {
+    let mut taken = Vec::new();
+    for (name, text) in included {
+        if !generator_source(text).is_some_and(|source| is_agents(&source)) {
+            continue;
+        }
+        let head = lines(text).next().map(|line| format!("{line}\n"));
+        let notes = lines(text).count().saturating_sub(1);
+        if notes > 0 {
+            *text = head.unwrap_or_default();
+            taken.push((name.clone(), notes));
+        }
+    }
+    taken
+}
+
+/// Takes the note `id`, as `<source>/<id>`, out of the files `included`. Whether one had it.
+pub fn take_note(included: &mut [(String, String)], id: &str) -> bool {
+    let Some((source, own)) = id.split_once('/') else {
+        return false;
+    };
+    let of = |(_, text): &&mut (String, String)| generator_source(text).as_deref() == Some(source);
+    let Some((_, text)) = included.iter_mut().find(of) else {
+        return false;
+    };
+    let Some((line, _)) = line_of(text, own) else {
+        return false;
+    };
+    *text = with_line(text, line, "");
+    true
+}
+
+/// The lines of a generator's file: a blank one is none.
+pub fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter(|line| !line.trim().is_empty())
+}
+
+/// The line of a generator's file `text` that has the note `id`, its first line not among them, by its
+/// place and as it reads.
+pub fn line_of<'t>(text: &'t str, id: &str) -> Option<(usize, &'t str)> {
+    (text.split_inclusive('\n').enumerate())
+        .filter(|(_, line)| !line.trim().is_empty())
+        .skip(1)
+        .find(|(_, line)| line_id(line).as_deref() == Some(id))
+}
+
+/// `text` with its line `at`, counted from 0, in the place of the one there: "" takes that out.
+pub fn with_line(text: &str, at: usize, line: &str) -> String {
+    (text.split_inclusive('\n').enumerate())
+        .map(|(k, old)| if k == at { line } else { old })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    use escapement_tickwave_format::writer::generator_file;
+
     use super::*;
+
+    /// A generator's file of `source`, with a line for each of `ids`.
+    fn generated(source: &str, ids: &[&str]) -> (String, String) {
+        let id = format!("blake3:{}", "0".repeat(64)).parse().unwrap();
+        let note = |id: &&str| format!("{{\"id\":\"{id}\",\"start\":1}}");
+        let notes: Vec<String> = ids.iter().map(note).collect();
+        let text = generator_file(source, None, id, &notes);
+        (format!("{source}.jsonl"), text)
+    }
+
+    /// Those of a program that isn't an agent stay, and so does each file.
+    #[test]
+    fn agents_notes_are_taken_out_and_their_files_stay() {
+        let mut files = [
+            generated("agent", &["a", "b"]),
+            generated("agents", &["a"]),
+            generated("agent-uart", &["c"]),
+            generated("agent-idle", &[]),
+        ];
+        let was = files.clone();
+        let taken = take_agents(&mut files);
+        let named = |name: &str, n| (name.to_owned(), n);
+        assert_eq!(
+            taken,
+            [named("agent.jsonl", 2), named("agent-uart.jsonl", 1)]
+        );
+        assert_eq!(files[0], generated("agent", &[]));
+        assert_eq!(files[1], was[1]);
+        assert_eq!(files[2], generated("agent-uart", &[]));
+        assert_eq!(files[3], was[3]);
+    }
+
+    /// The rest of its file stays byte for byte, blank lines too.
+    #[test]
+    fn one_note_is_taken_out_of_its_generators_file_alone() {
+        let (name, text) = generated("agent", &["a", "b"]);
+        let text = text.replacen("\n", "\n\n", 1);
+        let mut files = [generated("swd", &["b"]), (name, text.clone())];
+        assert!(take_note(&mut files, "agent/b"));
+        assert_eq!(files[0], generated("swd", &["b"]));
+        assert_eq!(files[1].1, text.replace("{\"id\":\"b\",\"start\":1}\n", ""));
+        let was = files.clone();
+        for none in ["agent/b", "agent-uart/a", "a", "agent"] {
+            assert!(!take_note(&mut files, none), "{none}");
+        }
+        assert_eq!(files, was);
+    }
 
     fn names(read: &Read) -> Vec<&str> {
         read.files.iter().map(|(name, _)| &**name).collect()

@@ -24,8 +24,8 @@ use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
 use crate::layout::{
-    AXIS_HEIGHT, HEAD, Head, KEY_GAP, KEY_PAD, Layout, MARKS_GAP, Overlaid, Shifts, View,
-    row_label, shown_name,
+    AXIS_HEIGHT, HEAD, Head, KEY_GAP, KEY_PAD, Layout, MARKS_GAP, Overlaid, Part, Shifts, Stays,
+    View, row_label, shown_name,
 };
 use crate::notes::{self, ClickedNote, NOTE_LANES, WrittenNote, notes_height};
 use crate::palette::Palette;
@@ -34,21 +34,29 @@ use crate::rows::{self, Row, Sized};
 use crate::state::{Kept, ShapeState, ViewState, Window, Y};
 use crate::viewer::{Facts, Held, Landed, Measure, Measured, Request, Viewer, raw_whole};
 
+mod clocks;
 mod column;
+mod ends;
 mod flags;
 #[cfg(feature = "decode")]
 mod lengths;
 pub(crate) mod overview;
 mod persistence;
+mod place;
 mod shaping;
+mod taking;
 mod tools;
 
-pub(crate) use self::column::HeldRows;
+pub(crate) use self::column::InColumn;
 pub use self::column::RowsMoved;
+#[cfg(feature = "decode")]
+pub(crate) use self::column::{HeldRow, HeldRows};
 pub use self::flags::typed_tick;
 #[cfg(feature = "decode")]
 pub(crate) use self::flags::{says_wrong, select_all};
-pub use self::overview::{Goes, Overview};
+pub use self::overview::{Corner, Goes, Overview};
+pub use self::place::{Place, Placing};
+pub use self::taking::{HeadRoom, Rooms, Taking};
 pub use self::tools::{CursorTool, CursorTools};
 
 #[cfg(test)]
@@ -209,6 +217,8 @@ pub struct Graph<'a> {
     reaches: f32,
     /// The rows' order, by channel.
     order: &'a [usize],
+    /// How many of those are kept at the top (`Graph::kept`).
+    kept: Option<usize>,
     /// The traces' value scales take their gestures and keys (`value_gestures`).
     values: bool,
     /// Each row has a handle on its lower edge that sets its height.
@@ -228,6 +238,8 @@ pub struct Graph<'a> {
     overlays: Option<&'a [Overlay]>,
     /// The moves and kept spans the rows draw at (`shaping`).
     shape: Option<&'a mut ShapeState>,
+    /// What a host takes of a recording that isn't saved, by the rows (`taking`).
+    taking: Option<Taking<'a>>,
     /// The names the rows show channels under, by channel (`names`).
     names: &'a [(usize, &'a str)],
     /// The persistence view drawn in place of the rows, by its table's id (`persistence`).
@@ -309,6 +321,7 @@ impl<'a> Graph<'a> {
             cuts: false,
             wheel: Wheel::Zooms,
             order: &[],
+            kept: None,
             values: true,
             handles: true,
             grips: true,
@@ -319,6 +332,7 @@ impl<'a> Graph<'a> {
             note_rules: false,
             overlays: None,
             shape: None,
+            taking: None,
             names: &[],
             persistence: None,
             #[cfg(feature = "decode")]
@@ -619,8 +633,9 @@ impl<'a> Graph<'a> {
     }
 
     /// Whether what can be dragged in the names column is drawn there: each row's handle, a grip of
-    /// `shaping`, a decoder's place among its siblings. On by default; a host taking a picture of the
-    /// graph turns it off for that frame, and each still takes the pointer.
+    /// `shaping`, a decoder's place among its siblings; and the buttons beside `overview`'s strip. On by
+    /// default; a host taking a picture of the graph turns it off for that frame, and each still takes
+    /// the pointer.
     pub fn grips(mut self, on: bool) -> Self {
         self.grips = on;
         self
@@ -905,10 +920,10 @@ pub enum ShapeChange {
         channel: usize,
         before: Option<usize>,
     },
-    /// Group `group`'s alignment in the host's `ShapeState`.
+    /// Group `group`'s alignment in the host's `ShapeState`, or where it is held, how it's stretched.
     Aligned { group: usize },
     /// What every channel keeps: the stretch from A to B, or what it kept before that
-    /// (`Graph::cursor_tools`).
+    /// (`Graph::cursor_tools`), or by an end of all that is kept (`Graph::taking`).
     TrimmedAll,
 }
 
@@ -938,6 +953,10 @@ pub struct Shown {
     /// What the capture is drawn on: the lane of notes, the rows and the time axis, right of the
     /// names and under the cursors' strip, as far as the host shows them.
     pub ground: Rect,
+    /// Where a host can draw beside the strip, with `Graph::overview`.
+    pub corner: Option<Corner>,
+    /// Where a host stands what it has at the rows, with `Graph::taking`.
+    pub rooms: Option<Rooms>,
     /// The columns the lanes were drawn in, from the answer held; none before one has come. A
     /// track bins its density in them, so a bin lies under the column it counts.
     pub grid: Option<Grid>,
@@ -947,15 +966,18 @@ pub struct Shown {
     /// The span between two distinct cursors once both placements are resolved. While the reader
     /// drags one, it stays as the drag found it.
     pub cursor_span: Option<Range<i64>>,
-    /// Where each trace row's value scale lay, in the traces' order, an overlaid row's in its
-    /// first trace's place: the wheel over one zooms its values, so a host that scrolls with the
-    /// wheel over the names column leaves these out. None with `value_gestures` off, when the
-    /// wheel over a scale is the host's.
+    /// Where each trace row's value scale lay as far as it showed, in the traces' order, an
+    /// overlaid row's in its first trace's place: the wheel over one zooms its values, so a host
+    /// that scrolls with the wheel over the names column leaves these out. None with
+    /// `value_gestures` off, when the wheel over a scale is the host's.
     pub scales: Vec<Rect>,
-    /// Where the rows lie down the graph, in points and from the top, each with its channel: none for
-    /// one of a decode's, and for an overlaid row its first trace's. A host that shows less than
-    /// all of the graph can say how many it leaves out, and bring one into sight.
-    pub rows: Vec<(Option<usize>, egui::Rangef)>,
+    /// The rows from the top, each with its channel: none for one of a decode's, and for an overlaid
+    /// row its first trace's. A host that shows less than all of the graph can say how many it
+    /// leaves out, and bring one into sight.
+    pub rows: Vec<(Option<usize>, RowAt)>,
+    /// Where the rows that scroll come into sight, in the points of `rows`: under what stays in sight
+    /// over them, the rows kept at the top among it.
+    pub rows_from: f32,
     /// The persistence view drawn in place of the rows, where one was.
     pub persistence: Option<Folded>,
     /// The note clicked in the lane of notes in that frame, which the graph shows.
@@ -980,12 +1002,12 @@ pub struct Shown {
     /// both moves a row's channel and its row says it reordered it.
     pub shape_change: Option<ShapeChange>,
     /// The trim Escape takes back, on the plot or pressed by the host (`Graph::press`): the last a
-    /// bar made (`ShapeChange::Trimmed`), or that of every channel to the stretch from A to B
-    /// (`ShapeChange::TrimmedAll`), until a channel moves or a cursor does.
+    /// bar made (`ShapeChange::Trimmed`), or that of every channel to the stretch from A to B or by an
+    /// end of all that is kept (`ShapeChange::TrimmedAll`), until a channel moves or a cursor does.
     pub last_trim: Option<ShapeChange>,
-    /// Where each channel's row lies down the graph, as `rows` has them, in their order: a trace of
-    /// an overlaid row has that one, and a wire folded away under a decoder the decoder's first.
-    pub(crate) channels: Vec<(usize, egui::Rangef)>,
+    /// Each channel's row, as `rows` has them, in their order: a trace of an overlaid row has that
+    /// one, and a wire folded away under a decoder the decoder's first.
+    pub(crate) channels: Vec<(usize, RowAt)>,
     /// Cursors A and B as drawn.
     pub(crate) marks: [Option<i64>; 2],
     /// Where they are once their edge searches are done (`Cursors::resolved_ticks`), the channels
@@ -995,12 +1017,7 @@ pub struct Shown {
         expect(dead_code, reason = "a shelf reads them")
     )]
     pub(crate) cursors: ([Option<i64>; 2], [Option<usize>; 2], bool),
-    /// Where the rows a decode listed lie.
-    #[cfg_attr(
-        not(feature = "decode"),
-        expect(dead_code, reason = "a decode draws its rows there")
-    )]
-    pub(crate) held: Option<HeldRows>,
+    pub(crate) column: InColumn,
     /// The pointer is on a cursor it could take hold of, or drags one.
     #[cfg_attr(
         not(feature = "decode"),
@@ -1024,12 +1041,46 @@ pub struct Shown {
     pub(crate) laid: Vec<(String, usize)>,
 }
 
+/// Where a row lies down the graph, in points, and whether it is kept in sight at the top while the
+/// others scroll (`Graph::kept`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct RowAt {
+    pub at: egui::Rangef,
+    pub kept: bool,
+}
+
+impl RowAt {
+    pub(crate) fn of(layout: &Layout, r: Row) -> Self {
+        Self {
+            at: layout.row(r).y_range(),
+            kept: layout.keeps(r),
+        }
+    }
+}
+
 impl Shown {
-    /// Where the row that shows `channel` lies down the graph, as `rows` has them: its own, the one
-    /// it shares, or the first of the decoder it is folded away under.
-    pub fn row_of(&self, channel: usize) -> Option<egui::Rangef> {
+    /// The row that shows `channel`: its own, the one it shares, or the first of the decoder it is
+    /// folded away under.
+    pub fn row_of(&self, channel: usize) -> Option<RowAt> {
         let row = self.channels.iter().find(|(c, _)| *c == channel);
         row.map(|(_, at)| *at)
+    }
+
+    /// Where the rows that move with `channel`'s stand among the others, for a host's own ways to move
+    /// them (`Place::ways`). None in a graph without `Graph::names_column`.
+    pub fn place_of(&self, channel: usize) -> Option<&Place> {
+        let mut places = self.column.places.iter();
+        places.find(|place| place.channels.contains(&channel))
+    }
+
+    /// The channel whose row shows at `y`.
+    #[cfg(feature = "decode")]
+    pub(crate) fn channel_at(&self, y: f32) -> Option<usize> {
+        let shows = |row: &RowAt| row.kept || y >= self.rows_from;
+        let mut rows = self.channels.iter();
+        let row = rows.find(|(_, row)| row.at.contains(y) && shows(row));
+        row.map(|(channel, _)| *channel)
     }
 
     /// Forgets what a gesture did in the frame it was of.
@@ -1061,11 +1112,14 @@ impl Shown {
             traces: Vec::new(),
             picture: Rect::NOTHING,
             ground: Rect::NOTHING,
+            corner: None,
+            rooms: None,
             grid: None,
             reading: None,
             cursor_span: None,
             scales: Vec::new(),
             rows: Vec::new(),
+            rows_from: 0.0,
             clicked_note: None,
             escaped: false,
             tool: None,
@@ -1078,7 +1132,7 @@ impl Shown {
             channels: Vec::new(),
             marks: [None, None],
             cursors: ([None; 2], [None; 2], false),
-            held: None,
+            column: InColumn::default(),
             on_cursor: false,
             entered: None,
             persistence: None,
@@ -1103,6 +1157,7 @@ impl Shown {
                 overlaid: Vec::new(),
                 heads: Vec::new(),
                 column: None,
+                stays: None,
             },
             #[cfg(test)]
             placed: None,
@@ -1263,6 +1318,8 @@ struct Memory {
     shape_drag: Option<shaping::ShapeDrag>,
     /// The trim a bar made last, which Escape takes back, until a channel moves or a mark changes.
     last_trim: Option<shaping::LastTrim>,
+    /// The ends of all that is kept, at the strip's (`Graph::taking`).
+    ends: ends::Ends,
     /// The last frame showed a persistence table: a frame without one drops its fold.
     folding: bool,
     /// What `names_column` keeps, and `overview`.
@@ -1523,11 +1580,11 @@ impl<'a> Graph<'a> {
         let plan = self.plan((label_row, figure_row), facts, notes, &keys);
         let gutter = self.gutter_width(ui, facts, &plan);
         // With `shaping`, room for the bars past the plot's end.
-        let bar = self.shape.as_ref().map_or(0.0, |_| shaping::BAR);
+        let bar = self.bars_room();
         let height = self.height_of(ui, &plan);
         let width = ui.available_width().max(gutter + 40.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        let banded = HEAD * plan.heads.len() as f32;
+        let banded = self.band() * plan.heads.len() as f32;
         let down = self.down(rect, ui.clip_rect(), &plan, banded);
         let plot = Rect::from_x_y_ranges(rect.left() + gutter..=rect.right() - bar, down.plot);
         let across = |top: f32, height: f32| {
@@ -1569,8 +1626,10 @@ impl<'a> Graph<'a> {
             figure_row,
             notes: (plan.band > 0.0).then(|| across(down.notes + over, plan.band)),
             column: None,
+            stays: None,
         };
         layout.column = self.columned(&layout, facts);
+        self.stay(&mut layout, down.from, ui.clip_rect().height());
         (layout, plan.heights)
     }
 
@@ -1590,12 +1649,17 @@ impl<'a> Graph<'a> {
             under: vec![Rect::NOTHING; self.lanes.len()],
             heads: Vec::new(),
         };
-        for (place, (&r, &h)) in plan.order.iter().zip(heights).enumerate() {
-            if let Some(&(_, group)) = plan.heads.iter().find(|&&(p, _)| p == place) {
-                let rect = across(top, HEAD).with_min_x(left);
+        let band = self.band();
+        let mut heads = plan.heads.iter().peekable();
+        let mut head = |rows: &mut RowRects, top: &mut f32, row: usize| {
+            while let Some(&(place, group)) = heads.next_if(|h| h.0 <= row) {
+                let rect = across(*top, band).with_min_x(left);
                 rows.heads.push(Head { group, place, rect });
-                top += HEAD;
+                *top += band;
             }
+        };
+        for (place, (&r, &h)) in plan.order.iter().zip(heights).enumerate() {
+            head(&mut rows, &mut top, place);
             let row = across(top, h);
             match r {
                 Row::Trace(i) => match plan.overlaid.iter().find(|o| o.traces[0].0 == i) {
@@ -1608,6 +1672,7 @@ impl<'a> Graph<'a> {
             }
             top += h;
         }
+        head(&mut rows, &mut top, plan.order.len());
         rows
     }
 
@@ -1805,9 +1870,13 @@ impl<'a> Graph<'a> {
                     Row::Lane(k) => {
                         let c = self.lanes[k];
                         let row = Sized::new(false, set(c), least);
-                        match keys.iter().find(|(k, _)| *k == c) {
-                            Some((_, n)) => row.keyed((1 + n) as f32 * label_row + 6.0),
-                            None => row,
+                        let lines = keys.iter().find(|(k, _)| *k == c).map(|k| k.1 as f32);
+                        match (self.taking, lines) {
+                            (None, None) => row,
+                            (None, Some(n)) => row.keyed((1.0 + n) * label_row + 6.0),
+                            (Some(_), n) => {
+                                row.keyed(taking::TAKEN_LANE + n.unwrap_or(0.0) * label_row)
+                            }
                         }
                     }
                     Row::Held(k) => {
@@ -1826,7 +1895,7 @@ impl<'a> Graph<'a> {
         };
         let heads = self.headed(&order, &traces);
         let (over, strip) = (self.over(), self.strip());
-        let around = over + strip + band + HEAD * heads.len() as f32 + AXIS_HEIGHT + key;
+        let around = over + strip + band + self.band() * heads.len() as f32 + AXIS_HEIGHT + key;
         let least = around + rows::least(&sized, self.fixed());
         let grows = self.lanes_fill.map(|height| height - around);
         if let Some(room) = grows {
@@ -1876,6 +1945,7 @@ impl<'a> Graph<'a> {
             }
             above = g;
         }
+        self.with_empty(&mut heads, shape.groups().len(), order.len());
         heads
     }
 
@@ -2089,9 +2159,7 @@ impl<'a> Graph<'a> {
 
     /// The channels of the row `p` is beside.
     fn channels_at(&self, layout: &Layout, p: Pos2) -> Option<Vec<usize>> {
-        let row = (layout.order.iter())
-            .find(|&&r| layout.on_rows(p) && layout.row(r).y_range().contains(p.y))?;
-        Some(match *row {
+        Some(match layout.row_at(p.y)? {
             Row::Held(_) => return None,
             Row::Lane(k) | Row::Under(k) => vec![self.lanes[k]],
             Row::Trace(i) => {
@@ -2466,9 +2534,7 @@ impl<'a> Graph<'a> {
         let shown = memory.shown.take();
         let scales_of = |this: &Self, row| this.scales_of(row, traces, view, frame, shown.as_ref());
         let (pointer, origin) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.press_origin()));
-        let row_at = |y: f32| {
-            (traces.iter().position(|t| t.rect.y_range().contains(y))).map(|i| frame.layout.lead(i))
-        };
+        let row_at = |y: f32| frame.layout.trace_at(y);
         let plot_drag = response.dragged_by(PointerButton::Primary)
             && matches!(memory.drag, Some(Drag::Pan { .. }));
         if response.drag_started()
@@ -2500,7 +2566,7 @@ impl<'a> Graph<'a> {
                 });
             }
             if let Some(p) = ui.input(|i| i.pointer.hover_pos())
-                && ui.rect_contains_pointer(scale.rect)
+                && ui.rect_contains_pointer(scale.interact_rect)
             {
                 let factor = self.scale_zoom(ui, memory.armed);
                 if factor != 1.0 {
@@ -2683,7 +2749,8 @@ impl<'a> Graph<'a> {
                     Row::Under(k) => (2, k),
                     Row::Held(_) => return None,
                 };
-                let reach = match layout.plot.y_range().expand(0.5).contains(edge) {
+                let seen = layout.seen_of(r).y_range();
+                let reach = match seen.expand(0.5).contains(edge) {
                     true => 4.0,
                     false => -1.0,
                 };
@@ -2858,31 +2925,35 @@ impl<'a> Graph<'a> {
         shown
     }
 
-    /// With `shaping`, each channel's move since the answer `held` was read. Where the shape's
-    /// moves differ from those the viewer was last given and no grip or bar holds them, it gives
-    /// them first, and drops the pulse measured and the one waiting on its measurement: both were
-    /// read at the moves before.
+    /// With `shaping`, how each channel has moved since the answer `held` was read. Where the shape's
+    /// moves differ from those the viewer was last given and nothing holds them, it gives them first,
+    /// and drops the pulse measured and the one waiting on its measurement: both were read at the
+    /// moves before.
     fn shape_moves(&self, facts: &Facts, held: Option<&Held>, memory: &mut Memory) -> Shifts {
-        let Some(live) = self.give_moves(facts, memory) else {
+        self.give_moves(facts, memory);
+        let (Some(shape), Some(held)) = (self.shape.as_deref(), held) else {
             return Shifts::default();
         };
-        held.map_or_else(Shifts::default, |h| Shifts::of_moves(&live, &h.moves))
+        Shifts::since(shape, facts.channels.len(), &held.moves)
     }
 
-    /// The shape's moves, given to the viewer where they differ from those it reads with and no
-    /// drag holds them; None without `shaping`.
-    fn give_moves(&self, facts: &Facts, memory: &mut Memory) -> Option<Vec<(usize, i64)>> {
-        let shape = self.shape.as_deref()?;
+    /// The shape's moves, given to the viewer where they differ from those it reads with and nothing
+    /// holds them: neither a drag, nor a clock that the recording shown hasn't yet, by which they'd
+    /// leave out what the window shows.
+    fn give_moves(&self, facts: &Facts, memory: &mut Memory) {
+        let Some(shape) = self.shape.as_deref() else {
+            return;
+        };
+        if memory.holding || !shape.is_read() {
+            return;
+        }
+        self.viewer.trims(shape.trims());
         let mut live = shape.moves();
         live.retain(|&(c, _)| c < facts.channels.len());
-        if !memory.holding {
-            self.viewer.trims(shape.trims());
-        }
-        if !memory.holding && self.viewer.asked().as_deref() != Some(&live[..]) {
-            self.viewer.shape(live.clone());
+        if self.viewer.asked().as_deref() != Some(&live[..]) {
+            self.viewer.shape(live);
             (memory.rest, memory.measured) = (None, None);
         }
-        Some(live)
     }
 
     /// Row `r`'s name: its channel's as shown, or its overlaid row's label (`row_label`).
@@ -3181,7 +3252,7 @@ impl Widget for Graph<'_> {
             self.state.window.resolve(extent.as_ref(), self.now),
             layout.plot,
         );
-        let on_scale = self.values && scales.iter().any(|(_, s)| ui.rect_contains_pointer(s.rect));
+        let on_scale = (self.scales_at(&scales).iter()).any(|&s| ui.rect_contains_pointer(s));
         self.gestures(ui, &frame, &view, &target, on_scale, &mut memory);
         if self.values {
             self.scale_gestures(ui, &frame, &scales, &traces, &view, &mut memory);
@@ -3210,7 +3281,7 @@ impl Widget for Graph<'_> {
             .filter(|_| layout.notes.is_some() && !shifts.is_empty())
             .map_or_else(Vec::new, |h| {
                 notes::moved(&h.answer.markers.window, |a| {
-                    shifts.of_named(&a.channels, &facts)
+                    (shifts.of_named(&a.channels, &facts).on(a.start)).saturating_sub(a.start)
                 })
             });
         let lane = (&names[..], lane_width, &moved_notes[..]);
@@ -3244,10 +3315,8 @@ impl Widget for Graph<'_> {
             .and_then(|(l, p)| l.at(p));
         let paints = held.as_ref().map_or(&[][..], |h| &h.answer.markers.paints);
         let roles = self.roles(&facts);
-        let fades = self
-            .shape
-            .as_deref()
-            .map_or_else(Vec::new, ShapeState::kept);
+        let fades = (self.shape.as_deref()).map_or_else(Vec::new, ShapeState::kept);
+        let pale = self.left_out();
         let painted = memory.column.painted.clone();
         let stretch = apart(ticks);
         #[cfg(feature = "decode")]
@@ -3271,6 +3340,7 @@ impl Widget for Graph<'_> {
             pixels_per_point: ui.pixels_per_point(),
             live: live.filter(|_| layout.overview.is_none()),
             read: None,
+            part: Part::Whole,
             notes: notes.as_ref().map(|laid| notes::Drawing {
                 laid,
                 lit,
@@ -3280,6 +3350,7 @@ impl Widget for Graph<'_> {
             overlays: self.overlays_in(&facts),
             shifts: &shifts,
             fades: &fades,
+            pale: &pale,
             names: self.names,
             painted: &painted,
             item: (self.column.as_ref()).and_then(|c| c.at.as_ref()?.span.as_ref()),
@@ -3298,24 +3369,18 @@ impl Widget for Graph<'_> {
         let notes_of = layout.notes.map(|_| (&names[..], lane_width));
         self.ask_for(ui, &frame, notes_of, &view.window, asking);
         // The reading laid out before the frame, which washes the row it reads where it is short.
-        let laid = probed.as_ref().map(|probed| {
-            let word = Flag::of(self.flags, probed.reading.channel).and_then(|f| f.word);
-            probe::LaidOut::of(ui, probed, word, self.palette)
-        });
+        let laid = (probed.as_ref()).map(|r| probe::LaidOut::of(ui, r, self.flags, self.palette));
         drawn.read = (probed.as_ref().zip(laid.as_ref())).map(|(r, laid)| r.on_row(!laid.tall));
-        let held_rows = self.paint_rows(ui, rows, &drawn, hover, &grips);
+        let mut named = self.paint_rows(ui, rows, &mut drawn, hover, &grips);
         #[cfg(feature = "decode")]
         let pulse = lengths.and_then(|l| {
             clipped(ui, rows, |ui| {
                 self::lengths::show(ui, id, l, self.viewer, &drawn)
             })
         });
-        let kept = &mut memory.overview;
-        self.paint_overview(ui, id, &frame, lies.as_ref(), (&view, ticks), kept);
+        self.paint_overview(ui, id, &frame, lies.as_ref(), (&view, ticks), &mut memory);
         self.paint_cursors(ui, &frame, &view, on_cursor, &beside);
-        if self.grips {
-            self.paint_handles(ui, &layout, &handles);
-        }
+        self.paint_handles(ui, &layout, &handles);
         clipped(ui, rows, |ui| self.paint_controls(ui, &layout, &controls));
         if let Some(rect) = live {
             self.paint_live(ui, id.with("live"), rect);
@@ -3342,12 +3407,14 @@ impl Widget for Graph<'_> {
         }
         self.paint_hint(ui, &layout, &mut memory, time);
         // Over all else, as a field is.
+        let trimmed = self.paint_ends(ui, id, &frame, lies.as_ref(), &mut memory);
         let typed = self.type_time(ui, id, &frame, &view, &mut memory);
         memory.shown = Some(Shown {
             reading: probed.map(|x| x.reading),
             cursor_span: self.cursors.as_ref().and_then(|c| c.span()),
             scales: self.scales_at(&scales),
             rows: self.rows_at(&layout),
+            rows_from: layout.stays.map_or(layout.plot.top(), |s| s.foot),
             clicked_note,
             escaped: escaped || beside.escaped,
             tool: beside.tool,
@@ -3355,8 +3422,8 @@ impl Widget for Graph<'_> {
             menu_row,
             rows_moved,
             goes,
-            shape_change: shape_change.or(beside.trimmed),
-            held: held_rows,
+            shape_change: shape_change.or(beside.trimmed).or(trimmed),
+            column: self.in_column(&layout, &mut named),
             last_trim: memory.last_trim.as_ref().map(shaping::LastTrim::change),
             channels: self.channel_rows(&layout),
             marks: ticks,
@@ -3370,6 +3437,8 @@ impl Widget for Graph<'_> {
             ),
             traces: traces.iter().map(|r| (r.channel, r.y)).collect(),
             ground: layout.ground(),
+            corner: Corner::of(&layout, self.bar_clear()),
+            rooms: self.rooms(id, &layout, &named),
             picture: self.picture(&layout, notes.as_ref()),
             grid: held.as_ref().map(|h| h.answer.grid),
             window: view.window.clone(),
@@ -3461,6 +3530,9 @@ impl Graph<'_> {
 
     /// The bar on each row's handle, and a rule across the graph where it is lit.
     fn paint_handles(&self, ui: &Ui, layout: &Layout, handles: &[(Rect, bool)]) {
+        if !self.grips {
+            return;
+        }
         let painter = ui
             .painter()
             .with_clip_rect(layout.rect.intersect(ui.clip_rect()));
@@ -3478,27 +3550,27 @@ impl Graph<'_> {
     /// The value scales for a host that scrolls with the wheel.
     fn scales_at(&self, scales: &[(usize, Response)]) -> Vec<Rect> {
         let zoomed = scales.iter().filter(|_| self.values);
-        zoomed.map(|(_, s)| s.rect).collect()
+        zoomed.map(|(_, s)| s.interact_rect).collect()
     }
 
     /// Its rows for a host, from the top.
-    fn rows_at(&self, layout: &Layout) -> Vec<(Option<usize>, egui::Rangef)> {
+    fn rows_at(&self, layout: &Layout) -> Vec<(Option<usize>, RowAt)> {
         let channel = |r| match r {
             Row::Trace(i) => self.trace_channels().nth(i),
             Row::Lane(k) => Some(self.lanes[k]),
             Row::Held(_) | Row::Under(_) => None,
         };
         (layout.order.iter())
-            .map(|&r| (channel(r), layout.row(r).y_range()))
+            .map(|&r| (channel(r), RowAt::of(layout, r)))
             .collect()
     }
 
-    /// Every channel shown and where its row lies, in the rows' order (`Shown::row_of`).
-    fn channel_rows(&self, layout: &Layout) -> Vec<(usize, egui::Rangef)> {
+    /// Every channel shown and its row, in the rows' order (`Shown::row_of`).
+    fn channel_rows(&self, layout: &Layout) -> Vec<(usize, RowAt)> {
         let mut channels = Vec::with_capacity(layout.order.len());
         let mut block = None;
         for &r in &layout.order {
-            let at = layout.row(r).y_range();
+            let at = RowAt::of(layout, r);
             match r {
                 Row::Lane(k) => channels.push((self.lanes[k], at)),
                 Row::Trace(i) => {
@@ -3554,7 +3626,7 @@ impl Graph<'_> {
     /// Each trace row's value scale's response, with the trace that stands for its row: beside it
     /// in the gutter, a Tab stop of its own, while it takes its gestures. An overlaid row's is its
     /// first trace's.
-    fn scale_widgets(&self, ui: &Ui, id: egui::Id, layout: &Layout) -> Vec<(usize, Response)> {
+    fn scale_widgets(&self, ui: &mut Ui, id: egui::Id, layout: &Layout) -> Vec<(usize, Response)> {
         (layout.traces.iter().zip(self.trace_channels()).enumerate())
             .filter(|&(i, _)| !layout.later(i))
             .map(|(i, (rect, channel))| {
@@ -3564,7 +3636,9 @@ impl Graph<'_> {
                     pos2(left, rect.top()),
                     pos2(layout.gutter.right(), rect.bottom()),
                 );
-                (i, self.scale_widget(ui, gutter, scale_id(id, channel)))
+                let seen = layout.seen_of(Row::Trace(i)).intersect(ui.clip_rect());
+                let id = scale_id(id, channel);
+                (i, clipped(ui, seen, |ui| self.scale_widget(ui, gutter, id)))
             })
             .collect()
     }
@@ -3704,8 +3778,8 @@ impl Graph<'_> {
                 .and_then(Response::interact_pointer_pos)
             && on_plot(p, frame)
         {
-            let lane = (layout.lanes.iter().position(|r| r.contains(p)))
-                .map(|i| self.lanes[i])
+            let lane = (layout.lane_at(p.y))
+                .map(|k| self.lanes[k])
                 .filter(|c| rows.contains(c));
             cursors.place(p.x, view, lane, self.viewer);
         }
@@ -4024,6 +4098,15 @@ impl Graph<'_> {
         let following = matches!(self.state.window, Window::Follow { .. });
         let response = ui.interact(rect, id.with("live"), Sense::click());
         response.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, following, LIVE));
+        // Its strip says how the recording stands in paint alone.
+        if let Some((says, _)) = self.overview.as_ref().and_then(|o| o.says) {
+            ui.ctx()
+                .accesskit_node_builder(response.id, |node| node.set_description(says));
+        }
+        let response = match following {
+            true => response,
+            false => response.on_hover_text("End follows it again"),
+        };
         if response.clicked() {
             let w = &view.window;
             self.state.window = match following {
