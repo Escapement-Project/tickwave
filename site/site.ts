@@ -312,7 +312,8 @@ function openPage(): void {
       () => {
         if (link && !local) void remember(src, annotations, calledAt(src, name), info);
         // Not under a press, whose own focus stays, nor from what the corner has dropped down, which
-        // shuts as the focus leaves it.
+        // shuts as the focus leaves it. A finger has no keys to give it.
+        if (matchMedia("(pointer: coarse)").matches && document.activeElement === document.body) return;
         if (token !== opened || corner.open || document.documentElement.matches(":active")) return;
         if (next === view || !document.activeElement || document.activeElement === document.body) next.focus({ preventScroll: true });
       },

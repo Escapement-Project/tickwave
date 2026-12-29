@@ -19,6 +19,8 @@ export interface ScaleRow {
   traces(): { readonly ranges: ValueRange[]; readonly limits: ScaleLimits[] } | null;
   /** The box's top on the page. */
   boxTop(): number;
+  /** What a press does where that is all it takes, and a drag that begins there is the plot's; else null. */
+  tapped?(): (() => void) | null;
   /** Whether the wheel zooms without Ctrl or Cmd: a press in the plot came first. */
   wheelZooms(): boolean;
   /** Whether the scale takes no gesture or key: the values follow the data. */
@@ -35,6 +37,16 @@ export interface ScaleRow {
   press?(): void;
 }
 
+/** Two fingers one over the other at `ys` on a row's values, `ranges`: how each trace's stand once the two
+ * have gone elsewhere, zoomed about the value that was between them, which goes where their middle
+ * goes. The row's `top` and `height` and the fingers are in one box's pixels. */
+export function valuePinch({ top, height }: { readonly top: number; readonly height: number }, inset: number, ys: readonly [number, number], ranges: readonly ValueRange[]): (to: readonly [number, number], limits: readonly ScaleLimits[]) => ValueRange[] {
+  /** 0 at the values' foot, 1 at their top. */
+  const between = ([a, b]: readonly [number, number]) => (top + height - inset - (a + b) / 2) / (height - 2 * inset);
+  const apart = ([a, b]: readonly [number, number]) => Math.abs(a - b) || 1;
+  return (to, limits) => moveEach(zoomEach(ranges, limits, between(ys), apart(ys) / apart(to)), limits, between(ys) - between(to));
+}
+
 /**
  * The scale over `row`'s labels. Ctrl or Cmd with the wheel zooms its values about the pointer, a
  * drag moves them, two fingers zoom them, and a double click fits them. Up and down move them,
@@ -48,10 +60,18 @@ export function valueScale(row: ScaleRow): HTMLElement {
   const placeAt = (r: { top: number; height: number }, y: number) => (r.top + r.height - row.inset - y) / (r.height - 2 * row.inset);
   const pointers = new Map<number, number>();
   let drag: { y: number; ranges: ValueRange[] } | null = null;
-  let pinch: { distance: number; place: number; ranges: ValueRange[] } | null = null;
+  let pinch: ReturnType<typeof valuePinch> | null = null;
   let moved = false;
+  const inBox = (): [number, number] => {
+    const [a, b] = pointers.values();
+    return [a - row.boxTop(), b - row.boxTop()];
+  };
   // The plot's own handlers pan, select and place cursors: none of that from the scale.
+  s.addEventListener("click", () => {
+    if (!row.frozen()) row.tapped?.()?.();
+  });
   s.addEventListener("pointerdown", (e) => {
+    if (row.tapped?.()) return;
     e.stopPropagation();
     const r = row.place();
     const t = row.traces();
@@ -60,8 +80,7 @@ export function valueScale(row: ScaleRow): HTMLElement {
     pointers.set(e.pointerId, e.clientY);
     row.pressed();
     if (pointers.size === 2) {
-      const [a, b] = [...pointers.values()];
-      pinch = { distance: Math.abs(a - b) || 1, place: placeAt(r, (a + b) / 2 - row.boxTop()), ranges: t.ranges };
+      pinch = valuePinch(r, row.inset, inBox(), t.ranges);
       drag = null;
     } else if (pointers.size === 1) {
       drag = { y: e.clientY, ranges: t.ranges };
@@ -77,12 +96,7 @@ export function valueScale(row: ScaleRow): HTMLElement {
     const t = row.traces();
     if (!r || !t) return;
     if (pinch && pointers.size === 2) {
-      // Each trace zooms about the value that was under the fingers' middle, which follows the
-      // middle as it moves.
-      const [a, b] = [...pointers.values()];
-      const now = placeAt(r, (a + b) / 2 - row.boxTop());
-      const zoomed = zoomEach(pinch.ranges, t.limits, pinch.place, pinch.distance / (Math.abs(a - b) || 1));
-      row.set(moveEach(zoomed, t.limits, pinch.place - now), "gesture");
+      row.set(pinch(inBox(), t.limits), "gesture");
       moved = true;
     } else if (drag) {
       row.set(moveEach(drag.ranges, t.limits, (e.clientY - drag.y) / (r.height - 2 * row.inset)), "gesture");

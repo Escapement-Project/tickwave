@@ -76,6 +76,10 @@ export class ItemMenu {
     this.#menu = new ContextMenu("Item", () => host.boundary());
   }
 
+  set onShut(told: () => void) {
+    this.#menu.onShut = told;
+  }
+
   get list(): HTMLElement {
     return this.#menu.list;
   }

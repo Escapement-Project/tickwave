@@ -38,8 +38,21 @@ works](#settings). Under the name, Note
 [writes a note](#editing-annotations), and Send it, the arrow out of a box beside it, [sends the
 recording](#sending-a-recording-to-somebody).
 
-A recording takes the whole window. If its rows don't fit, they scroll. In a window under 900 pixels
-wide, as on a phone, the page scrolls instead, and the time axis goes with it.
+A recording takes the whole window. If its rows don't fit, they scroll, and everything else stays
+where it is.
+
+### On a phone
+
+There's no room beside the rows on a phone, so each name stands over its row, with what the row reads
+and an analog row's scale at the end of the same line.
+
+A list or a card opens as a sheet over the lower half, one at a time. If you came to a card from a
+list, the arrow before its title takes you back there. Drag the sheet by the bar at its top: up, and
+it takes the whole window, down, and it's gone. The rows are where you left them. With the phone on
+its side, the sheet stands beside the rows instead.
+
+A finger moves the rows, two zoom, and one that rests on the rows [reads them](#reading-a-channel).
+Leave it there without moving it, and you get the menu that a right click opens.
 
 ### In an article
 
@@ -75,9 +88,10 @@ and the one after it forward again.
 
 To scroll the rows on the Open page, turn the wheel over a digital channel's name. If you'd rather
 have it scroll them wherever the pointer is, say so in the [settings](#settings), and hold Ctrl (Cmd on
-a Mac) to zoom. On a touch screen, a finger moving up or down scrolls the page.
+a Mac) to zoom. On a touch screen, move a finger up or down.
 
-To put a row somewhere else, drag it by the dots before its name.
+To put a row somewhere else, drag it by the dots before its name. On a touch screen, press the name and
+choose Move up or Move down.
 
 A row's name opens what you can do with it. Keep it at the top holds it there while the others scroll,
 so you can keep a chip select or a clock in sight. Hide it takes a channel or a decoder out of the way.
@@ -94,8 +108,9 @@ several channels hidden, there's an entry that brings back all of them.
 
 ## Reading a channel
 
-Point at a row to read it. On a touch screen, tap it, and press Measure beside the cursor's flag for
-the same figures. Here the pointer is on a pulse of SWCLK:
+Point at a row to read it. On a touch screen, rest a finger on it for a moment, and once the figures
+come, move it to wherever you want to read. They stand by the rows' names, where your finger doesn't
+cover them. Here the pointer is on a pulse of SWCLK:
 
 ![12 µs of identify-swd.tickwave with the pointer on a high pulse of SWCLK: two spans mark the pulse's width and its period, and the label under the rows reads "high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz"](img/viewer/pulse-day.webp)
 
@@ -704,17 +719,18 @@ edge.
 ### Row heights
 
 Drag a row's lower edge, at the names, to make it taller or shorter. Double-click the edge for its
-usual height. The rows share the height there is until you do, a digital row up to 84 pixels.
+usual height. On a touch screen, press the row's name and choose Taller or Shorter. The rows share the height there is until you do, a digital row up to 84 pixels.
 
 ### An analog channel's scale
 
 You can zoom and move an analog row's values by the scale at its left:
 
 - **Zoom the values.** Turn the wheel over the scale. In an article, hold Ctrl (Cmd on a Mac) as
-  well. On a touch screen, pinch the scale.
+  well. On a touch screen, put two fingers on the row, one above the other, and spread them.
 - **Move them.** Drag the scale up or down. Once you've zoomed in, dragging the trace moves them
-  too. On a touch screen, only the scale does.
-- **Fit them.** Double-click the scale to fit it to what's in view.
+  too. On a touch screen, move two fingers up or down the row.
+- **Fit them.** Double-click the scale to fit it to what's in view. On a phone, tap the figures at the
+  end of the name's line, and tap them again to go back.
 
 You can have them always fitted to what's in view, in the [settings](#settings), and so can a page that
 shows a recording. Then you can't move them.
@@ -724,7 +740,8 @@ shows a recording. Then you can't move them.
 Several analog channels can share a row, as on an oscilloscope. On the Open page, take a row by the
 grip before its name and let it go over the middle of another. Channels in the same unit share a
 scale, and others keep their own. Press × after a name to give that channel its row back. A right
-click on a row does both too, and so does the sheet that its name opens.
+click on a row does both too, and so does the sheet that its name opens. On a touch screen, that sheet is
+the way to do it.
 
 Here three supply rails share a scale, and a load's current and power share a row, each with a scale
 of its own:

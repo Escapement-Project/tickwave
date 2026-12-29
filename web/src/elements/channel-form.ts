@@ -20,6 +20,8 @@ export interface ChannelRow {
   /** Its row of how long each pulse lasts; null for one that can have none. */
   readonly lengths: { readonly on: boolean; show(on: boolean): void } | null;
   readonly place: RowPlace | null;
+  /** What makes it taller or shorter, null at its end; null for one whose edge the pointer drags. */
+  readonly size: { readonly taller: (() => void) | null; readonly shorter: (() => void) | null } | null;
   /** What it can share a row with, and what can be taken out of its. */
   readonly shares: readonly Shares[];
   /** What lays every rise of it over the others; null for a row of values. */
@@ -133,6 +135,10 @@ export class ChannelForm {
         row.fit(!row.zoomed);
         again();
       } }],
+      row.size === null ? [] : (["taller", "shorter"] as const).map((way) => ({ id: `row-${way}`, icon: way, label: way === "taller" ? "Taller" : "Shorter", disabled: row.size![way] === null, run: () => {
+        row.size![way]!();
+        again();
+      } })),
       row.shares.map(({ icon, label, run }, i) => ({ id: `row-share-${i}`, icon, label, run: () => {
         this.#sheet.shut(true);
         run();

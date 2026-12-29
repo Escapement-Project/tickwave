@@ -49,7 +49,7 @@ export const ACTS_CSS = `
 .card .named.is-expected .heading { display: block; overflow: clip; max-height: 40px; }
 .card .expects { float: right; margin-left: 8px; }
 .card .stepper { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; align-self: stretch; max-width: 216px; }
-.card .stepper button { display: inline-flex; align-items: center; gap: 3px; height: 28px; min-height: 0; padding: 0 6px; }
+.card .stepper button { display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 28px; min-height: 0; padding: 0 6px; }
 .card .stepper button:disabled { opacity: .35; cursor: default; }
 .card .stepper kbd { font: 500 11px/16px var(--font-figures, monospace); min-width: 14px; text-align: center; border: 1px solid var(--hair, GrayText); border-radius: 3px; color: var(--ink-2, GrayText); }
 .card .stepper .place { text-align: center; white-space: nowrap; font-size: 12px; font-family: var(--font-figures, monospace); font-variant-numeric: tabular-nums; }
@@ -67,10 +67,11 @@ export const ACTS_CSS = `
 .card:has(> .to-list:not([hidden])) > .who { padding-left: 40px; }
 .card.narrowed .stepper { flex: 0 0 200px; }
 .narrow .card .stepper { order: -2; margin: 2px 52px 6px 8px; min-height: 40px; }
-.narrow .card .stepper kbd { display: none; }
+/* Beside the way back to a list there is less room for it. */
+:is(.narrow .card, .card:has(> .to-list:not([hidden]))) .stepper kbd { display: none; }
 .narrow .card > .to-list { top: 2px; left: 4px; }
 .narrow .card:has(> .to-list:not([hidden])) .stepper { margin-left: 48px; }
-.narrow .card .stepper button { height: 40px; min-width: 42px; justify-content: center; }
+.narrow .card .stepper button { height: 40px; min-width: 42px; }
 .narrow .card .acts { order: 3; margin-top: 10px; margin-bottom: 14px; gap: 6px; }
 .narrow .card .acts button:not(.sq) { height: 42px; padding: 0 14px 0 11px; }
 .narrow .card .acts .pin { display: none; }
@@ -81,8 +82,7 @@ export const ACTS_CSS = `
 .narrow .card .acts [data-key=edit] { right: 88px; }
 .narrow .card.agents .acts [data-key=note] { right: 88px; width: 38px; padding: 0; gap: 0; justify-content: center; border-color: transparent; font-size: 0; }
 .narrow .card.takes-note .stepper { margin-right: 132px; }
-/* The way back to a list and these marks leave the narrowest phone no room for it in one line. */
-.narrow .card .stepper .place { white-space: normal; line-height: 14px; }
+:is(.narrow .card, .card:has(> .to-list:not([hidden]))) .stepper .place { white-space: normal; line-height: 14px; }
 .card.writing > .to-list { display: none; }
 ${MOMENT_CSS}`;
 

@@ -3,6 +3,7 @@
 
 import { CROSS, type PersistencePlot } from "../render/persistence.ts";
 import { el } from "./dom.ts";
+import { FINGER_PX } from "./finger.ts";
 import { icon } from "./icons.ts";
 import type { LayPictures } from "./lay-pictures.ts";
 import type { Lays } from "./lays.ts";
@@ -33,7 +34,8 @@ export const LAYS_ROWS_CSS = `
 .cross:is(.near, :focus-visible), .narrow .cross { opacity: 1; }
 @media (hover: none) { .cross { opacity: 1; } }
 .cross .ic { width: 12px; height: 12px; }
-@media (pointer: coarse) { .cross::before { content: ""; position: absolute; inset: -8px; } }
+.narrow .cross .ic { background: var(--surface, Canvas); }
+@media (pointer: coarse) { .cross { width: ${FINGER_PX}px; height: ${FINGER_PX}px; margin: ${-FINGER_PX / 2}px; } }
 .viewer:not(.persisting) .lay-row { display: none; }
 .lay-row:disabled { background: none; }
 .lay-dialog { width: 344px; max-height: 420px; }

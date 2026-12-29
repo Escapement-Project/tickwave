@@ -36,6 +36,8 @@ export interface PlotMenusHost extends ItemMenuHost {
   local(at: Point): Point;
   /** The menu opens under a finger, whose press is no other gesture. */
   taken(): void;
+  /** It shut. */
+  shut(): void;
   fail(e: unknown): void;
 }
 
@@ -48,6 +50,7 @@ export class PlotMenus {
     this.#host = host;
     this.item = new ItemMenu(host);
     this.#menu = new ContextMenu("What is here", () => host.boundary());
+    this.item.onShut = this.#menu.onShut = () => host.shut();
     host.root.append(this.item.list, this.#menu.list);
   }
 

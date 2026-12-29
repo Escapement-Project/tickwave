@@ -69,7 +69,7 @@ export const NOTE_FORM_CSS = `
 .card .of-form .label { height: 38px; font-size: 16px; font-weight: 500; }
 .card .of-form textarea { height: 58px; font-size: 14px; line-height: 19px; resize: vertical; }
 .card .of-form .chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
-.card .of-form .chip { position: relative; display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; min-height: 0; height: 24px; margin: 0; padding: 0 9px; border: 1px solid var(--hair, GrayText); border-radius: 12px; background: none; font-size: 12.5px; line-height: 18px; font-weight: 500; cursor: pointer; }
+.card .of-form .chip { position: relative; display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; min-height: 0; height: 24px; margin: 0; padding: 0 9px; border: 1px solid var(--hair, GrayText); border-radius: 20px; background: none; font-size: 12.5px; line-height: 18px; font-weight: 500; cursor: pointer; }
 .card .of-form .chip:hover { background: var(--wash, transparent); }
 .card .of-form .chip input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
 .card .of-form .chip:is([aria-pressed=true], :has(input:checked)) { background: var(--ink, CanvasText); color: var(--page, Canvas); border-color: var(--ink, CanvasText); }
@@ -102,7 +102,7 @@ export const NOTE_FORM_CSS = `
 .narrow .card .of-form .label { height: 44px; }
 .narrow .card .of-form :is(textarea, .kind, .id, select) { font-size: 16px; }
 .narrow .card .of-form .chips { gap: 8px 6px; }
-.narrow .card .of-form .chip { height: 36px; padding: 0 12px; border-radius: 18px; font-size: 13.5px; }
+.narrow .card .of-form .chip { height: 36px; padding: 0 12px; font-size: 13.5px; }
 .narrow .card .of-form .kind { width: 100%; height: 40px; }
 .narrow .card .of-form .more, .narrow .card .of-form .id { height: 40px; }
 .narrow .card .of-form select { height: 36px; }

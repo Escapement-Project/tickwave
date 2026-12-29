@@ -14,6 +14,8 @@ type TraceLook = NonNullable<Extract<Probed, { kind: "text" }>["traces"]>[number
 
 /** Between the hover label and the row it reads, in CSS pixels. */
 const LABEL_GAP = 6;
+/** How far from the middle of a finger what it reads keeps, CSS pixels. */
+const CLEAR_PX = 34;
 /** The lines of a digital row's tallest reading: a measured pulse's level and width, period, duty,
  * frequency and 1/width, and its edges lost on one side. An analog row's is its one value, an
  * overlaid row's a value a trace. */
@@ -26,6 +28,8 @@ export interface LabelHost {
   readonly root: ShadowRoot;
   /** What stays in sight over the rows. */
   readonly head: KeptHead;
+  /** Whether it is a finger that reads, which hides what is under it. */
+  finger(): boolean;
   /** Where the pointer is in the plot's box, as the prober has it; and forgetting it. */
   pointer(): { x: number; y: number } | null;
   forgetPointer(): void;
@@ -82,6 +86,7 @@ export class PointerLabel {
     const note = r ? null : this.#host.hoverNote();
     // A note's text wraps, where a reading keeps to its lines.
     box.classList.toggle("noted", note !== null);
+    box.classList.toggle("held", this.#host.finger());
     const item = this.#host.hoverBox();
     if (!r && item && p && l) {
       this.#showItem(item.hover.split("\n"), p, { top: item.y0, height: item.y1 - item.y0 });
@@ -105,15 +110,18 @@ export class PointerLabel {
       box.hidden = true;
       return;
     }
+    const covers = this.#host.finger();
     if (r.kind === "text") {
-      this.#showProbe(r.lines, p, r.row, null, r.traces);
+      // The line over an analog row says its own.
+      if (covers && this.#host.plot.list!.band > 0 && r.points && !r.traces) box.hidden = true;
+      else this.#showProbe(r.lines, p, r.row, null, r.traces);
       return;
     }
     const { figures: f, mark, on } = r;
     const lines: string[] = [];
-    if (!on.width) lines.push(`${f.level} ${f.width}`);
+    if (!on.width || covers) lines.push(`${f.level} ${f.width}`);
     if (f.period) {
-      if (!on.period) lines.push(`period ${f.period}`);
+      if (!on.period || covers) lines.push(`period ${f.period}`);
       lines.push(`duty ${f.duty}`, f.frequency ?? "–");
     }
     if (f.inverseWidth) lines.push(`1/width ${f.inverseWidth}`);
@@ -173,6 +181,7 @@ export class PointerLabel {
     const box = this.#probeBox();
     this.#fill(box, lines, false);
     box.hidden = false;
+    if (this.#host.finger()) return this.#overFinger(box, p, item.top);
     const l = this.#host.plot.layout!;
     const v = this.#visible();
     const [w, h] = [box.offsetWidth, box.offsetHeight];
@@ -187,6 +196,22 @@ export class PointerLabel {
     putAt(box, x, Math.max(v.top, Math.min(v.bottom - h, y)));
   }
 
+  /** Over the finger at `p` and what it reads, which begins at `top`, and over what stands above the plot
+   * too; where the screen ends there, beside the finger, on the side with more room. */
+  #overFinger(box: HTMLElement, p: { x: number; y: number }, top: number): void {
+    const l = this.#host.plot.layout!;
+    const seen = this.#host.head.seen(top);
+    box.style.transform = "none";
+    const plot = this.#host.plotBox.getBoundingClientRect();
+    const own = box.getBoundingClientRect();
+    const [left, right] = [Math.max(0, plot.left + l.plotLeft), Math.min(document.documentElement.clientWidth, plot.left + l.plotRight)];
+    const x = plot.left + p.x;
+    const over = plot.top + Math.min(seen, p.y + seen - top - CLEAR_PX) - LABEL_GAP - own.height;
+    const beside = x - left > right - x ? x - CLEAR_PX - own.width : x + CLEAR_PX;
+    const at = Math.max(left, Math.min(right - own.width, over >= 0 ? x - own.width / 2 : beside));
+    putAt(box, at - own.left, Math.max(0, over) - own.top);
+  }
+
   /** The reading of row `row`, placed by placement.ts's rule under the pulse it measures (`span`)
    * or the pointer. */
   #showProbe(lines: readonly string[], p: { x: number; y: number }, row: number, span: { x0: number; x1: number } | null = null, traces?: readonly TraceLook[]): void {
@@ -194,6 +219,10 @@ export class PointerLabel {
     const l = this.#host.plot.layout!;
     const r = l.rows[row];
     box.hidden = false;
+    if (this.#host.finger()) {
+      this.#fill(box, lines, false, traces);
+      return this.#overFinger(box, p, r.line?.top ?? r.top);
+    }
     const isTall = tall(r.height, this.#tallest(box, r.track.channel.kind === "digital" ? TALLEST_DIGITAL : (r.overlay?.traces.length ?? 1)));
     this.#fill(box, lines, false, traces);
     const size = { w: box.offsetWidth, h: box.offsetHeight };

@@ -6,7 +6,7 @@ import { channelsText } from "../attributes.ts";
 import { browserKey } from "../keys.ts";
 import { readAt } from "../prober.ts";
 import { sameKey } from "../render/decoded.ts";
-import { FOLD_X, GRIP_X, nameEnd, nameMiddle, nameX, type ListLine, type RowList } from "../render/listed.ts";
+import { FOLD_X, GRIP_X, NAME_X, nameEnd, nameMiddle, nameX, readingEnd, type ListLine, type RowList } from "../render/listed.ts";
 import type { Plot, Row } from "../render/plot.ts";
 import { asksForMenu, placeAt, type Point } from "./menu.ts";
 import type { RecordingInfo } from "../source.ts";
@@ -14,6 +14,7 @@ import type { Analyses, ItemKey } from "../decode/protocol.ts";
 import { DRAG_PX } from "./base.ts";
 import type { Capture } from "./capture.ts";
 import { el, scroller } from "./dom.ts";
+import { byFinger, FINGER_PX } from "./finger.ts";
 import type { KeptHead } from "./kept-head.ts";
 import { icon } from "./icons.ts";
 import type { LengthRows } from "./length-rows.ts";
@@ -47,9 +48,12 @@ export const ROWS_CSS = `.row-name { position: absolute; left: 0; width: 100%; h
   overflow: hidden; text-overflow: ellipsis; pointer-events: none; contain: strict; }
 .row-name > .row-reading.two { height: 32px; margin-top: -16px; line-height: 16px; white-space: pre; }
 .row-name > button:focus-visible { outline-offset: -2px; }
+/* A finger's: what a grip does the row's sheet does. In the line over a row each comes down over the
+   row's own trace. */
 @media (pointer: coarse) {
-  .row-name > .row-grip { width: 18px; left: 0; padding: 4.5px 4px; }
-  .row-name > .row-out { height: 36px; margin-top: -18px; }
+  .row-name > .row-grip { display: none; }
+  .row-name > button:is(.name, .fold, .row-out) { min-width: ${FINGER_PX}px; height: ${FINGER_PX}px; margin-top: ${-FINGER_PX / 2}px; }
+  .row-name > button.name { height: var(--high, ${FINGER_PX}px); margin-top: calc(var(--high, ${FINGER_PX}px) / -2); }
 }
 @media print { .row-name { display: none; } }
 /* The row that one being dragged joins where it's let go. */
@@ -206,6 +210,8 @@ export class RowsList {
       cited: this.#cited,
       wires: this.#host.article() || own != null,
       given: own?.wider ?? null,
+      grips: this.#host.shaping() || !(this.#host.article() || byFinger()),
+      finger: byFinger(),
       width,
     });
     this.#listed = listed;
@@ -436,7 +442,7 @@ export class RowsList {
     const { row } = line;
     if (out && row.kind === "lengths") {
       const of = this.#host.plot.shownName(this.#host.info()!.channels[row.of]);
-      out.style.left = `${nameX(line) - 20}px`;
+      out.style.left = byFinger() ? "0" : `${nameX(line, list.names) - 20}px`;
       out.setAttribute("aria-label", `Take away the row of how long ${of}'s pulses last`);
     }
     const part = row.kind === "decoder" ? "row-name track-name" : "row-name";
@@ -460,9 +466,10 @@ export class RowsList {
       grip.setAttribute("aria-label", `Move ${line.name}`);
       grip.title = "Drag to move the row, or press ↑ or ↓";
     }
-    const x = nameX(line);
+    const x = nameX(line, list.names);
     fold.hidden = !line.folds;
-    fold.style.left = `${x - (line.depth === null || row.kind === "more" ? FOLD_X + 9 : 20)}px`;
+    const away = byFinger() ? FINGER_PX + 4 : line.depth === null || row.kind === "more" ? FOLD_X + 9 : 20;
+    fold.style.left = `${x - away}px`;
     const open = row.kind === "more" ? row.analyses.length === 0 : "analysis" in row && this.#open.has(this.#host.analyses()!.analyses[row.analysis].id);
     fold.setAttribute("aria-expanded", String(open));
     const what = row.kind === "more" ? "Every row" : `The rows of ${line.name}`;
@@ -484,14 +491,23 @@ export class RowsList {
     if (names) button.setAttribute("aria-label", line.name);
     if (sets) button.setAttribute("aria-haspopup", "dialog");
     else button.removeAttribute("aria-haspopup");
-    reading.style.right = `${width - end}px`;
+    reading.style.right = `${width - readingEnd(line, list, width, this.#scaled(line))}px`;
   }
 
   /** The names of the traces that share `cell`'s row, in place of its own but for a label it has. */
   #share({ button, name, traces }: Cell, r: Row | undefined): void {
     traces.place(r);
-    const lines = r && this.#host.plot.traceLines(r);
+    const { plot } = this.#host;
+    const lines = r && plot.traceLines(r);
     for (const e of [button, name]) e.style.top = lines?.label == null ? "" : `${lines.label - r!.height / 2}px`;
+    if (byFinger()) {
+      button.style.setProperty("--high", lines ? `${r.height}px` : "");
+      if (!lines || button.hidden) return;
+      const { from, to } = plot.traceNames(r);
+      const widest = Math.max(...r.overlay!.traces.map((t) => plot.nameWidth(plot.shownName(t.track.channel))));
+      Object.assign(button.style, { top: "", width: `${Math.max(parseFloat(button.style.width), Math.min(to, from + widest) + 8 - NAME_X)}px` });
+      return;
+    }
     if (lines?.label !== null) return;
     [button.hidden, name.hidden, name.title] = [true, false, button.title];
     name.style.width = "0";
@@ -529,9 +545,10 @@ export class RowsList {
     box.append(...(grip ?? out ? [(grip ?? out)!] : []), fold, button, name, reading, traces.el);
     const cell: Cell = { box, grip, out, fold, button, name, reading, traces, line };
     const { plotBox } = this.#host;
-    // The plot's own handlers pan, measure and zoom: none of that on a row's controls.
+    // The plot's own handlers pan, measure and zoom: none of that on a row's controls, but for a finger
+    // that goes on from one.
     for (const b of box.querySelectorAll("button")) {
-      b.addEventListener("pointerdown", (e) => e.stopPropagation());
+      b.addEventListener("pointerdown", (e) => (b === grip || e.pointerType !== "touch") && e.stopPropagation());
       b.addEventListener("dblclick", (e) => e.stopPropagation());
     }
     // Taken here, so that a page's own handlers see the key as one a control acted on.
@@ -721,7 +738,7 @@ export class RowsList {
       // What it takes only grows while there is one, so a figure's row moves nothing as it changes.
       const had = tick === null ? 0 : (plot.readings.get(line.id) ?? 0);
       const named = line.row.kind !== "channel" && line.row.kind !== "wire";
-      const across = nameEnd(line, list, l.width, 0) - nameX(line);
+      const across = readingEnd(line, list, l.width, this.#scaled(line)) - nameX(line, list.names);
       const room = named ? across - 8 - Math.min(plot.nameWidth(line.name), across / 2) : across;
       const width = said === null ? had : Math.max(had, Math.min(room, this.#wide(said === "low" ? "high" : said)));
       // The name is drawn cut short of the reading, and its button with it.
@@ -734,6 +751,12 @@ export class RowsList {
     if (taken.size === plot.readings.size && [...taken].every(([id, w]) => plot.readings.get(id) === w)) return;
     plot.readings = taken;
     plot.mark();
+  }
+
+  /** The room its scale's figures have in the line over `line`'s row. */
+  #scaled(line: ListLine): number {
+    const { plot } = this.#host;
+    return (plot.list?.band ?? 0) > 0 ? plot.scaled(line) : 0;
   }
 
   /** The widths readings take, by their text with every digit a 0: figures are tabular. */

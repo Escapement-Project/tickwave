@@ -4,6 +4,7 @@
 import { fitParts } from "../render/fit.ts";
 import { AXIS_HEIGHT } from "../render/marks.ts";
 import { el } from "./dom.ts";
+import { byFinger, FINGER_PX } from "./finger.ts";
 
 export interface FoldsHost {
   /** What there is to show, by its id and in words. */
@@ -13,11 +14,15 @@ export interface FoldsHost {
   show(id: string): void;
   /** What sets the one shown up, in place of its words; null where the reader can't. */
   controls(): HTMLElement | null;
+  /** Of `controls`, the list of several views, `apart` from the rest or back in it; null for one view. */
+  which(apart: boolean): HTMLElement | null;
 }
 
 /** The line's height, and what it has more with the key under what it is of. */
 const LINE = 42;
 const MORE = 26;
+/** And with the list of views there too. */
+const second = () => (byFinger() ? FINGER_PX + 2 : 32);
 /** Its height in a plot no higher than that of two channels, which holds no more: with one row the
  * plot then stays as high as the timeline was, and the foot where it was pressed. */
 const LOW = { line: 28, plot: 140 } as const;
@@ -34,14 +39,19 @@ export const FOLDS_CSS = `
 .folds > .key { margin-left: auto; gap: 14px; overflow: hidden; white-space: nowrap; }
 .folds.low > * { height: ${LOW.line}px; }
 .folds.tall > .key { height: ${MORE}px; align-items: start; }
+/* On a phone the list of views stands at the left of the second line, however many parts the first has. */
+.folds.two > .lays { flex: 0 0 100%; }
+.folds.two > .lays-which { flex: 0 1 auto; margin: 1px 0; pointer-events: auto; }
+.folds.two > .key { height: var(--second); }
 .folds .which { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; pointer-events: auto; }
 /* As high as its text, for the rule at the anchor to go on over and under it. */
 .folds > b.which { display: block; height: ${WORDS}px; margin: ${(LINE - WORDS) / 2}px 0; line-height: ${WORDS}px; background: var(--ground); }
 .folds.low > b.which { margin: ${(LOW.line - WORDS) / 2}px 0; }
 .folds > select.which { height: 28px; min-height: 0; margin: ${(LINE - 28) / 2}px 0; padding: 0 2px 0 6px; }
 .folds.low > select.which { margin: 0; }
-/* Off the axis over it; a finger has them whole. */
-.viewer:not(.narrow) .folds.low :is(select, .tool) { height: 24px; margin-block: ${(LOW.line - 24) / 2}px; }
+@media (pointer: coarse) { .folds > select.which { margin: ${(LINE - FINGER_PX) / 2}px 0; } }
+/* Off the axis over it. */
+.folds.low :is(select, .tool) { height: 24px; margin-block: ${(LOW.line - 24) / 2}px; }
 .folds .key > * { flex: none; display: flex; align-items: center; pointer-events: auto; }
 .folds .key > [hidden] { display: none; }
 .folds .key .counted, .folds .key .one { font-family: var(--font-figures, inherit); font-variant-numeric: tabular-nums; }
@@ -55,6 +65,7 @@ export class Folds {
   readonly key = el("div", "key");
   readonly #host: FoldsHost;
   #left: HTMLElement | null = null;
+  #which: HTMLElement | null = null;
   #said = "";
   #narrow = false;
   #room = 0;
@@ -78,9 +89,9 @@ export class Folds {
   height(high: number, narrow: boolean): number {
     this.#narrow = narrow;
     this.#render();
-    this.#low = high <= LOW.plot;
+    this.#low = high <= LOW.plot && !byFinger();
     this.el.classList.toggle("low", this.#low);
-    return (this.#low ? LOW.line : LINE) + (this.#tall ? MORE : 0);
+    return (this.#low ? LOW.line : LINE) + (this.#which ? second() : this.#tall ? MORE : 0);
   }
 
   /** Stands on the edges of the plot laid out, over its `ground`. Whether that leaves it another height. */
@@ -107,7 +118,10 @@ export class Folds {
     if (!controls && said !== this.#said) this.#left = null;
     this.#said = said;
     const left = controls ?? this.#left ?? this.#words(tables);
-    if (left !== this.#left || !left.isConnected) this.el.replaceChildren((this.#left = left), this.key);
+    const which = controls ? this.#host.which(this.#narrow) : null;
+    if (left !== this.#left || which !== this.#which || !left.isConnected) this.el.replaceChildren(...[(this.#left = left), (this.#which = which), this.key].filter((e) => e !== null));
+    this.el.classList.toggle("two", which !== null);
+    this.el.style.setProperty("--second", `${second()}px`);
     if (left instanceof HTMLSelectElement) left.value = id;
   }
 
@@ -140,7 +154,7 @@ export class Folds {
     };
     const parts = [...this.key.children] as HTMLElement[];
     const first = parts[0] ? wide(parts[0]) : 0;
-    this.#tall = first > 0 && FROM + wide(this.#left) + GAP + first + TO > this.#room;
+    this.#tall = this.#which === null && first > 0 && FROM + wide(this.#left) + GAP + first + TO > this.#room;
     this.el.classList.toggle("tall", this.#tall);
     fitParts(this.key, this.key.children as HTMLCollectionOf<HTMLElement>);
     return was !== this.#tall;

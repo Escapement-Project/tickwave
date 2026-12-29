@@ -3,7 +3,7 @@
 
 import type { Analyses, AnalysisInfo } from "../decode/protocol.ts";
 import { LENGTHS_NAME } from "../render/lengths.ts";
-import type { ListRow, RowList } from "../render/listed.ts";
+import { NAME_IN, NAME_X, type ListRow, type RowList } from "../render/listed.ts";
 import { depthOf, rowsOf, topsOf, wiresOf, without, type OpenRows, type RowAnalysis, type Top, type ViewRow } from "../rows.ts";
 import type { RecordingInfo } from "../source.ts";
 
@@ -46,6 +46,10 @@ export interface Listing {
   /** Where the page writes the channels' names itself (capture.ts): what long ones add to the names
    * column, CSS px. */
   readonly given: number | null;
+  /** Whether the rows have grips, their own or the page's, as it shapes the recording; and whether a finger
+   * presses what stands at them. */
+  readonly grips: boolean;
+  readonly finger: boolean;
   /** The view's width: what opens beside the plot leaves the names as they were. */
   readonly width: number;
 }
@@ -120,6 +124,7 @@ export function listOf(from: Listing): Listed {
     });
   });
   const wide = from.width >= BESIDE_AT;
+  const channel = wide || from.grips ? NAME_X : OVER_COLUMN;
   const heads = tops.flatMap((top, of) => {
     const group = groupOf(top);
     const first = wiresOf(top, table)[0];
@@ -132,6 +137,7 @@ export function listOf(from: Listing): Listed {
       heads: new Map(heads),
       column: !wide ? OVER_COLUMN : from.given !== null ? WIDE.column + from.given : from.width >= WIDE.at ? WIDE.column : COLUMN,
       band: wide ? 0 : from.given !== null ? GIVEN_BAND : BAND,
+      names: { channel, lengths: from.finger ? NAME_IN : channel },
       kept: kept.length,
       moving: null,
     },

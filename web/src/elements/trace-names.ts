@@ -1,10 +1,12 @@
 // What stands at the names of a row that several traces share, a line each (render/plot.ts draws them):
 // a press on one opens the row's sheet, or where each has a scale of its own and there are more than two,
-// puts its scale at the row's right; and what takes one out of the row again.
+// puts its scale at the row's right; and what takes one out of the row again. Under a finger they are too
+// near each other: a press on any is the row's name's, whose sheet has the rest.
 
 import type { Plot, Row } from "../render/plot.ts";
 import { NAME_X } from "../render/listed.ts";
 import { el, keep } from "./dom.ts";
+import { byFinger } from "./finger.ts";
 import { icon } from "./icons.ts";
 import type { Sharing } from "./sharing.ts";
 
@@ -41,9 +43,10 @@ export class TraceNames {
     const traces = lines ? r.overlay!.traces : [];
     const right = traces.length > 2 ? plot.traceRight(r!) : null;
     const pressed = (k: number) => right !== null && k > 0;
-    const names = !this.#host.article();
-    const says = traces.map(({ track }, k) => [track.index, plot.shownName(track.channel), names || pressed(k), pressed(k), sharing.can && k > 0]);
-    keep(this.el, says, (k) => this.#line(traces[k].track.index, plot.shownName(traces[k].track.channel), { name: names || pressed(k), scales: pressed(k), out: sharing.can && k > 0 }));
+    const names = !this.#host.article() && !byFinger();
+    const outs = sharing.can && !byFinger();
+    const says = traces.map(({ track }, k) => [track.index, plot.shownName(track.channel), names || pressed(k), pressed(k), outs && k > 0]);
+    keep(this.el, says, (k) => this.#line(traces[k].track.index, plot.shownName(traces[k].track.channel), { name: names || pressed(k), scales: pressed(k), out: outs && k > 0 }));
     if (!lines) return;
     const { from, to } = plot.traceNames(r);
     for (const [k, y] of lines.traces.entries()) {

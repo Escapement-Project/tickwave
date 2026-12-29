@@ -11,6 +11,7 @@ import type { ActsHost } from "./card-acts.ts";
 import { analysisOf, isBelow, type Under } from "./card-shelf.ts";
 import { Card, CARD_TOOLS_CSS, type CardHost, type NoteShown } from "./card.ts";
 import { el } from "./dom.ts";
+import { FINGER_PX } from "./finger.ts";
 import { Foot, FOOT_CSS, type Entry } from "./foot.ts";
 import { decoderIcon } from "./icons.ts";
 import { List, LIST_CSS } from "./list.ts";
@@ -98,12 +99,14 @@ export const SHELF_CSS = `
 .shelf.both > .card { border-left: 1px solid var(--hair, GrayText); }
 .shelf > .pull { position: absolute; left: 50%; top: -6px; width: 80px; height: 11px; margin-left: -40px; z-index: 3; cursor: ns-resize; touch-action: none; }
 .shelf > .pull::after { content: ""; position: absolute; left: 22px; right: 22px; top: 4px; height: 3px; border-radius: 2px; background: var(--rule, GrayText); }
+/* A finger's reaches over the rows, as what is under it is pressed. */
+@media (pointer: coarse) { .shelf > .pull { top: -${FINGER_PX}px; height: ${FINGER_PX}px; } .shelf > .pull::after { top: ${FINGER_PX - 2}px; } }
 .shelf > .pull:hover::after, .shelf > .pull:focus-visible::after { background: var(--ink, CanvasText); }
 .shelf > .pull:focus-visible { outline-offset: -1px; }
 /* A phone's sheet: at half it takes its room from the rows, and what is more lies over them. */
 .narrow > .shelf { z-index: 4; border-radius: 14px 14px 0 0; padding-top: ${PULL}px; overflow: hidden; }
 .narrow > .shelf:not(.dragged) { transition: height .16s ease-out, margin-top .16s ease-out; }
-.narrow > .shelf > .pull { top: 0; height: 24px; width: 140px; margin-left: -70px; }
+.narrow > .shelf > .pull { top: 0; height: ${PULL}px; width: 140px; margin-left: -70px; }
 .narrow > .shelf > .pull::after { left: 48px; right: 48px; top: 6px; height: 4px; }
 .narrow > .shelf :is(${HEAD}) { touch-action: none; }
 @media (prefers-reduced-motion: reduce) { .narrow > .shelf:not(.dragged) { transition: none; } }
@@ -112,6 +115,9 @@ export const SHELF_CSS = `
 .aside > .further { grid-area: 2 / 1; align-self: end; }
 .aside > .shelf { grid-area: 1 / 2 / 3 / 3; min-height: 0; border-top: 0; border-left: 1px solid var(--rule, GrayText); animation-name: come; }
 .aside > .shelf > .pull { display: none; }
+/* What stands over a list's rows can take all the room there is. */
+.aside > .shelf > .list { overflow: hidden auto; }
+.aside > .shelf > .list > .rows { min-height: 160px; }
 .aside > .foot { grid-area: 3 / 1 / 4 / 3; }
 @keyframes come { from { transform: translateX(24px); opacity: 0; } }
 ${FOOT_CSS}${LIST_CSS}${CARD_TOOLS_CSS}${MEASURE_CSS}${SPREAD_CSS}${PAIRS_CSS}`;

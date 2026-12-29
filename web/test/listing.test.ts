@@ -44,6 +44,8 @@ const listing = (over: Partial<Listing> = {}): Listing => ({
   groups: new Map(),
   analyses,
   given: null,
+  grips: false,
+  finger: false,
   order: null,
   open: new Set(),
   hidden: new Set(),

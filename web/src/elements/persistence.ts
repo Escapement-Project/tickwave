@@ -30,6 +30,7 @@ import { named, readingStep } from "../source.ts";
 import { browserKey } from "../keys.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
 import { el, held } from "./dom.ts";
+import { FINGER_PX } from "./finger.ts";
 import { wholeMarks, wholeTicks, type Showing, type Ticks } from "./showing.ts";
 import { valueScale } from "./value-scale.ts";
 
@@ -83,7 +84,7 @@ export interface PersistenceHost {
    * its names column takes, or whether the names stand over the rows, and whether a row can be
    * taken away. `high` is how high the page or the timeline has it, CSS px; NaN for as high as it
    * needs. */
-  shape(high: number): { readonly head: number | null; readonly column: number; readonly over: boolean; readonly crossed: boolean };
+  shape(high: number): { readonly head: number | null; readonly column: number; readonly over: boolean; readonly crossed: boolean; readonly pressed: boolean };
   /** The height the plot's box keeps while a table shows, CSS px; null keeps the height the rows
    * first lay out at, each its kind's own. */
   height(): number | null;
@@ -1390,9 +1391,13 @@ export class PersistenceView {
       return;
     }
     s.hidden = false;
-    s.style.top = `${r.top}px`;
-    s.style.height = `${r.height}px`;
-    s.style.width = `${l.plotLeft}px`;
+    const line = this.#plot.figures(r);
+    s.classList.toggle("line", line !== null);
+    s.style.top = `${line ? line.y - FINGER_PX / 2 : r.top}px`;
+    s.style.height = `${line ? FINGER_PX : r.height}px`;
+    s.style.width = `${line ? Math.max(FINGER_PX, line.width + 14) : l.plotLeft}px`;
+    s.style.left = line ? "auto" : "";
+    s.style.right = line ? "0" : "";
     const said = (k: number) => {
       const tr = this.#plot.traces[k];
       return tr.range && tr.unit !== null ? formatMarksSaid(tr.range.hi, tr.range.lo, tr.range.place, tr.unit) : "";
@@ -1418,6 +1423,7 @@ export class PersistenceView {
       set: (ranges, step) => this.#setRanges(ranges, step === "gesture" ? null : step === "step" ? SETTLE_MS : 0),
       ended: () => this.#refoldIn(0),
       fit: () => this.#fitScale(),
+      tapped: () => (this.#plot.over ? () => (this.#set.size > 0 ? this.#setRanges(null, 0) : this.#fitScale()) : null),
     });
     s.hidden = true;
     return s;

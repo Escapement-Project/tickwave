@@ -174,7 +174,7 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .saving .button[hidden] { display: none; }
 .saving .menu-button.button { background: var(--ink); border-color: var(--ink); color: var(--page); border-left: 1px solid var(--page); }
 /* Where a finger's buttons leave the name little, only what is there has a place, over the name's end. */
-@media (max-width: 640px), (pointer: coarse) { .saving { width: auto; } }
+@media (max-width: 859px), (pointer: coarse) { .saving { width: auto; } }
 #edit-state { color: var(--ink-2); padding-right: 6px; }
 /* Served by `tickwave open`: that a program read the page. Its room is kept, so nothing moves as it
    comes. */
@@ -304,6 +304,24 @@ main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px va
   main:has(> .stage:not([hidden])) .told { left: 0; right: 0; bottom: 56px; width: auto; max-height: 60dvh; margin: 0 8px; }
 }
 
+/* Whatever each control's size is for a mouse, as the view does with its own. */
+@media (pointer: coarse) {
+  main :is(button, select, .button, input:not([type="checkbox"], [type="radio"], [type="range"])) { min-height: 40px !important; }
+  main :is(.mark, .move, .close, .menu-button) { min-width: 40px !important; }
+  main summary { padding-block: 10px; }
+  .links { padding-top: 2px; }
+  .links a { padding-block: 11px; }
+  .pop.send .check { min-height: 40px; }
+  #share { margin-block: -6px; padding-block: 11px; }
+  .saving { height: auto; }
+  .tick-box.tick-box { display: grid; align-items: center; box-sizing: border-box; width: 40px; height: 40px; margin: -12px -14px -12px -10px; padding-left: 10px; }
+  @media (min-width: 640px) { .tick-box.tick-box { margin-left: -16px; padding-left: 16px; } }
+  /* Its line is higher than the room the view gives it. */
+  .take-row { align-content: center; }
+  .take-all { position: relative; }
+  .take-all::after { content: ""; position: absolute; inset: -8px 0; }
+}
+
 .opened main.wrap { max-width: none; padding: 0; display: flex; flex-direction: column; }
 .opened tickwave-view { margin: 0; scroll-margin: 0; }
 /* The corner says what the view's summary would. */
@@ -415,6 +433,7 @@ tickwave-view { margin: 12px 0; }
 .times input { font-family: var(--font-figures); }
 /* A capture's channels, each in its row of the view (web/src/elements/capture.ts). */
 .take-row { display: grid; grid-template-columns: 16px calc(var(--own, 28px) + 12px) minmax(0, 76px) minmax(0, 1fr); align-items: center; height: 100%; font-size: 13.5px; line-height: 1.2; color: var(--ink); }
+.tick-box { display: contents; }
 :is(.take-row, .take-all) input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); }
 .take-row .own { margin: 0 4px 0 8px; padding: 3px 0; border: 0; border-radius: 4px; background: none; color: inherit; font: 600 13px/18px var(--font-figures); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .take-row .own:is(:hover, [aria-expanded="true"]) { background: var(--wash); }

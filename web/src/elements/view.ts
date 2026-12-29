@@ -37,6 +37,7 @@ import { CardShelf, type CardShelfHost, type Under } from "./card-shelf.ts";
 import { Corner, CORNER, type CornerEntries, type CornerOwn, type CornerView, type ViewStands, type Ways } from "./corner.ts";
 import { Decoding } from "./decoding.ts";
 import { deepActiveElement, download, el, scroller } from "./dom.ts";
+import { byFinger, FINGER_PX } from "./finger.ts";
 import { Ends } from "./trim-ends.ts";
 import { openExport } from "./export.ts";
 import { Folds } from "./folds.ts";
@@ -56,6 +57,7 @@ import { OpenLink } from "./open-link.ts";
 import { Over, OVER_HTML } from "./over.ts";
 import { PlotMenus, type PlotMenusHost } from "./plot-menus.ts";
 import { LengthRows, type RowSpot } from "./length-rows.ts";
+import { Resting } from "./resting.ts";
 import { RowHandles } from "./row-handles.ts";
 import { RowSetup } from "./row-setup.ts";
 import { RowsList } from "./rows-list.ts";
@@ -75,7 +77,7 @@ import { PersistenceView } from "./persistence.ts";
 import { Stands, type Stand } from "./stands.ts";
 import { Strip } from "./strip.ts";
 import { openTrim } from "./trim.ts";
-import { valueScale } from "./value-scale.ts";
+import { valuePinch, valueScale } from "./value-scale.ts";
 import { ADD_ROW, CSS, TOOLS_CSS } from "./view-style.ts";
 import { Writer, type Marks } from "./writer.ts";
 import { WRITING, type NoteWriter, type NoteWriting } from "./writing.ts";
@@ -119,9 +121,10 @@ const PAIR_PX = 24;
 const SAVE_STRETCH = { key: "trim", icon: "cut", words: null, title: "Save A to B as a recording…", on: null } as const;
 
 /** What the plot says where the time axis is, until a reader has dragged there on this page. */
-const AXIS_SETS = "Drag along the time axis, or Shift-drag on the plot, to set A and B";
+const axisSets = () => (byFinger() ? FINGER_SETS : "Drag along the time axis, or Shift-drag on the plot, to set A and B");
+const FINGER_SETS = "Drag along the time axis to set A and B";
 /** What the plot says to a drag that can't pan, the whole capture shown. */
-const SHIFT_SETS = "Shift-drag to set A and B";
+const dragSets = () => (byFinger() ? FINGER_SETS : "Shift-drag to set A and B");
 /** Whether a reader has set A and B by dragging along a view's time axis on this page. */
 let axisDragged = false;
 
@@ -138,6 +141,8 @@ const SHELF_SHARE = { of: 0.42, least: 246, most: 420, phone: 0.48 } as const;
 const UNDER = { width: 1000, height: 420 } as const;
 /** The most time between the two presses of a double click, ms. */
 const DOUBLE_MS = 500;
+/** How far inside an analog row its values run, CSS pixels. */
+const SCALE_INSET = 6;
 interface Drag {
   readonly id: number;
   readonly x: number;
@@ -153,6 +158,8 @@ interface Drag {
   readonly cursor: { readonly which: "a" | "b"; readonly was: number; readonly off: number } | null;
   /** Where the stretch it sets starts from, and the marks as they were, once it has moved. */
   stretch: { readonly from: Snapped; readonly was: Marks; readonly on: On } | null;
+  /** It began on what a press alone is for, as a row's name under a finger. */
+  readonly on: boolean;
   moved: boolean;
 }
 
@@ -314,7 +321,23 @@ export class TickwaveView extends TickwaveElement {
   #drag: Drag | null = null;
   /** The press that last selected an item on its box. */
   #boxPressed: { readonly box: Box; readonly x: number; readonly y: number; readonly at: number } | null = null;
-  #pinch: { distance: number; mid: number; view: { start: number; end: number } } | null = null;
+  /** Two fingers: beside each other they zoom the time, and one over the other on an analog row, its
+   * `values`. */
+  #pinch: { distance: number; mid: number; view: { start: number; end: number }; values: { row: number; to: ReturnType<typeof valuePinch> } | null } | null = null;
+  readonly #resting = new Resting({
+    read: (at) => {
+      const p = this.#local(at);
+      this.#prober.pointer = p;
+      this.#rows.read();
+      this.#hover(p.x, p.y);
+      this.#prober.probe();
+      this.#further.classList.add("read");
+    },
+    left: () => {
+      this.#left();
+      this.#further.classList.remove("read");
+    },
+  });
   /** The reader has pressed in the plot with a mouse or a pen, and the pointer hasn't left it: the
    * plain wheel zooms. Before that it scrolls the page, which a view embedded in it mustn't trap,
    * unless the page says otherwise (`#wheel`). */
@@ -391,6 +414,7 @@ export class TickwaveView extends TickwaveElement {
       this.#tools.line.render();
       return this.#tools.line.el;
     },
+    which: (apart) => this.#tools!.line.which(apart),
   });
   readonly #decoding: Decoding;
   /** The table `persistence` names, drawn over the timeline. */
@@ -490,8 +514,10 @@ export class TickwaveView extends TickwaveElement {
       // A finger that rested for it selects nothing as it leaves.
       taken: () => {
         this.#drag = null;
+        this.#resting.menu(true);
         this.#plotBox.classList.remove("panning");
       },
+      shut: () => this.#resting.menu(false),
       fail: (e) => this.fail(e),
     });
     this.#plot = new Plot(this.root.querySelector<HTMLCanvasElement>("canvas.drawing")!, {
@@ -640,6 +666,7 @@ export class TickwaveView extends TickwaveElement {
       plotBox: this.#plotBox,
       head: this.#head,
       root: this.root,
+      finger: () => this.#resting.reads,
       pointer: () => this.#prober.pointer,
       forgetPointer: () => (this.#prober.pointer = null),
       hideProbe: () => this.#prober.hide(),
@@ -718,7 +745,7 @@ export class TickwaveView extends TickwaveElement {
         const { plotLeft } = this.#plot.layout!;
         const over = (this.#plot.list?.band ?? 0) > 0;
         const crossed = (this.#lays.stood?.table.traces.length ?? 0) > 1;
-        return { head: this.#folds.height(high, over), column: plotLeft, over, crossed };
+        return { head: this.#folds.height(high, over), column: plotLeft, over, crossed, pressed: byFinger() };
       },
       // The timeline's: the view keeps its height.
       height: () => this.#scroll.getBoundingClientRect().height + this.#under.height - this.#underRows,
@@ -1915,6 +1942,7 @@ export class TickwaveView extends TickwaveElement {
     tools?.shelf.fit(this.#viewer.clientWidth, given && this.#viewer.clientHeight, narrow ? "sheet" : aside ? "aside" : "under");
     this.#given = given;
     this.#plot.scant = narrow || aside;
+    this.#plot.least = !this.#article && byFinger() ? FINGER_PX : 0;
     const l = this.#plot.resize(this.#size.width, given && given - this.#underRows);
     this.rowsDrawn(l);
     this.#over.place(l.plotLeft, l.plotRight, getComputedStyle(this.#viewer).backgroundColor, this.#flags);
@@ -2074,11 +2102,15 @@ export class TickwaveView extends TickwaveElement {
         if (kept) this.#head.rows.append(s);
         else this.#plotBox.insertBefore(s, this.#plotBox.querySelector(".hint"));
       }
-      s.style.top = `${r.top}px`;
-      s.style.height = `${r.height}px`;
-      const width = this.#plot.scaleWidth(r) + 8;
-      s.style.width = `${width}px`;
-      s.style.left = `${(this.#plot.list!.band > 0 ? l.plotRight : l.plotLeft - 4) - width + 2}px`;
+      const { band } = this.#plot.list!;
+      const figures = this.#plot.scaleWidth(r);
+      const width = band > 0 ? Math.max(FINGER_PX, figures + 14) : figures + 8;
+      // In the line over the row it is its figures' alone, and takes a press; what else a finger does there
+      // is the plot's.
+      const [top, height] = band > 0 ? [r.top - band / 2 + 3 - FINGER_PX / 2, FINGER_PX] : [r.top, r.height];
+      Object.assign(s.style, { top: `${top}px`, height: `${height}px`, width: `${width}px`, left: `${(band > 0 ? l.width : l.plotLeft - 2) - width}px` });
+      s.classList.toggle("line", band > 0);
+      s.classList.toggle("bare", figures === 0);
       s.title = this.#zoomedIn(i) ? "Back to the whole scale" : "Fit the scale to what the window shows";
       s.tabIndex = this.#valuesFit ? -1 : 0;
       s.classList.toggle("fitted", this.#valuesFit);
@@ -2109,21 +2141,23 @@ export class TickwaveView extends TickwaveElement {
   /** The scale over analog row `row`'s labels (`valueScale`): its values fit to what the view
    * shows. */
   #scale(row: number): HTMLElement {
+    const press = () => (this.#zoomedIn(row) ? this.#setRanges(row, null) : this.#fitScale(row));
     return valueScale({
       place: () => this.#plot.layout?.rows[row] ?? null,
-      inset: 6,
+      inset: SCALE_INSET,
       traces: () => {
         const traces = this.#plot.rowTraces(row);
         return traces && { ranges: traces.map((t) => t.range), limits: traces.map((t) => t.limits) };
       },
       boxTop: () => this.#plotBox.getBoundingClientRect().top,
+      tapped: () => (this.#plot.list!.band > 0 ? press : null),
       wheelZooms: () => this.#wheelZooms || this.#wheel !== "pressed",
       frozen: () => this.#valuesFit,
       pressed: () => this.#prober.hide(),
       set: (ranges) => this.#setRanges(row, ranges),
       ended: () => {},
       fit: () => this.#fitScale(row),
-      press: () => (this.#zoomedIn(row) ? this.#setRanges(row, null) : this.#fitScale(row)),
+      press,
     });
   }
 
@@ -2761,6 +2795,7 @@ export class TickwaveView extends TickwaveElement {
       whole: () => [this.#start(), this.#extent()],
       zoomed: (row) => (this.#valuesFit || !this.#plot.rowTraces(row) ? null : this.#zoomedIn(row) !== null),
       fit: (row, on) => (on ? this.#fitScale(row) : this.#setRanges(row, null)),
+      sizes: (row, by) => this.#tools!.handles.sizes(row, by),
       lay: (c, x) => this.#layChannel(c, x),
       listed: (id) => shelf.inSight(`decoder ${id}`),
       pressList: (id) => shelf.press(`decoder ${id}`),
@@ -3457,7 +3492,7 @@ export class TickwaveView extends TickwaveElement {
   #listen(): void {
     const box = this.#plotBox;
     // A persistence view has no one place of the recording under the pointer.
-    asksForMenu(box, (at) => this.#persistence.id === null && this.#menus.open(at));
+    asksForMenu(box, (at) => this.#persistence.id === null && !this.#pinch && this.#menus.open(at));
     // In the capture phase: a press on a scale or a handle counts as one in the plot.
     const pressed = (e: PointerEvent) => {
       this.#wheelZooms ||= e.pointerType !== "touch";
@@ -3470,7 +3505,10 @@ export class TickwaveView extends TickwaveElement {
       if (e.button !== 0 || !this.#plot.layout) return;
       const p = this.#local(e);
       this.#pointers.set(e.pointerId, p);
-      box.setPointerCapture(e.pointerId);
+      // A finger on a row's name or its scale's figures may come to press them.
+      const on = (e.target as Element).closest("button, .scale") !== null;
+      if (!on) box.setPointerCapture(e.pointerId);
+      this.#resting.stop();
       // A drag or a pinch during an ease starts from where the ease was going.
       if (this.#plot.easing) this.#plot.view = { ...this.#plot.target };
       if (this.#pointers.size === 2) {
@@ -3478,7 +3516,7 @@ export class TickwaveView extends TickwaveElement {
         this.#putStretchBack(this.#drag);
         this.#drag = null;
         const [a, b] = [...this.#pointers.values()];
-        this.#pinch = { distance: Math.abs(a.x - b.x) || 1, mid: (a.x + b.x) / 2, view: { ...this.#plot.view } };
+        this.#pinch = { distance: Math.abs(a.x - b.x) || 1, mid: (a.x + b.x) / 2, view: { ...this.#plot.view }, values: this.#pinchedValues(a, b) };
         return;
       }
       const hit = this.#plot.hit(p.x, p.y);
@@ -3500,8 +3538,10 @@ export class TickwaveView extends TickwaveElement {
         values,
         cursor: which && was !== null ? { which, was, off: p.x - this.#plot.xAt(was) } : null,
         stretch: null,
+        on,
         moved: false,
       };
+      if (e.pointerType === "touch" && !which && inPlot && hit.area !== "axis") this.#resting.down(e);
     });
     box.addEventListener("pointermove", (e) => {
       const p = this.#local(e);
@@ -3510,10 +3550,21 @@ export class TickwaveView extends TickwaveElement {
         this.#rows.read();
       }
       if (this.#pointers.has(e.pointerId)) this.#pointers.set(e.pointerId, p);
+      if (this.#resting.move(e)) {
+        // Lifted over a name it presses nothing.
+        if (this.#drag?.on) box.setPointerCapture(e.pointerId);
+        return;
+      }
       const pinch = this.#pinch;
       if (pinch && this.#pointers.size === 2) {
         this.#prober.hide();
         const [a, b] = [...this.#pointers.values()];
+        if (pinch.values) {
+          const { row, to } = pinch.values;
+          const traces = this.#plot.rowTraces(row);
+          if (traces) this.#setRanges(row, to([a.y, b.y], traces.map((t) => t.limits)));
+          return;
+        }
         const distance = Math.abs(a.x - b.x) || 1;
         const span = ((pinch.view.end - pinch.view.start) * pinch.distance) / distance;
         const l = this.#plot.layout!;
@@ -3532,6 +3583,7 @@ export class TickwaveView extends TickwaveElement {
           return;
         }
         if (!d.moved && Math.hypot(p.x - d.x, p.y - d.y) < DRAG_PX) return;
+        if (d.on && !d.moved) box.setPointerCapture(e.pointerId);
         d.moved = true;
         this.#prober.hide();
         if (d.area === "axis" || d.sets) this.#dragStretch(d, p.x, this.#plot.hit(p.x, p.y));
@@ -3554,10 +3606,12 @@ export class TickwaveView extends TickwaveElement {
     const end = (e: PointerEvent) => {
       this.#pointers.delete(e.pointerId);
       if (this.#pointers.size < 2) this.#pinch = null;
+      const read = this.#resting.up(e);
       const d = this.#drag;
       if (!d || d.id !== e.pointerId) return;
       this.#drag = null;
       box.classList.remove("panning");
+      if (read) return;
       if (e.type === "pointercancel") {
         if (d.moved && d.cursor) this.#letCursorGo(d.cursor);
         this.#putStretchBack(d);
@@ -3573,11 +3627,13 @@ export class TickwaveView extends TickwaveElement {
           else this.#putStretchBack(d);
         } else if (d.view.start === this.#plot.view.start && d.view.end === this.#plot.view.end && !d.values) {
           // A drag that couldn't pan, the whole capture shown, may have meant to set A and B.
-          this.#say(SHIFT_SETS);
+          this.#say(dragSets());
         }
         this.#prober.probe();
         return;
       }
+      // What it is on takes the press.
+      if (d.on) return;
       const hit = this.#plot.hit(p.x, p.y);
       const l = this.#plot.layout!;
       const inPlot = p.x >= l.plotLeft && p.x <= l.plotRight;
@@ -3597,7 +3653,7 @@ export class TickwaveView extends TickwaveElement {
           this.#decoding.selectItem(box);
         });
       }
-      else if (hit.area === "axis" && !axisDragged) this.#say(AXIS_SETS);
+      else if (hit.area === "axis" && !axisDragged) this.#say(axisSets());
       else if (hit.area === "track") {
         const column = this.#decoding.countedAt(hit.analysis, p.x);
         if (column) void this.#decoding.zoomTo(hit.analysis, column);
@@ -3605,6 +3661,11 @@ export class TickwaveView extends TickwaveElement {
     };
     box.addEventListener("pointerup", end);
     box.addEventListener("pointercancel", end);
+    // Neither a finger that reads nor two scroll what the plot lies in, as one that moves up or down
+    // does.
+    box.addEventListener("touchmove", (e) => {
+      if (e.cancelable && (this.#resting.reads || this.#pinch)) e.preventDefault();
+    }, { passive: false });
     // A double click on an item's box zooms to it. Its first click has selected it, and the shelf
     // that opened for it may stand under the pointer by the second, or the rows be scrolled for it.
     let again: Box | null = null;
@@ -3622,7 +3683,9 @@ export class TickwaveView extends TickwaveElement {
       this.#decoding.frame(again.start, again.end);
       again = null;
     }, { capture: true });
-    box.addEventListener("pointerleave", () => this.#left());
+    box.addEventListener("pointerleave", () => {
+      if (!this.#resting.under) this.#left();
+    });
     box.addEventListener(
       "wheel",
       (e) => {
@@ -3636,7 +3699,7 @@ export class TickwaveView extends TickwaveElement {
     );
     box.addEventListener("focus", () => {
       // A page may put the focus here itself as it opens, on a phone too, where there are no keys.
-      if (box.matches(":focus-visible") && !matchMedia("(pointer: coarse)").matches) this.#say(KEYS_SAID, 5000);
+      if (box.matches(":focus-visible") && !byFinger()) this.#say(KEYS_SAID, 5000);
     });
     box.addEventListener("blur", () => this.#unsay(KEYS_SAID));
     box.addEventListener("keydown", (e) => {
@@ -3719,6 +3782,15 @@ export class TickwaveView extends TickwaveElement {
     this.#hint(what);
   }
 
+  /** What two fingers at `a` and `b` zoom where they are one over the other on an analog row whose
+   * scale is the reader's; else null. */
+  #pinchedValues(a: { x: number; y: number }, b: { x: number; y: number }): { row: number; to: ReturnType<typeof valuePinch> } | null {
+    const [on, other] = [a, b].map((p) => this.#plot.hit(p.x, p.y));
+    if (this.#valuesFit || on.area !== "row" || other.area !== "row" || on.row !== other.row || Math.abs(a.y - b.y) <= Math.abs(a.x - b.x)) return null;
+    const traces = this.#plot.rowTraces(on.row);
+    return traces && { row: on.row, to: valuePinch(this.#plot.layout!.rows[on.row], SCALE_INSET, [a.y, b.y], traces.map((t) => t.range)) };
+  }
+
   #hintTimer = 0;
 
   /** Says how to zoom: the capture, or `what`. Nothing where the wheel zooms as it is. */
@@ -3766,7 +3838,7 @@ export class TickwaveView extends TickwaveElement {
     const hit = this.#plot.hit(x, y);
     const cursor = this.#plot.cursorAt(x, y, false);
     // Coming onto the time axis, the plot says what a drag there does.
-    if (hit.area === "axis" && !this.#onAxis && !axisDragged && !cursor) this.#say(AXIS_SETS);
+    if (hit.area === "axis" && !this.#onAxis && !axisDragged && !cursor && !this.#resting.reads) this.#say(axisSets());
     this.#onAxis = hit.area === "axis";
     const row = hit.area === "row" ? hit.row : null;
     const note = hit.area === "lane" ? (hit.note?.id ?? null) : null;
@@ -3864,7 +3936,7 @@ export class TickwaveView extends TickwaveElement {
   #dragStretch(d: Drag, x: number, hit: Hit): void {
     if (!d.stretch) {
       d.stretch = { from: this.#stretchEnd(d.x, d), was: { ...this.#plot.cursors }, on: this.#on };
-      this.#unsay(AXIS_SETS);
+      this.#unsay(axisSets());
     }
     const { from } = d.stretch;
     const near = this.#stretchEnd(x, hit);
@@ -3894,7 +3966,7 @@ export class TickwaveView extends TickwaveElement {
     if (this.#plot.easing) this.#plot.view = { ...this.#plot.target };
     const { x, y } = this.#local(e);
     const cursor = { which, was, off: x - this.#inside(this.#plot.xAt(was)) };
-    this.#drag = { id: e.pointerId, x, y, area: "axis", sets: false, row: -1, view: { ...this.#plot.view }, values: null, cursor, stretch: null, moved: false };
+    this.#drag = { id: e.pointerId, x, y, area: "axis", sets: false, row: -1, view: { ...this.#plot.view }, values: null, cursor, stretch: null, on: false, moved: false };
   }
 
   /** The pointer that holds a cursor moved. */

@@ -7,6 +7,7 @@ import type { CellAnswer, ItemAt, Selected } from "../decode/protocol.ts";
 import type { Palette } from "../palette.ts";
 import { el } from "./dom.ts";
 import { fade } from "./fades.ts";
+import { byFinger, FINGER_PX } from "./finger.ts";
 import { icon } from "./icons.ts";
 
 /** A cell, in the look of an error where `fault`: its name says why, as it is none. */
@@ -295,13 +296,14 @@ export class Cells {
     const fonts = [`400 ${VALUE_PX}px ${p.fontFigures}`, `400 ${NAME_PX}px ${p.fontText}`];
     const wide = (text: string, font: number) => Math.ceil(this.#host.measure(text, fonts[font]));
     const alike = this.#alike(s.cells);
+    const least = byFinger() ? FINGER_PX : LEAST;
     const rest = s.moreCells > 0 ? `and ${s.moreCells.toLocaleString("en-US")} more` : null;
     const restWide = rest === null ? 0 : wide(rest, 1) + PAD + 10;
     const needs = s.cells.map((c): CellNeed => {
       const name = alike.has(c.line) || c.error ? 0 : wide(c.name, 1);
       const pad = (alike.has(c.line) ? 8 : PAD) + (c.error ? MARK : 0);
       const texts = c.texts.length > 0 ? c.texts : [""];
-      return { line: c.line, start: c.start, end: c.end, needs: texts.map((t) => Math.max(LEAST, Math.max(wide(t, 0), name) + pad)) };
+      return { line: c.line, start: c.start, end: c.end, needs: texts.map((t) => Math.max(least, Math.max(wide(t, 0), name) + pad)) };
     });
     const room = this.#room - restWide;
     this.#places = layCells(needs, this.span ?? [s.start, s.frameEnd], room);

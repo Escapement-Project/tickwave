@@ -489,7 +489,8 @@ one, name the file `.png`. [Rendering a figure](../site/docs/render.md) has the 
 
 - **Browsers.** The elements are tested in Firefox and in Chromium, which Chrome and Edge are built
   on. Safari isn't tested.
-- **Phones.** A tap on a phrase opens its stretch, and two fingers zoom.
+- **Phones.** A tap on a phrase opens its stretch. In a view, two fingers zoom, and one that rests on
+  the rows reads them.
 - **Without scripts.** A phrase is still there to read. A view is an empty box, unless you [write its
   title and facts into the page](#the-title-and-the-facts), and an inset is nothing at all. You can
   put a link to the recording in a `<noscript>` beside it.
@@ -1258,6 +1259,11 @@ the ⋯ menu, lists every key. Where the keyboard brings the focus to the plot, 
 keys over itself for a few seconds, or until a key is pressed there, and its accessible name gives
 them too.
 
+A finger that rests on the rows for a quarter of a second reads them where it is, as the pointer does,
+and goes on reading wherever it moves until it lifts: the view neither pans nor scrolls. One that hasn't
+moved after half a second opens the menu a right click does, over what it read. One that moves sooner
+moves the view along, or scrolls.
+
 A zoom step, and an arrow key's move, eases into place over about 150 ms, and the rows read for
 where it goes at once. The decoded tracks, and the decode's paint on the wire, ask for where it goes
 at once too, and outside that window they keep what they drew until the view is there. A key
@@ -1296,7 +1302,8 @@ error first too. An error with no item at its time is drawn in the row itself. W
 counts its items, it has a mark at its foot at each error the strip shows.
 
 The dots before a name move its row among the others, a decoder with its wires and all that stands on
-it. Drag them, or focus them and press the up and down arrows. Escape puts back what is being
+it. Drag them, or focus them and press the up and down arrows. Where a finger points there are none, and
+the sheet a name opens has Move up and Move down. Escape puts back what is being
 dragged. Channels grouped in a merge move among their group's. The order lasts until the page gives
 other `channels`, and an open or shut decoder keeps its place.
 
@@ -1327,7 +1334,9 @@ bits, and one line for the rest, such as "5 more", which opens it all. Fewer shu
 An analog row's scale stands at its edge, the greatest value over the least, and holds still while
 the view moves. Press it to fit it to the values in view, and press it again to go back. Ctrl or Cmd
 with the wheel over it, or two fingers, zoom its values about the pointer, a drag moves them, and a
-double click fits them. A scale takes the focus, and then up and down move it, plus and minus zoom
+double click fits them. In a view under 640 px wide, the scale is figures at the end of the name's line,
+such as "2.4 to 3.4 V", and takes only the press. Two fingers one over the other on the row's trace
+zoom and move its values too. A scale takes the focus, and then up and down move it, plus and minus zoom
 it, Enter does what a press does, and Home shows its whole range. Once a row's values are zoomed in,
 a drag over its traces with a mouse or a pen moves them too, as well as along the capture. With
 `values="fit"`, a scale takes none of these.
@@ -1413,7 +1422,7 @@ A channel's row has a handle on its lower edge, at the left, that sets the row's
 focus it and press the up and down arrows (Shift for bigger steps). Home and End give the row its
 least and greatest height, and Enter or a double click its default. The view grows and shrinks with
 its rows, up to its limit (Its size, above), and another recording starts every row at its default
-height.
+height. Where a finger points, Taller and Shorter in the sheet its name opens do that instead.
 
 Give the view a height, or a box that gives it one, and the rows share what they leave of it: a
 digital row up to 84 px and an analog one up to 320. They share it as they are with every decoder
@@ -1734,6 +1743,10 @@ leave the rows under 100 px. Find, A to B and a list still being decoded take al
 as they grow. Drag its upper edge to give it another height, or use the arrow keys on it, and a
 double click gives it back its own. An item or a note selected stands in full at the shelf's right,
 or in place of the list in a view under 900 px wide. An inset and a closed view have no foot.
+
+In a view under 640 px wide the shelf is a sheet over the rows' lower half, or over all of the view, with
+a bar at its top to drag: up to the whole, down to the half, and off. Under 420 px high and
+1000 wide, as the Open page is on a phone on its side, it stands beside the rows.
 
 #### A list
 

@@ -4,7 +4,7 @@
 
 import { covers, laneAnnotations, noteText, type Annotation, type Resolved } from "../annotations.ts";
 import type { Palette } from "../palette.ts";
-import { formatMarks, widestMark } from "../readouts.ts";
+import { formatMarks, formatMarksLine, widestMark } from "../readouts.ts";
 import { paintStretches, roleLook, type Look, type PaintSpan, type Role } from "../roles.ts";
 import { clampRange, edgePlace, fitRange, markPlaces, rangeMarks, rounded, scaleLimits, type Marks, type ScaleLimits, type ValueRange } from "./scale.ts";
 import { limits as overlayLimits, ranges as overlayRanges, resolutions as overlayResolutions, rows as overlayRows, swatchLength, traceColour, traceDash, wholes as overlayWholes, type Overlay } from "./overlay.ts";
@@ -43,9 +43,9 @@ import { drawHeld, inOneSheet } from "./strips.ts";
 import { grown, GROWS_TO } from "./heights.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { inOneLane, layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
-import { LENGTH_LETTERS, LENGTH_LINE, LENGTHS_PX, WIDEST_LENGTH, drawLengths, type DotsAsk, type LengthRow } from "./lengths.ts";
+import { LENGTH_LETTERS, LENGTH_LINE, LENGTHS_PX, WIDEST_LENGTH, drawLengths, lengthsLine, type DotsAsk, type LengthRow } from "./lengths.ts";
 import type { Placing } from "../shaped-source.ts";
-import { NAME_PX, TRACE_PX, drawNames, keyWidth, linesIn, nameEnd, NAME_X, placed, type ListLine, type RowList, type Sized } from "./listed.ts";
+import { NAME_PX, TRACE_PX, drawNames, keyWidth, linesIn, nameEnd, nameMiddle, NAME_X, placed, type KeyPart, type ListLine, type RowList, type Sized } from "./listed.ts";
 import { AXIS_HEIGHT, drawMarks, flagsOf, heldAt, washMarked, type Flag } from "./marks.ts";
 import { drawTrace, lostIn, shadeLost, type Stretch, type TraceFrame, type TraceLook } from "./row-trace.ts";
 import { EDGES_AT_MOST, shareOf, Track, type Tile } from "./track.ts";
@@ -304,6 +304,8 @@ export class Plot {
   snug = false;
   /** On a phone the rows need the room: two lines of notes at most. */
   scant = false;
+  /** The least height of a row whose name stands beside it to be pressed: a finger's. */
+  least = 0;
   /** What the lane's lines were last counted for, and how many that gave. */
   #counted: { readonly of: readonly unknown[]; readonly lines: number } = { of: [], lines: 0 };
   /** The view's rows, in the order they stand, with the axis and the lane over them. Null draws
@@ -483,6 +485,7 @@ export class Plot {
         ),
     );
     this.#tracks = tracks;
+    this.#figured.clear();
     this.#laidOut = tracks;
     this.#layout = null;
     // Too few to be left out: they begin before there is a width to lay them out at.
@@ -858,6 +861,11 @@ export class Plot {
     return this.list !== null && this.list.band === 0;
   }
 
+  /** Whether each row's name stands in a line over it, with its scale's figures at the line's right. */
+  get #titled(): boolean {
+    return this.list !== null && this.list.band > 0;
+  }
+
   /** The lines beside overlaid row `r`, down from its top: its label's, where it has one of its own,
    * and each trace's. */
   traceLines(r: Row): { readonly label: number | null; readonly traces: readonly number[] } | null {
@@ -889,6 +897,7 @@ export class Plot {
   #overlayLeast(o: { readonly index: number; readonly traces: readonly unknown[] }, shared: boolean): number {
     const n = o.traces.length;
     if (this.#lined) return (n + (this.overlays[o.index].label === null ? 0 : 1)) * TRACE_PX + 4;
+    if (this.#titled) return 0;
     const key = (n + 1) * (this.config.labelPx + 3);
     const marks = (shared ? 2 : 2 * n) * (AXIS_PX + 2);
     return Math.ceil(Math.max(key, marks) + 12);
@@ -984,7 +993,12 @@ export class Plot {
     const laneHeight = this.#laneHeight(width - RIGHT_PAD - list.column);
     const rowsTop = laneTop + laneHeight + 2;
     const overlapping = new Set(list.rows.flatMap(({ row, place }) => (row.kind === "decoder" && place!.lanes > 1 ? [row.analysis] : [])));
+    const pressed = list.band === 0 ? this.least : 0;
     const sized = (row: ListLine["row"]): Sized => {
+      const own = ownSize(row);
+      return own.height >= pressed || row.kind === "track" || row.kind === "bits" ? own : { ...own, height: pressed };
+    };
+    const ownSize = (row: ListLine["row"]): Sized => {
       if (row.kind === "lengths") return { height: this.lengthHeights.get(row.of) ?? LENGTHS_PX, most: 0 };
       if (row.kind === "decoder") return { height: overlapping.has(row.analysis) ? OVERLAPPING_PX : DECODER_PX, most: DECODER_MOST };
       const plan = "channel" in row ? plans.get(row.channel) : undefined;
@@ -1264,8 +1278,26 @@ export class Plot {
     this.#slide = from.size > 0 ? { t0: performance.now(), from } : null;
   }
 
+  /** The most the figures of each row's scale have taken in the line over it, by the row's id: a scale that
+   * follows the window doesn't move what stands beside them. */
+  readonly #figured = new Map<string, number>();
+
+  /** Row `r`'s scale as the line over it says it; none where its traces have one each, which stand after
+   * their names. */
+  #scaleLine(r: Row): string {
+    const c = r.track.channel;
+    const m = r.range?.marks;
+    return !m || c.kind !== "analog" || (r.overlay && r.overlay.overlay.scale !== "shared") ? "" : formatMarksLine(m.top, m.bottom, m.place, c.unit);
+  }
+
   /** The width row `r`'s scale labels can take, whatever range they give. */
   scaleWidth(r: Row): number {
+    if (this.#titled) {
+      const { id } = r.line!;
+      const wide = Math.max(this.#figured.get(id) ?? 0, Math.ceil(this.measure(this.#scaleLine(r), this.#font(AXIS_PX))));
+      this.#figured.set(id, wide);
+      return wide;
+    }
     // Beside a row of several, the first's stands alone.
     const traces = (!this.#lined && r.overlay?.traces) || [{ track: r.track, place: null }];
     const analog = traces.flatMap(({ track: { channel }, place }) => (channel.kind === "analog" ? [{ unit: channel.unit, place }] : []));
@@ -1273,6 +1305,16 @@ export class Plot {
     const own = r.overlay && !this.#lined && r.overlay.overlay.scale !== "shared" ? r.overlay.overlay : null;
     const swatches = own ? analog.map(({ place }) => swatchLength(this.traceLook(own, place!).dash, this.palette!.lineWeight, KEY_SWATCH) + KEY_GAP) : [0];
     return Math.ceil(labels + Math.max(0, ...swatches));
+  }
+
+  /** The room `line`'s scale takes at the right of its name, that of row `r` where it is one's. */
+  scaled({ id, row }: ListLine, r = this.layout?.rows.find((r) => r.line!.id === id)): number {
+    // In the line over the row they stand beside the reading, not over it.
+    const gap = this.#titled ? MARKS_GAP : 4;
+    const wide = (text: string) => this.measure(text, this.#font(AXIS_PX)) + gap;
+    if (row.kind === "lengths") return wide(this.#titled ? `${WIDEST_LENGTH} to ${WIDEST_LENGTH}` : WIDEST_LENGTH);
+    const scale = r?.range ? this.scaleWidth(r) : 0;
+    return scale === 0 ? 0 : scale + gap;
   }
 
   /** What analysis `k`'s rows take of the plot, from the first to the last. */
@@ -1295,7 +1337,7 @@ export class Plot {
   /** How wide `line` draws its name: over a row that several traces share, each of theirs. */
   lineWidth(line: ListLine): number {
     const o = this.#lined ? undefined : this.layout?.rows.find((r) => r.line === line)?.overlay;
-    return o?.overlay.label === null ? keyWidth(o.traces.map((t) => this.shownName(t.track.channel)), (name) => this.nameWidth(name)) : this.nameWidth(line.name);
+    return o?.overlay.label === null ? keyWidth(this.#keyOf(o), (name) => this.nameWidth(name), (says) => this.measure(says, this.#font(AXIS_PX))) : this.nameWidth(line.name);
   }
 
   /** The channels that have a row, in the tracks' order, each with the name it shows under: an
@@ -1673,15 +1715,11 @@ export class Plot {
       measure: (text, font) => this.measure(text, font),
       font: (px, weight) => this.#font(px, weight),
       readings: this.readings,
-      scale: ({ id, row }) => {
-        if (row.kind === "lengths") return this.measure(WIDEST_LENGTH, this.#font(AXIS_PX)) + 4;
-        const r = rowOf.get(id);
-        return r?.range ? this.scaleWidth(r) + 4 : 0;
-      },
+      scale: (line) => this.scaled(line, rowOf.get(line.id)),
       key: ({ id }) => {
         const r = rowOf.get(id);
         if (r && this.given.has(r.track.index)) return [];
-        if (r?.overlay) return r.overlay.traces.map((t) => ({ name: this.shownName(t.track.channel), ...this.traceLook(r.overlay!.overlay, t.place), weight: p.lineWeight }));
+        if (r?.overlay) return this.#keyOf(r.overlay);
         return r ? this.#drivers(r.track.channel.name) : [];
       },
       named: ({ id }) => {
@@ -1689,6 +1727,16 @@ export class Plot {
         return !!r && (this.given.has(r.track.index) || (list.band === 0 && !!r.overlay));
       },
       keyed: ({ id }) => rowOf.get(id)?.overlay?.overlay.label === null,
+    });
+  }
+
+  /** Overlaid row `o`'s traces by name, each in its look, and where each has a scale of its own and a line
+   * stands over the row, with that. */
+  #keyOf({ overlay, traces }: OverlayRow): KeyPart[] {
+    const says = this.#titled && overlay.scale !== "shared";
+    return traces.map(({ track: { channel: c }, place, range }) => {
+      const m = says && c.kind === "analog" ? range?.marks : null;
+      return { name: this.shownName(c), ...this.traceLook(overlay, place), weight: this.palette?.lineWeight ?? 1.5, ...(m && c.kind === "analog" && { says: formatMarksLine(m.top, m.bottom, m.place, c.unit) }) };
     });
   }
 
@@ -1739,7 +1787,6 @@ export class Plot {
     const c = r.track.channel;
 
     // The name, and an analog row's scale. A view's list names its rows itself (`#drawNames`).
-    const over = this.list !== null && this.list.band > 0;
     const nameFont = this.#font(this.config.labelPx, 500);
     ctx.font = nameFont;
     ctx.textAlign = "left";
@@ -1749,9 +1796,8 @@ export class Plot {
       const name = fitName(this.shownName(c), room, (s) => this.measure(s, nameFont));
       if (name) ctx.fillText(name, 6 + this.grip, r.top + r.height / 2 + 4, room);
     }
-    const scale = () => r.range?.marks && c.kind === "analog" && this.#drawScaleMarks(r, r.range, r.range.marks, c.unit);
     if (r.range && c.kind === "analog") {
-      if (!over) scale();
+      if (r.range.marks) this.#drawScaleMarks(r, r.range, r.range.marks, c.unit);
       this.#shown.delete(r.track.index);
     }
     // An analog row before its base lands has no whole range to place a value by: its name alone,
@@ -1766,8 +1812,6 @@ export class Plot {
       return;
     }
     this.#drawTrace(r, r.track, r.range, null, grid, revealX);
-    // Names over the rows leave the scale no column: its labels stand on the trace.
-    if (over) scale();
   }
 
   /** What the dots of `line`, a row of how long each pulse lasts, are asked for by: `window`, else where
@@ -1800,14 +1844,24 @@ export class Plot {
       left: l.plotLeft,
       right: l.plotRight,
       xAt: (t) => this.xAt(t),
-      scale: (says, y) => this.#scaleLabel(says, y),
+      scale: (says, y) => this.#titled || this.#scaleLabel(says, y),
       fonts: { text: this.#font(this.config.labelPx), scale: this.#font(AXIS_PX), figures: this.#font(AXIS_PX, 400, this.palette!.fontFigures) },
     });
+    if (this.#titled) this.#sayScale(line, lengthsLine(this.lengths.get(channel)));
   }
 
-  /** A scale's label at the right of the names column, or with `within`, as with names over the rows, at
-   * the plot's right on the page's colour. */
-  #scaleLabel(text: string, y: number, within = this.list !== null && this.list.band > 0): void {
+  /** What `line`'s scale `says`, at the right of the line over its row. */
+  #sayScale(line: ListLine, says: string): void {
+    const ctx = this.#ctx;
+    ctx.font = this.#font(AXIS_PX);
+    ctx.textAlign = "right";
+    ctx.fillStyle = this.palette!.ink2;
+    ctx.fillText(says, nameEnd(line, this.list!, this.layout!.width, 0), line.top + nameMiddle(line, this.list!.band, false) + 4);
+  }
+
+  /** A scale's label at the right of the names column, or with `within`, at the plot's right on the page's
+   * colour. */
+  #scaleLabel(text: string, y: number, within = false): void {
     const ctx = this.#ctx;
     const { plotLeft, plotRight } = this.layout!;
     ctx.textAlign = "right";
@@ -1822,8 +1876,9 @@ export class Plot {
 
   /** Row `r`'s marks `m` over `range` in `unit`: each label at its value in the names column, on
    * its rule across the plot, the top one under it and the bottom one over it; one where the two
-   * meet, on the side that keeps it in the row (`markPlaces`). Those of the trace `right`, one of several,
-   * stand at the plot's right instead, the first after its swatch, and have no rules. */
+   * meet, on the side that keeps it in the row (`markPlaces`). Where a line stands over the row, that says
+   * both. Those of the trace `right`, one of several, stand at the plot's right instead, the first after
+   * its swatch, and have no rules. */
   #drawScaleMarks(r: Row, range: ValueRange, m: Marks, unit: string, right: { readonly trace: number; swatch(x: number, y: number): void } | null = null): void {
     const l = this.layout!;
     const p = this.palette!;
@@ -1834,16 +1889,17 @@ export class Plot {
     const [topLabel, bottomLabel] = formatMarks(m.top, m.bottom, m.place, unit);
     const rules: number[] = [];
     // On the trace a label stands clear of its rule; beside it, it runs into the rule's end.
-    const within = right !== null || (this.list !== null && this.list.band > 0);
+    const within = right !== null;
     const clear = within ? 4 : 0;
     for (const [i, [value, under]] of markPlaces(range, m).entries()) {
       const y = this.valueY(r, value, right?.trace);
       const [text, base] = under ? [topLabel, y + 7 + clear] : [bottomLabel, y + 2 - clear];
-      this.#scaleLabel(text, base, within);
+      if (!this.#titled) this.#scaleLabel(text, base, within);
       if (i === 0) right?.swatch(l.plotRight - 2 - this.measure(text, ctx.font), base - 4);
       rules.push(under ? Math.round(y + 0.5) + 0.5 : Math.round(y - 0.5) + 0.5);
     }
     if (right) return;
+    if (this.#titled) this.#sayScale(r.line!, this.#scaleLine(r));
     ctx.strokeStyle = p.hair;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -1879,12 +1935,6 @@ export class Plot {
       ctx.restore();
     };
 
-    const over = this.list !== null && this.list.band > 0;
-    const drawTraces = () => {
-      for (const [k, t] of o.traces.entries()) if (t.range) this.#drawTrace(r, t.track, t.range, looks[k], grid, revealX);
-    };
-    if (over) drawTraces();
-
     // The marks, at the right of the names column: under a shared scale as a channel's row has
     // them, at their values; each its own, each trace's two stacked in the traces' order, the first
     // trace's outermost, its swatch before each.
@@ -1907,19 +1957,21 @@ export class Plot {
       const first = marked.find((m) => m.k === 0);
       if (first) this.#drawScaleMarks(r, first.range, first.marks, first.unit);
     } else if (marked.length > 0) {
+      rules.push(Math.round(r.top + 6.5) + 0.5, Math.round(r.top + r.height - 6.5) + 0.5);
+    }
+    if (marked.length > 0 && !shared && this.list === null) {
       const widest = Math.max(...marked.flatMap((m) => m.labels.map((t) => this.measure(t, axisFont))));
       const step = AXIS_PX + 2;
       marked.forEach(({ k, labels }, line) => {
-        const top = r.top + (over ? 17 : 13) + line * step;
-        const bottom = r.top + r.height - (over ? 10 : 4) - line * step;
+        const top = r.top + 13 + line * step;
+        const bottom = r.top + r.height - 4 - line * step;
         this.#scaleLabel(labels[0], top);
         this.#scaleLabel(labels[1], bottom);
-        const x = (over ? l.plotRight - 2 : l.plotLeft - 6) - widest - KEY_GAP - swatches[k];
+        const x = l.plotLeft - 6 - widest - KEY_GAP - swatches[k];
         swatch(k, x, top - 4);
         swatch(k, x, bottom - 4);
       });
       marksWidth = widest + KEY_GAP + Math.max(...marked.map((m) => swatches[m.k]));
-      rules.push(Math.round(r.top + 6.5) + 0.5, Math.round(r.top + r.height - 6.5) + 0.5);
     }
     if (rules.length > 0) {
       ctx.strokeStyle = p.hair;
@@ -1933,8 +1985,8 @@ export class Plot {
     }
 
     if (this.#lined) this.#drawTraceNames(r, o, swatch);
-    else if (!over) this.#drawOverlayKey(r, o, swatch, swatches, marksWidth);
-    if (!over) drawTraces();
+    else if (!this.#titled) this.#drawOverlayKey(r, o, swatch, swatches, marksWidth);
+    for (const [k, t] of o.traces.entries()) if (t.range) this.#drawTrace(r, t.track, t.range, looks[k], grid, revealX);
 
     // The scale of another trace stands on them, at the row's right.
     const right = this.traceRight(r);

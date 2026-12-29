@@ -7,6 +7,7 @@ import type { Palette } from "../palette.ts";
 import type { Marked } from "../render/marks.ts";
 import { readingStep, type RecordingInfo } from "../source.ts";
 import { el } from "./dom.ts";
+import { byFinger } from "./finger.ts";
 import { icon, type IconName } from "./icons.ts";
 import { Menu, type MenuItem } from "./menu.ts";
 import { NO_TIME, tickTyped, timeIn, timeWidth } from "./time-field.ts";
@@ -23,8 +24,8 @@ const ARROW = 10;
 const FIELD = 6;
 /** What the length from A to B is wider than its text by. */
 const APART = 12;
-/** The least room between a flag and what stands beside it. */
-const GAP = 8;
+/** The least room between a flag and what stands beside it: a finger's button has its own around its mark. */
+const GAP = { mouse: 8, finger: 2 } as const;
 /** How much of what stands beside the flags shows, the most first: the length with each tool's mark
  * and words, with the marks, with one mark for them all, and that mark alone. */
 const FORMS = ["words", "marks", "one", "alone"] as const;
@@ -36,20 +37,20 @@ export const FLAGS_HTML = `<div class="flags">${BOTH.map((which) => `<div class=
 export const FLAGS_CSS = `.flags { position: absolute; bottom: 0; height: 22px; pointer-events: none; font: 600 ${FONT_PX}px var(--font-figures, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
 .flags > * { position: absolute; left: 0; top: 0; height: 100%; box-sizing: border-box; display: flex; align-items: center; white-space: pre; }
 .flags > [hidden] { display: none; }
-.flag { justify-content: space-between; padding: 0 5px; pointer-events: auto; touch-action: none; cursor: ew-resize; border-radius: 2px;
-  background: var(--ink, CanvasText); color: var(--page, Canvas); print-color-adjust: exact; }
+.flag { justify-content: space-between; padding: 0 5px; border-top: var(--reach, 0) solid transparent; pointer-events: auto; touch-action: none; cursor: ew-resize; border-radius: 2px;
+  background: var(--ink, CanvasText) padding-box; color: var(--page, Canvas); print-color-adjust: exact; }
 .flag.left::before { content: "‹"; }
 .flag.right::after { content: "›"; }
-.flag .time { flex: none; height: 100%; margin: 0; padding: 0 2px; min-height: 0; box-sizing: border-box; border: 0; border-radius: 0; background: none; color: inherit; font: inherit;
+.flag .time { flex: none; height: calc(100% + var(--reach, 0px)); margin: calc(-1 * var(--reach, 0px)) 0 0; padding: var(--reach, 0) 2px 0; min-height: 0; box-sizing: border-box; border: 0; border-radius: 0; background: none; color: inherit; font: inherit;
   text-align: right; cursor: inherit; }
 .flag .time:focus { outline: none; cursor: text; }
 .flag:focus-within { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: 2px; }
 .flag .time[aria-invalid] { text-decoration: underline wavy; }
 .flags > .beside { gap: 1px; border-radius: 4px; color: var(--ink, CanvasText); }
-.beside .apart { padding: 0 ${APART / 2}px; }
-.beside button { display: inline-flex; align-items: center; gap: 6px; height: 100%; min-height: 0; margin: 0; padding: 0 7px; border: 0; border-radius: 4px; background: none;
+.beside .apart { padding: var(--reach, 0) ${APART / 2}px 0; }
+.beside button { display: inline-flex; align-items: center; gap: 6px; height: 100%; min-height: 0; margin: 0; padding: 0 7px; border: 0; border-top: var(--reach, 0) solid transparent; border-radius: 4px; background: none padding-box;
   font: 13px/1 var(--font-text, inherit); pointer-events: auto; }
-.beside button:is(:hover, [aria-pressed=true], [aria-expanded=true]) { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+.beside button:is(:hover, [aria-pressed=true], [aria-expanded=true]) { background-color: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .beside button:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: -2px; }
 .beside.words .menu-button, .beside.marks :is(.menu-button, .tool > span), .beside:is(.one, .alone) .tool, .beside.alone .apart { display: none; }
 @media print { .beside button { display: none; } }
@@ -70,7 +71,7 @@ export interface FlagPlace {
  * edge, and neither covers the other. `beside` is where what goes with them stands: between the
  * two, else after them, else before them, as the first of its forms, `gaps` wide each, that has
  * the room; null where none has. */
-export function placeFlags(a: number | null, b: number | null, room: number, width: number, gaps: readonly number[]): { a: FlagPlace | null; b: FlagPlace | null; beside: { readonly left: number; readonly form: number } | null } {
+export function placeFlags(a: number | null, b: number | null, room: number, width: number, gaps: readonly number[], apart: number = GAP.mouse): { a: FlagPlace | null; b: FlagPlace | null; beside: { readonly left: number; readonly form: number } | null } {
   const of = (x: number, before: boolean) => {
     const past = x < 0 ? ("left" as const) : x > room ? ("right" as const) : null;
     const w = width + (past ? ARROW : 0);
@@ -80,22 +81,22 @@ export function placeFlags(a: number | null, b: number | null, room: number, wid
     const x = a ?? b;
     if (x === null) return { a: null, b: null, beside: null };
     const alone = of(x, x + width > room && x <= room);
-    return { a: a === null ? null : alone, b: b === null ? null : alone, beside: stood(alone, alone, room, gaps) };
+    return { a: a === null ? null : alone, b: b === null ? null : alone, beside: stood(alone, alone, room, gaps, apart) };
   }
   const [first, last] = [of(Math.min(a, b), true), of(Math.max(a, b), false)];
   if (first.left + first.width + 2 > last.left) {
     last.left = Math.min(first.left + first.width + 2, room - last.width);
     first.left = Math.min(first.left, last.left - first.width - 2);
   }
-  const beside = stood(first, last, room, gaps);
+  const beside = stood(first, last, room, gaps, apart);
   return a <= b ? { a: first, b: last, beside } : { a: last, b: first, beside };
 }
 
 /** Where what goes with flags `first` to `last` stands. */
-function stood(first: FlagPlace, last: FlagPlace, room: number, gaps: readonly number[]): { readonly left: number; readonly form: number } | null {
+function stood(first: FlagPlace, last: FlagPlace, room: number, gaps: readonly number[], apart: number): { readonly left: number; readonly form: number } | null {
   const [end, start] = [first.left + first.width, last.left + last.width];
   const fits = (gap: number) =>
-    last.left - end >= gap + 2 * GAP ? (end + last.left - gap) / 2 : start + GAP + gap <= room ? start + GAP : first.left - GAP - gap >= 0 ? first.left - GAP - gap : null;
+    last.left - end >= gap + 2 * apart ? (end + last.left - gap) / 2 : start + apart + gap <= room ? start + apart : first.left - apart - gap >= 0 ? first.left - apart - gap : null;
   const form = gaps.findIndex((gap) => fits(gap) !== null);
   return form < 0 ? null : { left: fits(gaps[form])!, form };
 }
@@ -217,7 +218,7 @@ export class Flags {
     if (a !== null || b !== null) this.tooled();
     const lasts = this.#lasts.hidden ? 0 : this.#apart.width;
     const gaps = this.#widths.map((w, i) => (FORMS[i] === "alone" ? w : w + lasts));
-    const placed = placeFlags(at(a), at(b), this.#room, this.#width, gaps);
+    const placed = placeFlags(at(a), at(b), this.#room, this.#width, gaps, byFinger() ? GAP.finger : GAP.mouse);
     for (const which of BOTH) {
       const p = placed[which];
       const { el } = this.#flags[which];

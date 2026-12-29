@@ -812,7 +812,7 @@ test.describe("at 390 on a touch screen", () => {
     await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
     const box = (await view.locator(".plot").boundingBox())!;
     await page.touchscreen.tap(box.x + box.width / 2, box.y + 12);
-    await expect(view.locator(".hint")).toHaveText("Drag along the time axis, or Shift-drag on the plot, to set A and B");
+    await expect(view.locator(".hint")).toHaveText("Drag along the time axis to set A and B");
     await expect(view.locator(".hint")).toHaveClass(/shown/);
   });
 });

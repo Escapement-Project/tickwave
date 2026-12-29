@@ -16,6 +16,7 @@ import {
   formatInterval,
   formatMarks,
   widestMark,
+  formatMarksLine,
   formatMarksSaid,
   formatRate,
   formatSourceInterval,
@@ -40,6 +41,14 @@ test("a plain number of milliseconds has the tick's digits, in ASCII", () => {
   assert.equal(ms(3, 2e9), "0.0000015");
   assert.equal(ms(377_094_557, 1e9, 100), "377.0946");
   assert.equal(plainMs(5, { num: 1, den: 60 }), "300000");
+});
+
+test("a scale's marks in one line give the unit once, and one value where the two read alike", () => {
+  const line = (...of: Parameters<typeof formatMarksLine>) => formatMarksLine(...of).replaceAll("\u00a0", " ");
+  assert.equal(line(3.4, 2.4, -1, "V"), "2.4 to 3.4 V");
+  assert.equal(line(0.06, 0, -2, "A"), "0 to 60 mA");
+  assert.equal(line(1, -1, 0, "V"), "\u22121 to 1 V");
+  assert.equal(line(3.3, 3.3, -1, "V"), "3.3 V");
 });
 
 /** A row's step, `[num, den]`, or the readouts' default where it gives none. */

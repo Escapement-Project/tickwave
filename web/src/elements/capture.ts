@@ -48,6 +48,8 @@ const HEADS_PX = 22;
 
 export const CAPTURE_CSS = `.row-name > slot { display: block; left: 16px; }
 .making .grip { left: 2px; width: 12px; }
+/* A finger that pans would take hold of it: a channel's time is in its sheet too. */
+@media (pointer: coarse) { .making .grip:not(.head) { display: none; } }
 /* A recording's band across the plot, which moves all of it. */
 .making .grip.head { left: var(--column, 0px); right: 10px; width: auto; box-sizing: border-box; border: solid var(--hair, GrayText); border-width: 1px 0; border-radius: 0; touch-action: pan-y; }
 .making .grip.head::after { inset: 0; height: auto; margin: 0; opacity: .45; background: radial-gradient(circle, var(--ink-2, GrayText) .8px, transparent 1.1px) 0 0 / 5px 5px; }

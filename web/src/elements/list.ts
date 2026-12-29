@@ -14,6 +14,7 @@ import { lowerBound } from "../search.ts";
 import { isAbort } from "../source.ts";
 import { BESIDE_CSS, BesideRows, type Beside, type BesideRow } from "./beside.ts";
 import { download, el, held } from "./dom.ts";
+import { byFinger, FINGER_PX } from "./finger.ts";
 import { icon, iconButton, type IconName } from "./icons.ts";
 import type { Long } from "./long.ts";
 import { HIGHEST, Reel } from "./reel.ts";
@@ -225,7 +226,7 @@ export const LIST_CSS = `
 .list .order:has(:focus-visible) { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: -2px; }
 .list .order.on { background: var(--ink, CanvasText); color: var(--page, Canvas); }
 .list .order.on:has(:focus-visible) { outline-color: var(--page, Canvas); outline-offset: -4px; }
-.list .chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; min-height: 0; padding: 0 9px; border: 1px solid var(--rule, GrayText); border-radius: 12px;
+.list .chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; min-height: 0; padding: 0 9px; border: 1px solid var(--rule, GrayText); border-radius: 20px;
   background: var(--surface, Canvas); font-size: 12.5px; max-width: 24em; }
 .list .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list .chip:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
@@ -257,6 +258,7 @@ export const LIST_CSS = `
   border-bottom: 1px solid var(--hair, GrayText); white-space: nowrap; cursor: pointer; }
 .list.traced .row { grid-template-columns: ${MARK}px var(--time-width, auto) var(--words) var(--value) minmax(0, 1fr); padding-right: 0; }
 .list.traced .l2 { grid-template-columns: minmax(var(--beside), auto) minmax(min-content, 1fr); gap: 0; }
+@media (pointer: coarse) { .list .row { height: ${FINGER_PX}px; } .list .astext .row { height: ${ROW}px; } }
 .list .row:hover, .list .row.active { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .list .row .ic { width: 14px; height: 14px; color: var(--ink-2, GrayText); }
 .list .row.fault > .ic { color: var(--fault-ink, var(--attention-ink, CanvasText)); }
@@ -296,7 +298,7 @@ export const LIST_CSS = `
 .narrow .list .so-far { display: none; }
 .narrow .list .meter { flex: 0 1 72px; width: auto; min-width: 0; }
 .narrow .list .said { flex: none; }
-.narrow .list .chip { flex: none; height: 34px; border-radius: 17px; }
+.narrow .list .chip { flex: none; height: 34px; }
 .narrow .list span.chip .expects { min-width: 38px; justify-content: center; }
 .narrow .list .seg button, .shelf.narrow .plain { height: 36px; }
 .narrow .list .plain > span { display: none; }
@@ -546,7 +548,8 @@ export class List {
   }
 
   get #height(): number {
-    return this.#narrow && !this.#source?.asText?.on ? TALL_ROW : ROW;
+    const text = this.#source?.asText?.on;
+    return this.#narrow && !text ? TALL_ROW : byFinger() && !text ? FINGER_PX : ROW;
   }
 
   /** Reads the rows again: at most every `REFRESH_MS` as the decode goes on, and once more after the

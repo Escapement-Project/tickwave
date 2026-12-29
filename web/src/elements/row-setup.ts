@@ -11,6 +11,7 @@ import { takesOff } from "./decoder-form.ts";
 import { DecoderSheet } from "./decoders.ts";
 import type { Decoding } from "./decoding.ts";
 import { el } from "./dom.ts";
+import { byFinger } from "./finger.ts";
 import type { Hidden } from "./hidden.ts";
 import { icon } from "./icons.ts";
 import type { LengthRows } from "./length-rows.ts";
@@ -38,6 +39,8 @@ export interface RowSetupHost {
   /** Whether row `row`'s scale is less than the whole; null where the reader can't set it. */
   zoomed(row: number): boolean | null;
   fit(row: number, on: boolean): void;
+  /** What makes row `row` taller (1) or shorter (-1); null at its end. */
+  sizes(row: number, by: 1 | -1): (() => void) | null;
   /** What lays every rise of channel `c` over the others, or every fall where the edge nearest the
    * plot's `x` is one; null for nothing. */
   lay(c: number, x: number | null): MenuItem | null;
@@ -161,6 +164,7 @@ export class RowSetup {
       fit: (on) => this.#host.fit(this.#rowAt(c), on),
       lengths: channels.length === 1 && lengths.can(c) ? { on: lengths.channels.has(c), show: (on) => lengths.show(c, on) } : null,
       place: rows.placeOf({ channel: row.track.index }),
+      size: byFinger() ? { taller: this.#host.sizes(at, 1), shorter: this.#host.sizes(at, -1) } : null,
       shares: sharing.offers(at),
       lay: this.#host.lay(c, null),
       hide: channels.length < plot.tracks.length ? () => hidden.hide(...channels.map((x) => x.name)) : null,

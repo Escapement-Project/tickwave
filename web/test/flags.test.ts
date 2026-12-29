@@ -39,6 +39,14 @@ test("the first form with room anywhere is the one shown, wherever a smaller one
   assert.equal(forms(100, 110, 280), null);
 });
 
+test("between a finger's flags, whose buttons have room around their marks, less lies before what goes beside them", () => {
+  const finger = (a: number, b: number | null, room: number) => placeFlags(a, b, room, 130, [80], 2).beside?.left ?? null;
+  assert.equal(finger(100, null, 1000), 100 + 130 + 2);
+  // 84 px between the two: no room for a mouse's.
+  assert.equal(finger(140, 225, 400), (141 + 225 - 80) / 2);
+  assert.equal(place(140, 225, 400).beside, null);
+});
+
 test("a cursor out of sight leaves its flag at that edge, wider by an arrow", () => {
   assert.deepEqual(place(-5, 400).a, { left: 0, width: 140, past: "left" });
   assert.deepEqual(place(400, 1001).b, { left: 860, width: 140, past: "right" });
