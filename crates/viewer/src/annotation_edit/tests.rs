@@ -6,6 +6,8 @@ use std::fs;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+mod agents;
+
 /// A document's mode with only where Save writes given.
 fn placed(placed: bool) -> Mode {
     Mode {

@@ -11,6 +11,7 @@ use escapement_tickwave_egui::view::notes::text;
 use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::view::time::{TimeSpec, parse_span, to_ticks};
 use escapement_tickwave_egui::{Aliased, Decode, Look, Viewer};
+use escapement_tickwave_import::sidecar::is_agents;
 
 #[derive(Default)]
 pub struct OpenAt {
@@ -787,6 +788,7 @@ impl Selected<'_> {
     /// Who wrote it.
     pub fn by(&self) -> By {
         match self.about.iter().find(|(what, _)| *what == WRITER) {
+            Some((_, source)) if is_agents(source) => By::Agent,
             Some(_) => By::Program,
             None => By::Reader,
         }

@@ -11,6 +11,7 @@ use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::icons::{self, Mark, ROOM};
 use escapement_tickwave_egui::sheet::{Entry, Sheet, Stands, group};
 
+use super::save::AGENTS_TOO;
 use super::{Dropped, lane, titled};
 use crate::annotation_edit::Elsewhere;
 use crate::capture::sending::{Along, Linked};
@@ -69,7 +70,15 @@ impl Sending {
                 ui.columns(2, |ui| {
                     ragged(&mut ui[0], |ui| by_link(ui, p, linked.as_ref()));
                     let name = capture.name();
-                    ragged(&mut ui[1], |ui| as_file(ui, p, &name, along.as_ref(), off));
+                    ragged(&mut ui[1], |ui| {
+                        as_file(ui, p, &name, along.as_ref(), off);
+                        if along.is_some()
+                            && let Some(mut too) = capture.agents_too()
+                            && ui.checkbox(&mut too, AGENTS_TOO).changed()
+                        {
+                            capture.set_agents_too(too);
+                        }
+                    });
                 });
                 ui.columns(2, |ui| {
                     if let Some(linked) = &linked {

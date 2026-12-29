@@ -50,21 +50,46 @@ impl Capture {
 
     /// What goes along with its file, once its notes are read.
     pub fn along(&self) -> Option<Along> {
-        self.annotating.editing.document()?;
+        let document = self.annotating.editing.document()?;
         let navigation = &self.navigating.navigation;
         if navigation.reading() && navigation.notes().is_empty() {
             return None;
         }
-        Some(match navigation.notes().len() {
-            0 if self.decoding.running().analyses.is_empty() => {
+        let all = navigation.notes().len();
+        let without = match self.agents_too() {
+            Some(false) => document.agents(),
+            _ => 0,
+        };
+        let count = |n: usize| format_count(n as i64);
+        Some(match (all, all.saturating_sub(without)) {
+            (0, _) if self.decoding.running().analyses.is_empty() => {
                 Along::of("No notes in it yet", false)
             }
-            0 => Along::of("Its decoders go along", true),
-            1 => Along::of("Its note goes along", true),
-            n => Along::of(
-                format!("Its {} notes go along", format_count(n as i64)),
-                true,
-            ),
+            (0, _) => Along::of("Its decoders go along", true),
+            (1, 1) => Along::of("Its note goes along", true),
+            (1, _) => Along::of("Its note doesn't go along", false),
+            (_, 0) => Along::of("None of its notes go along", false),
+            (n, left) if left == n => Along::of(format!("Its {} notes go along", count(n)), true),
+            (n, left) => {
+                let go = if left == 1 { "goes" } else { "go" };
+                Along::of(
+                    format!("{} of its {} notes {go} along", count(left), count(n)),
+                    true,
+                )
+            }
         })
+    }
+
+    /// Whether what is written elsewhere than Save writes has the notes of agents too; None where they
+    /// wrote none.
+    pub fn agents_too(&self) -> Option<bool> {
+        let document = self.annotating.editing.document()?;
+        (document.agents() > 0).then(|| document.agents_too())
+    }
+
+    pub fn set_agents_too(&mut self, too: bool) {
+        if let Some(document) = self.annotating.editing.document_mut() {
+            document.set_agents_too(too);
+        }
     }
 }

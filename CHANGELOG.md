@@ -340,6 +340,10 @@ On the Open page, the bin on an agent's note takes it out of the next recording 
 and Send have a tick for agents' notes: without it, the file is written without them, and they stay on
 the page. Send says how many notes go along.
 
+In the native viewer, the bin on an agent's note takes it out of the agent's file when you save. Save's menu
+and Send have a tick for agents' notes. Without it, the copy they write goes without them, and they stay in
+yours.
+
 Save's menu and Send on the Open page have a tick for what was decoded too. With it, the file has the
 decode record that `tickwave decode --record` writes, and opens with its decoding done. The page says how
 much that adds before you save. A recording that has a decode record keeps it as the page saves it, and

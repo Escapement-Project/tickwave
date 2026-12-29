@@ -2,8 +2,8 @@
 //! discard behind its ▾; and what became of the last one.
 
 use eframe::egui::{
-    Align, CornerRadius, FontId, Id, Label, Layout, Popup, Rect, Response, RichText, Role, Sense,
-    Ui, UiBuilder, WidgetInfo, WidgetText, pos2, vec2,
+    Align, CornerRadius, FontId, Id, Label, Layout, Popup, PopupCloseBehavior, Rect, Response,
+    RichText, Role, Sense, Ui, UiBuilder, WidgetInfo, WidgetText, pos2, vec2,
 };
 use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::Palette;
@@ -28,6 +28,9 @@ const ARROW: f32 = 12.0;
 const ROUND: u8 = 6;
 const WAYS: &str = "More ways to save, and to discard";
 const ALONE: &str = "In a sidecar's file, with how the recording opens";
+/// The tick for the notes of agents in what is written elsewhere, here and on Send's sheet.
+pub const AGENTS_TOO: &str = "Agents' notes too";
+const KEPT: &str = "In what these two write: Save itself always keeps them";
 
 /// What stands in its place.
 pub enum Stands {
@@ -161,33 +164,8 @@ fn ways(
     painter.vline(edge, at.y_range(), (1.0, page));
     let middle = pos2(at.center().x + 0.5, at.center().y);
     icons::sized(painter, (Mark::Down, ARROW), middle, page);
-    let open = Popup::menu(&more).show(|ui| {
-        // What discards them and what saves them elsewhere need them read.
-        capture.read_notes(ui.ctx());
-        let mut chosen = None;
-        let off = capture.off(Offer::Discard).or(asked);
-        if entry(ui, "Discard the changes", None, None, off) {
-            chosen = Some(Command::Discard);
-        }
-        let off = capture.off(Offer::CopyNotes).or(asked);
-        for (words, says, to) in [
-            (
-                "Save the notes and decoders on their own…",
-                Some(ALONE),
-                Elsewhere::Sidecar,
-            ),
-            (
-                "Save a copy of the recording with the notes…",
-                None,
-                Elsewhere::Copy,
-            ),
-        ] {
-            if entry(ui, words, None, says, off) {
-                chosen = Some(Command::Save(Some(to)));
-            }
-        }
-        chosen
-    });
+    let menu = Popup::menu(&more).close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    let open = menu.show(|ui| way(ui, capture, asked));
     ui.ctx()
         .accesskit_node_builder(id, |n| n.set_expanded(open.is_some()));
     if let Some(chosen) = open.and_then(|shown| shown.inner) {
@@ -196,6 +174,45 @@ fn ways(
         pressed.push(chosen);
     }
     more.on_hover_text(WAYS);
+}
+
+/// What the menu holds, and the one chosen. The tick is for the two over it, and leaves the menu open.
+fn way(ui: &mut Ui, capture: &mut Capture, asked: Option<&'static str>) -> Option<Command> {
+    // What discards them and what saves them elsewhere need them read.
+    capture.read_notes(ui.ctx());
+    let mut chosen = None;
+    let off = capture.off(Offer::Discard).or(asked);
+    if entry(ui, "Discard the changes", None, None, off) {
+        chosen = Some(Command::Discard);
+    }
+    let off = capture.off(Offer::CopyNotes).or(asked);
+    for (words, says, to) in [
+        (
+            "Save the notes and decoders on their own…",
+            Some(ALONE),
+            Elsewhere::Sidecar,
+        ),
+        (
+            "Save a copy of the recording with the notes…",
+            None,
+            Elsewhere::Copy,
+        ),
+    ] {
+        if entry(ui, words, None, says, off) {
+            chosen = Some(Command::Save(Some(to)));
+        }
+    }
+    if let Some(mut too) = capture.agents_too() {
+        let tick = |ui: &mut Ui| {
+            // A menu's own takes the edges off, and with them the box while there is no tick in it.
+            ui.visuals_mut().widgets = ui.ctx().global_style().visuals.widgets.clone();
+            ui.checkbox(&mut too, AGENTS_TOO).on_hover_text(KEPT)
+        };
+        if ui.scope(tick).inner.changed() {
+            capture.set_agents_too(too);
+        }
+    }
+    chosen
 }
 
 /// One part of it: a button filled with ink at `at`.

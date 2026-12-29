@@ -4,6 +4,7 @@ use std::path::Path;
 
 use egui::accesskit::Role;
 use escapement_tickwave_egui::view::format::edit::Op;
+use escapement_tickwave_egui::view::format::writer::generator_file;
 
 use super::adding::showing;
 use super::carrying::{edit, note};
@@ -13,6 +14,7 @@ use super::merging::merging;
 use super::*;
 use crate::testing::{COMMAND, Node, fixture, fixture_bytes};
 
+const AGENTS: &str = "Agents' notes too";
 const NOTE: &str = "Write a note";
 const SEND: &str = "Send it";
 const SAVE: &str = "Save the file";
@@ -196,6 +198,72 @@ fn send_says_what_goes_along() {
         let save = find(&nodes, SAVE).rect;
         assert!(save.width() < 150.0, "pressed where it is drawn: {save:?}");
     }
+}
+
+/// Where agents wrote some of its notes a tick leaves those out, which the line over it says, and so
+/// does Save's menu, which stays open for it. The copy goes without them, the recording's own sidecar
+/// keeps them, and the next recording shown takes them along again.
+#[test]
+fn a_tick_leaves_agents_notes_out() {
+    let ctx = desktop_context();
+    let mine = "[[annotation]]\nid = \"mine\"\nstart = 5\n";
+    for (mine, ids, out) in [
+        (mine, &["one", "two"][..], "1 of its 3 notes goes along"),
+        ("", &["one", "two"], "None of its notes go along"),
+        ("", &["one"], "Its note doesn't go along"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = with(dir.path(), &(format!("{INCLUDE}\n{mine}")));
+        let agent = dir.path().join("identify-swd.agent.jsonl");
+        std::fs::write(&agent, agents(ids)).unwrap();
+        let mut app = showing(&ctx, &recording);
+        let nodes = sent(&mut app, &ctx);
+        assert!(find(&nodes, AGENTS).on);
+        assert!(!lines(&nodes).contains(&out), "{:?}", lines(&nodes));
+        let nodes = click_at(&mut app, &ctx, find(&nodes, AGENTS));
+        assert!(!find(&nodes, AGENTS).on);
+        assert!(lines(&nodes).contains(&out), "{:?}", lines(&nodes));
+
+        let to = dir.path().join("less.tickwave");
+        crate::testing::set_save_to(&ctx, to.clone());
+        pressed(&mut app, &ctx, SAVE);
+        run_until(&mut app, &ctx, WIDE, "the copy", |app| {
+            capture_of(app).document().unwrap().idle()
+        });
+        assert_eq!(capture_of(&app).failure(), None);
+        let copy = Capture::open(&ctx, to, None).unwrap();
+        let files = copy.viewer().recording(|r| r.bundled_sidecar(1 << 20));
+        let files = files.unwrap().unwrap().files;
+        assert_eq!(files["identify-swd.agent.jsonl"], agents(&[]));
+        assert_eq!(std::fs::read_to_string(&agent).unwrap(), agents(ids));
+
+        edit(&mut app, &ctx, note(0, "more", (100, 200), &[]));
+        let nodes = after(&mut app, &ctx, WIDE, vec![]);
+        let nodes = click_at(&mut app, &ctx, find(&nodes, "More ways to save"));
+        assert!(!find(&nodes, AGENTS).on, "the same tick");
+        let nodes = click_at(&mut app, &ctx, find(&nodes, AGENTS));
+        assert!(find(&nodes, AGENTS).on, "and the menu stays");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = showing(&ctx, &with(dir.path(), mine));
+    let nodes = sent(&mut app, &ctx);
+    assert!(!nodes.iter().any(|n| n.label == AGENTS), "none of theirs");
+}
+
+const INCLUDE: &str = "include = [\"identify-swd.agent.jsonl\"]\n";
+
+/// What an agent's file says with the notes `ids`, for identify-swd.
+fn agents(ids: &[&str]) -> String {
+    let line = |id: &&str| format!("{{\"id\":\"{id}\",\"start\":7}}");
+    let id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
+    let lines: Vec<String> = ids.iter().map(line).collect();
+    generator_file("agent", None, id.parse().unwrap(), &lines)
+}
+
+/// Clicks `on` in a window `WIDE`, and what shows then.
+fn click_at(app: &mut App, ctx: &Context, on: &Node) -> Vec<Node> {
+    after(app, ctx, WIDE, crate::testing::click(on.rect.center()))
 }
 
 /// The file can't be saved while a note is being written, and that is said in its line.

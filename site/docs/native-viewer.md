@@ -302,9 +302,10 @@ you don't save, they're still there next time, on this computer. One you've only
 
 Press Note, under the recording's name or on the card of what you've selected, and you write one [as on the
 page](viewer.md#editing-annotations): cursors A and B are its two ends. Press it again to let the note go. On
-a note's own card, the pencil changes it and the bin takes it out. Once you've changed something, there's a
-Save button beside the recording's name, and Ctrl+S does the same. It writes to your disk. Where depends on
-where the notes are:
+a note's own card, the pencil changes it and the bin takes it out. A note that [an agent
+wrote](converter.md#letting-an-agent-write-notes) has the bin too, and leaves the agent's file when you next
+save. Once you've changed something, there's a Save button beside the recording's name, and Ctrl+S does the
+same. It writes to your disk. Where depends on where the notes are:
 
 | Your notes are | Save writes |
 |---|---|
@@ -341,12 +342,16 @@ There are more ways to save:
 - **Save A to B as a recording…** does too, and the new file only has the stretch. It's the scissors between
   the flags of A and B, and in what a right-click there gives you.
 
+If agents wrote some of the notes, Agents' notes too is behind the arrow as well. Without its tick, the first
+two leave those notes out. They stay in your own recording, and Save keeps them there.
+
 ## Sending a recording
 
 Press Send it, under the recording's name:
 
 - **The file** has your notes and decoders in it, whether you've saved them or not. The recording you have
-  open stays as it is. If you've added nothing, the new file is the one you opened, byte for byte.
+  open stays as it is. If you've added nothing, the new file is the one you opened, byte for byte. To send it
+  without the notes that agents wrote, take the tick off Agents' notes too.
 - **A link to this window** opens the recording on the Open page, at the stretch you have on screen. It only
   works for a recording you opened from an address. What you haven't put at that address doesn't go along.
 - **Copy for a page and Open in the browser** are the two [a right-click has](#right-clicking), for all that's
