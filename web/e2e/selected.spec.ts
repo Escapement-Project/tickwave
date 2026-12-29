@@ -646,6 +646,8 @@ async function looking(page: Page, window: string, citation: string) {
   const view = await open(page, `src=${BUNDLE}&window=${window}`);
   await expect.poll(async () => (await seen(page, "decodes")).length, { timeout: 20_000 }).toBe(2);
   await setItem(view, citation);
+  // It brings the item into view, which `settled()` doesn't wait for until it is selected.
+  await expect.poll(async () => (await item(view))?.citation).toBe(citation);
   await settled(view);
   const back = await win(view);
   return { view, back, moves: await countMoves(view), go: await holdLooks(view) };
