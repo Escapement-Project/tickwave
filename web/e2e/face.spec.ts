@@ -169,3 +169,38 @@ test("a dark page prints its plots in the page's light colours, whole, and shows
   expect(await page.evaluate(() => (window as unknown as { printed: unknown }).printed)).toEqual(each({ ink: "dark", behind: "light", whole: true }));
   await expect.poll(() => page.evaluate(() => (window as unknown as { read(): unknown }).read())).toEqual(each({ ink: "light", behind: "clear", whole: true }));
 });
+
+test("an inset's persistence view prints from a dark page as it does from a light one", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "only Chromium prints from a test");
+  const body = `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><script type="module" src="/dist/tickwave.js"></script>
+    <tickwave-inset src="/fixtures/persistence-analog.bundle.tickwave" persistence="rails"></tickwave-inset>`;
+  await page.route("**/e2e/pages/print.html", (r) => r.fulfill({ contentType: "text/html", body }));
+  const inset = page.locator("tickwave-inset");
+  const printed: number[][] = [];
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.goto("/e2e/pages/print.html");
+    await expect(inset.locator(".key .counted").first()).toBeVisible();
+    await inset.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
+    await inset.evaluate((v) => {
+      // Each pixel over white, as the paper is.
+      const read = () => {
+        const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".persistence > canvas")!;
+        const on = Object.assign(document.createElement("canvas"), { width: canvas.width, height: canvas.height }).getContext("2d")!;
+        on.fillStyle = "#fff";
+        on.fillRect(0, 0, canvas.width, canvas.height);
+        on.drawImage(canvas, 0, 0);
+        return [...on.getImageData(0, 0, canvas.width, canvas.height).data];
+      };
+      matchMedia("print").addEventListener("change", (e) => {
+        if (e.matches) Object.assign(window, { printed: read() });
+      });
+    });
+    await page.pdf();
+    printed.push(await page.evaluate(() => (window as unknown as { printed: number[] }).printed));
+  }
+  const [light, dark] = printed;
+  expect(dark).toHaveLength(light.length);
+  // Within what a shade is rounded by.
+  expect(light.filter((v, i) => Math.abs(v - dark[i]) > 3)).toHaveLength(0);
+});

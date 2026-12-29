@@ -5,6 +5,7 @@
 // lays a table out.
 
 import type { PersistGrid } from "../decode/protocol.ts";
+import { onPaper } from "../face.ts";
 import type { Palette } from "../palette.ts";
 import { anchorRule, foldRatio, type PersistenceRow } from "../persistence.ts";
 import { formatMarks, widestMark } from "../readouts.ts";
@@ -163,9 +164,8 @@ export class PersistencePlot {
   onDraw: (() => void) | null = null;
   /** For paper, why there is no picture, in the middle of where it would be. */
   none = "";
-  /** For paper, the image takes the traces' colours, where it was shaded in others, and no pixel of it
-   * is blurred. */
-  #recolours = false;
+  /** Whether this is a sheet's, made before the page is on paper. */
+  #sheet = false;
   /** The row that several traces share, laid over each other from where `from` says they are in `image`. */
   #shared: { readonly image: ImageBitmap; readonly from: string; readonly row: HTMLCanvasElement } | null = null;
   #dpr = 1;
@@ -267,7 +267,7 @@ export class PersistencePlot {
     const { plotLeft, plotRight } = sheet.#laidOut(width, null);
     const ratio = Math.max(1, ((own.plotRight - own.plotLeft) * this.#ratio) / (plotRight - plotLeft));
     const l = (sheet.layout = sheet.#laidOut(width, null, own.rows.map((r) => this.#pixelsOf(r, this.#ratio).height / ratio + 2 * INSET)));
-    [sheet.#ratio, sheet.#dpr, sheet.#recolours] = [ratio, ratio, true];
+    [sheet.#ratio, sheet.#dpr, sheet.#sheet] = [ratio, ratio, true];
     Object.assign(sheet.canvas, { width: Math.round(width * sheet.#dpr), height: Math.round(l.height * sheet.#dpr) });
     sheet.drawNow();
     return onColours(sheet.canvas, [on.palette.page]);
@@ -413,6 +413,12 @@ export class PersistencePlot {
   #pixelsOf(r: PersistLayoutRow, d: number): { readonly top: number; readonly height: number } {
     const top = Math.round((r.top + INSET) * d);
     return { top, height: Math.max(1, Math.round((r.top + r.height - INSET) * d) - top) };
+  }
+
+  /** For paper, the image takes the traces' colours, where it was shaded in others, and no pixel of it
+   * is blurred. An inset prints as it stands, its plot drawn while the page is on paper. */
+  get #recolours(): boolean {
+    return this.#sheet || onPaper();
   }
 
   get perPx(): number {

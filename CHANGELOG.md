@@ -742,7 +742,7 @@ of a wide plot was cut off.
 
 A persistence view prints the same way. Over its plot stand what it's of, how many occurrences it counts
 and what its shades stand for, and the Open page adds the part of the recording it looks at. If you
-print before its picture is there, the sheet says why.
+print before its picture is there, the sheet says why. In an inset its shades take the paper's colours too.
 
 Where the window is narrow, the native viewer puts the buttons at the bottom on a line of their own,
 where its edge cut the last one off.
