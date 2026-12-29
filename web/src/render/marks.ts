@@ -1,5 +1,5 @@
-// A plot's cursors: the rules across its rows and the flags in its axis band, as a view's timeline
-// and a persistence view draw them alike, and the selection only the second has.
+// A plot's cursors: the rules across its rows, the wash from the one to the other, and the flags in
+// its axis band, as a view's timeline and a persistence view draw them alike.
 
 import type { Palette } from "../palette.ts";
 
@@ -9,7 +9,6 @@ export const AXIS_HEIGHT = 24;
 /** A plot that holds cursors A and B, in ticks; none placed where null. */
 export interface Marked {
   readonly cursors: { readonly a: number | null; readonly b: number | null };
-  readonly selection?: { readonly start: number; readonly end: number } | null;
   xAt(tick: number): number;
   measure(text: string, font: string): number;
 }
@@ -68,10 +67,20 @@ export function heldAt(m: Marked, l: MarksLayout, flags: readonly Flag[], x: num
   return held;
 }
 
-/** `m`'s rules in ink from `top` to `bottom`, its cursors' from `from`, and with `flags`, its cursors'
+/** From A to B down `reach`, to go under the rows. */
+export function washMarked(ctx: CanvasRenderingContext2D, p: Palette, m: Marked, l: MarksLayout, [top, foot]: readonly [number, number]): void {
+  const { a, b } = m.cursors;
+  if (a === null || b === null) return;
+  const within = (tick: number) => Math.min(l.plotRight, Math.max(l.plotLeft, m.xAt(tick)));
+  const [from, to] = [within(Math.min(a, b)), within(Math.max(a, b))];
+  ctx.fillStyle = p.wash;
+  ctx.fillRect(from, top, to - from, foot - top);
+}
+
+/** `m`'s rules in ink from `top` to `bottom`, and with `flags`, its cursors'
  * flags in `font` at the axis band's top: ink, their names in the page's colour. A plot without an
  * axis passes no flags, and its font is left as it was. */
-export function drawMarks(ctx: CanvasRenderingContext2D, p: Palette, m: Marked, l: MarksLayout, top: number, bottom: number, flags: { flags: readonly Flag[]; font: string } | null, from = top): void {
+export function drawMarks(ctx: CanvasRenderingContext2D, p: Palette, m: Marked, l: MarksLayout, top: number, bottom: number, flags: { flags: readonly Flag[]; font: string } | null): void {
   const vline = (tick: number, top: number) => {
     const x = Math.round(m.xAt(tick)) + 0.5;
     if (x < l.plotLeft || x > l.plotRight) return;
@@ -82,11 +91,7 @@ export function drawMarks(ctx: CanvasRenderingContext2D, p: Palette, m: Marked, 
   };
   ctx.strokeStyle = p.ink;
   ctx.lineWidth = 1;
-  if (m.selection) {
-    vline(m.selection.start, top);
-    vline(m.selection.end, top);
-  }
-  for (const tick of [m.cursors.a, m.cursors.b]) if (tick !== null) vline(tick, from);
+  for (const tick of [m.cursors.a, m.cursors.b]) if (tick !== null) vline(tick, top);
   if (!flags) return;
   ctx.font = flags.font;
   ctx.textAlign = "left";

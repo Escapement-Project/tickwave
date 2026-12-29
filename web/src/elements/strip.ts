@@ -1,5 +1,5 @@
 // The strip over a view's time axis: the whole recording (render/whole.ts draws it), with the window
-// as a piece of it to take hold of.
+// as a piece of it to take hold of, or the part of it that a persistence view looks at.
 
 import { browserKey } from "../keys.ts";
 import { formatInterval } from "../readouts.ts";
@@ -23,16 +23,26 @@ export const STRIP_CSS = `.strip { position: absolute; left: var(--from); top: v
 .strip canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
 `;
 
+/** The piece to take hold of: as it is drawn, where it is going, and the least it is, in ticks. */
+export interface Piece {
+  /** What it is, for its accessible name. */
+  readonly name: string;
+  readonly view: Window;
+  readonly target: Window;
+  readonly least: number;
+}
+
 /** What the strip asks of its view. */
 export interface StripHost {
   readonly plot: Plot;
   info(): RecordingInfo | null;
-  /** The recording's span, which the window is held to. */
+  /** The recording's span, which the piece is held to. */
   whole(): Window;
+  piece(): Piece;
   marks(): Marks;
-  /** Whether the window is the strip's to move: a persistence view showing has none. */
+  /** Whether the piece is the strip's to move. */
   holds(): boolean;
-  /** Shows `to`, held to the recording: at once, or `glide`, eased there. */
+  /** Has the piece be `to`, held to the recording: at once, or `glide`, eased there. */
   go(to: Window, glide: boolean): void;
   zoom(factor: number): void;
   /** A wheel over the strip, on `tick`. */
@@ -68,19 +78,25 @@ export class Strip {
   #width = 0;
   #hold: Hold | null = null;
   #saying = 0;
+  #name = "";
 
   constructor(over: Over, host: StripHost) {
     this.#over = over;
     this.#host = host;
     const layer = (canvas = document.createElement("canvas")): Layer => ({ canvas, from: [] });
     this.#layers = { recording: layer(), marks: layer(), shown: layer() };
-    const said = { part: "strip", tabindex: "0", role: "slider", "aria-label": "Window in the whole capture", "aria-valuemin": "0", "aria-valuemax": "100" };
+    const said = { part: "strip", tabindex: "0", role: "slider", "aria-valuemin": "0", "aria-valuemax": "100" };
     for (const [name, value] of Object.entries(said)) this.#el.setAttribute(name, value);
     const { canvas } = this.#layers.shown;
     canvas.setAttribute("aria-hidden", "true");
     this.#el.append(canvas);
     over.corner.after(this.#el);
     this.#listen();
+  }
+
+  /** Whether a press on it is under way. */
+  get held(): boolean {
+    return this.#hold !== null;
   }
 
   /** Puts the strip on the edges of the plot in sight, and what stands under it. */
@@ -102,10 +118,11 @@ export class Strip {
     const [digital, analog] = this.#tiles(whole);
     if (digital) this.#draw(recording, [...face, analog?.level, analog?.range.lo, analog?.range.hi, ...digital], h, (ctx) => drawWhole(ctx, p, whole, w, h, digital, analog));
     const m = this.#host.marks();
-    this.#draw(marks, [...face, m.errors, m.searched, m.listed, m.picked, m.cursors.a, m.cursors.b, ...m.pins], h, (ctx) =>
+    this.#draw(marks, [...face, m.errors, m.searched, m.listed, m.laid, m.picked, m.cursors.a, m.cursors.b, ...m.pins], h, (ctx) =>
       drawStripMarks(ctx, p, m, whole, w, h));
 
-    const view = this.#host.holds() ? this.#host.plot.view : whole;
+    const { view, name } = this.#host.piece();
+    if (name !== this.#name) this.#el.ariaLabel = this.#name = name;
     const drew = this.#draw(shown, [recording.from, marks.from, view.start, view.end], h + under, (ctx) => {
       ctx.drawImage(recording.canvas, 0, 0, w, h);
       drawPiece(ctx, p, pieceOf(view, whole, w), w, h, under);
@@ -192,7 +209,7 @@ export class Strip {
 
   /** What a press at `x` takes hold of: an end of the piece, the piece, or null beside it. */
   #at(x: number, finger: boolean): "start" | "end" | "piece" | null {
-    const [left, right] = pieceOf(this.#host.plot.target, this.#host.whole(), this.#width);
+    const [left, right] = pieceOf(this.#host.piece().target, this.#host.whole(), this.#width);
     const all = right - left > this.#width - 2;
     const near = finger ? FINGER_PX : HOLD_PX;
     // Of a piece as narrow as this a press takes the middle, or there would be none to take.
@@ -204,10 +221,10 @@ export class Strip {
   }
 
   #bring(x: number): Window {
-    const { start, end } = this.#host.plot.target;
+    const { start, end } = this.#host.piece().target;
     const middle = this.#host.whole().start + x * this.#per;
     this.#host.go({ start: middle - (end - start) / 2, end: middle + (end - start) / 2 }, false);
-    return { ...this.#host.plot.target };
+    return { ...this.#host.piece().target };
   }
 
   #listen(): void {
@@ -219,7 +236,7 @@ export class Strip {
       const x = this.#x(e);
       const finger = e.pointerType === "touch";
       const at = this.#at(x, finger);
-      const from = at ? { ...host.plot.target } : finger ? null : this.#bring(x);
+      const from = at ? { ...host.piece().target } : finger ? null : this.#bring(x);
       this.#hold = { id: e.pointerId, x, end: at === "start" || at === "end" ? at : null, from, moved: false };
     });
     el.addEventListener("pointermove", (e) => {
@@ -252,18 +269,18 @@ export class Strip {
   /** The window that was at `from` dragged by `by` ticks, or its `end` alone, which stops at the
    * recording's and short of the other. */
   #drag(from: Window, end: Hold["end"], by: number): void {
-    const { minSpan } = this.#host.plot;
+    const { least } = this.#host.piece();
     const whole = this.#host.whole();
     let to = { start: from.start + by, end: from.end + by };
-    if (end === "start") to = { start: Math.min(Math.max(whole.start, to.start), from.end - minSpan), end: from.end };
-    else if (end === "end") to = { start: from.start, end: Math.max(Math.min(whole.end, to.end), from.start + minSpan) };
+    if (end === "start") to = { start: Math.min(Math.max(whole.start, to.start), from.end - least), end: from.end };
+    else if (end === "end") to = { start: from.start, end: Math.max(Math.min(whole.end, to.end), from.start + least) };
     this.#host.go(to, false);
   }
 
   #key(e: KeyboardEvent): void {
     const host = this.#host;
     if (browserKey(e) || !host.holds()) return;
-    const { start, end } = host.plot.target;
+    const { start, end } = host.piece().target;
     const span = end - start;
     const whole = host.whole();
     const by = (part: number) => host.go({ start: start + part * span, end: end + part * span }, true);

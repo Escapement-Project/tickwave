@@ -140,7 +140,7 @@ test("Save writes a note and how the recording opens in one", async ({ page }) =
   // Save has it, so the name doesn't offer it by itself.
   await expect(entry(page, OPENS)).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(page.locator("#save")).toHaveAttribute("title", "Save the notes, the decoders and how it opens in energy.tickwave");
+  await expect(page.locator("#save")).toHaveAttribute("title", "Save the notes, the decoders, the persistence views and how it opens in energy.tickwave");
   const both = await saved(page, "both.tickwave", () => page.locator("#save").click());
   expect(storedIn(both.path).map(ticksOf)).toEqual([480_000, 960_000]);
   await expect(page.locator("#save")).toBeHidden();

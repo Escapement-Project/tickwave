@@ -88,5 +88,7 @@ test("a persistence view's key says an anchor on a channel this version can't re
   ]);
   await view.evaluate((v) => v.setAttribute("persistence", "unread"));
   await settled();
-  expect(await key()).toEqual([[1, "no occurrence: E is unavailable to this version"]]);
+  // With nothing to draw, that stands where the picture would.
+  expect(await key()).toEqual([]);
+  await expect(view.locator(".persistence .none")).toHaveText("no occurrence: E is unavailable to this version");
 });

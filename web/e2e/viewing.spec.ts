@@ -251,7 +251,7 @@ test("tells the persistence view shown, with its own window, selection and curso
   await settled(view);
   expect((await server.shows()).persistence).toBeNull();
   await foot(view, "persistence").click();
-  const table = view.getByLabel("Persistence view", { exact: true });
+  const table = view.getByLabel("Which persistence view", { exact: true });
   await table.selectOption("clock");
   await expect.poll(async () => (await server.shows()).persistence?.id).toBe("clock");
   const { persistence } = await server.shows();
@@ -264,9 +264,9 @@ test("tells the persistence view shown, with its own window, selection and curso
   const middle = Math.round((persistence!.window[0] + persistence!.window[1]) / 2);
   expect((await server.shows()).persistence!.cursors).toEqual([middle, null]);
   const box = (await plot.boundingBox())!;
-  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height - 8);
+  await page.mouse.move(box.x + box.width * 0.6, box.y + 6);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height - 8, { steps: 6 });
+  await page.mouse.move(box.x + box.width * 0.8, box.y + 6, { steps: 6 });
   await page.mouse.up();
   const [start, end] = (await server.shows()).persistence!.selection!;
   expect(start).toBeGreaterThan(middle);

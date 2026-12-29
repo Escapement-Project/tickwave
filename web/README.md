@@ -965,8 +965,9 @@ give it.
   `track-name-button`; `decoder-dialog`, `decoder-dialog-find` and `decoder-dialog-options`; and
   `channel-dialog`, what a channel's name opens.
 - **A persistence view**: `persistence-select`, the dropdown over the plot where the sidecar has
-  several, `key`, what its shades stand for, and `readout`, its figures under the plot, with its
-  `clear-button`.
+  several, and `key`, what its shades stand for. On the Open page: `persistence-which`,
+  `persistence-edge` and `persistence-what`, the dropdowns of its sentence, `lay-row`, the button under
+  its rows, and `lay-dialog`, the list that opens.
 - **Buttons and menus**: every button is a `button`, and every ⋯ a `menu-button` and its list a
   `menu`. A ⋯ and its list also have a name for their place: `corner-menu-button` and `corner-menu`,
   or `cursor-tools-menu-button` and `cursor-tools-menu`. The menu that a right click opens is the
@@ -1447,7 +1448,8 @@ channels, the decoders' settings and the keys. In a view under 640 pixels wide t
 over the strip, and has no forward. Back goes to where the view last rested for half a second or so,
 and Backspace does the same with the view focused, as Shift+Backspace goes forward. They move the
 window only, not the cursors, the item selected or the rows. In a persistence view (below), the
-strip stays on the timeline's whole recording and takes no press.
+strip still has the whole recording, and its window is the part the view looks at. On the Open page you
+can drag it. Anywhere else it takes no press.
 
 ### Cursors, and what's from A to B
 
@@ -1989,27 +1991,29 @@ occurrences that pass through it. `persistence` names one by its id, and the vie
 of the timeline, at the timeline's height, so nothing under the view moves. A table taller than that
 grows the view to the table's own height, and the view keeps it. The timeline's parts stay where
 they are, hidden, and so does the shelf. The foot stays in sight, with an entry that goes to the
-persistence view and back. Where the sidecar has several, a dropdown over the plot chooses which.
+persistence view and back. The view's label stands over the plot, or, without one, what it's taken at,
+as "Every rise of SCL". Where the sidecar has several, a dropdown there chooses which.
 Removing `persistence` gives the timeline back as it was, with its window and cursors. An id the
 sidecar doesn't have, or a table it leaves out, leaves the timeline shown, and the view's notice and
 a `tickwave-error` say why. Another `src` or `annotations` stops the fold, and the view folds the
 table again from the new recording once its sidecar is in. No attribute declares a persistence view.
 The sidecar does, so a recording downloaded with its sidecar shows the same view wherever it's
-opened.
+opened. The controls that [set one up](../site/docs/viewer.md#setting-one-up) are the Open page's, which
+writes them into the sidecar.
 
 The view folds the table's occurrences in the decode worker (Starting up, above), in the order they come
 in the recording, and draws each image the worker sends, so the view grows denser while the key
 counts up. As decoding does, it needs the recording as a `.tickwave` file, by its address or from
 the reader's computer. Each digital trace takes a row of its own, and every other trace one row, at
-the place of the first, laid out as an overlaid row: its label, a key of each trace's line and name,
-and its scale's marks. Each trace's colour and dash are an overlaid trace's (above). The time axis
+the place of the first, laid out as an overlaid row: each trace's line and name, and its scale's
+marks. Each trace's colour and dash are an overlaid trace's (above). The time axis
 runs from the anchor, and a rule across the rows marks 0. A pixel's shade runs on a log scale, from
 a fifth of the trace's colour for one occurrence to the whole of it for all of them. A change of the
 page's face shades the fold again in its colours, with nothing folded again, and a change of the
 plot's width folds again at the new width.
 
-The key stands over the plot, at its right, a part for each anchor: each of its traces' swatches,
-shading from one occurrence to all of them, between 1 and how many are folded so far. On hover it
+The key stands over the plot, at its right, or under the label where there isn't the room, a part for
+each anchor: each of its traces' swatches, shading from one occurrence to all of them, between 1 and how many are folded so far. On hover it
 says "share of 4,096 so far, of 18,330" while the fold grows, and "share of 18,330 occurrences" once
 it's complete. It says "no occurrence in its span", or "no occurrence in the recording" for a table
 without `span`, where there's none. Its figures are tabular and it's as wide as its widest form, so
@@ -2020,6 +2024,9 @@ kind, the key says why, and so do the notice and a `tickwave-error`. An anchor o
 version can't read says "no occurrence: E is unavailable to this version", and a trace on one takes
 no row and draws nothing, and has a part of its own after the anchors', "V unavailable to this
 version". The traces after it keep their colours and dashes, by their places in the table.
+
+Where there's nothing to draw, those words stand in the middle of the plot instead of in the key. If the
+recording is slow to come, they are "reading the recording" until there's a first image.
 
 The fold reads the recording as converted. So while `shaping` has any channel moved or trimmed, it
 refuses, as above, in the words "it folds the capture as converted: Save the capture to fold its
@@ -2032,18 +2039,19 @@ how many of the occurrences passed through that pixel, with their share, as "+55
 anchor · 296 of 7,643 occurrences, 3.9 %".
 
 The view's gestures and keys are the timeline's, inside the table's window around each occurrence:
-it zooms in as close as the timeline does, and no further out or along than that window. A zoom or a
-move draws the last image moved and stretched at once, then folds again once the gesture ends, or
+it zooms in as close as the timeline does, and no further out or along than that window. On the Open
+page, it goes past it, as far as 12 of the usual times between two occurrences before each and 24
+after. A zoom or a move draws the last image moved and stretched at once, then folds again once the gesture ends, or
 once the wheel and the keys have rested for 150 ms. Home, and the button beside the strip, which is
 "Fit the window around each occurrence" while a table shows, show that whole window, with each
 analog trace's whole range. Zoom in and Zoom out step about the middle. A click or a tap on a row
 places cursor A, then B, at the time there, with no snap to an edge. Enter places them at the middle
 of the view, and Shift+Enter places B there, or A where none is placed. A drag along the time axis,
-or a Shift-drag on the plot, selects a span, and Escape or Clear clears them all. The readout under
-the view gives A and B from the anchor and B − A, and the span's start and end from the anchor and
-its duration. After a tap places A, it says the next tap places B. These cursors and the selection
-are the persistence view's own: `cursors`, `selection` and `window`, and their events, keep the
-timeline's. The analog row's scale takes an overlaid row's gestures and keys. A double click or
+or a Shift-drag on the plot, sets A where it began and B where it ended. A and B have the timeline's
+flags, which give their times from the anchor and how far apart they are, and Escape takes them away.
+After a tap places A, the plot says the next tap places B. These cursors are the persistence view's own: `cursors`,
+`selection` and `window`, and their events, keep the timeline's. The analog row's scale takes an
+overlaid row's gestures and keys. A double click or
 Enter fits it to the values the fold has met in the window, and a range set there folds again. The
 plot's accessible name names the table and gives the key's words as a fold starts and again as it
 ends, not each count between, and the keys.
@@ -2166,7 +2174,7 @@ With `persistence`, the inset shows that persistence view in place of its annota
 shows it (above), and the annotation comes back once the attribute goes. The table's label, or its
 traces' channel names, takes the caption's place, and its key the roles' key's, while the
 annotation's text and its measure hide. The inset doesn't sweep, as the fold grows in the
-sweep's place. It has no readout, so no cursors. The left and right arrow keys
+sweep's place. It has no cursors. The left and right arrow keys
 move along the window, the up and down arrows or plus and minus zoom, and Home goes back to the
 window shown first, with each analog trace's whole range. The inset is then one Tab stop, a group
 named as a view's plot is, and a click on its plot opens nothing. Open, at the end of the line under

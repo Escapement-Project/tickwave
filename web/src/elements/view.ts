@@ -3,7 +3,7 @@
 // them; and where its sidecar has `[[decode]]` tables, a row a decoder that opens on its wires and
 // its other rows.
 
-import { agentsIn, around, citesItem, indexAnnotations, noteText, ofKind, without, type Annotation, type Measure, type MeasureKind, type Resolved, type StoredView } from "../annotations.ts";
+import { agentsIn, around, citesItem, indexAnnotations, noteText, ofKind, without, type Annotation, type DeclaredPersistence, type Measure, type MeasureKind, type Resolved, type StoredView } from "../annotations.ts";
 import { parseChannels, parseWindow, unreadWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { onPaper, reducedMotion } from "../face.ts";
 import { viewCame } from "../host.ts";
@@ -42,8 +42,14 @@ import { Folds } from "./folds.ts";
 import { Hidden } from "./hidden.ts";
 import type { IconName } from "./icons.ts";
 import { KeysList } from "./keys-list.ts";
+import { edgeNear, LayOffer } from "./lay-offer.ts";
+import { LayPictures, type LayPicturesHost } from "./lay-pictures.ts";
+import { LAYING, type Laying, type LayingPage } from "./laying.ts";
+import { LaysLine, ownGestures } from "./lays-line.ts";
+import { LaysRows } from "./lays-rows.ts";
+import { Lays } from "./lays.ts";
 import { PointerLabel } from "./label.ts";
-import { entryOf, Flags, type FlagTool } from "./flags.ts";
+import { entryOf, Flags, type Cursored, type FlagTool } from "./flags.ts";
 import { MeasureList } from "./measure-list.ts";
 import { OpenLink } from "./open-link.ts";
 import { Over, OVER_HTML } from "./over.ts";
@@ -54,7 +60,7 @@ import { RowSetup } from "./row-setup.ts";
 import { RowsList } from "./rows-list.ts";
 import type { PairShown } from "./pair-list.ts";
 import { Selecting, type SelectingHost } from "./selecting.ts";
-import { Shelf } from "./shelf.ts";
+import { LAYS, Shelf } from "./shelf.ts";
 import { SHOWING, wholeMarks, wholeTicks, type Showing } from "./showing.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
 import { addressOf, viewForPage } from "./item-menu.ts";
@@ -211,6 +217,10 @@ interface Tools {
   readonly handles: RowHandles;
   readonly capture: Capture;
   readonly ends: Ends;
+  /** What sets up the persistence view that shows. */
+  readonly line: LaysLine;
+  readonly laidRows: LaysRows;
+  readonly offer: LayOffer;
 }
 
 /** What the strip marks of a decode not searched for errors. */
@@ -353,20 +363,24 @@ export class TickwaveView extends TickwaveElement {
   #hoverColumn: { readonly analysis: number; readonly start: number; readonly end: number } | null = null;
   /** The track under the pointer, past where its decoder stopped, and what a tip says of it. */
   #hoverStop: { readonly analysis: number; readonly said: string } | null = null;
+  /** What takes a persistence view's rows away, with the full tools. */
+  readonly #crosses = el("div", null);
   /** What stands under the rows: the card alone, or with the full tools the shelf. */
   #under: Under;
   #tools: Tools | null = null;
   readonly #menus: PlotMenus;
-  /** The persistence views beside the timeline. */
+  /** The persistence views, and what a reader sets them up with. */
+  readonly #lays: Lays;
+  /** What a persistence view is, over its rows. */
   readonly #folds = new Folds({
-    tables: () => this.#loaded?.annotations.declared.persistences ?? [],
+    tables: () => (this.#loaded?.annotations.declared.persistences ?? []).map((t) => ({ id: t.id, label: this.#called(t) })),
     shown: () => this.#persistence.id,
-    show: (id) => {
-      this.persistence = id;
-      this.update();
+    show: (id) => this.#lays.show(id),
+    controls: () => {
+      if (!this.#tools || !this.#lays.given) return null;
+      this.#tools.line.render();
+      return this.#tools.line.el;
     },
-    shownName: (name) => this.#plot.shownName({ name }),
-    changed: () => this.#tools?.shelf.foots(),
   });
   readonly #decoding: Decoding;
   /** The table `persistence` names, drawn over the timeline. */
@@ -398,7 +412,9 @@ export class TickwaveView extends TickwaveElement {
    * the view doesn't shrink with the box until they do. */
   #outside = new ResizeObserver(() => {
     if (this.#given === null) return;
+    const first = this.#plot.layout === null;
     this.#layout(true);
+    if (first) this.#lay(true);
     this.#persistence.sized();
   });
   /** One an analog row, over its scale; null for a digital row. */
@@ -452,7 +468,12 @@ export class TickwaveView extends TickwaveElement {
       edit: () => (this.#tools?.writer.can ? (id) => this.#tools!.writer.edit(id) : null),
       added: (id) => this.#tools?.writer.added(id) === true,
       stretch: () => this.#stretch(),
-      row: (row) => this.#tools?.setup.menuOf(row) ?? [],
+      row: (row, x) => this.#tools?.setup.menuOf(row, x) ?? [],
+      lay: ({ analysis, key }) => {
+        const of = this.#decoding.decode?.analyses?.analyses[analysis];
+        return (of && this.#tools?.offer.item({ by: "decoded", analysis: of.id, kind: of.kinds[key.kind] })) ?? null;
+      },
+      layNotes: (kind) => this.#tools?.offer.item({ by: "kind", kind }) ?? null,
       local: (at) => this.#local({ clientX: at.x, clientY: at.y }),
       // A finger that rested for it selects nothing as it leaves.
       taken: () => {
@@ -515,11 +536,15 @@ export class TickwaveView extends TickwaveElement {
       setWindow: (start, end) => this.setWindow(start, end),
       settled: () => this.settled(),
       placeCursorAt: (tick) => this.#placeCursorAt(tick),
-      decodersChanged: () => this.#persistence.decodeChanged(),
+      decodersChanged: () => {
+        this.#persistence.decodeChanged();
+        this.#lays.changed();
+      },
       reselected: () => this.#rehover(),
       progressed: () => {
         this.#rows.progressed();
         this.#tools?.corner.progressed();
+        this.#lays.changed();
       },
       pair: () => this.#tools?.shelf.pair ?? null,
       say: (text) => this.#say(text),
@@ -561,8 +586,7 @@ export class TickwaveView extends TickwaveElement {
       layout: () => this.#layout(true),
     });
     this.#over = new Over(this.root, {
-      edges: () => this.#persistence.edges ?? this.#plot.layout!,
-      folds: () => this.#persistence.id !== null,
+      edges: () => (this.#persistence.plot ?? this.#plot).layout!,
       leads: () => (this.#persistence.id === null ? this.#trail.leads : [false, false]),
       travel: (way) => this.#travel(way),
       // A persistence view showing takes it, as it takes the keys.
@@ -574,12 +598,8 @@ export class TickwaveView extends TickwaveElement {
     });
     this.#plot.flagsOver = this.#plot.snug = true;
     this.#flags = new Flags(this.root, {
-      plot: this.#plot,
+      of: () => this.#cursored,
       info: () => this.#loaded?.info ?? null,
-      grab: (which, e) => this.#grabCursor(which, e),
-      drag: (e) => this.#dragged(e),
-      drop: (e) => this.#dropped(e),
-      put: (which, tick) => this.#goTo(which, tick),
       tools: () => this.#flagTools(),
       boundary: () => this.#viewer,
       back: () => this.#plotBox.focus(),
@@ -661,10 +681,17 @@ export class TickwaveView extends TickwaveElement {
       plotBox: this.#plotBox,
       viewer: this.#viewer,
       key: this.#folds.key,
-      brief: true,
-      readout: () => ({ after: this.#scroll, height: ADD_ROW }),
+      over: [this.#folds.el, this.#crosses],
+      shades: () => this.#folds.shades,
+      marks: true,
+      shape: (high) => {
+        const { plotLeft, plotRight } = this.#plot.layout!;
+        const over = (this.#plot.list?.band ?? 0) > 0;
+        const crossed = (this.#lays.stood?.table.traces.length ?? 0) > 1;
+        return { head: this.#folds.height(plotRight - plotLeft, high, over), column: plotLeft, over, crossed };
+      },
       // The timeline's: the view keeps its height.
-      height: () => this.#scroll.getBoundingClientRect().height + this.#under.height - ADD_ROW - this.#over.keyed,
+      height: () => this.#scroll.getBoundingClientRect().height + this.#under.height - this.#underRows,
       given: () => this.#givenHeight() !== null,
       home: (around) => around,
       wheelAtOnce: () => this.#wheel !== "pressed",
@@ -676,29 +703,59 @@ export class TickwaveView extends TickwaveElement {
       },
       decode: () => this.#decoding.decode,
       shaped: () => this.#editor.shaped.length > 0,
+      table: (id) => this.#lays.table(id),
+      called: (table) => table.label ?? this.#lays.every(table.anchor),
       shownName: (name) => this.#plot.shownName({ name }),
-      fitKey: () => this.#folds.fit(),
-      counted: (n, total, done) => this.#folds.counted(n, total, done),
-      // With the names over the rows, the corner is over the strip, out of its way.
-      column: () => (this.#plot.list?.band ? 0 : (this.#plot.layout?.plotLeft ?? 0)),
-      timelineKey: () => {},
+      looked: (around) => this.#lays.looked(around),
+      dragged: () => this.#tools?.strip.held === true,
+      fitKey: () => this.#folds.fit() && this.#persistence.sized(),
+      stood: (state) => this.#lays.folded(this.#persistence.id!, state),
+      // Laid out while a table held the box higher, it would keep that height.
+      back: () => this.#layout(true),
       laid: () => {
+        const l = (this.#persistence.plot ?? this.#plot).layout!;
         (this.#tools?.strip ?? this.#over).stand();
+        const ground = getComputedStyle(this.#viewer).backgroundColor;
+        this.#over.place(l.plotLeft, l.plotRight, ground, this.#flags);
         this.#tools?.strip.follow();
-        this.#folds.fit();
+        this.#flags.follow();
+        this.#tools?.laidRows.place();
+        if (this.#persistence.plot && this.#folds.place(l.plotLeft, l.plotRight, ground)) this.#persistence.sized();
       },
+      drew: () => this.#flags.follow(),
       label: (said) => {
         this.#persistenceSaid = said;
         this.#labelPlot();
-        this.#flags.el.hidden = said !== null;
-        this.#over.room(this.#article, this.#viewer.classList.contains("narrow"));
-        this.#folds.render();
-        this.#tools?.strip.follow();
+      },
+      escaped: () => {
+        if (this.#article) return false;
+        this.#lays.show(null);
+        return true;
       },
       hint: () => this.#hint(),
+      tapped: (first) => (first ? this.#say(TAP_AGAIN, 4000) : this.#unsay(TAP_AGAIN)),
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
       recovered: (m) => this.forgetProblem(m),
+    });
+    this.#lays = new Lays({
+      loaded: () => this.#loaded,
+      annotated: () => this.#annotated,
+      notes: () => this.#loaded?.annotations.list ?? [],
+      readNotes: () => this.#readNotes(),
+      decode: () => this.#decoding.decode,
+      shownName: (name) => this.#plot.shownName({ name }),
+      called: (table, several) => this.#calledIn(table, several),
+      shown: () => this.#persistence.id,
+      show: (id) => this.#showPersistence(id),
+      moved: () => {
+        this.#lay();
+        this.#tools?.strip.follow();
+      },
+      said: () => this.#laysSaid(),
+      stretch: () => (this.#persistence.id === null && this.selection ? [this.selection.start, this.selection.end] : null),
+      say: (text, ms, undo) => this.#say(text, ms, undo),
+      fail: (e) => this.fail(e),
     });
     this.#resize = new ResizeObserver(() => this.#sized());
     const on = (sel: string, f: () => void) => this.root.querySelector(sel)!.addEventListener("click", f);
@@ -706,7 +763,6 @@ export class TickwaveView extends TickwaveElement {
       this.open = !this.open;
       this.update();
     });
-    this.#over.el.append(this.#folds.el);
     // A scroll in here reaches no listener of the page's.
     this.#scroll.addEventListener("scroll", this.#onScrolled, { passive: true });
     on(".further button", () => this.#scroll.scrollBy({ top: this.#scroll.clientHeight * 0.8, behavior: reducedMotion() ? "auto" : "smooth" }));
@@ -1437,6 +1493,7 @@ export class TickwaveView extends TickwaveElement {
         if (this.#shownSrc !== "") this.#under.reset();
         this.#shownSrc = l.src.href;
         this.#forget();
+        this.#lays.forget();
       }
     }
     // Another sidecar for the same recording: its lane, its paint and its card.
@@ -1492,9 +1549,71 @@ export class TickwaveView extends TickwaveElement {
       }
     }
     if (pending) this.#showTicks(pending[0], pending[1]);
-    this.#persistence.sync(this.getAttribute("persistence"), this.#annotated);
-    this.#folds.render();
+    if (this.#annotated) {
+      this.#lays.changed();
+      this.#lays.asked(this.persistence);
+    }
+    this.#lay();
     if (this.#annotated) this.tellPersistences(this.persistences);
+  }
+
+  /** Shows the persistence view the attribute names, once there is a plot for it to stand over: on
+   * its `first` layout, or as what there is to show changes. That there is none of that name is
+   * said without one, before the attribute may go. */
+  #lay(first = false): void {
+    const id = this.persistence;
+    const there = id === null || this.#lays.table(id) !== null;
+    if (there ? this.#plot.layout : !first) this.#persistence.sync(id, this.#annotated);
+  }
+
+  #showPersistence(id: string | null): void {
+    this.persistence = id;
+    this.update();
+  }
+
+  /** What persistence view `table` is, in words. */
+  #called(table: DeclaredPersistence): string {
+    const every = this.#calledIn(table, false);
+    return table.label ?? `${every.charAt(0).toUpperCase()}${every.slice(1)}`;
+  }
+
+  /** What view `table` is taken at: "every rise of SCL", or `several`, "SCL rises". */
+  #calledIn(table: DeclaredPersistence, several: boolean): string {
+    const name = (channel: string) => this.#plot.shownName({ name: channel });
+    const { persistences, called } = this.#loaded!.annotations.declared;
+    const said = called[persistences.indexOf(table)]?.[several ? 2 : 0];
+    const channel = table.anchor.by === "edge" ? table.anchor.channel : "";
+    // Of one whose page has its own loader there are no words.
+    return said?.replace("\ufffc", () => name(channel)) ?? tableLabel(table, name);
+  }
+
+  /** What lays every rise of channel `c` over the others, or every fall where the edge nearest the
+   * plot's `x` is one; null for nothing. */
+  #layChannel(c: number, x: number | null): MenuItem | null {
+    const { info, source } = this.#loaded!;
+    const at = (edge: "rise" | "fall") => ({ by: "edge", channel: info.channels[c].name, edge }) as const;
+    const { offer } = this.#tools!;
+    if (x === null) return offer.item(at("rise"));
+    const { start, end } = this.#plot.target;
+    const near = edgeNear(source, c, this.#plot.tickAt(x), info.length, (end - start) / 1000);
+    return offer.item(at("rise"), near.then((edge) => at(edge ?? "rise")));
+  }
+
+  /** What stands around a persistence view may say something else. */
+  #laysSaid(): void {
+    const tools = this.#tools;
+    if (!tools) return;
+    tools.shelf.foots();
+    tools.strip.follow();
+    tools.setup.follow();
+    tools.corner.follow();
+    if (this.#persistence.id === null) return;
+    tools.laidRows.render();
+    if (this.#folds.say()) this.#persistence.sized();
+  }
+
+  async #readNotes(): Promise<void> {
+    if (this.#loaded?.annotations.partial) await this.#readAnnotations(null);
   }
 
   /** The plot's accessible name: a persistence view's while one shows (`PersistenceView`), else the
@@ -1556,6 +1675,15 @@ export class TickwaveView extends TickwaveElement {
     corner.take(own);
     setup.page = own?.rows ?? null;
     return corner.view;
+  }
+
+  /** The page keeps the persistence views: a reader can set them up, until it gives null. */
+  [LAYING](page: LayingPage | null): Laying {
+    this.#fullTools();
+    this.#lays.give(page);
+    if (this.#annotated) this.#lays.asked(this.persistence);
+    this.#laysSaid();
+    return this.#lays;
   }
 
   [CAPTURE](own: CaptureOwn | null): CaptureView {
@@ -1643,7 +1771,6 @@ export class TickwaveView extends TickwaveElement {
     this.#rows.forget();
     this.#lengths.forget();
     this.#tools?.stands.forget();
-    this.#folds.forget();
     this.#trail = new Trail();
     this.#setCursors(null, null);
     this.#stepping.run++;
@@ -1684,7 +1811,7 @@ export class TickwaveView extends TickwaveElement {
     const width = this.#plotBox.clientWidth;
     // What stands under the rows takes its room from them: the plot is laid out for both.
     const shelf = this.#under.height;
-    const height = this.#scroll.clientHeight + shelf + (this.#persistence.id === null ? 0 : this.#underRows);
+    const height = this.#scroll.clientHeight + shelf;
     const was = this.#size;
     if (width === was.width && Math.abs(height - was.height) < 1) {
       if (shelf !== was.shelf) this.#relimit();
@@ -1692,7 +1819,9 @@ export class TickwaveView extends TickwaveElement {
     }
     this.#size = { width, height, shelf };
     this.#plotBox.style.setProperty("--drawn", `${width}px`);
+    const first = this.#plot.layout === null;
     this.#layout(true);
+    if (first) this.#lay(true);
     this.#persistence.sized();
   }
 
@@ -1717,9 +1846,8 @@ export class TickwaveView extends TickwaveElement {
     // What stands under the rows takes its room from them, and they are laid out as without it.
     const { style } = this.#under.el;
     style.position = "absolute";
-    // Whole pixels, and none past the box, which the canvas would stretch. A persistence view has
-    // the button under the rows out of it.
-    const box = Math.floor(this.#scroll.getBoundingClientRect().height) + (this.#persistence.id === null ? 0 : this.#underRows);
+    // Whole pixels, and none past the box, which the canvas would stretch.
+    const box = Math.floor(this.#scroll.getBoundingClientRect().height);
     style.position = "";
     canvas.style.height = height;
     this.#scroll.style.maxHeight = maxHeight;
@@ -2585,9 +2713,33 @@ export class TickwaveView extends TickwaveElement {
       whole: () => [this.#start(), this.#extent()],
       zoomed: (row) => (this.#valuesFit || !this.#plot.rowTraces(row) ? null : this.#zoomedIn(row) !== null),
       fit: (row, on) => (on ? this.#fitScale(row) : this.#setRanges(row, null)),
+      lay: (c, x) => this.#layChannel(c, x),
       fail: (e) => this.fail(e),
     });
-    this.#scroll.append(setup.addRow);
+    const pictured: LayPicturesHost = {
+      loaded: () => this.#loaded,
+      palette: () => this.palette,
+      decode: () => this.#decoding.decode,
+      turns: (table, most) => this.#lays.turns(table, most),
+      fail: (e) => this.fail(e),
+    };
+    const offer = new LayOffer({ lays: this.#lays, pictures: new LayPictures(pictured), fail: (e) => this.fail(e) });
+    const line = new LaysLine(this.#lays, (name) => this.#plot.shownName({ name }));
+    const laidRows = new LaysRows(this.#lays, {
+      root: this.root,
+      plotBox: this.#plotBox,
+      pictures: new LayPictures(pictured),
+      plot: () => this.#persistence.plot,
+      shownName: (name) => this.#plot.shownName({ name }),
+    });
+    this.#crosses.append(laidRows.crosses);
+    // What sets views up is on its way before the press.
+    for (const type of ["pointerover", "focusin"]) {
+      shelf.foot.el.addEventListener(type, (e) => {
+        if ((e.target as Element).closest(`[data-key="${LAYS}"]`)) void this.#lays.load();
+      });
+    }
+    this.#scroll.append(setup.addRow, laidRows.add);
     const writer = this.#makeWriter(shelf);
     const strip = this.#makeStrip(shelf);
     const [editor, info] = [this.#editor, () => this.#loaded?.info ?? null];
@@ -2629,6 +2781,9 @@ export class TickwaveView extends TickwaveElement {
       stands: new Stands({ now: () => this.#standNow(), saved: () => this.#standSaved(), stand: (to) => this.#standAt(to) }),
       handles: new RowHandles({ plot: this.#plot, plotBox: this.#plotBox, head: this.#head, layout: () => this.#layout(true), hideProbe: () => this.#prober.hide() }),
       capture,
+      line,
+      laidRows,
+      offer,
       ends: new Ends(this.#over, { plot: this.#plot, editor, strip, capture, info, whole: () => ({ start: this.#start(), end: this.#extent() }) }),
     };
     this.#rows.remake();
@@ -2645,18 +2800,28 @@ export class TickwaveView extends TickwaveElement {
       plot: this.#plot,
       info: () => this.#loaded?.info ?? null,
       whole: () => ({ start: this.#start(), end: this.#extent() }),
-      marks: () => ({
-        errors: this.#plot.decoded.errors ?? NO_ERRORS,
-        searched: this.#decoding.searched,
-        listed: shelf.starts,
-        picked: middleOf(shelf.pair ?? this.#decoding.selectedFull ?? this.#noteAt(this.#plot.focus)),
-        cursors: this.#plot.cursors,
-        pins: this.#editor.pinned,
-      }),
-      holds: () => this.#persistence.id === null,
-      go: (to, glide) => this.#go(to, glide),
-      zoom: (factor) => this.#zoomBy(factor, null),
+      piece: () => {
+        const { view, target, minSpan } = this.#plot;
+        if (this.#persistence.id === null) return { name: "Window in the whole capture", view, target, least: minSpan };
+        const { within } = this.#lays;
+        return { name: "The part of the recording looked at", view: within, target: within, least: this.#lays.least };
+      },
+      marks: () => {
+        const found = { errors: this.#plot.decoded.errors ?? NO_ERRORS, searched: this.#decoding.searched };
+        if (this.#persistence.id !== null) return { ...found, listed: null, laid: this.#lays.marks, picked: null, cursors: { a: null, b: null }, pins: [] };
+        const picked = middleOf(shelf.pair ?? this.#decoding.selectedFull ?? this.#noteAt(this.#plot.focus));
+        return { ...found, listed: shelf.starts, laid: null, picked, cursors: this.#plot.cursors, pins: this.#editor.pinned };
+      },
+      holds: () => this.#persistence.id === null || this.#lays.stand !== null,
+      go: (to, glide) => (this.#persistence.id === null ? this.#go(to, glide) : this.#lays.slideTo(to)),
+      zoom: (factor) => (this.#persistence.id === null ? this.#zoomBy(factor, null) : this.#lays.widen(factor, null)),
       wheeled: (e, tick) => {
+        if (this.#persistence.id !== null) {
+          if (Math.abs(e.deltaY) < Math.abs(e.deltaX) || !(e.ctrlKey || e.metaKey || this.#wheelZooms || this.#wheel !== "pressed")) return;
+          e.preventDefault();
+          this.#lays.widen(Math.exp(e.deltaY * (e.deltaMode === 1 ? 16 : 1) * 0.004), tick);
+          return;
+        }
         const l = this.#plot.layout;
         const { start, end } = this.#plot.target;
         const at = Math.max(0, Math.min(1, (tick - start) / (end - start)));
@@ -2755,12 +2920,10 @@ export class TickwaveView extends TickwaveElement {
         return l && palette && { source: l.source, info: l.info, palette, name: (i) => this.#plot.shownName(l.info.channels[i]) };
       },
       notes: () => (this.#loaded ? this.#decoding.annotationsOf(this.#loaded).list : []),
-      readNotes: async () => {
-        if (this.#loaded?.annotations.partial) await this.#readAnnotations(null);
-      },
+      readNotes: () => this.#readNotes(),
       partial: () => this.#loaded?.annotations.partial === true,
-      folds: () => this.#folds.entry(),
-      pressFolds: () => this.#folds.press(),
+      lays: () => this.#lays.entry(),
+      pressLays: () => void this.#lays.press(),
       mayWrite: () => this.#tools?.writer.can === true,
       writeNote: (id) => this.#tools?.writer.about(id),
       editNote: (id) => this.#tools?.writer.edit(id),
@@ -3053,7 +3216,8 @@ export class TickwaveView extends TickwaveElement {
     if (browserKey(e) || e.defaultPrevented || typing) return;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (this.#anyKey(key)) return e.preventDefault();
-    if (this.#persistence.id !== null) return;
+    // Its foot's entry keeps the focus, for another press of it.
+    if (this.#persistence.id !== null) return void (key === "Escape" && this.#persistence.keydown(e));
     const shelf = this.#tools?.shelf;
     if (key === "Backspace") this.#travel(e.shiftKey ? "forward" : "back");
     else if (!shelf) return;
@@ -3071,7 +3235,7 @@ export class TickwaveView extends TickwaveElement {
     if (!tools) return false;
     if (key === "?") tools.keys.press(() => this.#plotBox);
     else if (key === "/") {
-      if (this.#persistence.id !== null) this.#folds.press();
+      if (this.#persistence.id !== null) this.#lays.show(null);
       tools.shelf.find();
     } else return false;
     return true;
@@ -3103,11 +3267,24 @@ export class TickwaveView extends TickwaveElement {
     return { ...s, lasts: formatInterval(s.end - s.start, info.timebase, readingStep(info)), items };
   }
 
+  /** What has the cursors that show. */
+  get #cursored(): Cursored {
+    if (this.#persistence.id !== null) return this.#persistence;
+    return {
+      plot: this.#plot,
+      reach: [0, this.#loaded?.info.length ?? 0],
+      grab: (which, e) => this.#grabCursor(which, e),
+      drag: (e) => this.#dragged(e),
+      drop: (e) => this.#dropped(e),
+      put: (which, tick) => this.#goTo(which, tick),
+    };
+  }
+
   /** What stands beside the cursors' flags. */
   #flagTools(): readonly FlagTool[] {
     const clear: FlagTool =
-      { key: "clear", icon: "close", words: null, title: this.#plot.cursors.b === null ? "Take A away" : "Take A and B away", on: null, press: () => this.#takeMarksAway() };
-    if (!this.#tools) return [clear];
+      { key: "clear", icon: "close", words: null, title: this.#cursored.plot?.cursors.b === null ? "Take A away" : "Take A and B away", on: null, press: () => (this.#persistence.id === null ? this.#takeMarksAway() : this.#persistence.clearMarks()) };
+    if (!this.#tools || this.#persistence.id !== null) return [clear];
     const { shelf } = this.#tools;
     const [measuring, pairing, both] = [shelf.inSight("marks"), this.#pairing, this.selection !== null];
     const measure = () => shelf.press("marks", this.#flags.tool("measure"));
@@ -3224,7 +3401,8 @@ export class TickwaveView extends TickwaveElement {
 
   #listen(): void {
     const box = this.#plotBox;
-    asksForMenu(box, (at) => this.#menus.open(at));
+    // A persistence view has no one place of the recording under the pointer.
+    asksForMenu(box, (at) => this.#persistence.id === null && this.#menus.open(at));
     // In the capture phase: a press on a scale or a handle counts as one in the plot.
     const pressed = (e: PointerEvent) => {
       this.#wheelZooms ||= e.pointerType !== "touch";
@@ -3494,13 +3672,31 @@ export class TickwaveView extends TickwaveElement {
     this.#say(`Click the plot and scroll to zoom${what ? ` ${what}` : ""}, or ${zoomKey()} + scroll`, 1600);
   }
 
-  /** `text` over the plot, a line, for `ms`. */
-  #say(text: string, ms = 2000): void {
+  /** `text` over the plot, a line, for `ms`, with a button to `undo` what it says. */
+  #say(text: string, ms = 2000, undo?: () => void): void {
     const hint = this.root.querySelector(".hint") as HTMLElement;
     hint.textContent = text;
+    hint.ariaHidden = String(!undo);
     hint.classList.add("shown");
+    const hide = () => {
+      if (this.root.activeElement && hint.contains(this.root.activeElement)) this.#plotBox.focus({ preventScroll: true });
+      hint.classList.remove("shown");
+    };
     clearTimeout(this.#hintTimer);
-    this.#hintTimer = window.setTimeout(() => hint.classList.remove("shown"), ms);
+    this.#hintTimer = window.setTimeout(hide, ms);
+    if (!undo) return;
+    const b = el("button", null, "Undo");
+    b.type = "button";
+    b.title = `${text}. Undo`;
+    ownGestures(b);
+    b.addEventListener("click", () => {
+      clearTimeout(this.#hintTimer);
+      hide();
+      undo();
+    });
+    hint.append(b);
+    // What was pressed for it is gone.
+    b.focus({ preventScroll: true });
   }
 
   /** Takes `text` off the plot where it shows. */

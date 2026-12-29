@@ -66,11 +66,15 @@ export interface Declared {
   readonly roles: readonly Role[];
   readonly view: StoredView | null;
   readonly overlays: readonly DeclaredOverlay[];
-  /** The persistence views that hold to the rules, in file order. */
+  /** The persistence views that hold to the rules, in file order, and what each is taken at in
+   * words, a channel's name in them as U+FFFC: "every rise of SCL", and one and several of those. */
   readonly persistences: readonly DeclaredPersistence[];
+  readonly called: readonly Called[];
 }
 
-export const NONE_DECLARED: Declared = { roles: [], view: null, overlays: [], persistences: [] };
+export type Called = readonly [every: string, one: string, several: string];
+
+export const NONE_DECLARED: Declared = { roles: [], view: null, overlays: [], persistences: [], called: [] };
 
 /** A sidecar's annotations as a reader resolves them, and what it declares. */
 export interface Sidecar extends Declared {
@@ -303,8 +307,9 @@ export function declaredFromCore(
   view: StoredView | null | undefined,
   overlays: readonly DeclaredOverlay[] | undefined,
   persistences: readonly DeclaredPersistence[] | undefined,
+  called: readonly Called[] | undefined,
 ): Declared {
-  return { roles: roles ?? [], view: view ?? null, overlays: overlays ?? [], persistences: persistences ?? [] };
+  return { roles: roles ?? [], view: view ?? null, overlays: overlays ?? [], persistences: persistences ?? [], called: called ?? [] };
 }
 
 /** One annotation as the Rust resolver serialises it. */

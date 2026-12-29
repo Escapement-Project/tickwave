@@ -166,7 +166,7 @@ test.describe("its height", () => {
     await view.evaluate((v) => v.setAttribute("persistence", "times"));
     await settled(view);
     await expect.poll(async () => (await view.boundingBox())!.height).toBe(timeline);
-    expect(await high(".scroll")).toBe(await high(".persistence canvas"));
+    expect(await high(".scroll")).toBe(await high(".persistence > canvas"));
   });
 });
 

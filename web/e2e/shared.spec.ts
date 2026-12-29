@@ -78,7 +78,7 @@ function changedColumn(view: Locator, selector: string): Promise<number> {
 }
 
 const TIMELINE = ".drawing";
-const PERSISTENCE = ".persistence canvas";
+const PERSISTENCE = ".persistence > canvas";
 
 test("Home on a value scale shows its traces' whole range and leaves the window as it was, on the timeline and on a persistence view", async ({ page }) => {
   // The timeline zoomed in to a span inside the capture, SWCLK's values zoomed in.
@@ -135,7 +135,7 @@ test("a cursor draws its rule across the rows, on the timeline and on a persiste
   await keep(p, PERSISTENCE);
   await p.locator('[part="plot"]').focus();
   await page.keyboard.press("Enter");
-  await expect(p.locator(".readout.persist")).toContainText(/^A /);
+  await expect(p.locator("[data-cursor=a]")).toBeVisible();
   await settled(p);
   expect(await changedColumn(p, PERSISTENCE)).toBeGreaterThan(0.5);
 });
@@ -169,12 +169,12 @@ test("a zoom stops at 40 CSS px a tick, on the timeline and on a persistence vie
   const canvas = (await p.locator(PERSISTENCE).boundingBox())!;
   const left = canvas.x + canvas.width * 0.35;
   const [xa, xb] = [left + 100, left + 500];
-  const y = canvas.y + canvas.height * 0.25;
+  const y = canvas.y + canvas.height * 0.7;
   await page.mouse.click(xa, y);
   await page.mouse.click(xb, y);
-  const readout = p.locator(".readout.persist");
-  await expect(readout).toContainText("B − A");
-  const m = /B − A ([\d.]+)\sns/.exec((await readout.textContent())!);
-  expect(m, (await readout.textContent())!).not.toBeNull();
+  await expect(p.locator("[data-cursor=b]")).toBeVisible();
+  const said = (await p.locator(".apart").textContent())!;
+  const m = /([\d.]+)\sns$/.exec(said);
+  expect(m, said).not.toBeNull();
   expect(Math.abs(Number(m![1]) - 10)).toBeLessThanOrEqual(1);
 });

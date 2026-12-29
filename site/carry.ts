@@ -2,7 +2,7 @@
 // carried into the sidecar of the recording Save writes from it. Apart from the page, so tests run it
 // without the elements.
 
-import type { Analysis, StoredView } from "../web/src/annotations.ts";
+import type { Analysis, DeclaredPersistence, StoredView } from "../web/src/annotations.ts";
 import type { Fields } from "../web/src/convert/protocol.ts";
 import type { RecordingInfo } from "../web/src/source.ts";
 import { timeText } from "./editor-fields.ts";
@@ -214,6 +214,25 @@ export function decoders(tables: readonly Analysis[], named: (channel: string) =
   return tables
     .filter((t) => staying.has(t.id))
     .map((t) => ({ ...t, inputs: Object.fromEntries(Object.entries(t.inputs).map(([port, i]) => [port, typeof i === "string" ? named(i)! : i])) }));
+}
+
+/** The persistence view `table` on the saved recording's axis. The part of the capture it looks at is
+ * what of that the recording holds, or all of it where that's nothing. */
+export function laidOver(table: DeclaredPersistence, from: Axis, to: Saved["to"]): DeclaredPersistence {
+  const [before, after] = table.around.map((t) => rescale(t, from.timebase, to.timebase));
+  const { span } = table;
+  const part = span?.by === "ticks" ? windowIn([span.start, span.end], from, to) : null;
+  return {
+    ...table,
+    around: [Math.min(before, 0), Math.max(after, 1)],
+    span: span?.by === "ticks" ? part && { by: "ticks", start: part[0], end: part[1] } : span,
+  };
+}
+
+/** What Save says of `kept` persistence views it carried, and `leftOut` it couldn't. */
+export function laidText(kept: number, leftOut: number): string {
+  const left = leftOut > 0 && `Left out: ${leftOut} persistence view${leftOut === 1 ? "" : "s"} of what isn't kept.`;
+  return [kept > 0 && "It keeps your persistence views.", left].filter(Boolean).join(" ");
 }
 
 /** What Save says of the notes and decoders it carried into the recording, or null where there were

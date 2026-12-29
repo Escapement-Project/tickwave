@@ -620,9 +620,42 @@ often is dark and what happens rarely is faint. A persistence view does that wit
 takes every rise of a clock, say, or every transfer, and lays them all over each other. Jitter, a
 level that sags now and then, or one late edge in thousands shows at a glance.
 
-A persistence view is a table in the recording's sidecar. You write it there by hand, and open the
-sidecar with its recording. This one lays both lines of the SWD example over each other at every
-rise of SWCLK:
+### Setting one up
+
+On the Open page, press persistence at the foot, and you have one of the clock's rises. If no channel
+looks like a clock, it takes the one with the most edges. The persistence view stands in the plot's
+place. Press the same entry again, and the plot is back as you left it.
+
+[![The Open page on the SWD example. A press on persistence at the foot, and SWCLK lies over itself at each of its 7,643 rises, from −0.4 µs to 1.6 µs around them. + Row lays SWDIO under it. Ctrl and the wheel then zoom in about the rise at 0, and SWDIO's changes just after it stand apart. Last, the end of the strip's window comes in to between the two bursts, and the count falls to 3,031](img/viewer/persistence-open-day.webp)](img/viewer/persistence-open-day.mp4)
+
+You choose the rest over the plot:
+
+- **What's laid over the others** is in the sentence at the top left: At every rise of SWCLK. Choose
+  its falls or every change, or take another channel, something decoded or a kind of note. The bin
+  beside it takes the view away, and Undo brings it back.
+- **The rows are the view's own.** + Row under them adds one, and the × beside a name takes that row
+  out. Each channel in the list has a small picture of how it looks laid over itself.
+- **How much shows around each one** is up to you. Zoom and drag as in the plot, and Home goes back to
+  what the view opened with.
+- **Where in the recording to look** is the window in the strip. The strip has a mark at each place
+  that's laid over the others. Drag an end of the window, and only those inside it count. If A and B are
+  set when you open the view, it looks from A to B.
+
+You can also right-click a trace, and choose Lay every rise of SCL over the others. It takes the edge
+nearest the pointer, so point at a fall for the falls. On something decoded or on a note, it takes every
+one of that kind. On a touch screen, a channel's own menu has the same.
+
+That's how you have a second view beside the first, too. A dropdown before the sentence then chooses which
+one shows.
+
+Save puts the views you've changed in the sidecar, with your notes. A view you've only looked at isn't
+kept.
+
+### Writing one by hand
+
+A saved persistence view is a table in the recording's [sidecar](../../ANNOTATIONS.md#persistence). You can
+write it yourself, and that's the way to have one on a page of your own. This one lays both lines of the
+SWD example over each other at every rise of SWCLK:
 
 ```toml
 [[persistence]]
@@ -635,34 +668,30 @@ traces = [{ channel = "SWCLK" }, { channel = "SWDIO" }]
 
 `anchor` is what to line up by, and `around` how much to show before and after it. The anchor can
 also be a kind of decoded item, such as `swd/transfer`, or a kind of note. [The sidecar's
-doc](../../ANNOTATIONS.md#persistence) has the rest, such as leaving some of them out.
-
-### Opening one
-
-If a recording has any, the foot has an entry for them, with what they're lined up by, such as SWCLK
-rises. Press it, and the persistence view takes the plot's place. Press it again, and the plot is
-back as you left it. If there are several, a dropdown over the plot chooses which.
-
-[![The Open page on the SWD example, its sidecar declaring the table above. A press on "SWCLK rises" at the foot, and the timeline gives way to the persistence view at the same height: SWCLK and SWDIO from −0.5 µs to 1.5 µs around each rise, a row each, with its name and the key, from 1 to 7,643, over them. Ctrl and the wheel then zoom in about the rise at 0, and SWDIO's changes just after it stand apart](img/viewer/persistence-open-day.webp)](img/viewer/persistence-open-day.mp4)
+doc](../../ANNOTATIONS.md#persistence) has the rest, such as leaving some of them out. Some of that has no
+control on the Open page. The sentence then says what else the table does, and it stays as it is while you
+change the rest.
 
 A link opens on it with `?persistence=rises`, and a page shows it with the view's
-[`persistence`](../../web/README.md#the-elements) attribute.
+[`persistence`](../../web/README.md#the-elements) attribute. In an article there's nothing to set up: over the
+plot are the view's label and its key, and if the sidecar has several, a dropdown to choose which.
 
 ### Reading one
 
-![The persistence view of every SWCLK rise in the SWD example, from −0.5 µs to 1.5 µs. SWCLK is low before 0 and high from 0 in every occurrence, and most fall at 0.5 µs. Past that its strokes spread out to 1.4 µs, with a darker one at 1.0 µs, where most rise again. SWDIO holds its two levels, with bands of strokes where it changes, just after 0, 0.5 µs and 1.0 µs. The key over it goes from 1 to 7,643, and the pointer on SWCLK's high level just past 0.5 µs reads "+506 ns from the anchor · 296 of 7,643 occurrences, 3.9 %"](img/viewer/persistence-day.webp)
+![The persistence view of every SWCLK rise in the SWD example, from −0.5 µs to 1.5 µs. SWCLK is low before 0 and high from 0 in every occurrence, and most fall at 0.5 µs. Past that its strokes spread out to 1.4 µs, with a darker one at 1.0 µs, where most rise again. SWDIO holds its two levels, with bands of strokes where it changes, just after 0, 0.5 µs and 1.0 µs. The key over it goes from 1 to 7,643, and the pointer on SWCLK's high level just past 0.5 µs reads "+509 ns from the anchor · 296 of 7,643 occurrences, 3.9 %"](img/viewer/persistence-day.webp)
 
 Each thing that's laid over the others is an occurrence, here one of 7,643 rises. Time counts from
 the anchor, at 0. The darker a trace is, the more of the occurrences pass there. Point at it for how
-many: here 296 of them were still high 506 ns after the rise. The shade is on a log scale, so a
+many: here 296 of them were still high 509 ns after the rise. The shade is on a log scale, so a
 single one still shows.
 
 It fills in from the start of the recording, and the key over the plot counts up as it goes. If it
 lines up by decoded items, it waits for the decoder first. If a trace shares a row with others, the
 key says which is which.
 
-You move, zoom and measure as in the plot, with times from the anchor. Cursors stay where you put
-them and don't go to an edge.
+You move, zoom and measure as in the plot, with times from the anchor. Drag along the axis, or hold Shift
+and drag over the rows, and A and B are its two ends. Cursors stay where you put them and don't go to an
+edge.
 
 ## Rows and their scales
 

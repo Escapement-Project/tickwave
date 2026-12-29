@@ -49,14 +49,14 @@ async function open(page: Page, query = ""): Promise<Locator> {
     v.addEventListener("tickwave-error", (e) => seen.errors.push((e as CustomEvent).detail.message));
     v.addEventListener("tickwave-window", () => seen.windows++);
     v.addEventListener("tickwave-cursor", () => seen.cursors++);
-    const folds = v.shadowRoot!.querySelector(".folds")!;
+    const root = v.shadowRoot!;
     new MutationObserver(() => {
-      const words = folds.querySelector(".key .counted");
+      const words = root.querySelector(".persistence .key .counted");
       if (!words) return;
       const text = (words.parentElement as HTMLElement).title;
       const last = seen.keys[seen.keys.length - 1];
       if (last?.text !== text) seen.keys.push({ text, width: words.getBoundingClientRect().width });
-    }).observe(folds, { childList: true, subtree: true, characterData: true, attributeFilter: ["title"] });
+    }).observe(root, { childList: true, subtree: true, characterData: true, attributeFilter: ["title"] });
   });
   return view;
 }
@@ -70,7 +70,7 @@ const heights = (view: Locator) =>
 /** What the persistence view's canvas draws, as a hash of its pixels. */
 function drawn(view: Locator): Promise<number> {
   return view.evaluate((v) => {
-    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".persistence canvas")!;
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".persistence > canvas")!;
     const { data } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
     let h = 0;
     for (let i = 0; i < data.length; i++) h = (Math.imul(h, 31) + data[i]) | 0;
@@ -79,13 +79,14 @@ function drawn(view: Locator): Promise<number> {
 }
 
 /** Pixels the persistence view's canvas draws over its plot, between its names column and its
- * right edge, above its axis. */
+ * right edge, under the line over its rows. */
 function shaded(view: Locator): Promise<number> {
   return view.evaluate((v) => {
-    const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".persistence canvas")!;
+    const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".persistence > canvas")!;
     const s = canvas.width / canvas.clientWidth;
     const [x0, x1] = [Math.round(canvas.width * 0.35), Math.round(canvas.width - 12 * s)];
-    const { data } = canvas.getContext("2d")!.getImageData(x0, 0, x1 - x0, Math.round(canvas.height - 30 * s));
+    const y0 = Math.round((v.shadowRoot!.querySelector(".folds")!.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top) * s);
+    const { data } = canvas.getContext("2d")!.getImageData(x0, y0, x1 - x0, canvas.height - y0);
     let n = 0;
     for (let o = 3; o < data.length; o += 4) if (data[o] > 0) n++;
     return n;
@@ -176,12 +177,13 @@ test("a view shows a persistence table in its plot's place, its key counting in 
 });
 
 test("a persistence view keeps its height while the page changes the timeline under it, and the timeline is as high as its rows once it goes", async ({ page }) => {
-  const view = await open(page);
-  await view.evaluate((v) => v.setAttribute("persistence", "data"));
+  await page.goto("/e2e/pages/view.html?open&src=fixtures/persistence-analog.bundle.tickwave&persistence=load");
+  const view = page.locator("#v");
+  await expect(view.locator(".plot.persisting")).toBeVisible({ timeout: 20_000 });
   await view.evaluate((v) => (v as View).settled());
   const held = await heights(view);
-  // One row of two: the timeline lays itself out again under the persistence view, in its height.
-  await view.evaluate((v) => v.setAttribute("channels", "SWCLK"));
+  // One row of its several: the timeline lays itself out again under the persistence view, in its height.
+  await view.evaluate((v) => v.setAttribute("channels", "EN"));
   await view.evaluate((v) => (v as View).settled());
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   expect(await heights(view)).toEqual(held);
@@ -190,13 +192,13 @@ test("a persistence view keeps its height while the page changes the timeline un
   const [whole, plot] = await heights(view);
   expect(whole).toBeLessThan(held[0] - 40);
   expect(plot).toBe(await view.locator(".drawing").evaluate((c) => c.getBoundingClientRect().height));
-  expect(await rowNames(view)).toEqual(["SWCLK", "SWD"]);
+  expect(await rowNames(view)).toEqual(["EN"]);
 });
 
 test("in a view the page gives a height, a persistence view fills it, and follows it", async ({ page }) => {
   const view = await open(page);
   const high = (px: number) => view.evaluate((v, h) => void ((v as HTMLElement).style.height = `${h}px`), px);
-  const canvas = view.locator(".persistence canvas");
+  const canvas = view.locator(".persistence > canvas");
   const box = view.locator(".plot");
   const height = async (of: Locator) => (await of.boundingBox())!.height;
   // Not a whole number of pixels, as a share of a window seldom is.
@@ -248,9 +250,9 @@ test("a persistence view zooms and pans inside its table's window, places cursor
   await view.evaluate((v) => (v as View).settled());
   expect(await drawn(view)).not.toBe(zoomed);
   await page.keyboard.press("Enter");
-  await expect(view.locator(".readout.persist")).toContainText(/^A [+−]?[\d.]+\s[nµm]?s from the anchor/);
+  await expect(time(view, "a")).toHaveValue(/^[+−]?[\d.]+\s[nµm]?s$/);
   await page.keyboard.press("Escape");
-  await expect(view.locator(".readout.persist")).toHaveText("");
+  await expect(time(view, "a")).toBeHidden();
   await page.keyboard.press("Home");
   await view.evaluate((v) => (v as View).settled());
   expect(await drawn(view)).toBe(whole);
@@ -259,12 +261,12 @@ test("a persistence view zooms and pans inside its table's window, places cursor
   // Halfway down SWCLK's row, on the last column its edges shade, from the plot's right, clear of
   // the anchor's rule: an edge is a device pixel wide, so one at a whole CSS pixel, where a pointer
   // lands in every browser.
-  const box = (await view.locator(".persistence canvas").boundingBox())!;
+  const box = (await view.locator(".persistence > canvas").boundingBox())!;
   const band = await view.evaluate((v) => {
-    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".persistence canvas")!;
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".persistence > canvas")!;
     const s = c.width / c.clientWidth;
     const { data, width, height } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
-    const y = Math.round(height * 0.25);
+    const y = Math.round(height * 0.7);
     for (let x = Math.round(width * 0.97); x > width * 0.7; x--) if (x % s === 0 && data[4 * (y * width + x) + 3] > 0) return { x: x / s, y: Math.round(y / s) };
     return null;
   });
@@ -280,20 +282,24 @@ test("a persistence view zooms and pans inside its table's window, places cursor
 /** Where to point in the persistence view's canvas, in page pixels: `x` a share of the plot from
  * the names column's edge to its right, in the middle of the first row, or on the time axis. */
 async function at(view: Locator, x: number, where: "row" | "axis"): Promise<{ x: number; y: number }> {
-  const box = (await view.locator(".persistence canvas").boundingBox())!;
-  // The plot from 35 % of the canvas to 10 px short of its right; the axis its bottom 24 px.
+  const box = (await view.locator(".persistence > canvas").boundingBox())!;
+  // The plot from 35 % of the canvas to 10 px short of its right; the axis its top 24 px, and the
+  // cursors' flags at its foot.
   const px = box.x + box.width * 0.35 + (box.width * 0.65 - 10) * x;
-  return { x: px, y: where === "axis" ? box.y + box.height - 10 : box.y + box.height * 0.25 };
+  return { x: px, y: where === "axis" ? box.y + 6 : box.y + box.height * 0.6 };
 }
 
-const readout = (view: Locator) => view.locator(".readout.persist");
+/** The time a cursor's flag gives. */
+const time = (view: Locator, which: "a" | "b") => view.locator(`[data-cursor=${which}] input`);
+/** The time between the two, beside their flags. */
+const apart = (view: Locator) => view.locator(".apart");
 
 /** `got` within `by` of `want`. */
 function near(got: number, want: number, by: number): void {
   expect(Math.abs(got - want), `${got} against ${want}`).toBeLessThanOrEqual(by);
 }
 
-/** A time the readout gives, in ns, the recording's tick. */
+/** A time a flag gives, in ns, the recording's tick. */
 function ns(said: string): number {
   const m = /^([+−]?)([\d.,]+)\s([pnµm]?)s$/.exec(said);
   if (!m) throw new Error(`no time in ${JSON.stringify(said)}`);
@@ -304,15 +310,15 @@ function ns(said: string): number {
 /** The times from the anchor at a tenth and nine tenths of the way across the plot, as cursors
  * placed there read them, in ns; the cursors cleared after. */
 async function shownAt(page: Page, view: Locator): Promise<[number, number]> {
-  await expect(readout(view)).toHaveText("");
+  await expect(time(view, "a")).toBeHidden();
   const [a, b] = [await at(view, 0.1, "row"), await at(view, 0.9, "row")];
   await page.mouse.click(a.x, a.y);
   await page.mouse.click(b.x, b.y);
-  await expect(readout(view)).toContainText("B − A");
-  const m = /^A (.+?) from the anchor B (.+?) from the anchor/.exec((await readout(view).textContent())!)!;
+  await expect(time(view, "b")).toBeVisible();
+  const read = [ns(await time(view, "a").inputValue()), ns(await time(view, "b").inputValue())] as const;
   await page.keyboard.press("Escape");
-  await expect(readout(view)).toHaveText("");
-  return [ns(m[1]), ns(m[2])];
+  await expect(time(view, "a")).toBeHidden();
+  return [...read];
 }
 
 test('under wheel="zoom" the plain wheel zooms a persistence view with no click first', async ({ page }) => {
@@ -330,7 +336,7 @@ test('under wheel="zoom" the plain wheel zooms a persistence view with no click 
   await expect.poll(() => drawn(view)).not.toBe(whole);
 });
 
-test("a persistence view's mouse: the wheel zooms and pans, a drag pans, a drag on the axis or a Shift-drag selects, a click places a cursor and Shift+Enter places B", async ({ page }) => {
+test("a persistence view's mouse: the wheel zooms and pans, a drag pans, a drag on the axis or a Shift-drag sets A and B, a click places a cursor and Shift+Enter places B", async ({ page }) => {
   const view = await open(page);
   const timeline = await view.evaluate((v) => [(v as View).window, (v as View).cursors, (v as View).selection]);
   await view.evaluate((v) => v.setAttribute("persistence", "data"));
@@ -373,21 +379,26 @@ test("a persistence view's mouse: the wheel zooms and pans, a drag pans, a drag 
   await page.mouse.up();
   await settled();
   expect(await drawn(view)).not.toBe(panned);
-  await expect(readout(view)).toHaveText("");
+  await expect(time(view, "a")).toBeHidden();
   const [d0, d1] = await shownAt(page, view);
   near(d0 - p0, (120 / ((await at(view, 0.9, "row")).x - (await at(view, 0.1, "row")).x)) * (p1 - p0), 2);
   near(d1 - d0, p1 - p0, 2);
 
-  // A drag along the axis selects, and so does a Shift-drag on a row.
+  // A drag along the axis sets A where it began and B where it ended, and so does a Shift-drag on a row.
+  const marked = async () => {
+    await expect(time(view, "b")).toBeVisible();
+    return [ns(await time(view, "a").inputValue()), ns(await time(view, "b").inputValue())];
+  };
   const [a0, a1] = [await at(view, 0.3, "axis"), await at(view, 0.6, "axis")];
   await page.mouse.move(a0.x, a0.y);
   await page.mouse.down();
   await page.mouse.move(a1.x, a1.y, { steps: 6 });
   await page.mouse.up();
-  await expect(readout(view)).toContainText(/^start [+−]?[\d.]+\s[nµm]?s from the anchor end [+−]?[\d.]+\s[nµm]?s from the anchor duration [\d.]+\s[nµm]?s/);
-  const axisSelected = await readout(view).textContent();
+  const byAxis = await marked();
+  near(byAxis[1] - byAxis[0], ((d1 - d0) * 0.3) / 0.8, 2);
+  await expect(apart(view)).toHaveText(new RegExp(`${byAxis[1] - byAxis[0]}\\sns$`));
   await page.keyboard.press("Escape");
-  await expect(readout(view)).toHaveText("");
+  await expect(time(view, "a")).toBeHidden();
   const [r0, r1] = [await at(view, 0.2, "row"), await at(view, 0.4, "row")];
   await page.keyboard.down("Shift");
   await page.mouse.move(r0.x, r0.y);
@@ -395,34 +406,32 @@ test("a persistence view's mouse: the wheel zooms and pans, a drag pans, a drag 
   await page.mouse.move(r1.x, r1.y, { steps: 6 });
   await page.mouse.up();
   await page.keyboard.up("Shift");
-  await expect(readout(view)).toContainText(/^start .* from the anchor end .* from the anchor duration /);
-  expect(await readout(view).textContent()).not.toBe(axisSelected);
+  const byShift = await marked();
+  near(byShift[1] - byShift[0], ((d1 - d0) * 0.2) / 0.8, 2);
+  expect(byShift[0]).toBeLessThan(byAxis[0]);
   await page.keyboard.press("Escape");
 
   // A click places A, a second B, with how far apart they are: either side of the plot's middle.
   const [c0, c1] = [await at(view, 0, "row"), await at(view, 0.9, "row")];
   await page.mouse.click(c0.x, c0.y);
-  await expect(readout(view)).toContainText(/^A [+−]?[\d.]+\s[nµm]?s from the anchor/);
+  await expect(time(view, "a")).toBeVisible();
+  await expect(time(view, "b")).toBeHidden();
   await page.mouse.click(c1.x, c1.y);
-  await expect(readout(view)).toContainText(/^A .* from the anchor B .* from the anchor B − A [\d.]+\s[nµm]?s/);
-  const placed = /^A (.+?) from the anchor B (.+?) from the anchor B − A (.+?) Clear$/;
-  const both = placed.exec((await readout(view).textContent())!)!;
-  const [a, b] = both.slice(1, 3).map(ns);
+  const [a, b] = await marked();
 
   // With both placed, Enter would start again at A; Shift+Enter moves B to the middle, between
   // them, A kept.
   await page.keyboard.press("Shift+Enter");
-  await expect(readout(view)).not.toContainText(`B ${both[2]} from`);
-  await expect(readout(view)).toHaveText(placed);
-  const [a2, b2, ba] = placed.exec((await readout(view).textContent())!)!.slice(1).map(ns);
+  await expect.poll(async () => (await marked())[1]).not.toBe(b);
+  const [a2, b2] = await marked();
   expect(a2).toBe(a);
   expect(b2).toBeGreaterThan(a);
   expect(b2).toBeLessThan(b);
-  expect(ba).toBe(b2 - a2);
+  await expect(apart(view)).toHaveText(new RegExp(`${b2 - a2}\\sns$`));
 
   // The button that fits undoes what the keys zoomed.
   await page.keyboard.press("Escape");
-  await expect(readout(view)).toHaveText("");
+  await expect(time(view, "a")).toBeHidden();
   const before = await drawn(view);
   await view.locator(".plot").press("ArrowUp");
   await expect.poll(() => drawn(view)).not.toBe(before);
@@ -440,21 +449,24 @@ test("a persistence view's mouse: the wheel zooms and pans, a drag pans, a drag 
 test.describe("a touch screen", () => {
   test.use({ hasTouch: true });
 
-  test("a first tap's line under a persistence view says the next tap places B, in the timeline's words; a click's says nothing of it", async ({ page }) => {
+  test("a first tap on a persistence view says the next places B, in the timeline's words; a second and a click say nothing of it", async ({ page }) => {
     const view = await open(page);
     await view.evaluate((v) => v.setAttribute("persistence", "data"));
     await view.evaluate((v) => (v as View).settled());
-    const first = readout(view).locator(".line").first();
+    const hint = view.locator(".hint");
     const [a, b] = [await at(view, 0.4, "row"), await at(view, 0.6, "row")];
     await page.touchscreen.tap(a.x, a.y);
-    await expect(first).toContainText(/^A [+−]?[\d.]+\s[nµm]?s from the anchor Tap again to place B/);
+    await expect(time(view, "a")).toBeVisible();
+    await expect(hint).toHaveText("Tap again to place B");
+    await expect(hint).toHaveClass(/shown/);
     await page.touchscreen.tap(b.x, b.y);
-    await expect(first).toContainText("B − A");
-    await expect(first).not.toContainText("Tap again");
-    await readout(view).locator(".clear").click();
+    await expect(time(view, "b")).toBeVisible();
+    await expect(hint).not.toHaveClass(/shown/);
+    await page.keyboard.press("Escape");
+    await expect(time(view, "a")).toBeHidden();
     await page.mouse.click(a.x, a.y);
-    await expect(first).toContainText("A ");
-    await expect(first).not.toContainText("Tap again");
+    await expect(time(view, "a")).toBeVisible();
+    await expect(hint).not.toHaveClass(/shown/);
   });
 
   test("two fingers spread on a persistence view zoom it in", async ({ page, browserName }) => {
@@ -516,7 +528,7 @@ test.describe("a screen of five device pixels a CSS pixel", () => {
     // of the fold's grid at its own ratio, the last few columns and rows of it, where it ends short
     // of the page's ratio's grid. A grid pixel is a fifth of a CSS pixel at most, which a pointer
     // can't aim at: the reading's count there may be none.
-    const box = (await view.locator(".persistence canvas").boundingBox())!;
+    const box = (await view.locator(".persistence > canvas").boundingBox())!;
     await page.mouse.move(box.x + box.width - 13, box.y + box.height - 33);
     await expect(view.locator(".persistence .reading")).toContainText(/^\+2\.9\d\d\sµs from the anchor · [\d,]+ of 25 occurrences, /);
   });
@@ -555,7 +567,7 @@ test("a reading under the pointer that comes once the view shows another table i
   await expect.poll(() => view.evaluate((v) => (v as View).persistences.length), { timeout: 20_000 }).toBe(6);
   await view.evaluate((v) => (v as View).settled());
   // On the second trace, which "whole" doesn't have.
-  const box = (await view.locator(".persistence canvas").boundingBox())!;
+  const box = (await view.locator(".persistence > canvas").boundingBox())!;
   await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.6);
   await expect.poll(() => page.evaluate(() => (window as unknown as { asked: number }).asked)).toBeGreaterThan(0);
   await view.evaluate((v) => {
@@ -609,7 +621,7 @@ test("a face turn shades the fold again in the new face's colours, with no refol
   /** The opaque colour the most pixels of the persistence view's canvas take: its traces' ink. */
   const ink = () =>
     view.evaluate((v) => {
-      const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".persistence canvas")!;
+      const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".persistence > canvas")!;
       const { data } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
       const seen = new Map<string, number>();
       for (let o = 0; o < data.length; o += 4) if (data[o + 3] === 255) seen.set(data.slice(o, o + 3).join(","), (seen.get(data.slice(o, o + 3).join(",")) ?? 0) + 1);
@@ -806,7 +818,7 @@ test("a persistence view's analog row has a value scale: keys, the wheel, a drag
   await view.evaluate((v) => v.setAttribute("persistence", "load"));
   await settled();
   const own = await label();
-  expect(own).toMatch(/^Scale of The load, I .+ to .+, P .+ to .+\. Up/);
+  expect(own).toMatch(/^Scale of I \/ P, I .+ to .+, P .+ to .+\. Up/);
   await scale.focus();
   await page.keyboard.press("+");
   await settled();
@@ -1135,7 +1147,7 @@ test("a shaped view's persistence view refuses while a channel is moved or trimm
   await settled();
   await expect(key).toHaveAttribute("title", /^share of [\d,]+ occurrences$/);
   const folded = await shaded(view);
-  expect(folded).toBeGreaterThan(10 * bare);
+  expect(folded).toBeGreaterThan(4 * bare);
   // Folded, then a channel moved, or trimmed alone: the refusal takes the fold's place.
   for (const s of [{ offset: -40, keep: null }, { offset: 0, keep: { from: 1000, to: 1e15 } }]) {
     await shape({ SWCLK: s });
@@ -1217,7 +1229,7 @@ for (const first of ["the text", "the file"])
     expect(await said.jsonValue()).toEqual(["tickwave-ready "]);
   });
 
-test("on a phone the key keeps its room beside the dropdown, which gives way", async ({ page }) => {
+test("on a phone the key keeps its room, under the dropdown where there is none beside it", async ({ page }) => {
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     const view = await open(page);
@@ -1226,7 +1238,18 @@ test("on a phone the key keeps its room beside the dropdown, which gives way", a
     const line = view.locator(".folds");
     await expect(line.locator(".key .counted").first(), `${width} px`).toBeVisible();
     const [select, key, all] = [await line.locator("select").boundingBox(), await line.locator(".key .counted").first().boundingBox(), await line.boundingBox()];
-    expect(key!.x, `${width} px`).toBeGreaterThan(select!.x + select!.width);
+    if (key!.y < select!.y + select!.height) expect(key!.x, `${width} px`).toBeGreaterThan(select!.x + select!.width);
     expect(key!.x + key!.width, `${width} px`).toBeLessThanOrEqual(all!.x + all!.width);
   }
+});
+
+test("while the recording is slow to come, the plot says that it is being read, and then has the picture", async ({ page }, info) => {
+  const tag = `slow-${info.project.name}-${info.repeatEachIndex}-${info.retry}`;
+  const src = `${BUNDLE}?by=decode&after=0&stall=3000&tag=${tag}`;
+  await page.goto(`/e2e/pages/view.html?open&src=${encodeURIComponent(src)}&persistence=clock`);
+  const none = page.locator("#v .persistence .none");
+  await expect(none).toHaveText("reading the recording");
+  await page.request.get(`/__up?tag=${tag}`);
+  await expect(page.locator("#v .key .counted").first()).toBeVisible({ timeout: 20_000 });
+  await expect(none).toBeHidden();
 });

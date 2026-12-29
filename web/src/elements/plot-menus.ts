@@ -25,8 +25,11 @@ export interface PlotMenusHost extends ItemMenuHost {
   added(id: string): boolean;
   /** From A to B, how long that is, and what can be done with it; null where nothing takes it. */
   stretch(): { readonly start: number; readonly end: number; readonly lasts: string; items(): readonly MenuItem[] } | null;
-  /** What row `row` has, under its name; nothing where the view is for reading. */
-  row(row: number): readonly MenuItem[];
+  /** What row `row` has, under its name, asked for at the plot's `x`; nothing where the view is for
+   * reading. */
+  row(row: number, x: number): readonly MenuItem[];
+  /** What lays every note of `kind` over the others; null for nothing. */
+  layNotes(kind: string): MenuItem | null;
   /** The plot's own place of a point on screen: over what is kept in sight, of what that shows. */
   local(at: Point): Point;
   /** The menu opens under a finger, whose press is no other gesture. */
@@ -55,7 +58,7 @@ export class PlotMenus {
     const hit = on && plot.layout ? plot.hit(on.x, on.y) : null;
     const picked = at ? (hit?.area === "track" ? hit.box : hit?.area === "lane" ? (hit.note?.id ?? null) : null) : this.#host.picked();
     const stretch = picked === null ? this.#stretchAt(on && on.x) : null;
-    const row = hit?.area === "row" ? this.#host.row(hit.row) : [];
+    const row = hit?.area === "row" ? this.#host.row(hit.row, on!.x) : [];
     if (picked === null && !stretch && row.length === 0) return false;
     this.#host.taken();
     const back = () => plotBox.focus({ preventScroll: true });
@@ -85,9 +88,11 @@ export class PlotMenus {
     const note = h.note(id);
     if (!note) return;
     const edit = h.edit();
+    const lay = note.kind === null ? null : h.layNotes(note.kind);
     const heading = noteText(note) || id;
     this.#menu.openAt(at, heading, [
       ...(edit ? [{ label: "Edit…", run: () => edit(id) }] : []),
+      ...(lay ? [lay] : []),
       { label: "Copy its id", run: () => h.copy(id) },
       {
         label: "Copy for a page",

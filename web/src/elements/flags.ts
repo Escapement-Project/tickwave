@@ -3,7 +3,8 @@
 // with what can be done with that stretch, and beside one alone what can be done there.
 
 import { formatInterval } from "../readouts.ts";
-import type { Plot } from "../render/plot.ts";
+import type { Palette } from "../palette.ts";
+import type { Marked } from "../render/marks.ts";
 import { readingStep, type RecordingInfo } from "../source.ts";
 import { el } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
@@ -117,16 +118,30 @@ export function entryOf(t: FlagTool): MenuItem {
   return { label: t.on?.is ? t.on.undoes : t.title, keys: t.keys, run: () => t.press() };
 }
 
-/** What the flags ask of their view. */
-export interface FlagsHost {
-  readonly plot: Plot;
-  info(): RecordingInfo | null;
+/** The plot in sight, whose cursors the flags are. */
+export interface FlagPlot extends Marked {
+  readonly palette: Palette | null;
+  readonly layout: { readonly plotLeft: number } | null;
+}
+
+/** What has the cursors: the timeline, or a persistence view. */
+export interface Cursored {
+  readonly plot: FlagPlot | null;
+  /** The first and the last tick a cursor may be at. */
+  readonly reach: readonly [number, number];
   /** The pointer took hold of a cursor's flag, moved with it, and let it go: whether it had moved. */
   grab(which: Which, e: PointerEvent): void;
   drag(e: PointerEvent): void;
   drop(e: PointerEvent): boolean;
   /** Puts a cursor at `tick` and brings it into sight, or says why it can't be there. */
   put(which: Which, tick: number): string | null;
+}
+
+/** What the flags ask of their view. */
+export interface FlagsHost {
+  /** What shows. */
+  of(): Cursored;
+  info(): RecordingInfo | null;
   /** What stands beside them as the view is now, from the left. */
   tools(): readonly FlagTool[];
   boundary(): Element | null;
@@ -188,9 +203,9 @@ export class Flags {
 
   /** Puts the flags where the plot has just drawn the cursors. */
   follow(): void {
-    const { plot } = this.#host;
+    const { plot } = this.#host.of();
     const info = this.#host.info();
-    const l = plot.layout;
+    const l = plot?.layout;
     if (!info || !l || this.#room <= 0) return;
     const { a, b } = plot.cursors;
     if (a !== null || b !== null) this.#measure(info);
@@ -219,12 +234,12 @@ export class Flags {
 
   /** The width every time of the recording fits in: a flag's stays as its time changes. */
   #measure(info: RecordingInfo): void {
-    const { plot } = this.#host;
-    const p = plot.palette;
-    const now = [info, p, this.#room];
+    const { plot, reach } = this.#host.of();
+    const p = plot!.palette;
+    const now = [info, p, this.#room, ...reach];
     if (!p || now.every((v, i) => v === this.#sized[i])) return;
     this.#sized = now;
-    const field = (px: number) => timeWidth(plot, info, px) + FIELD;
+    const field = (px: number) => timeWidth(plot!, info, px, reach) + FIELD;
     // Two side by side on the narrowest plot set their times smaller, by whole pixels: a browser may
     // round a figure's width, so what fits is what it measures.
     let px = FONT_PX;
@@ -323,7 +338,7 @@ export class Flags {
 
   #sayApart(a: number | null, b: number | null, info: RecordingInfo): void {
     if (a === null || b === null || (this.#apart.from === a && this.#apart.to === b)) return;
-    const { plot } = this.#host;
+    const plot = this.#host.of().plot!;
     const says = `Δ ${formatInterval(Math.abs(b - a), info.timebase, readingStep(info))}`;
     this.#lasts.textContent = says;
     const px = parseFloat(this.el.style.fontSize) || FONT_PX;
@@ -341,14 +356,14 @@ export class Flags {
       if (e.button !== 0 || held || this.#typing === which) return;
       el.setPointerCapture(e.pointerId);
       held = true;
-      host.grab(which, e);
+      host.of().grab(which, e);
     });
-    el.addEventListener("pointermove", (e) => held && host.drag(e));
+    el.addEventListener("pointermove", (e) => held && host.of().drag(e));
     const end = (e: PointerEvent) => {
       if (!held) return;
       held = false;
-      if (host.drop(e) || e.type === "pointercancel" || f.tick === null) return;
-      if (el.classList.contains("left") || el.classList.contains("right")) host.put(which, f.tick);
+      if (host.of().drop(e) || e.type === "pointercancel" || f.tick === null) return;
+      if (el.classList.contains("left") || el.classList.contains("right")) host.of().put(which, f.tick);
       else {
         field.focus({ preventScroll: true });
         field.select();
@@ -387,7 +402,7 @@ export class Flags {
     const info = this.#host.info();
     if (!info || f.tick === null) return false;
     const to = f.field.value === f.shown ? f.tick : tickTyped(f.field.value, f.shown, info);
-    const why = to === null ? NO_TIME : this.#host.put(which, to);
+    const why = to === null ? NO_TIME : this.#host.of().put(which, to);
     this.#refuse(which, why);
     return why === null;
   }

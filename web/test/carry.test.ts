@@ -7,8 +7,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import type { Analysis, StoredView } from "../src/annotations.ts";
-import { carriedText, carry, keptIn, opening, rescale, type Axis, type Kept, type Note } from "../../site/carry.ts";
+import type { Analysis, DeclaredPersistence, StoredView } from "../src/annotations.ts";
+import { carriedText, carry, keptIn, laidOver, laidText, opening, rescale, type Axis, type Kept, type Note } from "../../site/carry.ts";
 
 interface Case {
   readonly name: string;
@@ -45,4 +45,36 @@ test("a tick at another rate is the nearest, halves away from zero, exactly past
   // The float formula is a tick off for the last row: the exact one is needed.
   const big = table.rescale.at(-1)!;
   assert.notEqual(Math.round((big.tick * big.to.num * big.from.den) / (big.to.den * big.from.num)), big.expect);
+});
+
+test("a persistence view on the recording saved keeps the time around it, and looks at what is left of its part", () => {
+  const [from, to] = [
+    { timebase: { num: 1000, den: 1 }, origin: 0, beginS: 0 },
+    { timebase: { num: 4000, den: 1 }, origin: 0, beginS: 0.5, length: 800 },
+  ];
+  const table = (around: [number, number], span: [number, number] | null): DeclaredPersistence => ({
+    id: "a",
+    anchor: { by: "edge", channel: "D0", edge: "rise" },
+    around,
+    label: null,
+    paint: null,
+    scale: null,
+    span: span && { by: "ticks", start: span[0], end: span[1] },
+    traces: [{ channel: "D0", series: null, colour: null, dash: null, anchor: null }],
+  });
+  const over = (around: [number, number], span: [number, number] | null) => laidOver(table(around, span), from, to);
+  assert.deepEqual(over([-10, 30], null), table([-40, 120], null));
+  // What is saved is 0.2 s from 0.5 s into the capture.
+  assert.deepEqual(over([-10, 30], [550, 600]), table([-40, 120], [200, 400]));
+  assert.deepEqual(over([-10, 30], [600, 5000]), table([-40, 120], [400, 800]));
+  assert.deepEqual(over([-10, 30], [10, 20]), table([-40, 120], null), "none of it left");
+  // A tick at another rate can be less than one.
+  assert.deepEqual(laidOver(table([-1, 1], null), to, { ...from, length: 10 }).around, [0, 1]);
+});
+
+test("Save says which persistence views it keeps, and how many it can't", () => {
+  assert.equal(laidText(0, 0), "");
+  assert.equal(laidText(2, 0), "It keeps your persistence views.");
+  assert.equal(laidText(0, 1), "Left out: 1 persistence view of what isn't kept.");
+  assert.equal(laidText(1, 3), "It keeps your persistence views. Left out: 3 persistence views of what isn't kept.");
 });
