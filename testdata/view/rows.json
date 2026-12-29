@@ -34,7 +34,9 @@
     {"name": "those that share its wires stay as they are", "view": "cjtag", "hidden_decoders": [5], "rows": [["wire", 0], ["wire", 1], ["decoder", 0, 4, 0], ["decoder", 1, 0, 1], ["decoder", 2, 0, 2], ["decoder", 3, 0, 3], ["decoder", 4, 0, 4], ["channel", 2]]},
     {"name": "what stands on a hidden one stands on what that does", "view": "cjtag", "hidden_decoders": [2], "rows": [["wire", 0], ["wire", 1], ["decoder", 0, 4, 0], ["decoder", 1, 0, 1], ["decoder", 3, 0, 2], ["decoder", 4, 0, 3], ["decoder", 5, 0, 0], ["channel", 2]]},
     {"name": "or reads the wires, where all under it are hidden", "view": "cjtag", "hidden_decoders": [0, 1, 2], "rows": [["wire", 0], ["wire", 1], ["decoder", 3, 0, 0], ["decoder", 4, 0, 1], ["decoder", 5, 0, 0], ["channel", 2]]},
-    {"name": "and folds them away where it is the only one left on them", "view": "jtag", "hidden_decoders": [0, 1], "rows": [["channel", 0], ["decoder", 2, 0, 0]]},
-    {"name": "a hidden one makes no two groups one", "view": "joined", "hidden_decoders": [2], "rows": [["decoder", 0, 0, 0], ["channel", 1], ["channel", 2], ["decoder", 1, 0, 0]]}
+    {"name": "which stay in sight though it is the only one left on them", "view": "jtag", "hidden_decoders": [0, 1], "rows": [["channel", 0], ["wire", 1], ["wire", 2], ["wire", 3], ["wire", 4], ["decoder", 2, 0, 0]]},
+    {"name": "as they do where one that stood on it is hidden", "view": "jtag", "hidden_decoders": [0, 2], "rows": [["channel", 0], ["wire", 1], ["wire", 2], ["wire", 3], ["wire", 4], ["decoder", 1, 0, 0]]},
+    {"name": "open, such a one has its other rows under it, and its wires still over it", "view": "jtag", "hidden_decoders": [0, 1], "open": [2], "rows": [["channel", 0], ["wire", 1], ["wire", 2], ["wire", 3], ["wire", 4], ["decoder", 2, 0, 0], ["track", 2, 1]]},
+    {"name": "a hidden one makes no two groups one", "view": "joined", "hidden_decoders": [2], "rows": [["wire", 0], ["decoder", 0, 0, 0], ["channel", 1], ["channel", 2], ["wire", 3], ["decoder", 1, 0, 0]]}
   ]
 }

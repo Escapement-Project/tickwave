@@ -4,7 +4,7 @@
 //! a decoder's other rows away until its reader opens it, and a figure until the ask does.
 
 use escapement_tickwave_decode::Id;
-use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, tops, without};
+use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, depth, tops, without};
 use escapement_tickwave_view::ChannelInfo;
 
 use crate::decoded::{Decode, Places};
@@ -227,13 +227,13 @@ impl<'a> Of<'a> {
                     let named = self.analyses[analysis].wires.iter().filter_map(named);
                     named.map(|i| i.name.as_str()).collect::<Vec<_>>().join(" ")
                 };
-                vec![among.decoder(self.lanes, self.stack[analysis], row, wires)]
+                vec![among.decoder(self, analysis, row, wires)]
             }
             Row::Track { analysis, row } => {
-                vec![among.track(self.lanes, self.stack[analysis], row)]
+                vec![among.track(self, analysis, row)]
             }
             Row::Bits { analysis, bits } => {
-                vec![among.bits(self.lanes, self.stack[analysis], bits)]
+                vec![among.bits(self, analysis, bits)]
             }
             Row::More { .. } => vec![],
         }
@@ -251,23 +251,24 @@ struct Among {
 }
 
 impl Among {
-    fn line(&self, lanes: &Lanes, k: usize, is: Is, name: &str) -> Line {
-        let stands_on = std::iter::successors(lanes[k].reads, |&u| lanes[u].reads).count();
+    fn line(&self, all: &Of, a: usize, is: Is, name: &str) -> Line {
+        let stands_on = || depth(&all.analyses, a);
         Line {
             is,
             name: name.to_owned(),
             beside: String::new(),
             lead: false,
-            depth: (self.tree).then_some(if self.flat { 0 } else { stands_on }),
+            depth: (self.tree).then(|| if self.flat { 0 } else { stands_on() }),
             branch: false,
             of: self.of,
         }
     }
 
-    /// The row `row` that is beside analysis `k`'s name, and after it the one it reads, or its `wires`
+    /// The row `row` that is beside analysis `a`'s name, and after it the one it reads, or its `wires`
     /// where they have no rows; or the row's own name where that isn't the one that stands for it.
-    fn decoder(&self, lanes: &Lanes, k: usize, row: usize, wires: impl FnOnce() -> String) -> Line {
-        let lane = &lanes[k];
+    fn decoder(&self, all: &Of, a: usize, row: usize, wires: impl FnOnce() -> String) -> Line {
+        let k = all.stack[a];
+        let lane = &all.lanes[k];
         let own = lane
             .schema
             .rows
@@ -275,7 +276,7 @@ impl Among {
             .filter(|_| row != lane.schema.lead);
         let beside = match (own, lane.reads) {
             (Some(name), _) => name.to_string(),
-            (None, Some(under)) => format!("on {}", lanes[under].name),
+            (None, Some(under)) => format!("on {}", all.lanes[under].name),
             (None, None) if !self.wired => wires(),
             (None, None) => String::new(),
         };
@@ -283,19 +284,22 @@ impl Among {
             beside,
             lead: row == lane.schema.lead,
             branch: true,
-            ..self.line(lanes, k, Is::Items { analysis: k, row }, &lane.name)
+            ..self.line(all, a, Is::Items { analysis: k, row }, &lane.name)
         }
     }
 
-    fn track(&self, lanes: &Lanes, k: usize, row: usize) -> Line {
-        let lane = &lanes[k];
+    fn track(&self, all: &Of, a: usize, row: usize) -> Line {
+        let k = all.stack[a];
+        let lane = &all.lanes[k];
         let name = lane.schema.rows.get(row).map_or(&*lane.name, |name| name);
-        self.line(lanes, k, Is::Items { analysis: k, row }, name)
+        self.line(all, a, Is::Items { analysis: k, row }, name)
     }
 
-    fn bits(&self, lanes: &Lanes, k: usize, bits: usize) -> Line {
-        let name = lanes[k].schema.bits_rows().nth(bits).unwrap_or("bits");
-        self.line(lanes, k, Is::Bits { analysis: k, bits }, name)
+    fn bits(&self, all: &Of, a: usize, bits: usize) -> Line {
+        let k = all.stack[a];
+        let schema = &all.lanes[k].schema;
+        let name = schema.bits_rows().nth(bits).unwrap_or("bits");
+        self.line(all, a, Is::Bits { analysis: k, bits }, name)
     }
 }
 
