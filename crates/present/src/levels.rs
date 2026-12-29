@@ -2,8 +2,7 @@
 //! them and as they read on a channel. `escapement_tickwave_look::swings` then does the timing.
 
 use escapement_tickwave_view::ChannelInfo;
-use escapement_tickwave_view::format::units::split;
-use escapement_tickwave_view::readouts::{MINUS, NBSP, format_value};
+use escapement_tickwave_view::readouts::{MINUS, NBSP, format_value, prefixed_units};
 
 /// Why a level can't be taken as it was typed.
 pub const NO_LEVEL: &str = "Not a level, such as 10 % or 0.8 V";
@@ -71,16 +70,18 @@ impl Level {
             ("", Self::Value(shown)) => shown.says.split_once(NBSP).map_or("", |(_, of)| of),
             (typed, _) => typed,
         };
-        let ((by, base), (wanted, of)) = (split(typed), split(unit));
+        // As a readout writes it: with a prefix on any unit, and on none.
+        let units = prefixed_units(unit);
+        let micro = (typed.strip_prefix(['u', '\u{3bc}'])).map(|base| format!("µ{base}"));
+        let named = |name: &str| units.iter().find(|u| u.name == name);
+        let of = named(typed).or_else(|| named(micro.as_deref()?))?;
+        let value = read(&format!("{number}e{}", of.exp))?;
         // As the samples are compared.
-        let value = read(&format!("{number}e{}", by - wanted))?;
-        if base != of || (value as f32).is_infinite() {
+        if (value as f32).is_infinite() {
             return None;
         }
         let number = number.trim_start_matches('+').replace('-', "\u{2212}");
-        let micro = typed.strip_prefix(['u', '\u{3bc}']).filter(|_| by == -6);
-        let typed = micro.map_or(typed.to_owned(), |base| format!("µ{base}"));
-        let says = match &*typed {
+        let says = match &*of.name {
             "" => number,
             unit => format!("{number}{NBSP}{unit}"),
         };
@@ -192,9 +193,10 @@ mod tests {
                     json!(level(&args["text"], unit, &shown).map(|l| l.says()))
                 }
                 "on" => {
-                    let [a, b] = [0, 1].map(|n| level(&args["levels"][n], "V", &share).unwrap());
+                    let unit = args["unit"].as_str().unwrap_or("V");
+                    let [a, b] = [0, 1].map(|n| level(&args["levels"][n], unit, &share).unwrap());
                     let range = ["least", "greatest"].map(|of| args[of].as_f64().unwrap());
-                    match Levels([a, b]).on(Some(range), &channel("V", args["step"].as_f64())) {
+                    match Levels([a, b]).on(Some(range), &channel(unit, args["step"].as_f64())) {
                         Ok(values) => json!(values.map(|v| json!([v.says, v.value]))),
                         Err(why) => json!(why),
                     }
