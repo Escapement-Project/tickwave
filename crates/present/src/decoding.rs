@@ -22,6 +22,7 @@
 pub mod cite;
 mod foot;
 pub mod given;
+mod laid;
 mod offers;
 mod part;
 pub mod persist;
@@ -66,6 +67,12 @@ use std::time::Duration;
 /// Why opening the recording failed, or binding a recipe over it: a read that failed is the view
 /// crate's `Error::Io`.
 pub type BindFailure = Box<dyn std::error::Error + Send + Sync>;
+
+/// A recording of an SWD bus, for tests elsewhere in the crate.
+#[cfg(test)]
+pub(crate) fn a_wire() -> Vec<u8> {
+    walk::tests::swd(5)
+}
 
 /// Opens the recording a decode binds its recipe over, each time it binds.
 pub type Open = dyn Fn() -> Result<Arc<Recording>, BindFailure> + Send + Sync;

@@ -48,6 +48,7 @@ pub mod levels;
 pub mod moment;
 pub mod pairs;
 pub mod pass;
+pub mod persistence;
 mod rank;
 pub mod rows;
 pub mod selected;

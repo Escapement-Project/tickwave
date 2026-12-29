@@ -1,0 +1,155 @@
+{
+  "about": "A persistence view as a reader sets one up. holds are what a recording has, by a name the rows give: its channels, its decoders with the wires they read and how many of each kind they decoded, and its notes by kind. An anchor is as a file writes it, and a table as format's Persistence gives it, its ticks at 1 GHz; one that a function changes is a row's table. usual is what is usual of the first occurrences, each [start, length], in a recording length ticks long: the time between two, or how long one lasts, for a kind that lasts. around is the window a view opens with, reach how far that may be zoomed and moved. first, kinds, rows, every, many, named and besides are what a view is taken at first, what it may be taken at, the rows it opens with and the sentence's words. made is a new view's table beside those of views, taken_at one taken at something else, with_row one with a row more and without_row one with some fewer. written is what a file is left with, as format's Op::Persistence takes it: views are the tables that stand, ids every id the file has, null for a table without, and kept those of them a reader keeps.",
+  "source": "crates/present/src/persistence.rs",
+  "holds": {
+    "board": {
+      "channels": [
+        { "name": "TX", "shown": "TX", "digital": true, "edges": 40 },
+        { "name": "D0", "shown": "SCL", "digital": true, "edges": 900 },
+        { "name": "D1", "shown": "SDA", "digital": true, "edges": 700 },
+        { "name": "D2", "shown": "IRQ", "digital": true, "edges": 5000 },
+        { "name": "#5", "shown": "#5", "digital": true, "edges": 9000 },
+        { "name": "VDD", "shown": "VDD", "digital": false, "unit": "V", "edges": 0 },
+        { "name": "VIO", "shown": "VIO", "digital": false, "unit": "V", "edges": 0 },
+        { "name": "I", "shown": "I", "digital": false, "unit": "A", "edges": 0 }
+      ],
+      "decoders": [
+        { "id": "uart", "shown": "console", "on": [["line", "TX"]], "kinds": [["byte", 12], ["break", 1]] },
+        { "id": "i2c", "shown": "bus", "on": [["SCL", "D0"], ["SDA", "D1"]], "kinds": [["address", 9], ["stretch", 0]] },
+        { "id": "s", "shown": "sensor", "on": [["SCL", "D0"], ["SDA", "D1"]], "kinds": [["short-pulses", 3], ["match", 2]] }
+      ],
+      "noted": [
+        { "kind": "write", "count": 4, "channels": ["D1", "VDD", "gone"] },
+        { "kind": "boot", "count": 1, "channels": [] },
+        { "kind": "reset, late", "count": 2, "channels": [] }
+      ]
+    },
+    "wires": {
+      "channels": [
+        { "name": "A", "shown": "A", "digital": true, "edges": 10 },
+        { "name": "B", "shown": "B", "digital": true, "edges": 30 },
+        { "name": "C", "shown": "C", "digital": true, "edges": 30 }
+      ]
+    },
+    "jtag": {
+      "channels": [
+        { "name": "A", "shown": "A", "digital": true, "edges": 90 },
+        { "name": "B", "shown": "B", "digital": true, "edges": 10 }
+      ],
+      "decoders": [{ "id": "tap", "shown": "tap", "on": [["TMS", "A"], ["TCK", "B"]], "kinds": [] }]
+    },
+    "noted": {
+      "channels": [{ "name": "VDD", "shown": "VDD", "digital": false, "unit": "V", "edges": 0 }],
+      "noted": [
+        { "kind": "once", "count": 1, "channels": [] },
+        { "kind": "dip", "count": 2, "channels": [] }
+      ]
+    },
+    "once": {
+      "channels": [{ "name": "VDD", "shown": "VDD", "digital": false, "unit": "V", "edges": 0 }],
+      "noted": [{ "kind": "once", "count": 1, "channels": [] }]
+    },
+    "analog": {
+      "channels": [{ "name": "VDD", "shown": "VDD", "digital": false, "unit": "V", "edges": 0 }]
+    },
+    "rails": {
+      "channels": [
+        { "name": "CLK", "shown": "CLK", "digital": true, "edges": 8 },
+        { "name": "V1", "shown": "V1", "digital": false, "unit": "V", "edges": 0 },
+        { "name": "V2", "shown": "V2", "digital": false, "unit": "V", "edges": 0 },
+        { "name": "V3", "shown": "V3", "digital": false, "unit": "V", "edges": 0 },
+        { "name": "V4", "shown": "V4", "digital": false, "unit": "V", "edges": 0 },
+        { "name": "V5", "shown": "V5", "digital": false, "unit": "V", "edges": 0 }
+      ]
+    }
+  },
+  "tests": [
+    {
+      "name": "usual",
+      "rows": [
+        { "fn": "usual", "args": { "spans": [[0, 0], [2480, 0], [4990, 0], [94990, 0], [97490, 0]], "length": 1000000 }, "expect": { "between": 3000, "around": [-1200, 4800], "reach": [-36000, 72000] }, "note": "2480, 2510, 90000 and 2500: the third of them in order is 2510, 3000 to its first digit. A pause doesn't count." },
+        { "fn": "usual", "args": { "spans": [[0, 0], [149, 0]], "length": 1000 }, "expect": { "between": 100, "around": [-40, 160] }, "note": "The next is in the window still." },
+        { "fn": "usual", "args": { "spans": [[0, 0], [95, 0]], "length": 1000 }, "expect": { "between": 100 } },
+        { "fn": "usual", "args": { "spans": [[0, 0], [1, 0]], "length": 1000 }, "expect": { "between": 1, "around": [0, 2], "reach": [-12, 24] }, "note": "0.4 and 1.6 of a tick, to whole ones." },
+        { "fn": "usual", "args": { "spans": [[0, 86800], [100000, 86810], [900000, 173600]], "length": 1000000 }, "expect": { "lasts": 86810, "around": [-13022, 91151], "reach": [-1041720, 2083440] }, "note": "13021.5 and 91150.5, halves up. What lasts is cut to one of it, whatever comes between." },
+        { "fn": "usual", "args": { "spans": [[10, 0]], "length": 50000 }, "expect": { "between": 500 }, "note": "One alone says nothing of the next: a hundredth of the recording." },
+        { "fn": "usual", "args": { "spans": [], "length": 7 }, "expect": { "between": 1 } },
+        { "fn": "usual", "args": { "spans": [[0, 0], [6000000000000000, 0]], "length": 9000000000000000 }, "expect": { "around": [-2400000000000000, 9007199254740991], "reach": [-9007199254740991, 9007199254740991] }, "note": "A file's window goes no further than 2^53 - 1 from the occurrence." },
+        { "fn": "usual", "args": { "spans": [[-9000000000000000000, 0], [9000000000000000000, 0]], "length": 1000 }, "expect": { "around": [-9007199254740991, 9007199254740991], "reach": [-9007199254740991, 9007199254740991] }, "note": "Two that lie further apart than a tick counts." }
+      ]
+    },
+    {
+      "name": "what a view is taken at",
+      "rows": [
+        { "fn": "first", "args": { "holds": "board" }, "expect": "D0:rise", "note": "The clock of the first decoder that has one, however busy another wire is." },
+        { "fn": "first", "args": { "holds": "jtag" }, "expect": "B:rise" },
+        { "fn": "first", "args": { "holds": "wires" }, "expect": "B:rise", "note": "No decoder: the wire with the most edges, the first of two with as many." },
+        { "fn": "first", "args": { "holds": "noted" }, "expect": "#dip", "note": "No wire: a kind there are several of." },
+        { "fn": "first", "args": { "holds": "once" }, "expect": "#once" },
+        { "fn": "first", "args": { "holds": "analog" }, "expect": null, "note": "Nothing to lay over itself." },
+        { "fn": "wires", "args": { "holds": "board" }, "expect": ["TX", "D0", "D1", "D2"], "note": "A file can't name the edges of #5, which it would read as a kind of note." },
+        { "fn": "kinds", "args": { "holds": "board" }, "expect": ["uart/byte", "i2c/address", "s/short-pulses", "s/match", "#write", "#reset, late"], "note": "Each there are two of or more." },
+        { "fn": "rows", "args": { "holds": "board", "at": "D1:rise" }, "expect": ["D1", "D0"], "note": "The wire first, then the others of its decoder." },
+        { "fn": "rows", "args": { "holds": "board", "at": "D2:edge" }, "expect": ["D2"] },
+        { "fn": "rows", "args": { "holds": "board", "at": "s/match" }, "expect": ["D0", "D1"] },
+        { "fn": "rows", "args": { "holds": "board", "at": "#write" }, "expect": ["D1", "VDD"], "note": "The channels the notes name, but one the recording lacks." },
+        { "fn": "rows", "args": { "holds": "board", "at": "#reset, late" }, "expect": ["TX"], "note": "None named: the first wire." },
+        { "fn": "rows", "args": { "holds": "noted", "at": "#dip" }, "expect": ["VDD"], "note": "No wire: the first channel." }
+      ]
+    },
+    {
+      "name": "words",
+      "rows": [
+        { "fn": "every", "args": { "holds": "board", "at": "D0:rise" }, "expect": "every rise of SCL" },
+        { "fn": "every", "args": { "holds": "board", "at": "D0:fall" }, "expect": "every fall of SCL" },
+        { "fn": "every", "args": { "holds": "board", "at": "D0:edge" }, "expect": "every change of SCL" },
+        { "fn": "every", "args": { "holds": "board", "at": "uart/byte" }, "expect": "every console byte" },
+        { "fn": "every", "args": { "holds": "board", "at": "#write" }, "expect": "every \u201cwrite\u201d note" },
+        { "fn": "many", "args": { "holds": "board", "at": "D0:rise", "n": 5567 }, "expect": "SCL rises" },
+        { "fn": "many", "args": { "holds": "board", "at": "D0:rise", "n": 1 }, "expect": "SCL rise" },
+        { "fn": "many", "args": { "holds": "board", "at": "D0:edge", "n": 0 }, "expect": "SCL changes" },
+        { "fn": "many", "args": { "holds": "board", "at": "uart/byte", "n": 2 }, "expect": "console bytes" },
+        { "fn": "many", "args": { "holds": "board", "at": "uart/byte", "n": 1 }, "expect": "console byte" },
+        { "fn": "many", "args": { "holds": "board", "at": "i2c/address", "n": 2 }, "expect": "bus addresses" },
+        { "fn": "many", "args": { "holds": "board", "at": "s/match", "n": 2 }, "expect": "sensor matches" },
+        { "fn": "many", "args": { "holds": "board", "at": "s/short-pulses", "n": 2 }, "expect": "sensor short-pulses", "note": "A kind named for several." },
+        { "fn": "many", "args": { "holds": "board", "at": "#write", "n": 2 }, "expect": "\u201cwrite\u201d notes" },
+        { "fn": "many", "args": { "holds": "board", "at": "gone/byte", "n": 2 }, "expect": "gone bytes", "note": "A decoder that no longer runs, by its id." },
+        { "fn": "named", "args": { "holds": "board", "table": { "id": "a", "label": "The eye", "anchor": { "by": "edge", "channel": "D0", "edge": "rise" }, "around": [0, 1], "traces": [{ "channel": "D0" }] } }, "expect": "The eye" },
+        { "fn": "named", "args": { "holds": "board", "table": { "id": "a", "anchor": { "by": "edge", "channel": "D0", "edge": "rise" }, "around": [0, 1], "traces": [{ "channel": "D0" }] } }, "expect": "SCL rises" },
+        { "fn": "besides", "args": { "holds": "board", "table": { "id": "a", "anchor": { "by": "edge", "channel": "D0", "edge": "rise" }, "around": [0, 1], "span": { "by": "ticks", "start": 0, "end": 5 }, "traces": [{ "channel": "D0" }] } }, "expect": null, "note": "The strip shows a span of ticks." },
+        { "fn": "besides", "args": { "holds": "board", "table": { "id": "a", "anchor": { "by": "edge", "channel": "D0", "edge": "rise" }, "around": [0, 1], "span": { "by": "annotation", "id": "nak-1" }, "paint": { "channel": "D1", "role": "target" }, "traces": [{ "channel": "D0" }, { "channel": "D1", "anchor": { "by": "edge", "channel": "D0", "edge": "fall" } }] } }, "expect": "where SDA is painted target, within \u201cnak-1\u201d, SDA at every fall of SCL" }
+      ]
+    },
+    {
+      "name": "a table made and changed",
+      "rows": [
+        { "fn": "made", "args": { "holds": "board", "at": "D0:rise", "usual": { "between": 3000 }, "views": [] }, "expect": { "id": "D0-rises", "label": null, "anchor": { "by": "edge", "channel": "D0", "edge": "rise" }, "around": [-1200, 4800], "span": null, "scale": null, "traces": [{ "channel": "D0" }, { "channel": "D1" }] } },
+        { "fn": "made", "args": { "holds": "board", "at": "#reset, late", "usual": { "lasts": 100 }, "views": ["reset,-late", "reset,-late-2"] }, "expect": { "id": "reset,-late-3", "around": [-15, 105], "traces": [{ "channel": "TX" }] }, "note": "An id has no space in it and is no other table's." },
+        { "fn": "taken_at", "args": { "holds": "board", "at": "D0:fall", "usual": { "between": 7 }, "table": { "id": "a", "anchor": { "by": "edge", "channel": "D0", "edge": "rise" }, "around": [-5, 90], "span": { "by": "ticks", "start": 0, "end": 5 }, "traces": [{ "channel": "D2" }] } }, "expect": { "id": "a", "anchor": { "by": "edge", "channel": "D0", "edge": "fall" }, "around": [-5, 90], "span": { "by": "ticks", "start": 0, "end": 5 }, "traces": [{ "channel": "D2" }] }, "note": "From rise to fall, all else stays." },
+        { "fn": "taken_at", "args": { "holds": "board", "at": "uart/byte", "usual": { "lasts": 100 }, "table": { "id": "a", "label": "L", "anchor": { "by": "edge", "channel": "D0", "edge": "rise" }, "around": [-5, 90], "span": { "by": "annotation", "id": "n" }, "paint": { "channel": "D1", "role": "target" }, "traces": [{ "channel": "D2", "series": "verge" }, { "channel": "D1", "anchor": { "by": "edge", "channel": "D0", "edge": "fall" } }] } }, "expect": { "id": "a", "label": "L", "anchor": { "by": "decoded", "analysis": "uart", "kind": "byte" }, "around": [-15, 105], "span": { "by": "annotation", "id": "n" }, "paint": { "channel": "D1", "role": "target" }, "traces": [{ "channel": "TX", "series": null }, { "channel": "D1", "anchor": { "by": "edge", "channel": "D0", "edge": "fall" } }] }, "note": "Rows and window anew. What no control shows stays." },
+        { "fn": "taken_at", "args": { "holds": "board", "at": "D0:fall", "usual": { "between": 7 }, "table": { "id": "a", "anchor": { "by": "edge", "channel": "D0", "edge": "rise" }, "around": [-5, 90], "traces": [{ "channel": "D1" }, { "channel": "D1", "anchor": { "by": "edge", "channel": "D0", "edge": "fall" } }] } }, "expect": { "traces": [{ "channel": "D1", "anchor": null }] }, "note": "The two are one trace now, and a file refuses a channel twice under one anchor." },
+        { "fn": "with_row", "args": { "holds": "board", "channel": "VDD", "table": { "id": "a", "anchor": { "by": "edge", "channel": "D0", "edge": "rise" }, "around": [-5, 90], "traces": [{ "channel": "D0" }] } }, "expect": { "scale": null, "traces": [{ "channel": "D0" }, { "channel": "VDD" }] } },
+        { "fn": "with_row", "args": { "holds": "board", "channel": "VIO", "table": { "id": "a", "anchor": { "by": "edge", "channel": "D0", "edge": "rise" }, "around": [-5, 90], "traces": [{ "channel": "VDD" }] } }, "expect": { "scale": "shared", "traces": [{ "channel": "VDD" }, { "channel": "VIO" }] }, "note": "Two of one unit share a scale." },
+        { "fn": "with_row", "args": { "holds": "board", "channel": "I", "table": { "id": "a", "anchor": { "by": "edge", "channel": "D0", "edge": "rise" }, "around": [-5, 90], "scale": "shared", "traces": [{ "channel": "VDD" }, { "channel": "VIO" }] } }, "expect": { "scale": "own" }, "note": "A file refuses to share one between units." },
+        { "fn": "with_row", "args": { "holds": "rails", "channel": "V5", "table": { "id": "a", "anchor": { "by": "edge", "channel": "CLK", "edge": "rise" }, "around": [-5, 90], "scale": "own", "traces": [{ "channel": "V1" }, { "channel": "V2" }, { "channel": "CLK" }, { "channel": "V3" }, { "channel": "V4" }] } }, "expect": { "scale": "own", "traces": [{ "channel": "V1", "dash": null }, { "channel": "V2", "dash": null }, { "channel": "CLK", "dash": null }, { "channel": "V3", "dash": null }, { "channel": "V4", "dash": null }, { "channel": "V5", "dash": [5.0, 2.0] }] }, "note": "The fifth with values takes a dash of its own." },
+        { "fn": "with_row", "args": { "holds": "board", "channel": "D0", "table": { "id": "a", "anchor": { "by": "edge", "channel": "D0", "edge": "rise" }, "around": [-5, 90], "traces": [{ "channel": "D0" }] } }, "expect": null, "note": "It has one." },
+        { "fn": "without_row", "args": { "holds": "board", "gone": [1], "table": { "id": "a", "anchor": { "by": "edge", "channel": "D0", "edge": "rise" }, "around": [-5, 90], "scale": "own", "traces": [{ "channel": "VDD", "series": "verge" }, { "channel": "I" }] } }, "expect": { "scale": null, "traces": [{ "channel": "VDD", "series": "verge" }] } },
+        { "fn": "without_row", "args": { "holds": "board", "gone": [0], "table": { "id": "a", "anchor": { "by": "edge", "channel": "D0", "edge": "rise" }, "around": [-5, 90], "traces": [{ "channel": "D0" }] } }, "expect": null, "note": "The last one stays." }
+      ]
+    },
+    {
+      "name": "the tables a file is left with",
+      "rows": [
+        { "fn": "written", "args": { "ids": ["a"], "kept": [{ "id": "a", "anchor": { "by": "kind", "kind": "n" }, "around": [0, 1], "traces": [{ "channel": "D0" }] }], "views": [{ "id": "a", "anchor": { "by": "kind", "kind": "n" }, "around": [0, 1], "traces": [{ "channel": "D0" }] }] }, "expect": null, "note": "Nothing changes." },
+        { "fn": "written", "args": { "ids": [], "kept": [], "views": [{ "id": "D0-rises", "anchor": { "by": "edge", "channel": "D0", "edge": "rise" }, "around": [-1200, 4800], "span": { "by": "ticks", "start": 0, "end": 1500000 }, "traces": [{ "channel": "D0" }, { "channel": "V", "dash": [5.0, 2.0] }] }] }, "expect": [{ "id": "D0-rises", "anchor": "D0:rise", "around": "-1.200\u00b5s..4.800\u00b5s", "span": "0ns..1.500000ms", "traces": [{ "channel": "D0" }, { "channel": "V", "dash": [5.0, 2.0] }] }] },
+        { "fn": "written", "args": { "ids": ["broken", "a", "b"], "kept": [{ "id": "a", "label": "L", "anchor": { "by": "kind", "kind": "n" }, "around": [0, 1], "span": { "by": "annotation", "id": "n" }, "paint": { "channel": "D1", "role": "r" }, "traces": [{ "channel": "D0" }] }, { "id": "b", "anchor": { "by": "kind", "kind": "n" }, "around": [0, 1], "traces": [{ "channel": "D0" }] }], "views": [{ "id": "a", "label": "L", "anchor": { "by": "kind", "kind": "n" }, "around": [0, 7], "span": { "by": "annotation", "id": "n" }, "paint": { "channel": "D1", "role": "r" }, "traces": [{ "channel": "D0" }] }, { "id": "c", "anchor": { "by": "decoded", "analysis": "uart", "kind": "byte" }, "around": [0, 1], "traces": [{ "channel": "D0" }] }] }, "expect": [{ "id": "broken" }, { "id": "a", "around": "0ns..7ns" }, { "id": "c", "anchor": "uart/byte", "around": "0ns..1ns", "traces": [{ "channel": "D0" }] }], "note": "One no reader keeps stays, one taken away goes, and a changed one gives what changed." },
+        { "fn": "written", "args": { "ids": ["a"], "kept": [{ "id": "a", "anchor": { "by": "kind", "kind": "n" }, "around": [0, 1], "span": { "by": "ticks", "start": 0, "end": 5 }, "traces": [{ "channel": "D0" }] }], "views": [{ "id": "a", "anchor": { "by": "kind", "kind": "n" }, "around": [0, 1], "traces": [{ "channel": "D0" }] }] }, "expect": [{ "id": "a", "span": null }], "note": "A null takes the field out." },
+        { "fn": "written", "args": { "ids": ["a"], "kept": [{ "id": "a", "anchor": { "by": "kind", "kind": "n" }, "around": [0, 1], "traces": [{ "channel": "D0", "colour": { "day": "#000000", "night": "#ffffff" }, "anchor": { "by": "edge", "channel": "D0", "edge": "either" } }] }], "views": [{ "id": "a", "anchor": { "by": "kind", "kind": "n" }, "around": [0, 1], "traces": [{ "channel": "D0", "colour": { "day": "#000000", "night": "#ffffff" }, "anchor": { "by": "edge", "channel": "D0", "edge": "either" } }, { "channel": "D1" }] }] }, "expect": [{ "id": "a", "traces": [{ "channel": "D0", "colour": { "day": "#000000", "night": "#ffffff" }, "anchor": "D0:edge" }, { "channel": "D1" }] }] },
+        { "fn": "written", "args": { "ids": [null], "kept": [], "views": [{ "id": "a", "anchor": { "by": "kind", "kind": "n" }, "around": [0, 1], "traces": [{ "channel": "D0" }] }] }, "expect": { "refused": "a persistence view in the file has no id" }, "note": "The file's tables are replaced by their ids, so one without would be lost." },
+        { "fn": "written", "args": { "ids": ["b", "b"], "kept": [{ "id": "b", "anchor": { "by": "kind", "kind": "n" }, "around": [0, 1], "traces": [{ "channel": "D0" }] }], "views": [] }, "expect": { "refused": "two persistence views in the file have the id \"b\"" } },
+        { "fn": "written", "args": { "ids": ["b"], "kept": [], "views": [{ "id": "b", "anchor": { "by": "kind", "kind": "n" }, "around": [0, 1], "traces": [{ "channel": "D0" }] }] }, "expect": { "refused": "the file has a persistence view \"b\" that can't be read" } }
+      ]
+    }
+  ]
+}

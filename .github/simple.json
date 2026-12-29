@@ -213,7 +213,6 @@
   "crates/present/src/decoding.rs Running::apply": 88,
   "crates/present/src/decoding.rs Running::wanted": 89,
   "crates/present/src/decoding/given.rs analysis": 98,
-  "crates/present/src/decoding/persist.rs Feed::feed": 89,
   "crates/present/src/density.rs Density::overview_built": 154,
   "crates/present/src/selected.rs selected": 81,
   "crates/render/src/analog.rs trace": 142,

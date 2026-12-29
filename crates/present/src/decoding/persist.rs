@@ -5,6 +5,7 @@
 //! go, render running both to the end.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::Running;
 use super::cite::Cited;
@@ -40,6 +41,7 @@ pub struct Feed {
     refused: Option<String>,
     failed: Option<String>,
     said: Option<String>,
+    spans: Arc<[(i64, i64)]>,
 }
 
 impl Feed {
@@ -60,6 +62,7 @@ impl Feed {
             refused: None,
             failed: None,
             said: None,
+            spans: Arc::default(),
         }
     }
 
@@ -75,31 +78,7 @@ impl Feed {
             (Some(said), Some(_)) => Some(said),
             _ => None,
         };
-        let mut out: Option<Given> = None;
-        if self.span.is_none()
-            && let Some(SpanOf::Annotation { id }) = self.table.span()
-        {
-            match r.cites.iter().find(|c| c.alias.id == *id).map(|c| &c.state) {
-                Some(Cited::Current { marker, .. }) => {
-                    let (a, end) = (marker.start, marker.end);
-                    let span = a..end.unwrap_or(a).max(a + 1);
-                    self.span = Some(span.clone());
-                    let mut given = Given::default();
-                    given.span = Some(span);
-                    given.through = i64::MIN;
-                    out = Some(given);
-                }
-                Some(Cited::Pending(_)) => return None,
-                Some(Cited::Missing(why)) => {
-                    self.refused = Some(format!("span names {id:?}: {why}"));
-                    return None;
-                }
-                None => {
-                    self.refused = Some(format!("span names no annotation {id:?}"));
-                    return None;
-                }
-            }
-        }
+        let out = self.resolve(r);
         let span = self.span.clone()?;
         let more = match std::mem::replace(&mut self.walk, Walk::Done) {
             Walk::Unneeded => {
@@ -134,8 +113,9 @@ impl Feed {
                     self.failed = Some("a chain it walked was decoded again".into());
                     Some(ended())
                 }
-                Some(w) => {
+                Some(mut w) => {
                     let done = w.done;
+                    self.measure(&mut w, &looked);
                     self.failed = self.failed.take().or_else(|| w.failed.clone());
                     let given = given_of(w, &looked);
                     if !done {
@@ -157,6 +137,29 @@ impl Feed {
             }
             (a, b) => a.or(b),
         }
+    }
+
+    /// Finds the span an alias names, where the table's does and it isn't known yet, and gives it.
+    /// Refuses one that resolves to no item.
+    fn resolve(&mut self, r: &Running) -> Option<Given> {
+        let (None, Some(SpanOf::Annotation { id })) = (&self.span, self.table.span()) else {
+            return None;
+        };
+        match r.cites.iter().find(|c| c.alias.id == *id).map(|c| &c.state) {
+            Some(Cited::Current { marker, .. }) => {
+                let (a, end) = (marker.start, marker.end);
+                let span = a..end.unwrap_or(a).max(a + 1);
+                self.span = Some(span.clone());
+                let mut given = Given::default();
+                given.span = Some(span);
+                given.through = i64::MIN;
+                return Some(given);
+            }
+            Some(Cited::Pending(_)) => {}
+            Some(Cited::Missing(why)) => self.refused = Some(format!("span names {id:?}: {why}")),
+            None => self.refused = Some(format!("span names no annotation {id:?}")),
+        }
+        None
     }
 
     /// The span its occurrences come from, once known: the one it was given, or the one an alias
@@ -181,6 +184,20 @@ impl Feed {
     /// says the fold waits for.
     pub fn said(&self) -> Option<&str> {
         self.said.as_deref()
+    }
+
+    /// The first occurrences the walk found of the table's own anchor, where that is a decoded
+    /// kind, each its start and how long it lasts: what `persistence::Usual::of` takes.
+    pub fn spans(&self) -> &Arc<[(i64, i64)]> {
+        &self.spans
+    }
+
+    /// Takes the spans `w` hands over of the table's own anchor, which comes first of its anchors.
+    fn measure(&mut self, w: &mut Walked, looked: &[Looked]) {
+        let own = |&(i, _): &(usize, _)| looked.get(i).is_some_and(|&(anchor, _)| anchor == 0);
+        if let Some((_, spans)) = w.spans.drain(..).find(own) {
+            self.spans = self.spans.iter().copied().chain(spans).collect();
+        }
     }
 
     /// The decoded anchors' kinds as the walk looks for them; Err, in `annotations check
@@ -340,6 +357,9 @@ mod tests {
             Progress::Complete
         );
         assert_eq!(fold.folded(0), 32);
+        // Painted or not, each says how long one lasts: 46 bits of 4 ticks.
+        let spans: Vec<(i64, i64)> = (0..40).map(|j| (at(j), 184)).collect();
+        assert_eq!(**feed.spans(), spans);
     }
 
     /// An anchor whose analysis the decode doesn't bind (the sidecar's `wired`, left out of the

@@ -114,7 +114,7 @@ fn reads_text(lane: &Lane) -> bool {
 }
 
 /// How many items `counts` has of the schema's row `row`, read at its coarsest level.
-fn whole(counts: &Density, row: usize) -> u64 {
+pub(super) fn whole(counts: &Density, row: usize) -> u64 {
     let row = counts.rows().iter().position(|&r| r == row);
     row.map_or(0, |r| {
         let scale = counts.row_scale(r, f64::INFINITY);

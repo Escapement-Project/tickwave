@@ -12,6 +12,7 @@ use std::ops::Range;
 
 use super::reads::NotYet;
 use super::{Lane, Listing, NO_SUCH_ANALYSIS, Running, planned};
+use crate::persistence::USUAL_OF;
 use escapement_tickwave_decode::{Id, Item, KindId, Span, WindowId};
 
 /// What a walk found since its host last asked (`Running::walked`).
@@ -21,6 +22,9 @@ pub struct Walked {
     /// The starts on the axis of the items of each kind the walk looks for, by the kind's place
     /// among those given, each kind's ascending. A kind with none since is left out.
     pub starts: Vec<(usize, Vec<i64>)>,
+    /// The start of each of those among the first `USUAL_OF` of its kind, and how long it lasts:
+    /// nought where it has no end.
+    pub spans: Vec<(usize, Vec<(i64, i64)>)>,
     /// Each stretch on the axis that a field drives on the channel, of each item meeting the
     /// span, by the lane of the item's analysis, with the driving role's name.
     pub paint: Vec<(usize, Range<i64>, String)>,
@@ -48,6 +52,9 @@ pub(super) struct Walk {
     waiting: Vec<usize>,
     /// Found since `walked`, by kind.
     starts: Vec<Vec<i64>>,
+    spans: Vec<Vec<(i64, i64)>>,
+    /// How many of each kind `spans` may still take.
+    unspanned: Vec<usize>,
     paint: Vec<(usize, Range<i64>, String)>,
     /// Why it failed, once it has.
     failed: Option<String>,
@@ -152,6 +159,8 @@ impl Running {
             pieces,
             waiting,
             starts: vec![vec![]; kinds.len()],
+            spans: vec![vec![]; kinds.len()],
+            unspanned: vec![USUAL_OF; kinds.len()],
             paint: vec![],
             failed: None,
         });
@@ -165,9 +174,8 @@ impl Running {
         if self.walk.as_ref()?.failed.is_some() {
             let w = self.walk.take()?;
             return Some(Walked {
-                starts: (w.starts.into_iter().enumerate())
-                    .filter(|(_, s)| !s.is_empty())
-                    .collect(),
+                starts: some_of(w.starts),
+                spans: some_of(w.spans),
                 paint: w.paint,
                 through: w.axis.start,
                 done: true,
@@ -183,12 +191,9 @@ impl Running {
             through = w.axis.start;
         }
         let done = w.over();
-        let starts = (w.starts.iter_mut().enumerate())
-            .filter(|(_, s)| !s.is_empty())
-            .map(|(i, s)| (i, std::mem::take(s)))
-            .collect();
         Some(Walked {
-            starts,
+            starts: some_of(w.starts.iter_mut().map(std::mem::take)),
+            spans: some_of(w.spans.iter_mut().map(std::mem::take)),
             paint: std::mem::take(&mut w.paint),
             through: through.max(w.axis.start),
             done,
@@ -462,8 +467,14 @@ fn take_items(
         let before = first && start < piece.start;
         if here {
             for &(i, kind) in &looked {
-                if item.id.kind == kind {
-                    w.starts[i].push(start);
+                if item.id.kind != kind {
+                    continue;
+                }
+                w.starts[i].push(start);
+                if let Some(left) = w.unspanned[i].checked_sub(1) {
+                    w.unspanned[i] = left;
+                    let end = item.end.map_or(start, |end| lane.map.axis_saturating(end));
+                    w.spans[i].push((start, end.saturating_sub(start)));
                 }
             }
         }
@@ -474,7 +485,14 @@ fn take_items(
     // Items come in order of their ids, whose anchors lie at or after their starts.
     for (&(i, _), from) in looked.iter().zip(from) {
         w.starts[i][from..].sort_unstable();
+        w.spans[i].sort_unstable();
     }
+}
+
+/// What there is of each kind, by its place, but for a kind with none.
+fn some_of<T>(kinds: impl IntoIterator<Item = Vec<T>>) -> Vec<(usize, Vec<T>)> {
+    let kinds = kinds.into_iter().enumerate();
+    kinds.filter(|(_, found)| !found.is_empty()).collect()
 }
 
 /// The stretches `item`, lane `k`'s, drives: each of its fields with a span and a role of the
