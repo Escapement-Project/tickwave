@@ -108,7 +108,7 @@ pub struct With<'a> {
 #[derive(Default)]
 pub struct WorkedOut {
     open: bool,
-    /// What is typed is of a channel that is being added.
+    /// What is typed is of a channel that is being added, for whose row the sheet waits.
     adding: bool,
     make: Make,
     /// The sensor goes by what its output stands for, not by a shunt and its amplifier.
@@ -144,15 +144,29 @@ impl WorkedOut {
 
     /// The last channel asked for is being added.
     pub fn adds(&mut self) {
-        (self.open, self.adding) = (false, true);
+        self.adding = true;
     }
 
-    /// The sheet of the capture that takes this one's place: as it stands, but without what is typed of
-    /// the channel that was added.
+    /// Nothing is being added: what was may have been cancelled.
+    pub fn rests(&mut self) {
+        self.adding = false;
+    }
+
+    /// What was being added couldn't be, and why. Whether the sheet is open, and says so.
+    pub fn failed(&mut self, why: &str) -> bool {
+        let says = std::mem::take(&mut self.adding) && self.open;
+        if says {
+            self.refused(why.to_owned());
+        }
+        says
+    }
+
+    /// The sheet of the capture that takes this one's place: as it stands, but shut and without what is
+    /// typed where the channel was added.
     pub fn carried(&mut self) -> Self {
         let mut was = std::mem::take(self);
         if was.adding {
-            was.typed = Default::default();
+            (was.open, was.typed) = Default::default();
         }
         Self {
             open: was.open,
@@ -218,7 +232,7 @@ impl WorkedOut {
         add |= self.end(ui, &free);
 
         if self.stands() != was {
-            (self.problem, self.adding) = (None, false);
+            self.problem = None;
         }
         let asked = self.asked(with, free);
         self.trial.ask(ui.ctx(), asked.as_ref().ok(), tries);

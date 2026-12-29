@@ -341,6 +341,64 @@ fn the_sheet_says_why_and_remove_takes_one_off() {
     assert_eq!(rows(&app), ["VDD", "VI", "digital_4_0"]);
 }
 
+/// The sheet stays as a channel is added, taking nothing, and shuts once its row is there. It says why
+/// where the capture couldn't be converted again, or the window does where it was shut meanwhile.
+#[test]
+fn the_sheet_waits_for_the_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = shaped(&dir.path().join("x.tickwave"));
+    let file = dir.path().join("no folder");
+    std::fs::write(&file, "").unwrap();
+    let spools = std::mem::replace(&mut app.shared.spools, file.join("spools"));
+    let sheet = |app: &mut App| {
+        let nodes = nodes(app, &ctx);
+        let open = nodes.iter().any(|n| n.role == Role::Dialog);
+        open.then(|| node(&nodes, "Add the row").off)
+    };
+    let ended = |app: &mut App| {
+        run_until(app, &ctx, SIZE, "its end", |app| app.tab.opening.is_none());
+    };
+    sensor(&mut app, &ctx, "I");
+    enter(&mut app, &ctx, "Name");
+    ended(&mut app);
+    assert_eq!(app.tab.error, None);
+    let said = |app: &mut App| {
+        let nodes = quiet(app, &ctx);
+        nodes.iter().any(|(l, _)| l.contains("Not a directory"))
+    };
+    assert!(said(&mut app), "{:?}", quiet(&mut app, &ctx));
+    assert_eq!(sheet(&mut app), Some(false), "to try again");
+
+    let held = |app: &mut App| {
+        let gate = Gate::shut();
+        crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
+        press(app, &ctx, "Add the row");
+        until(app, &ctx, "the conversion begun", |_| {
+            gate.reached.load(Relaxed) == 1
+        });
+        crate::testing::hold_passes(&ctx, None);
+        gate
+    };
+    press(&mut app, &ctx, "Add the row");
+    press(&mut app, &ctx, "+ Row");
+    ended(&mut app);
+    let why = app.tab.error.take();
+    assert!(
+        why.as_ref()
+            .is_some_and(|why| why.contains("Not a directory")),
+        "{why:?}"
+    );
+    assert_eq!(sheet(&mut app), None);
+
+    app.shared.spools = spools;
+    form(&mut app, &ctx);
+    let gate = held(&mut app);
+    assert_eq!(sheet(&mut app), Some(true), "as it converts");
+    gate.open();
+    added(&mut app, &ctx);
+    assert_eq!(sheet(&mut app), None);
+}
+
 /// A note made while the capture is converted again for a channel isn't lost, and Cancel leaves
 /// the capture as it was, its list taking changes again and the sheet what was typed in it.
 #[test]
@@ -364,8 +422,8 @@ fn a_note_made_while_it_converts_stays() {
     assert!(app.tab.opening.is_none());
     assert_eq!(rows(&app), ["VDD", "VI", "digital_4_0"]);
 
-    form(&mut app, &ctx);
     let typed = nodes(&mut app, &ctx);
+    assert!(!node(&typed, "Add the row").off, "to try again");
     assert_eq!(
         node(&typed, "Its output").value,
         "100 mV",
