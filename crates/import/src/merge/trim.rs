@@ -121,7 +121,7 @@ pub fn trim<F: Output>(
 }
 
 /// A recording's sidecar as the recording of a stretch of it has it, but for that one's id.
-struct Sidecar {
+pub(super) struct Sidecar {
     hand: DocumentMut,
     /// Each generator's name, its file's first line's keys, and the lines of its annotations.
     generators: Vec<(String, Map, String)>,
@@ -137,27 +137,9 @@ impl Sidecar {
         places: &Places<'_>,
         annotations: Annotations,
     ) -> Option<Self> {
-        let files = input.bundled.as_ref()?;
-        let own = input.header.content_id.to_string();
-        let its = |keys: &Map| (keys.get("recording_id")).is_none_or(|id| *id == *own);
-        let named = annotations::hand_written(files.keys().map(String::as_str)).ok();
-        let text = named.map_or("", |name| &files[name]);
-        if annotations::hand_keys(text).is_some_and(|keys| !its(&keys)) {
-            return None;
-        }
-        let generated: Vec<Included<'_>> = (files.iter())
-            .filter(|(name, _)| Some(name.as_str()) != named)
-            .map(|(name, text)| Included { name, text })
-            .collect();
-        let include = annotations::include_order(text).unwrap_or_default();
+        let Parts { text, generated } = Parts::of(input)?;
         // A file with no line left still declares its roles, which a note may paint with.
-        let mut generators: Vec<(String, Map, String)> =
-            (annotations::in_include_order(&include, &generated).iter())
-                .filter_map(|f| {
-                    let head = annotations::generator_head_keys(f.text).filter(its)?;
-                    Some((annotations::generator_source(f.text)?, head, String::new()))
-                })
-                .collect();
+        let mut generators = generators(input, text, &generated, false);
         let mut ids = BTreeSet::new();
         for (source, line) in annotations {
             if let Some(id) = line.get("id").and_then(|id| id.as_str()) {
@@ -187,8 +169,27 @@ impl Sidecar {
         })
     }
 
+    /// The sidecar of `input` as it is, but for the recording it names.
+    pub(super) fn whole(input: &Input) -> Result<Option<Self>, Error> {
+        let Some(Parts { text, generated }) = Parts::of(input) else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            hand: (text.parse())
+                .map_err(|e: toml_edit::TomlError| Error::Sidecar(e.to_string()))?,
+            generators: generators(input, text, &generated, true),
+            kept: 0,
+            outside: 0,
+        }))
+    }
+
     /// Its files for the recording `id`, called `name`.
-    fn files(mut self, name: &str, stem: &str, id: ContentId) -> BTreeMap<String, String> {
+    pub(super) fn files(
+        mut self,
+        name: &str,
+        stem: &str,
+        id: ContentId,
+    ) -> BTreeMap<String, String> {
         let hand = self.hand.as_table_mut();
         if !hand.contains_key("format") {
             put(hand, "format", "tickwave-annotations/1".into());
@@ -212,6 +213,58 @@ impl Sidecar {
         files.insert(format!("{stem}.annotations.toml"), self.hand.to_string());
         files
     }
+}
+
+/// A recording's sidecar as it came: its hand-written file's text, and its other files.
+struct Parts<'a> {
+    text: &'a str,
+    generated: Vec<Included<'a>>,
+}
+
+impl<'a> Parts<'a> {
+    /// None where `input` has none, or one that was made for another recording.
+    fn of(input: &'a Input) -> Option<Self> {
+        let files = input.bundled.as_ref()?;
+        let named = annotations::hand_written(files.keys().map(String::as_str)).ok();
+        let text = named.map_or("", |name| files[name].as_str());
+        if annotations::hand_keys(text).is_some_and(|keys| !names(input, &keys)) {
+            return None;
+        }
+        let generated = (files.iter())
+            .filter(|(name, _)| Some(name.as_str()) != named)
+            .map(|(name, text)| Included { name, text })
+            .collect();
+        Some(Self { text, generated })
+    }
+}
+
+/// Whether a sidecar's file with `keys` is for the recording `input`.
+fn names(input: &Input, keys: &Map) -> bool {
+    let own = input.header.content_id.to_string();
+    (keys.get("recording_id")).is_none_or(|id| *id == *own)
+}
+
+/// The generators' files that the hand-written file `text` includes of `generated`, in that order, as
+/// `Sidecar` has them: `whole`, or with no line but the first.
+fn generators(
+    input: &Input,
+    text: &str,
+    generated: &[Included<'_>],
+    whole: bool,
+) -> Vec<(String, Map, String)> {
+    let include = annotations::include_order(text).unwrap_or_default();
+    (annotations::in_include_order(&include, generated).iter())
+        .filter_map(|f| {
+            let head = annotations::generator_head_keys(f.text).filter(|h| names(input, h))?;
+            let source = annotations::generator_source(f.text)?;
+            let lines = f.text.split_once('\n').filter(|_| whole);
+            Some((
+                source,
+                head,
+                lines.map_or("", |(_, lines)| lines).to_owned(),
+            ))
+        })
+        .collect()
 }
 
 /// `value` as `key` of `table`, in the place of what it holds, with the space and comment around
@@ -424,7 +477,7 @@ fn time_text(tick: i64, timebase: Ratio) -> Option<String> {
 }
 
 /// Bundles `files` in the recording `file` holds, which bundles nothing yet.
-fn bundle(
+pub(super) fn bundle(
     file: &mut impl Output,
     files: BTreeMap<String, String>,
     level: i32,

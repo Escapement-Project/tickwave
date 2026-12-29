@@ -813,8 +813,9 @@ export interface RecordingInfo {
   readonly meta?: Readonly<Record<string, string>>;
   /** The file bundles a sidecar, whose annotations a view reads when it first asks for them. */
   readonly bundled?: boolean;
-  /** The file holds a decode record, written from its sidecar's `[[decode]]` tables. */
-  readonly decodeRecorded?: boolean;
+  /** How many bytes of the file are its decode record, written from its sidecar's `[[decode]]` tables;
+   * absent where it holds none. */
+  readonly decodeRecorded?: number;
 }
 
 export interface Edges {
@@ -919,6 +920,44 @@ export interface SpanStatistics {
   readonly integral: number | null;
 }
 
+/** The rises of an analog channel from one level to another, or its falls. A time is in its source's
+ * ticks, a place on the axis. */
+export interface Way {
+  readonly count: number;
+  /** The shortest, the median and the longest, each where the first as long starts: null where that
+   * can't be told, and where there is none. */
+  readonly figures: readonly { readonly lasts: number; readonly at: number | null }[] | null;
+  /** How many turned back before the other level, and the farthest that one got, where it did. */
+  readonly back: number;
+  readonly farthest: { readonly value: number; readonly at: number } | null;
+}
+
+/** How an analog channel goes between two levels over a span. */
+export interface Swings {
+  /** How many samples were read, or where they are too many to read, how many there are. */
+  readonly samples: number;
+  /** Why there is nothing to time between. */
+  readonly why: string | null;
+  /** The lower level and the higher one, in the channel's unit and as they read; null with `ways`
+   * where there is nothing to time or too much to read. */
+  readonly levels: readonly { readonly value: number; readonly says: string }[] | null;
+  readonly ways: readonly [rises: Way, falls: Way] | null;
+  /** How many were under way at either end, and how many have lost samples in them. */
+  readonly open: number;
+  readonly across: number;
+}
+
+/** `s` with each place in it where `on` has it. */
+export function placed(s: Swings, on: (tick: number) => number): Swings {
+  if (!s.ways) return s;
+  const way = (w: Way): Way => ({
+    ...w,
+    figures: w.figures && w.figures.map((f) => ({ ...f, at: f.at === null ? null : on(f.at) })),
+    farthest: w.farthest && { ...w.farthest, at: on(w.farthest.at) },
+  });
+  return { ...s, ways: [way(s.ways[0]), way(s.ways[1])] };
+}
+
 export interface Source {
   info(signal?: AbortSignal): Promise<RecordingInfo>;
 
@@ -943,6 +982,15 @@ export interface Source {
    * none of them comes back to the caller. It reads at most `atMost` samples: a channel whose
    * overview keeps sums takes few however long the span, and any other takes them all. */
   statistics?(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics>;
+
+  /** How an analog channel goes between two levels over [start, end), as `tickwave measure
+   * --between` counts it. It reads every sample there, or where they are more than `atMost`, none.
+   * A level is as `level` gives it. A derived channel has no samples of its own to time. */
+  swings?(channel: number, levels: readonly [string, string], start: number, end: number, atMost: number, signal?: AbortSignal): Promise<Swings>;
+
+  /** A level typed for a channel in the place of the one that reads `shown`, such as "10 %" or
+   * "0.8 V", as it reads itself; null where it is none. */
+  level?(channel: number, text: string, shown: string): Promise<string | null>;
 
   /**
    * The coarsest overview level whose bucket is no larger than `maxBucket` ticks, covering

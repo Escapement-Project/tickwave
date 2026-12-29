@@ -259,7 +259,9 @@ impl Pairs {
         let name = ["From wire", "To wire"][k];
         let now = scene.channel(to[k].channel);
         let id = ui.scope_id().with(("wire", k));
-        let (button, taken) = pick::pick(ui, p, &Pick::new(id, now, "Wire", &names));
+        let at = wires.iter().position(|&c| c == to[k].channel);
+        let choose = Pick::new(id, now, "Wire", &names).current(at);
+        let (button, taken) = pick::pick(ui, p, &choose);
         icons::named(&button, &format!("{name}: {now}"));
         if let Some(n) = taken {
             to[k].channel = wires[n];
@@ -272,7 +274,9 @@ impl Pairs {
             .unwrap_or(0);
         let id = ui.scope_id().with(("edge", k));
         // It holds its place whichever it says.
-        let choose = Pick::new(id, &*kinds[now], "Edges", &choices).width(pick::width(ui, &kinds));
+        let choose = Pick::new(id, &*kinds[now], "Edges", &choices)
+            .width(pick::width(ui, &kinds))
+            .current(now);
         let (button, taken) = pick::pick(ui, p, &choose);
         let name = ["From which of its edges", "To which of its edges"][k];
         icons::named(&button, &format!("{name}: {}", edges(KINDS[now], 2)));
@@ -592,7 +596,10 @@ impl Pairs {
         choices.extend(others.iter().map(|&c| Choice::new(scene.channel(c))));
         let now = self.wire.map_or(own, |c| scene.channel(c));
         let id = ui.scope_id().with("trace");
-        let (button, taken) = pick::pick(ui, p, &Pick::new(id, now, "Channel", &choices));
+        // After both wires' own.
+        let at = (self.wire).map_or(Some(0), |c| Some(1 + others.iter().position(|&o| o == c)?));
+        let choose = Pick::new(id, now, "Channel", &choices).current(at);
+        let (button, taken) = pick::pick(ui, p, &choose);
         icons::named(&button, &format!("Channel: {now}"));
         button.on_hover_text("The channel of the small traces");
         if let Some(k) = taken {

@@ -57,6 +57,7 @@ use crate::grip;
 use crate::icons;
 use crate::keyboard::{keyboard_last, letters};
 use crate::keys::{self, KEYS, Press};
+use crate::lays::Lays;
 use crate::palette::Palette;
 use crate::rows::ROW_STEP;
 use crate::track::decoder_roles;
@@ -306,6 +307,8 @@ pub struct ShelfState {
     focus_in: bool,
     exports: bool,
     export: Option<Export>,
+    /// A persistence view shows in the rows' place, and nothing of the shelf until it goes.
+    aside: bool,
 }
 
 /// What keeps the shelf as tall as it is while the reader steps from one to the next, so that they
@@ -427,6 +430,13 @@ impl ShelfState {
         (self.open == Some(List::Cursors)).then(|| self.table.waits())
     }
 
+    /// Whether the list A to B reads figures or small traces, and whether it reads or has read any
+    /// rises and falls.
+    #[cfg(test)]
+    pub(crate) fn reading(&self) -> (bool, bool) {
+        self.table.reading()
+    }
+
     /// Goes on as `was` was left, for a recording that takes another's place: its list as narrowed
     /// and scrolled there, and a note of the host's at the right.
     pub fn carry(&mut self, was: &ShelfState) {
@@ -459,7 +469,7 @@ impl ShelfState {
 
     /// Whether there is a shelf over the foot.
     pub fn shows(&self) -> bool {
-        self.open.is_some() || self.stands.is_some() || self.writing
+        !self.aside && (self.open.is_some() || self.stands.is_some() || self.writing)
     }
 
     /// The reader goes on with the note being written: what they went to instead (`FormAsk::Leave`)
@@ -725,6 +735,7 @@ pub struct Shelf<'a> {
     measures: bool,
     shape: Option<&'a [ChannelShape]>,
     writing: Option<Writing<'a>>,
+    lays: Option<&'a mut Lays>,
 }
 
 /// What the pointer rests on in the shelf, and what was asked in it.
@@ -774,6 +785,7 @@ impl<'a> Shelf<'a> {
             measures: false,
             shape: None,
             writing: None,
+            lays: None,
         }
     }
 
@@ -819,6 +831,14 @@ impl<'a> Shelf<'a> {
         self
     }
 
+    /// The persistence views the graph shows (`Graph::lays`): the foot's entry opens one, and goes
+    /// back to the rows. While one shows, the shelf is out of its way, and what the reader opens
+    /// here has the rows come back.
+    pub fn lays(mut self, lays: &'a mut Lays) -> Self {
+        self.lays = Some(lays);
+        self
+    }
+
     /// Draws it in `room`, which `ShelfState::room` gave before the graph was drawn.
     pub fn show(mut self, ui: &mut Ui, room: Room) -> Asks {
         // One open as the frame began takes this frame's Escape.
@@ -828,6 +848,7 @@ impl<'a> Shelf<'a> {
         let mut bound = g.as_mut().and_then(|g| g.bound());
         let mut asks = Asks::default();
         let mut did = Did::default();
+        self.state.aside = self.lays_show();
         let (then, back) = self.state.writes(self.writing.is_some());
         did.acts.extend(then);
         // A form that takes the focus has something to say.
@@ -853,13 +874,14 @@ impl<'a> Shelf<'a> {
         let ids = foot::ids(&entries, r);
         let errors = entries.iter().find(|e| e.opens == Opens::Errors);
         self.state.unsearched |= errors.is_some_and(|e| e.count.is_none());
+        let lays = self.lays_entry();
         foot::show(
             ui,
             self.palette,
             room.foot,
             &entries,
             (&ids, r),
-            (self.state, wires),
+            (self.state, wires, lays.as_ref()),
             &mut did,
         );
         let shows = self.state.shows() && room.shelf.height() > 0.0;
@@ -892,16 +914,57 @@ impl<'a> Shelf<'a> {
             self.state.focus = None;
             ui.memory_mut(|m| m.request_focus(self.plot));
         }
-        let id = |n: Option<usize>| self.notes.rows.get(n?)?.id;
-        let [a, b] = self.state.view.notes();
-        let ids = [a, b, self.state.goes_to()].map(id);
-        self.state.noted = (self.notes.generation, ids);
+        self.keep_noted();
         let showed = room.shelf.height() > 0.0;
+        self.state.aside = self.lays_show();
         if self.state.shows() != showed && room.above.height() > 0.0 {
             ui.ctx().request_discard("the shelf came or went");
             ui.ctx().request_repaint();
         }
         asks
+    }
+
+    /// The notes the shelf shows, by their ids, for when the host gives others.
+    fn keep_noted(&mut self) {
+        let id = |n: Option<usize>| self.notes.rows.get(n?)?.id;
+        let [a, b] = self.state.view.notes();
+        let ids = [a, b, self.state.goes_to()].map(id);
+        self.state.noted = (self.notes.generation, ids);
+    }
+
+    fn lays_show(&self) -> bool {
+        self.lays.as_ref().is_some_and(|l| l.shown().is_some())
+    }
+
+    fn toggle_lays(&mut self) {
+        if let Some(lays) = &mut self.lays {
+            lays.toggle(self.cursors.clone());
+        }
+    }
+
+    fn back_from_lays(&mut self) {
+        if let Some(lays) = &mut self.lays {
+            lays.show(None);
+        }
+        self.state.aside = false;
+    }
+
+    /// The persistence views' entry in the foot, where there is anything for one to be of.
+    fn lays_entry(&self) -> Option<foot::LaysEntry> {
+        let lays = self.lays.as_ref().filter(|l| l.any(self.viewer))?;
+        let does = match lays.views().latest() {
+            _ if self.state.aside => "Back to the timeline".to_owned(),
+            Some(view) => lays.every(&view.table.anchor),
+            None => match lays.holds().first() {
+                Some(at) => format!("Lay {} over the others", lays.every(&at)),
+                None => String::new(),
+            },
+        };
+        Some(foot::LaysEntry {
+            named: lays.named(),
+            does,
+            on: self.state.aside,
+        })
     }
 
     /// What a cursor tool pressed on the plot opens here.

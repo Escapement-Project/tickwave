@@ -10,7 +10,9 @@ use eframe::egui::{
 };
 use escapement_tickwave_decode::recipe::{Analysis, Input, Recipe};
 use escapement_tickwave_egui::controls::menu_item;
+use escapement_tickwave_egui::view::ChannelKind;
 use escapement_tickwave_egui::view::format::annotations::Citation;
+use escapement_tickwave_egui::view::format::annotations::persistence::Anchor;
 use escapement_tickwave_egui::{Expected, Graph, SelectedItem, ShapeChange, Shown, Window, Y};
 
 use super::off::UNSAVED;
@@ -64,12 +66,13 @@ pub(super) struct ToBrowser {
 }
 
 /// A menu asked for: where, and on what. `row` is the row's under it: its channel, an overlaid
-/// one's in its order, or none.
+/// one's in its order, or none. `tick` is the pointer's, where it was on the plot.
 #[derive(Clone, Debug)]
 struct Asked {
     at: Pos2,
     on: Option<On>,
     row: Vec<usize>,
+    tick: Option<i64>,
 }
 
 #[derive(Default)]
@@ -104,6 +107,7 @@ impl RightClick {
             at,
             on,
             row: Vec::new(),
+            tick: None,
         });
     }
 
@@ -113,6 +117,7 @@ impl RightClick {
             at,
             on: None,
             row: vec![channel],
+            tick: None,
         });
     }
 }
@@ -141,22 +146,18 @@ impl Capture {
                 .flatten()
                 .map(On::Stretch),
         };
+        let tick = tick_under(&shown, at).map(|tick| tick.round() as i64);
         let row = shown.menu_row.unwrap_or_default();
         if on.is_some() || !row.is_empty() {
-            self.right_click.asked = Some(Asked { at, on, row });
+            self.right_click.asked = Some(Asked { at, on, row, tick });
         }
     }
 
     /// From A to B, where `at` is inside that as `shown` has it drawn.
     fn stretch_under(&self, shown: &Shown, at: Pos2) -> Option<Range<i64>> {
-        let (plot, w) = (&shown.plot, &shown.window);
-        let on = shown.picture.contains(at) && plot.contains(&at.x);
-        let span = self.stretch().filter(|_| on)?;
-        let across = f64::from(at.x - plot.start) / f64::from(plot.end - plot.start);
-        let tick = w.start as f64 + across * (w.end - w.start) as f64;
-        (span.start as f64..=span.end as f64)
-            .contains(&tick)
-            .then_some(span)
+        let tick = tick_under(shown, at)?;
+        self.stretch()
+            .filter(|span| (span.start as f64..=span.end as f64).contains(&tick))
     }
 
     /// The menu asked for this frame, or still open. The focus leaves what had it, so the arrows
@@ -221,7 +222,7 @@ impl Capture {
             if of.on.is_some() && !of.row.is_empty() {
                 ui.separator();
             }
-            self.row_items(ui, &of.row);
+            self.row_items(ui, &of.row, of.tick);
         });
         let focused = ctx.memory(egui::Memory::focused);
         let Some(open) = &mut self.right_click.open else {
@@ -270,6 +271,13 @@ impl Capture {
             state.frame_item();
         }
         self.note_entry(ui, || About::Item(item.clone()));
+        self.lay_entry(
+            ui,
+            &Anchor::Decoded {
+                analysis: of.to_owned(),
+                kind: item.kind.clone(),
+            },
+        );
         let saved = self.decoding.saved_recipe();
         let changed = reached(&decoders, of) != reached(&saved, of);
         let unsaved = changed.then_some(DECODERS_FIRST);
@@ -312,6 +320,10 @@ impl Capture {
             };
         if entry(ui, words, None, None, self.unedited(id)) {
             self.write_about(ui.ctx(), about(id.to_owned()));
+        }
+        if let Some(kind) = self.navigating.navigation.kind(id) {
+            let kind = kind.to_owned();
+            self.lay_entry(ui, &Anchor::Kind { kind });
         }
         if entry(ui, "Copy its id", None, None, None) {
             ui.ctx().copy_text(id.to_owned());
@@ -484,21 +496,32 @@ impl Capture {
         }
     }
 
+    /// Lays every one of `at` over the others, where there are several.
+    fn lay_entry(&mut self, ui: &mut Ui, at: &Anchor) {
+        let within = self.stretch();
+        let decode = self.decoding.decode.as_ref().map(|(decode, _)| decode);
+        let (lays, viewer) = (&mut self.folding.lays, &self.viewer);
+        if lays.offers(at) {
+            let lays = |ui: &mut Ui| lays.entry(ui, viewer, decode, at, within);
+            menu_item(ui, true, lays);
+        }
+    }
+
     /// The entries of the row of `channels`, under its channel's name, or a menu for each channel
-    /// of an overlaid one.
-    fn row_items(&mut self, ui: &mut Ui, channels: &[usize]) {
+    /// of an overlaid one, asked for at `tick`.
+    fn row_items(&mut self, ui: &mut Ui, channels: &[usize], tick: Option<i64>) {
         if let &[channel] = channels {
             heading(ui, &self.named()[channel].name);
-            self.channel_items(ui, channel);
+            self.channel_items(ui, channel, tick);
             return;
         }
         for &channel in channels {
             let name = self.named()[channel].name.clone();
-            ui.menu_button(name, |ui| self.channel_items(ui, channel));
+            ui.menu_button(name, |ui| self.channel_items(ui, channel, tick));
         }
     }
 
-    fn channel_items(&mut self, ui: &mut Ui, channel: usize) {
+    fn channel_items(&mut self, ui: &mut Ui, channel: usize, tick: Option<i64>) {
         let idle = !self.saving();
         if let Some(shaping) = self.stage.shaping_mut() {
             if shaping.lists(channel) && menu_item(ui, idle, Button::new("Rename…")) {
@@ -521,11 +544,27 @@ impl Capture {
                 trace.y = Y::Fit;
             }
         }
+        if self.channels[channel].kind == ChannelKind::Digital {
+            let name = &self.channels[channel].name;
+            let at = self.folding.lays.near(&self.viewer, name, tick);
+            self.lay_entry(ui, &at);
+            menu_item(ui, true, |ui: &mut Ui| self.lengths.entry(ui, channel));
+        }
         let shows = self.rows.shows(channel);
         if menu_item(ui, true, Button::new(if shows { "Hide" } else { "Show" })) {
             self.rows.set(channel, !shows);
         }
     }
+}
+
+/// The tick under `at`, where that is on the plot that `shown` has.
+fn tick_under(shown: &Shown, at: Pos2) -> Option<f64> {
+    let (plot, w) = (&shown.plot, &shown.window);
+    if !shown.picture.contains(at) || !plot.contains(&at.x) {
+        return None;
+    }
+    let across = f64::from(at.x - plot.start) / f64::from(plot.end - plot.start);
+    Some(w.start as f64 + across * (w.end - w.start) as f64)
 }
 
 /// Whether `name` is longer than `HEADING`, and as much of it as that.

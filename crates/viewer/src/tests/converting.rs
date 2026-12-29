@@ -99,8 +99,8 @@ pub(super) fn settled(app: &mut App, ctx: &Context, what: &str) -> Vec<(String, 
     let quiet_for = std::cell::Cell::new(0);
     run_until(app, ctx, SIZE, what, |app| {
         let landed = app.tab.opening.is_none() && app.tab.unzipping.is_none();
-        let idle =
-            (app.tab.capture.as_ref()).is_some_and(|c| c.viewer_answered() && !c.viewer_busy());
+        let shows = |c: &Capture| c.viewer_answered() || c.persistence().is_some();
+        let idle = (app.tab.capture.as_ref()).is_some_and(|c| shows(c) && !c.viewer_busy());
         quiet_for.set(if landed && idle {
             quiet_for.get() + 1
         } else {
@@ -994,10 +994,10 @@ fn a_sidecar_dropped_over_a_table_keeps_it_where_it_still_has_it() {
     }
 }
 
-/// The picker is the toolbar's last control: as it appears with a sidecar's tables and goes with
-/// them, what is before it stays where it was.
+/// The foot's entry says what the view of the sidecar dropped is of, and its own word again once
+/// another without one takes that one's place. The menus stay where they were.
 #[test]
-fn the_picker_comes_and_goes_moving_nothing() {
+fn the_foot_follows_the_sidecars_views() {
     let ctx = desktop_context();
     let dir = tempfile::tempdir().unwrap();
     let recording = crate::testing::fixture("overlaid.tickwave");
@@ -1021,22 +1021,24 @@ fn the_picker_comes_and_goes_moving_nothing() {
     let last = |nodes: &[(String, egui::Rect)]| {
         (nodes.iter().find(|(l, _)| l == "Help"))
             .map(|(_, r)| *r)
-            .expect("the control before it")
+            .expect("the menus' last")
     };
-    let picker =
-        |nodes: &[(String, egui::Rect)]| nodes.iter().any(|(l, _)| l == "Persistence view");
+    let says = |nodes: &[(String, egui::Rect)], word: &str| nodes.iter().any(|(l, _)| l == word);
     let shown = Capture::open(&ctx, recording.clone(), Some(bare.clone())).unwrap();
     let mut app = app(Some(shown));
     let nodes = run_until(&mut app, &ctx, SIZE, "drawn", |_| true);
     let at = last(&nodes);
-    assert!(!picker(&nodes), "no picker without tables");
-    for (dropped, shows) in [(tabled, true), (bare, false)] {
+    assert!(says(&nodes, "persistence") && !says(&nodes, "EN changes"));
+    for (dropped, word, not) in [
+        (tabled, "EN changes", "persistence"),
+        (bare, "persistence", "EN changes"),
+    ] {
         dropping(&mut app, &ctx, &[dropped]);
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
             app.tab.opening.is_none()
         });
         let nodes = run_until(&mut app, &ctx, SIZE, "drawn", |_| true);
-        assert_eq!(picker(&nodes), shows);
-        assert_eq!(last(&nodes), at, "what is before it stays");
+        assert!(says(&nodes, word) && !says(&nodes, not), "{word}");
+        assert_eq!(last(&nodes), at);
     }
 }

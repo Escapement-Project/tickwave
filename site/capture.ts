@@ -72,6 +72,7 @@ export const passLabel = (pass: Pass, channel: string, merging: boolean) =>
     codes: `Looking for exact codes in ${channel}`,
     encode: merging ? "Merging" : "Encoding",
     read: `Reading ${channel}`,
+    decode: "Decoding",
   })[pass];
 
 /** How far a pass has got. */

@@ -4,9 +4,9 @@
 // page keeps for editing a sidecar's hand-written file takes only edits, which read no
 // files.
 
-import init, { bundle, convert, derive, describe, editAnnotations, exportAs, merge, repair, trim, unzip } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import init, { bundle, convert, derive, describe, editAnnotations, exportAs, merge, repair, trim, unzip, worked } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import { handJson } from "../wasm/hand.ts";
-import { DEFAULTS, request, type Exported, type FromWorker, type HandAnnotation, type Pass, type ToWorker, type Trimmed } from "./protocol.ts";
+import { DEFAULTS, request, type Exported, type FromWorker, type HandAnnotation, type Pass, type ToWorker, type Trimmed, type ViewTable } from "./protocol.ts";
 
 // A worker's own globals, which the page's DOM types leave out.
 declare const FileReaderSync: { new (): { readAsArrayBuffer(blob: Blob): ArrayBuffer; readAsText(blob: Blob): string } };
@@ -67,8 +67,8 @@ async function answer(m: ToWorker): Promise<void> {
     await init({ module_or_path: new URL("./tickwave-convert.wasm", import.meta.url) });
     if (m.op === "edit") {
       const text = m.edit ? editAnnotations(m.text, JSON.stringify(m.edit)) : m.text;
-      const hand = (JSON.parse(handJson(text, "the TOML file").json) as { annotation?: HandAnnotation[] }).annotation ?? [];
-      post({ op: "edited", text, hand });
+      const { annotation: hand = [], view = {} } = JSON.parse(handJson(text, "the TOML file").json) as { annotation?: HandAnnotation[]; view?: ViewTable };
+      post({ op: "edited", text, hand, view });
       return;
     }
     if (m.op === "unzip") {
@@ -89,12 +89,11 @@ async function answer(m: ToWorker): Promise<void> {
     }
     if (m.op === "bundle") {
       files = [m.file];
-      const out = bundle(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, files: m.files }));
-      const keep = out.keep;
-      const tail = out.tail;
+      const out = bundle(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, files: m.files, without: m.without, decoded: m.decoded }), m.record);
+      const { keep, tail, record } = out;
       out.free();
       const buffer = tail.buffer as ArrayBuffer;
-      post({ op: "bundled", keep, tail: buffer }, [buffer]);
+      post({ op: "bundled", keep, tail: buffer, record }, [buffer]);
       return;
     }
     if (m.op === "repair") {
@@ -127,6 +126,12 @@ async function answer(m: ToWorker): Promise<void> {
       files = [m.file];
       const out = trim(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, ...m.ask, annotations: texts(m.sidecar) }));
       post({ op: "trimmed", file: new Blob([out.file as Uint8Array<ArrayBuffer>]), trimmed: JSON.parse(out.report) as Trimmed });
+      return;
+    }
+    if (m.op === "work-out") {
+      files = [m.file];
+      const out = worked(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, ...m.ask }));
+      post({ op: "worked-out", file: new Blob([out as Uint8Array<ArrayBuffer>]) });
       return;
     }
     files = m.files;

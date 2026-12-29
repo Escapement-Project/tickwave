@@ -7,9 +7,11 @@
 //! Open page merge has them, put in place whole, with Cancel in its place meanwhile, and Shape
 //! again shows the merge's list as it was.
 
+use escapement_tickwave_egui::view::format::annotations::persistence::Edge;
 use escapement_tickwave_egui::{Progress, ShapeState};
 
 use super::adding::{merged, named, showing, ticking};
+use super::carrying::{counted, laid, lay};
 use super::converting::{data, settled};
 use super::shaping::{decoded, focus, focus_where, key, node, nodes, started};
 use super::*;
@@ -940,6 +942,46 @@ fn a_saved_merge_opens_as_the_view_stood() {
     assert_eq!(files, ["opens.annotations.toml", "opens.verge.jsonl"]);
     let said = "It opens on the window shown, with 2 channels hidden.";
     let nodes = quiet(&mut app, &ctx);
+    assert!(nodes.iter().any(|(l, _)| l.contains(said)), "{nodes:?}");
+}
+
+/// A merge's Save keeps the persistence views set up on it, the part each looks at where it stood on
+/// the plot, though the recording under it was aligned later since.
+#[test]
+fn a_merges_save_keeps_the_persistence_views() {
+    let ctx = desktop_context();
+    let (dir, mut app) = merging(&ctx);
+    crate::testing::set_save_to(&ctx, dir.path().join("laid.tickwave"));
+    typed(&mut app, &ctx, "Name for SWCLK", "clk");
+    let start = |app: &App, name: &str| {
+        (app.tab.capture.as_ref().unwrap().viewer())
+            .recording(|r| r.known(r.channel(name).unwrap()).unwrap().start())
+    };
+    // Its first rises come 377 ms after its start.
+    let clk = start(&app, "SWCLK");
+    let part = Some(clk + 4_520_000_000..clk + 4_600_000_000);
+    let rises = lay((&mut app, &ctx), ("SWCLK", Edge::Rise), part, true);
+    assert!(rises > 0);
+    typed(&mut app, &ctx, "Align identify-swd.tickwave by", "2 ms");
+    assert_eq!(shape(&app).align(0), 24_000_000);
+    press(&mut app, &ctx, "Take SWDIO");
+    press(&mut app, &ctx, "Save identify-swd+energy.tickwave");
+    run_until(&mut app, &ctx, SIZE, "the save", |app| {
+        app.tab.capture.as_ref().unwrap().stage.saved().is_some()
+    });
+    settled(&mut app, &ctx, "the saved merge");
+    let now = start(&app, "clk");
+    let part = format!("{}..{}", now + 4_496_000_000, now + 4_576_000_000);
+    let kept = laid(&mut app);
+    let is = format!("clk:rise {part} on clk");
+    assert!(
+        kept.len() == 1 && kept[0].starts_with(&is),
+        "{is}: {kept:?}"
+    );
+    assert!(!kept[0].contains("SWDIO"), "{kept:?}");
+    assert!(counted(&mut app, &ctx) > 0);
+    let nodes = quiet(&mut app, &ctx);
+    let said = "It keeps your persistence views.";
     assert!(nodes.iter().any(|(l, _)| l.contains(said)), "{nodes:?}");
 }
 

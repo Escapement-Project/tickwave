@@ -95,8 +95,8 @@ takes](viewer.md#opening-a-recording), and converts a capture first. A few thing
 - **What you opened last** is under Open recent, and in the window while nothing's open. It has the last
   ten. An address with a `?` in it isn't kept, because that part can hold a password.
 - **A recording you've had open before opens as you left it:** the stretch, the channels you hid or
-  moved, the cursors, your decoders, and the panel. Reset the view to how it was saved, in the View menu,
-  undoes all that, and the same entry then brings it back.
+  moved, the cursors, your decoders and persistence views, and the panel. Reset the view to how it was
+  saved, in the View menu, undoes all that, and the same entry then brings it back.
 - **Notes beside a recording open with it.** You only choose `capture.tickwave`, and the app finds
   `capture.annotations.toml` next to it. That's its sidecar, a text file of notes and decoders. Open
   annotations from a file… takes another one.
@@ -201,7 +201,6 @@ If you know the Open page, this is where its controls are:
 | + Row, for a hidden channel | Channels |
 | Note | notes, at the foot: New… for a new one, or click a note and press the pencil |
 | the recording's name | Recording |
-| the persistence views' entry at the foot | Persistence, at the end of the toolbar. It's only there if the recording comes with one |
 | Take names and decoders from a recording…, under the capture's name | File, then Take names and decoders from a recording… |
 | Save, and Shape again under the recording's name | the right end of the bottom row |
 | the day and night switch | the [settings](#settings). It follows your desktop until you choose Day or Night |
@@ -213,14 +212,21 @@ follows a recording that's being written. Home and End also work if you haven't 
 
 | What you right-click | What you can do |
 |---|---|
-| something decoded, on its row or in its list | Copy its value, Copy its citation, Note this…, Copy for a page |
-| a note, over the plot or in the list of notes | Edit…, Copy its id, Move up in the file, Move down in the file, Copy for a page |
+| something decoded, on its row or in its list | Copy its value, Copy its citation, Note this…, Copy for a page, Lay every … over the others |
+| a note, over the plot or in the list of notes | Edit…, Copy its id, Move up in the file, Move down in the file, Copy for a page, Lay every … over the others |
 | what's from A to B | Zoom to it, Note this…, Save A to B as a recording…, Copy for a page, Open in the browser |
-| a channel | Hide, and for an analog one Fit its values. A capture you haven't saved yet has more, such as Rename… |
+| a channel | Hide, for an analog one Fit its values, and for a digital one Lay every … over the others and A row of how long each pulse lasts. A capture you haven't saved yet has more, such as Rename… |
 
 In the lists, the Menu key and Shift+F10 open it too. For a channel, so does the ⋯ beside its name in
 Channels.
 
+- **Lay every rise of SCL over the others** opens [a persistence view](#setting-up-a-persistence-view)
+  of the edge nearest the pointer, and has a small picture of it. On something decoded it's every one of
+  that kind, such as every I2C transfer, and with cursors A and B set, only those between them.
+- **A row of how long each pulse lasts** goes under the channel, with [a dot for each
+  pulse](render.md#how-long-the-pulses-last). One bad pulse in a long capture stands out there in orange.
+  Point at a dot to read how long its pulse is, and click it to put A and B on the pulse's two ends. The ×
+  beside the row's name takes the row away.
 - **Note this…** starts a note on that stretch. For something decoded, it also fills in the channels it
   was read from.
 - **Save A to B as a recording…** writes that stretch to a file of its own, [with its notes and
@@ -246,7 +252,7 @@ every tab, and it's still so the next time you start the app.
 | Memory for decoded items | how much of a long list stays decoded |
 | Day and night | it follows your desktop until you choose one |
 | Size of text and controls | from 85 % to 150 %. Ctrl++ and Ctrl+− change it too, and Ctrl+0 puts it back |
-| Open a recording where I left it | turn it off, and a recording opens as it was saved. The decoders you've added and not saved are there all the same |
+| Open a recording where I left it | turn it off, and a recording opens as it was saved. The decoders and persistence views you've added and not saved are there all the same |
 
 A list with more in it than the memory holds keeps what's around the part on the screen. If you go far
 from there, you wait a moment while the rest is decoded. The drawing under the slider shows which part of
@@ -254,6 +260,7 @@ the list stays decoded, and the line under that says how much of it.
 
 ## What the page doesn't have
 
+- **[Set up a persistence view](#setting-up-a-persistence-view)** without writing it in a sidecar.
 - **Hide a channel.** Untick it in Channels, or [right-click it](#right-clicking). A line over the
   plot says how many are hidden. If you then save, the recording opens that way for others too, and
   they can still bring the channel back.
@@ -265,6 +272,29 @@ the list stays decoded, and the line under that says how much of it.
   Edit one… opens them all the same.
 - **Measure between two recordings before you've merged them.** [Every
   pair](viewer.md#from-one-channels-edge-to-anothers) works while you're still lining them up.
+
+## Setting up a persistence view
+
+A [persistence view](viewer.md#persistence-views) lays every rise of a clock, say, or every transfer over
+the others, so the one that's late or different stands out. Press persistence at the foot, and you have
+one of the clock's rises. If no channel looks like a clock, it takes the one with the most edges. Press
+the same entry again, and the plot is back as you left it.
+
+- **What is laid over the others** is in the sentence on the plot: At every rise of SCL. Choose falls, or
+  another channel, or something decoded or a kind of note. The bin beside it takes the view away, and Undo
+  brings it back.
+- **The rows are the view's own.** + Row adds one, and the × beside a name takes that row out.
+- **How much shows around each one** is yours to zoom and drag, as in the plot. Home goes back to what it
+  opened with.
+- **Where in the recording to look** is up to the window in the strip. The strip has a mark at each place
+  that's laid over the others. Drag an end of the window, and only those inside it count.
+
+To have a second view beside the first, go back to the plot and [right-click](#right-clicking) what you
+want it of. A dropdown before the sentence then has both.
+
+Save puts the views you've changed with your notes, as [`[[persistence]]`
+tables](../../ANNOTATIONS.md#persistence), and they show on the Open page and in `tickwave render` too. If
+you don't save, they're still there next time, on this computer. One you've only looked at isn't kept.
 
 ## Saving your notes
 

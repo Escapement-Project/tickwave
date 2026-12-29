@@ -1,13 +1,13 @@
 # The view's shared cases
 
 Each file here holds the fixed cases of one of the web viewer's modules and of the Rust code that
-does the same work. The web's unit tests in `web/test/` read every file, and of `persistence.json`
-only its rows, shade, words, readout and limits: the WASM module reads a sidecar's tables for the
-page. `edits.json` and `markup.json` are read by browser tests instead, `web/e2e/editor.spec.ts` and
+does the same work. The web's unit tests in `web/test/` read every file but
+`persistence-setup.json`, and of `persistence.json` only its rows, shade, words, readout and limits:
+the WASM module reads a sidecar's tables for the page. `edits.json` and `markup.json` are read by browser tests instead, `web/e2e/editor.spec.ts` and
 `web/e2e/markup.spec.ts`. On the Rust side, the view core's `crates/view/tests/tables.rs` reads the files of its
 modules, egui's decode view reads `seek.json` and its graph the grips' words in `shape.json`, the
 native viewer reads `facts.json`, `explain.json`, `files.json`, `capture.json`,
-`merge-settings.json`, `carry.json`, `edits.json`, `link.json` and `markup.json`, `present` reads `decoder-name.json`, `ends.json`, `find.json`, `lines.json`, `rows.json`, `spread.json`, `stretch.json`, `trail.json`, `why-none.json` and `wire.json`, the
+`merge-settings.json`, `carry.json`, `edits.json`, `link.json` and `markup.json`, `present` reads `decoder-name.json`, `ends.json`, `find.json`, `levels.json`, `lines.json`, `persistence-setup.json`, `rows.json`, `spread.json`, `stretch.json`, `trail.json`, `why-none.json` and `wire.json`, the
 decoders read `decode-moved.json`, and format, the CLI and the view core read `persistence.json`,
 each its own groups. So each pair of implementations is held to one set of cases.
 
@@ -45,11 +45,13 @@ each its own groups. So each pair of implementations is held to one set of cases
 | `lines.json` | how many of a decoder's run of lines, such as SPI's data lines, its form shows, and what so many need a channel for | `web/src/elements/lines.ts`; `lines.test.ts` | `decode`'s `LinesDecl::covering` and `check`; `present`'s tests, `crates/present/src/decoding.rs` |
 | `decoder-name.json` | what a decoder is called once a name is typed for it: its label, or none where it goes by its decoder's own name | none: the page asks the WebAssembly module | `present`'s `named`, `crates/present/src/decoding.rs`; its tests |
 | `find.json` | what a find makes of what is typed: the time it goes to, which takes a unit, and which notes and channels' names it matches | none: the page asks the WebAssembly module | `present`'s `find`, `crates/present/src/find.rs`; its tests |
+| `levels.json` | the levels an analog channel's rises and falls are timed between: how one that's typed reads, or that it's none, and which values two of them are on a channel, as they read and as they're timed at, or why there is nothing to time between | none: the page asks the WebAssembly module, which has JavaScript read the numbers and `web/src/readouts.ts` say the values; `levels.test.ts` | `present`'s `levels`, `crates/present/src/levels.rs`; its tests |
 | `spread.json` | how the times between pairs of edges spread: the scale's bars and marks, and the limit that a drag along it sets | none yet | `present`'s `spread`, `crates/present/src/spread.rs`; its tests |
 | `stretch.json` | the stretch of time a list's small traces share, from how long its rows last, and where a row stands in it | none: the page asks the WebAssembly module | `present`'s `stretch`, `crates/present/src/stretch.rs`; its tests |
 | `wire.json` | what a card says a wire did while an item lasted: its level, its edges or clocks, or who drove it | none: the page asks the WebAssembly module | `present`'s `moment`, `crates/present/src/moment.rs`; its tests |
 | `why-none.json` | why an analysis may decode nothing, as the decoder dialog says it: two ports on one channel, or a port's channel with no edges, each channel by the name the view shows it under unless two channels would show alike | `web/src/elements/why-none.ts`; `why-none.test.ts` | `present`'s `why_none_shown`, `crates/present/src/decoding.rs`; its tests |
 | `persistence.json` | a persistence table's anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; `tickwave merge --anchor`'s anchor, whose edge is split as `edge_anchor` splits a persistence anchor's, so rows of each hold the same splits; the rows a view lays a table out in; the role painting a paint filter's channel at an occurrence's tick; a pixel's shade by the share of occurrences that passed through it; a persistence view's key and pointer readout in words, and the key's while it waits on its host; the readout's lines under the plot for its cursors and its selection; the most pixels a fold counts, and the pixel ratio a grid takes under that bound; and small folds of a digital trace, worked by hand: the counts in each pixel | `web/src/persistence.ts`, the rows, the shade, the key's, the pointer readout's and the readout's words, and the pixel bound and ratio; `persistence.test.ts` | format's `annotations::persistence`, `crates/format/src/annotations/persistence.rs`; its tests. The CLI's `anchor`, `crates/cli/src/main.rs`; its tests. The view core's `persistence`, the rows, the paint, the shade, the key's, the pointer readout's and the readout's words, the pixel bound and ratio, and the fold; `tables.rs` |
+| `persistence-setup.json` | a persistence view as a reader sets one up: what is usual of its occurrences and the window that gives, what it is taken at first and may be taken at, the rows it opens with, its sentence's words, what a change makes of its table, and the tables a file is left with. Its own layout, which its `about` gives, its rows in groups | none yet | `present`'s `persistence`, `crates/present/src/persistence.rs`; its tests |
 
 A file holds `tests`, each a named group of rows that runs as one test. A row gives:
 

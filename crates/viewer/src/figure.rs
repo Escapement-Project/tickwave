@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_egui::view::Recording;
+use escapement_tickwave_egui::view::format::annotations::Persistence;
 use escapement_tickwave_egui::{BindFailure, Expected};
 use escapement_tickwave_render::{Ask, Decode, Error, render_with};
 
@@ -27,23 +28,25 @@ pub struct Figure {
 pub enum Shows {
     /// The rows, over this window.
     Rows(Range<i64>, Box<Ask>),
-    /// The persistence view of this id, in their place.
-    Persistence(String),
+    /// This persistence view, in their place.
+    Persistence(Box<Persistence>),
 }
 
 impl Figure {
     /// Reads the recording, and decodes it from its start where no record holds the decode.
     pub fn svg(self) -> Result<String, BindFailure> {
         let tables = self.decoders.to_tables();
-        let recording = Arc::new((self.open)()?.with_analyses(tables)?);
+        let mut recording = (self.open)()?.with_analyses(tables)?;
         let (window, ask) = match self.shows {
             Shows::Rows(window, ask) => (Some(window), *ask),
-            Shows::Persistence(id) => {
-                let table = recording.persistences()?.into_iter().find(|t| t.id() == id);
-                let gone = || Error::Persistence(format!("the notes no longer have {id}"));
-                (None, Ask::fold(table.ok_or_else(gone)?))
+            Shows::Persistence(table) => {
+                recording = recording.with_persistences(vec![*table])?;
+                let view = recording.persistences()?.into_iter().next();
+                let gone = || Error::Persistence("the recording has nothing to lay over".into());
+                (None, Ask::fold(view.ok_or_else(gone)?))
             }
         };
+        let recording = Arc::new(recording);
         let ask = ask.width(self.width);
         let mut decode = Decode::bind(&recording, &self.registry, window.as_ref(), None)?;
         if let Some(decode) = &mut decode {

@@ -620,6 +620,8 @@ pub struct Density {
     row_numbers: Vec<usize>,
     /// Each kind's row, by its place in `rows`.
     row_of: Vec<u8>,
+    /// How many items of each kind it counted, by kind.
+    of_kind: Vec<u64>,
     /// Whether each kind is a summary kind, by kind.
     summary: Vec<bool>,
     /// The first and last start counted, on the axis.
@@ -773,6 +775,7 @@ impl Default for Density {
             few_at_most: FEW_AT_MOST,
             row_numbers: vec![],
             row_of: vec![],
+            of_kind: vec![],
             summary: vec![],
             lo: 0,
             hi: 0,
@@ -804,6 +807,7 @@ impl Density {
         let place = |row: usize| rows.iter().position(|&r| r == row).unwrap_or(0) as u8;
         Self {
             row_of: schema.kinds.iter().map(|k| place(k.row)).collect(),
+            of_kind: vec![0; schema.kinds.len()],
             summary: schema.kinds.iter().map(|k| k.summary).collect(),
             rows: vec![Row::default(); rows.len()],
             row_numbers: rows,
@@ -1291,6 +1295,9 @@ impl Density {
         drives: bool,
     ) -> Option<i64> {
         self.items += 1;
+        if let Some(n) = self.of_kind.get_mut(usize::from(id.kind.0)) {
+            *n += 1;
+        }
         self.top += u64::from(top);
         let at = match self.holds(start) {
             true => {
@@ -1477,6 +1484,13 @@ impl Density {
     #[inline]
     pub fn items(&self) -> u64 {
         self.items
+    }
+
+    /// How many items of `kind` it has counted. None for a decode record's, which counts a row's
+    /// kinds together.
+    pub fn of_kind(&self, kind: KindId) -> Option<u64> {
+        let counted = self.of_kind.get(usize::from(kind.0)).copied();
+        counted.filter(|_| self.finest.is_none())
     }
 
     /// How many items it has counted that are no part of another.

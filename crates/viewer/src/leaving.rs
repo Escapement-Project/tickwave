@@ -19,9 +19,11 @@ pub const LEAVE_ON_SHAPE_AGAIN: &str =
     "The annotations saved since aren't on the capture. Shape again without them?";
 /// The asks' words where a capture shaped isn't saved as it stands.
 pub const LOSE_CAPTURE_ON_CLOSE: &str = "The capture isn't saved: its channels' settings, moves, trims, \
-                                     notes and decoders go with it. Close the window and lose them?";
+                                     notes, decoders and persistence views go with it. Close the \
+                                     window and lose them?";
 pub const LOSE_CAPTURE_ON_OPEN: &str = "The capture isn't saved: its channels' settings, moves, trims, \
-                                    notes and decoders go with it. Open another and lose them?";
+                                    notes, decoders and persistence views go with it. Open another \
+                                    and lose them?";
 
 /// What the reader asked for that loses the annotations' unsaved changes: the ask waits on them.
 pub enum Leave {
@@ -44,14 +46,15 @@ pub enum Leave {
 impl Leave {
     /// What the window asks, and the words of the answer that goes on, over the capture `shown`.
     pub fn asks(&self, shown: Option<&Capture>) -> (Cow<'static, str>, &'static str) {
-        // On a capture shaped, its notes and decoders go with the list's settings, moves and trims.
+        // On a capture shaped, its annotations go with the list's settings, moves and trims.
         let capture = shown.is_some_and(|c| c.stage.shaping().is_some());
         let (words, go) = match (self, capture) {
             (Self::Shut, _) => {
                 let name = shown.map(Capture::name).unwrap_or_default();
                 let what = match capture {
                     true => {
-                        "isn't saved: its channels' settings, moves, trims, notes and decoders go with it"
+                        "isn't saved: its channels' settings, moves, trims, notes, decoders and \
+                         persistence views go with it"
                     }
                     false => "has changes to its annotations that aren't saved",
                 };
@@ -85,7 +88,7 @@ pub struct Unsaved {
 }
 
 impl Unsaved {
-    /// Where the decoders are `kept`, they aren't lost.
+    /// Where the decoders and the persistence views are `kept`, they aren't lost.
     pub fn of(shown: Option<&Capture>, kept: bool) -> Self {
         shown.map_or_else(Self::default, |c| {
             let annotations = c.editing_lost(kept);

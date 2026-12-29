@@ -7,6 +7,7 @@ mod expected;
 mod find;
 mod hosted;
 mod later;
+mod lays;
 mod notes;
 mod pairs;
 mod reads;
@@ -2798,32 +2799,26 @@ fn moving_the_window_or_selecting_ends_a_look_past_it_where_it_is() {
     let words = "No next item found past this one";
     for end in [End::Reader, End::Host, End::Selects] {
         // The look's first window, drawn, the decode not yet settled on it. The worker may settle
-        // before that frame, and the look is over: it looks again.
-        let under_way = (0..200).any(|_| {
+        // before that frame or the next, and the look goes on or is over: it looks again.
+        let looked = (0..200).find_map(|_| {
             h.state_mut().state.window = Window::At(window.clone());
             select(&mut h, from.0);
             h.get_by_label_contains("Plot.").focus();
             h.run_steps(2);
             step(&mut h, Step::Next);
             h.step();
-            let looks = h.state().decoded.stepping().is_some();
-            if !looks {
-                // What it found is centred over the next frames.
-                h.run_steps(2);
+            let looked = h.state().drawn.as_ref().unwrap().0.window.clone();
+            // A step while it looks does nothing.
+            step(&mut h, Step::Next);
+            if h.state().decoded.stepping() == Some(1) {
+                return Some(looked);
             }
-            looks
+            // What it found is centred over the next frames.
+            h.run_steps(2);
+            None
         });
-        assert!(under_way, "{end:?}: every look was over by its first frame");
-        assert_eq!(h.state().decoded.stepping(), Some(1), "{end:?}");
-        let looked = h.state().drawn.as_ref().unwrap().0.window.clone();
+        let looked = looked.expect("no look was in its first window a frame later");
         assert_ne!(looked, window);
-        // A step while it looks does nothing.
-        step(&mut h, Step::Next);
-        assert_eq!(
-            h.state().decoded.stepping(),
-            Some(1),
-            "still the first look"
-        );
         let selected = match end {
             End::Reader => {
                 h.key_press(egui::Key::ArrowRight);

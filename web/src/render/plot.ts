@@ -1335,16 +1335,41 @@ export class Plot {
   /** The plot as it stands over `colours` (`onColours`), without what the pointer adds to it, the
    * room kept for the view's grips, and a lane that shows no note. */
   picture(colours: readonly string[]): HTMLCanvasElement {
+    return this.#pictured(() => this.drawNow(), colours);
+  }
+
+  /** `picture` for a sheet of paper: laid out `width` wide, narrower than the screen's, with the names of
+   * `list` in the colours of `palette`, and its rows as tall as they are by themselves. It has a column for
+   * each of the screen's, so that all it draws is here already: a page about to be printed can't wait. */
+  sheet(width: number, list: RowList, palette: Palette, colours: readonly string[]): HTMLCanvasElement | null {
+    const { layout, canvas, columns, list: own, palette: worn } = this;
+    if (!layout || !this.info || this.#held) return null;
+    const [dpr, wide, high] = [this.#dpr, canvas.width, canvas.height];
+    Object.assign(this, { list, palette });
+    const l = this.#listed(list, width, null);
+    [this.#layout, this.#dpr] = [l, canvasRatio(width, l.height, columns / (l.plotRight - l.plotLeft))];
+    Object.assign(canvas, { width: Math.round(width * this.#dpr), height: Math.round(l.height * this.#dpr) });
+    try {
+      return this.#pictured(() => this.#draw(l, palette), colours);
+    } finally {
+      Object.assign(this, { list: own, palette: worn });
+      [this.#layout, this.#dpr] = [layout, dpr];
+      Object.assign(canvas, { width: wide, height: high });
+      this.drawNow();
+    }
+  }
+
+  #pictured(draw: () => void, colours: readonly string[]): HTMLCanvasElement {
     const { hoverRow, hoverNote, pulseMark, readings, keyed, flagsOver } = this;
     Object.assign(this, { hoverRow: null, hoverNote: null, pulseMark: null, readings: new Map(), flagsOver: false });
     this.#outlines = true;
-    this.drawNow();
+    draw();
     const l = this.layout;
     const bare = l && l.laneHeight > 0 && this.#notes.length === 0 ? [l.laneTop, l.laneTop + l.laneHeight] : [0, 0];
     const picture = onColours(this.canvas, colours, Math.round(this.grip * this.#dpr), bare.map((y) => Math.round(y * this.#dpr)));
     Object.assign(this, { hoverRow, hoverNote, pulseMark, readings, keyed, flagsOver });
     this.#outlines = false;
-    this.drawNow();
+    draw();
     return picture;
   }
 
@@ -1379,7 +1404,8 @@ export class Plot {
   #draw(l: Layout, p: Palette): void {
     const ctx = this.#ctx;
     const dpr = this.#dpr;
-    clear(ctx);
+    // A picture gets its ground once it is drawn.
+    clear(ctx, !this.#outlines);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.textBaseline = "alphabetic";
 

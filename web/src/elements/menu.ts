@@ -19,11 +19,15 @@ export interface MenuItem {
   readonly keys?: string;
   readonly shows?: string;
   readonly gesture?: string;
+  /** Beside a choice, what it comes to. That changes while the menu is open, so its room is kept. */
+  readonly says?: string;
   readonly disabled?: boolean;
   /** Beside one that is disabled, in place of its key or gesture: what to do first, or why. */
   readonly why?: string;
   /** Said on hover: more of what it does. */
   readonly title?: string;
+  /** It is a choice, on or off as this has it: pressed, it turns and its menu stays. */
+  readonly ticked?: boolean;
   /** What it and those after it are of, said over it, where that isn't what the menu is of. */
   readonly of?: string;
   run(): void;
@@ -34,15 +38,17 @@ export const MENU_CSS = `
   padding: 4px; background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); border-radius: 6px;
   font-size: 13px; line-height: 18px; color: var(--ink, CanvasText); }
 .menu-list[hidden] { display: none; }
-.menu-list [role=menuitem] { display: flex; justify-content: space-between; align-items: baseline; gap: 18px;
+.menu-list [role^=menuitem] { display: flex; justify-content: space-between; align-items: baseline; gap: 18px;
   padding: 3px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
 .menu-list [role=menuitem][aria-disabled=true] { cursor: default; }
 .menu-list [role=menuitem][aria-disabled=true] > :not(.why) { opacity: .45; }
 .menu-list .lit { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+.menu-list input { flex: none; align-self: center; width: 14px; height: 14px; margin: 0; pointer-events: none; accent-color: var(--ink, CanvasText); }
 .menu-list .keys, .menu-list .why { color: var(--ink-2, GrayText); }
+.menu-list .says { flex: none; width: 9.5em; margin-left: auto; overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--ink-2, GrayText); font-variant-numeric: tabular-nums; }
 .menu-list .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .menu-list .of { padding: 3px 8px 5px; max-width: 26em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.menu-list [role=menuitem] + .of { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--hair, GrayText); }
+.menu-list [role^=menuitem] + .of { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--hair, GrayText); }
 .menu-button { min-width: 30px; letter-spacing: 1px; }
 `;
 
@@ -175,9 +181,15 @@ export class Menu extends Popover {
     const items = this.#items();
     this.#entries = items.map((item) => {
       const e = el("div", null);
-      e.setAttribute("role", "menuitem");
+      const tick = item.ticked === undefined ? null : Object.assign(el("input", null), { type: "checkbox", checked: item.ticked, tabIndex: -1, ariaHidden: "true" });
+      e.setAttribute("role", tick ? "menuitemcheckbox" : "menuitem");
       e.tabIndex = -1;
       e.append(el("span", "label", item.label));
+      if (item.says !== undefined) e.append(el("span", "says", item.says));
+      if (tick) {
+        e.append(tick);
+        e.ariaChecked = String(tick.checked);
+      }
       if (item.disabled && item.why) e.append(el("span", "why", item.why));
       else if (item.keys) {
         const k = el("span", "keys", item.shows ?? item.keys);
@@ -189,7 +201,8 @@ export class Menu extends Popover {
       if (item.title) e.title = item.title;
       const run = () => {
         if (item.disabled) return;
-        this.close(true);
+        if (tick) e.ariaChecked = String((tick.checked = !tick.checked));
+        else this.close(true);
         item.run();
       };
       e.addEventListener("click", run);
@@ -207,6 +220,14 @@ export class Menu extends Popover {
     };
     this.list.replaceChildren(...(of === null ? [] : [head(of)]), ...this.#entries.flatMap((e, i) => (items[i].of === undefined ? [e] : [head(items[i].of), e])));
     if (of !== null) this.list.setAttribute("aria-label", of);
+  }
+
+  /** Its entries as they are now, where it's open: the one that has the focus keeps it. */
+  update(): void {
+    if (!this.shown) return;
+    const at = this.#entries.findIndex((e) => e.classList.contains("lit"));
+    this.fill();
+    this.#entries[at]?.focus({ preventScroll: true });
   }
 
   protected focusIn(at: "first" | "last"): void {

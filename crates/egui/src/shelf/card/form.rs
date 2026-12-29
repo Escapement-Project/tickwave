@@ -525,7 +525,9 @@ impl One<'_, '_> {
             let wide = pick::width(ui, &names);
             let id = self.id.with("wire");
             let of = shown(self.form.wire());
+            let now = wires.iter().position(|w| w == self.form.wire());
             let choose = Pick::new(id, of, "Of which wire", &choices).width(wide);
+            let choose = choose.current(now);
             let (button, taken) = pick::pick(ui, p, &choose);
             button.on_hover_text("Of which wire");
             if let Some(k) = taken {

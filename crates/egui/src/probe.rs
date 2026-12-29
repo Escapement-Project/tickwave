@@ -251,7 +251,7 @@ pub(crate) fn read(
             (f.traces[i].channel, row.any(|t| t.shift != 0))
         }
         Row::Lane(k) => (f.lanes[k], f.shifts.of(f.lanes[k]) != 0),
-        Row::Held(_) => return None,
+        Row::Held(_) | Row::Under(_) => return None,
     };
     let (grid, around) = (held.answer.grid, &held.answer.around);
     let tick = f.view.tick(p.x).floor() as i64;
@@ -746,7 +746,7 @@ pub(crate) fn tallest(
             .chain(flag_word)
             .map(str::to_owned)
             .collect(),
-        Row::Lane(_) | Row::Held(_) => vec!["0".to_owned(); 6],
+        Row::Lane(_) | Row::Held(_) | Row::Under(_) => vec!["0".to_owned(); 6],
     };
     size_of(&lay_out(ui, &lines, palette, false, false), &[], false).y
 }
@@ -972,7 +972,7 @@ impl LaidOut {
         // The ranges under a reading across [x0, x1] of the traces its row shows, as y spans.
         let read: Vec<&TraceRow<'_>> = match probed.row {
             Row::Trace(i) => f.layout.row_traces(i).map(|t| &f.traces[t]).collect(),
-            Row::Lane(_) | Row::Held(_) => Vec::new(),
+            Row::Lane(_) | Row::Held(_) | Row::Under(_) => Vec::new(),
         };
         let trace_y = |x0: f32, x1: f32| -> Vec<(f32, f32)> {
             let (a, b) = (

@@ -84,6 +84,8 @@ export class AddList {
   #filtering: Promise<void> = Promise.resolve();
   /** The analyses the choices were made from. */
   #offered: Analyses | null = null;
+  /** What each part shows now, for `#put`. */
+  readonly #shows = new Map<HTMLElement, string>();
 
   /** `pick` is handed what opens a form; `shut` puts the list away. */
   constructor(host: AddListHost, pick: (add: Addable) => void, shut: () => void) {
@@ -106,6 +108,7 @@ export class AddList {
     this.field.value = "";
     this.#say("");
     this.#shown = [];
+    this.#shows.clear();
     this.#fill();
     this.#filter();
   }
@@ -150,10 +153,19 @@ export class AddList {
     this.#fill();
   }
 
+  /** Has `make` fill `part`, unless it shows `what` already. The decoders can come while a button is
+   * held down, and one that is replaced then does nothing when it's let go. */
+  #put(part: HTMLElement, what: unknown, make: () => void): void {
+    const now = JSON.stringify(what);
+    if (this.#shows.get(part) === now) return;
+    this.#shows.set(part, now);
+    make();
+  }
+
   /** The choices for what is typed, the one lit marked, and what stands under them. */
   #fill(): void {
     const cannot = this.#host.cannot();
-    const rows = this.#shown.map(({ add, matched }, i) => {
+    const rows = () => this.#shown.map(({ add, matched }, i) => {
       const o = el("div", null);
       o.setAttribute("role", "option");
       o.id = `decoder-dialog-option-${i}`;
@@ -168,17 +180,20 @@ export class AddList {
       o.addEventListener("pointermove", () => this.#light(i));
       return o;
     });
-    const none = cannot !== null ? `Decoders: ${cannot}` : rows.length > 0 ? null : this.field.value.trim() !== "" ? "Nothing matches" : this.#offered ? "Every row is here" : "…";
+    const some = this.#shown.length > 0;
+    const none = cannot !== null ? `Decoders: ${cannot}` : some ? null : this.field.value.trim() !== "" ? "Nothing matches" : this.#offered ? "Every row is here" : "…";
     this.#options.classList.toggle("waiting", this.#offered === null && cannot === null);
-    this.#options.replaceChildren(...rows, ...(none === null ? [] : [el("div", "none", none)]));
+    const choices = this.#shown.map(({ add: { icon, label, hint }, matched }) => [icon, label, hint, matched]);
+    this.#put(this.#options, [choices, none], () => this.#options.replaceChildren(...rows(), ...(none === null ? [] : [el("div", "none", none)])));
     this.#light(this.#lit);
-    putEntries(this.#others, [[
+    const others: readonly Entry[] = [
       ...this.#host.more().map((e) => ({ ...e, run: () => {
         this.#shut();
         e.run();
       } })),
       { id: "module", icon: "file", label: "A decoder from a module…", title: "A WASM module of decoders, for this page until it closes", disabled: cannot !== null, why: cannot ?? undefined, run: () => this.#modules.click() },
-    ]], () => {});
+    ];
+    this.#put(this.#others, others, () => putEntries(this.#others, [others], () => {}));
   }
 
   /** Choice `i` lit, and brought into the list's own sight. */

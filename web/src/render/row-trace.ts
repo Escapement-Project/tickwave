@@ -13,6 +13,9 @@ import { drawSheet, inkOf } from "./strips.ts";
 import { digitalTrace, FillPen, type Fills, type Pen } from "./trace.ts";
 import { grain, type Layer, type Tile } from "./track.ts";
 
+/** The room above and below what is drawn in a row's band, CSS pixels. */
+export const PADDING = 6;
+
 /** What a trace is drawn over: the canvas, the ticks it shows and where, and each stretch's look. */
 export interface TraceFrame {
   readonly ctx: CanvasRenderingContext2D;
@@ -468,8 +471,8 @@ class Shapes {
 /** Where digital row `r`'s levels sit at line width `lw`, in device pixels, and its fills' layers. */
 function levels(dpr: number, r: Band, lw: number): { yH: number; yL: number; layers: Strips["layers"] } {
   const snap = (y: number) => (lw % 2 === 1 ? Math.floor(y) + 0.5 : Math.round(y));
-  const yH = snap((r.top + 6) * dpr);
-  const yL = snap((r.top + r.height - 6) * dpr);
+  const yH = snap((r.top + PADDING) * dpr);
+  const yL = snap((r.top + r.height - PADDING) * dpr);
   const h = lw / 2;
   return {
     yH,
@@ -513,8 +516,8 @@ function analogShapes(
   dashed: boolean,
 ): void {
   const { dpr } = f;
-  const top = (r.top + 6) * dpr;
-  const bottom = (r.top + r.height - 6) * dpr;
+  const top = (r.top + PADDING) * dpr;
+  const bottom = (r.top + r.height - PADDING) * dpr;
   const y = (v: number) => bottom - ((v - range.lo) / (range.hi - range.lo)) * (bottom - top);
   const left = f.plotLeft * dpr;
   const { lines, steep } = piece;

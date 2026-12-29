@@ -33,7 +33,8 @@ This is a debug probe connecting to a chip:
 
 On the Open page, the corner has the recording's name as well. Press it to see how long the
 recording is, what it was converted from and how finely it tells time apart, and for everything else
-you can do with it: open another, save a picture, print it, or see the keys. Under the name, Note
+you can do with it: open another, save a picture, print it, see the keys, or change [how the page
+works](#settings). Under the name, Note
 [writes a note](#editing-annotations), and Send it, the arrow out of a box beside it, [sends the
 recording](#sending-a-recording-to-somebody).
 
@@ -72,8 +73,9 @@ and the line over them is the first analog channel. Drag an end of the raised pi
 less of the capture. If you went too far, the arrow beside the strip takes you back, a place at a time,
 and the one after it forward again.
 
-To scroll the rows on the Open page, turn the wheel over a digital channel's name. On a touch
-screen, a finger moving up or down scrolls the page.
+To scroll the rows on the Open page, turn the wheel over a digital channel's name. If you'd rather
+have it scroll them wherever the pointer is, say so in the [settings](#settings), and hold Ctrl (Cmd on
+a Mac) to zoom. On a touch screen, a finger moving up or down scrolls the page.
 
 To put a row somewhere else, drag it by the dots before its name.
 
@@ -151,6 +153,11 @@ You can do more with the list:
 
 - **Go to a figure.** Press the least, the greatest, the shortest or the longest, and the plot shows
   where that is. Press it again to go back.
+- **Time the slopes.** Press an analog channel's name to see how fast it rises and falls: how often,
+  and the shortest, median and longest time. They're taken from 10 % to 90 % of its range there.
+  Type other levels in the two fields, such as `20 %` or `0.8 V`, and press Enter. The dashed lines
+  on its trace are those levels. Press a time to see the slope it's of, and the name again to put it
+  all away.
 - **Count from fall to fall.** Periods run from one rise to the next. Press "rises" over them for a
   signal whose falls are the ones to time.
 - **Take it with you.** Copy puts the table on the clipboard, with its units in the heads, so a
@@ -160,7 +167,7 @@ With only cursor A placed, Measure gives every channel's value there, and the pu
 
 If the instrument lost edges in there, the list says so, as in "1 gap in span", because the counts
 leave them out. A capture from Logic 2 with more than 4,000,000 analog samples from A to B asks you to
-select fewer.
+select fewer, and so do the slopes of a channel with more, whatever it's from.
 
 You don't have to hit the right place at once:
 
@@ -229,6 +236,9 @@ Press Every pair again to close the list. If you're merging captures, save the m
 To show somebody what you see, for example in a forum post, press the recording's name and choose
 Save a picture of this window. You get a PNG of the plot with your cursors, the notes and every
 track. For a picture of another width, use [`tickwave render`](render.md).
+
+To have the window on paper, choose Print there. The sheet has the recording's name, the stretch you see
+and the plot, dark on white.
 
 In the native viewer, choose Save a picture… from the File menu. If the name you give ends in `.svg`,
 you get an SVG, which stays sharp at any size. It has all your rows, those you'd have to scroll to as
@@ -344,14 +354,16 @@ The errors stand in groups, by what went wrong. Press a group to see only its ow
 
 Some errors aren't: many buses end a read with a NAK, and a probe may ask for chips that aren't
 there. Press the crossed-out cross at such a group's end, and you won't be shown those as errors
-again until you press it once more or reload the page. What's left is what you want to look at.
+again until you press it once more. What's left is what you want to look at. Save writes which errors
+you expect along with your notes, and the recording opens with them.
 
 The two sheets in the head copy the rows. The arrow into a tray downloads them as tab-separated
 text, for a spreadsheet or a script.
 
 A list goes from the first item to the last, even where there are millions. tickwave decodes the ones
 around those you see, so if you jump somewhere else, a row may only say about when it is for a moment.
-Copying or downloading a long list takes longer, and you can press the button again to stop it.
+How many stay decoded is one of the [settings](#settings). Copying or downloading a long list takes
+longer, and you can press the button again to stop it.
 
 **As text**, in the list of a decoder that reads bytes, joins them into lines. You can read a UART's
 console there, or a string that a debugger read from the chip's memory. A byte that doesn't print
@@ -368,7 +380,7 @@ press one to see only those. It stops at 10,000.
 
 | Type | To find |
 |---|---|
-| `0x1A` | that value |
+| `0x1A` | that value. If you have values in decimal or binary, type it as you see it |
 | `0x1A 0x20` | one right after the other, on the same row of the track |
 | `"login"` | the bytes that spell it |
 | `Write 0x1A, 3 bytes` | items with that label. The start of a word is enough |
@@ -429,6 +441,10 @@ Point at a note for its time and its text, or click its label to go to it and op
 one also has what its wires and the decoders did at the same moment. For all the notes, press notes
 at the foot.
 
+A note can state figures of its own, such as the clock you asked for and the one you got. Its card has
+them by name. You write them [in the sidecar](../../ANNOTATIONS.md#values), and they stay as they are
+when you change the rest of the note here.
+
 ‹ and › on a note's card go through the notes of its kind, such as every time the chip said WAIT.
 
 ### Editing annotations
@@ -467,6 +483,11 @@ Order the notes in the file under the recording's name, and press the arrows bes
 Notes that a program wrote can't be changed here, because it would write over them the next time it
 runs. Press Note on the card of one, and you write your own beside it.
 
+An agent writes [its notes](converter.md#letting-an-agent-write-notes) once, so the bin on the card
+takes one of those out too, from the next recording you save. In a recording you opened from a link, or
+with `tickwave open`, it has no bin, because Save writes only your own file there. `tickwave annotations
+remove` takes it out of the files.
+
 If a note would break a rule of the sidecar's, the card says which and doesn't take it. The rest of the
 file stays as it was, comments and all.
 
@@ -477,14 +498,22 @@ beside the recording's name. What it gives you depends on where the recording ca
 
 | You opened | Save gives you |
 |---|---|
-| a capture, or a recording from this computer | one `.tickwave` file with everything in it, which opens on the stretch you have on the screen |
+| a capture, or a recording from this computer | one `.tickwave` file with everything in it |
 | a link | your notes and decoders in a sidecar, a file of their own |
 | [`tickwave open`](converter.md#opening-a-recording) | the sidecar, written beside the recording |
+
+Save also keeps the stretch you have on the screen, the order of the rows and which channels are
+hidden, and the recording opens that way for whoever you send it to. For the whole of it, press Home
+before you save. To save only those, choose Save how it opens under the recording's name. The page
+doesn't ask about them when you leave.
 
 The ▾ beside it has Discard the changes, which puts back what you last saved. For a recording from
 this computer it can also save the notes and decoders on their own, for a page that keeps the two
 apart. Somebody you send a sidecar to has to open it together with its recording: both files at
-once.
+once. If agents wrote some of the notes, Save agents' notes too is there as well. Without its tick,
+Save leaves them out of the file, and they stay on the page. With Save what was decoded too, the file
+also has [its decode record](converter.md#writing-the-decode-into-the-recording), and opens with the
+decoding done.
 
 To have one file from a link too, press Send it and Download the file.
 
@@ -523,6 +552,10 @@ Press Send it in the corner, the arrow out of a box. There are two ways:
   a recording you opened from an address. Your own notes aren't at that address, so they don't go
   along.
 - **The file** has your notes and decoders in it. Whoever you send it to drops it on the Open page.
+  It says how many notes go along. To send it without those that agents wrote, take the tick off
+  Agents' notes too. Tick What was decoded too for a long capture, and it opens with [the decoding
+  done](converter.md#writing-the-decode-into-the-recording). The page decodes all of it first, and then
+  says how much that adds to the file.
 
 If you found it in an article, press Open in tickwave there first, or look for Download beside it.
 
@@ -640,7 +673,8 @@ You can zoom and move an analog row's values by the scale at its left:
   too. On a touch screen, only the scale does.
 - **Fit them.** Double-click the scale to fit it to what's in view.
 
-A page can keep its scales fitted to what's in view, and then you can't move them.
+You can have them always fitted to what's in view, in the [settings](#settings), and so can a page that
+shows a recording. Then you can't move them.
 
 ### Channels in one row
 
@@ -653,10 +687,27 @@ The key at the left says which line is which. Point at the row, and you get ever
 there. One gesture on the scale moves them all, and a double click fits each to what's in view.
 [Overlays](../../ANNOTATIONS.md#overlays) says how to write one.
 
+## Settings
+
+On the Open page, press Ctrl+, or choose Settings… under the recording's name. What you change there
+takes effect as you press it, and your browser remembers it for the next recording you open.
+
+| Setting | What you can choose |
+|---|---|
+| The wheel | whether it zooms in time over the rows, or scrolls them. A phone doesn't have this one |
+| Decoded values | hex, decimal or binary. An error keeps the words its decoder has for it, and a count or a length is always decimal |
+| Analog rows | whether each has its whole scale at first, or always fits what's in view |
+| Memory for decoded items | how much of a long list stays decoded, from 40 MB to 2.4 GB. A megabyte is about 1,000 items |
+
+A list with more in it than the memory holds keeps what's around the part on the screen. If you go far
+from there, you wait a moment while the rest is decoded. The drawing over the slider shows which part of
+the list stays decoded, and the line under it says how much of it.
+
 ## Keys
 
 For the plot's keys, click in the plot first, or press Tab until you get to it. With Tab, it shows
-the main ones for a few seconds. The browser keeps any key you press with Alt, Ctrl or Cmd.
+the main ones for a few seconds. The browser keeps any key you press with Alt, Ctrl or Cmd, except
+Ctrl+, on the Open page.
 
 | In | Key | What it does |
 |---|---|---|
@@ -687,6 +738,7 @@ the main ones for a few seconds. The browser keeps any key you press with Alt, C
 | Anywhere in the view | M | show what each channel does from A to B, or reads at A alone, or put the list away |
 | Anywhere in the view | E | show every pair of edges like A and B's, or put them away |
 | Anywhere in the view | / | open the find |
+| Anywhere on the Open page | Ctrl+, | open the [settings](#settings), or shut them |
 | Anywhere in the view | N, P | go to the next row of the open list, or the one before. Without a list, to the item, note or pair after the one selected |
 | A list | ↑ ↓, Page Up, Page Down, Home, End | go through the rows |
 | A list | Enter | go to the row in the plot |
@@ -808,8 +860,9 @@ steps.
 on one long before it. So a view decodes the whole recording from its start, and draws the part on
 your screen ahead of that, pale and dashed. If the recording has a decode record, a copy of what the
 decoders found, there's nothing to wait for. A decoder's name says when it hasn't, as you point at
-it, and how far the decoder has come. For a long capture, [the command writes
-one](converter.md#writing-the-decode-into-the-recording).
+it, and how far the decoder has come. For a long capture, write one [with the
+command](converter.md#writing-the-decode-into-the-recording), or tick What was decoded too in [Send
+it](#sending-a-recording-to-somebody).
 
 ## Where next
 

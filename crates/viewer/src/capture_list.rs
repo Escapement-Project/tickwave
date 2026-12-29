@@ -579,7 +579,7 @@ impl Shaping {
             .map(|d| d.renamed(&self.named(&d.name), |c| self.named(c)))
             .collect();
         named.push(asked.renamed(&asked.name, |c| self.named(c)));
-        derive::resolve(&offered, &named).map_err(|e| e.to_string())?;
+        derive::resolve(&offered, &[], &named).map_err(|e| e.to_string())?;
         // Its name in the conversion, which no other channel has there.
         let mut key = asked.name.clone();
         let mut n = 2;

@@ -2,8 +2,9 @@
 //! before one goes, or the window with all of them.
 
 use eframe::egui::{Event, Key, Modifiers, PointerButton, pos2};
+use escapement_tickwave_egui::view::format::annotations::persistence::Edge;
 
-use super::carrying::{edit, note};
+use super::carrying::{capture, edit, lay, note};
 use super::menus::{WIDE, after, find, tapped};
 use super::*;
 use crate::handed::Given;
@@ -233,6 +234,63 @@ fn closing_the_window_asks_about_all_that_isnt_saved() {
     }
     assert!(told.contains(&egui::ViewportCommand::Close));
     assert!(!close(&mut app, &ctx).contains(&stays), "it was asked");
+}
+
+/// A persistence view that isn't saved is asked about as its tab goes, and as the window does,
+/// where it can't be kept. Kept, it's there as the next window opens the tabs again, whether or not
+/// recordings open where they were left.
+#[test]
+fn a_view_that_isnt_saved_is_asked_about_or_comes_back() {
+    let stays = egui::ViewportCommand::CancelClose;
+    let close = |app: &mut App, ctx: &Context| commands(frame(app, ctx, vec![], true, None));
+    let (ctx, mut app) = window(&THREE);
+    let falls = ("SWCLK", Edge::Fall);
+    lay((&mut app, &ctx), falls, None, false);
+    app.tabs_do(&ctx, Do::Show(0));
+    assert!(!close(&mut app, &ctx).contains(&stays), "only opened");
+    app.tabs_do(&ctx, Do::Show(2));
+    lay((&mut app, &ctx), falls, None, true);
+    let mine = capture(&mut app).lays().written();
+    app.tabs_do(&ctx, Do::Show(0));
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    tab(&nodes, "identify-swd.tickwave, not saved");
+    app.tabs_do(&ctx, Do::Shut(2));
+    let words = "identify-swd.tickwave has changes to its annotations that aren't saved. Close it \
+                 and lose them?";
+    assert_eq!(asked(&mut app, &ctx).as_deref(), Some(words));
+    press(&mut app, &ctx, "Keep editing");
+    app.tabs_do(&ctx, Do::Show(0));
+    assert!(close(&mut app, &ctx).contains(&stays));
+    assert_eq!(row(&app), "energy phased [identify-swd]");
+    assert_eq!(asked(&mut app, &ctx).as_deref(), Some(LOSE_ON_CLOSE));
+    press(&mut app, &ctx, "Keep editing");
+
+    let dir = tempfile::tempdir().unwrap();
+    let keeps = |app: &mut App| {
+        app.shared.left = Memory::new(Some(dir.path().join("left.json")));
+        app.reopened = Reopened::new(Some(dir.path().join(TABS)));
+    };
+    keeps(&mut app);
+    assert!(!close(&mut app, &ctx).contains(&stays));
+    drop(app);
+    for as_left in [false, true] {
+        let ctx = desktop_context();
+        let mut app = self::app(None);
+        app.shared.settings.open_as_left = as_left;
+        keeps(&mut app);
+        app.reopen();
+        assert_eq!(row(&app), "energy phased [identify-swd]");
+        run_until(&mut app, &ctx, SIZE, "the one in front", |app| {
+            app.tab.opening.is_none() && app.tab.waits.is_none()
+        });
+        assert_eq!(capture(&mut app).lays().written(), mine);
+        assert!(app.tab.unsaved());
+        assert!(!close(&mut app, &ctx).contains(&stays));
+        if as_left {
+            app.tabs_do(&ctx, Do::Shut(2));
+            assert_eq!(row(&app), "energy [phased]", "it's kept");
+        }
+    }
 }
 
 /// One opens while another is in front, and stays behind. Cancel, on one that a tab was made for,

@@ -278,6 +278,20 @@ export abstract class TickwaveElement extends HTMLElement {
     this.paletteChanged();
   }
 
+  /** What `draw` gives with the colours for paper: the page's by day, on white. A page whose colours stay
+   * dark by day has its own, on its own ground. */
+  protected byDay<T>(draw: (palette: Palette) => T): T {
+    const had = ["data-face", "style"].map((name) => [name, this.getAttribute(name)] as const);
+    this.dataset.face = "day";
+    this.style.colorScheme = "light";
+    try {
+      const palette = resolvePalette(this.#probe, this.seriesNamed, this.#stored);
+      return draw(palette.night ? palette : { ...palette, page: "#fff" });
+    } finally {
+      for (const [name, value] of had) value === null ? this.removeAttribute(name) : this.setAttribute(name, value);
+    }
+  }
+
   /** Reads the palette again where the stored colour changed: a sidecar that arrived, or another. */
   protected storedColourChanged(): void {
     const c = this.storedColour;

@@ -923,16 +923,25 @@ for (const when of ["folding", "folded"]) {
     // SWD's transfers with a turnaround of 2, which this capture doesn't have: 5,319 of them, where
     // the capture's own 1 gives 4,003 (`tickwave decode` of swd-long).
     const view = await open(page);
-    await view.evaluate((v) => v.setAttribute("persistence", "transfers"));
-    const key = () => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>(".key > span")?.title ?? null);
-    if (when === "folded") await expect.poll(key, { timeout: 30_000 }).toBe("share of 4,003 occurrences");
-    // The worker's fold walking the decode: waiting on it, in the decode's own words, or counting
-    // what it walked. "share of 0 so far" comes before the walk starts.
-    else await expect.poll(key, { timeout: 30_000 }).toMatch(/^(waiting for the decode: .+|share of [1-9][\d,]* so far.*)$/);
-    const recipe = await view.evaluate((v) => (v as unknown as { recipe: string }).recipe);
+    // Changed in the frame that says so, as a fold may be over by the next look from outside.
+    const recipe = await view.evaluate(async (v, when) => {
+      v.setAttribute("persistence", "transfers");
+      const key = () => v.shadowRoot!.querySelector<HTMLElement>(".key > span")?.title ?? "";
+      const all = () => key() === "share of 4,003 occurrences";
+      // The worker's fold walking the decode: waiting on it, in the decode's own words, or counting
+      // what it walked. "share of 0 so far" comes before the walk starts.
+      const some = () => /^(waiting for the decode: .+|share of [1-9][\d,]* so far.*)$/.test(key());
+      while (!(when === "folded" ? all() : some())) {
+        if (when === "folding" && all()) throw new Error("it was folded before a frame said that it folds");
+        await new Promise(requestAnimationFrame);
+      }
+      const shown = v as unknown as { recipe: string };
+      const was = shown.recipe;
+      shown.recipe = was.replace("[decode.settings]\n", "[decode.settings]\nturnaround = 2\n");
+      return was;
+    }, when);
     expect(recipe).toContain("[decode.settings]\n");
-    const changed = recipe.replace("[decode.settings]\n", "[decode.settings]\nturnaround = 2\n");
-    await view.evaluate((v, t) => void ((v as unknown as { recipe: string }).recipe = t), changed);
+    const key = () => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>(".key > span")?.title ?? null);
     await expect.poll(key, { timeout: 30_000 }).toBe("share of 5,319 occurrences");
     expect((await seen(page)).errors).toEqual([]);
   });

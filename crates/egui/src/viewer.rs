@@ -47,8 +47,10 @@ pub(crate) use aside::Pending;
 pub(crate) use edge::{Found, PendingSeek, Seek};
 use edge::{SeekJob, Seeks, seek_job};
 #[cfg(feature = "decode")]
+pub(crate) use fold::whole;
+pub(crate) use fold::{At, FoldAsk, FoldState, Folding, Image, Of};
+#[cfg(feature = "decode")]
 pub(crate) use fold::{Fed, FoldPost};
-pub(crate) use fold::{FoldAsk, FoldState, Folding};
 #[cfg(feature = "decode")]
 pub(crate) use small::{Ask as SmallAsk, Small, Smalls, Value};
 

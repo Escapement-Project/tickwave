@@ -22,6 +22,7 @@
 pub mod cite;
 mod foot;
 pub mod given;
+mod laid;
 mod offers;
 mod part;
 pub mod persist;
@@ -66,6 +67,12 @@ use std::time::Duration;
 /// Why opening the recording failed, or binding a recipe over it: a read that failed is the view
 /// crate's `Error::Io`.
 pub type BindFailure = Box<dyn std::error::Error + Send + Sync>;
+
+/// A recording of an SWD bus, for tests elsewhere in the crate.
+#[cfg(test)]
+pub(crate) fn a_wire() -> Vec<u8> {
+    walk::tests::swd(5)
+}
 
 /// Opens the recording a decode binds its recipe over, each time it binds.
 pub type Open = dyn Fn() -> Result<Arc<Recording>, BindFailure> + Send + Sync;
@@ -1755,7 +1762,7 @@ impl Running {
         let l = self.listing.as_ref()?;
         let of = l.part_of.as_ref()?;
         let kept = s.kept(l.lane)?.items().keys();
-        let found = kept.filter(|id| l.rows.kinds.contains(&id.kind)).count();
+        let found = kept.filter(|id| l.rows.kinds.contains(&id.kind));
         self.rows_further(&l.rows, (&l.axis, of), found)
     }
 
@@ -3850,6 +3857,18 @@ inputs = { transfers = { analysis = "wire" } }
         assert!(reached > 0, "none had to");
     }
 
+    /// Whether a part has enough rows is asked after each step, of a million of them too.
+    #[test]
+    fn a_part_with_many_rows_has_no_more_of_them_counted_than_do() {
+        let (r, _) = swd();
+        let rows = RowsOf::every(0, r.lanes[0].schema.kinds.len());
+        let mut counted = 0;
+        let found = (0..1_000_000).inspect(|_| counted += 1);
+        let further = r.rows_further(&rows, (&(0..1), &(0..r.recording.length())), found);
+        assert_eq!(further, None);
+        assert!(counted < 10_000, "{counted} of them");
+    }
+
     /// A long list has the rows around the sight first, and once they are there as many more as may be
     /// held. It goes on with those until the sight nears their end; where it leaves the rows there are
     /// before they come, those around it come first again.
@@ -3886,6 +3905,17 @@ inputs = { transfers = { analysis = "wire" } }
         let held = r.rows_held(&rows, &far);
         assert!(held <= most && held > r.rows_held(&rows, &near), "{held}");
         assert_eq!(next(&rows, &sight, Some((&far, true, false))), None);
+        // Of a list of less, rows of its own alone.
+        let window = near.start..near.end + 1;
+        let had = Had {
+            at: &far,
+            ready: true,
+            away: false,
+        };
+        let first = r.rows_before(&rows, &window, r.row_place(&rows, &all, sight.start).start);
+        let there = first..first + 3;
+        let within = r.rows_next(&rows, &window, (&there, false), Some(had));
+        assert_eq!(within, Some(r.rows_around(&rows, &window, &there, false)));
         let moved = sight.start + 4..sight.end + 4;
         assert_eq!(next(&rows, &moved, Some((&far, true, false))), None);
         let first = r.rows_before(&rows, &all, far.start);

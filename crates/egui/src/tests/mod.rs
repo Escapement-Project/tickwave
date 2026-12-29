@@ -19,6 +19,8 @@ mod heads;
 mod host;
 mod keys;
 mod lanes;
+#[cfg(feature = "decode")]
+mod lays;
 mod live;
 #[cfg(feature = "decode")]
 mod measure;
@@ -29,6 +31,8 @@ mod persist_controls;
 mod persist_fed;
 mod persist_moved;
 mod persistence;
+#[cfg(feature = "decode")]
+mod pick;
 mod probe;
 #[cfg(feature = "decode")]
 mod record;

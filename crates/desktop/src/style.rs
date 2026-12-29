@@ -375,17 +375,23 @@ pub fn focus_ring(ctx: &Context) {
     let Some(id) = ctx.memory(egui::Memory::focused) else {
         return;
     };
-    let Some(response) = ctx.read_response(id) else {
+    // `read_response` would take the focus off a widget in the frame of a press elsewhere, which may
+    // be the one that gave it the focus.
+    let widget = ctx.viewport(|v| {
+        let now = v.this_pass.widgets.get(id);
+        now.or_else(|| v.prev_pass.widgets.get(id)).copied()
+    });
+    let Some(widget) = widget else {
         return;
     };
     // A widget part scrolled out of sight keeps the ring to the part on show.
-    let clip = if response.interact_rect == response.rect {
-        response.rect.expand(2.0 * FOCUS_WIDTH)
+    let clip = if widget.interact_rect == widget.rect {
+        widget.rect.expand(2.0 * FOCUS_WIDTH)
     } else {
-        response.interact_rect
+        widget.interact_rect
     };
-    let painter = ctx.layer_painter(response.layer_id).with_clip_rect(clip);
-    ring(&painter, response.rect, face(ctx));
+    let painter = ctx.layer_painter(widget.layer_id).with_clip_rect(clip);
+    ring(&painter, widget.rect, face(ctx));
 }
 
 /// Whether the last input was one that shows the ring.

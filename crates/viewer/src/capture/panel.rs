@@ -53,6 +53,7 @@ impl Capture {
         let popup = Popup::is_any_open(&ctx) || ctx.memory(|m| m.top_modal_layer().is_some());
         self.follow_document(&ctx);
         self.stand_note();
+        self.folding.take_notes(&self.navigating.navigation);
         self.shelf.set_height(size.shelf);
         self.tabs.take_press(&ctx);
         let all = ui.available_rect_before_wrap();
@@ -102,6 +103,7 @@ impl Capture {
         self.ask_of_note(&ctx, palette);
         self.leave_panel(ui, plot.as_ref(), within, over(&at), popup);
         self.right_click_menu(&ctx);
+        self.folding.say(&ctx, palette, below);
         Body {
             foot: below,
             listed,

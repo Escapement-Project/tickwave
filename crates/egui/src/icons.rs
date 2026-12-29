@@ -53,6 +53,10 @@ pub(super) enum Mark {
     More,
     /// What comes first in a list.
     Order,
+    /// Every occurrence laid over the others.
+    Laid,
+    /// How long each pulse lasts, one unlike the rest.
+    Lasts,
 }
 
 /// The side of the square a drawing is given in.
@@ -138,6 +142,18 @@ const FALL: &[&[[f32; 2]]] = &[
     &[[4.0, 9.0], [8.0, 13.0], [12.0, 9.0]],
 ];
 
+const LAID: &[&[[f32; 2]]] = &[
+    &[
+        [1.5, 12.0],
+        [5.5, 12.0],
+        [5.5, 4.0],
+        [10.5, 4.0],
+        [10.5, 12.0],
+        [14.5, 12.0],
+    ],
+    &[[7.1, 12.0], [7.1, 4.0], [8.9, 4.0], [8.9, 12.0]],
+];
+
 fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
     match mark {
         Mark::Error | Mark::Shut => &[&[[3.5, 3.5], [12.5, 12.5]], &[[12.5, 3.5], [3.5, 12.5]]],
@@ -209,6 +225,8 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
             &[[2.5, 8.0], [10.0, 8.0]],
             &[[2.5, 12.0], [6.5, 12.0]],
         ],
+        Mark::Laid => LAID,
+        Mark::Lasts => &[&[[2.0, 13.5], [14.0, 13.5]]],
     }
 }
 
@@ -227,10 +245,19 @@ pub(super) fn sized(painter: &Painter, (mark, side): (Mark, f32), at: Pos2, ink:
         painter.add(Shape::line(on, stroke));
     }
     let at = |[x, y]: [f32; 2]| corner + scale * vec2(x, y);
-    if mark == Mark::More {
-        for x in [3.5, 8.0, 12.5] {
-            painter.circle_filled(at([x, 8.0]), scale * 1.3, ink);
-        }
+    let dots: &[[f32; 2]] = match mark {
+        Mark::More => &[[3.5, 8.0], [8.0, 8.0], [12.5, 8.0]],
+        Mark::Lasts => &[
+            [3.2, 10.0],
+            [6.0, 9.6],
+            [8.6, 10.2],
+            [10.6, 4.0],
+            [13.0, 9.8],
+        ],
+        _ => &[],
+    };
+    for &dot in dots {
+        painter.circle_filled(at(dot), scale * 1.3, ink);
     }
     let round: &[([f32; 2], f32)] = match mark {
         Mark::Find => &[([6.8, 6.8], 4.6)],

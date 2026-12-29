@@ -1,0 +1,100 @@
+//! A dropdown's list (`pick`), which opens on the choice it says.
+
+use egui::{Id, Key, Rect, Role, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable as _;
+
+use super::palette;
+use crate::pick::{Choice, Pick, pick};
+
+/// How many choices there are, more than the list shows at once.
+const MANY: usize = 40;
+
+type H = Harness<'static, (Option<usize>, Option<usize>)>;
+
+/// A dropdown of `MANY` choices under a heading: which is current, and the one taken last.
+fn host(current: Option<usize>) -> H {
+    let names: Vec<String> = (0..MANY).map(|k| format!("Wire {k}")).collect();
+    let builder = Harness::builder().with_size(vec2(400.0, 500.0));
+    builder.build_ui_state(
+        move |ui, (current, taken): &mut (Option<usize>, Option<usize>)| {
+            let mut choices: Vec<Choice<'_>> = names.iter().map(|n| Choice::new(n)).collect();
+            choices[0] = Choice::new(&names[0]).heading("Wires");
+            let p =
+                Pick::new(Id::unique("of"), "Of what", "Find a wire", &choices).current(*current);
+            *taken = pick(ui, &palette(), &p).1.or(*taken);
+        },
+        (current, None),
+    )
+}
+
+fn press(h: &mut H, key: Key) {
+    h.key_press(key);
+    h.run_steps(3);
+}
+
+fn opened(h: &mut H) {
+    h.get_by_role_and_label(Role::Button, "Of what").click();
+    h.run_steps(3);
+}
+
+/// Whether what `label` names lies in the part of the list that shows, under the field.
+fn in_sight(h: &H, label: &str) -> bool {
+    let field: Rect = h.get_by_role(Role::TextInput).rect();
+    let at = h.get_by_label(label).rect();
+    at.top() >= field.bottom() && at.bottom() <= field.bottom() + 290.0
+}
+
+/// The list opens with the current choice lit and in sight, however far down it is; the arrows go on
+/// from it, and Enter takes the one lit.
+#[test]
+fn a_list_opens_on_the_current_choice() {
+    let mut h = host(Some(30));
+    opened(&mut h);
+    assert!(in_sight(&h, "Wire 30") && !in_sight(&h, "Wire 0"));
+    press(&mut h, Key::ArrowDown);
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().1, Some(31));
+
+    // An arrow brings what it lights into sight, round from the last to the first.
+    h.state_mut().0 = Some(MANY - 1);
+    opened(&mut h);
+    assert!(in_sight(&h, "Wire 39"));
+    press(&mut h, Key::ArrowDown);
+    assert!(in_sight(&h, "Wire 0") && in_sight(&h, "Wires"));
+    press(&mut h, Key::Escape);
+
+    // With none current it opens at its top, wherever it was scrolled to.
+    opened(&mut h);
+    assert!(in_sight(&h, "Wire 39"));
+    press(&mut h, Key::Escape);
+    h.state_mut().0 = None;
+    opened(&mut h);
+    assert!(in_sight(&h, "Wires"));
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().1, Some(0));
+}
+
+/// While something is typed the first match is lit, though the current choice matches too; once
+/// nothing is, that one again.
+#[test]
+fn typing_lights_the_first_match() {
+    let mut h = host(Some(30));
+    opened(&mut h);
+    for typed in ["3", "\u{8}"] {
+        match typed {
+            "\u{8}" => h.key_press(Key::Backspace),
+            _ => h.event(egui::Event::Text(typed.into())),
+        }
+        h.run_steps(3);
+        let lit = if typed == "3" { "Wire 3" } else { "Wire 30" };
+        assert!(in_sight(&h, lit), "{lit}");
+    }
+    h.event(egui::Event::Text("3".into()));
+    h.run_steps(3);
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().1, Some(3));
+    opened(&mut h);
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().1, Some(30));
+}

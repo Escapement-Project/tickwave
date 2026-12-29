@@ -2,11 +2,15 @@
 // the view has the full tools: what writes a note, and behind a ⋯ what the view itself can do. A page that is the view puts the recording's name and what sends
 // it there instead of the ⋯, and has the view's entries in a sheet of its own (`CORNER`).
 
-import type { RecordLine } from "../decode/protocol.ts";
+import type { StoredView } from "../annotations.ts";
+import type { RecordLine, Values } from "../decode/protocol.ts";
+import type { CapturePictures } from "./capture-pictures.ts";
 import { el } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { Menu, type MenuItem } from "./menu.ts";
 import type { PageRows } from "./row-setup.ts";
+import type { Ticks } from "./showing.ts";
+import type { Stand } from "./stands.ts";
 
 /** `view[CORNER](own)` puts the page's own in the view's corner, and gives the page what the view
  * can do; with null it takes them out. The page and the view are built into different modules, so
@@ -23,6 +27,8 @@ export interface CornerOwn {
   readonly rows: PageRows;
   /** The view shows other notes than before: the recording's own come after it. */
   noted(): void;
+  /** More is decoded: what `stays` says may be otherwise. */
+  progressed(): void;
 }
 
 /** What the view can do, for a menu or a sheet; null for what it can't with this recording. */
@@ -37,15 +43,60 @@ export interface CornerEntries {
   readonly keys: MenuItem;
 }
 
+/** How the page's reader has the view work. */
+export interface Ways {
+  /** What a plain wheel does: zooms as soon as it turns, or scrolls the rows, in the view or with the
+   * page, whichever has them. */
+  readonly wheel: "zoom" | "scroll";
+  readonly values: Values;
+  /** Each analog row fits the values in view, or once that is let go has its whole scale. */
+  readonly fit: boolean;
+  /** How many items of a decoder's list stay decoded at most. */
+  readonly listAtMost: number;
+}
+
+/** What stays decoded of the list open, or with none open of the longest: about so many `rows` of `all`,
+ * those from tick `at[0]` to `at[1]`, of a recording `length` ticks long. `columns` has how many rows
+ * start in each of so many equal spans of it. */
+export interface Decoded {
+  readonly name: string;
+  readonly all: number;
+  readonly rows: number;
+  readonly at: Ticks;
+  readonly window: Ticks;
+  readonly length: number;
+  readonly columns: readonly number[];
+}
+
 export interface CornerView {
+  /** The view works as `ways` says from here on. */
+  works(ways: Ways): void;
+  /** What stays decoded under the last `ways`, in so many `columns`; null with nothing decoded. */
+  stays(columns: number): Promise<Decoded | null>;
   /** As they stand now, a form that one opens giving the focus to `back` once it closes. */
   entries(back: () => HTMLElement): CornerEntries | null;
   /** What the decode record gives of the decoders, where that isn't all. */
   decoded(): RecordLine | null;
   /** How many notes there are, as the foot says it. */
   notes(): string;
+  /** How many of them agents wrote, and whether there can be more, not read yet. */
+  agents(): { readonly count: number; readonly more: boolean };
   /** What `hand`, the text of the sidecar's file `name`, includes of the files beside it. */
   included(name: string, hand: string): Promise<File[]>;
+  /** The channels shown, in their rows' order, and the window; and how the recording's sidecar has it
+   * open. Null until that is read. */
+  opens(): { readonly shown: readonly string[]; readonly window: Ticks; readonly stored: StoredView | null } | null;
+  /** How the reader has it, and the channels shown in their rows' order. */
+  stands(): ViewStands | null;
+  /** Takes up `to`, from the first it draws where its recording isn't in yet. */
+  stand(to: ViewStands): void;
+  readonly pictures: CapturePictures;
+}
+
+export interface ViewStands {
+  readonly view: Stand;
+  readonly cursors: { readonly a: number | null; readonly b: number | null };
+  readonly shown: readonly string[];
 }
 
 export const CORNER_CSS = `.corner .file { flex: none; display: flex; align-items: center; min-width: 0; height: var(--high); box-sizing: border-box; padding: 0 8px; }
@@ -116,6 +167,10 @@ export class Corner {
 
   noted(): void {
     this.#own?.noted();
+  }
+
+  progressed(): void {
+    this.#own?.progressed();
   }
 
   /** Says whether a note is being written, or can be. */

@@ -60,7 +60,7 @@ const OFFERED: [(&str, Option<&str>); 7] = [
 /// output in the channel's own unit.
 #[test]
 fn a_sensors_figures_give_its_scale() {
-    let one = |d: Derive| resolve(&OFFERED, &[d]).unwrap().remove(0);
+    let one = |d: Derive| resolve(&OFFERED, &[], &[d]).unwrap().remove(0);
     // 1/1000 A over 100/1000 V, and 3/1000 V.
     for (output, reading, zero) in [
         ("100mV", "1mA", "3mV"),
@@ -92,6 +92,7 @@ fn a_power_takes_a_recorded_current_or_a_sensors() {
     let scale = by((1, 100), (0, 1));
     let got = resolve(
         &OFFERED,
+        &[],
         &[
             power("P", "VDD", "I"),
             i,
@@ -193,10 +194,10 @@ fn what_cant_be_worked_out_is_refused_in_words() {
         (vec![i(), i()], "I: there are two channels by this name"),
     ];
     for (asked, want) in cases {
-        let got = resolve(&OFFERED, &asked).unwrap_err().to_string();
+        let got = resolve(&OFFERED, &[], &asked).unwrap_err().to_string();
         assert_eq!(got, want);
     }
-    let got = resolve(&OFFERED[..2], &[power("P", "VDD", "AMPS")]).unwrap_err();
+    let got = resolve(&OFFERED[..2], &[], &[power("P", "VDD", "AMPS")]).unwrap_err();
     let want = r#"P: there's no channel "AMPS" to work it out from; there are ["VDD", "VSENSE"]"#;
     assert_eq!(got.to_string(), want);
 }

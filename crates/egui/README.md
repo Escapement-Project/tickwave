@@ -192,13 +192,13 @@ The graph keeps the height its rows would take, and takes more only where the ta
 `least_height` gives the larger of the two, once the viewer has read the table. While a table shows,
 the graph changes none of the host's state. The window, the cursors, the traces' values and the
 shape are the rows', and come back as they were with None. The view keeps its own window, value
-ranges, cursors and selection, in ticks from the anchor, until another table shows or none does. It
+ranges and cursors, in ticks from the anchor, until another table shows or none does. It
 takes the timeline's gestures and keys inside the table's `around`, and folds again 150 ms after the
 last wheel turn or key, or as a drag lets go. Home shows the whole `around`, a cursor doesn't snap
-to an edge, and `press(Some(Key::Escape))` clears the view's cursors and selection.
+to an edge, and `press(Some(Key::Escape))` clears the view's cursors.
 
 `Graph::shown` gives a `Shown` whose `persistence` is a `Folded`: each anchor's count, total and key
-line, whether the fold is complete, and the view's window, cursors and selection in ticks from the
+line, whether the fold is complete, and the view's window and cursors in ticks from the
 anchor, where zero is each occurrence. While a table shows, `Shown::plot` and `Shown::scales` are
 the view's own. `window`, `y`, `traces`, `grid` and `cursor_span` stay the rows' as they last drew,
 and `reading` is None. `Folded` and `FoldedAnchor` are `#[non_exhaustive]`, and a host builds
@@ -211,6 +211,35 @@ shelf draws as it is. A plain `Graph` refuses such a table in the view crate's `
 graph that `shaping` shows with a channel moved refuses any table in its `MOVED` words, since the
 fold reads the recording as converted. A table whose grid is past the side a texture holds refuses
 too, and says so.
+
+### Views the reader sets up
+
+With the `decode` feature, a `Lays` that you keep beside the `Viewer` lets the reader set up views of
+their own. Give it to the graph with `Graph::lays` and to the shelf with `Shelf::lays`. The shelf's foot
+then has an entry that opens the first one, on a clock where the recording has one, and goes back to the
+rows. `Lays::entry` is another way in, for a menu of yours: `Lays::near` gives the edge nearest the
+pointer, and the entry says "Lay every rise of SCL over the others", with a small picture of that.
+
+Over the plot, a sentence says what's laid over what, and its dropdowns change that. Each row has a cross
+that takes it out, and "+ Row" under them adds one. The strip that `Graph::overview` asks for shows the
+whole recording, with a mark at each occurrence, and its window is the part of the recording that the view
+looks at. Pan and zoom move the window around each occurrence, up to 12 of the usual times before it and
+24 after. A drag sets cursors A and B, a pair for each view. Your `ViewState` and your cursors stay as they
+were.
+
+`Lays::read` takes in the tables of the recording's file, and `written` gives back what a save is to
+write: the file's own, and those the reader changed. A view that was only opened isn't among them. Once
+you've saved, `saved` says so. `resume` and `open` go on from what an earlier run left. `take_said` gives
+what to tell the reader, such as a view that was taken away, which `undo` brings back. You draw those
+words yourself.
+
+### How long each pulse lasts
+
+With the `decode` feature, `Graph::lengths` puts a row under each channel that the `Lengths` you keep
+beside the `Viewer` shows: a dot for each pulse, where it starts and how long it lasts, the ones unlike the
+rest in orange with their length beside them. `Lengths::show` gives a channel its row or takes it away, and
+`Lengths::entry` is an entry for a menu of yours that does the same. The recording is gone over once for
+each such channel, away from your frames. A click on a dot sets your `Cursors`, if the graph has them.
 
 ## The viewer
 
@@ -1103,7 +1132,7 @@ for the one it's for.
 The filtered list is yours to use behind a button of your own, from `pick`: `pick::pick` draws
 the button a `Pick` describes and, while it is open, the field and the `Choice`s that match what is
 typed, each a checkbox where the list takes several at once. It gives the place of the choice taken
-that frame.
+that frame. With `Pick::current` the list opens with the choice the button says lit and in sight.
 
 A decoder's name opens its analysis's form, which says the decoder and what it reads; what it takes
 from the decode record, in plain words with the worker's on hover, wrapped where the dialog is

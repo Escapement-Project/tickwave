@@ -50,7 +50,7 @@ export class SmallCapture implements CapturePictures {
     const c = info.channels.find((c) => c.name === name);
     this.#trials.draw(canvas, name, [0, info.length], () => {
       const r = this.#trials.reach(canvas);
-      if (r && c?.kind === "analog") reach(formatValue(r.hi, c.resolution, c.unit), formatValue(r.lo, c.resolution, c.unit));
+      if (r && c?.kind === "analog") reach(formatValue(r.hi, c.resolution, c.unit, c.significant), formatValue(r.lo, c.resolution, c.unit, c.significant));
     });
   }
 

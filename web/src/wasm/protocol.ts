@@ -24,6 +24,9 @@ export type Request =
   | { id: number; op: "pairsUnder"; key: string; pairs: number; times: Float64Array }
   | { id: number; op: "pairsClose"; key: string; pairs: number }
   | { id: number; op: "statistics"; key: string; channel: number; start: number; end: number; atMost: number }
+  | { id: number; op: "swings"; key: string; channel: number; levels: readonly [string, string]; start: number; end: number; atMost: number }
+  /** How a level typed for a channel reads, or null where it is none. */
+  | { id: number; op: "level"; key: string; channel: number; text: string; shown: string }
   | { id: number; op: "overview"; key: string; channel: number; start: number; end: number; maxBucket: number }
   | { id: number; op: "sidecar"; key: string; url: string; recordingFile: string | null }
   /** The bundled annotations the parts meeting ticks `span` hold, with every part read before; all

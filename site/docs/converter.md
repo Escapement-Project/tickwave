@@ -298,6 +298,15 @@ last row's name, and choose A channel worked out from others….
 
 It takes a row like any other. To change it, press Remove at its name and work it out again.
 
+A recording you've already saved can have one too, if there's a voltage or a current in it. It's the
+same form, under the same + Row. Your window, cursors, notes and decoders stay as they are, and Save
+gives you the recording with the new channel and all of that in it. The channels you captured aren't
+touched. To take the new one out again, press its name and choose Take it out. If a note is on it, you
+have to change the note first.
+
+The file you save has another content id than the one you opened. So a sidecar you keep beside the old
+file, or a page that names its id, won't fit the new one. Your notes are inside it already.
+
 ### Moving and trimming in the view
 
 [![The view of the export's SWCLK and SWDIO: SWDIO's grip, at the left of its name, dragged sideways to move SWDIO later, then the bar at the start of SWCLK's data dragged in, and the part of SWCLK left out fading](img/converter/shape-day.webp)](img/converter/shape-day.mp4)
@@ -806,6 +815,9 @@ own then, and open the recording again. After that, an agent's notes don't get i
 | change a note | `tickwave annotations change bench.tickwave agent/spike/10715161 --label "…"` |
 | take one out | `tickwave annotations remove bench.tickwave agent/spike/10715161` |
 
+The bin on an agent's note takes it out on the [Open page](viewer.md#editing-annotations) too, in a
+recording from your computer.
+
 `change` and `remove` leave a note that you wrote alone, unless they're given `--hand-written`. A
 note that wouldn't check, such as one past the end of the recording, isn't written.
 
@@ -993,7 +1005,8 @@ capture.tickwave: decode record of 2 analyses, 0 checkpoints, 230 bytes, in 0.0 
 
 It runs the decoders in the sidecar beside the recording, or else those the recording has in it, and
 changes the file itself, or writes a copy if you give it `-o`. If you saved the recording from the
-Open page with your decoders added, it has them.
+Open page with your decoders added, it has them. The page [can write the record
+too](viewer.md#sending-a-recording-to-somebody).
 
 Do this last. Bundling, merging, repairing and re-cutting a recording all drop its record. If you
 change the decoders, or get a newer tickwave, the record may not fit any more, and a view then
@@ -1085,7 +1098,7 @@ them anywhere. That's also what Save on the Open page gives you. `-o` can be the
 If the sidecar isn't the one beside it, name it with `--sidecar`.
 
 [An agent's notes](#letting-an-agent-write-notes) are left out, and a line says how many. To send them
-along, give `--agent-notes`.
+along, give `--agent-notes`. The Open page sends them unless you take the tick off.
 
 In a build, `--check` says whether a recording still has the sidecar in it as it is:
 

@@ -22,11 +22,11 @@ use escapement_tickwave_view::roles::Dash;
 use escapement_tickwave_view::scale::{Rounded, ScaleLimits, ValueRange, edge_place};
 
 use super::{Folded, FoldedAnchor, Graph, Memory, Shown, resolution};
-use crate::cursors::paint_ticks;
+use crate::cursors::{apart, paint_ticks};
 use crate::draw::{self, Pen, Swatch};
 use crate::layout::{AXIS_HEIGHT, KEY_GAP, KEY_PAD, MARKS_GAP, View, shown_name};
 use crate::palette::{KEY_SWATCH, Palette};
-use crate::viewer::{Facts, FoldAsk, FoldState, Folding};
+use crate::viewer::{Facts, FoldAsk, FoldState, Folding, Of};
 
 /// Room over the first row, as the web's persistence plot's `ROWS_TOP`.
 const ROWS_TOP: f32 = 6.0;
@@ -42,6 +42,8 @@ const SWATCH_HEIGHT: f32 = 8.0;
 const SWATCH_GAP: f32 = 4.0;
 
 mod controls;
+#[cfg(feature = "decode")]
+mod lay;
 
 use controls::{Areas, PERSIST, Persist};
 
@@ -158,6 +160,7 @@ impl<'a> Graph<'a> {
         );
         Areas {
             rect,
+            scale: rect.left(),
             plot,
             axis,
             key: Rect::from_min_max(pos2(plot.left(), axis.bottom()), rect.right_bottom()),
@@ -165,8 +168,25 @@ impl<'a> Graph<'a> {
         }
     }
 
+    /// The frame of the persistence view that shows in place of the rows, where one does: the table
+    /// the host names, or the one of the reader's that is open.
+    pub(super) fn persistence_view(&mut self, ui: &mut Ui, id: egui::Id) -> Option<Response> {
+        if let Some(table) = self.persistence {
+            return Some(self.persistence_ui(ui, id, table));
+        }
+        #[cfg(feature = "decode")]
+        if let Some(lays) = self.lays.take() {
+            lays.recorded(self.viewer, self.names);
+            if lays.shown().is_some() {
+                return Some(self.lay_ui(ui, id, lays));
+            }
+            self.lays = Some(lays);
+        }
+        None
+    }
+
     /// The frame of a graph that shows table `id` in place of its rows.
-    pub(super) fn persistence_ui(mut self, ui: &mut Ui, id: egui::Id, table_id: &str) -> Response {
+    fn persistence_ui(&mut self, ui: &mut Ui, id: egui::Id, table_id: &str) -> Response {
         let p = self.palette;
         let facts = self.viewer.facts();
         let mut memory: Memory = ui.data(|d| d.get_temp(id)).unwrap_or_default();
@@ -185,7 +205,7 @@ impl<'a> Graph<'a> {
 
         // Until the table is read and its analog traces measured, the ask is for those alone.
         let mut ask = FoldAsk {
-            table: table_id.into(),
+            table: Of::Sidecar(table_id.into()),
             grid: None,
             dashes: Vec::new(),
             fed: self.fed,
@@ -234,13 +254,11 @@ impl<'a> Graph<'a> {
         if let Some(t) = &table {
             let shows = refused.is_none().then_some(&*folding);
             let ranges = t.ranges(view.set.as_deref());
-            draw_rows(&painter, p, t, &areas, shows, &shown_view, &ranges, exact);
-            if let Some(s) = &view.selection {
-                let (a, b) = (shown_view.x(s.start as f64), shown_view.x(s.end as f64));
-                let (a, b) = (a.max(plot.left()), b.min(plot.right()));
-                if a < b {
-                    painter.rect_filled(Rect::from_x_y_ranges(a..=b, plot.y_range()), 0.0, p.wash);
-                }
+            let shown = (&shown_view, &*ranges, exact);
+            draw_rows(&painter, p, (t, &facts), &areas, shows, shown);
+            draw_rule(&painter, p, &shown_view, areas.ruled());
+            if let Some(washed) = stretched(view.cursors, &shown_view, plot) {
+                painter.rect_filled(washed, 0.0, p.wash);
             }
             draw_names(&painter, p, t, &areas, &t.marks(view.set.as_deref()));
             draw_axis(&painter, p, &areas, &window, facts.timebase);
@@ -302,7 +320,6 @@ impl<'a> Graph<'a> {
             complete: folding.state.complete && !refusing && exact,
             window: window.clone(),
             cursors: view.cursors,
-            selection: view.selection.clone(),
             reading: reading.unwrap_or_default(),
         };
         let across = plot.left()..plot.right();
@@ -338,7 +355,6 @@ impl<'a> Graph<'a> {
         let p = self.palette;
         let kind = |c: usize| facts.channels.get(c).map(|i| &i.kind);
         let digital = |c: usize| matches!(kind(c), Some(ChannelKind::Digital));
-        let unavailable = |c: usize| matches!(kind(c), Some(ChannelKind::Unavailable));
         let ink = p.trace_colour(facts.stored.as_ref());
         let mut traces: Vec<TableTrace> = (table.traces().iter().zip(places(table, digital)))
             .map(|(t, place)| {
@@ -356,24 +372,19 @@ impl<'a> Graph<'a> {
                 }
             })
             .collect();
-        let mut laid_rows = Vec::new();
-        for (r, row) in rows(table, digital, unavailable).into_iter().enumerate() {
-            let ks = match row {
-                TableRow::Digital { trace } => vec![trace],
-                TableRow::Analog { traces } => traces,
-                _ => continue,
-            };
-            for &k in &ks {
-                traces[k].row = Some(r);
-            }
-            laid_rows.push(TraceRow {
-                digital: ks.len() == 1 && digital(table.traces()[ks[0]].channel()),
-                traces: ks,
-            });
+        let laid_rows = trace_rows(table, facts);
+        for (r, row) in laid_rows.iter().enumerate() {
+            row.traces.iter().for_each(|&k| traces[k].row = Some(r));
         }
+        // By its channel, as the fold shown may be of a table with other rows.
+        let whole = |c: usize| {
+            let was = folding.table.as_ref()?.traces();
+            let place = was.iter().position(|t| t.channel() == c)?;
+            folding.wholes.as_ref()?.get(place).copied()
+        };
         let scale = table.scale().unwrap_or(OverlayScale::Shared);
         for TraceRow { traces: ks, .. } in laid_rows.iter().filter(|r| !r.digital) {
-            let raw = |&k: &usize| folding.wholes.as_ref()?.get(k).copied().flatten();
+            let raw = |&k: &usize| whole(table.traces()[k].channel()).flatten();
             let raws: Vec<Option<ValueRange>> = ks.iter().map(raw).collect();
             let own: Vec<Option<f64>> = (ks.iter())
                 .map(|&k| resolution(facts, table.traces()[k].channel()))
@@ -401,8 +412,8 @@ impl<'a> Graph<'a> {
         let (label_row, figure_row) = p.line_heights(ctx);
         Table {
             table,
-            unmeasured: folding.wholes.is_none()
-                && table.traces().iter().any(|t| measurable(t.channel())),
+            unmeasured: (table.traces().iter().map(|t| t.channel()))
+                .any(|c| measurable(c) && whole(c).is_none()),
             traces,
             rows: laid_rows,
             label,
@@ -429,16 +440,23 @@ impl<'a> Graph<'a> {
             let left = traces()
                 .map(|t| t.swatch + KEY_GAP + measure(&t.name, &p.labels))
                 .fold(measure(&t.label, &p.labels), f32::max);
-            let marks = traces()
-                .map(|t| measure(&widest_mark(&t.unit), &p.figures))
-                .fold(0.0, f32::max);
-            let right = match t.shared || marks == 0.0 {
-                true => marks,
-                false => marks + KEY_GAP + traces().map(|t| t.swatch).fold(0.0, f32::max),
-            };
+            let right = self.marks_width(ui, t, row);
             gutter = gutter.max(left + MARKS_GAP + right);
         }
         ((gutter + 12.0).ceil().max(40.0)).max(self.gutter)
+    }
+
+    /// The room that the marks of an analog row of `t` take at their widest.
+    fn marks_width(&self, ui: &Ui, t: &Table<'_>, row: &TraceRow) -> f32 {
+        let p = self.palette;
+        let traces = || row.traces.iter().map(|&k| &t.traces[k]);
+        let marks = traces()
+            .map(|t| draw::text_width(ui.painter(), p, &widest_mark(&t.unit), &p.figures))
+            .fold(0.0, f32::max);
+        match t.shared || marks == 0.0 {
+            true => marks,
+            false => marks + KEY_GAP + traces().map(|t| t.swatch).fold(0.0, f32::max),
+        }
     }
 
     /// The key's lines: an anchor's each, saying where its fold stands, or why it can't fold, or
@@ -493,25 +511,19 @@ impl<'a> Graph<'a> {
     }
 }
 
-/// Each trace's counts as `folding`'s image draws them, in its colour, over its row; the
-/// analog rows' top and bottom rules, and the anchor's rule. Where the image is of what the
+/// Each trace's counts as `folding`'s image draws them, in its colour, over its row, and the
+/// analog rows' top and bottom rules. Where the image is of what the
 /// view shows, `exact`, a texel to a device pixel; else from its grid's window and ranges to
 /// `view`'s and `ranges`, so the last image follows the view until the fold catches up. A
 /// fold that refuses or fails has no image (`viewer::fold`'s `publish`); a frame that refuses
 /// itself gives no `folding`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the table and the fold, and the view and ranges they are drawn over"
-)]
 fn draw_rows(
     painter: &egui::Painter,
     p: &Palette,
-    t: &Table<'_>,
+    (t, facts): (&Table<'_>, &Facts),
     a: &Areas,
     folding: Option<&Folding>,
-    view: &View,
-    ranges: &[Option<ValueRange>],
-    exact: bool,
+    (view, ranges, exact): (&View, &[Option<ValueRange>], bool),
 ) {
     let plot = a.plot;
     let ppp = painter.ctx().pixels_per_point();
@@ -526,11 +538,13 @@ fn draw_rows(
         let g = &image.grid;
         let ratio = g.columns as f32 / plot.width().max(1.0);
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        for (k, tex) in image.textures.iter().enumerate() {
-            let Some(r) = t.traces[k].row else {
-                continue;
-            };
-            let (Some(tex), Some(row), Some(grid_row)) = (tex, a.rows.get(r), g.rows.get(r)) else {
+        let was_rows = trace_rows(&image.table, facts);
+        let stands = stand_for(&image.table, t.table);
+        for (was, (tex, k)) in image.textures.iter().zip(stands).enumerate() {
+            let place = |r: &TraceRow| r.traces.iter().position(|&j| j == was);
+            let was = (was_rows.iter().zip(&g.rows)).find_map(|(r, g)| Some((place(r)?, g)));
+            let row = k.and_then(|k| Some((k, a.rows.get(t.traces[k].row?)?)));
+            let (Some(tex), Some((k, row)), Some((place, grid_row))) = (tex, row, was) else {
                 continue;
             };
             let inset = row.inside();
@@ -540,8 +554,7 @@ fn draw_rows(
                     (top, top + grid_row.height as f32 / ratio)
                 }
                 false => {
-                    let place = t.rows[r].traces.iter().position(|&j| j == k);
-                    let was = place.and_then(|i| grid_row.values.get(i).copied().flatten());
+                    let was = grid_row.values.get(place).copied().flatten();
                     match (was, ranges.get(k).copied().flatten()) {
                         (Some(was), Some(now)) if now.hi > now.lo => {
                             let y = |v: f64| {
@@ -565,22 +578,42 @@ fn draw_rows(
                 .image(tex.id(), at, uv, t.traces[k].look.0);
         }
     }
-    let window = &view.window;
-    let (left, right) = (plot.left() * ppp, plot.right() * ppp);
-    if let (Some(x), Some(first)) = (
-        anchor_rule(
-            window.start as f64,
-            window.end as f64,
-            left.into(),
-            right.into(),
-        ),
-        a.rows.first(),
-    ) {
+}
+
+/// Which of `to`'s traces each of `was`'s stands for: the one on its channel, the second of those on
+/// one channel for the second. Each for itself where the two are alike.
+fn stand_for(was: &Persistence, to: &Persistence) -> Vec<Option<usize>> {
+    let nth = |k: usize| {
+        let c = was.traces()[k].channel();
+        let before = was.traces()[..k].iter().filter(|t| t.channel() == c);
+        (c, before.count())
+    };
+    (0..was.traces().len())
+        .map(|k| {
+            let (c, n) = nth(k);
+            let mut on = (to.traces().iter().enumerate()).filter(|(_, t)| t.channel() == c);
+            on.nth(n).map(|(k, _)| k)
+        })
+        .collect()
+}
+
+/// What the wash between two `cursors` that differ takes of `plot`, where `view` shows any.
+fn stretched(cursors: [Option<i64>; 2], view: &View, plot: Rect) -> Option<Rect> {
+    let s = apart(cursors)?;
+    let (a, b) = (view.x(s.start as f64), view.x(s.end as f64));
+    let across = a.max(plot.left())..=b.min(plot.right());
+    let washed = Rect::from_x_y_ranges(across, plot.y_range());
+    washed.is_positive().then_some(washed)
+}
+
+/// The anchor's rule down `down`, where `view` shows it.
+fn draw_rule(painter: &egui::Painter, p: &Palette, view: &View, down: Rangef) {
+    let ppp = painter.ctx().pixels_per_point();
+    let (start, end) = (view.window.start as f64, view.window.end as f64);
+    let (left, right) = (view.left * ppp, (view.left + view.width) * ppp);
+    if let Some(x) = anchor_rule(start, end, left.into(), right.into()) {
         let x = x as f32 / ppp;
-        painter.line_segment(
-            [pos2(x, first.top), pos2(x, plot.bottom())],
-            Stroke::new(1.0 / ppp, p.rule),
-        );
+        painter.vline(x, down, Stroke::new(1.0 / ppp, p.rule));
     }
 }
 
@@ -597,7 +630,8 @@ fn draw_names(
     let ppp = painter.ctx().pixels_per_point();
     let own = |k: usize| t.traces[k].swatch(p, ppp);
     let mut labels = Vec::new();
-    for (TraceRow { traces, digital }, row) in t.rows.iter().zip(&a.rows) {
+    for (row_of, row) in t.rows.iter().zip(&a.rows) {
+        let TraceRow { traces, digital } = row_of;
         let middle = row.top + row.height / 2.0;
         if *digital {
             let name = t.traces[traces[0]].name.clone();
@@ -614,22 +648,37 @@ fn draw_names(
             traces.iter().map(|&k| (own(k), t.traces[k].name.as_str())),
             &mut labels,
         );
-        // On one scale, one pair of marks reads for every trace, with no swatch.
-        let marked: Vec<_> = (traces.iter())
-            .take(if t.shared { 1 } else { traces.len() })
-            .filter_map(|&k| {
-                let w = marks[k]?;
-                let texts = format_marks(w.hi, w.lo, w.place, &t.traces[k].unit)?;
-                Some(((!t.shared).then(|| own(k)), texts))
-            })
-            .collect();
-        let (top, foot) = row.inside();
-        let across = (right, Rangef::new(top, foot));
-        draw::stacked_marks(painter, p, across, t.figure_row, &marked, &mut labels);
+        draw_marks(painter, p, t, (row_of, row), right, marks, &mut labels);
     }
     for (text, at, align, font, ink) in labels {
         painter.text(at, align, text, font, ink);
     }
+}
+
+/// The marks of the scales of an analog `row`, ending at `right`.
+fn draw_marks(
+    painter: &egui::Painter,
+    p: &Palette,
+    t: &Table<'_>,
+    (TraceRow { traces, .. }, row): (&TraceRow, &Laid),
+    right: f32,
+    marks: &[Option<Rounded>],
+    labels: &mut Vec<draw::Label>,
+) {
+    let ppp = painter.ctx().pixels_per_point();
+    let own = |k: usize| t.traces[k].swatch(p, ppp);
+    // On one scale, one pair of marks reads for every trace, with no swatch.
+    let marked: Vec<_> = (traces.iter())
+        .take(if t.shared { 1 } else { traces.len() })
+        .filter_map(|&k| {
+            let w = marks[k]?;
+            let texts = format_marks(w.hi, w.lo, w.place, &t.traces[k].unit)?;
+            Some(((!t.shared).then(|| own(k)), texts))
+        })
+        .collect();
+    let (top, foot) = row.inside();
+    let across = (right, Rangef::new(top, foot));
+    draw::stacked_marks(painter, p, across, t.figure_row, &marked, labels);
 }
 
 /// What anchor `a`'s key line says: why the fold refuses, `refused`; else that it failed or
@@ -671,6 +720,26 @@ impl KeyLine {
             words,
         }
     }
+}
+
+/// `table`'s rows, those of channels this version can't read left out.
+fn trace_rows(table: &Persistence, facts: &Facts) -> Vec<TraceRow> {
+    let kind = |c: usize| facts.channels.get(c).map(|i| &i.kind);
+    let digital = |c: usize| matches!(kind(c), Some(ChannelKind::Digital));
+    let unavailable = |c: usize| matches!(kind(c), Some(ChannelKind::Unavailable));
+    let laid = rows(table, digital, unavailable).into_iter();
+    laid.filter_map(|row| {
+        let traces = match row {
+            TableRow::Digital { trace } => vec![trace],
+            TableRow::Analog { traces } => traces,
+            _ => return None,
+        };
+        Some(TraceRow {
+            digital: traces.len() == 1 && digital(table.traces()[traces[0]].channel()),
+            traces,
+        })
+    })
+    .collect()
 }
 
 fn range_of(w: Rounded) -> ValueRange {
@@ -923,7 +992,8 @@ fn draw_key(
         let mut x = rect.left();
         if let Some(t) = t.filter(|_| line.folded > 0) {
             for &k in &line.traces {
-                swatch(painter, p, x, middle, line.folded, &t.traces[k].look);
+                let across = (x, KEY_SWATCH);
+                swatch(painter, p, across, middle, line.folded, &t.traces[k].look);
                 x += KEY_SWATCH + SWATCH_GAP;
             }
         }
@@ -933,19 +1003,19 @@ fn draw_key(
     }
 }
 
-/// A key's swatch from (`x`, the line's middle): each device-pixel column shaded as a pixel a share
+/// A key's swatch, `wide` from `x` about the line's middle: each device-pixel column shaded as a pixel a share
 /// of `folded` occurrences passed through, from one at its left to all at its right, cut by the
 /// trace's dash, in its colour.
 fn swatch(
     painter: &egui::Painter,
     p: &Palette,
-    x: f32,
+    (x, wide): (f32, f32),
     middle: f32,
     folded: u64,
     look: &(Color32, Dash),
 ) {
     let ppp = painter.ctx().pixels_per_point();
-    let width = (KEY_SWATCH * ppp).round().max(1.0) as usize;
+    let width = (wide * ppp).round().max(1.0) as usize;
     let dash = lengths(&look.1, |w| w * f64::from(p.line_weight * ppp));
     let kept = dash_columns(width, &dash);
     let top = middle - SWATCH_HEIGHT / 2.0;

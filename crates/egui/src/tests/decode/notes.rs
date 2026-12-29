@@ -306,6 +306,26 @@ fn a_notes_card_says_it_all_and_offers_what_can_be_done() {
     assert_eq!(focused(&h), "Remove the note");
 }
 
+/// The list of the wires a note may measure opens on the one it measures: Enter alone takes that.
+#[test]
+fn the_wires_a_note_may_measure_open_on_its_own() {
+    let mut h = noted(egui::vec2(1000.0, 1100.0));
+    begin(&mut h);
+    press(&mut h, "More");
+    let of = |h: &H, name| h.query_by_role_and_label(Role::Button, name).is_some();
+    assert!(of(&h, "SWCLK") && !of(&h, "SWDIO"));
+    for keys in [&[Key::ArrowDown, Key::Enter][..], &[Key::Enter]] {
+        let now = ["SWCLK", "SWDIO"].into_iter().find(|name| of(&h, name));
+        let button = h.get_by_role_and_label(Role::Button, now.unwrap());
+        button.click();
+        h.run_steps(3);
+        for &k in keys {
+            key(&mut h, k);
+        }
+        assert!(of(&h, "SWDIO") && !of(&h, "SWCLK"), "{keys:?}");
+    }
+}
+
 /// Enter has it added, in a field of several lines with Ctrl. One with nothing in it isn't: that,
 /// or what the host says is wrong, stands on the card until the reader writes on, in the first field.
 #[test]

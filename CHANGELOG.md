@@ -227,7 +227,9 @@ and yours at its top. Give a decoder a name of its own there too, such as Debug 
 at any time after.
 
 Work out a current, a power or a difference with the result drawn as you type, over the whole capture and
-with its smallest and largest value, before you add it.
+with its smallest and largest value, before you add it. You can add one to a recording you've already
+saved, too, and take it out again. The view and your notes stay as they were, and Save writes the
+recording with the new channel in it.
 
 A second capture comes in under a line with its name. Drag the line to line it up, type the time in it,
 fold its rows away, or take it out there. Shape again keeps each capture's alignment, where all but the
@@ -255,9 +257,12 @@ annotations.
 On the Open page, a short note's card shows what its wires, the analog channels and the decoders did at
 the same moment, as an item's does.
 
+In the web viewer, a note's card lists the figures the note states in its `values`, by name.
+
 In the web viewer, say which errors you expect, such as the NAKs of a bus scan, with the crossed-out
 cross at their group's end or with a right click on one. They don't count as errors then, so the ones
-that matter stand out. That lasts until you reload the page.
+that matter stand out. Save keeps them in the recording, and every page that shows it counts them apart
+as it opens.
 
 For pages that style the parts, `foot`, `foot-button`, `shelf`, `list`, `list-kinds`, `list-rows`,
 `details`, `kept`, `context-menu`, `add-row`, `rows-below` and `channel-dialog` are new, and
@@ -322,12 +327,24 @@ comes. `--level-of BUSY` has them in two rows, those that begin with BUSY low an
 `tickwave render --lengths LOG` draws a row under a channel with a dot for each of its pulses: where it
 starts, and how long it lasts. In a long capture of a busy line, a single bad pulse stands out in
 orange, with how long it is beside it. `tickwave look` suggests that picture where a channel's pulses
-stand out.
+stand out. In the native viewer, right-click a channel to give it such a row. Point at a dot to read how
+long its pulse is, and click it to put A and B on the pulse's two ends. For Rust hosts, `Graph::lengths`
+draws the rows that a `Lengths` holds.
 
 `tickwave annotations add` lets a program, such as a coding agent, put a note in a recording's sidecar,
 where you see it in the viewer. `change` and `remove` do the same for a note it wrote. An agent's notes
 have a file of their own, and what you wrote stays as it was.
 `tickwave bundle` leaves an agent's notes out unless you give `--agent-notes`.
+
+On the Open page, the bin on an agent's note takes it out of the next recording you save. Save's menu
+and Send have a tick for agents' notes: without it, the file is written without them, and they stay on
+the page. Send says how many notes go along.
+
+Save's menu and Send on the Open page have a tick for what was decoded too. With it, the file has the
+decode record that `tickwave decode --record` writes, and opens with its decoding done. The page says how
+much that adds before you save. A recording that has a decode record keeps it as the page saves it, and
+gets a new one where you changed the decoders. It lost it before. For pages that embed a view,
+`RecordingInfo`'s `decodeRecorded` is how many bytes that record is, where it was `true`.
 
 `tickwave skill --install` puts three skills where a coding agent looks for them: one on putting a
 recording on a web page, one on getting a recording from a Saleae analyser, and a short one that has it
@@ -461,13 +478,16 @@ scissors there trim every channel to A to B, and put it back when pressed again,
 is gone from the list of channels. Move and Select are gone from the toolbar. While you trim one channel,
 the end you drag says what it keeps.
 
+In a persistence view too, a drag sets cursors A and B at its two ends. It selected a span of its own beside
+them.
+
 Measure there, or M, lists what every channel does from A to B over the foot, so the rows keep their width.
 It has the figures of the Measure tab, which is gone, and those of the web viewer's list: how many rises a
 digital channel has, and a trace of each channel at the end of its row. Press the least, the greatest, the
 shortest or the longest to see where it is, and press it again to go back. Press "rises" to count from fall to
 fall. Copy and Save take the table with its units in the heads. With one cursor, the list has every channel's
 value there and the pulse it's in. The cursors' times and the time between them have gone from the row at the
-bottom, as the flags have them, and Clear and Copy show there only over a persistence view.
+bottom, as the flags have them, and so have Clear and Copy.
 
 A decoder's row there shows its errors, whose own rows are shut away at first. The transfer that nobody
 answered is marked in red and says "No answer from 0x48".
@@ -491,7 +511,7 @@ In the native viewer, press an analog channel's name in the list from A to B to 
 falls: how often, and the shortest, median and longest time. They're taken from 10 % to 90 % of its range there,
 or between two levels you type, such as "20 %" or "0.8 V", and counted as `tickwave measure --between` counts
 them. Press a time to see the slope it's of. Nothing is read for them until you ask, and Copy and Save take them
-too.
+too. The Open page's list has them too, over at most 4,000,000 samples from A to B.
 
 For Rust hosts, the present crate's `levels` reads such a level and says which value it is on a channel, and
 `Lengths::first_of` in the look crate says where a time was first measured.
@@ -503,7 +523,8 @@ puts what your reader can do beside the flags, and `Shown::tool` says what was p
 `Graph::cursor_clicks(false)` a click places no cursor, so a stretch that somebody typed isn't lost to a
 stray one, and with `Graph::drag_sets_cursors(true)` any drag on the plot sets both, as `select_mode` had it
 select. `Shown::last_trim` is a `ShapeChange`, which has a `TrimmedAll`. `Shelf::marked` takes the cursors'
-stretch alone, and `controls::either` is gone.
+stretch alone, and `controls::either` is gone. So is `Folded::selection`, as `Folded::cursors` has both ends
+of a drag in a persistence view.
 
 For Rust hosts, `Graph::overview` draws that strip, `Shown::goes` says when the reader asks to go back or
 forward, and `typed_tick` reads a time as a flag does. `Track::wrong` and `Track::errors` mark errors
@@ -515,6 +536,17 @@ and it shuts. Each row has a small trace of what a channel did there, with its v
 channel's own row has. Chips narrow the list by kind, or errors by what they say, and "this window" keeps
 it to what's on screen. What you select shows beside the list. What a UART or a memory read says is there
 as lines, or as one text.
+
+The native viewer sets up persistence views, where you had to write one in a sidecar. Press persistence
+at the foot, and every rise of the clock lies over the others. A sentence on the plot says what's laid over
+the others, and its dropdowns take another edge, another channel, or a kind of decoded item or note. Or
+right-click an edge, an item or a note, and choose Lay every … over the others. The view has rows of its
+own, the strip's window says which part of the recording it looks at, and Save puts it in with your notes.
+Persistence has gone from the end of the toolbar.
+
+For hosts of the egui renderer, `Lays` holds the persistence views that a reader sets up. `Graph::lays`
+draws the one that shows, `Shelf::lays` puts their entry at the foot, and `Lays::entry` offers one in a
+menu of yours.
 
 What you select in the native viewer opens as a card too. Its parts are laid out in order, joined to their
 place on the plot. Under them is what the wires, the analog channels and the other decoders did at the same
@@ -598,6 +630,10 @@ button beside "Edit annotations" used to give the sidecar alone, and the native 
 beside the recording. The sidecar on its own is in the menu beside Save, or in the native viewer's File menu. There, notes
 you opened from a sidecar's file still go back to that file.
 
+On the Open page, Save also keeps the stretch on screen, the order of the rows and which channels are
+hidden, and the recording opens that way for whoever you send it to. Save how it opens, under the
+recording's name, saves only those. The page doesn't ask about them when you leave.
+
 On the Open page, the wheel over the plot zooms without a click first, and over a channel's value
 scale it zooms the values. Over a digital channel's name it scrolls the page. For page authors,
 `wheel="zoom"` on a view does the same. Without it, a view in an article leaves the wheel to the
@@ -617,7 +653,7 @@ from these, under the list of a capture's channels, and in `tickwave convert` it
 and `--difference`, and the same form, multiply a voltage by a current and take one channel from
 another. A recording with a sensor's reading states format 1.1: tickwave 0.3 opens it and shows its
 other channels, but not that one. For Rust hosts, `import::derive` has the rules, `import`'s `Settings`
-takes `derived`, `header::Derived` has `scale` and `multiply_scaled`, `Reader::version` gives a file's
+takes `derived`, `merge::worked` adds such channels to a finished recording, `header::Derived` has `scale` and `multiply_scaled`, `Reader::version` gives a file's
 version, `Op` has `Scale`, and `Product` has variants for a scaled channel.
 
 A product, such as power from a voltage and a current, reads to as many digits as they carry: 3.301 mW
@@ -659,6 +695,12 @@ may take, how large text and controls are, and whether a recording opens as you 
 always fit the window, and day or night, are there too, and have gone from the View menu. The size you give
 text with Ctrl++ and Ctrl+− stays from one start to the next.
 
+The Open page has settings too: press Ctrl+, or choose Settings… under the recording's name. The wheel
+zooms or scrolls the rows, decoded values are in hex, decimal or binary, and analog rows have their
+whole scale or always fit the window. You choose how much memory decoded items may take, up to 2.4 GB,
+and see which part of a long list stays decoded. Your browser keeps what you choose for the next
+recording.
+
 For hosts of the egui renderer, `Decode::write_values` has values written in hex, decimal or binary where
 their decoder doesn't say how. `Decode::list_at_most` changes how much of a long list stays decoded, and
 `Decode::list_keeps` says how much that is. `Graph::wheel` takes a `Wheel` in place of
@@ -689,8 +731,10 @@ On a page, a click or a drag on the plot puts away the line of keys it shows whe
 On a dark page, what's behind the decoder dialog and the export form is dimmed, where it was brightened. The
 field over the list of decoders to add says what it finds.
 
-On paper, a view or an inset has the colours the browser prints the page in, and fits the paper's
-width. From a dark page the traces printed white on white, and the right of a wide plot was cut off.
+On paper, an open view is its plot on white, laid out for the paper's width, from a dark page too. The Open
+page prints the recording's name and the stretch over it, and nothing else of the page. An inset has the
+colours the browser prints the page in. From a dark page the traces printed white on white, and the right
+of a wide plot was cut off.
 
 Where the window is narrow, the native viewer puts the buttons at the bottom on a line of their own,
 where its edge cut the last one off.

@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
-use escapement_tickwave_look::{Dots, Lasts, Scale};
+use escapement_tickwave_look::{Dots, Lasts, Room, Scale, Sizes};
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::readouts::format_brief;
 
@@ -40,53 +40,6 @@ pub(crate) struct Row {
     lasts: Lasts,
     /// None where no pulse begins in the window.
     scale: Option<Scale>,
-}
-
-/// A place in CSS px, by its left and its right, its top and its foot.
-type Place = [f64; 4];
-
-fn meet(a: &Place, b: &Place) -> bool {
-    a[0] < b[1] && b[0] < a[1] && a[2] < b[3] && b[2] < a[3]
-}
-
-/// Finds room for what is said beside the pulses unlike the rest.
-struct Room<'a> {
-    dots: &'a Dots,
-    /// Where the first cell begins, and where the plot ends.
-    from: (f64, f64),
-    right: f64,
-    /// The dots of those pulses, and the words that have a place.
-    taken: Vec<Place>,
-}
-
-impl Room<'_> {
-    /// The place of words `wide` beside the dot at (`x`, `y`): at its right, else at its left, or None
-    /// where they would lie over a dot or other words.
-    fn beside(&mut self, (x, y): (f64, f64), wide: f64) -> Option<Place> {
-        let half = AXIS_PX / 2.0;
-        let sides = [x + ODD + GAP, x - ODD - GAP - wide];
-        let mut places = sides.map(|x| [x, x + wide, y - half, y + half]).into_iter();
-        let place = places.find(|p| {
-            let inside = p[0] >= self.from.0 && p[1] <= self.right;
-            inside && !self.taken.iter().any(|t| meet(p, t)) && !self.covers(p)
-        })?;
-        self.taken.push(place);
-        Some(place)
-    }
-
-    fn covers(&self, place: &Place) -> bool {
-        let cells = |ends: [f64; 2], from: f64, most: usize| {
-            let [a, b] = ends.map(|end| ((end - from) / DOT).max(0.0));
-            a.floor() as usize..(b.ceil() as usize).min(most)
-        };
-        let [left, right, top, foot] = *place;
-        let across = cells([left, right], self.from.0, self.dots.across);
-        let mut lines = cells([top, foot], self.from.1, DOWN);
-        lines.any(|line| {
-            let line = &self.dots.cells[line * self.dots.across..][..self.dots.across];
-            line[across.clone()].iter().any(|cell| *cell != 0)
-        })
-    }
 }
 
 impl Row {
@@ -171,27 +124,28 @@ impl Row {
         });
         let (timebase, m) = (rec.timebase(), rec.mapping(self.channel)?.m());
         let places = dots.odd.iter().map(|p| {
-            let y = top + INSET + DOT / 2.0 + self.lasts.down(p, scale) * SPAN;
-            (v.x(p.from.axis as f64), y)
+            let y = DOT / 2.0 + self.lasts.down(p, scale) * SPAN;
+            (v.x(p.from.axis as f64) - l.left, y)
         });
         let places: Vec<(f64, f64)> = places.collect();
-        let dot = |(x, y): &(f64, f64)| [x - ODD, x + ODD, y - ODD, y + ODD];
-        let mut room = Room {
-            dots,
-            from: (l.left, top + INSET),
-            right: l.right,
-            taken: places.iter().map(dot).collect(),
+        let sizes = Sizes {
+            cell: DOT,
+            dot: ODD,
+            gap: GAP,
+            words: AXIS_PX,
+            across: l.right - l.left,
         };
+        let mut room = Room::new(dots, sizes, &places);
         for (p, at) in dots.odd.iter().zip(places) {
             let words = format_brief(p.to.axis - p.from.axis, timebase, m);
             let wide = f64::from(text.width(Face::Figures, AXIS_PX as f32, &words));
-            let Some(place) = room.beside(at, wide) else {
+            let Some(left) = room.beside(at, wide) else {
                 continue;
             };
             text.draw(Face::Figures, &words);
             out.push(Item::Text {
-                x: place[0] * s,
-                y: (at.1 + 4.0) * s,
+                x: (l.left + left) * s,
+                y: (top + INSET + at.1 + 4.0) * s,
                 face: Face::Figures,
                 size: AXIS_PX * s,
                 paint: Paint::Role("ink"),
@@ -244,41 +198,5 @@ fn strips(
             alpha,
             paint,
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Words go at the right of their dot, or at its left where another dot, other words or the plot's
-    /// end is in the way, or nowhere.
-    #[test]
-    fn what_is_said_of_a_pulse_lies_over_nothing() {
-        let across = 100;
-        let mut dots = Dots {
-            across,
-            cells: vec![0; across * DOWN],
-            odd: Vec::new(),
-        };
-        let line = |y: f64| (y / DOT) as usize * across;
-        dots.cells[line(40.0) + 60] = Dots::LOW;
-        let mut room = Room {
-            dots: &dots,
-            from: (0.0, 0.0),
-            right: 200.0,
-            taken: Vec::new(),
-        };
-        let mut left = |at: (f64, f64)| room.beside(at, 30.0).map(|place| place[0]);
-        assert_eq!(
-            left((100.0, 40.0)),
-            Some(100.0 - 7.5 - 30.0),
-            "the dot at 120"
-        );
-        assert_eq!(left((100.0, 60.0)), Some(107.5));
-        assert_eq!(left((140.0, 60.0)), Some(147.5));
-        assert_eq!(left((120.0, 62.0)), None, "words at both sides");
-        assert_eq!(left((180.0, 20.0)), Some(180.0 - 37.5), "the plot's end");
-        assert_eq!(left((20.0, 20.0)), Some(27.5));
     }
 }

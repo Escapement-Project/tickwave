@@ -10,6 +10,12 @@ pub(crate) enum Row {
     Trace(usize),
     Lane(usize),
     Held(usize),
+    /// How long each pulse of a lane lasts, under it (`Graph::lengths`).
+    #[cfg_attr(
+        not(feature = "decode"),
+        expect(dead_code, reason = "`Graph::lengths` makes it")
+    )]
+    Under(usize),
 }
 
 /// The heights a reader can give a row, in points, as the web view's `ROW_LIMITS`: a digital or
@@ -20,6 +26,9 @@ pub(crate) const TRACE_LIMITS: RangeInclusive<f32> = 40.0..=600.0;
 pub(crate) const ROW_STEP: [f32; 2] = [4.0, 16.0];
 /// A lane's height until the reader sets one.
 pub(crate) const LANE_HEIGHT: f32 = 24.0;
+/// A row of pulse lengths' height until the reader sets one, and what it gives way to.
+const LENGTHS_HEIGHT: f32 = 76.0;
+const LEAST_LENGTHS: f32 = 48.0;
 /// The tallest `grow` makes a lane, as the web view's `GROWS_TO`.
 pub(crate) const GROWN_LANE: f32 = 84.0;
 
@@ -99,6 +108,15 @@ impl Sized {
             least: height,
             low: height,
             held: true,
+        }
+    }
+
+    /// A row of pulse lengths, which grows no taller by itself.
+    pub(crate) fn lengths(set: Option<f32>) -> Self {
+        let row = Self::new(false, set.or(Some(LENGTHS_HEIGHT)), 0.0);
+        Self {
+            base: LEAST_LENGTHS.min(row.floor()),
+            ..row
         }
     }
 

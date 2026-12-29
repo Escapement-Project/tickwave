@@ -493,8 +493,10 @@ one, name the file `.png`. [Rendering a figure](../site/docs/render.md) has the 
 - **Without scripts.** A phrase is still there to read. A view is an empty box, unless you [write its
   title and facts into the page](#the-title-and-the-facts), and an inset is nothing at all. You can
   put a link to the recording in a `<noscript>` beside it.
-- **On paper.** An inset and an open view print as they stand, scaled to the paper. A closed view
-  prints its title and facts.
+- **On paper.** An open view prints its title and facts, and its plot on white, laid out for the width
+  of the paper. A closed one prints its title and facts alone. An inset prints as it stands, scaled to the
+  paper. If your page has a dark face of its own, give its light colours to `[data-face="day"]`, and a view
+  prints in those.
 - **Later on.** A page keeps the version whose address it names, so it goes on working as you left it.
   Before you move it to a newer one, read "What to change when you update" in the
   [changelog](../CHANGELOG.md).
@@ -1032,7 +1034,7 @@ in these tables:
 | `groups` | channels that belong together, such as the recordings of a merge: `[{name, channels}]`, the channels by name. Each group's rows sit under a head row with its name. While the view shapes, a channel's grip moves its row only among its own group's rows |
 | `aligns` | each group's alignment, by its name: the ticks all its channels are moved by, later when positive, on top of each channel's own offset. Setting it moves the groups it names |
 | `names` | the name each channel shows under, by its recorded name: `{recorded: shown}`, as the Open page sets it while a reader types a new name. The names column, the summary's facts, what's measured from A to B, the controls' accessible names and the decoder dialog's channel choices give it. Everything else keeps the recorded name: the recording, `shape`, `groups`, `channels`, the sidecar's annotations and the events, but for `tickwave-summary`, which gives the facts as shown, and `tickwave-persistences`, whose labels name channels as shown. A name left empty, or the recorded one, shows the recorded name. Setting `shape` leaves it |
-| `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads; with no `annotations`, the includes are the recording's bundled files. The view redraws the annotations and keeps its place and its cursors. Its `[[decode]]` tables bind the decode again where they differ from those it decodes; a page can write each `tickwave-recipe` back into the text as it fires, and a change's tables bind nothing, even where the text comes after the reader's next change. With `shaping`, the annotation lane then shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
+| `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads; with no `annotations`, the includes are the recording's bundled files. The view redraws the annotations and keeps its place and its cursors. Its `[[decode]]` tables bind the decode again where they differ from those it decodes; a page can write each `tickwave-recipe` back into the text as it fires, and a change's tables bind nothing, even where the text comes after the reader's next change. Other errors expected in its `[view]` table (`expected`, `expected_kinds`) are taken without binding again. With `shaping`, the annotation lane then shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
 | `summary` | the recording's own `title` and `facts`, the facts as one line, and `matches`: whether the text the page wrote matches them. Null until the view has read what they need. The title is whole here, where the view shows its first 1,000 characters |
 | `selectedItem` | the item selected on a track, `{citation, analysis, kind, start, end, label}`: its citation, its analysis's id, its kind, its start and end in ticks and its fullest label. The property is null when nothing is selected. An open item has an `end` key with value null. It stays null if a gap or the recording's end cuts the item short. Check for null before using `end` as a tick. JavaScript treats null as zero in arithmetic. Setting it to a citation, or to another view's `selectedItem`, selects that item and moves the plot to it, as a row of a list does, first to a window narrow enough for the decode to hold it at the view's width where the view is zoomed out; until the decode has found it, it reads as it did. A citation the decode can't find there leaves it null, and the shelf says why. Set before the decode binds, it applies once it has. Null clears the selection |
 | `recipe` | the view's `[[decode]]` tables as TOML, with the reader's changes, or null where the view decodes nothing. Setting it takes what the tables given say: each analysis's settings, analyses added, and analyses left out or given another decoder, version or inputs under the same id; the tracks are laid out for them, and the selection stays unless its analysis is left out. It is read again once the change has decoded its analysis over a window that holds it: where the change leaves no such item, it goes, and the shelf says why. Every table is checked before any of it is taken, so tables with any the decoders refuse, such as a decoder this tickwave hasn't, a channel the recording hasn't, a setting out of its range, or an id a generator of the sidecar has as its name, leave the decode as it was: the view's notice says why, as a `tickwave-error`. Setting it fires no `tickwave-recipe`. Set before the decode binds, it applies once it has |
@@ -1530,6 +1532,17 @@ digits, is on hover. Then come the least, the greatest and the mean between the 
 many samples there are on the mean's hover, and for a channel in A its charge, or in W its energy.
 Where the recording gives the channel no unit, "no unit" stands under its name.
 
+The name of an analog channel is a button: under it open how long its rises and falls take between
+two levels, 10 % and 90 % of its range from A to B until the reader types others, in percent or in
+the channel's unit. Enter sets a level, Escape puts the old one back, and one that can't be read says
+so beside its field. There are the rises and the falls, a row each: how many, and the shortest, the
+median and the longest, timed and counted as `tickwave measure --between` does. Over them is how many
+turned back before the other level, and how many aren't timed, being under way at A or B or with lost
+samples in them: which of the two, and how many of each, is on hover. A press on a time goes to that
+slope. Nothing is read for them until the name is pressed, and then every sample from A to B, at most
+4,000,000 over all the rows open. A channel worked out from others has no samples of its own, so its
+name is no button.
+
 A digital channel has its edges from A to B, its rises, the shortest, median and longest of its
 periods, and the running clock, with how many periods that's of on hover. A period that ends on the
 later cursor counts. A press on "rises" counts the falls and the periods from fall to fall, and
@@ -1546,9 +1559,10 @@ With one cursor, the list is what each channel reads at it: an analog channel's 
 a digital channel is in, with the figures the pointer gives.
 
 Copy takes the list as text, its columns tab-separated: first the cursors' times, how long A to B is
-and its rate, then a table of the analog channels of each unit and one of the digital ones. The
-units are in the heads, so a cell holds a number alone, and what's said in words is in the last
-column. Download saves the same as `a-to-b.tsv`, or `at-a.tsv` at one cursor.
+and its rate, then a table of the analog channels of each unit, with one of their rises and falls where
+those are open, and one of the digital ones. The units are in the heads, so a cell holds a number
+alone, and what's said in words is in the last column. Download saves the same as `a-to-b.tsv`, or
+`at-a.tsv` at one cursor.
 
 The running clock is the mean of the periods inside Tukey's fences, as the sidecar's measures
 define it, so it keeps a clock's jitter and quantisation, and drops pauses. The figures come from a
@@ -1720,8 +1734,10 @@ then moves behind the others at once, before the errors are counted again, and i
 errors anywhere: the list leaves them out, the plot and the strip don't mark them, N and P pass them
 by, and the foot counts only the rest, with how many are expected on hover. "Expect these" in the
 menu of an error does the same. A group is one kind of a decoder's items, or all errors with the
-same words, so it takes in those still to be decoded. The view keeps the groups for as long as the
-page is open, and writes them neither to the recording nor to its sidecar.
+same words, so it takes in those still to be decoded.
+
+A view opens with those that its sidecar's `[view]` table lists as `expected`. What a reader changes
+of them, the view keeps for as long as the page is open, and the Open page writes into the sidecar.
 
 **A decoder's list** starts with the items of the row that stands for it. A dropdown takes one of
 its other kinds, or all of them, and Set up opens its dialog. A decoder that reads text lists its

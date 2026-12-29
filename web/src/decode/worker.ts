@@ -35,6 +35,7 @@ import {
   type SessionLane,
   type PersistState,
   type ItemAt,
+  type Keeps,
   type ListPage,
   type Listed,
   type MomentAnswer,
@@ -652,7 +653,7 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
   const o = await over(r, m, signal, async (store, shared) => {
     late.length = 0;
     const make = () =>
-      DecodeSession.bind(store.file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? []), loadedDecoders(), JSON.stringify(m.expected ?? []));
+      DecodeSession.bind(store.file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? []), loadedDecoders(), JSON.stringify(m.expected ?? []), m.values ?? "hex", m.listAtMost);
     const session = await called(r, store, make, signal);
     try {
       // The aliases' derives start at the first step: their plan comes first, a round for each
@@ -950,9 +951,10 @@ function until(o: Open, test: () => boolean, signal: AbortSignal): Promise<void>
 async function untilFed(o: Open, test: () => boolean, signal: AbortSignal): Promise<void> {
   for (;;) {
     await until(o, test, signal);
-    if (test() || !o.session.searchWaits()) return;
+    // What it waited for may have come since it rested, and be read by now.
+    if (test() || !(o.stepping || o.session.searchWaits())) return;
     // None is fetched while a window is.
-    await (o.feeding?.done ?? new Promise((r) => setTimeout(r, WAITING)));
+    if (!o.stepping) await (o.feeding?.done ?? new Promise((r) => setTimeout(r, WAITING)));
     if (signal.aborted) throw aborted();
   }
 }
@@ -1278,14 +1280,33 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const o = await opened(m.key);
       return JSON.parse(o.session.found(m.errors, JSON.stringify(m.narrowed), m.rows[0], m.rows[1], JSON.stringify(m.item))) as FoundPage | null;
     }
-    case "expect": {
+    case "expect":
+    case "expectOnly": {
       const o = await opened(m.key);
-      o.session.expect(JSON.stringify(m.of), m.expects);
+      if (m.op === "expect") o.session.expect(JSON.stringify(m.of), m.expects);
+      else o.session.expectOnly(JSON.stringify(m.all));
       // The window's items wear the mark of an error no more, or again.
       o.refresh = true;
       push(o, false, true);
       step(o);
       return JSON.parse(o.session.expected()) as Expected;
+    }
+    case "values": {
+      const o = await opened(m.key);
+      o.session.setValues(m.values);
+      o.refresh = true;
+      push(o, false, true);
+      step(o);
+      return null;
+    }
+    case "listAtMost": {
+      const o = await opened(m.key);
+      o.session.setListAtMost(m.items);
+      return null;
+    }
+    case "keeps": {
+      const o = await opened(m.key);
+      return JSON.parse(o.session.listKeeps(m.analysis ?? undefined, m.window[0], m.window[1], m.columns)) as Keeps | null;
     }
     case "spans": {
       const o = await opened(m.key);

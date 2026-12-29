@@ -7,15 +7,17 @@
 // tables the same way. The page's Save control saves the file: back where `tickwave open` serves
 // it, or as a download.
 
-import { bundledSidecar, readSidecar, type Annotation, type RecordingInfo, type TickwaveView } from "tickwave";
-import type { Analysis } from "../web/src/annotations.ts";
-import type { Edit, Fields, FromWorker, HandAnnotation, ToWorker } from "../web/src/convert/protocol.ts";
+import { bundledSidecar, readSidecar, type Annotation, type RecordingInfo, type Sidecar as Read, type TickwaveView } from "tickwave";
+import { isAgents, type Analysis } from "../web/src/annotations.ts";
+import type { Edit, Fields, FromWorker, HandAnnotation, ToWorker, ViewTable } from "../web/src/convert/protocol.ts";
+import type { Expected } from "../web/src/decode/protocol.ts";
+import { expectedAs } from "../web/src/expected.ts";
 import { fileNameOf } from "../web/src/names.ts";
 import { formatInterval } from "../web/src/readouts.ts";
 import { readingStep } from "../web/src/source.ts";
 import { CHANGING } from "../web/src/elements/changing.ts";
 import { WRITING, type WrittenNote } from "../web/src/elements/writing.ts";
-import type { Note } from "./carry.ts";
+import type { Note, Opening } from "./carry.ts";
 import { timeText } from "./editor-fields.ts";
 
 /** Where a recording's sidecar comes from, and where it goes. */
@@ -35,6 +37,9 @@ export interface Sidecar {
   moved?: (channels: readonly string[]) => number;
   /** The notes go into the recording Save writes, not into a file of their own. */
   held?: boolean;
+  /** Save writes the recording with every file of the sidecar in it, not the hand-written one alone:
+   * what an agent wrote can go from its own. */
+  whole?: boolean;
   /** `file` was written here and is saved nowhere: the editor reads it at once. */
   written?: boolean;
 }
@@ -49,6 +54,12 @@ export interface EditorTells {
   refused(lead: string, items?: readonly string[]): void;
 }
 
+/** How a recording is to open in place of how its sidecar has it, and what Save says of that. */
+export interface Opens {
+  readonly view: Opening;
+  readonly said: string;
+}
+
 export interface Editor {
   /** Whether there are changes not yet saved or downloaded, a note being written among them; with
    * `held`, whether there are notes. */
@@ -56,13 +67,21 @@ export interface Editor {
   /** Whether the file holds something that isn't saved: what `save` would write. */
   readonly differs: boolean;
   /** What it holds that the file as it came doesn't, by what a reader calls that; null for nothing. */
-  readonly added: "notes" | "decoders" | null;
+  readonly added: "notes" | "decoders" | "expected errors" | null;
+  /** Whether it is another file than came: `added`, or saved to have the recording open otherwise. */
+  readonly altered: boolean;
   /** The hand-written file as edited; null until the editor has read it. */
   readonly text: string | null;
   /** The hand-written file's notes, each with its ticks as the file holds them. */
   notes(): Note[];
   /** The file's `[[decode]]` tables, which take the view's decoders as the reader changes them. */
   tables(): readonly Analysis[];
+  /** The errors the file says are expected, as its `[view]` table has them. */
+  readonly expected: Pick<ViewTable, "expected" | "expected_kinds">;
+  /** Whether it holds anything: a note, a decoder or an error expected. */
+  readonly holds: boolean;
+  /** The agents' notes, by id: those that the reader took out, and those that are left. */
+  readonly agents: { readonly gone: readonly string[]; readonly left: readonly string[] };
   /** Puts `tables` in place of the file's decoders, which the view then runs. */
   decode(tables: readonly Analysis[]): Promise<void>;
   /** The file's notes, and its notes and `[[decode]]` tables as last saved, none of either where it
@@ -72,15 +91,17 @@ export interface Editor {
   shaped(): void;
   /** The file's name. */
   readonly name: string;
-  /** The page saved `text`, the file as `read` gave it, in the recording it names `recording`. */
-  bundled(text: string, recording: string): void;
+  /** The page saved `text`, the file as `read` gave it, as `written` in the recording it names
+   * `recording`, which with `opens` then opens so. */
+  bundled(text: string, written: string, recording: string, opens: Opens | null): void;
   /** Resolves once every change the reader has made, of the notes or of the view's decoders, is in
    * the file or refused. The first waits for the file to be read, and for the worker that edits it. */
   settled(): Promise<void>;
-  /** Saves the hand-written file: back where `tickwave open` serves it, else as a download. */
-  save(): Promise<void>;
-  /** Downloads the hand-written file alone. */
-  download(): Promise<void>;
+  /** Saves the hand-written file: back where `tickwave open` serves it, else as a download. With
+   * `opens`, the recording opens so from then on. */
+  save(opens: Opens | null): Promise<void>;
+  /** Downloads the hand-written file alone, with `opens` as `save` has it. */
+  download(opens: Opens | null): Promise<void>;
   /** Puts the file back as it was last saved. */
   discard(): Promise<void>;
   /** The hand-written file's text once `settled`, reading it first where the editor hasn't; null
@@ -92,20 +113,26 @@ export interface Editor {
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
+/** A hand-written file's text, its notes and its `[view]` table. */
+type Edited = Omit<Extract<FromWorker, { op: "edited" }>, "op">;
+
+/** `view` whole, the errors it says are expected in an order of their own. */
+const wholeView = (view: ViewTable) => ({ channels: view.channels ?? [], start: view.start, end: view.end, expected: [...(view.expected ?? [])].sort(), expected_kinds: [...(view.expected_kinds ?? [])].sort() });
+
 /** The worker that edits: the converter's, kept for edits only. One request at a time. */
 class EditWorker {
   #worker: Worker | null = null;
   #queue: Promise<unknown> = Promise.resolve();
 
-  run(text: string, edit: Edit | null): Promise<{ text: string; hand: HandAnnotation[] }> {
+  run(text: string, edit: Edit | null): Promise<Edited> {
     const next = this.#queue.then(
       () =>
-        new Promise<{ text: string; hand: HandAnnotation[] }>((resolve, reject) => {
+        new Promise<Edited>((resolve, reject) => {
           this.#worker ??= new Worker(new URL("./tickwave-convert-worker.js", import.meta.url), { type: "module", name: "tickwave editor" });
           const w = this.#worker;
           w.onmessage = (e: MessageEvent<FromWorker>) => {
             const m = e.data;
-            if (m.op === "edited") resolve({ text: m.text, hand: m.hand });
+            if (m.op === "edited") resolve(m);
             else if (m.op === "failed") reject(new Error(m.message));
           };
           w.onerror = (e) => {
@@ -163,19 +190,28 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** The hand-written file as edited, and as last saved, downloaded or read. */
   let text: string | null = null;
   let saved: string | null = null;
-  /** What `saved` holds. */
-  const nothing = { notes: [] as readonly HandAnnotation[], tables: [] as readonly Analysis[] };
+  /** What a file holds that this edits: its notes, its decoders, and how the recording opens with
+   * which errors expected; and the agents' notes that are out of the files beside it. */
+  const nothing = { notes: [] as readonly HandAnnotation[], tables: [] as readonly Analysis[], opens: wholeView({}), gone: [] as readonly string[] };
   let savedHolds = nothing;
-  /** The file as it came, and its notes. */
-  let came: { text: string | null; notes: readonly HandAnnotation[] } = { text: null, notes: [] };
+  /** The file as it came, and what it held. */
+  let came = { text: null as string | null, ...nothing };
   /** What the text `read` last gave holds, which the reader can have changed by the time it's saved. */
   let readHolds = nothing;
-  const holds = () => ({ notes: hand, tables: decodeTables });
+  const holds = () => ({ notes: hand, tables: decodeTables, opens, gone });
   let etag: string | null = null;
   let hand: HandAnnotation[] = [];
   let resolved: Annotation[] = [];
   /** The file's `[[decode]]` tables, as it was last read. */
   let decodeTables: readonly Analysis[] = [];
+  let { opens, gone } = nothing;
+  /** The notes that persistence views lie over, by id. */
+  let laidOver: readonly string[] = [];
+  /** The file in hand is `next`, which reads as `whole`. */
+  function has(next: Edited, whole: Read): void {
+    [text, hand, opens, resolved, decodeTables] = [next.text, next.hand, wholeView(next.view), whole.annotations, whole.analyses ?? []];
+    laidOver = whole.persistences.flatMap(({ span }) => (span?.by === "annotation" ? [span.id] : []));
+  }
   let starting: Promise<boolean> | null = null;
   /** The view's decoders as a reader changed them while the sidecar was read: written in before
    * the view is handed the file, so the view never sees the tables it no longer has. */
@@ -201,9 +237,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** Where the file's tables can't take the view's, as in a file whose `decode` is an inline
    * array, and why, in the edit's or the check's words: the change stays in the view. */
   const unwritten = (why: readonly string[]) => tell.refused(`The decoders' change can't go into the sidecar: ${why.join("; ")}`);
-  const blank = () => hand.length === 0 && decodeTables.length === 0;
+  const blank = () => hand.length === 0 && decodeTables.length === 0 && opens.expected.length + opens.expected_kinds.length === 0;
   // A new file that holds nothing is nothing to save.
-  const differs = () => text !== null && (sidecar.held ? !blank() : text !== saved && !(saved === null && blank()));
+  const differs = () => text !== null && (sidecar.held ? !blank() : gone !== savedHolds.gone || (text !== saved && !(saved === null && blank())));
   const unsaved = () => writing.unfinished || taking.size > 0 || differs();
   const warnOnLeave = (e: BeforeUnloadEvent) => {
     if (unsaved()) e.preventDefault();
@@ -239,14 +275,11 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       if (bundled) from = bundled.text;
       from ??= await begun();
       const read = await worker.run(from, null);
-      const whole = await readSidecar(sidecar.src, read.text, sidecar.annotations);
-      [resolved, decodeTables] = [whole.annotations, whole.analyses ?? []];
-      text = read.text;
+      has(read, await readSidecar(sidecar.src, read.text, sidecar.annotations));
       // A new file is a change until it is saved; one read from its place or the bundle is not.
       saved = (sidecar.annotations || sidecar.file || bundled) && !sidecar.written ? read.text : null;
-      hand = read.hand;
       savedHolds = saved === null ? nothing : holds();
-      came = { text: saved, notes: savedHolds.notes };
+      came = { text: saved, ...savedHolds };
     } catch (e) {
       unread = `The sidecar can't be edited here: ${message(e)}`;
       tell.refused(unread);
@@ -305,21 +338,21 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   }
 
   async function make(from: string, edit: Edit): Promise<Refused | null> {
-    let next: { text: string; hand: HandAnnotation[] };
-    let list: Annotation[];
-    let tables: readonly Analysis[];
+    let next: Edited;
+    let whole: Read;
     try {
       next = await worker.run(from, edit);
     } catch (e) {
       return { checked: false, why: [message(e)] };
     }
     try {
-      const whole = await readSidecar(sidecar.src, next.text, sidecar.annotations);
-      [list, tables] = [whole.annotations, whole.analyses ?? []];
+      whole = await readSidecar(sidecar.src, next.text, sidecar.annotations);
     } catch (e) {
       return { checked: true, why: message(e).split("\n").filter(Boolean) };
     }
-    [text, hand, resolved, decodeTables] = [next.text, next.hand, list, tables];
+    has(next, whole);
+    // Changed back, the file is what was saved, which an edit there and back needn't give.
+    if (saved !== null && JSON.stringify(holds()) === JSON.stringify(savedHolds)) text = saved;
     view.annotationsText = text;
     renderList();
     tell.changed();
@@ -329,7 +362,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** Each annotation, in sidecar order: the hand-written file's, then each generator's. */
   function renderList(): void {
     const handIds = hand.map((h) => h.id);
-    const items = resolved.map((a) => {
+    const items = resolved.filter((a) => !gone.includes(a.id)).map((a) => {
       const li = document.createElement("li");
       const index = a.source === null ? handIds.indexOf(a.id) : -1;
       const pick = Object.assign(document.createElement("button"), { type: "button", className: "pick" });
@@ -369,6 +402,37 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     list.replaceChildren(...items);
   }
 
+  /** Takes agent's note `id` out, once the changes before are made: null, else why it stays. */
+  async function takeOut(id: string): Promise<string[] | null> {
+    if (!(await read())) return [unread];
+    const out = edits.then(() => {
+      const mine = hand.find((h) => h.ref === id);
+      if (mine) return [`Your note ${mine.id} is about this one. Remove yours first.`];
+      if (laidOver.includes(id)) return ["A persistence view lies over it, in the sidecar."];
+      without([...gone, id]);
+      renderList();
+      tell.changed();
+      return null;
+    });
+    edits = out;
+    return out;
+  }
+
+  /** The agents' notes `ids` are out, and no others. */
+  function without(ids: readonly string[]): void {
+    gone = ids;
+    writing.without(ids);
+  }
+
+  /** The errors `all` into the file as those the reader expects, the rest of how it opens as it is:
+   * whether it took them, which the page says where it didn't. */
+  async function expecting(all: Expected): Promise<boolean> {
+    if (!(await read())) return false;
+    const refused = await attempt(() => ({ op: "view", start: opens.start, end: opens.end, ...expectedAs(all) }));
+    if (refused) tell.refused(`Which errors you expect can't go into the sidecar: ${refused.why.join("; ")}`);
+    return refused === null;
+  }
+
   /** The place of note `id` in the file, once the changes before are made. */
   const placeOf = (id: string) => hand.findIndex((h) => h.id === id);
 
@@ -402,46 +466,64 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
         const index = placeOf(was.id);
         return index < 0 ? null : { op: "change", index, ...changes(was, note) };
       }),
-    remove: (id) => change(() => (placeOf(id) < 0 ? null : { op: "remove", index: placeOf(id) })),
+    removes: (id) => sidecar.whole === true && isAgents(id.split("/")[0]),
+    // No id that a person gives has a "/".
+    remove: (id) => (id.includes("/") ? take(takeOut(id)) : change(() => (placeOf(id) < 0 ? null : { op: "remove", index: placeOf(id) }))),
+    expects: (all) => take(expecting(all)),
     added: (id) => placeOf(id) >= 0 && !savedHolds.notes.some((n) => n.id === id),
   });
 
   on(view, "tickwave-recipe" as keyof HTMLElementEventMap, ((e: CustomEvent<{ recipe: string | null }>) => {
     void take(takeRecipe(e.detail.recipe));
   }) as (e: Event) => void);
-  /** Downloads the file: null where there is none, else its text. */
-  async function download(): Promise<string | null> {
+  /** The file to write: as it is `from` now, and with the recording opening `so`, `body`. Null
+   * where there is none, or the file can't take that, which the page then says. */
+  async function writes(so: Opens | null): Promise<{ from: string; body: string; holds: typeof nothing } | null> {
     await read();
     await settled();
     if (text === null) return null;
-    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([text], { type: "application/toml" })), download: ownName });
+    const now = { from: text, holds: holds() };
+    try {
+      return { ...now, body: so ? (await worker.run(text, { op: "view", ...so.view })).text : text };
+    } catch (e) {
+      tell.refused(`${ownName} wasn't saved: ${message(e)}`);
+      return null;
+    }
+  }
+
+  /** `body` is saved, of the file as it was `from`: the file in hand from now on, but where the reader
+   * has changed that since. The recording opens `so` from then on. Says `whole` of it. */
+  function kept(from: string, body: string, held: typeof nothing, whole: string, so: Opens | null): void {
+    [saved, savedHolds] = [body, so ? { ...held, opens: wholeView({ ...held.opens, start: undefined, end: undefined, ...so.view }) } : held];
+    if (text === from && body !== from) {
+      view.annotationsText = text = body;
+      opens = savedHolds.opens;
+    }
+    tell.changed();
+    if (!differs()) tell.done("Saved", [whole, so?.said].filter(Boolean).join(". "));
+  }
+
+  async function download(so: Opens | null): Promise<void> {
+    const w = await writes(so);
+    if (!w) return;
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([w.body], { type: "application/toml" })), download: ownName });
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 0);
-    return text;
+    // Where it has a place beside the recording, a copy elsewhere leaves that as it was. What went
+    // from an agent's file isn't in this one.
+    if (!sidecar.save && !sidecar.held) kept(w.from, w.body, { ...w.holds, gone: savedHolds.gone }, `Downloaded ${ownName}`, so);
   }
 
-  async function downloaded(): Promise<void> {
-    const body = await download();
-    // Where it has a place beside the recording, a copy elsewhere leaves that as it was.
-    if (body === null || sidecar.save || sidecar.held) return;
-    [saved, savedHolds] = [body, holds()];
-    tell.changed();
-    if (!differs()) tell.done("Saved", `Downloaded ${ownName}`);
-  }
-
-  async function save(): Promise<void> {
-    if (!sidecar.save) return downloaded();
-    await read();
-    await settled();
-    if (text === null) return;
-    const body = text;
-    const held = holds();
+  async function save(so: Opens | null): Promise<void> {
+    if (!sidecar.save) return download(so);
+    const w = await writes(so);
+    if (!w) return;
     let r: Response;
     try {
       r = await fetch(sidecar.save, {
         method: "PUT",
         headers: { "Content-Type": "application/toml", ...(etag ? { "If-Match": etag } : { "If-None-Match": "*" }) },
-        body,
+        body: w.body,
       });
     } catch (e) {
       tell.refused(`${ownName} wasn't saved: the server gave no answer, so tickwave open may have stopped (${message(e)}).`);
@@ -449,9 +531,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     }
     if (r.ok) {
       etag = r.headers.get("ETag");
-      [saved, savedHolds] = [body, held];
-      tell.changed();
-      if (!differs()) tell.done("Saved", `Saved ${ownName}`);
+      kept(w.from, w.body, w.holds, `Saved ${ownName}`, so);
       if (!sidecar.annotations) {
         // The file is there now: the address names it, so the page opens with it again.
         sidecar.annotations = sidecar.save;
@@ -472,9 +552,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     await settled();
     if (text === null) return;
     const next = await worker.run(saved ?? (await begun()), null);
-    const whole = await readSidecar(sidecar.src, next.text, sidecar.annotations);
-    [text, hand, resolved, decodeTables] = [next.text, next.hand, whole.annotations, whole.analyses ?? []];
+    has(next, await readSidecar(sidecar.src, next.text, sidecar.annotations));
     view.annotationsText = text;
+    without(savedHolds.gone);
     renderList();
     tell.changed();
   }
@@ -490,8 +570,13 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       return differs();
     },
     get added() {
-      if (text === null || text === came.text || (came.text === null && blank())) return null;
-      return JSON.stringify(hand) === JSON.stringify(came.notes) ? "decoders" : "notes";
+      if (text === null) return null;
+      if (gone.length > 0 || JSON.stringify(hand) !== JSON.stringify(came.notes)) return "notes";
+      if (JSON.stringify(decodeTables) !== JSON.stringify(came.tables)) return "decoders";
+      return JSON.stringify([opens.expected, opens.expected_kinds]) === JSON.stringify([came.opens.expected, came.opens.expected_kinds]) ? null : "expected errors";
+    },
+    get altered() {
+      return text !== null && (gone.length > 0 || (text !== came.text && !(saved === null && blank())));
     },
     get text() {
       return text;
@@ -502,13 +587,11 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     get standing() {
       return text === null ? null : { notes: hand, saved: savedHolds };
     },
-    bundled(kept, recording) {
-      [saved, savedHolds] = [kept, readHolds];
-      tell.changed();
-      if (text === kept) tell.done("Saved", `Saved in ${recording}`);
+    bundled(from, written, recording, so) {
+      kept(from, written, readHolds, `Saved in ${recording}`, so);
     },
     save,
-    download: downloaded,
+    download,
     discard,
     settled,
     async read() {
@@ -527,6 +610,15 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     },
     tables() {
       return decodeTables;
+    },
+    get expected() {
+      return { expected: opens.expected, expected_kinds: opens.expected_kinds };
+    },
+    get holds() {
+      return !blank();
+    },
+    get agents() {
+      return { gone, left: resolved.flatMap((a) => (isAgents(a.source) && !gone.includes(a.id) ? [a.id] : [])) };
     },
     notes() {
       const own = new Map(resolved.filter((a) => a.source === null).map((a) => [a.id, a]));

@@ -22,6 +22,7 @@ const FROM_ITS_FILE: &str =
     "A stretch is saved from a recording's file: download this one, then open it";
 const NO_CHANNEL: &str = "Choose a channel to display first";
 const SAVING: &str = "It's being saved";
+const IN_A_VIEW: &str = "Go back to the timeline first";
 const BY_ADDRESS: &str =
     "A recording opened by its address can't be merged: download it, then open the file";
 pub(super) const WRITING: &str = "Add the note you're writing first, or drop it";
@@ -115,6 +116,7 @@ impl Capture {
             Offer::Add => self.saving().then_some(SAVING),
             // What Save writes has the notes there were as it began.
             Offer::NewNote if self.saving() => Some(SAVING),
+            Offer::NewNote if self.folding.shown().is_some() => Some(IN_A_VIEW),
             Offer::NewNote => notes.and_then(Document::occupied),
             Offer::Trim if matches!(self.source, Source::Url(_)) => Some(FROM_ITS_FILE),
             Offer::Trim if self.stretch().is_none() => Some(SET_A_AND_B),

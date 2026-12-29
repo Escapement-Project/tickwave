@@ -1,24 +1,35 @@
 // The keys a view answers, on a sheet over it.
 
 import { zoomKey } from "./base.ts";
+import type { Ways } from "./corner.ts";
 import { el } from "./dom.ts";
 import { icon } from "./icons.ts";
 
+/** What the keys are of: what the plain wheel does, and whether the page has settings. */
+export interface KeysOf {
+  readonly wheel: Ways["wheel"] | "pressed";
+  readonly settings: boolean;
+}
+
+/** What the wheel does by itself, where it only zooms with a key. */
+const PLAIN = { scroll: "scrolls the rows", pressed: "does once the plot is pressed" } as const;
+
 /** Each line's keys, apart by two spaces, and what they do. */
-const keys = (): readonly (readonly [string, string])[] => [
+const keys = ({ wheel, settings }: KeysOf): readonly (readonly [string, string])[] => [
   ["/", "Find anything"],
   ["N  P", "The next one, the one before"],
   ["Backspace", "Back to what was shown before, with Shift forward again"],
   ["Home", "The whole recording"],
   ["←  →", "Move along, further with Shift"],
   ["↑  ↓", "Zoom in and out"],
-  [`${zoomKey()} wheel`, "Zoom at the pointer; the wheel alone does once the plot is pressed"],
+  wheel === "zoom" ? ["Wheel", "Zoom at the pointer, with Shift move along"] : [`${zoomKey()} wheel`, `Zoom at the pointer; the wheel alone ${PLAIN[wheel]}`],
   ["Enter", "Put a cursor, with Shift the second"],
   [",  .", "A to the edge before, the edge after"],
   ["<  >", "B to the edge before, the edge after"],
   ["M", "What each channel does from A to B"],
   ["E", "Every pair of edges like A and B"],
   ["Esc", "Shut what is open, take the cursors away"],
+  ...(settings ? ([[`${zoomKey()} ,`, "The settings"]] as const) : []),
   ["?", "These keys"],
 ];
 
@@ -37,16 +48,17 @@ export const KEYS_CSS = `
 /** The list over the view whose shadow root is `into`. */
 export class KeysList {
   readonly #into: ShadowRoot;
+  readonly #of: () => KeysOf;
   #close: (() => void) | null = null;
 
-  constructor(into: ShadowRoot) {
-    this.#into = into;
+  constructor(into: ShadowRoot, of: () => KeysOf) {
+    [this.#into, this.#of] = [into, of];
   }
 
   /** Opened, or shut where it is open; `back` gets the focus once it shuts. */
   press(back: () => HTMLElement): void {
     if (this.#close) return this.#close();
-    this.#close = open(this.#into, () => {
+    this.#close = open(this.#into, this.#of(), () => {
       this.#close = null;
       back().focus({ preventScroll: true });
     });
@@ -58,7 +70,7 @@ export class KeysList {
 }
 
 /** Opens it; pressed there again, `?` shuts it. `closed` is told once it has gone. */
-function open(into: ShadowRoot, closed: () => void): () => void {
+function open(into: ShadowRoot, of: KeysOf, closed: () => void): () => void {
   const dialog = el("dialog", "modal keys-dialog");
   dialog.setAttribute("part", "keys-dialog");
   dialog.setAttribute("aria-label", "Keys");
@@ -74,7 +86,7 @@ function open(into: ShadowRoot, closed: () => void): () => void {
   const title = el("div", "title", "Keys");
   title.append(shut);
   const list = el("dl", null);
-  for (const [names, does] of keys()) {
+  for (const [names, does] of keys(of)) {
     const dt = el("dt", null);
     dt.append(...names.split("  ").map((k) => el("kbd", null, k)));
     list.append(dt, el("dd", null, does));

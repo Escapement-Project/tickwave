@@ -23,11 +23,16 @@ export interface NoteShown {
   readonly id: string;
   /** It is in the hand-written file, where a reader can change it. */
   readonly own: boolean;
+  /** Whether it can be taken out. */
+  readonly removes: boolean;
+  /** The program that wrote it writes it again each time it runs. */
+  readonly again: boolean;
   readonly heading: string;
   readonly when: readonly [string, string | null];
   readonly span: NoteSpan;
   readonly text: string | null;
-  /** Its id where that isn't its heading, its kind, its channels, and the program that wrote it. */
+  /** The figures it states, by name; then its id where that isn't its heading, its kind, its channels,
+   * and the program that wrote it. */
   readonly about: readonly (readonly [string, string])[];
   /** What it measures, and where: another is read again. Null where it measures nothing. */
   readonly measures: string | null;

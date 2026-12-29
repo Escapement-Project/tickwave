@@ -37,8 +37,8 @@ use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Cursors, Graph, Notes, Overview, Palette, ShapeChange, Shown, ViewState, Viewer, ViewerOptions,
-    Wheel, Window, Y,
+    Cursors, Graph, Lengths, Notes, Overview, Palette, ShapeChange, Shown, ViewState, Viewer,
+    ViewerOptions, Wheel, Window, Y,
 };
 use escapement_tickwave_present::trail::Trail;
 use escapement_tickwave_render::{Ask, Unfold};
@@ -130,6 +130,8 @@ pub struct Capture {
     steps: Vec<Ratio>,
     channels: Vec<ChannelInfo>,
     rows: Rows,
+    /// The channels with a row of how long each pulse lasts.
+    lengths: Lengths,
     /// When the viewer last went busy, in input time, while it stays so.
     busy_since: Option<f64>,
     annotating: Annotating,
@@ -229,11 +231,15 @@ fn decoders_of(r: &Recording) -> (Vec<Analysis>, Recipe, Option<String>) {
     }
 }
 
-/// The hand-written file of the sidecar `r` has bundled, where it has one.
-fn bundled_hand(r: &Recording) -> Option<String> {
+/// The sidecar `r` has bundled, where it has one.
+fn bundled(r: &Recording) -> Option<Sidecar> {
     let bundle = r.bundled_sidecar(MAX_BUNDLE).ok()??;
-    let sidecar = Sidecar::from_bundle(PathBuf::new(), bundle.files).ok()?;
-    Some(sidecar.hand)
+    Sidecar::from_bundle(PathBuf::new(), bundle.files).ok()
+}
+
+/// Its hand-written file.
+fn bundled_hand(r: &Recording) -> Option<String> {
+    Some(bundled(r)?.hand)
 }
 
 fn analog(kind: ChannelKind) -> bool {
@@ -446,6 +452,7 @@ impl Capture {
             decoding: Decoding::new(tables, decode_problem, expected),
             navigating: Navigating::default(),
             folding: Folding::default(),
+            lengths: Lengths::default(),
             stored,
             had: Some(Left::default()),
             before: None,
@@ -470,7 +477,7 @@ impl Capture {
         if !recipe.analyses.is_empty() {
             self.decode(ctx, recipe);
         }
-        (self.folding).read_tables(&self.viewer, &self.channels);
+        self.read_views();
         (self.navigating.navigation).load(ctx, vec![Arc::clone(&self.viewer)]);
     }
 
@@ -495,13 +502,13 @@ impl Capture {
     /// The persistence view shown, by its table's id.
     #[cfg(test)]
     pub fn persistence(&self) -> Option<&str> {
-        self.folding.persistence.as_deref()
+        self.folding.shown()
     }
 
-    /// Shows the persistence view `shown` shows, for Open annotations from a file…: a sidecar opened over the
-    /// capture keeps the table where it still declares it.
-    pub fn carry_table(&mut self, shown: &Capture) {
-        self.folding.show_table(shown.folding.persistence.clone());
+    /// Goes on with the persistence views of `shown`, the same recording: a sidecar opened over it
+    /// keeps the one that shows where it still declares it, and those the reader set up.
+    pub fn carry_views(&mut self, shown: &Capture) {
+        self.folding.carry(&shown.folding);
     }
 
     pub fn poll_navigation(&mut self) {
@@ -549,7 +556,9 @@ impl Capture {
                 placed,
                 view,
                 tables,
+                laid,
             }) => {
+                self.folding.lays.saved(laid);
                 self.stored = (self.viewer).recording(|r| Stored::of(r, view.as_ref()));
                 self.decoding.saved = Arc::new(tables);
                 self.decoding.expect_saved = carry::expected_in(view.as_ref());
@@ -578,7 +587,6 @@ impl Capture {
         if self.show_notes() {
             return false;
         }
-        self.folding.read_tables(&self.viewer, &self.channels);
         *self.annotating.viewed() = self.annotating.read_sidecar();
         true
     }
@@ -643,8 +651,8 @@ impl Capture {
     }
 
     /// What another in its place, or the window's close, would lose of the annotations: all of
-    /// `editing_changed`, or the notes' changes alone where the decoders are `kept` for the recording
-    /// to open with again.
+    /// `editing_changed`, or the notes' changes alone where the decoders and the persistence views are
+    /// `kept` for the recording to open with again.
     pub fn editing_lost(&self, kept: bool) -> bool {
         match kept {
             true => (self.annotating.editing.document()).is_some_and(Document::notes_changed),
@@ -657,19 +665,20 @@ impl Capture {
         self.annotating.address = address.map(|url| (url, self.annotating.sidecar.clone()));
     }
 
-    /// The document has changes not saved, or the shaped capture isn't saved as it stands.
+    /// The annotations have changes not saved, or the shaped capture isn't saved as it stands.
     pub fn unsaved(&self) -> bool {
         self.editing_changed() || self.capture_changed()
     }
 
-    /// The annotation document has changes not saved: on a capture shaped, there are notes or
-    /// decoders on it.
+    /// The annotation document has changes not saved, or the persistence views have: on a capture
+    /// shaped, there are notes or decoders on it.
     pub fn editing_changed(&self) -> bool {
-        match self.annotating.editing.document() {
+        let document = match self.annotating.editing.document() {
             Some(d) if d.held() => d.notes() > 0 || !self.decoding.recipe.analyses.is_empty(),
             Some(d) => d.changed(),
             None => false,
-        }
+        };
+        document || self.folding.lays.unsaved()
     }
 
     /// A sidecar saved for the recording since says otherwise than the one in it, which has the
@@ -904,14 +913,9 @@ impl Capture {
         (waits && reads).then(|| "Reading the sidecar…".to_owned())
     }
 
-    /// The bar's controls of the capture: the persistence views, where there are any.
-    pub fn controls(&mut self, ui: &mut egui::Ui) {
-        self.folding.picker(ui);
-    }
-
     /// The View menu's entries that press a key of the plot, each with its words.
     pub fn view_entries(&self) -> [(&'static str, egui::Key); 3] {
-        VIEW.map(|(words, key)| match (key, &self.folding.persistence) {
+        VIEW.map(|(words, key)| match (key, self.folding.shown()) {
             (egui::Key::Home, Some(_)) => (FIT_AROUND, key),
             _ => (words, key),
         })
@@ -1157,6 +1161,7 @@ impl Capture {
         self.rows = rows;
         self.cursors = std::mem::take(&mut shown.cursors);
         self.carry_view(shown);
+        self.carry_views(shown);
         let was = &mut shown.annotating;
         (self.annotating.writing, self.annotating.wants) = (was.writing.take(), was.wants.take());
         if let Some(writing) = &mut self.annotating.writing {
@@ -1375,7 +1380,7 @@ impl Capture {
 
     /// The stretch from cursor A to B. A persistence view shows no one stretch of the recording.
     pub fn stretch(&self) -> Option<Range<i64>> {
-        (self.folding.persistence.is_none())
+        (self.folding.shown().is_none())
             .then(|| self.cursors.stretch())
             .flatten()
     }
@@ -1388,13 +1393,13 @@ impl Capture {
         let hidden = self.channels.len() - shown.len();
         let window = (self.state.window).resolve(Some(&(0..self.length)), None);
         let stretch = self.stretch();
-        let screen = self.folding.persistence.is_none().then_some(window);
+        let screen = self.folding.shown().is_none().then_some(window);
         export_form::Form::new(self.source.clone(), shown, hidden, screen, stretch, opener)
     }
 
     /// No plot is drawn. A persistence view shows its table's channels, whichever the reader chose.
     fn nothing_shown(&self) -> bool {
-        self.rows.none() && self.folding.persistence.is_none()
+        self.rows.none() && self.folding.shown().is_none()
     }
 
     /// Draws the rows in `ui`, as though it reached `covered` points further down, where the shelf
@@ -1417,7 +1422,7 @@ impl Capture {
                 focus: self.no_rows(ui, palette),
             };
         }
-        let folded = self.folding.persistence.is_some();
+        let folded = self.folding.shown().is_some();
         let whole = ui.available_height();
         let hidden = if folded { 0 } else { self.hidden().len() };
         self.decoding.record_line(ui, palette, hidden);
@@ -1449,7 +1454,14 @@ impl Capture {
         let (response, shown) = plot.inner;
         let mut drawn = response.rect;
         if let Some(shown) = &shown {
-            let at = shown.ground.with_max_y(plot.inner_rect.bottom());
+            let foot = plot.inner_rect.bottom();
+            // A persistence view's ends at its plot.
+            let foot = if folded {
+                shown.ground.bottom().min(foot)
+            } else {
+                foot
+            };
+            let at = shown.ground.with_max_y(foot);
             ui.painter().set(ground, look::sheet(palette, at));
             self.covered(
                 ui,
@@ -1510,7 +1522,8 @@ impl Capture {
         .press_scissors(cuts)
         .wheel(self.wheel)
         .value_gestures(!self.fitted)
-        .persistence(self.folding.persistence.as_deref())
+        .lays(&mut self.folding.lays)
+        .lengths(&mut self.lengths)
         .grips(!self.picture.next())
         .follow_zoomed(false);
         if let Some(shaping) = self.stage.shaping_mut() {
@@ -1587,8 +1600,8 @@ impl Capture {
             return None;
         }
         let open = self.decoding.opener(&self.source, &self.annotating.viewed);
-        let shows = match &self.folding.persistence {
-            Some(id) => Shows::Persistence(id.clone()),
+        let shows = match self.folding.lays.table() {
+            Some(table) => Shows::Persistence(Box::new(table.clone())),
             None => {
                 let names = self.stage.shaping().map(Shaping::names).unwrap_or_default();
                 let heights = shown.rows.iter();
@@ -1599,6 +1612,7 @@ impl Capture {
                     .cursors(self.cursors.ticks())
                     .names(names)
                     .heights(heights)
+                    .lengths(self.lengths.channels().collect())
                     .ranges(shown.traces.iter().copied());
                 Shows::Rows(shown.window.clone(), Box::new(ask))
             }

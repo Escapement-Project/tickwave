@@ -3,7 +3,7 @@
 
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { basename } from "node:path";
-import { initSync, convert, describe, exportAs, merge, repair, trim } from "../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import { initSync, bundle, convert, describe, exportAs, merge, repair, trim } from "../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import { DEFAULTS, request, type Described, type ExportAsk, type Pass, type Settings, type SourceKind, type TrimAsk, type Trimmed } from "../src/convert/protocol.ts";
 
 let memory: WebAssembly.Memory | null = null;
@@ -96,6 +96,20 @@ export function repairFile(path: string, stem: string, hooks: Hooks = {}): { fil
     try {
       const { keep, said } = JSON.parse(out.report) as { keep: number; said: string[] };
       return { file: Buffer.concat([readFileSync(path).subarray(0, keep), out.file]), said };
+    } finally {
+      out.free();
+    }
+  });
+}
+
+/** Bundles the sidecar's `files` into the recording at `path`, with the request the browser's worker
+ * sends: the copy, and the decode record in it where `decoded` asks for one. `had` is one an earlier
+ * copy held. */
+export function bundleFile(path: string, files: Record<string, string>, decoded?: boolean, had?: Uint8Array, hooks: Hooks = {}): { file: Uint8Array; record?: Uint8Array } {
+  return withFiles([path], hooks, ([file]) => {
+    const out = bundle(JSON.stringify({ file, files, without: [], decoded }), had);
+    try {
+      return { file: Buffer.concat([readFileSync(path).subarray(0, out.keep), out.tail]), record: out.record };
     } finally {
       out.free();
     }

@@ -8,12 +8,14 @@ import { citesItem, fromCore, indexAnnotations, type Analysis, type Resolved } f
 import { reducedMotion } from "../face.ts";
 import { EASE_MS, type Plot } from "../render/plot.ts";
 import { isAbort, named } from "../source.ts";
+import { expectedIn, expectedKey } from "../expected.ts";
 import type { Loaded } from "./base.ts";
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type DecodeTarget, type Shown } from "../decode/tracks.ts";
 import { sameKey, countedAt, stoppedAt, NOTHING_DECODED, type Box, type Picked } from "../render/decoded.ts";
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, Expected, GroupKey, ItemAt, RecordLine, Selected, Shape } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
 import { isMergePreview } from "../merge-preview.ts";
+import type { Decoded, Ways } from "./corner.ts";
 import type { DecoderSheet } from "./decoders.ts";
 import { scroller } from "./dom.ts";
 import { NoteMoment, type NoteSpan } from "./note-moment.ts";
@@ -21,6 +23,7 @@ import type { Under } from "./card-shelf.ts";
 import type { KeptHead } from "./kept-head.ts";
 import type { Shelf } from "./shelf.ts";
 import type { DecoderState, SelectedItem } from "./view.ts";
+import type { Writer } from "./writer.ts";
 
 /** What the plot says when a tap opens the details under the screen's foot. */
 const DETAILS_BELOW = "The item's details are below";
@@ -50,7 +53,7 @@ export interface DecodingHost {
   /** What stands under the rows. */
   under(): Under;
   /** What shows and changes the decoders where the view has the full tools. */
-  tools(): { readonly shelf: Shelf; readonly setup: { readonly decoders: DecoderSheet } } | null;
+  tools(): { readonly shelf: Shelf; readonly setup: { readonly decoders: DecoderSheet }; readonly writer: Writer } | null;
   loaded(): Loaded | null;
   /** The same, while it is the recording the attributes name. */
   current(): Loaded | null;
@@ -99,8 +102,6 @@ function ordered(v: unknown): string {
 function shownOf(s: Selected): string {
   return ordered({ ...s, frameEnd: 0, provisional: false, moment: s.moment && { ...s.moment, lacks: null } });
 }
-
-const same = (a: GroupKey, b: GroupKey) => JSON.stringify(a) === JSON.stringify(b);
 
 /** How long an item is selected before what lies further around it is decoded, ms: not as a reader
  * steps through many. */
@@ -178,6 +179,9 @@ class RowsWash {
   }
 }
 
+/** What of a page's `Ways` the decode is told. */
+type DecodeWays = Pick<Ways, "values" | "listAtMost">;
+
 export class Decoding {
   readonly #host: DecodingHost;
   readonly #root: ShadowRoot;
@@ -243,9 +247,18 @@ export class Decoding {
   #leftOut: readonly string[] = [];
   /** The shape the decode reads the recording with, as bound or last given, as JSON. */
   #shapeKey = "[]";
-  /** The errors the reader expects in each recording, by its address, for as long as the page is
-   * open. */
-  readonly #expected = new Map<string, Expected>();
+  /** The errors the reader expects in a recording otherwise than its sidecar has it, by its address,
+   * for as long as the page is open: `all` of them, and what the sidecar said, `but`. Null of that
+   * while a page is writing `all` into the sidecar, which then says so itself. */
+  readonly #expected = new Map<string, { readonly all: Expected; readonly but: string | null }>();
+  /** What the decode was last told that the reader expects, by `expectedKey`. */
+  #expecting = "";
+  /** How the page's reader has values written and how much of a list stays decoded, and what of that
+   * the decode was last told. */
+  #ways: DecodeWays | null = null;
+  #told: DecodeWays | null = null;
+  /** The item kept beside the one selected, where its words are old: the window doesn't hold it. */
+  #keptBehind: Selected | null = null;
 
   constructor(host: DecodingHost) {
     this.#host = host;
@@ -331,7 +344,7 @@ export class Decoding {
       if (same) this.#recipes.splice(0, k + 1);
     }
     this.#decodeKey = key;
-    if (same && !had?.closed) return;
+    if (same && !had?.closed) return this.#expectSaid(l);
     this.#decodeAt = at;
     this.#recipes = [];
     const target = key ? decodeTarget(l.src) : null;
@@ -362,6 +375,8 @@ export class Decoding {
   /** Binds `l`'s analyses. `again` where the view shows what a decode of them that is closed held:
    * its tracks, its item selected and its lists stay, and go over to this one. */
   #bind(l: Loaded, target: DecodeTarget, again: boolean): void {
+    const expected = this.#expectedIn(l);
+    this.#expecting = expectedKey(expected);
     const d = l.annotations.decode;
     const plot = this.#plot;
     const shape = this.#host.shape();
@@ -374,6 +389,7 @@ export class Decoding {
         plot.decoded = { ...plot.decoded, answers: decode.answers, kept: decode.kept, paint: decode.paint, counted: decode.counted };
         plot.invalidate();
         this.noted.wentOn();
+        if (this.#keptBehind) void this.#keptAgain(decode);
       },
       progressed: () => {
         if (this.#decode !== decode) return;
@@ -399,7 +415,8 @@ export class Decoding {
         this.#host.layout(true);
       },
       recovered: (message) => this.#host.recovered(message),
-    }, { generators: d.generators, shape, errors: true, expected: this.#expected.get(l.src.href) });
+    }, { generators: d.generators, shape, errors: true, expected, ...this.#ways });
+    this.#told = this.#ways;
     this.#decode = decode;
     this.#decoded = l.src.href;
     // What lies around the card's item was asked of the decode before.
@@ -413,6 +430,7 @@ export class Decoding {
         this.aliased();
         void this.#applyCite();
         void this.#applyShape();
+        void this.#applyWays();
         if (plot.shownNames.size > 0) void this.#applyNames();
         this.#host.layout(true);
         return;
@@ -433,6 +451,7 @@ export class Decoding {
         void this.#applyRecipe();
         void this.#applyCite();
         void this.#applyShape();
+        void this.#applyWays();
         if (plot.shownNames.size > 0) void this.#applyNames();
       }
     });
@@ -503,6 +522,39 @@ export class Decoding {
       if (this.#shapeKey === key) this.#shapeKey = was;
       this.#host.fail(e);
     }
+  }
+
+  /** Values are written so, and so much of a list stays decoded, in this decode and those after it. */
+  works(ways: DecodeWays): Promise<void> {
+    this.#ways = ways;
+    return this.#underWay(this.#applyWays());
+  }
+
+  async #applyWays(): Promise<void> {
+    const [decode, ways, was] = [this.#decode, this.#ways, this.#told];
+    if (!decode?.bound || !ways) return;
+    this.#told = ways;
+    const [limited, said] = [ways.listAtMost !== was?.listAtMost, ways.values !== was?.values];
+    try {
+      // Both are asked at once, so that a later change's come after them.
+      await Promise.all([limited && decode.setListAtMost(ways.listAtMost), said && decode.setValues(ways.values)]);
+      if (this.#decode !== decode) return;
+      if (limited) this.#shelf?.limited();
+      if (!said) return;
+      this.#shelf?.resaid();
+      this.noted.stale();
+      await this.#cardsAgain(decode, (s) => ({ ...s, provisional: true }));
+    } catch (e) {
+      if (this.#decode === decode && !isAbort(e)) this.#host.fail(e);
+    }
+  }
+
+  /** What stays decoded of the list open, or of the longest, in so many `columns`. */
+  async stays(columns: number): Promise<Decoded | null> {
+    const [decode, l, { start, end }] = [this.#decode, this.#host.loaded(), this.#plot.view];
+    const keeps = l && (await decode?.keeps(this.#shelf?.decoder ?? null, [start, end], columns));
+    const of = keeps && decode?.analyses?.analyses[keeps.analysis];
+    return of ? { ...keeps, name: of.label, window: [start, end], length: l.info.length } : null;
   }
 
   /** The tracks laid out again where the analyses changed: one added, left out or bound afresh,
@@ -869,34 +921,100 @@ export class Decoding {
     }
   }
 
-  /** The reader expects the errors of group `of`, or no more: the list, the strip and the foot hear
-   * it from the search, and the cards here. */
-  async expect(of: GroupKey, expects: boolean): Promise<void> {
+  /** The errors the reader expects in `l`. */
+  #expectedIn(l: Loaded): Expected {
+    const says = expectedIn(l.annotations.declared.view);
+    const own = this.#expected.get(l.src.href);
+    return own && (own.but === null || own.but === expectedKey(says)) ? own.all : says;
+  }
+
+  /** Has the decode expect the errors that the sidecar of `l`, read again, says. */
+  #expectSaid(l: Loaded): void {
+    const [decode, all] = [this.#decode, this.#expectedIn(l)];
+    if (!decode || expectedKey(all) === this.#expecting) return;
+    this.#expecting = expectedKey(all);
+    void this.#expects(decode, decode.expectOnly(all));
+  }
+
+  /** The reader expects the errors of group `of`, or no more. */
+  expect(of: GroupKey, expects: boolean): Promise<void> {
+    return this.#underWay(this.#expect(of, expects));
+  }
+
+  async #expect(of: GroupKey, expects: boolean): Promise<void> {
     const decode = this.#decode;
     if (!decode) return;
-    // An item that the window doesn't hold can't be read again until it is shown.
-    const again = async (s: Selected): Promise<Selected> => {
-      const now = await decode.select(s.analysis, s.key);
-      if (now || !s.error || !same(s.error.of, of)) return now ?? s;
-      return { ...s, error: { ...s.error, expected: expects }, cells: s.cells.map((c) => ({ ...c, error: c.error && !expects })), provisional: true };
-    };
+    this.#shelf?.expected(of, expects);
+    const asked = decode.expect(of, expects);
+    const all = await this.#expects(decode, asked);
+    if (all) void this.#keepExpected(this.#decoded, all);
+  }
+
+  /** Keeps `all`, the errors the reader now expects in the recording at `src`: in the page's file, or
+   * here where no page has one or it doesn't take them. */
+  async #keepExpected(src: string, all: Expected): Promise<void> {
+    const says = () => expectedKey(expectedIn(this.#host.loaded()?.annotations.declared.view));
+    const written = this.#host.tools()?.writer.expects(all) ?? null;
+    const own = { all, but: written ? null : says() };
+    this.#expected.set(src, own);
+    if (!written) return;
+    const took = await written;
+    // They have changed again since.
+    if (this.#expected.get(src) !== own) return;
+    if (!took) return void this.#expected.set(src, { all, but: says() });
+    this.#expected.delete(src);
+    const l = this.#host.loaded();
+    if (l?.src.href === src && this.#decoded === src) this.#expectSaid(l);
+  }
+
+  /** The decode expects what `asked` answers, all of them: the list, the strip and the foot hear it
+   * from the search, and the cards here. Null where that has failed, or the decode is another now. */
+  async #expects(decode: ViewDecode, asked: Promise<Expected | null>): Promise<Expected | null> {
     try {
-      this.#shelf?.expected(of, expects);
-      const all = await decode.expect(of, expects);
-      if (this.#decode !== decode || !all) return;
-      this.#expected.set(this.#decoded, all);
+      const all = await asked;
+      if (this.#decode !== decode || !all) return null;
+      this.#expecting = expectedKey(all);
       this.noted.stale();
-      const s = this.#selectedFull;
-      const now = s && (await again(s));
-      const info = now && decode.analyses?.analyses[now.analysis];
-      if (now && info && this.#decode === decode && this.#selectedFull === s) this.#picked(now, info, false);
-      const shelf = this.#shelf;
-      const kept = shelf?.kept;
-      const keep = kept && (await again(kept));
-      if (shelf && keep && this.#decode === decode && shelf.kept === kept) shelf.kept = keep;
+      void this.#cardsExpect(decode, all).catch((e) => this.#decode === decode && !isAbort(e) && this.#host.fail(e));
+      return all;
     } catch (e) {
       if (this.#decode === decode && !isAbort(e)) this.#host.fail(e);
+      return null;
     }
+  }
+
+  #cardsExpect(decode: ViewDecode, all: Expected): Promise<void> {
+    return this.#cardsAgain(decode, (s) => {
+      if (!s.error) return s;
+      const { of, says } = s.error;
+      const kindOf = of !== "notes" && "kind" in of ? decode.analyses?.analyses[of.kind.analysis]?.id : null;
+      const expected = all.some((e) => ("words" in e ? kindOf === null && e.words === says : e.kind.analysis === kindOf && e.kind.kind === says));
+      return { ...s, error: { ...s.error, expected }, cells: s.cells.map((c) => ({ ...c, error: c.error && !expected })), provisional: true };
+    });
+  }
+
+  /** The cards' items read again. One that the window doesn't hold can't be until it is shown: it is as
+   * `meanwhile` has it, provisional where it is to be read then. */
+  async #cardsAgain(decode: ViewDecode, meanwhile: (s: Selected) => Selected): Promise<void> {
+    const again = async (s: Selected) => (await decode.select(s.analysis, s.key)) ?? meanwhile(s);
+    const s = this.#selectedFull;
+    const now = s && (await again(s));
+    const info = now && decode.analyses?.analyses[now.analysis];
+    if (now && info && this.#decode === decode && this.#selectedFull === s) this.#picked(now, info, false);
+    const shelf = this.#shelf;
+    const kept = shelf?.kept;
+    const keep = kept && (await again(kept));
+    if (!shelf || !keep || this.#decode !== decode || shelf.kept !== kept) return;
+    shelf.kept = keep;
+    this.#keptBehind = keep.provisional ? keep : null;
+  }
+
+  /** The item kept read again, once the window holds it. */
+  async #keptAgain(decode: ViewDecode): Promise<void> {
+    const [kept, shelf] = [this.#keptBehind, this.#shelf];
+    if (!kept || !shelf || shelf.kept !== kept) return void (this.#keptBehind = null);
+    const now = await decode.select(kept.analysis, kept.key).catch(() => null);
+    if (now && this.#decode === decode && shelf.kept === kept) [shelf.kept, this.#keptBehind] = [now, null];
   }
 
   /** Waits for the reader to rest on what is selected, whose card lacks what lies around it. */

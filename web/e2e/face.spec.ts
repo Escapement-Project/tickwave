@@ -142,7 +142,9 @@ test("a dark page prints its plots in the page's light colours, whole, and shows
     const read = () =>
       ["tickwave-view", "tickwave-inset"].map((name) => {
         const element = document.querySelector(name)!;
-        const canvas = element.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!;
+        const root = element.shadowRoot!;
+        // A view has a canvas of its own for paper.
+        const canvas = root.querySelector<HTMLCanvasElement>(".paper") ?? root.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!;
         const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
         let [ink, inked] = [0, 0];
         for (let i = 0; i < data.length; i += 4) {

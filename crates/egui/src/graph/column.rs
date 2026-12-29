@@ -45,6 +45,7 @@ pub(crate) struct HeldRows {
 enum Same {
     Channel(usize),
     Held(egui::Id),
+    Under(usize),
 }
 
 /// A grip held: the channel that stands for its block, and the one the block stood before when the
@@ -223,9 +224,15 @@ impl<'a> Graph<'a> {
         let mut blocks: Vec<(Option<usize>, Block)> = Vec::new();
         let mut insets = Vec::new();
         for (place, &r) in layout.order.iter().enumerate() {
+            // It goes where the lane over it does.
+            if let (Row::Under(_), Some((_, over))) = (r, blocks.last_mut()) {
+                (over.rows.end, over.span.max) = (place + 1, layout.row(r).bottom());
+                insets.push(insets[place - 1]);
+                continue;
+            }
             let channels: Vec<usize> = match r {
                 Row::Trace(i) => layout.row_traces(i).map(|t| traces[t]).collect(),
-                Row::Lane(k) => vec![self.lanes[k]],
+                Row::Lane(k) | Row::Under(k) => vec![self.lanes[k]],
                 Row::Held(_) => Vec::new(),
             };
             let listed = listing.and_then(|l| match r {
@@ -287,6 +294,7 @@ impl<'a> Graph<'a> {
                 let same = match r {
                     Row::Trace(i) => Same::Channel(traces[i]),
                     Row::Lane(k) => Same::Channel(self.lanes[k]),
+                    Row::Under(k) => Same::Under(self.lanes[k]),
                     Row::Held(k) => (self.listing().and_then(|l| l.held(k)))
                         .map_or(Same::Channel(usize::MAX), |h| Same::Held(h.2)),
                 };
@@ -453,7 +461,7 @@ impl<'a> Graph<'a> {
                 .position(|r| match *r {
                     Row::Trace(i) => traces[i] == c,
                     Row::Lane(k) => self.lanes[k] == c,
-                    Row::Held(_) => false,
+                    Row::Held(_) | Row::Under(_) => false,
                 })
                 .map_or(Rect::NOTHING, |place| across(Rangef::point(lines[place]))),
             ListedRow::Held { .. } => {

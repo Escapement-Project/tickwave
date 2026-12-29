@@ -878,7 +878,8 @@ fn traced(ui: &mut Ui, scene: &Scene<'_>, traces: &Traces, did: &mut Did) {
         .map(|&c| Choice::new(scene.channel(c)))
         .collect();
     let id = ui.scope_id().with("trace");
-    let choose = Pick::new(id, scene.channel(now), "Channel", &choices);
+    let choose = Pick::new(id, scene.channel(now), "Channel", &choices)
+        .current(read.iter().position(|&c| c == now));
     let (button, taken) = pick::pick(ui, p, &choose);
     icons::named(&button, &format!("Channel: {}", scene.channel(now)));
     button.on_hover_text("The channel of the small traces");

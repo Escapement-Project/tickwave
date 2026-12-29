@@ -124,6 +124,13 @@ export class RowsList {
     [this.#order, this.#kept] = [order, new Set(kept)];
   }
 
+  /** The channels shown, by name, in their rows' order. */
+  get shown(): string[] {
+    const names = this.#host.plot.tracks.map((t) => t.channel.name);
+    const at = (name: string) => (this.#order!.includes(name) ? this.#order!.indexOf(name) : names.length);
+    return this.#order ? names.sort((a, b) => at(a) - at(b)) : names;
+  }
+
   /** The view has the full tools from now on: its rows' controls are others. */
   remake(): void {
     for (const { box } of this.#cells.values()) box.remove();

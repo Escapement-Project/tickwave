@@ -4,12 +4,19 @@
 // page, out of sight.
 
 import type { RecordingInfo, TickwaveView } from "tickwave";
-import { CORNER, type CornerOwn, type CornerView } from "../web/src/elements/corner.ts";
+import { zoomKey } from "../web/src/elements/base.ts";
+import { deepActiveElement } from "../web/src/elements/dom.ts";
+import type { CapturePictures } from "../web/src/elements/capture-pictures.ts";
+import { CORNER, type CornerOwn, type CornerView, type ViewStands } from "../web/src/elements/corner.ts";
 import { ICON_CSS, icon } from "../web/src/elements/icons.ts";
 import { keepBy } from "../web/src/elements/keep-by.ts";
 import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
 import type { PageRows } from "../web/src/elements/row-setup.ts";
+import { formatInterval } from "../web/src/readouts.ts";
+import { axisOf, keptIn } from "./carry.ts";
+import { DecodedToo, type Bundle } from "./decoded.ts";
 import { briefFacts, recordingFacts } from "./facts.ts";
+import { PageSettings } from "./settings.ts";
 import { SHEET_CSS, Sheet, closeButton, putEntries, type Entry } from "../web/src/elements/sheet.ts";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -60,9 +67,12 @@ export interface CornerHost {
   file(): string;
   /** The link to the window as it stands, or why there is none. */
   link(): (Sent & { readonly href: string }) | { readonly none: string };
-  /** What goes with the file. */
+  /** What goes with the file where it has no notes. */
   goes(): Sent;
   send(): Promise<void>;
+  /** The recording with its sidecar as they stand, as Save and Send bundle it; null where that can't
+   * be read, which the page has said. */
+  whole(): Promise<Bundle | null>;
   /** What the page can do with the recording, before what the view can. */
   entries(): readonly (Entry | null)[];
   readonly rows: PageRows;
@@ -74,10 +84,12 @@ export interface CornerHost {
   named(): void;
 }
 
+const DECODED = "It then opens with its decoding done";
+
 export class RecordingCorner {
   readonly #host: CornerHost;
   readonly #holder = byId("corner");
-  readonly #own = { name: byId("corner-name"), send: byId("corner-send"), noted: () => this.#noted() };
+  readonly #own = { name: byId("corner-name"), send: byId("corner-send"), noted: () => this.#noted(), progressed: () => this.#settings.follow() };
   readonly #name = byId("name");
   readonly #as = byId<HTMLInputElement>("save-as");
   readonly #save = byId<HTMLButtonElement>("save");
@@ -85,12 +97,18 @@ export class RecordingCorner {
   readonly #more: Menu;
   readonly #sheets: Sheet[];
   readonly #sending: Sheet;
+  readonly #settings: PageSettings;
   readonly about: Sheet;
+  /** Whether what Save and Send write has the notes of agents too, as the reader ticks it. */
+  agentsToo = true;
+  /** Whether it has what was decoded. */
+  readonly decoded: DecodedToo;
   #info: RecordingInfo | null = null;
   #file = "";
   /** What the recording to make is called while no other name is typed. */
   #stem = "";
   #view: CornerView | null = null;
+  #shown: TickwaveView | null = null;
   #stop: (() => void) | null = null;
   /** When a program last read what the page shows. */
   #read: string | null = null;
@@ -108,7 +126,14 @@ export class RecordingCorner {
     this.about = new Sheet(byId("about"), this.#name, name, "right-start", () => this.#fill(), { keeps: (path) => path.includes(told) });
     const sending = (this.#sending = new Sheet(byId("sending"), sender, send, "bottom-start", () => this.#fillSend()));
     const read = new Sheet(byId("read-by"), eye, name, "right-start", () => {});
-    this.#sheets = [this.about, sending, read];
+    this.#settings = new PageSettings(byId("settings"), name, () => this.#name);
+    this.#sheets = [this.about, sending, read, this.#settings.sheet];
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "," || !(e.ctrlKey || e.metaKey) || e.altKey || !this.#view || deepActiveElement()?.closest("dialog[open]")) return;
+      e.preventDefault();
+      this.#openSettings();
+    });
+    addEventListener("beforeprint", () => this.#toPaper());
     this.#name.addEventListener("click", () => this.about.toggle());
     this.#as.addEventListener("input", () => host.named());
     this.#as.addEventListener("keydown", (e) => {
@@ -118,6 +143,18 @@ export class RecordingCorner {
     eye.addEventListener("click", () => read.toggle());
     says(byId("copy-link"), "link", "Copy the link");
     says(byId("send-file"), "file", "Download the file");
+    byId("agents-too").addEventListener("change", () => {
+      this.agentsToo = byId<HTMLInputElement>("agents-too").checked;
+      this.#fillSend();
+    });
+    this.decoded = new DecodedToo({
+      now: () => host.whole(),
+      changed: () => {
+        this.#more.update();
+        this.follow();
+      },
+    });
+    byId("decoded-too").addEventListener("change", () => this.decoded.tick());
     byId("copy-link").addEventListener("click", () => void this.#copy());
     byId("send-file").addEventListener("click", async () => {
       sending.shut(true);
@@ -128,8 +165,10 @@ export class RecordingCorner {
   /** Takes its place in `view`, over the recording `info` in the file `file`. */
   enter(view: TickwaveView, info: RecordingInfo, file: string): void {
     this.leave();
-    [this.#info, this.#file] = [info, file];
+    [this.#info, this.#file, this.#shown, this.agentsToo] = [info, file, view, true];
+    this.decoded.enter(info.decodeRecorded ?? null);
     this.#view = (view as unknown as { [CORNER](own: CornerOwn | null): CornerView })[CORNER]({ ...this.#own, rows: this.#host.rows });
+    this.#settings.enter(this.#view);
     // What the page has to say of the recording stands by its name.
     this.#stop = keepBy(this.#own.name, byId("told"), "right-start");
     this.title(file);
@@ -144,6 +183,7 @@ export class RecordingCorner {
   /** Back into the page, before its view goes. */
   leave(): void {
     for (const s of this.#sheets) s.shut(false);
+    this.#settings.leave();
     this.#more.close(false);
     this.#stop?.();
     this.#stop = this.#view = null;
@@ -181,6 +221,67 @@ export class RecordingCorner {
   /** How many notes the view has, in words. */
   get notes(): string {
     return this.#view?.notes() ?? "0";
+  }
+
+  /** Whether agents wrote some of them, so that they can be left out. */
+  get #byAgents(): boolean {
+    const a = this.#view?.agents();
+    return a !== undefined && (a.count > 0 || a.more);
+  }
+
+  /** The tick for agents' notes in Save's menu; null where there are none. */
+  get agents(): MenuItem | null {
+    return this.#byAgents ? { label: "Save agents' notes too", ticked: this.agentsToo, run: () => (this.agentsToo = !this.agentsToo) } : null;
+  }
+
+  /** Whether it has decoders, so that what they find can be kept. */
+  get #decodes(): boolean {
+    return this.#shown?.recipe != null;
+  }
+
+  /** The tick for what was decoded in Save's menu, with what it adds; null where nothing is. */
+  get decodes(): MenuItem | null {
+    const { on, says } = this.decoded;
+    return this.#decodes ? { label: "Save what was decoded too", title: says.startsWith("It can't") ? says : DECODED, ticked: on, says, run: () => this.decoded.tick() } : null;
+  }
+
+  /** What Send's file takes along of its notes; null where there are none. */
+  #along(): Sent | null {
+    const n = this.notes;
+    if (n === "0") return null;
+    const all = n === "1" ? "Its note" : `Its ${n} notes`;
+    const { count, more } = this.#view!.agents();
+    if (this.agentsToo || !this.#byAgents) return { says: `${all} ${n === "1" ? "goes" : "go"} along`, whole: true };
+    if (more || n.endsWith("+")) return { says: "Its notes go along, without agents'", whole: true };
+    const left = Number(n.replaceAll(",", "")) - count;
+    if (left === 0) return { says: n === "1" ? "Its note doesn't go along" : "None of its notes go along", whole: false };
+    return { says: `${left.toLocaleString("en-US")} of its ${n} notes ${left === 1 ? "goes" : "go"} along`, whole: true };
+  }
+
+  /** How the recording is to open as the view stands, in place of how its sidecar has it, and what
+   * Save says of that; null where it opens so already, or that isn't read yet. */
+  get opens(): ReturnType<typeof keptIn> {
+    const [info, at] = [this.#info, this.#view?.opens()];
+    if (!info || !at) return null;
+    const axis = axisOf(info);
+    return keptIn(at.stored, { shown: at.shown, window: at.window, from: axis }, axis, info.channels.map((c) => c.name));
+  }
+
+  /** The view as the reader has it, for one that takes its place to `stand` so. */
+  get stands(): ViewStands | null {
+    return this.#view?.stands() ?? null;
+  }
+
+  stand(to: ViewStands): void {
+    this.#view?.stand(to);
+  }
+
+  get pictures(): CapturePictures | null {
+    return this.#view?.pictures ?? null;
+  }
+
+  get info(): RecordingInfo | null {
+    return this.#info;
   }
 
   async included(name: string, hand: string): Promise<File[]> {
@@ -257,6 +358,7 @@ export class RecordingCorner {
       [own(e?.note, "addnote")],
       [own(e?.reset, "back"), own(e?.settings, "sliders")],
       [own(e?.picture, "wave"), own(e?.export, "copy"), ...(phone ? [] : [{ label: "Print", icon: "text", run: () => print() } as const, own(e?.keys, "keyboard")])],
+      [{ label: "Settings…", icon: "setup", ...(phone ? {} : { keys: `${zoomKey()} ,` }), run: () => this.#settings.sheet.show() }],
     ], () => this.about.shut(true));
   }
 
@@ -269,7 +371,13 @@ export class RecordingCorner {
 
   #fillSend(): void {
     const link = this.#host.link();
-    const goes = this.#host.goes();
+    const goes = this.#along() ?? this.#host.goes();
+    byId("agents-go").hidden = !this.#byAgents;
+    byId<HTMLInputElement>("agents-too").checked = this.agentsToo;
+    byId("decoded-go").hidden = !this.#decodes;
+    byId<HTMLInputElement>("decoded-too").checked = this.decoded.on;
+    byId("decoded-says").hidden = !this.#decodes;
+    byId("decoded-says").textContent = this.decoded.says;
     const none = "none" in link;
     byId("by-link").classList.toggle("none", none);
     byId("by-link").classList.toggle("left", !none && !link.whole);
@@ -285,9 +393,29 @@ export class RecordingCorner {
     putEntries(byId("send-more"), page ? [[{ ...page, icon: "copy" }]] : [], () => this.#sending.shut(true));
   }
 
-  /** The window moved, or what isn't saved changed, while Send is open. */
+  /** The window moved, or what isn't saved changed. */
   follow(): void {
     if (this.#sending.open) this.#fillSend();
+    this.#settings.follow();
+  }
+
+  /** What a print says over the plot: the recording's name, and which stretch of it that is. */
+  #toPaper(): void {
+    const [info, window] = [this.#info, this.#shown?.window];
+    byId("paper-name").textContent = byId("shown-name").textContent;
+    if (!info || !window || this.#shown?.persistence) return void (byId("paper-stretch").textContent = "");
+    const { start, end } = window;
+    const time = (tick: number, of = end - start) => formatInterval(Math.round(tick), info.timebase, { num: Math.max(1, Math.round(of / 1000)), den: 1 });
+    const all = time(info.length, info.length);
+    byId("paper-stretch").textContent = start <= 0 && end >= info.length ? `All of it, ${all}` : `${time(start)} to ${time(end)}, of ${all}`;
+  }
+
+  /** The settings, or away with them, and the focus back where it was. */
+  #openSettings(): void {
+    const { sheet } = this.#settings;
+    // What else has dropped down goes first, as it gives the focus back.
+    for (const s of this.#sheets) if (s !== sheet) s.shut(true);
+    sheet.toggle();
   }
 
   async #copy(): Promise<void> {

@@ -104,7 +104,7 @@ export interface Described {
   rateMissing: boolean;
 }
 
-export type Pass = "check" | "codes" | "encode" | "read";
+export type Pass = "check" | "codes" | "encode" | "read" | "decode";
 
 /** What `tickwave export` writes a recording as: a VCD or a sigrok session file. */
 export type ExportFormat = "vcd" | "sr";
@@ -146,6 +146,17 @@ export interface TrimAsk {
   annotations: Record<string, string> | null;
 }
 
+/** What to change of the channels worked out from a finished recording's own. */
+export interface WorkedAsk {
+  /** The new recording's file name. */
+  name: string;
+  add: readonly Derive[];
+  /** Those to take out, by name. */
+  remove: readonly string[];
+  /** For a picture of `add`: only the channels it takes come along, and no sidecar. */
+  alone: boolean;
+}
+
 /** How many annotations came along and how many lie outside the stretch, and what else of the
  * sidecar didn't come, a sentence each. */
 export interface Trimmed {
@@ -182,8 +193,19 @@ export type Edit =
   | { op: "decode"; recipe: string }
   | { op: "decode"; tables: readonly Analysis[] }
   /** How the recording opens: from `start` to `end`, each its own where not given, and with
-   * `channels`: every one where none are listed, those the file shows where not given. */
-  | { op: "view"; channels?: readonly string[]; start?: string | number; end?: string | number };
+   * `channels`: every one where none are listed, those the file shows where not given. The errors
+   * expected by their words, and kinds of them, each `<analysis>/<kind>`: none where none are
+   * listed, those the file has where not given. */
+  | ({ op: "view" } & ViewTable);
+
+/** A file's `[view]` table, as its text has it. */
+export interface ViewTable {
+  readonly channels?: readonly string[];
+  readonly start?: string | number;
+  readonly end?: string | number;
+  readonly expected?: readonly string[];
+  readonly expected_kinds?: readonly string[];
+}
 
 /** An annotation as the hand-written file holds it, any key it has included. */
 export type HandAnnotation = Fields & Record<string, unknown>;
@@ -195,12 +217,17 @@ export type ToWorker =
   /** A stretch of `file`; `sidecar` is the files of the one the view has, as `TrimAsk.annotations`,
    * none for the one the recording bundles. */
   | { op: "trim"; file: File; sidecar: File[]; ask: Omit<TrimAsk, "annotations"> }
+  /** `file` written again as `ask` says, with the sidecar in it. */
+  | { op: "work-out"; file: File; ask: WorkedAsk }
   /** `edit` applied to `text`, or `text` only read when it is null. */
   | { op: "edit"; text: string; edit: Edit | null }
   /** The files in a zip whose names end in one of `ends` (lower case), out of their folders. */
   | { op: "unzip"; file: File; ends: string[] }
-  /** `file` with `files`, its sidecar's by name, bundled in it, as `tickwave bundle` writes it. */
-  | { op: "bundle"; file: File; files: Record<string, string> }
+  /** `file` with `files`, its sidecar's by name, bundled in it, as `tickwave bundle` writes it, but
+   * for the generators' notes whose ids `without` has. With `decoded`, what the sidecar's decoders
+   * find goes in it too, as `tickwave decode --record` writes that: the recording's own or `record`,
+   * which an earlier copy had, where that still holds. */
+  | { op: "bundle"; file: File; files: Record<string, string>; without: readonly string[]; decoded?: boolean; record?: Uint8Array | null }
   /** `file`, cut off before its end, finished as `tickwave repair` does, for a copy named `stem` with
    * its extension. */
   | { op: "repair"; file: File; stem: string }
@@ -214,10 +241,11 @@ export type FromWorker =
   | { op: "described"; described: Described }
   /** Each derived channel's unit. */
   | { op: "derived"; units: string[] }
-  | { op: "edited"; text: string; hand: HandAnnotation[] }
+  | { op: "edited"; text: string; hand: HandAnnotation[]; view: ViewTable }
   | { op: "unzipped"; files: File[] }
-  /** The bundled recording: `file`'s first `keep` bytes, then `tail`. */
-  | { op: "bundled"; keep: number; tail: ArrayBuffer }
+  /** The bundled recording: `file`'s first `keep` bytes, then `tail`; and what its decoders found, where
+   * that was asked for and it has decoders. */
+  | { op: "bundled"; keep: number; tail: ArrayBuffer; record?: Uint8Array }
   | { op: "repaired"; repaired: Repaired }
   /** How much of an export is done, in percent. */
   | { op: "exporting"; percent: number }
@@ -228,6 +256,7 @@ export type FromWorker =
   /** `report`: what the merge left out or renamed, a sentence each. */
   | { op: "merged"; file: ArrayBuffer; report: string[]; seconds: number }
   | { op: "trimmed"; file: Blob; trimmed: Trimmed }
+  | { op: "worked-out"; file: Blob }
   | { op: "failed"; message: string };
 
 /** The module's request for `kind` over `files`, as JSON. */

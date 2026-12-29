@@ -203,6 +203,35 @@ fn a_clicked_text_edit_has_the_ring_and_a_clicked_button_not() {
     );
 }
 
+/// A text edit that opens on a click elsewhere, asking for the focus in that frame, keeps it: the
+/// ring only reads where the focus is.
+#[test]
+fn a_text_edit_that_opens_on_a_click_keeps_the_focus() {
+    let mut h = Harness::builder()
+        .with_size(vec2(400.0, 200.0))
+        .with_context_setup(still)
+        .build_ui_state(
+            |ui, (open, text): &mut (bool, String)| {
+                let opens = ui.button("Open").clicked();
+                *open |= opens;
+                if *open {
+                    let field = ui.text_edit_singleline(text);
+                    if opens {
+                        field.request_focus();
+                    }
+                }
+                focus_ring(ui.ctx());
+            },
+            (false, String::new()),
+        );
+    h.run_steps(2);
+    h.get_by_label("Open").click();
+    h.run_steps(3);
+    let field = h.get_by_role(egui::Role::TextInput);
+    assert!(field.is_focused());
+    assert!(ringed_at(&h, field.rect()));
+}
+
 #[test]
 fn every_colour_reads_on_what_it_is_drawn_on() {
     for (face_name, face) in [("day", &DAY), ("night", &NIGHT)] {

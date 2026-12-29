@@ -150,7 +150,7 @@ test("a new annotation from A to B goes at the end of the sidecar, which keeps e
   await put(view);
   await expect(details(view).locator(".heading")).toHaveText("A burst of clocks");
   await expect(page.locator("#notes .pick .what", { hasText: "a-burst-of-clocks" })).toHaveCount(1);
-  await expect(page.locator("#save")).toHaveAttribute("title", "Save the notes and decoders as identify-swd.annotations.toml");
+  await expect(page.locator("#save")).toHaveAttribute("title", "Save the notes, the decoders and how it opens as identify-swd.annotations.toml");
   await expect(page.locator("#edit-state")).toHaveText("");
 
   const table = `\n[[annotation]]\nid = "a-burst-of-clocks"\nstart = "${ms(span.start)}"\nend = "${ms(span.end)}"\nlabel = "A burst of clocks"\n`;
@@ -274,7 +274,7 @@ test("a note added comes on the card where another change to the file overtakes 
   // The page's half of writing a note: it gives the view the text that has it.
   await view.evaluate((v, first) => {
     const at = v as unknown as { annotationsText: string } & Record<symbol, (w: object) => void>;
-    at[Symbol.for("tickwave-view/writing/1")]({ measure: () => null, added: () => true, remove: async () => null, put: async () => ((at.annotationsText = first), null) });
+    at[Symbol.for("tickwave-view/writing/1")]({ measure: () => null, added: () => true, removes: () => false, remove: async () => null, put: async () => ((at.annotationsText = first), null) });
   }, holding("first"));
   await select(page, view, 0.3, 0.6);
   await noteButton(view).click();
@@ -578,10 +578,11 @@ test("served by tickwave open, the sidecar is saved in place, over the version r
   await editNote(page, view, "attach");
   await label(view).fill("Attaching");
   await put(view);
-  await expect(save).toHaveAttribute("title", "Save the notes and decoders to identify-swd.annotations.toml, beside the recording");
+  await expect(save).toHaveAttribute("title", "Save the notes, the decoders and how it opens to identify-swd.annotations.toml, beside the recording");
   await save.click();
   await expect(page.locator("#edit-state")).toHaveText("Saved");
-  await expect(page.locator("#edit-state")).toHaveAttribute("title", "Saved identify-swd.annotations.toml");
+  // The form brought the note into sight, so it opens there.
+  await expect(page.locator("#edit-state")).toHaveAttribute("title", "Saved identify-swd.annotations.toml. It opens on the window shown.");
   await expect(save).toBeHidden();
   expect(puts[0].headers["content-type"]).toBe("application/toml");
   expect(puts[0].headers["if-match"]).toBe('"read"');

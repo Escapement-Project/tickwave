@@ -11,6 +11,7 @@ pub(crate) mod about;
 mod chosen;
 mod errors;
 mod expected;
+mod lays;
 mod rows;
 mod seek;
 
@@ -1055,6 +1056,7 @@ fn feed(shared: &Shared, r: &mut Running, run: u64) -> bool {
         refused: f.feed.refused().map(str::to_owned),
         failed: f.feed.failed().map(str::to_owned),
         said: f.feed.said().map(str::to_owned),
+        spans: Arc::clone(f.feed.spans()),
     };
     if given.is_none() && said == f.said {
         return gave;
@@ -1520,13 +1522,16 @@ impl Widget for DecodedGraph<'_> {
         if let Some(item) = state.framing.take() {
             graph = graph.frame(item);
         }
-        let persisting = graph.persisting().is_some();
+        graph.lays_decoded(|| decode.lock().bound().map(|(r, _)| r.laid()));
+        let persisting = graph.persisting();
         if persisting {
             graph = graph.fed();
         }
         let (viewer, palette) = graph.borrows();
         let names = graph.shown_names();
         let shape = graph.shaped();
+        let mut lays = graph.take_lays();
+        let graph = graph.with_lays(lays.as_deref_mut());
         let response = match shelf {
             None => tracked(ui, graph, decode, state, painted, named),
             Some(shelf) => {
@@ -1543,6 +1548,10 @@ impl Widget for DecodedGraph<'_> {
                     let shelf = Shelf::new(palette, shelf, viewer, &shown, response.id);
                     let shelf = match &shape {
                         Some(shape) => shelf.shaped(shape),
+                        None => shelf,
+                    };
+                    let shelf = match lays {
+                        Some(lays) => shelf.lays(lays),
                         None => shelf,
                     };
                     let asks = (shelf.decoded(decode, state).names(names))
@@ -1569,7 +1578,7 @@ fn tracked(
     painted: Option<&[String]>,
     named: bool,
 ) -> Response {
-    let persisting = graph.persisting().is_some();
+    let persisting = graph.persisting();
     let (viewer, palette) = graph.borrows();
     let (cursors, all) = (graph.has_cursors(), graph.is_shaping());
     if graph.has_overview() {

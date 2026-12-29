@@ -371,7 +371,7 @@ export class List {
   #goal: { readonly near: ListNear; came(there: boolean): void } | null = null;
   /** Where the first row in sight stood when more were asked for last. */
   #wanted = NaN;
-  /** Its rows came, and it has yet to go to where it is to stand among them. */
+  /** A part of its rows came, and it has yet to go to where it is to stand among them. */
   #unplaced = false;
   #resting = 0;
   /** All rows of a long list being read for a file. */
@@ -627,6 +627,7 @@ export class List {
       if (source !== this.#source) return;
       this.render();
       this.#reaches(true);
+      if (long?.more) this.reload();
       return;
     }
     const grew = this.#answered && !again && !long && !this.#long && grewFrom(this.#spans, now);
@@ -652,6 +653,7 @@ export class List {
     this.render();
     if (this.#answered && (!grew || aimed)) this.#toAim();
     if (spans !== null) this.#reaches(true);
+    if (long?.more) this.reload();
   }
 
   /** Takes `spans` as the rows there are: a part of them where they are `long`. */
@@ -660,7 +662,7 @@ export class List {
     this.#starts = spans.subarray(0, spans.length / 2);
     this.#sorted = null;
     this.#long = long;
-    [this.#wanted, this.#unplaced] = [NaN, true];
+    [this.#wanted, this.#unplaced] = [NaN, long !== null];
     if (long) this.#reel.take(long.part, null);
     this.#slice();
   }

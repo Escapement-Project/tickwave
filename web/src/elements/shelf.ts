@@ -248,6 +248,11 @@ export class Shelf implements Under {
     return this.#open;
   }
 
+  /** The decoder whose items it has, by its id. */
+  get decoder(): string | null {
+    return this.#open?.startsWith("decoder ") ? this.#open.slice("decoder ".length) : null;
+  }
+
   /** Where the open list's rows start. */
   get starts(): ArrayLike<number> | null {
     return this.#list.starts;
@@ -655,6 +660,18 @@ export class Shelf implements Under {
     for (const s of this.#sources.values()) s.stale();
     this.#list.changed();
     this.foots();
+  }
+
+  /** Values are written otherwise. What a find finds goes by the words shown: the decode looks again by
+   * itself, and the list hears of it as the search goes on. */
+  resaid(): void {
+    this.#list.resaid();
+  }
+
+  /** A list may hold more of its rows from here on, or fewer. */
+  limited(): void {
+    for (const s of this.#sources.values()) if (s instanceof DecoderList) s.limited();
+    this.#list.reload();
   }
 
   /** The reader is having the errors of group `of` expected, or no more. */

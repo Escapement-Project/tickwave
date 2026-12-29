@@ -37,12 +37,14 @@ use escapement_tickwave_format::writer::{bundled_head, generator_file_name};
 use serde_json::Value;
 
 use crate::convert::{Pass, Progress, Step, counted_by, stopped, total};
+use crate::derive;
 use crate::recording::{Check, Opened};
 use crate::shape::{
     self, AnalogCut, Keep, KeepAll, Span, bare_ticks, check_time, exact, off_grid, rounded,
 };
 
 pub mod trim;
+pub mod worked;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -243,6 +245,14 @@ pub enum Error {
     },
     #[error("derived channel {name}: its operands {a} and {b} are moved or cut apart")]
     DerivedApart { name: String, a: String, b: String },
+    #[error("{0:?} isn't a channel worked out from others")]
+    NotWorkedOut(String),
+    #[error(transparent)]
+    Derive(#[from] derive::Error),
+    #[error("the recording's notes still name {names}: {why}")]
+    StillNamed { names: String, why: String },
+    #[error("the sidecar: {0}")]
+    Sidecar(String),
     #[error("encoding: {0}")]
     Encode(#[from] EncodeError),
     /// The progress's stop flag was set (`Progress::stop`).
@@ -922,6 +932,16 @@ struct InputMap {
     stretch: Ratio,
     align: i64,
     moved: i64,
+}
+
+impl InputMap {
+    /// The merged axis is the input's own.
+    const SAME: Self = Self {
+        q: Ratio::ONE,
+        stretch: Ratio::ONE,
+        align: 0,
+        moved: 0,
+    };
 }
 
 /// A source of an input as the input's axis has it and as the merged one does: an annotation's
@@ -2207,69 +2227,69 @@ impl Copying {
     }
 }
 
-/// The merged channels whose blocks can be copied, by channel. A channel copies where its
-/// input's ticks are a whole number of merged ones and aren't stretched, it isn't cut, its move
-/// is a whole number of its input's ticks, and it holds no gap or break. Its blocks keep their
-/// bounds on the merged axis, but the first starts at 0 and the last ends at the merged length,
-/// as every channel's blocks do.
+/// The merged channels whose blocks can be copied, by channel (`copying`).
 fn copies(inputs: &[Input], layout: &Layout) -> Vec<(usize, Copying)> {
-    let mut copied = Vec::new();
-    for (c, cm) in layout.channels.iter().enumerate() {
-        let (input, map) = (&inputs[cm.input], layout.inputs[cm.input]);
-        if cm.cut || map.q.den() != 1 || map.stretch.num() != map.stretch.den() {
-            continue;
-        }
-        let channel = &input.recording.channels[cm.channel];
-        let (digital, listed) = match &channel.data {
-            ChannelData::Digital(d) => (true, !d.gaps.is_empty()),
-            ChannelData::Analog(a) => (false, !a.breaks.is_empty()),
-        };
-        let Some(m) = input_mapping(&input.recording, channel).map(|m| m.m()) else {
-            continue;
-        };
-        // The merge's own move of the channel, in its source's ticks, then in its input's: a
-        // whole number of them, or the blocks' bounds don't move with their items.
-        let own = |s: &Shaping| s.offset.as_ref().map_or(0, |o| i128::from(o.ticks));
-        let moved = (own(&cm.shaping) - own(&channel.shaping)) * i128::from(m.num());
-        if listed || moved % i128::from(m.den()) != 0 {
-            continue;
-        }
-        let moved = moved / i128::from(m.den());
-        let mut refs = input.check.blocks(cm.channel).to_vec();
-        let at = |x: i64| {
-            let t = i128::from(map.moved) + (i128::from(x) + moved) * i128::from(map.q.num());
-            i64::try_from(t).ok()
-        };
-        // Every item lies in the merge, so a block that ends where it starts, or starts where it
-        // ends, is empty.
-        let held = |r: &BlockRef| {
-            at(r.end).is_some_and(|t| t > 0) && at(r.start).is_some_and(|t| t < layout.length)
-        };
-        refs.retain(held);
-        let last = refs.len().saturating_sub(1);
-        let spans: Option<Vec<_>> = (refs.iter().enumerate())
-            .map(|(b, r)| {
-                let start = if b == 0 { Some(0) } else { at(r.start) }?;
-                let end = if b == last {
-                    Some(layout.length)
-                } else {
-                    at(r.end)
-                }?;
-                Some(start..end)
-            })
-            .collect();
-        let Some(spans) = spans else { continue };
-        copied.push((
-            c,
-            Copying {
-                check: input.check.clone(),
-                refs,
-                spans,
-                digital,
-            },
-        ));
+    (layout.channels.iter().enumerate())
+        .filter(|(_, cm)| !cm.cut)
+        .filter_map(|(c, cm)| {
+            let (input, map) = (&inputs[cm.input], layout.inputs[cm.input]);
+            let copy = copying(input, cm.channel, map, &cm.shaping, layout.length)?;
+            Some((c, copy))
+        })
+        .collect()
+}
+
+/// The blocks of `input`'s channel `c`, as a recording of `length` that has the whole channel, as
+/// `shaping` says, can copy them: where the input's ticks, which `map` places, are a whole number of
+/// its own and aren't stretched, the channel's move is a whole number of its input's ticks, and it
+/// holds no gap or break. The blocks keep their bounds on the new axis, but the first starts at 0 and
+/// the last ends at the length, as every channel's blocks do.
+fn copying(
+    input: &Input,
+    c: usize,
+    map: InputMap,
+    shaping: &Shaping,
+    length: i64,
+) -> Option<Copying> {
+    if map.q.den() != 1 || map.stretch.num() != map.stretch.den() {
+        return None;
     }
-    copied
+    let channel = &input.recording.channels[c];
+    let (digital, listed) = match &channel.data {
+        ChannelData::Digital(d) => (true, !d.gaps.is_empty()),
+        ChannelData::Analog(a) => (false, !a.breaks.is_empty()),
+    };
+    let m = input_mapping(&input.recording, channel)?.m();
+    // The merge's own move of the channel, in its source's ticks, then in its input's: a
+    // whole number of them, or the blocks' bounds don't move with their items.
+    let own = |s: &Shaping| s.offset.as_ref().map_or(0, |o| i128::from(o.ticks));
+    let moved = (own(shaping) - own(&channel.shaping)) * i128::from(m.num());
+    if listed || moved % i128::from(m.den()) != 0 {
+        return None;
+    }
+    let moved = moved / i128::from(m.den());
+    let mut refs = input.check.blocks(c).to_vec();
+    let at = |x: i64| {
+        let t = i128::from(map.moved) + (i128::from(x) + moved) * i128::from(map.q.num());
+        i64::try_from(t).ok()
+    };
+    // Every item lies in the merge, so a block that ends where it starts, or starts where it
+    // ends, is empty.
+    refs.retain(|r| at(r.end).is_some_and(|t| t > 0) && at(r.start).is_some_and(|t| t < length));
+    let last = refs.len().saturating_sub(1);
+    let spans: Option<Vec<_>> = (refs.iter().enumerate())
+        .map(|(b, r)| {
+            let start = if b == 0 { Some(0) } else { at(r.start) }?;
+            let end = if b == last { Some(length) } else { at(r.end) }?;
+            Some(start..end)
+        })
+        .collect();
+    Some(Copying {
+        check: input.check.clone(),
+        refs,
+        spans: spans?,
+        digital,
+    })
 }
 
 /// Whether a merge encodes every channel from its items, copying none, as it did before it
@@ -2933,6 +2953,19 @@ fn written<F: Write + Seek>(
         copies(&inputs, layout)
     };
     let recording = apply(layout, inputs.into_iter().map(|i| i.recording).collect());
+    encoded(recording, copied, options, progress, out)
+}
+
+/// Writes `recording` into `out`, from its start, with the blocks of the channels in `copied`, and
+/// gives the header it wrote.
+fn encoded<F: Write + Seek>(
+    recording: Recording,
+    copied: Vec<(usize, Copying)>,
+    mut options: Options,
+    progress: &dyn Progress,
+    out: &mut F,
+) -> Result<Header, Error> {
+    let stop = progress.stop();
     let step = progress.start(Pass::Encode, total(&recording));
     options.copied = (copied.into_iter())
         .map(|(c, copy)| (c, copy.blocks(&step, &stop)))

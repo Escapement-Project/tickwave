@@ -28,7 +28,7 @@ impl Capture {
 
     /// Backspace goes back, and with Shift forward: called after the capture is drawn, as `home` is.
     pub fn back(&mut self, ctx: &egui::Context) {
-        if ctx.text_edit_focused() || self.folding.persistence.is_some() {
+        if ctx.text_edit_focused() || self.folding.shown().is_some() {
             return;
         }
         // Back's key is taken with Shift held too, so forward's is looked for first.

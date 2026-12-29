@@ -9,7 +9,7 @@ export const flag = (view: Locator, which: "a" | "b") => view.locator(`[data-cur
 export const measure = (view: Locator) => view.locator('[part~="measure"]');
 /** What stands beside the list's name: how long A to B is, or where A is. */
 export const quiet = (view: Locator) => view.locator('[part~="list"] .quiet');
-export const row = (view: Locator, name: string) => measure(view).locator("tr.of").filter({ has: view.page().locator("th > span:first-child").getByText(name, { exact: true }) });
+export const row = (view: Locator, name: string) => measure(view).locator("tr.of").filter({ has: view.page().locator("th span:not(.note)").getByText(name, { exact: true }) });
 /** A figure of a row that is pressed to go where it is. */
 export const goes = (view: Locator, name: string, figure: "least" | "greatest" | "shortest" | "longest") => row(view, name).locator(`[data-goes=${figure}]`);
 
@@ -30,7 +30,7 @@ export const said = (view: Locator): Promise<Record<string, string>> =>
       const text = (e: Element | null) => (e?.textContent ?? "").replace(/\s+/g, " ");
       const cells = [...tr.querySelectorAll("td:not(.trace)")].map(text).filter((t) => t !== "");
       const note = text(tr.querySelector(".note"));
-      return [text(tr.querySelector("th > span")), cells.join(" | ") + (note ? ` (${note})` : "")];
+      return [text(tr.querySelector("th span:not(.note)")), cells.join(" | ") + (note ? ` (${note})` : "")];
     })),
   );
 /** What each row says, once every figure is in. */

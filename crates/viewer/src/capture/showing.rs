@@ -111,11 +111,10 @@ impl Capture {
                 }
             },
             hand: document.map(|d| d.carrying().0),
-            persistence: self.folding.persistence.as_ref().map(|id| {
-                let table = self.folding.tables.iter().find(|(t, _)| t == id);
-                let label = table.map(|(_, label)| label.clone());
+            persistence: self.folding.shown().map(|id| {
+                let label = self.folding.lays.named().map(|(name, _)| name);
                 let folded = self.folding.folded.clone().filter(|f| f.id == *id);
-                (id.clone(), label, folded)
+                (id.to_owned(), label, folded)
             }),
         }
     }
@@ -245,12 +244,16 @@ impl Showing {
             channels: self.channels,
             decoders,
             recipe,
-            persistence: self.persistence.map(|(id, label, folded)| Persistence {
-                id,
-                label,
-                window: folded.as_ref().map(|f| span(&f.window)),
-                selection: (folded.as_ref()).and_then(|f| f.selection.as_ref().map(span)),
-                cursors: times.cursors(folded.map_or([None; 2], |f| f.cursors)),
+            persistence: self.persistence.map(|(id, label, folded)| {
+                let cursors = folded.as_ref().map_or([None; 2], |f| f.cursors);
+                let both = cursors[0].zip(cursors[1]).filter(|(a, b)| a != b);
+                Persistence {
+                    id,
+                    label,
+                    window: folded.map(|f| span(&f.window)),
+                    selection: both.map(|(a, b)| span(&(a.min(b)..a.max(b)))),
+                    cursors: times.cursors(cursors),
+                }
             }),
             unsaved_notes,
             removed_notes,

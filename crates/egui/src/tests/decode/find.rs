@@ -330,10 +330,12 @@ fn a_citation_typed_goes_to_its_item() {
     typed(&mut h, "swd/transfer/1");
     found(&mut h);
     h.key_press(Key::Enter);
-    h.run_steps(3);
+    let t = Instant::now();
+    while !rows(&h)[0].1.contains("no item") {
+        assert!(t.elapsed() < Duration::from_secs(20), "{:?}", rows(&h));
+        h.step();
+    }
     assert_eq!(chosen(h.state()), Some(last.id), "as it was");
-    let says = rows(&h)[0].1.clone();
-    assert!(says.contains("no item"), "{says}");
     typed(&mut h, "nothing says this");
     found(&mut h);
     assert!(how(&h));

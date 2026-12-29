@@ -40,6 +40,7 @@ flowchart BT
     wasm["wasm"] --> view
     convertwasm["convert-wasm"] --> import
     convertwasm --> present
+    convertwasm --> decoders
     decodewasm["decode-wasm"] --> present
     decodewasm --> decoders
 ```

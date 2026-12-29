@@ -482,6 +482,13 @@ impl Navigation {
         Some(entry.title())
     }
 
+    /// The kind of the note `id`, where it has one.
+    pub fn kind(&self, id: &str) -> Option<&str> {
+        (self.catalog()?.entries.iter())
+            .find(|e| e.id == id)?
+            .kind()
+    }
+
     /// Reads the annotations that the recordings of the viewers `from` have, on a worker.
     pub fn load(&mut self, ctx: &egui::Context, from: Vec<Arc<Viewer>>) {
         if !matches!(self.list, List::Idle) {
@@ -555,6 +562,16 @@ impl Navigation {
     /// read.
     pub fn notes(&self) -> &[Note] {
         &self.notes
+    }
+
+    /// Each note's kind, where it has one, the channels it names and where it is drawn, in order
+    /// of time.
+    pub fn kinds(&self) -> impl Iterator<Item = (&str, &[String], Range<i64>)> {
+        let catalog = self.catalog();
+        let entries = catalog
+            .into_iter()
+            .flat_map(|c| c.order.iter().map(|&i| &c.entries[i]));
+        entries.filter_map(|e| Some((e.kind()?, e.channels(), e.drawn()?)))
     }
 
     /// The id of the note at `row` of `notes`.

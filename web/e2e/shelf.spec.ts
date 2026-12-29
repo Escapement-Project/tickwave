@@ -663,7 +663,7 @@ test("N and P go on from what is selected over the end of the rows there are, wh
   await rows(view).nth(1).click();
   await expect.poll(stands).toBe("2 of 32,003");
   await scroll(view).evaluate((s) => (s.scrollTop = s.scrollHeight * 0.9));
-  await expect.poll(async () => (await shown(view))[0].at).toBeGreaterThan(28_000);
+  await expect.poll(async () => (await shown(view))[0]?.at ?? 0).toBeGreaterThan(28_000);
   await expect.poll(async () => (await shown(view)).some((r) => r.waits)).toBe(false);
   expect(await stands(), "in its place, far from the rows there are").toBe("2 of 32,003");
   await page.keyboard.press("n");
@@ -725,23 +725,27 @@ test("a note's row pressed again, then let go of, is selected no more", async ({
   await expect(picked(view)).toHaveCount(0);
 });
 
-test("N pressed as the list reads its rows afresh, as further ones come into sight, isn't lost", async ({ page }) => {
+test("N pressed as the list reads its rows afresh, as further ones come, isn't lost", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await holdable(page);
   const view = await open(page, `src=${LONGER}`);
+  await hold(page, "listOn");
   await openList(view, "wire");
+  await expect.poll(() => waiting(page, "listOn")).toBe(1);
+  await letGoOne(page, "listOn");
+  // The rows near the first are there, and it asks for more of them.
   await expect(rows(view).first()).toBeVisible({ timeout: 20_000 });
   await scroll(view).evaluate((s) => (s.scrollTop = 1900 * 27));
   await row(view, 1905).click();
   await expect.poll(() => stands(view)).toBe("1,905 of 32,003");
-  await answered(page);
+  await expect.poll(() => waiting(page, "listOn")).toBeGreaterThan(0);
   // N gets as far as there are words for the rows, and waits for the next one's.
-  await hold(page, "list", "spans");
+  await hold(page, "listOn", "list", "spans");
   for (let i = 0; i < 150; i++) await page.keyboard.press("n");
   await expect.poll(() => waiting(page, "list")).toBeGreaterThan(0);
   expect(await stands(view)).not.toBe("2,055 of 32,003");
-  // The rows around another place: the listing N asked of is over once the worker has begun that.
-  await scroll(view).evaluate((s) => (s.scrollTop = 3500 * 27));
+  // The listing N asked of is over once the worker has those.
+  while ((await waiting(page, "listOn")) > 0) await letGoOne(page, "listOn");
   await expect.poll(() => waiting(page, "spans")).toBe(1);
   await letGo(page);
   await expect.poll(() => stands(view)).toBe("2,055 of 32,003");

@@ -133,6 +133,9 @@ export interface ShapedChannel {
 /** Each channel moved or trimmed. */
 export type Shape = readonly ShapedChannel[];
 
+/** How values are written that a decoder says no notation of. */
+export type Values = "hex" | "decimal" | "binary";
+
 export type DecodeRequest =
   /** Binds a sidecar's `[[decode]]` tables and its aliases of decoded items, as the viewer's
    * sidecar read gives them, over the recording at `url` or in `file`, replacing what `key` had
@@ -145,7 +148,7 @@ export type DecodeRequest =
    * items, as an inset does. `generators`, the sidecar's generators' names, are names an analysis
    * a reader adds doesn't take. `shape` reads the recording with channels moved and trimmed, as
    * the `shape` request sets them. `expected` are the errors a reader expects, as an `expect`
-   * answered them. Answers `Bound`. */
+   * answered them. `values` and `listAtMost` are as their own requests set them. Answers `Bound`. */
   | {
       id: number;
       op: "bind";
@@ -162,6 +165,8 @@ export type DecodeRequest =
       shape?: Shape;
       errors?: boolean;
       expected?: Expected;
+      values?: Values;
+      listAtMost?: number;
     }
   /** The window a view shows, numbered `gen`: a higher one replaces it. Answers `LaneAnswer[]`
    * once its chains have derived it, or an AbortError where a higher one came first. */
@@ -210,6 +215,16 @@ export type DecodeRequest =
   /** A reader `expects` the errors of group `of`, or does no longer: they are among the errors no
    * more, and nothing marks them. Answers `Expected`, all a reader expects now. */
   | { id: number; op: "expect"; key: string; of: GroupKey; expects: boolean }
+  /** A reader expects the errors `all` and no others. Answers `all`. */
+  | { id: number; op: "expectOnly"; key: string; all: Expected }
+  /** Values are written as `values` has it where their decoder says nothing of how: hex until told. The
+   * window comes again in those words, before the answer where one was answered. Answers null. */
+  | { id: number; op: "values"; key: string; values: Values }
+  /** A list holds `items` at most from now on. Answers null, and the page asks for its list again. */
+  | { id: number; op: "listAtMost"; key: string; items: number }
+  /** What stays decoded of the list of `analysis`, by its id, or of the longest, while `window` is in
+   * sight: `Keeps`, or null where nothing is decoded. */
+  | { id: number; op: "keeps"; key: string; analysis: string | null; window: readonly [number, number]; columns: number }
   /** Where each row of the list `of` starts, in their order, and then where each ends, or starts where
    * its end isn't known: a `Float64Array`. */
   | { id: number; op: "spans"; key: string; of: RowsOf }
@@ -473,6 +488,8 @@ export interface Listed {
   /** The share decoded, while it is. */
   readonly done: number | null;
   readonly whole: boolean;
+  /** Asked for again as it is, it would have more rows around those in sight. */
+  readonly more: boolean;
   /** The part has the rows that start in this stretch, axis ticks [a, b). */
   readonly at: readonly [number, number];
   readonly total: number;
@@ -482,6 +499,17 @@ export interface Listed {
   readonly exact: boolean;
   /** Whether it is its rows that are counted, not other kinds' beside them, nor its text's bytes. */
   readonly apart: boolean;
+}
+
+/** What stays decoded of the list of `analysis`, by its place, `all` rows long by the counts: about so
+ * many `rows` of it, those that start in the stretch `at`. `columns` has how many rows start in each of
+ * so many equal spans of the recording. */
+export interface Keeps {
+  readonly analysis: number;
+  readonly all: number;
+  readonly rows: number;
+  readonly at: readonly [number, number];
+  readonly columns: readonly number[];
 }
 
 /** More of a list's rows as a file has them, a line each, and the share of them all that is read: 1

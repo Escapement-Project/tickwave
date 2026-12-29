@@ -5,6 +5,7 @@
 import { bundledSidecar, previewMerge, readSidecar, recordingInfo, registerFile, type ChannelShape, type MergedSource, type RecordingInfo, type TickwaveView } from "tickwave";
 import { channelsText, parseWindow } from "../web/src/attributes.ts";
 import { CAPTURE, type CaptureOwn, type CaptureView } from "../web/src/elements/capture.ts";
+import type { ViewStands } from "../web/src/elements/corner.ts";
 import { fileNameOf } from "../web/src/names.ts";
 import { channelStart, readingStep } from "../web/src/source.ts";
 import { toTicks } from "../web/src/time.ts";
@@ -21,14 +22,14 @@ import { linkQuery, stretch, type Linked } from "../web/src/link.ts";
 import { mergeSettings as mergeChoice, type MergingRow } from "./merge-settings.ts";
 import { Taking, read as ticksIn, type Fields, type Head, type Row, type Taken } from "./taking.ts";
 import type { Analysis } from "../web/src/annotations.ts";
-import { carriedText, carry, opening, windowIn, type Kept, type Note, type Opening, type Saved } from "./carry.ts";
-import { timeText } from "./editor-fields.ts";
+import { axisOf, carriedText, carry, opening, type Kept, type Note, type Standing } from "./carry.ts";
 import { takeSetup, type Setup } from "./setup.ts";
 import { converter } from "./converter.ts";
+import type { Bundle } from "./decoded.ts";
 import { operands, renamed } from "./derive.ts";
 import { attachEditor, edited, newSidecar, type Editor, type Sidecar } from "./editor.ts";
 import { answerAt, told } from "./viewing.ts";
-import { WorkedOut } from "./worked-out.ts";
+import { WorkedOut, alone, captureChoices, recordingChoices } from "./worked-out.ts";
 import { RecordingCorner, problems } from "./corner.ts";
 import { closeButton, type Entry } from "../web/src/elements/sheet.ts";
 import { DEFAULTS, type ChannelInfo, type Derive, type Described, type FromWorker, type MergeInput, type MergeSettings, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
@@ -96,8 +97,9 @@ function openPage(): void {
   let result: File | null = null;
   /** The hand-written file `result` holds, where Save put one in it. */
   let resultHand: string | null = null;
-  /** The window `result` opens on, as `windowIn` gives it. */
-  let resultWindow: [number, number] | null = null;
+  /** Puts back the recording as it came, where the one shown has a channel worked out here, or is
+   * without one that was, and no file has it so yet. */
+  let reworked: (() => void) | null = null;
   /** The capture's channels, as the converter last described them. */
   let lastDescribed: Described | null = null;
   /** The capture as converted whole, as the view shaping it reads it. */
@@ -185,6 +187,7 @@ function openPage(): void {
     oneChannel.shut();
     storing.hidden = stage.hidden = list.hidden = true;
     joins = false;
+    reworked = null;
     here.replaceChildren();
   };
 
@@ -242,7 +245,6 @@ function openPage(): void {
     if (annotations) view.setAttribute("annotations", annotations);
     if (persistence) view.setAttribute("persistence", persistence);
     view.setAttribute("open", "");
-    view.setAttribute("wheel", "zoom");
     // For its export: the page shows no summary, so no link.
     view.setAttribute("download", "");
     const sidecar: string[] = [];
@@ -280,7 +282,7 @@ function openPage(): void {
     });
     view.addEventListener("tickwave-persistence", relink);
     const recording = link ? fileNameOf(new URL(src, location.href)) || "recording.tickwave" : name;
-    editor = attachEditor(view, info, { src, recording, annotations, file: hand, save: saveTo, ...extra }, {
+    editor = attachEditor(view, info, { src, recording, annotations, file: hand, save: link ? saveTo : null, whole: !link, ...extra }, {
       changed: showUnsaved,
       done: (says, whole) => corner.state(says, whole),
       refused: say,
@@ -322,11 +324,11 @@ function openPage(): void {
   /** Whether to go on where `what` puts away annotations or decoders that aren't saved, and with no
    * `what`, for another recording, a capture's settings too. */
   const leaveEdits = (what?: string) => {
-    const lost = editor?.unsaved ? "The annotations have" : what === undefined && unsavedSettings() ? "This capture has" : null;
+    const lost = editor?.unsaved ? "The annotations have" : reworked ? "The channels have" : what === undefined && unsavedSettings() ? "This capture has" : null;
     return lost === null || confirm(`${lost} changes that aren't saved. ${what ?? "Open another recording"} and lose them?`);
   };
   window.addEventListener("beforeunload", (e) => {
-    if (unsavedSettings()) e.preventDefault();
+    if (unsavedSettings() || reworked) e.preventDefault();
   });
   function shapeAgain(): void {
     if (!leaveEdits("Shape again")) return;
@@ -523,11 +525,14 @@ function openPage(): void {
       const w = (reader = converter("tickwave reader", message, on, (why) => done({ op: "failed", message: why })));
     });
 
-  function openOne(r: File, sidecar: File[], shown?: () => HTMLElement): void {
+  function openOne(r: File, sidecar: File[], shown?: () => HTMLElement, at: ViewStands | null = null): void {
     // Another recording: what Save saved last is not this one.
     result = null;
     onStage = { name: r.name, file: r, sidecar, from: null };
-    void open(registerFile(r, sidecar), null, r.name, false, shown, null, null, sidecar[0] ?? null);
+    void open(registerFile(r, sidecar), null, r.name, false, (view) => {
+      if (at) corner.stand(at);
+      return shown?.() ?? view;
+    }, null, null, sidecar[0] ?? null);
   }
 
   /** Starts one job in a worker of its own. `unmade` runs if it ends with nothing made, whatever
@@ -850,6 +855,81 @@ function openPage(): void {
     return null;
   }
 
+  /** The file of the recording shown, whole; null where it doesn't arrive, which the page says. */
+  async function shownFile(): Promise<File | null> {
+    if (!linked) return result ?? onStage?.file ?? null;
+    const { src } = linked;
+    if (came?.src !== src) {
+      const file = await fetched(src, sentName());
+      if (!file || linked?.src !== src) return null;
+      came = { src, file };
+    }
+    return came.file;
+  }
+  /** The one fetched last. */
+  let came: { src: string; file: File } | null = null;
+
+  /** The converter's answer to `message`, its progress shown; null where it's stopped. */
+  const made = (message: ToWorker, says: string) =>
+    new Promise<FromWorker | null>((done) => {
+      clear();
+      running.hidden = false;
+      byId("pass").textContent = says;
+      byId("count").textContent = "";
+      bar.removeAttribute("value");
+      job(message, (m) => {
+        if (m.op === "start" || m.op === "step") return advance(m);
+        undo = null;
+        end();
+        idle();
+        done(m);
+      }, () => done(null));
+    });
+
+  /** What puts the recording shown back as it stands now, with the view as it is by then. */
+  function comesBack(): () => void {
+    const [of, stage, saved] = [linked, onStage, [result, resultHand] as const];
+    return () => {
+      const at = corner.stands;
+      if (of) {
+        onStage = null;
+        void open(of.src, of.annotations ?? null, local ? fileNameOf(new URL(of.src, location.href)) : of.src, true).then(() => at && corner.stand(at));
+        return;
+      }
+      openOne(stage!.file, stage!.sidecar, undefined, at);
+      [result, resultHand] = saved;
+    };
+  }
+
+  /** Writes the recording shown again, with channels worked out from its others added or taken out,
+   * and opens it in its place, as the view stands: the reader's to save. Answers why it can't be. */
+  async function rework({ add = [], remove = [] }: { add?: readonly Derive[]; remove?: readonly string[] }): Promise<string | null> {
+    const token = opened;
+    const STOPPED = "Stopped before it was done.";
+    await editor?.settled();
+    const from = await shownFile();
+    if (!from || token !== opened) return STOPPED;
+    const { gone } = editor?.agents ?? { gone: [] };
+    const beside = linked ? linked.annotations != null : onStage!.sidecar.length > 0;
+    let file = from;
+    if (beside || editor?.altered || gone.length > 0) {
+      const files = await sidecarFiles();
+      const m = files && (await made({ op: "bundle", file, files, without: gone }, "Putting its notes in"));
+      if (m?.op !== "bundled") return m?.op === "failed" ? m.message : STOPPED;
+      file = new File([from.slice(0, m.keep), m.tail], from.name);
+    }
+    const m = await made({ op: "work-out", file, ask: { name: from.name, add, remove, alone: false } }, "Reading the recording");
+    if (m?.op !== "worked-out") return m?.op === "failed" ? m.message : STOPPED;
+    if (token !== opened) return STOPPED;
+    const [back, at] = [reworked ?? comesBack(), corner.stands];
+    // The row of a new one goes under that of the first it's worked out from.
+    const order = [...(at?.shown ?? [])];
+    for (const d of add) order.splice(order.indexOf(operands(d)[0]) + 1 || order.length, 0, d.name);
+    openOne(new File([m.file], from.name), [], undefined, at && { ...at, view: { ...at.view, order: add.length > 0 ? order : at.view.order } });
+    reworked = back;
+    return null;
+  }
+
   /** The size of what was converted or merged, and how long that took; empty for a merge not made. */
   let tookSaid = "";
   /** How it stores each analog channel, in words. */
@@ -913,50 +993,44 @@ function openPage(): void {
     return (v.shape[name]?.offset ?? 0) + (group ? (v.aligns[group.name] ?? 0) : 0);
   }
 
-  /** The capture's notes and decoders at Save, and each channel Save keeps: its new name, its move
-   * and its kept span, in the capture's ticks. Null where there are neither notes nor decoders. */
+  /** What the capture's sidecar holds at Save, and each channel Save keeps: its new name, its move
+   * and its kept span, in the capture's ticks. Null where it holds nothing. */
   interface Carrying {
     notes: Note[];
     tables: readonly Analysis[];
+    expected: Editor["expected"];
     channels: Map<string, Kept>;
     info: RecordingInfo;
   }
   let carrying: Carrying | null = null;
 
-  /** The window the view onStage shows, and the axis it's on: a merge's first recording's where its
-   * alignment puts it. */
-  interface Standing {
-    window: [number, number];
-    from: Saved["to"];
-  }
-  /** The view as it stood when Save was pressed, for the recording it writes to open so. */
-  let standing: Standing | null = null;
+  /** The window the view stood on when Save was pressed, for the recording it writes to open so, on
+   * the axis it's on: a merge's first recording's where its alignment puts it. */
+  let standing: Omit<Standing, "shown"> | null = null;
   /** The channels that recording opens without, by their names in it. */
   let hiding: string[] = [];
 
-  const axisOf = ({ timebase, sources, length }: RecordingInfo) => ({ timebase, origin: sources?.[0]?.origin ?? 0, beginS: sources?.[0]?.begin_s ?? 0, length });
-
-  /** How the view stands now. Null where it shows all of what it opened: a channel moved past the
-   * end of that doesn't make it a window. */
-  async function stands(): Promise<Standing | null> {
+  /** The window the view shaping the capture or the merge stands on. Null for all of what it opened:
+   * a channel moved past the end of that doesn't make it a window. */
+  async function stands(): Promise<typeof standing> {
     const view = here.querySelector<TickwaveView>("tickwave-view");
     if (!view) return null;
     const { start, end } = view.window;
     const aligned = view.aligns[view.groups[0]?.name] ?? 0;
     const from = axisOf(await recordingInfo(view.getAttribute("src")!));
-    if (start <= 0 && end >= from.length) return null;
-    return { window: [Math.round(start), Math.round(end)], from: { ...from, origin: from.origin + aligned } };
+    const window: Standing["window"] = start <= 0 && end >= from.length ? null : [Math.round(start), Math.round(end)];
+    return { window, from: { ...from, origin: from.origin + aligned } };
   }
 
-  /** What the saved recording carries of the capture's notes and decoders, as Save starts. */
+  /** What the saved recording carries of what the capture's sidecar holds, as Save starts. */
   function carryingAt(chosen: Settings): Carrying | null {
     const notes = editor?.notes() ?? [];
     const tables = editor?.tables() ?? [];
     const text = editor?.text ?? null;
     // Not read yet, as just after Shape again: the notes kept from the last Save stay.
-    if (text !== null) captureNotes = notes.length > 0 || tables.length > 0 ? new File([text], `${stem}.annotations.toml`) : null;
+    if (text !== null) captureNotes = editor?.holds ? new File([text], `${stem}.annotations.toml`) : null;
     const info = captureInfo;
-    if ((notes.length === 0 && tables.length === 0) || !info || !shapedView) return null;
+    if (!editor?.holds || !info || !shapedView) return null;
     const shape = shapedView.shape;
     const channels = new Map<string, Kept>();
     for (const [source, name] of chosen.channels) {
@@ -972,7 +1046,7 @@ function openPage(): void {
       const on = channels.get(stored(key));
       if (on) channels.set(key, { ...on, name: taking.nameOf(key) });
     }
-    return { notes, tables, channels, info };
+    return { notes, tables, expected: editor.expected, channels, info };
   }
 
   /** Saves the recording `written` with the capture's notes and decoders `from` in it, and shows it as
@@ -991,7 +1065,7 @@ function openPage(): void {
       return;
     }
     if (token !== opened) return;
-    const { hand, said, window } = holds;
+    const { hand, said } = holds;
     if (hand) {
       const whole = await bundled(made, { [hand.name]: hand.text });
       if (whole === null || token !== opened) return;
@@ -999,7 +1073,7 @@ function openPage(): void {
     }
     download(file);
     settled = setNow();
-    [result, resultHand, resultWindow] = [file, hand?.text ?? null, window];
+    [result, resultHand] = [file, hand?.text ?? null];
     onStage = { name: file.name, file, sidecar: [], from: null };
     await open(registerFile(file, []), null, file.name, false, () => {
       conversionFacts(file, codes, seconds, merge);
@@ -1011,9 +1085,9 @@ function openPage(): void {
   }
 
   /** The hand-written file for the sidecar of `made`, the recording Save wrote: with the capture's
-   * notes and decoders `from`, and opening it as the view stood; none where it holds neither. What
-   * Save says of them, and the window it opens on. */
-  async function savedWith(made: File, from: Carrying | null): Promise<{ hand: { name: string; text: string } | null; said: string | null; window: [number, number] | null }> {
+   * notes, decoders and expected errors `from`, and opening it as the view stood; none where it holds
+   * none of that. And what Save says of them. */
+  async function savedWith(made: File, from: Carrying | null): Promise<{ hand: { name: string; text: string } | null; said: string | null }> {
     const [at, hides] = [standing, hiding];
     const src = registerFile(made, []);
     const info = await recordingInfo(src);
@@ -1022,32 +1096,15 @@ function openPage(): void {
     const to = axisOf(info);
     const c = from && carry(from.notes, from.tables, { channels: from.channels, from: axisOf(from.info), to });
     const names = info.channels.map((ch) => ch.name);
-    const shown = names.filter((n) => !hides.includes(n));
-    const opens = opening(shown, at?.window ?? null, at?.from ?? null, to, names);
-    const window = at && windowIn(at.window, at.from, to);
-    const said = [c && carriedText(c), opens.said].filter(Boolean).join(" ") || null;
+    const opens = opening({ window: null, from: to, ...at, shown: names.filter((n) => !hides.includes(n)) }, to, names);
+    const expects = from !== null && Object.values(from.expected).some((list) => list.length > 0);
+    const said = [c && carriedText(c), opens.said, expects && "It keeps which errors you expect."].filter(Boolean).join(" ") || null;
     const noted = c !== null && (c.fields.length > 0 || c.decode.length > 0);
-    if (!noted && !opens.view) return { hand: null, said, window };
+    if (!noted && !opens.view && !expects) return { hand: null, said };
     // A merge bundles its recordings' generated notes already, which its own file includes.
     const own = !noted && info.bundled === true ? await bundledSidecar(src) : null;
     const { name, text } = own ?? { name: `${made.name.replace(/\.tickwave$/i, "")}.annotations.toml`, text: await newSidecar(made.name, id, c?.fields ?? [], c?.decode ?? []) };
-    return { hand: { name, text: opens.view ? await edited(text, { op: "view", ...opens.view }) : text }, said, window };
-  }
-
-  /** `text`, the hand-written file of the sidecar of the recording at `src`, opening it as the view
-   * stands: as it is where it opens so already, however it says that. */
-  async function openingSo(src: string, text: string, now: Standing | null): Promise<string> {
-    const info = await recordingInfo(src);
-    const was = await readSidecar(src, text, null).then(
-      (s) => s.view,
-      () => null,
-    );
-    const to = axisOf(info);
-    const stored = was && windowIn([was.start ?? 0, was.end ?? info.length], to, to);
-    const window = now && windowIn(now.window, now.from, to);
-    if (window?.[0] === stored?.[0] && window?.[1] === stored?.[1]) return text;
-    const at: Partial<Opening> = window ? { start: timeText(window[0], to.timebase), end: timeText(window[1], to.timebase) } : {};
-    return edited(text, { op: "view", ...at });
+    return { hand: { name, text: opens.view || expects ? await edited(text, { op: "view", ...opens.view, ...(expects && from.expected) }) : text }, said };
   }
 
   /** What the capture took of a recording's setup, under its facts; empty for nothing. */
@@ -1411,11 +1468,13 @@ function openPage(): void {
 
   /** The page shapes a capture or a merge, which Save converts or merges first. */
   const making = () => shapedView !== null && result === null;
+  /** Where Save puts what a recording's sidecar holds. */
+  const place = () => (linked && saveTo ? `to ${editor?.name}, beside the recording` : linked ? `as ${editor?.name}` : `in ${onStage?.name}`);
   /** Has Save stand by the name while there is something to save. */
   function showUnsaved(): void {
     const shaped = making();
-    const notes = saveTo ? `to ${editor?.name}, beside the recording` : linked ? `as ${editor?.name}` : `in ${onStage?.name}`;
-    corner.unsaved(shaped || (editor?.differs ?? false), shaped ? `Save ${corner.named}.tickwave` : `Save the notes and decoders ${notes}`, shaped);
+    const says = shaped ? `Save ${corner.named}.tickwave` : reworked ? `Save ${onStage?.name} with its channels, its notes and how it opens` : `Save the notes, the decoders and how it opens ${place()}`;
+    corner.unsaved(shaped || reworked !== null || (editor?.differs ?? false), says, shaped);
     corner.follow();
   }
 
@@ -1426,41 +1485,59 @@ function openPage(): void {
       const more = editor?.added ?? null;
       return { href: linkHere(), says: more ? `Your ${more} don't go along` : "", whole: more === null };
     },
-    goes() {
-      const n = corner.notes;
-      if (n !== "0") return { says: n === "1" ? "Its note goes along" : `Its ${n} notes go along`, whole: true };
-      return here.querySelector<TickwaveView>("tickwave-view")?.recipe ? { says: "Its decoders go along", whole: true } : { says: "No notes in it yet", whole: false };
-    },
+    goes: () => (here.querySelector<TickwaveView>("tickwave-view")?.recipe ? { says: "Its decoders go along", whole: true } : { says: "No notes in it yet", whole: false }),
     send,
+    whole,
     entries,
     rows: {
       entries: (opener) => [
-        making() && inputs.length < 2 && channels.some((c) => c.analog) ? { label: "A channel worked out from others…", title: "A current, a power or a difference", icon: "worked", run: () => workedOut.show(opener) } as const : null,
+        worksOut() ? { label: "A channel worked out from others…", title: "A current, a power or a difference", icon: "worked", run: () => workedOut.show(opener) } as const : null,
         joins ? { label: "Add a recording to this one…", title: "On one time axis. You can drop it on the recording too.", icon: "join", run: () => addFiles.click() } as const : null,
         joins ? { label: "Add a Logic 2 export to this one…", title: "Its folder, on one time axis. You can drop it on the recording too.", icon: "join", run: () => addFolder.click() } as const : null,
       ].filter((e) => e !== null),
       shut: () => workedOut.open && (workedOut.shut(), true),
+      remove(name) {
+        const c = making() ? undefined : corner.info?.channels.find((c) => c.name === name);
+        if (c?.kind !== "analog" || !c.derived) return null;
+        return () => void rework({ remove: [name] }).then((why) => why && say(`${name} can't be taken out: ${why}`));
+      },
     },
     saving: () => [
       { label: "Discard the changes", run: () => void discard() },
-      ...(linked && !saveTo ? [] : [onTheirOwn]),
+      // On their own they would name a recording that no file is yet.
+      ...((linked && !saveTo) || reworked ? [] : [onTheirOwn]),
+      // By its address, or served by `tickwave open`, Save writes no file that has them.
+      ...(linked ? [] : [corner.agents, corner.decodes]).filter((i) => i !== null),
     ],
     named: showUnsaved,
     details: () => [...(tookSaid ? [["Written", tookSaid] as const] : []), ...(storedSaid ? [["Stored", storedSaid] as const] : [])],
   });
-  const onTheirOwn = { label: "Save the notes and decoders on their own…", run: () => void editor?.download() };
+  const onTheirOwn = { label: "Save the notes and decoders on their own…", title: "In a sidecar's file, with how the recording opens", run: () => void editor?.download(opens()) };
+  /** How the recording is to open once it's saved, where that isn't how it does. A capture or a merge
+   * has none to change: what Save makes of it opens as the view stands. */
+  const opens = () => (making() ? null : corner.opens);
 
   const workedOut = new WorkedOut(byId("derive"), {
-    taking,
-    pictures: () => shapedRows?.pictures ?? null,
-    trial: (settings) => capture && { op: "convert", kind, files, settings: settings(capture.settings) },
-    add: addDerived,
+    choices: () => (making() ? captureChoices(taking) : corner.info ? recordingChoices(corner.info) : []),
+    names: () => (making() ? taking.rows.map((r) => taking.nameOf(r.key)) : (corner.info?.channels.map((c) => c.name) ?? [])),
+    pictures: () => corner.pictures,
+    async trial(d) {
+      if (making()) return capture && { op: "convert", kind, files, settings: alone(d, taking, capture.settings) };
+      const file = await shownFile();
+      return file && { op: "work-out", file, ask: { name: "trial.tickwave", add: [d], remove: [], alone: true } };
+    },
+    add: (d) => (making() ? addDerived(d) : rework({ add: [d] })),
   });
+  /** Whether there is a channel to work another out from: a merge being made has none to add one to. */
+  const worksOut = () => (making() ? inputs.length < 2 && channels.some((c) => c.analog) : corner.info !== null && recordingChoices(corner.info).some((c) => !c.added));
 
   /** What the page can do with the recording, as it stands. */
   function entries(): (Entry | null)[] {
     const [shaped, merging] = [making(), inputs.length >= 2];
     const [noted, listed] = [editor !== null && corner.notes !== "0", !list.hidden];
+    const apart = noted && !shaped && !editor?.differs && !reworked;
+    // Where the notes have no other place than a file of their own, saving that is saving this.
+    const otherwise = editor !== null && !editor.differs && !reworked && !(apart && linked && !saveTo) && opens() !== null;
     return [
       local ? null : { label: "Open another…", icon: "file", run: () => start.show() },
       onStage && !shaped && !merging ? { label: "Open annotations from a file…", title: "In place of the notes and decoders shown", icon: "notes", run: () => notesFiles.click() } : null,
@@ -1468,7 +1545,8 @@ function openPage(): void {
       shaped && matchMedia("(max-width: 640px)").matches ? { label: taking.taken.length < taking.rows.length ? "Take every channel" : "Take none of the channels", icon: "order", shows: taking.kept, run: () => taking.every() } : null,
       shaped && !merging ? { label: "Take names and decoders from a recording…", icon: "copy", run: () => setupFiles.click() } : null,
       result && (capture || merging) ? { label: "Shape again", icon: "cut", run: shapeAgain } : null,
-      noted && !shaped && !editor?.differs ? { ...onTheirOwn, icon: "save" } : null,
+      otherwise ? { label: "Save how it opens", title: `The window, the rows' order and what is hidden, ${place()}`, icon: "save", run: keep } : null,
+      apart ? { ...onTheirOwn, icon: "save" } : null,
       noted ? { id: "edit", label: listed ? "Put the file's notes away" : "Order the notes in the file", icon: "notes", on: listed, run: () => void showList(!listed) } : null,
     ];
   }
@@ -1476,6 +1554,7 @@ function openPage(): void {
   /** The notes and decoders back as they were last saved. */
   async function discard(): Promise<void> {
     if (!editor || !leaveEdits("Discard the changes")) return;
+    if (reworked) return reworked();
     await editor.discard();
   }
 
@@ -1493,12 +1572,24 @@ function openPage(): void {
     return files;
   }
 
+  /** The generators' notes that stay out of what Save and Send write. */
+  const without = (of = editor) => (of ? [...of.agents.gone, ...(corner.agentsToo ? [] : of.agents.left)] : []);
+
+  /** The recording on the page with its sidecar, as they stand. */
+  async function whole(): Promise<Bundle | null> {
+    await editor?.settled();
+    const file = result ?? (linked ? await fetched(linked.src, sentName()) : onStage?.file);
+    const files = file ? await sidecarFiles() : null;
+    return file && files ? { op: "bundle", file, files, without: without() } : null;
+  }
+
   /** `file` with `files`, its sidecar's, bundled in it, under its own name: a bundle is a recording.
-   * Null where it can't be, which the page then says. */
-  function bundled(file: File, files: Record<string, string>): Promise<File | null> {
+   * The generators' notes `left` stay out. Null where it can't be, which the page then says. */
+  function bundled(file: File, files: Record<string, string>, left: readonly string[] = []): Promise<File | null> {
     return new Promise((done) =>
-      job({ op: "bundle", file, files }, (m) => {
-        if (m.op === "bundled") {
+      job(corner.decoded.asked({ op: "bundle", file, files, without: left }), (m) => {
+        if (corner.decoded.hears(m)) corner.state(corner.decoded.says);
+        else if (m.op === "bundled") {
           end();
           done(new File([file.slice(0, m.keep), m.tail], file.name));
         } else if (m.op === "failed") {
@@ -1511,25 +1602,33 @@ function openPage(): void {
   }
 
   /** Saves `file`, the recording on the stage, with its sidecar as it stands in it, to open as the
-   * view stands. The file saved and the hand-written file's text it was saved with, or null where it
-   * couldn't be. */
-  async function saveWithSidecar(file: File): Promise<{ whole: File; kept: string } | null> {
-    const at = editor;
-    const now = await stands();
+   * view stands. The file saved and the hand-written file's text in it, or null where it couldn't
+   * be. */
+  async function saveWithSidecar(file: File): Promise<{ whole: File; hand: string } | null> {
+    const [at, otherwise] = [editor, opens()];
     const files = await sidecarFiles();
     const hand = files && Object.keys(files).find((name) => /\.toml$/i.test(name));
     if (!files || !hand) {
       say("There's no sidecar to save with the recording.");
       return null;
     }
-    const kept = files[hand];
-    files[hand] = await openingSo(registerFile(file, []), kept, now);
-    const whole = await bundled(file, files);
+    const from = files[hand];
+    try {
+      if (otherwise) files[hand] = await edited(from, { op: "view", ...otherwise.view });
+    } catch (e) {
+      say(`${file.name} couldn't be saved to open as it stands: ${e instanceof Error ? e.message : e}`);
+      return null;
+    }
+    // The page couldn't read which notes are agents', and has said why.
+    if (!corner.agentsToo && at?.text == null) return null;
+    await corner.decoded.settled();
+    if (at !== editor) return null;
+    const whole = await bundled(file, files, without(at));
     if (!whole) return null;
     download(whole);
     // `tickwave open` keeps it beside the recording, which a copy elsewhere doesn't change.
-    if (at?.name === hand && !saveTo) at.bundled(kept, whole.name);
-    return { whole, kept };
+    if (at?.name === hand && !saveTo) at.bundled(from, files[hand], whole.name, otherwise);
+    return { whole, hand: files[hand] };
   }
 
   /** Save: the recording saved before, with what has changed on it since, else a conversion or a
@@ -1537,22 +1636,25 @@ function openPage(): void {
    * opens as the view stands. */
   async function saveRecording(): Promise<void> {
     const token = opened;
-    const now = await stands();
+    const now = result ? null : await stands();
     await editor?.settled();
     if (token !== opened || save.ariaDisabled) return;
     if (result) {
       const shown = result;
       const hand = editor?.text ?? null;
-      const holds = resultHand !== null || (editor !== null && (editor.notes().length > 0 || editor.tables().length > 0));
-      const window = now && windowIn(now.window, now.from, now.from);
-      const same = window?.[0] === resultWindow?.[0] && window?.[1] === resultWindow?.[1];
-      if (same && (hand === null || hand === resultHand || !holds)) {
+      const holds = resultHand !== null || editor?.holds === true;
+      const less = !corner.agentsToo || (editor?.agents.gone.length ?? 0) > 0 || corner.decoded.differs;
+      if (!opens() && !less && (hand === null || hand === resultHand || !holds)) {
         download(shown);
         corner.state("Saved", `Downloaded ${shown.name}`);
         return;
       }
       const saved = await saveWithSidecar(shown);
-      if (saved && result === shown) [result, resultHand, resultWindow] = [saved.whole, saved.kept, window];
+      // One without the agents' notes is a copy: they are still on the page.
+      if (saved && result === shown && corner.agentsToo) {
+        [result, resultHand] = [saved.whole, saved.hand];
+        corner.decoded.saved();
+      }
       return;
     }
     [standing, hiding] = [now, []];
@@ -1587,8 +1689,9 @@ function openPage(): void {
     const file = linked ? await fetched(linked.src, sentName()) : onStage?.file;
     if (!file) return;
     const beside = linked ? linked.annotations != null : onStage!.sidecar.length > 0;
-    if ((beside || editor?.differs || editor?.added) && (await editor?.read()) != null) await saveWithSidecar(file);
-    else download(file);
+    if ((beside || editor?.altered || !corner.agentsToo || corner.decoded.differs) && (await editor?.read()) != null) await saveWithSidecar(file);
+    // Where the notes couldn't be read, the page has said why, and the agents' can't be left out.
+    else if (corner.agentsToo) download(file);
   }
 
   /** The recording at `src` whole; null where it doesn't arrive, which the page says, or at Cancel. */
@@ -1611,11 +1714,27 @@ function openPage(): void {
     }
   }
 
-  save.addEventListener("click", () => {
+  /** Saves the recording on the stage: with its sidecar as it stands in it, or as it is where that is
+   * nothing new. */
+  async function saveOnStage(file: File): Promise<void> {
+    await editor?.settled();
+    const asIs = reworked !== null && !editor?.altered && opens() === null && without().length === 0 && !corner.decoded.differs;
+    if (asIs) {
+      download(file);
+      corner.state("Saved", `Downloaded ${file.name}`);
+    } else if (!(await saveWithSidecar(file))) return;
+    if (onStage?.file !== file || !reworked) return;
+    reworked = null;
+    showUnsaved();
+  }
+
+  /** Save, wherever what there is to save goes. */
+  function keep(): void {
     if (result || making()) void saveRecording();
-    else if (linked) void editor?.save();
-    else if (onStage) void saveWithSidecar(onStage.file);
-  });
+    else if (linked) void editor?.save(opens());
+    else if (onStage) void saveOnStage(onStage.file);
+  }
+  save.addEventListener("click", keep);
 
   storing.addEventListener("submit", (e) => {
     e.preventDefault();

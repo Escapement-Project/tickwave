@@ -3,9 +3,9 @@
 //! --record` writes it: binding, the open's two rounds, a window's plan and answer, the panel's
 //! queries, a reader's changes, aliases, and a read that fails.
 
-use escapement_tickwave_decode::Setting;
 use escapement_tickwave_decode::recipe::{self, Recipe};
 use escapement_tickwave_decode::record::{self, Options};
+use escapement_tickwave_decode::{Notation, Setting};
 use escapement_tickwave_decode_wasm::bytes::{Fetch, Held};
 use escapement_tickwave_decode_wasm::session::list::{Ask, Near, Shows};
 use escapement_tickwave_decode_wasm::session::{
@@ -4557,7 +4557,8 @@ fn all_of_it() -> std::ops::Range<i64> {
 
 /// A list too long to decode at once has the rows around the ones in sight, wherever that is: those
 /// a decode of it all has there, and it says by the counts how many come before them. The part it
-/// had answers until the next one is there.
+/// had answers until the next one is there. Asked again it has as many more around those as it may
+/// hold.
 #[test]
 fn a_long_list_has_the_rows_around_those_in_sight() {
     // Those of the row that stands for it, as the page lists them.
@@ -4576,7 +4577,7 @@ fn a_long_list_has_the_rows_around_those_in_sight() {
     for (near, n) in [
         (Near::Row(0), 0),
         (Near::Row(1500), 1500),
-        (Near::Row(1540), 1540),
+        (Near::Row(1700), 1700),
         (Near::Time(start(2600) as i64), 2600),
         (Near::Row(u64::MAX), last),
         (Near::Time(0), 0),
@@ -4586,17 +4587,25 @@ fn a_long_list_has_the_rows_around_those_in_sight() {
             let still = s.list(was["n"].as_u64().unwrap(), 0..1, None);
             assert!(still.is_object(), "{near:?}: the rows it had");
         }
+        let has = |s: &Session, at: &Value| {
+            let edge = |name: &str| at[name].as_u64().unwrap() as usize;
+            let (first, end) = (edge("first"), edge("end"));
+            assert_eq!(at["total"], every.len(), "{at}");
+            assert_eq!((&at["whole"], &at["exact"]), (&json!(false), &json!(true)));
+            assert!(first <= n && n < end, "{n} in {at}");
+            assert!(end - first < 400, "{at}");
+            assert_eq!(rows_there(s), every[first..end], "{near:?}");
+            end - first
+        };
         let at = lists(&mut s, &ask(near));
-        let (first, end) = (
-            at["first"].as_u64().unwrap() as usize,
-            at["end"].as_u64().unwrap(),
-        );
-        assert_eq!(at["total"], every.len(), "{at}");
-        assert_eq!((&at["whole"], &at["exact"]), (&json!(false), &json!(true)));
-        assert!(first <= n && n < end as usize, "{n} in {at}");
-        assert!(end as usize - first < 400, "{at}");
-        assert_eq!(rows_there(&s), every[first..end as usize], "{near:?}");
-        if let Some(was) = before.replace(at) {
+        let close = has(&s, &at);
+        assert_eq!(at["more"], true, "{at}");
+        assert_eq!(s.list_on(Some(&ask(near))), Ok(true), "{near:?}");
+        assert!(s.list(at["n"].as_u64().unwrap(), 0..1, None).is_object());
+        let on = lists(&mut s, &ask(near));
+        assert!(has(&s, &on) > 2 * close, "{on} for {at}");
+        assert_eq!(on["more"], false, "{on}");
+        if let Some(was) = before.replace(on) {
             let gone = s.list(was["n"].as_u64().unwrap(), 0..1, None);
             assert_eq!(gone, Value::Null, "let go once the next is there");
         }
@@ -4622,6 +4631,130 @@ fn a_long_list_has_the_rows_around_those_in_sight() {
             "{k}: {has} of {pair:?}"
         );
     }
+}
+
+/// While more of a long list comes, the rows there are will do for a sight among them; one that has left
+/// them has its own first.
+#[test]
+fn a_sight_that_leaves_the_rows_there_are_does_not_wait_for_many() {
+    let hidden: Vec<u16> = (1..32).collect();
+    let ask = |n| listing(0, &hidden, all_of_it(), Near::Row(n));
+    let mut s = with_room(400);
+    let near = lists(&mut s, &ask(1500));
+    assert_eq!(s.list_on(Some(&ask(1500))), Ok(true));
+    let far = s.listing();
+    let past = near["end"].as_u64().unwrap() + 5;
+    assert!(past + 10 < far["end"].as_u64().unwrap(), "{far}");
+    assert_eq!(s.list_on(Some(&ask(1510))), Ok(false));
+    assert_eq!(s.listing()["at"], far["at"]);
+    assert_eq!(s.list_on(Some(&ask(past))), Ok(true));
+    let (its, at) = (&s.listing()["at"], &far["at"]);
+    assert!(its[0].as_i64() > at[0].as_i64(), "{its} in {at}");
+    assert!(its[1].as_i64() < at[1].as_i64(), "{its} in {at}");
+}
+
+/// What may be held goes for the list there is: with less it is let go and comes back a part, with more
+/// it has all its rows, and `list_keeps` said so before. A decode bound again keeps to it.
+#[test]
+fn a_list_holds_what_the_session_is_told_it_may() {
+    let hidden: Vec<u16> = (1..32).collect();
+    let ask = listing(0, &hidden, all_of_it(), Near::Row(1500));
+    let mut s = with_room(u64::MAX);
+    let window = MIDDLE;
+    let every = s.list_keeps(Some("wire"), &window, 0)["all"]
+        .as_u64()
+        .unwrap();
+    for (items, whole) in [(400, false), (u64::MAX, true)] {
+        s.set_list_at_most(items);
+        if !whole {
+            assert_eq!(s.listing(), Value::Null);
+        }
+        for again in [false, true] {
+            if again {
+                s.set_shape(vec![]).unwrap();
+                passed(&mut s);
+            }
+            let at = lists(&mut s, &ask);
+            assert_eq!(at["whole"], whole, "{items}: {at}");
+            let keeps = s.list_keeps(Some("wire"), &window, 40);
+            assert_eq!(keeps["all"], every);
+            assert_eq!(keeps["rows"] == every, whole, "{keeps}");
+            // One in the bucket at a column's edge is in both.
+            let columns = keeps["columns"].as_array().unwrap().iter();
+            let sum = columns.map(|n| n.as_u64().unwrap()).sum::<u64>();
+            assert!((every..every + 40).contains(&sum), "{sum}");
+        }
+    }
+    // Of none that is named, the longest.
+    let clock = json!({"id": "clock", "decoder": "clock", "version": 1, "label": null, "inputs": {"clock": "SWCLK"}, "settings": {}});
+    assert_eq!(s.change(&json!({"add": [clock]})), Ok(true));
+    let up = json!({"move": {"analysis": "clock", "to": 0}});
+    assert_eq!(s.change(&up), Ok(true));
+    s.set_shape(vec![]).unwrap();
+    passed(&mut s);
+    let of = |id| s.list_keeps(id, &window, 0);
+    let [clock, wire] = ["clock", "wire"].map(|id| of(Some(id)));
+    assert!(clock["all"].as_u64() < wire["all"].as_u64(), "{clock}");
+    assert_eq!(
+        (&clock["analysis"], &wire["analysis"]),
+        (&json!(0), &json!(1))
+    );
+    assert_eq!(of(None), wire);
+}
+
+/// Values are written as the reader has them in the rows of the list, in the items drawn and in what is
+/// selected, and a find goes by them; in a decode bound again too, and in one bound so.
+#[test]
+fn values_are_written_as_the_reader_has_them() {
+    let of = |s: &mut Session| {
+        s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+        let drawn = json!(settled_answer(s)).to_string();
+        lists(s, &listing(0, &[], MIDDLE, Near::Row(0)));
+        let rows = rows_there(s);
+        let key: Key = serde_json::from_value(rows[5]["key"].clone()).unwrap();
+        let card = json!(s.select(0, key)).to_string();
+        [drawn, json!(rows).to_string(), card]
+    };
+    let (_, held) = served(synthetic(2000, false));
+    let bind = |values| {
+        let with = BindWith {
+            values,
+            ..BindWith::default()
+        };
+        Session::bind_with(Arc::clone(&held), &tables(SYNTHETIC), vec![], with).unwrap()
+    };
+    let mut s = bind(Notation::Hex);
+    passed(&mut s);
+    for text in of(&mut s) {
+        assert!(text.contains("0x"), "{text}");
+    }
+    let typed = "0x";
+    let finds = |s: &mut Session| {
+        while s.search(Find)["over"] == false {
+            settle(s, Session::search_waits);
+            if s.search_waits() {
+                let plan = s.search_plan().unwrap();
+                read_on(s, &plan);
+            }
+        }
+        s.search(Find)["found"].as_u64()
+    };
+    s.find(Some("wire"), None, typed, vec![]);
+    assert!(finds(&mut s) > Some(0));
+    let begun = s.search(Find)["n"].as_u64();
+    s.write_values(Notation::Decimal);
+    assert_eq!(finds(&mut s), Some(0));
+    assert_ne!(s.search(Find)["n"].as_u64(), begun);
+    let decimal = of(&mut s);
+    for text in &decimal {
+        assert!(!text.contains("0x"), "{text}");
+    }
+    s.set_shape(vec![]).unwrap();
+    passed(&mut s);
+    assert_eq!(of(&mut s), decimal);
+    let mut other = bind(Notation::Decimal);
+    passed(&mut other);
+    assert_eq!(of(&mut other), decimal);
 }
 
 /// Read through for a file, a long list has every row that one decoded whole has, as the page
@@ -6286,4 +6419,45 @@ fn what_a_reader_expects_holds_for_the_next_bind() {
     assert_eq!(expected(&s, &answer), true);
     let (s, answer) = decoded("i2c", BUS, refused(), BindWith::default());
     assert_eq!(expected(&s, &answer), false);
+}
+
+/// What a sidecar read again says is expected takes the place of all that was, in the plot and in the
+/// list of errors: one it has too stays, and one of an analysis that isn't there waits for it.
+#[test]
+fn what_is_expected_is_what_was_said_last_and_nothing_before() {
+    let bytes = file("testdata/decoders/i2c.tickwave");
+    let (_, held) = served(bytes.clone());
+    let mut s = Session::bind(Arc::clone(&held), &tables(BUS), vec![]).unwrap();
+    s.window(&refused()).unwrap();
+    s.find_errors();
+    let mut said = |named: Value| {
+        s.expect_only(serde_json::from_value(named.clone()).unwrap());
+        assert_eq!(s.expected(), named);
+        errors_over(&mut s, &held, &bytes);
+        let answer = settled_answer(&mut s);
+        let marked: Vec<Value> = (answer[0]["items"].as_array().unwrap().iter())
+            .filter(|i| i.get("wrong").is_some())
+            .map(|i| i["labels"][0].clone())
+            .collect();
+        let errors = s.search(Errors);
+        (
+            json!(marked),
+            errors["found"].clone(),
+            errors["expected"].clone(),
+        )
+    };
+    let nobody = json!({"words": "No answer from 0x2C"});
+    let refused = json!({"kind": {"analysis": "bus", "kind": "refused"}});
+    let elsewhere = json!({"kind": {"analysis": "wire", "kind": "parity"}});
+    let [none, write] = [json!([]), json!(["Write 0x50, 2 bytes", "Byte refused"])];
+    assert_eq!(said(json!([nobody])), (write.clone(), json!(1), json!(1)));
+    assert_eq!(
+        said(json!([refused, elsewhere, nobody])),
+        (none, json!(0), json!(2))
+    );
+    assert_eq!(
+        said(json!([nobody, elsewhere])),
+        (write, json!(1), json!(1))
+    );
+    assert_eq!(said(json!([])).1, json!(2));
 }
