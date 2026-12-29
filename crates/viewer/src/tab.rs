@@ -21,6 +21,7 @@ use crate::leaving::Leave;
 use crate::menus::NOTHING_OPEN;
 use crate::opening::Opening;
 use crate::pick_list::Set;
+use crate::reopened::Kept;
 use crate::repairing::Repairing;
 use crate::shared::Shared;
 use crate::side;
@@ -38,6 +39,8 @@ pub struct Tab {
     /// When the reader last did something in it.
     pub used: Option<SystemTime>,
     pub capture: Option<Capture>,
+    /// What the last window had in it, which opens once it comes to the front.
+    pub waits: Option<Given>,
     pub opening: Option<Opening>,
     pub dialog: Option<Dialog>,
     pub saving: Option<Pending<Result<(), String>>>,
@@ -101,6 +104,7 @@ impl Tab {
     /// Whether it has nothing, and does nothing.
     pub fn empty(&self) -> bool {
         self.capture.is_none()
+            && self.waits.is_none()
             && self.opening.is_none()
             && self.set.is_none()
             && self.unzipping.is_none()
@@ -118,23 +122,75 @@ impl Tab {
                 recording && plain && at.is_some() && at == given.at
             }
             (None, Some(capture)) => capture.is(given),
-            (None, None) => false,
+            (None, None) => (self.waits.as_ref()).is_some_and(|waits| waits.is(given)),
+        }
+    }
+
+    /// Opens what the last window had in it, as it comes to the front.
+    pub fn wake(&mut self, shared: &mut Shared, ctx: &Context) {
+        if let Some(waits) = self.waits.take() {
+            let Given {
+                recording,
+                sidecar,
+                target,
+                ..
+            } = waits;
+            self.open_given(shared, ctx, recording, sidecar, target);
+        }
+    }
+
+    /// Goes where `given`, which it has, says to.
+    pub fn go_to(&mut self, given: Given) {
+        if !given.aims() {
+            return;
+        }
+        match (&mut self.waits, &mut self.capture) {
+            (Some(waits), _) => waits.target = given.target,
+            (None, Some(capture)) => capture.go_to(given.target),
+            (None, None) => {}
+        }
+    }
+
+    /// What opens it again as it is, where something does.
+    pub fn as_kept(&self) -> Option<Kept> {
+        if let Some(waits) = &self.waits {
+            let text = |path: &PathBuf| path.to_str().map(str::to_owned);
+            return Some(Kept {
+                at: text(&waits.recording)?,
+                sidecar: waits.sidecar.as_ref().and_then(text),
+            });
+        }
+        match (&self.capture, &self.opening) {
+            (Some(capture), _) => Some(Kept {
+                at: capture.place.clone()?,
+                sidecar: capture.sidecar_kept(),
+            }),
+            (None, Some(opening)) => Some(Kept {
+                at: opening.what.place.clone()?,
+                sidecar: None,
+            }),
+            (None, None) => None,
         }
     }
 
     /// What the row of tabs calls it.
     pub fn name(&self) -> String {
-        match (&self.capture, &self.opening, &self.set) {
+        match (&self.capture, &self.opening, &self.set, &self.waits) {
             (Some(capture), ..) => capture.name(),
-            (None, Some(opening), _) => opening.what.name.clone(),
-            (None, None, Some(set)) => format!("{} recordings", set.members.len()),
-            (None, None, None) => EMPTY.into(),
+            (None, Some(opening), ..) => opening.what.name.clone(),
+            (None, None, Some(set), _) => format!("{} recordings", set.members.len()),
+            (None, None, None, Some(waits)) => waits.name(),
+            (None, None, None, None) => EMPTY.into(),
         }
     }
 
     /// Where what it shows is, as a whole path or an address.
     pub fn at(&self) -> Option<String> {
-        self.capture.as_ref()?.at()
+        let waits = |waits: &Given| waits.recording.display().to_string();
+        match &self.capture {
+            Some(capture) => capture.at(),
+            None => self.waits.as_ref().map(waits),
+        }
     }
 
     /// Whether something in it isn't saved.

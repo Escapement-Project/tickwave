@@ -176,8 +176,9 @@ impl Tab {
             again: Box::new(shaped),
             written,
         });
-        if let Some(place) = saved.source.file().and_then(recent::file) {
-            self.kept(shared, |recent| recent.add(&place));
+        saved.place = saved.source.file().and_then(recent::file);
+        if let Some(place) = &saved.place {
+            self.kept(shared, |recent| recent.add(place));
         }
         self.capture = Some(saved);
     }
@@ -237,6 +238,7 @@ impl Tab {
                 match followed {
                     Some(capture) => {
                         let place = recent::file(&repairing.to);
+                        capture.place = place.clone();
                         capture.finish_as(repairing.to);
                         if let Some(place) = place {
                             self.kept(shared, |recent| recent.add(&place));

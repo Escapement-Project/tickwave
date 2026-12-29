@@ -43,6 +43,7 @@ mod picture;
 mod question;
 mod read;
 mod recent;
+mod reopened;
 mod repairing;
 mod row;
 mod save;
@@ -80,6 +81,7 @@ use left::{LEFT_OFF, Memory};
 use menus::Menus;
 use navigation::{OpenAt, parse_window};
 use recent::Recent;
+use reopened::{Reopened, TABS};
 use settings::{Settings, settings_path, settings_problem};
 use shared::Shared;
 use tab::Tab;
@@ -149,6 +151,8 @@ struct App {
     asking: Asking,
     /// The programs that have a recording for this window to open.
     handed: Handed,
+    /// The tabs, kept for the next start.
+    reopened: Reopened,
     /// What the window goes by.
     title: String,
     #[cfg(feature = "figures")]
@@ -176,7 +180,9 @@ impl App {
             None => (Settings::default(), None),
         };
         let recent = Recent::load(path.clone());
-        let left = Memory::new(path.as_ref().map(|p| p.with_file_name(LEFT_OFF)));
+        let beside = |name| path.as_ref().map(|p| p.with_file_name(name));
+        let left = Memory::new(beside(LEFT_OFF));
+        let reopened = Reopened::new(beside(TABS));
         let mut app = Self {
             tab: Box::default(),
             behind: Behind::default(),
@@ -186,6 +192,7 @@ impl App {
             help: Help::default(),
             asking: Asking::default(),
             handed: Handed::default(),
+            reopened,
             title: TITLE.into(),
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
@@ -196,8 +203,12 @@ impl App {
         // And without it, a recording opened from outside gets a window of its own.
         let _ = app.handed.start(ctx, Places::of_user());
         let target = args.target();
-        if let Some(capture) = args.capture {
-            (app.tab).open_given(&mut app.shared, ctx, capture, args.sidecar, target);
+        match args.capture {
+            Some(capture) => {
+                (app.tab).open_given(&mut app.shared, ctx, capture, args.sidecar, target);
+            }
+            None if !args.new_window => app.reopen(),
+            None => {}
         }
         app
     }
@@ -292,6 +303,7 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
+        self.reopened.close(self.as_kept());
         for tab in self.behind.row_mut(&mut self.tab) {
             tab.stop(&mut self.shared);
         }
@@ -314,6 +326,7 @@ impl eframe::App for App {
         if let Some(problem) = self.shared.poll_served() {
             self.tab.error = Some(problem);
         }
+        self.tab.wake(&mut self.shared, ctx);
         for tab in self.behind.row_mut(&mut self.tab) {
             if let Some((by, name, gave)) = &loaded
                 && let Some(capture) = &mut tab.capture
@@ -328,6 +341,7 @@ impl eframe::App for App {
         self.open_asked(ctx);
         self.keep_up(ctx);
         self.name_window(ctx);
+        self.reopened.keep(self.as_kept());
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
@@ -400,7 +414,9 @@ impl eframe::App for App {
 /// The program started again, with nothing open.
 #[cfg(not(test))]
 fn new_window() -> std::io::Result<()> {
-    let mut window = std::process::Command::new(std::env::current_exe()?).spawn()?;
+    let mut window = std::process::Command::new(std::env::current_exe()?)
+        .arg("--new-window")
+        .spawn()?;
     // Waited for, as Unix keeps a process that ended until its parent asks.
     std::thread::Builder::new()
         .name("tickwave window".into())

@@ -202,6 +202,11 @@ fn a_tab_behind_is_named_and_given_whole_where_asked_for() {
             ..Shown::default()
         };
         v.behind = behind;
+        if name == "c" {
+            v.last_used = Some("2026-12-25T14:03:05.000+01:00".into());
+        } else if behind {
+            v.last_used = None;
+        }
         v
     };
     let tabs = || vec![tab("a", true), tab("b", false), tab("c", true)];

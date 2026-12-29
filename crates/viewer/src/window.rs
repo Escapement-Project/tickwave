@@ -1,6 +1,8 @@
 //! What the window does with its tabs: which one opens what, and what it asks before one goes or
 //! all of them do.
 
+use std::path::PathBuf;
+
 use eframe::egui::{Context, ViewportCommand};
 
 use crate::files::Taken;
@@ -8,6 +10,7 @@ use crate::handed::Given;
 use crate::leaving::Leave;
 use crate::navigation::OpenAt;
 use crate::question;
+use crate::reopened::{Kept, Row};
 use crate::shared::{Asked, What};
 use crate::source::{At, Item};
 use crate::tab::Tab;
@@ -123,6 +126,9 @@ impl App {
                 Whose::Its => by,
                 Whose::Open(place) => {
                     self.behind.show(&mut self.tab, place);
+                    if let What::Given(given) = what {
+                        self.tab.go_to(given);
+                    }
                     continue;
                 }
                 Whose::Nobodys => self.room(by),
@@ -205,6 +211,35 @@ impl App {
                 .filter_map(|tab| tab.capture.as_ref()?.leaving())
                 .find(|leaving| leaving.now != leaving.had)
         });
+    }
+
+    /// Opens the tabs that the last window had, the one that was in front first and each other as it
+    /// comes there.
+    pub(crate) fn reopen(&mut self) {
+        let Row { tabs, front } = self.reopened.row();
+        for Kept { at, sidecar } in tabs {
+            let sidecar = sidecar.map(PathBuf::from);
+            let mut tab = Box::<Tab>::default();
+            tab.waits = Some(Given::new(at.into(), sidecar, OpenAt::default()));
+            match self.tab.empty() {
+                true => self.tab = tab,
+                false => self.behind.add(&mut self.tab, tab),
+            }
+        }
+        let front = front.min(self.behind.count() - 1);
+        self.behind.show(&mut self.tab, front);
+    }
+
+    /// The tabs as the next start opens them.
+    pub(crate) fn as_kept(&self) -> Row {
+        let mut row = Row::default();
+        for (k, tab) in self.behind.row(&self.tab).enumerate() {
+            if k == self.behind.place() {
+                row.front = row.tabs.len();
+            }
+            row.tabs.extend(tab.as_kept());
+        }
+        row
     }
 
     /// Has the window go by the name of the recording in front.

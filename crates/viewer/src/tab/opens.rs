@@ -300,6 +300,7 @@ impl Tab {
                 made::reopened(ctx, source, first, carrying)
             });
         }
+        opened.place = shown.place.take();
         opened.take_over(ctx, shown);
         self.place(shared, opened, false);
     }
@@ -403,6 +404,7 @@ impl Tab {
         if let Some(place) = &what.place {
             self.kept(shared, |recent| recent.add(place));
         }
+        opened.place = what.place;
         self.place_or_ask(shared, Box::new(opened), what.over, unsaved);
     }
 
@@ -437,6 +439,7 @@ impl Tab {
         if let Some(shown) = self.capture.as_ref().filter(|_| over) {
             opened.carry_table(shown);
             opened.carry_view(shown);
+            opened.place = opened.place.or_else(|| shown.place.clone());
         }
         self.keep_left(shared);
         self.capture = Some(opened);

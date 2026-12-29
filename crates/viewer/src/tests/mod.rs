@@ -92,6 +92,7 @@ fn app(capture: Option<Capture>) -> App {
         help: Help::default(),
         asking: Asking::default(),
         handed: Handed::default(),
+        reopened: Reopened::default(),
         title: String::new(),
         #[cfg(feature = "figures")]
         figures: None,

@@ -123,6 +123,9 @@ a tab to move it along the row. An orange dot means there's something in it you 
 
 On a Mac, press Control for the two with Tab, and Cmd for the others.
 
+Start the app again without a file, and your tabs are back. Each one behind opens when you go to it. With
+several windows, you get the tabs of the one you closed last.
+
 For two recordings side by side, choose New window and open the other one there.
 
 Open a recording from your file manager or a terminal, and it goes to the window that has it open
@@ -344,14 +347,14 @@ an eye stays on the toolbar until you close the app.
 | macOS | `~/Library/Application Support/tickwave` | `~/Library/Caches/tickwave` |
 | Windows | `%APPDATA%\tickwave` | `%LOCALAPPDATA%\tickwave` |
 
-Your settings have the list of what you opened last, and how you left the last hundred recordings. Clear
-the list, at the end of Open recent, empties both. The second has no file names in it. The app knows a
-recording by what's in it, so a copy opens as you left the first one.
+Your settings have the list of what you opened last, the tabs you have open, and how you left the last
+hundred recordings. Clear the list, at the end of Open recent, empties the first and the last. The last has
+no file names in it. The app knows a recording by what's in it, so a copy opens as you left the first one.
 
 The temporary files are a capture's recording until you save it, what the app unzipped, a recording from a
 server that only sends it whole, which can be up to 1 GiB, and a copy of a recording that's still being
-written, which takes as much room as the recording. They go when you open
-something else or close the app. If it crashed, a later start removes them once they're a day old.
+written, which takes as much room as the recording. They go when you close their tab or the app. If it
+crashed, a later start removes them once they're a day old.
 
 ## Where next
 

@@ -135,14 +135,14 @@ fn tell(
         recording: None,
         empty: false,
     }));
-    // The one its reader used last is the likeliest meant.
-    viewers.sort_by_key(|(_, v)| (std::cmp::Reverse(v.used()), v.behind));
     // Without a name it's what the reader sees that is meant, and a tab behind is only named.
-    let (viewers, others): (Vec<_>, Vec<_>) =
+    let (mut viewers, others): (Vec<_>, Vec<_>) =
         (viewers.into_iter()).partition(|(_, v)| match wanted {
             Some(wanted) => wanted.is(&v.recording),
             None => !v.behind,
         });
+    // The one its reader used last is the likeliest meant.
+    viewers.sort_by_key(|(_, v)| (std::cmp::Reverse(v.used()), v.behind));
     if let Some(wanted) = wanted {
         // One that didn't say what it has open may have this.
         unanswered.retain(|u| match &u.recording {

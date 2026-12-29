@@ -6,6 +6,8 @@ use eframe::egui::{Event, Key, Modifiers, PointerButton, pos2};
 use super::carrying::{edit, note};
 use super::menus::{WIDE, after, find, tapped};
 use super::*;
+use crate::handed::Given;
+use crate::reopened::{Reopened, TABS};
 use crate::testing::{Node, fixture};
 
 const CTRL: Modifiers = Modifiers {
@@ -274,4 +276,132 @@ fn where_the_reader_left_off_is_kept_in_every_tab() {
         let window = app.tab.capture.as_ref().unwrap().window();
         assert_eq!(window, Some(stretch(k)), "{name}");
     }
+}
+
+/// The next window opens the last one's tabs, in their order. The one that was in front opens, and
+/// each other once it comes there, with the sidecar it had, or says there that it's gone. An empty
+/// one isn't kept, and neither is an address that may hold a secret.
+#[test]
+fn the_tabs_open_again_as_they_were_left() {
+    let copies = copies(&[
+        ("energy.tickwave", "a.tickwave"),
+        ("phased.tickwave", "gone.tickwave"),
+        ("identify-swd.tickwave", "swd.tickwave"),
+        ("persistence.annotations.toml", "other.toml"),
+    ]);
+    let at = |name: &str| copies.path().join(name);
+    let served = |name: &str| {
+        (
+            name.to_owned(),
+            crate::testing::fixture_bytes("energy.tickwave"),
+        )
+    };
+    let site = site(
+        ["far.tickwave", "far.tickwave?token=abc"]
+            .map(served)
+            .into(),
+    );
+    let kept = copies.path().join("config").join(TABS);
+    let window = || {
+        let ctx = desktop_context();
+        let mut app = app(None);
+        app.reopened = Reopened::new(Some(kept.clone()));
+        app.reopen();
+        (ctx, app)
+    };
+    let landed = |app: &mut App, ctx: &Context, what: &str| {
+        run_until(app, ctx, SIZE, what, |app| {
+            app.tab.opening.is_none() && app.tab.waits.is_none()
+        });
+    };
+    let (ctx, mut first) = window();
+    assert_eq!(row(&first), "[New tab]");
+    for name in ["a.tickwave", "gone.tickwave"] {
+        frame(&mut first, &ctx, vec![], false, Some(&at(name))).drop_without_applying_deltas();
+        landed(&mut first, &ctx, name);
+    }
+    for (recording, sidecar) in [
+        (at("swd.tickwave"), Some(at("other.toml"))),
+        (site.url("/f/far.tickwave").into(), None),
+        (site.url("/f/far.tickwave?token=abc").into(), None),
+    ] {
+        let given = Given::new(recording, sidecar, OpenAt::default());
+        first.tab.ask_to_open(&mut first.shared, given);
+        first.open_asked(&ctx);
+        landed(&mut first, &ctx, "the one asked for");
+        assert_eq!(first.tab.error, None);
+    }
+    first.tabs_do(&ctx, Do::New);
+    first.tabs_do(&ctx, Do::Show(2));
+    let whole = "a gone [swd] far far New tab";
+    assert_eq!(row(&first), whole);
+    quiet(&mut first, &ctx);
+    eframe::App::logic(&mut first, &ctx, &mut eframe::Frame::_new_kittest());
+    let another = Reopened::new(Some(kept.clone()));
+    assert!(another.row().tabs.is_empty(), "they're open in the first");
+    drop(first);
+    std::fs::remove_file(at("gone.tickwave")).unwrap();
+
+    let there = Reopened::new(Some(kept.clone())).row();
+    let sidecars: Vec<_> = there
+        .tabs
+        .iter()
+        .map(|tab| tab.sidecar.as_deref())
+        .collect();
+    let other = at("other.toml");
+    assert_eq!(sidecars, [None, None, other.to_str(), None]);
+    let (ctx, mut again) = window();
+    assert_eq!(row(&again), "a gone [swd] far");
+    landed(&mut again, &ctx, "the one in front");
+    let sidecar = |app: &App| {
+        app.tab
+            .capture
+            .as_ref()
+            .unwrap()
+            .sidecar_path()
+            .map(Path::to_owned)
+    };
+    assert_eq!(sidecar(&again), Some(at("other.toml")));
+    let open = |app: &App| {
+        let row = app.behind.row(&app.tab);
+        row.map(|tab| tab.capture.is_some()).collect::<Vec<_>>()
+    };
+    assert_eq!(open(&again), [false, false, true, false]);
+    again.tabs_do(&ctx, Do::Show(3));
+    landed(&mut again, &ctx, "the address");
+    assert_eq!(open(&again), [false, false, true, true]);
+    again.tabs_do(&ctx, Do::Show(1));
+    landed(&mut again, &ctx, "the one gone");
+    let said = again.tab.error.clone().unwrap();
+    assert!(said.contains("gone.tickwave"), "{said}");
+    // Shut without having been seen, it's kept from before.
+    drop(again);
+    let (_, last) = window();
+    assert_eq!(row(&last), "a [swd] far");
+}
+
+/// One that waits is what a program that hands it over finds, and it opens where that says.
+#[test]
+fn a_tab_that_waits_is_had_and_opens_where_asked() {
+    let ctx = desktop_context();
+    let mut app = app(None);
+    let mut waits = Box::<crate::tab::Tab>::default();
+    let (recording, at) = (fixture(THREE[2]), OpenAt::default());
+    waits.waits = Some(Given::new(recording.clone(), None, at));
+    app.tab.capture = Some(Capture::open(&ctx, fixture(THREE[0]), None).unwrap());
+    app.behind.add_behind(waits);
+    let (_dir, places) = super::handed::listening(&ctx, &mut app);
+    assert_eq!(row(&app), "[energy] identify-swd");
+    assert!(app.behind.row(&app.tab).nth(1).unwrap().waits.is_some());
+    let there = escapement_tickwave_viewing::open::Request {
+        window: Some("1000..3000".into()),
+        ..super::handed::request(&recording)
+    };
+    let took = super::handed::took(&mut app, &ctx, &places, there);
+    assert_eq!(took, super::handed::Took::There);
+    run_until(&mut app, &ctx, SIZE, "it opened", |app| {
+        app.tab.opening.is_none() && app.tab.waits.is_none()
+    });
+    assert_eq!(row(&app), "energy [identify-swd]");
+    assert_eq!(app.tab.capture.as_ref().unwrap().window(), Some(1000..3000));
 }

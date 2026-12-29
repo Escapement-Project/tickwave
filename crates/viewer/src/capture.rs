@@ -96,6 +96,8 @@ const FIT_AROUND: &str = "Fit the window around each occurrence";
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
     pub source: Source,
+    /// What opens it again, as the list of recent ones has it. None for a merge that isn't saved.
+    pub place: Option<String>,
     /// The recording and its sidecar are shown as their files had them then.
     read_at: SystemTime,
     /// Whether it is a recording, a capture being shaped, a merge being made, or what Save wrote.
@@ -415,6 +417,7 @@ impl Capture {
         let mut capture = Self {
             source: opened.source,
             read_at: opened.read_at,
+            place: None,
             stage: Stage::Recording,
             saving: None,
             busy_since: None,

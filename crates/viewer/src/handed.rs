@@ -10,7 +10,8 @@ use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use escapement_tickwave_viewing::open::{self, Answer, Ask, Request, Stands};
 use escapement_tickwave_viewing::{Listener, Places};
 
-use crate::http::is_address;
+use crate::folders::filename;
+use crate::http::{is_address, name_of_address};
 use crate::navigation::{OpenAt, parse_window};
 use crate::{App, Args};
 
@@ -84,6 +85,20 @@ impl Given {
             sidecar.map(PathBuf::from),
             target,
         ))
+    }
+
+    /// What it opens is called: a file's name, a folder's, or an address's last part.
+    pub fn name(&self) -> String {
+        match self.recording.to_str().filter(|text| is_address(text)) {
+            Some(url) => name_of_address(url),
+            None => filename(&self.recording),
+        }
+    }
+
+    /// Whether it names the recording that `other` does, with its sidecar where `other` names one.
+    pub fn is(&self, other: &Self) -> bool {
+        let sidecar = || other.sidecar_at.is_none() || other.sidecar_at == self.sidecar_at;
+        self.at.is_some() && self.at == other.at && sidecar()
     }
 
     /// It says where in the recording to open.
@@ -205,9 +220,7 @@ impl App {
                 (Stands::Apart, _) => continue,
                 (_, Some(place)) => {
                     self.behind.show(&mut self.tab, place);
-                    if let Some(capture) = self.tab.capture.as_mut().filter(|_| given.aims()) {
-                        capture.go_to(given.target);
-                    }
+                    self.tab.go_to(given);
                 }
                 (_, None) => {
                     let place = self.room(self.behind.place());
