@@ -497,8 +497,11 @@ haven't saved it. The last four look closer at the channels you have on screen: 
 [their edges](#listing-edges), [the first one's periods](#measuring-times), and a drawing. The command asks [the app](native-viewer.md) and the pages of [`tickwave
 open`](#opening-a-recording). It can only look, and a page on a website tells it nothing.
 
-If you have more than one viewer open, name the recording: `tickwave viewing uart.tickwave`.
-`--json` prints it all for a program. `--recipe` prints only the decoders, as [a
+If you have more than one viewer open, name the recording: `tickwave viewing uart.tickwave`. Do the same
+for one that you have in a tab behind another in the app. Without its name you get the tab in front, and
+"Also open in it" lists the others.
+
+`--json` prints it all for a program, with `"behind": true` on the tabs behind. `--recipe` prints only the decoders, as [a
 recipe](#keeping-the-settings-in-a-file).
 
 You can tell when it has happened. From the first time a program asks, an eye stays on the app's

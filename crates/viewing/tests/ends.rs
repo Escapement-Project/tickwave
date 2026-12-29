@@ -22,6 +22,7 @@ fn viewing() -> Viewing {
     };
     Viewing {
         viewer: Viewer::Native,
+        behind: false,
         at: stamp(std::time::SystemTime::now()),
         last_used: Some(stamp(std::time::UNIX_EPOCH)),
         recording: Shown {

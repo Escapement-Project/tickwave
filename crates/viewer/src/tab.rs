@@ -7,6 +7,7 @@ mod picks;
 mod saves;
 
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_desktop::Pending;
@@ -34,6 +35,8 @@ pub struct Tab {
     pub id: TabId,
     /// The tab that asked for what it was made to open.
     pub by: Option<TabId>,
+    /// When the reader last did something in it.
+    pub used: Option<SystemTime>,
     pub capture: Option<Capture>,
     pub opening: Option<Opening>,
     pub dialog: Option<Dialog>,

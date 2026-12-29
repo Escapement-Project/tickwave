@@ -306,8 +306,8 @@ impl eframe::App for App {
     }
 
     fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
-        self.asking.hear(ctx);
-        self.asking.answer(self.tab.capture.as_ref());
+        self.asking.hear(ctx, &mut self.tab);
+        self.asking.answer(&self.behind, &self.tab);
         self.take_handed(ctx, frame);
         self.face.wear(ctx);
         let loaded = self.shared.poll_module();

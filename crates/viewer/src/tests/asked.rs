@@ -90,6 +90,60 @@ fn an_empty_window_says_no_recording_is_open() {
     assert!(reply.nothing[0].empty);
 }
 
+/// Every tab says what it shows, in the row's order, and which is in front. When its reader was last
+/// at it goes with each. An empty one in front says so, with the others behind it.
+#[test]
+fn each_tab_says_what_it_shows() {
+    let (_copies, ctx, mut app) = shown(false);
+    let (_dir, places) = listening(&ctx, &mut app);
+    let act = |app: &mut App| {
+        frame(app, &ctx, vec![egui::Event::Text("x".into())], false, None)
+            .drop_without_applying_deltas();
+        let input = egui::RawInput {
+            events: vec![egui::Event::Text("x".into())],
+            ..Default::default()
+        };
+        let mut eframe = eframe::Frame::_new_kittest();
+        ctx.run_ui(input, |ui| eframe::App::logic(app, ui.ctx(), &mut eframe))
+            .drop_without_applying_deltas();
+    };
+    act(&mut app);
+    let other = crate::testing::fixture("energy.tickwave");
+    frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
+    run_until(&mut app, &ctx, SIZE, "the other", |app| {
+        app.tab.opening.is_none()
+    });
+    let told = |app: &mut App| {
+        let reply = asked(app, &ctx, &places).replies.remove(0);
+        let views = (reply.viewing.into_iter()).map(|v| (v.recording.name, v.behind, v.last_used));
+        (views.collect::<Vec<_>>(), reply.nothing)
+    };
+    let (views, nothing) = told(&mut app);
+    let names = |views: &[(String, bool, Option<String>)]| {
+        let each = views
+            .iter()
+            .map(|(name, behind, _)| (name.clone(), *behind));
+        each.collect::<Vec<_>>()
+    };
+    let (swd, energy) = ("identify-swd.tickwave", "energy.tickwave");
+    let both = |swd_behind| {
+        vec![
+            (swd.to_owned(), swd_behind),
+            (energy.to_owned(), !swd_behind),
+        ]
+    };
+    assert_eq!(names(&views), both(true));
+    assert!(nothing.is_empty());
+    assert!(views[0].2.is_some() && views[1].2.is_none(), "{views:?}");
+
+    app.tabs_do(&ctx, Do::Show(0));
+    assert_eq!(names(&told(&mut app).0), both(false));
+    app.tabs_do(&ctx, Do::New);
+    let (views, nothing) = told(&mut app);
+    assert!(views.len() == 2 && views.iter().all(|(_, behind, _)| *behind));
+    assert!(nothing[0].empty);
+}
+
 /// A window whose thread is held up, as by a stopped process, is told from one that isn't open.
 #[test]
 fn a_window_that_gives_no_answer_is_said_to() {

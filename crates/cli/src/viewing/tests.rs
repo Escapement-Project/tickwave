@@ -26,6 +26,7 @@ fn over(start: i64, end: i64) -> Span {
 fn shows() -> Viewing {
     Viewing {
         viewer: Viewer::Native,
+        behind: false,
         at: "2026-12-25T14:03:22.000+01:00".into(),
         last_used: Some("2026-12-25T14:03:10.000+01:00".into()),
         recording: Shown {
@@ -187,6 +188,81 @@ fn of_several_the_one_last_used_is_first() {
     assert_eq!(told.status, SEVERAL);
     let place = |name: &str| told.out.find(&format!("{name}, in")).unwrap();
     assert!(place("last") < place("first") && place("first") < place("never"));
+}
+
+/// A viewer's tabs count as one: the one in front is what its reader sees, and those behind are named.
+/// Asked for by name, or by a program, one behind is given whole.
+#[test]
+fn a_tab_behind_is_named_and_given_whole_where_asked_for() {
+    let tab = |name: &str, behind| {
+        let mut v = if behind { shows() } else { selected() };
+        v.recording = Shown {
+            name: name.into(),
+            id: Some(format!("blake3:{name}")),
+            ..Shown::default()
+        };
+        v.behind = behind;
+        v
+    };
+    let tabs = || vec![tab("a", true), tab("b", false), tab("c", true)];
+    let one = || Reply::of(tabs(), vec![]);
+    let told = said(vec![one()], vec![], None);
+    assert_eq!((told.status, &*told.err), (0, ""));
+    let heads: Vec<_> = told.out.lines().filter(|l| !l.starts_with(' ')).collect();
+    assert!(heads[0].starts_with("b, in tickwave-viewer"), "{heads:?}");
+    assert!(
+        told.out.ends_with("\n  Also open in it: a, c\n"),
+        "{}",
+        told.out
+    );
+
+    let told = said(vec![one()], vec![], Some(&wanted(None, Some("blake3:c"))));
+    assert_eq!(told.status, NOTHING_SELECTED);
+    assert!(told.out.starts_with("c, in"), "{}", told.out);
+    assert!(
+        told.out.contains("  Tab         behind the one"),
+        "{}",
+        told.out
+    );
+    assert!(!told.out.contains("Also open"));
+    let told = said(vec![one()], vec![], Some(&wanted(None, Some("blake3:d"))));
+    assert_eq!(told.status, NONE_OPEN);
+    assert!(told.err.contains(") shows b."), "{}", told.err);
+    assert!(
+        told.err.contains(") has c in a tab behind."),
+        "{}",
+        told.err
+    );
+
+    let args = ViewingArgs {
+        json: true,
+        ..args()
+    };
+    let found = Found {
+        replies: vec![one()],
+        silent: vec![],
+    };
+    let told = tell(Ok(found), &places(), None, &args);
+    assert_eq!(told.status, 0);
+    let all: Value = serde_json::from_str(&told.out).unwrap();
+    let viewers = all["viewers"].as_array().unwrap().iter();
+    let viewers: Vec<_> = viewers
+        .map(|v| (&v["recording"]["name"], &v["behind"]))
+        .collect();
+    let (a, b, c) = (json!("a"), json!("b"), json!("c"));
+    let (front, behind) = (json!(false), json!(true));
+    assert_eq!(viewers, [(&b, &front), (&a, &behind), (&c, &behind)]);
+
+    // With an empty tab in front there is nothing to show, but what is behind it.
+    let empty = Reply::of(vec![tab("a", true)], Reply::empty().nothing);
+    let told = said(vec![empty], vec![], None);
+    assert_eq!((told.status, &*told.out), (NOTHING_SAID, ""));
+    assert!(
+        told.err
+            .ends_with("No recording is open in it.\nAlso open in it: a\n"),
+        "{}",
+        told.err
+    );
 }
 
 #[test]

@@ -602,7 +602,8 @@ entries of its menus say more of what they do too.
 
 The native viewer opens each recording in a tab, where another used to take the first one's place. It asks
 about what you haven't saved as you close a tab or the window, and no longer as you open something. Ctrl+W
-closes a tab now, and Ctrl+Q the window.
+closes a tab now, and Ctrl+Q the window. `tickwave viewing` gives the tab in front and names the others, and
+`--json` has them all.
 
 Open a recording from your file manager or a terminal, and the native viewer's window that has it open
 comes to the front, or it opens in a tab there, where each used to get a window of its own. With

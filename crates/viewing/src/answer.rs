@@ -69,6 +69,9 @@ impl Reply {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Viewing {
     pub viewer: Viewer,
+    /// It's in a tab with another in front, so its reader doesn't see it now.
+    #[serde(default)]
+    pub behind: bool,
     /// When this was so, as RFC 3339 gives it, in the computer's own time zone.
     pub at: String,
     /// When its reader last did something in it; None before they have.
