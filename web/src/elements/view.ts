@@ -2324,7 +2324,7 @@ export class TickwaveView extends TickwaveElement {
     const loaded = this.#loaded;
     if (!loaded) return;
     const a = this.#decoding.annotationsOf(loaded).byId.get(id);
-    if (!a && citesItem(id, loaded.annotations.decode.analyses)) return this.#decoding.showCited(id, span);
+    if (!a && (citesItem(id, loaded.annotations.decode.analyses) || (await this.#decoding.decodes(id)))) return this.#decoding.showCited(id, span);
     if (!a) {
       this.fail(new Error(`no annotation ${id}`));
       return;

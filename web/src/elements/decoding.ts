@@ -1341,6 +1341,14 @@ export class Decoding {
     if (loaded && s?.citation === citation) await over(span ?? this.#host.around(s.start, s.frameEnd, loaded.info.length));
   }
 
+  /** Whether `id` cites an item of a decoder that runs: the reader's and the page's own are in no sidecar. */
+  async decodes(id: string): Promise<boolean> {
+    if (!id.includes("/")) return false;
+    await this.#decode?.ready;
+    await this.changing();
+    return citesItem(id, this.#decode?.analyses?.analyses ?? []);
+  }
+
   /** Shows the rows of the item `citation` names, as `DecodingHost.cite` does. */
   cite(citation: string): void {
     const [id, kind] = citation.split("/");

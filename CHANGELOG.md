@@ -964,6 +964,9 @@ together. For Rust hosts, `Index::lines` takes the kind, and `PanelState::texted
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 
+`show()` and `reveal()` find an item of a decoder that your page gives with `recipe`. They said that there was
+no such annotation.
+
 A page reads a recording and its bundled annotations through the view crate, as the native viewer
 does, in place of TypeScript of its own. What a view shows is the same, except that a page refuses
 to read a recording's annotations past 256 MiB of them. Where a channel's gaps or breaks are in

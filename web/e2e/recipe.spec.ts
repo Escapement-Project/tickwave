@@ -83,6 +83,21 @@ test("decoders a page gives a recording with none as it opens stay as its notes 
   expect(await decoders(view)).toHaveLength(1);
 });
 
+test("show() finds an item of a decoder that the page gives, as it opens too", async ({ page }) => {
+  await page.goto(`${VIEW}?src=fixtures/identify-swd.tickwave`);
+  const view = page.locator("#v");
+  await page.waitForFunction(() => customElements.get("tickwave-view") !== undefined);
+  const selected = await view.evaluate(async (v) => {
+    const shown = v as unknown as { open: boolean; recipe: string; show(id: string): Promise<void>; selectedItem: { citation: string } | null };
+    shown.open = true;
+    shown.recipe = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';
+    await shown.show("wire/transfer/377095057");
+    return shown.selectedItem?.citation;
+  });
+  expect(selected).toBe("wire/transfer/377095057");
+  await expect(view.locator('[part="notice"]')).toBeHidden();
+});
+
 test("settled() waits for the tracks of a recipe set on an open view, however long the decoder takes to start", async ({ page }) => {
   await page.route("**/tickwave-decode.wasm", async (route) => {
     await new Promise((r) => setTimeout(r, 1000));

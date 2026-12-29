@@ -127,7 +127,7 @@ export interface PendingAlias {
 /** Whether `id` cites a decoded item directly, `<analysis>/<kind>/<anchor>`: three segments, the
  * first one of `analyses`, as a `ref`'s first names the analysis (ANNOTATIONS.md, "Decoded
  * items"). The decode checks the rest of its shape. */
-export function citesItem(id: string, analyses: readonly Analysis[]): boolean {
+export function citesItem(id: string, analyses: readonly Pick<Analysis, "id">[]): boolean {
   const parts = id.split("/");
   return parts.length === 3 && analyses.some((a) => a.id === parts[0]);
 }
