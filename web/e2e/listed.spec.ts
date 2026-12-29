@@ -440,3 +440,18 @@ test("a bus that nobody answered says so in its shut row and beside its name, an
   await settled(view);
   await expect.poll(async () => (await marked()).length).toBe(1);
 });
+
+test("an analog row reads at the pointer what the box there says, on the steepest edge", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  const view = await open(page, "src=fixtures/session50-cut.tickwave&editor&window=20%20us%2024%20us");
+  const plot = (await view.locator(".plot").boundingBox())!;
+  const y = plot.y + (await rowMiddle(view, "SWCLK"));
+  const box = view.locator('[part="reading"]:visible');
+  let ranges = 0;
+  for (const dx of [0.3, 1.6, 2.5, 3.9, 5.1, 40.7]) {
+    await page.mouse.move(plot.x + 340 + dx, y);
+    await expect.poll(async () => (await readingOf(view, "SWCLK")).split("\n").reverse().join(" to ")).toBe(await box.innerText());
+    ranges += Number((await box.innerText()).includes(" to "));
+  }
+  expect(ranges).toBeGreaterThan(3);
+});

@@ -1173,6 +1173,13 @@ export class Plot {
     return this.view.start + (x - l.plotLeft) * this.perPx;
   }
 
+  /** The ticks from and to which the pixel under the plot's `x` draws. */
+  pixelAt(x: number): [number, number] {
+    const left = this.layout!.plotLeft;
+    const col = Math.floor(x - left) + left;
+    return [this.tickAt(col), this.tickAt(col + 1)];
+  }
+
   /** The box the tracks drew last for `item`, where they drew one. */
   boxOf(item: Picked): Box | null {
     return this.#boxes.find((b) => b.analysis === item.analysis && sameKey(b.key, item.key)) ?? null;

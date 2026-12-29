@@ -44,6 +44,7 @@ function plot(window: [number, number], src: Source) {
     pulseMark: null,
     hit: () => ({ area: "row", row: 0 }),
     tickAt: (x: number) => x,
+    pixelAt: (x: number) => [Math.floor(x), Math.floor(x) + 1],
     markFits: () => ({ width: false, period: false }),
     mark: () => {},
   };
@@ -169,6 +170,7 @@ function readings(channel: Channel, tile: Tile, per: number, ticks: number[]): (
     pulseMark: null,
     hit: () => ({ area: "row", row: 0 }),
     tickAt: (x: number) => x * per,
+    pixelAt: (x: number) => [Math.floor(x) * per, (Math.floor(x) + 1) * per],
     markFits: () => ({ width: false, period: false }),
     mark: () => {},
   };
