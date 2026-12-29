@@ -297,7 +297,7 @@ impl Capture {
         }
         (self.source, self.read_at, self.stage) = (opened.source, opened.read_at, opened.stage);
         opened.viewer.take_place_of(&self.viewer);
-        (self.viewer, self.busy_since) = (opened.viewer, None);
+        (self.viewer, self.room, self.busy_since) = (opened.viewer, None, None);
         (self.stored, self.details) = (opened.stored, opened.details);
         self.folding = opened.folding;
         let was = std::mem::replace(&mut self.annotating, opened.annotating);

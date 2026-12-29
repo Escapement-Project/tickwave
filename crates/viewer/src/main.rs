@@ -340,6 +340,7 @@ impl eframe::App for App {
         }
         self.open_asked(ctx);
         self.keep_up(ctx);
+        self.give_room();
         self.name_window(ctx);
         self.reopened.keep(self.as_kept());
     }

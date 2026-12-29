@@ -405,3 +405,20 @@ fn a_tab_that_waits_is_had_and_opens_where_asked() {
     assert_eq!(row(&app), "energy [identify-swd]");
     assert_eq!(app.tab.capture.as_ref().unwrap().window(), Some(1000..3000));
 }
+
+/// The one in front has as much memory for decoded data as those behind have between them, whichever
+/// that is, and all of it back once it's alone.
+#[test]
+fn those_behind_share_what_the_one_in_front_has() {
+    let (ctx, mut app) = window(&THREE);
+    let rooms = |app: &mut App| {
+        eframe::App::logic(app, &ctx, &mut eframe::Frame::_new_kittest());
+        let each = app.behind.row(&app.tab);
+        (each.map(|tab| tab.capture.as_ref().unwrap().room().unwrap() >> 20)).collect::<Vec<_>>()
+    };
+    assert_eq!(rooms(&mut app), [128, 128, 256]);
+    app.tabs_do(&ctx, Do::Show(0));
+    assert_eq!(rooms(&mut app), [256, 128, 128]);
+    app.tabs_do(&ctx, Do::Shut(2));
+    assert_eq!(rooms(&mut app), [256, 256]);
+}

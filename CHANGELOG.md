@@ -634,6 +634,9 @@ about what you haven't saved as you close a tab or the window, and no longer as 
 tabs are back when you start it again. Ctrl+W closes a tab now, and Ctrl+Q the window. `tickwave viewing` gives the tab in front and names the others, and
 `--json` has them all.
 
+For Rust hosts, `Viewer::resize_cache` changes how much decoded data a viewer keeps while it's open, for one
+that is out of sight, say.
+
 Open a recording from your file manager or a terminal, and the native viewer's window that has it open
 comes to the front, or it opens in a tab there, where each used to get a window of its own. With
 `--new-window`, it still does, and `tickwave open --native` takes that option too.

@@ -105,6 +105,8 @@ pub struct Capture {
     /// The Save of a capture shaped or a merge, while it's under way.
     saving: Option<Saving>,
     viewer: Arc<Viewer>,
+    /// The bytes of decoded data its viewer may keep, once told.
+    room: Option<usize>,
     state: ViewState,
     /// The windows the plot has shown.
     trail: Trail,
@@ -422,6 +424,7 @@ impl Capture {
             saving: None,
             busy_since: None,
             viewer: Arc::new(viewer),
+            room: None,
             state,
             trail: Trail::default(),
             cursors: Cursors::default(),
@@ -686,6 +689,19 @@ impl Capture {
     /// folder; an address's name alone. Its sidecar goes beside it.
     pub fn path(&self) -> PathBuf {
         self.source.path()
+    }
+
+    /// Keeps about `bytes` of decoded data at the most.
+    pub fn give_room(&mut self, bytes: usize) {
+        if self.room != Some(bytes) {
+            self.viewer.resize_cache(bytes);
+            self.room = Some(bytes);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn room(&self) -> Option<usize> {
+        self.room
     }
 
     /// What it was opened as: a file's name, a capture's before it's converted, or a merge's.

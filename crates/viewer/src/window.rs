@@ -17,6 +17,9 @@ use crate::tab::Tab;
 use crate::tabs::{Do, TabId};
 use crate::{App, TITLE};
 
+/// The bytes of decoded data that the recording in front keeps, and that all those behind do.
+const ROOM: usize = 256 << 20;
+
 impl App {
     pub(crate) fn tabs_do(&mut self, ctx: &Context, what: Do) {
         // A dialog is about the tab in front.
@@ -240,6 +243,20 @@ impl App {
             row.tabs.extend(tab.as_kept());
         }
         row
+    }
+
+    /// Shares out the memory for decoded data: the tab in front has as much as all those behind.
+    pub(crate) fn give_room(&mut self) {
+        let behind = self.behind.count() - 1;
+        let front = self.tab.id;
+        for tab in self.behind.row_mut(&mut self.tab) {
+            if let Some(capture) = &mut tab.capture {
+                capture.give_room(match tab.id == front {
+                    true => ROOM,
+                    false => ROOM / behind,
+                });
+            }
+        }
     }
 
     /// Has the window go by the name of the recording in front.
