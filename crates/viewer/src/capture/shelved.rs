@@ -3,12 +3,12 @@
 
 use eframe::egui::accesskit::Role;
 use eframe::egui::{
-    self, Button, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
+    self, Button, Pos2, Rangef, Rect, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_egui::controls::menu_item;
 use escapement_tickwave_egui::shelf::{Asks, NoteCard, Notes, Room, Shelf};
 use escapement_tickwave_egui::view::readouts::format_count;
-use escapement_tickwave_egui::{Palette, Shown, Window};
+use escapement_tickwave_egui::{Palette, RowAt, Shown, Window};
 
 use super::Capture;
 use super::right_click::On;
@@ -234,24 +234,32 @@ impl Capture {
         shown: &Shown,
         (view, offset): (Rect, f32),
     ) {
-        // What stands over the rows stays as they scroll.
-        let top = (shown.rows.first()).map_or(view.top(), |(_, at)| at.min + offset);
+        // What stands over the rows that scroll stays as they do.
+        let top = shown.rows_from.max(view.top());
         if let Some(Revealed { to: to @ None, .. }) = &mut self.revealed {
             *to = Some(offset);
         }
         let room = view.bottom() - top;
-        let revealed = self.reveal.as_ref().and_then(|row| match row {
-            Reveal::Channels(channels) => {
-                let mut rows = channels.iter().filter_map(|&c| shown.row_of(c));
-                let first = rows.next()?;
-                Some(rows.fold(first, |all, at| {
-                    let both = egui::Rangef::new(all.min.min(at.min), all.max.max(at.max));
-                    if both.span() <= room { both } else { all }
-                }))
+        let rows: Vec<RowAt> = match &self.reveal {
+            Some(Reveal::Channels(channels)) => {
+                (channels.iter().filter_map(|&c| shown.row_of(c))).collect()
             }
-            Reveal::Item => self.decoding.decode.as_ref()?.1.chosen.row,
-            Reveal::Back => None,
+            Some(Reveal::Item) => {
+                let decode = self.decoding.decode.as_ref();
+                decode
+                    .and_then(|(_, state)| state.chosen.row)
+                    .into_iter()
+                    .collect()
+            }
+            Some(Reveal::Back) | None => vec![],
+        };
+        // Those kept at the top are in sight already.
+        let scroll = rows.iter().filter(|row| !row.kept).map(|row| row.at);
+        let all = scroll.reduce(|all, at| {
+            let both = Rangef::new(all.min.min(at.min), all.max.max(at.max));
+            if both.span() <= room { both } else { all }
         });
+        let revealed = all.or((!rows.is_empty()).then(|| Rangef::point(top)));
         match self.reveal {
             Some(Reveal::Back) => {
                 self.reveal = None;
@@ -280,8 +288,8 @@ impl Capture {
         if !self.shelf.shows() {
             return;
         }
-        let below = |at: &egui::Rangef| at.center() > view.bottom();
-        let mut covered = shown.rows.iter().map(|(_, at)| *at).filter(below);
+        let below = |at: &Rangef| at.center() > view.bottom();
+        let mut covered = shown.rows.iter().map(|(_, row)| row.at).filter(below);
         let Some(first) = covered.next() else {
             return;
         };

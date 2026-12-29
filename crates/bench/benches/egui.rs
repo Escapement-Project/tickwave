@@ -794,7 +794,7 @@ fn dragged_by(writes: bool, over: Option<Option<CursorTools>>) -> Dragged {
         .unwrap();
     let (plot, window) = (shown.plot, shown.window);
     let along = (end - window.start) as f32 / (window.end - window.start) as f32;
-    let first = shown.rows[0].1.center();
+    let first = shown.rows[0].1.at.center();
     host.at = Pos2::new(plot.start + along * (plot.end - plot.start), top + first);
     let at = host.at;
     dragged(&mut host, vec![egui::Event::PointerMoved(at)]);
@@ -923,7 +923,7 @@ fn listing(takes: Option<bool>) -> Listed {
     });
     assert!(rested, "the list is still read");
     let shown = listed(&mut l, vec![]).1.expect("the graph");
-    let row = shown.rows[0].1.center();
+    let row = shown.rows[0].1.at.center();
     l.at = Pos2::new(f32::midpoint(shown.plot.start, shown.plot.end), row);
     let at = l.at;
     listed(&mut l, vec![egui::Event::PointerMoved(at)]);

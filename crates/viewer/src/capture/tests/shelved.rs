@@ -86,7 +86,10 @@ fn an_item_picked_in_the_list_has_its_row_come_over_the_shelf() {
     }
     let shelf = node(&mut scene, "Height of the shelf").top();
     let clock = node(&mut scene, "Height of SWCLK");
-    let row = |scene: &Scene| scene.decoding.decode.as_ref().unwrap().1.chosen.row;
+    let row = |scene: &Scene| {
+        let row = scene.decoding.decode.as_ref().unwrap().1.chosen.row;
+        row.map(|row| row.at)
+    };
     assert_eq!(row(&scene), None);
     let rows = scene.rows_in_sight();
     scene.click(rows[1].rect.center());
@@ -115,7 +118,7 @@ fn an_item_cited_has_its_row_over_the_shelf() {
     scene.quiet();
     let shelf = node(&mut scene, "Height of the shelf").top();
     let state = &scene.decoding.decode.as_ref().unwrap().1;
-    let at = state.chosen.row.expect("its row");
+    let at = state.chosen.row.expect("its row").at;
     assert!(at.max <= shelf + 1.0, "{at:?} over {shelf}");
 }
 
@@ -138,7 +141,7 @@ fn an_item_clicked_where_the_shelf_opens_has_its_row_over_it() {
         let shelf = node(&mut scene, "Height of the shelf").top();
         assert_eq!(at.y > shelf, moves, "{at:?} {shelf}");
         let state = &scene.decoding.decode.as_ref().unwrap().1;
-        let row = state.chosen.row.expect("its row");
+        let row = state.chosen.row.expect("its row").at;
         assert!(
             row.max <= shelf + 1.0 && row.min > 0.0,
             "{row:?} over {shelf}"

@@ -193,6 +193,9 @@ settings over the plot, and what you change there shows at once. If you've chang
 back as the recording has them, Use the recording's settings is under the recording's name. Use my settings, in
 the same place, then brings yours back.
 
+Under a decoder's settings, Keep it at the top holds its rows there while the others scroll. The rows you keep
+are still there the next time you open the recording. They aren't saved in it.
+
 The decoders and your notes are at the foot, under the plot. Press one for its list. What you click there,
 or on the plot, shows on a card beside the list. If the window is too narrow for both, the card takes the
 list's place, and the arrow at its top brings the list back. Drag the bar over them to give them more room.

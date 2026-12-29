@@ -9,7 +9,7 @@ use escapement_tickwave_present::decoding::{Change, Lane};
 use super::{
     Decode, DecodeState, Inner, Phase, Reselect, Running, carry, tab_added, why_none_shown,
 };
-use crate::decoders::{Configured, Decoders, NewRow, OtherRows, Stack};
+use crate::decoders::{Configured, Decoders, OtherRows, RowAsk, Stack};
 use crate::palette::Palette;
 use crate::viewer::Viewer;
 
@@ -61,7 +61,7 @@ impl Decode {
         viewer: &Viewer,
         state: &mut DecodeState,
         others: &OtherRows<'_>,
-    ) -> Option<NewRow> {
+    ) -> Option<RowAsk> {
         state.decoders.pass = ctx.cumulative_pass_nr();
         state.decoders.give_back(ctx);
         let made = self.make_asked(state);
@@ -73,6 +73,7 @@ impl Decode {
         let mut g = self.lock();
         let settled = !g.rebinding && !made;
         let registry = self.registry();
+        let graph = state.shown.as_ref().filter(|_| others.places);
         let decoders = &mut state.decoders;
         let mut show =
             |of: &Decoders<'_>| decoders.show(ctx, palette, of, (viewer, window.clone()), others);
@@ -99,6 +100,7 @@ impl Decode {
                     cited: r.cited_lines(),
                     running: r,
                     recipe,
+                    graph: graph.map(|shown| (shown, &facts.channels[..])),
                 };
                 show(&Decoders::Some(&stack))
             }

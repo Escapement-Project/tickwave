@@ -7,6 +7,7 @@ use escapement_tickwave_decode::recipe::{Analysis as Planned, Input};
 use escapement_tickwave_present::decoding::Offer;
 
 use super::{Stack, cited, cited_id};
+use crate::graph::Placing;
 use crate::icons::{self, Mark};
 use crate::layout::shown_name;
 use crate::palette::Palette;
@@ -28,6 +29,7 @@ pub struct OtherRows<'a> {
     pub(crate) names: &'a [(usize, &'a str)],
     pub(crate) hidden: &'a [usize],
     pub(crate) own: &'a [Entry<'a>],
+    pub(crate) places: bool,
 }
 
 impl<'a> OtherRows<'a> {
@@ -41,26 +43,35 @@ impl<'a> OtherRows<'a> {
         self
     }
 
-    /// The channels that have no row now, which the list offers first (`NewRow::Shown`).
+    /// The channels that have no row now, which the list offers first (`RowAsk::Shown`).
     pub fn hidden(mut self, channels: &'a [usize]) -> Self {
         self.hidden = channels;
         self
     }
 
-    /// The host's own ways to a row, under the list (`NewRow::Own`).
+    /// The host's own ways to a row, under the list (`RowAsk::Own`).
     pub fn own(mut self, entries: &'a [Entry<'a>]) -> Self {
         self.own = entries;
         self
     }
+
+    /// With `on`, a decoder's form moves its rows among the others, and keeps them at the top where the
+    /// graph can (`RowAsk::Placed`).
+    pub fn places(mut self, on: bool) -> Self {
+        self.places = on;
+        self
+    }
 }
 
-/// A row that the reader asked for and the host makes (`Decode::sheet`).
+/// What the reader asked for of the rows, for the host to do (`Decode::sheet`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum NewRow {
+pub enum RowAsk {
     /// These channels, which were hidden, shown again.
     Shown(Vec<usize>),
-    /// By the host's own way of this place among those it gave.
+    /// One more, by the host's own way of this place among those it gave.
     Own(usize),
+    /// A decoder's, with its wires, elsewhere among the others.
+    Placed(Placing),
 }
 
 /// What the list keeps between frames, and what the host says to it.
@@ -90,9 +101,18 @@ pub(crate) enum Decoders<'a> {
     Some(&'a Stack<'a>),
 }
 
+impl<'a> Decoders<'a> {
+    pub(super) fn stack(&self) -> Option<&'a Stack<'a>> {
+        match *self {
+            Self::Some(stack) => Some(stack),
+            Self::Waits | Self::None(_) => None,
+        }
+    }
+}
+
 /// What the reader took from it.
 pub(super) enum Taken {
-    Row(NewRow),
+    Row(RowAsk),
     /// Tables to add, by what the list calls them.
     Tables(String, Vec<Planned>),
 }
@@ -234,10 +254,10 @@ impl List {
             cited(ui, p, (stack.cited.iter()).filter(|(c, _)| !here(c)));
         }
         if let Some(own) = own {
-            return Some(Taken::Row(NewRow::Own(own)));
+            return Some(Taken::Row(RowAsk::Own(own)));
         }
         Some(match &can[taken?].gives {
-            Gives::Hidden(channels) => Taken::Row(NewRow::Shown(channels.clone())),
+            Gives::Hidden(channels) => Taken::Row(RowAsk::Shown(channels.clone())),
             &Gives::Offer(k) => {
                 let o = &offers[k];
                 self.lead_with(vec![o.says.clone()]);

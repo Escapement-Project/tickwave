@@ -5,7 +5,7 @@ use eframe::egui::{Align, Button, Context, Id, Layout, RichText, Ui, vec2};
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::icons::Mark;
 use escapement_tickwave_egui::sheet::Entry;
-use escapement_tickwave_egui::{NewRow, OtherRows, Palette};
+use escapement_tickwave_egui::{OtherRows, Palette, Placing, RowAsk};
 
 use super::off::{OPENING, SAVING};
 use super::shelved::Reveal;
@@ -94,15 +94,20 @@ impl Capture {
         let entries: Vec<Entry<'_>> = own.iter().map(|(_, entry)| *entry).collect();
         let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
         let names: Vec<(usize, &str)> = typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
-        let others = OtherRows::new().names(&names).hidden(&hidden).own(&entries);
+        // A capture's rows move each by its own.
+        let places = self.stage.shaping().is_none();
+        let others = (OtherRows::new().names(&names).hidden(&hidden))
+            .own(&entries)
+            .places(places);
         let asked = match &mut self.decoding.decode {
             Some((decode, state)) => decode.sheet(ctx, palette, &self.viewer, state, &others),
             None => None,
         };
         match asked {
             None => {}
-            Some(NewRow::Shown(channels)) => self.show_rows(ctx, channels),
-            Some(NewRow::Own(way)) => self.go_own_way(own[way].0),
+            Some(RowAsk::Shown(channels)) => self.show_rows(ctx, channels),
+            Some(RowAsk::Own(way)) => self.go_own_way(own[way].0),
+            Some(RowAsk::Placed(placing)) => self.place_rows(placing),
         }
     }
 
@@ -141,6 +146,14 @@ impl Capture {
     /// Whether another recording can be opened to join this one, or why not now.
     pub fn enable_joins(&mut self, off: Option<&'static str>) {
         self.joins_off = off;
+    }
+
+    /// Has rows go where the reader asked.
+    fn place_rows(&mut self, placing: Placing) {
+        match placing {
+            Placing::Move(moved) => self.rows.move_to(&moved.channels, moved.before),
+            Placing::Keep(channels, on) => self.rows.keep(&channels, on),
+        }
     }
 
     /// Has these channels shown, and brings their rows into sight.

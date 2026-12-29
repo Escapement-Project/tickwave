@@ -11,6 +11,7 @@ use egui::{
 };
 
 use crate::Palette;
+use crate::graph::{Place, Placing};
 use crate::icons::{self, Mark};
 use crate::keys::Press;
 use crate::modal::words_font;
@@ -67,7 +68,13 @@ struct Last {
     /// Where what it stands by began, and the highest it has been since.
     top: f32,
     tall: f32,
+    /// How far down from there it stands, where a press in it moved that (`Entry::stays`).
+    down: f32,
 }
+
+/// The entry of a sheet that was pressed last and left it open.
+#[derive(Clone, Copy)]
+struct Pressed(Id);
 
 /// What shuts a sheet, and whether the focus goes back to its control.
 enum Shuts {
@@ -142,7 +149,7 @@ impl<'a> Sheet<'a> {
     /// or `add` calls `Ui::close`. The title takes the focus as it opens, and its control has it back.
     /// Call it in every frame, before what else takes Escape there, with its control laid out already.
     pub fn show<R>(
-        self,
+        mut self,
         ctx: &Context,
         palette: &Palette,
         open: &mut bool,
@@ -167,7 +174,9 @@ impl<'a> Sheet<'a> {
             ctx.request_repaint();
             return None;
         }
-        let stood = last.filter(|last| last.top == self.at.top());
+        let (top, down) = (self.at.top(), self.down(ctx, last));
+        self.at = self.at.translate(vec2(0.0, down));
+        let stood = last.filter(|last| (last.top + last.down - self.at.top()).abs() < 0.5);
         let least = stood.map_or(LEAST, |last| last.tall);
         let (at, corner, room) = self.place(ctx.content_rect(), least);
         let shown = Area::new(self.id)
@@ -198,7 +207,8 @@ impl<'a> Sheet<'a> {
         let last = Last {
             pass,
             focus: self.has_focus(ctx),
-            top: self.at.top(),
+            top,
+            down,
             tall: stood.map_or(tall, |last| last.tall.max(tall)),
         };
         ctx.data_mut(|d| d.insert_temp(self.id, last));
@@ -211,6 +221,19 @@ impl<'a> Sheet<'a> {
             ctx.request_repaint();
         }
         Some(inner)
+    }
+
+    /// How far down from its place it stands now: what its entries do to that leaves it where it is, so
+    /// that they can be pressed again.
+    fn down(&self, ctx: &Context, last: Option<Last>) -> f32 {
+        let Some(last) = last else {
+            return 0.0;
+        };
+        let pressed = ctx.data(|d| d.get_temp::<Pressed>(self.id));
+        match pressed.is_some_and(|by| ctx.memory(|m| m.has_focus(by.0))) {
+            true => last.down + last.top - self.at.top(),
+            false => last.down,
+        }
     }
 
     fn give_back(&self, ctx: &Context) {
@@ -367,6 +390,7 @@ pub struct Entry<'a> {
     off: Option<&'a str>,
     waits: bool,
     on: Option<bool>,
+    stays: bool,
 }
 
 impl<'a> Entry<'a> {
@@ -379,6 +403,7 @@ impl<'a> Entry<'a> {
             off: None,
             waits: false,
             on: None,
+            stays: false,
         }
     }
 
@@ -412,7 +437,15 @@ impl<'a> Entry<'a> {
         self
     }
 
-    /// Lays it out, and whether it was pressed, which shuts the sheet.
+    /// The sheet stays open as it is pressed, and where it is, though what it stands by moves. The
+    /// entry has the focus from then on, whatever it says next: no other in the sheet that stays may
+    /// have its mark.
+    pub fn stays(mut self) -> Self {
+        self.stays = true;
+        self
+    }
+
+    /// Lays it out, and whether it was pressed, which shuts the sheet unless it `stays`.
     pub fn show(self, ui: &mut Ui, p: &Palette) -> bool {
         let font = words_font(ui);
         let quiet = FontId::new(p.labels.size, font.family.clone());
@@ -427,7 +460,10 @@ impl<'a> Entry<'a> {
         let first = (words.size().y + 8.0).max(TALL - under);
         let (rect, _) = ui.allocate_exact_size(vec2(wide, first + under), Sense::hover());
         let row = rect.expand2(vec2(INSIDE, 0.0));
-        let id = ui.make_persistent_id(("entry", self.words));
+        let id = match self.stays {
+            true => ui.make_persistent_id(("entry", self.mark)),
+            false => ui.make_persistent_id(("entry", self.words)),
+        };
         let r = ui.interact(row, id, Sense::click());
         let enabled = self.off.is_none() && !self.waits && ui.is_enabled();
         r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, self.words));
@@ -466,7 +502,13 @@ impl<'a> Entry<'a> {
             r.on_hover_text(says);
         }
         if pressed {
-            ui.close();
+            match self.stays {
+                true => {
+                    ui.memory_mut(|m| m.request_focus(id));
+                    ui.data_mut(|d| d.insert_temp(ui.layer_id().id, Pressed(id)));
+                }
+                false => ui.close(),
+            }
         }
         pressed
     }
@@ -485,6 +527,20 @@ fn reached(ui: &Ui) {
 fn laid(ui: &Ui, words: &str, font: FontId, room: f32) -> Arc<Galley> {
     let words = WidgetText::from(RichText::new(words).font(font));
     words.into_galley(ui, Some(TextWrapMode::Wrap), room, TextStyle::Body)
+}
+
+/// Lays out what can be done with the rows at `place` among the others (`Shown::place_of`), and what of
+/// it was pressed. The sheet stays open, for more than one step.
+pub fn places(ui: &mut Ui, p: &Palette, place: &Place) -> Option<Placing> {
+    let marks = [Mark::Up, Mark::Lower, Mark::Pin];
+    let mut asked = None;
+    for ((words, way), mark) in place.ways().into_iter().zip(marks) {
+        let entry = Entry::new(mark, words).waits(way.is_none()).stays();
+        if entry.show(ui, p) {
+            asked = way;
+        }
+    }
+    asked
 }
 
 /// Lays out entries that belong together, under a line.

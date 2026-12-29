@@ -1818,12 +1818,11 @@ fn add(
 /// was bound again since they were listed, and the next pass draws in them.
 fn laid<'a>(listed: Option<&'a Listed>, shown: &'a Shown, run: u64) -> Option<Laid<'a>> {
     let listed = listed.filter(|l| l.run == run)?;
-    let held = shown.held.as_ref()?;
-    let plot = Rect::from_x_y_ranges(shown.plot.start..=shown.plot.end, held.clip.y_range());
+    let held = shown.column.held.as_ref()?;
     Some(Laid {
         listed,
         held,
-        plot: held.clip.intersect(plot),
+        plot: Rect::from_x_y_ranges(shown.plot.start..=shown.plot.end, held.shows),
     })
 }
 
@@ -1854,15 +1853,15 @@ fn decoded_rows(ui: &mut Ui, rows: &Rows<'_>, laid: &Laid<'_>, state: &mut Decod
         laid.row_of(schema, k, id.kind)
     });
     let mut found = Found::default();
-    let mut shapes = Vec::new();
+    let mut shapes = vec![Vec::new(); laid.held.parts.len()];
     for k in r.stack_order() {
-        match decoder_rows(ui, rows, laid, k, state, &mut shapes) {
+        match decoder_rows(ui, rows, laid, k, state, &mut shapes[laid.part(k)]) {
             Some(Under::Item(id)) => _ = found.item.get_or_insert((k, id)),
             Some(Under::Counted(at)) => _ = found.column.get_or_insert((k, at)),
             None => {}
         }
     }
-    laid.paint(ui, laid.held.plots, shapes);
+    laid.paint(ui, shapes);
     found
 }
 

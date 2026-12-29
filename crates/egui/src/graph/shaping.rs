@@ -564,7 +564,12 @@ impl Graph<'_> {
     /// The reorder that puts the row at `at` of the rows' `channels` at `to`, or as near it as
     /// its group's rows reach where it is grouped, as the web's `#reorder` holds it: the channel,
     /// and the channel after it there, None where it goes last.
-    fn reordered(&self, channels: &[usize], at: usize, to: usize) -> Option<ShapeChange> {
+    pub(super) fn reordered(
+        &self,
+        channels: &[usize],
+        at: usize,
+        to: usize,
+    ) -> Option<ShapeChange> {
         if to >= channels.len() {
             return None;
         }
@@ -825,7 +830,7 @@ impl Graph<'_> {
         // What the channel kept before the change made now.
         let mut was = (memory.last_trim.as_ref())
             .and_then(|t| t.before(c, bar.end))
-            .unwrap_or_else(|| self.kept(c));
+            .unwrap_or_else(|| self.keep_of(c));
         if b.has_focus() {
             for (key, shift) in KEYS.taken(ui.ctx(), keys::BAR) {
                 let by = key_step(f.view.per, shift, Ratio::ONE);
@@ -848,7 +853,7 @@ impl Graph<'_> {
             memory.shape_drag = Some(ShapeDrag::Bar {
                 channel: c,
                 end: bar.end,
-                was: self.kept(c).map(|k| (k.start, k.end)),
+                was: self.keep_of(c).map(|k| (k.start, k.end)),
             });
             memory.holding = true;
         }
@@ -865,7 +870,7 @@ impl Graph<'_> {
             to = Some(self.bar_end(held, c, f.view.tick(p.x), f.view));
             was = then.map(|(from, to)| from..to);
         }
-        let mut kept = self.kept(c).unwrap_or(span.clone());
+        let mut kept = self.keep_of(c).unwrap_or(span.clone());
         if let Some(to) = to {
             let keep = match bar.end {
                 End::Start => to..kept.end,
@@ -873,7 +878,7 @@ impl Graph<'_> {
             };
             let keep = held_keep(keep, span.clone());
             kept = keep.clone().unwrap_or(span.clone());
-            if self.kept(c) != keep {
+            if self.keep_of(c) != keep {
                 memory.last_trim =
                     (was != keep).then(|| self.trimmed((c, bar.end), was, keep.clone()));
                 made.edits.push(Edit::Keep(c, keep));
@@ -949,7 +954,7 @@ impl Graph<'_> {
     }
 
     /// What the shape keeps of `channel`'s own data; None for all of it.
-    fn kept(&self, channel: usize) -> Keep {
+    fn keep_of(&self, channel: usize) -> Keep {
         self.shape.as_deref().and_then(|s| s.keep(channel))
     }
 

@@ -273,11 +273,13 @@ impl Graph<'_> {
             notes: None,
             key: None,
             column: Some(Placed {
+                kept: 0,
                 marks: scale,
                 corner: Rect::from_x_y_ranges(names, corner),
                 blocks: Vec::new(),
                 insets: Vec::new(),
             }),
+            stays: None,
         };
         Lain {
             areas: Areas {

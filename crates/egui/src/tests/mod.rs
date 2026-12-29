@@ -18,6 +18,7 @@ mod grips;
 mod groups;
 mod heads;
 mod host;
+mod kept;
 mod keys;
 mod lanes;
 #[cfg(feature = "decode")]
@@ -637,6 +638,8 @@ pub struct Host {
     pub press: Option<egui::Key>,
     /// The rows' order, by channel (`Graph::order`), as the column's grips move them.
     pub order: Vec<usize>,
+    /// How many of those are kept at the top, where rows can be (`Graph::kept`).
+    pub kept: Option<usize>,
     /// The rows a grip or its keys moved, in order (`Shown::rows_moved`).
     pub rows_moved: Vec<crate::RowsMoved>,
     /// Whether the names have a column of their own (`Graph::names_column`).
@@ -781,6 +784,7 @@ pub fn harness_sized(
         scroll_left: Vec2::ZERO,
         press: None,
         order: Vec::new(),
+        kept: None,
         rows_moved: Vec::new(),
         column: false,
         over: None,
@@ -854,6 +858,9 @@ pub fn harness_sized(
             graph = graph.press(host.press.take());
             if host.column {
                 graph = graph.names_column(true);
+            }
+            if let Some(kept) = host.kept {
+                graph = graph.kept(kept);
             }
             if let Some(over) = &host.over {
                 graph = graph.overview(crate::Overview {

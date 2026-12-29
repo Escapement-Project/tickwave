@@ -59,7 +59,9 @@ impl Beam {
     /// the graph's own wash of it ends, and the lit cell's again. One longer than the window has
     /// no ends there to show.
     pub fn wash(&self, painter: &Painter, shown: &Shown, foot: f32, wash: Color32) {
-        let Some(rows) = &shown.held else { return };
+        let Some(rows) = &shown.column.held else {
+            return;
+        };
         let whole = self.item.start < shown.window.start && self.item.end > shown.window.end;
         // The graph washes from A to B too.
         let washed = rows.washed || shown.cursor_span.as_ref() == Some(&self.item);

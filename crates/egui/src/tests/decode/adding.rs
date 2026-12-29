@@ -6,7 +6,7 @@ use super::{
     Progress, Queryable, SWD, configured_on, configuring, counted, from_a_module, recipe, registry,
     stepped,
 };
-use crate::NewRow;
+use crate::RowAsk;
 use crate::icons::Mark;
 use crate::sheet::Entry;
 use crate::tests::{
@@ -339,9 +339,9 @@ fn hidden_channels_and_the_hosts_own_rows_are_the_hosts_to_make() {
     });
     let all = "All 2 hidden channels";
     for (words, asked) in [
-        ("DATA, hidden now", NewRow::Shown(vec![hidden[1]])),
-        (all, NewRow::Shown(hidden.clone())),
-        (OWN, NewRow::Own(1)),
+        ("DATA, hidden now", RowAsk::Shown(vec![hidden[1]])),
+        (all, RowAsk::Shown(hidden.clone())),
+        (OWN, RowAsk::Own(1)),
     ] {
         from_host(&mut h, ADD);
         let led = [all, "SWCLK, hidden now", "DATA, hidden now"];

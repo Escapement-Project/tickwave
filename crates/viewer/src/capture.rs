@@ -210,7 +210,7 @@ fn figures_of(shown: &Shown, rect: egui::Rect) -> String {
         let _ = write!(out, " {lo}..{hi}");
     }
     // The strip and the axis are over the first row.
-    let top = rect.top() + shown.rows.first().map_or(0.0, |(_, row)| row.min);
+    let top = rect.top() + shown.rows.first().map_or(0.0, |(_, row)| row.at.min);
     let (p, foot) = (&shown.plot, rect.bottom());
     let _ = write!(out, " ; {} {} {top} {foot}", p.start, p.end);
     out
@@ -1532,6 +1532,7 @@ impl Capture {
         let has_trace = !self.rows.traces.is_empty();
         let written = self.annotating.writing.as_ref().map(Writing::plotted);
         let (tools, cuts) = (self.tools(), std::mem::take(&mut self.right_click.cuts));
+        let (order, kept) = self.rows.drawn();
         let mut graph = Graph::traces(
             &self.viewer,
             &mut self.state,
@@ -1539,8 +1540,9 @@ impl Capture {
             &mut self.rows.traces,
         )
         .lanes(&self.rows.lanes)
-        .order(&self.rows.order)
+        .order(&order)
         .names_column(true)
+        .kept(kept)
         .overview(overview)
         .cursors(&mut self.cursors)
         .press(press)
@@ -1647,9 +1649,11 @@ impl Capture {
                 let shaping = self.stage.shaping();
                 let names = shaping.map(Shaping::names).unwrap_or_default();
                 let away = self.left_out();
-                let drawn = self.rows.shown().filter(|c| !away.contains(c));
+                let (drawn, _) = self.rows.drawn();
+                let shows = |c: &usize| self.rows.shows(*c) && !away.contains(c);
+                let drawn = drawn.into_iter().filter(shows);
                 let heights = shown.rows.iter();
-                let heights = heights.filter_map(|(c, y)| Some(((*c)?, f64::from(y.span()))));
+                let heights = heights.filter_map(|(c, y)| Some(((*c)?, f64::from(y.at.span()))));
                 let ask = Ask::new(shown.window.clone(), drawn.collect())
                     .overlays(shaping.map(|_| Vec::new()))
                     .unfold(Unfold::Only(self.decoding.opened().to_vec()))

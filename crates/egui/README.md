@@ -104,6 +104,17 @@ channels moved and before which, and the host changes what it gives `Graph::orde
 dragged moves as it passes the middle of its neighbour, and Escape puts it back. Moved rows slide to
 their places over 150 ms, or are there at once with `Graph::motion(false)`.
 
+`Graph::kept` keeps the first channels of `Graph::order` at the top, where they stay in sight as the
+others scroll under them. A decoder stays there with all its rows. A row then moves only among those
+kept or among the others. Where the kept ones would take over three fifths of what shows, they scroll
+with the rest. `Shown::rows` and `Shown::row_of` say of a row whether it's kept, and `Shown::rows_from`
+is where the others come into sight.
+
+To move rows from a menu or a sheet of your own, ask `Shown::place_of` for the place of a channel's row.
+`Place::ways` has what can be done with it now, up, down, and to the top or back, each with its words, and
+`sheet::places` lays those out as entries. The reader's choice is a `Placing`, for you to make in the order
+you keep.
+
 `Graph::overview` draws the whole recording in a strip over the time axis, as wide as the plot, in a
 graph arranged like that. The window is a raised piece of it, never narrower than 10 points, and two
 curves join its ends to the plot's. Fine upright lines show how much happens on the digital channels
@@ -977,8 +988,9 @@ analyses and call `add_row` in the same press: the list has the decoders once th
 
 The graph shows the sheet by itself. Where more than a decoder can have a row, call `Decode::sheet` in every
 frame before you draw the graph. Its `OtherRows` has the channels you hide, which lead the list, and entries
-of your own under it, such as the viewer's for another recording. Which of those the reader took comes back as
-a `NewRow`, for you to make.
+of your own under it, such as the viewer's for another recording. With `OtherRows::places`, a decoder's sheet
+moves its rows too, and keeps them at the top. What the reader took of all that comes back as a `RowAsk`, for
+you to make.
 
 A decoder is shut at first: one row stands for it, in the place of the wires it reads, with their
 names after its own. The row draws the items of the kind the decoder's schema leads with, and items

@@ -66,9 +66,89 @@ pub(crate) struct Layout {
     pub key: Option<Rect>,
     /// The names' column of `Graph::names_column`, where the graph has one.
     pub column: Option<Placed>,
+    /// The rows that stay in sight at the plot's top (`Graph::kept`), where any do.
+    pub stays: Option<Stays>,
+}
+
+/// The rows that stay in sight at the plot's top while the others scroll: how many, from the first,
+/// where the last of them ends, and whether others lie under them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Stays {
+    pub rows: usize,
+    pub foot: f32,
+    pub over: bool,
+}
+
+/// The rows that are drawn, and take the pointer, in one part of the plot: all of them, or while
+/// some lie under those that stay in sight, the others and those.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    Whole,
+    Others,
+    Kept,
 }
 
 impl Layout {
+    /// The parts to draw its rows in, one after the other.
+    pub(crate) fn parts(&self) -> &'static [Part] {
+        match self.stays {
+            Some(Stays { over: true, .. }) => &[Part::Others, Part::Kept],
+            _ => &[Part::Whole],
+        }
+    }
+
+    /// Whether row `r` stays in sight, an overlaid one by its first trace.
+    pub(crate) fn keeps(&self, r: Row) -> bool {
+        (self.stays).is_some_and(|s| self.order[..s.rows].contains(&r))
+    }
+
+    /// The part row `r` is in, an overlaid one by its first trace.
+    pub(crate) fn part_of(&self, r: Row) -> Part {
+        match self.parts() {
+            [Part::Whole] => Part::Whole,
+            _ if self.keeps(r) => Part::Kept,
+            _ => Part::Others,
+        }
+    }
+
+    /// Where `part` of the rows shows, with their names.
+    pub(crate) fn seen(&self, part: Part) -> Rect {
+        let rows = self.rows();
+        let foot = self.stays.map_or(rows.top(), |s| s.foot.min(rows.bottom()));
+        match part {
+            Part::Whole => rows,
+            Part::Others => rows.with_min_y(foot),
+            Part::Kept => rows.with_max_y(foot),
+        }
+    }
+
+    /// Where row `r` shows.
+    pub(crate) fn seen_of(&self, r: Row) -> Rect {
+        self.seen(self.part_of(r))
+    }
+
+    /// The row that shows at `y`.
+    pub(crate) fn row_at(&self, y: f32) -> Option<Row> {
+        (self.order.iter().copied())
+            .find(|&r| self.row(r).y_range().contains(y) && self.seen_of(r).y_range().contains(y))
+    }
+
+    /// The lane that shows at `y`.
+    pub(crate) fn lane_at(&self, y: f32) -> Option<usize> {
+        match self.row_at(y)? {
+            Row::Lane(k) => Some(k),
+            _ => None,
+        }
+    }
+
+    /// The trace whose row shows at `y`, the first of an overlaid one's.
+    pub(crate) fn trace_at(&self, y: f32) -> Option<usize> {
+        match self.row_at(y)? {
+            Row::Trace(i) => Some(i),
+            _ => None,
+        }
+    }
+
     /// What shows of the rows and of their names, between the strip and the time axis.
     pub(crate) fn rows(&self) -> Rect {
         Rect::from_x_y_ranges(self.rect.x_range(), self.plot.y_range())
@@ -173,11 +253,6 @@ impl Layout {
     /// first trace's stands for the row.
     pub(crate) fn later(&self, i: usize) -> bool {
         self.overlaid_of(i).is_some_and(|o| o.traces[0].0 != i)
-    }
-
-    /// The row trace `i` is drawn in, its own or its overlaid row's first trace's.
-    pub(crate) fn lead(&self, i: usize) -> usize {
-        self.overlaid_of(i).map_or(i, |o| o.traces[0].0)
     }
 }
 

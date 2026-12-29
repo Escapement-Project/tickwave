@@ -3109,7 +3109,7 @@ struct Configuring {
     motion: bool,
     /// What else the host can give a row, and the row it was last asked for.
     others: Option<Others>,
-    asked: Option<crate::NewRow>,
+    asked: Option<crate::RowAsk>,
     /// The graph's `names`.
     names: Vec<(usize, &'static str)>,
     /// The analog channels it draws over its lanes.

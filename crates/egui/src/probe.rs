@@ -129,12 +129,8 @@ fn row_at(p: Pos2, layout: &Layout) -> Option<(Row, Rect)> {
     if p.x < layout.plot.left() || p.x >= layout.plot.right() {
         return None;
     }
-    if let Some(i) = layout.traces.iter().position(|r| r.contains(p)) {
-        let i = layout.lead(i);
-        return Some((Row::Trace(i), layout.traces[i]));
-    }
-    let i = layout.lanes.iter().position(|r| r.contains(p))?;
-    Some((Row::Lane(i), layout.lanes[i]))
+    let row = layout.row_at(p.y)?;
+    matches!(row, Row::Trace(_) | Row::Lane(_)).then(|| (row, layout.row(row)))
 }
 
 /// An analog channel over the ticks [c0, c1) a column covers, from the samples the answer holds:
@@ -946,8 +942,9 @@ pub(crate) struct LaidOut {
 }
 
 impl LaidOut {
-    /// `probed`'s reading, `flag_word` the word its trace says of a flagged sample.
-    pub(crate) fn of(ui: &Ui, probed: &Probed, flag_word: Option<&str>, palette: &Palette) -> Self {
+    /// `probed`'s reading, with room for the word that one of `flags` has for its trace.
+    pub(crate) fn of(ui: &Ui, probed: &Probed, flags: &[Flag<'_>], palette: &Palette) -> Self {
+        let flag_word = Flag::of(flags, probed.reading.channel).and_then(|f| f.word);
         let lines = &probed.reading.lines;
         let swatched = !probed.swatches.is_empty();
         let traces = probed.reading.traces.len();

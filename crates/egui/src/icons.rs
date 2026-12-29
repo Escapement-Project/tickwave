@@ -11,7 +11,7 @@ use crate::modal::button_height;
 use crate::palette::Palette;
 
 /// What a drawing stands for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Mark {
     Find,
@@ -31,8 +31,9 @@ pub enum Mark {
     /// To the one before, and the next.
     Before,
     After,
-    /// To what an item is part of.
+    /// To what an item is part of, or one place up, and one down.
     Up,
+    Lower,
     /// From fall to fall, as `Up` is from rise to rise.
     Fall,
     /// Kept beside the next.
@@ -74,6 +75,10 @@ pub enum Mark {
     Keyboard,
     /// It has been read.
     Eye,
+    /// Its row goes.
+    Hide,
+    /// How tall what it goes from and to is drawn.
+    Scale,
     /// Another recording joined on to this one.
     Join,
     /// A channel worked out from others.
@@ -337,6 +342,42 @@ const EYE: &[&[[f32; 2]]] = &[
     ],
 ];
 
+/// An eye struck through.
+const HIDE: &[&[[f32; 2]]] = &[
+    &[
+        [2.0, 8.0],
+        [3.4, 6.15],
+        [4.85, 4.85],
+        [6.4, 4.05],
+        [8.0, 3.8],
+        [9.6, 4.05],
+        [11.15, 4.85],
+        [12.6, 6.15],
+        [14.0, 8.0],
+    ],
+    &[
+        [2.0, 8.0],
+        [3.4, 9.85],
+        [4.85, 11.15],
+        [6.4, 11.95],
+        [8.0, 12.2],
+        [9.6, 11.95],
+        [11.15, 11.15],
+        [12.6, 9.85],
+        [14.0, 8.0],
+    ],
+    &[[3.0, 13.4], [13.0, 2.6]],
+];
+
+/// Up and down between two lines.
+const SCALE: &[&[[f32; 2]]] = &[
+    &[[3.0, 2.2], [13.0, 2.2]],
+    &[[3.0, 13.8], [13.0, 13.8]],
+    &[[8.0, 4.4], [8.0, 11.6]],
+    &[[5.8, 6.4], [8.0, 4.2], [10.2, 6.4]],
+    &[[5.8, 9.6], [8.0, 11.8], [10.2, 9.6]],
+];
+
 const SETUP: &[&[[f32; 2]]] = &[
     &[[2.0, 4.5], [8.0, 4.5]],
     &[[11.0, 4.5], [14.0, 4.5]],
@@ -509,7 +550,12 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
             &[[8.0, 13.5], [8.0, 3.0]],
             &[[4.0, 7.0], [8.0, 3.0], [12.0, 7.0]],
         ],
+        Mark::Lower => &[
+            &[[8.0, 2.5], [8.0, 13.0]],
+            &[[4.0, 9.0], [8.0, 13.0], [12.0, 9.0]],
+        ],
         Mark::Pin => PIN,
+        Mark::Scale => SCALE,
         Mark::Expected => &[
             &[[4.8, 4.8], [11.2, 11.2]],
             &[[11.2, 4.8], [4.8, 11.2]],
@@ -537,6 +583,7 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
         Mark::Sliders => SLIDERS,
         Mark::Setup => SETUP,
         Mark::Eye => EYE,
+        Mark::Hide => HIDE,
         Mark::Keyboard => KEYBOARD,
         Mark::Join => JOIN,
         Mark::Worked => WORKED,

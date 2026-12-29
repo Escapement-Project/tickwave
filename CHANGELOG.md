@@ -503,6 +503,10 @@ name, over the plot, which you can still use. There's a small trace beside each 
 soon as you make it, so Save, Cancel and Reset are gone. Switch between the recording's settings and yours at
 the top, and give the decoder a name of its own.
 
+With many rows, keep a decoder at the top in the native viewer, and it stays in sight as you scroll the
+others. That's under its settings, with Move up and Move down. For Rust hosts, `Graph::kept` keeps rows and
+`Shown::place_of` says where one can go. What `Shown::rows` and `Shown::row_of` give is a `RowAt` now.
+
 When you change a decoder in the native viewer, its rows, the item on the card and the marks of its errors
 stay on screen until the new ones are there. They were gone for a moment. For Rust hosts, that's
 `DecodeOptions::keeps_drawn`.

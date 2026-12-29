@@ -67,13 +67,14 @@ pub use decode::{
     Settings, WINDOW_ITEMS_AT_MOST,
 };
 #[cfg(feature = "decode")]
-pub use decoders::{NewRow, OtherRows};
+pub use decoders::{OtherRows, RowAsk};
 pub use draw::DecodedPaint;
 pub use escapement_tickwave_view as view;
 pub use escapement_tickwave_view::roles::Driven;
 pub use graph::{
     Corner, CursorTool, CursorTools, Extras, Folded, FoldedAnchor, Goes, Graph, HeadRoom, Notes,
-    Overview, Rooms, RowsMoved, ShapeChange, Shown, Taking, TraceState, Wheel, typed_tick,
+    Overview, Place, Placing, Rooms, RowAt, RowsMoved, ShapeChange, Shown, Taking, TraceState,
+    Wheel, typed_tick,
 };
 #[cfg(feature = "decode")]
 pub use lays::{LaySaid, Lays};

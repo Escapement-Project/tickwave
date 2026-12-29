@@ -51,6 +51,9 @@ pub struct Left {
     /// The channels whose values fit what the window shows.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fitted: Vec<String>,
+    /// The channels whose rows stay in sight at the top.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<String>,
     /// The decoders opened, by their ids.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub opened: Vec<String>,
@@ -435,6 +438,7 @@ mod tests {
             lengths: [("A".to_owned(), Some(90.5)), ("B".to_owned(), None)].into(),
             scales: [("A".to_owned(), (0.1 + 0.2, 1.0 / 3.0 * 1e-12))].into(),
             fitted: vec!["B".into()],
+            kept: vec!["B".into()],
             opened: vec!["swd".into()],
             cursors: [None, Some(41)],
             decoders: Some(Changed {

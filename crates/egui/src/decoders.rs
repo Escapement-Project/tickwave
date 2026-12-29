@@ -16,7 +16,10 @@ use escapement_tickwave_present::decoding::{Change, Offer, Running, shown_as};
 use self::form::{Act, Form, Made};
 pub(crate) use self::list::Decoders;
 use self::list::{List, Taken};
-pub use self::list::{NewRow, OtherRows};
+pub use self::list::{OtherRows, RowAsk};
+use escapement_tickwave_view::ChannelInfo;
+
+use crate::graph::{Place, Shown};
 use crate::palette::Palette;
 use crate::sheet::Sheet;
 use crate::viewer::Viewer;
@@ -74,6 +77,9 @@ pub(crate) struct Stack<'a> {
     /// (`Running::fits`, `not_bound`).
     pub running: &'a Running,
     pub recipe: &'a Recipe,
+    /// The graph as last drawn, and the recording's channels, where the host moves the graph's rows for
+    /// a form (`OtherRows::places`).
+    pub graph: Option<(&'a Shown, &'a [ChannelInfo])>,
 }
 
 impl Stack<'_> {
@@ -117,6 +123,20 @@ impl Stack<'_> {
     /// What the list offers (`Running::offers`).
     fn offers(&self) -> Vec<Offer> {
         (self.running).offers(self.registry, self.recipe, |c| self.name(c))
+    }
+
+    /// Where the rows of `a` stand among the graph's, by a wire of the decoder it is stacked on.
+    fn place_of(&self, a: &Configured<'_>) -> Option<&Place> {
+        let mut base = a;
+        while let Some(under) = base.reads {
+            base = self.analyses.get(under)?;
+        }
+        let (shown, channels) = self.graph?;
+        let wire = base.inputs.iter().find_map(|(_, i)| match i {
+            Input::Channel(c) => channels.iter().position(|of| of.name == *c),
+            Input::Analysis(_) => None,
+        });
+        shown.place_of(wire?)
     }
 
     fn analysis(&self, id: &str) -> Option<(usize, &Configured<'_>)> {
@@ -182,7 +202,7 @@ impl Open {
 /// What the reader asked for in the sheet this frame.
 #[derive(Default)]
 pub(crate) struct Asks {
-    pub row: Option<NewRow>,
+    pub row: Option<RowAsk>,
     pub change: Option<Change>,
 }
 
@@ -285,10 +305,7 @@ impl DecodersState {
         if let Some(by) = ctx.read_response(open.by.id) {
             open.by = by;
         }
-        let stack = match decoders {
-            Decoders::Some(stack) => Some(*stack),
-            _ => None,
-        };
+        let stack = decoders.stack();
         let escaped = ctx.input(|i| i.key_pressed(Key::Escape));
         // A form of an analysis that is gone has nothing left to say.
         let mut stays =
@@ -311,6 +328,10 @@ impl DecodersState {
             Act::Remove => {
                 let form = open.form.take();
                 asks.change = form.zip(stack).and_then(|(form, stack)| form.remove(stack));
+            }
+            Act::Place(placing) => {
+                asks.row = Some(RowAsk::Placed(placing));
+                ctx.request_repaint();
             }
             Act::Take(Taken::Tables(title, tables)) => {
                 open.form = Some(Form::adds(title, tables));
@@ -350,9 +371,7 @@ impl DecodersState {
 
     /// The change that a form whose sheet is shut makes still.
     fn make_left(&mut self, decoders: &Decoders<'_>) -> Option<Change> {
-        let Decoders::Some(stack) = decoders else {
-            return None;
-        };
+        let stack = decoders.stack()?;
         while let Some(form) = self.left.first_mut() {
             match form.make_left(stack) {
                 Made::Change(change) => return Some(change),
