@@ -318,8 +318,9 @@ export class Plot {
    * pale, as a capture's that aren't taken are. */
   given: ReadonlySet<number> = new Set();
   pale: ReadonlySet<number> = new Set();
-  /** The height of a group's head band. */
+  /** The height of a group's head band, and whether the page fills it in. */
   headHeight = HEAD_PX;
+  headsGiven = false;
   /** Each channel's group, by channel index: a row whose group differs from the row above's gets a
    * head band with the group's name. Empty: no heads. */
   groups: ReadonlyMap<number, string> = new Map();
@@ -933,11 +934,8 @@ export class Plot {
     };
     // The layout ends a pixel under its last row.
     const room = height === null ? null : Math.min(height, tallest) - rowsTop - 1;
-    const lines = placed(list, rowsTop, room, tallest, sized, (of) => (list.heads.has(of) ? this.headHeight : 0));
-    const heads = lines.flatMap((line, i): Head[] => {
-      const head = lines[i - 1]?.of === line.of ? undefined : list.heads.get(line.of);
-      return head ? [{ ...head, top: line.top - this.headHeight, height: this.headHeight }] : [];
-    });
+    const { lines, heads: tops } = placed(list, rowsTop, room, tallest, sized, this.headHeight);
+    const heads = Array.from(tops, ([of, top]): Head => ({ ...list.heads.get(of)!, top, height: this.headHeight }));
     const rows = lines.flatMap((line) => {
       const plan = "channel" in line.row ? plans.get(line.row.channel) : undefined;
       return plan ? [{ ...this.#rowOf(plan, line.top + list.band, line.height - list.band), line }] : [];
@@ -948,11 +946,11 @@ export class Plot {
       const places = tracks.get(row.analysis) ?? [];
       tracks.set(row.analysis, [...places, { ...place, top: top + list.band, height: height - list.band }]);
     }
-    const last = lines[lines.length - 1];
+    const foot = [...lines, ...heads].reduce((y, l) => Math.max(y, l.top + l.height), rowsTop);
     this.#slides(lines);
     return {
       width,
-      height: Math.ceil(last ? last.top + last.height : rowsTop) + 1,
+      height: Math.ceil(foot) + 1,
       plotLeft: Math.min(list.column, width - RIGHT_PAD - 1),
       plotRight: width - RIGHT_PAD,
       laneTop,
@@ -1503,7 +1501,7 @@ export class Plot {
     const font = this.#font(this.config.labelPx, 600);
     ctx.font = font;
     ctx.textAlign = "left";
-    for (const h of l.heads) {
+    for (const h of this.headsGiven ? [] : l.heads) {
       const base = h.top + h.height / 2 + 4;
       ctx.fillStyle = p.ink;
       ctx.fillText(h.group, 6 + this.grip, base, l.plotRight - 6 - this.grip);

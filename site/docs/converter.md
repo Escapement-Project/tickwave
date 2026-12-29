@@ -276,14 +276,27 @@ Each row says how many edges the channel has, so you can see which ones never mo
 the rows takes all of them, or none.
 
 The rest is under the ▾ beside the recording's name: the title, and under Encoding how hard the file
-is packed and facts of your own. For [a sensor, a power or a
-difference](#a-current-a-power-or-a-difference), choose Add a channel worked out from these… there.
-If an export doesn't say its sample rate, a line under the rows tells you, and Give it… leads to the
-field for it. You can leave that empty to have it worked out.
+is packed and facts of your own. If an export doesn't say its sample rate, a line under the rows tells
+you, and Give it… leads to the field for it. You can leave that empty to have it worked out.
 
 Type what the file should be called in the corner, and press Save. It's written with the same code
 as the command has in it, and opens in place of the capture. Shape again, under the recording's
 name, takes you back to the capture with your settings as they were.
+
+### Working out a current in the view
+
+For [a sensor, a power or a difference](#a-current-a-power-or-a-difference), press + Row, under the
+last row's name, and choose A channel worked out from others….
+
+1. Press what you want: Current, Power or Difference.
+2. Choose the channel or the two it's worked out from.
+3. For a current, give the shunt's resistance and the amplifier's gain, as they stand in the drawing.
+   If you know what the sensor's output stands for instead, press By what its output stands for.
+4. Look at the trace under them. It's the result over the whole capture, with its smallest and its
+   largest value, so a wrong gain shows before you go on.
+5. Give it a name, and press Add the row.
+
+It takes a row like any other. To change it, press Remove at its name and work it out again.
 
 ### Moving and trimming in the view
 
@@ -323,9 +336,13 @@ items their names once you've saved.
 
 Press the capture's name and choose Add a recording to this one…, or drop the file on the view. A
 folder has an entry of its own, Add a Logic 2 export to this one…. Both are then on the same time
-axis, each under a line of its own. Drag the grip there to line it up with the first, or type a time
-in Aligned by. Remove, in the same line, takes it out again. Save then [merges](#merging-recordings)
-them. If you want a decoder on the result, save first, because the page decodes one file at a time.
+axis, each under a line with its name. + Row has both entries too.
+
+Drag that line sideways to line the capture up with the first. It moves all of its channels, and
+catches on edges as a single one does. You can also type the time in the line, such as +184.9123 ms.
+The chevron before the name folds the capture's rows away, and the × after it takes the capture out
+again. Save then [merges](#merging-recordings) them. If you want a decoder on the result, save first,
+because the page decodes one file at a time.
 
 ### Large captures
 
@@ -586,8 +603,9 @@ to try the commands on it, it's `testdata/look/relay.tickwave` in tickwave's rep
   its clock. Nothing does here.
 - **Unlike the rest** has the pulses and bursts that don't fit in with the others, and the channels
   whose edges are beside them.
-- **Reads as** has each protocol that a decoder read without an error, and the command that lists
-  what it says. It tries a few stretches of a busy channel, so the rest of it can still hold errors.
+- **Reads as** has each protocol that a decoder read, how many errors were in it, and the command that
+  lists what it says. It tries a few stretches of a busy channel, so there can be more errors in the
+  rest.
 - **What wasn't looked at** has what it left out, such as the times for which nothing was recorded.
 
 What it can't tell, it leaves out. If nothing stands out, there can still be a fault.
@@ -689,6 +707,7 @@ known again. No time is given across that.
 | Option | What it does |
 |---|---|
 | `LOG:fall`, `LOG:rise` | only those edges of the channel. `after` still counts from the edge before, whichever way that went |
+| `TXD` for `capture.TXD` | the last part of a name is enough, unless two channels share it. `look`, `measure`, `decode` and `render` take it too |
 | `--level-of FAN` | adds what another channel's level was just before each edge, such as a data line at each edge of its clock. For an analog channel it's the value, such as the supply's as a motor starts |
 | `--limit all` | lists every row. Without it you get the first 40, and how many there are |
 | `--json` | writes [one object a line](../../ANSWERS.md#what-edges-writes) for a script, every row of them. The last holds `closing`, and an answer without it was cut off. Where samples were lost, there are rows that aren't edges |
@@ -782,6 +801,26 @@ own then, and open the recording again. After that, an agent's notes don't get i
 
 `change` and `remove` leave a note that you wrote alone, unless they're given `--hand-written`. A
 note that wouldn't check, such as one past the end of the recording, isn't written.
+
+## Teaching an agent to use tickwave
+
+An agent finds its own way in the commands from their `--help`. Where that isn't enough, tickwave has
+[skills](https://agentskills.io) for it, short instructions that an agent reads once a task calls for
+them:
+
+| Skill | What it's for |
+|---|---|
+| `tickwave-embed` | putting a recording on a web page |
+| `tickwave-logic-mso` | getting a recording from a Saleae analyser: in a script, or from a `.sal` file or an export |
+
+```sh
+tickwave skill --install
+```
+
+That puts them in your home folder, in `.agents/skills`, for every project. If you have a `.claude`
+folder there, they go into it too, for Claude Code. To have them in one project only, name its folder,
+as in `--install=.`. When you update tickwave, install them again. `tickwave skill tickwave-embed`
+prints one, if you want to read it first.
 
 ## Describing a recording
 
@@ -915,8 +954,8 @@ tickwave decode identify-swd.tickwave --recipe swd.toml
 ```
 
 A sidecar has the same tables, so you can copy them from one to the other. Without `-d` or
-`--recipe`, `decode` runs those in the recording's own sidecar, if that's bundled in it, or in the
-one you name with `--sidecar`.
+`--recipe`, `decode` runs those in the sidecar beside the recording, or else in the one inside it, or
+in the one you name with `--sidecar`.
 
 The settings are the ones `tickwave decoders` lists. A choice goes in quotes, and so does a time,
 with its unit:
@@ -944,9 +983,9 @@ tickwave decode capture.tickwave --record
 capture.tickwave: decode record of 2 analyses, 0 checkpoints, 230 bytes, in 0.0 s
 ```
 
-It runs the decoders the recording has in it, and changes the file itself, or writes a copy if you
-give it `-o`. If you saved the recording from the Open page with your decoders added, it has them.
-If they're in a sidecar beside it, name that with `--sidecar`.
+It runs the decoders in the sidecar beside the recording, or else those the recording has in it, and
+changes the file itself, or writes a copy if you give it `-o`. If you saved the recording from the
+Open page with your decoders added, it has them.
 
 Do this last. Bundling, merging, repairing and re-cutting a recording all drop its record. If you
 change the decoders, or get a newer tickwave, the record may not fit any more, and a view then
@@ -993,9 +1032,9 @@ That doesn't count as a problem.
 
 ### Checking what a sidecar decodes
 
-The plain check doesn't run the decoders. If your sidecar has any, add `--decode`, which also finds
-a decoder that tickwave doesn't have, a setting it doesn't take, or a name you gave to a decoded
-item that isn't there.
+The plain check doesn't run the decoders, and says so if your sidecar has any. Add `--decode` then. It
+also finds a decoder that tickwave doesn't have, a setting it doesn't take, or a name you gave to a
+decoded item that isn't there.
 
 If your page cites a [decoded item](viewer.md#citing-a-decoded-item) directly, check that with
 `--cite`, once for each. The sidecar has to have the decoders in it. This one has the two from [the

@@ -1,8 +1,9 @@
 //! Which protocols the lines carry, as tickwave's own decoders read them.
 //!
 //! A reading is offered only where its decoder could have failed and didn't: over a stretch that holds
-//! enough, without an error, and with the line's edges nearly all part of what was read. The decoders
-//! of SPI and JTAG make something of any wires, so neither is tried.
+//! enough, with the line's edges nearly all part of what was read. In a long one some of it may be wrong:
+//! a line that has a fault is the one somebody looks at. The decoders of SPI and JTAG make something of
+//! any wires, so neither is tried.
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -103,6 +104,27 @@ impl Found {
     fn named(&self, field: FieldId, name: u16) -> bool {
         self.field(field) == Some(&Value::Name(name))
     }
+}
+
+/// Whether nearly all of `read` things are right, with so many errors among them. Of a few, all are.
+fn nearly_all(read: usize, errors: usize) -> bool {
+    10 * errors <= read
+}
+
+/// `n` as a count that isn't there where there are none.
+fn some(n: usize) -> Option<u64> {
+    (n > 0).then_some(n as u64)
+}
+
+/// How many errors are in what shows that a line reads so.
+fn errors(reading: &Reading) -> u64 {
+    reading.read[0].counts.errors.unwrap_or(0)
+}
+
+/// Takes the soundest of `readings` out of them, the first of those.
+fn soundest(readings: &mut Vec<Reading>) -> Option<Reading> {
+    let soundest = (0..readings.len()).min_by_key(|&k| errors(&readings[k]));
+    soundest.map(|k| readings.remove(k))
 }
 
 /// What a decoder's reading of a stretch says of the protocol.
@@ -444,29 +466,54 @@ impl Tries<'_> {
         let bit = unit.ticks * factor(self.teller.step(c));
         let timebase = self.rec.timebase();
         let rate = timebase.num() as f64 / timebase.den() as f64 / bit;
+        let mut readings = Vec::new();
         // A UART and CAN idle high, unless they are inverted.
         for idle in [true, false] {
-            let mut not_so = Vec::new();
-            for on in self.for_one(c, idle, bit)? {
-                let over = &on.over;
-                let edges = self.edges(c, over.start, over.end, 2 * EDGES)?;
-                let line = Line { edges };
-                let read = match self.can(c, idle, rate, &on, &line)? {
-                    None => self.uart(c, idle, rate, &on)?,
-                    read => read,
-                };
-                if let Some(mut reading) = read {
-                    reading.not_so = not_so;
-                    return Ok(Some(Read {
-                        reading,
-                        lines: vec![c],
-                        accounts_for: 1.0,
-                    }));
-                }
-                not_so.push([over.start, over.end]);
+            readings.extend(self.idling(c, idle, bit, rate)?);
+            if readings.last().is_some_and(|r| errors(r) == 0) {
+                break;
             }
         }
-        Ok(None)
+        Ok(soundest(&mut readings).map(|reading| Read {
+            reading,
+            lines: vec![c],
+            accounts_for: 1.0,
+        }))
+    }
+
+    /// `alone`, where the line idles at `idle`: the soundest reading of the stretches there are to try, up to
+    /// the first without an error.
+    fn idling(&self, c: usize, idle: bool, bit: f64, rate: f64) -> Result<Option<Reading>> {
+        let (mut readings, mut not_so) = (Vec::new(), Vec::new());
+        for on in self.for_one(c, idle, bit)? {
+            let over = &on.over;
+            let edges = self.edges(c, over.start, over.end, 2 * EDGES)?;
+            let line = Line { edges };
+            let read = match self.can(c, idle, rate, &on, &line)? {
+                None => self.uart(c, idle, rate, &on)?,
+                read => read,
+            };
+            let Some(read) = read else {
+                not_so.push([over.start, over.end]);
+                continue;
+            };
+            let sound = errors(&read) == 0;
+            readings.push(read);
+            if sound {
+                break;
+            }
+        }
+        let Some(mut reading) = soundest(&mut readings) else {
+            return Ok(None);
+        };
+        for other in readings {
+            match other.recipe == reading.recipe {
+                true => reading.read.extend(other.read),
+                false => not_so.extend(other.read.iter().map(|s| s.span)),
+            }
+        }
+        reading.not_so = not_so;
+        Ok(Some(reading))
     }
 
     /// The stretches to try `c` on by itself, each begun while it idles at `idle`: from the first time it
@@ -522,6 +569,7 @@ impl Tries<'_> {
         // In CAN FD the shortest bits may be the data's, and the rest slower.
         let slower = CAN.iter().filter(|b| **b < bitrate);
         let fd = slower.map(|b| format!("bitrate={b},data_bitrate={bitrate}"));
+        let mut readings = Vec::new();
         for rates in std::iter::once(format!("bitrate={bitrate}")).chain(fd) {
             let spec = format!("can:rx={name},{rates}{inverted}");
             let channels = [Port {
@@ -534,7 +582,7 @@ impl Tries<'_> {
             let (start, found) = on.read(found, &CAN_ERRORS);
             if let Some(counts) = can(&found, line) {
                 let span = [start, on.over.end];
-                return Ok(Some(Reading {
+                readings.push(Reading {
                     decoder: "can",
                     channels: channels.into(),
                     read: vec![Stretch { span, counts }],
@@ -542,10 +590,13 @@ impl Tries<'_> {
                     measured_rate: None,
                     recipe: spec,
                     or_recipes: Vec::new(),
-                }));
+                });
+                if counts.errors.is_none() {
+                    break;
+                }
             }
         }
-        Ok(None)
+        Ok(soundest(&mut readings))
     }
 
     fn uart(&self, c: usize, idle: bool, rate: f64, on: &Try) -> Result<Option<Reading>> {
@@ -553,6 +604,7 @@ impl Tries<'_> {
         let inverted = if idle { "" } else { ",inverted=on" };
         let measured = (rate * 100.0).round() / 100.0;
         let usual = nearest(&SERIAL, rate, 0.03).map(|u| u.to_string());
+        let mut readings = Vec::new();
         for baud in usual.into_iter().chain([measured.to_string()]) {
             let mut good = Vec::new();
             for frame in [
@@ -578,9 +630,14 @@ impl Tries<'_> {
                     good.push((spec, channels, Stretch { span, counts }));
                 }
             }
+            // Without a parity bit there is one thing less to be wrong, so where there are errors the
+            // fewest don't tell the settings, and those with a few more are as likely.
+            good.sort_by_key(|g| g.2.counts.errors);
+            let sound = good.first().is_some_and(|g| g.2.counts.errors.is_none());
+            good.retain(|g| !sound || g.2.counts.errors.is_none());
             let mut good = good.into_iter();
             if let Some((recipe, channels, read)) = good.next() {
-                return Ok(Some(Reading {
+                readings.push(Reading {
                     decoder: "uart",
                     channels: channels.into(),
                     read: vec![read],
@@ -588,10 +645,13 @@ impl Tries<'_> {
                     measured_rate: Some(figures(rate, 4)),
                     recipe,
                     or_recipes: good.map(|g| g.0).collect(),
-                }));
+                });
+                if sound {
+                    break;
+                }
             }
         }
-        Ok(None)
+        Ok(soundest(&mut readings))
     }
 }
 
@@ -600,46 +660,70 @@ fn of(found: &[Found], kind: KindId) -> Vec<&Found> {
     found.iter().filter(|f| f.is(kind)).collect()
 }
 
-/// Whether any of `found` is of one of `kinds`.
-fn any(found: &[Found], kinds: &[KindId]) -> bool {
-    found.iter().any(|f| kinds.contains(&f.item.id.kind))
+/// How many of `found` are of one of `kinds`.
+fn how_many(found: &[Found], kinds: &[KindId]) -> usize {
+    (found.iter().filter(|f| kinds.contains(&f.item.id.kind))).count()
 }
 
 const CAN_ERRORS: [KindId; 2] = [can::FAULT, can::ERROR_FLAG];
 const UART_ERRORS: [KindId; 4] = [uart::FRAMING, uart::PARITY_WRONG, uart::BREAK, uart::GLITCH];
 
-/// CAN's frames, three or more, where nothing is wrong with any, the CRC included. By chance one in 32,768
-/// has the CRC it should.
+/// CAN's frames, of which three prove it where nothing is wrong with any, the CRC included. By chance one
+/// in 32,768 has the CRC it should.
 fn can(found: &[Found], line: &Line) -> Option<Counts> {
     let frames = of(found, can::FRAME);
-    let is = frames.len() >= 3 && !any(found, &CAN_ERRORS) && line.mostly_in(&frames, NEARLY_ALL);
+    let errors = how_many(found, &CAN_ERRORS);
+    let is = frames.len() >= 3
+        && nearly_all(frames.len(), errors)
+        && line.mostly_in(&frames, NEARLY_ALL);
     is.then(|| Counts {
         frames: Some(frames.len() as u64),
+        errors: some(errors),
         ..Counts::default()
     })
 }
 
-/// A UART's bytes, `fewest` or more, where nothing is wrong with any. An edge outside them would be an
-/// error. A line that is no UART has a stop bit where one is due half the time, so it passes sixteen
+/// A UART's bytes, of which `fewest` prove it where nothing is wrong with any. An edge outside them would be
+/// an error. A line that is no UART has a stop bit where one is due half the time, so it passes sixteen
 /// bytes once in 65,536 times. That holds for bytes that differ: the same few over and over prove no more
 /// than one does.
+///
+/// Among many bytes some may be wrong. On a line that is no UART a stop bit is low as often as a bit of the
+/// data is, which is seldom where the line is mostly high, so the errors have to be far fewer than that.
 fn uart(found: &[Found], fewest: usize) -> Option<Counts> {
     let bytes = of(found, uart::BYTE);
     let differ: HashSet<_> = bytes.iter().filter_map(|b| b.field(uart::DATA)).collect();
-    let is = bytes.len() >= fewest && differ.len() >= 8 && !any(found, &UART_ERRORS);
+    let errors = how_many(found, &UART_ERRORS);
+    let by_chance = bytes.len() as f64 * low_share(&bytes);
+    let few = errors == 0 || by_chance >= 32.0 && 4.0 * errors as f64 <= by_chance;
+    let is = bytes.len() >= fewest && few && differ.len() >= 8;
     is.then(|| Counts {
         bytes: Some(bytes.len() as u64),
+        errors: some(errors),
         ..Counts::default()
     })
 }
 
-/// SWD, where four transfers or more are answered OK, not all the same, and no acknowledge and no parity is
-/// wrong: what isn't a transfer passes for one that's answered once in 256 times. Those nobody answers
+/// The share of the data bits of `bytes`, a UART's, that are low.
+fn low_share(bytes: &[&Found]) -> f64 {
+    let words = bytes.iter().filter_map(|b| match b.field(uart::DATA) {
+        Some(Value::Word { value, bits }) => Some((value.count_ones(), u32::from(*bits))),
+        _ => None,
+    });
+    let (high, all) = words.fold((0, 0), |(high, all), (ones, bits)| {
+        (high + ones, all + bits)
+    });
+    1.0 - f64::from(high) / f64::from(all.max(1))
+}
+
+/// SWD, which four transfers prove that are answered OK, not all the same, where no acknowledge and no parity
+/// is wrong: what isn't a transfer passes for one that's answered once in 256 times. Those nobody answers
 /// prove nothing. The data line also changes in a reset, and where the host lets go of it.
 fn swd(found: &[Found], _: &Line, changes: &Line) -> Says {
     let transfers = of(found, swd::TRANSFER);
     let is_in = changes.mostly_in(&transfers, 0.66);
-    if transfers.is_empty() || !is_in || any(found, &[swd::BAD_ACK, swd::PARITY_WRONG]) {
+    let errors = how_many(found, &[swd::BAD_ACK, swd::PARITY_WRONG]);
+    if transfers.is_empty() || !is_in || !nearly_all(transfers.len(), errors) {
         return Says::Not;
     }
     let answered = |f: &&&Found| f.whole() && f.named(swd::ACK, 0);
@@ -649,13 +733,13 @@ fn swd(found: &[Found], _: &Line, changes: &Line) -> Says {
         fields.into_iter().flatten().collect()
     };
     let differ = ok.windows(2).any(|w| values(w[0]) != values(w[1]));
-    let count = |kind| of(found, kind).len() as u64;
-    let some = |n: u64| (n > 0).then_some(n);
+    let count = |kind| of(found, kind).len();
     let counts = Counts {
         transfers: Some(transfers.len() as u64),
-        unanswered: Some(count(swd::NO_ACK)),
+        unanswered: Some(count(swd::NO_ACK) as u64),
         waits: some(count(swd::WAIT)),
         faults: some(count(swd::FAULT)),
+        errors: some(errors),
         ..Counts::default()
     };
     match ok.len() >= 4 && differ {
@@ -670,16 +754,18 @@ fn swd(found: &[Found], _: &Line, changes: &Line) -> Says {
 /// I2C, where every transfer holds an address and whole bytes, and the clock has nine pulses for each byte
 /// and nearly no others. One that the recording's end cut off may have no address yet. A line that selects
 /// a chip makes a START and a STOP too, but with no clock pulse of the STOP's own, so the last byte is cut
-/// short.
+/// short. That or a transfer without an address is an error where most of the others are whole.
 fn i2c(found: &[Found], clocks: &Line, changes: &Line) -> Says {
     let transfers = of(found, i2c::TRANSFER);
     let addresses = of(found, i2c::ADDRESS);
     let bytes = of(found, i2c::BYTE);
-    let mut shifted = addresses.iter().chain(&bytes);
+    let shifted = addresses.iter().chain(&bytes);
     let due = 18.0 * shifted.clone().filter(|f| f.item.cut.is_none()).count() as f64;
     let at_end = |t: &&&Found| t.item.cut == Some(CutBy::RecordingEnd);
-    let is = addresses.len() + transfers.iter().filter(at_end).count() >= transfers.len()
-        && shifted.all(|f| f.whole())
+    let begun = addresses.len() + transfers.iter().filter(at_end).count();
+    let cut = shifted.clone().filter(|f| !f.whole()).count();
+    let errors = transfers.len().saturating_sub(begun) + cut;
+    let is = nearly_all(transfers.len(), errors)
         && (due * 0.95..=due * 1.2).contains(&(clocks.edges.len() as f64))
         && changes.mostly_in(&transfers, NEARLY_ALL);
     if !is {
@@ -692,6 +778,7 @@ fn i2c(found: &[Found], clocks: &Line, changes: &Line) -> Says {
         bytes: Some(bytes.len() as u64),
         unanswered: Some(of(found, i2c::NO_ANSWER).len() as u64),
         joined: Some(transfers.iter().filter(joined).count() as u64),
+        errors: some(errors),
         ..Counts::default()
     };
     Says::Is(within / changes.edges.len().max(1) as f64, counts)

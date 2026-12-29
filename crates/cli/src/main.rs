@@ -33,6 +33,7 @@ mod recut;
 mod render;
 mod repair;
 mod sidecar;
+mod skill;
 mod trim;
 mod verify;
 mod viewing;
@@ -96,6 +97,7 @@ Examples:
   tickwave recut live.tickwave -o compact.tickwave
   tickwave open capture.tickwave
   tickwave viewing
+  tickwave skill --install
 
 `tickwave <COMMAND> --help` says all a command does, and its options.";
 
@@ -109,11 +111,11 @@ Examples:
 struct Cli {
     #[command(subcommand)]
     command: Command,
-    /// The most to decode from a block of any kind, in MiB. One that needs more is refused.
+    /// The most MiB to decode from a block.
     #[arg(long, global = true, default_value_t = 64, value_name = "MIB")]
     max_decoded_mib: u16,
-    /// Say more on standard error: the time and level of each line, and of a recording made, its
-    /// blocks, its content id and how long it took.
+    /// Say more on standard error: each line's time, and the blocks and content id of a recording
+    /// made.
     #[arg(short, long, global = true)]
     verbose: bool,
 }
@@ -375,6 +377,13 @@ enum Command {
     /// recording open in it; and 4 that this program may not look, as in a sandbox, which doesn't
     /// say that none is open. Any other problem exits with status 1.
     Viewing(ViewingArgs),
+    /// Print the skills for coding agents, or install them.
+    ///
+    /// A skill is a text that tells an agent how to go about something with tickwave: which command
+    /// answers what, in which order, and what not to conclude. Alone, it lists them with what each is
+    /// for. They're those of this version, and nothing is fetched. After an update, install them again:
+    /// that replaces the ones it wrote before.
+    Skill(SkillArgs),
 }
 
 #[derive(Args)]
@@ -382,7 +391,7 @@ struct LookArgs {
     /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder of a
     /// Saleae export. A capture is converted in memory, and nothing is written.
     recording: PathBuf,
-    /// Only these channels, each by its whole name, with all their bursts and all the lengths of
+    /// Only these channels, each by its name, with all their bursts and all the lengths of
     /// their pulses in place of the first few.
     #[arg(value_name = "CHANNEL")]
     channels: Vec<String>,
@@ -404,7 +413,8 @@ struct EdgesArgs {
     /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder of a
     /// Saleae export. A capture is converted in memory, and nothing is written.
     recording: PathBuf,
-    /// The channels, each by its whole name. With :rise or :fall after it, only its edges that way,
+    /// The channels, each by its name, or by what follows the last . or / in it where no other
+    /// channel has the same there. With :rise or :fall after it, only its edges that way,
     /// each still timed from the edge before it, which goes the other way.
     #[arg(required = true, value_name = "CHANNEL[:rise|:fall]")]
     channels: Vec<String>,
@@ -430,7 +440,8 @@ struct MeasureArgs {
     /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder of a
     /// Saleae export. A capture is converted in memory, and nothing is written.
     recording: PathBuf,
-    /// The channel, by its whole name. With :rise, :fall or :edge after it, those of its edges.
+    /// The channel, by its name, or by what follows the last . or / in it where no other channel has
+    /// the same there. With :rise, :fall or :edge after it, those of its edges.
     /// Without, its rises, or all its edges with --after.
     #[arg(value_name = "CHANNEL[:rise|:fall|:edge]")]
     channel: String,
@@ -462,6 +473,18 @@ struct MeasureArgs {
     /// <https://escapement-project.github.io/tickwave/docs/answers.html>
     #[arg(long)]
     json: bool,
+}
+
+#[derive(Args)]
+struct SkillArgs {
+    /// The one to print, or to install alone.
+    #[arg(value_parser = skill::names())]
+    name: Option<String>,
+    /// Write them where agents look for skills: `.agents/skills` in your home folder, for every
+    /// project, or in FOLDER, for the project there. If there's a `.claude` folder too, they also go
+    /// into its `skills`, where Claude Code looks.
+    #[arg(long, value_name = "FOLDER", num_args = 0..=1, require_equals = true)]
+    install: Option<Option<PathBuf>>,
 }
 
 #[derive(Args)]
@@ -572,8 +595,8 @@ struct DecodeArgs {
     )]
     decoders: Vec<String>,
     /// A recipe: a TOML file of `[[decode]]` tables, each naming a decoder and the channels or
-    /// the analysis it reads. Without it, -d or --sidecar, the tables of the sidecar bundled in
-    /// the recording.
+    /// the analysis it reads. Without it, -d or --sidecar, the tables of the sidecar beside the
+    /// recording, `<name>.annotations.toml`, or else of the one it bundles.
     #[arg(long, conflicts_with = "sidecar")]
     recipe: Option<PathBuf>,
     /// A sidecar's hand-written TOML file, whose `[[decode]]` tables to run. Its includes are
@@ -683,10 +706,10 @@ struct RenderArgs {
     /// name is set at 9.75 pt and an axis label at 8.25 pt, whatever the width.
     #[arg(long, value_name = "PX|MMmm", default_value = "960", value_parser = render::parse_width)]
     width: render::Width,
-    /// Draw every row of a decoder and its bits, by its ID, such as i2c, or of all of them with
-    /// `all`. Give it once for each. Without it a decoder has one row, the one that stands for it
-    /// in a viewer until it's opened there. Where --annotation gives a decoded item, that item's
-    /// own row and bits are drawn whatever this says.
+    /// Draw every row of a decoder that has something in the window, and its bits, by its ID, such
+    /// as i2c, or of all of them with `all`. Give it once for each. Without it a decoder has one
+    /// row, the one that stands for it in a viewer until it's opened there. Where --annotation gives
+    /// a decoded item, that item's own row and bits are drawn whatever this says.
     #[arg(long, value_name = "ID|all")]
     unfold: Vec<String>,
     /// Mark a time in the window, such as 377.2ms, or where the note @ID starts: a line down the
@@ -962,7 +985,8 @@ struct NoteArgs {
     /// More than the label has room for.
     #[arg(long, value_name = "TEXT")]
     text: Option<String>,
-    /// A figure of it by name, a decimal and its unit, such as low="6 ns". Give it once for each.
+    /// A figure of it by name, a decimal and its unit, such as start_bit="3.03 us". A name has
+    /// lower-case letters, digits and _. Give it once for each.
     #[arg(long, value_name = "NAME=FIGURE", value_parser = notes::value)]
     value: Vec<(String, String)>,
 }
@@ -1528,6 +1552,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
         ),
         Command::Open(args) => open::run(args),
         Command::Viewing(args) => viewing::run(&args),
+        Command::Skill(args) => skill::run(&args),
     }
 }
 

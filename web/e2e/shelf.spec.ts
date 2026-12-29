@@ -5,7 +5,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
-import { holdable, hold, letGo, waiting } from "./held-decode.ts";
+import { answered, holdable, hold, letGo, letGoOne, waiting } from "./held-decode.ts";
 import { rowNames, unfold } from "./rows.ts";
 import { count, details, entry, find, inHead, list, openList, place, pressAsItGrows, risen, rows, says, shelf, traces } from "./shelf.ts";
 
@@ -241,10 +241,10 @@ test("over a recording with nothing to decode the foot has the find and the time
   expect(at!.y).toBeGreaterThanOrEqual(last!.y + last!.height - 1);
   expect(Math.abs(at!.x - last!.x)).toBeLessThan(40);
   await add.click();
-  const d = view.locator("dialog.decoder-dialog");
+  const d = view.locator(".decoder-dialog");
   await d.locator("input.find").fill("swd");
   await d.locator("[role=option]").filter({ has: page.locator(".label", { hasText: /^SWD$/ }) }).click();
-  await d.getByRole("button", { name: "Save", exact: true }).click();
+  await d.getByRole("button", { name: "Put it on", exact: true }).click();
   await expect(d).toBeHidden();
   await expect.poll(() => view.evaluate((v) => (v as unknown as Viewer).decoders.map((d) => d.decoder))).toEqual(["swd"]);
   await expect.poll(() => entries(view), { timeout: 20_000 }).toEqual(["find", "0 errors", "175 SWD", "time between two wires"]);
@@ -256,10 +256,10 @@ test("+ Row brings back a hidden channel, named before the decoders", async ({ p
   const view = await open(page, `src=${PLAIN}&annotations=fixtures/stored.annotations.toml`);
   expect(await rowNames(view)).toEqual(["SWDIO"]);
   await view.locator('[part~="add-row"]').click();
-  const options = view.locator("dialog.decoder-dialog [role=option]");
+  const options = view.locator(".decoder-dialog [role=option]");
   await expect(options.first()).toContainText("SWCLK");
   await options.first().click();
-  await expect(view.locator("dialog.decoder-dialog")).toBeHidden();
+  await expect(view.locator(".decoder-dialog")).toBeHidden();
   await expect.poll(() => rowNames(view)).toEqual(["SWDIO", "SWCLK"]);
 });
 
@@ -683,6 +683,70 @@ test("N and P go on from what is selected over the end of the rows there are, wh
   await expect.poll(stands).toBe("2,068 of 32,003");
 });
 
+/** What the list's head says of the row selected, as "2 of 32,003". */
+const stands = (view: Locator) => place(view).evaluate((e) => (e as HTMLElement).innerText.replace(/\s+/g, " ").trim());
+
+test("N pressed while the list looks for the row of the item before goes on from the row N came to", async ({ page }) => {
+  await holdable(page);
+  const view = await open(page, `src=${RECORD}&${READ}`);
+  await openList(view, "wire");
+  await rows(view).nth(1).click();
+  await expect.poll(() => stands(view)).toMatch(/^2 of /);
+  await answered(page);
+  const [select, find] = ["select of an item", "list of an item"];
+  await hold(page, select, find);
+  await page.keyboard.press("n");
+  await expect.poll(() => waiting(page, select)).toBe(1);
+  await letGoOne(page, select);
+  await expect.poll(() => waiting(page, find)).toBe(1);
+  // Whatever it asks until the fourth is selected finds the third, and the answers come once N is at
+  // the fourth.
+  await page.keyboard.press("n");
+  await expect.poll(() => stands(view)).toMatch(/^4 of /);
+  while ((await waiting(page, find)) > 0) await letGoOne(page, find);
+  expect(await stands(view)).toMatch(/^4 of /);
+  await page.keyboard.press("n");
+  await letGo(page);
+  await answered(page);
+  expect(await stands(view)).toMatch(/^5 of /);
+});
+
+test("a note's row pressed again, then let go of, is selected no more", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&${READ}`);
+  await openList(view, "notes");
+  const at = Number(await rows(view).nth(3).getAttribute("aria-posinset"));
+  for (let i = 0; i < 2; i++) {
+    await row(view, at).click();
+    await expect(row(view, at)).toHaveAttribute("aria-selected", "true");
+    await expect(details(view)).toBeVisible();
+  }
+  await details(view).getByRole("button", { name: "Shut", exact: true }).click();
+  await expect(details(view)).toBeHidden();
+  await expect(picked(view)).toHaveCount(0);
+});
+
+test("N pressed as the list reads its rows afresh, as further ones come into sight, isn't lost", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await holdable(page);
+  const view = await open(page, `src=${LONGER}`);
+  await openList(view, "wire");
+  await expect(rows(view).first()).toBeVisible({ timeout: 20_000 });
+  await scroll(view).evaluate((s) => (s.scrollTop = 1900 * 27));
+  await row(view, 1905).click();
+  await expect.poll(() => stands(view)).toBe("1,905 of 32,003");
+  await answered(page);
+  // N gets as far as there are words for the rows, and waits for the next one's.
+  await hold(page, "list", "spans");
+  for (let i = 0; i < 150; i++) await page.keyboard.press("n");
+  await expect.poll(() => waiting(page, "list")).toBeGreaterThan(0);
+  expect(await stands(view)).not.toBe("2,055 of 32,003");
+  // The rows around another place: the listing N asked of is over once the worker has begun that.
+  await scroll(view).evaluate((s) => (s.scrollTop = 3500 * 27));
+  await expect.poll(() => waiting(page, "spans")).toBe(1);
+  await letGo(page);
+  await expect.poll(() => stands(view)).toBe("2,055 of 32,003");
+});
+
 test("a window of a long list has its rows alone, and all of them come back at the same time", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const view = await open(page, `src=${LONGER}&window=100000000%20102000000`);
@@ -863,7 +927,7 @@ test("a list answered while its view is hidden shows its rows once it shows agai
 for (const [what, start] of [
   ["the list of decoders opened and put away", async (page: Page, view: Locator) => {
     await view.locator('[part~="add-row"]').click();
-    await expect(view.locator("dialog.decoder-dialog input.find")).toBeFocused();
+    await expect(view.locator(".decoder-dialog input.find")).toBeFocused();
     await page.keyboard.press("Escape");
   }],
   ["a recipe refused", async (_: Page, view: Locator) => {
@@ -997,6 +1061,99 @@ for (const when of ["its recording is read", "its sidecar is read", "its decode 
     await settled(view);
     await expect.poll(() => shown(view), { timeout: 20_000 }).toEqual(want);
   });
+
+test("a find's count that says all of them says so while it looks again for a note whose words came", async ({ page }) => {
+  // The worker's word that it found the note's item waits until the find has them all. Of the find
+  // that begins again then, the first page comes as one of a long recording does: with some of them.
+  await page.addInitScript(() => {
+    const aside: (() => void)[] = [];
+    let [found, some] = [false, false];
+    const go = () => aside.splice(0).forEach((f) => f());
+    Object.assign(window, { found: () => ((found = true), go()) });
+    const passed = new WeakSet<Event>();
+    window.Worker = class extends Worker {
+      constructor(...a: ConstructorParameters<typeof Worker>) {
+        super(...a);
+        this.addEventListener("message", (e: MessageEvent<{ push?: string; finding?: { over: boolean } | null; value?: { groups?: { count: number }[] } | null }>) => {
+          if (passed.has(e)) return;
+          const again = (data: unknown) => {
+            const m = new MessageEvent("message", { data });
+            passed.add(m);
+            this.dispatchEvent(m);
+          };
+          const page = found && !some && e.data.value?.groups ? e.data.value : null;
+          if (page) {
+            some = true;
+            e.stopImmediatePropagation();
+            again({ ...e.data, value: { ...page, over: false, groups: [{ ...page.groups![0], count: 12 }] } });
+            setTimeout(go, 500);
+          } else if (e.data.push === "aliases" ? !found : found && !some && e.data.finding?.over) {
+            e.stopImmediatePropagation();
+            aside.push(() => again(e.data));
+          }
+        });
+      }
+    };
+  });
+  const view = await open(page, `src=${PLAIN}&annotations=fixtures/persistence.annotations.toml&${READ}`);
+  await find(view, "read dp");
+  await expect(count(view)).toHaveText(/^all [\d,]+$/, { timeout: 20_000 });
+  await settled(view);
+  const said = await view.evaluateHandle((v) => {
+    const said: string[] = [];
+    const count = v.shadowRoot!.querySelector(".list .count")!;
+    new MutationObserver(() => said.push(count.textContent!)).observe(count, { childList: true, characterData: true, subtree: true });
+    return said;
+  });
+  const all = Number((await count(view).textContent())!.replace(/\D/g, ""));
+  await page.evaluate(() => (window as unknown as { found(): void }).found());
+  await expect(count(view)).toHaveText(`all ${all + 1}`);
+  expect(await said.jsonValue()).toEqual([`all ${all + 1}`]);
+});
+
+test("a find typed while the recording is still decoded says no count of all before it has looked through it", async ({ page }) => {
+  // What the worker says of its progress after it has answered the find comes late.
+  await page.addInitScript(() => {
+    let [find, answered] = [-1, false];
+    const passed = new WeakSet<Event>();
+    window.Worker = class extends Worker {
+      constructor(...a: ConstructorParameters<typeof Worker>) {
+        super(...a);
+        this.addEventListener("message", (e: MessageEvent<{ id?: number; push?: string }>) => {
+          if (passed.has(e)) return;
+          if (e.data.id === find) answered = true;
+          if (!answered || e.data.push !== "progress") return;
+          e.stopImmediatePropagation();
+          const again = new MessageEvent("message", { data: e.data });
+          passed.add(again);
+          setTimeout(() => this.dispatchEvent(again), 500);
+        });
+      }
+      override postMessage(m: { id: number; typed?: string; notes?: number[] }, ...rest: unknown[]): void {
+        if (m.typed && m.notes) find = m.id;
+        (super.postMessage as (...a: unknown[]) => void)(m, ...rest);
+      }
+    };
+  });
+  const view = await open(page, "src=fixtures/swd-long.tickwave&window=0%2010000000");
+  await openList(view, "find");
+  const said = await view.evaluateHandle((v) => {
+    const said: string[] = [];
+    const count = v.shadowRoot!.querySelector(".list .count")!;
+    new MutationObserver(() => said.push(count.textContent!)).observe(count, { childList: true, characterData: true, subtree: true });
+    return said;
+  });
+  await view.evaluate(async (v, recipe) => {
+    const viewer = v as unknown as Viewer;
+    viewer.recipe = recipe;
+    while (viewer.decoders.length === 0) await new Promise((r) => setTimeout(r, 1));
+    const field = v.shadowRoot!.querySelector<HTMLInputElement>("input.find")!;
+    field.value = "read";
+    field.dispatchEvent(new Event("input"));
+  }, SWD);
+  await expect(count(view)).toHaveText("all 4,000", { timeout: 30_000 });
+  expect((await said.jsonValue()).filter((s) => s.startsWith("all"))).toEqual(["all 4,000"]);
+});
 
 for (const [key, text] of [["notes", ""], ["find", "read dp"]] as const)
   test(`the ${key} list, read before the decode has found the item a note stands for, has the item's words on it once it is found`, async ({ page }) => {

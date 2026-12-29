@@ -707,7 +707,7 @@ export class PairsList extends Lists {
       said: `${time}  ${words}${late ? `, over ${this.#limit!.says}` : ""}`,
       start,
       end,
-      pick: () => void this.#pairs.select(this.#now(p)),
+      pick: () => this.#pairs.select(this.#now(p)),
     };
   }
 

@@ -286,7 +286,7 @@ test("the tools between the flags give up their words, then all but their menu, 
   await expect(beside(view)).toBeHidden();
 });
 
-test("a right click between A and B has a menu of the stretch, which writes a page's markup for it", async ({ page, browserName }, info) => {
+test("a right click between A and B has a menu of the stretch and of the row, which writes a page's markup for it, and beside them of the row alone", async ({ page, browserName }, info) => {
   await page.addInitScript(() => {
     const w = window as unknown as { copied: string[] };
     w.copied = [];
@@ -296,11 +296,15 @@ test("a right click between A and B has a menu of the stretch, which writes a pa
   await view.evaluate((v) => ((v as View).selection = { start: 1200, end: 1600 }));
   const menu = view.getByRole("menu");
   const ask = async (tick: number) => page.mouse.click(...(await at(view, tick, "CLK")), { button: "right" });
-  // Beside the stretch the plot has no menu of its own.
+  const items = menu.getByRole("menuitem");
   await ask(1100);
+  await expect(menu.locator(".of")).toHaveText("CLK");
+  await expect(items).toHaveText(["Hide it"]);
+  await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await ask(1400);
-  await expect(menu.locator(".of")).toHaveText(/^A to B, 400\sµs$/);
+  await expect(menu.locator(".of")).toHaveText([/^A to B, 400\sµs$/, "CLK"]);
+  await expect(items.last()).toHaveText("Hide it");
   await menu.getByRole("menuitem", { name: "Copy for a page" }).click();
   expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([`<tickwave-view src="${new URL("/fixtures/bursts.tickwave", page.url()).href}" window="1200 1600" channels="CLK DAT"></tickwave-view>`]);
   await ask(1400);
@@ -314,7 +318,7 @@ test("a right click between A and B has a menu of the stretch, which writes a pa
   // Playwright's Firefox sends the key alone, not the event the browser makes of it.
   if (browserName === "firefox") await plot.dispatchEvent("contextmenu", { button: 0 });
   else await page.keyboard.press("ContextMenu");
-  await expect(menu.locator(".of")).toHaveText(/^A to B/);
+  await expect(menu.locator(".of")).toHaveText([/^A to B/]);
 });
 
 test("Escape puts a cursor being dragged back, and a drag beside a cursor pans as before", async ({ page }, info) => {

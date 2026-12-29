@@ -6,6 +6,7 @@ import type { RecordLine } from "../decode/protocol.ts";
 import { el } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { Menu, type MenuItem } from "./menu.ts";
+import type { PageRows } from "./row-setup.ts";
 
 /** `view[CORNER](own)` puts the page's own in the view's corner, and gives the page what the view
  * can do; with null it takes them out. The page and the view are built into different modules, so
@@ -18,6 +19,8 @@ export interface CornerOwn {
   readonly name: HTMLElement;
   /** After the note. */
   readonly send: HTMLElement;
+  /** In what `+ Row` drops down. */
+  readonly rows: PageRows;
 }
 
 /** What the view can do, for a menu or a sheet; null for what it can't with this recording. */
@@ -27,7 +30,6 @@ export interface CornerEntries {
   readonly note: MenuItem | null;
   readonly picture: MenuItem;
   readonly export: MenuItem | null;
-  readonly hidden: MenuItem | null;
   readonly settings: MenuItem;
   readonly page: MenuItem;
   readonly keys: MenuItem;
@@ -81,7 +83,7 @@ export class Corner {
     this.#note.addEventListener("click", () => this.#note.ariaDisabled !== "true" && host.pressNote());
     this.#more = new Menu("corner", "More for the view", () => {
       const e = host.entries(() => this.#more.button);
-      return e ? [e.picture, e.export, e.hidden, e.settings, e.keys].filter((i) => i !== null) : [];
+      return e ? [e.picture, e.export, e.settings, e.keys].filter((i) => i !== null) : [];
     }, () => host.boundary());
     corner.prepend(this.#file);
     corner.querySelector(".acts")!.append(this.#note, this.#more.button);

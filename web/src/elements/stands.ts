@@ -10,11 +10,15 @@ export interface Stand {
   /** The view's attributes. */
   readonly channels: string | null;
   readonly persistence: string | null;
-  /** The channels shown of those the recording's stored view leaves out. */
+  /** The channels shown of those the recording's stored view leaves out, and those the reader hid of
+   * the others. */
   readonly shown: readonly string[];
+  readonly hid: readonly string[];
   /** The decoders with their rows open, and the rows' order where the reader gave them one. */
   readonly open: readonly string[];
   readonly order: readonly string[] | null;
+  /** The channels whose rows are kept at the top. */
+  readonly kept: readonly string[];
   /** By the plot's channel or overlay. */
   readonly heights: readonly (readonly [number, number])[];
   readonly overlays: readonly (readonly [number, number])[];

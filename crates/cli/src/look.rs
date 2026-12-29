@@ -18,7 +18,7 @@ use anyhow::{Context, Result, bail};
 use tracing::info_span;
 
 use crate::LookArgs;
-use crate::question::{self, FORMAT, Opened, Question, Recorded, VERSION, past};
+use crate::question::{self, FORMAT, Opened, Question, Recorded, VERSION, called, past};
 use crate::window::within;
 use crate::words::{as_argument, json};
 use against::{Against, Axis, NotCompared, Pair};
@@ -37,7 +37,7 @@ pub fn run(asked: &LookArgs) -> Result<()> {
         let window = one.window(&asked.window)?;
         let mut channels = Vec::new();
         for name in &asked.channels {
-            match one.rec.channel(name) {
+            match called(&one.rec, name) {
                 Some(c) if channels.contains(&c) => {}
                 Some(c) => channels.push(c),
                 None => return Err(one.no_channel(name, &meant_as_against(name))),
@@ -86,11 +86,16 @@ fn compare(asked: &LookArgs, other: &Path) -> Result<()> {
 
 fn against(asked: &LookArgs, of: Pair<&Opened>, names: Pair<String>) -> Result<Against> {
     let window = of.recording.window(&asked.window)?;
-    let has = |o: &Opened, name: &str| o.rec.channel(name).is_some();
-    if let Some(name) = (asked.channels.iter()).find(|n| !of.any(|o| has(o, n))) {
-        return Err(of.recording.no_channel(name, ""));
+    let mut asked_for = Vec::new();
+    for name in &asked.channels {
+        let is = |o: &Opened| Some(o.rec.channels()[called(&o.rec, name)?].name.clone());
+        let is = [is(of.recording), is(of.against)];
+        if is == [None, None] {
+            return Err(of.recording.no_channel(name, ""));
+        }
+        asked_for.extend(is.into_iter().flatten());
     }
-    let wanted = |name: &String| asked.channels.is_empty() || asked.channels.contains(name);
+    let wanted = |name: &String| asked_for.is_empty() || asked_for.contains(name);
     let has = of.map(|o| o.rec.channels().iter().map(|c| c.name.clone()));
     let has = has.map(|names| names.filter(wanted).collect::<Vec<_>>());
     let alone = |of: &[String], other: &[String]| -> Vec<String> {

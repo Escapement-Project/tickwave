@@ -25,7 +25,7 @@ export interface FormOf {
   closed(): void;
 }
 
-// Its look is the decoder dialog's (DIALOG_CSS).
+// Over `DIALOG_CSS`.
 export const FILE_FORM_CSS = `
 .file-form input::placeholder { font-family: var(--font-text, system-ui, sans-serif); }
 .file-form input:disabled { background: none; border-color: var(--hair, GrayText); }
@@ -64,7 +64,7 @@ export class FileForm {
 
   constructor(of: FormOf) {
     this.#of = of;
-    const dialog = (this.#dialog = el("dialog", "decoder-dialog file-form"));
+    const dialog = (this.#dialog = el("dialog", "modal file-form"));
     dialog.setAttribute("part", `${of.key}-dialog`);
     dialog.setAttribute("aria-label", of.title);
     this.#cancel = this.#button("cancel", () => (this.#running ? this.#running.abort() : this.close()));

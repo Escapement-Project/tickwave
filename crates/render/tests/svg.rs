@@ -1665,14 +1665,14 @@ fn a_decoded_row_is_as_tall_as_what_it_holds() {
         let out = svg(&rec, &ask);
         let doc = roxmltree::Document::parse(&out).unwrap();
         let names = [
-            "JTAG", "states", "TAPs", "bits", "JTAG-DP", "errors", "ADIv5", "MEM-AP",
+            "JTAG", "states", "TAPs", "bits", "JTAG-DP", "ADIv5", "MEM-AP",
         ];
         let at = names.map(|n| text_y(&doc, n).unwrap() / 2.0);
         at.windows(2).map(|w| w[1] - w[0]).collect::<Vec<f64>>()
     };
-    let whole = [28.0, 24.0, 24.0, 32.0, 32.0, 32.0, 36.0];
+    let whole = [28.0, 24.0, 24.0, 32.0, 40.0, 36.0];
     assert_eq!(steps(0..641_200), whole);
-    let apart = [28.0, 24.0, 24.0, 28.0, 28.0, 28.0, 32.0];
+    let apart = [28.0, 24.0, 24.0, 28.0, 32.0, 32.0];
     assert_eq!(steps(60_000..160_000), apart);
     let out = case_doc("jtag-dap-decoded");
     let doc = roxmltree::Document::parse(&out).unwrap();
@@ -2234,9 +2234,17 @@ fn decoders_have_their_rows_among_the_channels() {
     );
     let none = [&["JTAG TCK TMS TDI TDO"][..], &stacked[1..]].concat();
     assert_eq!(rows(&rec, &ask(&[])), none);
-    let one = ask(&["TCK"]).unfold(Unfold::Only(vec!["dp".into()]));
-    let unfolded = [&["TCK"][..], &stacked[..2], &["errors"], &stacked[2..]].concat();
-    assert_eq!(rows(&rec, &one), unfolded);
+    // Nothing went wrong here, so the DP's row of errors is left out, and JTAG has something in each.
+    // A window has it all the same.
+    let open = |id: &str| ask(&["TCK"]).unfold(Unfold::Only(vec![id.into()]));
+    assert_eq!(rows(&rec, &open("dp")), [&["TCK"][..], &stacked].concat());
+    let unfolded = ["TCK", "JTAG", "states", "TAPs", "bits"];
+    assert_eq!(
+        rows(&rec, &open("jtag")),
+        [&unfolded[..], &stacked[1..]].concat()
+    );
+    let window = rows(&rec, &open("dp").as_window());
+    assert_eq!(window[2..4], ["JTAG-DP on JTAG", "errors"]);
 
     // A channel no decoder reads keeps its place before or after the decoder's.
     let rec = clock_over_the_gap("");
@@ -2528,7 +2536,7 @@ fn a_viewers_rows_are_drawn_as_it_has_them() {
         &std::fs::read_to_string(root().join(SWD_DECODED)).unwrap(),
     );
     let ask = Ask::new(20_000..70_000, channels(&rec, &["SWCLK", "SWDIO"])).width(640.0);
-    let out = svg(&rec, &ask.decoders(registry()).wires(false));
+    let out = svg(&rec, &ask.decoders(registry()).as_window());
     let doc = roxmltree::Document::parse(&out).unwrap();
     let said: Vec<String> = names(&doc).into_iter().map(|t| t.0).collect();
     assert_eq!(said, ["SWD"]);

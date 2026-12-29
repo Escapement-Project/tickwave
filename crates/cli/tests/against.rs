@@ -783,7 +783,15 @@ fn a_bus_that_only_one_can_be_read_on_differs() {
     assert!(differ(&text)[0].starts_with("top.SCL: "), "{text}");
     let (line, text) = says(&bus(&[write; 6]), &bus(&[write; 6])[..1]);
     assert_eq!(line, None, "{text}");
-    // Eight clocks in the last byte.
+    // Eight clocks in the last byte. Of many messages the rest still read, and it's said that one is wrong.
+    let mut cut = bus(&[write; 20]);
+    let last = cut[0].2.len() - 3;
+    cut[0].2.drain(last..last + 2);
+    let (line, text) = says(&bus(&[write; 20]), &cut);
+    assert!(
+        line.is_some_and(|l| l.ends_with(", 1 decoding error in two.vcd")),
+        "{text}"
+    );
     let mut cut = bus(&[write; 6]);
     let last = cut[0].2.len() - 3;
     cut[0].2.drain(last..last + 2);

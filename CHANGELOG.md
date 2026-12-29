@@ -196,8 +196,28 @@ the channels' names at once, and takes a time such as "260.3 ms". N and P go to 
 list and the one before.
 
 What the web viewer measured under the rows opens over the foot too, so the rows have that room. What
-you select opens beside the list, or in its place on a phone. + Row, under the last row's name, adds a
-decoder or brings back a hidden channel.
+you select opens beside the list, or in its place on a phone.
+
+On the Open page, + Row has every row you can add: hidden channels, decoders, with those that fit your
+channels first, a channel worked out from others, another capture, and a decoder from a module. A
+decoder's form drops down at its name. It draws a small trace beside each wire, and a change counts as
+soon as you make it, so Save, Cancel and Reset are gone from it. Switch between the recording's settings
+and yours at its top. Give a decoder a name of its own as you add it, such as Debug console.
+
+Work out a current, a power or a difference with the result drawn as you type, over the whole capture and
+with its smallest and largest value, before you add it.
+
+A second capture comes in under a line with its name. Drag the line to line it up, type the time in it,
+fold its rows away, or take it out there. Shape again keeps each capture's alignment, where all but the
+first one's were lost.
+
+Keep a channel or a decoder at the top, and it stays in sight while the other rows scroll. Hide a channel
+you don't need. Both are at the row's name, and Hide it is on a right click too. A right click on a
+channel also fits its values to the window or renames it, and one on a note copies its id or a phrase
+that shows it in a page.
+
+For a recording from your computer, Open annotations from a file… under its name takes a sidecar you left
+out.
 
 In the web viewer, what you select opens as a card. Its parts are laid out in order, joined to their
 place on the plot. On the Open page, what the wires, the analog channels and the other decoders did at
@@ -218,10 +238,11 @@ cross at their group's end or with a right click on one. They don't count as err
 that matter stand out. That lasts until you reload the page.
 
 For pages that style the parts, `foot`, `foot-button`, `shelf`, `list`, `list-kinds`, `list-rows`,
-`details`, `kept`, `context-menu`, `add-row` and `rows-below` are new. `panel`, `panel-bar`,
-`panel-body`, `list-picker-button`, `list-picker`, `picker-button`, `picker`, and the `list-`, `text-`
-and `selected-` menus with their buttons are gone, and so are `--tickwave-panel-lines` and
-`--tickwave-panel-beside`.
+`details`, `kept`, `context-menu`, `add-row`, `rows-below` and `channel-dialog` are new, and
+`decoder-dialog` drops down at what opened it, where it was a `<dialog>` over the page. `panel`,
+`panel-bar`, `panel-body`, `list-picker-button`, `list-picker`, `picker-button`, `picker`, and the
+`list-`, `text-` and `selected-` menus with their buttons are gone, and so are `--tickwave-panel-lines`
+and `--tickwave-panel-beside`.
 
 A decoder is removed in its own dialog, where its track's ⋯ menu did it. For pages that style the
 parts, `track-menu-button` and `track-menu` are gone, and `row-name`, `row-grip`, `fold-button` and
@@ -285,10 +306,17 @@ where you see it in the viewer. `change` and `remove` do the same for a note it 
 have a file of their own, and what you wrote stays as it was.
 `tickwave bundle` leaves an agent's notes out unless you give `--agent-notes`.
 
+`tickwave skill --install` puts two skills where a coding agent looks for them. One is on putting a
+recording on a web page, the other on getting one from a Saleae analyser. The commands' own `--help`
+does for the rest.
+
 `look`, `edges`, `measure`, `render` and `export` take a place in a recording in more ways: `--at 8.6ms
 --around -1us..1us` for what's either side of it, `--window 8ms..` with an end left out, and `@reset`
 for where a note is, from the sidecar beside the recording or the one inside it. `tickwave info` says
 where a channel's gaps are, and `--json` has the place of each.
+
+`look`, `edges`, `measure` and `render` take a channel by the last part of its name, such as `TXD` for
+`capture.TXD`, if no other channel has the same there. `decode` already did.
 
 The `tickwave` Python package opens a recording as numpy arrays: a channel's edges or samples by its name,
 the items a decoder finds, and the notes, with what wasn't recorded said beside each. `convert` makes a
@@ -329,11 +357,12 @@ it's given, and one that never comes back is stopped (DECODING.md, "Decoders fro
 `escapement-tickwave-kit` is a shorter way to write a decoder: one function reads a frame and says
 what it means (DECODING.md, "A decoder as one function").
 
-Both viewers load decoders from a WASM module too. Press Load a module… under Add decoder…'s list and
-choose the file. The decoders lead the list, and stay for every recording you open until you close
-the viewer. A recording that names a decoder you don't have decodes the rest, and that one too once
-you load its module. For page authors, `loadDecoders` loads a module. For Rust hosts,
-`DecodeState::enable_modules` shows the button and `Decode::set_registry` takes the decoders.
+Both viewers load decoders from a WASM module too. In the web viewer, press + Row and A decoder from a
+module…, and in the native one Load a module… under Add decoder…'s list, and choose the file. The
+decoders lead the list, and stay for every recording you open until you close the viewer. A recording
+that names a decoder you don't have decodes the rest, and that one too once you load its module. For
+page authors, `loadDecoders` loads a module. For Rust hosts, `DecodeState::enable_modules` shows the
+button and `Decode::set_registry` takes the decoders.
 
 In both viewers, cursors move. Drag one by its line or its flag, and it snaps to edges as it goes.
 With the plot focused, full stop and comma take cursor A to the next edge and the one before, and
@@ -558,14 +587,14 @@ hosts, `Recording::pairs` and the view crate's `pairs` module read them, and `Cu
 channel each cursor was put on an edge of.
 
 Volts from a sensor can show as what the sensor measures. Say that 100 mV stands for 1 mA, and the
-recording has the current as a channel of its own, in amps, beside the volts as captured. In both
-viewers it's "Add a channel worked out from these", under the list of a capture's channels, and in
-`tickwave convert` it's `--sensor`. `--power` and `--difference`, and the same form, multiply a
-voltage by a current and take one channel from another. A recording with a sensor's reading states
-format 1.1: tickwave 0.3 opens it and shows its other channels, but not that one. For Rust hosts,
-`import::derive` has the rules, `import`'s `Settings` takes `derived`, `header::Derived` has `scale`
-and `multiply_scaled`, `Reader::version` gives a file's version, `Op` has `Scale`, and `Product` has
-variants for a scaled channel.
+recording has the current as a channel of its own, in amps, beside the volts as captured. On the Open
+page it's A channel worked out from others…, under + Row, in the native viewer Add a channel worked out
+from these, under the list of a capture's channels, and in `tickwave convert` it's `--sensor`. `--power`
+and `--difference`, and the same form, multiply a voltage by a current and take one channel from
+another. A recording with a sensor's reading states format 1.1: tickwave 0.3 opens it and shows its
+other channels, but not that one. For Rust hosts, `import::derive` has the rules, `import`'s `Settings`
+takes `derived`, `header::Derived` has `scale` and `multiply_scaled`, `Reader::version` gives a file's
+version, `Op` has `Scale`, and `Product` has variants for a scaled channel.
 
 A product, such as power from a voltage and a current, reads to as many digits as they carry: 3.301 mW
 where it read 3.300610500 mW.
@@ -699,7 +728,7 @@ crate has `merge::trim`.
 and `render` do, and so does `tickwave-viewer`. The first two took it as a second path, and the
 others as `--annotations`. `tickwave` refuses the old way with the option to type. Without
 `--sidecar`, `bundle` and `annotations check` take `<name>.annotations.toml` beside the recording, as
-`open` does.
+`open` does. `decode` looks for it there too, before the one inside the recording.
 
 `tickwave decode` says when its channel or settings look wrong: where a decoder finds nothing on a
 line with edges, and where a quarter or more of a UART's bytes have framing errors. It names the

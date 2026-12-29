@@ -443,10 +443,10 @@ test("a channel renamed at its row has its new name in the view as it is typed, 
 });
 
 /** The foot's "+ Row", its list filtered by `typed`, and the option `label` names taken:
- * its form in the decoder dialog. */
+ * its form in the decoders' sheet. */
 async function addFrom(view: Locator, typed: string, label: RegExp): Promise<Locator> {
   await view.locator('[part~="add-row"]').click();
-  const d = view.locator("dialog.decoder-dialog");
+  const d = view.locator(".decoder-dialog");
   await d.locator("input.find").fill(typed);
   await d.locator("[role=option]").filter({ has: view.page().locator(".label", { hasText: label }) }).first().click();
   return d;
@@ -490,7 +490,7 @@ test("a converted capture takes notes and decoders, and Save puts them in the re
   for (const channel of ["libsigrok.D1", "libsigrok.D7"]) {
     const d = await addFrom(view, "clock", /^Clock$/);
     await d.locator("select").first().selectOption(channel);
-    await d.getByRole("button", { name: "Save", exact: true }).click();
+    await d.getByRole("button", { name: "Put it on", exact: true }).click();
     await expect(d).toBeHidden();
   }
   await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(2);
@@ -856,7 +856,7 @@ test("Save pressed straight after a decoder's change has it: one added to a capt
   const d = await addFrom(view, "clock", /^Clock$/);
   await d.locator("select").first().selectOption({ index: 1 });
   const added = page.waitForEvent("download", { timeout: 30_000 });
-  await d.getByRole("button", { name: "Save", exact: true }).evaluate((b) => {
+  await d.getByRole("button", { name: "Put it on", exact: true }).evaluate((b) => {
     (b as HTMLElement).click();
     document.getElementById("save")!.click();
   });
@@ -866,7 +866,7 @@ test("Save pressed straight after a decoder's change has it: one added to a capt
   await expect(view.locator(".track-name")).toHaveCount(1);
   await view.locator(".track-name > button.name").click();
   const removed = page.waitForEvent("download", { timeout: 30_000 });
-  await view.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).evaluate((b) => {
+  await view.getByRole("dialog").getByRole("button", { name: "Take it off", exact: true }).evaluate((b) => {
     (b as HTMLElement).click();
     document.getElementById("send-file")!.click();
   });
@@ -947,7 +947,7 @@ test("a decoder alone on a capture is asked about before another is opened or ad
   });
   const d = await addFrom(view, "clock", /^Clock$/);
   await d.locator("select").first().selectOption({ index: 1 });
-  await d.getByRole("button", { name: "Save", exact: true }).click();
+  await d.getByRole("button", { name: "Put it on", exact: true }).click();
   await expect.poll(decoders).toEqual(["clock"]);
   await another(page);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));

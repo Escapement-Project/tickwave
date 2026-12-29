@@ -5,7 +5,7 @@ import type { Palette } from "../palette.ts";
 import type { Channel, RecordingInfo, Source } from "../source.ts";
 import { canvasRatio } from "./canvas.ts";
 import { drawTrace, type TraceFrame } from "./row-trace.ts";
-import { rounded, type Rounded } from "./scale.ts";
+import { rounded, type Rounded, type ValueRange } from "./scale.ts";
 import { Track } from "./track.ts";
 
 /** The rows that settle how far a list's traces reach. */
@@ -45,6 +45,8 @@ export interface SmallRow {
   readonly start: number;
   readonly end: number;
   readonly canvas: HTMLCanvasElement;
+  /** Its trace is of a stretch of the recording, with no item in it to mark. */
+  readonly plain?: boolean;
 }
 
 export interface SmallHost {
@@ -97,6 +99,11 @@ export class SmallTraces {
     return new Track(source, index, info.channels[index], () => this.#host.changed(), (e) => this.#host.fail(e));
   }
 
+  /** The least and greatest of an analog channel; null for a digital one, and until it is known. */
+  get reach(): ValueRange | null {
+    return this.#channel?.kind === "analog" ? (this.#whole?.wholeRange() ?? null) : null;
+  }
+
   /** The scale every trace is drawn on; null for a digital channel, and until it is known. */
   get scale(): Rounded | null {
     const c = this.#channel;
@@ -142,7 +149,7 @@ export class SmallTraces {
     const per = (view.end - view.start) / width;
     const x = (row.start - view.start) / per;
     ctx.fillStyle = palette.wash;
-    ctx.fillRect(x, 0, Math.max(2, Math.min(width, (row.end - view.start) / per) - x), height);
+    if (!row.plain) ctx.fillRect(x, 0, Math.max(2, Math.min(width, (row.end - view.start) / per) - x), height);
     const frame: TraceFrame = {
       ctx, palette, dpr, view, plotLeft: 0, plotRight: width, timebase: this.#of!.info.timebase,
       stretches: (_, px0, px1) => [{ px0, px1, colour: palette.trace, weight: palette.lineWeight, dash: null, alpha: 1 }],

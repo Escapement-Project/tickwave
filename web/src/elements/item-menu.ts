@@ -1,6 +1,6 @@
-// The menu of a decoded item, which a right click, the menu's key and a long press open on its box
-// on the plot, on its row in a list and on its card's heading: copying it as a value, a citation, as
-// text or for a page, zooming to it, and on an error, whether the reader expects it.
+// The menu of a decoded item or a note, which a right click, the menu's key and a long press open
+// where it is on the plot, on its row in a list and on its card's heading: copying it as a value, a
+// citation, as text or for a page, zooming to it, and on an error, whether the reader expects it.
 
 import type { ErrorOf, GroupKey, ItemAt, Selected } from "../decode/protocol.ts";
 import { channelsText } from "../attributes.ts";

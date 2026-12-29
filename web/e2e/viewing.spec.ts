@@ -170,9 +170,9 @@ test("tells a decoder's unsaved setting from the saved one, and as saved once it
   expect(before.tables.map((t) => [t.id, t.decoder, t.inputs, t.settings])).toEqual([["tx", "uart", { line: "TX" }, { baud: 115_200 }]]);
   expect(before.saved).toEqual(before.tables);
   await decoder(view, "UART").click();
-  const form = view.locator("dialog.decoder-dialog");
+  const form = view.locator(".decoder-dialog");
   await form.getByRole("textbox", { name: "Baud rate", exact: true }).fill("57600");
-  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await form.getByRole("button", { name: "Shut", exact: true }).click();
   await expect(page.locator("#save")).toBeVisible();
   const changed = await server.shows();
   expect(changed.tables[0].settings).toEqual({ baud: 57_600 });

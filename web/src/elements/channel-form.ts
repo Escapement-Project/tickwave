@@ -1,0 +1,168 @@
+// What a channel's name drops down in a recording that is saved: the whole of the channel drawn
+// small, what it is in, its scale, and its row's place among the others.
+
+import type { Channel } from "../source.ts";
+import { formatCount, formatValue } from "../readouts.ts";
+import { el } from "./dom.ts";
+import { Pictures, type Pictured } from "./pictures.ts";
+import { placeEntries, type RowPlace } from "./row-place.ts";
+import { Sheet, putEntries } from "./sheet.ts";
+
+/** A row of the plot, which an overlay's channels share. */
+export interface ChannelRow {
+  readonly name: string;
+  readonly channels: readonly Channel[];
+  /** Whether its scale is less than the whole of it; null where the reader can't set it. */
+  readonly zoomed: boolean | null;
+  /** Fits its scale to what the window shows, or puts it back. */
+  fit(on: boolean): void;
+  readonly place: RowPlace | null;
+  /** Null for the last row. */
+  readonly hide: (() => void) | null;
+}
+
+export interface ChannelFormHost {
+  /** The row that `channel`, by its place in the recording, is drawn in, as it is now. */
+  row(channel: number): ChannelRow | null;
+  /** What a channel shows under. */
+  shownName(channel: Channel): string;
+  /** How many edges the digital `channel` has in all; null where its recording can't say. */
+  edges(channel: Channel): Promise<number | null>;
+  pictured(): Pictured | null;
+  whole(): readonly [number, number];
+  fail(e: unknown): void;
+}
+
+/** Why the last row can't be hidden. */
+export const ONLY_ROW = "the only row";
+
+export const fitWords = (zoomed: boolean): string => (zoomed ? "Back to the whole scale" : "Fit its values to the window");
+
+export const CHANNEL_FORM_CSS = `
+.channel-dialog { width: 300px; }
+@media (max-width: 640px) { .channel-dialog { width: auto; } }
+.channel-dialog .whole { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; }
+.channel-dialog .whole > canvas { width: 100%; height: 44px; }
+.channel-dialog .whole > .quiet { grid-column: 1 / -1; overflow-wrap: anywhere; }
+/* As wide as its figures from the start: the picture keeps its width as they come. */
+.channel-dialog .reach { display: grid; align-content: space-between; height: 44px; min-width: 6.5em; text-align: right; font-size: 12px; line-height: 16px; }
+.channel-dialog .reach > :only-child { align-self: center; }
+`;
+
+export class ChannelForm {
+  readonly el = el("div", "pop channel-dialog");
+  readonly #host: ChannelFormHost;
+  readonly #sheet: Sheet;
+  readonly #title = el("h2", null);
+  readonly #wholes = el("div", "body");
+  readonly #entries = el("div", "entries");
+  readonly #pictures: Pictures;
+  #opener: () => HTMLElement = () => this.el;
+  #channel = -1;
+
+  constructor(host: ChannelFormHost) {
+    this.#host = host;
+    this.#pictures = new Pictures(() => host.pictured(), (e) => host.fail(e));
+    const said = { role: "dialog", part: "channel-dialog", tabindex: "-1" };
+    for (const [name, value] of Object.entries(said)) this.el.setAttribute(name, value);
+    this.el.hidden = true;
+    const top = el("div", "top");
+    top.append(this.#title);
+    this.el.append(top, this.#wholes, this.#entries);
+    this.#sheet = new Sheet(this.el, () => this.#opener(), () => this.#opener(), "right-start", () => this.#fill(), {
+      onShut: () => {
+        this.#pictures.clear();
+        this.#wholes.replaceChildren();
+        this.#channel = -1;
+      },
+    });
+  }
+
+  get open(): boolean {
+    return this.#sheet.open;
+  }
+
+  /** Opened at the row of `channel`; shut, where it is open there. */
+  toggle(channel: number, opener: () => HTMLElement): void {
+    if (this.open && this.#channel === channel) return this.#sheet.shut(true);
+    this.#sheet.shut(false);
+    [this.#opener, this.#channel] = [opener, channel];
+    this.#sheet.show();
+    // Its pictures need their places.
+    this.#draw();
+  }
+
+  shut(): void {
+    this.#sheet.shut(false);
+  }
+
+  /** The rows are laid out again. */
+  refresh(): void {
+    if (!this.open) return;
+    if (!this.#host.row(this.#channel)) return this.shut();
+    this.#putEntries();
+    this.#sheet.follow();
+  }
+
+  #fill(): void {
+    const row = this.#host.row(this.#channel);
+    if (!row) return;
+    this.#title.textContent = row.name;
+    this.el.setAttribute("aria-label", `${row.name}: its scale and place`);
+    this.#wholes.replaceChildren(...row.channels.map((c) => this.#whole(c, row)));
+    this.#putEntries();
+  }
+
+  #putEntries(): void {
+    const row = this.#host.row(this.#channel)!;
+    const active = (this.el.getRootNode() as ShadowRoot | Document).activeElement?.id;
+    const again = () => this.refresh();
+    putEntries(this.#entries, [
+      row.zoomed === null ? [] : [{ id: "row-fit", icon: "scale", label: fitWords(row.zoomed), run: () => {
+        row.fit(!row.zoomed);
+        again();
+      } }],
+      [
+        ...placeEntries(row.place, again),
+        { id: "row-hide", icon: "hide", label: "Hide it", title: "+ Row brings it back", disabled: row.hide === null, why: ONLY_ROW, run: () => {
+          this.#sheet.shut(true);
+          row.hide!();
+        } },
+      ],
+    ], () => {});
+    if (active) this.#entries.querySelector<HTMLElement>(`#${active}`)?.focus({ preventScroll: true });
+  }
+
+  /** The whole of channel `c`, and how far it goes or how many edges it has. */
+  #whole(c: Channel, row: ChannelRow): HTMLElement {
+    const box = el("div", "whole");
+    const canvas = el("canvas", null);
+    canvas.dataset.channel = c.name;
+    canvas.setAttribute("aria-hidden", "true");
+    const reach = el("div", "reach figures");
+    const shown = this.#host.shownName(c);
+    const said = [...(row.channels.length > 1 || shown !== row.name ? [shown] : []), ...(shown === c.name ? [] : [`recorded as ${c.name}`])].join(", ");
+    if (said) box.append(el("p", "quiet", said));
+    box.append(canvas, reach);
+    if (c.kind === "digital") {
+      void this.#host.edges(c).then((n) => {
+        if (n !== null) reach.replaceChildren(el("span", null, n === 0 ? "still" : `${formatCount(n)} ${n === 1 ? "edge" : "edges"}`));
+      }, (e) => this.#host.fail(e));
+    }
+    return box;
+  }
+
+  #draw(): void {
+    const channels = new Map(this.#host.row(this.#channel)?.channels.map((c) => [c.name, c]));
+    for (const canvas of this.#wholes.querySelectorAll("canvas")) {
+      const c = channels.get(canvas.dataset.channel!)!;
+      this.#pictures.draw(canvas, c.name, this.#host.whole(), () => {
+        const r = c.kind === "analog" ? this.#pictures.reach(canvas) : null;
+        if (!r || c.kind !== "analog") return;
+        const [least, greatest] = [r.lo, r.hi].map((v) => formatValue(v, c.resolution, c.unit));
+        const reach = canvas.nextElementSibling!;
+        reach.replaceChildren(el("span", null, greatest), el("span", null, least));
+      });
+    }
+  }
+}

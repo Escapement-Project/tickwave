@@ -1,5 +1,5 @@
-// The Open page's form for a channel worked out from the capture's: a sensor's reading, power, or a
-// difference (escapement-tickwave-import's `derive`, which says whether the figures make one).
+// A channel worked out from the capture's: a sensor's reading, power, or a difference
+// (escapement-tickwave-import's `derive`, which says whether the figures make one).
 
 import type { Derive } from "../web/src/convert/protocol.ts";
 
@@ -26,67 +26,46 @@ export function derivedAbout(d: Derive): string {
   }
 }
 
-/** An analog channel to work from: its row's key, the name typed for it, and whether it is a
- * sensor's reading added here, which only power takes. */
+/** What the sheet at `+ Row` draws a button for (worked-out.ts). */
+export type Make = "current" | "power" | "difference";
+
+/** An analog channel to work from: its row's key, the name and the unit typed for it, and whether it
+ * is a sensor's reading added here, which only power takes. */
 export interface Choice {
   readonly key: string;
   readonly name: string;
+  readonly unit: string;
   readonly added: boolean;
 }
 
-/** The form in `box`, whose fields for the kind chosen are filled by what this gives. `choices` are
- * asked for then. `add` is handed what the form says and answers why it can't be added, or null once
- * it is: `added` comes after. */
-export function deriveForm(box: HTMLElement, choices: () => readonly Choice[], add: (d: Derive) => Promise<string | null>, added: () => void): () => void {
-  const get = <T extends HTMLElement>(name: string) => box.querySelector<T>(`[data-field="${name}"]`)!;
-  const [what, a, b] = ["what", "a", "b"].map((n) => get<HTMLSelectElement>(n));
-  const [output, reading, zero, name] = ["output", "reading", "zero", "name"].map((n) => get<HTMLInputElement>(n));
-  const go = get<HTMLButtonElement>("add");
-  const problem = get("problem");
-
-  /** The fields the kind chosen takes, and their words. */
-  function kind(): void {
-    const rule = what.value as Derive["rule"];
-    for (const el of box.querySelectorAll<HTMLElement>("[data-for]")) el.hidden = !el.dataset.for!.split(" ").includes(rule);
-    get("a-label").textContent = { sensor: "From", power: "Voltage", difference: "From" }[rule];
-    get("b-label").textContent = rule === "power" ? "Current" : "less";
-    const had = [a.value, b.value];
-    for (const s of [a, b]) s.replaceChildren(...choices().filter((c) => rule === "power" || !c.added).map((c) => new Option(c.name, c.key)));
-    for (const [i, s] of [a, b].entries()) if ([...s.options].some((o) => o.value === had[i])) s.value = had[i];
-    // Two channels to choose are two, where there are.
-    if (rule !== "sensor" && a.value === b.value && b.options.length > 1) b.selectedIndex = b.options.length - 1 === a.selectedIndex ? 0 : b.options.length - 1;
-    say(null);
+/** What `make` is worked out from: the word at each, and the channels it can be. One without a unit
+ * can be either factor of a power, for the reader to give it one. */
+export function inputsOf(make: Make, all: readonly Choice[]): readonly { readonly word: string; readonly of: readonly Choice[] }[] {
+  const stored = all.filter((c) => !c.added);
+  const inUnit = (base: string) => all.filter((c) => c.unit === "" || c.unit.endsWith(base));
+  switch (make) {
+    case "current":
+      return [{ word: "Sensor", of: stored.filter((c) => !c.unit.endsWith("A")) }];
+    case "power":
+      return [{ word: "Voltage", of: inUnit("V") }, { word: "Current", of: inUnit("A") }];
+    case "difference":
+      return [{ word: "This", of: stored }, { word: "less", of: stored }];
   }
+}
 
-  function say(why: string | null): void {
-    problem.textContent = why ?? "";
-    problem.hidden = why === null;
-  }
+/** `text` as a decimal over 0, its digits and how many of them are decimals; null where it isn't one. */
+function decimal(text: string): [bigint, number] | null {
+  const m = /^(\d*)(?:[.,](\d*))?$/.exec(text.trim());
+  const digits = m ? `${m[1]}${m[2] ?? ""}` : "";
+  return /[1-9]/.test(digits) ? [BigInt(digits), m![2]?.length ?? 0] : null;
+}
 
-  async function submit(): Promise<void> {
-    const its = { name: name.value.trim() };
-    if (its.name === "") {
-      say("Give it a name.");
-      name.focus();
-      return;
-    }
-    const rule = what.value as Derive["rule"];
-    const d: Derive = rule === "sensor" ? { ...its, rule, from: a.value, output: output.value, reading: reading.value, zero: zero.value.trim() || null } : { ...its, rule, from: [a.value, b.value] };
-    go.disabled = true;
-    const why = await add(d);
-    go.disabled = false;
-    say(why);
-    if (why !== null) return;
-    for (const f of [output, reading, zero, name]) f.value = "";
-    added();
-  }
-
-  what.addEventListener("change", kind);
-  go.addEventListener("click", () => void submit());
-  box.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
-    e.preventDefault();
-    void submit();
-  });
-  return kind;
+/** `a` times `b`, as exact as they are typed; null where one isn't a number over 0. */
+export function product(a: string, b: string): string | null {
+  const [x, y] = [decimal(a), decimal(b)];
+  if (!x || !y) return null;
+  const places = x[1] + y[1];
+  const digits = String(x[0] * y[0]).padStart(places + 1, "0");
+  const whole = digits.length - places;
+  return `${digits.slice(0, whole)}.${digits.slice(whole)}`.replace(/\.?0*$/, "");
 }

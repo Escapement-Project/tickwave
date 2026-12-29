@@ -194,11 +194,11 @@ If you know the Open page, this is where its controls are:
 
 | On the Open page | In the app |
 |---|---|
-| + Row | Decoders |
+| + Row, for a decoder | Decoders |
 | the last button beside the strip | View, which has the zoom too |
 | Save a picture of this window, under the recording's name | File. A PNG has the rows that the window shows, so make the window taller for more. Name it `.svg` for an SVG, which has them all |
 | Export as VCD or sigrok…, under the recording's name | File, then Export as VCD or sigrok… |
-| Show 2 hidden channels, under the recording's name | Channels |
+| + Row, for a hidden channel | Channels |
 | Note | notes, at the foot: New… for a new one, or click a note and press the pencil |
 | the recording's name | Recording |
 | the persistence views' entry at the foot | Persistence, at the end of the toolbar. It's only there if the recording comes with one |

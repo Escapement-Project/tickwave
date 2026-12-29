@@ -171,7 +171,7 @@ pub struct Ask {
     fold: Option<Persistence>,
     lengths: Vec<usize>,
     unfold: Unfold,
-    wires: bool,
+    as_window: bool,
     cursors: [Option<i64>; 2],
     names: BTreeMap<usize, String>,
     heights: BTreeMap<usize, f64>,
@@ -198,7 +198,7 @@ impl Ask {
             fold: None,
             lengths: vec![],
             unfold: Unfold::Only(vec![]),
-            wires: true,
+            as_window: false,
             cursors: [None, None],
             names: BTreeMap::new(),
             heights: BTreeMap::new(),
@@ -308,11 +308,12 @@ impl Ask {
         self
     }
 
-    /// Whether the wires of a folded decoder have rows, as in a page's article. They do unless this
-    /// says otherwise, as a viewer's own window has it; then the decoder's row names them.
+    /// The rows of a viewer's own window, in place of a figure's: a folded decoder names its wires
+    /// beside its own name, where a figure has their rows, and an unfolded one keeps the rows that
+    /// have nothing in the window.
     #[must_use]
-    pub fn wires(mut self, show: bool) -> Self {
-        self.wires = show;
+    pub fn as_window(mut self) -> Self {
+        self.as_window = true;
         self
     }
 
@@ -1058,6 +1059,15 @@ pub fn render(
     render_with(rec, ask, decode, cancel, progress)
 }
 
+/// Whether `line` is a row of a decoder's that isn't the one that stands for it, and `answers` have
+/// nothing for it.
+fn is_empty(line: &Line, answers: &[decoded::Answer]) -> bool {
+    match line.is {
+        Is::Items { analysis, row } => !line.lead && answers[analysis].is_empty(row),
+        _ => false,
+    }
+}
+
 /// `render`, with the rows of `decode`, bound over `rec`, in place of a decode `Ask::decoders`
 /// binds: for a caller that finds a decoded item's span in the decode before it asks. Its pass
 /// runs to its end first where it hasn't. A decode bound over another recording, even one of the
@@ -1086,8 +1096,8 @@ pub fn render_with(
     }
     let cited = decode.as_ref().zip(ask.of.as_ref());
     let cited = cited.and_then(|(d, of)| d.cited(&of.id));
-    let folds = (&ask.unfold, ask.wires);
-    let lines = rows::list(&planned, infos, decode.as_ref(), folds, cited);
+    let folds = (&ask.unfold, !ask.as_window);
+    let mut lines = rows::list(&planned, infos, decode.as_ref(), folds, cited);
     // Where things lie across the plot needs no heights, and the heights follow from it: a decoded
     // row is as tall as what it holds over the window, and the notes' lane too.
     let stored = (rec.stored_view().ok().flatten()).and_then(|v| v.colour);
@@ -1107,6 +1117,7 @@ pub fn render_with(
     };
     let answers = decode.as_mut().map(|d| d.answers(&v, &text, cancel));
     let answers = answers.transpose()?.unwrap_or_default();
+    lines.retain(|line| ask.as_window || !is_empty(line, &answers));
     let aliases = decode
         .as_ref()
         .map(decoded::Decode::aliases)
@@ -1116,18 +1127,17 @@ pub fn render_with(
         (ask.channels.iter()).filter_map(|&c| rec.channels().get(c).map(|i| i.name.clone()));
     let of = ask.of.as_ref();
     let lane = notes::lay_out(rec, of, shown.collect(), &window, &across, &aliases, &text)?;
-    let flags = if ask.cursors == [None, None] {
-        0.0
-    } else {
-        cursors::BAND
-    };
     let height = |line: &Line| match line.is {
         Is::Planned(p) => planned[p].height(infos, &drivers, &ask.heights),
         Is::Lengths(_) => lengths::ROW,
         Is::Items { analysis, row } => answers[analysis].height(row, line.lead),
         Is::Bits { .. } => decoded::Answer::BITS,
     };
-    let l = across.listed(flags, lane.height(), lines.iter().map(height));
+    let l = across.listed(
+        cursors::height(&ask.cursors),
+        lane.height(),
+        lines.iter().map(height),
+    );
     let v = View {
         layout: &l,
         window: &window,

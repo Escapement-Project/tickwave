@@ -18,6 +18,8 @@ use tracing::{info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::input::Data;
+use crate::recording::is_recording;
+use crate::sidecar::found;
 use crate::window::some_in;
 use crate::words::{complain, seconds_at, there_are};
 use crate::{DecodeArgs, record};
@@ -65,6 +67,14 @@ pub fn run(args: DecodeArgs) -> Result<()> {
         full,
     } = args;
     let registry = modules.registry()?;
+    let asked_for = recipe.is_some() || !decoders.is_empty();
+    // Of a raw capture, one beside it is of the recording made from it.
+    let own = || {
+        is_recording(&recording)
+            .then(|| found(&recording))
+            .flatten()
+    };
+    let sidecar = sidecar.or_else(|| if asked_for { None } else { own() });
     let tables = match (&recipe, &sidecar) {
         (Some(r), _) => record::Tables::Recipe(r),
         (None, Some(s)) => record::Tables::Sidecar(s),

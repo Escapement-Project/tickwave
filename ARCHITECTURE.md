@@ -145,3 +145,4 @@ file takes its place.
 | how a row draws | `web/src/render/plot.ts`, `crates/egui/src/draw.rs` and `crates/render/src/plot.rs` |
 | what a list or the item selected says | `crates/present`, then `web/src/elements/panel.ts` and `crates/egui/src/shelf.rs` |
 | a command of the converter | its file in `crates/cli/src`, such as `merge.rs`; its arguments are in `main.rs` |
+| what an agent is told of tickwave | `skills/`, which `crates/cli/src/skill.rs` hands out; `.agents/skills` for work on tickwave itself |

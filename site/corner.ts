@@ -4,12 +4,13 @@
 // page, out of sight.
 
 import type { RecordingInfo, TickwaveView } from "tickwave";
-import { CORNER, type CornerView } from "../web/src/elements/corner.ts";
+import { CORNER, type CornerOwn, type CornerView } from "../web/src/elements/corner.ts";
 import { ICON_CSS, icon } from "../web/src/elements/icons.ts";
 import { keepBy } from "../web/src/elements/keep-by.ts";
 import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
+import type { PageRows } from "../web/src/elements/row-setup.ts";
 import { briefFacts, recordingFacts } from "./facts.ts";
-import { Sheet, closeButton, putEntries, type Entry } from "./sheet.ts";
+import { SHEET_CSS, Sheet, closeButton, putEntries, type Entry } from "../web/src/elements/sheet.ts";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -63,6 +64,7 @@ export interface CornerHost {
   send(): Promise<void>;
   /** What the page can do with the recording, before what the view can. */
   entries(): readonly (Entry | null)[];
+  readonly rows: PageRows;
   /** What stands behind Save's ▾. */
   saving(): readonly MenuItem[];
   /** How the page has the recording, after its own details. */
@@ -97,8 +99,8 @@ export class RecordingCorner {
 
   constructor(host: CornerHost) {
     this.#host = host;
-    // The page's marks and menus, as the view's are.
-    document.head.append(Object.assign(document.createElement("style"), { textContent: ICON_CSS + MENU_CSS }));
+    // The page's marks, menus and sheets, as the view's are.
+    document.head.append(Object.assign(document.createElement("style"), { textContent: ICON_CSS + MENU_CSS + SHEET_CSS }));
     this.#more = splitMenu("stage", "More ways to save, and to discard", () => host.saving());
     this.#name.append(icon("down"));
     const { name, send } = this.#own;
@@ -138,7 +140,7 @@ export class RecordingCorner {
   enter(view: TickwaveView, info: RecordingInfo, file: string): void {
     this.leave();
     [this.#info, this.#file] = [info, file];
-    this.#view = (view as unknown as { [CORNER](own: { name: HTMLElement; send: HTMLElement } | null): CornerView })[CORNER](this.#own);
+    this.#view = (view as unknown as { [CORNER](own: CornerOwn | null): CornerView })[CORNER]({ ...this.#own, rows: this.#host.rows });
     // What the page has to say of the recording stands by its name.
     this.#stop = keepBy(this.#own.name, byId("told"), "right-start");
     this.title(file);
@@ -244,7 +246,7 @@ export class RecordingCorner {
     putEntries(byId("entries"), [
       this.#host.entries(),
       [own(e?.note, "addnote")],
-      [own(e?.reset, "back"), own(e?.hidden, "wave"), own(e?.settings, "sliders")],
+      [own(e?.reset, "back"), own(e?.settings, "sliders")],
       [own(e?.picture, "wave"), own(e?.export, "copy"), ...(phone ? [] : [{ label: "Print", icon: "text", run: () => print() } as const, own(e?.keys, "keyboard")])],
     ], () => this.about.shut(true));
   }

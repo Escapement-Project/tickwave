@@ -62,6 +62,8 @@ export interface CardHost extends Omit<CellsHost, "go" | "lit" | "rest" | "palet
   openNote(id: string): void;
   /** Opens the menu of an item at a point on screen, `back` giving the focus back. */
   menu(of: ItemOf, at: Point, back: () => void): void;
+  /** Opens that of note `id`. */
+  noteMenu(id: string, at: Point, back: () => void): void;
   /** The left edge of the plot's box on screen. */
   plotAt(): number;
   /** The width of the names' column over it, CSS pixels. */
@@ -212,10 +214,11 @@ export class Card {
     this.#heading.tabIndex = 0;
     this.#heading.setAttribute("aria-haspopup", "menu");
     asksForMenu(this.#title, (at) => {
-      const s = this.selected;
-      if (!s) return false;
-      host.menu(itemOf(s), at ?? placeAt(this.#heading), () => this.#heading.focus({ preventScroll: true }));
-      return true;
+      const [s, n] = [this.selected, this.#noted];
+      const where = [at ?? placeAt(this.#heading), () => this.#heading.focus({ preventScroll: true })] as const;
+      if (n) host.noteMenu(n.id, ...where);
+      else if (s) host.menu(itemOf(s), ...where);
+      return n !== null || s !== null;
     });
     this.#title.append(this.#heading);
     this.#start.type = "button";

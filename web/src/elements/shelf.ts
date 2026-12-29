@@ -33,7 +33,7 @@ const PULL = 14;
 const STEP = 27;
 
 /** What the shelf asks of its view, besides what its list and its details do. */
-export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "analysis" | "rest" | "shut">, Omit<ActsHost, "analysis" | "canStep" | "pin" | "place" | "step" | "toList"> {
+export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "analysis" | "go" | "rest" | "shut">, Omit<ActsHost, "analysis" | "go" | "canStep" | "pin" | "place" | "step" | "toList"> {
   /** The recording's length as a time reads, at its finest step. */
   widestTime(): string | null;
   /** The recording, for what stands beside each of the list's rows. */
@@ -358,13 +358,13 @@ export class Shelf implements Under {
 
   /** Takes the plot to an item from the list: where that is the one selected already, what it is
    * comes back in front. */
-  #go(at: ItemAt): void {
+  #go(at: ItemAt): Promise<void> {
     const s = this.#host.selected();
     if (this.#detailed && s && s.analysis === at.analysis && sameKey(s.key, at.key)) {
       this.#front = "details";
       this.#stand(null);
     }
-    this.#host.go(at);
+    return this.#host.go(at);
   }
 
   setSelected(s: Selected | null, why: string | null = null, instead = false): void {
@@ -667,7 +667,7 @@ export class Shelf implements Under {
     this.#card.render();
     if (this.#open === "notes") this.#list.reload();
     if (this.#open === "find") {
-      this.#sources.get("find")?.stale();
+      (this.#sources.get("find") as FindList).renoted();
       this.#list.reload();
     }
     this.foots();

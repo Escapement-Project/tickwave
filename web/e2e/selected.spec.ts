@@ -531,7 +531,7 @@ test("Enter on ‹ back to the first item, and again there, where it looks past 
 test.describe("at 390", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test("in an analysis's dialog, its decoder and record lines wrap rather than lose their ends", async ({ page }) => {
+  test("in an analysis's form, its decoder and record lines wrap rather than lose their ends", async ({ page }) => {
     const recipe =
       '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n\n' +
       '[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n\n' +
@@ -540,10 +540,11 @@ test.describe("at 390", () => {
     await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), recipe);
     const names = view.locator(".track-name > button.name");
     await expect(names).toHaveCount(3, { timeout: 20_000 });
-    const d = view.locator("dialog.decoder-dialog");
+    const d = view.locator(".decoder-dialog");
     for (let k = 0; k < 3; k++) {
       await names.nth(k).click();
-      const lines = d.locator(".quiet.line");
+      await d.locator("summary").click();
+      const lines = d.locator(".quiet.line:visible");
       await expect(lines.filter({ hasText: "From the pass" })).toHaveCount(1, { timeout: 20_000 });
       const cut = await lines.evaluateAll((ls) => ls.filter((l) => l.scrollWidth > l.clientWidth + 1).map((l) => l.textContent));
       expect(cut).toEqual([]);
@@ -645,6 +646,8 @@ async function looking(page: Page, window: string, citation: string) {
   const view = await open(page, `src=${BUNDLE}&window=${window}`);
   await expect.poll(async () => (await seen(page, "decodes")).length, { timeout: 20_000 }).toBe(2);
   await setItem(view, citation);
+  // It brings the item into view, which `settled()` doesn't wait for until it is selected.
+  await expect.poll(async () => (await item(view))?.citation).toBe(citation);
   await settled(view);
   const back = await win(view);
   return { view, back, moves: await countMoves(view), go: await holdLooks(view) };

@@ -2,7 +2,7 @@
 // its list; what a right click opens is the place "context". The Open page's menus are the view's,
 // in its own document: `page.locator("body")` reaches them, by their places (choose, stage).
 
-import type { Locator, Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /** The ⋯ button of `place` in `view`, and its menu's items. */
 export const menuButton = (view: Locator, place: string) => view.locator(`[part~="${place}-menu-button"]`);
@@ -25,6 +25,25 @@ export async function fromItemMenu(view: Locator, label: string | RegExp): Promi
 
 /** On the Open page, the item `label` of the menu of `place` taken. */
 export const fromPageMenu = (page: Page, place: string, label: string | RegExp) => fromMenu(page.locator("body"), place, label);
+
+/** What `+ Row` drops down in `view`, dropped down. */
+export async function addingRow(view: Locator): Promise<Locator> {
+  const sheet = view.locator(".decoder-dialog");
+  if (!(await sheet.locator("input.find").isVisible())) await view.locator('[part~="add-row"]').click();
+  await expect(sheet.locator("input.find")).toBeFocused();
+  return sheet;
+}
+
+/** The sheet of the row `name` in a recording that is saved, dropped down from its name. */
+export async function rowSheet(view: Locator, name: string): Promise<Locator> {
+  await view.locator('[part~="row-name"] button.name').and(view.getByRole("button", { name, exact: true })).click();
+  const sheet = view.locator(".channel-dialog");
+  await expect(sheet.locator("h2")).toHaveText(name);
+  return sheet;
+}
+
+/** Takes the row `label` names, one that comes from elsewhere, from what `+ Row` drops down. */
+export const fromRow = async (view: Locator, label: string) => (await addingRow(view)).getByRole("button", { name: label, exact: true }).click();
 
 /** On the Open page, the names of a capture's channels in the capture, as their rows stand. */
 export const rowOrder = (page: Page) =>

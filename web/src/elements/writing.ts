@@ -33,6 +33,8 @@ export interface NoteWriter {
   put(note: WrittenNote, was: WrittenNote | null): Promise<readonly string[] | null>;
   /** Takes note `id` out of the file, as `put` puts one in. */
   remove(id: string): Promise<readonly string[] | null>;
+  /** Whether note `id` is only on the page yet, in no file another page could read. */
+  added(id: string): boolean;
 }
 
 export interface NoteWriting {

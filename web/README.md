@@ -960,7 +960,8 @@ give it.
   channel does from A to B; and over the list of the time between two wires `spread`, its bars, with
   `limit`, the field on their limit's line.
 - **A view's decoders**: `track-name`, a decoder's `row-name`, with its `track-grip` and
-  `track-name-button`; `decoder-dialog`, `decoder-dialog-find` and `decoder-dialog-options`.
+  `track-name-button`; `decoder-dialog`, `decoder-dialog-find` and `decoder-dialog-options`; and
+  `channel-dialog`, what a channel's name opens.
 - **A persistence view**: `persistence-select`, the dropdown over the plot where the sidecar has
   several, `key`, what its shades stand for, and `readout`, its figures under the plot, with its
   `clear-button`.
@@ -1291,7 +1292,15 @@ it. Drag them, or focus them and press the up and down arrows. Escape puts back 
 dragged. Channels grouped in a merge move among their group's. The order lasts until the page gives
 other `channels`, and an open or shut decoder keeps its place.
 
+A channel's name opens what the row has: the whole of the channel drawn small, with its least and
+greatest value or its edges, and entries to fit its values to the window, move it, keep it at the top
+and hide it. A right click on the row has the first and the last of those too. `+ Row` brings back
+what's hidden. Hiding changes neither `channels` nor the recording. While the view shapes, the name is
+the page's (`shaping`).
+
 The time axis and the annotations stay in sight while the rows scroll, in the view or with the page.
+So do the rows kept at the top, which stand first. Where they'd take more than 60 % of the height the
+rows scroll in, they scroll with the others.
 
 Where a page cites a decoded item (`reveal()`, `show()`, or `window` with the item's citation or an
 alias of it), a view in a page shows the wires that item's decoder reads, the item's row and its
@@ -1814,52 +1823,58 @@ page does.
 
 ### The decoder dialog
 
-The decoders are set in the decoder dialog, which opens over the page. Row, the button under the
-rows, opens it to add one. A decoded track's name opens its analysis's own, and so does Set up in
-the head of its list. The dialog is at most the screen's width less 16 px either side. Its top stays
-where it is, so nothing in it moves as it grows or shrinks, and it scrolls inside itself where it's
-taller than the screen. It leaves the page's own scrolling and styles alone. As it opens, the focus
-goes to its first control, and as it closes, the focus goes back to what opened it, brought into
-sight where the page has scrolled under the dialog. Escape closes a dropdown's open list first, then
-the dialog, as Cancel does.
+The decoders are set in the decoder dialog, which drops down at what opened it, and over the page's
+own header. Row, the button under the rows, opens it to add a row. A decoded track's name opens its
+analysis's own, and so does Set up in the head of its list. It scrolls inside itself where it's
+taller than the screen, and on a narrow screen it stands along the bottom. As it opens, the focus
+goes to its first control, and as it closes, back to what opened it. Escape, its ×, a press anywhere
+else, or what opened it pressed again closes it.
 
 To add a row, the dialog opens on a list of what can be added, filtered as the reader types: first
-the channels that are hidden, a pick bringing its row back at once, then a decoder reading the
-recording's channels, a decoder that reads an analysis already there, and a preset, which adds
-several decoders at once. Beside a preset's name, the list says what it is: "a stack" where one of
-its decoders reads another, and otherwise how many it adds side by side, as "2 decoders" for a
-UART's two directions. The decode ranks what's typed, as the native renderer's lists rank it, and
-marks the letters that matched, and with nothing typed, the picks made on the page come first. A
-decoder on an analysis is offered while it doesn't read that analysis already, and a preset while
-not all of it is there. Under the list are the sidecar's aliases of items whose analysis the view
-doesn't decode, with where each stands.
+the channels that are hidden, each and all of them, a pick bringing its row back at once, then a
+decoder reading the recording's channels, a decoder that reads an analysis already there, and a
+preset, which adds several decoders at once. Those that the recording's channels are named for come
+before the others. Beside a preset's name, the list says what it is: "a stack" where one of its
+decoders reads another, and otherwise how many it adds side by side, as "2 decoders" for a UART's
+two directions. The decode ranks what's typed, as the native renderer's lists rank it, and marks the
+letters that matched, and with nothing typed, the decoders picked on the page come first. A decoder
+on an analysis is offered while it doesn't read that analysis already, and a preset while not all of
+it is there. Under the list are the rows that the page can add, a decoder from a WASM module, and the
+sidecar's aliases of items whose analysis the view doesn't decode, with where each stands. Where no
+decoder can be added, as in the preview of a merge, the list says why in their place.
 
 Picking one shows its form in the same dialog, as "Add SWD". Each port is a dropdown of the
-recording's channels, each named with its edges in all. Each setting is one control under its label,
-as "Turnaround cycles", with the key a recipe names it by on hover: a flag is a checkbox, a choice a
-dropdown, and a whole number, a decimal, a time and each of a list's rows a field, each with its
-default and what it does beside it. A preset's form has a section for each decoder. A form starts
-each port on the channel of its name. A decoder's clock (SWCLK, TCK, TCKC, SCL, SCK or clock) that no
-channel is named for starts on the channel with clearly the most edges, at least twice any other's.
-Save adds it, and so does Enter in a field, but Save waits for every port that needs a channel. Over
-a run of lines that comes in several counts, such as SPI's data lines, a dropdown chooses how many.
-The ports past that aren't shown and give up their channels, and a line under the rest says which of
-them still needs one.
-Cancel or Escape closes the dialog, and Reset puts every setting at its default. One added that's
-there already, the same decoder on the same inputs, is refused, saying so. A preset adds those of
-its analyses that aren't there yet, and in a stack they read the ones that are.
+recording's channels, each named with its edges in all, and beside it a small trace of the one
+chosen, over the window. Each setting is one control under its label, as "Turnaround cycles", with
+the key a recipe names it by on hover: a flag is a checkbox, a choice a dropdown, and a whole number,
+a decimal, a time and each of a list's rows a field, each with its default. What they do is on hover
+and under More. A preset's form has a section for each decoder. A form for one decoder has a Name,
+which goes in its table as `label`. A form starts each port on the channel of its name. A decoder's
+clock (SWCLK, TCK, TCKC, SCL, SCK or clock) that no channel is named for starts on the channel with
+clearly the most edges, at least twice any other's. Put it on adds it, and so does Enter in a field,
+but it waits for every port that needs a channel. Another one goes back to the list. Over a run of
+lines that comes in several counts, such as SPI's data lines, a dropdown chooses how many. The ports
+past that aren't shown and give up their channels, and a line under the rest says which of them still
+needs one. One added that's there already, the same decoder on the same inputs, is refused, saying
+so. A preset adds those of its analyses that aren't there yet, and in a stack they read the ones that
+are.
 
-A track's name opens the dialog on its analysis's form. The form also says the decoder and what it
-reads, and what the analysis takes from the decode record, in plain words with the worker's on
-hover. It says what the analysis has decoded, or, while it has decoded nothing, why, where its
-channels tell: two ports on the same channel, or a port's channel with no edges in the recording.
-Where its decoder stopped, that line says when and why, cut to one line with the whole on hover.
-Beside each setting that differs from the recording's tables, it gives their value. Under them are
-the sidecar's aliases of the analysis's items, with where each stands. Save makes the ports and
-settings changed into one change, and with none changed, closes the dialog, changing nothing. A
-value the decoder doesn't take is refused, naming the setting by its label and saying what it
-takes. The dialog then stays open with what was typed and the setting marked, to be put right. Remove,
-at its foot, removes the analysis with every one that reads it.
+A track's name opens the dialog on its analysis's form. It says what the analysis has decoded, or,
+while it has decoded nothing, why, where its channels tell: two ports on the same channel, or a
+port's channel with no edges in the recording. Where its decoder stopped, that line says when and
+why, cut to one line with the whole on hover. Beside each setting that differs from the recording's
+tables, the form gives their value. Under More are the decoder and what it reads, what the analysis
+takes from the decode record, in plain words with the worker's on hover, and the sidecar's aliases of
+the analysis's items, with where each stands.
+
+A change there is made at once: a port or a choice as it's chosen, and what's typed with Enter or as
+the focus leaves the field, or the dialog closes. Escape lets go of what is being typed. A value the
+decoder doesn't take is refused, naming the setting by its label and saying what it takes. What was
+typed then stays in the field, marked, to be put right; with the dialog closed already, the view says
+it as it says any other error. Where the recording's tables have the analysis, "the recording's" puts
+its settings back on theirs, and "yours" brings the reader's back. Under the settings, Move up and
+Move down move the track among the others, Keep it at the top keeps it in sight, and Take it off
+removes the analysis with every one that reads it.
 
 A decoder's name is a button that opens its dialog. Its track moves with its wires (The rows, above),
 which changes no table and decodes nothing again. Tracks on the same wires stay in their tables'
@@ -2015,9 +2030,9 @@ data's ends trim it. A bar held or with the focus says beside it what the channe
 ms to 3.400 ms", and Escape takes the trim back. A move up or down rewrites `channels`. A derived
 channel has no grip or bars: it moves and trims with its first operand.
 
-A group's head has a grip that moves the whole group in time (see `groups`). An edge of it lands on
-another group's within 6 pixels as it moves and within 24 when it is let go, unless Alt is held. It
-says the group's alignment beside the pointer. Held at the plot's edge, or past it, it scrolls the
+A group's head is a band across the plot, which moves the whole group in time (see `groups`). An edge
+of it lands on another group's within 6 pixels as it moves and within 24 when it is let go, unless Alt
+is held. It says the group's alignment beside the pointer. Held at the plot's edge, or past it, it scrolls the
 window that way at a plot's width a second.
 
 A channel's own move, by its grip, its keys or `shape`, lands on a whole number of its source's

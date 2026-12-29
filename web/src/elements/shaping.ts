@@ -601,11 +601,10 @@ export class ShapingEditor {
     }
     // The keys go from grip to grip, and handle to handle, in the rows' order, a group's own grip
     // before its rows'.
-    const order = rows.flatMap((r) => {
-      const head = heads.find((h) => h.index === r.track.index);
-      const own = this.#grips.get(r.track.index);
-      return [...(head ? [this.#heads.get(head.group)!] : []), ...(own ? [own, ...(this.#trims.get(r.track.index) ?? [])] : [])];
-    });
+    const order = [
+      ...heads.map(({ group, top }) => ({ top, els: [this.#heads.get(group)!] })),
+      ...rows.map(({ track, top }) => ({ top, els: [this.#grips.get(track.index) ?? [], this.#trims.get(track.index) ?? []].flat() })),
+    ].sort((a, b) => a.top - b.top).flatMap((at) => at.els);
     const placed = [...this.#host.plotBox.querySelectorAll(".grip, .trim")];
     if (order.some((el, k) => placed[k] !== el)) {
       const focused = this.#host.root.activeElement as HTMLElement | null;
@@ -727,6 +726,7 @@ export class ShapingEditor {
    * left one only once the pointer has been in the plot, as the grip itself lies past it. */
   #headGrip(name: string): HTMLElement {
     const g = Object.assign(document.createElement("div"), { className: "grip head", tabIndex: 0 });
+    g.dataset.group = name;
     g.setAttribute("part", "grip head-grip");
     g.setAttribute("role", "group");
     g.setAttribute("aria-roledescription", "move grip");

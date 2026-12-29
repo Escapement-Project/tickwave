@@ -12,7 +12,8 @@ import { githubAttachment } from "./attachment.ts";
 import { MERGE_NOT_READY, addedUnopened, badTime, besideFacts, captureFacts, captureName, channelAbout, failed, inputName, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, notesIn, passCount, passLabel, recordingAbout, settingTime, skippedIn, stored, takenProblem, took, trimmed, unread, unreadToAdd } from "./capture.ts";
 import { ChannelSheet } from "./channel-sheet.ts";
 import { explanation } from "./explain.ts";
-import { RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles, type Member } from "./files.ts";
+import { chosen, dropped, inFolder } from "./chosen.ts";
+import { NO_HAND, RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles, type Member } from "./files.ts";
 import { linkQuery, stretch, type Linked } from "../web/src/link.ts";
 import { mergeSettings as mergeChoice, type MergingRow } from "./merge-settings.ts";
 import { Taking, read as ticksIn, type Fields, type Head, type Row, type Taken } from "./taking.ts";
@@ -20,32 +21,16 @@ import type { Analysis } from "../web/src/annotations.ts";
 import { carriedText, carry, opening, windowIn, type Kept, type Note, type Opening, type Saved } from "./carry.ts";
 import { timeText } from "./editor-fields.ts";
 import { takeSetup, type Setup } from "./setup.ts";
-import { deriveForm, operands, renamed } from "./derive.ts";
+import { converter } from "./converter.ts";
+import { operands, renamed } from "./derive.ts";
 import { attachEditor, edited, newSidecar, type Editor, type Sidecar } from "./editor.ts";
 import { answerAt, told } from "./viewing.ts";
+import { WorkedOut } from "./worked-out.ts";
 import { RecordingCorner, problems, splitMenu } from "./corner.ts";
-import { closeButton, type Entry } from "./sheet.ts";
+import { closeButton, type Entry } from "../web/src/elements/sheet.ts";
 import { DEFAULTS, type ChannelInfo, type Derive, type Described, type FromWorker, type MergeInput, type MergeSettings, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-
-/** The files of a dropped folder, read from its entries; or the dropped files themselves. */
-async function dropped(data: DataTransfer): Promise<{ files: File[]; folder: string | null }> {
-  const entries = [...data.items].map((i) => i.webkitGetAsEntry()).filter((e): e is FileSystemEntry => e !== null);
-  const dir = entries.length === 1 && entries[0].isDirectory ? (entries[0] as FileSystemDirectoryEntry) : null;
-  if (!dir) return { files: [...data.files], folder: null };
-  const reader = dir.createReader();
-  const all: FileSystemEntry[] = [];
-  for (;;) {
-    const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
-    if (batch.length === 0) break;
-    all.push(...batch);
-  }
-  const files = await Promise.all(
-    all.filter((e) => e.isFile).map((e) => new Promise<File>((resolve, reject) => (e as FileSystemFileEntry).file(resolve, reject))),
-  );
-  return { files, folder: dir.name };
-}
 
 /** How long a read goes on before the page says so, ms. */
 const SLOW_MS = 400;
@@ -410,7 +395,7 @@ function openPage(): void {
   /** What was chosen or dropped: a recording opens, a capture converts first, and a zip opens as
    * its files would. It is read before anything is put away: files that open as nothing say why, and
    * what the page shows stays, with nothing asked first. */
-  async function take(list: File[], folder: string | null): Promise<void> {
+  async function take(list: File[], folder: string | null, what?: string): Promise<void> {
     letGo();
     corner.another.shut(true);
     const token = asked;
@@ -420,7 +405,7 @@ function openPage(): void {
       say(got.say, got.lines);
       return;
     }
-    if (!leaveEdits()) return;
+    if (!leaveEdits(what)) return;
     pick.hidden = true;
     inputs = [];
     merged = null;
@@ -490,10 +475,8 @@ function openPage(): void {
    * reading once that takes a while. No answer once `letGo` has let go of it. */
   const read = (message: ToWorker, name: string) =>
     new Promise<FromWorker>((answer) => {
-      const w = new Worker(new URL("./tickwave-convert-worker.js", import.meta.url), { type: "module", name: "tickwave reader" });
-      reader = w;
       const slow = setTimeout(() => reader === w && !worker && sayReading(name), SLOW_MS);
-      const done = (m: FromWorker) => {
+      const done = (m: FromWorker): void => {
         clearTimeout(slow);
         if (reader !== w) return;
         w.terminate();
@@ -501,12 +484,7 @@ function openPage(): void {
         if (!worker) idle();
         answer(m);
       };
-      w.onmessage = (e: MessageEvent<FromWorker>) => done(e.data);
-      w.onerror = (e) => {
-        e.preventDefault();
-        done({ op: "failed", message: e.message || "its worker failed to start" });
-      };
-      w.postMessage(message);
+      const w = (reader = converter("tickwave reader", message, done, (why) => done({ op: "failed", message: why })));
     });
 
   function openOne(r: File, sidecar: File[]): void {
@@ -558,19 +536,12 @@ function openPage(): void {
   const job = (message: ToWorker, on: (m: FromWorker) => void, unmade: (() => void) | null = null) => {
     end();
     undo = unmade;
-    const w = new Worker(new URL("./tickwave-convert-worker.js", import.meta.url), { type: "module", name: "tickwave converter" });
-    worker = w;
-    w.onmessage = (e: MessageEvent<FromWorker>) => {
-      if (worker === w) on(e.data);
-    };
-    w.onerror = (e) => {
+    const w = (worker = converter("tickwave converter", message, (m) => worker === w && on(m), (why) => {
       if (worker !== w) return;
-      e.preventDefault();
       end();
       idle();
-      say(`The converter stopped: ${e.message || "its worker failed to start"}.`);
-    };
-    w.postMessage(message);
+      say(`The converter stopped: ${why}.`);
+    }));
   };
 
   /** A capture, as far as what it holds: what converts it, or why nothing does. */
@@ -627,6 +598,7 @@ function openPage(): void {
     aligned: alignRow,
     open: (row) => oneChannel.toggle(row),
     remove: removeInput,
+    folded: (names) => shapedRows?.fold(names),
   });
   const oneChannel = new ChannelSheet(byId("channel"), {
     cut: (key) => shapedRows?.cut(key),
@@ -650,6 +622,7 @@ function openPage(): void {
     if (!v || !info) return;
     storing.hidden = false;
     shapedRows = (v as unknown as { [CAPTURE](own: CaptureOwn): CaptureView })[CAPTURE](taking.own(new Set(info.channels.map((c) => c.name))));
+    shapedRows.fold(taking.folded);
     for (const r of taking.rows) if (!r.analog) void shapedRows.edges(r.key).then((n) => n !== null && taking.edges(r.key, n));
     showTaken();
     showNames();
@@ -1152,10 +1125,13 @@ function openPage(): void {
   }
 
   const setupFiles = byId<HTMLInputElement>("setup-files");
-  setupFiles.addEventListener("change", () => {
-    const files = [...(setupFiles.files ?? [])];
-    setupFiles.value = "";
-    if (files.length > 0) void useSetup(files);
+  chosen(setupFiles, (files) => files.length > 0 && void useSetup(files));
+
+  const notesFiles = byId<HTMLInputElement>("notes-files");
+  chosen(notesFiles, (files) => {
+    if (files.length === 0 || !onStage) return;
+    if (files.some((f) => /\.toml$/i.test(f.name))) void take([onStage.file, ...files], null, "Open others");
+    else say(NO_HAND);
   });
 
   /** Offers `file` to save. */
@@ -1357,6 +1333,7 @@ function openPage(): void {
     }
     clear();
     v.aligns = { [head.name]: ticks ?? 0 };
+    taking.fillAligns({ [head.name]: ticks ?? 0 }, tb);
   }
 
   /** Takes recording `k` out of the merge. With one left, the page shapes or shows it alone. */
@@ -1467,6 +1444,14 @@ function openPage(): void {
     },
     send,
     entries,
+    rows: {
+      entries: (opener) => [
+        making() && inputs.length < 2 && channels.some((c) => c.analog) ? { label: "A channel worked out from others…", title: "A current, a power or a difference", icon: "worked", run: () => workedOut.show(opener) } as const : null,
+        joins ? { label: "Add a recording to this one…", title: "On one time axis. You can drop it on the recording too.", icon: "join", run: () => addFiles.click() } as const : null,
+        joins ? { label: "Add a Logic 2 export to this one…", title: "Its folder, on one time axis. You can drop it on the recording too.", icon: "join", run: () => addFolder.click() } as const : null,
+      ].filter((e) => e !== null),
+      shut: () => workedOut.open && (workedOut.shut(), true),
+    },
     saving: () => [
       { label: "Discard the changes", run: () => void discard() },
       ...(linked && !saveTo ? [] : [onTheirOwn]),
@@ -1476,12 +1461,12 @@ function openPage(): void {
   });
   const onTheirOwn = { label: "Save the notes and decoders on their own…", run: () => void editor?.download() };
 
-  const deriving = corner.under("derive", deriveForm(
-    byId("derive"),
-    () => taking.rows.filter((r) => r.typedUnit || r.derive?.rule === "sensor").map((r) => ({ key: r.key, name: taking.nameOf(r.key), added: r.derive !== null })),
-    addDerived,
-    () => deriving.shut(true),
-  ));
+  const workedOut = new WorkedOut(byId("derive"), {
+    taking,
+    pictures: () => shapedRows?.pictures ?? null,
+    trial: (settings) => capture && { op: "convert", kind, files, settings: settings(capture.settings) },
+    add: addDerived,
+  });
 
   /** What the page can do with the recording, as it stands. */
   function entries(): (Entry | null)[] {
@@ -1489,13 +1474,11 @@ function openPage(): void {
     const [noted, listed] = [editor !== null && corner.notes !== "0", !list.hidden];
     return [
       local ? null : { label: "Open another…", icon: "file", run: () => corner.another.show() },
+      onStage && !shaped && !merging ? { label: "Open annotations from a file…", title: "In place of the notes and decoders shown", icon: "notes", run: () => notesFiles.click() } : null,
       // On a phone the box over the rows has no place.
       shaped && matchMedia("(max-width: 640px)").matches ? { label: taking.taken.length < taking.rows.length ? "Take every channel" : "Take none of the channels", icon: "order", shows: taking.kept, run: () => taking.every() } : null,
       shaped && !merging ? { label: "Take names and decoders from a recording…", icon: "copy", run: () => setupFiles.click() } : null,
-      shaped && !merging && channels.some((c) => c.analog) ? { label: "Add a channel worked out from these…", icon: "plus", run: () => deriving.show() } : null,
       result && (capture || merging) ? { label: "Shape again", icon: "cut", run: shapeAgain } : null,
-      joins ? { label: "Add a recording to this one…", title: "On one time axis. You can drop it on the recording too.", icon: "plus", run: () => addFiles.click() } : null,
-      joins ? { label: "Add a Logic 2 export to this one…", title: "Its folder, on one time axis. You can drop it on the recording too.", icon: "plus", run: () => addFolder.click() } : null,
       noted && !shaped && !editor?.differs ? { ...onTheirOwn, icon: "save" } : null,
       noted ? { id: "edit", label: listed ? "Put the file's notes away" : "Order the notes in the file", icon: "notes", on: listed, run: () => void showList(!listed) } : null,
     ];
@@ -1655,27 +1638,10 @@ function openPage(): void {
     idle();
   });
   splitMenu("choose", "More ways to choose", () => [{ label: "Choose a folder", run: () => folderInput.click() }]);
-  filesInput.addEventListener("change", () => {
-    void take([...(filesInput.files ?? [])], null);
-    filesInput.value = "";
-  });
-  folderInput.addEventListener("change", () => {
-    const list = [...(folderInput.files ?? [])];
-    // Only the folder's own files: an export keeps none in folders of its own.
-    const own = list.filter((f) => f.webkitRelativePath.split("/").length === 2);
-    void take(own, own[0]?.webkitRelativePath.split("/")[0] ?? null);
-    folderInput.value = "";
-  });
-  addFiles.addEventListener("change", () => {
-    void add([...(addFiles.files ?? [])], null);
-    addFiles.value = "";
-  });
-  addFolder.addEventListener("change", () => {
-    const list = [...(addFolder.files ?? [])];
-    const own = list.filter((f) => f.webkitRelativePath.split("/").length === 2);
-    void add(own, own[0]?.webkitRelativePath.split("/")[0] ?? null);
-    addFolder.value = "";
-  });
+  chosen(filesInput, (files) => void take(files, null));
+  chosen(folderInput, (files) => void take(...inFolder(files)));
+  chosen(addFiles, (files) => void add(files, null));
+  chosen(addFolder, (files) => void add(...inFolder(files)));
   // A capture or recording dropped on the stage joins what it shows.
   stage.addEventListener("dragover", (e) => {
     if (!joins) return;
@@ -1689,10 +1655,7 @@ function openPage(): void {
     e.preventDefault();
     if (e.dataTransfer) void dropped(e.dataTransfer).then(({ files, folder }) => add(files, folder));
   });
-  attachedFile.addEventListener("change", () => {
-    void take([...(attachedFile.files ?? [])], null);
-    attachedFile.value = "";
-  });
+  chosen(attachedFile, (files) => void take(files, null));
   for (const zone of [drop, attached]) {
     zone.addEventListener("dragover", (e) => {
       e.preventDefault();

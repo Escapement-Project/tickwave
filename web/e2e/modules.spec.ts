@@ -13,7 +13,7 @@ const ID = /recording_id = "(.+)"/.exec(readFileSync("fixtures/identify-swd.anno
 
 test.skip(![MODULE, SRC].every((f) => existsSync(f)), "needs the reference module");
 
-const dialog = (view: Locator) => view.locator("dialog.decoder-dialog");
+const dialog = (view: Locator) => view.locator(".decoder-dialog");
 const options = (view: Locator) => dialog(view).locator("[role=option] .label");
 const notice = (view: Locator) => view.locator(".notice");
 
@@ -34,10 +34,10 @@ async function openAdd(view: Locator): Promise<void> {
   await expect(dialog(view).locator("input.find")).toBeFocused();
 }
 
-/** "Load a module…", the file `name` holding `buffer` picked. */
+/** "A decoder from a module…", the file `name` holding `buffer` picked. */
 async function load(page: Page, view: Locator, name: string, buffer: Buffer): Promise<void> {
   const picking = page.waitForEvent("filechooser");
-  await dialog(view).getByRole("button", { name: "Load a module…" }).click();
+  await dialog(view).getByRole("button", { name: "A decoder from a module…" }).click();
   await (await picking).setFiles({ name, mimeType: "application/wasm", buffer });
 }
 
@@ -48,11 +48,13 @@ const tracks = (view: Locator) => view.locator(".track-name > button.name");
 test("a module's decoders lead the list, and one joins the view", async ({ page }) => {
   const view = await open(page);
   await openAdd(view);
-  const cancel = dialog(view).getByRole("button", { name: "Cancel" });
-  const at = await cancel.boundingBox();
+  const stands = () => Promise.all(["Shut", "A decoder from a module…"].map((name) => dialog(view).getByRole("button", { name }).boundingBox()));
+  // Its list has loaded.
+  await expect(options(view).first()).toBeVisible();
+  const at = await stands();
   await load(page, view, "notes.wasm", Buffer.from("not a module"));
   await expect(dialog(view).locator(".status")).toContainText("Couldn't load notes.wasm: it is no module of WebAssembly");
-  expect(await cancel.boundingBox(), "nothing moved").toEqual(at);
+  expect(await stands(), "nothing moved").toEqual(at);
 
   await dialog(view).locator("input.find").fill("jtag");
   await load(page, view, "reference.wasm", readFileSync(MODULE));
@@ -61,8 +63,8 @@ test("a module's decoders lead the list, and one joins the view", async ({ page 
   await expect(dialog(view).locator("input.find")).toBeFocused();
   await expect(dialog(view).locator("input.find")).toHaveValue("");
   await page.keyboard.press("Enter");
-  await expect(dialog(view).locator(".title")).toHaveText("Add ref/swd");
-  await dialog(view).getByRole("button", { name: "Save" }).click();
+  await expect(dialog(view).locator(".top h2")).toHaveText("Add ref/swd");
+  await dialog(view).getByRole("button", { name: "Put it on" }).click();
   await expect(tracks(view)).toHaveCount(1);
   // The id is the name's last part: a citation's parts end at a slash.
   expect(await recipe(view)).toMatch(/id = "swd"\ndecoder = "ref\/swd"/);

@@ -3,6 +3,7 @@
 
 import { browserKey } from "../keys.ts";
 import type { Plot, Row } from "../render/plot.ts";
+import type { KeptHead } from "./kept-head.ts";
 
 /** The heights a reader can give a row, in CSS pixels. */
 const LIMITS = { digital: [24, 400], analog: [40, 600], unavailable: [24, 400] } as const;
@@ -25,6 +26,8 @@ export const ROW_HANDLES_CSS = `.row-handle { position: absolute; left: 0; heigh
 export interface RowHandlesHost {
   readonly plot: Plot;
   readonly plotBox: HTMLElement;
+  /** What stays in sight over the rows, the handles of the rows in it too. */
+  readonly head: KeptHead;
   layout(): void;
   hideProbe(): void;
 }
@@ -44,17 +47,17 @@ export class RowHandles {
 
   /** Puts one on each row, where the plot laid them out. */
   place(): void {
-    const { plot, plotBox } = this.#host;
+    const { plot, plotBox, head } = this.#host;
     const l = plot.layout;
     if (!l) return;
     while (this.#els.length > l.rows.length) this.#els.pop()!.remove();
     while (this.#els.length < l.rows.length) {
-      const h = this.#handle(this.#els.length);
-      this.#els.push(h);
-      plotBox.append(h);
+      this.#els.push(this.#handle(this.#els.length));
     }
     l.rows.forEach((r, i) => {
       const h = this.#els[i];
+      const into = r.line && head.holds(r.line.of) ? head.rows : plotBox;
+      if (h.parentNode !== into) into.append(h);
       const [min, max] = this.#limits(i);
       h.style.top = `${r.top + r.height}px`;
       h.classList.toggle("last", r.top + r.height > l.height - 2);

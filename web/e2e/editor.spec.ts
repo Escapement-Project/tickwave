@@ -258,6 +258,75 @@ test("Add pressed twice adds one annotation, and refuses nothing", async ({ page
   await expect(details(view).locator(".heading")).toHaveText("Pressed twice");
 });
 
+test("a note added comes on the card where another change to the file overtakes its reading", async ({ page }) => {
+  // Each text names a file of its own, which holds that text's reading back until it's let go.
+  const letGo = new Map<string, () => void>();
+  await page.route("**/fixtures/held-*.jsonl", async (route) => {
+    const name = /held-(\w+)/.exec(route.request().url())![1];
+    await new Promise<void>((go) => letGo.set(name, go));
+    await route.fulfill({ contentType: "text/plain", body: readFileSync("fixtures/identify-swd.swd.jsonl", "utf8") });
+  });
+  const own = SIDECAR.replace(/^include = .*\n/m, "");
+  const holding = (held: string) => `${own.replace("\n\n", `\ninclude = ["held-${held}.jsonl"]\n\n`)}\n[[annotation]]\nid = "added"\nstart = 377_100_000\nlabel = "Just added"\n`;
+  await page.goto("/e2e/pages/view.html?open&editor&src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml");
+  const view = page.locator("#v");
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  // The page's half of writing a note: it gives the view the text that has it.
+  await view.evaluate((v, first) => {
+    const at = v as unknown as { annotationsText: string } & Record<symbol, (w: object) => void>;
+    at[Symbol.for("tickwave-view/writing/1")]({ measure: () => null, added: () => true, remove: async () => null, put: async () => ((at.annotationsText = first), null) });
+  }, holding("first"));
+  await select(page, view, 0.3, 0.6);
+  await noteButton(view).click();
+  await label(view).fill("Just added");
+  await press(view, "more").click();
+  await id(view).fill("added");
+  await press(view, "add").click();
+  await expect.poll(() => letGo.has("first")).toBe(true);
+  await view.evaluate((v, second) => void ((v as unknown as { annotationsText: string }).annotationsText = second), holding("second"));
+  await expect.poll(() => letGo.has("second")).toBe(true);
+  letGo.get("first")!();
+  await page.waitForTimeout(300);
+  letGo.get("second")!();
+  await expect(form(view)).toBeHidden();
+  await expect(details(view)).toBeVisible();
+  await expect(details(view).locator(".heading")).toHaveText("Just added");
+  // Gone from the file, it takes its card with it.
+  await view.evaluate((v, without) => void ((v as unknown as { annotationsText: string }).annotationsText = without), own);
+  await expect(details(view)).toBeHidden();
+});
+
+test("the note on the card stays where its view changes while its decode is bound again, as for one back on its page after a while", async ({ page }) => {
+  await page.clock.install();
+  const tables = '\n\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n\n[[annotation]]\nid = "named"\nref = "wire/transfer/377095057"\nlabel = "A name"\n\n';
+  await page.route("**/fixtures/own.annotations.toml", (r) => r.fulfill({ contentType: "text/plain", body: SIDECAR.replace('annotations/1"', 'annotations/1.1"').replace("\n\n", tables) }));
+  await page.goto("/e2e/pages/view.html?open&editor&src=fixtures/identify-swd.tickwave&annotations=fixtures/own.annotations.toml");
+  const view = page.locator("#v");
+  const show = (id: string) => view.evaluate((v, id) => (v as unknown as { show(id: string): Promise<unknown> }).show(id).then(() => {}), id);
+  // Once a decoded item's name is in, the decode is bound, and the notes shown have it among them.
+  await show("named");
+  await expect(details(view).locator(".heading")).toHaveText(/^A name/);
+  await show("first-wait");
+  await expect(details(view).locator(".heading")).toHaveText("The target answers WAIT");
+  // The card has all it reads: the clock's jump would have the decode go in the middle of that.
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  const kept = await view.evaluateHandle((v) => ({ v, at: v.parentElement! }));
+  await kept.evaluate(({ v }) => v.remove());
+  await page.clock.fastForward(11_000);
+  await page.clock.resume();
+  // Back, and changed by its page all the while the decode binds, each an update of its own.
+  await kept.evaluate(async ({ v, at }) => {
+    at.append(v);
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 0));
+      v.toggleAttribute("download");
+    }
+  });
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  await expect(details(view)).toBeVisible();
+  await expect(details(view).locator(".heading")).toHaveText("The target answers WAIT");
+});
+
 test("on a recording with no sidecar, the lane a note adds takes a click as a row does, placing cursor A, and what holds nothing is nothing to save", async ({ page }) => {
   await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave`);
   const view = await viewReady(page);

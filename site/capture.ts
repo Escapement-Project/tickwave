@@ -220,9 +220,11 @@ export function inputName(name: string, names: readonly string[]): string {
 /** The merged recording's name, without .tickwave: the recordings' stems, joined by +. */
 export const mergedName = (stems: readonly string[]) => stems.join("+");
 
-/** The accessible names of a recording's alignment field and its Remove, on its head row. */
+/** The accessible names of a recording's alignment field, of its × and of the control that puts its
+ * rows away, on its head. */
 export const alignLabel = (name: string) => `Align ${name} by`;
 export const removeLabel = (name: string) => `Remove ${name}`;
+export const foldLabel = (name: string) => `${name}: its rows`;
 
 /** Files that couldn't be added, `message` saying why. */
 export const notAdded = (message: string) => `That can't be added: ${message}`;

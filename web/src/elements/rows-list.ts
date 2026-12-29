@@ -13,7 +13,9 @@ import type { Analyses, ItemKey } from "../decode/protocol.ts";
 import { DRAG_PX } from "./base.ts";
 import type { Capture } from "./capture.ts";
 import { el, scroller } from "./dom.ts";
-import { listOf, type Listed } from "./listing.ts";
+import type { KeptHead } from "./kept-head.ts";
+import { listOf, type Block, type Listed } from "./listing.ts";
+import type { RowPlace } from "./row-place.ts";
 
 /** The least height of a row whose edge has room for a range's two ends between its scale's. */
 const TWO_AT = 56;
@@ -63,8 +65,10 @@ export interface RowsHost {
   setChannels(names: string): void;
   /** The reader moved what holds channel `channel`, where the view shapes. */
   ordered(channel: number): void;
-  /** Opens the decoder dialog on analysis `k`, the focus going to `back` once it closes. */
-  edit(k: number, back: () => HTMLElement | null): void;
+  /** Drops down what sets up analysis `k`, or the channel, at `opener`, the name in its row. */
+  edit(row: { readonly analysis: number } | { readonly channel: number }, opener: () => HTMLElement): void;
+  /** What stays in sight over the rows. */
+  readonly head: KeptHead;
   /** The mouse or pen over the plot, in its coordinates. */
   pointer(): { readonly x: number; readonly y: number } | null;
   layout(): void;
@@ -89,6 +93,8 @@ export class RowsList {
   /** The analyses the reader opened, by id. */
   readonly #open = new Set<string>();
   #order: readonly string[] | null = null;
+  /** The channels whose rows the reader keeps at the top, by name. */
+  #kept: ReadonlySet<string> = new Set();
   #cited: { readonly analysis: string; readonly lane: number; all: boolean } | null = null;
   /** The row the reader is moving: the first channel it holds, and the order it would leave. */
   #moving: { readonly channel: number; order: readonly string[] } | null = null;
@@ -101,19 +107,21 @@ export class RowsList {
   forget(): void {
     this.#open.clear();
     this.#order = null;
+    this.#kept = new Set();
     this.#cited = null;
     this.#moving = null;
   }
 
-  /** The analyses the reader opened, and the order given to the rows, null for their own. */
-  get stand(): { readonly open: readonly string[]; readonly order: readonly string[] | null } {
-    return { open: [...this.#open].sort(), order: this.#order };
+  /** The analyses the reader opened, the order given to the rows, null for their own, and the
+   * channels whose rows are kept at the top. */
+  get stand(): { readonly open: readonly string[]; readonly order: readonly string[] | null; readonly kept: readonly string[] } {
+    return { open: [...this.#open].sort(), order: this.#order, kept: [...this.#kept].sort() };
   }
 
-  set stand({ open, order }) {
+  set stand({ open, order, kept }) {
     this.forget();
     for (const id of open) this.#open.add(id);
-    this.#order = order;
+    [this.#order, this.#kept] = [order, new Set(kept)];
   }
 
   /** The view has the full tools from now on: its rows' controls are others. */
@@ -154,6 +162,8 @@ export class RowsList {
       groups: plot.groups,
       analyses: this.#host.analyses(),
       order: this.#moving?.order ?? this.#order,
+      kept: this.#keeps ? this.#kept : new Set(),
+      shut: this.#host.capture()?.shut ?? new Set(),
       open: this.#open,
       cited: this.#cited,
       wires: this.#host.article() || own != null,
@@ -230,7 +240,10 @@ export class RowsList {
   /** Scrolls the rows, not the page, as far as shows the middle of `line`. */
   #scrollTo(line: { readonly top: number; readonly height: number }): void {
     const box = this.#host.plotBox.parentElement!;
-    const [top, bottom] = [line.top - this.#host.plot.layout!.rowsTop, line.top + line.height - box.clientHeight];
+    const { head } = this.#host;
+    // One that is kept in sight is there.
+    if (line.top < head.foot) return;
+    const [top, bottom] = [line.top - head.foot, line.top + line.height - box.clientHeight];
     const middle = line.height / 2;
     if (box.scrollTop > top + middle) box.scrollTop = top;
     else if (box.scrollTop < bottom - middle) box.scrollTop = bottom;
@@ -242,12 +255,41 @@ export class RowsList {
     return this.#listed?.blocks.findIndex((b) => b.channels.includes(channel)) ?? -1;
   }
 
+  /** Whether the reader can keep rows at the top: not while the rows are those of a capture, whose
+   * order is that of the recording it makes. */
+  get #keeps(): boolean {
+    return !this.#host.shaping() && this.#host.capture()?.own == null;
+  }
+
+  /** Where the row of a channel or of an analysis stands, and what moves it. */
+  placeOf(row: { readonly channel: number } | { readonly analysis: number }): RowPlace | null {
+    const same = (r: ListLine["row"]) => ("channel" in row ? "channel" in r && r.channel === row.channel : "analysis" in r && r.analysis === row.analysis);
+    const at = this.#listed?.list.rows.find((r) => same(r.row))?.of ?? ("channel" in row ? this.#blockOf(row.channel) : -1);
+    if (at < 0 || this.#host.article()) return null;
+    const { blocks } = this.#listed!;
+    const block = blocks[at];
+    if (block.channels.length === 0) return null;
+    return {
+      up: this.#moved(at, at - 1) !== null,
+      down: this.#moved(at, at + 1) !== null,
+      kept: this.#keeps ? block.kept : null,
+      move: (by) => void this.moveBy(block.channels[0], by),
+      keep: (on) => this.#keep(block, on),
+    };
+  }
+
+  #keep(block: Block, on: boolean): void {
+    const names = block.channels.map((c) => this.#host.info()!.channels[c].name);
+    this.#kept = new Set([...[...this.#kept].filter((name) => !names.includes(name)), ...(on ? names : [])]);
+    this.#host.layout();
+  }
+
   /** The recording's channels, by name, with the block at `from` at place `to` among the others: a
-   * grouped one stays among its group's. Null where that moves nothing. */
+   * grouped one stays among its group's, and one kept at the top among those. Null where that moves
+   * nothing. */
   #moved(from: number, to: number): string[] | null {
     const blocks = this.#listed!.blocks;
-    const { group } = blocks[from];
-    const mates = blocks.flatMap((b, i) => (b.group === group ? [i] : []));
+    const mates = blocks.flatMap((b, i) => (this.#mates(b, blocks[from]) ? [i] : []));
     const at = Math.max(mates[0], Math.min(mates[mates.length - 1], to));
     if (at === from) return null;
     const order = blocks.filter((_, i) => i !== from);
@@ -256,10 +298,14 @@ export class RowsList {
     return order.flatMap((b) => b.channels.map((c) => channels[c].name));
   }
 
+  #mates(a: Block, b: Block): boolean {
+    return a.group === b.group && a.kept === b.kept;
+  }
+
   /** Whether what holds `channel` has anywhere to go. */
   #movable(of: number): boolean {
     const blocks = this.#listed!.blocks;
-    return blocks.some((b, i) => i !== of && b.group === blocks[of].group);
+    return blocks.some((b, i) => i !== of && this.#mates(b, blocks[of]));
   }
 
   #take(order: readonly string[], channel: number): void {
@@ -326,17 +372,19 @@ export class RowsList {
       box.remove();
       this.#cells.delete(id);
     }
-    // The keys go from row to row in the rows' order. The one with the pointer stays in the page:
-    // out of it, it would lose the pointer.
-    const boxes = cells.map((c) => c.box);
-    if (boxes.some((box, i) => box.parentNode !== plotBox || (i > 0 && box.previousSibling !== boxes[i - 1]))) {
-      const focused = root.activeElement as HTMLElement | null;
+    const { head } = this.#host;
+    const focused = root.activeElement as HTMLElement | null;
+    for (const [of, into] of [[cells.filter((c) => head.holds(c.line.of)), head.rows], [cells.filter((c) => !head.holds(c.line.of)), plotBox]] as const) {
+      // The keys go from row to row in the rows' order. The one with the pointer stays in the page:
+      // out of it, it would lose the pointer.
+      const boxes = of.map((c) => c.box);
+      if (boxes.every((box, i) => box.parentNode === into && (i === 0 || box.previousSibling === boxes[i - 1]))) continue;
       const held = Math.max(0, boxes.findIndex((box) => box.contains(focused)));
-      if (boxes[held].parentNode !== plotBox) plotBox.append(boxes[held]);
+      if (boxes[held].parentNode !== into) into.append(boxes[held]);
       boxes[held].before(...boxes.slice(0, held));
       boxes[held].after(...boxes.slice(held + 1));
-      if (focused && root.activeElement !== focused) focused.focus({ preventScroll: true });
     }
+    if (focused && root.activeElement !== focused && focused.isConnected) focused.focus({ preventScroll: true });
     this.follow();
     this.read();
   }
@@ -377,14 +425,17 @@ export class RowsList {
     // Over a row, only as wide as its words: a finger on the trace under it would press it.
     const wide = list.band > 0 ? Math.min(end - x, this.#host.plot.nameWidth(line.name) + 8) : end - x;
     const article = this.#host.article();
-    const names = row.kind === "more" || (row.kind === "decoder" && !article);
+    const sets = !article && (row.kind === "decoder" || (own && this.#host.capture()?.own == null));
+    const names = row.kind === "more" || sets;
     button.hidden = !names;
     name.hidden = names || given !== null;
     const over = names ? button : name;
     Object.assign(over.style, { left: `${x - 4}px`, width: `${Math.max(0, wide)}px` });
     const whole = line.beside ? `${line.name}, ${line.beside}` : line.name;
-    over.title = row.kind === "decoder" ? `${whole}${article ? "" : ": its ports and settings"}${this.#recorded(row.analysis)}` : whole;
+    over.title = row.kind === "decoder" ? `${whole}${article ? "" : ": its ports and settings"}${this.#recorded(row.analysis)}` : sets ? `${whole}: its scale and place` : whole;
     if (names) button.setAttribute("aria-label", line.name);
+    if (sets) button.setAttribute("aria-haspopup", "dialog");
+    else button.removeAttribute("aria-haspopup");
     reading.style.right = `${width - end}px`;
   }
 
@@ -426,7 +477,7 @@ export class RowsList {
     button.addEventListener("click", () => {
       const { row } = cell.line;
       if (row.kind === "more") this.#fold(cell.line);
-      else if (row.kind === "decoder") this.#host.edit(row.analysis, () => this.#cells.get(cell.line.id)?.button ?? plotBox);
+      else if ("analysis" in row || "channel" in row) this.#host.edit(row, () => this.#cells.get(cell.line.id)?.button ?? plotBox);
     });
     if (grip) this.#drags(cell, grip);
     return cell;
@@ -489,7 +540,9 @@ export class RowsList {
       else if (e.clientY > seen.bottom - EDGE_PX) page?.scrollBy(0, EDGE_PX / 2);
       const names = this.#host.info()!.channels;
       const from = this.#blockOf(drag.channel);
-      const order = this.#moved(from, this.#placeAt(from, e.clientY - plotBox.getBoundingClientRect().top));
+      const { head } = this.#host;
+      const y = e.clientY - plotBox.getBoundingClientRect().top;
+      const order = this.#moved(from, this.#placeAt(from, head.holds(from) ? y - head.at : y));
       if (drag.moved && !order) return;
       drag.moved = true;
       this.#moving = { channel: drag.channel, order: order ?? this.#listed!.blocks.flatMap((b) => b.channels.map((c) => names[c].name)) };
