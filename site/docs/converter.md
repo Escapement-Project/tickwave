@@ -822,6 +822,7 @@ them:
 |---|---|
 | `tickwave-embed` | putting a recording on a web page |
 | `tickwave-logic-mso` | getting a recording from a Saleae analyser: in a script, or from a `.sal` file or an export |
+| `tickwave-read-capture` | finding out what a capture shows. It's short, and sends the agent to `tickwave look` |
 
 ```sh
 tickwave skill --install

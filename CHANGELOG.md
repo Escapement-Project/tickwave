@@ -335,9 +335,9 @@ On the Open page, the bin on an agent's note takes it out of the next recording 
 and Send have a tick for agents' notes: without it, the file is written without them, and they stay on
 the page. Send says how many notes go along.
 
-`tickwave skill --install` puts two skills where a coding agent looks for them. One is on putting a
-recording on a web page, the other on getting one from a Saleae analyser. The commands' own `--help`
-does for the rest.
+`tickwave skill --install` puts three skills where a coding agent looks for them: one on putting a
+recording on a web page, one on getting a recording from a Saleae analyser, and a short one that has it
+begin with `tickwave look` when it's given a capture. The commands' own `--help` does for the rest.
 
 `look`, `edges`, `measure`, `render` and `export` take a place in a recording in more ways: `--at 8.6ms
 --around -1us..1us` for what's either side of it, `--window 8ms..` with an end left out, and `@reset`
