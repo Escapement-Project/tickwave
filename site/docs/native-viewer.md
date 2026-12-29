@@ -171,8 +171,8 @@ also say what to open on:
 | `--sidecar notes.toml` | takes that sidecar, a file or an address, and not the one beside the recording |
 | `--new-window` | opens a new window, not a tab |
 
-If you have the `tickwave` command too, `tickwave open --native` starts the app and takes the same
-options. The app has to be beside `tickwave`, or on your `PATH`.
+If you have the `tickwave` command too, `tickwave open` starts the app and takes the same options. The
+app has to be beside `tickwave`, or on your `PATH`.
 
 ## Where things are
 

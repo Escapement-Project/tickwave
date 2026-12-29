@@ -50,8 +50,8 @@ matching your page's colours, and what to look at when nothing shows.
 
 ### The command
 
-`tickwave` converts, merges, decodes and checks captures, draws them as pictures, and opens them in
-your browser. Get `tickwave-vX.Y.Z-<target>.tar.gz` from the release, or the `.zip` for Windows, and
+`tickwave` converts, merges, decodes and checks captures, draws them as pictures, and opens them, in the
+app or your browser. Get `tickwave-vX.Y.Z-<target>.tar.gz` from the release, or the `.zip` for Windows, and
 put the program in it on your `PATH`. The Linux one is static, so it doesn't depend on your system's
 C library.
 
@@ -202,8 +202,8 @@ npx playwright install chromium firefox   # once, for the browser tests
 npm run check                             # typecheck, lint, unit tests, build and browser tests
 ```
 
-`tickwave open` needs the viewer inside the command. Build it after the web build, with the `viewer`
-feature:
+To open a recording in the browser, `tickwave open` needs the viewer inside the command. Build it
+after the web build, with the `viewer` feature:
 
 ```sh
 cargo build --release -p escapement-tickwave-cli --features viewer

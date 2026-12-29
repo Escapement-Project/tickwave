@@ -570,7 +570,7 @@ fn the_browser_is_given_the_file_and_what_is_shown() {
     let recording = recording.to_str().unwrap();
     let window = "--window=377100000..377135000";
     let args = |given: &[&str]| -> Vec<String> {
-        let ends = [&["open"], given, &[window, "--", recording]].concat();
+        let ends = [&["open", "--browser"], given, &[window, "--", recording]].concat();
         ends.into_iter().map(str::to_owned).collect()
     };
     assert_eq!(started(&mut scene), (args(&[&sidecar]), false));
@@ -636,7 +636,10 @@ fn the_browser_is_given_no_sidecar_that_is_not_on_disk() {
         .map(words)
         .filter(|a| a.starts_with("--"))
         .collect();
-    assert_eq!(options, ["--window=377100000..377135000", "--"]);
+    assert_eq!(
+        options,
+        ["--browser", "--window=377100000..377135000", "--"]
+    );
     assert!(to.without.is_some());
 }
 

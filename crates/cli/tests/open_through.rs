@@ -25,6 +25,7 @@ fn native_passes_the_sidecar_place_and_window_on() {
     )
     .unwrap();
     fs::set_permissions(&viewer, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(dir.path().join("capture.tickwave"), "").unwrap();
     for (given, passed) in [
         (
             vec![

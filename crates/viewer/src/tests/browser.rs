@@ -163,6 +163,7 @@ fn a_file_is_served_until_the_window_closes() {
     let sidecar = format!("--sidecar={}", hand.display());
     let expect = [
         "open",
+        "--browser",
         &sidecar,
         "--at=wire/transfer/377095057",
         "--window=377100000..377135000",

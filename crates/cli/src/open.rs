@@ -1,5 +1,6 @@
-//! `tickwave open` starts the native viewer with `--native`. The browser mode serves the viewer,
-//! a recording and its sidecar on 127.0.0.1 until the process is stopped.
+//! `tickwave open` starts the app, tickwave-viewer, where that is installed. Else, or where it's
+//! asked for, it serves the viewer's page, a recording and its sidecar on 127.0.0.1 until the process
+//! is stopped.
 //!
 //! The site is served at the root. The named files are served under a token drawn for this run,
 //! each by its own name, and nothing else from their directories. The browser is started on a
@@ -78,13 +79,13 @@ impl Site for Embedded {
 
 /// The site this binary carries.
 #[cfg(feature = "viewer")]
-pub fn viewer() -> Result<Box<dyn Site>> {
+fn site() -> Result<Box<dyn Site>> {
     Ok(Box::new(Embedded))
 }
 
 /// The site this binary carries: none.
 #[cfg(not(feature = "viewer"))]
-pub fn viewer() -> Result<Box<dyn Site>> {
+fn site() -> Result<Box<dyn Site>> {
     bail!(
         "this tickwave was built without the browser viewer: run \
          crates/wasm/build.sh, crates/convert-wasm/build.sh and crates/decode-wasm/build.sh, then \
@@ -92,47 +93,111 @@ pub fn viewer() -> Result<Box<dyn Site>> {
     )
 }
 
-/// Opens the recording `args` names, in the browser or the native viewer.
+/// Which viewer a command asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    /// The app where it's installed and has a screen, else the page.
+    Either,
+    App,
+    /// The page, served on `port`, any that's free where it's 0, and opened in a `browser`.
+    Page {
+        port: u16,
+        browser: bool,
+    },
+}
+
+impl Wanted {
+    /// The page where something was said of it, else either.
+    pub fn page(asked: bool, port: Option<u16>, no_browser: bool) -> Self {
+        match asked || port.is_some() || no_browser {
+            true => Self::Page {
+                port: port.unwrap_or(0),
+                browser: !no_browser,
+            },
+            false => Self::Either,
+        }
+    }
+}
+
+/// What opens a recording.
+pub enum Viewer {
+    /// tickwave-viewer, the program at this path.
+    App(PathBuf),
+    /// The page this program carries, served on `port` and opened in a `browser`.
+    Page {
+        site: Box<dyn Site>,
+        port: u16,
+        browser: bool,
+    },
+}
+
+impl Viewer {
+    /// The viewer `wanted`, or why there isn't one.
+    pub fn find(wanted: Wanted) -> Result<Self> {
+        let (port, browser) = match wanted {
+            Wanted::App => return Ok(Self::App(app().with_context(no_app)?)),
+            Wanted::Either => match app().filter(|_| has_screen()) {
+                Some(app) => return Ok(Self::App(app)),
+                None => (0, true),
+            },
+            Wanted::Page { port, browser } => (port, browser),
+        };
+        Ok(Self::Page {
+            site: site()?,
+            port,
+            browser,
+        })
+    }
+
+    /// Opens the file `recording`, with `sidecar` or the one beside it. The app is left to itself; the
+    /// page is served until the process is stopped.
+    pub fn open(self, recording: &Path, sidecar: Option<&Path>, at: &At) -> Result<()> {
+        match self {
+            Self::App(app) => {
+                let sidecar = sidecar.map(Path::as_os_str);
+                launch(&app, &native_args(recording.as_os_str(), sidecar, at))
+            }
+            Self::Page {
+                site,
+                port,
+                browser,
+            } => open_file(site, recording, sidecar, at, port, browser),
+        }
+    }
+}
+
+/// Opens the recording `args` names.
 pub fn run(args: OpenArgs) -> Result<()> {
+    let wanted = args.wanted();
     let OpenArgs {
         recording,
-        native,
         new_window,
         sidecar,
         at,
         window,
         persistence,
-        serve,
         ..
     } = args;
     let at = At {
         annotation: at,
         window,
         persistence,
+        new_window,
     };
-    if native {
-        let sidecar = sidecar.as_deref().map(Path::as_os_str);
-        let mut args = native_args(recording.as_os_str(), sidecar, &at);
-        if new_window {
-            args.insert(0, "--new-window".into());
-        }
-        launch_native(&args)
-    } else if is_address(&recording) {
+    let address = is_address(&recording);
+    if !address {
+        // Said here rather than in a window of the app's.
+        fs::metadata(&recording).with_context(|| format!("reading {}", recording.display()))?;
+    }
+    let viewer = Viewer::find(wanted);
+    if address && wanted != Wanted::App && !matches!(viewer, Ok(Viewer::App(_))) {
         bail!(
             "tickwave open serves recordings from this computer: open {} on the Open \
              page, or with --native",
             recording.display()
         )
-    } else {
-        open_file(
-            viewer()?,
-            &recording,
-            sidecar.as_deref(),
-            &at,
-            serve.port,
-            !serve.no_browser,
-        )
     }
+    viewer?.open(&recording, sidecar.as_deref(), &at)
 }
 
 /// Where the viewer opens a recording: at an annotation or a decoded citation, over a window, on
@@ -144,11 +209,13 @@ pub struct At {
     pub window: Option<(String, String)>,
     /// The id of the sidecar's persistence view to show in place of the plot.
     pub persistence: Option<String>,
+    /// In a window of its own, where it's the app that opens it.
+    pub new_window: bool,
 }
 
 /// tickwave-viewer's arguments for `recording` with `sidecar`, each a file or an address, at `at`:
 /// the options, then `--` and the recording, so a recording named like an option stays a recording.
-pub fn native_args(recording: &OsStr, sidecar: Option<&OsStr>, at: &At) -> Vec<OsString> {
+fn native_args(recording: &OsStr, sidecar: Option<&OsStr>, at: &At) -> Vec<OsString> {
     // Each value in its option's own argument: one that starts with `-`, as `-5us..5us` does, would
     // read as an option.
     let option = |name: &str, value: &OsStr| {
@@ -158,6 +225,7 @@ pub fn native_args(recording: &OsStr, sidecar: Option<&OsStr>, at: &At) -> Vec<O
     };
     let window = (at.window.as_ref()).map(|(start, end)| format!("{start}..{end}"));
     [
+        at.new_window.then(|| "--new-window".into()),
         sidecar.map(|s| option("--sidecar=", s)),
         (at.persistence.as_ref()).map(|id| option("--persistence=", id.as_ref())),
         (at.annotation.as_ref()).map(|id| option("--at=", id.as_ref())),
@@ -170,42 +238,47 @@ pub fn native_args(recording: &OsStr, sidecar: Option<&OsStr>, at: &At) -> Vec<O
     .collect()
 }
 
-/// Starts tickwave-viewer, from beside this program or else from PATH, with `args`.
-pub fn launch_native(args: &[OsString]) -> Result<()> {
-    let executable = format!("tickwave-viewer{}", std::env::consts::EXE_SUFFIX);
-    let spawn = |program: &Path| {
-        let mut command = Command::new(program);
-        command
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null());
-        // A GUI holding a redirected pipe open would keep a caller waiting after we exit.
-        if !io::stderr().is_terminal() {
-            command.stderr(Stdio::null());
-        }
-        command.spawn()
-    };
+/// The app's program: beside this one, or else on PATH.
+fn app() -> Option<PathBuf> {
+    let name = format!("tickwave-viewer{}", std::env::consts::EXE_SUFFIX);
+    let beside = std::env::current_exe().ok();
+    let beside = beside.as_deref().and_then(Path::parent).map(Path::to_owned);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    (beside.into_iter().chain(std::env::split_paths(&path)))
+        .map(|folder| folder.join(&name))
+        .find(|program| program.is_file())
+}
 
-    if let Ok(cli) = std::env::current_exe() {
-        let sibling = cli.with_file_name(&executable);
-        match spawn(&sibling) {
-            Ok(_) => return Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(error).with_context(|| format!("starting {}", sibling.display()));
-            }
-        }
-    }
+fn no_app() -> String {
+    format!(
+        "tickwave-viewer{} was not found beside tickwave or on PATH. It's the app, a download of its \
+         own in tickwave's releases. Without --native the recording opens in your browser",
+        std::env::consts::EXE_SUFFIX
+    )
+}
 
-    match spawn(Path::new(&executable)) {
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => bail!(
-            "{executable} was not found beside tickwave or on PATH. From the tickwave checkout, \
-             run `cargo build --locked --release -p escapement-tickwave-viewer` and install \
-             {executable} beside tickwave or in a directory on PATH"
-        ),
-        Err(error) => Err(error).with_context(|| format!("starting {executable} from PATH")),
+/// Whether a window opened from here is seen: not over SSH, and on Linux and the BSDs not without a
+/// desktop, which says so in the environment.
+fn has_screen() -> bool {
+    let said = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    let desktop = cfg!(any(windows, target_os = "macos"));
+    !said("SSH_CONNECTION") && (desktop || said("WAYLAND_DISPLAY") || said("DISPLAY"))
+}
+
+/// Starts `app` with `args`, and leaves it running.
+fn launch(app: &Path, args: &[OsString]) -> Result<()> {
+    let mut command = Command::new(app);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    // A GUI holding a redirected pipe open would keep a caller waiting after we exit.
+    if !io::stderr().is_terminal() {
+        command.stderr(Stdio::null());
     }
+    (command.spawn())
+        .map(drop)
+        .with_context(|| format!("starting {}", app.display()))
 }
 
 /// A file served under the token by `name`, read from `path`.
@@ -760,7 +833,7 @@ fn file_name(path: &Path) -> Result<String> {
 
 /// Serves `recording` and its sidecar with `site` until the process is stopped: the sidecar given,
 /// or the one beside the recording by its name.
-pub fn open_file(
+fn open_file(
     site: Box<dyn Site>,
     recording: &Path,
     sidecar: Option<&Path>,
@@ -1202,6 +1275,7 @@ mod tests {
             annotation: Some("swd/read/377094557".into()),
             window: Some(("377.1 ms".into(), "378ms".into())),
             persistence: Some("rails & rises".into()),
+            ..At::default()
         };
         assert_eq!(
             page(&at),
@@ -1233,6 +1307,7 @@ mod tests {
             annotation: Some("first-wait".into()),
             window: Some(("-5us".into(), "5us".into())),
             persistence: Some("rails".into()),
+            new_window: true,
         };
         assert_eq!(
             native_args(
@@ -1241,6 +1316,7 @@ mod tests {
                 &at,
             ),
             [
+                os("--new-window"),
                 os("--sidecar=https://e.org/r.annotations.toml"),
                 os("--persistence=rails"),
                 os("--at=first-wait"),

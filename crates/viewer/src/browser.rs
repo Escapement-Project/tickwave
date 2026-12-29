@@ -50,8 +50,8 @@ pub fn link(src: &str, annotations: Option<&str>, at: &At) -> String {
         .finish()
 }
 
-/// The `tickwave` command there is: beside this program, or else on PATH, as `tickwave open
-/// --native` looks for this one.
+/// The `tickwave` command there is: beside this program, or else on PATH, as `tickwave open` looks
+/// for this one.
 pub fn command() -> Option<PathBuf> {
     #[cfg(test)]
     return crate::testing::COMMAND.with_borrow(Clone::clone);
@@ -90,6 +90,8 @@ impl Serve {
         let window = format!("{}..{}", at.window.start, at.window.end);
         let args = [
             Some("open".into()),
+            // The command would start this app otherwise.
+            Some("--browser".into()),
             sidecar.map(|s| option("--sidecar=", s.as_os_str())),
             (at.cited.as_ref()).map(|cited| option("--at=", cited.as_ref())),
             Some(option("--window=", window.as_ref())),

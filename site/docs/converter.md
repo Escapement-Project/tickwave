@@ -20,8 +20,8 @@ It answers with what it made:
 capture.tickwave: 8 channels, 0.0020000 s, 4 kB
 ```
 
-Add `--open`, and the recording opens in your browser as soon as it's written. Before you throw the
-capture away, [have the recording compared with it](#checking-a-recording-against-its-capture), edge
+Add `--open`, and the recording [opens](#opening-a-recording) as soon as it's written. Before you throw
+the capture away, [have the recording compared with it](#checking-a-recording-against-its-capture), edge
 by edge.
 
 [Getting started](getting-started.md#install-tickwave) says where to get the command. If you'd
@@ -458,11 +458,14 @@ before anything was moved.
 tickwave open identify-swd.tickwave
 ```
 
-It opens in your browser, in [the viewer](viewer.md), with its notes, whether they're in the
-recording or in a sidecar beside it. Your own computer serves the page, and only to itself. It stays
-up until you press Ctrl-C.
+If you have [the app](native-viewer.md), `tickwave-viewer`, beside `tickwave` or on your PATH, the
+recording opens there. Otherwise it opens in your browser, in [the viewer](viewer.md). Its notes come
+with it either way, whether they're in the recording or in a sidecar beside it.
 
-If you edit the notes there, Save the sidecar writes them beside the recording. If the file has
+Your own computer serves the page, and only to itself. It stays up until you press Ctrl-C. Over SSH, and
+where there's no desktop, you always get the page, and its address to open somewhere else.
+
+If you edit the notes on the page, Save the sidecar writes them beside the recording. If the file has
 changed on your disk meanwhile, it won't write over it.
 
 | Option | What it does |
@@ -471,10 +474,14 @@ changed on your disk meanwhile, it won't write over it.
 | `--window 377ms..378ms` | opens on that stretch |
 | `--persistence rises` | opens on that [persistence view](viewer.md#persistence-views) |
 | `--sidecar notes.toml` | takes that sidecar, not the one beside the recording |
-| `--native` | opens it in [the app](native-viewer.md), if `tickwave-viewer` is beside `tickwave` or on your PATH. That takes an `https://` address too |
-| `--new-window` | with `--native`, opens a new window, not a tab |
-| `--no-browser` | only prints the address, for a browser you start yourself |
-| `--port 8080` | serves on that port. Otherwise it's any that's free |
+| `--browser` | opens the page, even if you have the app |
+| `--no-browser` | serves the page and only prints its address, for a browser you start yourself |
+| `--port 8080` | serves the page on that port. Otherwise it's any that's free |
+| `--native` | opens the app, and fails if you don't have it |
+| `--new-window` | opens the app in a new window, not a tab |
+
+The app takes a recording's `https://` address too. It also takes a capture that you haven't converted, if
+you don't say where to open it.
 
 ## Reading what a viewer shows
 
@@ -518,8 +525,8 @@ If you have more than one viewer open, name the recording: `tickwave viewing uar
 for one that you have in a tab behind another in the app. Without its name you get the tab in front, and
 "Also open in it" lists the others.
 
-`--json` prints it all for a program, with `"behind": true` on the tabs behind. `--recipe` prints only the decoders, as [a
-recipe](#keeping-the-settings-in-a-file).
+`--json` prints it all for a program, with `"behind": true` on the tabs behind. `--recipe` prints only
+the decoders, as [a recipe](#keeping-the-settings-in-a-file).
 
 You can tell when it has happened. From the first time a program asks, an eye stays on the app's
 toolbar, or beside the recording's name on a page, until you close it. The recording's details say
@@ -1302,8 +1309,8 @@ About a CSV file:
 
 About the command itself:
 
-- **"this tickwave was built without the browser viewer"** `open` and `--open` need the viewer
-  inside the program. A release has it. If you built the command yourself, the message says how to
+- **"this tickwave was built without the browser viewer"** To open a recording in your browser, the
+  program needs the viewer inside it. A release has it. If you built the command yourself, the message says how to
   add it.
 
 ## Getting it
