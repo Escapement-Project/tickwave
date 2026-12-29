@@ -34,11 +34,6 @@ impl<T: Clone> Chunks<T> {
         }
     }
 
-    /// Takes the last element off; it must be in the tail.
-    pub fn pop_tail(&mut self) -> Option<T> {
-        Arc::make_mut(&mut self.tail).pop()
-    }
-
     pub fn len(&self) -> usize {
         self.sealed.len() * CHUNK + self.tail.len()
     }
