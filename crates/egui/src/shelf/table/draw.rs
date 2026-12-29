@@ -379,7 +379,7 @@ impl Table {
         paint.line(ui, row);
         let own = row.with_max_y(row.top() + line.tall(self.both()));
         let opened = self.opened(line);
-        let opens = (self.both() && !line.wire).then_some(opened);
+        let opens = (self.both() && line.timed).then_some(opened);
         if paint.name(ui, (own, id), (name, &line.note, opens)) {
             pressed = Some(Pressed::Open(k));
         }

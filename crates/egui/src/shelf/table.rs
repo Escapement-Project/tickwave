@@ -22,9 +22,9 @@ use std::ops::Range;
 
 use egui::{Rect, Ui};
 use escapement_tickwave_present::levels::Value;
-use escapement_tickwave_view::ChannelInfo;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{format_interval, format_rate};
+use escapement_tickwave_view::{ChannelInfo, ChannelKind};
 
 use self::ask::{Ask, Of, Part, Whole};
 pub(super) use self::cells::is_wire;
@@ -73,6 +73,8 @@ impl<K: PartialEq, T> Got<K, T> {
 struct Line {
     channel: usize,
     wire: bool,
+    /// Its rises and falls can be timed: one worked out from others has no samples of its own.
+    timed: bool,
     whole: Option<Whole>,
     read: Option<Got<Of, Read>>,
     totals: Option<Got<Cursors, Result<Totals, String>>>,
@@ -298,6 +300,7 @@ impl Table {
             self.lines.push(had.remove(&c).unwrap_or_else(|| Line {
                 channel: c,
                 wire: is_wire(&info[c]),
+                timed: info[c].kind == ChannelKind::Analog,
                 whole: None,
                 read: None,
                 totals: None,

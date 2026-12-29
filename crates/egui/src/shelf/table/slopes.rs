@@ -225,7 +225,7 @@ impl Table {
     /// Whether what is under row `k` shows.
     pub(super) fn opened(&self, line: &Line) -> bool {
         let asked = self.asked.get(&line.channel);
-        self.both() && !line.wire && asked.is_some_and(|asked| asked.open)
+        self.both() && line.timed && asked.is_some_and(|asked| asked.open)
     }
 
     /// Between which values `line` is timed, whose range is that from A to B. None where it isn't,
