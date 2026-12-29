@@ -15,8 +15,8 @@ or for whoever you send it to. The app is worth having if you look at captures o
   processor's cores, and doesn't have to fit in a tab's memory.
 - **It opens a recording from any address.** The page can only do that if the site lets other sites
   read its files.
-- **It does a few things [the page doesn't](#what-the-page-doesnt-have),** such as hiding a channel,
-  or searching your notes.
+- **It does a few things [the page doesn't](#what-the-page-doesnt-have),** such as following a recording
+  while it's still being written, or searching your notes.
 
 ## Getting it
 
@@ -269,17 +269,13 @@ the list stays decoded, and the line under that says how much of it.
 
 ## What the page doesn't have
 
-- **Hide a channel.** Press its name and choose Hide it. Beside + Row it says how many are hidden, and
-  + Row brings one back. If you then save, the recording opens that way for others too, and they can do
-  the same.
-- **See where you are.** If the recording has an analog channel, all of it is drawn small under the
-  rows, with the part you're looking at marked. Drag along it to move, or drag an end of the mark to
-  zoom.
+- **Follow a recording** [that's still being written](#a-recording-thats-still-being-written).
 - **Search the notes.** Press notes at the foot for a list of them all. Type part of a label or an id, or
   choose a kind, and click a note to go to it. If any couldn't be shown, it says which and why, and
   Edit one… opens them all the same.
 - **Measure between two recordings before you've merged them.** [Every
-  pair](viewer.md#from-one-channels-edge-to-anothers) works while you're still lining them up.
+  pair](viewer.md#from-one-channels-edge-to-anothers) works while you're still lining them up, and so
+  does a decoder over wires of both.
 
 ## Setting up a persistence view
 
