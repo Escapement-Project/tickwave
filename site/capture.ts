@@ -4,7 +4,7 @@
 // recording couldn't be added. The native viewer says the same, both held to
 // testdata/view/capture.json.
 
-import { TIME_UNITS, formatBytes, formatScaled, formatSourceInterval, roundAt, tickPlace, unitFor } from "../web/src/readouts.ts";
+import { TIME_UNITS, formatBytes, formatInterval, formatScaled, formatSourceInterval, roundAt, tickPlace, unitFor } from "../web/src/readouts.ts";
 import type { Ratio } from "../web/src/source.ts";
 import { parseTime, toTicks } from "../web/src/time.ts";
 import type { Pass, SourceKind } from "../web/src/convert/protocol.ts";
@@ -41,8 +41,12 @@ export const edgesSaid = (n: number) => (n === 0 ? "still" : n === 1 ? "1 edge" 
 /** How many of a capture's channels are kept. */
 export const keptSaid = (taken: number, of: number) => `${count(taken)} of ${count(of)} kept`;
 
-/** How far a channel is moved, later or earlier, at its row. */
-export const movedSaid = (ticks: number, tb: Ratio) => `↔ ${ticks < 0 ? "−" : "+"}${timeOf(Math.abs(ticks), tb).replace(" ", "\u00a0")}`;
+/** How far a channel is moved, later or earlier, at its row: four figures, which it has room for. Its
+ * sheet has the move to the tick. */
+export function movedSaid(ticks: number, tb: Ratio): string {
+  const far = Math.abs(ticks);
+  return `↔ ${ticks < 0 ? "−" : "+"}${formatInterval(far, tb, { num: Math.max(far, 1000), den: 1000 })}`;
+}
 
 /** The files and signals the reader left out, each with why; empty where it left none. */
 export const leftOut = (skipped: readonly (readonly [string, string])[]) => (skipped.length ? `Left out: ${skipped.map(([name, why]) => `${name}: ${why}`).join("; ")}.` : "");

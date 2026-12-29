@@ -129,8 +129,12 @@ async function snug(page: Page, room = 0): Promise<void> {
     await high(page, height);
     over = await view.locator(".scroll").evaluate((s) => s.scrollHeight - s.clientHeight);
   }
-  const more = room + 20 * (await view.locator('[part~="row-handle"]:visible').count());
-  if (more > 0) await high(page, height + more);
+  const handles = view.locator('[part~="row-handle"]:visible');
+  // Those of a decoder that is open stay as high as they are, and + Row at the foot would stand apart.
+  const foot = async () => Math.max(0, ...(await handles.evaluateAll((hs) => hs.map((h) => h.getBoundingClientRect().bottom))));
+  const [was, more] = [await foot(), 20 * (await handles.count())];
+  await high(page, height + more);
+  await high(page, height + Math.min(more, Math.round((await foot()) - was)) + room);
 }
 
 /** A still of `target`, or of the box around every element of a list, `pad` pixels wider each way,
@@ -527,7 +531,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await more.click();
   await still(page, page.locator("#view"), f("editor"));
 
-  // SWD decoded into tracks, zoomed in on the debug port's first read. The sidecar declares the
+  // SWD decoded and open, zoomed in on the debug port's first read. The sidecar declares the
   // roles SWD paints, which stand by SWDIO's name.
   view = await openPage(page, "src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml");
   await view.locator('[part~="add-row"]').click();
@@ -536,6 +540,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await dialog.locator("[role=option]").filter({ has: page.locator(".label", { hasText: /^SWD$/ }) }).click();
   await putOn(dialog).click();
   await decoded(view);
+  await view.getByRole("button", { name: "The rows of SWD", exact: true }).click();
   await setWindow(view, 377_090_000, 377_145_000);
   await settled(view);
   await still(page, page.locator("#view"), f("tracks"));
@@ -620,6 +625,10 @@ inputs = { scans = { analysis = "jtag" } }
 `);
   const read = await selected(view, "jtag-dp/transfer/186000");
   if (!read.includes("Read AP 0x0C: OK, 0x24770011")) fail(`the DP's read says "${read}"`);
+  for (const says of ["The rows of JTAG", "The rows of JTAG-DP"]) {
+    const rows = view.getByRole("button", { name: says, exact: true });
+    if ((await rows.getAttribute("aria-expanded")) !== "true") await rows.click();
+  }
   await windowOnly(page, view, 166_000, 283_000, f("jtag"));
 }
 
@@ -766,7 +775,8 @@ async function i2c(page: Page, f: (name: string) => string): Promise<void> {
   // What the doc says of the figures: the read's two transfers and its last byte, then the notes.
   await says(view, "i2c/transfer/577500", "Write 0x48, 1 byte", "repeated START");
   await says(view, "i2c/transfer/626250", "Read 0x48, 2 bytes");
-  await says(view, "i2c/byte/753750", "0x80, NACK");
+  const last = await selected(view, "i2c/byte/753750");
+  if (!last.includes("0x80, NACK")) fail(`the read's last byte says "${last}", without "0x80, NACK"`);
   await says(view, "i2c/held/650000", "SCL held low");
   await says(view, "i2c/no-answer/800000", "No answer from 0x2C");
   await says(view, "i2c/refused/891250", "Byte refused");

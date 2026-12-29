@@ -140,7 +140,7 @@ export class BesideRows {
   #value(r: BesideRow): string | null {
     const had = this.#values.get(r.key);
     if (had !== undefined) return had;
-    const reads = this.#traces.at(r.key, (t) => ({ exact: t.tile!.kind === "samples" || t.tile!.kind === "edges", reads: readAt(t, r.start, 0) }));
+    const reads = this.#traces.at(r.key, (t) => ({ exact: t.tile!.kind === "samples" || t.tile!.kind === "edges", reads: readAt(t, r.start) }));
     if (reads === null) return null;
     if (reads.reads?.length === 1 || reads.exact) {
       const says = reads.reads?.[0] ?? NONE;
@@ -164,6 +164,6 @@ export class BesideRows {
     const c = of.info.channels[index];
     if (c.kind === "analog") return this.#says(c, await valueAt(of, index, tick));
     const tile = { kind: "edges", start: tick, end: tick + 1, data: await of.source.edges(index, tick, tick + 1) } as const;
-    return readAt({ channel: c, tile, layers: () => [{ tile, start: tick, end: tick + 1 }] }, tick, 0)?.[0] ?? NONE;
+    return readAt({ channel: c, tile, layers: () => [{ tile, start: tick, end: tick + 1 }] }, tick)?.[0] ?? NONE;
   }
 }

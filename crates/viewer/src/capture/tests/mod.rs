@@ -847,7 +847,7 @@ fn jump(capture: &mut Capture, id: &str, window: Option<&str>) {
     capture.open_at(OpenAt {
         id: Some(id.to_owned()),
         window: window.map(|span| navigation::parse_window(span).unwrap()),
-        persistence: None,
+        ..OpenAt::default()
     });
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {

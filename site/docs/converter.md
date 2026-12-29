@@ -268,7 +268,7 @@ nothing to install. Drop the export's folder or the file on it, and it's convert
 is uploaded. [Getting started](getting-started.md#open-your-capture) goes through it from the
 beginning.
 
-![The Open page on identify-swd's Saleae export, converted: its name in the corner with Save beside it, the view of SWCLK and SWDIO, each with a grip at the left of its name, and beside it the list of the export's channels, each with its name and its Time. digital_3_0 is named SWCLK and digital_3_1 SWDIO, and digital_3_2, with 0 edges, is left out](img/converter/convert-day.webp)
+![The Open page on a Logic 2 export, converted. The name of its file is a field at the upper left, with Save beside it. Each of the export's three channels has a row with a tick, the name it has there and a field for its own: digital_3_0 is SWCLK, digital_3_1 is SWDIO, and digital_3_2, which says "still", has no tick](img/converter/convert-day.webp)
 
 What you'd type as an option is at the rows. Untick a channel to leave it out, and its row goes
 pale. Type its name beside the one it has in the capture, and an analog channel's unit after that.
@@ -309,7 +309,7 @@ file, or a page that names its id, won't fit the new one. Your notes are inside 
 
 ### Moving and trimming in the view
 
-[![The view of the export's SWCLK and SWDIO: SWDIO's grip, at the left of its name, dragged sideways to move SWDIO later, then the bar at the start of SWCLK's data dragged in, and the part of SWCLK left out fading](img/converter/shape-day.webp)](img/converter/shape-day.mp4)
+[![SWDIO's grip, at the left of its row, dragged sideways to move SWDIO 80.28 ms later, which the row says after its name. Then the bar at the strip's left end is dragged in. What's left out is hatched there and washed in the rows, and the line at the foot says how much Save writes](img/converter/shape-day.webp)](img/converter/shape-day.mp4)
 
 - **Move a channel in time** by dragging the grip beside its name sideways. If you're zoomed in far
   enough to see edges, it catches on another row's edge as it gets near. Hold Alt to stop it doing
@@ -482,13 +482,14 @@ with it either way, whether they're in the recording or in a sidecar beside it.
 Your own computer serves the page, and only to itself. It stays up until you press Ctrl-C. Over SSH, and
 where there's no desktop, you always get the page, and its address to open somewhere else.
 
-If you edit the notes on the page, Save the sidecar writes them beside the recording. If the file has
-changed on your disk meanwhile, it won't write over it.
+Save on the page writes your notes and decoders beside the recording. If the file has changed on your disk
+meanwhile, it won't write over it.
 
 | Option | What it does |
 |---|---|
 | `--at swd/read/377094557` | opens at a note, by its id, or at a [decoded item](viewer.md#citing-a-decoded-item) |
 | `--window 377ms..378ms` | opens on that stretch |
+| `--cursor 377.2ms` | puts a cursor there. Give it twice for A and B |
 | `--persistence rises` | opens on that [persistence view](viewer.md#persistence-views) |
 | `--sidecar notes.toml` | takes that sidecar, not the one beside the recording |
 | `--browser` | opens the page, even if you have the app |

@@ -168,6 +168,7 @@ also say what to open on:
 |---|---|
 | `--at first-read` | opens at a note, by its id, or at a [decoded item](viewer.md#citing-a-decoded-item) |
 | `--window '377.09 ms..377.25 ms'` | opens on that stretch |
+| `--cursor 377.2ms` | puts a cursor there. Give it twice for A and B |
 | `--persistence rises` | opens on that [persistence view](viewer.md#persistence-views) |
 | `--sidecar notes.toml` | takes that sidecar, a file or an address, and not the one beside the recording |
 | `--new-window` | opens a new window, not a tab |

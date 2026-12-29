@@ -43,7 +43,7 @@ use escapement_tickwave_egui::view::format::annotations::{self, Analysis};
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
-use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
+use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording, time};
 use escapement_tickwave_egui::{
     Cursors, Graph, Lengths, Notes, Overview, Palette, ShapeChange, Shown, ViewState, Viewer,
     ViewerOptions, Wheel, Window, Y,
@@ -273,7 +273,8 @@ fn scroll_rows(ui: &egui::Ui, shown: &Shown) {
 }
 
 /// The lane's words where no annotation lies on a channel shown: the web's `EMPTY_LANE`.
-const EMPTY_LANE: &str = "No annotations on the channels shown";
+const CURSORS: &str = "The cursors asked for are outside the tick range.";
+const EMPTY_LANE: &str = "No notes on the channels shown";
 
 impl Capture {
     /// The recording at `path`, with the sidecar `annotations` or the one beside it; or why it
@@ -507,11 +508,29 @@ impl Capture {
                 Err(problem) => self.navigating.problem = Some(problem),
             }
         }
+        if !target.cursors.is_empty() {
+            self.mark(&target.cursors);
+        }
         if let Some(id) = target.id {
             self.navigating.target = Some(id);
         }
         if let Some(id) = target.persistence {
             self.folding.show_table(Some(id));
+        }
+    }
+
+    /// Places cursor A at the first of `times`, and B at the second, inside the capture, in place of
+    /// those there are.
+    fn mark(&mut self, times: &[time::TimeSpec]) {
+        let rate = self.viewer.recording(|r| r.timebase());
+        let ticks: Option<Vec<_>> = times.iter().map(|t| time::to_ticks(t, rate)).collect();
+        let (Some(ticks), Some(extent)) = (ticks, self.extent()) else {
+            self.navigating.problem = Some(CURSORS.into());
+            return;
+        };
+        self.cursors.clear();
+        for tick in ticks.into_iter().take(2) {
+            self.cursors.place_at(tick.clamp(extent.start, extent.end));
         }
     }
 
@@ -755,8 +774,7 @@ impl Capture {
         }
     }
 
-    /// The recording's extent, for the tests that move the window over it.
-    #[cfg(test)]
+    /// The recording's extent.
     pub fn extent(&self) -> Option<Range<i64>> {
         self.viewer.recording(|r| r.extent())
     }
@@ -765,6 +783,11 @@ impl Capture {
     pub fn place_cursors(&mut self, [a, b]: [i64; 2]) {
         self.cursors.place_a_at(a);
         self.cursors.place_b_at(b);
+    }
+
+    #[cfg(test)]
+    pub fn cursor_ticks(&self) -> [Option<i64>; 2] {
+        self.cursors.ticks()
     }
 
     /// Shows `window`, as a pan or a zoom does.

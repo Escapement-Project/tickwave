@@ -1,17 +1,18 @@
 //! What is on the screen, in the reader's browser: a recording read by its address on tickwave's
-//! Open page, by the link that page's Share makes (web/src/link.ts, held to testdata/view/link.json
-//! too), and a file by the `tickwave open` command, which serves it until it is stopped.
+//! Open page, by its link ([`page`]), and a file by the `tickwave open` command, which serves it
+//! until it is stopped.
+//!
+//! [`page`]: escapement_tickwave_viewing::page
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 
 use eframe::egui::Context;
 use escapement_tickwave_desktop::Pending;
+use escapement_tickwave_viewing::page::At;
 
-pub const OPEN_PAGE: &str = "https://escapement-project.github.io/tickwave/open.html";
 /// The most kept of what the command says, in bytes: its end, which says why it stopped.
 const SAID: usize = 4 << 10;
 
@@ -23,56 +24,17 @@ pub enum Way {
     Command(Serve),
 }
 
-/// Where the page opens a recording: over `window`, at the decoded item `cited`, with A and B at
-/// `cursors`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct At {
-    pub window: Range<i64>,
-    pub cited: Option<String>,
-    pub cursors: [Option<i64>; 2],
-}
-
-/// The Open page with the recording at the address `src`, and its sidecar's `annotations`.
-pub fn link(src: &str, annotations: Option<&str>, at: &At) -> String {
-    let window = format!("{} {}", at.window.start, at.window.end);
-    let cursors = at.cursors.iter().flatten().map(i64::to_string);
-    let cursors = cursors.collect::<Vec<_>>().join(" ");
-    let named = [
-        ("src", Some(src)),
-        ("annotations", annotations),
-        ("annotation", at.cited.as_deref()),
-        ("window", Some(&window)),
-        ("cursors", Some(&*cursors).filter(|c| !c.is_empty())),
-    ];
-    let start = format!("{OPEN_PAGE}?");
-    let length = start.len();
-    form_urlencoded::Serializer::for_suffix(start, length)
-        .extend_pairs(
-            named
-                .iter()
-                .filter_map(|(name, value)| Some((name, (*value)?))),
-        )
-        .finish()
-}
-
 /// The `tickwave` command there is: beside this program, or else on PATH, as `tickwave open` looks
 /// for this one.
 pub fn command() -> Option<PathBuf> {
     #[cfg(test)]
     return crate::testing::COMMAND.with_borrow(Clone::clone);
     #[cfg(not(test))]
-    found(
+    escapement_tickwave_viewing::app::program(
+        "tickwave",
         std::env::current_exe().ok().as_deref(),
         std::env::var_os("PATH").as_deref(),
     )
-}
-
-fn found(app: Option<&Path>, path: Option<&OsStr>) -> Option<PathBuf> {
-    let beside = app.and_then(Path::parent).map(Path::to_path_buf);
-    let on_path = path.into_iter().flat_map(std::env::split_paths);
-    (beside.into_iter().chain(on_path))
-        .map(|folder| folder.join(format!("tickwave{}", std::env::consts::EXE_SUFFIX)))
-        .find(|command| command.is_file())
 }
 
 /// A `tickwave open` to start.
@@ -100,12 +62,13 @@ impl Serve {
             sidecar.map(|s| option("--sidecar=", s.as_os_str())),
             (at.cited.as_ref()).map(|cited| option("--at=", cited.as_ref())),
             Some(option("--window=", window.as_ref())),
-            Some("--".into()),
-            Some(recording.into()),
         ];
+        let cursors = at.cursors.iter().flatten();
+        let cursors = cursors.map(|tick| option("--cursor=", tick.to_string().as_ref()));
+        let args = args.into_iter().flatten().chain(cursors);
         Self {
             command,
-            args: args.into_iter().flatten().collect(),
+            args: args.chain(["--".into(), recording.into()]).collect(),
         }
     }
 
@@ -192,56 +155,7 @@ fn tail(from: &mut impl Read) -> String {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
-
     use super::*;
-
-    /// Every row of testdata/view/link.json, which the Open page's Share is held to as well.
-    #[test]
-    fn the_link_is_the_open_pages() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/view/link.json");
-        let table: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let mut checked = 0;
-        for group in table["tests"].as_array().unwrap() {
-            for (i, row) in group["rows"].as_array().unwrap().iter().enumerate() {
-                assert_eq!(row["fn"], "link", "[{i}]");
-                let a = &row["args"];
-                let end = |k: usize| a["window"][k].as_i64().unwrap();
-                let at = At {
-                    window: end(0)..end(1),
-                    cited: a["annotation"].as_str().map(str::to_owned),
-                    cursors: std::array::from_fn(|i| a["cursors"][i].as_i64()),
-                };
-                let link = link(a["src"].as_str().unwrap(), a["annotations"].as_str(), &at);
-                let expect = row["expect"].as_str().unwrap();
-                assert_eq!(link.strip_prefix(OPEN_PAGE), Some(expect), "[{i}]");
-                checked += 1;
-            }
-        }
-        assert!(checked >= 7, "{checked} rows");
-    }
-
-    #[test]
-    fn the_command_beside_the_app_comes_before_one_on_path() {
-        let dir = tempfile::tempdir().unwrap();
-        let name = format!("tickwave{}", std::env::consts::EXE_SUFFIX);
-        let folder = |name: &str| {
-            let folder = dir.path().join(name);
-            std::fs::create_dir(&folder).unwrap();
-            folder
-        };
-        let (beside, empty, on_path) = (folder("beside"), folder("empty"), folder("path"));
-        // A folder of the command's name isn't the command.
-        std::fs::create_dir(empty.join(&name)).unwrap();
-        let path = std::env::join_paths([&empty, &on_path]).unwrap();
-        let app = beside.join("tickwave-viewer");
-        let looked = || found(Some(&app), Some(&path));
-        assert_eq!(looked(), None);
-        std::fs::write(on_path.join(&name), "").unwrap();
-        assert_eq!(looked(), Some(on_path.join(&name)));
-        std::fs::write(beside.join(&name), "").unwrap();
-        assert_eq!(looked(), Some(beside.join(&name)));
-    }
 
     #[test]
     fn a_failure_is_said_on_a_line_without_the_log() {

@@ -57,7 +57,7 @@ impl Tab {
     ) {
         let text = |p: &PathBuf| p.to_string_lossy().into_owned();
         let sidecar = annotations.as_ref().map(text);
-        let plain = sidecar.is_none() && target.id.is_none() && target.window.is_none();
+        let plain = sidecar.is_none() && !target.aims();
         if plain && !is_address(&text(&capture)) {
             if capture.is_dir() {
                 if let Some((paths, name)) = self.read_folder(&capture) {
@@ -167,7 +167,7 @@ impl Tab {
 
     /// Asks for a tab to open `given` in.
     pub fn ask_to_open(&self, shared: &mut Shared, given: Given) {
-        let (by, what) = (self.id, What::Given(given));
+        let (by, what) = (self.id, What::Given(Box::new(given)));
         shared.asked.push(Asked { by, what });
     }
 

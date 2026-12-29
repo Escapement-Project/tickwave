@@ -621,8 +621,7 @@ fn the_command_line_converts_a_capture() {
     let mut app = app(None);
     let at = OpenAt {
         id: Some("x".into()),
-        window: None,
-        persistence: None,
+        ..OpenAt::default()
     };
     app.tab.open_given(
         &mut app.shared,
