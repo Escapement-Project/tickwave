@@ -2,7 +2,7 @@
 // others scroll, a saved channel's sheet at its name, the menus of a right click, a merge's group at
 // its head, a decoder named as it is added, and annotations opened from a file.
 
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page, type Route } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { fromName } from "./corner.ts";
 import { addingRow, rowOrder, rowSheet } from "./menus.ts";
@@ -76,6 +76,32 @@ test("a row hidden at its name goes, and + Row brings back one or all, each in i
   for (const name of all.slice(1)) await entryOf(await rowSheet(view, name), "Hide it").click();
   await expect.poll(() => rowNames(view)).toEqual(["V"]);
   await expect((await rowSheet(view, "V")).locator("#row-hide")).toHaveAttribute("aria-disabled", "true");
+});
+
+test("a press on a row's sheet is heard though the rows are laid out again while it's held", async ({ page }) => {
+  const view = await open(page, "src=fixtures/i2c.tickwave");
+  await entryOf(await rowSheet(view, "SCL"), "Hide it").hover();
+  await page.mouse.down();
+  await view.evaluate((v) => (v as Viewer).setWindow(1000, 90_000));
+  await settled(view);
+  await page.mouse.up();
+  await expect(nameOf(view, "SCL")).toHaveCount(0);
+});
+
+test("a press on a hidden row under + Row is heard though the decoders come while it's held", async ({ page }) => {
+  let arrived!: (r: Route) => void;
+  const asked = new Promise<Route>((done) => (arrived = done));
+  await page.route("**/tickwave-decode-worker.js", (r) => arrived(r));
+  const view = await open(page, "src=fixtures/i2c.tickwave");
+  await entryOf(await rowSheet(view, "SCL"), "Hide it").click();
+  const options = (await addingRow(view)).getByRole("option");
+  await expect(options).toHaveCount(1);
+  await options.hover();
+  await page.mouse.down();
+  await (await asked).continue();
+  await expect(options.nth(1)).toBeVisible({ timeout: 30_000 });
+  await page.mouse.up();
+  await expect(nameOf(view, "SCL")).toBeVisible();
 });
 
 test("a saved channel's sheet has its greatest and least over the whole recording, or its edges, and fits its scale and gives it back", async ({ page }) => {

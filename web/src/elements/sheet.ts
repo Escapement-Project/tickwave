@@ -2,7 +2,7 @@
 // the window's foot. The same control shuts it, as do its ×, Escape, and a press or the focus going
 // elsewhere. One with no control of its own is opened by a key or from a menu.
 
-import { deepActiveElement } from "./dom.ts";
+import { deepActiveElement, el, keep } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 import { keepBy, type Placement } from "./keep-by.ts";
 import type { MenuItem } from "./menu.ts";
@@ -160,29 +160,32 @@ export interface Entry extends MenuItem {
   readonly on?: boolean;
 }
 
+/** What a press on each entry's button does now: the button outlasts a list drawn again. */
+const does = new WeakMap<Element, () => void>();
+
 /** `groups` of entries in `into`, a rule between them. `before` is told before one runs. */
 export function putEntries(into: HTMLElement, groups: readonly (readonly (Entry | null)[])[], before: () => void): void {
-  const made = groups.map((group) =>
-    group.filter((e) => e !== null).map((e) => {
-      const b = Object.assign(document.createElement("button"), { type: "button", id: e.id ?? "", title: e.title ?? "" });
-      const more = e.disabled ? e.why : (e.shows ?? e.keys);
-      b.append(icon(e.icon), Object.assign(document.createElement("span"), { textContent: e.label }));
-      if (more) b.append(Object.assign(document.createElement(e.disabled ? "span" : "kbd"), { className: "more", textContent: more }));
-      if (e.on !== undefined) b.setAttribute("aria-expanded", String(e.on));
-      if (e.disabled) b.setAttribute("aria-disabled", "true");
-      b.addEventListener("click", () => {
-        if (e.disabled) return;
+  const given = groups.map((group) => group.filter((e) => e !== null)).filter((g) => g.length > 0);
+  keep(into, given.map(() => "group"), () => el("div", "group"));
+  for (const [k, group] of given.entries()) {
+    const div = into.children[k];
+    keep(div, group, (i) => button(group[i]));
+    for (const [i, e] of group.entries()) {
+      does.set(div.children[i], () => {
         before();
         e.run();
       });
-      return b;
-    }),
-  );
-  into.replaceChildren(
-    ...made.filter((g) => g.length > 0).map((g) => {
-      const div = Object.assign(document.createElement("div"), { className: "group" });
-      div.append(...g);
-      return div;
-    }),
-  );
+    }
+  }
+}
+
+function button(e: Entry): HTMLButtonElement {
+  const b = Object.assign(el("button", null), { type: "button", id: e.id ?? "", title: e.title ?? "" });
+  const more = e.disabled ? e.why : (e.shows ?? e.keys);
+  b.append(icon(e.icon), el("span", null, e.label));
+  if (more) b.append(el(e.disabled ? "span" : "kbd", "more", more));
+  if (e.on !== undefined) b.setAttribute("aria-expanded", String(e.on));
+  if (e.disabled) b.setAttribute("aria-disabled", "true");
+  else b.addEventListener("click", () => does.get(b)!());
+  return b;
 }

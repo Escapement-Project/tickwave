@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::task::Poll;
 
 use escapement_tickwave_view::Recording;
 
@@ -24,6 +25,16 @@ impl<T> Alone<T> {
                 Ok(part) => parts.push(part),
                 Err(ended) => return (parts, ended == TryRecvError::Disconnected),
             }
+        }
+    }
+
+    /// The answer of one that gives a single part: it's there before the thread has ended, and is given
+    /// once. None from a thread that ended without.
+    pub(crate) fn answer(&self) -> Poll<Option<T>> {
+        match self.take() {
+            (mut parts, _) if !parts.is_empty() => Poll::Ready(parts.pop()),
+            (_, true) => Poll::Ready(None),
+            (_, false) => Poll::Pending,
         }
     }
 }
