@@ -102,7 +102,7 @@ export class Strip {
     const [digital, analog] = this.#tiles(whole);
     if (digital) this.#draw(recording, [...face, analog?.level, analog?.range.lo, analog?.range.hi, ...digital], h, (ctx) => drawWhole(ctx, p, whole, w, h, digital, analog));
     const m = this.#host.marks();
-    this.#draw(marks, [...face, m.errors, m.searched, m.listed, m.picked, m.cursors.a, m.cursors.b], h, (ctx) =>
+    this.#draw(marks, [...face, m.errors, m.searched, m.listed, m.picked, m.cursors.a, m.cursors.b, ...m.pins], h, (ctx) =>
       drawStripMarks(ctx, p, m, whole, w, h));
 
     const view = this.#host.holds() ? this.#host.plot.view : whole;

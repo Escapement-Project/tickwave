@@ -121,6 +121,8 @@ ${ROW_HANDLES_CSS}.grip { position: absolute; left: 4px; width: ${GRIP_PX}px; cu
   font: 12px/16px var(--font-figures, inherit); font-variant-numeric: tabular-nums; color: var(--ink, CanvasText);
   background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); }
 /* A trim handle lies outside what its channel keeps, so a press on the data is the plot's. */
+.held-at { position: absolute; width: 0; pointer-events: none; border-left: 1.5px dashed var(--ink, CanvasText); translate: -50%; }
+.held-at::after { content: ""; position: absolute; left: -5.25px; top: calc(var(--band) - 4.5px); width: 9px; height: 9px; border-radius: 50%; background: var(--ink, CanvasText); }
 .trim { position: absolute; width: 8px; cursor: ew-resize; touch-action: none; }
 .trim.start { transform: translateX(-100%); }
 /* A finger's, at the plot's right end, comes in over the data by what the plot has no room for, and

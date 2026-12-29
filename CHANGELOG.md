@@ -954,6 +954,11 @@ clock channel of its own.
 `tickwave render` draws a recording with the sidecar beside it, as `tickwave open` shows it, and says
 so. It left the sidecar out unless you gave `--sidecar`.
 
+On the Open page, two captures whose clocks drift apart can be lined up at both ends. Line one up at an
+event that both have, press Hold it here, and drag it at another event: it stretches from where you held
+it, and says how far its clock is off. Save writes that into the recording, as `tickwave merge --stretch`
+does. On your own pages, a view's `clocks` and `hold(name)` do the same for a group of channels.
+
 `tickwave merge` and both viewers say how many decoders, overlays and persistence views of each
 recording a merge leaves out.
 

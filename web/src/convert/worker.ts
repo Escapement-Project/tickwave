@@ -109,6 +109,7 @@ async function answer(m: ToWorker): Promise<void> {
         file: { id, name: i.file.name, size: i.file.size },
         stem: i.stem,
         align: i.align,
+        stretch: i.stretch,
         channels: i.channels,
         derived: i.derived,
         annotations: texts(i.sidecar),

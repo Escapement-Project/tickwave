@@ -43,6 +43,7 @@ import { grown, GROWS_TO } from "./heights.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { inOneLane, layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
 import { LENGTH_LETTERS, LENGTH_LINE, LENGTHS_PX, WIDEST_LENGTH, drawLengths, type DotsAsk, type LengthRow } from "./lengths.ts";
+import type { Placing } from "../shaped-source.ts";
 import { NAME_PX, drawNames, NAME_X, placed, type ListLine, type RowList, type Sized } from "./listed.ts";
 import { AXIS_HEIGHT, drawMarks, flagsOf, heldAt, type Flag } from "./marks.ts";
 import { drawTrace, lostIn, shadeLost, type Stretch, type TraceFrame, type TraceLook } from "./row-trace.ts";
@@ -1901,10 +1902,10 @@ export class Plot {
     ctx.restore();
   }
 
-  /** Channel `index` moved by `by` ticks, as `info` now has it: its row's tiles move with it. */
-  moveChannel(info: RecordingInfo, index: number, by: number): void {
+  /** Channel `index`, which lay at `was`, lies at `now`, as `info` has it: its row's tiles go with it. */
+  layChannel(info: RecordingInfo, index: number, was: Placing, now: Placing): void {
     this.#info = info;
-    for (const t of this.tracks) if (t.index === index) t.moveBy(info.channels[index], by);
+    for (const t of this.tracks) if (t.index === index) t.lay(info.channels[index], was, now);
     this.invalidate();
   }
 

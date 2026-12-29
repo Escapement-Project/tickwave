@@ -4,6 +4,7 @@
 // testdata/view/merge-settings.json.
 
 import type { Ratio } from "../web/src/source.ts";
+import { ALIKE } from "../web/src/two-clocks.ts";
 import { settingTime } from "./capture.ts";
 
 /** A recording being merged. */
@@ -17,6 +18,8 @@ export interface MergingInput {
   readonly q: Ratio;
   /** How far the view moves it, in merged ticks. */
   readonly align: number;
+  /** How many times as long the view has its ticks, where its clock doesn't run as the others do. */
+  readonly stretch?: Ratio;
 }
 
 /** A channel's row of the Merging table. */
@@ -43,9 +46,9 @@ export interface MergingRow {
 
 /** A merge's settings from its table. */
 export interface MergeChoice {
-  /** Each recording's, in the recordings' order: its move as a time, null where it doesn't move,
-   * and its channels taken, `[name in it, name in the merge]`, in the table's order. */
-  readonly inputs: readonly { readonly align: string | null; readonly channels: [string, string][] }[];
+  /** Each recording's, in the recordings' order: its move as a time and its stretch as a ratio, null
+   * where it has none, and its channels taken, `[name in it, name in the merge]`, in the table's order. */
+  readonly inputs: readonly { readonly align: string | null; readonly stretch: string | null; readonly channels: [string, string][] }[];
   /** `[name, unit]`: an analog channel's unit, where the typed one differs from its own. */
   readonly units: [string, string][];
   /** `[name, time]`: a channel's move, in its source's own ticks, the nearest one. */
@@ -72,7 +75,8 @@ export function mergeSettings(inputs: readonly MergingInput[], timebase: Ratio, 
     if (r.unit !== null && u && u !== r.unit) units.push([to, u]);
     if (r.offset !== 0 && r.source) {
       const { timebase: own, step } = r.source;
-      offsets.push([to, settingTime(Math.round((r.offset * step.den) / step.num), own)]);
+      const { num, den } = inputs[r.input].stretch ?? ALIKE;
+      offsets.push([to, settingTime(Math.round(((r.offset * step.den) / step.num) * (den / num)), own)]);
     } else if (r.offset !== 0) offsets.push([to, settingTime(r.offset, timebase)]);
     if (r.keep) {
       const { timebase: own, q } = inputs[r.input];
@@ -85,7 +89,11 @@ export function mergeSettings(inputs: readonly MergingInput[], timebase: Ratio, 
   const twice = names.find((n, i) => names.indexOf(n) !== i);
   if (twice) return `Two channels are named ${twice}: each needs its own name.`;
   return {
-    inputs: inputs.map((i, k) => ({ align: i.align !== 0 ? settingTime(i.align, timebase) : null, channels: channels[k] })),
+    inputs: inputs.map(({ align, stretch = ALIKE }, k) => ({
+      align: align !== 0 ? settingTime(align, timebase) : null,
+      stretch: stretch.num !== stretch.den ? `${stretch.num}/${stretch.den}` : null,
+      channels: channels[k],
+    })),
     units,
     offsets,
     keeps,

@@ -988,7 +988,7 @@ document.getElementById("swd").setWindow("317.8 ms", "318.0 ms");
 ```
 
 React, Vue and the like can write the attributes as they stand in the tables above. `shape`,
-`aligns`, `recipe` and `selectedItem` can be set in any order with another `src`, and are for that
+`aligns`, `clocks`, `recipe` and `selectedItem` can be set in any order with another `src`, and are for that
 recording. Preact writes an empty text where you give null, and an empty `recipe` or
 `annotationsText` takes every decoder or note away. Leave those two out instead.
 
@@ -1020,6 +1020,7 @@ in these tables:
 | `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its shelf, brings it into sight as far as the screen holds it, from its top, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
+| `hold(name)` | holds group `name` at an edge in sight that it shares with another group, the one nearest the middle of the window, or at the middle where it shares none. From then on its band stretches it from there. A group that's held is let go: its clock runs as the others do again, and the place it was held at stays where it is |
 | `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window and the card of what's selected included, no alias's item is still being derived from the decode record, and each `<tickwave-ref>` on the view has been told where the item it cites stands. It waits for a `src`, `annotations` or `annotationsText` just set, and while a read that failed waits to go out again. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed. While the view is closed, or its recording can't be read, it doesn't resolve |
 | `tickAt(clientX)` | the tick under a point in the window, or null before the view has drawn |
 | `open` | whether the view is open; setting it opens or closes it |
@@ -1033,6 +1034,7 @@ in these tables:
 | `shape` | each channel's shape, by its name: `offset`, the ticks it is moved by, and `keep`, the part of its own data kept (`{from, to}` in its ticks before the move), or null for all of it. A group's alignment is not in the offset. Setting it moves and trims the channels it names, each move landing on whole ticks of the channel's source as a grip's does (`shaping`). Nothing changes the recording |
 | `groups` | channels that belong together, such as the recordings of a merge: `[{name, channels}]`, the channels by name. Each group's rows sit under a head row with its name. While the view shapes, a channel's grip moves its row only among its own group's rows |
 | `aligns` | each group's alignment, by its name: the ticks all its channels are moved by, later when positive, on top of each channel's own offset. Setting it moves the groups it names |
+| `clocks` | the groups that are held, by name, as two recordings whose clocks don't run alike are lined up: each `{stretch, pins}`, `stretch` how many times as long its ticks are, as `{num, den}`, and `pins` where it's held and where it was stretched from last, in its ticks as recorded. Setting it stretches the groups it names, and null lets one go. Only a merge's preview (`previewMerge`) can be stretched |
 | `names` | the name each channel shows under, by its recorded name: `{recorded: shown}`, as the Open page sets it while a reader types a new name. The names column, the summary's facts, what's measured from A to B, the controls' accessible names and the decoder dialog's channel choices give it. Everything else keeps the recorded name: the recording, `shape`, `groups`, `channels`, the sidecar's annotations and the events, but for `tickwave-summary`, which gives the facts as shown, and `tickwave-persistences`, whose labels name channels as shown. A name left empty, or the recorded one, shows the recorded name. Setting `shape` leaves it |
 | `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads; with no `annotations`, the includes are the recording's bundled files. The view redraws the annotations and keeps its place and its cursors. Its `[[decode]]` tables bind the decode again where they differ from those it decodes; a page can write each `tickwave-recipe` back into the text as it fires, and a change's tables bind nothing, even where the text comes after the reader's next change. Other errors expected in its `[view]` table (`expected`, `expected_kinds`) are taken without binding again. With `shaping`, the annotation lane then shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
 | `summary` | the recording's own `title` and `facts`, the facts as one line, and `matches`: whether the text the page wrote matches them. Null until the view has read what they need. The title is whole here, where the view shows its first 1,000 characters |
@@ -1054,7 +1056,7 @@ in these tables:
 | `tickwave-item` | an item is selected, by a click, a list or `selectedItem`, or the selection cleared: the `selectedItem`. The view fires the event once more with the same citation when it finds the selected item's end. A cut leaves the end null and fires no second event. A handler that acts only on a new selection can compare citations. Null where `selectedItem` was set to a citation the decode can't find, even where it was already null |
 | `tickwave-decode` | the view's decode binds, `decoders` changes, or every pass has finished: the `decoders` |
 | `tickwave-recipe` | the reader adds, changes or removes a decoder in the decoder dialog, or switches its settings from the view's ⋯ or a reference's line (`<tickwave-ref>`, below): `{recipe}`, the view's `recipe` as it stands. Not where the change was refused |
-| `tickwave-shape` | the reader moves, trims or reorders a channel, or moves a group: `{shape, aligns, channels, change, channel}`: the whole `shape` and `aligns`, the rows' names in order, what changed (`"move"`, `"trim"`, `"order"` or `"align"`), and the channel's name, null where every channel was trimmed to A and B, or `group` and its name for `"align"` |
+| `tickwave-shape` | the reader moves, trims or reorders a channel, or moves, holds or stretches a group: `{shape, aligns, clocks, channels, change, channel}`: the whole `shape`, `aligns` and `clocks`, the rows' names in order, what changed (`"move"`, `"trim"`, `"order"` or `"align"`), and the channel's name, null where every channel was trimmed to A and B, or `group` and its name for `"align"` |
 | `tickwave-ready` | the view has first drawn: `{height}` |
 | `tickwave-summary` | the view has the footer, and any stored view the facts wait on, and has compared the page's title and facts with it: the `summary`. Again if the page slots other text |
 | `tickwave-error` | something failed: `{message, error}`. The view also shows it, and logs it to the console |
@@ -1075,7 +1077,7 @@ of it shows. `sweeping` says whether the sweep is playing.
 | `loadDecoders(module)` | loads the decoders of a WASM module, a `Blob` or its bytes, for every recording the page decodes until it closes: a sidecar's tables may name them, and Add decoder… offers them. Resolves to their names, once each recording shown has them. One of a name loaded before takes its place. Rejects with why the module gives none |
 | `registerLoader(loader)` | reads recordings at the URLs `loader.accepts`, asked before the loaders registered earlier |
 | `recordingInfo(src)` | what a recording holds, from its footer: title, length, channels, size, content id |
-| `previewMerge(inputs)` | several recordings on one time axis, as `tickwave merge` would put them: `inputs` is `[{src, stem}]`, each with its file's name without the extension. Resolves to `{src, merged}`: a `src` a view draws, and the preview, whose `mergedInfo` gives each channel's name (a later recording's clashing name takes its stem, as `stem/name`), `origin(channel)` the recording it comes from, and `ratios` the merged ticks in one of each recording's, as `{num, den}`. The preview ticks at the least common multiple of the recordings' rates, or at the fastest of them where the multiple has a term past 2^53, as `tickwave merge` does. Every recording starts at tick 0; a view moves them with `aligns` |
+| `previewMerge(inputs)` | several recordings on one time axis, as `tickwave merge` would put them: `inputs` is `[{src, stem}]`, each with its file's name without the extension. Resolves to `{src, merged}`: a `src` a view draws, and the preview, whose `mergedInfo` gives each channel's name (a later recording's clashing name takes its stem, as `stem/name`), `origin(channel)` the recording it comes from, and `ratios` the merged ticks in one of each recording's, as `{num, den}`. The preview ticks at the least common multiple of the recordings' rates, or at the fastest of them where the multiple has a term past 2^53, as `tickwave merge` does. Every recording starts at tick 0; a view moves them with `aligns`, and stretches them with `clocks` |
 | `resolveSidecar(src, text, annotations)` | the annotations of a sidecar whose hand-written file is `text`, checked against the recording as `tickwave annotations check` checks them. Its includes are read beside `annotations`, the sidecar's address; when that is null, from the files registered with the recording, else from the files the recording bundles. An include none of them holds is a problem. Rejects with every problem, one a line |
 | `readSidecar(src, text, annotations)` | as `resolveSidecar`, resolving to `{annotations, roles, view}`: the annotations, the roles the sidecar declares in their order, and its stored view, in ticks, or null |
 | `bundledSidecar(src)` | the hand-written file of the sidecar the recording bundles, `{name, text}`, or null where it bundles none: what a page that edits the recording's sidecar starts from. Handed back with no address, to `readSidecar` or `annotationsText`, its includes are read from the same bundle |
@@ -2059,6 +2061,11 @@ of it lands on another group's within 6 pixels as it moves and within 24 when it
 is held. It says the group's alignment beside the pointer. Held at the plot's edge, or past it, it scrolls the
 window that way at a plot's width a second.
 
+A group that is held (`hold`, `clocks`) stretches instead: the place it's held at stays, and what is under
+the pointer goes with it. It lands on edges as before, on none nearer that place than half of the way to
+the pointer, as they say little of how far a clock is off. The stretch stops at a tenth either way. A line
+down the rows, and a dot on the strip, stand where it's held and where it was stretched from last.
+
 A channel's own move, by its grip, its keys or `shape`, lands on a whole number of its source's
 ticks, as Save writes it. In a merge, a slower recording's tick spans several of the axis's; a
 capture's channels, whose source ticks with the axis, take any tick. A group's alignment takes any
@@ -2066,7 +2073,7 @@ tick.
 
 An annotation on one channel is drawn moved with it. Decoders read the channels moved, as the plot
 draws them. Once the moves settle, as a grip is let go or its arrow key released, or as `shape`,
-`aligns` or `shaping` is set, the decode binds again in place where they changed, never during a
+`aligns`, `clocks` or `shaping` is set, the decode binds again in place where they changed, never during a
 drag: the shelf, the dialog and the decoders as set stay. An item's citation follows its channels'
 ticks, so an item selected on a moved channel goes, and the shelf says why. A persistence view
 refuses while any channel is moved or trimmed (above).
