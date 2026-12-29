@@ -106,7 +106,7 @@ label = "The target's TDO"
 ## Find the bit
 
 ```sh
-tickwave open gcc-oscan1-probe-rs.tickwave --at cjtag/frame/28412491163
+tickwave open --browser gcc-oscan1-probe-rs.tickwave --at cjtag/frame/28412491163
 ```
 
 That opens it in your browser, at the bit that Verge's page is about. What comes after `--at` is a
@@ -223,7 +223,7 @@ into it. A recording you've converted yourself has none, so do that before you p
 ## Try another setting
 
 How much of this depends on the settings somebody chose? You can try others without losing your
-place, and so can your readers. Open the recording as before, with `tickwave open` and `--at`.
+place, and so can your readers. Open the recording as before, with `tickwave open --browser` and `--at`.
 
 1. Click cJTAG, the track's name. Its settings open:
 

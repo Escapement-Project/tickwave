@@ -38,7 +38,7 @@ use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
     Cursors, Graph, Notes, Overview, Palette, ShapeChange, Shown, ViewState, Viewer, ViewerOptions,
-    Window, Y,
+    Wheel, Window, Y,
 };
 use escapement_tickwave_present::trail::Trail;
 use escapement_tickwave_render::{Ask, Unfold};
@@ -75,6 +75,8 @@ use crate::look;
 use crate::merge::{Input, Merging, stem_of};
 use crate::navigation::{self, OpenAt};
 use crate::picture::Picture;
+use crate::preferences::Held;
+use crate::settings::Settings;
 use crate::side::{MARGIN, Tab, Tabs};
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
@@ -96,6 +98,8 @@ const FIT_AROUND: &str = "Fit the window around each occurrence";
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
     pub source: Source,
+    /// What opens it again, as the list of recent ones has it. None for a merge that isn't saved.
+    pub place: Option<String>,
     /// The recording and its sidecar are shown as their files had them then.
     read_at: SystemTime,
     /// Whether it is a recording, a capture being shaped, a merge being made, or what Save wrote.
@@ -103,6 +107,8 @@ pub struct Capture {
     /// The Save of a capture shaped or a merge, while it's under way.
     saving: Option<Saving>,
     viewer: Arc<Viewer>,
+    /// The bytes of decoded data its viewer may keep, once told.
+    room: Option<usize>,
     state: ViewState,
     /// The windows the plot has shown.
     trail: Trail,
@@ -145,9 +151,10 @@ pub struct Capture {
     pub exporting: Option<export_form::Form>,
     /// The trim that the scissors take back, as the graph drew last.
     last_trim: Option<ShapeChange>,
-    /// View → Keep analog scales fitted to the window: every trace fits the values in view, and no scale takes a
-    /// gesture.
+    /// Every trace fits the values in view, and no scale takes a gesture (`heed`).
     fitted: bool,
+    /// What the wheel does over the plot (`heed`).
+    wheel: Wheel,
     /// The recording's details, a label and a value a row, worked out as it opened.
     details: Vec<(String, String)>,
     /// What the graph drew last, for the timing log: the window, each trace's value range and
@@ -233,15 +240,13 @@ fn analog(kind: ChannelKind) -> bool {
     matches!(kind, ChannelKind::Analog | ChannelKind::Derived { .. })
 }
 
-/// The wheel over the names column, left of the plot, scrolls the rows of the scroll area `ui` is
-/// in, the value scales aside: called after the graph, which leaves the wheel there and zooms a
-/// scale's values with it.
-fn scroll_names(ui: &egui::Ui, shown: &Shown) {
-    let clip = ui.clip_rect();
-    let left = shown.plot.start;
-    let names = egui::Rect::from_min_max(clip.left_top(), egui::pos2(left, clip.bottom()));
+/// The wheel over the names column, left of the plot, and where it `scrolls` over the plot too,
+/// scrolls the rows of the scroll area `ui` is in, the value scales aside: called after the graph,
+/// which leaves the wheel there and zooms a scale's values with it.
+fn scroll_rows(ui: &egui::Ui, shown: &Shown) {
+    let rows = ui.clip_rect();
     let on_scale = shown.scales.iter().any(|&s| ui.rect_contains_pointer(s));
-    if on_scale || !ui.rect_contains_pointer(names) {
+    if on_scale || !ui.rect_contains_pointer(rows) {
         return;
     }
     let dy = ui.input_mut(|input| std::mem::take(&mut input.smooth_scroll_delta.y));
@@ -415,10 +420,12 @@ impl Capture {
         let mut capture = Self {
             source: opened.source,
             read_at: opened.read_at,
+            place: None,
             stage: Stage::Recording,
             saving: None,
             busy_since: None,
             viewer: Arc::new(viewer),
+            room: None,
             state,
             trail: Trail::default(),
             cursors: Cursors::default(),
@@ -448,6 +455,7 @@ impl Capture {
             exporting: None,
             last_trim: None,
             fitted: false,
+            wheel: Wheel::Zooms,
             details,
             #[cfg(feature = "figures")]
             drawn: String::new(),
@@ -683,6 +691,37 @@ impl Capture {
     /// folder; an address's name alone. Its sidecar goes beside it.
     pub fn path(&self) -> PathBuf {
         self.source.path()
+    }
+
+    /// Keeps about `bytes` of decoded data at the most.
+    pub fn give_room(&mut self, bytes: usize) {
+        if self.room != Some(bytes) {
+            self.viewer.resize_cache(bytes);
+            self.room = Some(bytes);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn room(&self) -> Option<usize> {
+        self.room
+    }
+
+    /// What it was opened as: a file's name, a capture's before it's converted, or a merge's.
+    pub fn name(&self) -> String {
+        let shaping = self.stage.shaping();
+        match shaping.map(|shaping| (shaping.first(), &shaping.recording)) {
+            Some((Some(first), _)) => first.name.clone(),
+            Some((None, recording)) => recording.clone(),
+            None => self.source.name(),
+        }
+    }
+
+    /// Where it's read from, as a whole path or an address.
+    pub fn at(&self) -> Option<String> {
+        match &self.source {
+            Source::Url(http) => Some(http.url().into()),
+            source => Some(source.read_from()?.display().to_string()),
+        }
     }
 
     /// The recording's extent, for the tests that move the window over it.
@@ -1199,14 +1238,43 @@ impl Capture {
         (self.details.first()).map_or("", |(_, title)| title.as_str())
     }
 
-    /// Whether every trace keeps its values fitted (View → Keep analog scales fitted to the window).
-    pub fn fitted(&self) -> bool {
-        self.fitted
+    /// Does as the reader has it in the settings, which are of every recording: before each frame that
+    /// shows it.
+    pub fn heed(&mut self, settings: &Settings) {
+        if self.fitted != settings.keep_values_fitted {
+            self.keep_fitted(settings.keep_values_fitted);
+        }
+        self.wheel = match settings.wheel_scrolls {
+            true => Wheel::Scrolls,
+            false => Wheel::Zooms,
+        };
+        if let Some((decode, _)) = &self.decoding.decode {
+            decode.write_values(settings.notation());
+            decode.list_at_most(settings.items());
+        }
+    }
+
+    /// What stays decoded, of the list that is open or else the longest, in so many `columns`. None
+    /// with no decoder.
+    pub fn held(&self, columns: usize) -> Option<Held> {
+        let (decode, _) = self.decoding.decode.as_ref()?;
+        let open = match self.shelf.opened() {
+            Some(List::Decoder(id)) => Some(id.as_str()),
+            _ => None,
+        };
+        let window = self.state.window.resolve(Some(&(0..self.length)), None);
+        let (name, keeps) = decode.list_keeps(open, &window, columns)?;
+        Some(Held {
+            name,
+            keeps,
+            window,
+            length: self.length,
+        })
     }
 
     /// On, every trace fits the values in view, and no scale takes a gesture; off, the gestures
     /// come back and each trace stays fitted until the reader moves it.
-    pub fn keep_fitted(&mut self, on: bool) {
+    fn keep_fitted(&mut self, on: bool) {
         self.fitted = on;
         self.rows.scale = if on { Y::Fit } else { Y::Whole };
         if on {
@@ -1356,8 +1424,8 @@ impl Capture {
         let view = ui.available_height().max(0.0);
         let around = whole - ui.available_height() + 2.0 * MARGIN;
         let ground = ui.painter().add(egui::Shape::Noop);
-        // The graph takes the wheel over its plot for time; over the names column the wheel
-        // scrolls the rows (`scroll_names`), and so does the scrollbar.
+        // The graph takes the wheel over its plot for time, unless the reader has it scroll the rows;
+        // over the names column it does that (`scroll_rows`), and so does the scrollbar.
         let mut area = egui::ScrollArea::both()
             .id_salt(self.path())
             .max_height(view)
@@ -1440,6 +1508,7 @@ impl Capture {
         .window_statistics(false)
         .cursor_tools(tools)
         .press_scissors(cuts)
+        .wheel(self.wheel)
         .value_gestures(!self.fitted)
         .persistence(self.folding.persistence.as_deref())
         .grips(!self.picture.next())
@@ -1473,7 +1542,7 @@ impl Capture {
         self.folding.folded = shown.as_ref().and_then(|s| s.persistence.clone());
         self.last_trim = shown.as_ref().and_then(|s| s.last_trim);
         if let Some(shown) = &shown {
-            scroll_names(ui, shown);
+            scroll_rows(ui, shown);
             self.drew(ui.ctx(), shown);
             #[cfg(feature = "figures")]
             {

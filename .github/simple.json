@@ -134,7 +134,7 @@
   "crates/decoders/src/swd.rs schema": 113,
   "crates/decoders/src/uart.rs Uart::byte": 92,
   "crates/egui/src/decode.rs dialog": 110,
-  "crates/egui/src/decode.rs work": 135,
+  "crates/egui/src/decode.rs work": 116,
   "crates/egui/src/dialog.rs Dialog::add_page": 81,
   "crates/egui/src/dialog.rs Dialog::fields": 83,
   "crates/egui/src/dialog.rs Dialog::ports": 94,

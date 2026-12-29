@@ -10,15 +10,16 @@ use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use escapement_tickwave_viewing::open::{self, Answer, Ask, Request, Stands};
 use escapement_tickwave_viewing::{Listener, Places};
 
-use crate::http::is_address;
+use crate::folders::filename;
+use crate::http::{is_address, name_of_address};
 use crate::navigation::{OpenAt, parse_window};
 use crate::{App, Args};
 
-/// What another program would have a window open, as the command line gives it.
+/// What to open, as the command line gives it: by another program, or the reader.
 pub struct Given {
-    capture: PathBuf,
-    sidecar: Option<PathBuf>,
-    target: OpenAt,
+    pub recording: PathBuf,
+    pub sidecar: Option<PathBuf>,
+    pub target: OpenAt,
     /// Where the recording is, None for a file that isn't there; and the sidecar, where it names one.
     pub at: Option<Place>,
     pub sidecar_at: Option<Option<Place>>,
@@ -46,6 +47,20 @@ impl Place {
 }
 
 impl Given {
+    pub fn new(recording: PathBuf, sidecar: Option<PathBuf>, target: OpenAt) -> Self {
+        let place = |given: &PathBuf| match given.to_str() {
+            Some(given) => Place::of(given),
+            None => Place::file(given),
+        };
+        Self {
+            at: place(&recording),
+            sidecar_at: sidecar.as_ref().map(place),
+            recording,
+            sidecar,
+            target,
+        }
+    }
+
     /// `request`, or None where the command line couldn't give it. A path must be whole: the program
     /// runs in another folder than this one.
     fn read(request: Request) -> Option<Self> {
@@ -60,21 +75,34 @@ impl Given {
         if !whole(&recording) || !sidecar.iter().all(whole) {
             return None;
         }
-        Some(Self {
-            at: Place::of(&recording),
-            sidecar_at: sidecar.as_deref().map(Place::of),
-            capture: recording.into(),
-            sidecar: sidecar.map(PathBuf::from),
-            target: OpenAt {
-                id: at,
-                window: window.map(|w| parse_window(&w)).transpose().ok()?,
-                persistence,
-            },
-        })
+        let target = OpenAt {
+            id: at,
+            window: window.map(|w| parse_window(&w)).transpose().ok()?,
+            persistence,
+        };
+        Some(Self::new(
+            recording.into(),
+            sidecar.map(PathBuf::from),
+            target,
+        ))
+    }
+
+    /// What it opens is called: a file's name, a folder's, or an address's last part.
+    pub fn name(&self) -> String {
+        match self.recording.to_str().filter(|text| is_address(text)) {
+            Some(url) => name_of_address(url),
+            None => filename(&self.recording),
+        }
+    }
+
+    /// Whether it names the recording that `other` does, with its sidecar where `other` names one.
+    pub fn is(&self, other: &Self) -> bool {
+        let sidecar = || other.sidecar_at.is_none() || other.sidecar_at == self.sidecar_at;
+        self.at.is_some() && self.at == other.at && sidecar()
     }
 
     /// It says where in the recording to open.
-    fn aims(&self) -> bool {
+    pub fn aims(&self) -> bool {
         let OpenAt {
             id,
             window,
@@ -188,13 +216,22 @@ impl App {
             if gone || ask == Ask::Look {
                 continue;
             }
-            match stands {
-                Stands::Apart => continue,
-                Stands::Empty => self.open_given(ctx, given.capture, given.sidecar, given.target),
-                Stands::HasIt => {
-                    if let Some(capture) = self.capture.as_mut().filter(|_| given.aims()) {
-                        capture.go_to(given.target);
-                    }
+            match (stands, self.having(&given)) {
+                (Stands::Apart, _) => continue,
+                (_, Some(place)) => {
+                    self.behind.show(&mut self.tab, place);
+                    self.tab.go_to(given);
+                }
+                (_, None) => {
+                    let place = self.room(self.behind.place());
+                    self.behind.show(&mut self.tab, place);
+                    let Given {
+                        recording,
+                        sidecar,
+                        target,
+                        ..
+                    } = given;
+                    (self.tab).open_given(&mut self.shared, ctx, recording, sidecar, target);
                 }
             }
             come_forward(ctx, frame);
@@ -203,27 +240,17 @@ impl App {
 
     fn stands(&self, ctx: &Context, given: &Given) -> Stands {
         // The window's close goes through as this frame is drawn, or once the reader says so.
-        if self.closing || ctx.input(|i| i.viewport().close_requested()) {
+        if self.shared.closing || ctx.input(|i| i.viewport().close_requested()) {
             return Stands::Apart;
         }
-        let has_it = match (&self.opening, &self.capture) {
-            // What's still opening has nowhere to go to yet.
-            (Some(opening), _) => {
-                let recording = opening.what.converting.is_none();
-                let plain = given.sidecar.is_none() && !given.aims();
-                let at = opening.what.place.as_deref().and_then(Place::of);
-                recording && plain && at.is_some() && at == given.at
-            }
-            (None, Some(capture)) => capture.is(given),
-            (None, None) => false,
-        };
-        if has_it {
-            return Stands::HasIt;
-        }
-        let shows = self.capture.is_some() || self.opening.is_some() || self.set.is_some();
-        match shows || self.busy().is_some() {
-            true => Stands::Apart,
-            false => Stands::Empty,
+        match self.having(given) {
+            // What asks in front asks about that one, or lets the reader answer it later.
+            Some(place) if place == self.behind.place() => Stands::HasIt,
+            // A dialog is about the tab in front.
+            _ if self.tab.asked(&self.shared).is_some() => Stands::Apart,
+            Some(_) => Stands::HasIt,
+            None if self.behind.row(&self.tab).all(|tab| tab.empty()) => Stands::Empty,
+            None => Stands::Takes,
         }
     }
 }

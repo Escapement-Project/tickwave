@@ -1,0 +1,447 @@
+//! What opens in a tab's place: a recording, a capture to convert, several to merge; and how what has
+//! opened takes the place of the one shown.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use eframe::egui::Context;
+use escapement_tickwave_desktop::Stopped;
+
+use super::Tab;
+use crate::capture::{Capture, made};
+use crate::capture_list::TableFields;
+use crate::convert::{self, Converting, Progress};
+use crate::explain::Failure;
+use crate::files::{self, SIDECAR_ALONE, Taken};
+use crate::folders::filename;
+use crate::handed::Given;
+use crate::http::{self, Http, is_address};
+use crate::jobs::start;
+use crate::leaving::{Leave, Unsaved};
+use crate::navigation::OpenAt;
+use crate::opening::{Opening, Opens, Received, open_at, sidecar_at, takes_place};
+use crate::recent::{self, Recent};
+use crate::shared::{Asked, Shared, What};
+use crate::source::{Hand, Item, Source};
+use crate::{capture_words, merge};
+
+impl Tab {
+    pub fn open(
+        &mut self,
+        shared: &mut Shared,
+        ctx: &Context,
+        path: PathBuf,
+        annotations: Option<PathBuf>,
+        target: OpenAt,
+    ) {
+        self.open_source(
+            shared,
+            ctx,
+            Source::File(path),
+            annotations.map(Hand::Path),
+            target,
+        );
+    }
+
+    /// Opens what the command line gave: a file or an address, with a sidecar that is either;
+    /// with neither a sidecar nor a place to open at, a folder, a capture or a zip as Open… takes
+    /// it. Any other file opens as a recording, whatever its name.
+    pub fn open_given(
+        &mut self,
+        shared: &mut Shared,
+        ctx: &Context,
+        capture: PathBuf,
+        annotations: Option<PathBuf>,
+        target: OpenAt,
+    ) {
+        let text = |p: &PathBuf| p.to_string_lossy().into_owned();
+        let sidecar = annotations.as_ref().map(text);
+        let plain = sidecar.is_none() && target.id.is_none() && target.window.is_none();
+        if plain && !is_address(&text(&capture)) {
+            if capture.is_dir() {
+                if let Some((paths, name)) = self.read_folder(&capture) {
+                    self.take(shared, ctx, paths, name);
+                }
+                return;
+            }
+            let taken = files::taken(&[filename(&capture)], Err(SIDECAR_ALONE));
+            match taken {
+                Taken::Convert | Taken::Unzip { .. } => {
+                    return self.take(shared, ctx, vec![capture], None);
+                }
+                _ => {
+                    if let Some(why) = files::unread_own(&[filename(&capture)]) {
+                        self.error = Some(why.into());
+                        return;
+                    }
+                }
+            }
+        }
+        match (is_address(&text(&capture)), &sidecar) {
+            (true, _) => self.open_address(shared, ctx, text(&capture), sidecar, target),
+            (false, Some(sidecar)) if is_address(sidecar) => {
+                let (sidecar, options) = (sidecar.clone(), shared.reading());
+                let source = Source::File(capture);
+                let what = Opens {
+                    address: true,
+                    ..Opens::of(&source)
+                };
+                let left = shared.left_off();
+                let spools = shared.spools.clone();
+                self.begin(shared, ctx, what, move |ctx, _, _| {
+                    let hand = sidecar_at(&sidecar, &options);
+                    open_at(ctx, source, Some(hand), left, target, &spools)
+                });
+            }
+            (false, _) => self.open(shared, ctx, capture, annotations, target),
+        }
+    }
+
+    /// Opens the recording `source` holds on a worker, with the sidecar `hand` or the one beside
+    /// it, at `target`.
+    pub fn open_source(
+        &mut self,
+        shared: &mut Shared,
+        ctx: &Context,
+        source: Source,
+        hand: Option<Hand>,
+        target: OpenAt,
+    ) {
+        let what = Opens {
+            over: self.capture.is_some() && hand.is_some(),
+            ..Opens::of(&source)
+        };
+        self.open_as(shared, ctx, what, (source, hand), target);
+    }
+
+    /// Opens `what`, whose recording and sidecar's hand-written file are `from`.
+    pub fn open_as(
+        &mut self,
+        shared: &mut Shared,
+        ctx: &Context,
+        what: Opens,
+        (source, hand): (Source, Option<Hand>),
+        target: OpenAt,
+    ) {
+        let left = shared.left_off();
+        let spools = shared.spools.clone();
+        self.begin(shared, ctx, what, move |ctx, _, _| {
+            open_at(ctx, source, hand, left, target, &spools)
+        });
+    }
+
+    /// Opens the recording at the address `url` on a worker, with the sidecar `sidecar` gives,
+    /// an address or a path, at `target`.
+    pub fn open_address(
+        &mut self,
+        shared: &mut Shared,
+        ctx: &Context,
+        url: String,
+        sidecar: Option<String>,
+        target: OpenAt,
+    ) {
+        let options = shared.reading();
+        let what = Opens {
+            name: http::name_of_address(&url),
+            place: recent::address(&url),
+            address: true,
+            over: self.capture.is_some() && sidecar.is_some(),
+            ..Opens::default()
+        };
+        let left = shared.left_off();
+        self.begin(shared, ctx, what, move |ctx, stop, received| {
+            let mut heard = |got, of| {
+                received.hear(got, of);
+                ctx.request_repaint();
+            };
+            let http = Http::open(&url, options.clone(), stop, &mut heard)
+                .map_err(|e| Failure::of_http(&e))?;
+            let hand = (sidecar.as_ref()).map(|sidecar| sidecar_at(sidecar, &options));
+            let source = Source::Url(Arc::new(http));
+            let mut capture = open_at(ctx, source, hand, left, target, &options.spools)?;
+            capture.sidecar_from(sidecar.filter(|sidecar| is_address(sidecar)));
+            Ok(capture)
+        });
+    }
+
+    /// Asks for a tab to open `given` in.
+    pub fn ask_to_open(&self, shared: &mut Shared, given: Given) {
+        let (by, what) = (self.id, What::Given(given));
+        shared.asked.push(Asked { by, what });
+    }
+
+    /// Asks for a tab to open `items` in, `folder` the name of the folder or zip they came from.
+    pub fn ask_for(&self, shared: &mut Shared, items: Vec<Item>, folder: Option<String>) {
+        let (by, what) = (self.id, What::Items(items, folder));
+        shared.asked.push(Asked { by, what });
+    }
+
+    /// Opens one of the recent ones again.
+    pub fn open_recent(&mut self, shared: &mut Shared, place: String) {
+        if !is_address(&place) && matches!(Path::new(&place).try_exists(), Ok(false)) {
+            return self.gone(
+                shared,
+                &place,
+                format!("There's nothing at {place} any more."),
+            );
+        }
+        self.ask_to_open(shared, Given::new(place.into(), None, OpenAt::default()));
+    }
+
+    /// Says `why` nothing is at `place`, which leaves the list where it was on it.
+    pub fn gone(&mut self, shared: &mut Shared, place: &str, why: String) {
+        let off = match shared.recent.has(place) {
+            true => " It's off the list now.",
+            false => "",
+        };
+        self.kept(shared, |recent| recent.remove(place));
+        self.error = Some(why + off);
+    }
+
+    /// Changes the list of recent ones, and says where it can't be kept.
+    pub fn kept(
+        &mut self,
+        shared: &mut Shared,
+        change: impl FnOnce(&mut Recent) -> Option<String>,
+    ) {
+        if let Some(problem) = change(&mut shared.recent) {
+            self.error = Some(problem);
+        }
+    }
+
+    /// Runs `job`, which opens `what`, on a worker as the open under way, in place of any other:
+    /// the one it replaces is dropped, which stops it, and what it was reading goes with it, a
+    /// spool file included.
+    pub fn begin(
+        &mut self,
+        shared: &mut Shared,
+        ctx: &Context,
+        what: Opens,
+        job: impl FnOnce(&Context, &AtomicBool, &Received) -> Result<Capture, Failure> + Send + 'static,
+    ) {
+        // The recording open may be the one that opens.
+        let kept = self.keep_left(shared);
+        self.opening = None;
+        self.repairable = None;
+        let unsaved = match what.unasked {
+            true => Unsaved::default(),
+            false => Unsaved::of(self.capture.as_ref(), kept),
+        };
+        self.error = start(&mut self.opening, Opening::start(ctx, what, unsaved, job));
+    }
+
+    /// Converts the capture `chosen` names among `items` on a worker as the open under way, and
+    /// opens it, the toolbar saying how far each pass has got.
+    pub fn convert(
+        &mut self,
+        shared: &mut Shared,
+        ctx: &Context,
+        chosen: files::CaptureFiles,
+        items: Vec<Item>,
+    ) {
+        let first = chosen.files.first().map_or("", |&i| items[i].name.as_str());
+        let (spools, progress) = (shared.spools.clone(), Progress::new(ctx));
+        let what = Opens {
+            name: capture_words::capture_name(chosen.kind, &chosen.stem, first),
+            place: recent::capture(&chosen, &items),
+            converting: Some(Converting(Arc::clone(&progress))),
+            ..Opens::default()
+        };
+        self.begin(shared, ctx, what, move |ctx, cancelled, _| {
+            made::converted(ctx, &chosen, &items, &spools, &progress, cancelled)
+        });
+    }
+
+    /// Converts the shown capture again with `adding`'s channels, worked out from its own, as the
+    /// open under way; Cancel leaves what is shown.
+    pub fn add_channel(&mut self, shared: &mut Shared, ctx: &Context, adding: convert::Adding) {
+        let Some(again) = self.capture.as_ref().and_then(|c| c.again(adding)) else {
+            return;
+        };
+        let (spools, progress) = (shared.spools.clone(), Progress::new(ctx));
+        let what = Opens {
+            name: again.first.name.clone(),
+            converting: Some(Converting(Arc::clone(&progress))),
+            again: Some(again.carrying.as_ref().map(|c| c.hand.clone())),
+            ..Opens::default()
+        };
+        self.begin(shared, ctx, what, move |ctx, _, _| {
+            made::again(ctx, again, &spools, &progress)
+        });
+    }
+
+    /// Shows `opened`, the shown capture converted again to add a channel, as the shown one
+    /// stands. Where its notes or decoders changed since the conversion began with `hand`, it is
+    /// opened again with those first.
+    pub fn place_again(
+        &mut self,
+        shared: &mut Shared,
+        ctx: &Context,
+        mut opened: Capture,
+        hand: Option<String>,
+    ) {
+        let Some(shown) = &mut self.capture else {
+            return;
+        };
+        let carrying = shown.carried();
+        let now = carrying.as_ref().map(|c| c.hand.clone());
+        if now != hand
+            && let Some(first) = opened.stage.shaping().and_then(|s| s.first()).cloned()
+        {
+            let what = Opens {
+                name: first.name.clone(),
+                again: Some(now),
+                ..Opens::default()
+            };
+            let source = opened.source.clone();
+            drop(opened);
+            return self.begin(shared, ctx, what, move |ctx, _, _| {
+                made::reopened(ctx, source, first, carrying)
+            });
+        }
+        opened.place = shown.place.take();
+        opened.take_over(ctx, shown);
+        self.place(shared, opened, false);
+    }
+
+    /// Takes recording `k` out of the merge shown, its list's fields kept: with two or more left,
+    /// merges them again as Add does; with one, shows it alone, a capture shaped again from its
+    /// first conversion, a recording with its sidecar.
+    pub fn remove(&mut self, shared: &mut Shared, ctx: &Context, k: usize) {
+        let Some(shown) = &self.capture else { return };
+        let Some(merging) = shown.stage.merging() else {
+            return;
+        };
+        let fields = shown.table_fields();
+        let mut inputs = merging.inputs.clone();
+        if k >= inputs.len() {
+            return;
+        }
+        inputs.remove(k);
+        if inputs.len() >= 2 {
+            let adding = merge::Adding {
+                inputs,
+                recordings: Vec::new(),
+                capture: None,
+                items: Vec::new(),
+            };
+            return self.merge(shared, ctx, adding, fields);
+        }
+        let Some(last) = inputs.pop() else { return };
+        let what = Opens {
+            name: last.name.clone(),
+            file: last.source.file().map(Path::to_path_buf),
+            ..Opens::default()
+        };
+        self.begin(shared, ctx, what, move |ctx, _, _| {
+            made::alone(ctx, last, fields)
+        });
+    }
+
+    /// Merges what `adding` merges on a worker as the open under way, the toolbar saying how far
+    /// each pass has got; Cancel puts it away and leaves what is shown. The merge's list has
+    /// `fields`.
+    pub fn merge(
+        &mut self,
+        shared: &mut Shared,
+        ctx: &Context,
+        adding: merge::Adding,
+        fields: Option<TableFields>,
+    ) {
+        let (spools, progress) = (shared.spools.clone(), Progress::new(ctx));
+        let what = Opens {
+            name: format!("{}.tickwave", adding.name()),
+            converting: Some(Converting(Arc::clone(&progress))),
+            ..Opens::default()
+        };
+        self.begin(shared, ctx, what, move |ctx, cancelled, _| {
+            made::merged(ctx, adding, fields, &spools, &progress, cancelled)
+        });
+    }
+
+    /// Opens the pick list's recording at `place`, which the list marks as chosen.
+    pub fn open_member(&mut self, shared: &mut Shared, ctx: &Context, place: usize) {
+        let Some(set) = &mut self.set else { return };
+        let Some(member) = set.members.get(place).cloned() else {
+            return;
+        };
+        set.chosen = Some(place);
+        self.open_source(shared, ctx, member.source, member.hand, OpenAt::default());
+    }
+
+    /// Shows what `opening` opened, or says why it didn't open.
+    pub fn land(
+        &mut self,
+        shared: &mut Shared,
+        ctx: &Context,
+        opening: Opening,
+        done: Result<Result<Capture, Failure>, Stopped>,
+    ) {
+        let Opening { what, unsaved, .. } = opening;
+        let result = done.unwrap_or_else(|Stopped| {
+            Err(Failure::Other {
+                message: format!("Could not open {}: The file reader stopped", what.name),
+            })
+        });
+        let mut opened = match (result, what.again) {
+            (Ok(opened), Some(hand)) => return self.place_again(shared, ctx, opened, hand),
+            (Ok(opened), None) => opened,
+            (Err(failure), _) => {
+                if matches!(failure, Failure::Unfinished { .. }) {
+                    self.repairable = what.file;
+                }
+                match &what.place {
+                    Some(place) if failure.gone() => self.gone(shared, place, failure.words()),
+                    _ => self.error = Some(failure.words()),
+                }
+                return;
+            }
+        };
+        if !takes_place(self.capture.as_mut(), &mut opened, what.over) {
+            return;
+        }
+        if let Some(place) = &what.place {
+            self.kept(shared, |recent| recent.add(place));
+        }
+        opened.place = what.place;
+        self.place_or_ask(shared, Box::new(opened), what.over, unsaved);
+    }
+
+    /// Shows `opened`, or asks first where the capture shown has changes that it didn't have as that
+    /// began to open, `unsaved`.
+    pub fn place_or_ask(
+        &mut self,
+        shared: &mut Shared,
+        opened: Box<Capture>,
+        over: bool,
+        unsaved: Unsaved,
+    ) {
+        let kept = self.keep_left(shared);
+        match Unsaved::of(self.capture.as_ref(), kept).more_than(unsaved) {
+            true => {
+                self.leaving = Some(Leave::Place {
+                    opened,
+                    over,
+                    unsaved,
+                });
+            }
+            false => self.place(shared, *opened, over),
+        }
+    }
+
+    /// Shows `opened` in the shown capture's place: `over` where it is the same one, with another
+    /// sidecar.
+    pub fn place(&mut self, shared: &mut Shared, mut opened: Capture, over: bool) {
+        opened.heed(&shared.settings);
+        // Another capture starts at the rows, as it opens; the same with another sidecar keeps the
+        // table where it still has it, and what is open.
+        if let Some(shown) = self.capture.as_ref().filter(|_| over) {
+            opened.carry_table(shown);
+            opened.carry_view(shown);
+            opened.place = opened.place.or_else(|| shown.place.clone());
+        }
+        self.keep_left(shared);
+        self.capture = Some(opened);
+    }
+}

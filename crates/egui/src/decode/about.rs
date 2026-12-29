@@ -7,7 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use escapement_tickwave_decode::recipe::{Input, Recipe};
-use escapement_tickwave_decode::{AnalysisId, Id, Item, Ref, Revision, Schema, Span, Store, Tick};
+use escapement_tickwave_decode::{
+    AnalysisId, Id, Item, Notation, Ref, Revision, Schema, Span, Store, Tick,
+};
 use escapement_tickwave_present::cells::{self, cells, read_as};
 use escapement_tickwave_present::decoding::{Common, Running, clock_port};
 use escapement_tickwave_present::moment::{self, moment, reach};
@@ -143,6 +145,7 @@ pub(crate) struct ReadAs {
     /// readers.
     indexed: Vec<Revision>,
     expected: Vec<Common>,
+    values: Notation,
     provisional: bool,
 }
 
@@ -162,6 +165,7 @@ impl ReadAs {
             stores: (0..r.lanes.len()).map(revisions).collect(),
             indexed: indexed.to_vec(),
             expected: r.expected().to_vec(),
+            values: r.values(),
             provisional: (0..r.lanes.len())
                 .filter(|&k| a.is_none_or(|a| a == k))
                 .any(|k| r.source(k, of.window).provisional),

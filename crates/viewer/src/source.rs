@@ -284,6 +284,11 @@ pub enum At {
     Text(String),
 }
 
+/// The files at `paths`, as a set takes them.
+pub fn items(paths: Vec<PathBuf>) -> Vec<Item> {
+    paths.into_iter().map(Item::path).collect()
+}
+
 impl Item {
     pub fn path(path: PathBuf) -> Self {
         Self {

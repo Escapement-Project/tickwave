@@ -135,19 +135,21 @@ fn tell(
         recording: None,
         empty: false,
     }));
-    let mut others = Vec::new();
+    // Without a name it's what the reader sees that is meant, and a tab behind is only named.
+    let (mut viewers, others): (Vec<_>, Vec<_>) =
+        (viewers.into_iter()).partition(|(_, v)| match wanted {
+            Some(wanted) => wanted.is(&v.recording),
+            None => !v.behind,
+        });
+    // The one its reader used last is the likeliest meant.
+    viewers.sort_by_key(|(_, v)| (std::cmp::Reverse(v.used()), v.behind));
     if let Some(wanted) = wanted {
-        (viewers, others) = viewers
-            .into_iter()
-            .partition(|(_, v)| wanted.is(&v.recording));
         // One that didn't say what it has open may have this.
         unanswered.retain(|u| match &u.recording {
             Some(shown) => wanted.is(shown),
             None => !u.empty,
         });
     }
-    // The one its reader used last is the likeliest meant.
-    viewers.sort_by_key(|(_, v)| std::cmp::Reverse(v.used()));
 
     let status = match &viewers[..] {
         [] if unanswered.is_empty() => NONE_OPEN,
@@ -157,20 +159,28 @@ fn tell(
         _ => SEVERAL,
     };
     let mut err = said_of(status, &viewers, &others, places, wanted, args);
+    let also = |pid: Option<u32>| match wanted {
+        Some(_) => None,
+        None => also_open(&others, pid?),
+    };
     if !args.json {
         for u in &unanswered {
             err += &unanswered_line(u);
+            err.extend(also(u.pid).filter(|_| u.empty));
         }
     }
     let out = if args.json {
-        in_json(&viewers, &unanswered)
+        let behind = others.iter().filter(|_| wanted.is_none());
+        in_json(viewers.iter().chain(behind), &unanswered)
     } else if args.recipe {
         match &viewers[..] {
             [(_, one)] => one.recipe.clone().unwrap_or_default(),
             _ => String::new(),
         }
     } else {
-        let said: Vec<_> = viewers.iter().map(|(pid, v)| in_words(*pid, v)).collect();
+        let said: Vec<_> = (viewers.iter())
+            .map(|(pid, v)| in_words(*pid, v, also(Some(*pid))))
+            .collect();
         said.join("\n")
     };
     Told { status, out, err }
@@ -192,7 +202,15 @@ fn said_of(
                 for (pid, v) in others {
                     let (name, at) = (plain(&v.recording.name), place(&v.recording));
                     let viewer = v.viewer.name();
-                    let _ = write!(said, "\n{viewer} (process {pid}) shows {name}{at}.");
+                    let _ = match v.behind {
+                        true => {
+                            write!(
+                                said,
+                                "\n{viewer} (process {pid}) has {name}{at} in a tab behind."
+                            )
+                        }
+                        false => write!(said, "\n{viewer} (process {pid}) shows {name}{at}."),
+                    };
                 }
                 if others.is_empty() {
                     let _ = write!(said, " Looked in {}.", places.listed());
@@ -233,6 +251,13 @@ fn said_of(
     said
 }
 
+/// The recordings that the viewer of process `pid` has in the tabs behind.
+fn also_open(behind: &[(u32, Viewing)], pid: u32) -> Option<String> {
+    let its = behind.iter().filter(|(of, _)| *of == pid);
+    let names: Vec<_> = its.map(|(_, v)| plain(&v.recording.name)).collect();
+    (!names.is_empty()).then(|| format!("Also open in it: {}\n", names.join(", ")))
+}
+
 fn unanswered_line(u: &Unanswered) -> String {
     let who = match u.pid {
         Some(pid) => format!("The viewer of process {pid}"),
@@ -261,8 +286,11 @@ fn cant_look(why: &CantLook, places: &Places) -> String {
     said
 }
 
-fn in_json(viewers: &[(u32, Viewing)], unanswered: &[Unanswered]) -> String {
-    let viewers = viewers.iter().map(|(pid, v)| {
+fn in_json<'a>(
+    viewers: impl Iterator<Item = &'a (u32, Viewing)>,
+    unanswered: &[Unanswered],
+) -> String {
+    let viewers = viewers.map(|(pid, v)| {
         let mut one = json!({ "pid": pid, "selected": v.selected() });
         if let (Some(one), Ok(Value::Object(v))) = (one.as_object_mut(), serde_json::to_value(v)) {
             one.extend(v);
@@ -306,8 +334,8 @@ fn place(shown: &Shown) -> String {
     }
 }
 
-/// One view's answer, a line for each thing it says.
-fn in_words(pid: u32, v: &Viewing) -> String {
+/// One view's answer, a line for each thing it says, and `also`, what else is open in its viewer.
+fn in_words(pid: u32, v: &Viewing, also: Option<String>) -> String {
     let mut out = format!(
         "{}, in {} (process {pid})\n",
         plain(&v.recording.name),
@@ -317,6 +345,9 @@ fn in_words(pid: u32, v: &Viewing) -> String {
         let _ = writeln!(out, "  {name:<12}{said}");
     };
     line("Asked", &plain(&v.at));
+    if v.behind {
+        line("Tab", "behind the one its reader sees");
+    }
     let used = v.last_used.as_deref();
     line("Last used", &plain(used.unwrap_or("not since it opened")));
     if let Some(path) = &v.recording.path {
@@ -362,6 +393,10 @@ fn in_words(pid: u32, v: &Viewing) -> String {
         }
     }
     out += &commands(v);
+    if let Some(also) = also {
+        out += "\n  ";
+        out += &also;
+    }
     out
 }
 

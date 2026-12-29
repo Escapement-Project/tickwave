@@ -5,7 +5,7 @@ use std::io;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -578,7 +578,8 @@ struct Shared {
     /// What the recording reads through, the latest opened. Set and taken only under `slot`'s
     /// lock, so a `release` and a `reopen` on two threads agree on which file is let go of.
     bytes: Mutex<Arc<Releasable>>,
-    cache_bytes: usize,
+    /// What a cache opened from now on holds: changed under `cache`'s lock.
+    cache_bytes: AtomicUsize,
     /// The cache of the latest recording, which `annotate` opens the recording again over.
     cache: Mutex<Cache>,
     recording: RwLock<Recording>,
@@ -748,7 +749,7 @@ impl Viewer {
         let shared = Arc::new(Shared {
             ctx: ctx.clone(),
             bytes: Mutex::new(bytes),
-            cache_bytes,
+            cache_bytes: AtomicUsize::new(cache_bytes),
             cache: Mutex::new(cache),
             slot: Mutex::new(Slot {
                 issued: 0,
@@ -860,6 +861,15 @@ impl Viewer {
         self.shared.wake.notify_all();
     }
 
+    /// Keeps about `bytes` of decoded data at the most from now on, in place of the options'
+    /// `cache_bytes`: less for a recording that is out of sight, say. What is over goes at once, the
+    /// least recently used first, and is read again where it's asked for.
+    pub fn resize_cache(&self, bytes: usize) {
+        let cache = unpoisoned(self.shared.cache.lock());
+        self.shared.cache_bytes.store(bytes, Ordering::Relaxed);
+        cache.resize(bytes);
+    }
+
     /// Opens the file at the path again, finished: once its writer finished it, or after it was
     /// replaced by a compacted copy. The recording and its cache are new; the query under way is
     /// cancelled, and the graph asks again for the same view. A live viewer's file that its writer
@@ -870,7 +880,7 @@ impl Viewer {
         let _turn = unpoisoned(self.shared.turn.lock());
         let opened = (self.open)()?;
         let bytes = Releasable::new(Arc::clone(&opened));
-        let cache = Cache::new(self.shared.cache_bytes);
+        let cache = Cache::new(self.shared.cache_bytes.load(Ordering::Relaxed));
         let recording = match Recording::open(bytes.clone(), cache.clone()) {
             Ok(recording) => recording,
             Err(Error::Unfinished) => {
@@ -890,7 +900,11 @@ impl Viewer {
         };
         let mut slot = self.shared.slot();
         *unpoisoned(self.shared.bytes.lock()) = bytes;
-        *unpoisoned(self.shared.cache.lock()) = cache;
+        let mut held = unpoisoned(self.shared.cache.lock());
+        // `resize_cache` may have come meanwhile.
+        cache.resize(self.shared.cache_bytes.load(Ordering::Relaxed));
+        *held = cache;
+        drop(held);
         slot.released = false;
         slot.put(recording);
         drop(slot);

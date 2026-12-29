@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::Capture;
 use crate::handed::{Given, Place};
 use crate::navigation::OpenAt;
+use crate::recent;
 use crate::source::Source;
 
 impl Capture {
@@ -45,6 +46,17 @@ impl Capture {
             (Some(sidecar), _) => annotating.placed.then(|| sidecar.path.clone()),
             (None, Some(problems)) => Some(problems.path.clone()),
             (None, None) => self.source.beside(),
+        }
+    }
+
+    /// Its sidecar's path or address, where it isn't the one that opens with the recording.
+    pub fn sidecar_kept(&self) -> Option<String> {
+        match self.sidecar_address() {
+            Some(Place::Address(url)) => recent::address(&url),
+            _ => {
+                let file = self.sidecar_file()?;
+                (self.source.beside().as_ref() != Some(&file)).then(|| recent::file(&file))?
+            }
         }
     }
 

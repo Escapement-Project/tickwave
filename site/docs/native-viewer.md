@@ -95,24 +95,42 @@ takes](viewer.md#opening-a-recording), and converts a capture first. A few thing
 - **What you opened last** is under Open recent, and in the window while nothing's open. It has the last
   ten. An address with a `?` in it isn't kept, because that part can hold a password.
 - **A recording you've had open before opens as you left it:** the stretch, the channels you hid or
-  moved, the cursors, your decoders, and the tab. Reset the view to how it was saved, in the View menu,
+  moved, the cursors, your decoders, and the panel. Reset the view to how it was saved, in the View menu,
   undoes all that, and the same entry then brings it back.
 - **Notes beside a recording open with it.** You only choose `capture.tickwave`, and the app finds
   `capture.annotations.toml` next to it. That's its sidecar, a text file of notes and decoders. Open
   annotations from a file… takes another one.
-- **A file you drop opens in place of the one you have.** On the page, dropping it on the recording adds
-  it to that one. Here [Add a recording to this one…](#merging-recordings) does that.
+- **A recording you drop opens in a tab.** On the page, dropping it on the recording you have adds it to
+  that one. Here [Add a recording to this one…](#merging-recordings) does that. Drop a sidecar, and it
+  opens on the recording in front.
 - **An address** goes in Open an address… (Ctrl+L). It has to be a recording's. If
   there's a sidecar, give its address too, because the app doesn't look for one. You only download
   the parts you look at, if the server can send parts of a file.
 
-### Several windows
+### Tabs and windows
 
-For two recordings side by side, choose New window (Ctrl+N) and open the other one there.
+Each recording you open gets a tab. Open one that you have already, and its tab comes to the front. Drag
+a tab to move it along the row. An orange dot means there's something in it you haven't saved.
+
+| Key | What it does |
+|---|---|
+| Ctrl+T | opens an empty tab |
+| Ctrl+W, or a middle click on a tab | closes the tab |
+| Ctrl+Tab and Ctrl+Shift+Tab | go to the next tab and the one before |
+| Ctrl+1 to Ctrl+9 | go to a tab by its place |
+| Ctrl+N | opens another window |
+| Ctrl+Q | closes the window and all its tabs |
+
+On a Mac, press Control for the two with Tab, and Cmd for the others.
+
+Start the app again without a file, and your tabs are back. Each one behind opens when you go to it. With
+several windows, you get the tabs of the one you closed last.
+
+For two recordings side by side, choose New window and open the other one there.
 
 Open a recording from your file manager or a terminal, and it goes to the window that has it open
-already. With none, it goes to an empty window, and otherwise it gets a new one. It also gets a new
-one if the file or its notes have changed on your disk since that window read them.
+already. If none has, an empty window takes it, or else it gets a tab in the window you used last. It also
+gets a tab of its own if the file or its notes have changed on your disk since you opened it.
 
 ### A recording that's still being written
 
@@ -151,21 +169,21 @@ also say what to open on:
 | `--window '377.09 ms..377.25 ms'` | opens on that stretch |
 | `--persistence rises` | opens on that [persistence view](viewer.md#persistence-views) |
 | `--sidecar notes.toml` | takes that sidecar, a file or an address, and not the one beside the recording |
-| `--new-window` | opens a new window, even if another has the recording |
+| `--new-window` | opens a new window, not a tab |
 
-If you have the `tickwave` command too, `tickwave open --native` starts the app and takes the same
-options. The app has to be beside `tickwave`, or on your `PATH`.
+If you have the `tickwave` command too, `tickwave open` starts the app and takes the same options. The
+app has to be beside `tickwave`, or on your `PATH`.
 
 ## Where things are
 
-Two tabs down the right edge open a panel beside the plot:
+Two buttons down the right edge open a panel beside the plot:
 
-| Tab | What's in it |
+| Button | What's in it |
 |---|---|
 | Channels | which rows show. For a capture, their names, units and times |
 | Recording | how long it is, what it was captured with, and where it came from |
 
-Press the open tab to close the panel, and drag the panel's edge to make it wider. In a small window it
+Press the button again to close the panel, and drag the panel's edge to make it wider. In a small window it
 goes under the plot, or over it.
 
 The decoders and your notes are at the foot, under the plot. Press one for its list. What you click there,
@@ -177,7 +195,7 @@ If you know the Open page, this is where its controls are:
 | On the Open page | In the app |
 |---|---|
 | + Row, for a decoder | Decoders |
-| the last button beside the strip | View, which has the zoom too |
+| the last button beside the strip | View, which has the zoom too, and the [settings](#settings) |
 | Save a picture of this window, under the recording's name | File. A PNG has the rows that the window shows, so make the window taller for more. Name it `.svg` for an SVG, which has them all |
 | Export as VCD or sigrok…, under the recording's name | File, then Export as VCD or sigrok… |
 | + Row, for a hidden channel | Channels |
@@ -186,7 +204,7 @@ If you know the Open page, this is where its controls are:
 | the persistence views' entry at the foot | Persistence, at the end of the toolbar. It's only there if the recording comes with one |
 | Take names and decoders from a recording…, under the capture's name | File, then Take names and decoders from a recording… |
 | Save, and Shape again under the recording's name | the right end of the bottom row |
-| the day and night switch | View. It follows your desktop until you choose Day or Night |
+| the day and night switch | the [settings](#settings). It follows your desktop until you choose Day or Night |
 
 [The keys](viewer.md#keys) are the same, except that Decoders has no tabs to go through, and that End
 follows a recording that's being written. Home and End also work if you haven't clicked in the plot. Press F1, and the app lists every key it has. Alt+F, Alt+V and Alt+H open the menus.
@@ -215,6 +233,25 @@ Channels.
   address opens on the Open page. For a file, you need the `tickwave` command, beside the app or on your
   `PATH`. Your recording doesn't leave the computer, and the page can read it until you close the app.
 
+## Settings
+
+Press Ctrl+, or choose Settings… in the View menu. What you change there takes effect as you press it, in
+every tab, and it's still so the next time you start the app.
+
+| Setting | What you can choose |
+|---|---|
+| The wheel | whether it zooms in time over the rows, or scrolls them. If it scrolls them, hold Ctrl to zoom |
+| Decoded values | hex, decimal or binary. An error keeps the words its decoder has for it, and a count or a length is always decimal |
+| Analog rows | whether each has its whole scale at first, or always fits what's in view. If it always fits, you can't move its scale by hand |
+| Memory for decoded items | how much of a long list stays decoded |
+| Day and night | it follows your desktop until you choose one |
+| Size of text and controls | from 85 % to 150 %. Ctrl++ and Ctrl+− change it too, and Ctrl+0 puts it back |
+| Open a recording where I left it | turn it off, and a recording opens as it was saved. The decoders you've added and not saved are there all the same |
+
+A list with more in it than the memory holds keeps what's around the part on the screen. If you go far
+from there, you wait a moment while the rest is decoded. The drawing under the slider shows which part of
+the list stays decoded, and the line under that says how much of it.
+
 ## What the page doesn't have
 
 - **Hide a channel.** Untick it in Channels, or [right-click it](#right-clicking). A line over the
@@ -223,9 +260,6 @@ Channels.
 - **See where you are.** If the recording has an analog channel, all of it is drawn small under the
   rows, with the part you're looking at marked. Drag along it to move, or drag an end of the mark to
   zoom.
-- **Keep the scales fitted.** With Keep analog scales fitted to the window, in the View menu, an analog
-  row always fits what's in view, so you can't move its scale by hand. It stays on for the next
-  recording, until you turn it off.
 - **Search the notes.** Press notes at the foot for a list of them all. Type part of a label or an id, or
   choose a kind, and click a note to go to it. If any couldn't be shown, it says which and why, and
   Edit one… opens them all the same.
@@ -250,8 +284,8 @@ screen, the order of the rows and which channels are hidden, and the recording o
 whoever you send it to. For the whole of it, press Home before you save. You can save those without
 writing a note, and the app doesn't ask about them when you close it.
 
-If you close the window or open something else before you've saved, the app asks. Discard changes…,
-beside Save, takes you back to the last save.
+If you close a tab or the window before you've saved, the app asks. Discard changes…, beside Save, takes
+you back to the last save.
 
 The list goes by time, and the file keeps an order of its own. To move a note in the file, click it and
 press Alt+↑ or Alt+↓.
@@ -329,14 +363,14 @@ an eye stays on the toolbar until you close the app.
 | macOS | `~/Library/Application Support/tickwave` | `~/Library/Caches/tickwave` |
 | Windows | `%APPDATA%\tickwave` | `%LOCALAPPDATA%\tickwave` |
 
-Your settings have the list of what you opened last, and how you left the last hundred recordings. Clear
-the list, at the end of Open recent, empties both. The second has no file names in it. The app knows a
-recording by what's in it, so a copy opens as you left the first one.
+Your settings are what you chose [there](#settings), the list of what you opened last, the tabs you have
+open, and how you left the last hundred recordings. Clear the list, at the end of Open recent, empties the first and the last. The last has
+no file names in it. The app knows a recording by what's in it, so a copy opens as you left the first one.
 
 The temporary files are a capture's recording until you save it, what the app unzipped, a recording from a
 server that only sends it whole, which can be up to 1 GiB, and a copy of a recording that's still being
-written, which takes as much room as the recording. They go when you open
-something else or close the app. If it crashed, a later start removes them once they're a day old.
+written, which takes as much room as the recording. They go when you close their tab or the app. If it
+crashed, a later start removes them once they're a day old.
 
 ## Where next
 

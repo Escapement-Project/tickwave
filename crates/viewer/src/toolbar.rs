@@ -9,6 +9,8 @@ use crate::command::{Command, Next};
 use crate::lines::text_width;
 use crate::menus::On;
 use crate::opening::STILL_LOADING;
+use crate::shared::Shared;
+use crate::tab::Tab;
 use crate::{App, keys, lines, look};
 
 const REPAIR: &str = "Repair a copy…";
@@ -56,29 +58,27 @@ impl App {
             .show(ui, |ui| {
                 self.asking.mark(ui, 12.0);
                 ui.horizontal_wrapped(|ui| {
-                    let (asked, busy) = (self.asked(), self.busy());
+                    let (tab, shared) = (&mut self.tab, &mut self.shared);
+                    let (asked, busy) = (tab.asked(shared), tab.busy(shared));
                     let on = On {
-                        capture: self.capture.as_mut(),
-                        face: &mut self.face,
-                        recent: &mut self.recent,
+                        capture: tab.capture.as_mut(),
+                        recent: &mut shared.recent,
                         asked,
                         busy,
-                        opening: self.opening.is_some(),
+                        opening: tab.opening.is_some(),
+                        at: self.behind.place(),
                     };
                     self.menus.show(ui, on, pressed);
-                    let Some(capture) = &mut self.capture else {
+                    let Some(capture) = &mut tab.capture else {
                         return;
                     };
                     capture.controls(ui);
-                    let fitted = capture.fitted();
-                    if fitted != self.settings.keep_values_fitted {
-                        self.settings.keep_values_fitted = fitted;
-                        self.keep_settings();
-                    }
                 });
             });
     }
+}
 
+impl Tab {
     /// How tall the row at the foot is: a persistence view's marks have one of their own over it.
     pub(crate) fn foot_height(&self) -> f32 {
         match self.capture.as_ref().is_some_and(Capture::has_view_marks) {
@@ -92,6 +92,7 @@ impl App {
     /// of a persistence view. What was pressed goes in `pressed`.
     pub(crate) fn foot(
         &mut self,
+        shared: &Shared,
         ui: &mut Ui,
         palette: &Palette,
         at: Rect,
@@ -104,7 +105,7 @@ impl App {
         let inside = at.shrink2(vec2(SIDE, 0.0));
         let mut row = inside.with_max_y(at.top() + FOOT);
         let from_left = Layout::left_to_right(Align::Center);
-        let end = self.end_width(ui);
+        let end = self.end_width(shared, ui);
         if at.height() > FOOT
             && let Some(capture) = &mut self.capture
         {
@@ -139,22 +140,30 @@ impl App {
             ui.scope_builder(build.layout(from_right), |ui| said.draw(ui));
         }
         if cut {
-            if self.whole_problem(ui.ctx(), at, pressed) {
+            if self.whole_problem(shared, ui.ctx(), at, pressed) {
                 self.error = None;
             }
         } else {
             let build = UiBuilder::new().id_salt("ways").max_rect(ways_at);
             let from_right = Layout::right_to_left(Align::Center);
-            ui.scope_builder(build.layout(from_right), |ui| self.press_ways(ui, pressed));
+            ui.scope_builder(build.layout(from_right), |ui| {
+                self.press_ways(shared, ui, pressed)
+            });
         }
         let at = row.with_min_x(row.right() - end);
         let build = UiBuilder::new().id_salt("save").max_rect(at);
-        ui.scope_builder(build.layout(from_left), |ui| self.end(ui, pressed));
+        ui.scope_builder(build.layout(from_left), |ui| self.end(shared, ui, pressed));
     }
 
     /// The problem the row at the foot, `foot`, cuts short, whole, in a box over what is above it,
     /// so nothing moves for it, with the row's buttons. Whether Dismiss was pressed.
-    fn whole_problem(&self, ctx: &Context, foot: Rect, pressed: &mut Vec<Command>) -> bool {
+    fn whole_problem(
+        &self,
+        shared: &Shared,
+        ctx: &Context,
+        foot: Rect,
+        pressed: &mut Vec<Command>,
+    ) -> bool {
         let Some(problem) = &self.error else {
             return false;
         };
@@ -168,7 +177,7 @@ impl App {
                 ui.set_max_width((foot.width() - 60.0).min(720.0));
                 ui.label(egui::RichText::new(problem).color(ui.visuals().error_fg_color));
                 let row = ui.horizontal(|ui| {
-                    self.press_ways(ui, pressed);
+                    self.press_ways(shared, ui, pressed);
                     ui.button("Dismiss").clicked()
                 });
                 row.inner
@@ -201,7 +210,7 @@ impl App {
         ways
     }
 
-    fn press_ways(&self, ui: &mut Ui, pressed: &mut Vec<Command>) {
+    fn press_ways(&self, shared: &Shared, ui: &mut Ui, pressed: &mut Vec<Command>) {
         ui.spacing_mut().item_spacing.x = 8.0;
         let mut ways = self.ways(ui);
         if ui.layout().prefer_right_to_left() {
@@ -209,7 +218,7 @@ impl App {
         }
         for (words, way) in ways {
             let repairs = matches!(way, Way::Repair);
-            let on = !repairs || self.busy().is_none();
+            let on = !repairs || self.busy(shared).is_none();
             let mut button = ui.add_enabled(on, egui::Button::new(words));
             if repairs {
                 button =
@@ -227,14 +236,16 @@ impl App {
         }
     }
 
-    fn end_of(&self) -> End<'_> {
+    fn end_of(&self, shared: &Shared) -> End<'_> {
         let Some(capture) = &self.capture else {
             return End::Nothing;
         };
         match capture.stage.shaping() {
             Some(shaping) if capture.saving() => End::Cancel(&shaping.recording),
             Some(shaping) => End::Capture(&shaping.recording),
-            None if capture.notes_changed() => End::Notes(capture.to_save().err().or(self.asked())),
+            None if capture.notes_changed() => {
+                End::Notes(capture.to_save().err().or(self.asked(shared)))
+            }
             None => End::Nothing,
         }
     }
@@ -247,8 +258,8 @@ impl App {
     /// The width of Save's place in a row of `width`, whatever stands in it: for a converted
     /// capture as wide as Save with its name; of Discard changes… before it on a recording; and of
     /// Shape again before that.
-    fn end_width(&self, ui: &Ui) -> f32 {
-        let place = match self.end_of() {
+    fn end_width(&self, shared: &Shared, ui: &Ui) -> f32 {
+        let place = match self.end_of(shared) {
             End::Capture(name) | End::Cancel(name) => {
                 let save = buttons(ui, &[&format!("Save {name}")]).min(SAVE);
                 save.max(buttons(ui, &["Cancel"]))
@@ -268,21 +279,21 @@ impl App {
     }
 
     /// Shape again, where the recording can be, and what stands in Save's place.
-    fn end(&self, ui: &mut Ui, pressed: &mut Vec<Command>) {
+    fn end(&self, shared: &Shared, ui: &mut Ui, pressed: &mut Vec<Command>) {
         ui.spacing_mut().item_spacing.x = 8.0;
         if self.shapes_again() && ui.button(SHAPE_AGAIN).clicked() {
             pressed.push(Command::Open(Next::ShapeAgain));
         }
-        if matches!(self.end_of(), End::Notes(_)) {
-            let on =
-                self.asked().is_none() && (self.capture.as_ref()).is_some_and(Capture::discards);
+        if matches!(self.end_of(shared), End::Notes(_)) {
+            let on = self.asked(shared).is_none()
+                && (self.capture.as_ref()).is_some_and(Capture::discards);
             let button = ui.add_enabled(on, egui::Button::new(discard(ui)));
             if button.clicked() {
                 pressed.push(Command::Discard);
             }
         }
         let size = vec2(ui.available_width(), look::TALL);
-        match self.end_of() {
+        match self.end_of(shared) {
             End::Nothing => {}
             End::Notes(off) => {
                 let save = ui.add_enabled(off.is_none(), look::prime("Save").min_size(size));
@@ -300,7 +311,7 @@ impl App {
                 if cut {
                     save = save.on_hover_text(&words);
                 }
-                if save.clicked() && self.asked().is_none() {
+                if save.clicked() && self.asked(shared).is_none() {
                     pressed.push(Command::Save(None));
                 }
             }

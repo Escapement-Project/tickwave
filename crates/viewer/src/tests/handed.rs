@@ -30,9 +30,40 @@ pub(super) fn request(recording: impl AsRef<Path>) -> Request {
     }
 }
 
-/// Whether the window took `request`, the app drawing frames meanwhile, and whether it came
-/// forward. A window that takes one comes forward, and no other does.
+/// Whether the window had what `request` names open, or took it where it was empty. One that opens it
+/// beside what it had is put back as it was.
 pub(super) fn takes(app: &mut App, ctx: &Context, places: &Places, request: Request) -> bool {
+    match took(app, ctx, places, request) {
+        Took::There => true,
+        Took::Beside => {
+            shut_the_new_one(app);
+            false
+        }
+        Took::Not => false,
+    }
+}
+
+/// Where a window has what it was handed.
+#[derive(Debug, PartialEq)]
+pub(super) enum Took {
+    /// In a tab that it had.
+    There,
+    /// In a new one, in front.
+    Beside,
+    Not,
+}
+
+/// Takes the tab in front, the last, out of the row, with the one before it in front again.
+fn shut_the_new_one(app: &mut App) {
+    let last = app.behind.count() - 1;
+    assert_eq!(app.behind.place(), last);
+    app.behind.take(&mut app.tab, last);
+}
+
+/// What the window did with `request`, the app drawing frames meanwhile. A window that takes one
+/// comes forward, and no other does.
+pub(super) fn took(app: &mut App, ctx: &Context, places: &Places, request: Request) -> Took {
+    let had = app.behind.count();
     let places = places.clone();
     let handing = std::thread::spawn(move || hand_over_in(&places, &request));
     let began = Instant::now();
@@ -62,7 +93,12 @@ pub(super) fn takes(app: &mut App, ctx: &Context, places: &Places, request: Requ
     let forward = told.contains(&ViewportCommand::Focus);
     assert_eq!(forward, taken, "{told:?}");
     assert_eq!(told.contains(&ViewportCommand::Minimized(false)), taken);
-    taken
+    match app.behind.count() - had {
+        0 if taken => Took::There,
+        0 => Took::Not,
+        1 if taken => Took::Beside,
+        new => panic!("{new} new tabs, {taken}"),
+    }
 }
 
 /// `path` written again as it is, later than anything read it.
@@ -83,7 +119,7 @@ fn the_window_that_has_the_recording_goes_to_the_stretch_and_keeps_its_changes()
     let roundabout = copies.path().join(".").join("identify-swd.tickwave");
     assert!(takes(&mut app, &ctx, &places, request(&roundabout)));
     assert_eq!(capture(&mut app).window(), Some(500..900));
-    assert!(app.opening.is_none());
+    assert!(app.tab.opening.is_none());
 
     let there = Request {
         window: Some("1000..3000".into()),
@@ -92,7 +128,7 @@ fn the_window_that_has_the_recording_goes_to_the_stretch_and_keeps_its_changes()
     assert!(takes(&mut app, &ctx, &places, there));
     assert_eq!(capture(&mut app).window(), Some(1000..3000));
     assert!(capture(&mut app).unsaved());
-    assert!(app.opening.is_none() && app.leaving.is_none());
+    assert!(app.tab.opening.is_none() && app.tab.leaving.is_none());
 }
 
 #[cfg(unix)]
@@ -135,7 +171,7 @@ fn it_goes_to_an_annotation_and_to_and_from_a_persistence_view() {
     assert!(takes(&mut app, &ctx, &places, at));
     assert_eq!(capture(&mut app).persistence(), None);
     run_until(&mut app, &ctx, SIZE, "the annotation", |app| {
-        let window = app.capture.as_ref().unwrap().window();
+        let window = app.tab.capture.as_ref().unwrap().window();
         window != before && window.is_some_and(|w| w.start < 377_050_000 && w.end > 377_120_000)
     });
 }
@@ -153,13 +189,13 @@ fn an_empty_window_takes_a_recording() {
     };
     assert!(takes(&mut app, &ctx, &places, there));
     settled(&mut app, &ctx, "the recording");
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.error, None);
     assert_eq!(capture(&mut app).source.name(), "x.tickwave");
     assert_eq!(capture(&mut app).window(), Some(1000..3000));
 }
 
 /// A capture is converted, as a double click on it has it. What isn't saved as a recording is no
-/// file's: the same capture again gets a window of its own.
+/// file's: the same capture again gets a tab of its own.
 #[test]
 fn an_empty_window_converts_a_capture_and_has_no_recording_by_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -174,25 +210,44 @@ fn an_empty_window_converts_a_capture_and_has_no_recording_by_it() {
     assert!(!takes(&mut app, &ctx, &places, request(&file)));
 }
 
-/// A window that shows another recording, or asks the reader something, takes none.
+/// A window that shows another recording opens it in a tab beside, in front, and one that has it in a
+/// tab behind brings that to the front, where the request says. One that asks the reader something
+/// takes none, unless it's the one asked about.
 #[test]
-fn a_window_at_something_else_is_left_alone() {
-    let (copies, ctx, mut app) = shown(false);
+fn a_window_with_another_recording_takes_it_in_a_tab() {
+    let (copies, ctx, mut app) = shown(true);
+    let first = copies.path().join("identify-swd.tickwave");
     let other = copies.path().join("other.tickwave");
-    std::fs::copy(copies.path().join("identify-swd.tickwave"), &other).unwrap();
+    std::fs::copy(&first, &other).unwrap();
     let (_dir, places) = listening(&ctx, &mut app);
-    assert!(!takes(&mut app, &ctx, &places, request(&other)));
-    let missing = copies.path().join("missing.tickwave");
-    assert!(!takes(&mut app, &ctx, &places, request(&missing)));
+    let there = |path: &Path| Request {
+        window: Some("1000..3000".into()),
+        ..request(path)
+    };
+    assert_eq!(took(&mut app, &ctx, &places, there(&other)), Took::Beside);
+    settled(&mut app, &ctx, "the other");
+    assert_eq!(app.tab.error, None);
+    assert_eq!(capture(&mut app).path(), other);
+    assert_eq!(capture(&mut app).window(), Some(1000..3000));
+    assert_eq!((app.behind.place(), app.behind.count()), (1, 2));
 
-    let mut app = super::app(None);
-    let (_dir, places) = listening(&ctx, &mut app);
+    assert_eq!(took(&mut app, &ctx, &places, there(&first)), Took::There);
+    assert_eq!((app.behind.place(), app.behind.count()), (0, 2));
+    assert_eq!(capture(&mut app).path(), first);
+    assert_eq!(capture(&mut app).window(), Some(1000..3000));
+    assert!(capture(&mut app).unsaved(), "as it was left");
+
     from_menu(&mut app, &ctx, "File", "Open an address…");
-    assert!(!takes(&mut app, &ctx, &places, request(&other)), "asks");
-    assert!(app.address.is_some() && app.opening.is_none());
-    app.address = None;
+    let missing = copies.path().join("missing.tickwave");
+    for asked in [&other, &missing] {
+        assert_eq!(took(&mut app, &ctx, &places, request(asked)), Took::Not);
+    }
+    assert_eq!(took(&mut app, &ctx, &places, request(&first)), Took::There);
+    assert!(app.shared.address.is_some() && app.tab.opening.is_none());
+    app.shared.address = None;
     quiet(&mut app, &ctx);
-    assert!(takes(&mut app, &ctx, &places, request(&other)));
+    assert_eq!(took(&mut app, &ctx, &places, request(&other)), Took::There);
+    assert_eq!(app.behind.place(), 1);
 }
 
 /// With a sidecar, it's the window that has that one; without, whichever sidecar it has.
@@ -243,7 +298,7 @@ fn a_window_has_no_recording_that_was_written_since() {
     let as_it_was = std::fs::metadata(&file).unwrap().modified().unwrap();
     press(&mut app, &ctx, "Save");
     until(&mut app, &ctx, "the save", |app| {
-        !app.capture.as_ref().unwrap().editing_changed()
+        !app.tab.capture.as_ref().unwrap().editing_changed()
     });
     let saved = std::fs::metadata(&file).unwrap().modified().unwrap();
     assert!(saved > as_it_was);
@@ -307,10 +362,11 @@ fn a_window_still_opening_the_recording_has_it() {
     let ctx = desktop_context();
     let mut app = app(None);
     let (_dir, places) = listening(&ctx, &mut app);
-    app.open(&ctx, file.clone(), None, OpenAt::default());
-    let held = app.opening.take().unwrap();
+    app.tab
+        .open(&mut app.shared, &ctx, file.clone(), None, OpenAt::default());
+    let held = app.tab.opening.take().unwrap();
     // The open under way stays under way: its worker's result is never read.
-    app.opening = Some(Opening {
+    app.tab.opening = Some(Opening {
         result: Pending::spawn(&ctx, "tickwave open", || {
             loop {
                 std::thread::park()
@@ -382,7 +438,10 @@ fn a_request_no_command_line_makes_is_refused() {
     for bad in bad {
         let said = format!("{bad:?}");
         assert!(!takes(&mut app, &ctx, &places, bad), "{said}");
-        assert!(app.opening.is_none() && app.error.is_none(), "{said}");
+        assert!(
+            app.tab.opening.is_none() && app.tab.error.is_none(),
+            "{said}"
+        );
     }
 }
 
@@ -413,7 +472,7 @@ fn a_window_that_was_held_up_opens_nothing_late() {
         assert!(began.elapsed() < Duration::from_secs(2), "{says_empty}");
         assert!(app.handed.waits());
         logic(&mut app);
-        let nothing = app.opening.is_none() && app.capture.is_none();
+        let nothing = app.tab.opening.is_none() && app.tab.capture.is_none();
         assert!(nothing, "{says_empty}");
     }
 }
@@ -424,7 +483,7 @@ fn a_window_that_closes_takes_nothing() {
     let (copies, ctx, mut app) = shown(false);
     let (_dir, places) = listening(&ctx, &mut app);
     let file = copies.path().join("identify-swd.tickwave");
-    app.closing = true;
+    app.shared.closing = true;
     assert!(!takes(&mut app, &ctx, &places, request(&file)));
 }
 

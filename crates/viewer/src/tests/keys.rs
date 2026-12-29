@@ -17,7 +17,7 @@ use super::adding::showing;
 use super::converting::settled;
 use super::merging::merging;
 use super::*;
-use crate::keys::{ANYWHERE, APP, HELP, SIDE, TAB};
+use crate::keys::{ANYWHERE, APP, HELP, SIDE, TAB, TABS};
 
 /// The app with one place's keys to try, the focus there.
 struct Scene {
@@ -65,10 +65,11 @@ impl Scene {
         let path = dir.path().join("growing.tickwave");
         crate::testing::Recorder::new(path.clone()).write(2_000);
         let (ctx, mut app) = (desktop_context(), app(None));
-        app.spools = dir.path().to_path_buf();
-        app.open(&ctx, path, None, OpenAt::default());
+        app.shared.spools = dir.path().to_path_buf();
+        app.tab
+            .open(&mut app.shared, &ctx, path, None, OpenAt::default());
         run_until(&mut app, &ctx, SIZE, "the last of it", |app| {
-            app.to_repair().is_some()
+            app.tab.to_repair().is_some()
         });
         let mut scene = Self::new(ctx, app, Some(dir));
         scene.capture().set_window(500_000..900_000);
@@ -81,13 +82,13 @@ impl Scene {
         annotations(&mut self.app, &self.ctx);
         self.click(Control(Some(Role::Button), "New…"));
         until(&mut self.app, &self.ctx, "the form", |app| {
-            app.capture.as_ref().unwrap().editing()
+            app.tab.capture.as_ref().unwrap().editing()
         });
         self.still();
     }
 
     fn capture(&mut self) -> &mut Capture {
-        self.app.capture.as_mut().unwrap()
+        self.app.tab.capture.as_mut().unwrap()
     }
 
     fn middle(&mut self) {
@@ -123,14 +124,15 @@ impl Scene {
             persistence: Some("rails".into()),
             ..OpenAt::default()
         };
-        app.open_given(
+        app.tab.open_given(
+            &mut app.shared,
             &ctx,
             crate::testing::fixture("overlaid.tickwave"),
             Some(sidecar),
             at,
         );
         run_until(&mut app, &ctx, SIZE, "the view", |app| {
-            app.capture.is_some()
+            app.tab.capture.is_some()
         });
         let mut scene = Self::new(ctx, app, Some(dir)).at(Control(None, "Persistence view of"));
         scene.press_key(Key::Plus);
@@ -146,15 +148,16 @@ impl Scene {
                       [[decode]]\nid = \"uart\"\nlabel = \"second\"\ndecoder = \"uart\"\nversion = 1\n\
                       inputs = { line = \"SWDIO\" }\nsettings = { baud = 4000000 }\n";
         let recipe = Recipe::parse(tables).unwrap();
-        app.capture.as_mut().unwrap().decode_with(&ctx, recipe);
+        app.tab.capture.as_mut().unwrap().decode_with(&ctx, recipe);
         until(&mut app, &ctx, "the decode", |app| {
-            let (decode, ..) = app.capture.as_ref().unwrap().decoding().unwrap();
+            let (decode, ..) = app.tab.capture.as_ref().unwrap().decoding().unwrap();
             match decode.progress() {
                 Progress::Running(reached) => reached.iter().all(|r| r.finished.is_some()),
                 _ => false,
             }
         });
-        app.capture
+        app.tab
+            .capture
             .as_mut()
             .unwrap()
             .set_window(376_700_000..380_000_000);
@@ -165,6 +168,16 @@ impl Scene {
     fn listing(id: &str) -> Self {
         let mut scene = Self::decoding();
         open_list(&mut scene.app, List::Decoder(id.into()));
+        scene.still();
+        scene
+    }
+
+    /// A recording in the first of `count` tabs, the others empty.
+    fn tabbed(count: usize) -> Self {
+        let mut scene = Self::recording("identify-swd.tickwave", None);
+        for _ in 1..count {
+            scene.app.behind.add_behind(Box::default());
+        }
         scene.still();
         scene
     }
@@ -194,7 +207,7 @@ impl Scene {
     /// The list A to B, lower than its rows, and narrower than its columns beside a note's card.
     fn measuring() -> Self {
         let mut scene = Self::recording("energy.tickwave", None);
-        scene.app.size = crate::side::Size::new(crate::side::WIDTH, Some(180.0));
+        scene.app.shared.size = crate::side::Size::new(crate::side::WIDTH, Some(180.0));
         let length = scene.capture().extent().unwrap().end;
         scene.capture().place_cursors([0, length - 1]);
         annotations(&mut scene.app, &scene.ctx);
@@ -222,10 +235,10 @@ impl Scene {
         }
         let asked = out.viewport_output.values().flat_map(|v| &v.commands);
         seen.extend(asked.map(|c| format!("asked {c:?}")));
-        if let Some(capture) = &self.app.capture {
+        if let Some(capture) = &self.app.tab.capture {
             seen.push(format!("{:?} {:?}", capture.window(), capture.placed()));
         }
-        seen.push(format!("dialog {}", self.app.dialog.is_some()));
+        seen.push(format!("dialog {}", self.app.tab.dialog.is_some()));
         seen.push(format!("zoom {}", self.ctx.zoom_factor()));
         seen.push(format!("windows {}", crate::testing::WINDOWS.get()));
         out.drop_without_applying_deltas();
@@ -239,7 +252,7 @@ impl Scene {
         while same < 8 {
             assert!(started.elapsed() < crate::testing::HANGS, "never still");
             let now = self.frame(vec![]);
-            let busy = (self.app.capture.as_ref()).is_some_and(|c| c.viewer_busy());
+            let busy = (self.app.tab.capture.as_ref()).is_some_and(|c| c.viewer_busy());
             same = if now == was && !busy { same + 1 } else { 0 };
             was = now;
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -344,6 +357,8 @@ fn event(press: Press) -> Event {
         Press::Shift(key) => (key, Modifiers::SHIFT),
         Press::Alt(key) => (key, Modifiers::ALT),
         Press::Command(key) => (key, ctrl),
+        Press::Ctrl(key) => (key, ctrl),
+        Press::CtrlShift(key) => (key, ctrl | Modifiers::SHIFT),
         Press::Typed(c) => return Event::Text(c.into()),
     };
     held(key, modifiers)
@@ -370,6 +385,17 @@ fn scene(place: Place, press: Press) -> Scene {
             Scene::new(ctx, app, Some(dir))
         }
         ANYWHERE if press == crate::keys::FOLLOW => Scene::followed(),
+        ANYWHERE if matches!(press, Press::Ctrl(Key::Tab) | Press::CtrlShift(Key::Tab)) => {
+            Scene::tabbed(3)
+        }
+        ANYWHERE if crate::keys::PICK_TAB.contains(&press) => {
+            let mut scene = Scene::tabbed(9);
+            if press == crate::keys::PICK_TAB[0] {
+                scene.app.tabs_do(&scene.ctx, Do::Show(1));
+            }
+            scene
+        }
+        TABS => Scene::tabbed(3).at(a(Role::Tab, "identify-swd.tickwave")),
         ANYWHERE => {
             let mut scene = swd();
             if press == Press::Command(Key::Num0) {
@@ -658,7 +684,8 @@ fn given(place: Place, key: Key, held: Modifiers) -> bool {
             Press::Key(k) => k == key && !ctrl && !alt,
             Press::Shift(k) => k == key && !ctrl && !alt && shift,
             Press::Alt(k) => k == key && alt && !ctrl && !shift,
-            Press::Command(k) => k == key && ctrl && !alt && !shift,
+            Press::Command(k) | Press::Ctrl(k) => k == key && ctrl && !alt && !shift,
+            Press::CtrlShift(k) => k == key && ctrl && !alt && shift,
             Press::Typed(_) => false,
         })
 }

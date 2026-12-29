@@ -355,8 +355,8 @@ fn the_nearest_of_note_stretch_and_row_has_the_menu() {
             "The <ack> & what follows",
             "Edit…",
             "Copy its id",
-            "Move up in the file Alt+Up",
-            "Move down in the file Alt+Down",
+            "Move up in the file Alt+↑",
+            "Move down in the file Alt+↓",
             "Copy for a page"
         ]
     );
@@ -389,8 +389,8 @@ fn a_notes_menu_opens_from_the_list_by_a_click_or_a_key() {
         "The <ack> & what follows",
         "Edit…",
         "Copy its id",
-        "Move up in the file Alt+Up",
-        "Move down in the file Alt+Down",
+        "Move up in the file Alt+↑",
+        "Move down in the file Alt+↓",
         "Copy for a page",
     ];
     assert_eq!(words(&menu), entries);
@@ -570,7 +570,7 @@ fn the_browser_is_given_the_file_and_what_is_shown() {
     let recording = recording.to_str().unwrap();
     let window = "--window=377100000..377135000";
     let args = |given: &[&str]| -> Vec<String> {
-        let ends = [&["open"], given, &[window, "--", recording]].concat();
+        let ends = [&["open", "--browser"], given, &[window, "--", recording]].concat();
         ends.into_iter().map(str::to_owned).collect()
     };
     assert_eq!(started(&mut scene), (args(&[&sidecar]), false));
@@ -636,7 +636,10 @@ fn the_browser_is_given_no_sidecar_that_is_not_on_disk() {
         .map(words)
         .filter(|a| a.starts_with("--"))
         .collect();
-    assert_eq!(options, ["--window=377100000..377135000", "--"]);
+    assert_eq!(
+        options,
+        ["--browser", "--window=377100000..377135000", "--"]
+    );
     assert!(to.without.is_some());
 }
 

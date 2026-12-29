@@ -53,18 +53,18 @@ fn typed(app: &mut App, ctx: &Context, label: &str, text: &str) {
 
 /// Whether the list takes the recording's channel named `name`.
 fn taken(app: &App, name: &str) -> Option<bool> {
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     capture.stage.shaping()?.taken(channel(app, name))
 }
 
 fn shape(app: &App) -> &ShapeState {
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     &capture.stage.shaping().unwrap().shape
 }
 
 /// The recording shown's channel named `name`.
 fn channel(app: &App, name: &str) -> usize {
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     (capture.viewer())
         .recording(|r| r.channels().iter().position(|c| c.name == name))
         .unwrap()
@@ -77,9 +77,14 @@ pub(super) fn merging(ctx: &Context) -> (tempfile::TempDir, App) {
         ("energy.tickwave", "energy.tickwave"),
     ]);
     let mut app = showing(ctx, &dir.path().join("identify-swd.tickwave"));
-    app.add(ctx, vec![dir.path().join("energy.tickwave")], None);
+    app.tab.add(
+        &mut app.shared,
+        ctx,
+        vec![dir.path().join("energy.tickwave")],
+        None,
+    );
     settled(&mut app, ctx, "the merge");
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.error, None);
     (dir, app)
 }
 
@@ -159,9 +164,14 @@ fn the_list_heads_each_recordings_rows() {
         ("energy.tickwave", "copy.tickwave"),
     ]);
     let mut app = showing(&ctx, &dir.path().join("energy.tickwave"));
-    app.add(&ctx, vec![dir.path().join("copy.tickwave")], None);
+    app.tab.add(
+        &mut app.shared,
+        &ctx,
+        vec![dir.path().join("copy.tickwave")],
+        None,
+    );
     settled(&mut app, &ctx, "the copy");
-    let merging = app.capture.as_ref().unwrap().stage.merging().unwrap();
+    let merging = app.tab.capture.as_ref().unwrap().stage.merging().unwrap();
     let copied: Vec<(String, usize, String, bool)> = (merging.channels.iter())
         .filter(|c| c.input == 1)
         .map(|c| (c.name.clone(), c.input, c.own.clone(), c.derived))
@@ -174,7 +184,7 @@ fn the_list_heads_each_recordings_rows() {
     let all = nodes(&mut app, &ctx);
     // The merged file lists the energy fixture's P after the copy's stored channels: its
     // recording's rows stay together, under one head band, all the same.
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     for (name, channels) in capture.stage.shaping().unwrap().shape.groups() {
         let places: Vec<usize> = (channels.iter())
             .map(|c| capture.order().iter().position(|o| o == c).unwrap())
@@ -222,7 +232,7 @@ fn aligned_by_and_the_heads_grip_set_one_alignment() {
     typed(&mut app, &ctx, field, "soon");
     assert_eq!(shape(&app).align(1), 12_000_000, "kept");
     assert_eq!(
-        app.capture.as_ref().unwrap().failure().as_deref(),
+        app.tab.capture.as_ref().unwrap().failure().as_deref(),
         Some(
             "energy.tickwave: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms."
         )
@@ -248,7 +258,7 @@ fn aligned_by_and_the_heads_grip_set_one_alignment() {
     }
     let moved = shape(&app).align(1);
     assert_ne!(moved, 0, "the grip's arrow moves it");
-    let timebase = (app.capture.as_ref().unwrap().viewer()).recording(|r| r.timebase());
+    let timebase = (app.tab.capture.as_ref().unwrap().viewer()).recording(|r| r.timebase());
     let written = node(&nodes(&mut app, &ctx), field).value.clone();
     assert_eq!(written, time_of(moved, timebase).replace('\u{a0}', " "));
 }
@@ -269,7 +279,7 @@ fn a_channels_own_move_in_a_merge_lands_on_its_sources_ticks() {
         (shape(&app).step(clk), shape(&app).step(i)),
         (ticks(12), ticks(125))
     );
-    let timebase = (app.capture.as_ref().unwrap().viewer()).recording(|r| r.timebase());
+    let timebase = (app.tab.capture.as_ref().unwrap().viewer()).recording(|r| r.timebase());
     let value = |app: &mut App, label: &str| node(&nodes(app, &ctx), label).value.clone();
     press(&mut app, &ctx, "Time of SWCLK");
     typed(&mut app, &ctx, "Move SWCLK by", "1.5 ns");
@@ -316,16 +326,21 @@ fn the_facts_give_a_merged_recordings_finest_tick() {
     let mut out = std::fs::File::create(&merged_file).unwrap();
     merge::merge(&open, &merge::Settings::default(), &Quiet, &mut out).unwrap();
     let mut app = showing(&ctx, &merged_file);
-    app.add(&ctx, vec![dir.path().join("energy.tickwave")], None);
+    app.tab.add(
+        &mut app.shared,
+        &ctx,
+        vec![dir.path().join("energy.tickwave")],
+        None,
+    );
     settled(&mut app, &ctx, "the merge of a merge");
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.error, None);
     let facts = "On one time axis, each at its own tick: identify-swd+energy.tickwave, 1 ns; \
                  energy.tickwave, 10 ns.";
     let all = nodes(&mut app, &ctx);
     assert!(all.iter().any(|n| n.value == facts), "{facts}");
     // The merged file's two sources make one recording's run: its channels are the first
     // recording's, the energy fixture's after them named apart by its stem, by their own names.
-    let merging = app.capture.as_ref().unwrap().stage.merging().unwrap();
+    let merging = app.tab.capture.as_ref().unwrap().stage.merging().unwrap();
     let got: Vec<(String, usize, String, bool)> = (merging.channels.iter())
         .map(|c| (c.name.clone(), c.input, c.own.clone(), c.derived))
         .collect();
@@ -350,7 +365,7 @@ fn a_derived_channel_shows_while_its_operands_are_taken() {
     let ctx = desktop_context();
     let (_dir, mut app) = merging(&ctx);
     let p = channel(&app, "P");
-    let shown = |app: &App| app.capture.as_ref().unwrap().trace_order().contains(&p);
+    let shown = |app: &App| app.tab.capture.as_ref().unwrap().trace_order().contains(&p);
     assert!(shown(&app));
     keyed(&mut app, &ctx, "Take V", egui::Key::Space);
     assert!(!shown(&app), "P goes with V");
@@ -365,7 +380,7 @@ fn a_merges_derived_channel_has_a_tick_of_its_own() {
     let ctx = desktop_context();
     let (_dir, mut app) = merging(&ctx);
     let p = channel(&app, "P");
-    let shown = |app: &App| app.capture.as_ref().unwrap().trace_order().contains(&p);
+    let shown = |app: &App| app.tab.capture.as_ref().unwrap().trace_order().contains(&p);
     assert!(shown(&app));
     for on in [false, true] {
         focus_where(&mut app, &ctx, "P's tick", |l| l == "P");
@@ -410,19 +425,24 @@ fn remove_merges_whats_left_or_shows_the_one_left() {
     let shown = Capture::open(&ctx, recording, Some(sidecar.clone())).unwrap();
     let mut app = super::app(Some(shown));
     settled(&mut app, &ctx, "the recording shown");
-    app.add(&ctx, vec![dir.path().join("energy.tickwave")], None);
+    app.tab.add(
+        &mut app.shared,
+        &ctx,
+        vec![dir.path().join("energy.tickwave")],
+        None,
+    );
     settled(&mut app, &ctx, "two");
     keyed(&mut app, &ctx, "Take under_range", egui::Key::Space);
     typed(&mut app, &ctx, "Name for DIO0", "D0");
     typed(&mut app, &ctx, "Align energy.tickwave by", "1 ms");
     assert_eq!(shape(&app).align(1), 12_000_000);
-    app.add(&ctx, vec![seven], None);
+    app.tab.add(&mut app.shared, &ctx, vec![seven], None);
     settled(&mut app, &ctx, "three");
     assert_eq!(merged(&app).len(), 3);
     // Each field as the merge writes it, at its own ticks.
     let kept = |app: &mut App| {
         let all = nodes(app, &ctx);
-        let timebase = (app.capture.as_ref().unwrap().viewer()).recording(|r| r.timebase());
+        let timebase = (app.tab.capture.as_ref().unwrap().viewer()).recording(|r| r.timebase());
         let align = node(&all, "Align energy.tickwave by").value.clone();
         let written = match shape(app).align(1) {
             0 => String::new(),
@@ -453,7 +473,7 @@ fn remove_merges_whats_left_or_shows_the_one_left() {
 
     keyed(&mut app, &ctx, "Remove energy.tickwave", egui::Key::Space);
     settled(&mut app, &ctx, "one");
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     assert!(capture.stage.merging().is_none() && capture.stage.shaping().is_none());
     assert_eq!(capture.source.name(), "identify-swd.tickwave");
     assert_eq!(capture.sidecar_path(), Some(sidecar.as_path()));
@@ -464,7 +484,7 @@ fn remove_merges_whats_left_or_shows_the_one_left() {
     let first = channels_of(&app)[0].clone();
     typed(&mut app, &ctx, &format!("Name for {first}"), "RENAMED");
     let middle = crate::testing::fixture("middle-gap.tickwave");
-    app.add(&ctx, vec![middle], None);
+    app.tab.add(&mut app.shared, &ctx, vec![middle], None);
     settled(&mut app, &ctx, "the capture and a recording");
     let all = nodes(&mut app, &ctx);
     assert_eq!(node(&all, &format!("Name for {first}")).value, "RENAMED");
@@ -476,7 +496,7 @@ fn remove_merges_whats_left_or_shows_the_one_left() {
         egui::Key::Space,
     );
     settled(&mut app, &ctx, "the capture alone");
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     assert!(capture.stage.merging().is_none());
     assert!(capture.stage.shaping().is_some_and(|s| s.first().is_some()));
     let all = nodes(&mut app, &ctx);
@@ -485,7 +505,7 @@ fn remove_merges_whats_left_or_shows_the_one_left() {
 
 /// The channels of the recording shown, by name, in its order.
 fn channels_of(app: &App) -> Vec<String> {
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     (capture.viewer()).recording(|r| r.channels().iter().map(|c| c.name.clone()).collect())
 }
 
@@ -540,11 +560,12 @@ fn save_writes_the_merge_the_cli_writes() {
     };
     let ctx = desktop_context();
     let mut app = showing(&ctx, &paths[0]);
-    app.add(&ctx, vec![paths[1].clone()], None);
+    app.tab
+        .add(&mut app.shared, &ctx, vec![paths[1].clone()], None);
     settled(&mut app, &ctx, "the merge");
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.error, None);
     let stem = case["stem"].as_str().unwrap();
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     assert_eq!(
         capture.save_destination(),
         paths[0].with_file_name(format!("{stem}.tickwave")),
@@ -560,7 +581,7 @@ fn save_writes_the_merge_the_cli_writes() {
             .collect()
     };
     // Each channel taken by its name in the merge, which the list's rows go by.
-    let merging = app.capture.as_ref().unwrap().stage.merging().unwrap();
+    let merging = app.tab.capture.as_ref().unwrap().stage.merging().unwrap();
     let names: Vec<String> = merging.inputs.iter().map(|i| i.name.clone()).collect();
     let taking: Vec<(String, String)> = (inputs.iter().enumerate())
         .flat_map(|(k, i)| pairs(&i["channels"]).into_iter().map(move |p| (k, p)))
@@ -571,24 +592,38 @@ fn save_writes_the_merge_the_cli_writes() {
             (c.name.clone(), to)
         })
         .collect();
-    let list = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
+    let list = app
+        .tab
+        .capture
+        .as_mut()
+        .unwrap()
+        .stage
+        .shaping_mut()
+        .unwrap();
     list.take_as(&taking);
     for (k, input) in inputs.iter().enumerate() {
         if let Some(by) = input["align"].as_str() {
             typed(&mut app, &ctx, &format!("Align {} by", names[k]), by);
         }
     }
-    let tb = (app.capture.as_ref().unwrap().viewer()).recording(|r| r.timebase());
+    let tb = (app.tab.capture.as_ref().unwrap().viewer()).recording(|r| r.timebase());
     let at = |t: &str, tb| ticks_of(t, tb).unwrap().unwrap();
     for (name, by) in pairs(&case["settings"]["offsets"]) {
         let c = channel(&app, &name);
-        let list = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
+        let list = app
+            .tab
+            .capture
+            .as_mut()
+            .unwrap()
+            .stage
+            .shaping_mut()
+            .unwrap();
         list.shape.set_offset(c, at(&by, tb));
     }
 
     // The list gives the case's settings: a move at its source's ticks, an alignment at the
     // merge's.
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     let merging = capture.stage.merging().unwrap();
     let list = capture.stage.shaping().unwrap();
     let settings = list.merge_settings(merging, stem.into()).unwrap();
@@ -659,7 +694,7 @@ fn save_writes_the_merge_the_cli_writes() {
     let want: Vec<String> = serde_json::from_value(expect["bundled"].clone()).unwrap();
     assert_eq!(bundled, want);
 
-    let shown = app.capture.as_ref().unwrap();
+    let shown = app.tab.capture.as_ref().unwrap();
     assert!(shown.stage.merging().is_none() && shown.stage.shaping().is_none());
     assert_eq!(shown.source.file(), Some(to.as_path()));
     let saved = shown.stage.saved().unwrap();
@@ -677,7 +712,7 @@ fn save_writes_the_merge_the_cli_writes() {
     assert!(said.iter().any(|(l, _)| l.contains(&report)), "{said:?}");
 
     press(&mut app, &ctx, "Shape again");
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     assert!(capture.stage.merging().is_some() && capture.stage.saved().is_none());
     assert_eq!(taken(&app, "under_range"), Some(false));
     assert_eq!(shape(&app).align(1), at("1ms", tb));
@@ -735,7 +770,7 @@ fn a_merges_save_cancelled_leaves_the_list_and_no_file() {
 
     press(&mut app, &ctx, "Cancel");
     gate.open();
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     assert!(
         capture.stage.merging().is_some() && capture.stage.saved().is_none(),
         "the merge stays"
@@ -769,11 +804,11 @@ fn save_says_what_a_merges_list_cant_save() {
     crate::testing::set_save_to(&ctx, to.clone());
     let refused = |app: &mut App, said: &str| {
         assert!(
-            !app.capture.as_mut().unwrap().save_check(),
+            !app.tab.capture.as_mut().unwrap().save_check(),
             "Save asks nothing"
         );
         press(app, &ctx, "Save identify-swd+energy.tickwave");
-        let capture = app.capture.as_ref().unwrap();
+        let capture = app.tab.capture.as_ref().unwrap();
         assert_eq!(capture.failure().as_deref(), Some(said));
         assert!(!capture.saving() && !to.exists());
     };
@@ -796,7 +831,14 @@ fn save_says_what_a_merges_list_cant_save() {
         "Two channels are named V: each needs its own name.",
     );
     typed(&mut app, &ctx, "Name for I", "I");
-    let list = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
+    let list = app
+        .tab
+        .capture
+        .as_mut()
+        .unwrap()
+        .stage
+        .shaping_mut()
+        .unwrap();
     list.fields_as("", "", "not a line", 19, 1024);
     let said = crate::capture_words::meta_of("not a line").unwrap_err();
     refused(&mut app, &said);
@@ -813,7 +855,7 @@ fn save_takes_each_time_on_its_own_ticks() {
     let ctx = desktop_context();
     let (dir, mut app) = merging(&ctx);
     let i = channel(&app, "I");
-    let capture = app.capture.as_mut().unwrap();
+    let capture = app.tab.capture.as_mut().unwrap();
     let list = capture.stage.shaping_mut().unwrap();
     let (v, span) = list.channel_named("V").unwrap();
     list.shape.set_offset(i, 130);
@@ -874,20 +916,20 @@ fn a_saved_merge_opens_as_the_view_stood() {
     let align = shape(&app).align(0);
     assert_eq!(align, 24_000_000);
     let start = |app: &App, name: &str| {
-        (app.capture.as_ref().unwrap().viewer())
+        (app.tab.capture.as_ref().unwrap().viewer())
             .recording(|r| r.known(r.channel(name).unwrap()).unwrap().start())
     };
     let clk = start(&app, "SWCLK");
     assert_eq!(clk, align, "where it's drawn, moved");
     super::shaping::tick(&mut app, &ctx, &["SWDIO", "P"]);
     let window = clk..clk + 6_000_000;
-    app.capture.as_mut().unwrap().set_window(window);
+    app.tab.capture.as_mut().unwrap().set_window(window);
     press(&mut app, &ctx, "Save identify-swd+energy.tickwave");
     run_until(&mut app, &ctx, SIZE, "the save", |app| {
-        app.capture.as_ref().unwrap().stage.saved().is_some()
+        app.tab.capture.as_ref().unwrap().stage.saved().is_some()
     });
     settled(&mut app, &ctx, "the saved merge");
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     let names = channels_of(&app);
     let shown: Vec<&str> = capture.rows().iter().map(|&c| names[c].as_str()).collect();
     assert_eq!(shown, ["SWCLK", "V", "I", "range", "under_range", "DIO0"]);
@@ -916,14 +958,14 @@ fn a_merges_save_keeps_the_decoders_on_it() {
     };
     let recipe = clock("SWCLK") + &clock("SWDIO");
     let recipe = escapement_tickwave_decode::recipe::Recipe::parse(&recipe).unwrap();
-    (app.capture.as_mut().unwrap()).decode_with(&ctx, recipe);
+    (app.tab.capture.as_mut().unwrap()).decode_with(&ctx, recipe);
     press(&mut app, &ctx, "Take SWDIO");
     press(&mut app, &ctx, "Save identify-swd+energy.tickwave");
     run_until(&mut app, &ctx, SIZE, "the save", |app| {
-        app.capture.as_ref().unwrap().stage.saved().is_some()
+        app.tab.capture.as_ref().unwrap().stage.saved().is_some()
     });
     settled(&mut app, &ctx, "the saved merge");
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     let (decode, ..) = capture.decoding().expect("the saved merge decodes");
     let tables = decode.recipe().to_tables();
     let read: Vec<_> = (tables.iter())
@@ -964,7 +1006,7 @@ fn a_merges_save_cancelled_at_its_end_places_nothing() {
     let ctx = desktop_context();
     let (dir, app) = merging(&ctx);
     let inputs = names(dir.path());
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     let merging = capture.stage.merging().unwrap();
     let to = dir.path().join("cancelled.tickwave");
     let settings = (capture.stage.shaping().unwrap())
@@ -995,14 +1037,21 @@ fn a_merges_decode_reads_a_trim_where_save_cuts_it() {
     let swd = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
                inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
     let recipe = escapement_tickwave_decode::recipe::Recipe::parse(swd).unwrap();
-    let capture = app.capture.as_mut().unwrap();
+    let capture = app.tab.capture.as_mut().unwrap();
     capture.decode_with(&ctx, recipe);
     let first = "swd/transfer/377095057";
     assert!(decoded(&mut app, &ctx, first).is_ok());
     let (clk, dio) = (channel(&app, "SWCLK"), channel(&app, "SWDIO"));
-    let n = app.capture.as_ref().unwrap().starts();
+    let n = app.tab.capture.as_ref().unwrap().starts();
     for (past, there) in [(5, true), (7, false)] {
-        let list = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
+        let list = app
+            .tab
+            .capture
+            .as_mut()
+            .unwrap()
+            .stage
+            .shaping_mut()
+            .unwrap();
         for c in [clk, dio] {
             list.shape
                 .set_keep(c, Some(377_095_056 * 12 + past..500_000_000 * 12));
@@ -1010,7 +1059,7 @@ fn a_merges_decode_reads_a_trim_where_save_cuts_it() {
         let starts = n + 1 + usize::from(!there);
         started(&mut app, &ctx, starts);
         until(&mut app, &ctx, "the pass finished", |app| {
-            let decoding = app.capture.as_ref().unwrap().decoding();
+            let decoding = app.tab.capture.as_ref().unwrap().decoding();
             decoding.is_some_and(|(decode, ..)| match decode.progress() {
                 Progress::Running(reached) => reached.iter().all(|r| r.finished.is_some()),
                 _ => false,

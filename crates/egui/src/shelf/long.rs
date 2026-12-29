@@ -1,7 +1,7 @@
 //! A list too long to have all of its rows: it has those around the ones in sight, and the counts
 //! of the rest, which say how many there are, where the scroll stands among them, and where in the
-//! recording a row lies that isn't decoded. As the sight nears the end of what there is, the rows
-//! around it are asked for (`source::ask`), and the first in sight stays where it is as they come.
+//! recording a row lies that isn't decoded. As the sight nears the end of what there is, those
+//! further on are asked for (`source::ask`), and the first in sight stays where it is as they come.
 //!
 //! What it scrolls by is a unit: a row, or of text a line of it that fits.
 
@@ -10,7 +10,7 @@ use std::ops::Range;
 use egui::{
     Align2, Color32, CursorIcon, Id, Rect, Sense, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
-use escapement_tickwave_present::decoding::Running;
+use escapement_tickwave_present::decoding::{Had, Running};
 use escapement_tickwave_present::find::RowsOf;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
@@ -79,8 +79,6 @@ pub(super) struct Reel {
     pub shown: f64,
     per: f64,
     now: f64,
-    /// The sight nears an end of the part that isn't the list's.
-    nears: bool,
     /// The row that was selected as it was last drawn.
     pub on: Option<RowKey>,
     /// Where the pointer took hold of the bar, and where the sight was then.
@@ -97,7 +95,6 @@ impl Default for Reel {
             shown: 0.0,
             per: 1.0,
             now: 0.0,
-            nears: false,
             on: None,
             held: None,
         }
@@ -171,14 +168,8 @@ impl Long {
         r.row_place(&self.rows, &self.of, n)
     }
 
-    /// The span to ask for, where the sight isn't in `part`, which was asked for, or nears an end of
-    /// it. That says whether it is `ready` too: while it isn't, the sight may near its ends.
-    pub fn wants(
-        &self,
-        r: &Running,
-        reel: &Reel,
-        part: Option<(&Range<i64>, bool)>,
-    ) -> Option<Range<i64>> {
+    /// The span to ask for in place of what it `had`, where that won't do.
+    pub fn wants(&self, r: &Running, reel: &Reel, had: Option<Had<'_>>) -> Option<Range<i64>> {
         let before = |at: i64| self.before(r, at) as f64;
         let n = match reel.goal {
             Some(Goal::First) => 0.0,
@@ -188,20 +179,8 @@ impl Long {
             None => reel.now,
         };
         let first = n.min(self.total as f64 - reel.seen()).max(0.0);
-        let (first, past) = (first as u64, (first + reel.seen()).ceil() as u64);
-        let around = || r.rows_around(&self.rows, &self.of, &(first..past), self.text);
-        let last = past.min(self.total).saturating_sub(1);
-        let there = part.filter(|(at, _)| {
-            let is = |n: u64| at.contains(&self.place(r, n).start.max(self.of.start));
-            is(first) && is(last)
-        });
-        let Some((at, ready)) = there else {
-            return Some(around());
-        };
-        if !ready || !reel.nears {
-            return None;
-        }
-        Some(around()).filter(|span| r.rows_gained(&self.rows, at, span, self.text))
+        let sight = first as u64..(first + reel.seen()).ceil() as u64;
+        r.rows_next(&self.rows, &self.of, (&sight, self.text), had)
     }
 }
 
@@ -333,7 +312,7 @@ impl Reel {
     ) {
         let Some(r) = scene.r else { return };
         let room = ui.available_rect_before_wrap();
-        let (was_away, was_near) = (self.away(), self.nears);
+        let was = (self.away(), self.now);
         self.shown = f64::from((room.height() / units.tall).max(1.0));
         if let Some(part) = part.filter(|_| long.text && units.len > 0) {
             let held = r.rows_held(&long.rows, &part.at) as f64;
@@ -400,28 +379,24 @@ impl Reel {
             }
             _ => None,
         };
-        if (self.away(), self.nears) != (was_away, was_near) || to.is_some() {
+        if (self.away(), self.now) != was || to.is_some() {
             // The rows are asked for as a frame begins.
             ui.ctx().request_repaint();
         }
     }
 
-    /// Goes no further than the list does, and sees whether it nears an end of the `part`, of `len`
-    /// units, that isn't the list's.
+    /// Goes no further than the list does, by the `part` there is, of `len` units.
     fn held_to(&mut self, long: &Long, part: Option<&Part>, len: f64) {
         let (total, shown, seen) = (long.total as f64, self.shown, self.seen());
         let first = part.map_or(0.0, |p| p.first as f64) / self.per;
         let after = total / self.per - first;
         let (starts, ends) = long.ends(part);
-        self.nears = false;
         match &mut self.top {
             Top::Away(n) => *n = n.min(total - seen).max(0.0),
             Top::At(k) => {
                 let least = if starts { 0.0 } else { -first };
                 let most = if ends { len } else { len.max(after) } - shown;
                 *k = k.min(most).max(least);
-                let margin = (len / 4.0).max(shown);
-                self.nears = !starts && *k < margin || !ends && *k + shown > len - margin;
             }
         }
     }

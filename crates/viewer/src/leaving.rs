@@ -1,5 +1,7 @@
 //! What the reader asked for that would lose changes, which waits while the window asks.
 
+use std::borrow::Cow;
+
 use crate::capture::Capture;
 use crate::command::Next;
 
@@ -25,6 +27,8 @@ pub const LOSE_CAPTURE_ON_OPEN: &str = "The capture isn't saved: its channels' s
 pub enum Leave {
     /// The window's close, cancelled while the ask waits.
     Close,
+    /// The tab's.
+    Shut,
     /// Another capture: by Open… or its shortcut, Open annotations from a file…, a drop, or Shape again.
     Open(Next),
     /// A capture that has opened, in place of one the reader changed while it did: `over` where it
@@ -39,10 +43,21 @@ pub enum Leave {
 
 impl Leave {
     /// What the window asks, and the words of the answer that goes on, over the capture `shown`.
-    pub fn asks(&self, shown: Option<&Capture>) -> (&'static str, &'static str) {
+    pub fn asks(&self, shown: Option<&Capture>) -> (Cow<'static, str>, &'static str) {
         // On a capture shaped, its notes and decoders go with the list's settings, moves and trims.
         let capture = shown.is_some_and(|c| c.stage.shaping().is_some());
-        match (self, capture) {
+        let (words, go) = match (self, capture) {
+            (Self::Shut, _) => {
+                let name = shown.map(Capture::name).unwrap_or_default();
+                let what = match capture {
+                    true => {
+                        "isn't saved: its channels' settings, moves, trims, notes and decoders go with it"
+                    }
+                    false => "has changes to its annotations that aren't saved",
+                };
+                let words = format!("{name} {what}. Close it and lose them?");
+                return (words.into(), "Close without saving");
+            }
             // The list's settings, moves and trims go into the merge; the notes don't.
             (Self::Open(Next::Add { .. }), _) => (LOSE_ON_OPEN, "Add without saving"),
             (Self::Close, true) => (LOSE_CAPTURE_ON_CLOSE, "Close without saving"),
@@ -53,7 +68,8 @@ impl Leave {
                 false => (LEAVE_ON_SHAPE_AGAIN, "Shape again without them"),
             },
             (_, false) => (LOSE_ON_OPEN, "Open without saving"),
-        }
+        };
+        (words.into(), go)
     }
 }
 

@@ -4,6 +4,7 @@
 use super::shelf::{H, bus, cells, heading, items, selected, show, until, whole};
 use super::*;
 use crate::Expected;
+use crate::decode::SearchFor;
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, by};
@@ -38,6 +39,53 @@ fn edge(h: &H) -> egui::Rect {
 /// An arrow, "Previous " or "Next ".
 fn arrow(h: &H, starts: &str) -> egui::Rect {
     h.get(by().role(Role::Button).label_contains(starts)).rect()
+}
+
+/// The values a decoder leaves to the view are written as the reader has them, in the list, in the
+/// card that is open and in what a host is told, and so they are once it is bound again; a find goes
+/// by what is shown then.
+#[test]
+fn values_are_written_as_the_reader_has_them_everywhere() {
+    use escapement_tickwave_decode::Notation;
+    let mut h = whole(1400.0);
+    list(&mut h, "swd");
+    show(&mut h, 0, transfer(0).id);
+    let says = |h: &H| {
+        let told = h.state().decode.selected(&h.state().decoded).unwrap().label;
+        let row = rows(h).iter().any(|(_, says)| says.contains(&told));
+        assert!(row, "{told}: {:?}", rows(h));
+        let cells: Vec<String> = cells(h).into_iter().map(|(says, _)| says).collect();
+        (heading(h), told, cells.join(", "))
+    };
+    let hex = says(&h);
+    for (how, prefix) in [(Notation::Decimal, ""), (Notation::Binary, "0b")] {
+        h.state().decode.write_values(how);
+        h.run_steps(4);
+        let now = says(&h);
+        for (now, was) in [(&now.0, &hex.0), (&now.1, &hex.1), (&now.2, &hex.2)] {
+            assert!(was.contains("0x") && !now.contains("0x"), "{was}: {now}");
+            assert!(now.contains(prefix), "{now}");
+        }
+    }
+    let Configuring {
+        decode, decoded, ..
+    } = h.state_mut();
+    decode.restart(decoded);
+    until(&mut h, "the rows again", |h| !rows(h).is_empty());
+    let again = rows(&h);
+    let hex = |(_, says): &(egui::Rect, String)| says.contains("0x");
+    assert!(!again.iter().any(hex), "{again:?}");
+    h.state_mut().shelf.open(Some(List::Find));
+    h.run_steps(2);
+    h.get_by_label("Find").type_text("0x");
+    let found = |h: &H| match &h.state().decode.lock().phase {
+        Phase::Running(r) => (r.search(SearchFor::Find)).is_some_and(|s| s.over() && s.count() > 0),
+        _ => false,
+    };
+    h.run_steps(20);
+    assert!(!found(&h), "none says that");
+    h.state().decode.write_values(Notation::Hex);
+    until(&mut h, "they do again", found);
 }
 
 /// Whatever the next item holds, the arrows stay under the pointer that presses them.

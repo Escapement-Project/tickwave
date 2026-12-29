@@ -359,10 +359,11 @@ enum Command {
         #[arg(long, default_value_t = 19, value_parser = clap::value_parser!(i32).range(1..=22))]
         level: i32,
     },
-    /// Open a recording in the browser or the native viewer.
+    /// Open a recording in the app, or in the browser.
     ///
-    /// In the browser, the viewer and the files are served on 127.0.0.1 until Ctrl-C. The page can
-    /// save annotations to the sidecar.
+    /// The app is tickwave-viewer, and opens it where that is beside this program or on PATH. Where it
+    /// isn't, over SSH, and with --browser, a page opens in the browser. The page and the files are
+    /// served on 127.0.0.1 until Ctrl-C, and the page can save annotations to the sidecar.
     Open(OpenArgs),
     /// Say what the viewers open on this computer show.
     ///
@@ -809,16 +810,19 @@ struct ExportArgs {
 
 #[derive(Args)]
 struct OpenArgs {
-    /// The recording: a file, or with --native an http:// or https:// address.
+    /// The recording: a file, or for the app an http:// or https:// address too.
     recording: PathBuf,
-    /// Start the installed tickwave-viewer app.
-    #[arg(long, conflicts_with_all = ["port", "no_browser"])]
+    /// Open it in your browser though the app is installed, and serve it until Ctrl-C.
+    #[arg(long)]
+    browser: bool,
+    /// Open it in the app, or fail where tickwave-viewer isn't installed.
+    #[arg(long, conflicts_with_all = ["browser", "port", "no_browser"])]
     native: bool,
-    /// With --native: open a window of its own. Without it, the window that has the recording open
-    /// comes to the front, else an empty window takes it.
-    #[arg(long, requires = "native")]
+    /// Open the app in a window of its own. Without it, the window that has the recording open comes
+    /// to the front, else it gets a tab in a window that's there.
+    #[arg(long, conflicts_with_all = ["browser", "port", "no_browser"])]
     new_window: bool,
-    /// The sidecar's hand-written TOML file; with --native, a file or an address. Defaults
+    /// The sidecar's hand-written TOML file; for the app, a file or an address. Defaults
     /// to `<name>.annotations.toml` beside the recording if it exists.
     #[arg(long, value_name = "FILE")]
     sidecar: Option<PathBuf>,
@@ -834,52 +838,49 @@ struct OpenArgs {
     /// place of the plot.
     #[arg(long, value_name = "ID")]
     persistence: Option<String>,
-    #[command(flatten)]
-    serve: Serve,
-}
-
-#[derive(Args)]
-struct Serve {
-    /// Browser: the port to serve on. 0 lets the system choose one.
-    #[arg(long, default_value_t = 0)]
-    port: u16,
-    /// Print the viewer's address without starting a browser.
+    /// The page's port. Without it, the system chooses one.
+    #[arg(long)]
+    port: Option<u16>,
+    /// Serve the page and print its address without starting a browser.
     #[arg(long)]
     no_browser: bool,
 }
 
+impl OpenArgs {
+    fn wanted(&self) -> open::Wanted {
+        match self.native || self.new_window {
+            true => open::Wanted::App,
+            false => open::Wanted::page(self.browser, self.port, self.no_browser),
+        }
+    }
+}
+
 #[derive(Args)]
 struct AndOpen {
-    /// Open the recording in the browser once it is written, as `tickwave open` does, and serve
-    /// it until Ctrl-C.
+    /// Open the recording once it is written, as `tickwave open` does: in the app where that is
+    /// installed, else in the browser, served until Ctrl-C.
     #[arg(long)]
     open: bool,
-    /// With --open: the port to serve on. Without it, the system chooses one.
+    /// With --open: open it in the browser, served on this port.
     #[arg(long, requires = "open")]
     port: Option<u16>,
-    /// With --open: print the viewer's address without starting a browser.
+    /// With --open: serve the page and print its address without starting a browser.
     #[arg(long, requires = "open")]
     no_browser: bool,
 }
 
 impl AndOpen {
-    /// The viewer, if the recording is to be opened: had before a conversion starts, so a build
-    /// without one is refused before the work rather than after it.
-    fn viewer(&self) -> Result<Option<Box<dyn open::Site>>> {
-        self.open.then(open::viewer).transpose()
+    /// The viewer, if the recording is to be opened: had before a conversion starts, so where there
+    /// is none that is said before the work rather than after it.
+    fn viewer(&self) -> Result<Option<open::Viewer>> {
+        let wanted = open::Wanted::page(false, self.port, self.no_browser);
+        self.open.then(|| open::Viewer::find(wanted)).transpose()
     }
 
     /// Opens `recording` with `viewer`, if there is one.
-    fn serve(&self, viewer: Option<Box<dyn open::Site>>, recording: &Path) -> Result<()> {
+    fn serve(&self, viewer: Option<open::Viewer>, recording: &Path) -> Result<()> {
         match viewer {
-            Some(site) => open::open_file(
-                site,
-                recording,
-                None,
-                &open::At::default(),
-                self.port.unwrap_or(0),
-                !self.no_browser,
-            ),
+            Some(viewer) => viewer.open(recording, None, &open::At::default()),
             None => Ok(()),
         }
     }

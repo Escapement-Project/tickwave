@@ -30,7 +30,7 @@ fn opened(name: &str) -> (tempfile::TempDir, Context, App) {
 }
 
 fn capture(app: &mut App) -> &mut Capture {
-    app.capture.as_mut().unwrap()
+    app.tab.capture.as_mut().unwrap()
 }
 
 /// Every node, and the label of the one with the focus.
@@ -60,7 +60,7 @@ fn open_form(app: &mut App, ctx: &Context) {
     press(app, ctx, "File");
     press(app, ctx, "Export as VCD or sigrok…");
     quiet(app, ctx);
-    assert!(app.exporting(), "the form");
+    assert!(app.tab.exporting(), "the form");
 }
 
 fn choose(app: &mut App, ctx: &Context, field: &str, choice: &str) {
@@ -266,7 +266,9 @@ fn a_stopped_export_leaves_no_file() {
     frame(&mut app, &ctx, escape, false, None).drop_without_applying_deltas();
     gate.open();
     left(dir.path(), &["energy.tickwave"]);
-    until(&mut app, &ctx, "the form closed", |app| !app.exporting());
+    until(&mut app, &ctx, "the form closed", |app| {
+        !app.tab.exporting()
+    });
     quiet(&mut app, &ctx);
     assert_eq!(drawn(&mut app, &ctx).1, "File");
 }
@@ -356,15 +358,16 @@ fn a_recording_cut_off_part_way_writes_nothing() {
     assert_eq!(names(dir.path()), ["energy.tickwave"]);
 }
 
-/// Another recording on its way when the form opens is shown once it closes, and none dropped on it
+/// Another recording on its way there when the form opens is shown once it closes, and none dropped on it
 /// opens: what is exported is what is shown.
 #[test]
 fn the_recording_stays_while_its_form_is_open() {
     let (_dir, ctx, mut app) = opened("energy.tickwave");
-    let name = |app: &App| app.capture.as_ref().unwrap().source.name();
+    let name = |app: &App| app.tab.capture.as_ref().unwrap().source.name();
     let swd = crate::testing::fixture("identify-swd.tickwave");
-    dropping(&mut app, &ctx, std::slice::from_ref(&swd));
-    assert!(app.opening.is_some(), "on its way");
+    let at = OpenAt::default();
+    app.tab.open(&mut app.shared, &ctx, swd, None, at);
+    assert!(app.tab.opening.is_some(), "on its way");
     open_form(&mut app, &ctx);
     let frames = |app: &mut App| {
         let left = std::cell::Cell::new(100);
@@ -382,7 +385,7 @@ fn the_recording_stays_while_its_form_is_open() {
     open_form(&mut app, &ctx);
     let burst = crate::testing::fixture("burst.tickwave");
     dropping(&mut app, &ctx, &[burst]);
-    assert!(app.opening.is_none(), "nothing opens under it");
+    assert!(app.tab.opening.is_none(), "nothing opens under it");
     frames(&mut app);
     assert_eq!(name(&app), "identify-swd.tickwave");
 }

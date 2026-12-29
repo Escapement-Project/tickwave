@@ -64,7 +64,7 @@ use escapement_tickwave_view::overlay::Overlay;
 use escapement_tickwave_view::{Answer, Bytes};
 
 use crate::graph::{Shown, shown};
-use crate::{Extras, Graph, Palette, Strip, TraceState, ViewState, Viewer, ViewerOptions};
+use crate::{Extras, Graph, Palette, Strip, TraceState, ViewState, Viewer, ViewerOptions, Wheel};
 
 /// Ticks a second: a microsecond each.
 pub const SECOND: i64 = 1_000_000;
@@ -619,8 +619,8 @@ pub struct Host {
     pub scissors: bool,
     /// What was pressed there, in order (`Shown::tool`).
     pub pressed: Vec<crate::CursorTool>,
-    /// The plain wheel zooms only after a press in the graph (`Graph::wheel_after_press`).
-    pub wheel_after_press: bool,
+    /// What the plain wheel does (`Graph::wheel`).
+    pub wheel: Wheel,
     /// The wheel's movement the graph left in the input, for a scroll area around it, summed over
     /// the frames since a test last set it.
     pub scroll_left: Vec2,
@@ -752,7 +752,7 @@ pub fn harness_sized(
         tools: None,
         scissors: false,
         pressed: Vec::new(),
-        wheel_after_press: false,
+        wheel: Wheel::Zooms,
         scroll_left: Vec2::ZERO,
         press: None,
         order: Vec::new(),
@@ -837,9 +837,7 @@ pub fn harness_sized(
                     listed: &[],
                 });
             }
-            if host.wheel_after_press {
-                graph = graph.wheel_after_press(true);
-            }
+            graph = graph.wheel(host.wheel);
             if let Some(cursors) = &mut host.cursors {
                 graph = graph.cursors(cursors);
             }

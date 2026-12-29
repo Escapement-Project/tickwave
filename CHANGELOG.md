@@ -653,9 +653,32 @@ notes.
 In the native viewer, Add an export's folder… is now Add a Logic 2 export to this one…, and other
 entries of its menus say more of what they do too.
 
+The native viewer has settings: press Ctrl+, or choose Settings… in its View menu. The wheel zooms or
+scrolls the rows, and decoded values are in hex, decimal or binary. You choose how much memory decoded items
+may take, how large text and controls are, and whether a recording opens as you left it. Whether analog rows
+always fit the window, and day or night, are there too, and have gone from the View menu. The size you give
+text with Ctrl++ and Ctrl+− stays from one start to the next.
+
+For hosts of the egui renderer, `Decode::write_values` has values written in hex, decimal or binary where
+their decoder doesn't say how. `Decode::list_at_most` changes how much of a long list stays decoded, and
+`Decode::list_keeps` says how much that is. `Graph::wheel` takes a `Wheel` in place of
+`Graph::wheel_after_press`, and with `Wheel::Scrolls` the wheel over the plot is yours.
+
+The native viewer opens each recording in a tab, where another used to take the first one's place. It
+asks about what you haven't saved as you close a tab or the window, and no longer as you open something.
+The tabs are back when you start it again. Ctrl+W closes a tab now, and Ctrl+Q the window. `tickwave
+viewing` gives the tab in front and names the others, and `--json` has them all.
+
+For Rust hosts, `Viewer::resize_cache` changes how much decoded data a viewer keeps while it's open, for
+one that is out of sight, say.
+
 Open a recording from your file manager or a terminal, and the native viewer's window that has it open
-comes to the front, or an empty window takes it, where each used to get a window of its own. With
+comes to the front, or it opens in a tab there, where each used to get a window of its own. With
 `--new-window`, it still does, and `tickwave open --native` takes that option too.
+
+`tickwave open` opens the native viewer where it's installed, and your browser where it isn't, or over
+SSH. It always opened the browser unless you gave it `--native`. `--browser` still does, and so do
+`--port` and `--no-browser`. `--open`, after a conversion or a merge, goes the same way.
 
 Both viewers save a picture of the plot as it stands, cursors included, as a PNG:
 "Save a picture" in the page's ⋯ menu, and in the native viewer's File menu. In the native viewer, give

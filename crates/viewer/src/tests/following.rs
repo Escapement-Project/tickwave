@@ -53,8 +53,8 @@ impl Window {
             recorder: Some(recorder),
             dir,
         };
-        window.app.spools = window.dir.path().join("spools");
-        std::fs::create_dir(&window.app.spools).unwrap();
+        window.app.shared.spools = window.dir.path().join("spools");
+        std::fs::create_dir(&window.app.shared.spools).unwrap();
         window.open(None);
         window
     }
@@ -65,8 +65,10 @@ impl Window {
 
     fn open(&mut self, sidecar: Option<PathBuf>) {
         let (path, ctx) = (self.path(), self.ctx.clone());
-        self.app.open(&ctx, path, sidecar, OpenAt::default());
-        self.until("the open", |app| app.opening.is_none());
+        self.app
+            .tab
+            .open(&mut self.app.shared, &ctx, path, sidecar, OpenAt::default());
+        self.until("the open", |app| app.tab.opening.is_none());
         let at = self.at();
         self.until("what there is of it", |app| {
             capture(app).length() == Some(at)
@@ -138,7 +140,7 @@ impl Window {
     }
 
     fn capture(&mut self) -> &mut Capture {
-        self.app.capture.as_mut().unwrap()
+        self.app.tab.capture.as_mut().unwrap()
     }
 
     /// The stretch in view, once it's drawn.
@@ -150,12 +152,12 @@ impl Window {
 
     /// Whether the folder for scratch files has any.
     fn spools(&self) -> usize {
-        std::fs::read_dir(&self.app.spools).unwrap().count()
+        std::fs::read_dir(&self.app.shared.spools).unwrap().count()
     }
 }
 
 fn capture(app: &App) -> &Capture {
-    app.capture.as_ref().expect("a recording open")
+    app.tab.capture.as_ref().expect("a recording open")
 }
 
 /// The words in the row at the foot, and where.
@@ -276,7 +278,7 @@ fn the_finished_recording_takes_its_place() {
     let foot = foot(&nodes, WIDE);
     assert!(foot.iter().all(|(said, _)| said != FOLLOWING), "{foot:?}");
     w.until("its copy gone", |app| {
-        std::fs::read_dir(&app.spools).unwrap().count() == 0
+        std::fs::read_dir(&app.shared.spools).unwrap().count() == 0
     });
     let whole = Capture::open(&w.ctx, w.path(), None).unwrap();
     assert_eq!(w.capture().details(), whole.details());
@@ -286,14 +288,14 @@ fn the_finished_recording_takes_its_place() {
 #[test]
 fn a_question_keeps_the_finished_recording_waiting() {
     let mut w = Window::new();
-    w.app.leaving = Some(Leave::Close);
+    w.app.tab.leaving = Some(Leave::Close);
     w.recorder.take().unwrap().finish();
     let t = std::time::Instant::now();
     while t.elapsed() < std::time::Duration::from_millis(400) {
         w.frame(vec![]);
         assert!(capture(&w.app).follows().is_some());
     }
-    w.app.leaving = None;
+    w.app.tab.leaving = None;
     w.until("the finish", |app| capture(app).follows().is_none());
 }
 
@@ -386,8 +388,8 @@ fn a_crashed_one_opens_and_its_repaired_copy_takes_its_place() {
     drop(crashed);
     let ctx = desktop_context();
     let mut app = app(None);
-    app.spools = dir.path().join("spools");
-    std::fs::create_dir(&app.spools).unwrap();
+    app.shared.spools = dir.path().join("spools");
+    std::fs::create_dir(&app.shared.spools).unwrap();
     let mut w = Window {
         app,
         ctx,
@@ -395,14 +397,20 @@ fn a_crashed_one_opens_and_its_repaired_copy_takes_its_place() {
         dir,
     };
     let (path, ctx) = (w.path(), w.ctx.clone());
-    w.app.open(&ctx, path.clone(), None, OpenAt::default());
-    w.until("the open", |app| app.opening.is_none());
-    assert_eq!(w.app.error, None);
+    w.app.tab.open(
+        &mut w.app.shared,
+        &ctx,
+        path.clone(),
+        None,
+        OpenAt::default(),
+    );
+    w.until("the open", |app| app.tab.opening.is_none());
+    assert_eq!(w.app.tab.error, None);
     w.says(QUIET);
     assert_eq!(w.seen(), 0..2_000 * STEP);
     w.capture().place_cursors([100_000, 700_000]);
     let to = w.dir.path().join("growing-repaired.tickwave");
-    w.app.repair(&ctx, path, to.clone());
+    w.app.tab.repair(&ctx, path, to.clone());
     w.until("the copy on its way", |app| capture(app).finishing());
     assert_eq!(capture(&w.app).repairable(), None);
     let title = egui::ViewportCommand::Title(format!("growing-repaired.tickwave · {TITLE}"));
@@ -419,7 +427,7 @@ fn a_crashed_one_opens_and_its_repaired_copy_takes_its_place() {
         assert!(t.elapsed() < HANGS, "the copy");
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    assert_eq!(w.app.error, None);
+    assert_eq!(w.app.tab.error, None);
     let capture = w.capture();
     assert_eq!(capture.path(), to);
     assert_eq!(capture.title(), "growing-repaired.tickwave");
@@ -500,7 +508,7 @@ fn what_needs_it_finished_says_so() {
     assert_eq!(capture.off(Offer::CopyNotes), Some(UNFINISHED));
     assert!(capture.leaving().is_none());
     let sidecar = w.dir.path().join("growing.annotations.toml");
-    let refused = w.app.refused(&[sidecar]);
+    let refused = w.app.tab.refused(&[sidecar]);
     assert_eq!(refused.as_deref(), Some(UNFINISHED_SIDECAR));
     let nodes = w.frame(vec![]);
     assert!(!nodes.iter().any(|n| n.label == "Save"));
@@ -682,7 +690,7 @@ fn ids(text: &str) -> Vec<String> {
 
 /// The ids of the notes drawn.
 fn drawn(app: &App) -> Vec<String> {
-    let answer = (app.capture.as_ref()).and_then(|c| c.viewer().answer());
+    let answer = (app.tab.capture.as_ref()).and_then(|c| c.viewer().answer());
     let markers = answer.map(|a| a.markers.clone()).unwrap_or_default();
     let mut ids: Vec<String> = (markers.window.entries.iter())
         .map(|m| m.annotation.id.clone())

@@ -29,8 +29,9 @@ use crate::viewer::{Facts, Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_unde
 use egui::{Button, CursorIcon, Id, Pos2, Rect, Response, Shape, Ui, UiBuilder, Widget};
 use escapement_tickwave_decode::recipe::{Input, Recipe, Registry};
 use escapement_tickwave_decode::{
-    AnalysisId, Id as ItemId, Item, KindDecl, Schema, Tick, citation,
+    AnalysisId, Id as ItemId, Item, KindDecl, Notation, Schema, Tick, citation,
 };
+pub use escapement_tickwave_present::decoding::Keeps;
 use escapement_tickwave_present::decoding::cite::Marker;
 use escapement_tickwave_present::decoding::persist::Feed;
 use escapement_tickwave_present::decoding::{Open, Read, ReadOf, Wrongs};
@@ -179,6 +180,10 @@ pub(crate) struct Inner {
     pub(crate) run: u64,
     /// Whether a graph marks the recording's errors, so the worker looks for them.
     finds: bool,
+    /// What the host has said since of how values are written (`write_values`) and of how many items
+    /// a list holds (`list_at_most`): for each decode the worker binds.
+    values: Notation,
+    list_at_most: u64,
     /// Counts the times the recording was asked for again: a `reopen` that another call has
     /// overtaken gives way to it.
     opens: u64,
@@ -212,6 +217,8 @@ impl Decode {
             refused: None,
             run: 0,
             finds: false,
+            values: Notation::Hex,
+            list_at_most: options.list_at_most,
             opens: 0,
         };
         Self::with(ctx, options, Arc::new(registry), inner, Arc::new(open))
@@ -358,6 +365,8 @@ impl Decode {
             refused: None,
             run: 0,
             finds: g.finds,
+            values: g.values,
+            list_at_most: g.list_at_most,
             opens: 0,
         };
         drop(g);
@@ -466,6 +475,49 @@ impl Decode {
         if !std::mem::replace(&mut self.lock().finds, true) {
             self.wake();
         }
+    }
+
+    /// Has the values that a decoder leaves to the view written as `how`, in the rows, the shelf and
+    /// what the host is told of an item: hex, unless it says otherwise. Ask every frame.
+    pub fn write_values(&self, how: Notation) {
+        let mut g = self.lock();
+        if std::mem::replace(&mut g.values, how) != how {
+            if let Phase::Running(r) = &mut g.phase {
+                r.write_values(how);
+            }
+            self.ctx.request_repaint();
+        }
+    }
+
+    /// Has the shelf's list hold this many decoded items at most, in place of the
+    /// `DecodeOptions::list_at_most` it was started with. Ask every frame.
+    pub fn list_at_most(&self, items: u64) {
+        let mut g = self.lock();
+        if std::mem::replace(&mut g.list_at_most, items) != items {
+            if let Phase::Running(r) = &mut g.phase {
+                r.set_list_at_most(items);
+            }
+            self.ctx.request_repaint();
+        }
+    }
+
+    /// What stays decoded of a list while `window` is in sight, and the name of its decoder: the one of
+    /// this `id`, or without one that with the most rows. `columns` as in `Keeps`. None while there is
+    /// no decoder to list.
+    pub fn list_keeps(
+        &self,
+        id: Option<&str>,
+        window: &Range<i64>,
+        columns: usize,
+    ) -> Option<(String, Keeps)> {
+        let g = self.lock();
+        let Phase::Running(r) = &g.phase else {
+            return None;
+        };
+        let lanes = 0..r.lanes.len();
+        let asked = id.and_then(|id| lanes.clone().find(|&k| r.host.name(r.lanes[k].id) == id));
+        let k = asked.or_else(|| lanes.max_by_key(|&k| r.list_keeps(k, window, 0).all))?;
+        Some((r.lanes[k].name.clone(), r.list_keeps(k, window, columns)))
     }
 
     /// Wakes the worker, parked where it had nothing to run.
@@ -803,40 +855,21 @@ fn read_beside(shared: &Shared, r: &mut Running, (shown, finds): (bool, bool)) {
 fn work(
     shared: &Shared,
     turn: u64,
-    mut bound: Option<Result<Running, Unbound>>,
+    bound: Option<Result<Running, Unbound>>,
     bind: impl Fn() -> Result<Running, Unbound>,
     ctx: &egui::Context,
     options: &DecodeOptions,
 ) {
-    let retry = Duration::from_secs_f64(RETRY);
-    let mut running = loop {
-        let Unbound { why, unread } = match bound.take().unwrap_or_else(&bind) {
-            Ok(r) => break r,
-            Err(unbound) => unbound,
-        };
-        let mut g = lock(shared);
-        if !shared.is_turn(turn) {
-            return;
-        }
-        g.phase = Phase::Refused(why);
-        drop(g);
-        ctx.request_repaint();
-        if !unread {
-            return;
-        }
-        let due = Instant::now() + retry;
-        while Instant::now() < due {
-            std::thread::park_timeout(due.saturating_duration_since(Instant::now()));
-            if !shared.is_turn(turn) {
-                return;
-            }
-        }
+    let Some(mut running) = bound_or_told(shared, turn, bound, bind, ctx) else {
+        return;
     };
     running.read_apart();
     let mut g = lock(shared);
     if !shared.is_turn(turn) {
         return;
     }
+    running.write_values(g.values);
+    running.set_list_at_most(g.list_at_most);
     g.phase = Phase::Running(Box::new(running));
     g.run += 1;
     let shown = g.shown.clone();
@@ -938,6 +971,40 @@ fn work(
             match failed.iter().filter_map(|f| f.due).min() {
                 Some(due) => std::thread::park_timeout(due.saturating_duration_since(now)),
                 None => std::thread::park(),
+            }
+        }
+    }
+}
+
+/// The host `bound`, or the one `bind` gives, asked again every `RETRY` where a read of the recording
+/// kept it from binding. None once it is told why there is none, or turn `turn` has passed.
+fn bound_or_told(
+    shared: &Shared,
+    turn: u64,
+    mut bound: Option<Result<Running, Unbound>>,
+    bind: impl Fn() -> Result<Running, Unbound>,
+    ctx: &egui::Context,
+) -> Option<Running> {
+    loop {
+        let Unbound { why, unread } = match bound.take().unwrap_or_else(&bind) {
+            Ok(r) => return Some(r),
+            Err(unbound) => unbound,
+        };
+        let mut g = lock(shared);
+        if !shared.is_turn(turn) {
+            return None;
+        }
+        g.phase = Phase::Refused(why);
+        drop(g);
+        ctx.request_repaint();
+        if !unread {
+            return None;
+        }
+        let due = Instant::now() + Duration::from_secs_f64(RETRY);
+        while Instant::now() < due {
+            std::thread::park_timeout(due.saturating_duration_since(Instant::now()));
+            if !shared.is_turn(turn) {
+                return None;
             }
         }
     }

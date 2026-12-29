@@ -8,12 +8,21 @@ use std::time::SystemTime;
 use eframe::egui;
 use escapement_tickwave_viewing::{ANSWERED_WITHIN, Listener, Places, Reply, now};
 
-use crate::capture::{Capture, Showing};
+use crate::behind::Behind;
+use crate::capture::Showing;
+use crate::tab::Tab;
 
 /// What the toolbar's mark says on hover, before the time.
 pub const READ: &str = "A program on this computer has read what this viewer shows";
 
-type Waiting = Mutex<Vec<SyncSender<Option<Box<Showing>>>>>;
+type Waiting = Mutex<Vec<SyncSender<Shown>>>;
+
+/// What the window's tabs show, from the first in the row.
+struct Shown {
+    tabs: Vec<Showing>,
+    /// The one in front has no recording open.
+    empty: bool,
+}
 
 /// The listener and what it has heard.
 #[derive(Default)]
@@ -62,9 +71,9 @@ impl Asking {
         matches!(*lock(&self.listening), Listening::On(_))
     }
 
-    /// Answers each program waiting with how `capture` is as its last frame left it. Called before
-    /// each frame, and while the window is hidden.
-    pub fn answer(&mut self, capture: Option<&Capture>) {
+    /// Answers each program waiting with how the tabs are as their last frames left them. Called
+    /// before each frame, and while the window is hidden.
+    pub fn answer(&mut self, behind: &Behind, front: &Tab) {
         let waiting = std::mem::take(&mut *lock(&self.waiting));
         if waiting.is_empty() {
             return;
@@ -72,16 +81,23 @@ impl Asking {
         let at = SystemTime::now();
         for told in waiting {
             // A program that stopped waiting has gone, and read nothing.
-            let showing = capture.map(|c| Box::new(c.showing(at, self.used)));
-            if told.send(showing).is_ok() {
+            let shows = |tab: &Tab| {
+                let capture = tab.capture.as_ref()?;
+                Some(capture.showing(at, tab.used, tab.id != front.id))
+            };
+            let shown = Shown {
+                tabs: behind.row(front).filter_map(shows).collect(),
+                empty: front.capture.is_none(),
+            };
+            if told.send(shown).is_ok() {
                 self.last = Some(now());
             }
         }
     }
 
-    /// Takes note of what the reader does, as an answer gives when they last did something: which
-    /// of two viewers they mean.
-    pub fn hear(&mut self, ctx: &egui::Context) {
+    /// Takes note of what the reader does in `front`, as an answer gives when they last did
+    /// something: which of two viewers they mean.
+    pub fn hear(&mut self, ctx: &egui::Context, front: &mut Tab) {
         let acts = |event: &egui::Event| {
             matches!(
                 event,
@@ -96,6 +112,7 @@ impl Asking {
         };
         if ctx.input(|i| i.events.iter().any(acts)) {
             self.used = Some(SystemTime::now());
+            front.used = self.used;
         }
     }
 
@@ -153,8 +170,14 @@ fn answer(ctx: &egui::Context, waiting: &Waiting) -> Reply {
     lock(waiting).push(tell);
     ctx.request_repaint();
     match told.recv_timeout(ANSWERED_WITHIN) {
-        Ok(Some(showing)) => Reply::of(vec![showing.viewing()], vec![]),
-        Ok(None) => Reply::empty(),
+        Ok(Shown { tabs, empty }) => {
+            let nothing = if empty {
+                Reply::empty().nothing
+            } else {
+                vec![]
+            };
+            Reply::of(tabs.into_iter().map(Showing::viewing).collect(), nothing)
+        }
         Err(_) => Reply::nothing("Its window gave no answer within 1.5 seconds"),
     }
 }

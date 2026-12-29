@@ -120,7 +120,7 @@ fn entries(app: &mut App, ctx: &Context, menu: &str) -> Vec<Node> {
     after(app, ctx, WIDE, crate::testing::click(at));
     open.retain(|n| {
         [Role::Button, Role::CheckBox, Role::RadioButton].contains(&n.role)
-            && n.rect.top() > 40.0
+            && n.rect.top() > 80.0
             && !shut.iter().any(|s| s.label == n.label && s.rect == n.rect)
     });
     open.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
@@ -151,28 +151,27 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Save A to B as a recording…",
         "Save a picture…",
         "Export as VCD or sigrok…",
+        "New tab Ctrl+T",
         "New window Ctrl+N",
-        "Close the window Ctrl+W",
+        "Close the tab Ctrl+W",
+        "Close the window Ctrl+Q",
     ];
     let view = [
         "Fit the whole capture Home",
         "Zoom in ↑",
         "Zoom out ↓",
         "Reset the view to how it was saved",
-        "Keep analog scales fitted to the window",
         "Channels",
         "Recording",
-        "Day or night as the desktop",
-        "Day",
-        "Night",
+        "Settings… Ctrl+,",
     ];
     let help = ["Keys F1", "The documentation", "About tickwave"];
     let mut recording = recording;
-    recording.capture.as_mut().unwrap().read_notes(&ctx);
+    recording.tab.capture.as_mut().unwrap().read_notes(&ctx);
     noted(&mut recording, &ctx);
     // How many of File's and of View's are off. Open recent is, but for the capture, which was dropped.
     let of = [
-        (app(None), [11, 7], "nothing"),
+        (app(None), [11, 6], "nothing"),
         (recording, [4, 1], "a recording"),
         (shaped, [5, 1], "a capture"),
         (merge, [7, 1], "a merge"),
@@ -201,7 +200,7 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
 /// Frames until the notes of the recording `app` shows are read.
 fn noted(app: &mut App, ctx: &Context) {
     until(app, ctx, "the notes", |app| {
-        app.capture.as_ref().unwrap().document().is_some()
+        app.tab.capture.as_ref().unwrap().document().is_some()
     });
 }
 
@@ -215,7 +214,7 @@ fn the_file_menu_has_the_notes_read() {
         "Save the notes and decoders on their own…",
         "Save a copy of the recording with the notes…",
     ];
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     assert!(capture.document().is_none() && capture.off(Offer::CopyNotes).is_some());
     after(&mut app, &ctx, WIDE, vec![alt(Key::F)]);
     noted(&mut app, &ctx);
@@ -300,10 +299,13 @@ fn the_pointer_goes_from_one_menu_to_the_next() {
     let [file, view] = ["File", "View"].map(|m| find(&shut, m).rect.center());
     let mut then = |events| after(&mut app, &ctx, WIDE, events);
     let nodes = then(vec![vec![Event::PointerMoved(view)]]);
-    assert!(!labels(&nodes).contains(&"Night"), "none open to go from");
+    assert!(
+        !labels(&nodes).contains(&"Zoom in ↑"),
+        "none open to go from"
+    );
     find(&then(crate::testing::click(file)), "Open a folder…");
     let nodes = then(vec![vec![Event::PointerMoved(view)]]);
-    find(&nodes, "Night");
+    find(&nodes, "Zoom in ↑");
     assert!(!labels(&nodes).contains(&"Open a folder…"), "File is shut");
     find(&then(vec![alt(Key::F)]), "Open a folder…");
 }
@@ -317,7 +319,7 @@ fn a_menu_taller_than_the_window_scrolls() {
     keys(vec![alt(Key::F)]);
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, LEAST);
     for (k, last) in [
-        (Key::ArrowUp, "Close the window Ctrl+W"),
+        (Key::ArrowUp, "Close the window Ctrl+Q"),
         (Key::ArrowDown, "Open… Ctrl+O"),
     ] {
         keys(vec![vec![key(k, Modifiers::NONE)]]);
@@ -352,7 +354,7 @@ fn nothing_moves_as_save_comes_and_goes() {
     // What shows at each size, but for Save and Discard, and where.
     let shown = |app: &mut App, saves: bool| -> Vec<Vec<(String, egui::Rect)>> {
         let each = |&size: &egui::Vec2| {
-            app.error = Some(long.into());
+            app.tab.error = Some(long.into());
             let mut nodes = after(app, &ctx, size, vec![]);
             let save = nodes.iter().position(|n| n.label == "Save");
             let save = save.map(|k| nodes.remove(k).rect.right());
@@ -362,7 +364,7 @@ fn nothing_moves_as_save_comes_and_goes() {
             assert_eq!(had - nodes.len(), usize::from(saves), "Discard, {size}");
             let mut said: Vec<_> = (nodes.into_iter())
                 .filter(|n| n.role != Role::TextRun)
-                .map(|n| (n.label + &n.value, n.rect))
+                .map(|n| (n.label.replace(", not saved", "") + &n.value, n.rect))
                 .filter(|(words, _)| !words.is_empty())
                 .collect();
             said.sort_by(|a, b| (&a.0, a.1.top()).partial_cmp(&(&b.0, b.1.top())).unwrap());
@@ -389,7 +391,7 @@ fn nothing_moves_as_save_comes_and_goes() {
 }
 
 fn capture_of(app: &App) -> &Capture {
-    app.capture.as_ref().unwrap()
+    app.tab.capture.as_ref().unwrap()
 }
 
 /// Ctrl+S saves whichever there is to save: the notes, or the capture shaped. While a note is being
@@ -401,7 +403,7 @@ fn the_save_key_saves_what_there_is_to_save() {
     write_a_note(&mut app, &ctx);
     after(&mut app, &ctx, WIDE, save());
     let says = "Add the note you're writing first, or drop it";
-    assert_eq!(app.error.as_deref(), Some(says));
+    assert_eq!(app.tab.error.as_deref(), Some(says));
     assert!(capture_of(&app).unsaved() && capture_of(&app).unfinished());
     press(&mut app, &ctx, "Add the note");
     run_until(&mut app, &ctx, SIZE, "the note added", |app| {
@@ -411,7 +413,7 @@ fn the_save_key_saves_what_there_is_to_save() {
     run_until(&mut app, &ctx, WIDE, "the save", |app| {
         !capture_of(app).unsaved()
     });
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.error, None);
 
     let to = tempfile::tempdir().unwrap();
     let to = to.path().join("saved.tickwave");
@@ -464,7 +466,7 @@ fn a_to_b_is_saved_as_a_recording() {
         vec![vec![key(Key::Escape, Modifiers::NONE)]],
     );
 
-    let capture = app.capture.as_mut().unwrap();
+    let capture = app.tab.capture.as_mut().unwrap();
     // The note is somewhere about the middle, as the plot lies in the window.
     capture.place_cursors([100_000_000, 400_000_000]);
     let to = dir.path().join("part.tickwave");
@@ -490,7 +492,7 @@ fn the_scissors_save_a_to_b_as_a_recording() {
     let (dir, ctx, mut app) = shown(false);
     let to = dir.path().join("scissors.tickwave");
     crate::testing::set_save_to(&ctx, to.clone());
-    let capture = app.capture.as_mut().unwrap();
+    let capture = app.tab.capture.as_mut().unwrap();
     capture.place_cursors([10_000_000, 400_000_000]);
     let words = "Save A to B as a recording…";
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -528,8 +530,8 @@ fn a_new_window_opens_once_a_press() {
     assert_eq!(WINDOWS.get(), was + 2);
 }
 
-/// Ctrl+W, whatever is typed in, and Close the window ask the window to close, which asks first
-/// where that loses something.
+/// Ctrl+Q, whatever is typed in, asks the window to close, which asks first where that loses
+/// something. Ctrl+W drops no word of what is typed, and leaves the tab that the form is over.
 #[test]
 fn closing_goes_the_windows_own_way() {
     let ctx = desktop_context();
@@ -538,8 +540,10 @@ fn closing_goes_the_windows_own_way() {
     let typed = vec![Event::Text("some words".into())];
     frame(&mut app, &ctx, typed, false, None).drop_without_applying_deltas();
     let out = frame(&mut app, &ctx, vec![key(Key::W, CTRL)], false, None);
+    assert!(!commands(out).contains(&egui::ViewportCommand::Close));
+    let out = frame(&mut app, &ctx, vec![key(Key::Q, CTRL)], false, None);
     assert!(commands(out).contains(&egui::ViewportCommand::Close));
-    assert_eq!(app.address.as_ref().unwrap().recording, "some words");
+    assert_eq!(app.shared.address.as_ref().unwrap().recording, "some words");
 }
 
 /// F1, or Help's Keys, opens every key by place, with what each does, over what is there, and shuts
@@ -622,7 +626,12 @@ fn about_shows_the_version_and_the_licences() {
     find(&nodes, "Every key");
     assert!(!labels(&nodes).contains(&"The licence"));
     from_menu(&mut app, &ctx, "Help", "About tickwave");
-    from_menu(&mut app, &ctx, "Help", "About tickwave");
+    press(&mut app, &ctx, "Help");
+    // The window goes by the entry's name.
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    let entry = |n: &&Node| n.role == Role::Button && n.label == "About tickwave";
+    let entry = nodes.iter().find(entry).unwrap().rect.center();
+    after(&mut app, &ctx, WIDE, crate::testing::click(entry));
     let nodes = after(&mut app, &ctx, WIDE, vec![]);
     assert!(!labels(&nodes).contains(&"The licence"));
 }

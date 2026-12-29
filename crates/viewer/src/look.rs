@@ -108,7 +108,7 @@ impl egui::Plugin for OffIsFlat {
     }
 }
 
-fn face(style: &egui::Style) -> &'static Face {
+pub(crate) fn face(style: &egui::Style) -> &'static Face {
     match style.visuals.dark_mode {
         true => &NIGHT,
         false => &DAY,

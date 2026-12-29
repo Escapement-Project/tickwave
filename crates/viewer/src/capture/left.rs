@@ -163,14 +163,14 @@ impl Capture {
         }
     }
 
-    /// The file has `left` of the recording `id` now.
-    pub fn kept_as(&mut self, id: &str, left: Left) {
+    /// The file has `left` of the recording `id` now. Whether that is this one.
+    pub fn kept_as(&mut self, id: &str, left: Left) -> bool {
         let own = self.viewer.recording(|r| r.content_id());
-        if let Some(had) = &mut self.had
-            && own.is_some_and(|own| own.to_string() == id)
-        {
+        let its = own.is_some_and(|own| own.to_string() == id);
+        if let Some(had) = self.had.as_mut().filter(|_| its) {
             *had = left;
         }
+        its
     }
 
     /// The rows' heights and the traces, which the reader's gestures change.

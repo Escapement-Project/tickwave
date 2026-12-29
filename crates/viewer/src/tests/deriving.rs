@@ -54,12 +54,18 @@ fn typed(app: &mut App, ctx: &Context, label: &str, text: &str) {
 }
 
 fn list(app: &mut App) -> &mut crate::capture_list::Shaping {
-    app.capture.as_mut().unwrap().stage.shaping_mut().unwrap()
+    app.tab
+        .capture
+        .as_mut()
+        .unwrap()
+        .stage
+        .shaping_mut()
+        .unwrap()
 }
 
 /// The names of the channels in the view, a row each, as the reader sees them.
 fn rows(app: &App) -> Vec<String> {
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     let names = capture.stage.shaping().unwrap().names();
     (capture.rows().into_iter())
         .map(|c| (names.iter().find(|(n, _)| *n == c)).map_or("?".into(), |(_, n)| n.clone()))
@@ -69,12 +75,12 @@ fn rows(app: &App) -> Vec<String> {
 /// The conversion that adds a channel landed.
 fn added(app: &mut App, ctx: &Context) {
     until(app, ctx, "the conversion begun", |app| {
-        app.opening.is_some()
+        app.tab.opening.is_some()
     });
     run_until(app, ctx, SIZE, "the conversion", |app| {
-        app.opening.is_none()
+        app.tab.opening.is_none()
     });
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.error, None);
     settled(app, ctx, "the capture with the channel");
 }
 
@@ -140,27 +146,27 @@ fn a_channel_added_joins_the_capture_as_it_stands() {
             ..Fields::default()
         },
     };
-    let capture = app.capture.as_mut().unwrap();
+    let capture = app.tab.capture.as_mut().unwrap();
     capture.edit(&ctx, note.clone());
-    let read = |app: &App| (app.capture.as_ref().unwrap().document()).is_some_and(|d| d.idle());
+    let read = |app: &App| (app.tab.capture.as_ref().unwrap().document()).is_some_and(|d| d.idle());
     run_until(&mut app, &ctx, SIZE, "the document", read);
-    assert!(app.capture.as_mut().unwrap().edit(&ctx, note));
+    assert!(app.tab.capture.as_mut().unwrap().edit(&ctx, note));
     run_until(&mut app, &ctx, SIZE, "the note", read);
     let window = 1000..span.end / 2;
-    app.capture.as_mut().unwrap().set_window(window.clone());
+    app.tab.capture.as_mut().unwrap().set_window(window.clone());
     assert_eq!(rows(&app), ["VDD", "VI", "digital_4_0"]);
 
     sensor(&mut app, &ctx, "I");
     keyed(&mut app, &ctx, "Name", egui::Key::Enter);
     added(&mut app, &ctx);
     assert_eq!(rows(&app), ["VDD", "VI", "I", "digital_4_0"]);
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     assert_eq!(capture.window(), Some(window), "the window");
     assert!(capture.carried().is_some(), "the note, read or not");
     let shape = &list(&mut app).shape;
     assert_eq!((shape.offset(vi), shape.keep(vi)), (1000, Some(keep)));
     let nodes = run_until(&mut app, &ctx, SIZE, "the document", read);
-    let document = app.capture.as_ref().unwrap().document();
+    let document = app.tab.capture.as_ref().unwrap().document();
     assert_eq!(document.map(|d| d.notes()), Some(1), "the note");
     let says = "from VI: 100 mV is 1 mA, 0 at 3 mV";
     assert!(nodes.iter().any(|(l, _)| l == says), "{nodes:?}");
@@ -184,13 +190,13 @@ fn a_channel_added_joins_the_capture_as_it_stands() {
     assert_eq!(rows(&app), ["VDD", "P", "VSENSE", "I", "digital_4_0"]);
 
     // Untouched since, it is still not the capture as converted at first.
-    assert!(app.capture.as_ref().unwrap().capture_changed());
+    assert!(app.tab.capture.as_ref().unwrap().capture_changed());
     let shape = &mut list(&mut app).shape;
     shape.set_offset(vi, 0);
     shape.set_keep(vi, None);
     press(&mut app, &ctx, "Save session50-cut.tickwave");
     saved(&mut app, &ctx);
-    let shown = app.capture.as_ref().unwrap();
+    let shown = app.tab.capture.as_ref().unwrap();
     let units: Vec<(String, String)> = (shown.viewer()).recording(|r| {
         (r.channels().iter())
             .map(|c| (c.name.clone(), c.unit.clone()))
@@ -215,7 +221,7 @@ fn save_writes_what_adding_converted() {
         keyed(&mut app, &ctx, "Name", egui::Key::Enter);
         added(&mut app, &ctx);
     }
-    assert!(app.capture.as_ref().unwrap().capture_changed());
+    assert!(app.tab.capture.as_ref().unwrap().capture_changed());
     let gate = Gate::shut();
     crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
     press(&mut app, &ctx, "Save session50-cut.tickwave");
@@ -234,7 +240,7 @@ fn the_form_says_why_and_remove_takes_one_off() {
     let nodes = quiet(&mut app, &ctx);
     let says = "VDD: there are two channels by this name";
     assert!(nodes.iter().any(|(l, _)| l == says), "{nodes:?}");
-    assert!(app.opening.is_none(), "nothing converted");
+    assert!(app.tab.opening.is_none(), "nothing converted");
     typed(&mut app, &ctx, "Name", "I");
     keyed(&mut app, &ctx, "Add", egui::Key::Enter);
     added(&mut app, &ctx);
@@ -270,7 +276,7 @@ fn a_note_made_while_it_converts_stays() {
         crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
         keyed(app, &ctx, "Name", egui::Key::Enter);
         until(app, &ctx, "the conversion begun", |app| {
-            app.opening.is_some()
+            app.tab.opening.is_some()
         });
         gate
     };
@@ -278,7 +284,7 @@ fn a_note_made_while_it_converts_stays() {
     let gate = begin(&mut app);
     press(&mut app, &ctx, "Cancel");
     gate.open();
-    assert!(app.opening.is_none());
+    assert!(app.tab.opening.is_none());
     assert_eq!(rows(&app), ["VDD", "VI", "digital_4_0"]);
 
     sensor(&mut app, &ctx, "I");
@@ -291,12 +297,12 @@ fn a_note_made_while_it_converts_stays() {
             ..Fields::default()
         },
     };
-    let read = |app: &App| (app.capture.as_ref().unwrap().document()).is_some_and(|d| d.idle());
-    app.capture.as_mut().unwrap().edit(&ctx, note.clone());
+    let read = |app: &App| (app.tab.capture.as_ref().unwrap().document()).is_some_and(|d| d.idle());
+    app.tab.capture.as_mut().unwrap().edit(&ctx, note.clone());
     run_until(&mut app, &ctx, SIZE, "the document", read);
-    assert!(app.capture.as_mut().unwrap().edit(&ctx, note));
+    assert!(app.tab.capture.as_mut().unwrap().edit(&ctx, note));
     run_until(&mut app, &ctx, SIZE, "the note", read);
-    assert!(app.opening.is_some(), "still converting");
+    assert!(app.tab.opening.is_some(), "still converting");
     press(&mut app, &ctx, "Take analog_0");
     assert_eq!(
         list(&mut app).taken(0),
@@ -309,7 +315,12 @@ fn a_note_made_while_it_converts_stays() {
     assert_eq!(rows(&app), ["VDD", "VI", "I", "digital_4_0"]);
     run_until(&mut app, &ctx, SIZE, "the document read", read);
     assert_eq!(
-        app.capture.as_ref().unwrap().document().map(|d| d.notes()),
+        app.tab
+            .capture
+            .as_ref()
+            .unwrap()
+            .document()
+            .map(|d| d.notes()),
         Some(1)
     );
 }
@@ -339,7 +350,7 @@ fn a_merge_takes_an_added_channel_as_the_list_has_it() {
         crate::testing::fixture_bytes("identify-swd.tickwave"),
     )
     .unwrap();
-    app.add(&ctx, vec![other], None);
+    app.tab.add(&mut app.shared, &ctx, vec![other], None);
     settled(&mut app, &ctx, "the merge");
     let mut merged = rows(&app);
     merged.sort();

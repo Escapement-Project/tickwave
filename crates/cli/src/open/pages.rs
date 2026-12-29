@@ -152,6 +152,7 @@ impl Pages {
         let Decoding { decoders, recipe } = decoding(&shows.tables, &shows.saved, &shows.stopped);
         Ok(Viewing {
             viewer: Viewer::Page,
+            behind: false,
             at: stamp(at),
             last_used: (shows.used)
                 .and_then(|ms| UNIX_EPOCH.checked_add(Duration::from_millis(ms)))

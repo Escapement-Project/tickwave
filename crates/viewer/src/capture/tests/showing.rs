@@ -10,7 +10,7 @@ use serde_json::json;
 use super::*;
 
 fn viewing(scene: &Scene) -> Viewing {
-    scene.showing(SystemTime::now(), None).viewing()
+    scene.showing(SystemTime::now(), None, false).viewing()
 }
 
 /// Its tick and its time.

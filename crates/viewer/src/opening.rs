@@ -31,6 +31,8 @@ pub struct Opens {
     pub address: bool,
     /// The capture shown, with another sidecar.
     pub over: bool,
+    /// The reader wasn't asked about what it takes the place of, and is once it has opened.
+    pub unasked: bool,
     /// A capture converting as it opens: how far it has got, stopped when the open is put away.
     pub converting: Option<Converting>,
     /// The shown capture converted again to add a channel, with the notes and decoders on it as
@@ -130,13 +132,13 @@ pub fn open_at(
     ctx: &Context,
     source: Source,
     hand: Option<Hand>,
-    left: Option<PathBuf>,
+    left: Option<left::From>,
     target: OpenAt,
     spools: &Path,
 ) -> Result<Capture, Failure> {
     Capture::open_or_follow(ctx, source, hand, spools).map(|mut capture| {
         let left = left.zip(capture.leaving());
-        if let Some(left) = left.and_then(|(file, open)| left::open(&file, &open.id)) {
+        if let Some(left) = left.and_then(|(from, open)| from.open(&open.id)) {
             capture.open_as(ctx, left);
         }
         capture.open_at(target);

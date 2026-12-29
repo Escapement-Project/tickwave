@@ -367,7 +367,7 @@ impl Running {
             match self.list_items(root, &(from..to), span) {
                 None if least => return Ok((end, vec![])),
                 None => uncounted = true,
-                Some(n) if n <= self.list_at_most || least => {
+                Some(n) if n <= self.piece_at_most() || least => {
                     if uncounted {
                         return Ok((end, vec![]));
                     }
@@ -394,7 +394,7 @@ impl Running {
     }
 
     /// Where the piece of wire analysis lane `root`'s chain from `at` ends, by its lanes' counts:
-    /// as far towards `end` as holds `list_at_most` items, their parts included, or the finest
+    /// as far towards `end` as holds `piece_at_most` items, their parts included, or the finest
     /// bucket holding `at` where that alone holds more. None while the counts reach neither `end`
     /// nor a whole piece's end. The counts, and the context a derive starts from, reach all the way
     /// where the chain's pass is over or the record gives the chain whole, else to where its pass
@@ -413,11 +413,11 @@ impl Running {
         }
         let counts = || (self.lanes.iter().filter(|l| l.root == root)).map(|l| l.counting(true));
         // A pass asks this after each step: most are answered with no range to sum.
-        if counts().map(|d| d.items()).sum::<u64>() <= self.list_at_most {
+        if counts().map(|d| d.items()).sum::<u64>() <= self.piece_at_most() {
             return (reach == end).then_some(end);
         }
         let count = |to: i64| -> u64 { counts().map(|d| d.every(at, to)).sum() };
-        let most = self.list_at_most.max(count(at.saturating_add(1)));
+        let most = self.piece_at_most().max(count(at.saturating_add(1)));
         if count(reach) <= most {
             return (reach == end).then_some(end);
         }

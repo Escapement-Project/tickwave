@@ -26,6 +26,7 @@ use crate::source::{At, Source};
 pub struct Showing {
     at: SystemTime,
     used: Option<SystemTime>,
+    behind: bool,
     times: Times,
     recording: Shown,
     /// Its file as the viewer was given it, which may be from the folder the viewer runs in.
@@ -61,8 +62,9 @@ enum Saved {
 }
 
 impl Capture {
-    /// What it shows, as its last frame left it, the reader last at it at `used`.
-    pub fn showing(&self, at: SystemTime, used: Option<SystemTime>) -> Showing {
+    /// What it shows, as its last frame left it, the reader last at it at `used`, and whether it's
+    /// `behind` another tab.
+    pub fn showing(&self, at: SystemTime, used: Option<SystemTime>, behind: bool) -> Showing {
         let (id, extent) = self.viewer.recording(|r| {
             let id = r.content_id().map(|id| id.to_string());
             (id, r.extent().unwrap_or(0..r.length()))
@@ -80,6 +82,7 @@ impl Capture {
         Showing {
             at,
             used,
+            behind,
             times: Times {
                 timebase: self.timebase,
                 step: self.cursor_step,
@@ -223,6 +226,7 @@ impl Showing {
         };
         Viewing {
             viewer: Viewer::Native,
+            behind: self.behind,
             at: stamp(self.at),
             last_used: self.used.map(stamp),
             recording: Shown {

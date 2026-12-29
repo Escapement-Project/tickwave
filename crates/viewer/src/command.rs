@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use crate::annotation_edit::Elsewhere;
 use crate::convert::Adding;
 use crate::help::Page;
+use crate::tabs::Do;
 
 pub enum Command {
     Open(Next),
@@ -28,7 +29,10 @@ pub enum Command {
     Derive(Adding),
     /// Clear the list, of the recordings opened last.
     Forget,
+    /// What the row of tabs, or a key, does with them.
+    Tab(Do),
     NewWindow,
+    /// The window's close.
     Close,
     /// The page of Help's window to open, or to shut.
     Help(Page),

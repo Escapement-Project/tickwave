@@ -915,4 +915,13 @@ fn a_small_cache_budget_holds_while_following_and_answers_as_the_default_does() 
     }
     assert!(a.cached() <= small.cache_bytes, "reopened: {}", a.cached());
     assert!(b.cached() > small.cache_bytes, "reopened: {}", b.cached());
+    // Given less room later it lets go of the rest at once, and has no more after it's reopened.
+    b.resize_cache(small.cache_bytes);
+    assert!(b.cached() <= small.cache_bytes, "resized: {}", b.cached());
+    b.reopen().unwrap();
+    b.request(follow(SECOND));
+    until("the answer in less room", || {
+        !b.busy() && extent_end(&b) == Some(live.cap.length())
+    });
+    assert!(b.cached() <= small.cache_bytes, "again: {}", b.cached());
 }

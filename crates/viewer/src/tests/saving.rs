@@ -37,7 +37,8 @@ fn shaped(capture: &Path, to: &Path) -> (Context, App) {
     dropping(&mut app, &ctx, &[capture.to_owned()]);
     settled(&mut app, &ctx, "the conversion");
     assert!(
-        app.capture
+        app.tab
+            .capture
             .as_ref()
             .is_some_and(|c| c.stage.shaping().is_some())
     );
@@ -45,7 +46,13 @@ fn shaped(capture: &Path, to: &Path) -> (Context, App) {
 }
 
 fn shaping(app: &mut App) -> &mut crate::capture_list::Shaping {
-    app.capture.as_mut().unwrap().stage.shaping_mut().unwrap()
+    app.tab
+        .capture
+        .as_mut()
+        .unwrap()
+        .stage
+        .shaping_mut()
+        .unwrap()
 }
 
 /// Frames until the Save under way has landed: the recording it wrote shown, with the capture
@@ -54,6 +61,7 @@ pub(super) fn saved(app: &mut App, ctx: &Context) {
     run_until(app, ctx, SIZE, "the save", |app| {
         problem(app).is_some()
             || app
+                .tab
                 .capture
                 .as_ref()
                 .is_some_and(|c| c.stage.saved().is_some())
@@ -64,7 +72,7 @@ pub(super) fn saved(app: &mut App, ctx: &Context) {
 
 /// What the shaped capture's list last couldn't do.
 pub(super) fn problem(app: &App) -> Option<String> {
-    app.capture.as_ref()?.stage.shaping()?.problem.clone()
+    app.tab.capture.as_ref()?.stage.shaping()?.problem.clone()
 }
 
 /// The node labelled `label`'s place.
@@ -98,7 +106,7 @@ fn save_with_nothing_changed_writes_the_first_conversion() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("kept.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     assert!(!capture.unsaved(), "nothing to lose");
     assert_eq!(
         capture.save_destination(),
@@ -124,7 +132,7 @@ fn save_with_nothing_changed_writes_the_first_conversion() {
         "the first conversion's bytes"
     );
     assert_eq!(names(dir.path()), ["kept.tickwave"]);
-    let shown = app.capture.as_ref().unwrap();
+    let shown = app.tab.capture.as_ref().unwrap();
     assert!(shown.stage.shaping().is_none());
     assert_eq!(shown.source.file(), Some(to.as_path()));
     let after = quiet(&mut app, &ctx);
@@ -135,7 +143,7 @@ fn save_with_nothing_changed_writes_the_first_conversion() {
     press(&mut app, &ctx, "Shape again");
     let again = quiet(&mut app, &ctx);
     assert_eq!(place(&again, "Save swd50-cut.tickwave"), save);
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     assert!(capture.stage.shaping().is_some() && capture.stage.saved().is_none());
     assert_eq!(capture.save_destination(), to, "where the last Save wrote");
 }
@@ -156,7 +164,10 @@ fn save_after_a_change_converts_with_the_list() {
     list.fields_as("", " Bench ", "probe = verge", 19, 1024);
     let (moved, _) = list.channel_named("VTREF").unwrap();
     list.shape.set_offset(moved, -40);
-    assert!(app.capture.as_ref().unwrap().unsaved(), "a change to lose");
+    assert!(
+        app.tab.capture.as_ref().unwrap().unsaved(),
+        "a change to lose"
+    );
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
 
@@ -183,7 +194,7 @@ fn save_after_a_change_converts_with_the_list() {
     let expected = (Captured::Saleae(inputs))
         .convert(&channels, None, &settings, &Quiet, &mut out)
         .unwrap();
-    let id = (app.capture.as_ref().unwrap().viewer()).recording(|r| r.content_id());
+    let id = (app.tab.capture.as_ref().unwrap().viewer()).recording(|r| r.content_id());
     assert_eq!(id, Some(expected.header.content_id));
     assert_eq!(
         std::fs::read(&to).unwrap(),
@@ -241,7 +252,7 @@ fn a_save_cancelled_leaves_the_capture_and_no_file() {
 
     press(&mut app, &ctx, "Cancel");
     gate.open();
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     assert!(
         capture.stage.shaping().is_some() && capture.stage.saved().is_none(),
         "the capture stays"
@@ -319,7 +330,8 @@ fn save_says_what_the_list_cant_save() {
         assert!(says(&mut app, &ctx, said), "{said}: {:?}", problem(&app));
         assert_eq!(names(dir.path()), ["identify-swd"], "{said}");
         assert!(
-            app.capture
+            app.tab
+                .capture
                 .as_ref()
                 .is_some_and(|c| c.stage.shaping().is_some())
         );
@@ -327,8 +339,7 @@ fn save_says_what_the_list_cant_save() {
 }
 
 /// Leaving a capture that isn't saved as it stands asks first, in words that say what goes:
-/// on the window's close and on another file dropped, for the list's settings and for notes on
-/// it. Once saved it asks nothing, and notes on the saved recording ask in the annotations' words.
+/// on the window's close and on the tab's, for the list's settings and for notes on it. Once saved it asks nothing, and notes on the saved recording ask in the annotations' words.
 #[test]
 fn leaving_a_changed_capture_asks_first() {
     let dir = tempfile::tempdir().unwrap();
@@ -353,26 +364,36 @@ fn leaving_a_changed_capture_asks_first() {
         "{said:?}"
     );
     press(&mut app, &ctx, "Keep editing");
-    let other = crate::testing::fixtures().join("energy.tickwave");
-    frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
+    app.tabs_do(&ctx, Do::Shut(0));
+    let said = quiet(&mut app, &ctx);
+    let words = "swd50-cut isn't saved: its channels' settings, moves, trims, notes and decoders go \
+                 with it. Close it and lose them?";
+    assert!(said.iter().any(|(l, _)| l == words), "{said:?}");
+    press(&mut app, &ctx, "Keep editing");
+    // As a recording chosen from a set's list, which opens in its place, asks.
+    let items = [Item::path(crate::testing::fixture("energy.tickwave"))];
+    app.tab.set = Some(Set::of(&[(0, None)], &[], &items));
+    press(&mut app, &ctx, "energy.tickwave");
     let said = quiet(&mut app, &ctx);
     assert!(
         said.iter().any(|(l, _)| l == LOSE_CAPTURE_ON_OPEN),
         "{said:?}"
     );
+    app.tab.set = None;
     press(&mut app, &ctx, "Keep editing");
     assert!(
-        app.capture
+        app.tab
+            .capture
             .as_ref()
             .is_some_and(|c| c.stage.shaping().is_some())
     );
 
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
-    assert!(!app.capture.as_ref().unwrap().unsaved(), "saved");
+    assert!(!app.tab.capture.as_ref().unwrap().unsaved(), "saved");
     let out = frame(&mut app, &ctx, vec![], true, None);
-    assert!(commands(out).contains(&egui::ViewportCommand::Close) || app.leaving.is_none());
-    assert!(app.leaving.is_none(), "nothing to lose");
+    assert!(commands(out).contains(&egui::ViewportCommand::Close) || app.tab.leaving.is_none());
+    assert!(app.tab.leaving.is_none(), "nothing to lose");
     add_a_note(&mut app, &ctx);
     frame(&mut app, &ctx, vec![], true, None).drop_without_applying_deltas();
     let said = quiet(&mut app, &ctx);
@@ -398,7 +419,7 @@ fn leaving_a_capture_with_a_decoder_names_decoders() {
     press(&mut app, &ctx, "Clock");
     press(&mut app, &ctx, "Save");
     run_until(&mut app, &ctx, SIZE, "the decoder held", |app| {
-        app.capture.as_ref().unwrap().unsaved()
+        app.tab.capture.as_ref().unwrap().unsaved()
     });
     // The ask's words, as drawn.
     let asked = |app: &mut App| {
@@ -415,13 +436,6 @@ fn leaving_a_capture_with_a_decoder_names_decoders() {
         "{words:?}"
     );
     press(&mut app, &ctx, "Keep editing");
-    let other = crate::testing::fixtures().join("energy.tickwave");
-    frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
-    let words = asked(&mut app);
-    assert!(
-        words.as_ref().is_some_and(|w| w.contains("decoders")),
-        "{words:?}"
-    );
 }
 
 /// Every row of testdata/import/converted.json through the list and Save: the list set as the
@@ -471,12 +485,12 @@ fn every_conversion_the_cli_makes_saves_alike() {
                 units: Vec::new(),
                 derived: rows.collect(),
             };
-            app.add_channel(&ctx, adding);
+            app.tab.add_channel(&mut app.shared, &ctx, adding);
             run_until(&mut app, &ctx, SIZE, "the channels", |app| {
-                app.opening.is_none()
+                app.tab.opening.is_none()
             });
             settled(&mut app, &ctx, "the capture with the channels");
-            let capture = app.capture.as_ref().unwrap();
+            let capture = app.tab.capture.as_ref().unwrap();
             assert!(capture.capture_changed(), "{name}: a change to lose");
         }
         let list = shaping(&mut app);
@@ -500,7 +514,7 @@ fn every_conversion_the_cli_makes_saves_alike() {
             level,
             block,
         );
-        let tb = (app.capture.as_ref().unwrap().viewer()).recording(|r| r.timebase());
+        let tb = (app.tab.capture.as_ref().unwrap().viewer()).recording(|r| r.timebase());
         let ticks = |t: &Value| t.as_str().map(|t| ticks_of(t, tb).unwrap().unwrap());
         let list = shaping(&mut app);
         for (n, by) in pairs(&a["offsets"]) {
@@ -561,7 +575,7 @@ fn every_conversion_the_cli_makes_saves_alike() {
         press(&mut app, &ctx, &save);
         saved(&mut app, &ctx);
         let expect = &case["expect"];
-        let capture = app.capture.as_ref().unwrap();
+        let capture = app.tab.capture.as_ref().unwrap();
         let (id, files, title, meta, converter, rate) = capture.viewer().recording(|r| {
             let s = &r.sources()[0];
             (
@@ -713,7 +727,7 @@ fn save_offers_beside_the_capture() {
         (zips.join("sigrok.zip"), zips.join("demo-mixed.tickwave")),
     ] {
         let (_, app) = shaped(&capture, &dir.path().join("unused.tickwave"));
-        let capture = app.capture.as_ref().unwrap();
+        let capture = app.tab.capture.as_ref().unwrap();
         assert_eq!(capture.save_destination(), offered);
     }
 }
@@ -735,7 +749,7 @@ fn a_move_off_a_round_time_saves() {
     let save = format!("Save {}", list.recording);
     press(&mut app, &ctx, &save);
     saved(&mut app, &ctx);
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     let moved = capture.viewer().recording(|r| {
         let c = r.channel("D0").unwrap();
         r.shaping(c)
