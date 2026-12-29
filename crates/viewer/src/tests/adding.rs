@@ -29,7 +29,7 @@ pub(super) fn showing(ctx: &Context, path: &Path) -> App {
 /// What the app shows merges, each recording's name in the merge and stem; empty where it shows
 /// no merge.
 pub(super) fn merged(app: &App) -> Vec<(String, String)> {
-    let merging = app.capture.as_ref().and_then(|c| c.stage.merging());
+    let merging = app.tab.capture.as_ref().and_then(|c| c.stage.merging());
     (merging.iter().flat_map(|m| &m.inputs))
         .map(|i| (i.name.clone(), i.stem.clone()))
         .collect()
@@ -43,7 +43,7 @@ pub(super) fn named(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 
 /// The channels of the recording shown, by name, in its order.
 fn channels(app: &App) -> Vec<String> {
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     (capture.viewer()).recording(|r| r.channels().iter().map(|c| c.name.clone()).collect())
 }
 
@@ -69,9 +69,14 @@ fn a_recording_added_merges_with_the_one_shown() {
         ("energy.tickwave", "energy.tickwave"),
     ]);
     let mut app = showing(&ctx, &dir.path().join("identify-swd.tickwave"));
-    app.add(&ctx, vec![dir.path().join("energy.tickwave")], None);
+    app.tab.add(
+        &mut app.shared,
+        &ctx,
+        vec![dir.path().join("energy.tickwave")],
+        None,
+    );
     settled(&mut app, &ctx, "the merge");
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.error, None);
     assert_eq!(
         merged(&app),
         named(&[
@@ -79,7 +84,7 @@ fn a_recording_added_merges_with_the_one_shown() {
             ("energy.tickwave", "energy")
         ])
     );
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     assert_eq!(capture.source.name(), "identify-swd+energy.tickwave");
     let id = capture
         .viewer()
@@ -92,7 +97,7 @@ fn a_recording_added_merges_with_the_one_shown() {
     open_list(&mut app, List::Notes);
     let said = quiet(&mut app, &ctx);
     assert!(
-        !app.capture.as_mut().unwrap().shelf_mut().shows(),
+        !app.tab.capture.as_mut().unwrap().shelf_mut().shows(),
         "{said:?}"
     );
     assert!(
@@ -102,7 +107,7 @@ fn a_recording_added_merges_with_the_one_shown() {
         "{said:?}"
     );
     // Nor does a right click offer a note.
-    let capture = app.capture.as_mut().unwrap();
+    let capture = app.tab.capture.as_mut().unwrap();
     let all = capture.extent().unwrap();
     capture.place_cursors([all.start, all.end]);
     let nodes = quiet(&mut app, &ctx);
@@ -122,9 +127,14 @@ fn a_recording_added_merges_with_the_one_shown() {
     let escape = super::shaping::key(egui::Key::Escape);
     frame(&mut app, &ctx, vec![escape], false, None).drop_without_applying_deltas();
 
-    app.add(&ctx, vec![dir.path().join("identify-swd.tickwave")], None);
+    app.tab.add(
+        &mut app.shared,
+        &ctx,
+        vec![dir.path().join("identify-swd.tickwave")],
+        None,
+    );
     settled(&mut app, &ctx, "the third");
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.error, None);
     assert_eq!(
         merged(&app),
         named(&[
@@ -137,7 +147,7 @@ fn a_recording_added_merges_with_the_one_shown() {
     for name in ["SWCLK", "DIO0", "identify-swd/SWCLK", "identify-swd/SWDIO"] {
         assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
     }
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     assert_eq!(
         capture.source.name(),
         "identify-swd+energy+identify-swd.tickwave"
@@ -145,7 +155,7 @@ fn a_recording_added_merges_with_the_one_shown() {
 
     dropping(&mut app, &ctx, &[dir.path().join("energy.tickwave")]);
     settled(&mut app, &ctx, "the drop");
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     assert_eq!(capture.source.name(), "energy.tickwave");
     assert!(capture.stage.merging().is_none(), "a drop opens");
 }
@@ -158,9 +168,10 @@ fn a_capture_added_converts_whole_first() {
     let mut app = app(None);
     dropping(&mut app, &ctx, &[data().join("import/demo-logic.vcd")]);
     settled(&mut app, &ctx, "demo-logic.vcd");
-    assert!(app.capture.as_ref().unwrap().stage.shaping().is_some());
+    assert!(app.tab.capture.as_ref().unwrap().stage.shaping().is_some());
     let own = channels(&app);
-    app.add(
+    app.tab.add(
+        &mut app.shared,
         &ctx,
         vec![
             data().join("import/marker.vcd"),
@@ -169,7 +180,7 @@ fn a_capture_added_converts_whole_first() {
         None,
     );
     settled(&mut app, &ctx, "the merge");
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.error, None);
     assert_eq!(
         merged(&app),
         named(&[
@@ -184,7 +195,7 @@ fn a_capture_added_converts_whole_first() {
         "{own:?} in {names:?}"
     );
     assert_eq!(
-        app.capture.as_ref().unwrap().source.name(),
+        app.tab.capture.as_ref().unwrap().source.name(),
         "demo-logic+middle-gap+marker.tickwave"
     );
 }
@@ -199,9 +210,9 @@ fn a_merge_lists_what_an_added_capture_left_out() {
     let rows = "Time [s],A,D\n0,1.5,0\n1,2.5,1\n5,1.5,1\n9,2.5,0\n";
     std::fs::write(&table, rows).unwrap();
     let mut app = showing(&ctx, &crate::testing::fixture("middle-gap.tickwave"));
-    app.add(&ctx, vec![table], None);
+    app.tab.add(&mut app.shared, &ctx, vec![table], None);
     settled(&mut app, &ctx, "the merge");
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.error, None);
     let out = frame(&mut app, &ctx, vec![], false, None);
     let nodes = crate::testing::nodes_of(&out);
     out.drop_without_applying_deltas();
@@ -222,9 +233,9 @@ fn a_merge_says_that_an_added_captures_files_start_apart() {
     let mut app = showing(&ctx, &crate::testing::fixture("middle-gap.tickwave"));
     let export = data().join("saleae/two-starts");
     let files = ["digital_3_0.bin", "digital_4_0.bin"].map(|f| export.join(f));
-    app.add(&ctx, files.to_vec(), None);
+    app.tab.add(&mut app.shared, &ctx, files.to_vec(), None);
     settled(&mut app, &ctx, "the merge");
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.error, None);
     let out = frame(&mut app, &ctx, vec![], false, None);
     let nodes = crate::testing::nodes_of(&out);
     out.drop_without_applying_deltas();
@@ -326,12 +337,12 @@ fn what_cant_be_added_says_why() {
         ),
     ] {
         let mut app = showing(&ctx, shown);
-        let before = app.capture.as_ref().unwrap().source.name();
-        app.add(&ctx, add.clone(), None);
+        let before = app.tab.capture.as_ref().unwrap().source.name();
+        app.tab.add(&mut app.shared, &ctx, add.clone(), None);
         settled(&mut app, &ctx, &says);
-        let error = app.error.clone().unwrap_or_default();
+        let error = app.tab.error.clone().unwrap_or_default();
         assert!(error.starts_with(&says), "{add:?}: {error}");
-        let capture = app.capture.as_ref().unwrap();
+        let capture = app.tab.capture.as_ref().unwrap();
         assert_eq!(capture.source.name(), before, "{add:?}");
         assert!(capture.stage.merging().is_none(), "{add:?}");
     }
@@ -356,10 +367,10 @@ fn a_cancelled_add_leaves_what_was_shown() {
         (data().join("import/demo-logic.vcd"), "Encoding"),
     ] {
         let mut app = showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
-        app.spools = spools.path().to_owned();
+        app.shared.spools = spools.path().to_owned();
         let gate = Gate::shut();
         crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
-        app.add(&ctx, vec![add.clone()], None);
+        app.tab.add(&mut app.shared, &ctx, vec![add.clone()], None);
         run_until(&mut app, &ctx, SIZE, "the first pass", |_| {
             gate.reached.load(Ordering::Relaxed) > 0
         });
@@ -369,14 +380,14 @@ fn a_cancelled_add_leaves_what_was_shown() {
             "{said} in {during:?}"
         );
         press(&mut app, &ctx, "Cancel");
-        assert!(app.opening.is_none(), "put away");
+        assert!(app.tab.opening.is_none(), "put away");
         let after = quiet(&mut app, &ctx);
         assert!(
             !after.iter().any(|(l, _)| l == said || l == "Cancel"),
             "{after:?}"
         );
-        assert_eq!(app.error, None);
-        let capture = app.capture.as_ref().unwrap();
+        assert_eq!(app.tab.error, None);
+        let capture = app.tab.capture.as_ref().unwrap();
         assert_eq!(capture.source.name(), "identify-swd.tickwave");
         assert!(capture.stage.merging().is_none());
         gate.open();
@@ -389,9 +400,9 @@ fn a_cancelled_add_leaves_what_was_shown() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         crate::testing::hold_passes(&ctx, None);
-        app.add(&ctx, vec![add.clone()], None);
+        app.tab.add(&mut app.shared, &ctx, vec![add.clone()], None);
         settled(&mut app, &ctx, "the Add again");
-        assert_eq!(app.error, None, "{add:?}");
+        assert_eq!(app.tab.error, None, "{add:?}");
         assert_eq!(merged(&app).len(), 2, "{add:?}");
     }
 }
@@ -422,7 +433,8 @@ fn a_recording_is_added_to_one_of_this_computer_and_asks_where_it_loses_notes() 
         crate::testing::fixture_bytes("identify-swd.tickwave"),
     )]);
     let mut linked = app(None);
-    linked.open_address(
+    linked.tab.open_address(
+        &mut linked.shared,
         &ctx,
         server.url("/f/identify-swd.tickwave"),
         None,
@@ -452,7 +464,7 @@ fn a_recording_is_added_to_one_of_this_computer_and_asks_where_it_loses_notes() 
     let (_dir, ctx, mut app) = shown(true);
     from_menu(&mut app, &ctx, "File", "Add a recording to this one…");
     assert!(matches!(
-        app.leaving,
+        app.tab.leaving,
         Some(Leave::Open(Next::Add { folder: false }))
     ));
     let said = quiet(&mut app, &ctx);
@@ -461,9 +473,9 @@ fn a_recording_is_added_to_one_of_this_computer_and_asks_where_it_loses_notes() 
         said.iter().any(|(l, _)| l == "Add without saving"),
         "{said:?}"
     );
-    assert!(app.dialog.is_none(), "no file dialog");
+    assert!(app.tab.dialog.is_none(), "no file dialog");
     press(&mut app, &ctx, "Keep editing");
-    assert!(app.leaving.is_none() && app.dialog.is_none() && app.opening.is_none());
+    assert!(app.tab.leaving.is_none() && app.tab.dialog.is_none() && app.tab.opening.is_none());
 }
 
 /// A zip added is unzipped first and its files added as they would be: a recording it stores,
@@ -475,17 +487,19 @@ fn a_zip_added_is_unzipped_first() {
     let ctx = desktop_context();
     let zips = crate::testing::fixtures().join("zip");
     let mut app = showing(&ctx, &crate::testing::fixture("energy.tickwave"));
-    app.add(&ctx, vec![zips.join("nothing.zip")], None);
+    app.tab
+        .add(&mut app.shared, &ctx, vec![zips.join("nothing.zip")], None);
     settled(&mut app, &ctx, "nothing.zip");
-    let error = app.error.clone().unwrap_or_default();
+    let error = app.tab.error.clone().unwrap_or_default();
     assert!(
         error.starts_with("nothing.zip holds nothing to open or convert: "),
         "{error}"
     );
-    assert!(app.capture.as_ref().unwrap().stage.merging().is_none());
-    app.add(&ctx, vec![zips.join("capture.zip")], None);
+    assert!(app.tab.capture.as_ref().unwrap().stage.merging().is_none());
+    app.tab
+        .add(&mut app.shared, &ctx, vec![zips.join("capture.zip")], None);
     settled(&mut app, &ctx, "capture.zip");
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.error, None);
     assert_eq!(
         merged(&app),
         named(&[
@@ -495,9 +509,10 @@ fn a_zip_added_is_unzipped_first() {
     );
     for zip in ["stored.zip", "deflated.zip"] {
         let mut app = showing(&ctx, &crate::testing::fixture("energy.tickwave"));
-        app.add(&ctx, vec![zips.join(zip)], None);
+        app.tab
+            .add(&mut app.shared, &ctx, vec![zips.join(zip)], None);
         settled(&mut app, &ctx, zip);
-        assert_eq!(app.error, None, "{zip}");
+        assert_eq!(app.tab.error, None, "{zip}");
         assert_eq!(
             merged(&app),
             named(&[

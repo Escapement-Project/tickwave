@@ -1,0 +1,183 @@
+//! What a tab may lose, and asks about first; and where the reader left off in it.
+
+use eframe::egui::{self, Context};
+
+use super::Tab;
+use crate::capture::Capture;
+use crate::command::Next;
+use crate::leaving::{Leave, Unsaved};
+use crate::navigation::OpenAt;
+use crate::question;
+use crate::recent::Recent;
+use crate::shared::Shared;
+
+impl Tab {
+    /// Asks before what loses the annotations' unsaved changes: the window's close, cancelled
+    /// meanwhile, or another capture. Close without saving or Open without saving goes on;
+    /// Keep editing, Escape or a click off the ask stays. Of a note being written it asks first.
+    pub fn ask_to_leave(
+        &mut self,
+        shared: &mut Shared,
+        ctx: &Context,
+        frame: &eframe::Frame,
+        theme: usize,
+    ) {
+        let Some(leave) = &self.leaving else {
+            return;
+        };
+        if let Some(capture) = self.capture.as_mut().filter(|c| c.unfinished()) {
+            match capture.ask_to_leave(ctx, &shared.palettes[theme]) {
+                Some(true) => self.leave_again(shared, ctx, frame),
+                Some(false) => self.leaving = None,
+                None => {}
+            }
+            return;
+        }
+        let (words, go) = leave.asks(self.capture.as_ref());
+        let answer = question::ask(
+            ctx,
+            &shared.palettes[theme],
+            words,
+            &[go, "Keep editing"],
+            1,
+        );
+        let Some(answer) = answer else {
+            return;
+        };
+        match self.leaving.take().filter(|_| answer == 0) {
+            Some(Leave::Close) => {
+                shared.closing = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Some(Leave::Open(next)) => self.go(shared, ctx, frame, next),
+            Some(Leave::Place { opened, over, .. }) => self.place(shared, ctx, *opened, over),
+            None => {}
+        }
+    }
+
+    /// What the reader asked for, asked for again now that no note is being written: that may lose
+    /// other changes.
+    pub fn leave_again(&mut self, shared: &mut Shared, ctx: &Context, frame: &eframe::Frame) {
+        match self.leaving.take() {
+            Some(Leave::Close) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Some(Leave::Open(next)) => self.open_next(shared, ctx, frame, next),
+            Some(Leave::Place {
+                opened,
+                over,
+                unsaved,
+            }) => self.place_or_ask(shared, ctx, opened, over, unsaved),
+            None => {}
+        }
+    }
+
+    /// Keeps where the reader left off in the recording open, for it to open so again. Whether the
+    /// file has it, the decoders with it.
+    pub fn keep_left(&mut self, shared: &mut Shared) -> bool {
+        let written = shared.left.wait();
+        let Some(capture) = &mut self.capture else {
+            return false;
+        };
+        if let Some((id, left)) = written {
+            capture.kept_as(&id, left);
+        }
+        let Some(open) = capture.leaving() else {
+            return false;
+        };
+        let Some(left) = shared.left.keep(&open) else {
+            return false;
+        };
+        capture.kept_as(&open.id, left);
+        true
+    }
+
+    /// Whether the window's close, or another opened in its place, would lose changes: not the
+    /// decoders', which the recording opens with again once they're kept.
+    pub fn loses(&mut self, shared: &mut Shared) -> bool {
+        let kept = self.keep_left(shared);
+        Unsaved::of(self.capture.as_ref(), kept).any
+    }
+
+    /// Whether the window's close would lose something, which it then asks about first.
+    pub fn asks_to_close(&mut self, shared: &mut Shared) -> bool {
+        let shown = |of: fn(&Capture) -> bool| self.capture.as_ref().is_some_and(of);
+        shown(Capture::unfinished) || shown(Capture::unsaved) && self.loses(shared)
+    }
+
+    /// Keeps it while it's open too, on a worker.
+    pub fn keep_up(&mut self, shared: &mut Shared, ctx: &Context) {
+        let Some(capture) = &mut self.capture else {
+            return;
+        };
+        if let Some((id, left)) = shared.left.written() {
+            capture.kept_as(&id, left);
+        }
+        shared.left.keep_up(ctx, || capture.leaving());
+    }
+
+    /// Clears the list of recent ones, and where the reader left off in each recording: the one open
+    /// is kept again once it's opened again.
+    pub fn forget(&mut self, shared: &mut Shared) {
+        self.kept(shared, Recent::clear);
+        shared.left.wait();
+        if let Some(problem) = shared.left.clear() {
+            self.error = Some(problem);
+        }
+        if let Some(capture) = &mut self.capture {
+            capture.forget();
+        }
+    }
+
+    /// Opens what the reader asked for, or asks first where that would lose changes. Another
+    /// capture, or annotations in place of these, loses what isn't saved; an Add, the annotations'
+    /// changes; each a note being written; and files that can't open lose nothing: they say why at once.
+    pub fn open_next(
+        &mut self,
+        shared: &mut Shared,
+        ctx: &Context,
+        frame: &eframe::Frame,
+        next: Next,
+    ) {
+        if self.busy(shared).is_some() && !matches!(next, Next::ShapeAgain) {
+            return;
+        }
+        if let Next::Dropped(paths, _) = &next
+            && let Some(say) = self.refused(paths)
+        {
+            self.error = Some(say.into());
+            return;
+        }
+        let shown = |of: fn(&Capture) -> bool| self.capture.as_ref().is_some_and(of);
+        let loses = match next {
+            _ if shown(Capture::unfinished) => true,
+            Next::Add { .. } => shown(Capture::editing_changed),
+            Next::ShapeAgain => shown(Capture::unsaved) || shown(Capture::sidecar_since),
+            _ => shown(Capture::unsaved) && self.loses(shared),
+        };
+        match loses {
+            true => self.leaving = Some(Leave::Open(next)),
+            false => self.go(shared, ctx, frame, next),
+        }
+    }
+
+    pub fn go(&mut self, shared: &mut Shared, ctx: &Context, frame: &eframe::Frame, next: Next) {
+        match next {
+            Next::Pick => self.pick_files(ctx, frame, false),
+            Next::Folder => self.pick_folder(ctx, frame, false),
+            Next::Add { folder: false } => self.pick_files(ctx, frame, true),
+            Next::Add { folder: true } => self.pick_folder(ctx, frame, true),
+            Next::Annotations => self.pick_annotations(ctx, frame),
+            Next::Dropped(paths, folder) => self.take(shared, ctx, paths, folder),
+            Next::Member(place) => self.open_member(shared, ctx, place),
+            Next::Recent(place) => self.open_recent(shared, ctx, place),
+            Next::Address { recording, sidecar } => {
+                self.open_address(shared, ctx, recording, sidecar, OpenAt::default())
+            }
+            Next::ShapeAgain => self.shape_again(shared, ctx),
+            Next::Repair => {
+                if let Some(from) = self.to_repair() {
+                    self.pick_repair(ctx, frame, from);
+                }
+            }
+        }
+    }
+}

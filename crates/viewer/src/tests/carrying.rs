@@ -23,13 +23,13 @@ pub(super) fn shaped(capture: &Path, to: &Path) -> (Context, App) {
 }
 
 pub(super) fn capture(app: &mut App) -> &mut Capture {
-    app.capture.as_mut().unwrap()
+    app.tab.capture.as_mut().unwrap()
 }
 
 /// `op` applied to the shown capture's annotation document, read first where it isn't, and
 /// landed.
 pub(super) fn edit(app: &mut App, ctx: &Context, op: Op) {
-    let idle = |app: &App| (app.capture.as_ref().unwrap().document()).is_some_and(|d| d.idle());
+    let idle = |app: &App| (app.tab.capture.as_ref().unwrap().document()).is_some_and(|d| d.idle());
     if !capture(app).edit(ctx, op.clone()) {
         run_until(app, ctx, SIZE, "the document", idle);
         assert!(capture(app).edit(ctx, op), "applied");
@@ -55,11 +55,12 @@ pub(super) fn note(at: usize, id: &str, (start, end): (i64, i64), channels: &[&s
 /// Frames until the Save under way has landed.
 pub(super) fn saved(app: &mut App, ctx: &Context) {
     run_until(app, ctx, SIZE, "the save", |app| {
-        let capture = app.capture.as_ref().unwrap();
+        let capture = app.tab.capture.as_ref().unwrap();
         capture.stage.saved().is_some()
             || capture.stage.shaping().is_some_and(|s| s.problem.is_some())
     });
-    let problem = (app.capture.as_ref().unwrap().stage.shaping()).and_then(|s| s.problem.clone());
+    let problem =
+        (app.tab.capture.as_ref().unwrap().stage.shaping()).and_then(|s| s.problem.clone());
     assert_eq!(problem, None);
     settled(app, ctx, "the saved recording");
 }
@@ -125,7 +126,7 @@ fn a_shaped_capture_holds_its_notes() {
     click(&mut app, &ctx, on);
     press(&mut app, &ctx, "Change the note");
     until(&mut app, &ctx, "the form", |app| {
-        app.capture.as_ref().unwrap().editing()
+        app.tab.capture.as_ref().unwrap().editing()
     });
     assert_eq!(capture(&mut app).placed(), [Some(3000), Some(4000)]);
 }
@@ -145,7 +146,7 @@ fn a_new_note_covers_the_span_between_the_cursors() {
         let at = egui::pos2(plot.left() + x * plot.width(), plot.center().y);
         click(&mut app, &ctx, at);
         run_until(&mut app, &ctx, SIZE, "the cursor", |app| {
-            app.capture.as_ref().unwrap().placed()[i].is_some()
+            app.tab.capture.as_ref().unwrap().placed()[i].is_some()
         });
     }
     let [Some(a), Some(b)] = capture(&mut app).placed() else {
@@ -154,7 +155,7 @@ fn a_new_note_covers_the_span_between_the_cursors() {
     assert!(b < a, "B is the first: {b} {a}");
     press(&mut app, &ctx, "New…");
     until(&mut app, &ctx, "the form", |app| {
-        app.capture.as_ref().unwrap().editing()
+        app.tab.capture.as_ref().unwrap().editing()
     });
     assert_eq!(capture(&mut app).placed(), [Some(b), Some(a)]);
     let tb = capture(&mut app).viewer().recording(|r| r.timebase());
@@ -493,7 +494,7 @@ fn save_writes_one_file_with_the_notes_in_it() {
     edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     run_until(&mut app, &ctx, SIZE, "the save", |app| {
-        app.capture.as_ref().unwrap().stage.saved().is_some()
+        app.tab.capture.as_ref().unwrap().stage.saved().is_some()
     });
     assert!(
         !capture(&mut app).unsaved(),
@@ -533,7 +534,7 @@ fn notes_saved_since_are_asked_about_as_the_capture_is_shaped_again() {
     annotations(&mut app, &ctx);
     press(&mut app, &ctx, "Save");
     until(&mut app, &ctx, "the save", |app| {
-        !app.capture.as_ref().unwrap().unsaved()
+        !app.tab.capture.as_ref().unwrap().unsaved()
     });
     let held = |app: &mut App| {
         annotations(app, &ctx);

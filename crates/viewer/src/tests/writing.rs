@@ -64,7 +64,7 @@ fn closing_the_window_asks_about_the_note_and_then_the_unsaved_ones() {
         assert!(close(&mut app, &ctx).contains(&stays));
         assert!(asks(&mut app, &ctx, DROP));
         press(&mut app, &ctx, "Keep writing");
-        assert!(app.leaving.is_none());
+        assert!(app.tab.leaving.is_none());
         assert_eq!(written(&mut app, &ctx).as_deref(), Some("Mine"));
         assert!(close(&mut app, &ctx).contains(&stays));
         assert!(asks(&mut app, &ctx, DROP));
@@ -82,22 +82,24 @@ fn closing_the_window_asks_about_the_note_and_then_the_unsaved_ones() {
 fn another_recording_waits_for_the_note() {
     let other = crate::testing::fixtures().join("energy.tickwave");
     let (_dir, ctx, mut app) = shown(false);
-    let first = app.capture.as_ref().unwrap().path();
-    let shows = |app: &App| app.capture.as_ref().unwrap().path();
+    let first = app.tab.capture.as_ref().unwrap().path();
+    let shows = |app: &App| app.tab.capture.as_ref().unwrap().path();
     let land = |app: &mut App| {
-        run_until(app, &ctx, SIZE, "it opened", |app| app.opening.is_none());
+        run_until(app, &ctx, SIZE, "it opened", |app| {
+            app.tab.opening.is_none()
+        });
     };
     write_a_note(&mut app, &ctx);
     dropped(&mut app, &ctx, &other);
-    assert!(app.opening.is_none());
+    assert!(app.tab.opening.is_none());
     assert!(asks(&mut app, &ctx, DROP));
     press(&mut app, &ctx, "Keep writing");
-    assert!(app.opening.is_none() && app.leaving.is_none());
+    assert!(app.tab.opening.is_none() && app.tab.leaving.is_none());
     assert_eq!(written(&mut app, &ctx).as_deref(), Some("Mine"));
 
     press(&mut app, &ctx, "Cancel");
     dropped(&mut app, &ctx, &other);
-    assert!(app.opening.is_some());
+    assert!(app.tab.opening.is_some());
     write_a_note(&mut app, &ctx);
     land(&mut app);
     assert!(asks(&mut app, &ctx, DROP));
@@ -176,7 +178,7 @@ fn a_note_goes_on_being_written_as_the_recording_is_finished() {
     assert_eq!(capture(&mut w.app).placed(), ends);
     press(&mut w.app, &ctx, "Add the note");
     until(&mut w.app, &ctx, "the note added", |app| {
-        let on = app.capture.as_ref().unwrap();
+        let on = app.tab.capture.as_ref().unwrap();
         on.editing_changed() && !on.editing()
     });
     let text = capture(&mut w.app).document().unwrap().text().to_owned();
@@ -188,12 +190,12 @@ fn a_note_goes_on_being_written_as_the_recording_is_finished() {
 #[test]
 fn a_sidecar_another_window_saved_keeps_both_notes() {
     let (dir, ctx, mut first) = shown(false);
-    let recording = first.capture.as_ref().unwrap().path();
+    let recording = first.tab.capture.as_ref().unwrap().path();
     let beside = dir.path().join("identify-swd.annotations.toml");
-    let id = first.capture.as_ref().unwrap().id();
+    let id = first.tab.capture.as_ref().unwrap().id();
     let head = format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n");
     std::fs::write(&beside, &head).unwrap();
-    first.capture = Some(Capture::open(&ctx, recording, None).unwrap());
+    first.tab.capture = Some(Capture::open(&ctx, recording, None).unwrap());
     write_a_note(&mut first, &ctx);
     let theirs = format!("{head}\n[[annotation]]\nid = \"theirs\"\nstart = 100\n");
     std::fs::write(&beside, &theirs).unwrap();
@@ -203,12 +205,13 @@ fn a_sidecar_another_window_saved_keeps_both_notes() {
     assert_eq!(written(&mut first, &ctx).as_deref(), Some("Mine"));
     press(&mut first, &ctx, "Add the note");
     until(&mut first, &ctx, "the note added", |app| {
-        let on = app.capture.as_ref().unwrap();
+        let on = app.tab.capture.as_ref().unwrap();
         on.editing_changed() && !on.editing()
     });
     press(&mut first, &ctx, "Save");
     until(&mut first, &ctx, "what Save says", |app| {
-        app.capture
+        app.tab
+            .capture
             .as_ref()
             .unwrap()
             .document()

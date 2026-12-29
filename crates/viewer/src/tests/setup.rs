@@ -14,7 +14,7 @@ use super::*;
 fn using(app: &mut App, ctx: &Context, path: PathBuf) {
     capture(app).read_setup(ctx, path);
     run_until(app, ctx, SIZE, "the setup", |app| {
-        let shaping = app.capture.as_ref().unwrap().stage.shaping();
+        let shaping = app.tab.capture.as_ref().unwrap().stage.shaping();
         !shaping.unwrap().reading_setup()
     });
 }
@@ -65,7 +65,7 @@ fn the_next_capture_takes_the_last_ones_setup() {
     let names: Vec<&str> = names.iter().map(|(_, n)| n.as_str()).collect();
     assert_eq!(names, ["SWDIO", "SWCLK", "digital_3_2"]);
     run_until(&mut app, &ctx, SIZE, "its decoder in the notes", |app| {
-        let doc = app.capture.as_ref().unwrap().document();
+        let doc = app.tab.capture.as_ref().unwrap().document();
         doc.is_some_and(|d| d.idle() && d.carrying().0.contains("[[decode]]"))
     });
     let (decode, ..) = capture(&mut app).decoding().unwrap();

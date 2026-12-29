@@ -168,7 +168,7 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
     ];
     let help = ["Keys F1", "The documentation", "About tickwave"];
     let mut recording = recording;
-    recording.capture.as_mut().unwrap().read_notes(&ctx);
+    recording.tab.capture.as_mut().unwrap().read_notes(&ctx);
     noted(&mut recording, &ctx);
     // How many of File's and of View's are off. Open recent is, but for the capture, which was dropped.
     let of = [
@@ -201,7 +201,7 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
 /// Frames until the notes of the recording `app` shows are read.
 fn noted(app: &mut App, ctx: &Context) {
     until(app, ctx, "the notes", |app| {
-        app.capture.as_ref().unwrap().document().is_some()
+        app.tab.capture.as_ref().unwrap().document().is_some()
     });
 }
 
@@ -215,7 +215,7 @@ fn the_file_menu_has_the_notes_read() {
         "Save the notes and decoders on their own…",
         "Save a copy of the recording with the notes…",
     ];
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     assert!(capture.document().is_none() && capture.off(Offer::CopyNotes).is_some());
     after(&mut app, &ctx, WIDE, vec![alt(Key::F)]);
     noted(&mut app, &ctx);
@@ -352,7 +352,7 @@ fn nothing_moves_as_save_comes_and_goes() {
     // What shows at each size, but for Save and Discard, and where.
     let shown = |app: &mut App, saves: bool| -> Vec<Vec<(String, egui::Rect)>> {
         let each = |&size: &egui::Vec2| {
-            app.error = Some(long.into());
+            app.tab.error = Some(long.into());
             let mut nodes = after(app, &ctx, size, vec![]);
             let save = nodes.iter().position(|n| n.label == "Save");
             let save = save.map(|k| nodes.remove(k).rect.right());
@@ -389,7 +389,7 @@ fn nothing_moves_as_save_comes_and_goes() {
 }
 
 fn capture_of(app: &App) -> &Capture {
-    app.capture.as_ref().unwrap()
+    app.tab.capture.as_ref().unwrap()
 }
 
 /// Ctrl+S saves whichever there is to save: the notes, or the capture shaped. While a note is being
@@ -401,7 +401,7 @@ fn the_save_key_saves_what_there_is_to_save() {
     write_a_note(&mut app, &ctx);
     after(&mut app, &ctx, WIDE, save());
     let says = "Add the note you're writing first, or drop it";
-    assert_eq!(app.error.as_deref(), Some(says));
+    assert_eq!(app.tab.error.as_deref(), Some(says));
     assert!(capture_of(&app).unsaved() && capture_of(&app).unfinished());
     press(&mut app, &ctx, "Add the note");
     run_until(&mut app, &ctx, SIZE, "the note added", |app| {
@@ -411,7 +411,7 @@ fn the_save_key_saves_what_there_is_to_save() {
     run_until(&mut app, &ctx, WIDE, "the save", |app| {
         !capture_of(app).unsaved()
     });
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.error, None);
 
     let to = tempfile::tempdir().unwrap();
     let to = to.path().join("saved.tickwave");
@@ -464,7 +464,7 @@ fn a_to_b_is_saved_as_a_recording() {
         vec![vec![key(Key::Escape, Modifiers::NONE)]],
     );
 
-    let capture = app.capture.as_mut().unwrap();
+    let capture = app.tab.capture.as_mut().unwrap();
     // The note is somewhere about the middle, as the plot lies in the window.
     capture.place_cursors([100_000_000, 400_000_000]);
     let to = dir.path().join("part.tickwave");
@@ -490,7 +490,7 @@ fn the_scissors_save_a_to_b_as_a_recording() {
     let (dir, ctx, mut app) = shown(false);
     let to = dir.path().join("scissors.tickwave");
     crate::testing::set_save_to(&ctx, to.clone());
-    let capture = app.capture.as_mut().unwrap();
+    let capture = app.tab.capture.as_mut().unwrap();
     capture.place_cursors([10_000_000, 400_000_000]);
     let words = "Save A to B as a recording…";
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -539,7 +539,7 @@ fn closing_goes_the_windows_own_way() {
     frame(&mut app, &ctx, typed, false, None).drop_without_applying_deltas();
     let out = frame(&mut app, &ctx, vec![key(Key::W, CTRL)], false, None);
     assert!(commands(out).contains(&egui::ViewportCommand::Close));
-    assert_eq!(app.address.as_ref().unwrap().recording, "some words");
+    assert_eq!(app.shared.address.as_ref().unwrap().recording, "some words");
 }
 
 /// F1, or Help's Keys, opens every key by place, with what each does, over what is there, and shuts

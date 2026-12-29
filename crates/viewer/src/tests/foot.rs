@@ -42,7 +42,7 @@ fn what_the_foot_says_moves_nothing_in_it() {
         assert_eq!(save.right(), size.x - 12.0, "at the row's end");
         assert!(save.bottom() <= size.y, "{size:?}: {save:?}");
         for said in ["Short.", &"A problem of many words. ".repeat(20)] {
-            app.error = Some(said.into());
+            app.tab.error = Some(said.into());
             sent(&mut app, &ctx, size, vec![]);
             // In fewer words where what the row says needs the room.
             let discard = match size == LEAST {
@@ -61,7 +61,7 @@ fn what_the_foot_says_moves_nothing_in_it() {
             assert!(words.right() <= now[0].left() - 8.0, "{size:?}: {words:?}");
             assert!(words.left() >= 12.0, "{size:?}: {words:?}");
         }
-        app.error = None;
+        app.tab.error = None;
         assert_eq!(plot(&mut app, &ctx).x_range(), was.x_range());
     }
 }
@@ -76,9 +76,9 @@ fn the_panels_width_is_kept_with_the_settings() {
     open_tab(&mut app, Tab::Recording);
     quiet(&mut app, &ctx);
     let edge = egui::pos2(SIZE.x - side::STRIP - side::WIDTH - side::EDGE / 2.0, 400.0);
-    let was = app.settings.panel_width;
+    let was = app.shared.settings.panel_width;
     click(&mut app, &ctx, edge);
-    assert_eq!(app.settings.panel_width, was, "a press alone");
+    assert_eq!(app.shared.settings.panel_width, was, "a press alone");
     let button = |pos, pressed| Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,
@@ -94,9 +94,12 @@ fn the_panels_width_is_kept_with_the_settings() {
     ] {
         frame(&mut app, &ctx, vec![event], false, None).drop_without_applying_deltas();
     }
-    assert_eq!(app.settings.panel_width, was, "not while it is dragged");
+    assert_eq!(
+        app.shared.settings.panel_width, was,
+        "not while it is dragged"
+    );
     frame(&mut app, &ctx, vec![button(to, false)], false, None).drop_without_applying_deltas();
-    assert_eq!(app.settings.panel_width, was + 72);
+    assert_eq!(app.shared.settings.panel_width, was + 72);
     let step = Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
         action: egui::accesskit::Action::Increment,
         target_tree: egui::accesskit::TreeId::ROOT,
@@ -104,11 +107,11 @@ fn the_panels_width_is_kept_with_the_settings() {
         data: None,
     });
     frame(&mut app, &ctx, vec![step], false, None).drop_without_applying_deltas();
-    assert_eq!(app.settings.panel_width, was + 96);
+    assert_eq!(app.shared.settings.panel_width, was + 96);
     let mut next = showing(&ctx, &energy);
-    next.size = side::Size::new(
-        app.settings.panel_width as f32,
-        app.settings.shelf_height.map(|h| h as f32),
+    next.shared.size = side::Size::new(
+        app.shared.settings.panel_width as f32,
+        app.shared.settings.shelf_height.map(|h| h as f32),
     );
     open_tab(&mut next, Tab::Recording);
     let plot = |app: &mut App| {
@@ -135,7 +138,7 @@ fn the_shelfs_height_is_kept_with_the_settings() {
     annotations(&mut app, &ctx);
     let edge = |app: &mut App| find(&sent(app, &ctx, SIZE, vec![]), "Height of the shelf").rect;
     let was = edge(&mut app);
-    assert_eq!(app.settings.shelf_height, None);
+    assert_eq!(app.shared.settings.shelf_height, None);
     let button = |pos, pressed| Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,
@@ -151,12 +154,15 @@ fn the_shelfs_height_is_kept_with_the_settings() {
     ] {
         sent(&mut app, &ctx, SIZE, vec![event]);
     }
-    assert_eq!(app.settings.shelf_height, None, "not while it is dragged");
+    assert_eq!(
+        app.shared.settings.shelf_height, None,
+        "not while it is dragged"
+    );
     sent(&mut app, &ctx, SIZE, vec![button(to, false)]);
-    let kept = app.settings.shelf_height.expect("kept");
+    let kept = app.shared.settings.shelf_height.expect("kept");
     assert_eq!(edge(&mut app).top(), was.top() + 60.0);
     let mut next = showing(&ctx, &swd);
-    next.size = side::Size::new(app.settings.panel_width as f32, Some(kept as f32));
+    next.shared.size = side::Size::new(app.shared.settings.panel_width as f32, Some(kept as f32));
     annotations(&mut next, &ctx);
     assert!((edge(&mut next).top() - was.top() - 60.0).abs() <= 1.0);
 }
@@ -220,7 +226,7 @@ fn the_foot_says_the_state_and_discards_from_the_list_of_notes() {
             .count()
     };
     assert_eq!(state(&live), 1, "{live:?}");
-    let changed = |app: &App| app.capture.as_ref().unwrap().unsaved();
+    let changed = |app: &App| app.tab.capture.as_ref().unwrap().unsaved();
     let press = |app: &mut App, words: &str| {
         let nodes = after(app, &ctx, WIDE, vec![]);
         let at = find(&nodes, words).rect.center();

@@ -190,9 +190,12 @@ impl App {
             }
             match stands {
                 Stands::Apart => continue,
-                Stands::Empty => self.open_given(ctx, given.capture, given.sidecar, given.target),
+                Stands::Empty => {
+                    let (tab, shared) = (&mut self.tab, &mut self.shared);
+                    tab.open_given(shared, ctx, given.capture, given.sidecar, given.target);
+                }
                 Stands::HasIt => {
-                    if let Some(capture) = self.capture.as_mut().filter(|_| given.aims()) {
+                    if let Some(capture) = self.tab.capture.as_mut().filter(|_| given.aims()) {
                         capture.go_to(given.target);
                     }
                 }
@@ -203,10 +206,10 @@ impl App {
 
     fn stands(&self, ctx: &Context, given: &Given) -> Stands {
         // The window's close goes through as this frame is drawn, or once the reader says so.
-        if self.closing || ctx.input(|i| i.viewport().close_requested()) {
+        if self.shared.closing || ctx.input(|i| i.viewport().close_requested()) {
             return Stands::Apart;
         }
-        let has_it = match (&self.opening, &self.capture) {
+        let has_it = match (&self.tab.opening, &self.tab.capture) {
             // What's still opening has nowhere to go to yet.
             (Some(opening), _) => {
                 let recording = opening.what.converting.is_none();
@@ -220,8 +223,9 @@ impl App {
         if has_it {
             return Stands::HasIt;
         }
-        let shows = self.capture.is_some() || self.opening.is_some() || self.set.is_some();
-        match shows || self.busy().is_some() {
+        let shows =
+            self.tab.capture.is_some() || self.tab.opening.is_some() || self.tab.set.is_some();
+        match shows || self.tab.busy(&self.shared).is_some() {
             true => Stands::Apart,
             false => Stands::Empty,
         }

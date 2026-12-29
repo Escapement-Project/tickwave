@@ -66,7 +66,8 @@ fn a_program_is_told_what_the_window_shows_now() {
         .drop_without_applying_deltas();
     }
     until(&mut app, &ctx, "cursor A", |app| {
-        app.capture
+        app.tab
+            .capture
             .as_ref()
             .is_some_and(|c| c.placed()[0].is_some())
     });

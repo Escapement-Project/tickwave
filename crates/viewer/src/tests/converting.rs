@@ -98,14 +98,15 @@ fn firsts() -> Vec<First> {
 pub(super) fn settled(app: &mut App, ctx: &Context, what: &str) -> Vec<(String, egui::Rect)> {
     let quiet_for = std::cell::Cell::new(0);
     run_until(app, ctx, SIZE, what, |app| {
-        let landed = app.opening.is_none() && app.unzipping.is_none();
-        let idle = (app.capture.as_ref()).is_some_and(|c| c.viewer_answered() && !c.viewer_busy());
+        let landed = app.tab.opening.is_none() && app.tab.unzipping.is_none();
+        let idle =
+            (app.tab.capture.as_ref()).is_some_and(|c| c.viewer_answered() && !c.viewer_busy());
         quiet_for.set(if landed && idle {
             quiet_for.get() + 1
         } else {
             0
         });
-        landed && (app.capture.is_none() || quiet_for.get() > 3)
+        landed && (app.tab.capture.is_none() || quiet_for.get() > 3)
     })
 }
 
@@ -181,8 +182,8 @@ fn every_capture_converts_as_it_opens_as_the_cli_converts_it() {
         let mut app = app(None);
         dropping(&mut app, &ctx, std::slice::from_ref(&source));
         let nodes = settled(&mut app, &ctx, name);
-        assert_eq!(app.error, None, "{name}");
-        let converted = app.capture.as_ref().expect(name);
+        assert_eq!(app.tab.error, None, "{name}");
+        let converted = app.tab.capture.as_ref().expect(name);
         assert!(converted.stage.shaping().is_some(), "{name}: the list");
         let stem = match first.kind {
             files::Kind::Saleae => filename(&source),
@@ -250,7 +251,7 @@ fn every_capture_converts_as_it_opens_as_the_cli_converts_it() {
         settled(&mut shown, &ctx, name);
         let (a, b) = (
             converted.viewer().answer(),
-            shown.capture.as_ref().unwrap().viewer().answer(),
+            shown.tab.capture.as_ref().unwrap().viewer().answer(),
         );
         let (Some(a), Some(b)) = (a, b) else {
             panic!("{name}: no answer")
@@ -288,8 +289,8 @@ fn a_zipped_capture_converts_as_its_files_would() {
         let mut app = app(None);
         dropping(&mut app, &ctx, &[crate::testing::fixture("zip").join(zip)]);
         settled(&mut app, &ctx, zip);
-        assert_eq!(app.error, None, "{zip}");
-        let capture = app.capture.as_ref().expect(zip);
+        assert_eq!(app.tab.error, None, "{zip}");
+        let capture = app.tab.capture.as_ref().expect(zip);
         assert_eq!(capture.source.name(), named, "{zip}");
         let id = capture
             .viewer()
@@ -308,7 +309,7 @@ fn cancel_leaves_what_was_shown_and_no_spool() {
     let spools = tempfile::tempdir().unwrap();
     let shown = Capture::open(&ctx, crate::testing::fixture("energy.tickwave"), None).unwrap();
     let mut app = app_with(shown);
-    app.spools = spools.path().to_owned();
+    app.shared.spools = spools.path().to_owned();
     let before = settled(&mut app, &ctx, "the recording shown");
     let gate = Gate::shut();
     crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
@@ -349,13 +350,13 @@ fn cancel_leaves_what_was_shown_and_no_spool() {
     assert!(live, "the pass is read out");
     assert!(!during.iter().any(|(l, _)| l == "Stop"), "{during:?}");
     press(&mut app, &ctx, "Cancel");
-    assert!(app.opening.is_none(), "put away");
+    assert!(app.tab.opening.is_none(), "put away");
     let after = quiet(&mut app, &ctx);
     assert!(
         !after.iter().any(|(l, _)| l == said || l == "Cancel"),
         "{after:?}"
     );
-    let shown = app.capture.as_ref().map(|c| c.source.name());
+    let shown = app.tab.capture.as_ref().map(|c| c.source.name());
     assert_eq!(shown.as_deref(), Some("energy.tickwave"), "still shown");
     gate.open();
     let left = || {
@@ -382,8 +383,8 @@ fn cancel_leaves_what_was_shown_and_no_spool() {
     crate::testing::hold_passes(&ctx, None);
     dropping(&mut app, &ctx, &[data().join("saleae/swd50-cut")]);
     settled(&mut app, &ctx, "the second conversion");
-    assert_eq!(app.error, None);
-    let capture = app.capture.as_ref().unwrap();
+    assert_eq!(app.tab.error, None);
+    let capture = app.tab.capture.as_ref().unwrap();
     assert_eq!(capture.source.name(), "swd50-cut.tickwave");
     assert_eq!(
         left(),
@@ -434,9 +435,9 @@ fn what_cant_convert_says_why() {
         let mut app = app(None);
         dropping(&mut app, &ctx, &drop);
         settled(&mut app, &ctx, &starts);
-        let error = app.error.clone().unwrap_or_default();
+        let error = app.tab.error.clone().unwrap_or_default();
         assert!(error.starts_with(&starts), "{drop:?}: {error}");
-        assert!(app.capture.is_none());
+        assert!(app.tab.capture.is_none());
     }
 }
 
@@ -576,7 +577,7 @@ fn a_converted_capture_reads_no_sidecar_beside_it() {
     let mut app = app(None);
     dropping(&mut app, &ctx, std::slice::from_ref(&vcd));
     settled(&mut app, &ctx, "demo-logic.vcd");
-    let capture = app.capture.as_ref().expect("converted");
+    let capture = app.tab.capture.as_ref().expect("converted");
     assert_eq!(capture.path(), dir.path().join("demo-logic.tickwave"));
     assert_eq!(capture.sidecar_path(), None);
     assert_eq!(capture.annotation_failure(), None);
@@ -602,10 +603,16 @@ fn the_command_line_converts_a_capture() {
         (data().join("import/marker.vcd"), "marker.tickwave"),
     ] {
         let mut app = app(None);
-        app.open_given(&ctx, given.clone(), None, OpenAt::default());
+        app.tab.open_given(
+            &mut app.shared,
+            &ctx,
+            given.clone(),
+            None,
+            OpenAt::default(),
+        );
         settled(&mut app, &ctx, named);
-        assert_eq!(app.error, None, "{given:?}");
-        let shown = app.capture.as_ref().map(|c| c.source.name());
+        assert_eq!(app.tab.error, None, "{given:?}");
+        let shown = app.tab.capture.as_ref().map(|c| c.source.name());
         assert_eq!(shown.as_deref(), Some(named));
     }
     let mut app = app(None);
@@ -614,9 +621,15 @@ fn the_command_line_converts_a_capture() {
         window: None,
         persistence: None,
     };
-    app.open_given(&ctx, data().join("import/marker.vcd"), None, at);
+    app.tab.open_given(
+        &mut app.shared,
+        &ctx,
+        data().join("import/marker.vcd"),
+        None,
+        at,
+    );
     settled(&mut app, &ctx, "marker.vcd as a recording");
-    let error = app.error.clone().unwrap_or_default();
+    let error = app.tab.error.clone().unwrap_or_default();
     assert!(
         error.starts_with("marker.vcd isn't a tickwave recording."),
         "{error}"
@@ -626,10 +639,11 @@ fn the_command_line_converts_a_capture() {
     let renamed = dir.path().join("energy.rec");
     std::fs::copy(crate::testing::fixture("energy.tickwave"), &renamed).unwrap();
     let mut app = super::app(None);
-    app.open_given(&ctx, renamed, None, OpenAt::default());
+    app.tab
+        .open_given(&mut app.shared, &ctx, renamed, None, OpenAt::default());
     settled(&mut app, &ctx, "energy.rec");
-    assert_eq!(app.error, None);
-    let shown = app.capture.as_ref().map(|c| c.source.name());
+    assert_eq!(app.tab.error, None);
+    let shown = app.tab.capture.as_ref().map(|c| c.source.name());
     assert_eq!(shown.as_deref(), Some("energy.rec"));
 }
 
@@ -643,20 +657,27 @@ fn what_a_capture_cant_take_is_said() {
     let sal = dir.path().join("session.sal");
     std::fs::write(&sal, "PK").unwrap();
     let mut app = app(None);
-    app.open_given(&ctx, sal.clone(), None, OpenAt::default());
-    assert_eq!(app.error.as_deref(), Some(crate::files::LOGIC2_OWN));
-    app.error = None;
-    app.take(&ctx, vec![sal], None);
-    assert_eq!(app.error.as_deref(), Some(crate::files::LOGIC2_OWN));
+    app.tab
+        .open_given(&mut app.shared, &ctx, sal.clone(), None, OpenAt::default());
+    assert_eq!(app.tab.error.as_deref(), Some(crate::files::LOGIC2_OWN));
+    app.tab.error = None;
+    app.tab.take(&mut app.shared, &ctx, vec![sal], None);
+    assert_eq!(app.tab.error.as_deref(), Some(crate::files::LOGIC2_OWN));
     let dsl = dir.path().join("bench.dsl");
     std::fs::write(&dsl, "PK").unwrap();
-    app.error = None;
-    app.open_given(&ctx, dsl, None, OpenAt::default());
-    let error = app.error.take().unwrap_or_default();
+    app.tab.error = None;
+    app.tab
+        .open_given(&mut app.shared, &ctx, dsl, None, OpenAt::default());
+    let error = app.tab.error.take().unwrap_or_default();
     assert!(error.contains("In DSView, open bench.dsl"), "{error}");
     let notes = dir.path().join("marker.annotations.toml");
     std::fs::write(&notes, "").unwrap();
-    app.take(&ctx, vec![data().join("import/marker.vcd"), notes], None);
+    app.tab.take(
+        &mut app.shared,
+        &ctx,
+        vec![data().join("import/marker.vcd"), notes],
+        None,
+    );
     settled(&mut app, &ctx, "marker.vcd with a sidecar");
     let output = frame(&mut app, &ctx, vec![], false, None);
     let nodes = crate::testing::nodes_of(&output);
@@ -758,8 +779,8 @@ fn a_stored_capture_converts_from_its_place_in_the_zip() {
         let mut app = app(None);
         dropping(&mut app, &ctx, &[path]);
         settled(&mut app, &ctx, zip);
-        assert_eq!(app.error, None, "{zip}");
-        let capture = app.capture.as_ref().expect(zip);
+        assert_eq!(app.tab.error, None, "{zip}");
+        let capture = app.tab.capture.as_ref().expect(zip);
         assert_eq!(capture.source.name(), named, "{zip}");
         assert_eq!(
             capture.path(),
@@ -816,7 +837,7 @@ fn every_capture_lists_what_import_describes() {
         let mut app = app(None);
         dropping(&mut app, &ctx, std::slice::from_ref(&source));
         let nodes = settled(&mut app, &ctx, name);
-        assert_eq!(app.error, None, "{name}");
+        assert_eq!(app.tab.error, None, "{name}");
         let expect = &case["expect"];
         let mut rows: Vec<(f32, &str)> = (nodes.iter())
             .filter_map(|(l, r)| l.strip_prefix("Take ").map(|n| (r.top(), n)))
@@ -911,12 +932,18 @@ fn the_persistence_flag_opens_showing_its_table_or_says_it_is_missing() {
             persistence: Some(asked.into()),
             ..OpenAt::default()
         };
-        app.open_given(&ctx, recording.clone(), Some(sidecar.clone()), at);
+        app.tab.open_given(
+            &mut app.shared,
+            &ctx,
+            recording.clone(),
+            Some(sidecar.clone()),
+            at,
+        );
         // A table shown asks the rows nothing: the open has landed once the capture is in.
         run_until(&mut app, &ctx, SIZE, asked, |app| {
-            app.opening.is_none() && app.capture.is_some()
+            app.tab.opening.is_none() && app.tab.capture.is_some()
         });
-        let capture = app.capture.as_ref().unwrap();
+        let capture = app.tab.capture.as_ref().unwrap();
         assert_eq!(capture.persistence(), shows, "{asked}");
         assert_eq!(capture.failure().as_deref(), says, "{asked}");
     }
@@ -959,9 +986,9 @@ fn a_sidecar_dropped_over_a_table_keeps_it_where_it_still_has_it() {
         let mut app = app(Some(shown));
         dropping(&mut app, &ctx, &[dropped]);
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
-            app.opening.is_none()
+            app.tab.opening.is_none()
         });
-        let capture = app.capture.as_ref().unwrap();
+        let capture = app.tab.capture.as_ref().unwrap();
         assert_eq!(capture.persistence(), shows);
         assert_eq!(capture.failure().as_deref(), says);
     }
@@ -1006,7 +1033,7 @@ fn the_picker_comes_and_goes_moving_nothing() {
     for (dropped, shows) in [(tabled, true), (bare, false)] {
         dropping(&mut app, &ctx, &[dropped]);
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
-            app.opening.is_none()
+            app.tab.opening.is_none()
         });
         let nodes = run_until(&mut app, &ctx, SIZE, "drawn", |_| true);
         assert_eq!(picker(&nodes), shows);

@@ -25,7 +25,8 @@ fn shaped() -> (Context, App) {
     dropping(&mut app, &ctx, &[data().join("saleae/swd50-cut")]);
     settled(&mut app, &ctx, "swd50-cut");
     assert!(
-        app.capture
+        app.tab
+            .capture
             .as_ref()
             .is_some_and(|c| c.stage.shaping().is_some())
     );
@@ -33,12 +34,19 @@ fn shaped() -> (Context, App) {
 }
 
 fn shape(app: &App) -> &escapement_tickwave_egui::ShapeState {
-    &app.capture.as_ref().unwrap().stage.shaping().unwrap().shape
+    &app.tab
+        .capture
+        .as_ref()
+        .unwrap()
+        .stage
+        .shaping()
+        .unwrap()
+        .shape
 }
 
 /// The recording's channel named `name`.
 fn channel(app: &App, name: &str) -> usize {
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     (capture.viewer())
         .recording(|r| r.channels().iter().position(|c| c.name == name))
         .unwrap()
@@ -70,7 +78,7 @@ pub(super) fn tick(app: &mut App, ctx: &Context, channels: &[&str]) {
             click(app, ctx, tick.rect.center());
             continue;
         }
-        let capture = app.capture.as_ref().unwrap();
+        let capture = app.tab.capture.as_ref().unwrap();
         let typed = capture.stage.shaping().unwrap().names();
         let own = |c: usize| (capture.viewer()).recording(|r| r.channels()[c].name.clone());
         let named = typed.iter().find(|(_, typed)| typed == name);
@@ -79,7 +87,7 @@ pub(super) fn tick(app: &mut App, ctx: &Context, channels: &[&str]) {
         let shows = nodes(app, ctx).iter().any(|n| n.label == "Hide");
         press(app, ctx, if shows { "Hide" } else { "Show" });
     }
-    app.capture.as_mut().unwrap().press_tab(Tab::Channels);
+    app.tab.capture.as_mut().unwrap().press_tab(Tab::Channels);
 }
 
 /// The top of the node whose label starts `start`, where one shows.
@@ -266,7 +274,7 @@ fn the_list_follows_the_view() {
     let shown = node(&nodes(&mut app, &ctx), "Move digital_4_0 by")
         .value
         .clone();
-    let tb = (app.capture.as_ref().unwrap().viewer()).recording(|r| r.timebase());
+    let tb = (app.tab.capture.as_ref().unwrap().viewer()).recording(|r| r.timebase());
     assert_eq!(ticks_of(&shown, tb), Ok(Some(moved)), "{shown}");
 
     let order = |app: &mut App| {
@@ -300,7 +308,7 @@ fn take_shows_and_hides_a_channel() {
     let [a0, a1] = ["analog_0", "analog_1"].map(|c| channel(&app, c));
     press(&mut app, &ctx, "Take analog_0");
     press(&mut app, &ctx, "Take analog_0");
-    assert_eq!(app.capture.as_ref().unwrap().trace_order(), [a0, a1]);
+    assert_eq!(app.tab.capture.as_ref().unwrap().trace_order(), [a0, a1]);
     press(&mut app, &ctx, "Take analog_1");
     let seen = quiet(&mut app, &ctx);
     assert_eq!(top(&seen, "Move analog_1"), None);
@@ -341,7 +349,7 @@ fn an_svg_has_the_capture_as_it_is_shaped() {
     type_into(&mut app, &ctx, "Name for analog_0", "VTREF");
     press(&mut app, &ctx, "Take analog_1");
     quiet(&mut app, &ctx);
-    app.capture.as_mut().unwrap().picture = Picture::Next;
+    app.tab.capture.as_mut().unwrap().picture = Picture::Next;
     let asked = (0..5).find_map(|_| {
         let out = frame(&mut app, &ctx, vec![], false, None);
         let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
@@ -355,7 +363,7 @@ fn an_svg_has_the_capture_as_it_is_shaped() {
     asked
         .expect("a picture asked for")
         .complete(Arc::new(egui::ColorImage::default()));
-    let taken = app.capture.as_mut().unwrap().picture.take().unwrap();
+    let taken = app.tab.capture.as_mut().unwrap().picture.take().unwrap();
     let svg = taken.figure.unwrap().svg().unwrap();
     assert!(svg.contains(">VTREF<") && svg.contains(">digital_4_0<"));
     assert!(!svg.contains("analog_"), "the typed name, and one left out");
@@ -420,7 +428,7 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
     press(&mut app, &ctx, "Hide");
     let seen = quiet(&mut app, &ctx);
     assert_eq!(top(&seen, "Move digital_4_0,"), None);
-    let taken = app.capture.as_ref().unwrap().stage.shaping().unwrap();
+    let taken = app.tab.capture.as_ref().unwrap().stage.shaping().unwrap();
     assert_eq!(taken.taken(channel(&app, "digital_4_0")), Some(true));
 
     // Its row in the list has the same menu, which now shows it.
@@ -437,7 +445,14 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
 #[test]
 fn the_list_a_to_b_has_the_names_the_rows_show() {
     let (ctx, mut app) = shaped();
-    let list = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
+    let list = app
+        .tab
+        .capture
+        .as_mut()
+        .unwrap()
+        .stage
+        .shaping_mut()
+        .unwrap();
     let names = [("analog_0", "analog_1"), ("analog_1", "VDD")];
     list.take_as(&names.map(|(c, n)| (c.to_owned(), n.to_owned())));
     let plot = (quiet(&mut app, &ctx).into_iter())
@@ -446,7 +461,7 @@ fn the_list_a_to_b_has_the_names_the_rows_show() {
         .1;
     click(&mut app, &ctx, plot.center());
     run_until(&mut app, &ctx, SIZE, "the cursor", |app| {
-        app.capture.as_ref().unwrap().placed()[0].is_some()
+        app.tab.capture.as_ref().unwrap().placed()[0].is_some()
     });
     open_list(&mut app, List::Cursors);
     nodes(&mut app, &ctx);
@@ -465,7 +480,8 @@ fn the_scissors_trim_every_channel_to_a_to_b() {
     let (ctx, mut app) = shaped();
     press(&mut app, &ctx, "Time of analog_1");
     type_into(&mut app, &ctx, "Move analog_1 by", "-40");
-    app.capture
+    app.tab
+        .capture
         .as_mut()
         .unwrap()
         .place_cursors([20_000, 10_000]);
@@ -507,7 +523,8 @@ fn the_scissors_trim_every_channel_to_a_to_b() {
     }
 
     // Past the analog channels' 50,000 samples: their last tick.
-    app.capture
+    app.tab
+        .capture
         .as_mut()
         .unwrap()
         .place_cursors([2_000_000, 3_000_000]);
@@ -526,9 +543,19 @@ fn a_shaped_capture_takes_no_sidecar() {
     use crate::files::NOTHING_HERE;
     let (ctx, mut app) = shaped();
     let clk = channel(&app, "digital_4_0");
-    let shaping = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
+    let shaping = app
+        .tab
+        .capture
+        .as_mut()
+        .unwrap()
+        .stage
+        .shaping_mut()
+        .unwrap();
     shaping.shape.set_offset(clk, 1000);
-    assert!(app.capture.as_ref().unwrap().unsaved(), "a change to lose");
+    assert!(
+        app.tab.capture.as_ref().unwrap().unsaved(),
+        "a change to lose"
+    );
     press(&mut app, &ctx, "File");
     let entries = nodes(&mut app, &ctx);
     assert!(
@@ -544,9 +571,9 @@ fn a_shaped_capture_takes_no_sidecar() {
     for (dropped, said) in [(&notes, CAPTURE_SIDECAR), (&other, NOTHING_HERE)] {
         frame(&mut app, &ctx, vec![], false, Some(dropped)).drop_without_applying_deltas();
         quiet(&mut app, &ctx);
-        assert!(app.leaving.is_none(), "no ask for {dropped:?}");
-        assert_eq!(app.error.as_deref(), Some(said));
-        let capture = app.capture.as_ref().unwrap();
+        assert!(app.tab.leaving.is_none(), "no ask for {dropped:?}");
+        assert_eq!(app.tab.error.as_deref(), Some(said));
+        let capture = app.tab.capture.as_ref().unwrap();
         assert!(capture.stage.shaping().is_some(), "the capture stays");
         assert!(capture.unsaved(), "as it was");
     }
@@ -561,7 +588,7 @@ pub(super) fn decoding_swd(ctx: &Context) -> App {
     let mut app = app(None);
     dropping(&mut app, ctx, &[data().join("saleae/identify-swd")]);
     settled(&mut app, ctx, "identify-swd");
-    app.capture.as_mut().unwrap().decode_with(ctx, swd());
+    app.tab.capture.as_mut().unwrap().decode_with(ctx, swd());
     app
 }
 
@@ -587,14 +614,14 @@ fn closing_the_app_leaves_no_spool() {
     };
     let mut app = decoding_swd(&ctx);
     quiet(&mut app, &ctx);
-    let held = app.capture.as_ref().unwrap().source.clone();
+    let held = app.tab.capture.as_ref().unwrap().source.clone();
     gone(app, held, "converted");
 
     let mut app = decoding_swd(&ctx);
     let other = crate::testing::fixtures().join("energy.tickwave");
-    app.add(&ctx, vec![other], None);
+    app.tab.add(&mut app.shared, &ctx, vec![other], None);
     settled(&mut app, &ctx, "the merge");
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     let held = capture.source.clone();
     let input = capture.merged_so_far().remove(0).source;
     gone(app, held, "a merge");
@@ -606,7 +633,7 @@ fn closing_the_app_leaves_no_spool() {
     crate::testing::set_save_to(&ctx, to.clone());
     press(&mut app, &ctx, "Save identify-swd.tickwave");
     super::saving::saved(&mut app, &ctx);
-    let Stage::Saved(saved) = &app.capture.as_ref().unwrap().stage else {
+    let Stage::Saved(saved) = &app.tab.capture.as_ref().unwrap().stage else {
         panic!("saved");
     };
     let held = saved.again.source.clone();
@@ -620,11 +647,12 @@ fn closing_the_app_leaves_no_spool() {
     });
     let spools = tempfile::tempdir().unwrap();
     let mut app = super::app(None);
-    app.spools = spools.path().to_owned();
+    app.shared.spools = spools.path().to_owned();
     let url = server.url("/f/energy.tickwave");
-    app.open_address(&ctx, url, None, OpenAt::default());
+    app.tab
+        .open_address(&mut app.shared, &ctx, url, None, OpenAt::default());
     settled(&mut app, &ctx, "the address");
-    let held = app.capture.as_ref().unwrap().source.clone();
+    let held = app.tab.capture.as_ref().unwrap().source.clone();
     gone(app, held, "an address's");
 }
 
@@ -634,7 +662,7 @@ pub(super) fn decoded(app: &mut App, ctx: &Context, citation: &str) -> Result<i6
     let t = std::time::Instant::now();
     loop {
         quiet(app, ctx);
-        match app.capture.as_mut().unwrap().decoded_span(citation) {
+        match app.tab.capture.as_mut().unwrap().decoded_span(citation) {
             Ok(Some(span)) => return Ok(span.start),
             Ok(None) => {}
             Err(why) => return Err(why),
@@ -650,7 +678,7 @@ pub(super) fn decoded(app: &mut App, ctx: &Context, citation: &str) -> Result<i6
 /// Frames until the decode has started `n` times.
 pub(super) fn started(app: &mut App, ctx: &Context, n: usize) {
     until(app, ctx, "the decode started again", |app| {
-        app.capture.as_ref().unwrap().starts() == n
+        app.tab.capture.as_ref().unwrap().starts() == n
     });
 }
 
@@ -672,16 +700,23 @@ fn decoders_read_the_capture_moved_as_the_plot_does() {
     let at = |tick: i64| Ok(tick - lead);
     let (clk, dio) = (channel(&app, "digital_3_0"), channel(&app, "digital_3_1"));
     let offset = |app: &mut App, c: usize, d: i64| {
-        let shaping = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
+        let shaping = app
+            .tab
+            .capture
+            .as_mut()
+            .unwrap()
+            .stage
+            .shaping_mut()
+            .unwrap();
         shaping.shape.set_offset(c, d);
     };
-    let n = app.capture.as_ref().unwrap().starts();
+    let n = app.tab.capture.as_ref().unwrap().starts();
     offset(&mut app, clk, 1000);
     offset(&mut app, dio, 1000);
     started(&mut app, &ctx, n + 1);
     // The item selected, at its tick unmoved, is gone, and the shelf says so.
     until(&mut app, &ctx, "the selection read again", |app| {
-        let decoding = app.capture.as_ref().unwrap().decoding();
+        let decoding = app.tab.capture.as_ref().unwrap().decoding();
         decoding.is_some_and(|(_, state, _)| state.chosen.selected.is_none())
     });
     assert!(quiet(&mut app, &ctx).iter().any(|(l, _)| l == GONE));
@@ -695,7 +730,11 @@ fn decoders_read_the_capture_moved_as_the_plot_does() {
     for _ in 0..4 {
         quiet(&mut app, &ctx);
     }
-    assert_eq!(app.capture.as_ref().unwrap().starts(), n + 1, "as typed");
+    assert_eq!(
+        app.tab.capture.as_ref().unwrap().starts(),
+        n + 1,
+        "as typed"
+    );
     type_into(&mut app, &ctx, "Move digital_3_1 by", "0");
     assert_eq!(shape(&app).offset(dio), 0);
     started(&mut app, &ctx, n + 2);
@@ -714,7 +753,7 @@ fn decoders_read_the_capture_moved_as_the_plot_does() {
         quiet(&mut app, &ctx);
     }
     assert_eq!(
-        app.capture.as_ref().unwrap().starts(),
+        app.tab.capture.as_ref().unwrap().starts(),
         n + 2,
         "renamed, not started again"
     );
@@ -734,7 +773,7 @@ fn a_move_restart_keeps_the_item_and_the_started_recipe() {
     let mut app = decoding_swd(&ctx);
     let first = decoded(&mut app, &ctx, "swd/transfer/377095057");
     assert!(first.is_ok(), "{first:?}");
-    let capture = app.capture.as_ref().unwrap();
+    let capture = app.tab.capture.as_ref().unwrap();
     let (decode, state, recipe) = capture.decoding().unwrap();
     let (selected, recipes, n) = (
         state.chosen.selected,
@@ -743,13 +782,20 @@ fn a_move_restart_keeps_the_item_and_the_started_recipe() {
     );
     assert!(selected.is_some());
     let other = channel(&app, "digital_3_2");
-    let shaping = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
+    let shaping = app
+        .tab
+        .capture
+        .as_mut()
+        .unwrap()
+        .stage
+        .shaping_mut()
+        .unwrap();
     shaping.shape.set_offset(other, 500);
     started(&mut app, &ctx, n + 1);
     // Until the decode bound again has finished its pass, by when it has read the selection
     // again, and a frame more.
     until(&mut app, &ctx, "the pass finished", |app| {
-        let decoding = app.capture.as_ref().unwrap().decoding();
+        let decoding = app.tab.capture.as_ref().unwrap().decoding();
         decoding.is_some_and(|(decode, ..)| match decode.progress() {
             Progress::Running(reached) => reached.iter().all(|r| r.finished.is_some()),
             _ => false,
@@ -758,7 +804,7 @@ fn a_move_restart_keeps_the_item_and_the_started_recipe() {
     for _ in 0..2 {
         assert!(!quiet(&mut app, &ctx).iter().any(|(l, _)| l == GONE));
     }
-    let (decode, state, recipe) = app.capture.as_ref().unwrap().decoding().unwrap();
+    let (decode, state, recipe) = app.tab.capture.as_ref().unwrap().decoding().unwrap();
     let shown = decode.selected(state).map(|s| s.citation);
     assert_eq!(
         shown.as_deref(),
@@ -778,7 +824,7 @@ fn a_drag_starts_the_decode_again_once_at_its_let_go() {
     let mut app = decoding_swd(&ctx);
     let first = decoded(&mut app, &ctx, "swd/transfer/377095057");
     assert!(first.is_ok(), "{first:?}");
-    let n = app.capture.as_ref().unwrap().starts();
+    let n = app.tab.capture.as_ref().unwrap().starts();
     let clk = channel(&app, "digital_3_0");
     let grip = (nodes(&mut app, &ctx).into_iter())
         .find(|n| n.label.starts_with("Move digital_3_0,"))
@@ -805,7 +851,7 @@ fn a_drag_starts_the_decode_again_once_at_its_let_go() {
         frame(&mut app, &ctx, e, false, None).drop_without_applying_deltas();
         moves.push(shape(&app).offset(clk));
         assert_eq!(
-            app.capture.as_ref().unwrap().starts(),
+            app.tab.capture.as_ref().unwrap().starts(),
             n,
             "while the drag holds"
         );
@@ -818,7 +864,7 @@ fn a_drag_starts_the_decode_again_once_at_its_let_go() {
     for _ in 0..8 {
         quiet(&mut app, &ctx);
     }
-    assert_eq!(app.capture.as_ref().unwrap().starts(), n + 1, "once");
+    assert_eq!(app.tab.capture.as_ref().unwrap().starts(), n + 1, "once");
     assert_eq!(shape(&app).offset(clk), *moves.last().unwrap());
 }
 
@@ -831,7 +877,7 @@ fn a_held_key_starts_the_decode_again_once_at_its_release() {
     assert!(decoded(&mut app, &ctx, "swd/transfer/377095057").is_ok());
     let clk = channel(&app, "digital_3_0");
     focus(&mut app, &ctx, "Move digital_3_0,");
-    let n = app.capture.as_ref().unwrap().starts();
+    let n = app.tab.capture.as_ref().unwrap().starts();
     let arrow = |pressed, repeat| egui::Event::Key {
         key: egui::Key::ArrowRight,
         physical_key: None,
@@ -845,7 +891,7 @@ fn a_held_key_starts_the_decode_again_once_at_its_release() {
             .drop_without_applying_deltas();
         moves.push(shape(&app).offset(clk));
         assert_eq!(
-            app.capture.as_ref().unwrap().starts(),
+            app.tab.capture.as_ref().unwrap().starts(),
             n,
             "while it is held"
         );
@@ -857,14 +903,14 @@ fn a_held_key_starts_the_decode_again_once_at_its_release() {
     for _ in 0..8 {
         quiet(&mut app, &ctx);
     }
-    assert_eq!(app.capture.as_ref().unwrap().starts(), n + 1, "once");
+    assert_eq!(app.tab.capture.as_ref().unwrap().starts(), n + 1, "once");
     assert_eq!(shape(&app).offset(clk), moves[3]);
 }
 
 /// Frames until the item selected is gone, which the shelf says.
 fn gone(app: &mut App, ctx: &Context) {
     until(app, ctx, "the selection read again", |app| {
-        let decoding = app.capture.as_ref().unwrap().decoding();
+        let decoding = app.tab.capture.as_ref().unwrap().decoding();
         decoding.is_some_and(|(_, state, _)| state.chosen.selected.is_none())
     });
     assert!(quiet(app, ctx).iter().any(|(l, _)| l == GONE));
@@ -882,7 +928,7 @@ fn decoders_read_the_capture_trimmed_as_save_writes_it() {
     let (first, kept) = ("swd/transfer/377095057", "swd/transfer/377230978");
     assert!(decoded(&mut app, &ctx, first).is_ok());
     let clk = channel(&app, "digital_3_0");
-    let n = app.capture.as_ref().unwrap().starts();
+    let n = app.tab.capture.as_ref().unwrap().starts();
     press(&mut app, &ctx, "Time of digital_3_0");
     type_into(&mut app, &ctx, "Keep digital_3_0 from", "377.145057 ms");
     let end = shape(&app).keep(clk).unwrap().end;
@@ -894,7 +940,7 @@ fn decoders_read_the_capture_trimmed_as_save_writes_it() {
     assert_eq!(shape(&app).keep(clk), None);
     started(&mut app, &ctx, n + 2);
     assert!(decoded(&mut app, &ctx, first).is_ok());
-    let capture = app.capture.as_mut().unwrap();
+    let capture = app.tab.capture.as_mut().unwrap();
     capture.place_cursors([377_145_057, 400_000_000]);
     press(&mut app, &ctx, SCISSORS);
     started(&mut app, &ctx, n + 3);
@@ -903,7 +949,11 @@ fn decoders_read_the_capture_trimmed_as_save_writes_it() {
     for _ in 0..8 {
         quiet(&mut app, &ctx);
     }
-    assert_eq!(app.capture.as_ref().unwrap().starts(), n + 3, "once each");
+    assert_eq!(
+        app.tab.capture.as_ref().unwrap().starts(),
+        n + 3,
+        "once each"
+    );
 }
 
 /// Frames of `events` on a capture whose decode has started `n` times and starts no more while they
@@ -920,7 +970,7 @@ fn trimming(
         frame(app, ctx, e, false, None).drop_without_applying_deltas();
         kept.push(shape(app).keep(clk));
         assert_eq!(
-            app.capture.as_ref().unwrap().starts(),
+            app.tab.capture.as_ref().unwrap().starts(),
             n,
             "while it is held"
         );
@@ -969,14 +1019,21 @@ fn a_trim_bar_starts_the_decode_again_once_let_go() {
     let mut app = decoding_swd(&ctx);
     let kept = "swd/transfer/377230978";
     let clk = channel(&app, "digital_3_0");
-    let n = app.capture.as_ref().unwrap().starts();
+    let n = app.tab.capture.as_ref().unwrap().starts();
     let end = 523_583_070;
-    let shaping = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
+    let shaping = app
+        .tab
+        .capture
+        .as_mut()
+        .unwrap()
+        .stage
+        .shaping_mut()
+        .unwrap();
     shaping.shape.set_keep(clk, Some(377_050_000..end));
     started(&mut app, &ctx, n + 1);
     assert!(decoded(&mut app, &ctx, kept).is_ok());
     let window = |app: &mut App| {
-        let capture = app.capture.as_mut().unwrap();
+        let capture = app.tab.capture.as_mut().unwrap();
         capture.set_window(377_000_000..377_300_000);
         quiet(app, &ctx);
     };
@@ -1019,7 +1076,7 @@ fn a_trim_bar_starts_the_decode_again_once_let_go() {
     assert_eq!(shape(&app).keep(clk), seen[3]);
     assert!(decoded(&mut app, &ctx, kept).is_ok());
     let shown = |app: &App| {
-        let (decode, state, _) = app.capture.as_ref().unwrap().decoding().unwrap();
+        let (decode, state, _) = app.tab.capture.as_ref().unwrap().decoding().unwrap();
         decode.selected(state).map(|s| s.citation)
     };
     assert_eq!(
@@ -1034,14 +1091,22 @@ fn a_trim_bar_starts_the_decode_again_once_let_go() {
     assert_eq!(trimming(&mut app, &ctx, n + 3, home), [None]);
     let bars = nodes(&mut app, &ctx);
     assert!(!bars.iter().any(|b| b.label == BAR), "out of the window");
-    assert_eq!(app.capture.as_ref().unwrap().starts(), n + 3, "held still");
+    assert_eq!(
+        app.tab.capture.as_ref().unwrap().starts(),
+        n + 3,
+        "held still"
+    );
     frame(&mut app, &ctx, up(egui::Key::Home), false, None).drop_without_applying_deltas();
     started(&mut app, &ctx, n + 4);
     assert!(decoded(&mut app, &ctx, "swd/transfer/377095057").is_ok());
     for _ in 0..8 {
         quiet(&mut app, &ctx);
     }
-    assert_eq!(app.capture.as_ref().unwrap().starts(), n + 4, "once each");
+    assert_eq!(
+        app.tab.capture.as_ref().unwrap().starts(),
+        n + 4,
+        "once each"
+    );
 }
 
 /// A page can't be given an item of a capture that isn't saved as a recording: Copy for a page is
@@ -1051,11 +1116,11 @@ fn a_captures_item_is_for_no_page() {
     let ctx = desktop_context();
     let mut app = decoding_swd(&ctx);
     decoded(&mut app, &ctx, "swd/transfer/377095057").unwrap();
-    (app.capture.as_mut().unwrap()).set_window(377_100_000..377_135_000);
+    (app.tab.capture.as_mut().unwrap()).set_window(377_100_000..377_135_000);
     // A frame asks for the window; before it, nothing is under way.
     quiet(&mut app, &ctx);
     until(&mut app, &ctx, "the window's items", |app| {
-        !app.capture.as_ref().unwrap().viewer_busy()
+        !app.tab.capture.as_ref().unwrap().viewer_busy()
     });
     let nodes = quiet(&mut app, &ctx);
     let named = |starts: &str| {

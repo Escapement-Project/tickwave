@@ -19,21 +19,22 @@ const SWD: &str = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf277
 /// An app with nothing open, which keeps where the reader left off in `dir`.
 fn keeping(dir: &Path) -> App {
     let mut app = app(None);
-    app.left = Memory::new(Some(dir.join(LEFT_OFF)));
+    app.shared.left = Memory::new(Some(dir.join(LEFT_OFF)));
     app
 }
 
 /// `path` open in a window of its own, at `target`.
 fn opened(ctx: &Context, dir: &Path, path: &Path, target: OpenAt) -> App {
     let mut app = keeping(dir);
-    app.open(ctx, path.to_owned(), None, target);
+    app.tab
+        .open(&mut app.shared, ctx, path.to_owned(), None, target);
     landed(&mut app, ctx);
     app
 }
 
 fn landed(app: &mut App, ctx: &Context) {
-    run_until(app, ctx, WIDE, "the open", |app| app.opening.is_none());
-    assert!(app.capture.is_some(), "{:?}", app.error);
+    run_until(app, ctx, WIDE, "the open", |app| app.tab.opening.is_none());
+    assert!(app.tab.capture.is_some(), "{:?}", app.tab.error);
 }
 
 /// The energy recording in `dir`, with a sidecar that has it open on two channels and `stretch`.
@@ -82,17 +83,19 @@ fn a_recording_opens_as_it_was_left() {
         .unwrap();
     click(&mut app, &ctx, plot.1.center());
     until(&mut app, &ctx, "cursor A", |app| {
-        app.capture.as_ref().unwrap().placed()[0].is_some()
+        app.tab.capture.as_ref().unwrap().placed()[0].is_some()
     });
     let placed = capture(&mut app).placed();
     // Opened again in its place, it stands as it did.
-    app.open(&ctx, path.clone(), None, OpenAt::default());
+    app.tab
+        .open(&mut app.shared, &ctx, path.clone(), None, OpenAt::default());
     landed(&mut app, &ctx);
     let left = (names(&["I", "DIO0"]), Some(2_000..5_000));
     assert_eq!(view(&mut app), left);
     // Another opened in its place keeps what was done until it came.
     let swd = fixture("identify-swd.tickwave");
-    app.open(&ctx, swd, None, OpenAt::default());
+    app.tab
+        .open(&mut app.shared, &ctx, swd, None, OpenAt::default());
     capture(&mut app).set_window(2_500..5_500);
     landed(&mut app, &ctx);
     drop(app);
@@ -169,7 +172,7 @@ fn what_is_asked_for_wins_for_the_stretch() {
     };
     let mut asked = opened(&ctx, dir.path(), &path, at);
     until(&mut asked, &ctx, "the note", |app| {
-        app.capture.as_ref().unwrap().window() != Some(2_000..5_000)
+        app.tab.capture.as_ref().unwrap().window() != Some(2_000..5_000)
     });
     assert_eq!(view(&mut asked), (names(&["I"]), Some(6_900..7_500)));
 }
@@ -289,7 +292,7 @@ fn add_decoder(app: &mut App, ctx: &Context, named: &str) {
 
 fn unsaved(app: &mut App, ctx: &Context) {
     until(app, ctx, "the decoders in the document", |app| {
-        app.capture.as_ref().unwrap().editing_changed()
+        app.tab.capture.as_ref().unwrap().editing_changed()
     });
 }
 
@@ -297,8 +300,8 @@ fn unsaved(app: &mut App, ctx: &Context) {
 fn asks(app: &mut App, ctx: &Context) -> bool {
     let out = frame(app, ctx, vec![], true, None);
     let stays = commands(out).contains(&egui::ViewportCommand::CancelClose);
-    assert_eq!(stays, matches!(app.leaving, Some(Leave::Close)));
-    app.leaving = None;
+    assert_eq!(stays, matches!(app.tab.leaving, Some(Leave::Close)));
+    app.tab.leaving = None;
     stays
 }
 
@@ -330,10 +333,10 @@ fn a_decoder_added_is_kept_without_asking() {
     // One added as another opens is kept too.
     let other = fixture("energy.tickwave");
     frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
-    assert!(app.opening.is_some() && app.leaving.is_none());
+    assert!(app.tab.opening.is_some() && app.tab.leaving.is_none());
     add_decoder(&mut app, &ctx, "Clock");
     landed(&mut app, &ctx);
-    assert!(app.leaving.is_none());
+    assert!(app.tab.leaving.is_none());
     assert_eq!(capture(&mut app).path(), other);
     drop(app);
 
@@ -343,7 +346,7 @@ fn a_decoder_added_is_kept_without_asking() {
     capture(&mut app).set_window(500..900);
     press(&mut app, &ctx, "Save");
     until(&mut app, &ctx, "the save", |app| {
-        !app.capture.as_ref().unwrap().editing_changed()
+        !app.tab.capture.as_ref().unwrap().editing_changed()
     });
     assert!(!asks(&mut app, &ctx));
     drop(app);
@@ -368,7 +371,7 @@ fn a_recording_opens_on_the_list_it_was_left_with() {
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
     assert_eq!(capture(&mut app).shelf_mut().opened(), Some(&List::Notes));
     until(&mut app, &ctx, "the notes' document", |app| {
-        app.capture.as_ref().unwrap().document().is_some()
+        app.tab.capture.as_ref().unwrap().document().is_some()
     });
 }
 
@@ -487,7 +490,7 @@ fn a_decoder_kept_is_marked_against_the_recordings() {
     press(&mut app, &ctx, "+ Row");
     press(&mut app, &ctx, "Use the recording's settings");
     until(&mut app, &ctx, "the recording's", |app| {
-        !app.capture.as_ref().unwrap().editing_changed()
+        !app.tab.capture.as_ref().unwrap().editing_changed()
     });
 }
 
@@ -503,7 +506,7 @@ fn a_note_is_asked_about_and_the_decoder_beside_it_kept() {
     assert!(!asks(&mut app, &ctx));
     add_a_note(&mut app, &ctx);
     until(&mut app, &ctx, "the note", |app| {
-        (app.capture.as_ref().unwrap().document()).is_some_and(|d| d.notes() == 1)
+        (app.tab.capture.as_ref().unwrap().document()).is_some_and(|d| d.notes() == 1)
     });
     assert!(asks(&mut app, &ctx));
     drop(app);
@@ -515,13 +518,13 @@ fn a_note_is_asked_about_and_the_decoder_beside_it_kept() {
     // as it began.
     let other = fixture("energy.tickwave");
     frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
-    assert!(app.opening.is_some() && app.leaving.is_none());
+    assert!(app.tab.opening.is_some() && app.tab.leaving.is_none());
     add_a_note(&mut app, &ctx);
     until(&mut app, &ctx, "the note", |app| {
-        (app.capture.as_ref().unwrap().document()).is_some_and(|d| d.notes() == 1)
+        (app.tab.capture.as_ref().unwrap().document()).is_some_and(|d| d.notes() == 1)
     });
     landed(&mut app, &ctx);
-    assert!(matches!(app.leaving, Some(Leave::Place { .. })));
+    assert!(matches!(app.tab.leaving, Some(Leave::Place { .. })));
 }
 
 /// A decoder added on one of the sidecar's stays with it in a copy without the sidecar, and goes once
@@ -576,9 +579,9 @@ fn decoders_that_cannot_be_kept_are_asked_about() {
     assert!(asks(&mut app, &ctx), "a later version's file");
     std::fs::write(dir.path().join(LEFT_OFF), kept).unwrap();
     assert!(!asks(&mut app, &ctx));
-    app.forget();
+    app.tab.forget(&mut app.shared);
     assert!(asks(&mut app, &ctx), "cleared");
-    app.left = Memory::default();
+    app.shared.left = Memory::default();
     assert!(asks(&mut app, &ctx), "nowhere");
 }
 
@@ -645,7 +648,7 @@ fn as_it_was_saved_goes_back_and_again() {
     // The panel is as the reader has it.
     assert_eq!(shown.decoders(), (names(&[]), Some(Tab::Recording)));
     until(&mut app, &ctx, "the text as saved", |app| {
-        !app.capture.as_ref().unwrap().editing_changed()
+        !app.tab.capture.as_ref().unwrap().editing_changed()
     });
 
     assert_eq!(
@@ -659,7 +662,7 @@ fn as_it_was_saved_goes_back_and_again() {
     unsaved(&mut app, &ctx);
     add_a_note(&mut app, &ctx);
     until(&mut app, &ctx, "the note", |app| {
-        (app.capture.as_ref().unwrap().document()).is_some_and(|d| d.notes() == 1)
+        (app.tab.capture.as_ref().unwrap().document()).is_some_and(|d| d.notes() == 1)
     });
     let placed = capture(&mut app).placed();
     assert_eq!(
@@ -667,7 +670,7 @@ fn as_it_was_saved_goes_back_and_again() {
         None
     );
     until(&mut app, &ctx, "the decoder gone", |app| {
-        let document = app.capture.as_ref().unwrap().document().unwrap();
+        let document = app.tab.capture.as_ref().unwrap().document().unwrap();
         !document.carrying().0.contains("[[decode]]")
     });
     let shown = capture(&mut app);
@@ -691,7 +694,7 @@ fn as_it_was_saved_goes_back_and_again() {
     add_decoder(&mut app, &ctx, "SWD, SWCLK SWDIO");
     press(&mut app, &ctx, "Save");
     until(&mut app, &ctx, "the save", |app| {
-        !app.capture.as_ref().unwrap().editing_changed()
+        !app.tab.capture.as_ref().unwrap().editing_changed()
     });
     assert_eq!(
         from_view(&mut app, &ctx, "Reset the view to how it was saved"),
@@ -743,13 +746,13 @@ fn clearing_the_list_forgets_where_the_reader_left_off() {
     let dir = tempfile::tempdir().unwrap();
     let one = energy(dir.path(), "one", 1_000..9_000);
     let mut app = opened(&ctx, dir.path(), &one, OpenAt::default());
-    app.recent.add("/a/b.tickwave");
+    app.shared.recent.add("/a/b.tickwave");
     ctx.global_style_mut(|s| {
         s.interaction.tooltip_delay = 0.0;
         s.interaction.show_tooltips_only_when_still = false;
     });
     capture(&mut app).set_window(2_000..5_000);
-    app.keep_left();
+    app.tab.keep_left(&mut app.shared);
     assert!(file(dir.path()).contains("2000"));
 
     let nodes = after(&mut app, &ctx, WIDE, vec![]);

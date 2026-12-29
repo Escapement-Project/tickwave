@@ -19,7 +19,7 @@ fn listing(dir: &Path, places: &[String]) -> App {
         assert_eq!(list.add(place), None);
     }
     let mut app = app(None);
-    app.recent = Recent::load(file);
+    app.shared.recent = Recent::load(file);
     app
 }
 
@@ -38,7 +38,7 @@ fn kept(dir: &Path) -> Vec<String> {
 
 fn open(app: &mut App, ctx: &Context, what: &str) {
     run_until(app, ctx, WIDE, what, |app| {
-        app.opening.is_none() && app.unzipping.is_none()
+        app.tab.opening.is_none() && app.tab.unzipping.is_none()
     });
 }
 
@@ -61,15 +61,15 @@ fn what_opens_enters_the_list_and_opens_again() {
         open(&mut first, &ctx, "the drop");
         assert_eq!(kept(dir.path()), [text(path)]);
         let opened = |app: &App| {
-            let capture = app.capture.as_ref().unwrap();
+            let capture = app.tab.capture.as_ref().unwrap();
             let id = capture.viewer().recording(|r| r.content_id());
             (capture.source.name(), id.map(|id| id.to_string()))
         };
         let mut again = listing(dir.path(), &[]);
-        again.open_recent(&ctx, text(path));
+        again.tab.open_recent(&mut again.shared, &ctx, text(path));
         open(&mut again, &ctx, "the same again");
         assert_eq!(opened(&again), opened(&first));
-        again.recent.clear();
+        again.shared.recent.clear();
     }
 
     // Some of a folder's files: the folder would open as more.
@@ -81,7 +81,7 @@ fn what_opens_enters_the_list_and_opens_again() {
     let two = ["digital_0.bin", "digital_1.bin"].map(|n| part.path().join(n));
     dropping(&mut some, &ctx, &two);
     open(&mut some, &ctx, "two of three");
-    assert!(some.capture.is_some(), "{:?}", some.error);
+    assert!(some.tab.capture.is_some(), "{:?}", some.tab.error);
     assert_eq!(kept(dir.path()), [""; 0]);
 
     // What doesn't open doesn't.
@@ -127,24 +127,30 @@ fn an_address_leaves_the_list_once_it_is_gone() {
     let mut app = listing(dir.path(), &[]);
     let url = server.url("/f/r.tickwave");
     for secret in ["?token=abc", ""] {
-        app.open_address(&ctx, format!("{url}{secret}"), None, OpenAt::default());
+        app.tab.open_address(
+            &mut app.shared,
+            &ctx,
+            format!("{url}{secret}"),
+            None,
+            OpenAt::default(),
+        );
         open(&mut app, &ctx, "the address");
-        assert!(app.capture.is_some(), "{:?}", app.error);
+        assert!(app.tab.capture.is_some(), "{:?}", app.tab.error);
     }
     assert_eq!(kept(dir.path()), std::slice::from_ref(&url));
 
     there.store(false, Ordering::Relaxed);
-    app.open_recent(&ctx, url.clone());
+    app.tab.open_recent(&mut app.shared, &ctx, url.clone());
     open(&mut app, &ctx, "the address gone");
     let said = format!("There's no file at {url}: the server answered 404. It's off the list now.");
-    assert_eq!(app.error, Some(said));
+    assert_eq!(app.tab.error, Some(said));
     assert_eq!(kept(dir.path()), [""; 0]);
 
     let none = "http://127.0.0.1:1/r.tickwave".to_owned();
-    app.recent.add(&none);
-    app.open_recent(&ctx, none.clone());
+    app.shared.recent.add(&none);
+    app.tab.open_recent(&mut app.shared, &ctx, none.clone());
     open(&mut app, &ctx, "no server");
-    assert!(app.error.is_some());
+    assert!(app.tab.error.is_some());
     assert_eq!(kept(dir.path()), [none]);
 }
 
@@ -174,7 +180,7 @@ fn the_file_menu_opens_a_recent_one() {
     keys(&mut app, &[Key::ArrowRight]);
     keys(&mut app, &[Key::ArrowDown, Key::Enter]);
     open(&mut app, &ctx, "the second");
-    let name = |app: &App| app.capture.as_ref().unwrap().source.name();
+    let name = |app: &App| app.tab.capture.as_ref().unwrap().source.name();
     assert_eq!(name(&app), "identify-swd.tickwave");
     assert_eq!(kept(dir.path()), [text(&swd), text(&energy)]);
     let nodes = after(&mut app, &ctx, WIDE, vec![]);
@@ -207,7 +213,7 @@ fn the_file_menu_opens_a_recent_one() {
 #[test]
 fn a_recent_one_asks_where_changes_arent_saved() {
     let (_dir, ctx, mut app) = shown(true);
-    app.recent.add(&text(&fixture("energy.tickwave")));
+    app.shared.recent.add(&text(&fixture("energy.tickwave")));
     let nodes = after(&mut app, &ctx, WIDE, vec![alt(Key::F)]);
     let at = find(&nodes, "Open recent").rect.center();
     let nodes = after(&mut app, &ctx, WIDE, click(at));
@@ -218,7 +224,7 @@ fn a_recent_one_asks_where_changes_arent_saved() {
             .iter()
             .any(|n| n.value == LOSE_ON_OPEN || n.label == LOSE_ON_OPEN)
     );
-    assert!(app.opening.is_none());
+    assert!(app.tab.opening.is_none());
 }
 
 /// The empty window has the list under what it says, whole in the least window. One that's gone
@@ -248,7 +254,7 @@ fn the_empty_window_opens_a_recent_one() {
         "There's nothing at {} any more. It's off the list now.",
         text(&gone)
     );
-    assert_eq!(app.error, Some(said));
+    assert_eq!(app.tab.error, Some(said));
     assert!(!labels(&nodes).contains(&"gone.tickwave"));
     assert_eq!(kept(dir.path()).len(), 2);
     let place = |nodes: &[crate::testing::Node], words: &str| find(nodes, words).rect;
@@ -265,7 +271,7 @@ fn the_empty_window_opens_a_recent_one() {
     assert_eq!(hint(&nodes), hint(&before));
     after(&mut app, &ctx, WIDE, click(at.center()));
     open(&mut app, &ctx, "the last");
-    let name = app.capture.as_ref().unwrap().source.name();
+    let name = app.tab.capture.as_ref().unwrap().source.name();
     assert_eq!(name, "energy.tickwave");
 }
 
@@ -276,10 +282,10 @@ fn a_recent_one_replaces_a_pick_list() {
     let mut app = showing(&ctx, &fixture("identify-swd.tickwave"));
     let two = ["identify-swd.tickwave", "energy.tickwave"].map(fixture);
     dropping(&mut app, &ctx, &two);
-    assert!(app.set.is_some());
-    app.open_recent(&ctx, text(&two[1]));
+    assert!(app.tab.set.is_some());
+    app.tab.open_recent(&mut app.shared, &ctx, text(&two[1]));
     open(&mut app, &ctx, "one of the list");
-    assert!(app.set.is_none());
+    assert!(app.tab.set.is_none());
 }
 
 /// Open… on the empty window asks for files, as the File menu's does, and not while it has asked.
@@ -294,7 +300,7 @@ fn the_empty_window_has_a_button_that_opens() {
         assert!(!button.off);
         let pressed = after(&mut app, &ctx, WIDE, click(button.rect.center()));
         assert!(matches!(
-            app.dialog,
+            app.tab.dialog,
             Some(Dialog {
                 wants: Wants::Files { add: false },
                 ..

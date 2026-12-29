@@ -11,15 +11,16 @@ const SIDECAR: &str = "identify-swd.annotations.toml";
 /// the transfer selected.
 fn reading(ctx: &Context, recording: PathBuf, sidecar: Option<PathBuf>) -> App {
     let mut app = app(None);
-    app.open_given(ctx, recording, sidecar, OpenAt::default());
+    app.tab
+        .open_given(&mut app.shared, ctx, recording, sidecar, OpenAt::default());
     run_until(&mut app, ctx, SIZE, "the open", |app| {
-        app.opening.is_none() && (app.capture.is_some() || app.error.is_some())
+        app.tab.opening.is_none() && (app.tab.capture.is_some() || app.tab.error.is_some())
     });
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.error, None);
     decoded(&mut app, ctx, "wire/transfer/377095057").unwrap();
-    (app.capture.as_mut().unwrap()).set_window(377_100_000..377_135_000);
+    (app.tab.capture.as_mut().unwrap()).set_window(377_100_000..377_135_000);
     until(&mut app, ctx, "the view", |app| {
-        !app.capture.as_ref().unwrap().viewer_busy()
+        !app.tab.capture.as_ref().unwrap().viewer_busy()
     });
     let track = on(&mut app, ctx, "SWD's rows");
     click(&mut app, ctx, track);
@@ -39,7 +40,7 @@ fn on(app: &mut App, ctx: &Context, starts: &str) -> egui::Pos2 {
 /// Open in the browser in the menu between the cursors, over the row `lane`: where it is and
 /// whether it's off.
 fn offered(app: &mut App, ctx: &Context, lane: &str) -> (egui::Rect, bool) {
-    (app.capture.as_mut().unwrap()).place_cursors([377_105_000, 377_130_000]);
+    (app.tab.capture.as_mut().unwrap()).place_cursors([377_105_000, 377_130_000]);
     // Shut, a decoder stands for its wires.
     let height = format!("Height of {lane}");
     if !quiet(app, ctx).iter().any(|(l, _)| *l == height) {
@@ -108,7 +109,7 @@ fn a_recording_from_an_address_opens_on_the_open_page() {
     let mut app = reading(&ctx, recording.clone(), Some(beside));
     let both = format!("&annotations={base}{SIDECAR}&annotation=wire%2Ftransfer%2F377095057");
     assert_eq!(choose(&mut app, &ctx, "SWDIO"), link(&both));
-    assert!(app.served.is_empty());
+    assert!(app.tab.served.is_empty());
 
     let dir = tempfile::tempdir().unwrap();
     let local = dir.path().join(SIDECAR);
@@ -174,12 +175,12 @@ fn a_file_is_served_until_the_window_closes() {
         let look = look.args(["-0", &id]).stderr(std::process::Stdio::null());
         look.status().unwrap().success()
     };
-    app.poll_served();
-    assert_eq!((app.served.len(), runs()), (1, true));
+    app.tab.poll_served();
+    assert_eq!((app.tab.served.len(), runs()), (1, true));
     // Another recording in its place leaves the page what it reads.
-    app.capture = None;
+    app.tab.capture = None;
     quiet(&mut app, &ctx);
-    app.poll_served();
+    app.tab.poll_served();
     assert!(runs());
     drop(app);
     assert!(!runs());
@@ -207,9 +208,11 @@ fn a_command_that_fails_says_why() {
         std::fs::write(dir.path().join("a.annotations.toml"), sidecar()).unwrap();
         let mut app = reading(&ctx, recording, None);
         choose(&mut app, &ctx, "SWDIO");
-        assert_eq!(app.served.len(), 1, "{then}");
-        run_until(&mut app, &ctx, SIZE, "its end", |app| app.served.is_empty());
-        assert_eq!(app.error, error.map(|why| format!("{says}{why}")));
+        assert_eq!(app.tab.served.len(), 1, "{then}");
+        run_until(&mut app, &ctx, SIZE, "its end", |app| {
+            app.tab.served.is_empty()
+        });
+        assert_eq!(app.tab.error, error.map(|why| format!("{says}{why}")));
     }
     COMMAND.set(Some(PathBuf::from("/nowhere/tickwave")));
     let dir = tempfile::tempdir().unwrap();
@@ -221,7 +224,7 @@ fn a_command_that_fails_says_why() {
         Some(hand),
     );
     choose(&mut app, &ctx, "SWDIO");
-    assert!(app.error.as_ref().is_some_and(|e| e.starts_with(says)));
+    assert!(app.tab.error.as_ref().is_some_and(|e| e.starts_with(says)));
 }
 
 /// A capture converted as it opened is in no file the command could serve, until it is saved: then
@@ -233,7 +236,7 @@ fn a_capture_is_served_once_it_is_saved() {
     let dir = tempfile::tempdir().unwrap();
     COMMAND.set(Some(stand_in(dir.path(), "")));
     let mut app = super::shaping::decoding_swd(&ctx);
-    (app.capture.as_mut().unwrap()).set_window(377_100_000..377_135_000);
+    (app.tab.capture.as_mut().unwrap()).set_window(377_100_000..377_135_000);
     assert!(offered(&mut app, &ctx, "digital_3_0").1);
     click(&mut app, &ctx, egui::pos2(2.0, SIZE.y - 2.0));
     let to = dir.path().join("saved.tickwave");

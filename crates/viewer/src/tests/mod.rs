@@ -1,17 +1,26 @@
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::shelf::List;
 
 use crate::address::NOT_AN_ADDRESS;
+use crate::capture::{Capture, Offer, Stage};
+use crate::dialog::{Dialog, Wants};
+use crate::folders::filename;
+use crate::http::is_address;
 use crate::leaving::{
     LEAVE_ON_SHAPE_AGAIN, LOSE_CAPTURE_ON_CLOSE, LOSE_CAPTURE_ON_OPEN, LOSE_ON_CLOSE, LOSE_ON_OPEN,
     LOSE_ON_SHAPE_AGAIN,
 };
-use crate::opening::STILL_LOADING;
+use crate::opening::{Opening, STILL_LOADING, takes_place};
+use crate::pick_list::Set;
 use crate::recent::{EMPTY_WIDTH, HINT};
+use crate::repairing::Repairing;
 use crate::side::Tab;
-use crate::source::At;
+use crate::source::{At, Item};
 use crate::testing::{NOBODY, generated, labelled};
 use crate::toolbar::Said;
 
@@ -66,32 +75,21 @@ const SIZE: egui::Vec2 = egui::vec2(1600.0, 900.0);
 /// The app showing `capture`, with no settings file read or kept.
 fn app(capture: Option<Capture>) -> App {
     App {
-        palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
+        tab: crate::tab::Tab {
+            capture,
+            ..Default::default()
+        },
+        shared: Shared::new(
+            Settings::default(),
+            Recent::default(),
+            Memory::default(),
+            std::env::temp_dir().join("tickwave-viewer-tests"),
+        ),
         face: KeptFace::load(None),
-        settings: Settings::default(),
-        size: side::Size::default(),
-        capture,
-        opening: None,
-        dialog: None,
-        saving: None,
-        registry: Arc::new(registry()),
-        loading: None,
-        error: None,
-        set: None,
-        repairable: None,
-        repairing: None,
-        unzipping: None,
-        spools: std::env::temp_dir().join("tickwave-viewer-tests"),
-        address: None,
-        leaving: None,
-        closing: false,
         menus: Menus::default(),
         help: Help::default(),
-        recent: Recent::default(),
-        left: Memory::default(),
         asking: Asking::default(),
         handed: Handed::default(),
-        served: Vec::new(),
         #[cfg(feature = "figures")]
         figures: None,
     }
@@ -122,7 +120,7 @@ fn frame(
     }
     let mut eframe = eframe::Frame::_new_kittest();
     crate::testing::as_frame(|| {
-        if let Some(capture) = &mut app.capture {
+        if let Some(capture) = &mut app.tab.capture {
             capture.poll_navigation();
         }
         ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut eframe))
@@ -155,7 +153,7 @@ fn press(app: &mut App, ctx: &Context, label: &str) {
 
 /// Opens `tab`, where it isn't open.
 fn open_tab(app: &mut App, tab: Tab) {
-    let capture = app.capture.as_mut().unwrap();
+    let capture = app.tab.capture.as_mut().unwrap();
     if capture.tab() != Some(tab) {
         capture.press_tab(tab);
     }
@@ -163,7 +161,12 @@ fn open_tab(app: &mut App, tab: Tab) {
 
 /// Opens `list` in the shelf.
 fn open_list(app: &mut App, list: List) {
-    app.capture.as_mut().unwrap().shelf_mut().open(Some(list));
+    app.tab
+        .capture
+        .as_mut()
+        .unwrap()
+        .shelf_mut()
+        .open(Some(list));
 }
 
 /// The list of notes opened, and frames until its document has read the sidecar and the list
@@ -171,10 +174,10 @@ fn open_list(app: &mut App, list: List) {
 fn annotations(app: &mut App, ctx: &Context) {
     open_list(app, List::Notes);
     until(app, ctx, "the document", |app| {
-        app.capture.as_ref().unwrap().document().is_some()
+        app.tab.capture.as_ref().unwrap().document().is_some()
     });
     until(app, ctx, "the notes", |app| {
-        !app.capture.as_ref().unwrap().reading_notes()
+        !app.tab.capture.as_ref().unwrap().reading_notes()
     });
 }
 
@@ -231,14 +234,15 @@ fn add_a_note(app: &mut App, ctx: &Context) {
     click(app, ctx, egui::pos2(plot.center().x, y));
     // A new annotation starts at A once A has snapped, which the viewer's thread looks up.
     until(app, ctx, "cursor A", |app| {
-        app.capture
+        app.tab
+            .capture
             .as_ref()
             .is_some_and(|c| c.placed()[0].is_some())
     });
     write_a_note(app, ctx);
     press(app, ctx, "Add the note");
     until(app, ctx, "the note added", |app| {
-        let on = app.capture.as_ref().unwrap();
+        let on = app.tab.capture.as_ref().unwrap();
         on.editing_changed() && !on.editing()
     });
 }
@@ -248,12 +252,12 @@ fn write_a_note(app: &mut App, ctx: &Context) {
     annotations(app, ctx);
     press(app, ctx, "New…");
     until(app, ctx, "the form", |app| {
-        app.capture.as_ref().unwrap().editing()
+        app.tab.capture.as_ref().unwrap().editing()
     });
     quiet(app, ctx);
     let words = vec![egui::Event::Text("Mine".into())];
     frame(app, ctx, words, false, None).drop_without_applying_deltas();
-    assert!(app.capture.as_ref().unwrap().unfinished());
+    assert!(app.tab.capture.as_ref().unwrap().unfinished());
 }
 
 /// The commands `output` gives the window, the output dropped first: dropped as a failing
@@ -277,7 +281,7 @@ fn closing_with_unsaved_changes_asks_first() {
     let said = quiet(&mut app, &ctx);
     assert!(said.iter().any(|(l, _)| l == LOSE_ON_CLOSE), "{said:?}");
     press(&mut app, &ctx, "Keep editing");
-    assert!(app.leaving.is_none());
+    assert!(app.tab.leaving.is_none());
     let out = frame(&mut app, &ctx, vec![], true, None);
     assert!(commands(out).contains(&egui::ViewportCommand::CancelClose));
     let nodes = quiet(&mut app, &ctx);
@@ -299,7 +303,7 @@ fn closing_with_unsaved_changes_asks_first() {
     let (_dir, ctx, mut app) = shown(false);
     let out = frame(&mut app, &ctx, vec![], true, None);
     assert!(!commands(out).contains(&egui::ViewportCommand::CancelClose));
-    assert!(app.leaving.is_none());
+    assert!(app.tab.leaving.is_none());
 }
 
 /// Another capture dropped, or Open annotations from a file…, with changes not saved asks first, in the
@@ -311,28 +315,31 @@ fn opening_another_with_unsaved_changes_asks_first() {
     let other = fixtures.join("energy.tickwave");
     let (_dir, ctx, mut app) = shown(true);
     frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
-    assert!(app.opening.is_none());
+    assert!(app.tab.opening.is_none());
     let said = quiet(&mut app, &ctx);
     assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
     press(&mut app, &ctx, "Keep editing");
-    assert!(app.leaving.is_none() && app.opening.is_none());
+    assert!(app.tab.leaving.is_none() && app.tab.opening.is_none());
     from_menu(&mut app, &ctx, "File", "Open annotations from a file…");
-    assert!(matches!(app.leaving, Some(Leave::Open(Next::Annotations))));
-    assert!(app.dialog.is_none(), "no file dialog");
+    assert!(matches!(
+        app.tab.leaving,
+        Some(Leave::Open(Next::Annotations))
+    ));
+    assert!(app.tab.dialog.is_none(), "no file dialog");
     press(&mut app, &ctx, "Keep editing");
-    assert!(app.dialog.is_none() && app.leaving.is_none());
+    assert!(app.tab.dialog.is_none() && app.tab.leaving.is_none());
     frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
     press(&mut app, &ctx, "Open without saving");
     assert_eq!(
-        app.opening.as_ref().and_then(|o| o.what.file.clone()),
+        app.tab.opening.as_ref().and_then(|o| o.what.file.clone()),
         Some(other.clone())
     );
 
     let (_dir, ctx, mut app) = shown(false);
     frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
-    assert!(app.leaving.is_none());
+    assert!(app.tab.leaving.is_none());
     assert_eq!(
-        app.opening.as_ref().and_then(|o| o.what.file.clone()),
+        app.tab.opening.as_ref().and_then(|o| o.what.file.clone()),
         Some(other)
     );
 }
@@ -345,10 +352,10 @@ fn opening_another_with_unsaved_changes_asks_first() {
 fn a_change_made_while_another_opens_asks_before_it_goes() {
     let other = crate::testing::fixtures().join("energy.tickwave");
     let (_dir, ctx, mut app) = shown(false);
-    let first = app.capture.as_ref().unwrap().path();
+    let first = app.tab.capture.as_ref().unwrap().path();
     let land = |app: &mut App, ctx: &Context| {
         let t = std::time::Instant::now();
-        while app.opening.is_some() {
+        while app.tab.opening.is_some() {
             assert!(t.elapsed() < std::time::Duration::from_secs(20), "opening");
             std::thread::sleep(std::time::Duration::from_millis(2));
             eframe::App::logic(app, ctx, &mut eframe::Frame::_new_kittest());
@@ -356,28 +363,31 @@ fn a_change_made_while_another_opens_asks_before_it_goes() {
         // The ask's first frame only sizes it.
         quiet(app, ctx);
     };
-    let path = |app: &App| app.capture.as_ref().unwrap().path();
+    let path = |app: &App| app.tab.capture.as_ref().unwrap().path();
     let dropped = |app: &mut App, ctx: &Context| {
         frame(app, ctx, vec![], false, Some(&other)).drop_without_applying_deltas()
     };
 
     dropped(&mut app, &ctx);
-    assert!(app.opening.is_some() && app.leaving.is_none());
+    assert!(app.tab.opening.is_some() && app.tab.leaving.is_none());
     add_a_note(&mut app, &ctx);
     land(&mut app, &ctx);
     assert_eq!(path(&app), first, "the capture stays while the ask waits");
     let said = quiet(&mut app, &ctx);
     assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
     press(&mut app, &ctx, "Keep editing");
-    assert!(app.leaving.is_none() && app.opening.is_none());
+    assert!(app.tab.leaving.is_none() && app.tab.opening.is_none());
     assert_eq!(path(&app), first);
-    assert!(app.capture.as_ref().unwrap().editing_changed(), "the note");
+    assert!(
+        app.tab.capture.as_ref().unwrap().editing_changed(),
+        "the note"
+    );
 
     // With the note there as the open begins, the ask comes then, and only then.
     dropped(&mut app, &ctx);
     press(&mut app, &ctx, "Open without saving");
     land(&mut app, &ctx);
-    assert!(app.leaving.is_none());
+    assert!(app.tab.leaving.is_none());
     assert_eq!(path(&app), other);
 
     let (_dir, ctx, mut app) = shown(false);
@@ -385,7 +395,7 @@ fn a_change_made_while_another_opens_asks_before_it_goes() {
     add_a_note(&mut app, &ctx);
     land(&mut app, &ctx);
     press(&mut app, &ctx, "Open without saving");
-    assert!(app.leaving.is_none());
+    assert!(app.tab.leaving.is_none());
     assert_eq!(path(&app), other);
 
     // One that opens while an ask shows waits for the answer, and doesn't put its own there.
@@ -397,10 +407,13 @@ fn a_change_made_while_another_opens_asks_before_it_goes() {
         std::thread::sleep(std::time::Duration::from_millis(2));
         eframe::App::logic(&mut app, &ctx, &mut eframe::Frame::_new_kittest());
     }
-    assert!(matches!(app.leaving, Some(Leave::Open(Next::Annotations))));
+    assert!(matches!(
+        app.tab.leaving,
+        Some(Leave::Open(Next::Annotations))
+    ));
     press(&mut app, &ctx, "Keep editing");
     land(&mut app, &ctx);
-    assert!(matches!(app.leaving, Some(Leave::Place { .. })));
+    assert!(matches!(app.tab.leaving, Some(Leave::Place { .. })));
 }
 
 /// A frame of `app` with `paths` dropped on its window together.
@@ -492,20 +505,21 @@ fn several_recordings_dropped_make_a_list_each_opens_from() {
     assert!(row("with its annotations").center().y == row("identify-swd.tickwave").center().y);
     press(&mut app, &ctx, "identify-swd.tickwave");
     run_until(&mut app, &ctx, SIZE, "the open", |app| {
-        app.opening.is_none() && app.capture.is_some()
+        app.tab.opening.is_none() && app.tab.capture.is_some()
     });
     let sidecar = app
+        .tab
         .capture
         .as_ref()
         .and_then(|c| c.sidecar_path().map(Path::to_path_buf));
     assert_eq!(sidecar, Some(d.join("identify-swd.annotations.toml")));
     assert_eq!(
-        app.set.as_ref().and_then(|s| s.chosen),
+        app.tab.set.as_ref().and_then(|s| s.chosen),
         Some(1),
         "marked, and still shown"
     );
     press(&mut app, &ctx, "Close");
-    assert!(app.set.is_none());
+    assert!(app.tab.set.is_none());
 }
 
 /// The pick list holds its rows whole: with a few, every row shows in full and the list
@@ -522,7 +536,7 @@ fn the_pick_list_shows_its_rows_whole_and_scrolls_past_its_height() {
         let members: Vec<_> = (0..count).map(|i| (i, None)).collect();
         let mut set = Set::of(&members, &[], &items);
         set.chosen = Some(count - 1);
-        app.set = Some(set);
+        app.tab.set = Some(set);
         let row = |app: &mut App| {
             let nodes = quiet(app, &ctx);
             (nodes.iter())
@@ -584,11 +598,12 @@ fn a_recording_opens_with_the_sidecar_dropped_with_it_and_a_folder_as_its_files(
     ] {
         let mut app = app(None);
         dropping(&mut app, &ctx, &drop);
-        assert!(app.set.is_none(), "{drop:?}: one recording, no list");
+        assert!(app.tab.set.is_none(), "{drop:?}: one recording, no list");
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
-            app.opening.is_none()
+            app.tab.opening.is_none()
         });
         let sidecar = app
+            .tab
             .capture
             .as_ref()
             .and_then(|c| c.sidecar_path().map(Path::to_path_buf));
@@ -609,15 +624,15 @@ fn a_zip_opens_as_its_files_would_whichever_tool_wrote_it() {
     for name in ["stored.zip", "deflated.zip", "streamed.zip", "macos.zip"] {
         let mut app = app(None);
         dropping(&mut app, &ctx, &[zip(name)]);
-        assert!(app.unzipping.is_some(), "{name}");
+        assert!(app.tab.unzipping.is_some(), "{name}");
         let nodes = quiet(&mut app, &ctx);
         let said = format!("Unzipping {name}…");
         assert!(nodes.iter().any(|(l, _)| *l == said), "{name}: {nodes:?}");
         run_until(&mut app, &ctx, SIZE, name, |app| {
-            app.unzipping.is_none() && app.opening.is_none()
+            app.tab.unzipping.is_none() && app.tab.opening.is_none()
         });
-        assert_eq!(app.error, None, "{name}");
-        let capture = app.capture.as_ref().expect(name);
+        assert_eq!(app.tab.error, None, "{name}");
+        let capture = app.tab.capture.as_ref().expect(name);
         assert_eq!(capture.path(), zip("identify-swd.tickwave"), "{name}");
         assert_eq!(
             capture.sidecar_path(),
@@ -625,7 +640,7 @@ fn a_zip_opens_as_its_files_would_whichever_tool_wrote_it() {
             "{name}: the zip's"
         );
         assert_eq!(capture.annotation_failure(), None, "{name}");
-        assert_eq!(app.repairable, None, "{name}");
+        assert_eq!(app.tab.repairable, None, "{name}");
     }
 }
 
@@ -648,21 +663,22 @@ fn a_zip_of_several_recordings_makes_the_list() {
         let mut app = app(None);
         dropping(&mut app, &ctx, &drop);
         run_until(&mut app, &ctx, SIZE, "the unzip", |app| {
-            app.unzipping.is_none()
+            app.tab.unzipping.is_none()
         });
         let set = app
+            .tab
             .set
             .as_ref()
-            .unwrap_or_else(|| panic!("{drop:?}: {:?}", app.error));
+            .unwrap_or_else(|| panic!("{drop:?}: {:?}", app.tab.error));
         let listed: Vec<String> = set.members.iter().map(|m| m.source.name()).collect();
         assert_eq!(listed, names, "{drop:?}");
         let hands: Vec<bool> = set.members.iter().map(|m| m.hand.is_some()).collect();
         assert_eq!(hands, [false, true], "{drop:?}");
         press(&mut app, &ctx, "identify-swd.tickwave");
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
-            app.opening.is_none() && app.capture.is_some()
+            app.tab.opening.is_none() && app.tab.capture.is_some()
         });
-        let sidecar = app.capture.as_ref().and_then(|c| c.sidecar_path());
+        let sidecar = app.tab.capture.as_ref().and_then(|c| c.sidecar_path());
         assert_eq!(
             sidecar,
             Some(
@@ -705,14 +721,14 @@ fn a_zips_sidecar_reads_its_includes_from_the_zip() {
         let mut items: Vec<Item> = recordings.iter().map(|r| Item::path(d.join(r))).collect();
         items.extend(sidecar.iter().cloned());
         let mut app = app(None);
-        app.take_items(&ctx, items, None);
-        if app.set.is_some() {
+        app.tab.take_items(&mut app.shared, &ctx, items, None);
+        if app.tab.set.is_some() {
             press(&mut app, &ctx, "identify-swd.tickwave");
         }
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
-            app.opening.is_none() && app.capture.is_some()
+            app.tab.opening.is_none() && app.tab.capture.is_some()
         });
-        let capture = app.capture.as_ref().unwrap();
+        let capture = app.tab.capture.as_ref().unwrap();
         assert_eq!(capture.annotation_failure(), None, "{recordings:?}");
         assert_eq!(
             capture.sidecar_path(),
@@ -741,12 +757,12 @@ fn a_cut_off_recording_in_a_zip_offers_no_repair() {
     let mut app = app(None);
     dropping(&mut app, &ctx, &[cut]);
     let nodes = run_until(&mut app, &ctx, SIZE, "the open", |app| {
-        app.unzipping.is_none() && app.opening.is_none()
+        app.tab.unzipping.is_none() && app.tab.opening.is_none()
     });
     let says = "identify-swd.tickwave is a tickwave recording cut off before its end, or still \
                 being written. Unzip it, and the command tickwave repair finishes the copy.";
-    assert_eq!(app.error.as_deref(), Some(says));
-    assert_eq!(app.repairable, None);
+    assert_eq!(app.tab.error.as_deref(), Some(says));
+    assert_eq!(app.tab.repairable, None);
     assert!(
         !nodes.iter().any(|(l, _)| l == "Repair a copy…"),
         "{nodes:?}"
@@ -796,7 +812,7 @@ fn a_problem_cut_short_shows_whole_until_dismissed() {
                 off or still being written, or not one at all, and what else there is to say \
                 of it in the words of whatever read it, which go on for longer than the row at \
                 the foot has room for beside what else it holds";
-    app.error = Some(long.into());
+    app.tab.error = Some(long.into());
     // The box is measured in its first frame.
     quiet(&mut app, &ctx);
     let nodes = quiet(&mut app, &ctx);
@@ -804,8 +820,8 @@ fn a_problem_cut_short_shows_whole_until_dismissed() {
     assert_eq!(plot(&nodes), before, "the plot stays");
     press(&mut app, &ctx, "Dismiss");
     let nodes = quiet(&mut app, &ctx);
-    assert_eq!((shown(&nodes, long), app.error.as_deref()), (0, None));
-    app.error = Some("No".into());
+    assert_eq!((shown(&nodes, long), app.tab.error.as_deref()), (0, None));
+    app.tab.error = Some("No".into());
     let nodes = quiet(&mut app, &ctx);
     assert_eq!((shown(&nodes, "No"), shown(&nodes, "Dismiss")), (1, 0));
 }
@@ -829,7 +845,7 @@ fn an_address_opens_with_the_sidecar_at_its_address() {
     );
     let ctx = desktop_context();
     let mut app = app(None);
-    app.address = Some(AddressForm {
+    app.shared.address = Some(AddressForm {
         recording: server.url("/f/identify-swd.tickwave"),
         sidecar: server.url("/f/identify-swd.annotations.toml"),
         ..AddressForm::default()
@@ -837,12 +853,12 @@ fn an_address_opens_with_the_sidecar_at_its_address() {
     // A modal lays itself out in its first frame and shows from the next.
     quiet(&mut app, &ctx);
     press(&mut app, &ctx, "Open");
-    assert!(app.address.is_none(), "the form put away");
+    assert!(app.shared.address.is_none(), "the form put away");
     run_until(&mut app, &ctx, SIZE, "the open", |app| {
-        app.opening.is_none() && (app.capture.is_some() || app.error.is_some())
+        app.tab.opening.is_none() && (app.tab.capture.is_some() || app.tab.error.is_some())
     });
-    assert_eq!(app.error, None);
-    let capture = app.capture.as_ref().unwrap();
+    assert_eq!(app.tab.error, None);
+    let capture = app.tab.capture.as_ref().unwrap();
     assert_eq!(capture.source.name(), "identify-swd.tickwave");
     assert_eq!(capture.annotation_failure(), None, "its includes read");
     assert_eq!(
@@ -856,16 +872,17 @@ fn an_address_opens_with_the_sidecar_at_its_address() {
     );
     // Without a sidecar's address, none beside the recording's is asked for.
     let before = server.asked().len();
-    app.open_given(
+    app.tab.open_given(
+        &mut app.shared,
         &ctx,
         PathBuf::from(server.url("/f/identify-swd.tickwave")),
         None,
         OpenAt::default(),
     );
     run_until(&mut app, &ctx, SIZE, "the open", |app| {
-        app.opening.is_none()
+        app.tab.opening.is_none()
     });
-    assert_eq!(app.capture.as_ref().unwrap().sidecar_path(), None);
+    assert_eq!(app.tab.capture.as_ref().unwrap().sidecar_path(), None);
     let asked: Vec<String> = server.asked()[before..]
         .iter()
         .map(|a| a.path.clone())
@@ -900,12 +917,18 @@ fn a_sidecar_address_that_fails_leaves_the_recording_opened() {
     ] {
         let mut app = app(None);
         let recording = server.url("/f/identify-swd.tickwave");
-        app.open_address(&ctx, recording, Some(sidecar.clone()), OpenAt::default());
+        app.tab.open_address(
+            &mut app.shared,
+            &ctx,
+            recording,
+            Some(sidecar.clone()),
+            OpenAt::default(),
+        );
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
-            app.opening.is_none()
+            app.tab.opening.is_none()
         });
-        assert_eq!(app.error, None, "{sidecar}");
-        let capture = app.capture.as_ref().expect("opened");
+        assert_eq!(app.tab.error, None, "{sidecar}");
+        let capture = app.tab.capture.as_ref().expect("opened");
         assert_eq!(
             capture.annotation_failure(),
             Some(format!("Could not load annotations from {sidecar}: {says}")),
@@ -931,7 +954,8 @@ fn the_command_line_takes_addresses() {
     let dir = copies(&[("identify-swd.tickwave", "identify-swd.tickwave")]);
     let ctx = desktop_context();
     let mut app = app(None);
-    app.open_given(
+    app.tab.open_given(
+        &mut app.shared,
         &ctx,
         dir.path().join("identify-swd.tickwave"),
         Some(PathBuf::from(
@@ -940,10 +964,10 @@ fn the_command_line_takes_addresses() {
         OpenAt::default(),
     );
     run_until(&mut app, &ctx, SIZE, "the open", |app| {
-        app.opening.is_none()
+        app.tab.opening.is_none()
     });
-    assert_eq!(app.error, None);
-    let capture = app.capture.as_ref().unwrap();
+    assert_eq!(app.tab.error, None);
+    let capture = app.tab.capture.as_ref().unwrap();
     assert_eq!(capture.annotation_failure(), None);
     assert_eq!(
         capture.source.file(),
@@ -968,7 +992,7 @@ fn open_an_address_shows_its_form_and_says_what_isnt_an_address() {
         modifiers: egui::Modifiers::COMMAND,
     };
     frame(&mut app, &ctx, vec![ctrl_l], false, None).drop_without_applying_deltas();
-    assert!(app.address.is_some());
+    assert!(app.shared.address.is_some());
     // The keyboard goes to the recording's field: typing fills it.
     quiet(&mut app, &ctx);
     frame(
@@ -979,22 +1003,25 @@ fn open_an_address_shows_its_form_and_says_what_isnt_an_address() {
         None,
     )
     .drop_without_applying_deltas();
-    assert_eq!(app.address.as_ref().unwrap().recording, "https://e.org/x");
+    assert_eq!(
+        app.shared.address.as_ref().unwrap().recording,
+        "https://e.org/x"
+    );
     for (recording, sidecar) in [
         ("example.org/a.tickwave", ""),
         ("https://e.org/a.tickwave", "a.toml"),
     ] {
-        let form = app.address.as_mut().unwrap();
+        let form = app.shared.address.as_mut().unwrap();
         form.recording = recording.into();
         form.sidecar = sidecar.into();
         press(&mut app, &ctx, "Open");
-        assert!(app.opening.is_none(), "{recording}");
+        assert!(app.tab.opening.is_none(), "{recording}");
         assert!(foot_says(&mut app, &ctx, NOT_AN_ADDRESS), "{recording}");
     }
     press(&mut app, &ctx, "Cancel");
-    assert!(app.address.is_none());
+    assert!(app.shared.address.is_none());
     from_menu(&mut app, &ctx, "File", "Open an address…");
-    assert!(app.address.is_some());
+    assert!(app.shared.address.is_some());
 }
 
 /// An address that doesn't give a recording says why in the Open page's words: a 404, no
@@ -1022,13 +1049,14 @@ fn an_address_that_fails_says_why_in_the_open_pages_words() {
         ),
     ] {
         let mut app = app(None);
-        app.open_address(&ctx, url.clone(), None, OpenAt::default());
+        app.tab
+            .open_address(&mut app.shared, &ctx, url.clone(), None, OpenAt::default());
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
-            app.opening.is_none()
+            app.tab.opening.is_none()
         });
-        assert_eq!(app.error.as_deref(), Some(says.as_str()), "{url}");
+        assert_eq!(app.tab.error.as_deref(), Some(says.as_str()), "{url}");
         assert!(foot_says(&mut app, &ctx, &says), "{url}");
-        assert_eq!(app.repairable, None, "{url}");
+        assert_eq!(app.tab.repairable, None, "{url}");
     }
 }
 
@@ -1043,8 +1071,9 @@ fn dribbling(ctx: &Context) -> (crate::http::tests::Server, tempfile::TempDir, A
     });
     let spools = tempfile::tempdir().unwrap();
     let mut app = app(None);
-    app.spools = spools.path().to_owned();
-    app.open_address(
+    app.shared.spools = spools.path().to_owned();
+    app.tab.open_address(
+        &mut app.shared,
         ctx,
         server.url("/f/swd-long.tickwave"),
         None,
@@ -1053,6 +1082,7 @@ fn dribbling(ctx: &Context) -> (crate::http::tests::Server, tempfile::TempDir, A
     let spooled = |dir: &Path| std::fs::read_dir(dir).map_or(0, |d| d.count());
     let t = std::time::Instant::now();
     while app
+        .tab
         .opening
         .as_ref()
         .is_none_or(|o| o.received.got.load(Ordering::Relaxed) == 0)
@@ -1109,17 +1139,18 @@ fn a_new_open_replaces_one_under_way_leaving_no_spool() {
         assert!(!node.off, "{entry}");
     }
     let dir = copies(&[("identify-swd.tickwave", "identify-swd.tickwave")]);
-    app.open(
+    app.tab.open(
+        &mut app.shared,
         &ctx,
         dir.path().join("identify-swd.tickwave"),
         None,
         OpenAt::default(),
     );
     run_until(&mut app, &ctx, SIZE, "the open", |app| {
-        app.opening.is_none()
+        app.tab.opening.is_none()
     });
     assert_eq!(
-        app.capture.as_ref().unwrap().source.name(),
+        app.tab.capture.as_ref().unwrap().source.name(),
         "identify-swd.tickwave"
     );
     emptied(&mut app, &ctx, spools.path());
@@ -1134,9 +1165,9 @@ fn stop_stops_an_address_and_leaves_no_spool() {
     let ctx = desktop_context();
     let (_server, spools, mut app) = dribbling(&ctx);
     press(&mut app, &ctx, "Stop");
-    assert!(app.opening.is_none());
+    assert!(app.tab.opening.is_none());
     emptied(&mut app, &ctx, spools.path());
-    assert!(app.capture.is_none() && app.error.is_none());
+    assert!(app.tab.capture.is_none() && app.tab.error.is_none());
 }
 
 /// A frame of `app` at input time `time`, its logic run too.
@@ -1166,7 +1197,8 @@ fn an_open_slow_to_answer_says_it_is_still_loading_after_five_seconds() {
     let ctx = desktop_context();
     let mut app = app(None);
     frame_at(&mut app, &ctx, 100.0);
-    app.open_address(
+    app.tab.open_address(
+        &mut app.shared,
         &ctx,
         server.url("/f/slow.tickwave"),
         None,
@@ -1178,7 +1210,7 @@ fn an_open_slow_to_answer_says_it_is_still_loading_after_five_seconds() {
     assert!(!said(&early, STILL_LOADING));
     let late = frame_at(&mut app, &ctx, 105.0);
     assert!(said(&late, STILL_LOADING), "{late:?}");
-    app.opening = None;
+    app.tab.opening = None;
 }
 
 /// The plot's data that hasn't come after 5 s of input time says it is still loading, and a
@@ -1210,15 +1242,21 @@ fn data_slow_or_failing_to_come_says_so_on_the_toolbar() {
     };
     let ctx = desktop_context();
     let mut app = app(None);
-    app.open_address(&ctx, server.url("/f/r.tickwave"), None, OpenAt::default());
+    app.tab.open_address(
+        &mut app.shared,
+        &ctx,
+        server.url("/f/r.tickwave"),
+        None,
+        OpenAt::default(),
+    );
     run_until(&mut app, &ctx, SIZE, "the open", |app| {
-        app.opening.is_none()
+        app.tab.opening.is_none()
     });
-    assert!(app.capture.is_some(), "{:?}", app.error);
+    assert!(app.tab.capture.is_some(), "{:?}", app.tab.error);
     let said = |nodes: &[(String, egui::Rect)], w: &str| nodes.iter().any(|(l, _)| l == w);
     let first = frame_at(&mut app, &ctx, 200.0);
     assert!(
-        app.capture.as_ref().unwrap().viewer_busy(),
+        app.tab.capture.as_ref().unwrap().viewer_busy(),
         "the first frame's data on its way"
     );
     assert!(!said(&first, STILL_LOADING));
@@ -1284,7 +1322,13 @@ fn counts_by_address() {
         });
         let ctx = desktop_context();
         let mut app = app(None);
-        app.open_address(&ctx, server.url("/r.tickwave"), None, OpenAt::default());
+        app.tab.open_address(
+            &mut app.shared,
+            &ctx,
+            server.url("/r.tickwave"),
+            None,
+            OpenAt::default(),
+        );
         // Frames until the app's data has come and the server has taken no request for 300 ms.
         let settled = |app: &mut App| {
             let t = std::time::Instant::now();
@@ -1299,9 +1343,9 @@ fn counts_by_address() {
                 if server.counts() != last.0 {
                     last = (server.counts(), std::time::Instant::now());
                 }
-                let busy = app.capture.as_ref().is_some_and(|c| c.viewer_busy());
+                let busy = app.tab.capture.as_ref().is_some_and(|c| c.viewer_busy());
                 let quiet_for = last.1.elapsed() > std::time::Duration::from_millis(300);
-                if app.opening.is_none() && !busy && quiet_for {
+                if app.tab.opening.is_none() && !busy && quiet_for {
                     return last.0;
                 }
                 assert!(t.elapsed() < std::time::Duration::from_secs(30), "{name}");
@@ -1310,8 +1354,8 @@ fn counts_by_address() {
         };
         let cell = |(r, b): (usize, u64)| format!("{r} / {:.1} KiB", b as f64 / 1024.0);
         let first = settled(&mut app);
-        let Some(extent) = app.capture.as_ref().map(|c| c.extent().unwrap_or(0..1)) else {
-            let words = app.error.clone().unwrap_or_default();
+        let Some(extent) = app.tab.capture.as_ref().map(|c| c.extent().unwrap_or(0..1)) else {
+            let words = app.tab.error.clone().unwrap_or_default();
             table.push_str(&format!(
                 "| {name} | {:.1} KiB | {words} | | |\n",
                 size as f64 / 1024.0
@@ -1319,7 +1363,7 @@ fn counts_by_address() {
             continue;
         };
         let window = |app: &mut App, window| {
-            if let Some(capture) = app.capture.as_mut() {
+            if let Some(capture) = app.tab.capture.as_mut() {
                 capture.set_window(window);
             }
             settled(app)
@@ -1386,8 +1430,8 @@ fn time_to_first_frame() {
             })
             .drop_without_applying_deltas();
             let drawn =
-                (app.capture.as_ref()).is_some_and(|c| c.viewer_answered() && !c.viewer_busy());
-            if app.opening.is_none() && drawn {
+                (app.tab.capture.as_ref()).is_some_and(|c| c.viewer_answered() && !c.viewer_busy());
+            if app.tab.opening.is_none() && drawn {
                 return t.elapsed();
             }
             assert!(t.elapsed() < std::time::Duration::from_secs(60), "{name}");
@@ -1411,7 +1455,8 @@ fn time_to_first_frame() {
                     let ctx = desktop_context();
                     let mut app = app(None);
                     let t = std::time::Instant::now();
-                    app.open(&ctx, path.clone(), None, OpenAt::default());
+                    app.tab
+                        .open(&mut app.shared, &ctx, path.clone(), None, OpenAt::default());
                     ready(&mut app, &ctx, t, &name)
                 })
                 .collect(),
@@ -1439,7 +1484,13 @@ fn time_to_first_frame() {
                             let mut app = app(None);
                             let t = std::time::Instant::now();
                             let url = server.url("/r.tickwave");
-                            app.open_address(&ctx, url, None, OpenAt::default());
+                            app.tab.open_address(
+                                &mut app.shared,
+                                &ctx,
+                                url,
+                                None,
+                                OpenAt::default(),
+                            );
                             ready(&mut app, &ctx, t, &name)
                         })
                         .collect(),
@@ -1460,20 +1511,21 @@ fn time_to_first_frame() {
 fn the_toolbar_line_says_what_is_under_way_before_a_problem() {
     let ctx = desktop_context();
     let mut app = app(None);
-    assert!(app.foot_says(0.0).is_none());
-    app.error = Some("broken".into());
-    assert!(matches!(app.foot_says(0.0), Some(Said::Problem(p)) if p == "broken"));
+    assert!(app.tab.foot_says(0.0).is_none());
+    app.tab.error = Some("broken".into());
+    assert!(matches!(app.tab.foot_says(0.0), Some(Said::Problem(p)) if p == "broken"));
     let server = crate::http::tests::serve(|_| crate::http::tests::Reply::Silent);
-    app.open_address(
+    app.tab.open_address(
+        &mut app.shared,
         &ctx,
         server.url("/f/slow.tickwave"),
         None,
         OpenAt::default(),
     );
-    app.error = Some("broken".into());
-    let said = app.foot_says(0.0);
+    app.tab.error = Some("broken".into());
+    let said = app.tab.foot_says(0.0);
     assert!(matches!(said, Some(Said::Live(l)) if l == "Opening slow.tickwave"));
-    app.opening = None;
+    app.tab.opening = None;
 }
 
 /// A zip the viewer can't take says why on the toolbar, in the Open page's words.
@@ -1483,13 +1535,13 @@ fn a_zip_it_cannot_take_says_why() {
     let mut app = app(None);
     dropping(&mut app, &ctx, &[zip("duplicate.zip")]);
     let nodes = run_until(&mut app, &ctx, SIZE, "the unzip", |app| {
-        app.unzipping.is_none()
+        app.tab.unzipping.is_none()
     });
     let says = "duplicate.zip couldn't be unzipped: a/identify-swd.tickwave and \
                 b/identify-swd.tickwave share a name, so either could be the one meant.";
-    assert_eq!(app.error.as_deref(), Some(says));
+    assert_eq!(app.tab.error.as_deref(), Some(says));
     assert!(nodes.iter().any(|(l, _)| l == says), "{nodes:?}");
-    assert!(app.capture.is_none() && app.set.is_none());
+    assert!(app.tab.capture.is_none() && app.tab.set.is_none());
 }
 
 /// A sidecar dropped alone is read over the recording shown, as Open annotations from a file… reads one;
@@ -1509,20 +1561,21 @@ fn a_sidecar_dropped_alone_reads_over_the_recording_shown() {
     let ctx = desktop_context();
     let mut nothing = app(None);
     dropping(&mut nothing, &ctx, &[d.join("notes.annotations.toml")]);
-    assert_eq!(nothing.error.as_deref(), Some(files::SIDECAR_ALONE));
-    assert!(nothing.opening.is_none());
+    assert_eq!(nothing.tab.error.as_deref(), Some(files::SIDECAR_ALONE));
+    assert!(nothing.tab.opening.is_none());
     let shown = Capture::open(&ctx, d.join("identify-swd.tickwave"), None).unwrap();
     assert_eq!(shown.sidecar_path(), None);
     let mut app = app(Some(shown));
     dropping(&mut app, &ctx, &[d.join("notes.annotations.toml")]);
     assert!(
-        app.opening.as_ref().is_some_and(|o| o.what.over),
+        app.tab.opening.as_ref().is_some_and(|o| o.what.over),
         "read over it"
     );
     run_until(&mut app, &ctx, SIZE, "the open", |app| {
-        app.opening.is_none()
+        app.tab.opening.is_none()
     });
     let sidecar = app
+        .tab
         .capture
         .as_ref()
         .and_then(|c| c.sidecar_path().map(Path::to_path_buf));
@@ -1532,9 +1585,10 @@ fn a_sidecar_dropped_alone_reads_over_the_recording_shown() {
         "/../../testdata/import/demo-logic.vcd"
     ));
     dropping(&mut app, &ctx, &[vcd]);
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.error, None);
     assert!(
-        app.opening
+        app.tab
+            .opening
             .as_ref()
             .is_some_and(|o| o.what.converting.is_some())
     );
@@ -1551,10 +1605,13 @@ fn choosing_from_the_list_with_unsaved_changes_asks_first() {
         fixtures.join("phased.tickwave"),
     ];
     let items: Vec<Item> = paths.into_iter().map(Item::path).collect();
-    app.set = Some(Set::of(&[(0, None), (1, None)], &[], &items));
+    app.tab.set = Some(Set::of(&[(0, None), (1, None)], &[], &items));
     press(&mut app, &ctx, "phased.tickwave");
-    assert!(matches!(app.leaving, Some(Leave::Open(Next::Member(1)))));
-    assert!(app.opening.is_none());
+    assert!(matches!(
+        app.tab.leaving,
+        Some(Leave::Open(Next::Member(1)))
+    ));
+    assert!(app.tab.opening.is_none());
     let said = quiet(&mut app, &ctx);
     assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
 }
@@ -1601,11 +1658,12 @@ fn a_long_line_leaves_the_toolbar_and_the_plot_in_place() {
     let missing = dir
         .path()
         .join("a-recording-whose-name-is-long-enough-not-to-fit.tickwave");
-    app.open(&ctx, missing, None, OpenAt::default());
+    app.tab
+        .open(&mut app.shared, &ctx, missing, None, OpenAt::default());
     let t = std::time::Instant::now();
     let after = loop {
         let nodes = drawn(&mut app);
-        if app.opening.is_none() {
+        if app.tab.opening.is_none() {
             break drawn(&mut app);
         }
         assert!(
@@ -1614,7 +1672,7 @@ fn a_long_line_leaves_the_toolbar_and_the_plot_in_place() {
         );
         std::thread::sleep(std::time::Duration::from_millis(2));
     };
-    let error = app.error.clone().expect("the open failed");
+    let error = app.tab.error.clone().expect("the open failed");
     // The box under the toolbar says it too, whole.
     let said = after.iter().filter(|(l, _)| *l == error).map(|(_, r)| *r);
     let line = said.max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
@@ -1683,17 +1741,18 @@ fn a_cut_off_file_offers_a_repaired_copy_that_opens() {
             .map(|(_, r)| *r)
     };
     run_until(&mut app, &ctx, size, "drawn", |_| true);
-    app.open(&ctx, cut.clone(), None, OpenAt::default());
+    app.tab
+        .open(&mut app.shared, &ctx, cut.clone(), None, OpenAt::default());
     run_until(&mut app, &ctx, size, "the open", |app| {
-        app.opening.is_none()
+        app.tab.opening.is_none()
     });
     let before = run_until(&mut app, &ctx, size, "drawn", |_| true);
     assert_eq!(at(&before, "Repair a copy…"), None);
     run_until(&mut app, &ctx, size, "the offer", |app| {
-        app.to_repair().is_some()
+        app.tab.to_repair().is_some()
     });
-    assert_eq!(app.to_repair().as_ref(), Some(&cut));
-    assert_eq!(app.error, None);
+    assert_eq!(app.tab.to_repair().as_ref(), Some(&cut));
+    assert_eq!(app.tab.error, None);
     let offered = run_until(&mut app, &ctx, size, "drawn", |_| true);
     let button = at(&offered, "Repair a copy…").expect("offered");
     assert!(button.right() <= size.x, "whole in the window: {button:?}");
@@ -1702,9 +1761,10 @@ fn a_cut_off_file_offers_a_repaired_copy_that_opens() {
         at(&before, "Plot."),
         "the plot stays"
     );
-    app.open(&ctx, notes, None, OpenAt::default());
+    app.tab
+        .open(&mut app.shared, &ctx, notes, None, OpenAt::default());
     run_until(&mut app, &ctx, size, "the open", |app| {
-        app.opening.is_none()
+        app.tab.opening.is_none()
     });
     let refused = run_until(&mut app, &ctx, size, "drawn", |_| true);
     assert_eq!(
@@ -1713,16 +1773,16 @@ fn a_cut_off_file_offers_a_repaired_copy_that_opens() {
         "not for a file that isn't one"
     );
     let copy = dir.path().join("cut-repaired.tickwave");
-    app.repair(&ctx, cut.clone(), copy.clone());
+    app.tab.repair(&ctx, cut.clone(), copy.clone());
     run_until(
         &mut app,
         &ctx,
         size,
         "the repair and the copy's open",
-        |app| (app.capture.as_ref()).is_some_and(|c| c.follows().is_none()),
+        |app| (app.tab.capture.as_ref()).is_some_and(|c| c.follows().is_none()),
     );
-    assert_eq!(app.error, None);
-    let title = app.capture.as_ref().map(|c| c.title().to_owned());
+    assert_eq!(app.tab.error, None);
+    let title = app.tab.capture.as_ref().map(|c| c.title().to_owned());
     assert_eq!(title.as_deref(), Some("cut-repaired.tickwave"));
     assert_eq!(
         std::fs::read(&cut).unwrap(),
@@ -1746,10 +1806,10 @@ fn a_repair_never_writes_over_the_file_it_repairs() {
     let around = dir.path().join("sub").join("..").join("cut.tickwave");
     assert_ne!(around, cut, "another spelling");
     for to in [cut.clone(), around] {
-        app.repair(&ctx, cut.clone(), to);
-        assert!(app.repairing.is_none(), "nothing runs");
+        app.tab.repair(&ctx, cut.clone(), to);
+        assert!(app.tab.repairing.is_none(), "nothing runs");
         assert_eq!(
-            app.error.as_deref(),
+            app.tab.error.as_deref(),
             Some("Choose another file for the copy: cut.tickwave stays as it is.")
         );
     }
@@ -1765,7 +1825,7 @@ fn stop_repair_stops_the_copy() {
     ctx.enable_accesskit();
     let mut app = app(None);
     let from = PathBuf::from("cut.tickwave");
-    app.repairable = Some(from.clone());
+    app.tab.repairable = Some(from.clone());
     let offered = quiet(&mut app, &ctx);
     let place = (offered.iter())
         .find(|(l, _)| l == "Repair a copy…")
@@ -1778,7 +1838,7 @@ fn stop_repair_stops_the_copy() {
         Err("The repair of cut.tickwave stopped, and wrote nothing.".to_owned())
     })
     .unwrap();
-    app.repairing = Some(Repairing {
+    app.tab.repairing = Some(Repairing {
         from,
         to: PathBuf::from("copy.tickwave"),
         size: 100,
@@ -1801,7 +1861,7 @@ fn stop_repair_stops_the_copy() {
     )
     .drop_without_applying_deltas();
     assert!(
-        app.opening.is_none(),
+        app.tab.opening.is_none(),
         "a drop opens nothing while the copy is written"
     );
     let end = |r: egui::Rect| (r.right(), r.y_range());
@@ -1814,10 +1874,10 @@ fn stop_repair_stops_the_copy() {
     );
     press(&mut app, &ctx, "Stop repair");
     run_until(&mut app, &ctx, SIZE, "the stop", |app| {
-        app.repairing.is_none()
+        app.tab.repairing.is_none()
     });
     assert_eq!(
-        app.error.as_deref(),
+        app.tab.error.as_deref(),
         Some("The repair of cut.tickwave stopped, and wrote nothing.")
     );
 }
@@ -1831,16 +1891,16 @@ fn repair_a_copy_asks_first_where_changes_arent_saved() {
     let cut = dir.path().join("cut.tickwave");
     let bytes = std::fs::read(crate::testing::fixture("swd50-cut.tickwave")).unwrap();
     std::fs::write(&cut, &bytes[..60_000]).unwrap();
-    app.repairable = Some(cut);
+    app.tab.repairable = Some(cut);
     press(&mut app, &ctx, "Repair a copy…");
-    assert!(matches!(app.leaving, Some(Leave::Open(Next::Repair))));
-    assert!(app.dialog.is_none(), "no file dialog before the answer");
+    assert!(matches!(app.tab.leaving, Some(Leave::Open(Next::Repair))));
+    assert!(app.tab.dialog.is_none(), "no file dialog before the answer");
     let said = quiet(&mut app, &ctx);
     assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
     press(&mut app, &ctx, "Keep editing");
-    assert!(app.leaving.is_none() && app.dialog.is_none());
-    assert!(app.repairable.is_some(), "still offered");
-    assert!(app.capture.as_ref().is_some_and(Capture::unsaved));
+    assert!(app.tab.leaving.is_none() && app.tab.dialog.is_none());
+    assert!(app.tab.repairable.is_some(), "still offered");
+    assert!(app.tab.capture.as_ref().is_some_and(Capture::unsaved));
 }
 
 /// An open that fails says why in the Open page's words: on the toolbar's line, read out as
@@ -1863,9 +1923,10 @@ fn a_failed_open_says_why_on_the_toolbar_and_in_the_empty_window() {
         (nodes.iter()).find(|(l, _)| l == hint).unwrap().1
     };
     let before = place(&mut app);
-    app.open(&ctx, notes, None, OpenAt::default());
+    app.tab
+        .open(&mut app.shared, &ctx, notes, None, OpenAt::default());
     let t = std::time::Instant::now();
-    while app.opening.is_some() {
+    while app.tab.opening.is_some() {
         assert!(t.elapsed() < std::time::Duration::from_secs(20), "the open");
         ctx.run_ui(egui::RawInput::default(), |ui| {
             eframe::App::logic(&mut app, ui.ctx(), &mut eframe::Frame::_new_kittest())
@@ -1873,7 +1934,7 @@ fn a_failed_open_says_why_on_the_toolbar_and_in_the_empty_window() {
         .drop_without_applying_deltas();
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    assert_eq!(app.error.as_deref(), Some(said));
+    assert_eq!(app.tab.error.as_deref(), Some(said));
     let out = frame(&mut app, &ctx, vec![], false, None);
     let update = out.platform_output.accesskit_update.as_ref().unwrap();
     let shown: Vec<(String, bool)> = (update.nodes.iter())
@@ -1920,14 +1981,15 @@ fn a_tab_stays_with_its_recording() {
     from_menu(&mut app, &ctx, "View", "Recording");
     let said = |app: &mut App, words: &str| quiet(app, &ctx).iter().any(|(l, _)| l == words);
     assert!(said(&mut app, "identify-swd.tickwave"), "the panel is on");
-    app.open(
+    app.tab.open(
+        &mut app.shared,
         &ctx,
         fixtures.join("energy.tickwave"),
         None,
         OpenAt::default(),
     );
     let t = std::time::Instant::now();
-    while app.opening.is_some() {
+    while app.tab.opening.is_some() {
         assert!(
             t.elapsed() < std::time::Duration::from_secs(20),
             "energy opens"
@@ -1953,7 +2015,13 @@ fn the_window_is_titled_by_the_recording() {
     ] {
         let ctx = Context::default();
         let mut app = app(None);
-        app.open(&ctx, fixtures.join(name), None, OpenAt::default());
+        app.tab.open(
+            &mut app.shared,
+            &ctx,
+            fixtures.join(name),
+            None,
+            OpenAt::default(),
+        );
         let t = std::time::Instant::now();
         loop {
             let out = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -1963,7 +2031,7 @@ fn the_window_is_titled_by_the_recording() {
             if titled {
                 break;
             }
-            assert!(app.opening.is_some(), "{name} opened without the title");
+            assert!(app.tab.opening.is_some(), "{name} opened without the title");
             assert!(t.elapsed() < std::time::Duration::from_secs(20), "{name}");
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
