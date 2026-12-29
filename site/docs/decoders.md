@@ -129,7 +129,7 @@ Choose "JTAG, JTAG-DP, ADIv5, MEM-AP" for an Arm chip's debug port, or JTAG for 
 - **states** follows the TAP controller, from TMS.
 - **TAPs** gives each TAP its part of a scan, such as "TAP 0 IR 0A".
 
-![The JTAG and JTAG-DP tracks under TCK, TMS, TDI and TDO. The scans row goes IR, DR, IR, DR, and the states row names Shift-IR and Shift-DR under them. In the TAPs row each IR scan is cut into two parts, the second "IR 3F", and each DR scan starts with "TAP 0 DR 0000000007". Under them JTAG-DP says "Read AP 0x0C: OK, 0x24770011", over both DR scans](img/decoders/jtag-day.webp)
+![JTAG and JTAG-DP, both open, under TCK, TMS, TDI and TDO. JTAG's row goes IR, DR, IR, DR, and the states row names Shift-IR and Shift-DR under them. In the TAPs row each IR scan is cut into two parts, the second "IR 3F", and each DR scan is "TAP 0 DR 0000000007". Under them JTAG-DP says "Read AP 0x0C: OK, 0x24770011", over both DR scans](img/decoders/jtag-day.webp)
 
 That's two devices on one chain, a debug port and one that's kept out of the way with an instruction
 of all ones. The debug port's answer comes in the scan after the one that asked for it, so the box in
@@ -192,7 +192,7 @@ One decoder reads one line. For both directions you add two, each with its own t
 
 Here TX is partway through a line of text, and RX answers "ok?", then "go on":
 
-![Two UART tracks under TX and RX, each with its rows rate, bytes, errors and bits, and "115,200 baud, given" in both rate rows. TX's bytes spell "and a tab", from 0x61 'a' to 0x62 'b'. RX's are 0x6F 'o', 0x6B 'k' and 0x3F '?', then an idle, then "go on". Under the "?", whose stop bit is low, the errors row says Framing](img/decoders/uart-day.webp)
+![Two UARTs, on TX and RX, both open. Each one's row has its bytes, and under it are the wire, the rate, "115,200 baud, given", the errors and the bits. TX's bytes spell "and a tab", from 0x61 'a' to 0x62 'b'. RX's are 0x6F 'o' and 0x6B 'k', then one whose stop bit is low, which says "Framing" in red. The line idles after it, and then says "go on"](img/decoders/uart-day.webp)
 
 - **rate** says what the bytes are read at. Its box covers the first 32 bytes, so look for it where
   the line starts talking, and again after a gap.
@@ -245,7 +245,7 @@ click a character to select its byte. A byte you shouldn't trust is underlined.
 
 ### The first bytes are outlined
 
-![A UART track at the start of a capture. The first seven bytes, 0xB1 to 0x81, and the eight after them, "sending" and a space, are outlined in orange, with an error under the seventh. The line then idles, and the bytes after the idle, "boot", have a plain outline](img/decoders/uart-marked-day.webp)
+![A UART's row at the start of a capture. The first seven bytes and the eight after them, "sending" and a space, are outlined in orange, and the seventh is underlined in red for its error. The line then idles, and the bytes after that, "boot", have a plain outline](img/decoders/uart-marked-day.webp)
 
 This capture started while the line was already talking. The decoder takes the first fall it sees
 for a start bit, but that one was in the middle of a byte. So seven bytes came out wrong before it
@@ -262,12 +262,12 @@ before the line starts talking.
 ## I2C
 
 One decoder reads the whole bus. SCL is its clock, so there's no rate to set. Choose I2C, check that
-SCL and SDA are on the right channels, and press Save.
+SCL and SDA are on the right channels, and press Put it on.
 
 Here, on a made-up bus, a controller reads two bytes from a sensor's register, and the sensor keeps
 it waiting for the first:
 
-![The I2C track under SCL and SDA. The transfers row holds "Write 0x48, 1 byte" and, right after it, "Read 0x48, 2 bytes". Under the first, the bytes row has the address and 0x00, and under the second the address, then "0x19, ACK" and "0x80, NACK". SCL stays low through most of the 0x19, and the notes row says "SCL held low" there](img/decoders/i2c-day.webp)
+![I2C open over its wires. Its row holds "Write 0x48, 1 byte" and, right after it, "Read 0x48, 2 bytes". In the bytes row the first has the address and 0x00, and the second the address, then "0x19, ACK" and 0x80. SCL stays low through most of the 0x19, and the notes row says "SCL held low" there](img/decoders/i2c-day.webp)
 
 - **transfers** has a box from each START to its STOP or the next START, so reading a register takes
   two. The controller writes the register's number, here 0x00, then sends another START and reads.
@@ -297,7 +297,7 @@ drawn in the look of whoever should be driving it.
 
 A little later on the same bus, one address gets no answer, and then a device turns down a byte:
 
-![The I2C track over two writes. Under "Write 0x2C, 0 bytes", the notes row says "No answer from 0x2C". Under "Write 0x50, 2 bytes", the last byte is "0xEE, NACK", and the notes row says "Byte refused". In the lane above it, a thin line stands under a pulse on SCL too short to have a width here](img/decoders/i2c-notes-day.webp)
+![I2C over two writes that went wrong, both in red: "No answer from 0x2C", and "Write 0x50, 2 bytes: Byte refused", whose last byte is "0xEE, NACK". The notes row marks where each went wrong. Over the second mark, a thin line stands under a pulse on SCL too short to have a width here](img/decoders/i2c-notes-day.webp)
 
 - **"No answer from 0x2C"** Nobody acknowledged the address. Check it against the datasheet, then
   check that the device has power and is out of reset. If it answers elsewhere in the capture, it
@@ -396,7 +396,7 @@ One decoder reads the whole bus, both directions at once, and flash on 4 or 8 da
 
 Here, on a made-up bus, a controller reads a flash's ID, then text from it:
 
-![The SPI track under SCK, CS and four data lines. The transactions row holds "0x9F, 4 bytes" and the start of "0x03, 22 bytes". Under the first, the MOSI row has 0x9F and three times 0x00, and the MISO row 0x00, 0xEF, 0x40 and 0x18. The mode row says "Mode 0, measured", and each line's bits have a row of their own at the bottom](img/decoders/spi-day.webp)
+![SPI open over its wires, SCK, CS and four data lines. Its row holds "0x9F, 4 bytes" and the start of "0x03, 22 bytes". Under the first, the MOSI row has 0x9F and three times 0x00, and the MISO row 0x00, 0xEF, 0x40 and 0x18. The mode row says "Mode 0, measured", and the bits of MOSI and MISO have a row each at the bottom](img/decoders/spi-day.webp)
 
 - **transactions** has a box for each time the select is on. It gives the first byte sent, which on
   most devices is the command or the register, and how many bytes went by.
@@ -426,7 +426,7 @@ A flash that uses 4 or 8 lines still takes its command on one, and nothing on th
 changes over. The decoder goes by IO2 and the lines after it, because a controller holds them still
 until it uses them. From the byte in which one moves, bytes are read on all the lines:
 
-![The SPI track over a read on four lines. The transaction says "0xEB, 23 bytes". Its MOSI row has 0xEB alone over eight clocks, then bytes a quarter as long, each on 4 lines. In the bits row, those show one hex digit a clock, and the MISO row is empty under them](img/decoders/spi-wide-day.webp)
+![SPI over a read on four lines. Its row says "0xEB, 23 bytes". The MOSI row has 0xEB alone over eight clocks, then bytes a quarter as long, each on 4 lines. In the bits row, those show one hex digit a clock, and the MISO row is empty under them](img/decoders/spi-wide-day.webp)
 
 If that gets it wrong, change Lines used together:
 
@@ -455,7 +455,7 @@ faults. For CAN FD, set CAN FD data rate too, which starts at 2,000,000.
 - **flags** has the error flag a node sends after a fault, and overload flags.
 - **bits** has the frame's bits, with the stuffed ones marked.
 
-![The CAN track under its line. On the left a frame breaks off: it's outlined in orange and says "0x123 data", its faults row says "stuff error", and its flags row "Error flag". After a pause the frame comes again, and says "0x123 [5] 68 65 6C 6C 6F"](img/decoders/can-day.webp)
+![CAN's row over its wire and its other rows. On the left a frame breaks off: it's outlined in orange and says "0x123 data: stuff error" in red. Its faults row says "stuff error", and its flags row "Error flag". After a pause the frame comes again, and says "0x123 [5] 68 65 6C 6C 6F"](img/decoders/can-day.webp)
 
 Here a node found a fault and broke the frame off, so the sender sent it again.
 
