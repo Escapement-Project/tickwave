@@ -84,9 +84,9 @@ pub enum Op {
     },
     /// The file's `[view]` table shows `start` to `end`, each the recording's own where it isn't
     /// given, and `channels` in their order: every channel where none are listed, and those the
-    /// file shows where `channels` isn't given. `expected` and `expected_kinds` are set where they
-    /// are given, and a file given one names 1.4. Its `colour` stays, and a table left with nothing
-    /// goes. A new one stands before the file's first table.
+    /// file shows where `channels` isn't given. `expected`, `expected_kinds` and `hidden_decoders`
+    /// are set where they are given, and a file given one names 1.4. Its `colour` stays, and a table
+    /// left with nothing goes. A new one stands before the file's first table.
     View {
         #[serde(default)]
         channels: Option<Vec<String>>,
@@ -98,6 +98,8 @@ pub enum Op {
         expected: Option<Vec<String>>,
         #[serde(default)]
         expected_kinds: Option<Vec<String>>,
+        #[serde(default)]
+        hidden_decoders: Option<Vec<String>>,
     },
     /// `file` goes last in the file's `include`, or in a new `include` on a line of its own below
     /// `recording_id`. Every other byte stays, and one that's listed already changes nothing.
@@ -469,6 +471,7 @@ fn opens(text: &str, parsed: Document<&str>, layout: &Layout, op: &Op) -> Result
         end,
         expected,
         expected_kinds,
+        hidden_decoders,
     } = op
     else {
         unreachable!("the caller has matched it")
@@ -480,19 +483,22 @@ fn opens(text: &str, parsed: Document<&str>, layout: &Layout, op: &Op) -> Result
         ("end", end.as_ref().map(time)),
         ("expected", some(expected)),
         ("expected_kinds", some(expected_kinds)),
+        ("hidden_decoders", some(hidden_decoders)),
     ]
     .into_iter()
     .filter_map(|(k, v)| Some((k, v?)))
     .collect();
-    let later = given.iter().any(|(key, _)| key.starts_with("expected"));
+    let later = |key: &str| key.starts_with("expected") || key == "hidden_decoders";
+    let later = given.iter().any(|(key, _)| later(key));
     let out = view(text, parsed, layout, &given, |key| match key {
         "channels" => channels.is_some(),
         "expected" => expected.is_some(),
         "expected_kinds" => expected_kinds.is_some(),
+        "hidden_decoders" => hidden_decoders.is_some(),
         key => key != "colour",
     })?;
     if later {
-        at_least(&out, 4, "errors that are expected")
+        at_least(&out, 4, "errors expected and decoders hidden")
     } else {
         Ok(out)
     }

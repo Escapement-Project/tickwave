@@ -559,9 +559,9 @@ impl Capture {
                 laid,
             }) => {
                 self.folding.lays.saved(laid);
-                self.stored = (self.viewer).recording(|r| Stored::of(r, view.as_ref()));
+                self.stored = (self.viewer).recording(|r| Stored::of(r, view.as_deref()));
                 self.decoding.saved = Arc::new(tables);
-                self.decoding.expect_saved = carry::expected_in(view.as_ref());
+                self.decoding.expect_saved = carry::expected_in(view.as_deref());
                 self.before = None;
                 self.annotating.sidecar = Some(sidecar);
                 self.annotating.placed = placed;

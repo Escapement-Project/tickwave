@@ -62,7 +62,7 @@ pub(crate) struct Read {
 }
 
 /// Why `id` can't name an analysis, if it can't.
-fn check_id(id: &str) -> Option<&'static str> {
+pub(super) fn check_id(id: &str) -> Option<&'static str> {
     if id.is_empty() {
         Some("an empty id")
     } else if id.contains(|c: char| c.is_whitespace() || c == '/' || c == '\\') {
