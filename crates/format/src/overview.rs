@@ -1367,11 +1367,6 @@ impl Ladder {
         self.column
     }
 
-    /// The axis tick before which every bucket of the finest level has settled.
-    pub fn settled_to(&self) -> u64 {
-        self.base
-    }
-
     /// An edge (`edge`) or a gap's end at axis tick `tick`, the level after it `after` the one
     /// before.
     fn digital_event(&mut self, tick: i64, edge: bool, after: impl FnOnce(bool) -> bool) {

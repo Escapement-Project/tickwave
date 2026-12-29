@@ -4,9 +4,7 @@
 
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_view::probe::format_duty;
-use escapement_tickwave_view::readouts::{
-    format_at, format_brief, format_interval, format_value, nice_step,
-};
+use escapement_tickwave_view::readouts::{format_brief, format_interval, format_value, nice_step};
 use escapement_tickwave_view::time::{parse_time, to_ticks};
 
 const GS: Ratio = Ratio::new(1_000_000_000, 1).unwrap();
@@ -55,11 +53,6 @@ fn a_value_reads_as_the_decimal_it_prints_as() {
     }
     assert_eq!(format_value(f64::NAN, None, "V", None), None);
     assert_eq!(format_value(1.0, Some(f64::INFINITY), "V", None), None);
-    assert_eq!(
-        format_at(0.30000000000000004, -1, "V").unwrap(),
-        "300\u{a0}mV"
-    );
-    assert_eq!(format_at(-2.5e-7, -7, "A").unwrap(), "\u{2212}300\u{a0}nA");
 }
 
 #[test]

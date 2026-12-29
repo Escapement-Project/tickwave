@@ -2,8 +2,7 @@
 //! `toFixed`, `Math.round`, and `Math.max` and `Math.min`, which give NaN for a NaN operand where
 //! Rust's `f64::max` and `f64::min` give the other one.
 
-use num_bigint::{BigInt, BigUint};
-use num_traits::Zero;
+use num_bigint::BigUint;
 
 /// The shortest decimal digits that read back as `|x|`, and the exponent `n` such that `|x|` is
 /// `0.d1d2... × 10^n`, as `Number::toString` picks them. `x` is finite and not zero.
@@ -135,16 +134,6 @@ pub(crate) fn is_space(c: char) -> bool {
                 | '\u{3000}'
                 | '\u{feff}'
     )
-}
-
-/// `Number(n)` of a BigInt: the nearest f64, a tie going to the even one.
-pub(crate) fn bigint_to_f64(n: &BigInt) -> f64 {
-    if n.is_zero() {
-        return 0.0;
-    }
-    // Parsing the decimal rounds correctly, which a conversion that truncates its low bits
-    // need not.
-    n.to_string().parse().expect("an integer parses as a float")
 }
 
 #[cfg(test)]

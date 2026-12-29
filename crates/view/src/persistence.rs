@@ -466,41 +466,6 @@ fn from_the_anchor(ticks: i64, timebase: Ratio, step: Ratio) -> String {
     )
 }
 
-/// The readout under a persistence view's plot, a line each: cursors `a` and `b` from the anchor,
-/// and B − A where both are placed; and the selection's start and end from the anchor, either
-/// way round, and its duration. Each line names its figures, each with its words. Ticks, at the
-/// source's resolution as `reading_words` takes them.
-pub fn readout_words(
-    a: Option<i64>,
-    b: Option<i64>,
-    selection: Option<(i64, i64)>,
-    timebase: Ratio,
-    step: Ratio,
-) -> Vec<Vec<(&'static str, String)>> {
-    let mut out = Vec::new();
-    if let Some(a) = a {
-        let mut line = vec![("A", from_the_anchor(a, timebase, step))];
-        if let Some(b) = b {
-            line.push(("B", from_the_anchor(b, timebase, step)));
-            let apart = format_interval(b.saturating_sub(a), timebase, step);
-            line.push(("B \u{2212} A", apart));
-        }
-        out.push(line);
-    }
-    if let Some((x, y)) = selection {
-        let (start, end) = (x.min(y), x.max(y));
-        out.push(vec![
-            ("start", from_the_anchor(start, timebase, step)),
-            ("end", from_the_anchor(end, timebase, step)),
-            (
-                "duration",
-                format_interval(end.saturating_sub(start), timebase, step),
-            ),
-        ]);
-    }
-    out
-}
-
 /// The most pixels a fold counts, over all its traces' rows: 64 MiB of counts.
 pub const PIXELS_AT_MOST: u64 = 1 << 24;
 
