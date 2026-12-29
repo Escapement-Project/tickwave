@@ -10,11 +10,11 @@ publish.workspace = true
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
 escapement-tickwave-format = { version = "0.3.0", path = "../format", default-features = false, features = ["toml"] }
 escapement-tickwave-view = { version = "0.3.0", path = "../view", default-features = false }
-getrandom = "0.4.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 
 [target.'cfg(unix)'.dependencies]
+getrandom = "0.4.3"
 nix = { version = "0.32.0", default-features = false, features = ["fs", "signal", "socket", "user"] }
 
 [target.'cfg(windows)'.dependencies]
