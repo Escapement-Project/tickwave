@@ -106,9 +106,13 @@ impl Press {
             Key::ArrowDown => "↓",
             Key::PageUp => "Page Up",
             Key::PageDown => "Page Down",
+            Key::Comma => ",",
             key => key.symbol_or_name(),
         };
-        let held = |by, key| ctx.format_shortcut(&KeyboardShortcut::new(by, key));
+        let held = |by, key: Key| {
+            let text = ctx.format_shortcut(&KeyboardShortcut::new(by, key));
+            text.replace(key.name(), name(key))
+        };
         match self {
             Press::Key(key) => name(key).into(),
             Press::Shift(key) => format!("Shift+{}", name(key)),

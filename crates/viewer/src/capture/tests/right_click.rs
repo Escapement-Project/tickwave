@@ -355,8 +355,8 @@ fn the_nearest_of_note_stretch_and_row_has_the_menu() {
             "The <ack> & what follows",
             "Edit…",
             "Copy its id",
-            "Move up in the file Alt+Up",
-            "Move down in the file Alt+Down",
+            "Move up in the file Alt+↑",
+            "Move down in the file Alt+↓",
             "Copy for a page"
         ]
     );
@@ -389,8 +389,8 @@ fn a_notes_menu_opens_from_the_list_by_a_click_or_a_key() {
         "The <ack> & what follows",
         "Edit…",
         "Copy its id",
-        "Move up in the file Alt+Up",
-        "Move down in the file Alt+Down",
+        "Move up in the file Alt+↑",
+        "Move down in the file Alt+↓",
         "Copy for a page",
     ];
     assert_eq!(words(&menu), entries);
