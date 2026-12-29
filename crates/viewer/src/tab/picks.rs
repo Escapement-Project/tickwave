@@ -15,9 +15,10 @@ use crate::files::{self, Added, SIDECAR_ALONE, Taken};
 use crate::folders::{filename, folder_name, own_files};
 use crate::jobs::{landed, start};
 use crate::navigation::OpenAt;
+use crate::opening::Opens;
 use crate::pick_list::Set;
 use crate::shared::Shared;
-use crate::source::{self, Hand, Item};
+use crate::source::{self, Hand, Item, items};
 use crate::unzipping::Unzipping;
 use crate::{merge, picker};
 
@@ -157,10 +158,10 @@ impl Tab {
         let mut path = || paths.pop().unwrap_or_default();
         match wants {
             Wants::Files { add: true } => self.add(shared, ctx, paths, None),
-            Wants::Files { add: false } => self.take(shared, ctx, paths, None),
+            Wants::Files { add: false } => self.ask_for(shared, items(paths), None),
             Wants::Folder { add } => match (self.read_folder(&path()), add) {
                 (Some((paths, name)), true) => self.add(shared, ctx, paths, name),
-                (Some((paths, name)), false) => self.take(shared, ctx, paths, name),
+                (Some((paths, name)), false) => self.ask_for(shared, items(paths), name),
                 (None, _) => {}
             },
             Wants::Annotations(capture) => self.open_source(
@@ -184,7 +185,7 @@ impl Tab {
                 }
             }
             Wants::Module => {
-                if let Some(problem) = shared.load_module(ctx, path()) {
+                if let Some(problem) = shared.load_module(ctx, self.id, path()) {
                     self.error = Some(problem);
                 }
             }
@@ -202,12 +203,7 @@ impl Tab {
         paths: Vec<PathBuf>,
         folder: Option<String>,
     ) {
-        self.take_items(
-            shared,
-            ctx,
-            paths.into_iter().map(Item::path).collect(),
-            folder,
-        );
+        self.take_items(shared, ctx, items(paths), folder);
     }
 
     /// `take` over a set's files, files from a zip among them, `folder` the name of the folder or
@@ -240,7 +236,12 @@ impl Tab {
             Taken::Annotate { hand } => {
                 if let Some(shown) = shown {
                     let hand = source::hand(&items[hand], &[], &shown.path());
-                    self.open_source(shared, ctx, shown, hand, OpenAt::default());
+                    let what = Opens {
+                        over: hand.is_some(),
+                        unasked: true,
+                        ..Opens::of(&shown)
+                    };
+                    self.open_as(shared, ctx, what, (shown, hand), OpenAt::default());
                 }
             }
             Taken::Convert => match files::capture(&names, folder.as_deref()) {
@@ -278,7 +279,7 @@ impl Tab {
             Ok(Ok(items)) if unzipping.adding => {
                 self.add_items(shared, ctx, items, unzipping.folder)
             }
-            Ok(Ok(items)) => self.take_items(shared, ctx, items, unzipping.folder),
+            Ok(Ok(items)) => self.ask_for(shared, items, unzipping.folder),
             Ok(Err(words)) => self.error = Some(words),
             Err(Stopped) => {
                 let names = unzipping.names;
@@ -298,12 +299,7 @@ impl Tab {
         paths: Vec<PathBuf>,
         folder: Option<String>,
     ) {
-        self.add_items(
-            shared,
-            ctx,
-            paths.into_iter().map(Item::path).collect(),
-            folder,
-        );
+        self.add_items(shared, ctx, items(paths), folder);
     }
 
     /// `add` over a set's files, files from a zip among them, `folder` the name of the folder or

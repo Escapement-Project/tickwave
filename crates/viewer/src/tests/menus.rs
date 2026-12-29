@@ -120,7 +120,7 @@ fn entries(app: &mut App, ctx: &Context, menu: &str) -> Vec<Node> {
     after(app, ctx, WIDE, crate::testing::click(at));
     open.retain(|n| {
         [Role::Button, Role::CheckBox, Role::RadioButton].contains(&n.role)
-            && n.rect.top() > 40.0
+            && n.rect.top() > 80.0
             && !shut.iter().any(|s| s.label == n.label && s.rect == n.rect)
     });
     open.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
@@ -151,8 +151,10 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Save A to B as a recording…",
         "Save a picture…",
         "Export as VCD or sigrok…",
+        "New tab Ctrl+T",
         "New window Ctrl+N",
-        "Close the window Ctrl+W",
+        "Close the tab Ctrl+W",
+        "Close the window Ctrl+Q",
     ];
     let view = [
         "Fit the whole capture Home",
@@ -317,7 +319,7 @@ fn a_menu_taller_than_the_window_scrolls() {
     keys(vec![alt(Key::F)]);
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, LEAST);
     for (k, last) in [
-        (Key::ArrowUp, "Close the window Ctrl+W"),
+        (Key::ArrowUp, "Close the window Ctrl+Q"),
         (Key::ArrowDown, "Open… Ctrl+O"),
     ] {
         keys(vec![vec![key(k, Modifiers::NONE)]]);
@@ -362,7 +364,7 @@ fn nothing_moves_as_save_comes_and_goes() {
             assert_eq!(had - nodes.len(), usize::from(saves), "Discard, {size}");
             let mut said: Vec<_> = (nodes.into_iter())
                 .filter(|n| n.role != Role::TextRun)
-                .map(|n| (n.label + &n.value, n.rect))
+                .map(|n| (n.label.replace(", not saved", "") + &n.value, n.rect))
                 .filter(|(words, _)| !words.is_empty())
                 .collect();
             said.sort_by(|a, b| (&a.0, a.1.top()).partial_cmp(&(&b.0, b.1.top())).unwrap());
@@ -528,8 +530,8 @@ fn a_new_window_opens_once_a_press() {
     assert_eq!(WINDOWS.get(), was + 2);
 }
 
-/// Ctrl+W, whatever is typed in, and Close the window ask the window to close, which asks first
-/// where that loses something.
+/// Ctrl+Q, whatever is typed in, asks the window to close, which asks first where that loses
+/// something. Ctrl+W drops no word of what is typed, and leaves the tab that the form is over.
 #[test]
 fn closing_goes_the_windows_own_way() {
     let ctx = desktop_context();
@@ -538,6 +540,8 @@ fn closing_goes_the_windows_own_way() {
     let typed = vec![Event::Text("some words".into())];
     frame(&mut app, &ctx, typed, false, None).drop_without_applying_deltas();
     let out = frame(&mut app, &ctx, vec![key(Key::W, CTRL)], false, None);
+    assert!(!commands(out).contains(&egui::ViewportCommand::Close));
+    let out = frame(&mut app, &ctx, vec![key(Key::Q, CTRL)], false, None);
     assert!(commands(out).contains(&egui::ViewportCommand::Close));
     assert_eq!(app.shared.address.as_ref().unwrap().recording, "some words");
 }
@@ -622,7 +626,12 @@ fn about_shows_the_version_and_the_licences() {
     find(&nodes, "Every key");
     assert!(!labels(&nodes).contains(&"The licence"));
     from_menu(&mut app, &ctx, "Help", "About tickwave");
-    from_menu(&mut app, &ctx, "Help", "About tickwave");
+    press(&mut app, &ctx, "Help");
+    // The window goes by the entry's name.
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    let entry = |n: &&Node| n.role == Role::Button && n.label == "About tickwave";
+    let entry = nodes.iter().find(entry).unwrap().rect.center();
+    after(&mut app, &ctx, WIDE, crate::testing::click(entry));
     let nodes = after(&mut app, &ctx, WIDE, vec![]);
     assert!(!labels(&nodes).contains(&"The licence"));
 }

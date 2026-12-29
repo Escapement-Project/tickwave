@@ -339,8 +339,7 @@ fn save_says_what_the_list_cant_save() {
 }
 
 /// Leaving a capture that isn't saved as it stands asks first, in words that say what goes:
-/// on the window's close and on another file dropped, for the list's settings and for notes on
-/// it. Once saved it asks nothing, and notes on the saved recording ask in the annotations' words.
+/// on the window's close and on the tab's, for the list's settings and for notes on it. Once saved it asks nothing, and notes on the saved recording ask in the annotations' words.
 #[test]
 fn leaving_a_changed_capture_asks_first() {
     let dir = tempfile::tempdir().unwrap();
@@ -365,13 +364,22 @@ fn leaving_a_changed_capture_asks_first() {
         "{said:?}"
     );
     press(&mut app, &ctx, "Keep editing");
-    let other = crate::testing::fixtures().join("energy.tickwave");
-    frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
+    app.tabs_do(&ctx, Do::Shut(0));
+    let said = quiet(&mut app, &ctx);
+    let words = "swd50-cut isn't saved: its channels' settings, moves, trims, notes and decoders go \
+                 with it. Close it and lose them?";
+    assert!(said.iter().any(|(l, _)| l == words), "{said:?}");
+    press(&mut app, &ctx, "Keep editing");
+    // As a recording chosen from a set's list, which opens in its place, asks.
+    let items = [Item::path(crate::testing::fixture("energy.tickwave"))];
+    app.tab.set = Some(Set::of(&[(0, None)], &[], &items));
+    press(&mut app, &ctx, "energy.tickwave");
     let said = quiet(&mut app, &ctx);
     assert!(
         said.iter().any(|(l, _)| l == LOSE_CAPTURE_ON_OPEN),
         "{said:?}"
     );
+    app.tab.set = None;
     press(&mut app, &ctx, "Keep editing");
     assert!(
         app.tab
@@ -428,13 +436,6 @@ fn leaving_a_capture_with_a_decoder_names_decoders() {
         "{words:?}"
     );
     press(&mut app, &ctx, "Keep editing");
-    let other = crate::testing::fixtures().join("energy.tickwave");
-    frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
-    let words = asked(&mut app);
-    assert!(
-        words.as_ref().is_some_and(|w| w.contains("decoders")),
-        "{words:?}"
-    );
 }
 
 /// Every row of testdata/import/converted.json through the list and Save: the list set as the

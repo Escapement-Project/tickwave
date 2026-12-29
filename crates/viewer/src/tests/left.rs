@@ -330,9 +330,10 @@ fn a_decoder_added_is_kept_without_asking() {
     unsaved(&mut app, &ctx);
     let changed = Some("Changes not saved: Save puts them in the recording");
     assert_eq!(capture(&mut app).save_state().as_deref(), changed);
-    // One added as another opens is kept too.
+    // One added as another opens in its place, as one of a set's list does, is kept too.
     let other = fixture("energy.tickwave");
-    frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
+    let at = OpenAt::default();
+    (app.tab).open(&mut app.shared, &ctx, other.clone(), None, at);
     assert!(app.tab.opening.is_some() && app.tab.leaving.is_none());
     add_decoder(&mut app, &ctx, "Clock");
     landed(&mut app, &ctx);
@@ -514,10 +515,11 @@ fn a_note_is_asked_about_and_the_decoder_beside_it_kept() {
     assert_eq!(capture(&mut app).decoders().0, names(&["swd"]));
     unsaved(&mut app, &ctx);
     assert_eq!(capture(&mut app).document().unwrap().notes(), 0);
-    // One added while another opens is asked about when that has opened, though the decoder wasn't
+    // One added while another opens in its place is asked about when that has opened, though the decoder wasn't
     // as it began.
     let other = fixture("energy.tickwave");
-    frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
+    let at = OpenAt::default();
+    (app.tab).open(&mut app.shared, &ctx, other.clone(), None, at);
     assert!(app.tab.opening.is_some() && app.tab.leaving.is_none());
     add_a_note(&mut app, &ctx);
     until(&mut app, &ctx, "the note", |app| {

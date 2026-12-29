@@ -1,8 +1,6 @@
 //! A note that is being written isn't lost with the window or the recording: each way they go asks
 //! first, and goes on once the reader drops the note.
 
-use std::path::Path;
-
 use super::carrying::{capture, edit, note, saved, shaped};
 use super::converting::data;
 use super::following::Window;
@@ -34,10 +32,6 @@ fn asks(app: &mut App, ctx: &Context, words: &str) -> bool {
 
 fn close(app: &mut App, ctx: &Context) -> Vec<egui::ViewportCommand> {
     commands(frame(app, ctx, vec![], true, None))
-}
-
-fn dropped(app: &mut App, ctx: &Context, path: &Path) {
-    frame(app, ctx, vec![], false, Some(path)).drop_without_applying_deltas();
 }
 
 /// Presses `label`, and whether the window was told to close.
@@ -76,43 +70,38 @@ fn closing_the_window_asks_about_the_note_and_then_the_unsaved_ones() {
     }
 }
 
-/// Another recording dropped opens nothing until the note is dropped. One that was opening as the
-/// note was begun waits for the answer, and is put away where the reader goes on writing.
+/// The tab stays until the note is dropped. One that was opening in its place as the note was begun
+/// waits for the answer, and is put away where the reader goes on writing.
 #[test]
-fn another_recording_waits_for_the_note() {
+fn the_tab_and_what_opens_in_it_wait_for_the_note() {
     let other = crate::testing::fixtures().join("energy.tickwave");
     let (_dir, ctx, mut app) = shown(false);
     let first = app.tab.capture.as_ref().unwrap().path();
     let shows = |app: &App| app.tab.capture.as_ref().unwrap().path();
-    let land = |app: &mut App| {
-        run_until(app, &ctx, SIZE, "it opened", |app| {
-            app.tab.opening.is_none()
-        });
-    };
     write_a_note(&mut app, &ctx);
-    dropped(&mut app, &ctx, &other);
-    assert!(app.tab.opening.is_none());
+    app.tabs_do(&ctx, Do::Shut(0));
     assert!(asks(&mut app, &ctx, DROP));
     press(&mut app, &ctx, "Keep writing");
-    assert!(app.tab.opening.is_none() && app.tab.leaving.is_none());
+    assert!(app.tab.leaving.is_none());
     assert_eq!(written(&mut app, &ctx).as_deref(), Some("Mine"));
 
     press(&mut app, &ctx, "Cancel");
-    dropped(&mut app, &ctx, &other);
-    assert!(app.tab.opening.is_some());
+    let at = OpenAt::default();
+    (app.tab).open(&mut app.shared, &ctx, other, None, at);
     write_a_note(&mut app, &ctx);
-    land(&mut app);
+    run_until(&mut app, &ctx, SIZE, "it opened", |app| {
+        app.tab.opening.is_none()
+    });
     assert!(asks(&mut app, &ctx, DROP));
     press(&mut app, &ctx, "Keep writing");
     assert_eq!(written(&mut app, &ctx).as_deref(), Some("Mine"));
     assert_eq!(shows(&app), first);
 
-    dropped(&mut app, &ctx, &other);
+    app.tabs_do(&ctx, Do::Shut(0));
     assert!(asks(&mut app, &ctx, DROP));
     press(&mut app, &ctx, "Drop it");
     quiet(&mut app, &ctx);
-    land(&mut app);
-    assert_eq!(shows(&app), other);
+    assert!(app.tab.empty());
 }
 
 /// The recording Save wrote goes, as the capture it came from comes back, once the note begun on it

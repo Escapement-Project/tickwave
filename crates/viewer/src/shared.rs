@@ -10,13 +10,17 @@ use escapement_tickwave_desktop::{self as desktop, Pending, Stopped};
 use escapement_tickwave_egui::Palette;
 
 use crate::address::AddressForm;
+use crate::browser::Served;
 use crate::folders::filename;
+use crate::handed::Given;
 use crate::http;
 use crate::jobs::{landed, start};
-use crate::left::Memory;
+use crate::left::{Left, Memory};
 use crate::recent::Recent;
 use crate::settings::{Settings, settings_path, settings_problem};
 use crate::side;
+use crate::source::Item;
+use crate::tabs::TabId;
 
 /// A module's decoders, or why it gives none.
 type Loaded = Result<Vec<Entry>, String>;
@@ -31,17 +35,38 @@ pub struct Shared {
     /// The decoders any recording's tables may name: those built in, and those of the modules
     /// loaded since the window opened.
     pub registry: Arc<Registry>,
-    /// A module loading, by its file's name.
-    loading: Option<(String, Pending<Loaded>)>,
+    /// A module loading: for the tab that asked, by its file's name.
+    loading: Option<(TabId, String, Pending<Loaded>)>,
     /// Where a zip's deflated files are unzipped to: the user's cache folder's `tickwave`.
     pub spools: PathBuf,
     /// Open an address…'s form, while it shows.
     pub address: Option<AddressForm>,
+    /// What the window asks before it closes over several tabs that would lose something.
+    pub over_all: Option<String>,
     /// The reader chose to close without saving: the next close goes through.
     pub closing: bool,
+    /// What tabs were asked to open, which `App::open_asked` gives a tab.
+    pub asked: Vec<Asked>,
+    /// The files the window has open in the browser, which stop being served as it closes.
+    pub served: Vec<Served>,
     pub recent: Recent,
     /// Where the reader left off in the recordings opened last.
     pub left: Memory,
+    /// What the file it's in has of a recording since a write that another's tab waited for.
+    pub written: Vec<(String, Left)>,
+}
+
+/// What a tab was asked to open.
+pub struct Asked {
+    pub by: TabId,
+    pub what: What,
+}
+
+pub enum What {
+    /// A file, a folder or an address, as the command line gives one.
+    Given(Given),
+    /// Files, and the name of the folder or the zip they came from.
+    Items(Vec<Item>, Option<String>),
 }
 
 impl Shared {
@@ -55,9 +80,13 @@ impl Shared {
             loading: None,
             spools,
             address: None,
+            over_all: None,
             closing: false,
+            asked: Vec::new(),
+            served: Vec::new(),
             recent,
             left,
+            written: Vec::new(),
         }
     }
 
@@ -87,7 +116,7 @@ impl Shared {
     }
 
     /// Loads the module at `path` on a worker, for `poll_module`; or says why it can't.
-    pub fn load_module(&mut self, ctx: &Context, path: PathBuf) -> Option<String> {
+    pub fn load_module(&mut self, ctx: &Context, by: TabId, path: PathBuf) -> Option<String> {
         let name = filename(&path);
         let started = Pending::spawn(ctx, "tickwave module", move || {
             let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
@@ -97,13 +126,13 @@ impl Shared {
             escapement_tickwave_external::load(&bytes, Arc::new(hear)).map_err(|e| e.to_string())
         });
         let started = started.map_err(|why| format!("Could not load {name}: {why}"));
-        start(&mut self.loading, started.map(|result| (name, result)))
+        start(&mut self.loading, started.map(|result| (by, name, result)))
     }
 
     /// The decoders of a module that has loaded join the others, for each capture open and each
-    /// opened after it: the module's name, and theirs, or why it gave none.
-    pub fn poll_module(&mut self) -> Option<(String, Result<Vec<String>, String>)> {
-        let ((name, _), loaded) = landed(&mut self.loading, |(_, loading)| loading)?;
+    /// opened after it: the tab that asked, the module's name, and theirs, or why it gave none.
+    pub fn poll_module(&mut self) -> Option<(TabId, String, Result<Vec<String>, String>)> {
+        let ((by, name, _), loaded) = landed(&mut self.loading, |(_, _, loading)| loading)?;
         let loaded = loaded.unwrap_or_else(|Stopped| Err("its loader stopped".into()));
         let gave = loaded.map(|decoders| {
             let names = (decoders.iter())
@@ -112,6 +141,23 @@ impl Shared {
             escapement_tickwave_external::put(Arc::make_mut(&mut self.registry), decoders);
             names
         });
-        Some((name, gave))
+        Some((by, name, gave))
     }
+
+    /// Lets go of what stopped being served; why, where the command failed.
+    pub fn poll_served(&mut self) -> Option<String> {
+        let mut problem = None;
+        self.served.retain_mut(|served| {
+            let ended = served.ended();
+            if let Some(Some(why)) = &ended {
+                problem = Some(unserved(why));
+            }
+            ended.is_none()
+        });
+        problem
+    }
+}
+
+pub fn unserved(why: &dyn std::fmt::Display) -> String {
+    format!("Could not open the recording in the browser: {why}")
 }

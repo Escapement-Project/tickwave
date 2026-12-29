@@ -685,6 +685,24 @@ impl Capture {
         self.source.path()
     }
 
+    /// What it was opened as: a file's name, a capture's before it's converted, or a merge's.
+    pub fn name(&self) -> String {
+        let shaping = self.stage.shaping();
+        match shaping.map(|shaping| (shaping.first(), &shaping.recording)) {
+            Some((Some(first), _)) => first.name.clone(),
+            Some((None, recording)) => recording.clone(),
+            None => self.source.name(),
+        }
+    }
+
+    /// Where it's read from, as a whole path or an address.
+    pub fn at(&self) -> Option<String> {
+        match &self.source {
+            Source::Url(http) => Some(http.url().into()),
+            source => Some(source.read_from()?.display().to_string()),
+        }
+    }
+
     /// The recording's extent, for the tests that move the window over it.
     #[cfg(test)]
     pub fn extent(&self) -> Option<Range<i64>> {

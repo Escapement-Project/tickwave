@@ -4,6 +4,7 @@ mod address;
 mod annotation_bundle;
 mod annotation_edit;
 mod asked;
+mod behind;
 mod browser;
 mod capture;
 mod capture_list;
@@ -53,16 +54,19 @@ mod sidecar;
 mod source;
 mod spool;
 mod tab;
+mod tabs;
 #[cfg(test)]
 mod testing;
 mod toolbar;
 mod unzipping;
+mod window;
 
 use std::path::PathBuf;
 use std::time::SystemTime;
 
 use address::{AddressForm, Answer};
 use asked::Asking;
+use behind::Behind;
 use clap::Parser;
 use command::{Command, Next};
 use eframe::egui::{self, Context, Ui};
@@ -72,7 +76,6 @@ use escapement_tickwave_viewing::open::hand_over;
 use folders::dropped_set;
 use handed::Handed;
 use help::{Help, Page};
-use leaving::Leave;
 use left::{LEFT_OFF, Memory};
 use menus::Menus;
 use navigation::{OpenAt, parse_window};
@@ -113,7 +116,7 @@ struct Args {
     #[arg(long, requires = "capture", value_name = "ID")]
     persistence: Option<String>,
     /// Open a window of its own. Without it, the window that has the recording open comes to the
-    /// front, else an empty window takes what's given.
+    /// front, else what's given gets a tab in a window that's there.
     #[arg(long)]
     new_window: bool,
 }
@@ -135,8 +138,9 @@ impl Args {
 }
 
 struct App {
-    /// The recording the window shows.
-    tab: Tab,
+    /// The tab in front, which the window shows, and the others.
+    tab: Box<Tab>,
+    behind: Behind,
     shared: Shared,
     face: KeptFace,
     menus: Menus,
@@ -145,6 +149,8 @@ struct App {
     asking: Asking,
     /// The programs that have a recording for this window to open.
     handed: Handed,
+    /// What the window goes by.
+    title: String,
     #[cfg(feature = "figures")]
     figures: Option<figures::Figures>,
 }
@@ -172,19 +178,19 @@ impl App {
         let recent = Recent::load(path.clone());
         let left = Memory::new(path.as_ref().map(|p| p.with_file_name(LEFT_OFF)));
         let mut app = Self {
-            tab: Tab {
-                error,
-                ..Tab::default()
-            },
+            tab: Box::default(),
+            behind: Behind::default(),
             shared: Shared::new(settings, recent, left, spool::folder()),
             face: KeptFace::load(path),
             menus: Menus::default(),
             help: Help::default(),
             asking: Asking::default(),
             handed: Handed::default(),
+            title: TITLE.into(),
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
         };
+        app.tab.error = error;
         // Without it the viewer is whole but for `tickwave viewing`, which then finds none.
         let _ = app.asking.start(ctx, Places::of_user());
         // And without it, a recording opened from outside gets a window of its own.
@@ -218,11 +224,22 @@ impl App {
                     capture.ask_discard();
                 }
             }
-            Command::Stop => tab.opening = None,
+            Command::Stop => {
+                tab.opening = None;
+                self.stopped();
+            }
             Command::ClosePicks => tab.set = None,
             Command::Remove(place) => tab.remove(shared, ctx, place),
             Command::Derive(adding) => tab.add_channel(shared, ctx, adding),
-            Command::Forget => tab.forget(shared),
+            Command::Forget => {
+                tab.forget(shared);
+                for tab in self.behind.row_mut(tab) {
+                    if let Some(capture) = &mut tab.capture {
+                        capture.forget();
+                    }
+                }
+            }
+            Command::Tab(what) => self.tabs_do(ctx, what),
             Command::NewWindow => {
                 if let Err(why) = new_window() {
                     tab.error = Some(format!("Could not open a new window: {why}"));
@@ -260,9 +277,10 @@ impl App {
             (keys::ADDRESS, Command::Address),
             (keys::SAVE, Command::Save(None)),
             (keys::NEW, Command::NewWindow),
-            (keys::CLOSE, Command::Close),
             (keys::EVERY, Command::Help(Page::Keys)),
         ];
+        let tabs = tabs::keyed(ctx, self.behind.place(), self.behind.count());
+        asked.extend(tabs.into_iter().map(Command::Tab));
         asked.extend(
             (keyed.into_iter())
                 .filter(|&(key, _)| keys::APP.take_once(ctx, keys::ANYWHERE, key))
@@ -274,7 +292,9 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
-        self.tab.stop(&mut self.shared);
+        for tab in self.behind.row_mut(&mut self.tab) {
+            tab.stop(&mut self.shared);
+        }
     }
 }
 
@@ -290,10 +310,24 @@ impl eframe::App for App {
         self.asking.answer(self.tab.capture.as_ref());
         self.take_handed(ctx, frame);
         self.face.wear(ctx);
-        if let Some((name, gave)) = self.shared.poll_module() {
-            self.tab.module_loaded(&self.shared.registry, &name, gave);
+        let loaded = self.shared.poll_module();
+        if let Some(problem) = self.shared.poll_served() {
+            self.tab.error = Some(problem);
         }
-        self.tab.go_on(&mut self.shared, ctx);
+        for tab in self.behind.row_mut(&mut self.tab) {
+            if let Some((by, name, gave)) = &loaded
+                && let Some(capture) = &mut tab.capture
+            {
+                capture.take_registry(&self.shared.registry);
+                if tab.id == *by {
+                    capture.module_loaded(name, gave.clone());
+                }
+            }
+            tab.go_on(&mut self.shared, ctx);
+        }
+        self.open_asked(ctx);
+        self.keep_up(ctx);
+        self.name_window(ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
@@ -306,11 +340,19 @@ impl eframe::App for App {
         let mut pressed = self.dropped_or_keyed(&ctx);
         // The window's close asks first where it would lose the annotations' changes.
         let closing = ctx.input(|i| i.viewport().close_requested()) && !self.shared.closing;
-        if closing && self.tab.asks_to_close(&mut self.shared) {
+        if closing && self.asks_to_close() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.tab.leaving = Some(Leave::Close);
         }
         let theme = usize::from(ctx.theme() == egui::Theme::Dark);
+        let off = self.tab.asked(&self.shared);
+        let tabs = self.behind.shown(&self.tab);
+        let does = tabs::row(ui, &tabs, self.behind.place(), off);
+        pressed.extend(does.into_iter().map(Command::Tab));
+        // Each tab's controls are its own: what one had the focus on, or scrolled, isn't another's.
+        let under = egui::UiBuilder::new()
+            .id_salt(self.tab.id)
+            .max_rect(ui.available_rect_before_wrap());
+        let ui = &mut ui.new_child(under);
         self.toolbar(ui, &mut pressed);
         let (tab, shared) = (&mut self.tab, &mut self.shared);
         if let Some(capture) = &mut tab.capture {
@@ -333,9 +375,12 @@ impl eframe::App for App {
         }
         tab.ask_to_leave(shared, &ctx, frame, theme);
         tab.export_form(shared, &ctx, frame, theme);
+        tab.hand_on(shared, &ctx, frame);
+        self.ask_over_all(&ctx, theme);
+        self.let_go();
+        self.open_asked(&ctx);
         self.help.show(&ctx);
         desktop::focus_ring(&ctx);
-        tab.hand_on(shared, &ctx, frame);
         #[cfg(feature = "figures")]
         if let Some(figures) = &mut self.figures {
             let drawn = self

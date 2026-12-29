@@ -31,6 +31,8 @@ pub struct Opens {
     pub address: bool,
     /// The capture shown, with another sidecar.
     pub over: bool,
+    /// The reader wasn't asked about what it takes the place of, and is once it has opened.
+    pub unasked: bool,
     /// A capture converting as it opens: how far it has got, stopped when the open is put away.
     pub converting: Option<Converting>,
     /// The shown capture converted again to add a channel, with the notes and decoders on it as

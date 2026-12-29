@@ -11,10 +11,11 @@ use crate::annotation_edit::{Elsewhere, NOTHING_TO_SAVE};
 use crate::capture::{Capture, Offer, Saved, Saves, Stage};
 use crate::dialog::{Contents, Picked, Wants};
 use crate::folders::filename;
+use crate::handed::Given;
 use crate::jobs::{landed, start};
 use crate::navigation::OpenAt;
 use crate::repairing::Repairing;
-use crate::shared::Shared;
+use crate::shared::{Shared, unserved};
 #[cfg(test)]
 use crate::testing;
 use crate::{export_form, picker, recent};
@@ -161,7 +162,7 @@ impl Tab {
 
     /// Shows the recording Save wrote, once it has, with the capture or merge it came from kept for
     /// Shape again.
-    pub fn poll_save(&mut self, shared: &mut Shared, ctx: &Context) {
+    pub fn poll_save(&mut self, shared: &mut Shared) {
         let done = self.capture.as_mut().and_then(Capture::poll_save);
         let Some((mut saved, written)) = done else {
             return;
@@ -178,12 +179,12 @@ impl Tab {
         if let Some(place) = saved.source.file().and_then(recent::file) {
             self.kept(shared, |recent| recent.add(&place));
         }
-        self.show(ctx, saved);
+        self.capture = Some(saved);
     }
 
     /// Shape again: the recording Save wrote put away for the capture or merge it came from, with
     /// its list and its view's shape as they were.
-    pub fn shape_again(&mut self, shared: &mut Shared, ctx: &Context) {
+    pub fn shape_again(&mut self, shared: &mut Shared) {
         let Some(saved) = self.capture.as_mut().and_then(|c| c.stage.take_saved()) else {
             return;
         };
@@ -192,7 +193,7 @@ impl Tab {
         if let Some(shown) = &self.capture {
             again.carry_view(shown);
         }
-        self.show(ctx, again);
+        self.capture = Some(again);
     }
 
     pub fn export(&mut self, ctx: &Context, path: PathBuf, contents: Contents) {
@@ -224,7 +225,7 @@ impl Tab {
     }
 
     /// Opens the repaired copy once it is written; where the repair failed, says why.
-    pub fn poll_repair(&mut self, shared: &mut Shared, ctx: &Context) {
+    pub fn poll_repair(&mut self, shared: &mut Shared) {
         let Some((repairing, done)) = landed(&mut self.repairing, |r| &r.result) else {
             return;
         };
@@ -241,7 +242,10 @@ impl Tab {
                             self.kept(shared, |recent| recent.add(&place));
                         }
                     }
-                    None => self.open(shared, ctx, repairing.to, None, OpenAt::default()),
+                    None => {
+                        let given = Given::new(repairing.to, None, OpenAt::default());
+                        self.ask_to_open(shared, given);
+                    }
                 }
             }
             Ok(Err(words)) => self.error = Some(words),
@@ -250,17 +254,6 @@ impl Tab {
                 self.error = Some(format!("The repair of {name} stopped without an answer."));
             }
         }
-    }
-
-    /// Lets go of what stopped being served, and says why where the command failed.
-    pub fn poll_served(&mut self) {
-        self.served.retain_mut(|served| {
-            let ended = served.ended();
-            if let Some(Some(why)) = &ended {
-                self.error = Some(unserved(why));
-            }
-            ended.is_none()
-        });
     }
 
     pub fn poll_export(&mut self) {
@@ -288,7 +281,7 @@ impl Tab {
         }
         if let Some(serve) = self.capture.as_mut().and_then(Capture::take_serve) {
             match serve.start(ctx) {
-                Ok(served) => self.served.push(served),
+                Ok(served) => shared.served.push(served),
                 Err(why) => self.error = Some(unserved(&why)),
             }
         }
@@ -299,10 +292,6 @@ impl Tab {
             self.pick_module(ctx, frame);
         }
     }
-}
-
-fn unserved(why: &dyn std::fmt::Display) -> String {
-    format!("Could not open the recording in the browser: {why}")
 }
 
 /// What `capture` has to save beside itself, and the name it offers: the decoder panel's rows or

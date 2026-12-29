@@ -109,7 +109,7 @@ fn a_recording_from_an_address_opens_on_the_open_page() {
     let mut app = reading(&ctx, recording.clone(), Some(beside));
     let both = format!("&annotations={base}{SIDECAR}&annotation=wire%2Ftransfer%2F377095057");
     assert_eq!(choose(&mut app, &ctx, "SWDIO"), link(&both));
-    assert!(app.tab.served.is_empty());
+    assert!(app.shared.served.is_empty());
 
     let dir = tempfile::tempdir().unwrap();
     let local = dir.path().join(SIDECAR);
@@ -175,12 +175,12 @@ fn a_file_is_served_until_the_window_closes() {
         let look = look.args(["-0", &id]).stderr(std::process::Stdio::null());
         look.status().unwrap().success()
     };
-    app.tab.poll_served();
-    assert_eq!((app.tab.served.len(), runs()), (1, true));
+    app.tab.error = app.shared.poll_served();
+    assert_eq!((app.shared.served.len(), runs()), (1, true));
     // Another recording in its place leaves the page what it reads.
     app.tab.capture = None;
     quiet(&mut app, &ctx);
-    app.tab.poll_served();
+    app.tab.error = app.shared.poll_served();
     assert!(runs());
     drop(app);
     assert!(!runs());
@@ -208,9 +208,9 @@ fn a_command_that_fails_says_why() {
         std::fs::write(dir.path().join("a.annotations.toml"), sidecar()).unwrap();
         let mut app = reading(&ctx, recording, None);
         choose(&mut app, &ctx, "SWDIO");
-        assert_eq!(app.tab.served.len(), 1, "{then}");
+        assert_eq!(app.shared.served.len(), 1, "{then}");
         run_until(&mut app, &ctx, SIZE, "its end", |app| {
-            app.tab.served.is_empty()
+            app.shared.served.is_empty()
         });
         assert_eq!(app.tab.error, error.map(|why| format!("{says}{why}")));
     }

@@ -195,7 +195,7 @@ fn a_tab_keeps_its_word_where_its_drawing_has_no_room() {
     for (size, drawn) in [
         (WIDE, true),
         (LEAST, true),
-        (egui::vec2(480.0, 160.0), false),
+        (egui::vec2(480.0, 198.0), false),
     ] {
         let (words, lines) = strip(&mut app, &ctx, size);
         let names: Vec<&String> = words.iter().map(|(w, _)| w).collect();

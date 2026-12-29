@@ -13,7 +13,7 @@ use crate::folders::filename;
 use crate::http::is_address;
 use crate::leaving::{
     LEAVE_ON_SHAPE_AGAIN, LOSE_CAPTURE_ON_CLOSE, LOSE_CAPTURE_ON_OPEN, LOSE_ON_CLOSE, LOSE_ON_OPEN,
-    LOSE_ON_SHAPE_AGAIN,
+    LOSE_ON_SHAPE_AGAIN, Leave,
 };
 use crate::opening::{Opening, STILL_LOADING, takes_place};
 use crate::pick_list::Set;
@@ -21,6 +21,7 @@ use crate::recent::{EMPTY_WIDTH, HINT};
 use crate::repairing::Repairing;
 use crate::side::Tab;
 use crate::source::{At, Item};
+use crate::tabs::Do;
 use crate::testing::{NOBODY, generated, labelled};
 use crate::toolbar::Said;
 
@@ -75,10 +76,11 @@ const SIZE: egui::Vec2 = egui::vec2(1600.0, 900.0);
 /// The app showing `capture`, with no settings file read or kept.
 fn app(capture: Option<Capture>) -> App {
     App {
-        tab: crate::tab::Tab {
+        tab: Box::new(crate::tab::Tab {
             capture,
             ..Default::default()
-        },
+        }),
+        behind: Behind::default(),
         shared: Shared::new(
             Settings::default(),
             Recent::default(),
@@ -90,6 +92,7 @@ fn app(capture: Option<Capture>) -> App {
         help: Help::default(),
         asking: Asking::default(),
         handed: Handed::default(),
+        title: String::new(),
         #[cfg(feature = "figures")]
         figures: None,
     }
@@ -306,48 +309,47 @@ fn closing_with_unsaved_changes_asks_first() {
     assert!(app.tab.leaving.is_none());
 }
 
-/// Another capture dropped, or Open annotations from a file…, with changes not saved asks first, in the
-/// web's words: Keep editing opens nothing; Open without saving opens the dropped one. With
-/// nothing unsaved, a drop opens at once. No file dialog is opened.
+/// Another recording dropped opens in a tab of its own, in front, and asks nothing: the changes stay
+/// where they are. Open annotations from a file…, which would take their place, asks first, in the
+/// web's words, and Keep editing opens nothing.
 #[test]
-fn opening_another_with_unsaved_changes_asks_first() {
+fn another_opens_beside_and_annotations_ask_first() {
     let fixtures = crate::testing::fixtures();
     let other = fixtures.join("energy.tickwave");
     let (_dir, ctx, mut app) = shown(true);
-    frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
-    assert!(app.tab.opening.is_none());
-    let said = quiet(&mut app, &ctx);
-    assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
-    press(&mut app, &ctx, "Keep editing");
-    assert!(app.tab.leaving.is_none() && app.tab.opening.is_none());
     from_menu(&mut app, &ctx, "File", "Open annotations from a file…");
     assert!(matches!(
         app.tab.leaving,
         Some(Leave::Open(Next::Annotations))
     ));
     assert!(app.tab.dialog.is_none(), "no file dialog");
+    let said = quiet(&mut app, &ctx);
+    assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
     press(&mut app, &ctx, "Keep editing");
     assert!(app.tab.dialog.is_none() && app.tab.leaving.is_none());
+
     frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
-    press(&mut app, &ctx, "Open without saving");
+    assert!(app.tab.leaving.is_none() && app.tab.capture.is_none());
     assert_eq!(
         app.tab.opening.as_ref().and_then(|o| o.what.file.clone()),
         Some(other.clone())
     );
+    assert_eq!((app.behind.place(), app.behind.count()), (1, 2));
+    let first = app.behind.row(&app.tab).next().unwrap();
+    assert!(first.capture.as_ref().unwrap().editing_changed());
 
-    let (_dir, ctx, mut app) = shown(false);
+    // An empty tab takes it itself.
+    let ctx = desktop_context();
+    let mut app = self::app(None);
     frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
-    assert!(app.tab.leaving.is_none());
-    assert_eq!(
-        app.tab.opening.as_ref().and_then(|o| o.what.file.clone()),
-        Some(other)
-    );
+    assert!(app.tab.opening.is_some());
+    assert_eq!(app.behind.count(), 1);
 }
 
-/// A note added while another capture opens isn't in what the reader agreed to lose as it
-/// began, so the ask comes when it has opened: Keep editing keeps the capture and the note, and
-/// puts away the one opened; Open without saving shows that. Changes the reader agreed to lose
-/// as the open began aren't asked about again.
+/// A note added while another opens in its place, as one of a set's list does, isn't in what the
+/// reader agreed to lose as it began, so the ask comes when it has opened: Keep editing keeps the
+/// capture and the note, and puts away the one opened; Open without saving shows that. Changes that
+/// were there as the open began aren't asked about again. A sidecar dropped is asked about only then.
 #[test]
 fn a_change_made_while_another_opens_asks_before_it_goes() {
     let other = crate::testing::fixtures().join("energy.tickwave");
@@ -364,11 +366,12 @@ fn a_change_made_while_another_opens_asks_before_it_goes() {
         quiet(app, ctx);
     };
     let path = |app: &App| app.tab.capture.as_ref().unwrap().path();
-    let dropped = |app: &mut App, ctx: &Context| {
-        frame(app, ctx, vec![], false, Some(&other)).drop_without_applying_deltas()
+    let opens = |app: &mut App, ctx: &Context| {
+        let at = OpenAt::default();
+        (app.tab).open(&mut app.shared, ctx, other.clone(), None, at);
     };
 
-    dropped(&mut app, &ctx);
+    opens(&mut app, &ctx);
     assert!(app.tab.opening.is_some() && app.tab.leaving.is_none());
     add_a_note(&mut app, &ctx);
     land(&mut app, &ctx);
@@ -378,20 +381,25 @@ fn a_change_made_while_another_opens_asks_before_it_goes() {
     press(&mut app, &ctx, "Keep editing");
     assert!(app.tab.leaving.is_none() && app.tab.opening.is_none());
     assert_eq!(path(&app), first);
-    assert!(
-        app.tab.capture.as_ref().unwrap().editing_changed(),
-        "the note"
-    );
+    let noted = |app: &App| app.tab.capture.as_ref().unwrap().editing_changed();
+    assert!(noted(&app), "the note");
 
-    // With the note there as the open begins, the ask comes then, and only then.
-    dropped(&mut app, &ctx);
-    press(&mut app, &ctx, "Open without saving");
+    let sidecar = crate::testing::fixture("persistence.annotations.toml");
+    frame(&mut app, &ctx, vec![], false, Some(&sidecar)).drop_without_applying_deltas();
+    assert!(app.tab.opening.is_some() && app.tab.leaving.is_none());
+    land(&mut app, &ctx);
+    assert!(matches!(app.tab.leaving, Some(Leave::Place { .. })));
+    press(&mut app, &ctx, "Keep editing");
+    assert!(noted(&app), "the note");
+
+    // With the note there as the open begins, the reader was asked then.
+    opens(&mut app, &ctx);
     land(&mut app, &ctx);
     assert!(app.tab.leaving.is_none());
     assert_eq!(path(&app), other);
 
     let (_dir, ctx, mut app) = shown(false);
-    dropped(&mut app, &ctx);
+    opens(&mut app, &ctx);
     add_a_note(&mut app, &ctx);
     land(&mut app, &ctx);
     press(&mut app, &ctx, "Open without saving");
@@ -400,7 +408,7 @@ fn a_change_made_while_another_opens_asks_before_it_goes() {
 
     // One that opens while an ask shows waits for the answer, and doesn't put its own there.
     let (_dir, ctx, mut app) = shown(false);
-    dropped(&mut app, &ctx);
+    opens(&mut app, &ctx);
     add_a_note(&mut app, &ctx);
     from_menu(&mut app, &ctx, "File", "Open annotations from a file…");
     for _ in 0..100 {
@@ -2106,4 +2114,5 @@ mod recent;
 mod saving;
 mod setup;
 mod shaping;
+mod tabs;
 mod writing;

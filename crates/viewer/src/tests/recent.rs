@@ -37,6 +37,7 @@ fn kept(dir: &Path) -> Vec<String> {
 }
 
 fn open(app: &mut App, ctx: &Context, what: &str) {
+    app.open_asked(ctx);
     run_until(app, ctx, WIDE, what, |app| {
         app.tab.opening.is_none() && app.tab.unzipping.is_none()
     });
@@ -66,7 +67,7 @@ fn what_opens_enters_the_list_and_opens_again() {
             (capture.source.name(), id.map(|id| id.to_string()))
         };
         let mut again = listing(dir.path(), &[]);
-        again.tab.open_recent(&mut again.shared, &ctx, text(path));
+        again.tab.open_recent(&mut again.shared, text(path));
         open(&mut again, &ctx, "the same again");
         assert_eq!(opened(&again), opened(&first));
         again.shared.recent.clear();
@@ -140,7 +141,9 @@ fn an_address_leaves_the_list_once_it_is_gone() {
     assert_eq!(kept(dir.path()), std::slice::from_ref(&url));
 
     there.store(false, Ordering::Relaxed);
-    app.tab.open_recent(&mut app.shared, &ctx, url.clone());
+    // One that has it open comes to the front, whatever the address says now.
+    app.tabs_do(&ctx, Do::Shut(0));
+    app.tab.open_recent(&mut app.shared, url.clone());
     open(&mut app, &ctx, "the address gone");
     let said = format!("There's no file at {url}: the server answered 404. It's off the list now.");
     assert_eq!(app.tab.error, Some(said));
@@ -148,7 +151,7 @@ fn an_address_leaves_the_list_once_it_is_gone() {
 
     let none = "http://127.0.0.1:1/r.tickwave".to_owned();
     app.shared.recent.add(&none);
-    app.tab.open_recent(&mut app.shared, &ctx, none.clone());
+    app.tab.open_recent(&mut app.shared, none.clone());
     open(&mut app, &ctx, "no server");
     assert!(app.tab.error.is_some());
     assert_eq!(kept(dir.path()), [none]);
@@ -209,22 +212,20 @@ fn the_file_menu_opens_a_recent_one() {
     );
 }
 
-/// With the notes changed, one of the list asks before it opens over them.
+/// With the notes changed, one of the list opens beside them.
 #[test]
-fn a_recent_one_asks_where_changes_arent_saved() {
+fn a_recent_one_opens_beside_what_is_there() {
     let (_dir, ctx, mut app) = shown(true);
     app.shared.recent.add(&text(&fixture("energy.tickwave")));
     let nodes = after(&mut app, &ctx, WIDE, vec![alt(Key::F)]);
     let at = find(&nodes, "Open recent").rect.center();
     let nodes = after(&mut app, &ctx, WIDE, click(at));
     let at = find(&nodes, "energy.tickwave").rect.center();
-    let nodes = after(&mut app, &ctx, WIDE, click(at));
-    assert!(
-        nodes
-            .iter()
-            .any(|n| n.value == LOSE_ON_OPEN || n.label == LOSE_ON_OPEN)
-    );
-    assert!(app.tab.opening.is_none());
+    after(&mut app, &ctx, WIDE, click(at));
+    open(&mut app, &ctx, "the recent one");
+    assert_eq!(app.tab.name(), "energy.tickwave");
+    let first = app.behind.row(&app.tab).next().unwrap();
+    assert!(first.capture.as_ref().unwrap().editing_changed());
 }
 
 /// The empty window has the list under what it says, whole in the least window. One that's gone
@@ -283,7 +284,7 @@ fn a_recent_one_replaces_a_pick_list() {
     let two = ["identify-swd.tickwave", "energy.tickwave"].map(fixture);
     dropping(&mut app, &ctx, &two);
     assert!(app.tab.set.is_some());
-    app.tab.open_recent(&mut app.shared, &ctx, text(&two[1]));
+    app.tab.open_recent(&mut app.shared, text(&two[1]));
     open(&mut app, &ctx, "one of the list");
     assert!(app.tab.set.is_none());
 }

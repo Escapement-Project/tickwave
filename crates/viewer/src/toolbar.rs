@@ -67,6 +67,7 @@ impl App {
                         asked,
                         busy,
                         opening: tab.opening.is_some(),
+                        at: self.behind.place(),
                     };
                     self.menus.show(ui, on, pressed);
                     let Some(capture) = &mut tab.capture else {

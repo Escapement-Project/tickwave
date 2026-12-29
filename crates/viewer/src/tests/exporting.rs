@@ -358,14 +358,15 @@ fn a_recording_cut_off_part_way_writes_nothing() {
     assert_eq!(names(dir.path()), ["energy.tickwave"]);
 }
 
-/// Another recording on its way when the form opens is shown once it closes, and none dropped on it
+/// Another recording on its way there when the form opens is shown once it closes, and none dropped on it
 /// opens: what is exported is what is shown.
 #[test]
 fn the_recording_stays_while_its_form_is_open() {
     let (_dir, ctx, mut app) = opened("energy.tickwave");
     let name = |app: &App| app.tab.capture.as_ref().unwrap().source.name();
     let swd = crate::testing::fixture("identify-swd.tickwave");
-    dropping(&mut app, &ctx, std::slice::from_ref(&swd));
+    let at = OpenAt::default();
+    app.tab.open(&mut app.shared, &ctx, swd, None, at);
     assert!(app.tab.opening.is_some(), "on its way");
     open_form(&mut app, &ctx);
     let frames = |app: &mut App| {

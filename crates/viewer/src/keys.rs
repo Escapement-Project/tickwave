@@ -8,6 +8,8 @@ use escapement_tickwave_egui::keys::{Keys, Press, Table};
 /// Whatever has the focus.
 pub const ANYWHERE: Place = Place("Anywhere");
 pub const HELP: Place = Place("The Keys and About windows");
+/// The row of the recordings open.
+pub const TABS: Place = Place("The tabs over the recording");
 /// The strip that opens the panel.
 pub const SIDE: Place = Place("The tabs at the right");
 /// The panel they open.
@@ -18,8 +20,24 @@ pub const OPEN: Press = Press::Command(Key::O);
 pub const ADDRESS: Press = Press::Command(Key::L);
 pub const SAVE: Press = Press::Command(Key::S);
 pub const NEW: Press = Press::Command(Key::N);
+pub const NEW_TAB: Press = Press::Command(Key::T);
 /// Taken before a text field reads it, where it would drop a word.
-pub const CLOSE: Press = Press::Command(Key::W);
+pub const SHUT: Press = Press::Command(Key::W);
+pub const NEXT_TAB: Press = Press::Ctrl(Key::Tab);
+pub const LAST_TAB: Press = Press::CtrlShift(Key::Tab);
+/// The first tab to the ninth.
+pub const PICK_TAB: [Press; 9] = [
+    Press::Command(Key::Num1),
+    Press::Command(Key::Num2),
+    Press::Command(Key::Num3),
+    Press::Command(Key::Num4),
+    Press::Command(Key::Num5),
+    Press::Command(Key::Num6),
+    Press::Command(Key::Num7),
+    Press::Command(Key::Num8),
+    Press::Command(Key::Num9),
+];
+pub const CLOSE: Press = Press::Command(Key::Q);
 /// The Keys window's.
 pub const EVERY: Press = Press::Key(Key::F1);
 /// Taken after the views have had their pick: a plot, a scale or a list with the focus has its own.
@@ -58,7 +76,27 @@ pub static APP: Table = Table(&[
     },
     Keys {
         place: ANYWHERE,
-        presses: &[CLOSE, Press::Command(Key::Q)],
+        presses: &[NEW_TAB],
+        does: "open a new tab",
+    },
+    Keys {
+        place: ANYWHERE,
+        presses: &[SHUT],
+        does: "close the tab",
+    },
+    Keys {
+        place: ANYWHERE,
+        presses: &[NEXT_TAB, LAST_TAB],
+        does: "go to the next tab, the one before",
+    },
+    Keys {
+        place: ANYWHERE,
+        presses: &PICK_TAB,
+        does: "go to the first tab, the second, and so on",
+    },
+    Keys {
+        place: ANYWHERE,
+        presses: &[CLOSE],
         does: "close the window",
     },
     Keys {
@@ -105,6 +143,11 @@ pub static APP: Table = Table(&[
             Press::Command(Key::Num0),
         ],
         does: "make the window's words and controls larger, smaller, as they were",
+    },
+    Keys {
+        place: TABS,
+        presses: &[Press::Key(Key::ArrowLeft), Press::Key(Key::ArrowRight)],
+        does: "go to the tab before, the next one",
     },
     Keys {
         place: MENU,

@@ -107,6 +107,7 @@ fn window(
             asked: None,
             busy: None,
             opening: false,
+            at: 0,
         };
         menus.show(ui, on, &mut pressed);
         ui.separator();

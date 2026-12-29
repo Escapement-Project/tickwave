@@ -7,16 +7,14 @@ mod picks;
 mod saves;
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use eframe::egui::{self, Context, Ui};
-use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_desktop::Pending;
 
-use crate::browser::Served;
 use crate::capture::{Capture, STALL};
 use crate::command::Command;
 use crate::dialog::Dialog;
+use crate::handed::{Given, Place};
 use crate::jobs::landed;
 use crate::leaving::Leave;
 use crate::menus::NOTHING_OPEN;
@@ -24,11 +22,18 @@ use crate::opening::Opening;
 use crate::pick_list::Set;
 use crate::repairing::Repairing;
 use crate::shared::Shared;
+use crate::side;
+use crate::tabs::TabId;
 use crate::unzipping::Unzipping;
-use crate::{TITLE, side};
+
+/// What an empty one is called.
+const EMPTY: &str = "New tab";
 
 #[derive(Default)]
 pub struct Tab {
+    pub id: TabId,
+    /// The tab that asked for what it was made to open.
+    pub by: Option<TabId>,
     pub capture: Option<Capture>,
     pub opening: Option<Opening>,
     pub dialog: Option<Dialog>,
@@ -42,8 +47,8 @@ pub struct Tab {
     pub unzipping: Option<Unzipping>,
     /// What waits on the reader's answer to losing the annotations' unsaved changes.
     pub leaving: Option<Leave>,
-    /// The files it has open in the browser, which stop being served as it closes.
-    pub served: Vec<Served>,
+    /// It was shut, and nothing holds it.
+    pub gone: bool,
 }
 
 impl Tab {
@@ -51,18 +56,14 @@ impl Tab {
     pub fn go_on(&mut self, shared: &mut Shared, ctx: &Context) {
         self.poll_export();
         self.poll_dialog(shared, ctx);
-        self.poll_repair(shared, ctx);
+        self.poll_repair(shared);
         self.poll_unzip(shared, ctx);
-        self.poll_save(shared, ctx);
-        self.poll_served();
-        self.keep_up(shared, ctx);
+        self.poll_save(shared);
         // Its finished recording takes its place once nothing asks about the one shown.
         let held = self.leaving.is_some() || self.exporting();
         if let Some(capture) = &mut self.capture {
             capture.poll_setup(ctx);
-            if capture.keep_following(ctx, held) {
-                name_window(ctx, capture);
-            }
+            capture.keep_following(ctx, held);
         }
         // One that opens while an ask waits keeps until it is answered, and while the export form is
         // open until it closes: they are about the capture shown.
@@ -80,21 +81,9 @@ impl Tab {
         }
     }
 
-    /// Tells the capture that asked for the module `name` what came of it.
-    pub fn module_loaded(
-        &mut self,
-        registry: &Arc<Registry>,
-        name: &str,
-        gave: Result<Vec<String>, String>,
-    ) {
-        if let Some(capture) = &mut self.capture {
-            capture.take_registry(registry);
-            capture.module_loaded(name, gave);
-        }
-    }
-
-    /// Before the window goes: where the reader left off is kept. A Save or an export under way is
-    /// cancelled, and its partial file goes before the process does, as the capture's spool file does.
+    /// Before it goes, or the window does: where the reader left off is kept. A Save or an export
+    /// under way is cancelled, and its partial file goes before the process does, as the capture's
+    /// spool file does.
     pub fn stop(&mut self, shared: &mut Shared) {
         self.keep_left(shared);
         if let Some(capture) = &mut self.capture {
@@ -106,11 +95,56 @@ impl Tab {
         }
     }
 
+    /// Whether it has nothing, and does nothing.
+    pub fn empty(&self) -> bool {
+        self.capture.is_none()
+            && self.opening.is_none()
+            && self.set.is_none()
+            && self.unzipping.is_none()
+            && self.repairing.is_none()
+    }
+
+    /// Whether it has what `given` names open, or is opening it.
+    pub fn has(&self, given: &Given) -> bool {
+        match (&self.opening, &self.capture) {
+            // What's still opening has nowhere to go to yet.
+            (Some(opening), _) => {
+                let recording = opening.what.converting.is_none();
+                let plain = given.sidecar.is_none() && !given.aims();
+                let at = opening.what.place.as_deref().and_then(Place::of);
+                recording && plain && at.is_some() && at == given.at
+            }
+            (None, Some(capture)) => capture.is(given),
+            (None, None) => false,
+        }
+    }
+
+    /// What the row of tabs calls it.
+    pub fn name(&self) -> String {
+        match (&self.capture, &self.opening, &self.set) {
+            (Some(capture), ..) => capture.name(),
+            (None, Some(opening), _) => opening.what.name.clone(),
+            (None, None, Some(set)) => format!("{} recordings", set.members.len()),
+            (None, None, None) => EMPTY.into(),
+        }
+    }
+
+    /// Where what it shows is, as a whole path or an address.
+    pub fn at(&self) -> Option<String> {
+        self.capture.as_ref()?.at()
+    }
+
+    /// Whether something in it isn't saved.
+    pub fn unsaved(&self) -> bool {
+        (self.capture.as_ref()).is_some_and(|c| c.unsaved() || c.unfinished())
+    }
+
     /// Why nothing more can be asked of the reader, where a dialog waits for its answer.
     pub fn asked(&self, shared: &Shared) -> Option<&'static str> {
         let asks = self.dialog.is_some()
             || self.exporting()
             || shared.address.is_some()
+            || shared.over_all.is_some()
             || self.leaving.is_some();
         asks.then_some("Answer the dialog that's open first")
     }
@@ -178,9 +212,4 @@ impl Tab {
             self.foot(shared, ui, &palette, body.foot, pressed, now);
         });
     }
-}
-
-fn name_window(ctx: &Context, shown: &Capture) {
-    let title = format!("{} · {TITLE}", shown.title());
-    ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
 }

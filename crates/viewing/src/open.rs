@@ -81,8 +81,10 @@ impl Ask {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Stands {
-    /// It has something else open, or is at something. It takes nothing.
+    /// It's at something, or closing. It takes nothing.
     Apart,
+    /// It has something else open, and room for this beside it.
+    Takes,
     /// It has nothing open, and does nothing.
     Empty,
     /// It has the recording open.
@@ -135,7 +137,8 @@ fn serve(stream: &mut Stream, answer: &dyn Fn(Ask, Request) -> Option<Answer>) -
 }
 
 /// Hands `request` to a viewer this user has open: one that has the recording open, else an empty
-/// one, and of two alike the one used last. Whether one took it.
+/// one, else one that takes it beside what it has open, and of two alike the one used last. Whether
+/// one took it.
 pub fn hand_over(request: &Request) -> bool {
     hand_over_in(&Places::of_user(), request)
 }

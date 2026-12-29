@@ -1,15 +1,19 @@
 //! What a tab may lose, and asks about first; and where the reader left off in it.
 
+use std::path::PathBuf;
+
 use eframe::egui::{self, Context};
 
 use super::Tab;
 use crate::capture::Capture;
 use crate::command::Next;
+use crate::handed::Given;
 use crate::leaving::{Leave, Unsaved};
 use crate::navigation::OpenAt;
 use crate::question;
 use crate::recent::Recent;
 use crate::shared::Shared;
+use crate::source::items;
 
 impl Tab {
     /// Asks before what loses the annotations' unsaved changes: the window's close, cancelled
@@ -37,7 +41,7 @@ impl Tab {
         let answer = question::ask(
             ctx,
             &shared.palettes[theme],
-            words,
+            &words,
             &[go, "Keep editing"],
             1,
         );
@@ -49,8 +53,9 @@ impl Tab {
                 shared.closing = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
+            Some(Leave::Shut) => self.gone = true,
             Some(Leave::Open(next)) => self.go(shared, ctx, frame, next),
-            Some(Leave::Place { opened, over, .. }) => self.place(shared, ctx, *opened, over),
+            Some(Leave::Place { opened, over, .. }) => self.place(shared, *opened, over),
             None => {}
         }
     }
@@ -60,12 +65,15 @@ impl Tab {
     pub fn leave_again(&mut self, shared: &mut Shared, ctx: &Context, frame: &eframe::Frame) {
         match self.leaving.take() {
             Some(Leave::Close) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Some(Leave::Shut) => {
+                self.gone = self.may_go(shared);
+            }
             Some(Leave::Open(next)) => self.open_next(shared, ctx, frame, next),
             Some(Leave::Place {
                 opened,
                 over,
                 unsaved,
-            }) => self.place_or_ask(shared, ctx, opened, over, unsaved),
+            }) => self.place_or_ask(shared, opened, over, unsaved),
             None => {}
         }
     }
@@ -73,13 +81,13 @@ impl Tab {
     /// Keeps where the reader left off in the recording open, for it to open so again. Whether the
     /// file has it, the decoders with it.
     pub fn keep_left(&mut self, shared: &mut Shared) -> bool {
-        let written = shared.left.wait();
+        if let Some((id, left)) = shared.left.wait() {
+            shared.written.push((id, left));
+        }
+        self.told(shared);
         let Some(capture) = &mut self.capture else {
             return false;
         };
-        if let Some((id, left)) = written {
-            capture.kept_as(&id, left);
-        }
         let Some(open) = capture.leaving() else {
             return false;
         };
@@ -103,15 +111,21 @@ impl Tab {
         shown(Capture::unfinished) || shown(Capture::unsaved) && self.loses(shared)
     }
 
-    /// Keeps it while it's open too, on a worker.
-    pub fn keep_up(&mut self, shared: &mut Shared, ctx: &Context) {
+    /// Whether the tab may go now. Where it would lose something it asks first.
+    pub fn may_go(&mut self, shared: &mut Shared) -> bool {
+        let asks = self.asks_to_close(shared);
+        if asks {
+            self.leaving = Some(Leave::Shut);
+        }
+        !asks
+    }
+
+    /// Takes in what the file has of its recording since a write.
+    fn told(&mut self, shared: &mut Shared) {
         let Some(capture) = &mut self.capture else {
             return;
         };
-        if let Some((id, left)) = shared.left.written() {
-            capture.kept_as(&id, left);
-        }
-        shared.left.keep_up(ctx, || capture.leaving());
+        (shared.written).retain(|(id, left)| !capture.kept_as(id, left.clone()));
     }
 
     /// Clears the list of recent ones, and where the reader left off in each recording: the one open
@@ -128,7 +142,7 @@ impl Tab {
     }
 
     /// Opens what the reader asked for, or asks first where that would lose changes. Another
-    /// capture, or annotations in place of these, loses what isn't saved; an Add, the annotations'
+    /// recording of the set, or annotations in place of these, loses what isn't saved; an Add, the annotations'
     /// changes; each a note being written; and files that can't open lose nothing: they say why at once.
     pub fn open_next(
         &mut self,
@@ -147,7 +161,13 @@ impl Tab {
             return;
         }
         let shown = |of: fn(&Capture) -> bool| self.capture.as_ref().is_some_and(of);
-        let loses = match next {
+        let loses = match &next {
+            // Each opens in a tab of its own, where this one has something in it.
+            Next::Pick
+            | Next::Folder
+            | Next::Dropped(..)
+            | Next::Recent(_)
+            | Next::Address { .. } => false,
             _ if shown(Capture::unfinished) => true,
             Next::Add { .. } => shown(Capture::editing_changed),
             Next::ShapeAgain => shown(Capture::unsaved) || shown(Capture::sidecar_since),
@@ -166,13 +186,17 @@ impl Tab {
             Next::Add { folder: false } => self.pick_files(ctx, frame, true),
             Next::Add { folder: true } => self.pick_folder(ctx, frame, true),
             Next::Annotations => self.pick_annotations(ctx, frame),
-            Next::Dropped(paths, folder) => self.take(shared, ctx, paths, folder),
-            Next::Member(place) => self.open_member(shared, ctx, place),
-            Next::Recent(place) => self.open_recent(shared, ctx, place),
-            Next::Address { recording, sidecar } => {
-                self.open_address(shared, ctx, recording, sidecar, OpenAt::default())
+            Next::Dropped(paths, folder) => {
+                self.ask_for(shared, items(paths), folder);
             }
-            Next::ShapeAgain => self.shape_again(shared, ctx),
+            Next::Member(place) => self.open_member(shared, ctx, place),
+            Next::Recent(place) => self.open_recent(shared, place),
+            Next::Address { recording, sidecar } => {
+                let sidecar = sidecar.map(PathBuf::from);
+                let given = Given::new(recording.into(), sidecar, OpenAt::default());
+                self.ask_to_open(shared, given);
+            }
+            Next::ShapeAgain => self.shape_again(shared),
             Next::Repair => {
                 if let Some(from) = self.to_repair() {
                     self.pick_repair(ctx, frame, from);

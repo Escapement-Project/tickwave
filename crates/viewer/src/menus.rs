@@ -17,6 +17,7 @@ use crate::picture::Picture;
 use crate::recent::Recent;
 use crate::row::{entry, group, told};
 use crate::side::Tab;
+use crate::tabs::Do;
 
 /// Each menu, and the letter that opens it with Alt.
 const MENUS: [(&str, Key); 3] = [("File", Key::F), ("View", Key::V), ("Help", Key::H)];
@@ -42,6 +43,8 @@ pub struct On<'a> {
     /// Why nothing can be opened now, where nothing can.
     pub busy: Option<&'static str>,
     pub opening: bool,
+    /// The place of the tab it's in.
+    pub at: usize,
 }
 
 impl On<'_> {
@@ -213,8 +216,14 @@ fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Vec<Command>) ->
     ui.separator();
     saves(ui, on, button, pressed);
     ui.separator();
+    if entry(ui, "New tab", Some(keys::NEW_TAB), None, on.asked) {
+        pressed.push(Command::Tab(Do::New));
+    }
     if entry(ui, "New window", Some(keys::NEW), None, None) {
         pressed.push(Command::NewWindow);
+    }
+    if entry(ui, "Close the tab", Some(keys::SHUT), None, on.asked) {
+        pressed.push(Command::Tab(Do::Shut(on.at)));
     }
     if entry(ui, "Close the window", Some(keys::CLOSE), None, None) {
         pressed.push(Command::Close);

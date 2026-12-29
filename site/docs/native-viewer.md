@@ -95,24 +95,39 @@ takes](viewer.md#opening-a-recording), and converts a capture first. A few thing
 - **What you opened last** is under Open recent, and in the window while nothing's open. It has the last
   ten. An address with a `?` in it isn't kept, because that part can hold a password.
 - **A recording you've had open before opens as you left it:** the stretch, the channels you hid or
-  moved, the cursors, your decoders, and the tab. Reset the view to how it was saved, in the View menu,
+  moved, the cursors, your decoders, and the panel. Reset the view to how it was saved, in the View menu,
   undoes all that, and the same entry then brings it back.
 - **Notes beside a recording open with it.** You only choose `capture.tickwave`, and the app finds
   `capture.annotations.toml` next to it. That's its sidecar, a text file of notes and decoders. Open
   annotations from a file… takes another one.
-- **A file you drop opens in place of the one you have.** On the page, dropping it on the recording adds
-  it to that one. Here [Add a recording to this one…](#merging-recordings) does that.
+- **A recording you drop opens in a tab.** On the page, dropping it on the recording you have adds it to
+  that one. Here [Add a recording to this one…](#merging-recordings) does that. Drop a sidecar, and it
+  opens on the recording in front.
 - **An address** goes in Open an address… (Ctrl+L). It has to be a recording's. If
   there's a sidecar, give its address too, because the app doesn't look for one. You only download
   the parts you look at, if the server can send parts of a file.
 
-### Several windows
+### Tabs and windows
 
-For two recordings side by side, choose New window (Ctrl+N) and open the other one there.
+Each recording you open gets a tab. Open one that you have already, and its tab comes to the front. Drag
+a tab to move it along the row. An orange dot means there's something in it you haven't saved.
+
+| Key | What it does |
+|---|---|
+| Ctrl+T | opens an empty tab |
+| Ctrl+W, or a middle click on a tab | closes the tab |
+| Ctrl+Tab and Ctrl+Shift+Tab | go to the next tab and the one before |
+| Ctrl+1 to Ctrl+9 | go to a tab by its place |
+| Ctrl+N | opens another window |
+| Ctrl+Q | closes the window and all its tabs |
+
+On a Mac, press Control for the two with Tab, and Cmd for the others.
+
+For two recordings side by side, choose New window and open the other one there.
 
 Open a recording from your file manager or a terminal, and it goes to the window that has it open
-already. With none, it goes to an empty window, and otherwise it gets a new one. It also gets a new
-one if the file or its notes have changed on your disk since that window read them.
+already. If none has, an empty window takes it, or else it gets a tab in the window you used last. It also
+gets a tab of its own if the file or its notes have changed on your disk since you opened it.
 
 ### A recording that's still being written
 
@@ -151,21 +166,21 @@ also say what to open on:
 | `--window '377.09 ms..377.25 ms'` | opens on that stretch |
 | `--persistence rises` | opens on that [persistence view](viewer.md#persistence-views) |
 | `--sidecar notes.toml` | takes that sidecar, a file or an address, and not the one beside the recording |
-| `--new-window` | opens a new window, even if another has the recording |
+| `--new-window` | opens a new window, not a tab |
 
 If you have the `tickwave` command too, `tickwave open --native` starts the app and takes the same
 options. The app has to be beside `tickwave`, or on your `PATH`.
 
 ## Where things are
 
-Two tabs down the right edge open a panel beside the plot:
+Two buttons down the right edge open a panel beside the plot:
 
-| Tab | What's in it |
+| Button | What's in it |
 |---|---|
 | Channels | which rows show. For a capture, their names, units and times |
 | Recording | how long it is, what it was captured with, and where it came from |
 
-Press the open tab to close the panel, and drag the panel's edge to make it wider. In a small window it
+Press the button again to close the panel, and drag the panel's edge to make it wider. In a small window it
 goes under the plot, or over it.
 
 The decoders and your notes are at the foot, under the plot. Press one for its list. What you click there,
@@ -250,8 +265,8 @@ screen, the order of the rows and which channels are hidden, and the recording o
 whoever you send it to. For the whole of it, press Home before you save. You can save those without
 writing a note, and the app doesn't ask about them when you close it.
 
-If you close the window or open something else before you've saved, the app asks. Discard changes…,
-beside Save, takes you back to the last save.
+If you close a tab or the window before you've saved, the app asks. Discard changes…, beside Save, takes
+you back to the last save.
 
 The list goes by time, and the file keeps an order of its own. To move a note in the file, click it and
 press Alt+↑ or Alt+↓.

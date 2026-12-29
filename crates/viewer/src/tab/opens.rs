@@ -8,20 +8,21 @@ use std::sync::atomic::AtomicBool;
 use eframe::egui::Context;
 use escapement_tickwave_desktop::Stopped;
 
-use super::{Tab, name_window};
+use super::Tab;
 use crate::capture::{Capture, made};
 use crate::capture_list::TableFields;
 use crate::convert::{self, Converting, Progress};
 use crate::explain::Failure;
 use crate::files::{self, SIDECAR_ALONE, Taken};
 use crate::folders::filename;
+use crate::handed::Given;
 use crate::http::{self, Http, is_address};
 use crate::jobs::start;
 use crate::leaving::{Leave, Unsaved};
 use crate::navigation::OpenAt;
 use crate::opening::{Opening, Opens, Received, open_at, sidecar_at, takes_place};
 use crate::recent::{self, Recent};
-use crate::shared::Shared;
+use crate::shared::{Asked, Shared, What};
 use crate::source::{Hand, Item, Source};
 use crate::{capture_words, merge};
 
@@ -111,6 +112,18 @@ impl Tab {
             over: self.capture.is_some() && hand.is_some(),
             ..Opens::of(&source)
         };
+        self.open_as(shared, ctx, what, (source, hand), target);
+    }
+
+    /// Opens `what`, whose recording and sidecar's hand-written file are `from`.
+    pub fn open_as(
+        &mut self,
+        shared: &mut Shared,
+        ctx: &Context,
+        what: Opens,
+        (source, hand): (Source, Option<Hand>),
+        target: OpenAt,
+    ) {
         let left = shared.left.file().map(Path::to_path_buf);
         let spools = shared.spools.clone();
         self.begin(shared, ctx, what, move |ctx, _, _| {
@@ -152,8 +165,20 @@ impl Tab {
         });
     }
 
+    /// Asks for a tab to open `given` in.
+    pub fn ask_to_open(&self, shared: &mut Shared, given: Given) {
+        let (by, what) = (self.id, What::Given(given));
+        shared.asked.push(Asked { by, what });
+    }
+
+    /// Asks for a tab to open `items` in, `folder` the name of the folder or zip they came from.
+    pub fn ask_for(&self, shared: &mut Shared, items: Vec<Item>, folder: Option<String>) {
+        let (by, what) = (self.id, What::Items(items, folder));
+        shared.asked.push(Asked { by, what });
+    }
+
     /// Opens one of the recent ones again.
-    pub fn open_recent(&mut self, shared: &mut Shared, ctx: &Context, place: String) {
+    pub fn open_recent(&mut self, shared: &mut Shared, place: String) {
         if !is_address(&place) && matches!(Path::new(&place).try_exists(), Ok(false)) {
             return self.gone(
                 shared,
@@ -161,8 +186,7 @@ impl Tab {
                 format!("There's nothing at {place} any more."),
             );
         }
-        self.set = None;
-        self.open_given(shared, ctx, place.into(), None, OpenAt::default());
+        self.ask_to_open(shared, Given::new(place.into(), None, OpenAt::default()));
     }
 
     /// Says `why` nothing is at `place`, which leaves the list where it was on it.
@@ -200,7 +224,10 @@ impl Tab {
         let kept = self.keep_left(shared);
         self.opening = None;
         self.repairable = None;
-        let unsaved = Unsaved::of(self.capture.as_ref(), kept);
+        let unsaved = match what.unasked {
+            true => Unsaved::default(),
+            false => Unsaved::of(self.capture.as_ref(), kept),
+        };
         self.error = start(&mut self.opening, Opening::start(ctx, what, unsaved, job));
     }
 
@@ -274,7 +301,7 @@ impl Tab {
             });
         }
         opened.take_over(ctx, shown);
-        self.place(shared, ctx, opened, false);
+        self.place(shared, opened, false);
     }
 
     /// Takes recording `k` out of the merge shown, its list's fields kept: with two or more left,
@@ -376,7 +403,7 @@ impl Tab {
         if let Some(place) = &what.place {
             self.kept(shared, |recent| recent.add(place));
         }
-        self.place_or_ask(shared, ctx, Box::new(opened), what.over, unsaved);
+        self.place_or_ask(shared, Box::new(opened), what.over, unsaved);
     }
 
     /// Shows `opened`, or asks first where the capture shown has changes that it didn't have as that
@@ -384,7 +411,6 @@ impl Tab {
     pub fn place_or_ask(
         &mut self,
         shared: &mut Shared,
-        ctx: &Context,
         opened: Box<Capture>,
         over: bool,
         unsaved: Unsaved,
@@ -398,13 +424,13 @@ impl Tab {
                     unsaved,
                 });
             }
-            false => self.place(shared, ctx, *opened, over),
+            false => self.place(shared, *opened, over),
         }
     }
 
     /// Shows `opened` in the shown capture's place: `over` where it is the same one, with another
     /// sidecar.
-    pub fn place(&mut self, shared: &mut Shared, ctx: &Context, mut opened: Capture, over: bool) {
+    pub fn place(&mut self, shared: &mut Shared, mut opened: Capture, over: bool) {
         opened.keep_fitted(shared.settings.keep_values_fitted);
         // Another capture starts at the rows, as it opens; the same with another sidecar keeps the
         // table where it still has it, and what is open.
@@ -413,12 +439,6 @@ impl Tab {
             opened.carry_view(shown);
         }
         self.keep_left(shared);
-        self.show(ctx, opened);
-    }
-
-    /// Shows `capture`, by whose name the window goes.
-    pub fn show(&mut self, ctx: &Context, capture: Capture) {
-        name_window(ctx, &capture);
-        self.capture = Some(capture);
+        self.capture = Some(opened);
     }
 }

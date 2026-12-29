@@ -68,6 +68,9 @@ pub enum Press {
     Alt(Key),
     /// With Ctrl, or Cmd on a Mac.
     Command(Key),
+    /// With Ctrl on a Mac too, as the keys that go from tab to tab are everywhere.
+    Ctrl(Key),
+    CtrlShift(Key),
     /// A character, whichever key types it.
     Typed(char),
 }
@@ -82,11 +85,14 @@ impl Press {
     /// Whether it is `key` pressed with `held`.
     fn is(self, key: Key, held: Modifiers) -> bool {
         let plain = !(held.alt || held.ctrl || held.command || held.mac_cmd);
+        let ctrl = held.ctrl && !held.alt && !held.mac_cmd;
         match self {
             Press::Key(k) => k == key && plain,
             Press::Shift(k) => k == key && plain && held.shift,
             Press::Alt(k) => k == key && held.matches_exact(Modifiers::ALT),
             Press::Command(k) => k == key && held.matches_exact(Modifiers::COMMAND),
+            Press::Ctrl(k) => k == key && ctrl && !held.shift,
+            Press::CtrlShift(k) => k == key && ctrl && held.shift,
             Press::Typed(_) => false,
         }
     }
@@ -108,6 +114,8 @@ impl Press {
             Press::Shift(key) => format!("Shift+{}", name(key)),
             Press::Alt(key) => held(Modifiers::ALT, key),
             Press::Command(key) => held(Modifiers::COMMAND, key),
+            Press::Ctrl(key) => held(Modifiers::CTRL, key),
+            Press::CtrlShift(key) => held(Modifiers::CTRL | Modifiers::SHIFT, key),
             Press::Typed(c) => c.into(),
         }
     }
