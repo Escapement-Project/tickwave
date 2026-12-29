@@ -13,8 +13,7 @@ use crate::icons::Mark;
 use crate::palette::Palette;
 use crate::pictures::Pictures;
 use crate::sheet::{Back, Entry, Sheet, group};
-use crate::shelf::trace::valued;
-use crate::viewer::Viewer;
+use crate::viewer::{Viewer, valued};
 
 const WIDE: f32 = 300.0;
 /// A channel's picture, the least room for its figures from the start, and how far those are from it.
