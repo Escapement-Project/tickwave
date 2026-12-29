@@ -57,6 +57,8 @@ const PART: f64 = 0.18;
 pub struct Decode {
     pub(crate) running: Running,
     recipe: Recipe,
+    /// The ids of the analyses that have no row.
+    pub(crate) hidden: Vec<String>,
 }
 
 impl Decode {
@@ -93,8 +95,12 @@ impl Decode {
         if let Some(c) = citation {
             running.watch(c);
         }
-        let mut decode = Decode { running, recipe };
         let view = rec.stored_view().ok().flatten().unwrap_or_default();
+        let mut decode = Decode {
+            running,
+            recipe,
+            hidden: view.hidden_decoders,
+        };
         decode.expect(view.expected, &view.expected_kinds);
         Ok(Some(decode))
     }
@@ -114,6 +120,12 @@ impl Decode {
             expected.extend(kind.map(|(k, kind)| Common::Kind(k, kind)));
         }
         expected.into_iter().for_each(|of| r.expect(of, true));
+    }
+
+    /// Gives the analyses of these ids no row, but for one whose item a figure is of. Until it's told,
+    /// those the recording's stored view hides have none.
+    pub fn hide(&mut self, ids: Vec<String>) {
+        self.hidden = ids;
     }
 
     /// The channels analysis `k` reads itself, in its ports' order.
