@@ -284,14 +284,16 @@ impl Graph<'_> {
             .filter_map(|&r| match r {
                 Row::Trace(i) => Some(traces[i]),
                 Row::Lane(k) => Some(self.lanes[k]),
-                Row::Held(_) => None,
+                Row::Held(_) | Row::Under(_) => None,
             })
             .collect()
     }
 
-    /// The rows of channels, a decode's left out, each with its place in the order.
+    /// The rows of channels, a decode's and those of pulse lengths left out, each with its place in
+    /// the order.
     fn own_rows(layout: &Layout) -> impl Iterator<Item = (usize, Row)> {
-        (layout.order.iter().copied().enumerate()).filter(|(_, r)| !matches!(r, Row::Held(_)))
+        (layout.order.iter().copied().enumerate())
+            .filter(|(_, r)| !matches!(r, Row::Held(_) | Row::Under(_)))
     }
 
     /// The rows a grip and bars shape: neither an overlaid row, nor a derived channel's, which

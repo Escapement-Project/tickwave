@@ -14,7 +14,7 @@ use crate::rows::Row;
 const WIDTH: f32 = 232.0;
 const SHARE: f32 = 0.4;
 /// From a row's left: the middle of its grip's dots and of its chevron.
-const GRIP_AT: f32 = 9.0;
+pub(crate) const GRIP_AT: f32 = 9.0;
 #[cfg(feature = "decode")]
 const CHEVRON_AT: f32 = 28.0;
 /// The room at the column's right for an analog row's scale, left of which its reading ends.

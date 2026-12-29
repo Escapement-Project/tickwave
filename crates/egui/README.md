@@ -233,6 +233,14 @@ you've saved, `saved` says so. `resume` and `open` go on from what an earlier ru
 what to tell the reader, such as a view that was taken away, which `undo` brings back. You draw those
 words yourself.
 
+### How long each pulse lasts
+
+With the `decode` feature, `Graph::lengths` puts a row under each channel that the `Lengths` you keep
+beside the `Viewer` shows: a dot for each pulse, where it starts and how long it lasts, the ones unlike the
+rest in orange with their length beside them. `Lengths::show` gives a channel its row or takes it away, and
+`Lengths::entry` is an entry for a menu of yours that does the same. The recording is gone over once for
+each such channel, away from your frames. A click on a dot sets your `Cursors`, if the graph has them.
+
 ## The viewer
 
 `Viewer::open` opens a finished recording at a path. `Viewer::open_bytes` opens one from the `Bytes`

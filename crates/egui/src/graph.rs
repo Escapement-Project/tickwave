@@ -36,6 +36,8 @@ use crate::viewer::{Facts, Held, Landed, Measure, Measured, Request, Viewer, raw
 
 mod column;
 mod flags;
+#[cfg(feature = "decode")]
+mod lengths;
 pub(crate) mod overview;
 mod persistence;
 mod shaping;
@@ -233,6 +235,9 @@ pub struct Graph<'a> {
     /// The persistence views the reader sets up, one of which may show (`lays`).
     #[cfg(feature = "decode")]
     lays: Option<&'a mut crate::Lays>,
+    /// The channels with a row of how long each pulse lasts (`lengths`).
+    #[cfg(feature = "decode")]
+    lengths: Option<&'a mut crate::Lengths>,
     /// A decode feeds the view's fold (`DecodedGraph`).
     fed: bool,
     /// The names' column (`names_column`).
@@ -318,6 +323,8 @@ impl<'a> Graph<'a> {
             persistence: None,
             #[cfg(feature = "decode")]
             lays: None,
+            #[cfg(feature = "decode")]
+            lengths: None,
             fed: false,
             column: None,
             overview: None,
@@ -855,6 +862,7 @@ struct RowRects {
     traces: Vec<Rect>,
     lanes: Vec<Rect>,
     held: Vec<Rect>,
+    under: Vec<Rect>,
     heads: Vec<Head>,
 }
 
@@ -1082,6 +1090,7 @@ impl Shown {
                 traces: Vec::new(),
                 lanes: Vec::new(),
                 held: Vec::new(),
+                under: Vec::new(),
                 order: Vec::new(),
                 overview: None,
                 strip: None,
@@ -1471,6 +1480,10 @@ impl<'a> Graph<'a> {
         for &c in self.lanes.iter().filter(|&&c| c < facts.channels.len()) {
             gutter = gutter.max(measure(name(c), &p.labels));
         }
+        #[cfg(feature = "decode")]
+        if self.lanes.iter().any(|&c| self.has_lengths(c)) {
+            gutter = gutter.max(measure(lengths::WIDEST, &p.figures));
+        }
         // An overlaid row's label and key, beside its marks: each own scale's with its trace's
         // swatch before them.
         let overlays = self.overlays_in(facts);
@@ -1548,6 +1561,7 @@ impl<'a> Graph<'a> {
             traces: rows.traces,
             lanes: rows.lanes,
             held: rows.held,
+            under: rows.under,
             order: plan.order,
             overlaid: plan.overlaid,
             heads: rows.heads,
@@ -1573,6 +1587,7 @@ impl<'a> Graph<'a> {
             traces: vec![Rect::NOTHING; self.trace_channels().count()],
             lanes: vec![Rect::NOTHING; self.lanes.len()],
             held: Vec::new(),
+            under: vec![Rect::NOTHING; self.lanes.len()],
             heads: Vec::new(),
         };
         for (place, (&r, &h)) in plan.order.iter().zip(heights).enumerate() {
@@ -1589,6 +1604,7 @@ impl<'a> Graph<'a> {
                 },
                 Row::Lane(k) => rows.lanes[k] = row,
                 Row::Held(_) => rows.held.push(row),
+                Row::Under(k) => rows.under[k] = row,
             }
             top += h;
         }
@@ -1625,6 +1641,8 @@ impl<'a> Graph<'a> {
             Some(listing) => listing.order(traces, self.lanes),
             None => rows::ordered(traces, self.lanes, self.order),
         };
+        #[cfg(feature = "decode")]
+        let order = self.with_lengths(order);
         let overlays = self.overlays_in(facts);
         if overlays.is_empty() {
             return (order, Vec::new());
@@ -1632,7 +1650,7 @@ impl<'a> Graph<'a> {
         let shown: Vec<usize> = (order.iter())
             .filter_map(|&r| match r {
                 Row::Trace(i) => Some(traces[i]),
-                Row::Lane(_) | Row::Held(_) => None,
+                Row::Lane(_) | Row::Held(_) | Row::Under(_) => None,
             })
             .collect();
         let unavailable: Vec<usize> = (shown.iter().copied())
@@ -1685,7 +1703,7 @@ impl<'a> Graph<'a> {
                     }
                     None => Some(r),
                 },
-                Row::Lane(_) | Row::Held(_) => Some(r),
+                Row::Lane(_) | Row::Held(_) | Row::Under(_) => Some(r),
             })
             .collect();
         (order, overlaid)
@@ -1796,6 +1814,9 @@ impl<'a> Graph<'a> {
                         let held = self.listing().and_then(|l| l.held(k));
                         Sized::held(held.map_or(0.0, |h| h.1))
                     }
+                    Row::Under(k) => {
+                        Sized::lengths(self.state.height(Kept::Lengths(self.lanes[k])))
+                    }
                 }
             })
             .collect();
@@ -1845,6 +1866,7 @@ impl<'a> Graph<'a> {
                     Some(c) => c,
                     None => continue,
                 },
+                Row::Under(_) => continue,
             };
             let g = shape.group_of(channel);
             if let Some(g) = g
@@ -2071,7 +2093,7 @@ impl<'a> Graph<'a> {
             .find(|&&r| layout.on_rows(p) && layout.row(r).y_range().contains(p.y))?;
         Some(match *row {
             Row::Held(_) => return None,
-            Row::Lane(k) => vec![self.lanes[k]],
+            Row::Lane(k) | Row::Under(k) => vec![self.lanes[k]],
             Row::Trace(i) => {
                 let channels: Vec<usize> = self.trace_channels().collect();
                 layout.row_traces(i).map(|t| channels[t]).collect()
@@ -2086,7 +2108,7 @@ impl<'a> Graph<'a> {
         (layout.order.iter())
             .filter_map(|&r| match r {
                 Row::Lane(k) => Some(self.lanes[k]).filter(digital),
-                Row::Trace(_) | Row::Held(_) => None,
+                Row::Trace(_) | Row::Held(_) | Row::Under(_) => None,
             })
             .collect()
     }
@@ -2658,6 +2680,7 @@ impl<'a> Graph<'a> {
                     Row::Trace(_) if self.fixed() && last == Some(i) => return None,
                     Row::Trace(t) => (0, t),
                     Row::Lane(k) => (1, k),
+                    Row::Under(k) => (2, k),
                     Row::Held(_) => return None,
                 };
                 let reach = match layout.plot.y_range().expand(0.5).contains(edge) {
@@ -2684,6 +2707,7 @@ impl<'a> Graph<'a> {
                     None => Kept::Channel(traces[i]),
                 },
                 Row::Lane(k) => Kept::Channel(self.lanes[k]),
+                Row::Under(k) => Kept::Lengths(self.lanes[k]),
                 // It takes no height: `handles` leaves it out.
                 Row::Held(_) => Kept::Channel(usize::MAX),
             })
@@ -2771,7 +2795,7 @@ impl<'a> Graph<'a> {
                 }
                 let row = match r {
                     Row::Lane(k) => Some(self.lanes[k]),
-                    Row::Trace(_) | Row::Held(_) => None,
+                    Row::Trace(_) | Row::Held(_) | Row::Under(_) => None,
                 };
                 self.take_steps(ui, keys::EDGE, row);
             }
@@ -2874,6 +2898,7 @@ impl<'a> Graph<'a> {
                 None => trace(i).to_owned(),
             },
             Row::Lane(k) => name(self.lanes[k]).to_owned(),
+            Row::Under(k) => format!("{}'s pulse lengths", name(self.lanes[k])),
             Row::Held(_) => String::new(),
         }
     }
@@ -3225,6 +3250,8 @@ impl Widget for Graph<'_> {
             .map_or_else(Vec::new, ShapeState::kept);
         let painted = memory.column.painted.clone();
         let stretch = apart(ticks);
+        #[cfg(feature = "decode")]
+        let lengths = self.lengths.take();
         let mut drawn = draw::Frame {
             visible: whole.intersect(layout.rect),
             layout: &layout,
@@ -3277,6 +3304,12 @@ impl Widget for Graph<'_> {
         });
         drawn.read = (probed.as_ref().zip(laid.as_ref())).map(|(r, laid)| r.on_row(!laid.tall));
         let held_rows = self.paint_rows(ui, rows, &drawn, hover, &grips);
+        #[cfg(feature = "decode")]
+        let pulse = lengths.and_then(|l| {
+            clipped(ui, rows, |ui| {
+                self::lengths::show(ui, id, l, self.viewer, &drawn)
+            })
+        });
         let kept = &mut memory.overview;
         self.paint_overview(ui, id, &frame, lies.as_ref(), (&view, ticks), kept);
         self.paint_cursors(ui, &frame, &view, on_cursor, &beside);
@@ -3302,6 +3335,10 @@ impl Widget for Graph<'_> {
             {
                 placed = Some(_rect);
             }
+        }
+        #[cfg(feature = "decode")]
+        if let Some(pulse) = pulse {
+            cursors_changed |= self.take_pulse(ui, &pulse);
         }
         self.paint_hint(ui, &layout, &mut memory, time);
         // Over all else, as a field is.
@@ -3449,7 +3486,7 @@ impl Graph<'_> {
         let channel = |r| match r {
             Row::Trace(i) => self.trace_channels().nth(i),
             Row::Lane(k) => Some(self.lanes[k]),
-            Row::Held(_) => None,
+            Row::Held(_) | Row::Under(_) => None,
         };
         (layout.order.iter())
             .map(|&r| (channel(r), layout.row(r).y_range()))
@@ -3472,6 +3509,7 @@ impl Graph<'_> {
                     let folded = self.folded_under(k, &mut block);
                     channels.extend(folded.map(|c| (c, at)));
                 }
+                Row::Under(_) => {}
             }
         }
         channels

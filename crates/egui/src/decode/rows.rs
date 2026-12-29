@@ -250,7 +250,7 @@ fn plain<'a>(shows: &'a Shows<'_>) -> impl Iterator<Item = usize> + 'a {
     (ordered(&shows.traces, shows.lanes, shows.order).into_iter()).filter_map(|r| match r {
         Own::Trace(i) => Some(shows.traces[i]),
         Own::Lane(k) => Some(shows.lanes[k]),
-        Own::Held(_) => None,
+        Own::Held(_) | Own::Under(_) => None,
     })
 }
 
