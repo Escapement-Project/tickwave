@@ -696,9 +696,12 @@ test("N pressed while the list looks for the row of the item before goes on from
   const [select, find] = ["select of an item", "list of an item"];
   await hold(page, select, find);
   await page.keyboard.press("n");
-  await expect.poll(() => waiting(page, select)).toBe(1);
-  await letGoOne(page, select);
-  await expect.poll(() => waiting(page, find)).toBe(1);
+  // The item before can still be read again for what was decoded since, so there may be more than one.
+  const found = async () => {
+    if ((await waiting(page, select)) > 0) await letGoOne(page, select);
+    return await waiting(page, find);
+  };
+  await expect.poll(found).toBeGreaterThan(0);
   // Whatever it asks until the fourth is selected finds the third, and the answers come once N is at
   // the fourth.
   await page.keyboard.press("n");
