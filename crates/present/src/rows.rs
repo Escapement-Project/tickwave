@@ -41,6 +41,29 @@ impl Analysis {
     }
 }
 
+/// `analyses` as the rows are laid out while those of `hidden` have none: their wires stand as if no
+/// decoder of theirs were there, and one stacked on them stands on what they stand on, or reads their
+/// wires. Each keeps its place. A page that cites an item of one shows it, so it isn't among `hidden`.
+pub fn without(analyses: &[Analysis], hidden: &[usize]) -> Vec<Analysis> {
+    let mut out = analyses.to_vec();
+    for (a, of) in out.iter_mut().enumerate() {
+        if hidden.contains(&a) {
+            // Reading nothing and on nothing, it is in no group.
+            (of.over, of.wires) = (None, vec![]);
+            continue;
+        }
+        while let Some(under) = of.over.filter(|u| hidden.contains(u)) {
+            of.over = analyses[under].over;
+            for w in &analyses[under].wires {
+                if !of.wires.contains(w) {
+                    of.wires.push(*w);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The channels that the analysis `id` of `recipe` reads itself, in the order of the ports of its
 /// decoder, `def`, each as `channel` places it by its name.
 pub fn wires(
@@ -339,6 +362,7 @@ mod tests {
             let view = &table["views"][case["view"].as_str().unwrap()];
             let all = view["analyses"].as_array().unwrap();
             let analyses: Vec<Analysis> = all.iter().map(analysis).collect();
+            let analyses = without(&analyses, &places(&case["hidden_decoders"]));
             let cited = places(&case["cited"]);
             let open = Open {
                 analyses: places(&case["open"]),

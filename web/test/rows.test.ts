@@ -3,13 +3,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { rowsOf, topsOf, type RowAnalysis, type ViewRow } from "../src/rows.ts";
+import { rowsOf, topsOf, without, type RowAnalysis, type ViewRow } from "../src/rows.ts";
 
 interface Case {
   readonly name: string;
   readonly view: string;
   readonly open?: number[];
   readonly hidden?: number[];
+  readonly hidden_decoders?: number[];
   readonly wires?: boolean;
   readonly cited?: [number, number];
   readonly rows: unknown[];
@@ -32,7 +33,7 @@ const said = (row: ViewRow): unknown[] => {
 for (const c of table.cases) {
   test(c.name, () => {
     const view = table.views[c.view];
-    const analyses = view.analyses.map((a) => ({ ...a, lead: a.lead ?? 0 }));
+    const analyses = without(view.analyses.map((a) => ({ ...a, lead: a.lead ?? 0 })), new Set(c.hidden_decoders));
     const open = {
       analyses: new Set(c.open),
       hidden: new Set(c.hidden),
