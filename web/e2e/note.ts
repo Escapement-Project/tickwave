@@ -14,6 +14,10 @@ export const text = (view: Locator) => form(view).getByLabel("More, if it needs 
 export const kind = (view: Locator) => form(view).getByLabel("Kind");
 export const id = (view: Locator) => form(view).getByLabel("id, for a link to it");
 export const channel = (view: Locator, name: string) => form(view).getByRole("checkbox", { name, exact: true });
+/** The figures a note states of its own: a line each, its name and what it is, and an empty one last. */
+export const figures = (view: Locator) => form(view).locator(".stated > div");
+export const figureName = (line: Locator) => line.getByLabel("The figure's name");
+export const figureIs = (line: Locator) => line.getByLabel("What it is");
 /** Why the note isn't taken, or what is asked before it is let go. */
 export const wrong = (view: Locator) => details(view).locator(".of-form [role=alert]");
 export const asks = (view: Locator) => details(view).locator(".ask:visible");

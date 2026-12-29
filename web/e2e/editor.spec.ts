@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { facts, sendFile } from "./corner.ts";
 import { notesBeside } from "./lists.ts";
-import { channel, editNote, ends, form, id, kind, label, noteButton, press, put, text, typeEnd, wrong } from "./note.ts";
+import { channel, editNote, ends, figureIs, figureName, figures, form, id, kind, label, noteButton, press, put, text, typeEnd, wrong } from "./note.ts";
 import { flag } from "./measures.ts";
 import { details } from "./shelf.ts";
 
@@ -368,14 +368,14 @@ const EDITS = JSON.parse(readFileSync("../testdata/view/edits.json", "utf8")) as
 const EVERY = EDITS.hand.map((l) => `${l}\n`).join("");
 const EVERY_GENERATED = EDITS.generated.map((l) => `${l}\n`).join("");
 
-/** Opens EVERY in the editor. */
-async function openEvery(page: Page): Promise<Locator> {
-  await page.route("**/fixtures/every.annotations.toml", (route) => route.fulfill({ body: EVERY, contentType: "application/toml" }));
-  await page.route("**/fixtures/every.gen.jsonl", (route) => route.fulfill({ body: EVERY_GENERATED, contentType: "application/jsonl" }));
+/** Opens EVERY in the editor, or `hand` with what a program wrote, `count` notes between them. */
+async function openEvery(page: Page, hand = EVERY, generated = EVERY_GENERATED, count = 4): Promise<Locator> {
+  await page.route("**/fixtures/every.annotations.toml", (route) => route.fulfill({ body: hand, contentType: "application/toml" }));
+  await page.route("**/fixtures/every.gen.jsonl", (route) => route.fulfill({ body: generated, contentType: "application/jsonl" }));
   await page.goto(`${SITE}open.html?src=../../fixtures/unavailable.tickwave&annotations=fixtures/every.annotations.toml`);
   const view = await viewReady(page);
   await notesBeside(page);
-  await expect(page.locator("#notes li")).toHaveCount(4);
+  await expect(page.locator("#notes li")).toHaveCount(count);
   return view;
 }
 
@@ -419,10 +419,113 @@ test("a change to one field of an annotation leaves every other as the file has 
   await editNote(page, view, "alias");
   await expect(label(view)).toHaveAttribute("placeholder", "A read");
   await press(view, "cancel").click();
+  // Its own figure has More open.
   await editNote(page, view, "mine");
-  await press(view, "more").click();
   await expect(press(view, "figure duration")).toBeVisible();
   await expect(press(view, "figure jitter")).toHaveCount(0);
+});
+
+/** Two notes with figures: one's own, and a program's that the second names. */
+const STATES = `format = "tickwave-annotations/1"
+${EDITS.hand[1]}
+include = ["every.gen.jsonl"]
+
+[[annotation]]
+id = "own"
+start = 10000
+end = 90000
+label = "Own"
+values = { read_data = "37.5 MHz", asked = "50 MHz" }   # as the scope gave them
+
+[[annotation]]
+id = "alias"
+ref = "gen/read"
+label = "Mine"
+`;
+
+test("the figures a note states are a line each under More, and one that breaks a rule is refused there", async ({ page }) => {
+  const read = EDITS.generated.map((l) => (l.includes('"label"') ? l.replace(/}$/, ', "values": {"clock": "10 MHz"}}') : l));
+  const view = await openEvery(page, STATES, read.map((l) => `${l}\n`).join(""), 3);
+  const lines = () => figures(view).evaluateAll((ls) => ls.map((l) => [...l.querySelectorAll("input")].map((i) => i.value).join(" ").trim()));
+  const said = () => figures(view).locator(".wrong:visible").allTextContents();
+  const save = () => press(view, "add").click();
+  let file = STATES;
+  const becomes = (was: string, is: string) => {
+    expect(file.split(was).length, was).toBe(2);
+    file = file.replace(was, is);
+    return expect.poll(() => handed(view)).toBe(file);
+  };
+
+  await editNote(page, view, "own");
+  expect(await lines()).toEqual(["asked 50 MHz", "read_data 37.5 MHz", ""]);
+  await figureIs(figures(view).first()).fill("48 MHz");
+  await put(view);
+  await becomes('asked = "50 MHz"', 'asked = "48 MHz"');
+
+  await editNote(page, view, "own");
+  const [first, third] = [figures(view).first(), figures(view).nth(2)];
+  await expect(third.getByRole("button")).toBeHidden();
+  await figureName(third).fill("Write data");
+  await figureIs(third).fill("49.9MHz");
+  // The next one's line is there, and the one filled in can go.
+  expect((await lines()).length).toBe(4);
+  await expect(third.getByRole("button")).toBeVisible();
+  // Said there though it was put away.
+  await press(view, "more").click();
+  await save();
+  await expect(figureName(third)).toBeFocused();
+  expect(await said()).toEqual([`name "Write data" is not lower-case letters, digits and '_', starting with a letter`]);
+  await expect(third.locator(".wrong")).toBeVisible();
+  await expect(wrong(view)).toBeEmpty();
+  await figureName(third).fill("write_data");
+  expect(await said()).toEqual([]);
+  await save();
+  await expect(figureIs(third)).toBeFocused();
+  expect(await said()).toEqual(['write_data = "49.9MHz" is not a decimal with one space and a unit where it has one, as "37.5 MHz" or "17"']);
+  await figureIs(third).fill("49.9 MHz");
+  // Of two of one name, the file would take one alone.
+  await figureName(figures(view).nth(3)).fill("asked");
+  await figureIs(figures(view).nth(3)).fill("17");
+  await save();
+  await expect(figureName(figures(view).nth(3))).toBeFocused();
+  expect(await said()).toEqual(["asked is there already"]);
+  expect(await handed(view)).toBe(file);
+  await figures(view).nth(3).getByRole("button", { name: "Take the figure out" }).click();
+  expect(await lines()).toEqual(["asked 48 MHz", "read_data 37.5 MHz", "write_data 49.9 MHz", ""]);
+  await put(view);
+  await becomes('asked = "48 MHz" }', 'asked = "48 MHz", write_data = "49.9 MHz" }');
+
+  await editNote(page, view, "own");
+  for (const left of [3, 2, 1]) {
+    await first.getByRole("button").click();
+    await expect(figures(view)).toHaveCount(left);
+    await expect(figureName(first)).toBeFocused();
+  }
+  await put(view);
+  await becomes('values = { read_data = "37.5 MHz", asked = "48 MHz", write_data = "49.9 MHz" }   # as the scope gave them\n', "");
+
+  // The figure of the one it names isn't its own.
+  await editNote(page, view, "alias");
+  expect(await lines()).toEqual([""]);
+  await label(view).fill("Still mine");
+  await put(view);
+  await becomes('"Mine"', '"Still mine"');
+});
+
+test("a new note's figures go into the file with it, and are on its card", async ({ page }) => {
+  const view = await openEvery(page, STATES, EVERY_GENERATED, 3);
+  await noteButton(view).click();
+  await label(view).fill("The clock");
+  await press(view, "more").click();
+  // One line is empty, however often a name is begun.
+  for (const [typed, lines] of [["a", 2], ["", 1], ["asked", 2]] as const) {
+    await figureName(figures(view).first()).fill(typed);
+    await expect(figures(view)).toHaveCount(lines);
+  }
+  await figureIs(figures(view).first()).fill("50 MHz");
+  await put(view);
+  expect(await handed(view)).toContain('label = "The clock"\nvalues = { asked = "50 MHz" }\n');
+  await expect(details(view)).toContainText(/asked\s*50 MHz/);
 });
 
 test("a generator's annotation is read, not edited, and a note on it adds a hand-written one that refers to it", async ({ page }) => {

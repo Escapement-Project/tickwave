@@ -499,6 +499,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     } else out.ref = n.ref;
     for (const k of ["label", "kind", "text", "paint"] as const) if (n[k]) out[k] = n[k];
     if (n.measure) out.measure = n.measure;
+    if (Object.keys(n.values).length > 0) out.values = n.values;
     return out;
   }
 
@@ -506,7 +507,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
    * out. The rest stay as the file has them. */
   function changes(was: WrittenNote, note: WrittenNote): { fields: Partial<Fields>; remove: string[] } {
     const [a, b] = [fields(was), fields(note)];
-    const changed = (["id", "start", "end", "channels", "label", "kind", "text", "paint", "measure", "ref"] as const).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+    const changed = (["id", "start", "end", "channels", "label", "kind", "text", "paint", "measure", "values", "ref"] as const).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
     return { fields: Object.fromEntries(changed.map((k) => [k, b[k]])), remove: changed.filter((k) => b[k] === undefined) };
   }
 

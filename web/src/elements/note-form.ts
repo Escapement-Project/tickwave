@@ -8,6 +8,7 @@ import { swatch, type Look, type Role } from "../roles.ts";
 import { Ask, ASK_CSS } from "./ask.ts";
 import { el } from "./dom.ts";
 import { icon } from "./icons.ts";
+import { NoteFigures, NOTE_FIGURES_CSS } from "./note-figures.ts";
 import type { WrittenNote } from "./writing.ts";
 
 /** What a note can name, and what it takes from it then. */
@@ -106,7 +107,7 @@ export const NOTE_FORM_CSS = `
 .narrow .card .of-form .kind { width: 100%; height: 40px; }
 .narrow .card .of-form .more, .narrow .card .of-form .id { height: 40px; }
 .narrow .card .of-form select { height: 36px; }
-${ASK_CSS}`;
+${NOTE_FIGURES_CSS}${ASK_CSS}`;
 
 export class NoteForm {
   /** Its two halves, which stand where the card's do. */
@@ -135,6 +136,7 @@ export class NoteForm {
   readonly #paint = el("div", "f");
   readonly #figures = el("div", "f");
   readonly #wire = el("select", null);
+  readonly #stated: NoteFigures;
   readonly #figure: ReadonlyMap<string, { readonly chip: HTMLButtonElement; readonly says: HTMLElement }>;
   #painted: string;
   #measured: string;
@@ -177,7 +179,7 @@ export class NoteForm {
     this.#on = new Map(host.channels().map((c) => [c.name, el("input", null)]));
     this.#more = button("More", "more", () => this.#open(this.#rest.hidden !== false));
     this.#more.className = "more";
-    this.#more.title = "Its id, what it names, who drives a wire, a figure it measures";
+    this.#more.title = "Its id, what it names, who drives a wire, figures it measures or states";
     this.#rest.id = "note-rest";
     this.#more.setAttribute("aria-controls", this.#rest.id);
     this.#naming = button(names?.ref ?? "", "names", () => this.#name(!this.#named));
@@ -191,13 +193,14 @@ export class NoteForm {
         return [what, { chip, says }];
       }),
     );
+    this.#stated = new NoteFigures(note.values, () => this.#wrote());
     this.#fill(note);
     this.what.append(this.fields, this.#rest);
     this.#restOf(note);
     this.#every.checked = note.channels.length === 0;
     for (const [name, c] of this.#on) c.checked = note.channels.includes(name);
     this.#sayNamed();
-    this.#open(note.ref !== null || note.paint !== "" || note.measure !== null);
+    this.#open(note.ref !== null || note.paint !== "" || note.measure !== null || Object.keys(note.values).length > 0);
     this.moved();
     this.#opened = { note: this.note, holds: this.#holds() };
     for (const half of [this.who, this.what]) half.addEventListener("keydown", (e) => this.#key(e));
@@ -241,6 +244,7 @@ export class NoteForm {
       text: this.#text.value.trim(),
       paint: this.#painted,
       measure: measures ? { channel: wire, what: this.#measured } : null,
+      values: this.#stated.values,
       ref: n?.ref ?? null,
     };
   }
@@ -270,6 +274,8 @@ export class NoteForm {
       this.#wrong.textContent = "Write what happens here first";
       return this.focus();
     }
+    const twice = this.#stated.twice();
+    if (twice) return this.#at(twice);
     this.#host.put();
   }
 
@@ -283,9 +289,11 @@ export class NoteForm {
   }
 
   /** Why the file didn't take it. */
-  refused(why: readonly string[]): void {
-    this.#wrong.replaceChildren(...why.map((line) => el("div", null, line)));
-    this.focus();
+  refused([lead, ...why]: readonly string[]): void {
+    const { rest, first } = this.#stated.refused(why);
+    if (first === null || rest.length > 0) this.#wrong.replaceChildren(...[lead, ...rest].map((line) => el("div", null, line)));
+    if (first) this.#at(first);
+    else this.focus();
   }
 
   /** Lets it go, then runs `then`: what is in it only once the reader has said so. */
@@ -413,7 +421,9 @@ export class NoteForm {
       return f;
     }));
     this.#figures.append(el("span", "quiet", "a figure it measures"), figures);
-    this.#rest.append(this.#paint, this.#figures);
+    const stated = el("div", "f");
+    stated.append(el("span", "quiet", "figures of its own"), this.#stated.el);
+    this.#rest.append(this.#paint, this.#figures, stated);
     this.#sayPaint();
   }
 
@@ -422,6 +432,12 @@ export class NoteForm {
     this.#more.setAttribute("aria-expanded", String(more));
     this.#more.replaceChildren(icon(more ? "down" : "right"), "More");
     if (more) this.#figuresChanged();
+  }
+
+  /** The focus goes to `field` under More, which is to be put right. */
+  #at(field: HTMLElement): void {
+    this.#open(true);
+    field.focus();
   }
 
   // What the reader does --------------------------------------------------------------------------

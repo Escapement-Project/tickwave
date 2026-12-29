@@ -63,7 +63,7 @@ interface Begun {
   readonly onItem: boolean;
 }
 
-const BLANK = { id: "", label: "", kind: "", text: "", paint: "", measure: null, ref: null } as const;
+const BLANK = { id: "", label: "", kind: "", text: "", paint: "", measure: null, values: {}, ref: null } as const;
 
 export class Writer implements NoteWriting {
   readonly #host: WriterHost;
@@ -188,9 +188,10 @@ export class Writer implements NoteWriting {
       const own = (k: "label" | "kind" | "text" | "paint") => (alias ? alias[k] : names && k !== "paint" && a[k] === names[k] ? null : a[k]) ?? "";
       const theirs = a.ref !== null && !alias ? this.#host.notes()!.byId.get(a.ref) : undefined;
       const paint = theirs && theirs.paint === a.paint ? "" : own("paint");
+      const values = (alias ? alias.values : theirs && JSON.stringify(theirs.values) === JSON.stringify(a.values) ? null : a.values) ?? {};
       const measure = alias || (theirs && JSON.stringify(theirs.measure) === JSON.stringify(a.measure)) ? null : (a.measure ?? this.#page!.measure(id));
       return {
-        note: { id, start: a.start, end: a.end, channels: a.channels ?? [], label: own("label"), kind: own("kind"), text: own("text"), paint, measure, ref: a.ref },
+        note: { id, start: a.start, end: a.end, channels: a.channels ?? [], label: own("label"), kind: own("kind"), text: own("text"), paint, measure, values, ref: a.ref },
         fresh: false,
         names,
         onItem: false,

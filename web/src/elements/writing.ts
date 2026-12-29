@@ -21,6 +21,8 @@ export interface WrittenNote {
   readonly text: string;
   readonly paint: string;
   readonly measure: { readonly channel: string; readonly what: string } | null;
+  /** The figures it states of its own, by name. */
+  readonly values: Readonly<Record<string, string>>;
   /** The annotation or the decoded item it names, which its ends and its channels are then of, and
    * what else it leaves empty. */
   readonly ref: string | null;

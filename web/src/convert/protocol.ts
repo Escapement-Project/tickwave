@@ -180,6 +180,7 @@ export interface Fields {
   text?: string;
   paint?: string;
   measure?: { channel: string; what: string };
+  values?: Readonly<Record<string, string>>;
   ref?: string;
 }
 
