@@ -43,6 +43,8 @@ const STILL_MS = 250;
 /** How long after its first rows came, or came afresh, a list goes on to the time it is to stand at,
  * where a search hasn't come that far and the reader hasn't scrolled it, ms. */
 const AIMED_MS = 500;
+/** How many times N or P asks for a row whose list is read again before it answers. */
+const TRIES = 4;
 /** How long a long list rests before its bar goes to where in it the reader is, ms. */
 const RESTS_MS = 200;
 /** The most rows in sight that are asked for while none are. */
@@ -70,7 +72,8 @@ export interface Row {
   readonly said: string;
   readonly start: number;
   readonly end: number;
-  pick(): void;
+  /** Selects what it is of; over once that is selected, or won't be. */
+  pick(): unknown;
   /** Opens the menu of what it is, where that has one. */
   readonly menu?: (at: Point, back: () => void) => void;
 }
@@ -391,8 +394,8 @@ export class List {
   #active: number | null = null;
   #selected: number | null = null;
   #selecting = 0;
-  /** A row was picked, and its item is not the one selected yet. */
-  #picking = false;
+  /** The pick of a row whose item is not the one selected yet. */
+  #picking: object | null = null;
   #narrow = false;
   #refreshedAt = -Infinity;
   #timer = 0;
@@ -838,7 +841,7 @@ export class List {
 
   /** Another item is selected, by no row of this list: it has no place until it is found here. */
   leaves(): void {
-    if (this.#picking) this.#picking = false;
+    if (this.#picking) this.#picking = null;
     else this.#selected = null;
   }
 
@@ -918,7 +921,8 @@ export class List {
 
   async #select(): Promise<void> {
     const source = this.#source;
-    if (!source) return;
+    // The row picked stands: what is selected until its item is, is the one before.
+    if (!source || (this.#picking && this.#selected !== null)) return;
     const seq = ++this.#selecting;
     try {
       const row = await source.selected();
@@ -1323,9 +1327,16 @@ export class List {
   /** Takes the plot to `row`, which is then the one selected. */
   #pick(row: Row, key: string): void {
     this.#host.leaving(() => {
-      if (!key.startsWith("f")) [this.#selected, this.#picking] = [Number(key), true];
+      const picking = {};
+      if (!key.startsWith("f")) [this.#selected, this.#picking] = [Number(key), picking];
+      // A look for the row of the one before is void.
+      this.#selecting++;
       this.#draw();
-      row.pick();
+      void Promise.resolve(row.pick()).finally(() => {
+        if (this.#picking !== picking) return;
+        this.#picking = null;
+        this.selectionMoved();
+      });
     });
   }
 
@@ -1511,27 +1522,33 @@ export class List {
     const ends = () => [this.#first, this.#first + this.#starts.length];
     const long = this.#long;
     if (long && this.#selected === null && !long.has(from) && !(await this.#reach({ time: from }))) return true;
-    let i = next();
-    if (this.#long) {
-      // The next one may be in the next part.
-      const { before, after } = this.#long.part;
-      const [least, most] = ends();
-      if ((i < least && before > 0) || (i >= most && after > 0)) {
-        if (!(await this.#reach({ row: Math.max(0, Math.floor(this.#reel.before(i))) }))) return true;
-        i = next();
+    const there = (i: number) => this.#reach({ row: Math.max(0, Math.floor(this.#reel.before(i))) });
+    for (let tries = 0; tries < TRIES; tries++) {
+      let i = next();
+      if (this.#long) {
+        // The next one may be in the next part.
+        const { before, after } = this.#long.part;
+        const [least, most] = ends();
+        if ((i < least && before > 0) || (i >= most && after > 0)) {
+          if (!(await there(i))) return true;
+          i = next();
+        }
       }
+      const [least, most] = ends();
+      if (i < least || i >= most) return true;
+      const row = this.#rows.get(i) ?? (await source.rows(i - least, i - least + 1))?.rows[0];
+      if (source !== this.#source) return true;
+      if (row) {
+        if (this.#long || (i >= this.#from && i < this.#to)) {
+          this.#active = this.#place(i);
+          this.#scrollTo(this.#active, false);
+        }
+        this.#pick(row, String(i));
+        return true;
+      }
+      // The list is being read again, which voids what was asked of the reading before.
+      if (!(await there(i))) return true;
     }
-    const [least, most] = ends();
-    if (i < least || i >= most) return true;
-    const page = this.#rows.get(i) ? null : await source.rows(i - least, i - least + 1);
-    if (source !== this.#source) return true;
-    const row = this.#rows.get(i) ?? page?.rows[0];
-    if (!row) return true;
-    if (this.#long || (i >= this.#from && i < this.#to)) {
-      this.#active = this.#place(i);
-      this.#scrollTo(this.#active, false);
-    }
-    this.#pick(row, String(i));
     return true;
   }
 

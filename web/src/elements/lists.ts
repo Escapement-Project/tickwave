@@ -35,7 +35,7 @@ export interface ListsHost {
   /** The note shown, by its id. */
   noted(): string | null;
   /** Selects the item, bringing it into view where the window doesn't show it whole. */
-  go(at: ItemAt): void;
+  go(at: ItemAt): Promise<void>;
   /** Opens the menu of an item at a point on screen, and of one known by its place alone, once it is
    * read; `back` gives the focus back. */
   menu(of: ItemOf, at: Point, back: () => void): void;
@@ -777,7 +777,7 @@ export class DecoderList extends Lists {
       icon: this.#asText ? null : this.icon,
       time: l.time,
       kind: null,
-      words: this.#asText ? () => this.#chars(l, analysis, (i) => this.host.go(at(i))) : l.text,
+      words: this.#asText ? () => this.#chars(l, analysis, (i) => void this.host.go(at(i))) : l.text,
       marked: doubted,
       said: `${l.time}  ${l.text}${doubted ? ", some of it in doubt" : ""}`,
       start: l.start,

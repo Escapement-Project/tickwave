@@ -5,7 +5,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
-import { holdable, hold, letGo, waiting } from "./held-decode.ts";
+import { answered, holdable, hold, letGo, letGoOne, waiting } from "./held-decode.ts";
 import { rowNames, unfold } from "./rows.ts";
 import { count, details, entry, find, inHead, list, openList, place, pressAsItGrows, risen, rows, says, shelf, traces } from "./shelf.ts";
 
@@ -681,6 +681,70 @@ test("N and P go on from what is selected over the end of the rows there are, wh
   for (let i = 0; i < 20; i++) await page.keyboard.press("n");
   give();
   await expect.poll(stands).toBe("2,068 of 32,003");
+});
+
+/** What the list's head says of the row selected, as "2 of 32,003". */
+const stands = (view: Locator) => place(view).evaluate((e) => (e as HTMLElement).innerText.replace(/\s+/g, " ").trim());
+
+test("N pressed while the list looks for the row of the item before goes on from the row N came to", async ({ page }) => {
+  await holdable(page);
+  const view = await open(page, `src=${RECORD}&${READ}`);
+  await openList(view, "wire");
+  await rows(view).nth(1).click();
+  await expect.poll(() => stands(view)).toMatch(/^2 of /);
+  await answered(page);
+  const [select, find] = ["select of an item", "list of an item"];
+  await hold(page, select, find);
+  await page.keyboard.press("n");
+  await expect.poll(() => waiting(page, select)).toBe(1);
+  await letGoOne(page, select);
+  await expect.poll(() => waiting(page, find)).toBe(1);
+  // Whatever it asks until the fourth is selected finds the third, and the answers come once N is at
+  // the fourth.
+  await page.keyboard.press("n");
+  await expect.poll(() => stands(view)).toMatch(/^4 of /);
+  while ((await waiting(page, find)) > 0) await letGoOne(page, find);
+  expect(await stands(view)).toMatch(/^4 of /);
+  await page.keyboard.press("n");
+  await letGo(page);
+  await answered(page);
+  expect(await stands(view)).toMatch(/^5 of /);
+});
+
+test("a note's row pressed again, then let go of, is selected no more", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&${READ}`);
+  await openList(view, "notes");
+  const at = Number(await rows(view).nth(3).getAttribute("aria-posinset"));
+  for (let i = 0; i < 2; i++) {
+    await row(view, at).click();
+    await expect(row(view, at)).toHaveAttribute("aria-selected", "true");
+    await expect(details(view)).toBeVisible();
+  }
+  await details(view).getByRole("button", { name: "Shut", exact: true }).click();
+  await expect(details(view)).toBeHidden();
+  await expect(picked(view)).toHaveCount(0);
+});
+
+test("N pressed as the list reads its rows afresh, as further ones come into sight, isn't lost", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await holdable(page);
+  const view = await open(page, `src=${LONGER}`);
+  await openList(view, "wire");
+  await expect(rows(view).first()).toBeVisible({ timeout: 20_000 });
+  await scroll(view).evaluate((s) => (s.scrollTop = 1900 * 27));
+  await row(view, 1905).click();
+  await expect.poll(() => stands(view)).toBe("1,905 of 32,003");
+  await answered(page);
+  // N gets as far as there are words for the rows, and waits for the next one's.
+  await hold(page, "list", "spans");
+  for (let i = 0; i < 150; i++) await page.keyboard.press("n");
+  await expect.poll(() => waiting(page, "list")).toBeGreaterThan(0);
+  expect(await stands(view)).not.toBe("2,055 of 32,003");
+  // The rows around another place: the listing N asked of is over once the worker has begun that.
+  await scroll(view).evaluate((s) => (s.scrollTop = 3500 * 27));
+  await expect.poll(() => waiting(page, "spans")).toBe(1);
+  await letGo(page);
+  await expect.poll(() => stands(view)).toBe("2,055 of 32,003");
 });
 
 test("a window of a long list has its rows alone, and all of them come back at the same time", async ({ page }) => {

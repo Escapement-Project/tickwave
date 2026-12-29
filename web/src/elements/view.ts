@@ -2636,6 +2636,7 @@ export class TickwaveView extends TickwaveElement {
     const { length, timebase } = { length: () => info()?.length ?? 0, timebase: () => info()?.timebase ?? { num: 1, den: 1 } };
     const shelf: Shelf = new Shelf({
       ...this.#cardHost(),
+      go: (at) => this.#decoding.select(at, true),
       length,
       timebase,
       time,
