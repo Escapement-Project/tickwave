@@ -12,12 +12,14 @@ pub mod clock;
 pub mod i2c;
 pub mod jtag;
 pub mod jtagdp;
+mod packed;
 #[cfg(feature = "recipe")]
 pub mod recipe;
 pub mod sessions;
 pub mod smbus;
 pub mod spi;
 pub mod swd;
+pub mod tap;
 pub mod uart;
 
 use escapement_tickwave_decode::Tick;

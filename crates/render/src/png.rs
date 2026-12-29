@@ -11,8 +11,8 @@ use tiny_skia::{
     PixmapPaint, PremultipliedColorU8, Rect, Stroke, StrokeDash, Transform,
 };
 
+use crate::colour::value;
 use crate::scene::{Item, PX_PER_INCH, Paint, Scene, strip_runs};
-use crate::svg::value;
 use crate::text::{Face, shaped, units_per_em};
 use crate::{Background, Colours, Error};
 
