@@ -35,7 +35,7 @@ mod wrongs;
 
 pub use foot::{Count, Entry, Opens, foot};
 pub use offers::{Adds, Offer};
-pub use part::rows_in;
+pub use part::{Had, Keeps, rows_in};
 pub use reads::{Own, Read, ReadOf, Unread};
 pub use search::{Common, Group, Hit, Search, SearchFor, SearchPlan};
 pub use walk::Walked;
@@ -1497,6 +1497,20 @@ impl Running {
     /// The most items a span of `list_span` may hold (`DecodeOptions::list_at_most`).
     pub fn list_at_most(&self) -> u64 {
         self.list_at_most
+    }
+
+    /// Has a span of `list_span` hold this many items at most from now on. One that may hold too many
+    /// then is let go.
+    pub fn set_list_at_most(&mut self, items: u64) {
+        if items < self.list_at_most {
+            self.drop_list();
+        }
+        self.list_at_most = items;
+    }
+
+    /// The most items a piece of a walk or a search derives: more would make it no faster.
+    fn piece_at_most(&self) -> u64 {
+        self.list_at_most.min(LIST_ITEMS_AT_MOST)
     }
 
     /// Whether the List's span has the rows alone that it was asked for, each without its elements.
@@ -3751,7 +3765,7 @@ inputs = { transfers = { analysis = "wire" } }
     #[test]
     fn a_part_with_few_rows_reaches_on_until_it_has_some() {
         let options = DecodeOptions {
-            list_at_most: 80,
+            list_at_most: 160,
             ..DecodeOptions::default()
         };
         let (mut r, _) = swd_with(&options);
@@ -3794,6 +3808,143 @@ inputs = { transfers = { analysis = "wire" } }
             }
         }
         assert!(reached > 0, "none had to");
+    }
+
+    /// A long list has the rows around the sight first, and once they are there as many more as may be
+    /// held. It goes on with those until the sight nears their end; where it leaves the rows there are
+    /// before they come, those around it come first again.
+    #[test]
+    fn a_long_list_reaches_on_around_what_is_in_sight() {
+        let most = 60;
+        let (mut r, _) = swd_with(&DecodeOptions {
+            list_at_most: most,
+            ..DecodeOptions::default()
+        });
+        while r.host.step().unwrap() | r.after_step() {}
+        let all = 0..r.recording.length();
+        let of = |names: &[&str]| {
+            let id = |name: &&str| r.lanes[0].schema.kind_id(name).unwrap();
+            RowsOf {
+                kinds: names.iter().map(id).collect(),
+                ..RowsOf::every(0, 0)
+            }
+        };
+        let next = |rows: &RowsOf, sight: &Range<u64>, had: Option<(&Range<i64>, bool, bool)>| {
+            let had = had.map(|(at, ready, away)| Had { at, ready, away });
+            r.rows_next(rows, &all, (sight, false), had)
+        };
+        let rows = of(&["transfer"]);
+        let around = |sight: &Range<u64>| r.rows_around(&rows, &all, sight, false);
+        let total = r.rows_held(&rows, &all);
+        let sight = total / 2..total / 2 + 3;
+        let near = next(&rows, &sight, None).unwrap();
+        assert_eq!(near, around(&sight));
+        assert_eq!(next(&rows, &sight, Some((&near, false, true))), None);
+        assert_eq!(next(&rows, &sight, Some((&near, true, true))), None);
+        let far = next(&rows, &sight, Some((&near, true, false))).unwrap();
+        assert!(far.start < near.start && near.end < far.end);
+        let held = r.rows_held(&rows, &far);
+        assert!(held <= most && held > r.rows_held(&rows, &near), "{held}");
+        assert_eq!(next(&rows, &sight, Some((&far, true, false))), None);
+        let moved = sight.start + 4..sight.end + 4;
+        assert_eq!(next(&rows, &moved, Some((&far, true, false))), None);
+        let first = r.rows_before(&rows, &all, far.start);
+        let nears = first + held - 8..first + held - 5;
+        let on = next(&rows, &nears, Some((&far, true, false))).unwrap();
+        assert!(
+            on.start > far.start && on.end > far.end,
+            "{on:?} of {far:?}"
+        );
+        let past = first + held + 20..first + held + 23;
+        let there = next(&rows, &past, Some((&far, true, false)));
+        assert_eq!(there, Some(around(&past)));
+
+        let few = of(&["wait-run"]);
+        // With more to hold, more of them, wherever the sight is among those.
+        r.set_list_at_most(120);
+        let had = Some(Had {
+            at: &far,
+            ready: true,
+            away: false,
+        });
+        let more = r.rows_next(&rows, &all, (&sight, false), had).unwrap();
+        assert!(r.rows_held(&rows, &more) > held && more.start < far.start);
+
+        // Of a bus's rows with many items between one and the next, no more than are soon read.
+        r.set_list_at_most(12);
+        let sight = 8..9;
+        let near = r.rows_around(&few, &all, &sight, false);
+        assert!(r.rows_held(&few, &near) < r.rows_held(&few, &all) / 2);
+        let had = Some(Had {
+            at: &near,
+            ready: true,
+            away: false,
+        });
+        assert_eq!(r.rows_next(&few, &all, (&sight, false), had), None);
+    }
+
+    /// Rows that take their time to come are waited for only where the ones there are in sight.
+    #[test]
+    fn a_sight_that_leaves_a_long_list_before_more_comes_has_its_own_rows_first() {
+        let (mut r, _) = swd_with(&DecodeOptions {
+            list_at_most: 24,
+            ..DecodeOptions::default()
+        });
+        while r.host.step().unwrap() | r.after_step() {}
+        let all = 0..r.recording.length();
+        let rows = RowsOf {
+            kinds: vec![r.lanes[0].schema.kind_id("transfer").unwrap()],
+            ..RowsOf::every(0, 0)
+        };
+        let far = r.rows_span(&rows, &all, 60..78);
+        assert!(r.rows_held(&rows, &far) > 4 * 3);
+        for (sight, away) in [(70..73, false), (62..65, true)] {
+            let had = Had {
+                at: &far,
+                ready: false,
+                away,
+            };
+            let near = away.then(|| r.rows_around(&rows, &all, &sight, false));
+            assert_eq!(r.rows_next(&rows, &all, (&sight, false), Some(had)), near);
+        }
+    }
+
+    /// What stays decoded of a list goes by what may be held: all of it, or a stretch around the window,
+    /// the shorter the less that is.
+    #[test]
+    fn what_stays_decoded_of_a_list_goes_by_what_it_may_hold() {
+        let (mut r, _) = swd();
+        while r.host.step().unwrap() | r.after_step() {}
+        let long = r.recording.length();
+        // Among the transfers.
+        let window = 384_000_000..384_500_000;
+        let whole = r.list_keeps(0, &window, 50);
+        assert_eq!((whole.at, whole.rows), (0..long, whole.all));
+        assert_eq!(whole.columns.iter().sum::<u64>(), whole.all);
+        let mut was = whole.all;
+        for most in [100, 40] {
+            r.set_list_at_most(most);
+            let some = r.list_keeps(0, &window, 50);
+            assert!(some.rows < was && some.rows <= most, "{some:?}");
+            assert!(some.at.start <= window.start && window.start < some.at.end);
+            was = some.rows;
+        }
+    }
+
+    /// Fewer to hold lets a list go that may have too many, and more leaves it.
+    #[test]
+    fn a_list_keeps_to_what_it_may_hold_from_now_on() {
+        let (mut r, _) = swd();
+        while r.host.step().unwrap() | r.after_step() {}
+        let all = 0..r.recording.length();
+        r.list_span(0, all.clone()).unwrap();
+        while r.host.step().unwrap() | r.after_step() {}
+        r.set_list_at_most(2 * LIST_ITEMS_AT_MOST);
+        assert_eq!(r.listed(), Some(Listing::Listed));
+        assert_eq!(r.piece_at_most(), LIST_ITEMS_AT_MOST);
+        r.set_list_at_most(80);
+        assert_eq!((r.listed(), r.piece_at_most()), (None, 80));
+        assert_eq!(r.list_span(0, all), Ok(Listing::TooMany(r.chain_items(0))));
     }
 
     /// By the counts alone, each row's number is how many start before it, and its place is where

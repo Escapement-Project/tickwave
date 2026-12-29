@@ -1002,7 +1002,8 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
   analysis's with their parts, are more than 150,000 (`DecodeOptions::list_at_most`), only the rows around
   those in sight are decoded, and the counts give the list its length. A row that isn't decoded yet shows
   about when it is. Copy and Save read all the rows first, on the decode's worker, and stop when pressed
-  again.
+  again. `Decode::list_at_most` changes that number while the decode runs, and `Decode::list_keeps` says how
+  many rows stay decoded and where in the recording they are, for a setting of yours.
 - **Values** are in hex where their decoder doesn't say how they're written, and `Decode::write_values` has
   them in decimal or binary, on the tracks, in the lists and on the card. An error keeps its decoder's words.
 - **Text**: a decoder whose schema declares a kind's text lists its lines, joined from its items'

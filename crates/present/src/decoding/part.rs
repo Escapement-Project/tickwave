@@ -1,6 +1,7 @@
 //! A list of any length, by the counts: how many rows there are, how many come before a time, and
 //! where a row lies that isn't decoded. A view decodes the few around those it shows
-//! (`Running::list_rows`), and has the rest from here.
+//! (`Running::list_rows`), and has the rest from here. Once those are there it decodes as many more
+//! around them as it may hold, so that little is left to wait for near by.
 
 use std::ops::Range;
 
@@ -14,6 +15,30 @@ const FEW: u64 = 1 << 12;
 /// which a line takes many.
 const ROWS: u64 = 1 << 11;
 const BYTES: u64 = 1 << 15;
+/// How many items of the chain decoding those further around may read for each that may be held: on a
+/// bus whose rows are of many items each, more would keep a processor busy for seconds after each move.
+const READS: u64 = 14;
+
+/// What a list has of its rows, or is to have.
+#[derive(Clone, Copy, Debug)]
+pub struct Had<'a> {
+    pub at: &'a Range<i64>,
+    /// They have all come.
+    pub ready: bool,
+    /// The sight isn't among the rows shown, those there were before while these come.
+    pub away: bool,
+}
+
+/// How much of a list stays decoded while a window is in sight.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Keeps {
+    /// How many rows it has, and how many of them stay, those that start in `at`.
+    pub all: u64,
+    pub rows: u64,
+    pub at: Range<i64>,
+    /// How many start in each of so many equal parts of the recording.
+    pub columns: Vec<u64>,
+}
 
 /// Which of `len` rows decoded over `at`, a part of the list of `of`, start in it and have all come,
 /// and as much of `at` as those are all of; None where that is nothing. `start` is where one starts
@@ -84,8 +109,93 @@ impl Running {
         self.rows_span(rows, of, sight.start.saturating_sub(around)..to)
     }
 
+    /// The span that a long list, `lines` or not as `rows_around` has it, is to have the rows of next
+    /// while those numbered `sight` are in sight: those around these where it hasn't these, and then as
+    /// many as may be held. None where what it `had` will do.
+    pub fn rows_next(
+        &self,
+        rows: &RowsOf,
+        of: &Range<i64>,
+        (sight, lines): (&Range<u64>, bool),
+        had: Option<Had<'_>>,
+    ) -> Option<Range<i64>> {
+        let near = || self.rows_around(rows, of, sight, lines);
+        let last = sight.end.min(self.rows_held(rows, of)).saturating_sub(1);
+        let has =
+            |at: &Range<i64>, n: u64| at.contains(&self.row_place(rows, of, n).start.max(of.start));
+        let there = had.filter(|had| has(had.at, sight.start) && has(had.at, last));
+        let Some(had) = there else {
+            return Some(near());
+        };
+        if !had.ready {
+            // Many take their time to come.
+            let many = self.rows_held(rows, had.at) > 4 * self.around(lines);
+            return (had.away && many).then(near);
+        }
+        if had.away {
+            // It comes to those first, or it would leave them again for more.
+            return None;
+        }
+        let far = self.rows_further_around(rows, of, sight, lines);
+        let more = [far.start..had.at.start, had.at.end..far.end];
+        let more = (more.iter().filter(|at| !at.is_empty())).map(|at| self.rows_held(rows, at));
+        (more.sum::<u64>() > self.rows_held(rows, &far) / 4).then_some(far)
+    }
+
+    /// `rows_around`, of as many as may be held, as far as reading them takes no more than `READS`
+    /// says.
+    fn rows_further_around(
+        &self,
+        rows: &RowsOf,
+        of: &Range<i64>,
+        sight: &Range<u64>,
+        lines: bool,
+    ) -> Range<i64> {
+        let total = self.rows_held(rows, of);
+        // A bucket at either end holds a few more.
+        let seen = sight.end.saturating_sub(sight.start);
+        let mut around = self.list_at_most.saturating_sub(seen) / 8 * 3;
+        while around > self.around(lines) {
+            let to = sight.end.saturating_add(around).min(total);
+            let span = self.rows_span(rows, of, sight.start.saturating_sub(around)..to);
+            if self.chain_held(rows.lane, &span) <= READS * self.list_at_most {
+                return span;
+            }
+            around /= 2;
+        }
+        self.rows_around(rows, of, sight, lines)
+    }
+
+    /// What stays decoded of the list of lane `k`, of the row that stands for it, while `window` is in
+    /// sight, by the counts so far: for a view that shows what more or less to hold comes to.
+    pub fn list_keeps(&self, k: usize, window: &Range<i64>, columns: usize) -> Keeps {
+        let schema = &self.lanes[k].schema;
+        let mut rows = RowsOf::every(k, schema.kinds.len());
+        let row = |id: &KindId| schema.kind(*id).map(|kind| kind.row);
+        rows.kinds.retain(|id| row(id) == Some(schema.lead));
+        let of = 0..self.recording.length();
+        let edge = |n: usize| (i128::from(of.end) * n as i128 / columns.max(1) as i128) as i64;
+        let at = match self.rows_whole(&rows, &of) {
+            true => of.clone(),
+            false => {
+                let first = self.rows_before(&rows, &of, window.start.clamp(0, of.end));
+                let past = self.rows_before(&rows, &of, window.end.clamp(0, of.end));
+                let sight = first..past.min(first + self.around(false));
+                self.rows_further_around(&rows, &of, &sight, false)
+            }
+        };
+        Keeps {
+            all: self.rows_held(&rows, &of),
+            rows: self.rows_held(&rows, &at),
+            columns: (0..columns)
+                .map(|n| self.rows_held(&rows, &(edge(n)..edge(n + 1))))
+                .collect(),
+            at,
+        }
+    }
+
     fn around(&self, lines: bool) -> u64 {
-        (if lines { BYTES } else { ROWS }).min(self.list_at_most / 4)
+        (if lines { BYTES } else { ROWS }).min(self.list_at_most / 8)
     }
 
     /// The span to read for a part of the list of `of` in place of `at`, which came to have only

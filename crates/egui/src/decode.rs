@@ -31,6 +31,7 @@ use escapement_tickwave_decode::recipe::{Input, Recipe, Registry};
 use escapement_tickwave_decode::{
     AnalysisId, Id as ItemId, Item, KindDecl, Notation, Schema, Tick, citation,
 };
+pub use escapement_tickwave_present::decoding::Keeps;
 use escapement_tickwave_present::decoding::cite::Marker;
 use escapement_tickwave_present::decoding::persist::Feed;
 use escapement_tickwave_present::decoding::{Open, Read, ReadOf, Wrongs};
@@ -179,9 +180,10 @@ pub(crate) struct Inner {
     pub(crate) run: u64,
     /// Whether a graph marks the recording's errors, so the worker looks for them.
     finds: bool,
-    /// What the host has said since of how values are written (`write_values`), for each decode the
-    /// worker binds.
+    /// What the host has said since of how values are written (`write_values`) and of how many items
+    /// a list holds (`list_at_most`): for each decode the worker binds.
     values: Notation,
+    list_at_most: u64,
     /// Counts the times the recording was asked for again: a `reopen` that another call has
     /// overtaken gives way to it.
     opens: u64,
@@ -216,6 +218,7 @@ impl Decode {
             run: 0,
             finds: false,
             values: Notation::Hex,
+            list_at_most: options.list_at_most,
             opens: 0,
         };
         Self::with(ctx, options, Arc::new(registry), inner, Arc::new(open))
@@ -363,6 +366,7 @@ impl Decode {
             run: 0,
             finds: g.finds,
             values: g.values,
+            list_at_most: g.list_at_most,
             opens: 0,
         };
         drop(g);
@@ -483,6 +487,37 @@ impl Decode {
             }
             self.ctx.request_repaint();
         }
+    }
+
+    /// Has the shelf's list hold this many decoded items at most, in place of the
+    /// `DecodeOptions::list_at_most` it was started with. Ask every frame.
+    pub fn list_at_most(&self, items: u64) {
+        let mut g = self.lock();
+        if std::mem::replace(&mut g.list_at_most, items) != items {
+            if let Phase::Running(r) = &mut g.phase {
+                r.set_list_at_most(items);
+            }
+            self.ctx.request_repaint();
+        }
+    }
+
+    /// What stays decoded of a list while `window` is in sight, and the name of its decoder: the one of
+    /// this `id`, or without one that with the most rows. `columns` as in `Keeps`. None while there is
+    /// no decoder to list.
+    pub fn list_keeps(
+        &self,
+        id: Option<&str>,
+        window: &Range<i64>,
+        columns: usize,
+    ) -> Option<(String, Keeps)> {
+        let g = self.lock();
+        let Phase::Running(r) = &g.phase else {
+            return None;
+        };
+        let lanes = 0..r.lanes.len();
+        let asked = id.and_then(|id| lanes.clone().find(|&k| r.host.name(r.lanes[k].id) == id));
+        let k = asked.or_else(|| lanes.max_by_key(|&k| r.list_keeps(k, window, 0).all))?;
+        Some((r.lanes[k].name.clone(), r.list_keeps(k, window, columns)))
     }
 
     /// Wakes the worker, parked where it had nothing to run.
@@ -834,6 +869,7 @@ fn work(
         return;
     }
     running.write_values(g.values);
+    running.set_list_at_most(g.list_at_most);
     g.phase = Phase::Running(Box::new(running));
     g.run += 1;
     let shown = g.shown.clone();

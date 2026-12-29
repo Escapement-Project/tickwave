@@ -4357,6 +4357,35 @@ fn a_long_list_says_no_count_that_is_of_hidden_kinds_too() {
     assert_eq!(figure(&mut h), [""; 0], "counted with the requests");
 }
 
+/// A list that may hold more from now on has all its rows, or as many more as that is, and with
+/// less again it has some of them, those in sight among them; and so it goes for one bound again.
+#[test]
+fn a_list_has_as_many_rows_as_it_may_hold_from_now_on() {
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER).len();
+    let mut h = too_many(MOST);
+    part_of(&mut h);
+    let held = |h: &Harness<'_, Configuring>| listed(&h.state().decode, 0).map_or(0, |l| l.len());
+    assert!(held(&h) < 60);
+    h.state().decode.list_at_most(200);
+    part_of(&mut h);
+    let more = held(&h);
+    assert!((100..=200).contains(&more), "{more}");
+    h.state().decode.list_at_most(u64::MAX);
+    part_of(&mut h);
+    assert!(held(&h) >= transfers);
+    let Configuring {
+        decode, decoded, ..
+    } = h.state_mut();
+    decode.restart(decoded);
+    stepped(&mut h, "decoded again", finished);
+    part_of(&mut h);
+    assert!(held(&h) >= transfers, "{}", held(&h));
+    h.state().decode.list_at_most(MOST);
+    part_of(&mut h);
+    assert!(held(&h) < 60);
+    assert!(!rows(&h).is_empty());
+}
+
 /// The rows in sight stay where they are as others are decoded around them.
 #[test]
 fn the_rows_in_sight_stand_as_others_come() {
@@ -4444,17 +4473,22 @@ fn a_long_list_of_a_kind_that_few_are_of_has_its_rows() {
     h.run_steps(3);
     kinds(&mut h, "turnaround");
     kinds(&mut h, "transfer");
-    part_of(&mut h);
     let has = |at: &Range<i64>| {
         let every = of_kind(escapement_tickwave_decoders::swd::TURNAROUND_PART);
         every.iter().filter(|(_, i)| at.contains(&i.start)).count()
     };
-    let (asked, reaches) = match &h.state().decode.lock().phase {
-        Phase::Running(r) => (r.list_axis().cloned(), r.list_reaches().cloned()),
-        _ => unreachable!("it decodes"),
-    };
-    let (asked, reaches) = (has(&asked.unwrap()), has(&reaches.unwrap()));
-    assert!(asked < reaches, "it had enough: {asked} of {reaches}");
+    let mut reached = false;
+    for _ in 0..200 {
+        std::thread::sleep(Duration::from_millis(1));
+        if let Phase::Running(r) = &h.state().decode.lock().phase
+            && let (Some(asked), Some(reaches)) = (r.list_axis(), r.list_reaches())
+        {
+            reached |= has(asked) < has(reaches);
+        }
+        h.step();
+    }
+    assert!(reached, "it had enough");
+    part_of(&mut h);
     let shown = rows(&h);
     let there = shown.iter().filter(|(_, says)| says.contains("Turnaround"));
     assert!(there.count() > 3, "{shown:?}");

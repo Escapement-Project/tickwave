@@ -8,7 +8,7 @@ use std::ops::Range;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{KindId, Schema, grouped};
 use escapement_tickwave_present::decoding::{
-    Common, Group, Hit, Listing, Running, SearchFor, rows_in,
+    Common, Group, Had, Hit, Listing, Running, SearchFor, rows_in,
 };
 use escapement_tickwave_present::find::{RowsOf, typed_time};
 use escapement_tickwave_present::stretch::Stretch;
@@ -218,8 +218,12 @@ fn wants(
             state.view.reel = Reel::default();
         }
         let part = now.filter(|a| a.rows == rows);
-        let has = part.map(|a| (a.at(r), a.ready(r)));
-        let axis = (long.wants(r, &state.view.reel, has))
+        let had = part.map(|a| Had {
+            at: a.at(r),
+            ready: a.ready(r),
+            away: state.away,
+        });
+        let axis = (long.wants(r, &state.view.reel, had))
             .or_else(|| Some(part?.axis.clone()))
             .unwrap_or_else(|| long.of.clone());
         state.long = Some(long);
