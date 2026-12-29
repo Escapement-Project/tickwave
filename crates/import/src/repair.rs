@@ -1,7 +1,8 @@
 //! A repaired copy of a recording cut off before its footer, as `tickwave repair` writes one: the
 //! format's Repairer keeps the records before the cut and writes a footer for them, or, where
 //! those can't be finished as they lie, its Recutter writes the recording again. Each
-//! annotation generator's file goes beside the copy. The file repaired is only read.
+//! annotation generator's file goes beside the copy. The file repaired is only read. The Open page
+//! repairs a dropped file by the same `mend`.
 
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -17,15 +18,10 @@ use escapement_tickwave_format::writer::{
     Bundle, Threads, WriteOptions, generator_file, generator_file_name,
 };
 
-/// What `repair_file` wrote.
-#[derive(Debug)]
+/// What came of the annotations and the operands a copy holds written again.
+#[derive(Debug, Default)]
 #[non_exhaustive]
-pub struct Repaired {
-    /// The copy's header.
-    pub header: Header,
-    pub made: Made,
-    /// Whether the copy replaced a file.
-    pub replaced: bool,
+pub struct Rewritten {
     /// Each annotation line left out, as it would not resolve, and why.
     pub left_out: Vec<String>,
     /// By generator, what was carried that this version doesn't know.
@@ -36,6 +32,66 @@ pub struct Repaired {
     /// What the hand-written file the recording bundled holds, which the copy of one cut off
     /// doesn't carry: each annotation's id, then its tables, as `[view]`.
     pub hand_written: Vec<String>,
+}
+
+impl Rewritten {
+    /// What to say of it, a line each. True where something of the recording isn't in the copy.
+    pub fn lines(&self) -> impl Iterator<Item = (bool, String)> + '_ {
+        let left_out = (self.left_out.iter())
+            .map(|why| format!("left out an annotation that would not resolve: {why}"));
+        let hand_written = (!self.hand_written.is_empty()).then(|| {
+            format!(
+                "left out what the bundled hand-written file holds: {}",
+                listed(&self.hand_written)
+            )
+        });
+        (left_out.map(|line| (true, line)))
+            .chain(self.carried.iter().map(|line| (false, line.clone())))
+            .chain(self.trimmed.iter().map(|line| (true, line.clone())))
+            .chain(hand_written.map(|line| (true, line)))
+    }
+}
+
+/// `names` as a line lists them: the first few, and how many more.
+pub fn listed(names: &[String]) -> String {
+    const SHOWN: usize = 8;
+    let shown = names[..names.len().min(SHOWN)].join(", ");
+    match names.len().saturating_sub(SHOWN) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
+/// What finishes a recording cut off, as `mend` made it.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Mended<O> {
+    /// The copy's header.
+    pub header: Header,
+    pub rewritten: Rewritten,
+    pub copy: Copied<O>,
+}
+
+/// Where a copy's bytes are.
+#[derive(Debug)]
+pub enum Copied<O> {
+    /// The recording's first `keep` bytes, as they are, then `tail`: nothing else was written.
+    Kept { keep: u64, tail: Vec<u8> },
+    /// All of them in `out`, written again since the recording's first bytes can't be finished as
+    /// they lie: why.
+    Recut { out: O, why: String },
+}
+
+/// What `repair_file` wrote.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Repaired {
+    /// The copy's header.
+    pub header: Header,
+    pub made: Made,
+    /// Whether the copy replaced a file.
+    pub replaced: bool,
+    pub rewritten: Rewritten,
     /// Each generator's file written beside the copy.
     pub generated: Vec<Generated>,
 }
@@ -48,16 +104,7 @@ pub struct Recut {
     pub header: Header,
     /// Whether the copy replaced a file.
     pub replaced: bool,
-    /// Each annotation line left out, as it would not resolve, and why.
-    pub left_out: Vec<String>,
-    /// By generator, what was carried that this version doesn't know.
-    pub carried: Vec<String>,
-    /// Each derived channel's operand that lost samples, as its partner holds none beside them,
-    /// and how many.
-    pub trimmed: Vec<String>,
-    /// What the hand-written file the recording bundled holds, which the copy of one cut off
-    /// doesn't carry: each annotation's id, then its tables, as `[view]`.
-    pub hand_written: Vec<String>,
+    pub rewritten: Rewritten,
 }
 
 /// How the copy was made.
@@ -128,81 +175,108 @@ pub fn repair_file(
     progress: &mut dyn FnMut(u64) -> ControlFlow<()>,
 ) -> Result<Repaired, Error> {
     let mut opened = fs::File::open(file).map_err(|e| about(e, "reading", file))?;
-    let mut repairer = Repairer::new(level);
-    repairer.bundle(Bundle::generated(stem_of(output)));
-    let mut chunk = vec![0; CHUNK];
-    let mut read = 0u64;
-    loop {
-        let n = opened.read(&mut chunk)?;
-        if n == 0 {
-            break;
+    let options = WriteOptions::default()
+        .with_level(level)
+        .with_threads(Threads::Pool);
+    let out = || staged(output);
+    let mended = mend(&mut opened, &stem_of(output), options, out, progress)?;
+    let (copy, made) = match mended.copy {
+        Copied::Kept { keep, tail } => {
+            let mut copy = staged(output)?;
+            copy_then(&mut opened, keep, &tail, copy.file())?;
+            (copy, Made::Kept { bytes: keep })
         }
-        repairer.feed(&chunk[..n]).map_err(Error::Repair)?;
-        read += n as u64;
-        if progress(read).is_break() {
-            return Err(Error::Stopped);
+        Copied::Recut { out, why } => (out, Made::Recut { why }),
+    };
+    let (generated, replaced) = place_with_generated(copy, output)?;
+    Ok(Repaired {
+        header: mended.header,
+        made,
+        replaced,
+        rewritten: mended.rewritten,
+        generated,
+    })
+}
+
+/// Finishes the cut-off recording `input` holds, as `repair_file` does, for a copy whose file name
+/// is `stem` with its extension: a footer for the records before the cut, or a re-cut into what
+/// `out` gives where those records can't be finished. `options` are for what is written, `progress`
+/// as `repair_file` has it.
+pub fn mend<O: Read + Write + Seek>(
+    input: &mut (impl Read + Seek),
+    stem: &str,
+    options: WriteOptions,
+    out: impl FnOnce() -> io::Result<O>,
+    progress: &mut dyn FnMut(u64) -> ControlFlow<()>,
+) -> Result<Mended<O>, Error> {
+    let mut repairer = Repairer::new(options.level);
+    repairer.bundle(Bundle::generated(stem.to_owned()));
+    in_chunks(input, progress, |chunk| {
+        repairer.feed(chunk).map_err(Error::Repair)
+    })?;
+    let e = match repairer.finish() {
+        Ok(repaired) => {
+            return Ok(Mended {
+                header: repaired.header,
+                rewritten: Rewritten {
+                    left_out: repaired.left_out,
+                    carried: repaired.carried,
+                    trimmed: repaired.trimmed,
+                    hand_written: repaired.hand_written,
+                },
+                copy: Copied::Kept {
+                    keep: repaired.keep,
+                    tail: repaired.tail,
+                },
+            });
         }
-    }
-    let repaired = match repairer.finish() {
-        Ok(repaired) => repaired,
         Err(RepairError::Shaped(_)) => return Err(Error::Shaped),
         Err(RepairError::Damaged { at }) => {
-            let reads_at_random = footer_of(&mut opened, file).is_ok();
+            let reads_at_random = footer_of(input).is_ok();
             return Err(Error::Damaged {
                 at,
                 reads_at_random,
             });
         }
-        Err(e) => {
-            let Some(why) = recut_instead(&e) else {
-                return Err(Error::Repair(e));
-            };
-            let options = WriteOptions::default()
-                .with_level(level)
-                .with_threads(Threads::Pool);
-            let mut copy = staged(output)?;
-            let recut = recut_into(file, copy.file(), output, options, progress)?;
-            let (generated, replaced) = place_with_generated(copy, output)?;
-            return Ok(Repaired {
-                header: recut.header,
-                made: Made::Recut { why },
-                replaced,
-                left_out: recut.left_out,
-                carried: recut.carried,
-                trimmed: recut.trimmed,
-                hand_written: recut.hand_written,
-                generated,
-            });
-        }
+        Err(e) => e,
     };
-    let mut copy = staged(output)?;
-    copy_then(&mut opened, repaired.keep, &repaired.tail, copy.file())?;
-    let (generated, replaced) = place_with_generated(copy, output)?;
-    Ok(Repaired {
-        header: repaired.header,
-        made: Made::Kept {
-            bytes: repaired.keep,
-        },
-        replaced,
-        left_out: repaired.left_out,
-        carried: repaired.carried,
-        trimmed: repaired.trimmed,
-        hand_written: repaired.hand_written,
-        generated,
+    let Some(why) = recut_instead(&e) else {
+        return Err(Error::Repair(e));
+    };
+    let mut out = out()?;
+    input.seek(SeekFrom::Start(0))?;
+    let (header, rewritten) = recut_into(input, &mut out, stem, options, progress)?;
+    Ok(Mended {
+        header,
+        rewritten,
+        copy: Copied::Recut { out, why },
     })
+}
+
+/// Hands `feed` what is left of `input`, a chunk at a time, and `progress` the bytes handed so far.
+fn in_chunks(
+    input: &mut impl Read,
+    progress: &mut dyn FnMut(u64) -> ControlFlow<()>,
+    mut feed: impl FnMut(&[u8]) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut chunk = vec![0; CHUNK];
+    let mut read = 0u64;
+    loop {
+        let n = input.read(&mut chunk)?;
+        if n == 0 {
+            return Ok(());
+        }
+        feed(&chunk[..n])?;
+        read += n as u64;
+        if progress(read).is_break() {
+            return Err(Error::Stopped);
+        }
+    }
 }
 
 /// `e`, its words naming what was being done to `path`.
 fn about(e: io::Error, doing: &str, path: &Path) -> io::Error {
     io::Error::new(e.kind(), format!("{doing} {}: {e}", path.display()))
-}
-
-/// A refusal of a file whose data doesn't read back as the format has it.
-fn unreadable(e: impl std::fmt::Display, path: &Path) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!("{}: {e}", path.display()),
-    )
 }
 
 fn stem_of(path: &Path) -> String {
@@ -243,9 +317,9 @@ fn recut_instead(e: &RepairError) -> Option<String> {
     })
 }
 
-/// The footer of the recording open as `file`, read from its end. A failure names it `path`.
-fn footer_of(file: &mut fs::File, path: &Path) -> io::Result<Footer> {
-    let len = file.metadata()?.len();
+/// The footer of the recording `file` holds, read from its end.
+fn footer_of(file: &mut (impl Read + Seek)) -> io::Result<Footer> {
+    let len = file.seek(SeekFrom::End(0))?;
     let mut from = len.saturating_sub(FIRST_READ as u64);
     loop {
         file.seek(SeekFrom::Start(from))?;
@@ -254,7 +328,7 @@ fn footer_of(file: &mut fs::File, path: &Path) -> io::Result<Footer> {
         match Footer::parse(&tail, len) {
             Ok(footer) => return Ok(footer),
             Err(DecodeError::NeedFrom(at)) if at < from => from = at,
-            Err(e) => return Err(unreadable(e, path)),
+            Err(e) => return Err(io::Error::new(io::ErrorKind::InvalidData, e.to_string())),
         }
     }
 }
@@ -293,51 +367,48 @@ pub fn recut_file(
     progress: &mut dyn FnMut(u64) -> ControlFlow<()>,
 ) -> Result<Recut, Error> {
     let mut copy = staged(output)?;
-    let mut recut = recut_into(input, copy.file(), output, options, progress)?;
-    recut.replaced = place(copy, output)?;
-    Ok(recut)
+    let mut opened = fs::File::open(input).map_err(|e| about(e, "reading", input))?;
+    let stem = stem_of(output);
+    let (header, rewritten) = recut_into(&mut opened, copy.file(), &stem, options, progress)?;
+    Ok(Recut {
+        header,
+        replaced: place(copy, output)?,
+        rewritten,
+    })
 }
 
-/// `recut_file`'s copy written into `out`, for `output`, and read back; `replaced` is left false,
-/// for the caller to set once it's in place.
+/// `recut_file`'s copy of `input` written into `out`, for a file named `stem`, and read back. Its
+/// header, and what came of what was written again.
 fn recut_into(
-    input: &Path,
-    out: &mut fs::File,
-    output: &Path,
+    input: &mut impl Read,
+    out: &mut (impl Read + Write + Seek),
+    stem: &str,
     options: WriteOptions,
     progress: &mut dyn FnMut(u64) -> ControlFlow<()>,
-) -> Result<Recut, Error> {
-    let mut opened = fs::File::open(input).map_err(|e| about(e, "reading", input))?;
+) -> Result<(Header, Rewritten), Error> {
     let mut recutter = Recutter::new(options);
-    recutter.bundle(Bundle::generated(stem_of(output)));
-    let mut chunk = vec![0; CHUNK];
-    let mut read = 0u64;
-    loop {
-        let n = opened.read(&mut chunk)?;
-        if n == 0 {
-            break;
-        }
-        recutter.feed(&chunk[..n]).map_err(Error::Recut)?;
+    recutter.bundle(Bundle::generated(stem.to_owned()));
+    in_chunks(input, progress, |chunk| {
+        recutter.feed(chunk).map_err(Error::Recut)?;
         out.write_all(recutter.output())?;
         let written = recutter.output().len();
         recutter.consume(written);
-        read += n as u64;
-        if progress(read).is_break() {
-            return Err(Error::Stopped);
-        }
-    }
+        Ok(())
+    })?;
     // What the last `consume` compressed waits in the output, and the finish's tail holds it.
-    let left_out = recutter.left_out().to_vec();
-    let carried = recutter.carried();
-    let trimmed = recutter.trimmed();
-    let hand_written = recutter.hand_written();
+    let rewritten = Rewritten {
+        left_out: recutter.left_out().to_vec(),
+        carried: recutter.carried(),
+        trimmed: recutter.trimmed(),
+        hand_written: recutter.hand_written(),
+    };
     let finished = match recutter.finish() {
         Ok(finished) => finished,
         Err(RecutError::Shaped(_)) => return Err(Error::Shaped),
         Err(e) => return Err(Error::Recut(e)),
     };
     out.write_all(&finished.tail)?;
-    let check = footer_of(out, output)
+    let check = footer_of(out)
         .map_err(|e| io::Error::new(e.kind(), format!("the copy does not read back: {e}")))?;
     if check.header.content_id != finished.header.content_id {
         return Err(io::Error::new(
@@ -346,14 +417,7 @@ fn recut_into(
         )
         .into());
     }
-    Ok(Recut {
-        header: finished.header,
-        replaced: false,
-        left_out,
-        carried,
-        trimmed,
-        hand_written,
-    })
+    Ok((finished.header, rewritten))
 }
 
 /// Puts `copy` at `output`, after the generator files beside it, so that where one of those fails
@@ -393,7 +457,8 @@ struct Writing {
 /// of `copy`, the recording to go there, a part at a time. They are put in place once every file
 /// has every line, so an error before that leaves none.
 fn write_generated(copy: &mut fs::File, output: &Path) -> Result<Vec<Generated>, Error> {
-    let footer = footer_of(copy, output)?;
+    let footer = footer_of(copy)
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", output.display())))?;
     let stem = stem_of(output);
     let dir = output.parent().unwrap_or(Path::new(""));
     let mut files: Vec<Writing> = Vec::new();
@@ -454,4 +519,35 @@ fn write_generated(copy: &mut fs::File, output: &Path) -> Result<Vec<Generated>,
         });
     }
     Ok(generated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_copy_lacks_is_told_from_what_came_along() {
+        let of = |names: std::ops::Range<u8>| names.map(|n| format!("n{n}")).collect::<Vec<_>>();
+        let mut told = Rewritten {
+            left_out: of(1..3),
+            carried: vec!["carried".into()],
+            trimmed: vec!["trimmed".into()],
+            hand_written: of(0..8),
+        };
+        let lines: Vec<_> = told.lines().collect();
+        let holds =
+            "left out what the bundled hand-written file holds: n0, n1, n2, n3, n4, n5, n6, n7";
+        let expected = [
+            (true, "left out an annotation that would not resolve: n1"),
+            (true, "left out an annotation that would not resolve: n2"),
+            (false, "carried"),
+            (true, "trimmed"),
+            (true, holds),
+        ];
+        assert_eq!(lines, expected.map(|(lost, line)| (lost, line.to_owned())));
+        told.hand_written = of(0..10);
+        let (_, last) = told.lines().last().unwrap();
+        assert_eq!(last, format!("{holds} and 2 more"));
+        assert_eq!(Rewritten::default().lines().count(), 0);
+    }
 }

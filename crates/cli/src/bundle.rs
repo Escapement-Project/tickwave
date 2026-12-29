@@ -17,6 +17,7 @@ use escapement_tickwave_format::header::TRAILER_LEN;
 use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::writer::WriteOptions;
 use escapement_tickwave_import::convert::Settings;
+use escapement_tickwave_import::repair::listed;
 use tracing::{info, warn};
 
 use crate::output::{copy_then, write_atomically};
@@ -25,7 +26,7 @@ use crate::sidecar::{
     SidecarFiles, included, is_agents, load_sidecar, read_sidecar, reported, resolve_bundled,
     say_later,
 };
-use crate::words::{annotations, complain, listed};
+use crate::words::{annotations, complain};
 use crate::{Exit, TARGET, record};
 
 /// Bundles `sidecar` into `recording` at `output`, or, for `--check`, compares `recording` with the

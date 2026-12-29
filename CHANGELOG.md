@@ -82,6 +82,10 @@ What was left out of a capture shows under its rows in the web viewer, and above
 in the native one, where it came after them. A capture you add to a merge says what was left out of it
 too.
 
+For Rust hosts, `repair::mend` in `escapement-tickwave-import` finishes a cut-off recording from anything
+that reads and seeks, and leaves writing the copy to you. What `Repaired` and `Recut` said of the
+annotations and the operands is in their `rewritten`, and its `lines` says it in words.
+
 Drop a DSView `.dsl` file on either viewer, or give it to a command, and it says how to export one
 that tickwave reads, or what to ask whoever sent it for.
 

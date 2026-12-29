@@ -3,10 +3,11 @@
 //! the file repaired left as it was, and nothing left behind by a run that stops. A re-cut on
 //! its own, of a finished file and of one cut off.
 
+use std::io::Cursor;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use escapement_tickwave_format::decode::Footer;
+use escapement_tickwave_format::decode::{Footer, from_memory};
 use escapement_tickwave_format::header::{
     AnalogCoding, ChannelKind, Declaration, DeclaredChannel, DeclaredKind, Derived, IntCoding,
     PREAMBLE_LEN, SourceFormat, SourceHeader,
@@ -15,7 +16,8 @@ use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::reader::{Ending, Reader};
 use escapement_tickwave_format::record::{self, Kind};
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_import::repair::{Error, Made, recut_file, repair_file};
+use escapement_tickwave_import::input::in_order;
+use escapement_tickwave_import::repair::{Copied, Error, Made, mend, recut_file, repair_file};
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
@@ -126,6 +128,44 @@ fn a_record_that_cant_stay_is_written_again() {
     assert_eq!(generated, [("rec.verge.jsonl".to_owned(), true)]);
     assert!(dir.join("rec.verge.jsonl").is_file());
     assert_eq!(std::fs::read(&input).unwrap(), &energy[..at]);
+}
+
+/// A cut-off recording read as the Open page's worker reads one, and written in memory: the bytes
+/// `repair_file` writes from the file, whether its records are kept or written again. The
+/// sidecar in it is named after the copy.
+#[test]
+fn a_repair_in_memory_writes_what_one_of_files_does() {
+    let dir = folder("memory");
+    let whole = fixture("energy.tickwave");
+    let data = Footer::parse_file(&whole).unwrap().trailer.footer_offset as usize;
+    for (name, cut, kept) in [
+        ("kept", &whole[..data], true),
+        ("recut", &whole[..data / 2], false),
+    ] {
+        let input = dir.join("cut.tickwave");
+        std::fs::write(&input, cut).unwrap();
+        let output = dir.join(format!("{name}.tickwave"));
+        let go = &mut |_| ControlFlow::Continue(());
+        repair_file(&input, &output, 3, go).unwrap();
+
+        let options = WriteOptions::default().with_level(3);
+        let memory = || Ok(Cursor::new(Vec::new()));
+        let mended = mend(&mut in_order(&cut), name, options, memory, go).unwrap();
+        let copy = match mended.copy {
+            Copied::Kept { keep, tail } if kept => [&cut[..keep as usize], &tail].concat(),
+            Copied::Recut { out, .. } if !kept => out.into_inner(),
+            other => panic!("{name}: {other:?}"),
+        };
+        assert!(std::fs::read(&output).unwrap() == copy, "{name}");
+        let footer = Footer::parse_file(&copy).unwrap();
+        let sidecar = footer.read_sidecar(from_memory(&copy)).unwrap().unwrap();
+        let named = ["annotations.toml", "verge.jsonl"].map(|end| format!("{name}.{end}"));
+        assert!(
+            sidecar.files.keys().eq(&named),
+            "{:?}",
+            sidecar.files.keys()
+        );
+    }
 }
 
 fn declaration(channels: Vec<(&str, DeclaredKind)>, shift: u8) -> Declaration {
@@ -282,7 +322,7 @@ fn a_file_that_cant_be_finished_in_place_is_re_cut() {
         };
         assert!(why.contains(says), "{name}: {why}");
         assert_eq!(repaired.header.length, length, "{name}");
-        assert_eq!(repaired.trimmed, trimmed, "{name}");
+        assert_eq!(repaired.rewritten.trimmed, trimmed, "{name}");
         let mut r = Reader::default();
         r.feed(&std::fs::read(&output).unwrap());
         while r.next_event().unwrap().is_some() {}

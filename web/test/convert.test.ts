@@ -12,7 +12,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { failed } from "../../site/capture.ts";
-import { convertFiles, describeFiles, exportFile, mergeFiles, trimFile } from "../scripts/node-convert.ts";
+import { convertFiles, describeFiles, exportFile, mergeFiles, repairFile, trimFile } from "../scripts/node-convert.ts";
 import { openTickwave } from "../scripts/node-wasm.ts";
 import { DEFAULTS, type ExportAsk, type MergeSettings, type Settings, type SourceKind } from "../src/convert/protocol.ts";
 import { tickwaveCommand } from "./cli.ts";
@@ -179,6 +179,34 @@ for (const [name, from, to, beside] of [
     assert.ok(Buffer.from(file).equals(readFileSync(part)), `${name}: the bytes differ (both in ${dir})`);
     const counted = /with ([\d,]+) annotations?, ([\d,]+) outside/.exec(stderr)?.slice(1).map((n) => Number(n.replaceAll(",", "")));
     assert.deepEqual([kept, outside], counted ?? [0, 0], stderr);
+  });
+}
+
+for (const [what, name, to, passes, lost] of [
+  ["its samples cut off", "swd50-cut", 60_000, 1, null],
+  // A gap's record before the cut can't stay.
+  ["one written again", "energy", 3_200, 2, null],
+  // Its bundle is whole, and its trailer isn't there.
+  ["one with notes in it", "swd-long.bundle", -10, 1, "left out what the bundled hand-written file holds: "],
+] as const) {
+  test(`the browser's repair writes the CLI's bytes and says what it says: ${what}`, () => {
+    const dir = mkdtempSync(join(OUT, "repair-"));
+    const cut = join(dir, "cut.tickwave");
+    const bytes = readFileSync(join(REPO, "web/fixtures", `${name}.tickwave`)).subarray(0, to);
+    writeFileSync(cut, bytes);
+    const copy = join(dir, "copy.tickwave");
+    const [program, args] = tickwaveCommand("repair", cut, "-o", copy);
+    const { status, stderr } = spawnSync(program, args, { cwd: REPO, encoding: "utf8" });
+    assert.equal(status, 0, stderr);
+    const read: number[] = [];
+    const { file, said } = repairFile(cut, "copy", {
+      start: (pass, channel, total) => (assert.deepEqual([pass, channel, total], ["read", "cut.tickwave", bytes.length]), read.push(0)),
+      step: (n) => (read[read.length - 1] += n),
+    });
+    assert.ok(Buffer.from(file).equals(readFileSync(copy)), `the bytes differ (both in ${dir})`);
+    assert.deepEqual(read, Array(passes).fill(bytes.length));
+    for (const line of said) assert.ok(stderr.includes(line), `${line}\nisn't in\n${stderr}`);
+    assert.equal(said.some((line) => lost !== null && line.startsWith(lost)), lost !== null, said.join("\n"));
   });
 }
 

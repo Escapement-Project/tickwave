@@ -1,8 +1,8 @@
 //! tickwave's converter for the browser: the CLI's conversion, run in a worker over files the
 //! reader picked. JavaScript keeps the files and reads them for it through `tickwaveConvert.read`,
 //! a slice at a time, so a Saleae export larger than WASM's memory still converts. It also writes a
-//! recording in another tool's format, edits a sidecar's hand-written file for the Open page, and
-//! bundles a sidecar into a recording.
+//! recording in another tool's format, finishes one cut off, edits a sidecar's hand-written file for
+//! the Open page, and bundles a sidecar into a recording.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,7 +23,8 @@ extern "C" {
     /// cannot be read.
     #[wasm_bindgen(js_namespace = tickwaveConvert)]
     fn read(file: u32, offset: f64, into: &mut [u8]);
-    /// A pass starts: `check`, `codes` (with the channel) or `encode`, over `total` items.
+    /// A pass starts: `check`, `codes` (with the channel), `encode` or `read` (with the file's name),
+    /// over `total` items.
     #[wasm_bindgen(js_namespace = tickwaveConvert)]
     fn start(pass: &str, channel: &str, total: f64);
     /// The pass under way has taken `n` more items.
@@ -424,7 +425,7 @@ struct MergeRequest {
     stem: Option<String>,
 }
 
-/// A merged or trimmed recording, and what the merge or the cut did that wasn't asked in words.
+/// A merged, trimmed or repaired recording, and what was done that wasn't asked, in words.
 #[wasm_bindgen]
 pub struct MergedFile {
     file: Vec<u8>,
@@ -551,6 +552,62 @@ pub fn trim(request: &str) -> Result<MergedFile, JsError> {
     Ok(MergedFile {
         report: serde_json::to_string(&report).map_err(js)?,
         file: out.into_inner(),
+    })
+}
+
+#[derive(Deserialize)]
+struct RepairRequest {
+    file: FileRef,
+    /// The copy's file name without its extension.
+    stem: String,
+    level: i32,
+}
+
+#[derive(Serialize)]
+struct RepairReport {
+    /// How many of the file's bytes the copy starts with: none for one written again.
+    keep: u64,
+    /// What the copy lacks or carries, a line each.
+    said: Vec<String>,
+}
+
+/// Finishes a recording cut off before its end, as `tickwave repair` does. `request` is `{file,
+/// stem, level}`, as JSON, and the report is `{keep, said}`: the copy is the file's first `keep`
+/// bytes, then those given here.
+#[wasm_bindgen]
+pub fn repair(request: &str) -> Result<MergedFile, JsError> {
+    use escapement_tickwave_format::writer::WriteOptions;
+    use escapement_tickwave_import::input::in_order;
+    use escapement_tickwave_import::repair::{Copied, mend};
+    hook();
+    let r: RepairRequest = serde_json::from_str(request).map_err(js)?;
+    let input = r.file.input();
+    let mut read = 0;
+    let mut progress = |n: u64| {
+        // A re-cut reads the file again.
+        if n <= read || read == 0 {
+            start("read", &r.file.name, r.file.size);
+            read = 0;
+        }
+        step((n - read) as f64);
+        read = n;
+        std::ops::ControlFlow::Continue(())
+    };
+    let options = WriteOptions::default().with_level(r.level);
+    let memory = || Ok(std::io::Cursor::new(Vec::new()));
+    let file = &mut in_order(&*input);
+    let mended = mend(file, &r.stem, options, memory, &mut progress).map_err(js)?;
+    let (keep, file) = match mended.copy {
+        Copied::Kept { keep, tail } => (keep, tail),
+        Copied::Recut { out, .. } => (0, out.into_inner()),
+    };
+    let report = RepairReport {
+        keep,
+        said: mended.rewritten.lines().map(|(_, line)| line).collect(),
+    };
+    Ok(MergedFile {
+        report: serde_json::to_string(&report).map_err(js)?,
+        file,
     })
 }
 

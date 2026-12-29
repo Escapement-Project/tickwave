@@ -4,9 +4,9 @@
 // page keeps for editing a sidecar's hand-written file takes only edits, which read no
 // files.
 
-import init, { bundle, convert, derive, describe, editAnnotations, exportAs, merge, trim, unzip } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import init, { bundle, convert, derive, describe, editAnnotations, exportAs, merge, repair, trim, unzip } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import { handJson } from "../wasm/hand.ts";
-import { request, type Exported, type FromWorker, type HandAnnotation, type Pass, type ToWorker, type Trimmed } from "./protocol.ts";
+import { DEFAULTS, request, type Exported, type FromWorker, type HandAnnotation, type Pass, type ToWorker, type Trimmed } from "./protocol.ts";
 
 // A worker's own globals, which the page's DOM types leave out.
 declare const FileReaderSync: { new (): { readAsArrayBuffer(blob: Blob): ArrayBuffer; readAsText(blob: Blob): string } };
@@ -95,6 +95,13 @@ async function answer(m: ToWorker): Promise<void> {
       out.free();
       const buffer = tail.buffer as ArrayBuffer;
       post({ op: "bundled", keep, tail: buffer }, [buffer]);
+      return;
+    }
+    if (m.op === "repair") {
+      files = [m.file];
+      const out = repair(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, stem: m.stem, level: DEFAULTS.level }));
+      const tail = out.file.buffer as ArrayBuffer;
+      post({ op: "repaired", repaired: { ...(JSON.parse(out.report) as { keep: number; said: string[] }), tail } }, [tail]);
       return;
     }
     if (m.op === "merge") {
