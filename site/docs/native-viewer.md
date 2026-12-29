@@ -379,9 +379,6 @@ comes along](converter.md#what-comes-along) says what happens to each one's note
 
 - **A decoder you add before you save** goes into the merged recording. On the page you'd save first.
 - **You can write notes once you've saved,** and not before.
-- **A capture whose clock drifts** can be moved but not stretched. The page [does
-  that](converter.md#adding-another-capture), and so does [the
-  command](converter.md#if-the-clocks-drift-apart).
 - **A recording you opened by its address** can't be added to. Download it first.
 
 ## When something won't open
