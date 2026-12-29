@@ -1011,7 +1011,7 @@ fn a_table_the_page_cant_run_outlives_a_change_of_the_others() {
 
 /// A change of an analysis the session no longer holds changes nothing and says nothing, whatever it
 /// would change: a port alone, a port with values, values alone, nothing, a setting, an input, a
-/// removal or a move. The session takes a change of one it holds.
+/// removal, a move or a name. The session takes a change of one it holds.
 #[test]
 fn a_change_of_an_analysis_no_longer_held_changes_nothing_on_every_path() {
     let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
@@ -1026,6 +1026,7 @@ fn a_change_of_an_analysis_no_longer_held_changes_nothing_on_every_path() {
         json!({"input": {"analysis": "adi", "port": "SWCLK", "channel": "SWDIO"}}),
         json!({"remove": "adi"}),
         json!({"move": {"analysis": "adi", "to": 0}}),
+        json!({"name": {"analysis": "adi", "to": "Port"}}),
     ] {
         assert_eq!(s.change(&change), Ok(false), "{change}");
         assert_eq!(s.analyses(), before, "{change}");
@@ -1365,6 +1366,63 @@ fn a_move_reorders_the_tracks_and_tables_and_decodes_nothing_again() {
     s.use_recording_all(false).unwrap();
     assert_eq!(ids(&s), ["wire", "sessions", "adi", "clock"]);
     assert_eq!(finished(&s), done);
+}
+
+/// A decoder named anew, and one named as it is added: the tables and the track say so, the
+/// recording's name comes back with its settings, and nothing decodes again. Its decoder's own name
+/// is no label, and typed where there is none it changes nothing.
+#[test]
+fn a_name_is_the_tables_label_and_decodes_nothing_again() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(MOVING), vec![]).unwrap();
+    passed(&mut s);
+    let finished = |s: &Session| -> Vec<Value> {
+        (s.progress().as_array().unwrap().iter())
+            .map(|p| p["finished"].clone())
+            .collect()
+    };
+    let done = finished(&s);
+    let called = |s: &Session| {
+        let a = &s.analyses()["analyses"][0];
+        (a["label"].clone(), s.tables()[0]["label"].clone())
+    };
+    let name = |s: &mut Session, to: &str| {
+        let change = json!({"name": {"analysis": "wire", "to": to}});
+        assert_eq!(s.change(&change), Ok(true));
+        assert_eq!(s.analyses()["refused"], Value::Null);
+    };
+    let own = (json!("SWD"), Value::Null);
+    assert_eq!(called(&s), own);
+    name(&mut s, " SWD ");
+    assert_eq!(called(&s), own);
+    assert_eq!(s.analyses()["differs"], false);
+    name(&mut s, " Debug port ");
+    let port = (json!("Debug port"), json!("Debug port"));
+    assert_eq!(called(&s), port);
+    assert!(s.recipe_text().contains("label = \"Debug port\""));
+    assert_eq!(s.analyses()["differs"], true, "the name alone differs");
+    s.use_recording_all(true).unwrap();
+    assert_eq!(called(&s), own);
+    assert_eq!(s.analyses()["mine"], true);
+    // No change of the reader's: theirs are still kept.
+    name(&mut s, "SWD");
+    assert_eq!(s.analyses()["mine"], true);
+    s.use_recording_all(false).unwrap();
+    assert_eq!(called(&s), port);
+    name(&mut s, "  ");
+    assert_eq!(called(&s), own);
+    assert_eq!(finished(&s), done, "nothing decoded again");
+    for (id, label) in [("a", "Second clock"), ("b", " Clock ")] {
+        let table = json!({"id": id, "decoder": "clock", "version": 1, "label": label, "inputs": {"clock": if id == "a" { "SWDIO" } else { "SWCLK" }}, "settings": {}});
+        s.change(&json!({"remove": "clock"})).unwrap();
+        s.change(&json!({"add": [table]})).unwrap();
+        assert_eq!(s.analyses()["refused"], Value::Null);
+    }
+    let labels: Vec<Value> = (s.tables().iter()).map(|t| t["label"].clone()).collect();
+    assert_eq!(
+        labels[labels.len() - 2..],
+        [json!("Second clock"), Value::Null]
+    );
 }
 
 /// Without a record, over the whole recording, where the tracks draw their rows' density: an

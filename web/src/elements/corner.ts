@@ -21,6 +21,8 @@ export interface CornerOwn {
   readonly send: HTMLElement;
   /** In what `+ Row` drops down. */
   readonly rows: PageRows;
+  /** The view shows other notes than before: the recording's own come after it. */
+  noted(): void;
 }
 
 /** What the view can do, for a menu or a sheet; null for what it can't with this recording. */
@@ -110,6 +112,10 @@ export class Corner {
     this.#file.append(name);
     this.#el.querySelector(".acts")!.append(send);
     (this.#el.getRootNode() as ShadowRoot).host.append(own.name, own.send);
+  }
+
+  noted(): void {
+    this.#own?.noted();
   }
 
   /** Says whether a note is being written, or can be. */

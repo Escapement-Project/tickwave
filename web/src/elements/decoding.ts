@@ -402,6 +402,8 @@ export class Decoding {
     }, { generators: d.generators, shape, errors: true, expected: this.#expected.get(l.src.href) });
     this.#decode = decode;
     this.#decoded = l.src.href;
+    // What lies around the card's item was asked of the decode before.
+    this.#stopResting();
     void decode.ready.then(async (bound) => {
       if (this.#decode !== decode) return;
       if (again && bound) {

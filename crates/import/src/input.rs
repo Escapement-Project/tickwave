@@ -41,18 +41,33 @@ pub fn map(path: &Path) -> io::Result<Arc<dyn Input>> {
 /// Bytes read to take a file's items a run at a time.
 const CHUNK: usize = 1 << 20;
 
-/// An input read in order from its start, for a reader of text.
-pub(crate) fn in_order(input: &dyn Input) -> impl io::Read + '_ {
+/// An input read as a file is, from its start.
+pub fn in_order(input: &dyn Input) -> impl io::Read + io::Seek + '_ {
     struct InOrder<'a> {
         input: &'a dyn Input,
         at: u64,
     }
     impl io::Read for InOrder<'_> {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            let n = (self.input.size() - self.at).min(buf.len() as u64) as usize;
-            self.input.read_at(self.at, &mut buf[..n]);
-            self.at += n as u64;
+            let left = self.input.size().saturating_sub(self.at);
+            let n = left.min(buf.len() as u64) as usize;
+            // A seek may have left it past the end, where an input can't be asked for even nothing.
+            if n > 0 {
+                self.input.read_at(self.at, &mut buf[..n]);
+                self.at += n as u64;
+            }
             Ok(n)
+        }
+    }
+    impl io::Seek for InOrder<'_> {
+        fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+            let at = match to {
+                io::SeekFrom::Start(at) => Some(at),
+                io::SeekFrom::End(by) => self.input.size().checked_add_signed(by),
+                io::SeekFrom::Current(by) => self.at.checked_add_signed(by),
+            };
+            self.at = at.ok_or(io::ErrorKind::InvalidInput)?;
+            Ok(self.at)
         }
     }
     InOrder { input, at: 0 }
@@ -127,6 +142,28 @@ impl<const N: usize> Iterator for Items<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Seeks and reads anywhere, past the end and before the start too, against a file in memory.
+    #[test]
+    fn an_input_reads_as_a_file_does() {
+        use std::io::{Cursor, Read, Seek, SeekFrom};
+        let bytes: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
+        let (mut ours, mut file) = (in_order(&bytes), Cursor::new(&bytes));
+        let mut rng = fastrand::Rng::with_seed(7);
+        for _ in 0..2_000 {
+            let to = match rng.u8(0..3) {
+                0 => SeekFrom::Start(rng.u64(0..1200)),
+                1 => SeekFrom::End(rng.i64(-1100..100)),
+                _ => SeekFrom::Current(rng.i64(-600..600)),
+            };
+            assert_eq!(ours.seek(to).ok(), file.seek(to).ok(), "{to:?}");
+            let mut read = [vec![0; rng.usize(0..300)], Vec::new()];
+            read[1] = read[0].clone();
+            let n = ours.read(&mut read[0]).unwrap();
+            assert_eq!(n, file.read(&mut read[1]).unwrap(), "{to:?}");
+            assert_eq!(read[0], read[1], "{to:?}");
+        }
+    }
 
     #[test]
     fn items_cross_chunks_as_they_lie() {

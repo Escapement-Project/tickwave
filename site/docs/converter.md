@@ -1202,9 +1202,13 @@ tickwave repair identify-swd.cut.tickwave -o identify-swd.tickwave
 identify-swd.tickwave: 2262 of 3000 bytes kept, to 0.523583100 s
 ```
 
+In a browser, open the file on [the Open page](https://escapement-project.github.io/tickwave/open.html)
+and press Repair a copy.
+
 You get everything up to where the recorder last wrote all its channels out. If it doesn't do that
 as it goes, you get what's whole of each channel, and some can end earlier than others. If the
-recorder also wrote notes, those go in a file beside the new recording.
+recorder also wrote notes, the new recording has those, and the command puts them in a file beside it
+too.
 
 One that was cut, moved or merged can't be repaired, so make it again from its captures.
 

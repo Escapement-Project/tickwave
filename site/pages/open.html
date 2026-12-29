@@ -1,13 +1,8 @@
 <!-- description: Open a logic or mixed-signal recording in your browser, or convert a Saleae Logic 2, sigrok, VCD or CSV capture and open it. -->
 <!-- kind: viewer -->
 <!-- title: Open sigrok, VCD, CSV and Saleae captures in your browser – tickwave -->
-<div class="intro">
-<h1>Open a recording</h1>
-<p class="lede">Choose a capture or a recording, or drop it here. It opens in your browser, and nothing is uploaded.</p>
-</div>
-
 <script>
-// Served by `tickwave open`: the recording it names, without the forms to open another or a link
+// Served by `tickwave open`: the recording it names, without the start that opens another or a link
 // to share, which last only as long as that command runs. A page whose address names a recording
 // starts as a viewer. Set before anything is drawn.
 {
@@ -49,7 +44,6 @@
   <div id="entries" class="entries"></div>
   <p class="links"><a href="docs/viewer.html" target="_blank" rel="noopener">Documentation</a> <a href="./" target="_blank" rel="noopener">About tickwave</a></p>
 </div>
-<div id="another" class="pop wide" role="dialog" aria-label="Open another" tabindex="-1" hidden><div class="top"><h2>Open another</h2></div></div>
 <div id="derive" class="pop worked" role="dialog" aria-labelledby="derive-title" tabindex="-1" hidden>
   <div class="top"><h2 id="derive-title">Worked out from others</h2></div>
   <div class="makes" role="group" aria-label="What to work out">
@@ -109,57 +103,75 @@
 </div>
 <input id="add-files" type="file" multiple hidden aria-label="Add a recording to this one"><input id="add-folder" type="file" webkitdirectory hidden aria-label="Add a Logic 2 export to this one"><input id="notes-files" type="file" multiple accept=".toml,.jsonl" hidden aria-label="Open annotations from a file"><input id="setup-files" type="file" multiple accept=".tickwave,.toml,.jsonl" hidden aria-label="Take names and decoders from a recording">
 
-<fieldset id="pick" class="pick" hidden>
-  <legend id="pick-title"></legend>
-  <div id="pick-list"></div>
-</fieldset>
-
-<div id="forms">
-<details id="opener" class="opener drop-down" open>
-<summary class="button">Open…</summary>
-<div class="sheet">
-<div class="open">
-  <form id="by-url" class="by-url">
-    <label for="src">The recording's address</label>
-    <input id="src" name="src" type="text" inputmode="url" spellcheck="false" placeholder="https://example.org/capture.tickwave" required>
-    <label for="annotations">Its sidecar's address, if it has one</label>
-    <input id="annotations" name="annotations" type="text" inputmode="url" spellcheck="false" placeholder="https://example.org/capture.annotations.toml">
-    <button class="primary" type="submit">Open</button>
-  </form>
-  <div id="drop" class="drop">
-    <p>Or open files from this computer: a <code>.tickwave</code> recording, with its sidecar's <code>.toml</code> and <code>.jsonl</code> files if it has them. Or convert a capture: a Saleae export's folder, a sigrok <code>.sr</code> file, or a <code>.vcd</code> or <code>.csv</code> file. A <code>.zip</code> of any of these opens too.</p>
-    <p class="choose"><span class="split"><label class="button">Choose files<input id="files" type="file" multiple></label><span id="choose-more"></span></span><input id="folder" type="file" webkitdirectory hidden></p>
-    <p class="quiet">You can drop them here too. They stay in your browser. Nothing is uploaded.</p>
+<section id="start" class="start" tabindex="-1" aria-label="Open a recording">
+<div class="column">
+<div id="drop" class="drop">
+  <div id="blank" class="says">
+    <svg viewBox="0 0 420 60" class="sketched" aria-hidden="true"><path d="M0 48h58V14h30v34h22V14h14v34h66V14h52v34h18V14h18v34h40V14h26v34h76"/></svg>
+    <h1>Drop a capture here</h1>
+    <p class="quiet">A Logic 2 export's folder, a sigrok <code>.sr</code>, <code>.vcd</code> or <code>.csv</code> file, or a <code>.tickwave</code> recording with its sidecar. A <code>.zip</code> of these opens too. Nothing is uploaded.</p>
   </div>
+  <div id="refused" class="says" role="group" tabindex="-1" aria-labelledby="refused-name" aria-describedby="why" hidden>
+    <h1 id="refused-name"></h1>
+    <div id="left" class="torn" hidden><i class="small"></i><i class="lost"></i><svg viewBox="0 0 12 132" aria-hidden="true"><path d="M12 0 0 11 12 22 0 33 12 44 0 55 12 66 0 77 12 88 0 99 12 110 0 121 12 132"/></svg></div>
+    <p id="why"></p>
+    <p id="left-to" hidden>What there is goes up to <b></b>.</p>
+    <div id="why-lines"></div>
+    <ol id="steps" class="steps3" hidden>
+      <li><svg viewBox="0 0 120 64" aria-hidden="true"><path d="M3 3h114v58H3z"/><path d="M3 12h114M12 24h70M12 34h70M12 44h70" class="q"/><rect x="88" y="47" width="25" height="10" rx="3" class="on"/></svg><span>Options, at the lower right</span></li>
+      <li><svg viewBox="0 0 120 64" aria-hidden="true"><path d="M26 4h68v56H26z"/><path d="M34 14h40M34 24h46M34 50h32" class="q"/><rect x="29" y="31" width="62" height="12" rx="2" class="on"/></svg><span>Export Raw Data</span></li>
+      <li><svg viewBox="0 0 120 64" aria-hidden="true"><circle cx="26" cy="20" r="6.5"/><circle cx="26" cy="20" r="3" class="on"/><path d="M40 20h36"/><circle cx="26" cy="44" r="6.5"/><path d="M40 44h24" class="q"/></svg><span>Binary, not CSV</span></li>
+    </ol>
+  </div>
+  <div id="pick" class="says" hidden>
+    <h1 id="pick-title" class="asks"></h1>
+    <ul id="pick-list" class="ones"></ul>
+  </div>
+  <section id="attached" class="says" aria-labelledby="attached-title" hidden>
+    <h1 id="attached-title">Open <span id="attached-name"></span></h1>
+    <p>It's attached on GitHub, and GitHub doesn't let other sites read attachments. So it opens in two steps:</p>
+    <ol>
+      <li><a id="attached-link" class="button">Download it from GitHub</a></li>
+      <li><label class="button">Choose the file you downloaded<input id="attached-file" type="file" multiple></label></li>
+    </ol>
+    <p class="quiet">It opens in your browser, and nothing is uploaded. If your browser unzipped it, choose the <code>.tickwave</code> file inside.</p>
+    <p id="attached-share" class="share"></p>
+  </section>
+  <p class="choose"><button id="folder-it-wrote" type="button" class="button way" hidden>Choose the folder it wrote</button><button id="repair" type="button" class="button way" hidden>Repair a copy</button><span class="split"><label class="button">Choose files<input id="files" type="file" multiple></label><span id="choose-more"></span></span><input id="folder" type="file" webkitdirectory hidden></p>
+  <p id="stays" class="quiet" hidden>This file stays as it is.</p>
+  <section id="running" class="running" aria-live="polite" hidden>
+    <p><span id="pass"></span> <span id="count" class="quiet"></span></p>
+    <progress id="bar"></progress>
+    <p><button id="cancel" type="button" class="button">Cancel</button></p>
+  </section>
 </div>
-<p class="quiet">To try it, open <a href="?src=fixtures/identify-swd.tickwave&amp;annotations=fixtures/identify-swd.annotations.toml">a debug probe starting an SWD session</a>, or <a href="?src=fixtures/session50-cut.tickwave">an SWD bus on a mixed-signal analyser's analog inputs</a>.</p>
+<button id="back" type="button" class="back" hidden></button>
+<form id="by-url" class="by-url">
+  <label for="src">From an address</label>
+  <input id="src" name="src" type="text" inputmode="url" spellcheck="false" placeholder="https://example.org/capture.tickwave" required>
+  <button class="button" type="submit">Open</button>
+  <details id="with-sidecar"><summary>Its sidecar's address, if it has one</summary>
+    <input id="annotations" name="annotations" type="text" inputmode="url" spellcheck="false" aria-label="Its sidecar's address, if it has one" placeholder="https://example.org/capture.annotations.toml">
+  </details>
+</form>
+<section id="recent" class="recent" aria-labelledby="recent-title" hidden>
+  <p><span id="recent-title">Opened before</span> <button id="forget" type="button" class="link">Clear the list</button></p>
+  <ul id="recent-list" class="ones"></ul>
+</section>
+<div id="examples" class="tries" role="group" aria-label="To try it">
+  <a class="try" href="?src=fixtures/identify-swd.tickwave&amp;annotations=fixtures/identify-swd.annotations.toml" data-src="fixtures/identify-swd.tickwave"><i class="small"></i><b>A debug probe starting an SWD session</b><span class="quiet"></span></a>
+  <a class="try" href="?src=fixtures/session50-cut.tickwave" data-src="fixtures/session50-cut.tickwave"><i class="small"></i><b>An SWD bus on a mixed-signal analyser's analog inputs</b><span class="quiet"></span></a>
 </div>
-</details>
 </div>
+</section>
 
 <div hidden>
   <div id="beneath" class="beneath quiet"><p id="source-facts"></p><p id="rate-missing" hidden>This export doesn't record its digital channels' sample rate. <button type="button" class="link">Give it…</button></p><p id="merge-note" hidden>A recording's generated annotations come with it; annotations written by hand don't, as their times are the recording's own.</p><p id="skipped" hidden></p><p id="setup-said" aria-live="polite" hidden></p><p id="took"></p></div>
 </div>
 
-<section id="attached" class="attached" aria-labelledby="attached-title" hidden>
-  <h2 id="attached-title">Open <span id="attached-name"></span></h2>
-  <p>It's attached on GitHub, and GitHub doesn't let other sites read attachments. So it opens in two steps:</p>
-  <ol>
-    <li><a id="attached-link" class="button">Download it from GitHub</a></li>
-    <li><label class="button">Choose the file you downloaded<input id="attached-file" type="file" multiple></label></li>
-  </ol>
-  <p class="quiet">It opens in your browser, and nothing is uploaded. If your browser unzipped it, choose the <code>.tickwave</code> file inside.</p>
-  <p id="attached-share" class="share"></p>
-</section>
-
 <div id="told" class="told">
 <div id="problem" class="problem" role="alert" hidden></div>
 <div id="found" class="found" role="status" hidden></div>
-<section id="running" class="running" aria-live="polite" hidden>
-  <p><span id="pass"></span> <span id="count" class="quiet"></span></p>
-  <progress id="bar"></progress>
-  <p><button id="cancel" type="button" class="button">Cancel</button></p>
-</section>
 </div>
 
 <section id="stage" class="stage" aria-label="The recording" hidden>

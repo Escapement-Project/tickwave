@@ -104,7 +104,7 @@ export interface Described {
   rateMissing: boolean;
 }
 
-export type Pass = "check" | "codes" | "encode";
+export type Pass = "check" | "codes" | "encode" | "read";
 
 /** What `tickwave export` writes a recording as: a VCD or a sigrok session file. */
 export type ExportFormat = "vcd" | "sr";
@@ -123,6 +123,14 @@ export interface ExportAsk {
 /** `missing`: what isn't in the file, a line each. Where a session file at the exact rate is too
  * large, nothing is written: `why`, and a `rate` that would do. */
 export type Exported = { file: Blob; missing: string[] } | { why: string; rate: string };
+
+/** What finishes a recording cut off before its end: a copy is the file's first `keep` bytes, then
+ * `tail`. `said`: what the copy lacks or carries, a line each. */
+export interface Repaired {
+  keep: number;
+  tail: ArrayBuffer;
+  said: string[];
+}
 
 /** A stretch to write as a recording of its own. */
 export interface TrimAsk {
@@ -193,6 +201,9 @@ export type ToWorker =
   | { op: "unzip"; file: File; ends: string[] }
   /** `file` with `files`, its sidecar's by name, bundled in it, as `tickwave bundle` writes it. */
   | { op: "bundle"; file: File; files: Record<string, string> }
+  /** `file`, cut off before its end, finished as `tickwave repair` does, for a copy named `stem` with
+   * its extension. */
+  | { op: "repair"; file: File; stem: string }
   /** `file` written in another tool's format, as `tickwave export` does. */
   | { op: "export"; file: File; ask: ExportAsk }
   /** Whether `derived` can be worked out over `channels`, each its name and unit, null where it's
@@ -207,6 +218,7 @@ export type FromWorker =
   | { op: "unzipped"; files: File[] }
   /** The bundled recording: `file`'s first `keep` bytes, then `tail`. */
   | { op: "bundled"; keep: number; tail: ArrayBuffer }
+  | { op: "repaired"; repaired: Repaired }
   /** How much of an export is done, in percent. */
   | { op: "exporting"; percent: number }
   | { op: "exported"; exported: Exported }

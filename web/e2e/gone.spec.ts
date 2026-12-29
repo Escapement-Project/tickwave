@@ -3,8 +3,9 @@
 // and one that comes back after that shows what it showed. On e2e/pages/view.html and inset.html.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { existsSync } from "node:fs";
-import { find, rows, says } from "./shelf.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { hold, holdable, letGo, waiting } from "./held-decode.ts";
+import { details, find, rows, says } from "./shelf.ts";
 
 /** The SWD capture with its sidecar's table, and a record of it. */
 const RECORD = "fixtures/decoding.record.tickwave";
@@ -15,6 +16,9 @@ test.skip(![RECORD, BUNDLE].every(existsSync), "needs target/release/tickwave: s
 
 const READ = "window=377000000%20377150000";
 const ADI = '\n[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n';
+/** identify-swd's sidecar, with two decoders of its wires: each card has what the other one found. */
+const DECODED = readFileSync("fixtures/identify-swd.annotations.toml", "utf8").replace('annotations/1"', 'annotations/1.1"')
+  .replace("\n\n", ["", ...["wire", "again"].map((id) => `[[decode]]\nid = "${id}"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }`), ""].join("\n\n"));
 /** The capture's first read, as the ADIv5 access a reader's decoder gives. */
 const ACCESS = "adi/dp-read/377095057";
 /** Past the 10 s, and what a busy machine adds. */
@@ -22,6 +26,7 @@ const GONE = { timeout: 30_000 };
 
 type Element = HTMLElement & {
   settled(): Promise<void>;
+  show(id: string, span: { start: number; end: number }): Promise<void>;
   recipe: string;
   selectedItem: { citation: string } | string | null;
   readonly decoders: { id: string }[];
@@ -126,6 +131,30 @@ test("a view back on the page once its decode has gone shows what it showed: the
   await expect.poll(shows).toEqual(before);
   expect(await page.evaluate(() => (window as unknown as { recipes?: number }).recipes)).toBeUndefined();
 });
+
+for (const [what, heading, put] of [
+  ["an item", "Read DP 0x0C: OK, 0x00080027", (v: Element) => void (v.selectedItem = "wire/transfer/379070586")],
+  ["a note", "The target answers WAIT", (v: Element) => void v.show("first-wait", { start: 379_065_000, end: 379_068_500 })],
+] as const)
+  test(`a view that leaves while the card of ${what} waits for what lies around it settles once it's back, its new decode asked for that`, async ({ page }) => {
+    const around = "window around";
+    await page.clock.install();
+    await holdable(page);
+    await page.route("**/fixtures/own.annotations.toml", (r) => r.fulfill({ contentType: "text/plain", body: DECODED }));
+    const view = await open(page, "view.html?open&editor&src=fixtures/identify-swd.tickwave&annotations=fixtures/own.annotations.toml&window=379070000%20379117000", "#v");
+    await hold(page, around);
+    await view.evaluate(put);
+    await expect.poll(() => waiting(page, around)).toBe(1);
+    await takeOff(view);
+    await page.clock.fastForward(11_000);
+    await letGo(page);
+    await hold(page, around);
+    await putBack(page);
+    await expect.poll(() => waiting(page, around)).toBe(1);
+    await letGo(page);
+    await settled(view);
+    await expect(details(view).locator(".heading")).toHaveText(heading);
+  });
 
 test("a view's persistence view lets its fold go with it, and folds again under the image it drew", async ({ page }) => {
   const sent = await noted(page);

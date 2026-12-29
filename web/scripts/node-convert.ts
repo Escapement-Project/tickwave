@@ -3,7 +3,7 @@
 
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { basename } from "node:path";
-import { initSync, convert, describe, exportAs, merge, trim } from "../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import { initSync, convert, describe, exportAs, merge, repair, trim } from "../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import { DEFAULTS, request, type Described, type ExportAsk, type Pass, type Settings, type SourceKind, type TrimAsk, type Trimmed } from "../src/convert/protocol.ts";
 
 let memory: WebAssembly.Memory | null = null;
@@ -82,6 +82,20 @@ export function trimFile(path: string, ask: TrimAsk): { file: Uint8Array } & Tri
     const out = trim(JSON.stringify({ file, ...ask }));
     try {
       return { file: out.file, ...(JSON.parse(out.report) as Trimmed) };
+    } finally {
+      out.free();
+    }
+  });
+}
+
+/** Finishes the cut-off recording at `path` as a copy named `stem`, with the request the browser's
+ * worker sends. */
+export function repairFile(path: string, stem: string, hooks: Hooks = {}): { file: Uint8Array; said: string[] } {
+  return withFiles([path], hooks, ([file]) => {
+    const out = repair(JSON.stringify({ file, stem, level: DEFAULTS.level }));
+    try {
+      const { keep, said } = JSON.parse(out.report) as { keep: number; said: string[] };
+      return { file: Buffer.concat([readFileSync(path).subarray(0, keep), out.file]), said };
     } finally {
       out.free();
     }

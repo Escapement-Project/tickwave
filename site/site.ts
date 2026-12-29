@@ -11,9 +11,12 @@ import { toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
 import { MERGE_NOT_READY, addedUnopened, badTime, besideFacts, captureFacts, captureName, channelAbout, failed, inputName, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, notesIn, passCount, passLabel, recordingAbout, settingTime, skippedIn, stored, takenProblem, took, trimmed, unread, unreadToAdd } from "./capture.ts";
 import { ChannelSheet } from "./channel-sheet.ts";
-import { explanation } from "./explain.ts";
+import { copyOf, mended, upTo, type Mended } from "./cut-off.ts";
+import { explanation, failureOf } from "./explain.ts";
 import { chosen, dropped, inFolder } from "./chosen.ts";
-import { NO_HAND, RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles, type Member } from "./files.ts";
+import { remember } from "./recent.ts";
+import { Start, type OneOf, type Refusal } from "./start.ts";
+import { NO_HAND, RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, taken, type CaptureFiles } from "./files.ts";
 import { linkQuery, stretch, type Linked } from "../web/src/link.ts";
 import { mergeSettings as mergeChoice, type MergingRow } from "./merge-settings.ts";
 import { Taking, read as ticksIn, type Fields, type Head, type Row, type Taken } from "./taking.ts";
@@ -26,7 +29,7 @@ import { operands, renamed } from "./derive.ts";
 import { attachEditor, edited, newSidecar, type Editor, type Sidecar } from "./editor.ts";
 import { answerAt, told } from "./viewing.ts";
 import { WorkedOut } from "./worked-out.ts";
-import { RecordingCorner, problems, splitMenu } from "./corner.ts";
+import { RecordingCorner, problems } from "./corner.ts";
 import { closeButton, type Entry } from "../web/src/elements/sheet.ts";
 import { DEFAULTS, type ChannelInfo, type Derive, type Described, type FromWorker, type MergeInput, type MergeSettings, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
 
@@ -49,13 +52,6 @@ interface Conversion {
 
 /** The Open page: a recording by its address or from files, or a capture converted here and opened. */
 function openPage(): void {
-  const form = byId<HTMLFormElement>("by-url");
-  const srcField = form.elements.namedItem("src") as HTMLInputElement;
-  const sidecarField = form.elements.namedItem("annotations") as HTMLInputElement;
-  const filesInput = byId<HTMLInputElement>("files");
-  const folderInput = byId<HTMLInputElement>("folder");
-  const drop = byId("drop");
-  const opener = byId<HTMLDetailsElement>("opener");
   const storing = byId<HTMLFormElement>("storing");
   // Under a capture's rows in the view, so not always in the page.
   const [beneath, sourceFacts, rateMissing, mergeNote, skippedBox, setupSaid, tookLine] = ["beneath", "source-facts", "rate-missing", "merge-note", "skipped", "setup-said", "took"].map((id) => byId(id));
@@ -67,11 +63,6 @@ function openPage(): void {
   const save = byId<HTMLButtonElement>("save");
   const found = byId("found");
   const here = byId("view");
-  const attached = byId("attached");
-  const attachedLink = byId<HTMLAnchorElement>("attached-link");
-  const attachedFile = byId<HTMLInputElement>("attached-file");
-  const pick = byId("pick");
-  const pickList = byId("pick-list");
   const addFiles = byId<HTMLInputElement>("add-files");
   const addFolder = byId<HTMLInputElement>("add-folder");
   const { say, clear } = problems(byId("problem"));
@@ -160,13 +151,17 @@ function openPage(): void {
     running.hidden = true;
     taking.inert = storing.inert = corner.inert = false;
   };
-  /** Whether the page is a viewer: the recording fills the window. Otherwise it is the page's words
-   * and the forms that open one, which with a recording drop down from its name. */
-  const fill = (on: boolean) => {
-    document.documentElement.classList.toggle("opened", on);
-    byId("forms").append(opener);
-    opener.open = !on;
-  };
+  const start = new Start({
+    take: (files, folder) => void take(files, folder),
+    address: (src, annotations) => void fromAddress(src, annotations),
+    open: () => (stage.hidden ? null : { name: corner.called, file: onStage?.file ?? null }),
+    back() {
+      // A GitHub attachment's steps took the page's address.
+      if (linked) relink();
+      else history.replaceState(null, "", location.pathname);
+      corner.focus();
+    },
+  });
 
   // Beside the plot: the notes' list.
   const list = byId("editor");
@@ -228,21 +223,15 @@ function openPage(): void {
     extra: Pick<Sidecar, "moved" | "held" | "written"> = {},
     persistence: string | null = null,
   ): Promise<void> {
-    const attachment = link ? githubAttachment(src) : null;
-    if (attachment !== null) {
-      showAttached(src, attachment);
-      return;
-    }
     reset();
-    fill(true);
+    start.leave();
     const token = opened;
     let info: RecordingInfo;
     try {
       info = await recordingInfo(src);
     } catch (e) {
       if (token === opened) {
-        say(converted ? `The recording was made, but it won't open: ${e instanceof Error ? e.message : e}` : explain(e, src, name));
-        fill(false);
+        start.refuse(converted ? { of: name, say: `The recording was made, but it won't open: ${e instanceof Error ? e.message : e}` } : await refusalOf(e, src, name));
       }
       return;
     }
@@ -280,8 +269,6 @@ function openPage(): void {
     view.addEventListener("tickwave-window", () => corner.follow());
     here.append(view);
     corner.enter(view, info, name);
-    byId("another").append(opener);
-    opener.open = true;
     view.addEventListener("tickwave-persistences", (e) => {
       if (token !== opened) return;
       // A table the sidecar doesn't have, or no longer has, leaves the timeline shown, as the view
@@ -306,7 +293,6 @@ function openPage(): void {
     stage.hidden = false;
     // A recording from this computer can take another to merge with; one by its address can't.
     joins = !link;
-    attached.hidden = true;
     const next = converted?.(view) ?? view;
     showUnsaved();
     // Once the view has drawn it comes into sight with the focus, so its keys work at once. After a
@@ -314,6 +300,7 @@ function openPage(): void {
     view.addEventListener(
       "tickwave-ready",
       () => {
+        if (link && !local) void remember(src, annotations, calledAt(src, name), info);
         // In one step, and not under a press: a button that moves away before the release loses it.
         // Nor from what the corner has dropped down, which shuts as the focus leaves it.
         if (token !== opened || corner.open || document.documentElement.matches(":active")) return;
@@ -347,66 +334,94 @@ function openPage(): void {
     else shapeCapture();
   }
 
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    if (!leaveEdits()) return;
+  /** What the page calls the recording at `src`, which it knows as `name`: its file's name. */
+  const calledAt = (src: string, name: string) => {
+    const url = new URL(src, location.href);
+    return url.protocol === "blob:" ? name : fileNameOf(url) || url.host;
+  };
+
+  /** The recording at `src`, once it has shown that it opens: else what is open stays. */
+  async function fromAddress(src: string, annotations: string | null): Promise<void> {
     letGo();
-    const src = srcField.value.trim();
-    const annotations = sidecarField.value.trim() || null;
-    pick.hidden = true;
+    const attachment = githubAttachment(src);
+    if (attachment !== null) return start.attached(src, attachment);
+    const token = asked;
+    const slow = setTimeout(() => token === asked && sayReading(calledAt(src, src)), SLOW_MS);
+    const why = await unopened(src, src).finally(() => clearTimeout(slow));
+    if (token !== asked) return;
+    if (!worker) idle();
+    if (why) return start.refuse(why);
+    if (!leaveEdits()) return start.back();
     inputs = [];
     merged = null;
     onStage = null;
     result = null;
-    if (src) void open(src, annotations, src, true);
-  });
-
-  /** A GitHub attachment's two steps, download and choose, since the page can't read it. The
-   * address bar then holds the link that shows them. */
-  function showAttached(src: string, name: string): void {
-    reset();
-    pick.hidden = true;
-    fill(true);
-    byId("attached-name").textContent = name;
-    attachedLink.href = src;
-    attached.hidden = false;
-    history.replaceState(null, "", `?${new URLSearchParams({ src })}`);
-    byId("attached-share").replaceChildren("A link that opens these steps: ", Object.assign(document.createElement("a"), { href: location.href, textContent: location.href }));
-    attachedLink.focus();
+    void open(src, annotations, src, true);
   }
 
-  /** Why recording `r` doesn't open, or null. */
-  async function unopened(r: File): Promise<string | null> {
-    const src = registerFile(r, []);
+  /** Why the recording at `src`, which goes by `name`, doesn't open, or null; `file`, with its
+   * `sidecar`, where it is from this computer. */
+  async function unopened(src: string, name: string, file: File | null = null, sidecar: File[] = []): Promise<Refusal | null> {
     try {
       await recordingInfo(src);
       return null;
     } catch (e) {
-      return explain(e, src, r.name);
+      return refusalOf(e, src, name, file, sidecar);
     }
   }
 
-  /** Why a set of files shows nothing, in words, with a line for each part of it. */
-  interface Refusal {
-    say: string;
-    lines?: string[];
+  /** What `e` says of that recording. One cut off can be repaired: from this computer, what is left
+   * of it is read here; at an address, once the reader asks, as that fetches it whole. */
+  async function refusalOf(e: unknown, src: string, name: string, file: File | null = null, sidecar: File[] = []): Promise<Refusal> {
+    const [why, of] = [failureOf(e, src, name), calledAt(src, name)];
+    const say = explanation(why);
+    if (why.case !== "unfinished") return { of, say };
+    if (!file) return { of, say, cut: { left: null, repair: () => void repairAt(src, of) } };
+    const m = await read({ op: "repair", file, stem: copyOf(file.name) }, file.name);
+    if (m.op !== "repaired") return { of, say: explanation({ case: "unrepairable", name: of, message: failure(m) }) };
+    const made = mended(file, m.repaired);
+    const left = registerFile(made.copy, []);
+    return { of, say, cut: { left: { src: left, to: upTo(await recordingInfo(left)) }, repair: () => keepRepaired(made, sidecar) } };
   }
 
+  /** Repairs the recording cut off at `src`, fetched whole. */
+  async function repairAt(src: string, name: string): Promise<void> {
+    const file = await fetched(src, name);
+    const why = file && (await unopened(registerFile(file, []), name, file));
+    if (why?.cut) why.cut.repair();
+    else if (why) start.refuse(why);
+  }
+
+  /** Downloads a repaired copy, and opens it. */
+  function keepRepaired({ copy, said }: Mended, sidecar: File[]): void {
+    download(copy);
+    if (!leaveEdits()) return start.back();
+    inputs = [];
+    merged = null;
+    openOne(copy, sidecar, () => {
+      corner.state("Saved", `Downloaded ${copy.name}`);
+      if (said.length > 0) report.say(`In ${copy.name}:`, said);
+      return byId("name");
+    });
+  }
+
+  /** Says why something came to nothing, where the reader looks. */
+  const amiss = (why: Refusal) => (start.shown ? start.refuse(why) : say(why.say, why.lines));
+
+  /** What a set of files does: it opens, or lists its recordings, or says why it does neither. */
+  type Readied = (() => void) | { list: OneOf[] } | Refusal;
+
   /** What was chosen or dropped: a recording opens, a capture converts first, and a zip opens as
-   * its files would. It is read before anything is put away: files that open as nothing say why, and
-   * what the page shows stays, with nothing asked first. */
+   * its files would. It is read before anything is put away: what is open stays, with nothing asked,
+   * where the files open as nothing, and while there are several to choose from. */
   async function take(list: File[], folder: string | null, what?: string): Promise<void> {
     letGo();
-    corner.another.shut(true);
     const token = asked;
     const got = await readied(list, folder);
     if (token !== asked) return;
-    if (typeof got !== "function") {
-      say(got.say, got.lines);
-      return;
-    }
-    if (!leaveEdits(what)) return;
-    pick.hidden = true;
+    if ("say" in got) return start.refuse(got);
+    if ("list" in got) return start.several(got.list);
+    if (!leaveEdits(what)) return start.back();
     inputs = [];
     merged = null;
     got();
@@ -414,18 +429,23 @@ function openPage(): void {
 
   /** What a set of files opens as, by `taken`, read as far as shows whether it opens: what shows it,
    * or why nothing does. A Saleae export's files take their zip's name if no folder gives one. */
-  async function readied(list: File[], folder: string | null): Promise<(() => void) | Refusal> {
+  async function readied(list: File[], folder: string | null): Promise<Readied> {
     const t = taken(list.map((f) => f.name));
     switch (t.take) {
       case "refuse":
-        return t;
+        return { of: nameOf(list, folder), say: t.say };
       case "open": {
-        const r = list[t.recording];
-        const why = await unopened(r);
-        return why === null ? () => openOne(r, t.sidecar.map((i) => list[i])) : { say: why };
+        const [r, sidecar] = [list[t.recording], t.sidecar.map((i) => list[i])];
+        return (await unopened(registerFile(r, []), r.name, r, sidecar)) ?? (() => openOne(r, sidecar));
       }
       case "pick":
-        return () => choices(t.members, t.jsonl, list);
+        return {
+          list: t.members.map(({ recording, hand }) => ({
+            file: list[recording],
+            src: registerFile(list[recording], []),
+            sidecar: hand === null ? [] : [hand, ...t.jsonl].map((i) => list[i]),
+          })),
+        };
       case "convert":
         return described(list, folder);
       case "unzip": {
@@ -435,6 +455,9 @@ function openPage(): void {
     }
   }
 
+  /** What the page calls the files `list`, together. */
+  const nameOf = (list: readonly File[], folder: string | null) => folder ?? (list.length === 1 ? list[0].name : `${list.length} files`);
+
   /** The files of the zips among `list`, out of their folders, after the rest of it. A Saleae
    * export's files take the first zip's name if no folder gives one. */
   async function unzipped(of: { zips: readonly number[]; rest: readonly number[] }, list: File[], folder: string | null): Promise<{ files: File[]; folder: string } | Refusal> {
@@ -442,9 +465,9 @@ function openPage(): void {
     const files = of.rest.map((i) => list[i]);
     for (const zip of zips) {
       const m = await read({ op: "unzip", file: zip, ends: OPENED }, zip.name);
-      if (m.op !== "unzipped") return { say: `${zip.name} couldn't be unzipped: ${failure(m)}.` };
+      if (m.op !== "unzipped") return { of: zip.name, say: `${zip.name} couldn't be unzipped: ${failure(m)}.` };
       if (m.files.length === 0) {
-        return { say: `${zip.name} holds nothing to open or convert: no .tickwave recording, and no capture (a Saleae export's .bin files, a sigrok .sr file, or a .vcd or .csv file).` };
+        return { of: zip.name, say: `${zip.name} holds nothing to open or convert: no .tickwave recording, and no capture (a Saleae export's .bin files, a sigrok .sr file, or a .vcd or .csv file).` };
       }
       files.push(...m.files);
     }
@@ -463,6 +486,18 @@ function openPage(): void {
     reader = null;
     if (!worker) idle();
   };
+  /** How many the pass under way takes, how many have passed, and whether it says so. */
+  let [total, passed, counts] = [0, 0, true];
+  /** Shows a pass that starts, or that goes on. */
+  function advance(m: Extract<FromWorker, { op: "start" | "step" }>, merging = false): void {
+    if (m.op === "start") {
+      byId("pass").textContent = passLabel(m.pass, m.channel, merging);
+      [total, passed, counts] = [m.total, 0, m.pass !== "read"];
+      bar.max = Math.max(total, 1);
+    } else passed += m.n;
+    bar.value = passed;
+    byId("count").textContent = m.op === "start" || !counts ? "" : passCount(passed, total);
+  }
   /** Says that `name` is being read, for one that takes a while. */
   const sayReading = (name: string) => {
     clear();
@@ -484,51 +519,15 @@ function openPage(): void {
         if (!worker) idle();
         answer(m);
       };
-      const w = (reader = converter("tickwave reader", message, done, (why) => done({ op: "failed", message: why })));
+      const on = (m: FromWorker) => (m.op === "start" || m.op === "step" ? advance(m) : done(m));
+      const w = (reader = converter("tickwave reader", message, on, (why) => done({ op: "failed", message: why })));
     });
 
-  function openOne(r: File, sidecar: File[]): void {
+  function openOne(r: File, sidecar: File[], shown?: () => HTMLElement): void {
     // Another recording: what Save saved last is not this one.
     result = null;
     onStage = { name: r.name, file: r, sidecar, from: null };
-    void open(registerFile(r, sidecar), null, r.name, false, undefined, null, null, sidecar[0] ?? null);
-  }
-
-  /** Several recordings of `list`, listed to open one at a time, each with its own sidecar. */
-  function choices(members: readonly Member[], jsonl: readonly number[], list: File[]): void {
-    reset();
-    /** The choice shown, which stays chosen where another doesn't open or the reader keeps unsaved annotations. */
-    let shown: HTMLInputElement | null = null;
-    byId("pick-title").textContent = pickTitle(members.length);
-    pickList.replaceChildren(
-      ...members.map(({ recording, hand }) => {
-        const r = list[recording];
-        const sidecar = hand === null ? [] : [hand, ...jsonl].map((i) => list[i]);
-        const input = Object.assign(document.createElement("input"), { type: "radio", name: "pick" });
-        input.addEventListener("change", async () => {
-          const token = ++asked;
-          const why = await unopened(r);
-          if (token !== asked) return;
-          if (why !== null) say(why);
-          if (why !== null || !leaveEdits()) {
-            if (shown) shown.checked = true;
-            return;
-          }
-          shown = input;
-          openOne(r, sidecar);
-        });
-        const label = document.createElement("label");
-        label.append(input, ` ${r.name}`);
-        if (hand !== null) label.append(Object.assign(document.createElement("span"), { className: "quiet", textContent: ", with its annotations" }));
-        return label;
-      }),
-    );
-    // The list is what the page shows now: what was above it goes, so nothing moves it once a
-    // recording opens below.
-    attached.hidden = true;
-    fill(true);
-    pick.hidden = false;
-    pickList.querySelector("input")?.focus();
+    void open(registerFile(r, sidecar), null, r.name, false, shown, null, null, sidecar[0] ?? null);
   }
 
   /** Starts one job in a worker of its own. `unmade` runs if it ends with nothing made, whatever
@@ -545,18 +544,19 @@ function openPage(): void {
   };
 
   /** A capture, as far as what it holds: what converts it, or why nothing does. */
-  async function described(list: File[], folder: string | null): Promise<(() => void) | Refusal> {
+  async function described(list: File[], folder: string | null): Promise<Readied> {
     const chosen = captureFiles(list.map((f) => f.name), folder);
-    if ("refuse" in chosen) return { say: chosen.refuse };
+    if ("refuse" in chosen) return { of: nameOf(list, folder), say: chosen.refuse };
     const from = chosen.files.map((i) => list[i]);
     const name = captureName(chosen.kind, chosen.stem, from[0].name);
     const m = await read({ op: "describe", kind: chosen.kind, files: from }, name);
-    if (m.op !== "described") return { say: unread(chosen.kind, from[0].name, failure(m)) };
+    if (m.op !== "described") return { of: name, say: unread(chosen.kind, from[0].name, failure(m)) };
     const beside = besideCapture(list.map((f) => f.name)).map(([name, reason]) => ({ name, reason }));
     const holds: Described = { ...m.described, skipped: [...m.described.skipped, ...beside] };
-    if (holds.channels.length === 0) return { say: noChannels(name), lines: holds.skipped.map((s) => `${s.name}: ${s.reason}`) };
+    if (holds.channels.length === 0) return { of: name, say: noChannels(name), lines: holds.skipped.map((s) => `${s.name}: ${s.reason}`) };
     return () => {
       reset();
+      start.show();
       capture = null;
       captureNotes = null;
       ({ kind, stem } = chosen);
@@ -770,22 +770,11 @@ function openPage(): void {
     byId("pass").textContent = "Starting";
     byId("count").textContent = "";
     bar.removeAttribute("value");
-    let total = 0;
-    let taken = 0;
     job(message, (m) => {
       switch (m.op) {
         case "start":
-          byId("pass").textContent = passLabel(m.pass, m.channel, message.op === "merge");
-          total = m.total;
-          taken = 0;
-          bar.max = Math.max(total, 1);
-          bar.value = 0;
-          byId("count").textContent = "";
-          break;
         case "step":
-          taken += m.n;
-          bar.value = taken;
-          byId("count").textContent = passCount(taken, total);
+          advance(m, message.op === "merge");
           break;
         case "converted":
         case "merged":
@@ -797,7 +786,7 @@ function openPage(): void {
         case "failed":
           end();
           idle();
-          say(failed(m.message, message.op === "merge"));
+          amiss({ of: stem, say: failed(m.message, message.op === "merge") });
           break;
       }
     }, unmade);
@@ -1473,7 +1462,7 @@ function openPage(): void {
     const [shaped, merging] = [making(), inputs.length >= 2];
     const [noted, listed] = [editor !== null && corner.notes !== "0", !list.hidden];
     return [
-      local ? null : { label: "Open another…", icon: "file", run: () => corner.another.show() },
+      local ? null : { label: "Open another…", icon: "file", run: () => start.show() },
       onStage && !shaped && !merging ? { label: "Open annotations from a file…", title: "In place of the notes and decoders shown", icon: "notes", run: () => notesFiles.click() } : null,
       // On a phone the box over the rows has no place.
       shaped && matchMedia("(max-width: 640px)").matches ? { label: taking.taken.length < taking.rows.length ? "Take every channel" : "Take none of the channels", icon: "order", shows: taking.kept, run: () => taking.every() } : null,
@@ -1613,7 +1602,7 @@ function openPage(): void {
       if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { name: "TickwaveHttpError" });
       return new File([await r.blob()], name);
     } catch (e) {
-      if (!stop.signal.aborted) say(explain(e instanceof TypeError ? Object.assign(new Error(), { name: "TickwaveNetworkError" }) : e, src, name));
+      if (!stop.signal.aborted) amiss({ of: name, say: explain(e instanceof TypeError ? Object.assign(new Error(), { name: "TickwaveNetworkError" }) : e, src, name) });
       return null;
     } finally {
       clearTimeout(slow);
@@ -1636,47 +1625,33 @@ function openPage(): void {
     letGo();
     end();
     idle();
+    if (start.shown) byId("start").focus();
   });
-  splitMenu("choose", "More ways to choose", () => [{ label: "Choose a folder", run: () => folderInput.click() }]);
-  chosen(filesInput, (files) => void take(files, null));
-  chosen(folderInput, (files) => void take(...inFolder(files)));
   chosen(addFiles, (files) => void add(files, null));
   chosen(addFolder, (files) => void add(...inFolder(files)));
-  // A capture or recording dropped on the stage joins what it shows.
+  // What is dropped on the stage joins what it shows, or opens in place of a recording by its address.
   stage.addEventListener("dragover", (e) => {
-    if (!joins) return;
+    if (local && !joins) return;
     e.preventDefault();
     stage.classList.add("over");
   });
   stage.addEventListener("dragleave", () => stage.classList.remove("over"));
   stage.addEventListener("drop", (e) => {
     stage.classList.remove("over");
-    if (!joins) return;
+    if (local && !joins) return;
     e.preventDefault();
-    if (e.dataTransfer) void dropped(e.dataTransfer).then(({ files, folder }) => add(files, folder));
+    if (e.dataTransfer) void dropped(e.dataTransfer).then(({ files, folder }) => (joins ? add : take)(files, folder));
   });
-  chosen(attachedFile, (files) => void take(files, null));
-  for (const zone of [drop, attached]) {
-    zone.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      zone.classList.add("over");
-    });
-    zone.addEventListener("dragleave", () => zone.classList.remove("over"));
-    zone.addEventListener("drop", (e) => {
-      e.preventDefault();
-      zone.classList.remove("over");
-      if (e.dataTransfer) void dropped(e.dataTransfer).then(({ files, folder }) => take(files, folder));
-    });
-  }
 
   const q = new URLSearchParams(location.search);
   const src = q.get("src");
   if (src) {
-    srcField.value = src;
-    sidecarField.value = q.get("annotations") ?? "";
+    start.address(src, q.get("annotations") ?? "");
     // A local recording goes by its file's name, not by the address it is served at.
     const name = local ? fileNameOf(new URL(src, location.href)) : src;
-    void open(src, q.get("annotations"), name, true, undefined, q.get("annotation"), q.get("window"), null, {}, q.get("persistence"));
+    const attachment = githubAttachment(src);
+    if (attachment !== null) start.attached(src, attachment);
+    else void open(src, q.get("annotations"), name, true, undefined, q.get("annotation"), q.get("window"), null, {}, q.get("persistence"));
     if (local) {
       // Beside the recording, under the address only this run's page has.
       const at = new URL(".", new URL(src, location.href));
@@ -1687,24 +1662,7 @@ function openPage(): void {
 }
 
 /** A failure, in plain words. */
-function explain(e: unknown, src: string, name: string): string {
-  const error = e instanceof Error ? e : new Error(String(e));
-  const url = new URL(src, location.href);
-  switch (error.name) {
-    case "TickwaveNotRecording":
-      return explanation({ case: "not-recording", name });
-    case "TickwaveUnfinished":
-      return explanation({ case: "unfinished", name });
-    case "TickwaveNoLoader":
-      return explanation({ case: "no-loader", name });
-    case "TickwaveNetworkError":
-      return explanation({ case: "network", name, host: url.host, crossOrigin: url.origin !== location.origin });
-    case "TickwaveHttpError":
-      return explanation({ case: "http", url: url.href, status: /HTTP (\d+)/.exec(error.message)?.[1] ?? null });
-    default:
-      return explanation({ case: "other", message: error.message });
-  }
-}
+const explain = (e: unknown, src: string, name: string) => explanation(failureOf(e, src, name));
 
 /** A view on this site opens in the site's own Open page. */
 function openHere(): void {

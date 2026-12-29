@@ -96,8 +96,8 @@ export interface CountAt {
 
 /** What a reader changes: an analysis's settings, analyses added as `[[decode]]` tables or as a
  * preset's stack on the recording's channels, an analysis removed with whatever reads it, an
- * analysis's wire port put on another channel, or on none, or an analysis moved among its
- * siblings. Each names its analysis by its id: a change sent before the page has heard of another
+ * analysis's wire port put on another channel, or on none, an analysis moved among its
+ * siblings, or one named. Each names its analysis by its id: a change sent before the page has heard of another
  * would find another analysis at its place. */
 export type Change =
   | { readonly settings: { readonly analysis: string; readonly values: Readonly<Record<string, unknown>> } }
@@ -116,7 +116,10 @@ export type Change =
     }
   /** The analysis moved to place `to` among its siblings, with everything stacked on it: nothing
    * decodes again. */
-  | { readonly move: { readonly analysis: string; readonly to: number } };
+  | { readonly move: { readonly analysis: string; readonly to: number } }
+  /** The analysis called `to`, as typed: by its decoder's own name where that says none. Nothing
+   * decodes again. */
+  | { readonly name: { readonly analysis: string; readonly to: string } };
 
 /** What a view shaping a capture does to one channel, by its name in the recording: its move in
  * whole axis ticks, and the span of its own data it keeps, from and to in whole axis ticks before

@@ -12,7 +12,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { failed } from "../../site/capture.ts";
-import { convertFiles, describeFiles, exportFile, mergeFiles, trimFile } from "../scripts/node-convert.ts";
+import { convertFiles, describeFiles, exportFile, mergeFiles, repairFile, trimFile } from "../scripts/node-convert.ts";
 import { openTickwave } from "../scripts/node-wasm.ts";
 import { DEFAULTS, type ExportAsk, type MergeSettings, type Settings, type SourceKind } from "../src/convert/protocol.ts";
 import { tickwaveCommand } from "./cli.ts";
@@ -180,6 +180,50 @@ for (const [name, from, to, beside] of [
     const counted = /with ([\d,]+) annotations?, ([\d,]+) outside/.exec(stderr)?.slice(1).map((n) => Number(n.replaceAll(",", "")));
     assert.deepEqual([kept, outside], counted ?? [0, 0], stderr);
   });
+}
+
+for (const [what, name, to, passes, lost] of [
+  ["its samples cut off", "swd50-cut", 60_000, 1, null],
+  // A gap's record before the cut can't stay.
+  ["one written again", "energy", 3_200, 2, null],
+  // Its bundle is whole, and its trailer isn't there.
+  ["one with notes in it", "swd-long.bundle", -10, 1, "left out what the bundled hand-written file holds: "],
+] as const) {
+  test(`the browser's repair writes the CLI's bytes and says what it says: ${what}`, () => {
+    const dir = mkdtempSync(join(OUT, "repair-"));
+    const cut = join(dir, "cut.tickwave");
+    const bytes = readFileSync(join(REPO, "web/fixtures", `${name}.tickwave`)).subarray(0, to);
+    writeFileSync(cut, bytes);
+    const copy = join(dir, "copy.tickwave");
+    const [program, args] = tickwaveCommand("repair", cut, "-o", copy);
+    const { status, stderr } = spawnSync(program, args, { cwd: REPO, encoding: "utf8" });
+    assert.equal(status, 0, stderr);
+    const read: number[] = [];
+    const { file, said } = repairFile(cut, "copy", {
+      start: (pass, channel, total) => (assert.deepEqual([pass, channel, total], ["read", "cut.tickwave", bytes.length]), read.push(0)),
+      step: (n) => (read[read.length - 1] += n),
+    });
+    assert.ok(Buffer.from(file).equals(readFileSync(copy)), `the bytes differ (both in ${dir})`);
+    assert.deepEqual(read, Array(passes).fill(bytes.length));
+    for (const line of said) assert.ok(stderr.includes(line), `${line}\nisn't in\n${stderr}`);
+    assert.equal(said.some((line) => lost !== null && line.startsWith(lost)), lost !== null, said.join("\n"));
+  });
+}
+
+for (const [what, bytes, why] of [
+  ["before anything whole", () => readFileSync(join(REPO, "web/fixtures/identify-swd.tickwave")).subarray(0, 100), "the file holds no whole declaration"],
+  ["of a trimmed one", trimmedAndCut, "it states the spans its channels keep, as a moved, trimmed or merged recording does, so it isn't repaired: make it again from its sources"],
+] as const) {
+  test(`the browser's repair says why it can't finish one cut off: ${what}`, () => {
+    const cut = join(mkdtempSync(join(OUT, "unrepairable-")), "cut.tickwave");
+    writeFileSync(cut, bytes());
+    assert.throws(() => repairFile(cut, "copy", { start: () => {}, step: () => {} }), (e: Error) => (assert.equal(e.message, why), true));
+  });
+}
+
+function trimmedAndCut(): Uint8Array {
+  const { file } = trimFile(join(REPO, "web/fixtures/identify-swd.tickwave"), { stem: "part", from: 376_700_000, to: 377_200_000, name: "part.tickwave", annotations: null });
+  return file.subarray(0, -15);
 }
 
 for (const c of table<Described>("described.json")) {

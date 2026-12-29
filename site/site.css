@@ -27,15 +27,10 @@ footer .licence { flex-basis: 100%; }
 .quiet { color: var(--ink-2); font-size: 15px; }
 
 /* The viewer. */
-.open { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 18px; margin: 18px 0 10px; }
-.by-url, .drop { background: var(--surface); border-radius: 10px; padding: 16px; }
-.by-url { display: grid; gap: 6px; align-content: start; }
-.by-url label { font-size: 14px; color: var(--ink-2); }
-.by-url input { font: inherit; font-size: 15px; color: var(--ink); background: var(--raised); border: 1px solid var(--rule); border-radius: 6px; padding: 6px 9px; margin-bottom: 6px; width: 100%; }
 button.primary, .button { font: inherit; font-size: 15px; color: var(--ink); background: transparent; border: 1.5px solid var(--rule); border-radius: 6px; padding: 5px 14px; cursor: pointer; justify-self: start; display: inline-block; }
 .button[hidden] { display: none; }
 button.primary:hover, .button:hover { background: var(--wash); }
-:is(.saving, .pop) .button.primary, :is(.saving, .pop) .button.primary:hover { background: var(--ink); border-color: var(--ink); color: var(--page); }
+:is(.saving, .pop, .start) .button.primary, :is(.saving, .pop, .start) .button.primary:hover { background: var(--ink); border-color: var(--ink); color: var(--page); }
 .button:focus-within { outline: var(--focus-width) solid var(--ink); outline-offset: 3px; }
 .button input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 /* A split control: its action, and its ▾ with the others, as one button of two parts. Its menu
@@ -44,19 +39,105 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .split:has(.menu-button:not([hidden])) > .button:first-child, .split:has(.menu-button) > label.button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .split .menu-button { border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 5px 9px; min-width: 0; letter-spacing: 0; }
 .menu-button.button { letter-spacing: 1px; }
-.drop p { margin: 0 0 10px; }
-.drop.over, .attached.over { outline: 2px dashed var(--ink); outline-offset: -6px; background: var(--wash); }
-/* A GitHub attachment's two steps, on a surface as the forms are. */
-.attached { background: var(--surface); border-radius: 10px; padding: 16px; margin: 18px 0; max-width: 46em; }
-.attached h2 { margin: 0 0 10px; overflow-wrap: anywhere; }
-.attached p { margin: 0 0 10px; }
-.attached ol { margin: 0 0 10px; padding-left: 22px; }
-.attached li { margin: 10px 0; }
-/* The recordings a zip or a folder holds, to open one at a time. */
-.pick { border: 0; padding: 0; margin: 18px 0; min-width: 0; }
-.pick legend { padding: 0; margin-bottom: 6px; }
-.pick label { display: block; margin: 4px 0; overflow-wrap: anywhere; }
-.pick input { accent-color: var(--ink); }
+/* Where a capture or a recording is opened (start.ts): the page until something is open, then over
+   what is open, which stays as it is under it. Its place's top is fixed, so what it says changes
+   without moving it. */
+.start { --above: clamp(0px, 14vh - 78px, 48px); border-top: 0; padding: var(--above) 0 0; }
+/* They take the focus to be read from; nothing in them is pressed by it. */
+:is(.start, .says)[tabindex]:focus-visible { outline: none; }
+.opened:not(.choosing) .start { display: none; }
+.start .column { box-sizing: border-box; max-width: 640px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+.start :is(h1, p, ul, ol) { margin: 0; max-width: none; }
+.start [hidden] { display: none; }
+.drop { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 14px; padding: 30px 24px; border: 2px dashed var(--rule); border-radius: 12px; background: var(--surface); text-align: center; }
+.drop.over { border-color: var(--ink); background: var(--raised); }
+.says { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 12px; padding: 0; border: 0; }
+.says h1 { font-size: 28px; line-height: 1.25; overflow-wrap: anywhere; }
+.says h1.asks { font-size: 20px; }
+.says > p { max-width: 34em; overflow-wrap: anywhere; text-wrap: balance; }
+.start .sketched { width: 100%; max-width: 420px; height: 60px; }
+:is(.sketched, .steps3 svg) { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.drop .choose { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.start .button { padding: 8px 18px; font-size: 16px; }
+.start .split .menu-button { padding: 8px 10px; }
+.start .split .button { background: var(--ink); border-color: var(--ink); color: var(--page); }
+.start .split .menu-button.button { border-left: 1px solid var(--page); }
+/* What was refused can have a way on of its own, so choosing other files steps back. */
+.way:not([hidden]) { background: var(--ink); border-color: var(--ink); color: var(--page); }
+.way:not([hidden]) ~ .split .button { background: transparent; border-color: var(--rule); color: var(--ink); }
+.way:not([hidden]) ~ .split .menu-button.button { border-left: 0; }
+#why-lines { font-size: 15px; text-align: left; }
+#why-lines:empty { display: none; }
+#why-lines ul { padding-left: 20px; }
+/* The clicks in Logic 2 that write its capture out. */
+.steps3 { width: 100%; padding: 0; list-style: none; counter-reset: step; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; font-size: 14px; }
+.steps3 li { counter-increment: step; margin: 0; display: grid; justify-items: center; align-content: start; gap: 6px; }
+.steps3 svg { width: 100%; max-width: 140px; stroke-width: 1.5; }
+.steps3 .q { stroke: var(--rule); }
+.steps3 .on { fill: currentColor; }
+.steps3 span::before { content: counter(step) "\2002"; font-weight: 600; }
+.drop:has(> #attached:not([hidden])) > .choose { display: none; }
+#attached ol { padding: 0; list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+#attached li { margin: 0; }
+#attached :is(.quiet, .share) { font-size: 14px; }
+/* A recording in small: its traces are a mask, so they take the page's ink by day and by night. */
+.small { position: relative; display: block; overflow: hidden; background: var(--surface); }
+.small.drawn::before { content: ""; position: absolute; inset: 0; background: var(--ink); mask: var(--drawn) center / 100% 100% no-repeat; }
+/* What is left of a recording cut off, up to a torn edge: how much is lost, nobody knows. */
+.torn { position: relative; width: 100%; height: 132px; --tear: 72%; }
+.torn .small { width: var(--tear); height: 100%; }
+.torn .lost { position: absolute; inset: 0 0 0 calc(var(--tear) - 12px); background: repeating-linear-gradient(-45deg, var(--rule) 0 1px, transparent 1px 7px), var(--page); clip-path: polygon(12px 0, 0 11px, 12px 22px, 0 33px, 12px 44px, 0 55px, 12px 66px, 0 77px, 12px 88px, 0 99px, 12px 110px, 0 121px, 12px 132px, 100% 100%, 100% 0); }
+.torn svg { position: absolute; top: 0; left: calc(var(--tear) - 12px); width: 12px; height: 132px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+#left-to b { font-family: var(--font-figures); font-variant-numeric: tabular-nums; font-weight: 600; }
+/* Recordings to open one at a time: those a zip or a folder holds, and those opened before. */
+.ones { list-style: none; padding: 0; display: grid; gap: 4px; text-align: left; }
+#pick-list { box-sizing: border-box; width: 100%; max-height: 50dvh; overflow: auto; padding: 3px; }
+.recent { border: 0; padding: 0; }
+.recent > p { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; color: var(--ink-2); font-size: 14px; }
+/* Its pictures line up with what is over them, and what a press covers reaches past. */
+.recent .ones { margin: 0 -9px; }
+.ones li { margin: 0; }
+.ones button { box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 148px minmax(0, 1fr); align-content: center; align-items: center; column-gap: 14px; padding: 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.ones button:hover { background: var(--wash); }
+.ones button[aria-current="true"] { border-color: var(--ink); }
+.ones button:focus-visible { outline-offset: 0; }
+.ones .small { grid-row: 1 / 3; height: 44px; border-radius: 4px; }
+.ones b { align-self: end; overflow-wrap: anywhere; font-weight: 600; line-height: 1.3; }
+.ones .quiet { align-self: start; font-size: 14px; }
+.back { justify-self: center; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 32px; padding: 4px 12px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 15px; overflow-wrap: anywhere; cursor: pointer; }
+.back:hover { background: var(--wash); }
+.by-url { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; font-size: 14px; }
+.by-url > :is(label, details) { grid-column: 1 / -1; color: var(--ink-2); }
+.by-url summary { cursor: pointer; }
+.by-url input { box-sizing: border-box; width: 100%; height: 38px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--ink); font: inherit; font-size: 15px; }
+.by-url details input { margin-top: 6px; }
+.start .by-url .button { height: 38px; padding: 0 16px; font-size: 15px; }
+.tries { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; }
+.try { display: grid; grid-template-rows: auto 1fr; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; color: var(--ink); text-decoration: none; }
+.try:hover { background: var(--wash); }
+.try .small { height: 104px; border-bottom: 1px solid var(--hair); }
+.try b { padding: 10px 12px 0; font-size: 15px; font-weight: 600; line-height: 1.35; }
+.try .quiet { min-height: 1.5em; padding: 2px 12px 10px; font-size: 14px; }
+/* What is being read or converted stands in the place, whose size what it covers holds. */
+.drop > .running:not([hidden]) { position: absolute; inset: 0; z-index: 1; display: grid; align-content: center; justify-items: center; gap: 12px; padding: 14px 24px; }
+.drop:has(> .running:not([hidden])) > :not(.running) { visibility: hidden; }
+.choosing { overflow: hidden; }
+.choosing .start { position: fixed; z-index: 20; inset: 0; box-sizing: border-box; overflow: auto; padding: calc(32px + var(--above)) 16px 24px; background: var(--page); }
+.choosing .told { display: none; }
+/* `tickwave open` serves one recording, so all it has to say here is why that one doesn't open. */
+.local :is(#by-url, #recent, #examples, .choose) { display: none; }
+.local:not(:has(#refused:not([hidden]))) .start { display: none; }
+@media (max-width: 640px) {
+  .start { padding: 0; }
+  .choosing .start { padding-top: 16px; }
+  .drop { padding: 20px 14px; }
+  .start .button, .start .by-url :is(.button, input), .back, .recent .link { min-height: 42px; }
+  .steps3 { grid-template-columns: minmax(0, 1fr); }
+  .steps3 li { grid-template-columns: 116px minmax(0, 1fr); align-items: center; justify-items: start; gap: 14px; text-align: left; font-size: 15px; }
+  #pick-list { max-height: none; }
+  .ones button { grid-template-columns: 92px minmax(0, 1fr); }
+}
+@media print { .choosing .start { display: none; } }
 .problem { border-left: 3px solid var(--attention-ink); padding: 6px 14px; margin: 18px 0; max-width: 46em; }
 .problem p { margin: 0 0 6px; }
 .problem ul { margin: 4px 0 0; padding-left: 20px; font-size: 15px; }
@@ -64,16 +145,8 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .stage { border-top: 0; padding: 0; margin: 0; }
 .stage[hidden] { display: none; }
 
-/* Until a recording is opened the page is its words and the forms. Then (site.ts sets .opened on
-   the root) it is a viewer, and the recording has the window: the forms drop down from its name, and
-   stand over it only beside what else there is to choose from. */
-.opened .intro, .opened:not(:has(#attached:not([hidden]), #pick:not([hidden]))) #forms { display: none; }
-:root:not(.opened) .opener > summary, .pop .opener > summary, .local .opener { display: none; }
-.opener > summary { list-style: none; }
-.opener > summary::-webkit-details-marker { display: none; }
-.opened #forms { padding: 12px 16px; }
-.opened main > .attached { margin: 0 16px 14px; }
-.opened main > .pick { margin: 16px 16px 14px; }
+/* Once a recording is opened (start.ts sets .opened on the root) the page is a viewer, and the
+   recording has the window. */
 
 /* The recording's name, Save and Send in the view's corner, which gives them their places
    (web/src/elements/corner.ts): the name's line level with its strip, Send at the end of the next. */
@@ -108,7 +181,6 @@ button.primary:hover, .button:hover { background: var(--wash); }
 :root:not(.local) .read-mark { display: none; }
 
 /* What drops down from them (web/src/elements/sheet.ts). */
-.pop.wide { width: 46em; }
 .pop .quiet { font-size: 13.5px; }
 .pop .facts { gap: 6px 14px; margin: 0; font-size: inherit; }
 #brief dd:first-of-type { font-family: var(--font-figures); }
@@ -116,7 +188,6 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .all summary { cursor: pointer; }
 .all .facts { margin-top: 8px; }
 .links { display: flex; gap: 16px; border-top: 1px solid var(--hair); padding-top: 12px; }
-.pop.wide .open { margin: 0 0 10px; }
 .pop.send { width: 452px; }
 .pop.send .ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .pop.send .ways > div { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; }
@@ -180,7 +251,7 @@ main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px va
   .corner-name .name { height: 42px; padding: 0 6px 0 4px; font-size: 15px; }
   .corner-send .mark, .read-mark { width: 42px; height: 42px; }
   .saving, .saving .button { height: 36px; }
-  .pop:is(.wide, .send, .worked) { width: auto; }
+  .pop:is(.send, .worked) { width: auto; }
   .worked .in { grid-template-columns: 4.6em minmax(0, 1fr) 110px; }
   .worked .in > canvas { width: 110px; }
   .worked .link, .worked .in > .link { min-height: 42px; }
@@ -207,6 +278,7 @@ main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px va
 /* With the room for it, the recording takes the window: the lists stand beside it, and rows that
    don't fit scroll between the view's axis and its foot. */
 @media (min-width: 901px) and (min-height: 480px) {
+  .choosing .start { top: var(--header); }
   .opened main.wrap { flex: none; height: calc(100dvh - var(--header)); }
   .opened footer { display: none; }
   .opened .stage.over { outline-offset: -6px; }
@@ -266,7 +338,6 @@ tickwave-view { margin: 12px 0; }
 .console + .console { margin-top: 12px; }
 
 /* The converter. */
-.drop .choose { display: flex; flex-wrap: wrap; gap: 10px; }
 /* The fields of a sheet: each beside its name. */
 .fields { display: grid; gap: 8px; }
 .fields[hidden], .fields [hidden] { display: none; }
@@ -318,7 +389,7 @@ tickwave-view { margin: 12px 0; }
 }
 .beneath { font-size: 13px; line-height: 1.45; }
 .beneath p { margin: 0 0 2px; max-width: 70em; }
-.beneath .link { border: 0; padding: 0; background: none; color: var(--ink); font: inherit; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
+:is(.beneath, .recent) .link { border: 0; padding: 0; background: none; color: var(--ink); font: inherit; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
 :is(.fields, .take-row) [aria-invalid=true] { border-color: var(--fault-ink); }
 .stage.over { outline: 2px dashed var(--ink); outline-offset: 4px; }
 .running progress { width: min(100%, 32em); height: 10px; accent-color: var(--ink); }

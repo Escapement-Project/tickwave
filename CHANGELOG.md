@@ -82,12 +82,33 @@ What was left out of a capture shows under its rows in the web viewer, and above
 in the native one, where it came after them. A capture you add to a merge says what was left out of it
 too.
 
+For Rust hosts, `repair::mend` in `escapement-tickwave-import` finishes a cut-off recording from anything
+that reads and seeks, and leaves writing the copy to you. What `Repaired` and `Recut` said of the
+annotations and the operands is in their `rewritten`, and its `lines` says it in words.
+
 Drop a DSView `.dsl` file on either viewer, or give it to a command, and it says how to export one
 that tickwave reads, or what to ask whoever sent it for.
 
-On the Open page, a file that can't be opened leaves the recording you have open as it is, with your
-notes and your place in it: a recording, a capture or a `.zip`. The page says why above it. A large
-one says that it's being read, and Cancel stops that.
+The Open page has one place to drop a capture or choose it, with an address and two examples under it,
+each drawn small with its length and channels. Open another… under a recording's name shows the same
+place over the recording, which stays as it is, with your notes and your place in it, until the next one
+opens. Escape goes back to it.
+
+What can't be opened says why in that place, and for Logic 2's own `.sal` file the clicks that export it
+are drawn, with a button for the folder they write. A large file says that it's being read, and Cancel
+stops that.
+
+The Open page draws what is left of a recording that was cut off, and says how far it goes. Press Repair a
+copy, and you download the copy that `tickwave repair` makes, which also opens. One at an address is
+downloaded whole only then. If it can't be repaired, the page says why.
+
+A folder or a `.zip` with several recordings lists them, each with a small trace, its length and how many
+channels it has. Open another… shows the list again.
+
+The Open page lists the last few recordings you opened from an address, each with a small trace. Only your
+browser keeps that list, and Clear the list forgets it.
+
+A file dropped on a recording that you opened from an address opens. Nothing happened before.
 
 On the Open page, a recording takes the whole window once it's open. The corner at the upper left has
 its name, which drops down what the recording is and what you can do with it, Save while something
@@ -202,7 +223,8 @@ On the Open page, + Row has every row you can add: hidden channels, decoders, wi
 channels first, a channel worked out from others, another capture, and a decoder from a module. A
 decoder's form drops down at its name. It draws a small trace beside each wire, and a change counts as
 soon as you make it, so Save, Cancel and Reset are gone from it. Switch between the recording's settings
-and yours at its top. Give a decoder a name of its own as you add it, such as Debug console.
+and yours at its top. Give a decoder a name of its own there too, such as Debug console, as you add it or
+at any time after.
 
 Work out a current, a power or a difference with the result drawn as you type, over the whole capture and
 with its smallest and largest value, before you add it.

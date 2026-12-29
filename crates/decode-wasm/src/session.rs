@@ -17,7 +17,7 @@ use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, Common, DecodeOptions, Hit, LIST_ITEMS_AT_MOST, Lane,
     NO_SUCH_ANALYSIS, Opens, Origin, Record, Running, Search, SearchFor, Wrongs, cite, foot, held,
-    on_channels, settings, tab_added,
+    named, on_channels, settings, tab_added,
 };
 use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled};
@@ -1603,15 +1603,20 @@ impl Session {
         Ok(Ok(settings))
     }
 
-    /// `tables` with each setting a page gave, typed or not, as a table writes it, held to its
-    /// decoder's setting: where one isn't a value its setting takes, that setting of that table,
-    /// and why, with what it takes.
+    /// `tables` with the name typed for one, and each setting a page gave, typed or not, as a table
+    /// writes it, held to its decoder's setting: where one isn't a value its setting takes, that
+    /// setting of that table, and why, with what it takes.
     fn given_tables(&self, tables: Vec<Table>) -> Result<Vec<Table>, Refused> {
+        let alone = tables.len() == 1;
         (tables.into_iter().enumerate())
             .map(|(k, mut t)| {
                 let Some(e) = self.with.registry.find(&t.decoder, t.version) else {
                     return Ok(t);
                 };
+                // Several are a preset's, whose names are its own.
+                if alone {
+                    t.label = t.label.as_deref().and_then(|typed| named(typed, &e.label));
+                }
                 for (name, v) in t.settings.iter_mut() {
                     let Some(decl) = e
                         .definition()
@@ -1632,14 +1637,15 @@ impl Session {
 
     /// Makes a change the reader asked for, of an analysis by its id: `{"settings": {"analysis",
     /// "values"}}`, `{"edit": {"analysis", "inputs", "values"}}`, `{"add": tables}`, `{"remove":
-    /// analysis}`, `{"move": {"analysis", "to"}}`, its place among its siblings, or `{"preset":
-    /// name}`. A removal, or an edit that moves a port, binds the analyses afresh; a move decodes
-    /// nothing. Why a change was refused shows in `analyses`.
+    /// analysis}`, `{"move": {"analysis", "to"}}`, its place among its siblings, `{"name":
+    /// {"analysis", "to"}}`, what the reader typed for it, or `{"preset": name}`. A removal, or an
+    /// edit that moves a port, binds the analyses afresh; a move or a name decodes nothing. Why a
+    /// change was refused shows in `analyses`.
     ///
     /// False where the decode no longer holds the analysis, as where Remove is pressed twice before
     /// the page has heard of the first: nothing changes.
     pub fn change(&mut self, change: &Json) -> Result<bool, String> {
-        let of = (["settings", "edit", "move", "input"].into_iter())
+        let of = (["settings", "edit", "move", "name", "input"].into_iter())
             .find_map(|op| Some(&change.get(op)?["analysis"]))
             .or_else(|| change.get("remove"));
         let k = match of {
@@ -1750,6 +1756,15 @@ impl Session {
         } else if let Some(m) = change.get("move") {
             let to = (m.get("to").and_then(Json::as_u64)).ok_or("no place to move it to")?;
             Change::Move(k?, usize::try_from(to).unwrap_or(usize::MAX))
+        } else if let Some(n) = change.get("name") {
+            let k = k?;
+            let typed = (n.get("to").and_then(Json::as_str)).ok_or("no name")?;
+            let def = self.running.host.definition(self.running.lanes[k].id);
+            let own = self.with.registry.find(&def.name, def.version);
+            Change::Name(
+                k,
+                own.map_or(Some(typed.to_owned()), |e| named(typed, &e.label)),
+            )
         } else if let Some(i) = change.get("input") {
             let port = (i.get("port").and_then(Json::as_str)).ok_or("no port")?;
             let channel = i.get("channel").and_then(Json::as_str).map(str::to_owned);

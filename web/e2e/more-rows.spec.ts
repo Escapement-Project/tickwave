@@ -223,6 +223,46 @@ test("a decoder is given its name as it's added", async ({ page }) => {
   expect(await view.evaluate((v) => (v as Viewer).recipe)).toContain('label = "Debug console"');
 });
 
+test("a decoder that is there is named in the same place", async ({ page }) => {
+  const view = await open(page, "src=fixtures/uart.tickwave");
+  await view.evaluate((v) => void ((v as Viewer).recipe = '[[decode]]\nid = "tx"\ndecoder = "uart"\nversion = 1\ninputs = { line = "TX" }\n'));
+  const form = view.locator(".decoder-dialog");
+  const field = form.getByRole("textbox", { name: "Name", exact: true });
+  const recipe = () => view.evaluate((v) => (v as Viewer).recipe);
+  await nameOf(view, "UART").click({ timeout: 20_000 });
+  await settled(view);
+  await expect(field).toHaveValue("");
+  await expect(field).toHaveAttribute("placeholder", "UART");
+  // Over all else of the form, as while a decoder is added.
+  const first = () => form.locator(".form-of :is(input, select, button)").first().getAttribute("id");
+  expect(await first()).toBe("form-name");
+  await field.fill("  Debug console ");
+  await field.press("Enter");
+  await expect(nameOf(view, "Debug console")).toBeVisible();
+  await expect(form.locator("h2")).toHaveText("Debug console");
+  await expect(form).toHaveAccessibleName("Debug console: its wires and settings");
+  await expect(field).toHaveValue("Debug console");
+  await expect(field).toBeFocused();
+  expect(await recipe()).toContain('label = "Debug console"');
+  // Let go of, what is typed changes nothing.
+  await field.fill("Other");
+  await field.press("Escape");
+  await expect(form).toBeHidden();
+  // Without a name, its decoder's own; taken as the form is shut.
+  await nameOf(view, "Debug console").click();
+  await expect(field).toHaveValue("Debug console");
+  await field.fill(" ");
+  await form.getByRole("button", { name: "Shut", exact: true }).click();
+  await expect(nameOf(view, "UART")).toBeVisible();
+  await expect.poll(recipe).not.toContain("label");
+  // Being added, the focus is on what it needs: its wire.
+  const adding = await addingRow(view);
+  await adding.locator("input.find").fill("uart");
+  await adding.getByRole("option").filter({ has: page.locator(".label", { hasText: /^UART$/ }) }).click();
+  expect(await first()).toBe("form-name");
+  await expect(adding.locator(".wires select").first()).toBeFocused();
+});
+
 test("a decoder just added on the Open page has no settings of the recording's to go back to", async ({ page }) => {
   await page.goto("/dist/site/open.html?src=../../fixtures/uart.tickwave");
   const view = page.locator("tickwave-view");

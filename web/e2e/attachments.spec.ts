@@ -4,7 +4,7 @@
 
 import { test, expect, type Page } from "@playwright/test";
 import { join } from "node:path";
-import { another, facts } from "./corner.ts";
+import { another, facts, refused } from "./corner.ts";
 import { notesBeside } from "./lists.ts";
 import { addNote } from "./note.ts";
 import { noted } from "./shelf.ts";
@@ -37,33 +37,26 @@ test("a zip opens as its files would, its files stored or deflated", async ({ pa
     expect(f, zip).toMatchObject({ Recording: "identify-swd.tickwave", "Content id": IDENTIFY_ID });
     // The sidecar beside it in the zip, with its one annotation.
     await expect(noted(page.locator("tickwave-view")), zip).toHaveText("1");
-    await expect(page.locator("#problem"), zip).toBeHidden();
+    await expect(page.locator("#start"), zip).toBeHidden();
   }
 });
 
-test("a zip with several recordings lists them, and each opens with its own sidecar, the list staying put", async ({ page }) => {
+test("a zip with several recordings lists them, and each opens with its own sidecar", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(ZIPS, "set.zip"));
-  const pick = page.locator("#pick");
-  await expect(pick.locator("legend")).toHaveText("There are 2 recordings here. Choose one to open:");
-  await expect(pick.locator("label")).toHaveText(["identify-jtag.tickwave", "identify-swd.tickwave, with its annotations"]);
+  await expect(page.locator("#pick-title")).toHaveText("There are 2 recordings here. Choose one to open:");
+  const row = (of: string) => page.locator("#pick-list button", { hasText: of });
+  await expect(page.locator("#pick-list b")).toHaveText(["identify-jtag.tickwave", "identify-swd.tickwave"]);
+  await expect(page.locator("#pick-list .quiet")).toHaveText(["626 ms, 3 channels", "524 ms, 2 channels, with its annotations"]);
   await expect(page.locator("#stage")).toBeHidden();
-  // Where the list is on the page: an opened view scrolls itself into sight.
-  const onPage = () => pick.evaluate((p: HTMLElement) => ({ top: p.getBoundingClientRect().top + scrollY, height: p.offsetHeight }));
-  const at = await onPage();
-  // The one before stays until the next has been read.
-  const opened = (name: string) => expect.poll(async () => (await facts(page)).Recording).toBe(name);
-  await pick.getByLabel("identify-swd.tickwave").check();
-  await opened("identify-swd.tickwave");
+  await row("identify-swd.tickwave").click();
+  await expect.poll(async () => (await facts(page)).Recording).toBe("identify-swd.tickwave");
   await expect(noted(page.locator("tickwave-view"))).toHaveText("1");
-  await pick.getByLabel("identify-jtag.tickwave").check();
-  await opened("identify-jtag.tickwave");
+  await another(page);
+  await row("identify-jtag.tickwave").click();
+  await expect(page.locator("#start")).toBeHidden();
+  await expect.poll(async () => (await facts(page)).Recording).toBe("identify-jtag.tickwave");
   await expect(noted(page.locator("tickwave-view"))).toHaveText("0");
-  const now = await onPage();
-  // Firefox's top can be off by 2^-15 px from one measure to the next.
-  expect(now.top).toBeCloseTo(at.top, 2);
-  expect(now.height).toBe(at.height);
-  await expect(page.locator("#problem")).toBeHidden();
 });
 
 test("a capture in a zip converts", async ({ page }) => {
@@ -101,7 +94,7 @@ test("a zip added to a recording with a note that isn't saved asks about it once
 
 test("a zip it can't open says why", async ({ page }) => {
   await page.goto(PAGE);
-  const problem = page.locator("#problem");
+  const problem = refused(page);
   const cases: [string, string][] = [
     ["encrypted.zip", "encrypted.zip couldn't be unzipped: identify-swd.tickwave is encrypted."],
     ["nothing.zip", "nothing.zip holds nothing to open or convert: no .tickwave recording, and no capture (a Saleae export's .bin files, a sigrok .sr file, or a .vcd or .csv file)."],
@@ -123,8 +116,7 @@ test("a GitHub attachment's link shows the steps to download and choose it, and 
   await expect(attached.getByRole("link", { name: "Download it from GitHub" })).toHaveAttribute("href", ATTACHMENT);
   await expect(attached.getByRole("link", { name: "Download it from GitHub" })).toBeFocused();
   await expect(page.locator("#attached-share a")).toHaveAttribute("href", page.url());
-  await expect(page.locator("#problem")).toBeHidden();
-  await expect(page.locator("#opener")).not.toHaveAttribute("open");
+  await expect(refused(page)).toBeHidden();
 
   // The file the reader downloaded opens, and the steps give way to it.
   await page.locator("#attached-file").setInputFiles(join(ZIPS, "deflated.zip"));
@@ -150,7 +142,7 @@ test("an attachment's address in the form gives the link to post; one that only 
   const lookalike = "https://github.com.evil.example/user-attachments/files/1/identify-swd.zip";
   await page.route("https://github.com.evil.example/**", (route) => route.abort());
   await page.goto(`${PAGE}?src=${encodeURIComponent(lookalike)}`);
-  await expect(page.locator("#problem")).toBeVisible();
+  await expect(refused(page)).toBeVisible();
   await expect(page.locator("#attached")).toBeHidden();
 });
 
