@@ -4029,6 +4029,15 @@ impl Graph<'_> {
         let following = matches!(self.state.window, Window::Follow { .. });
         let response = ui.interact(rect, id.with("live"), Sense::click());
         response.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, following, LIVE));
+        // Its strip says how the recording stands in paint alone.
+        if let Some((says, _)) = self.overview.as_ref().and_then(|o| o.says) {
+            ui.ctx()
+                .accesskit_node_builder(response.id, |node| node.set_description(says));
+        }
+        let response = match following {
+            true => response,
+            false => response.on_hover_text("End follows it again"),
+        };
         if response.clicked() {
             let w = &view.window;
             self.state.window = match following {

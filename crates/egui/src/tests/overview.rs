@@ -453,9 +453,20 @@ fn a_live_strip_grows_into_its_room_and_follows_again() {
     assert_eq!(grown(&mut h, &mut live, 11_000), wide, "it has room");
     let smaller = grown(&mut h, &mut live, 20_000);
     assert!(smaller < 0.7 * wide, "{smaller} of {wide}");
+    // The toggle under it says so to who can't see that, and in the hover what a press does.
+    let toggle = h.get_by_label("Live");
+    let says = toggle.accesskit_node().description();
+    assert_eq!(says.as_deref(), Some("being recorded"));
+    toggle.hover();
+    h.run_steps(60);
+    let again = |h: &Harness<'_, Host>| texts(h).iter().any(|(t, _)| t == "End follows it again");
+    assert!(again(&h));
     let end = pos2(strip(&h).right() - 40.0, strip(&h).bottom() - 8.0);
     press(&mut h, end);
     assert_eq!(h.state().state.window, Window::Follow { span: SECOND });
+    h.get_by_label("Live").hover();
+    h.run_steps(60);
+    assert!(!again(&h), "it does");
     h.state_mut().state.window = Window::At(SECOND..2 * SECOND);
     h.run_steps(2);
     h.get(by().role(Role::Group).label("The whole capture"))
