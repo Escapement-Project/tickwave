@@ -38,11 +38,15 @@ mod notes;
 mod palette;
 #[cfg(feature = "decode")]
 pub mod pick;
+#[cfg(feature = "decode")]
+mod pictures;
 mod probe;
 mod rows;
 pub mod sheet;
 #[cfg(feature = "decode")]
 pub mod shelf;
+#[cfg(feature = "decode")]
+mod small;
 mod state;
 mod strip;
 mod sync;
@@ -75,6 +79,8 @@ pub use lays::{LaySaid, Lays};
 pub use lengths::Lengths;
 pub use notes::{ClickedNote, WrittenNote};
 pub use palette::Palette;
+#[cfg(feature = "decode")]
+pub use pictures::Pictures;
 pub use probe::{Flag, Reading};
 #[cfg(feature = "decode")]
 pub use state::Step;

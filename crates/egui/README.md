@@ -1183,6 +1183,11 @@ the button a `Pick` describes and, while it is open, the field and the `Choice`s
 typed, each a checkbox where the list takes several at once. It gives the place of the choice taken
 that frame. With `Pick::current` the list opens with the choice the button says lit and in sight.
 
+`Pictures` draws small traces beside the fields of a form, such as the wire each dropdown is set to: what
+one channel did over a stretch, in a rect of yours, and for an analog channel its least and greatest
+value there. Keep one while the form is open. The viewer's thread reads them, so the first frame has
+none, and a trace whose stretch changes stays until the new one is read.
+
 A decoder's name opens its analysis's form, which says the decoder and what it reads; what it takes
 from the decode record, in plain words with the worker's on hover, wrapped where the dialog is
 narrow; what it has decoded, or while it has decoded nothing, why where its channels tell: two

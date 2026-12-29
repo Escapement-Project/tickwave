@@ -504,7 +504,8 @@ stay on screen until the new ones are there. They were gone for a moment. For Ru
 `DecodeOptions::keeps_drawn`.
 
 For Rust hosts, `Graph::taking` makes the rows such a table, with room for fields of your own. `sheet` has
-`Sheet::keeps`, for one that stays open while what it's about is dragged.
+`Sheet::keeps`, for one that stays open while what it's about is dragged. `Pictures` draws small traces
+of channels beside the fields of a form.
 
 The flags of cursors A and B have their times on them there. Press one and type another time, such as
 "5.2 ms". A cursor that's out of sight leaves its flag at that end, and a press on it brings the cursor

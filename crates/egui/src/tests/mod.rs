@@ -34,6 +34,8 @@ mod persist_moved;
 mod persistence;
 #[cfg(feature = "decode")]
 mod pick;
+#[cfg(feature = "decode")]
+mod pictures;
 mod probe;
 #[cfg(feature = "decode")]
 mod record;
