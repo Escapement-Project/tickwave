@@ -255,6 +255,26 @@ export function placedAmong(pending: readonly Waiting[], list: readonly Annotati
   return out;
 }
 
+/** Whether the notes of `source` are an agent's, which it writes once, as `tickwave annotations add`
+ * has it: any other generator writes its own again each time it runs. */
+export function isAgents(source: string | null): boolean {
+  return source !== null && /^agent(-|$)/.test(source);
+}
+
+/** How many of `r` agents wrote, and whether there can be more, not read yet. */
+export function agentsIn(r: Resolved): { readonly count: number; readonly more: boolean } {
+  return { count: r.list.filter((a) => isAgents(a.source)).length, more: r.partial && r.decode.generators.some(isAgents) };
+}
+
+/** `r` without the annotations whose ids `gone` has. */
+export function without(r: Resolved, gone: ReadonlySet<string>): Resolved {
+  if (gone.size === 0) return r;
+  const stays = (a: Annotation) => !gone.has(a.id);
+  const list = r.list.filter(stays);
+  const decode = { ...r.decode, pending: placedAmong(r.decode.pending, r.list, list) };
+  return { ...indexAnnotations(list, r.errors, r.partial, r.declared, r.notes, decode), unread: r.unread?.filter(stays) };
+}
+
 /** Indexes a resolved list. An alias's `ref` names the generated annotation it stands in for. */
 export function indexAnnotations(
   list: readonly Annotation[],

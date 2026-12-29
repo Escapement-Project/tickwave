@@ -159,8 +159,8 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .name .ic { width: 13px; height: 13px; }
 /* A capture's: the name to save it as is typed, and its arrow keeps the sheet. */
-.corner-name input { flex: 1 1 0; width: 0; min-width: 0; height: 28px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--ink); font: inherit; font-weight: 600; }
-.corner-name input[hidden] { display: none; }
+#save-as { flex: 1 1 0; width: 0; min-width: 0; height: 28px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--ink); font: inherit; font-weight: 600; }
+#save-as[hidden] { display: none; }
 .name.making { padding: 0 6px; }
 .name.making > span { display: none; }
 .name .dot { display: none; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--attention-fill); }
@@ -191,6 +191,9 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .pop.send { width: 452px; }
 .pop.send .ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .pop.send .ways > div { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; }
+.pop.send .check { display: flex; align-items: center; gap: 7px; min-height: 24px; }
+.pop.send .check input { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); }
+.pop.send .check[hidden] { display: none; }
 .pop.send b { font-weight: 600; overflow-wrap: anywhere; }
 .pop.send .button { display: inline-flex; align-items: center; gap: 7px; margin-top: auto; padding: 5px 12px; font-size: 14px; }
 .pop.send .button[hidden], #share[hidden], #link-says:empty { display: none; }
@@ -258,7 +261,7 @@ main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px va
   .worked .end .button { min-height: 42px; }
   .pop .quiet { font-size: 14px; }
   .pop.send .button { min-height: 42px; }
-  .corner-name input { height: 38px; font-size: 15px; }
+  #save-as { height: 38px; font-size: 15px; }
   main:has(> .stage:not([hidden])) .told { left: 0; right: 0; bottom: 56px; width: auto; max-height: 60dvh; margin: 0 8px; }
 }
 

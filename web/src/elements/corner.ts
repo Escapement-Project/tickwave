@@ -46,6 +46,8 @@ export interface CornerView {
   decoded(): RecordLine | null;
   /** How many notes there are, as the foot says it. */
   notes(): string;
+  /** How many of them agents wrote, and whether there can be more, not read yet. */
+  agents(): { readonly count: number; readonly more: boolean };
   /** What `hand`, the text of the sidecar's file `name`, includes of the files beside it. */
   included(name: string, hand: string): Promise<File[]>;
   /** The channels shown, in their rows' order, and the window; and how the recording's sidecar has it

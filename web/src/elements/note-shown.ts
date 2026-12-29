@@ -1,0 +1,33 @@
+// An annotation in words, as its card (card.ts) shows it.
+
+import { isAgents, noteText, type Annotation } from "../annotations.ts";
+import { formatInterval } from "../readouts.ts";
+import { readingStep, type RecordingInfo } from "../source.ts";
+import type { NoteShown } from "./card.ts";
+
+/** Note `a` of the recording `info`, which `measures` that; `removes` where the page can take it out
+ * though a program wrote it. */
+export function noteShown(a: Annotation, info: RecordingInfo, removes: boolean, measures: string | null): NoteShown {
+  const time = (t: number) => formatInterval(t, info.timebase, readingStep(info));
+  const heading = noteText(a) || a.id;
+  const about = (
+    [
+      ["id", a.id === heading ? null : a.id],
+      ["kind", a.kind],
+      ["channels", a.channels?.join(", ")],
+      ["written by", a.source],
+    ] as const
+  ).flatMap(([name, value]) => (value ? [[name, value] as const] : []));
+  return {
+    id: a.id,
+    own: a.source === null,
+    removes: a.source === null || removes,
+    again: a.source !== null && !isAgents(a.source),
+    heading,
+    when: [time(a.start), a.end !== null && a.end > a.start ? time(a.end - a.start) : null],
+    span: { start: a.start, end: a.end ?? a.start, channels: a.channels ?? [] },
+    text: a.text?.trim() || null,
+    about,
+    measures,
+  };
+}

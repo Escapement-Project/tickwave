@@ -61,7 +61,7 @@ export interface CornerHost {
   file(): string;
   /** The link to the window as it stands, or why there is none. */
   link(): (Sent & { readonly href: string }) | { readonly none: string };
-  /** What goes with the file. */
+  /** What goes with the file where it has no notes. */
   goes(): Sent;
   send(): Promise<void>;
   /** What the page can do with the recording, before what the view can. */
@@ -87,6 +87,8 @@ export class RecordingCorner {
   readonly #sheets: Sheet[];
   readonly #sending: Sheet;
   readonly about: Sheet;
+  /** Whether what Save and Send write has the notes of agents too, as the reader ticks it. */
+  agentsToo = true;
   #info: RecordingInfo | null = null;
   #file = "";
   /** What the recording to make is called while no other name is typed. */
@@ -119,6 +121,10 @@ export class RecordingCorner {
     eye.addEventListener("click", () => read.toggle());
     says(byId("copy-link"), "link", "Copy the link");
     says(byId("send-file"), "file", "Download the file");
+    byId("agents-too").addEventListener("change", () => {
+      this.agentsToo = byId<HTMLInputElement>("agents-too").checked;
+      this.#fillSend();
+    });
     byId("copy-link").addEventListener("click", () => void this.#copy());
     byId("send-file").addEventListener("click", async () => {
       sending.shut(true);
@@ -129,7 +135,7 @@ export class RecordingCorner {
   /** Takes its place in `view`, over the recording `info` in the file `file`. */
   enter(view: TickwaveView, info: RecordingInfo, file: string): void {
     this.leave();
-    [this.#info, this.#file] = [info, file];
+    [this.#info, this.#file, this.agentsToo] = [info, file, true];
     this.#view = (view as unknown as { [CORNER](own: CornerOwn | null): CornerView })[CORNER]({ ...this.#own, rows: this.#host.rows });
     // What the page has to say of the recording stands by its name.
     this.#stop = keepBy(this.#own.name, byId("told"), "right-start");
@@ -182,6 +188,30 @@ export class RecordingCorner {
   /** How many notes the view has, in words. */
   get notes(): string {
     return this.#view?.notes() ?? "0";
+  }
+
+  /** Whether agents wrote some of them, so that they can be left out. */
+  get #byAgents(): boolean {
+    const a = this.#view?.agents();
+    return a !== undefined && (a.count > 0 || a.more);
+  }
+
+  /** The tick for agents' notes in Save's menu; null where there are none. */
+  get agents(): MenuItem | null {
+    return this.#byAgents ? { label: "Save agents' notes too", ticked: this.agentsToo, run: () => (this.agentsToo = !this.agentsToo) } : null;
+  }
+
+  /** What Send's file takes along of its notes; null where there are none. */
+  #along(): Sent | null {
+    const n = this.notes;
+    if (n === "0") return null;
+    const all = n === "1" ? "Its note" : `Its ${n} notes`;
+    const { count, more } = this.#view!.agents();
+    if (this.agentsToo || !this.#byAgents) return { says: `${all} ${n === "1" ? "goes" : "go"} along`, whole: true };
+    if (more || n.endsWith("+")) return { says: "Its notes go along, without agents'", whole: true };
+    const left = Number(n.replaceAll(",", "")) - count;
+    if (left === 0) return { says: n === "1" ? "Its note doesn't go along" : "None of its notes go along", whole: false };
+    return { says: `${left.toLocaleString("en-US")} of its ${n} notes ${left === 1 ? "goes" : "go"} along`, whole: true };
   }
 
   /** How the recording is to open as the view stands, in place of how its sidecar has it, and what
@@ -279,7 +309,9 @@ export class RecordingCorner {
 
   #fillSend(): void {
     const link = this.#host.link();
-    const goes = this.#host.goes();
+    const goes = this.#along() ?? this.#host.goes();
+    byId("agents-go").hidden = !this.#byAgents;
+    byId<HTMLInputElement>("agents-too").checked = this.agentsToo;
     const none = "none" in link;
     byId("by-link").classList.toggle("none", none);
     byId("by-link").classList.toggle("left", !none && !link.whole);

@@ -473,6 +473,11 @@ Order the notes in the file under the recording's name, and press the arrows bes
 Notes that a program wrote can't be changed here, because it would write over them the next time it
 runs. Press Note on the card of one, and you write your own beside it.
 
+An agent writes [its notes](converter.md#letting-an-agent-write-notes) once, so the bin on the card
+takes one of those out too, from the next recording you save. In a recording you opened from a link, or
+with `tickwave open`, it has no bin, because Save writes only your own file there. `tickwave annotations
+remove` takes it out of the files.
+
 If a note would break a rule of the sidecar's, the card says which and doesn't take it. The rest of the
 file stays as it was, comments and all.
 
@@ -495,7 +500,8 @@ doesn't ask about them when you leave.
 The ▾ beside it has Discard the changes, which puts back what you last saved. For a recording from
 this computer it can also save the notes and decoders on their own, for a page that keeps the two
 apart. Somebody you send a sidecar to has to open it together with its recording: both files at
-once.
+once. If agents wrote some of the notes, Save agents' notes too is there as well. Without its tick,
+Save leaves them out of the file, and they stay on the page.
 
 To have one file from a link too, press Send it and Download the file.
 
@@ -534,6 +540,8 @@ Press Send it in the corner, the arrow out of a box. There are two ways:
   a recording you opened from an address. Your own notes aren't at that address, so they don't go
   along.
 - **The file** has your notes and decoders in it. Whoever you send it to drops it on the Open page.
+  It says how many notes go along. To send it without those that agents wrote, take the tick off
+  Agents' notes too.
 
 If you found it in an article, press Open in tickwave there first, or look for Download beside it.
 

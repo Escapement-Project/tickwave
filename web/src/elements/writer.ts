@@ -45,6 +45,8 @@ export interface WriterHost {
   draw(note: Annotation | null, instead: readonly string[]): void;
   /** Resolves once the notes are those of the file as it is now. */
   landed(): Promise<void>;
+  /** Has the notes read again, for other ones to be left out of them. */
+  again(): void;
   /** Shows note `id` on its card, the window as it is, or about it with `go`. */
   open(id: string, go: boolean): Promise<void>;
   /** Gives the focus to the plot. */
@@ -72,6 +74,8 @@ export class Writer implements NoteWriting {
   #before: Marks | null = null;
   #moved = 0;
   #drawing = 0;
+  /** The programs' notes that the page has taken out. */
+  gone: ReadonlySet<string> = new Set();
 
   constructor(host: WriterHost) {
     this.#host = host;
@@ -81,6 +85,18 @@ export class Writer implements NoteWriting {
   give(page: NoteWriter | null): void {
     if (page === null) this.#end();
     this.#page = page;
+    this.without([]);
+  }
+
+  without(ids: readonly string[]): void {
+    if (ids.length === 0 && this.gone.size === 0) return;
+    this.gone = new Set(ids);
+    this.#host.again();
+  }
+
+  /** Whether note `id`, which a program wrote, can be taken out. */
+  removes(id: string): boolean {
+    return this.#page?.removes(id) === true;
   }
 
   /** Whether a reader can write notes. */

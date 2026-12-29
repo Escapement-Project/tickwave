@@ -89,7 +89,7 @@ async function answer(m: ToWorker): Promise<void> {
     }
     if (m.op === "bundle") {
       files = [m.file];
-      const out = bundle(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, files: m.files }));
+      const out = bundle(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, files: m.files, without: m.without }));
       const keep = out.keep;
       const tail = out.tail;
       out.free();

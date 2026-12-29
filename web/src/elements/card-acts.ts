@@ -79,6 +79,7 @@ export const ACTS_CSS = `
 .narrow .card .acts :is([data-key=note], [data-key=edit], [data-key=remove]) { position: absolute; top: 2px; right: 48px; height: 40px; }
 .narrow .card .acts :is([data-key=edit], [data-key=remove]) { width: 38px; border-color: transparent; }
 .narrow .card .acts [data-key=edit] { right: 88px; }
+.narrow .card.agents .acts [data-key=note] { right: 88px; width: 38px; padding: 0; gap: 0; justify-content: center; border-color: transparent; font-size: 0; }
 .narrow .card.takes-note .stepper { margin-right: 132px; }
 /* The way back to a list and these marks leave the narrowest phone no room for it in one line. */
 .narrow .card .stepper .place { white-space: normal; line-height: 14px; }
@@ -181,10 +182,12 @@ export class CardActs {
     heading.parentElement!.classList.toggle("is-expected", expected !== null);
     const writes = this.#host.mayWrite();
     const [notes, changes] = [writes && (s !== null || pair || n?.own === false), writes && n?.own === true];
+    const removes = writes && n?.removes === true;
     this.#card.classList.toggle("takes-note", notes || changes);
-    const about = n ? "Write one of your own about it: its program writes this one again each time it runs" : "Write a note about it";
+    this.#card.classList.toggle("agents", removes && !changes);
+    const about = n ? `Write one of your own about it${n.again ? ": its program writes this one again each time it runs" : ""}` : "Write a note about it";
     if (this.#note.title !== about) this.#note.title = about;
-    for (const [part, shows] of [[this.#note, notes], [this.#edit, changes], [this.#remove, changes], [this.#measure, this.#of.ends !== null], [this.#pin, s !== null]] as const) {
+    for (const [part, shows] of [[this.#note, notes], [this.#edit, changes], [this.#remove, removes], [this.#measure, this.#of.ends !== null], [this.#pin, s !== null]] as const) {
       if (part.hidden === shows) part.hidden = !shows;
     }
   }

@@ -210,8 +210,9 @@ export type ToWorker =
   | { op: "edit"; text: string; edit: Edit | null }
   /** The files in a zip whose names end in one of `ends` (lower case), out of their folders. */
   | { op: "unzip"; file: File; ends: string[] }
-  /** `file` with `files`, its sidecar's by name, bundled in it, as `tickwave bundle` writes it. */
-  | { op: "bundle"; file: File; files: Record<string, string> }
+  /** `file` with `files`, its sidecar's by name, bundled in it, as `tickwave bundle` writes it, but
+   * for the generators' notes whose ids `without` has. */
+  | { op: "bundle"; file: File; files: Record<string, string>; without: readonly string[] }
   /** `file`, cut off before its end, finished as `tickwave repair` does, for a copy named `stem` with
    * its extension. */
   | { op: "repair"; file: File; stem: string }

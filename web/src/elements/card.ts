@@ -23,6 +23,10 @@ export interface NoteShown {
   readonly id: string;
   /** It is in the hand-written file, where a reader can change it. */
   readonly own: boolean;
+  /** Whether it can be taken out. */
+  readonly removes: boolean;
+  /** The program that wrote it writes it again each time it runs. */
+  readonly again: boolean;
   readonly heading: string;
   readonly when: readonly [string, string | null];
   readonly span: NoteSpan;

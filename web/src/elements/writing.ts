@@ -33,6 +33,8 @@ export interface NoteWriter {
   /** Puts `note` in the file: a new one, or what the reader changed of `was`. Null once it is
    * there, else why it can't be, as lines. */
   put(note: WrittenNote, was: WrittenNote | null): Promise<readonly string[] | null>;
+  /** Whether note `id`, which a program wrote, can be taken out. */
+  removes(id: string): boolean;
   /** Takes note `id` out of the file, as `put` puts one in. */
   remove(id: string): Promise<readonly string[] | null>;
   /** Puts in the file that the reader expects the errors `all` and no others: whether it took them.
@@ -49,4 +51,7 @@ export interface NoteWriting {
   write(): void;
   /** Shows note `id` on its card. */
   read(id: string): void;
+  /** Leaves out the programs' notes `ids` and no others: the page took them out, and the files that
+   * the view reads still have them. */
+  without(ids: readonly string[]): void;
 }

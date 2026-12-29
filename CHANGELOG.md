@@ -329,6 +329,10 @@ where you see it in the viewer. `change` and `remove` do the same for a note it 
 have a file of their own, and what you wrote stays as it was.
 `tickwave bundle` leaves an agent's notes out unless you give `--agent-notes`.
 
+On the Open page, the bin on an agent's note takes it out of the next recording you save. Save's menu
+and Send have a tick for agents' notes: without it, the file is written without them, and they stay on
+the page. Send says how many notes go along.
+
 `tickwave skill --install` puts two skills where a coding agent looks for them. One is on putting a
 recording on a web page, the other on getting one from a Saleae analyser. The commands' own `--help`
 does for the rest.

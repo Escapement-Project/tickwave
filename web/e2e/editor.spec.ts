@@ -274,7 +274,7 @@ test("a note added comes on the card where another change to the file overtakes 
   // The page's half of writing a note: it gives the view the text that has it.
   await view.evaluate((v, first) => {
     const at = v as unknown as { annotationsText: string } & Record<symbol, (w: object) => void>;
-    at[Symbol.for("tickwave-view/writing/1")]({ measure: () => null, added: () => true, remove: async () => null, put: async () => ((at.annotationsText = first), null) });
+    at[Symbol.for("tickwave-view/writing/1")]({ measure: () => null, added: () => true, removes: () => false, remove: async () => null, put: async () => ((at.annotationsText = first), null) });
   }, holding("first"));
   await select(page, view, 0.3, 0.6);
   await noteButton(view).click();
