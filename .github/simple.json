@@ -248,7 +248,6 @@
   "crates/viewer/src/capture_list.rs Shaping::draw": 85,
   "crates/viewer/src/capture_list.rs row_ui": 95,
   "crates/viewer/src/derive_form.rs Form::show": 81,
-  "crates/viewer/src/pairs.rs EveryPair::lines": 115,
   "crates/viewer/src/save.rs save_merge": 83
  }
 }

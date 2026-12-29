@@ -1459,6 +1459,7 @@ impl Widget for DecodedGraph<'_> {
         }
         let (viewer, palette) = graph.borrows();
         let names = graph.shown_names();
+        let shape = graph.shaped();
         let response = match shelf {
             None => tracked(ui, graph, decode, state, painted, named),
             Some(shelf) => {
@@ -1472,9 +1473,12 @@ impl Widget for DecodedGraph<'_> {
                 let response = ui.scope_builder(above, graph).inner;
                 if let Some(shown) = state.shown.clone() {
                     let cursors = cursors.or_else(|| shown.cursor_span.clone());
-                    let asks = Shelf::new(palette, shelf, viewer, &shown, response.id)
-                        .decoded(decode, state)
-                        .names(names)
+                    let shelf = Shelf::new(palette, shelf, viewer, &shown, response.id);
+                    let shelf = match &shape {
+                        Some(shape) => shelf.shaped(shape),
+                        None => shelf,
+                    };
+                    let asks = (shelf.decoded(decode, state).names(names))
                         .marked(cursors)
                         .show(ui, room);
                     state.jump = asks.window.or(asks.time).or(state.jump.take());

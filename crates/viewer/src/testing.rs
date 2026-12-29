@@ -109,7 +109,7 @@ pub fn nodes_of(output: &egui::FullOutput) -> Vec<Node> {
                 value: n.value().unwrap_or_default().replace('\u{a0}', " "),
                 says: n.description().unwrap_or_default().to_owned(),
                 off: n.is_disabled(),
-                on: n.toggled() == Some(accesskit::Toggled::True),
+                on: n.toggled() == Some(accesskit::Toggled::True) || n.is_selected() == Some(true),
                 focused: *id == update.focus,
             })
         })

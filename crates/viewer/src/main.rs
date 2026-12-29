@@ -35,7 +35,6 @@ mod merge;
 mod merge_settings;
 mod navigation;
 mod opening;
-mod pairs;
 mod pick_list;
 mod picture;
 mod question;

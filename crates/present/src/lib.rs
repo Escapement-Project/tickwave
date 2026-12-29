@@ -23,6 +23,9 @@
 //! - `rows`: which rows a view has, its decoders' folded or not.
 //! - `cells`: what a card reads an item by, each value at its stretch of time.
 //! - `moment`: what the other decoders found while an item lasted.
+//! - `levels`: the two levels an analog channel's rises and falls are timed between.
+//! - `pairs` and `spread`: what a view says of the time between two wires, how it draws how those
+//!   times spread, and the limit a reader holds them against.
 //! - `stretch`: the stretch of time the small traces of a list share.
 //! - `trail`: where a view goes back and forward to.
 //! - `rank`: a filtered list's choices ranked against what a reader typed.
@@ -41,7 +44,9 @@ mod density;
 pub mod find;
 mod index;
 mod layout;
+pub mod levels;
 pub mod moment;
+pub mod pairs;
 pub mod pass;
 mod rank;
 pub mod rows;

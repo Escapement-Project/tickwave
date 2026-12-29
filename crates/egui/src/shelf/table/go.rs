@@ -44,7 +44,7 @@ pub(super) enum Place {
 
 /// The window that shows `at`, gone to from `window`: a period with a quarter of it on either side,
 /// and a sample, which has no width to show it by, in the middle of one as wide as there was.
-fn around(at: &Range<i64>, window: &Range<i64>) -> Range<i64> {
+pub(in crate::shelf) fn around(at: &Range<i64>, window: &Range<i64>) -> Range<i64> {
     let long = window.end - window.start;
     if at.is_empty() {
         let start = at.start.saturating_sub(long / 2);
@@ -135,18 +135,24 @@ impl Going {
 
     /// Lights the place gone to over the plot.
     pub fn light(&self, painter: &Painter, shown: &Shown, p: &Palette) {
-        let Some(seen) = &self.seen else { return };
-        let (w, plot) = (&shown.window, &shown.plot);
-        let per = f64::from(plot.end - plot.start) / (w.end - w.start).max(1) as f64;
-        let x = |t: i64| plot.start + (t.saturating_sub(w.start) as f64 * per) as f32;
-        let (from, to) = (x(seen.at.start), x(seen.at.end));
-        let more = ((LIT - (to - from)) / 2.0).max(0.0);
-        let (from, to) = (from - more, to + more);
-        if to < plot.start || from > plot.end {
-            return;
+        if let Some(seen) = &self.seen {
+            light(&seen.at, painter, shown, p);
         }
-        let across = from.max(plot.start)..=to.min(plot.end);
-        let rect = egui::Rect::from_x_y_ranges(across, shown.ground.y_range());
-        painter.rect_filled(rect, 0.0, p.wash);
     }
+}
+
+/// Lights `at` over the plot, as wide as can be seen.
+pub(in crate::shelf) fn light(at: &Range<i64>, painter: &Painter, shown: &Shown, p: &Palette) {
+    let (w, plot) = (&shown.window, &shown.plot);
+    let per = f64::from(plot.end - plot.start) / (w.end - w.start).max(1) as f64;
+    let x = |t: i64| plot.start + (t.saturating_sub(w.start) as f64 * per) as f32;
+    let (from, to) = (x(at.start), x(at.end));
+    let more = ((LIT - (to - from)) / 2.0).max(0.0);
+    let (from, to) = (from - more, to + more);
+    if to < plot.start || from > plot.end {
+        return;
+    }
+    let across = from.max(plot.start)..=to.min(plot.end);
+    let rect = egui::Rect::from_x_y_ranges(across, shown.ground.y_range());
+    painter.rect_filled(rect, 0.0, p.wash);
 }

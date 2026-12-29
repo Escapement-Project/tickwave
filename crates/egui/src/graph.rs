@@ -44,6 +44,8 @@ mod tools;
 pub(crate) use self::column::HeldRows;
 pub use self::column::RowsMoved;
 pub use self::flags::typed_tick;
+#[cfg(feature = "decode")]
+pub(crate) use self::flags::{says_wrong, select_all};
 pub use self::overview::{Goes, Overview};
 pub use self::tools::{CursorTool, CursorTools};
 
@@ -399,6 +401,12 @@ impl<'a> Graph<'a> {
     #[cfg(feature = "decode")]
     pub(crate) fn shown_names(&self) -> &'a [(usize, &'a str)] {
         self.names
+    }
+
+    /// How it moves and trims the channels, where it does.
+    #[cfg(feature = "decode")]
+    pub(crate) fn shaped(&self) -> Option<Vec<escapement_tickwave_view::shape::ChannelShape>> {
+        self.shape.as_deref().map(ShapeState::shaped)
     }
 
     /// The host's view state, for a widget that wraps it and moves the window.
@@ -903,13 +911,13 @@ pub struct Shown {
     pub(crate) channels: Vec<(usize, egui::Rangef)>,
     /// Cursors A and B as drawn.
     pub(crate) marks: [Option<i64>; 2],
-    /// Where they are once their edge searches are done (`Cursors::resolved_ticks`), and whether
-    /// the reader drags one.
+    /// Where they are once their edge searches are done (`Cursors::resolved_ticks`), the channels
+    /// they are on, and whether the reader drags one.
     #[cfg_attr(
         not(feature = "decode"),
         expect(dead_code, reason = "a shelf reads them")
     )]
-    pub(crate) cursors: ([Option<i64>; 2], bool),
+    pub(crate) cursors: ([Option<i64>; 2], [Option<usize>; 2], bool),
     /// Where the rows a decode listed lie.
     #[cfg_attr(
         not(feature = "decode"),
@@ -992,7 +1000,7 @@ impl Shown {
             last_trim: None,
             channels: Vec::new(),
             marks: [None, None],
-            cursors: ([None, None], false),
+            cursors: ([None; 2], [None; 2], false),
             held: None,
             on_cursor: false,
             entered: None,
@@ -2162,9 +2170,11 @@ impl<'a> Graph<'a> {
     }
 
     /// `Shown::cursors`.
-    fn cursors_held(&self) -> ([Option<i64>; 2], bool) {
+    fn cursors_held(&self) -> ([Option<i64>; 2], [Option<usize>; 2], bool) {
         let cursors = self.cursors.as_ref();
-        cursors.map_or(([None, None], false), |c| (c.resolved_ticks(), c.moving()))
+        cursors.map_or(([None; 2], [None; 2], false), |c| {
+            (c.resolved_ticks(), c.channels(), c.moving())
+        })
     }
 
     /// What the time axis says of setting both.
@@ -2961,9 +2971,13 @@ fn pressed(
 }
 
 impl Graph<'_> {
-    /// Whether Escape on the plot lets go of the note being written.
+    /// Whether Escape on the plot lets go of the note being written, or is the shelf's.
     fn lets_go(&self, ui: &Ui, response: &Response) -> bool {
-        self.written.is_some()
+        #[cfg(feature = "decode")]
+        let shelf = (ui.data(|d| d.get_temp::<()>(keys::held_escape(response.id)))).is_some();
+        #[cfg(not(feature = "decode"))]
+        let shelf = false;
+        (self.written.is_some() || shelf)
             && !(self.cursors.as_ref()).is_some_and(|c| c.dragged().is_some())
             && response.lost_focus()
             && KEYS.take(ui.ctx(), keys::PLOT, Key::Escape)

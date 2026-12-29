@@ -71,6 +71,8 @@ pub enum Writes {
     AboutItem,
     /// One about the note chosen.
     AboutNote,
+    /// One on the pair of edges that is selected (`ShelfState::pair`).
+    AboutPair,
     /// The note chosen otherwise.
     Change,
     /// The note chosen no more.

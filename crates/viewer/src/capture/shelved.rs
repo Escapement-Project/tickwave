@@ -24,12 +24,13 @@ const PILL_IN: f32 = 10.0;
 const ARROW: f32 = 16.0;
 
 /// A row that is to come into sight.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum Reveal {
-    Channel(usize),
+    /// Those of these channels, or of as many of them as there is room for, the first above all.
+    Channels(Vec<usize>),
     /// That of the decoded item selected.
     Item,
-    /// The rows as they were before the last `Channel`.
+    /// The rows as they were before the last `Channels`.
     Back,
 }
 
@@ -63,6 +64,7 @@ impl Capture {
         let cursors = self.cursors.stretch();
         let (more, card) = (self.more_of_notes(), self.note_card());
         let (on_item, figures) = (self.annotating.on_item.clone(), self.note_figures());
+        let shape = self.decoding.shape();
         let mut writing = self.annotating.writing.take();
         let writes = writing
             .as_mut()
@@ -79,6 +81,7 @@ impl Capture {
             shelf = shelf.decoded(decode, state);
         }
         let asks = (shelf.names(&names).notes(notes).measures(true))
+            .shaped(&shape)
             .writing(writes)
             .marked(cursors)
             .show(ui, room);
@@ -153,8 +156,12 @@ impl Capture {
             if self.cursors.resolved_ticks() == ends.map(Some) {
                 self.cursors.clear();
             } else {
-                self.cursors.place_a_at(span.start);
-                self.cursors.place_b_at(span.end);
+                let pair = self.shelf.pair().filter(|(at, _)| *at == span);
+                let on = pair.map_or([None; 2], |(_, on)| {
+                    [on.first().copied(), on.last().copied()]
+                });
+                self.cursors
+                    .place_on([(span.start, on[0]), (span.end, on[1])]);
             }
             ctx.request_repaint();
         }
@@ -164,9 +171,11 @@ impl Capture {
         if asks.note_shut {
             self.leave_note();
         }
-        if let Some(channel) = asks.channel {
-            self.rows.set(channel, true);
-            self.reveal = Some(Reveal::Channel(channel));
+        if !asks.channels.is_empty() {
+            for &channel in &asks.channels {
+                self.rows.set(channel, true);
+            }
+            self.reveal = Some(Reveal::Channels(asks.channels));
             ctx.request_repaint();
         }
         if asks.rows_back {
@@ -232,8 +241,16 @@ impl Capture {
         if let Some(Revealed { to: to @ None, .. }) = &mut self.revealed {
             *to = Some(offset);
         }
-        let revealed = self.reveal.and_then(|row| match row {
-            Reveal::Channel(c) => shown.row_of(c),
+        let room = view.bottom() - top;
+        let revealed = self.reveal.as_ref().and_then(|row| match row {
+            Reveal::Channels(channels) => {
+                let mut rows = channels.iter().filter_map(|&c| shown.row_of(c));
+                let first = rows.next()?;
+                Some(rows.fold(first, |all, at| {
+                    let both = egui::Rangef::new(all.min.min(at.min), all.max.max(at.max));
+                    if both.span() <= room { both } else { all }
+                }))
+            }
             Reveal::Item => self.decoding.decode.as_ref()?.1.chosen.row,
             Reveal::Back => None,
         });
@@ -246,7 +263,7 @@ impl Capture {
                     ui.ctx().request_repaint();
                 }
             }
-            Some(Reveal::Channel(_)) if revealed.is_some() => {
+            Some(Reveal::Channels(_)) if revealed.is_some() => {
                 // From one to the next, the rows go back to where the first was gone from.
                 let was = self.revealed.filter(|r| r.stands(offset));
                 let from = was.map_or(offset, |was| was.from);

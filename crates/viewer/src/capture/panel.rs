@@ -33,7 +33,6 @@ impl Capture {
     /// Opens `tab`, or closes the panel where it is the one open.
     pub fn press_tab(&mut self, tab: Tab) {
         self.tabs.press(tab);
-        self.tab_before = None;
     }
 
     /// Lays the capture out in `ui`, over a row `foot` tall that it leaves: its own foot and the
@@ -78,7 +77,6 @@ impl Capture {
             .scope_builder(plot, |ui| self.show(ui, palette, parts.shelf.height()))
             .inner;
         self.follow_ends(&ctx);
-        self.read_pairs(&ctx, plot.as_ref());
         self.tabs.strip(ui, palette, at.strip, None);
         let mut listed = Listed::default();
         let mut within = None;
@@ -97,7 +95,6 @@ impl Capture {
             match tab {
                 Tab::Channels => listed = self.channels_tab(panel, palette, converting),
                 Tab::Recording => self.recording_tab(panel, palette, read),
-                Tab::Pairs => self.pairs_tab(panel, palette),
             }
         }
         let dragged = self.shelved(ui, palette, parts, (&shown, focus));
@@ -131,7 +128,6 @@ impl Capture {
         if left && APP.take(ui.ctx(), keys::TAB, Key::Escape) {
             if over {
                 self.tabs.close();
-                self.tab_before = None;
             }
             plot.request_focus();
             ui.request_repaint();

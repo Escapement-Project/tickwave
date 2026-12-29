@@ -46,9 +46,13 @@ pub(super) enum Mark {
     Ruler,
     /// How long from edge to edge.
     Stopwatch,
+    /// How long a rise or a fall takes.
+    Slope,
     Scissors,
     /// What had no room.
     More,
+    /// What comes first in a list.
+    Order,
 }
 
 /// The side of the square a drawing is given in.
@@ -115,6 +119,19 @@ const STOPWATCH: &[&[[f32; 2]]] = &[
     &[[12.3, 3.9], [13.2, 4.8]],
 ];
 
+const PIN: &[&[[f32; 2]]] = &[
+    &[[5.0, 2.5], [11.0, 2.5]],
+    &[
+        [6.3, 2.5],
+        [6.3, 6.5],
+        [4.0, 9.5],
+        [12.0, 9.5],
+        [9.7, 6.5],
+        [9.7, 2.5],
+    ],
+    &[[8.0, 9.5], [8.0, 14.0]],
+];
+
 /// A drawing's strokes, each through its points.
 const FALL: &[&[[f32; 2]]] = &[
     &[[8.0, 2.5], [8.0, 13.0]],
@@ -174,18 +191,7 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
             &[[8.0, 13.5], [8.0, 3.0]],
             &[[4.0, 7.0], [8.0, 3.0], [12.0, 7.0]],
         ],
-        Mark::Pin => &[
-            &[[5.0, 2.5], [11.0, 2.5]],
-            &[
-                [6.3, 2.5],
-                [6.3, 6.5],
-                [4.0, 9.5],
-                [12.0, 9.5],
-                [9.7, 6.5],
-                [9.7, 2.5],
-            ],
-            &[[8.0, 9.5], [8.0, 14.0]],
-        ],
+        Mark::Pin => PIN,
         Mark::Expected => &[
             &[[4.8, 4.8], [11.2, 11.2]],
             &[[11.2, 4.8], [4.8, 11.2]],
@@ -195,8 +201,14 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
         Mark::Bin => BIN,
         Mark::Ruler => RULER,
         Mark::Stopwatch => STOPWATCH,
+        Mark::Slope => &[&[[1.0, 13.0], [4.5, 13.0], [11.5, 3.0], [15.0, 3.0]]],
         Mark::Scissors => &[&[[5.4, 5.2], [13.0, 12.6]], &[[5.4, 10.8], [13.0, 3.4]]],
         Mark::More => &[],
+        Mark::Order => &[
+            &[[2.5, 4.0], [13.5, 4.0]],
+            &[[2.5, 8.0], [10.0, 8.0]],
+            &[[2.5, 12.0], [6.5, 12.0]],
+        ],
     }
 }
 

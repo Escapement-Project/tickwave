@@ -3,8 +3,6 @@
 use eframe::egui::{self, TextFormat, text::LayoutJob};
 use escapement_tickwave_egui::Palette;
 
-/// What a figure reads before it is read.
-pub const WAITING: &str = "…";
 /// What a figure reads where there is none.
 pub const NONE: &str = "\u{2013}";
 

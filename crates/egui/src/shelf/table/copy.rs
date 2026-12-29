@@ -1,5 +1,6 @@
 //! The table as text, a tab between its columns and the units in its heads: first the cursors and
-//! what is between them, then a block of the analog channels of each unit, then one of the wires.
+//! what is between them, then a block of the analog channels of each unit, one of the rises and
+//! falls timed in it, and one of the wires.
 
 use escapement_tickwave_view::readouts::{
     MINUS, NBSP, RATE_UNITS, TIME_UNITS, Unit, prefixed_units,
@@ -19,6 +20,18 @@ pub(super) struct Row<'t> {
     pub of: Option<u64>,
 }
 
+/// How an analog channel goes between two levels, a row each way.
+pub(super) const SWING_HEADS: [&str; 8] = [
+    "goes",
+    "low",
+    "high",
+    "count",
+    "shortest",
+    "median",
+    "longest",
+    "turned back",
+];
+
 /// The cursors as they are shown, and what is between them.
 pub(super) struct Ends {
     pub a: String,
@@ -34,7 +47,9 @@ struct Column<'u> {
     units: Option<(&'u [Unit], &'u Unit)>,
 }
 
-pub(super) fn table(ends: &Ends, rows: &[Row<'_>], falls: bool) -> String {
+/// The table of `rows`, the periods of its wires from fall to fall where `falls`, and of `swings`,
+/// the rises and falls that are timed.
+pub(super) fn table(ends: &Ends, (rows, falls): (&[Row<'_>], bool), swings: &[Row<'_>]) -> String {
     let both = ends.b.is_some();
     let ms = (TIME_UNITS, named(TIME_UNITS, "ms"));
     let hz = (RATE_UNITS, named(RATE_UNITS, "Hz"));
@@ -77,6 +92,17 @@ pub(super) fn table(ends: &Ends, rows: &[Row<'_>], falls: bool) -> String {
             columns.truncate(5);
         }
         blocks.push(block(&columns, both.then_some("samples"), &of));
+        let of: Vec<&Row<'_>> = swings.iter().filter(is).collect();
+        if !of.is_empty() {
+            let value = Some((&values[..], largest(&values, &of, 1..3)));
+            let units = [None, value, value, None, Some(ms), Some(ms), Some(ms), None];
+            let columns = SWING_HEADS.into_iter().zip(units);
+            let columns = columns.map(|(head, units)| Column {
+                head: head.into(),
+                units,
+            });
+            blocks.push(block(&columns.collect::<Vec<_>>(), None, &of));
+        }
     }
 
     let wires: Vec<&Row<'_>> = rows.iter().filter(|r| is_wire(r.channel)).collect();
@@ -145,6 +171,11 @@ fn plain(says: &str, units: Option<(&[Unit], &Unit)>) -> (String, String) {
     }
 }
 
+/// The time `says` as a plain number of milliseconds, to its last digit.
+pub(in crate::shelf) fn plain_ms(says: &str) -> String {
+    plain(says, Some((TIME_UNITS, named(TIME_UNITS, "ms")))).0
+}
+
 /// The figure `digits` of the unit named `from`, as a plain number of the unit `to`: the digits
 /// shown, their point moved.
 fn moved(digits: &str, from: &str, (units, to): (&[Unit], &Unit)) -> String {
@@ -184,8 +215,8 @@ fn block(columns: &[Column<'_>], last: Option<&str>, rows: &[&Row<'_>]) -> Vec<S
                 break;
             };
             let (figure, words) = match (&column.head[..], cell.wide) {
-                // A level is a word in a column of its own.
-                ("level", 1) => (cell.says.clone(), String::new()),
+                // A level is a word in a column of its own, and so is which way one goes.
+                ("level" | "goes", 1) => (cell.says.clone(), String::new()),
                 // "at least 1.2 ms" is the one figure that has the room of others.
                 ("width", _) | (_, 1) => plain(&cell.says, column.units),
                 _ => (String::new(), cell.says.clone()),

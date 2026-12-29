@@ -193,12 +193,10 @@ impl Traces {
         self.scale
     }
 
-    /// Draws the trace of the row whose item lies at `at`, in `rect`, and says what the channel was
-    /// where the item starts.
-    pub fn draw(&mut self, ui: &Ui, rect: Rect, at: &Range<i64>, scene: &Scene<'_>) {
+    /// Draws the trace of the row whose item lies at `at`, in `rect`.
+    fn draw(&mut self, ui: &Ui, rect: Rect, at: &Range<i64>, scene: &Scene<'_>) {
         let Some(stretch) = self.stretch else { return };
         let p = scene.p;
-        let rect = rect.shrink2(egui::vec2(0.0, PAD));
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
         painter.rect_filled(rect, 0.0, ui.visuals().panel_fill);
         // One to a pixel: more of them would lie over one another, and darken an even clock there.
@@ -223,8 +221,6 @@ impl Traces {
         if let (Some(read), Some(look)) = (self.read.get_mut(&at.start), &self.look) {
             painter.extend(read.shapes(ui, rect, look, scene.timebase));
         }
-        let edge = Stroke::new(1.0, p.hair);
-        painter.rect_stroke(rect, 0.0, edge, StrokeKind::Inside);
     }
 
     /// What the channel was where the item that starts at `at` does.
@@ -249,8 +245,9 @@ impl Traces {
             .collect()
     }
 
-    /// Takes in what `viewer` read, and asks it for the rows in sight that have none.
-    pub fn ask(&mut self, viewer: &Viewer) {
+    /// Takes in what `viewer` read, and asks it for the rows in sight that have none. Whether it
+    /// waits for some.
+    pub fn ask(&mut self, viewer: &Viewer) -> bool {
         let of = viewer.read_as();
         if self.of.as_ref() != Some(&of) {
             (self.of, self.whole, self.pending) = (Some(of), None, None);
@@ -266,14 +263,14 @@ impl Traces {
             }
         }
         let (Some(channel), Some(stretch)) = (self.channel, self.stretch) else {
-            return;
+            return false;
         };
         let rows: Vec<_> = (self.sight.iter())
             .filter(|at| !self.read.contains_key(at))
             .map(|&at| (at, stretch.around(at)))
             .collect();
         if rows.is_empty() || self.pending.is_some() {
-            return;
+            return self.pending.is_some();
         }
         if self.read.len() > KEPT {
             self.read.retain(|at, _| self.sight.contains(at));
@@ -284,7 +281,27 @@ impl Traces {
             rows,
             columns: self.columns,
         }));
+        true
     }
+}
+
+/// Draws in `rect` a row's traces, one over the other, of what lies at `at`.
+pub(super) fn draw(
+    ui: &Ui,
+    rect: Rect,
+    traces: &mut [Traces],
+    (at, scene): (&Range<i64>, &Scene<'_>),
+) {
+    let rect = rect.shrink2(egui::vec2(0.0, PAD));
+    let tall = rect.height() / traces.len().max(1) as f32;
+    for (k, traces) in traces.iter_mut().enumerate() {
+        let top = rect.top() + (k as f32 * tall).round();
+        let bottom = rect.top() + ((k + 1) as f32 * tall).round();
+        traces.draw(ui, rect.with_min_y(top).with_max_y(bottom), at, scene);
+    }
+    let edge = Stroke::new(1.0, scene.p.hair);
+    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
+    painter.rect_stroke(rect, 0.0, edge, StrokeKind::Inside);
 }
 
 /// The instrument's step of `channel`, where it has one.

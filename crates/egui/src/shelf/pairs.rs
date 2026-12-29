@@ -1,0 +1,718 @@
+//! The time between two wires: each edge of one kind with the next of another, how long apart they
+//! are, and how those times spread.
+//!
+//! The question is a sentence, which the list keeps while it is shut. All of the recording is read
+//! for it on a thread of its own (`read`), and what is drawn of the pairs is counted from that
+//! answer: a limit dragged over them, their order and what they are narrowed to read nothing again,
+//! but for rows that the answer doesn't hold.
+
+mod draw;
+mod go;
+mod read;
+mod rows;
+mod spread;
+
+use std::sync::Arc;
+
+use egui::Ui;
+use escapement_tickwave_present::pairs::Limit;
+use escapement_tickwave_present::stretch::Stretch;
+use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::pairs::{EdgeKind, Pair, PairEnd, PairUnit, Pairs as Answer};
+use escapement_tickwave_view::shape::ChannelShape;
+
+pub(super) use self::draw::On;
+pub(super) use self::go::Does;
+use self::go::Going;
+use self::read::{Ask, Part, Run, Walk};
+use self::rows::Order;
+pub(super) use self::rows::{Alone, Listing, One};
+use super::rows::Key;
+use super::table::is_wire;
+use super::trace::Traces;
+use crate::graph::Shown;
+use crate::viewer::{Alone as Thread, Facts, Viewer};
+
+/// Of a recording still written, the pairs are read again after this many seconds, or this many
+/// times as long as the last reading took.
+const AGAIN: f64 = 1.0;
+const AGAIN_TIMES: f64 = 4.0;
+
+/// What the pairs are read of.
+pub(super) struct Source<'s> {
+    pub viewer: &'s Viewer,
+    pub shown: &'s Shown,
+    pub facts: &'s Facts,
+    /// How the host moves and trims the channels.
+    pub shape: Option<&'s [ChannelShape]>,
+}
+
+impl Source<'_> {
+    /// The wires that can be read, those the graph shows first and in its order.
+    pub fn wires(&self) -> Vec<usize> {
+        let wire = |c: &usize| {
+            let channel = self.facts.channels.get(*c);
+            channel.is_some_and(|c| is_wire(c) && c.unavailable.is_none())
+        };
+        let shown = self.shown.channels.iter().map(|(c, _)| *c);
+        let mut wires: Vec<usize> = Vec::new();
+        for c in shown.chain(0..self.facts.channels.len()).filter(wire) {
+            if !wires.contains(&c) {
+                wires.push(c);
+            }
+        }
+        wires
+    }
+
+    fn ask(&self, ends: [PairEnd; 2]) -> Ask {
+        let own = |shape: &[ChannelShape]| -> Arc<[ChannelShape]> {
+            let of = |s: &&ChannelShape| ends.iter().any(|end| end.channel == s.channel);
+            shape.iter().filter(of).cloned().collect()
+        };
+        let mut moves = self.viewer.read_as().2;
+        moves.retain(|(c, _)| ends.iter().any(|end| end.channel == *c));
+        Ask {
+            ends,
+            shape: self.shape.map(own),
+            moves,
+        }
+    }
+
+    /// How far the recording has come.
+    fn grown(&self) -> (u64, i64) {
+        (self.viewer.read_as().1, self.facts.length)
+    }
+}
+
+/// Where a reading is.
+enum Stage {
+    Runs(Run),
+    /// Stopped, to go on from there.
+    Stands(Box<Walk>),
+    Ended,
+}
+
+/// A reading of the pairs, as far as it has come.
+struct Reading {
+    ask: Ask,
+    grown: (u64, i64),
+    since: f64,
+    stage: Stage,
+    pairs: Option<Box<Answer>>,
+    /// The first of them in time.
+    first: Vec<Pair>,
+    share: f32,
+    failed: Option<String>,
+}
+
+impl Reading {
+    fn start(from: &Source<'_>, ask: Ask, since: f64) -> Self {
+        Self {
+            grown: from.grown(),
+            since,
+            stage: Stage::Runs(Run::start(from.viewer, ask.clone(), None)),
+            ask,
+            pairs: None,
+            first: Vec::new(),
+            share: 0.0,
+            failed: None,
+        }
+    }
+
+    fn done(&self) -> bool {
+        self.failed.is_some() || self.pairs.as_ref().is_some_and(|p| p.done)
+    }
+
+    /// Goes on, or stops where it is.
+    fn goes(&mut self, viewer: &Viewer, on: bool) {
+        match std::mem::replace(&mut self.stage, Stage::Ended) {
+            Stage::Runs(run) => {
+                run.stops(!on);
+                self.stage = Stage::Runs(run);
+            }
+            Stage::Stands(walk) if on => {
+                self.stage = Stage::Runs(Run::start(viewer, self.ask.clone(), Some(walk)));
+            }
+            stage => self.stage = stage,
+        }
+    }
+
+    /// Takes in what was read since the last frame; whether that was something.
+    fn take(&mut self) -> bool {
+        let Stage::Runs(run) = &self.stage else {
+            return false;
+        };
+        let (parts, ended) = run.parts.take();
+        let mut read = false;
+        let mut stands = None;
+        for part in parts {
+            match part {
+                Part::Read(pairs, first, share) => {
+                    self.first.extend(first);
+                    (self.pairs, self.share, read) = (Some(pairs), share, true);
+                }
+                Part::Stands(walk) => stands = Some(walk),
+                Part::Failed(why) => (self.failed, read) = (Some(why), true),
+            }
+        }
+        match stands {
+            Some(walk) => self.stage = Stage::Stands(walk),
+            None if ended => {
+                self.stage = Stage::Ended;
+                if !self.done() {
+                    // A thread that couldn't start isn't asked for in every frame.
+                    (self.failed, read) = (Some("The reader stopped.".into()), true);
+                }
+            }
+            None => {}
+        }
+        read
+    }
+}
+
+/// The question before Every pair asked its own.
+struct Before {
+    ends: [PairEnd; 2],
+    limit: Option<Limit>,
+}
+
+/// What a thread reads for rows that the answer doesn't hold, and once it has, that.
+struct Held<K, T> {
+    of: K,
+    read: Result<T, Thread<Option<T>>>,
+}
+
+impl<K: PartialEq, T: Send + 'static> Held<K, T> {
+    /// What was read of `of`, and has it read where it is another.
+    fn of(held: &mut Option<Self>, of: K, start: impl FnOnce() -> Thread<Option<T>>) -> Option<&T> {
+        if held.as_ref().is_none_or(|held| held.of != of) {
+            let read = Err(start());
+            *held = Some(Self { of, read });
+        }
+        held.as_ref()?.read.as_ref().ok()
+    }
+
+    /// Takes in what was read; whether that was something.
+    fn take(held: &mut Option<Self>) -> bool {
+        let Some(Self { read, .. }) = held else {
+            return false;
+        };
+        let Err(thread) = read else { return false };
+        let Some(is) = thread.take().0.pop().flatten() else {
+            return false;
+        };
+        *read = Ok(is);
+        true
+    }
+}
+
+/// A thread that looks for the edges at two cursors.
+type Finds = Thread<Option<[PairEnd; 2]>>;
+
+/// What a listing is of: the answer's number, the ticks its pairs are over where it has only those,
+/// their order, what it is narrowed to, and whether the limit is being dragged.
+type Listed = (u64, Option<i64>, Order, Option<Alone>, bool);
+
+#[derive(Default)]
+pub(super) struct Pairs {
+    /// The recording they are of.
+    of: Option<u64>,
+    /// Between which edges, once the reader has had the list open or it was opened for them.
+    ends: Option<[PairEnd; 2]>,
+    /// The wires to go on to while those before have no pair.
+    next: Vec<usize>,
+    /// The cursors the edges are of, as Every pair took them, and what was asked before.
+    cursors: Option<[i64; 2]>,
+    before: Option<Before>,
+    /// The end that takes both its wire's edges at a press, and the kind it was of.
+    widened: Option<(usize, EdgeKind)>,
+    limit: Option<Limit>,
+    /// The reader drags the limit.
+    dragged: bool,
+    order: Order,
+    alone: Option<Alone>,
+    /// The channel of the small traces: both wires', where it is none.
+    wire: Option<usize>,
+    /// What shows, and what takes its place once it has something to show.
+    now: Option<Reading>,
+    coming: Option<Reading>,
+    stopped: bool,
+    /// When a recording that grows is read again.
+    again: f64,
+    /// Another number for each answer.
+    stamp: u64,
+    /// The reader asked for the edges at the cursors, which are to come to rest first.
+    wants: bool,
+    /// Those edges, while they are looked for.
+    finds: Option<([i64; 2], Finds)>,
+    /// The pairs over the limit, where the answer doesn't hold all of them, by its ticks and the
+    /// order; and which end each of the edges that may have a partner is of.
+    late: Option<Held<(u64, i64, Order), Vec<Pair>>>,
+    sides: Option<Held<u64, Vec<usize>>>,
+    listing: Option<Listing>,
+    listed: Option<Listed>,
+    /// How many rows it has, of how many there are, and of how many pairs in all.
+    held: (usize, u64, u64),
+    marks: Vec<i64>,
+    pub selected: Option<One>,
+    going: Going,
+    /// The wire whose row was last pressed on the plot.
+    pointed: Option<usize>,
+    spread: spread::View,
+    traces: [Traces; 2],
+    stretch: Option<Stretch>,
+    /// How wide the figures over the rows have been, for these edges.
+    room: draw::Room,
+}
+
+impl Pairs {
+    /// Goes on as `was` was left, for a recording that takes another's place.
+    pub fn carry(was: &Self) -> Self {
+        Self {
+            ends: was.ends,
+            limit: was.limit.clone(),
+            order: was.order,
+            wire: was.wire,
+            ..Self::default()
+        }
+    }
+
+    /// Whether they are of the edges that the cursors stand on.
+    pub fn every(&self) -> bool {
+        self.cursors.is_some()
+    }
+
+    /// Nothing is selected, and nowhere to go back to.
+    pub fn lets_go(&mut self) {
+        (self.selected, self.going) = (None, Going::default());
+    }
+
+    /// The channels that `one` is of.
+    pub fn channels(&self, one: &One) -> Vec<usize> {
+        let Some((ends, _)) = self.read() else {
+            return Vec::new();
+        };
+        let mut channels = match one {
+            One::Pair(_) => ends.map(|end| end.channel).to_vec(),
+            One::Edge { end, .. } => vec![ends[*end].channel],
+        };
+        channels.dedup();
+        channels
+    }
+
+    /// Whether more of them is being read.
+    pub fn reads(&self) -> bool {
+        !self.stopped && self.reading().is_some()
+    }
+
+    /// Where the pairs listed start, in order.
+    pub fn marks(&self) -> &[i64] {
+        &self.marks
+    }
+
+    /// The place of the pair selected among those listed, and how many those are.
+    pub fn place(&self) -> Option<(usize, usize)> {
+        let of = self.listing.as_ref()?;
+        Some((of.place(self.selected?.key())?, of.rows.len()))
+    }
+
+    /// The one listed after the pair selected, or before it.
+    pub fn beside(&self, next: bool) -> Option<One> {
+        let of = self.listing.as_ref()?;
+        Some(of.rows[of.beside(self.selected?.key(), next)?])
+    }
+
+    /// The one that `key` is of.
+    pub fn one(&self, key: Key) -> Option<One> {
+        let of = self.listing.as_ref()?;
+        Some(of.rows[of.place(key)?])
+    }
+
+    /// What they are between, and in what unit they are timed, once that is read.
+    pub fn read(&self) -> Option<([PairEnd; 2], PairUnit)> {
+        let now = self.now.as_ref()?;
+        Some((now.ask.ends, now.pairs.as_ref()?.unit))
+    }
+
+    /// The limit where `pair` is over it.
+    pub fn late(&self, pair: &Pair, timebase: Ratio) -> Option<&Limit> {
+        let (_, unit) = self.read()?;
+        let limit = self.limit.as_ref()?;
+        (pair.ticks > unit.limit(&limit.time, timebase).floor).then_some(limit)
+    }
+
+    /// Takes in what was read, and what the graph shows: before any of a frame is drawn. Whether
+    /// the edges at the cursors were found, for the list to open on them.
+    pub fn follow(&mut self, ui: &Ui, from: &Source<'_>, open: bool) -> bool {
+        let (id, ..) = from.viewer.read_as();
+        if self.of != Some(id) {
+            *self = Self {
+                of: Some(id),
+                ..Self::carry(self)
+            };
+        }
+        self.points(ui, from.shown);
+        if std::mem::take(&mut self.wants) {
+            match from.shown.cursors.2 {
+                true => self.wants = true,
+                false => self.finds(from),
+            }
+        }
+        let idle = self.now.is_none() && self.coming.is_none() && self.finds.is_none();
+        if idle && !open {
+            return false;
+        }
+        let wires = from.wires();
+        let there = |c: usize| wires.contains(&c);
+        if self
+            .ends
+            .is_some_and(|ends| !ends.iter().all(|e| there(e.channel)))
+        {
+            self.ends = None;
+        }
+        self.wire = self.wire.filter(|c| {
+            let channel = from.facts.channels.get(*c);
+            channel.is_some_and(|c| c.unavailable.is_none())
+        });
+        let cursors = at_cursors(from.shown);
+        if self.cursors.is_some() && self.cursors != cursors {
+            (self.cursors, self.before) = (None, None);
+        }
+        let found = self.found(cursors, open);
+        if open || found {
+            self.starts(&wires);
+            self.refresh(ui, from);
+        }
+        self.take(ui, from, open || found);
+        found
+    }
+
+    fn points(&mut self, ui: &Ui, shown: &Shown) {
+        let pressed =
+            |i: &egui::InputState| i.pointer.latest_pos().filter(|_| i.pointer.any_click());
+        let on = (ui.input(pressed)).filter(|at| at.x <= shown.plot.end);
+        let row = on.and_then(|at| shown.channels.iter().find(|(_, y)| y.contains(at.y)));
+        self.pointed = row.map(|(c, _)| *c).or(self.pointed);
+    }
+
+    /// Asks for the first wire's periods where nothing was asked yet.
+    fn starts(&mut self, wires: &[usize]) {
+        if self.ends.is_some() {
+            return;
+        }
+        let own = self.pointed.filter(|c| wires.contains(c));
+        self.next = match own {
+            Some(c) => vec![c],
+            // With no pair on any of them it stands on the first.
+            None => wires.iter().chain(wires.first()).copied().collect(),
+        };
+        self.on_to_next();
+    }
+
+    fn on_to_next(&mut self) {
+        if !self.next.is_empty() {
+            let end = PairEnd {
+                channel: self.next.remove(0),
+                kind: EdgeKind::Rise,
+            };
+            self.asks([end; 2]);
+        }
+    }
+
+    /// The pairs are between `ends` from now on. A limit stays where only the kind of an edge is
+    /// another.
+    fn asks(&mut self, ends: [PairEnd; 2]) {
+        let wires = |ends: [PairEnd; 2]| ends.map(|end| end.channel);
+        if self.ends.is_some_and(|was| wires(was) != wires(ends)) {
+            self.limit = None;
+        }
+        self.ends = Some(ends);
+    }
+
+    /// The reader asks for `ends`.
+    fn changes(&mut self, ends: [PairEnd; 2]) {
+        (self.cursors, self.before, self.widened) = (None, None, None);
+        self.next.clear();
+        self.asks(ends);
+    }
+
+    /// Looks for the edges that the cursors stand on.
+    fn finds(&mut self, from: &Source<'_>) {
+        let Some(at) = at_cursors(from.shown) else {
+            return;
+        };
+        let wires = from.wires();
+        let on = from.shown.cursors.1;
+        let cursors = [0, 1].map(|k| (at[k], on[k]));
+        let first = wires.first().copied().unwrap_or(0);
+        let kind = EdgeKind::Rise;
+        // The shape and the moves are every wire's here.
+        let ask = Ask {
+            ends: [PairEnd {
+                channel: first,
+                kind,
+            }; 2],
+            shape: from.shape.map(Into::into),
+            moves: from.viewer.read_as().2,
+        };
+        let thread = from.viewer.alone(move |recording, cancel, give| {
+            give(ask.at(cursors, &wires, recording, cancel));
+        });
+        self.finds = Some((at, thread));
+    }
+
+    /// Takes in the edges found at the cursors, where those stand there still.
+    fn found(&mut self, cursors: Option<[i64; 2]>, open: bool) -> bool {
+        let Some((at, thread)) = &self.finds else {
+            return false;
+        };
+        let at = *at;
+        let (found, ended) = thread.take();
+        if ended || !found.is_empty() {
+            self.finds = None;
+        }
+        let Some(ends) = found.into_iter().next().flatten() else {
+            return false;
+        };
+        if cursors != Some(at) {
+            return false;
+        }
+        let before = self.ends.filter(|_| open).map(|ends| Before {
+            ends,
+            limit: self.limit.clone(),
+        });
+        self.changes(ends);
+        (self.before, self.cursors) = (before, Some(at));
+        true
+    }
+
+    /// Asks again what was asked before the cursors' edges. Whether there was anything.
+    pub fn back(&mut self) -> bool {
+        self.cursors = None;
+        let Some(before) = self.before.take() else {
+            return false;
+        };
+        self.changes(before.ends);
+        self.limit = before.limit;
+        true
+    }
+
+    /// Starts to read where what is asked is another than what is read, or the recording has grown.
+    fn refresh(&mut self, ui: &Ui, from: &Source<'_>) {
+        let Some(ends) = self.ends else { return };
+        let (now, down) = ui.input(|i| (i.time, i.pointer.any_down()));
+        let ask = from.ask(ends);
+        let last = self.coming.as_ref().or(self.now.as_ref());
+        let Some(last) = last.filter(|r| r.ask.ends == ends) else {
+            self.anew();
+            self.coming = Some(Reading::start(from, ask, now));
+            return;
+        };
+        if last.ask != ask {
+            // A channel being dragged is read where it is let go.
+            if !down {
+                self.anew();
+                self.coming = Some(Reading::start(from, ask, now));
+            }
+        } else if last.grown != from.grown() && last.done() {
+            match now >= self.again {
+                true => self.coming = Some(Reading::start(from, ask, now)),
+                false => ui
+                    .ctx()
+                    .request_repaint_after_secs((self.again - now) as f32),
+            }
+        }
+    }
+
+    /// Nothing of the last pairs is of the next: what is read of them stands only until those have
+    /// something to show.
+    fn anew(&mut self) {
+        if let Some(now) = &mut self.now {
+            now.stage = Stage::Ended;
+        }
+        (self.selected, self.alone, self.stretch) = (None, None, None);
+        (self.stopped, self.going) = (false, Going::default());
+        self.room = draw::Room::default();
+        (self.traces.iter_mut()).for_each(Traces::settle_again);
+    }
+
+    /// Takes in what the readings gave, which go on while the list is `open`.
+    fn take(&mut self, ui: &Ui, from: &Source<'_>, open: bool) {
+        let goes = open && !self.stopped;
+        let mut read = false;
+        if let Some(now) = &mut self.now {
+            read |= now.take();
+            now.goes(from.viewer, goes);
+        }
+        if let Some(coming) = &mut self.coming {
+            coming.take();
+            coming.goes(from.viewer, goes);
+            let none = |r: &Reading| r.done() && r.pairs.as_ref().is_some_and(|p| p.count == 0);
+            if none(coming) && !self.next.is_empty() {
+                self.on_to_next();
+                self.refresh(ui, from);
+                return;
+            }
+            // Of a recording that grew all is read before it takes the place of what was.
+            let grown = |now: &Reading| now.ask == coming.ask && now.done();
+            let grown = self.now.as_ref().is_some_and(grown);
+            if coming.done() || coming.pairs.is_some() && !grown {
+                let time = ui.input(|i| i.time);
+                self.again = time + (AGAIN_TIMES * (time - coming.since)).max(AGAIN);
+                self.now = self.coming.take();
+                read = true;
+            }
+        }
+        if read {
+            self.stamp += 1;
+        }
+        let late = Held::take(&mut self.late);
+        if Held::take(&mut self.sides) || late {
+            self.listed = None;
+        }
+        if self
+            .now
+            .as_ref()
+            .is_some_and(|now| now.pairs.as_ref().is_some_and(|p| p.count > 0))
+        {
+            self.next.clear();
+        }
+    }
+
+    /// Whether more of them is read now, or was stopped: with how much of the recording is.
+    fn reading(&self) -> Option<f32> {
+        let now = self.now.as_ref()?;
+        (!now.done()).then_some(now.share)
+    }
+
+    /// Reads no more until the reader has it go on. Whether it read.
+    pub fn stop(&mut self) -> bool {
+        let reads = self.reads();
+        self.stopped |= reads;
+        reads
+    }
+
+    /// Lists what the answer holds, or has read what it doesn't, where that is of something else
+    /// than what is listed.
+    fn list(&mut self, from: &Source<'_>, length: i64) {
+        let timebase = from.facts.timebase;
+        let Some((now, pairs)) = (self.now.as_ref()).and_then(|r| Some((r, r.pairs.as_ref()?)))
+        else {
+            (self.listing, self.listed) = (None, None);
+            return;
+        };
+        let cut = (self.limit.as_ref()).map(|l| pairs.unit.limit(&l.time, timebase));
+        let over = cut.filter(|_| self.alone == Some(Alone::Over));
+        let floor = over.map(|cut| cut.floor);
+        let dragged = self.dragged && over.is_some();
+        let of = (self.stamp, floor, self.order, self.alone, dragged);
+        if self.listed == Some(of) {
+            // Which of them are over the limit is asked as they are drawn.
+            if let Some(listing) = self.listing.as_mut().filter(|l| l.limit != self.limit) {
+                listing.limit.clone_from(&self.limit);
+            }
+            return;
+        }
+        let rows = match self.alone {
+            Some(Alone::End(k)) => rows::edges(&pairs.alone[k].first, |_| k, true),
+            Some(Alone::Unsure) => {
+                let (at, ask) = (pairs.unsure.first.clone(), now.ask.clone());
+                let start = || {
+                    from.viewer.alone(move |recording, cancel, give| {
+                        give(ask.sides(&at, recording, cancel).ok());
+                    })
+                };
+                let sides = Held::of(&mut self.sides, self.stamp, start);
+                let side = |k: usize| sides.and_then(|s| s.get(k)).copied().unwrap_or(0);
+                rows::edges(&pairs.unsure.first, side, false)
+            }
+            None | Some(Alone::Over) => {
+                let held = rows::listed((pairs, &now.first), self.order, over);
+                let found = held.or_else(|| {
+                    let cut = over.filter(|_| pairs.done && !self.dragged)?;
+                    let (ask, order) = (now.ask.clone(), self.order);
+                    let least = (cut.floor.saturating_add(1), i64::MAX);
+                    let start = || {
+                        from.viewer.alone(move |recording, cancel, give| {
+                            let by = (order, rows::most(order));
+                            give(ask.within(least, by, recording, cancel).ok());
+                        })
+                    };
+                    Held::of(&mut self.late, (self.stamp, cut.floor, order), start).cloned()
+                });
+                let first = || {
+                    let late = |p: &&Pair| over.is_none_or(|cut| p.ticks > cut.floor);
+                    let mut of: Vec<Pair> = now.first.iter().filter(late).copied().collect();
+                    self.order.sort(&mut of);
+                    of
+                };
+                let read = found.is_some();
+                let found = found.unwrap_or_else(first);
+                // Those listed before stand till then.
+                if found.is_empty() && !read && self.listing.is_some() {
+                    return;
+                }
+                found.into_iter().map(One::Pair).collect()
+            }
+        };
+        let edges = matches!(self.alone, Some(Alone::End(_) | Alone::Unsure));
+        let mut marks: Vec<i64> = rows.iter().map(|one: &One| one.span().start).collect();
+        if self.order != Order::Time {
+            marks.sort_unstable();
+        }
+        // No strip is wide enough to tell more of them apart.
+        let per = (length / 8192).max(1);
+        marks.dedup_by_key(|t| *t / per);
+        let (count, all) = self.counted(timebase);
+        self.held = (rows.len(), count, all);
+        self.marks = marks;
+        self.listing = Some(Listing {
+            rows,
+            in_time: self.order == Order::Time || edges,
+            ends: now.ask.ends,
+            unit: pairs.unit,
+            limit: self.limit.clone(),
+        });
+        self.listed = Some(of);
+    }
+
+    /// How many there are of what the list is narrowed to, and of all.
+    fn counted(&self, timebase: Ratio) -> (u64, u64) {
+        let Some(pairs) = self.now.as_ref().and_then(|r| r.pairs.as_ref()) else {
+            return (0, 0);
+        };
+        let count = match self.alone {
+            None => pairs.count,
+            Some(Alone::End(k)) => pairs.alone[k].count,
+            Some(Alone::Unsure) => pairs.unsure.count,
+            Some(Alone::Over) => {
+                let limit = (self.limit.as_ref()).map(|l| pairs.unit.limit(&l.time, timebase));
+                let past = limit.and_then(|limit| pairs.past(limit));
+                past.map_or(0, |past| past.over)
+            }
+        };
+        (count, pairs.count)
+    }
+
+    /// The limit is `to` now, which the reader still drags where `dragged`.
+    fn limits(&mut self, to: Option<Limit>, dragged: bool) {
+        (self.limit, self.dragged) = (to, dragged);
+        if self.limit.is_none() && self.alone == Some(Alone::Over) {
+            self.alone = None;
+        }
+    }
+}
+
+/// Where the cursors stand, the earlier first, once both do.
+fn at_cursors(shown: &Shown) -> Option<[i64; 2]> {
+    let [a, b] = shown.cursors.0;
+    a.zip(b).map(|(a, b)| [a, b])
+}
+
+/// How many of the axis's ticks `ticks` of `unit` are, to draw them by.
+fn on_axis(unit: PairUnit, ticks: i64) -> i64 {
+    match unit {
+        PairUnit::Source(m) => (ticks as f64 * m.num() as f64 / m.den() as f64).round() as i64,
+        PairUnit::Axis(_) => ticks,
+    }
+}

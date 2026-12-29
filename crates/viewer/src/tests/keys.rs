@@ -17,7 +17,7 @@ use super::adding::showing;
 use super::converting::settled;
 use super::merging::merging;
 use super::*;
-use crate::keys::{ANYWHERE, APP, HELP, SIDE, TAB, TIME};
+use crate::keys::{ANYWHERE, APP, HELP, SIDE, TAB};
 
 /// The app with one place's keys to try, the focus there.
 struct Scene {
@@ -519,7 +519,7 @@ fn scene(place: Place, press: Press) -> Scene {
             scene.click(a(Role::Tab, "Channels"));
             scene.at(a(Role::CheckBox, "SWCLK"))
         }
-        TIME => {
+        places::TIME => {
             let mut scene = swd().at(any("Plot."));
             scene.press_key(Key::Enter);
             scene.click(any("Cursor A, "));
@@ -532,6 +532,24 @@ fn scene(place: Place, press: Press) -> Scene {
                 Press::Key(Key::ArrowLeft) => scene.press_key(Key::ArrowRight),
                 _ => {}
             }
+            scene
+        }
+        places::LIMIT => {
+            let mut scene = swd();
+            scene.click(a(Role::Button, "time between two wires"));
+            scene.still();
+            scene.click(a(Role::TextInput, "Limit"));
+            match press {
+                Press::Key(Key::ArrowUp | Key::ArrowDown) => scene.press_key(Key::ArrowDown),
+                _ => scene.send(Event::Text("20 ns".into())),
+            }
+            scene
+        }
+        places::LEVEL => {
+            let mut scene = Scene::measuring();
+            scene.click(a(Role::Button, "Rise and fall times of V"));
+            scene.click(a(Role::TextInput, "Higher level of V"));
+            scene.send(Event::Text("80 %".into()));
             scene
         }
         // Its page, not at its start nor its end.
@@ -619,7 +637,7 @@ fn also(place: Place) -> &'static [Place] {
         places::SHELF => &[places::SHELF_ANY],
         // M too: it's there with a cursor placed.
         places::TABLE => &[places::SHELF, places::SHELF_ANY, places::VIEW],
-        places::FIND => &[places::SHELF],
+        places::FIND | places::LIMIT | places::LEVEL => &[places::SHELF],
         places::DRAG => &[places::GRIP],
         _ => &[],
     }
@@ -653,7 +671,14 @@ fn typed_in(place: Place, c: char) -> bool {
 }
 
 /// The places that are fields, which take what is typed in them.
-const FIELDS: [Place; 4] = [places::FIND, places::CHOICES, places::FORM, TIME];
+const FIELDS: [Place; 6] = [
+    places::FIND,
+    places::CHOICES,
+    places::FORM,
+    places::TIME,
+    places::LIMIT,
+    places::LEVEL,
+];
 
 /// Every key and character no table gives `place`.
 fn lacking(place: Place) -> Vec<Event> {
@@ -695,7 +720,7 @@ fn taken(place: Place, scene: impl Fn() -> Scene) -> Option<String> {
     // egui's form closes at Escape, and its field at Enter, whatever is held with it.
     let closes = match place {
         places::FORM => Some(Key::Escape),
-        TIME => Some(Key::Enter),
+        places::TIME => Some(Key::Enter),
         _ => None,
     };
     sent.retain(|e| !matches!(e, Event::Key { key, .. } if Some(*key) == closes));

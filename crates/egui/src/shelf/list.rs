@@ -13,8 +13,9 @@ use escapement_tickwave_view::readouts::format_interval;
 use super::act::Act;
 use super::icons;
 use super::long::{self, Goal, Long, Part, Reel, Rolled, Units};
+use super::pairs::Listing;
 use super::rows::{Key as RowKey, Rows, Written};
-use super::trace::{STEP, Traces, WIDE, WIDEST};
+use super::trace::{self, STEP, Traces, WIDE, WIDEST};
 use super::{Did, SIDE, Scene};
 use crate::controls::region;
 use crate::keys::{self, KEYS, Press};
@@ -57,6 +58,8 @@ pub(super) struct View {
     ends: Option<bool>,
     /// The place of this row among those of such a list, and how many there were.
     placed: Option<(RowKey, (usize, usize))>,
+    /// It is to scroll here.
+    pub back: Option<f32>,
 }
 
 impl View {
@@ -119,7 +122,7 @@ impl View {
 }
 
 /// Where a row's columns start from its left, and where its last ones end.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Columns {
     kind: Option<f32>,
     words: f32,
@@ -175,6 +178,46 @@ impl Columns {
             },
             value,
             trace,
+        }
+    }
+
+    /// Of a list `wide` of pairs, whose traces take what the figures leave: a value comes before
+    /// those of one channel.
+    pub fn of_pairs(
+        ui: &Ui,
+        wide: f32,
+        scene: &Scene<'_>,
+        (traces, listing): (&[Traces], &Listing),
+    ) -> Self {
+        let p = scene.p;
+        let width = |text: String, font: &egui::FontId| {
+            let galley = (ui.painter()).layout_no_wrap(text, font.clone(), p.ink);
+            galley.size().x.ceil()
+        };
+        let longest = format_interval(scene.length, scene.timebase, scene.facts.step);
+        let words = SIDE + icons::ROOM + AFTER + width(longest, &p.figures) + GAP;
+        let font = match listing.of_edges() {
+            true => &p.labels,
+            false => &p.figures,
+        };
+        let long = (listing.widest(scene).into_iter()).map(|says| width(says, font));
+        let ends = words + long.fold(0.0, f32::max);
+        let room = match traces {
+            [one] => (one.widest(scene).into_iter())
+                .map(|v| width(v, &p.figures) + GAP)
+                .fold(0.0, f32::max),
+            _ => 0.0,
+        };
+        let value = ends + room;
+        let right = (wide - SIDE).round();
+        let drawn = wide >= TRACED && traces.iter().all(|t| t.scaled(scene));
+        let long = ((right - value - GAP) / STEP).floor() * STEP;
+        Self {
+            kind: None,
+            words,
+            ends,
+            value,
+            trace: (drawn && long > 0.0).then_some((right - long, right)),
         }
     }
 }
@@ -287,6 +330,11 @@ impl Boxed<'_> {
         (next, into): (bool, bool),
         did: &mut Did,
     ) {
+        if let (Rows::Pairs(of), Some(on)) = (self.rows, self.on) {
+            let to = of.beside(on, next);
+            to.into_iter().for_each(|k| self.go(k, view, scene, did));
+            return;
+        }
         if let Some((long, part)) = &self.long
             && let Some((r, on)) = scene.r.zip(self.on)
             && let Some(at) = long.lists(r, on)
@@ -410,7 +458,7 @@ impl Boxed<'_> {
         ui: &mut Ui,
         view: &mut View,
         scene: &Scene<'_>,
-        traces: &mut Traces,
+        traces: &mut [Traces],
         did: &mut Did,
     ) -> f32 {
         let total = self.rows.len();
@@ -428,7 +476,8 @@ impl Boxed<'_> {
             view.places = false;
         }
         let mut scroll = ScrollArea::vertical().auto_shrink(false).id_salt("rows");
-        if let Some(to) = self.stands(view, scene, tall) {
+        let back = view.back.take();
+        if let Some(to) = self.stands(view, scene, tall).or(back) {
             scroll = scroll.vertical_scroll_offset(to);
         }
         let place = |key: Option<RowKey>| self.rows.place(key?);
@@ -488,7 +537,7 @@ impl Boxed<'_> {
         range: Range<usize>,
         stand: &mut Stand,
         scene: &Scene<'_>,
-        traces: &mut Traces,
+        traces: &mut [Traces],
         did: &mut Did,
     ) {
         for (k, w) in self.rows.written(range, scene, self.kinds) {
@@ -515,7 +564,7 @@ impl Boxed<'_> {
         ui: &mut Ui,
         view: &mut View,
         scene: &Scene<'_>,
-        traces: &mut Traces,
+        traces: &mut [Traces],
         did: &mut Did,
         (long, part): (&Long, Option<&Part>),
     ) {
@@ -632,17 +681,24 @@ impl Boxed<'_> {
         w: &Written,
         (selected, active): (bool, bool),
         scene: &Scene<'_>,
-        traces: &mut Traces,
+        traces: &mut [Traces],
         lit: &mut Option<Span>,
     ) -> Response {
         let (p, at) = (scene.p, self.columns);
         let size = vec2(ui.available_width(), ROW);
         let (rect, response) = ui.allocate_exact_size(size, Sense::CLICK);
-        let value = at.trace.and_then(|_| traces.value(w.span.start, scene));
+        let value = match (at.trace, &*traces) {
+            (Some(_), [one]) => one.value(w.span.start, scene),
+            _ => None,
+        };
         let named = match (&value, w.waits) {
             (_, true) => format!("{}, not found yet", w.row.line().trim_start()),
             (Some(value), _) => format!("{}  {value}", w.row.line()),
             (None, _) => w.row.line(),
+        };
+        let named = match &w.late {
+            Some(over) => format!("{named}, {over}"),
+            None => named,
         };
         response.widget_info(|| WidgetInfo::labeled(Role::ListBoxOption, true, named.trim()));
         (ui.ctx()).accesskit_node_builder(response.id, |n| n.set_selected(selected));
@@ -655,7 +711,7 @@ impl Boxed<'_> {
         let y = rect.center().y;
         let x = |dx: f32| pos2(rect.left() + dx, y);
         let (figures, labels) = (p.figures.clone(), p.labels.clone());
-        let mark = if w.mark == icons::Mark::Error {
+        let mark = if w.mark == icons::Mark::Error || w.late.is_some() {
             ink.fault
         } else {
             ink.quiet
@@ -679,8 +735,13 @@ impl Boxed<'_> {
             let mark = painter.text(pos2(ends, y), at, "!", labels.clone(), ink.mark);
             ends = mark.left() - GAP;
         }
-        let words = if w.waits { ink.quiet } else { ink.words };
-        let mut job = LayoutJob::simple_singleline(w.row.label.clone(), labels, words);
+        let words = match (w.waits, &w.late) {
+            (true, _) => ink.quiet,
+            (_, Some(_)) => ink.fault,
+            _ => ink.words,
+        };
+        let font = if w.figure { figures.clone() } else { labels };
+        let mut job = LayoutJob::simple_singleline(w.row.label.clone(), font, words);
         job.wrap = TextWrapping::truncate_at_width((ends - x(at.words).x).max(0.0));
         let label = painter.layout_job(job);
         painter.galley(x(at.words) - vec2(0.0, label.size().y / 2.0), label, words);
@@ -689,8 +750,8 @@ impl Boxed<'_> {
                 painter.text(x(at.value), Align2::RIGHT_CENTER, value, figures, ink.words);
             }
             let left = rect.left();
-            let trace = rect.with_min_x(left + from).with_max_x(left + to);
-            traces.draw(ui, trace, &w.span, scene);
+            let at = rect.with_min_x(left + from).with_max_x(left + to);
+            trace::draw(ui, at, traces, (&w.span, scene));
         }
         response
     }

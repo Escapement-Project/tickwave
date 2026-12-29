@@ -208,6 +208,7 @@ fn wants(
         }
         let long = Long {
             exact: of == whole && !text && r.rows_exact(&rows),
+            apart: r.rows_apart(&rows),
             rows: rows.clone(),
             total: r.rows_held(&rows, &of),
             of,
@@ -337,8 +338,8 @@ pub(super) fn body<'s>(
             },
         },
         List::Find => found(state, find, scene, span),
-        // Its table reads what it shows.
-        List::Cursors => Body::default(),
+        // These read what they show.
+        List::Cursors | List::Pairs => Body::default(),
         List::Notes => {
             let rows = (0..scene.notes.rows.len()).filter(|&n| {
                 let note = &scene.notes.rows[n];

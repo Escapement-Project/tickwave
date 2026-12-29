@@ -255,6 +255,15 @@ impl Cursors {
         self.put(usize::from(self.marks[0].is_some()), Mark::at(tick));
     }
 
+    /// Places both, A and B, each at a tick, and where it is on an edge of a digital channel, on
+    /// that.
+    pub fn place_on(&mut self, at: [(i64, Option<usize>); 2]) {
+        for (which, (tick, channel)) in at.into_iter().enumerate() {
+            let mark = Mark::at(tick);
+            self.put(which, Mark { channel, ..mark });
+        }
+    }
+
     /// Puts cursor `which` at `tick`, keeping the other.
     pub(crate) fn put_at(&mut self, which: usize, tick: i64) {
         self.put(which, Mark::at(tick));
