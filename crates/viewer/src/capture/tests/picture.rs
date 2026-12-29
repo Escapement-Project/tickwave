@@ -108,7 +108,7 @@ fn a_picture_is_the_plot_alone_once_the_menu_has_closed() {
     for name in ["SWCLK", "SWDIO", "200 ms"] {
         assert_eq!(t.holds(name), Some(true), "{name} in {:?}", t.of);
     }
-    for around in ["File", "A to B", "Recording"] {
+    for around in ["File", "A to B", "identify-swd"] {
         assert_eq!(t.holds(around), Some(false), "{around} in {:?}", t.of);
     }
     assert_eq!(t.holds("Save a picture…"), None, "the menu has closed");

@@ -12,6 +12,7 @@ mod capture_words;
 mod carry;
 mod command;
 mod convert;
+mod corner;
 mod derive_form;
 mod dialog;
 mod explain;
@@ -71,6 +72,7 @@ use asked::Asking;
 use behind::Behind;
 use clap::Parser;
 use command::{Command, Next};
+use corner::Corner;
 use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_desktop::{self as desktop, KeptFace};
 use escapement_tickwave_viewing::Places;
@@ -147,6 +149,7 @@ struct App {
     shared: Shared,
     face: KeptFace,
     menus: Menus,
+    corner: Corner,
     help: Help,
     /// What a program asking what the viewer shows is told, and the reader of it.
     asking: Asking,
@@ -193,6 +196,7 @@ impl App {
             shared: Shared::new((settings, path.clone()), recent, left, spool::folder()),
             face: KeptFace::load(path),
             menus: Menus::default(),
+            corner: Corner::default(),
             help: Help::default(),
             asking: Asking::default(),
             handed: Handed::default(),
@@ -421,7 +425,12 @@ impl eframe::App for App {
         if let Some(set) = &tab.set {
             set.show(ui, tab.busy(shared).is_none(), &mut pressed);
         }
-        tab.under_the_bar(shared, ui, &mut pressed, theme, &self.asking.line());
+        if let Some(capture) = &mut tab.capture {
+            let palette = &shared.palettes[theme];
+            self.corner
+                .show(ui, palette, (tab.id, capture), &self.asking.line());
+        }
+        tab.under_the_bar(shared, ui, &mut pressed, theme);
         for command in pressed {
             self.act(&ctx, frame, command);
         }

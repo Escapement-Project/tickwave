@@ -9,6 +9,7 @@ use egui::theme::{DefaultStyle, StyleProvider};
 use egui::widget_style::{ButtonStyle, StyleArgs, WidgetState};
 use escapement_tickwave_desktop::{self as desktop, DAY, Face, NIGHT};
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_egui::icons::{self, Mark};
 use escapement_tickwave_egui::modal::PRIMARY;
 
 /// A button that is its name alone until the pointer is on it or its menu is open: a menu's.
@@ -262,6 +263,11 @@ pub(crate) fn head(ui: &mut Ui, title: &str, says: Option<&str>, add: impl FnOnc
         ends(ui, desktop::text(desktop::Role::Action, title), says, add);
     });
     rule(ui);
+}
+
+/// The cross in the head of the channels' panel, and whether it was pressed.
+pub(crate) fn cross(ui: &mut Ui, palette: &Palette) -> bool {
+    icons::plain(ui, palette, Mark::Shut, "Shut the channels").clicked()
 }
 
 /// `text` as a label beside a value, or what is said of a name: smaller, in the quieter ink.

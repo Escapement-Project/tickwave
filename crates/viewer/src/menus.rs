@@ -13,7 +13,6 @@ use crate::look;
 use crate::picture::Picture;
 use crate::recent::Recent;
 use crate::row::{entry, group, told};
-use crate::side::Tab;
 use crate::tabs::Do;
 
 /// Each menu, and the letter that opens it with Alt.
@@ -325,14 +324,12 @@ fn view(ui: &mut Ui, on: &mut On<'_>, pressed: &mut Vec<Command>) {
         capture.go_back(ui.ctx());
     }
     ui.separator();
-    for tab in Tab::ALL {
-        let mut open = on.capture.as_ref().is_some_and(|c| c.tab() == Some(tab));
-        let item = Checkbox::new(&mut open, tab.words());
-        if told(ui, item, None, nothing)
-            && let Some(capture) = &mut on.capture
-        {
-            capture.press_tab(tab);
-        }
+    let mut open = on.capture.as_ref().is_some_and(|c| c.channels_open);
+    let item = Checkbox::new(&mut open, "Channels");
+    if told(ui, item, None, nothing)
+        && let Some(capture) = &mut on.capture
+    {
+        capture.channels_open = !capture.channels_open;
     }
     ui.separator();
     if entry(ui, "Settings…", Some(keys::SETTINGS), None, None) {

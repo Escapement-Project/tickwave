@@ -330,7 +330,7 @@ fn cancel_leaves_what_was_shown_and_no_spool() {
             .1
     };
     at(&during, said);
-    for control in ["File", "View", "Channels"] {
+    for control in ["File", "View", "Help"] {
         assert_eq!(
             at(&during, control),
             at(&before, control),

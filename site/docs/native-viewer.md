@@ -176,15 +176,12 @@ app has to be beside `tickwave`, or on your `PATH`.
 
 ## Where things are
 
-Two buttons down the right edge open a panel beside the plot:
+The recording's name is at the top left, beside the drawing of the whole recording. Press it for how long
+that is, which program made the file, and what it was made from. All details has the rest of what the file says.
 
-| Button | What's in it |
-|---|---|
-| Channels | which rows show. For a capture, their names, units and times |
-| Recording | how long it is, what it was captured with, and where it came from |
-
-Press the button again to close the panel, and drag the panel's edge to make it wider. In a small window it
-goes under the plot, or over it.
+Channels, in the View menu, opens a panel beside the plot: which rows show and, for a capture, their
+names, units and times. Drag the panel's edge to make it wider. In a small window it goes under the plot,
+or over it. The × at its top closes it.
 
 The decoders and your notes are at the foot, under the plot. Press one for its list. What you click there,
 or on the plot, shows on a card beside the list. If the window is too narrow for both, the card takes the
@@ -200,7 +197,6 @@ If you know the Open page, this is where its controls are:
 | Export as VCD or sigrok…, under the recording's name | File, then Export as VCD or sigrok… |
 | + Row, for a hidden channel | Channels |
 | Note | notes, at the foot: New… for a new one, or click a note and press the pencil |
-| the recording's name | Recording |
 | Take names and decoders from a recording…, under the capture's name | File, then Take names and decoders from a recording… |
 | Save, and Shape again under the recording's name | the right end of the bottom row |
 | the day and night switch | the [settings](#settings). It follows your desktop until you choose Day or Night |
@@ -261,8 +257,8 @@ the list stays decoded, and the line under that says how much of it.
 ## What the page doesn't have
 
 - **[Set up a persistence view](#setting-up-a-persistence-view)** without writing it in a sidecar.
-- **Hide a channel.** Untick it in Channels, or [right-click it](#right-clicking). A line over the
-  plot says how many are hidden. If you then save, the recording opens that way for others too, and
+- **Hide a channel.** Untick it in Channels, or [right-click it](#right-clicking). Beside + Row
+  it says how many are hidden. If you then save, the recording opens that way for others too, and
   they can still bring the channel back.
 - **See where you are.** If the recording has an analog channel, all of it is drawn small under the
   rows, with the part you're looking at marked. Drag along it to move, or drag an end of the mark to

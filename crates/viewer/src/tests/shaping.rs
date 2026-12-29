@@ -67,10 +67,10 @@ pub(super) fn node<'a>(nodes: &'a [crate::testing::Node], label: &str) -> &'a cr
         .unwrap_or_else(|| panic!("{label}"))
 }
 
-/// Ticks each of `channels` in the Channels tab, on or off as it was, and closes it. One of a list
+/// Ticks each of `channels` in the Channels panel, on or off as it was, and shuts it. One of a list
 /// that says what is taken shows and hides from its menu.
 pub(super) fn tick(app: &mut App, ctx: &Context, channels: &[&str]) {
-    open_tab(app, Tab::Channels);
+    open_channels(app);
     for name in channels {
         let tick = (nodes(app, ctx).into_iter())
             .find(|n| n.role == egui::accesskit::Role::CheckBox && n.label == *name);
@@ -87,7 +87,7 @@ pub(super) fn tick(app: &mut App, ctx: &Context, channels: &[&str]) {
         let shows = nodes(app, ctx).iter().any(|n| n.label == "Hide");
         press(app, ctx, if shows { "Hide" } else { "Show" });
     }
-    app.tab.capture.as_mut().unwrap().press_tab(Tab::Channels);
+    app.tab.capture.as_mut().unwrap().channels_open = false;
 }
 
 /// The top of the node whose label starts `start`, where one shows.
@@ -687,7 +687,7 @@ pub(super) fn started(app: &mut App, ctx: &Context, n: usize) {
 /// 1000 later, it is 1000 later and its citation follows its tick; SWCLK alone 1000 later, the
 /// first item is the one Save's recording decodes, a transfer at 377,141,060. Each citation selects
 /// a span starting the same way before its item's tick, and the item selected goes as its tick
-/// moves. Moved, the line over the plot is the decode record's own, as unmoved. A Time typed starts
+/// moves. Moved, what the sheet says of the decode record is as unmoved. A Time typed starts
 /// the decode again as it lands. A name typed for SWCLK in the list renames nothing the decode
 /// reads, which takes the moves by channel index: the move stays, and the decode doesn't start
 /// again.
@@ -745,8 +745,8 @@ fn decoders_read_the_capture_moved_as_the_plot_does() {
     // "Decoded from the start, as ...", or "Decoding from the start, 72 %, as ..." while it runs.
     let own =
         |l: &str| l.starts_with("Decod") && l.ends_with("as the recording has no decode record");
-    let said = quiet(&mut app, &ctx);
-    assert!(said.iter().any(|(l, _)| own(l)), "moved: {said:?}");
+    let line = (app.tab.capture.as_ref()).and_then(|c| c.decoded_from());
+    assert!(line.as_ref().is_some_and(|l| own(&l.said)), "moved");
     press(&mut app, &ctx, "Time of digital_3_0");
     type_into(&mut app, &ctx, "Name for digital_3_0", "CLK");
     for _ in 0..4 {

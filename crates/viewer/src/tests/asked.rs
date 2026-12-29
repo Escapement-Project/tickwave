@@ -8,7 +8,7 @@ use super::converting::data;
 use super::shaping::{tick, type_into};
 use super::*;
 use crate::asked::READ;
-use crate::capture::panel::READ_BY;
+use crate::corner::about::READ_BY;
 
 /// The app of `ctx` listening in a folder of its own.
 fn listening(ctx: &Context, app: &mut App) -> (tempfile::TempDir, Places) {
@@ -190,7 +190,8 @@ fn being_asked_changes_nothing() {
 fn the_reader_is_told_that_a_program_read_it() {
     let (_copies, ctx, mut app) = shown(false);
     let (_dir, places) = listening(&ctx, &mut app);
-    from_menu(&mut app, &ctx, "View", "Recording");
+    press(&mut app, &ctx, "identify-swd");
+    press(&mut app, &ctx, "All details");
     let before = quiet(&mut app, &ctx);
     let has = |nodes: &[(String, egui::Rect)], start: &str| {
         nodes.iter().any(|(l, _)| l.starts_with(start))
@@ -204,7 +205,7 @@ fn the_reader_is_told_that_a_program_read_it() {
     let place = |nodes: &[(String, egui::Rect)], label: &str| {
         (nodes.iter().find(|(l, _)| l == label)).map(|(_, rect)| *rect)
     };
-    for label in ["File", "View", "Channels", "find"] {
+    for label in ["File", "View", "identify-swd", "find"] {
         assert!(place(&before, label).is_some(), "{label}");
         assert_eq!(place(&before, label), place(&after, label), "{label}");
     }

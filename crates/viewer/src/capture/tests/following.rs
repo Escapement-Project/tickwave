@@ -41,7 +41,7 @@ impl Written {
         let capture = Capture::open_or_follow(&ctx, source, None, dir.path()).unwrap();
         let mut scene = Scene {
             capture,
-            menus: Menus::default(),
+            over: Over::default(),
             panel: Size::default(),
             ctx,
             size: egui::vec2(1600.0, 900.0),

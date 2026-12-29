@@ -1,5 +1,6 @@
 mod add_row;
 mod annotating;
+mod beside;
 mod channels;
 mod decoding;
 mod folding;
@@ -44,6 +45,7 @@ use escapement_tickwave_present::trail::Trail;
 use escapement_tickwave_render::{Ask, Unfold};
 
 use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
+use self::beside::Beside;
 use self::decoding::Decoding;
 use self::folding::Folding;
 pub use self::followed::{FOLLOWING, GROWING, QUIET, QUIET_SHORT};
@@ -77,7 +79,7 @@ use crate::navigation::{self, OpenAt};
 use crate::picture::Picture;
 use crate::preferences::Held;
 use crate::settings::Settings;
-use crate::side::{MARGIN, Tab, Tabs};
+use crate::side::MARGIN;
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
 
@@ -113,7 +115,9 @@ pub struct Capture {
     /// The windows the plot has shown.
     trail: Trail,
     cursors: Cursors,
-    tabs: Tabs,
+    /// The channels' panel is open.
+    pub channels_open: bool,
+    corner: Option<Beside>,
     shelf: ShelfState,
     /// Where the rows scroll to as they are next drawn, and the row that comes into sight.
     scroll: Option<f32>,
@@ -157,8 +161,8 @@ pub struct Capture {
     fitted: bool,
     /// What the wheel does over the plot (`heed`).
     wheel: Wheel,
-    /// The recording's details, a label and a value a row, worked out as it opened.
-    details: Vec<(String, String)>,
+    /// What it is, as it opened, and as it has grown since.
+    described: facts::Described,
     /// What the graph drew last, for the timing log: the window, each trace's value range and
     /// where the plot lies.
     #[cfg(feature = "figures")]
@@ -411,7 +415,7 @@ impl Capture {
 
         let (tables, recipe, decode_problem) = viewer.recording(decoders_of);
         let name = opened.source.name();
-        let details = viewer.recording(|r| facts::rows(&facts::describe(r, &name, opened.size)));
+        let described = viewer.recording(|r| facts::describe(r, &name, opened.size));
         let (length, timebase, cursor_step, steps) = viewer.recording(|r| {
             let timebase = r.timebase();
             let steps = (0..r.channels().len())
@@ -435,7 +439,8 @@ impl Capture {
             state,
             trail: Trail::default(),
             cursors: Cursors::default(),
-            tabs: Tabs::default(),
+            channels_open: false,
+            corner: None,
             shelf: ShelfState::default(),
             scroll: None,
             reveal: None,
@@ -463,7 +468,7 @@ impl Capture {
             last_trim: None,
             fitted: false,
             wheel: Wheel::Zooms,
-            details,
+            described,
             #[cfg(feature = "figures")]
             drawn: String::new(),
         };
@@ -890,7 +895,7 @@ impl Capture {
         match &self.stage {
             Stage::Recording | Stage::Followed(_) => None,
             // The list says it itself.
-            Stage::Shaped(_) if self.tabs.open == Some(Tab::Channels) => None,
+            Stage::Shaped(_) if self.channels_open => None,
             Stage::Shaped(shaping) => shaping.found(),
             Stage::Saved(saved) => saved.found(),
         }
@@ -1022,7 +1027,7 @@ impl Capture {
         shaping.shape.set_groups(groups);
         shaping.shape.set_steps(self.steps.clone());
         self.stage = Stage::Shaped(Box::new(shaping));
-        self.tabs.show(Tab::Channels);
+        self.channels_open = true;
         if let Some(fields) = fields {
             self.restore_fields(fields);
         }
@@ -1083,7 +1088,7 @@ impl Capture {
         // One worked out from others stands under the first of them, as in the list.
         self.order_first(shaping.order());
         self.stage = Stage::Shaped(Box::new(shaping));
-        self.tabs.show(Tab::Channels);
+        self.channels_open = true;
     }
 
     /// `op` applied to the annotation document, once it is read: false while it isn't, or while a
@@ -1232,15 +1237,15 @@ impl Capture {
     /// Has the panel and the shelf as `shown` was left with them, its decoders opened, and the
     /// errors expected that were there, as it gives this capture its place.
     pub fn carry_view(&mut self, shown: &Capture) {
-        self.tabs = shown.tabs;
+        self.channels_open = shown.channels_open;
         self.shelf.carry(&shown.shelf);
         self.decoding.open(shown.decoding.opened().to_vec());
         self.decoding.expect(shown.decoding.expected().to_vec());
     }
 
-    /// The recording's title, or its file's name where it has none: the details' first row.
+    /// The recording's title, or its file's name where it has none.
     pub fn title(&self) -> &str {
-        (self.details.first()).map_or("", |(_, title)| title.as_str())
+        self.described.called()
     }
 
     /// Does as the reader has it in the settings, which are of every recording: before each frame that
@@ -1415,7 +1420,9 @@ impl Capture {
         if self.nothing_shown() {
             self.cursors.poll();
             let window = (self.state.window).resolve(Some(&(0..self.length)), None);
-            let across = ui.available_rect_before_wrap().x_range();
+            let at = ui.available_rect_before_wrap();
+            let across = at.x_range();
+            self.corner.get_or_insert_with(|| Beside::alone(at));
             return Drawn {
                 plot: None,
                 shown: Shown::new(window, across.min..across.max),
@@ -1423,11 +1430,8 @@ impl Capture {
             };
         }
         let folded = self.folding.shown().is_some();
-        let whole = ui.available_height();
-        let hidden = if folded { 0 } else { self.hidden().len() };
-        self.decoding.record_line(ui, palette, hidden);
         let view = ui.available_height().max(0.0);
-        let around = whole - ui.available_height() + 2.0 * MARGIN;
+        let around = 2.0 * MARGIN;
         let ground = ui.painter().add(egui::Shape::Noop);
         // The graph takes the wheel over its plot for time, unless the reader has it scroll the rows;
         // over the names column it does that (`scroll_rows`), and so does the scrollbar.
@@ -1447,7 +1451,7 @@ impl Capture {
             if !folded {
                 let line = egui::vec2(ui.available_width(), add_row::TALL);
                 let layout = egui::Layout::left_to_right(egui::Align::Center);
-                ui.allocate_ui_with_layout(line, layout, |ui| self.add_row(ui, palette));
+                ui.allocate_ui_with_layout(line, layout, |ui| self.under_rows(ui, palette));
             }
             response
         });
@@ -1555,6 +1559,7 @@ impl Capture {
         self.folding.folded = shown.as_ref().and_then(|s| s.persistence.clone());
         self.last_trim = shown.as_ref().and_then(|s| s.last_trim);
         if let Some(shown) = &shown {
+            self.lies_beside(ui.ctx(), shown);
             scroll_rows(ui, shown);
             self.drew(ui.ctx(), shown);
             #[cfg(feature = "figures")]

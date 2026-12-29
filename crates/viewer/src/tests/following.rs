@@ -184,7 +184,7 @@ fn the_end_moves_in_until_the_reader_moves_the_view() {
     w.write(1_000);
     assert_eq!(w.seen(), 0..3_000 * STEP);
     let size = |w: &mut Window| {
-        let rows = w.capture().details().to_vec();
+        let rows = w.capture().details();
         let of = |label: &str| rows.iter().find(|(l, _)| l == label).unwrap().1.clone();
         (of("Length"), of("Size"))
     };
@@ -249,7 +249,7 @@ fn end_in_a_field_leaves_the_view() {
 }
 
 /// Once its writer finishes it, the recording is one like any other, as the reader has it: the
-/// window, the cursors, the rows and the tab; and its copy goes. A followed stretch stays where it
+/// window, the cursors, the rows and the panel; and its copy goes. A followed stretch stays where it
 /// was as the end came.
 #[test]
 fn the_finished_recording_takes_its_place() {
@@ -259,7 +259,7 @@ fn the_finished_recording_takes_its_place() {
     super::shaping::tick(&mut w.app, &w.ctx, &["V"]);
     let rows = w.capture().rows();
     assert_eq!(rows.len(), 1);
-    open_tab(&mut w.app, Tab::Recording);
+    open_channels(&mut w.app);
     assert_eq!(w.spools(), 1, "its copy");
     w.tap(Key::End);
     w.write(1_000);
@@ -271,7 +271,7 @@ fn the_finished_recording_takes_its_place() {
     assert_eq!(capture.window(), Some(3_600_000..4_000_000));
     assert_eq!(capture.placed(), [Some(100_000), Some(700_000)]);
     assert_eq!(capture.rows(), rows);
-    assert_eq!(capture.tab(), Some(Tab::Recording));
+    assert!(capture.channels_open);
     assert!(matches!(capture.stage, Stage::Recording));
     assert_eq!(capture.failure(), None);
     let nodes = w.frame(vec![]);

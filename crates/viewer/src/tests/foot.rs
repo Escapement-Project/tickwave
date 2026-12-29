@@ -73,9 +73,9 @@ fn the_panels_width_is_kept_with_the_settings() {
     let ctx = desktop_context();
     let energy = crate::testing::fixture("energy.tickwave");
     let mut app = showing(&ctx, &energy);
-    open_tab(&mut app, Tab::Recording);
+    open_channels(&mut app);
     quiet(&mut app, &ctx);
-    let edge = egui::pos2(SIZE.x - side::STRIP - side::WIDTH - side::EDGE / 2.0, 400.0);
+    let edge = egui::pos2(SIZE.x - side::WIDTH - side::EDGE / 2.0, 400.0);
     let was = app.shared.settings.panel_width;
     click(&mut app, &ctx, edge);
     assert_eq!(app.shared.settings.panel_width, was, "a press alone");
@@ -113,7 +113,7 @@ fn the_panels_width_is_kept_with_the_settings() {
         app.shared.settings.panel_width as f32,
         app.shared.settings.shelf_height.map(|h| h as f32),
     );
-    open_tab(&mut next, Tab::Recording);
+    open_channels(&mut next);
     let plot = |app: &mut App| {
         let nodes = quiet(app, &ctx);
         nodes
@@ -165,47 +165,6 @@ fn the_shelfs_height_is_kept_with_the_settings() {
     next.shared.size = side::Size::new(app.shared.settings.panel_width as f32, Some(kept as f32));
     annotations(&mut next, &ctx);
     assert!((edge(&mut next).top() - was.top() - 60.0).abs() <= 1.0);
-}
-
-/// The words by the strip's tabs, and the lines drawn there, in a window `size` points.
-fn strip(app: &mut App, ctx: &Context, size: egui::Vec2) -> (Vec<(String, egui::Rect)>, usize) {
-    sent(app, ctx, size, vec![]);
-    let out = drawn(app, ctx, size, vec![]);
-    let (mut words, mut lines) = (vec![], 0);
-    for shape in &out.shapes {
-        let at = shape.shape.visual_bounding_rect();
-        if at.left() < size.x - side::STRIP + 2.0 || at.top() < 46.0 {
-            continue;
-        }
-        match &shape.shape {
-            egui::Shape::Text(t) => words.push((t.galley.text().into(), at)),
-            egui::Shape::Path(_) => lines += 1,
-            _ => {}
-        }
-    }
-    out.drop_without_applying_deltas();
-    (words, lines)
-}
-
-/// Every tab has its word whole, also where its drawing has no room.
-#[test]
-fn a_tab_keeps_its_word_where_its_drawing_has_no_room() {
-    let (_dir, ctx, mut app) = shown(false);
-    let all = Tab::ALL.map(|t| t.words().to_owned());
-    for (size, drawn) in [
-        (WIDE, true),
-        (LEAST, true),
-        (egui::vec2(480.0, 198.0), false),
-    ] {
-        let (words, lines) = strip(&mut app, &ctx, size);
-        let names: Vec<&String> = words.iter().map(|(w, _)| w).collect();
-        assert_eq!(names, all.iter().collect::<Vec<_>>(), "{size:?}");
-        assert_eq!(lines > 0, drawn, "{size:?}: {lines} lines");
-        for (above, below) in words.iter().zip(&words[1..]) {
-            assert!(above.1.bottom() <= below.1.top(), "{size:?}: {words:?}");
-        }
-        assert!(words.iter().all(|(_, r)| r.right() <= size.x), "{words:?}");
-    }
 }
 
 /// The save state is read out as it changes, and Discard changes… asks before it takes them back.

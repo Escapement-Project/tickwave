@@ -17,7 +17,7 @@ use super::adding::showing;
 use super::converting::settled;
 use super::merging::merging;
 use super::*;
-use crate::keys::{ANYWHERE, APP, HELP, SIDE, TAB, TABS};
+use crate::keys::{ANYWHERE, APP, CHANNELS, HELP, TABS};
 
 /// The app with one place's keys to try, the focus there.
 struct Scene {
@@ -402,7 +402,7 @@ fn scene(place: Place, press: Press) -> Scene {
                 scene.send(event(Press::Command(Key::Plus)));
             }
             match press {
-                Press::Key(Key::Enter | Key::Space) => scene.at(a(Role::Tab, "Channels")),
+                Press::Key(Key::Enter | Key::Space) => scene.at(a(Role::Button, "identify-swd")),
                 crate::keys::FORWARD => {
                     scene.press_key(Key::Backspace);
                     scene
@@ -533,16 +533,9 @@ fn scene(place: Place, press: Press) -> Scene {
             scene.send(Event::Text("nowhere".into()));
             scene
         }
-        SIDE => {
-            let mut scene = swd().at(a(Role::Tab, "Channels"));
-            if !matches!(press, Press::Key(Key::ArrowDown | Key::End)) {
-                scene.press_key(Key::ArrowDown);
-            }
-            scene
-        }
-        TAB => {
+        CHANNELS => {
             let mut scene = swd();
-            scene.click(a(Role::Tab, "Channels"));
+            scene.capture().channels_open = true;
             scene.at(a(Role::CheckBox, "SWCLK"))
         }
         places::TIME => {

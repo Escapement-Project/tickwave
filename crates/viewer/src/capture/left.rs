@@ -156,7 +156,7 @@ impl Capture {
     fn changes(&self) -> Left {
         Left {
             cursors: [None; 2],
-            tab: None,
+            channels: false,
             lists: None,
             expected: None,
             ..self.stands()
@@ -184,12 +184,12 @@ impl Capture {
         (&mut self.state.heights, &mut self.rows.traces)
     }
 
-    /// The decoders' ids, and the tab open.
+    /// The decoders' ids, and whether the channels' panel is open.
     #[cfg(test)]
-    pub fn decoders(&self) -> (Vec<String>, Option<crate::side::Tab>) {
+    pub fn decoders(&self) -> (Vec<String>, bool) {
         let tables = self.decoding.running().to_tables();
         let ids = tables.into_iter().map(|t| t.id).collect();
-        (ids, self.tab())
+        (ids, self.channels_open)
     }
 
     /// Nothing is kept of it until it's opened again.
@@ -254,7 +254,7 @@ impl Capture {
                 saved: self.folding.lays.filed().to_vec(),
                 mine: self.folding.lays.written(),
             }),
-            tab: self.tabs.open,
+            channels: self.channels_open,
             lists: match self.shelf.opened() {
                 Some(List::Decoder(id)) => Some(Lists::Decoder(id.clone())),
                 Some(List::Notes) => Some(Lists::Notes),
@@ -281,9 +281,7 @@ impl Capture {
     pub fn open_as(&mut self, ctx: &egui::Context, left: Left) {
         self.stand(&left);
         self.decode_as(ctx, &left);
-        if let Some(tab) = left.tab {
-            self.tabs.show(tab);
-        }
+        self.channels_open |= left.channels;
         self.shelf.open(left.lists.clone().map(|list| match list {
             Lists::Decoder(id) => List::Decoder(id),
             Lists::Notes => List::Notes,

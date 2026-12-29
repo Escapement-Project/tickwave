@@ -93,7 +93,7 @@ channels = ["DIO0", "I", "range"]
 /// Channels this version can't read are lanes, shown with the rest, and the Channels menu
 /// lists them apart.
 #[test]
-fn unavailable_channels_are_lanes_the_channels_menu_lists() {
+fn unavailable_channels_are_lanes_the_channels_panel_lists() {
     let recording = PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../web/fixtures/unavailable.tickwave"
@@ -108,11 +108,7 @@ fn unavailable_channels_are_lanes_the_channels_menu_lists() {
         names(&capture, &capture.rows.lanes),
         ["V", "D", "E", "P", "Q"]
     );
-    let nodes = capture.whole(vec![]);
-    let (_, menu) = (nodes.iter())
-        .find(|(l, _)| l == "Channels")
-        .expect("the Channels menu");
-    capture.click(menu.center());
+    capture.choose("View", "Channels");
     let nodes = capture.whole(vec![]);
     let top = |label: &str| {
         (nodes.iter())
@@ -169,7 +165,7 @@ channels = ["P", "DIO0", "I", "under_range"]
     );
     let nodes = capture.whole(vec![]);
     at(&nodes, "2 channels hidden");
-    capture.click(at(&nodes, "Channels").center());
+    capture.choose("View", "Channels");
     let nodes = capture.whole(vec![]);
     let from_top = [
         "Analog and derived traces",
@@ -185,41 +181,38 @@ channels = ["P", "DIO0", "I", "under_range"]
     assert!(tops.is_sorted(), "{from_top:?} at {tops:?}");
 }
 
-/// The line over the plot says how many channels are hidden, beside what it says of the decode
-/// record; once they show again it says nothing and keeps its row, so the plot stays where it is.
+/// Beside "+ Row" stands how many channels are hidden; the plot stays where it is as they come and
+/// go, as only the rows' own room changes.
 #[test]
-fn the_line_over_the_plot_counts_the_channels_hidden() {
+fn how_many_channels_are_hidden_stands_beside_a_new_row() {
     let mut capture = Scene::energy(egui::vec2(1000.0, 700.0));
     let said = |nodes: &[(String, egui::Rect)]| {
-        let mut said = nodes
-            .iter()
-            .map(|(l, _)| l)
-            .filter(|l| l.ends_with(" hidden"));
+        let mut said = nodes.iter().filter(|(l, _)| l.ends_with(" hidden"));
         said.next().cloned()
     };
-    // The plot's own top: the rows in it slide for a while after others come or go.
     let plot = |nodes: &[(String, egui::Rect)]| {
         let mut plots = nodes.iter().filter(|(l, _)| l.starts_with("Plot."));
         plots.next().expect("the plot").1.top()
     };
     let nodes = capture.whole(vec![]);
     assert_eq!(said(&nodes), None);
-    let (traces, lanes) = (capture.rows.traces.clone(), capture.rows.lanes.clone());
     capture.rows.lanes.remove(0);
     let one = capture.whole(vec![]);
-    assert_eq!(said(&one).as_deref(), Some("1 channel hidden"));
+    let (words, place) = said(&one).expect("how many");
+    assert_eq!(words, "1 channel hidden");
+    let row = *at(&one, "+ Row");
+    assert!(place.left() > row.right() && place.y_range().contains(row.center().y));
     let i = (capture.channels.iter())
         .position(|c| c.name == "I")
         .unwrap();
+    let hidden = capture.rows.traces.len();
     capture.rows.traces.retain(|t| t.channel == i);
     let more = capture.whole(vec![]);
-    let hidden = traces.len();
-    assert_eq!(said(&more), Some(format!("{hidden} channels hidden")));
-    (capture.rows.traces, capture.rows.lanes) = (traces, lanes);
-    let shown = capture.whole(vec![]);
-    assert_eq!(said(&shown), None);
-    assert!(plot(&more) > plot(&nodes), "the line has a row");
-    assert_eq!(plot(&shown), plot(&more), "the line keeps its row");
+    assert_eq!(
+        said(&more).map(|s| s.0),
+        Some(format!("{hidden} channels hidden"))
+    );
+    assert_eq!(plot(&more), plot(&nodes));
 }
 
 /// Home, with nothing in the graph focused, shows the whole capture and each trace's whole
@@ -413,63 +406,39 @@ channels = ["I", "range", "under_range", "DIO0"]
     }
 }
 
-/// File → Recording details shows the Open page's rows for the recording under the plot
-/// (testdata/view/facts.json holds them to site/facts.ts), and pressed again, hides them.
+/// The recording's name drops down what it is and pressed again puts it away, the first facts in
+/// sight and the rest, the Open page's rows (testdata/view/facts.json holds both to site/facts.ts),
+/// once asked for.
 #[test]
-fn the_recording_tab_shows_the_open_pages_rows_and_hides_them_again() {
-    let mut capture = Scene::open(
+fn the_name_drops_down_what_the_recording_is() {
+    let mut scene = Scene::open(
         fixture("identify-swd.tickwave"),
         None,
-        egui::vec2(1000.0, 600.0),
+        egui::vec2(1000.0, 800.0),
     );
-    let rows = |nodes: &[(String, egui::Rect)]| {
-        [
-            "identify-swd.tickwave",
-            "Length",
-            "523.583100\u{a0}ms",
-            "Size",
-            "4.6\u{a0}KiB",
-        ]
-        .iter()
-        .filter(|said| nodes.iter().any(|(l, _)| l == *said))
-        .count()
+    scene.quiet();
+    let shows = |scene: &mut Scene, said: &[&str]| {
+        let nodes = scene.whole(vec![]);
+        let has = |said: &&&str| nodes.iter().any(|(l, _)| l == **said);
+        said.iter().filter(has).count()
     };
-    assert_eq!(rows(&capture.whole(vec![])), 0, "closed at first");
-    capture.choose("View", "Recording");
-    let nodes = capture.whole(vec![]);
-    assert_eq!(rows(&nodes), 5, "{nodes:?}");
-    // Beside the plot, which keeps the rest of the window.
-    let plot = (nodes.iter())
-        .find(|(l, _)| l.starts_with("Plot."))
-        .unwrap()
-        .1;
-    assert!(at(&nodes, "Length").left() > plot.right(), "{nodes:?}");
-    capture.choose("View", "Recording");
-    assert_eq!(rows(&capture.whole(vec![])), 0, "closed again");
-}
-
-/// The details' figures are set in the figures font, their words in the body's.
-#[test]
-fn the_details_figures_are_in_figures() {
-    let ctx = egui::Context::default();
-    let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
-    let figures = |label| {
-        let mut font = None;
-        ctx.run_ui(egui::RawInput::default(), |ui| {
-            let job =
-                egui::WidgetText::from(super::super::panel::detail(label, "1\u{a0}ns", &palette))
-                    .into_layout_job(ui.style(), egui::FontSelection::Default, egui::Align::LEFT);
-            font = Some(job.sections[0].format.font_id.clone());
-        })
-        .drop_without_applying_deltas();
-        font == Some(palette.figures.clone())
+    let brief = ["Length", "523.583100\u{a0}ms", "Notes", "Resolution"];
+    let rest = ["Size", "4.6\u{a0}KiB", "Read by programs"];
+    assert_eq!(shows(&mut scene, &brief), 0, "shut at first");
+    let plot = |scene: &mut Scene| {
+        let nodes = scene.whole(vec![]);
+        nodes.into_iter().find(|(l, _)| l.starts_with("Plot."))
     };
-    for label in ["Length", "One tick", "Size", "Content id"] {
-        assert!(figures(label), "{label}");
-    }
-    for label in ["Recording", "Channels", "From", "Converted by"] {
-        assert!(!figures(label), "{label}");
-    }
+    let was = plot(&mut scene);
+    scene.press("identify-swd");
+    assert_eq!(shows(&mut scene, &brief), brief.len());
+    assert_eq!(shows(&mut scene, &rest), 0, "not asked for");
+    assert_eq!(plot(&mut scene), was, "it lies over the plot");
+    scene.press("All details");
+    scene.whole(vec![]);
+    assert_eq!(shows(&mut scene, &rest), rest.len());
+    scene.press("identify-swd");
+    assert_eq!(shows(&mut scene, &brief), 0, "away again");
 }
 
 /// The setting that keeps analog rows fitted fits every trace to the values in view, and keeps it so: Fit the

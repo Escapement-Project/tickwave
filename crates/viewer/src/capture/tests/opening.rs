@@ -250,7 +250,7 @@ fn a_zipped_recording_decodes_and_edits_through_its_bytes() {
     let capture = Capture::open_source(&ctx, source, hand).unwrap();
     let mut scene = Scene {
         capture,
-        menus: Menus::default(),
+        over: Over::default(),
         panel: Size::default(),
         ctx: ctx.clone(),
         size: egui::vec2(1000.0, 600.0),
@@ -305,10 +305,9 @@ fn by_address(
     let ctx = context();
     let source = crate::source::Source::Url(Arc::new(http));
     let capture = Capture::open_source(&ctx, source, None).map_err(|f| f.words())?;
-    let menus = Menus::default();
     let scene = Scene {
         capture,
-        menus,
+        over: Over::default(),
         panel: Size::default(),
         ctx,
         size,

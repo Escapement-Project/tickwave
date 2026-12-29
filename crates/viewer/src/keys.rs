@@ -10,10 +10,7 @@ pub const ANYWHERE: Place = Place("Anywhere");
 pub const HELP: Place = Place("The Keys, About and Settings windows");
 /// The row of the recordings open.
 pub const TABS: Place = Place("The tabs over the recording");
-/// The strip that opens the panel.
-pub const SIDE: Place = Place("The tabs at the right");
-/// The panel they open.
-pub const TAB: Place = Place("A tab's panel");
+pub const CHANNELS: Place = Place("The channels' panel");
 
 pub const OPEN: Press = Press::Command(Key::O);
 /// The desktop's open-location key.
@@ -178,17 +175,7 @@ pub static APP: Table = Table(&[
         does: "close it",
     },
     Keys {
-        place: SIDE,
-        presses: &[Press::Key(Key::ArrowUp), Press::Key(Key::ArrowDown)],
-        does: "go to the tab above, below",
-    },
-    Keys {
-        place: SIDE,
-        presses: &[Press::Key(Key::Home), Press::Key(Key::End)],
-        does: "go to the first tab, the last",
-    },
-    Keys {
-        place: TAB,
+        place: CHANNELS,
         presses: &[Press::Key(Key::Escape)],
         does: "go back to the plot",
     },

@@ -466,6 +466,12 @@ being written, its right end says so and follows it.
 Beside the strip, two arrows go back to what was on screen before and forward again, as Backspace and
 Shift+Backspace do.
 
+The recording's name stands at that strip's left end in the native viewer. Press it for what the recording
+is: how long, its channels and notes, what made it and from what, with all its details under that. It says
+there too where the decode record leaves decoders to start from the beginning, which had a line over the plot. The
+strip of tabs at the window's right edge is gone, so the plot is wider. The channels' panel opens from the
+View menu, and how many channels are hidden stands beside + Row.
+
 The flags of cursors A and B have their times on them there. Press one and type another time, such as
 "5.2 ms". A cursor that's out of sight leaves its flag at that end, and a press on it brings the cursor
 into view.

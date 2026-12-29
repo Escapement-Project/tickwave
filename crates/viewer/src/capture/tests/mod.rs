@@ -34,9 +34,11 @@ use escapement_tickwave_import::sidecar;
 
 use super::*;
 use crate::command::Command;
+use crate::corner::Corner;
 use crate::look::FOOT;
 use crate::menus::{Menus, On};
 use crate::side::Size;
+use crate::tabs::TabId;
 use crate::testing::{self, HANGS, Node, click, fixture, generated, labelled, nodes_of};
 
 /// What a figure reads before it is read.
@@ -66,10 +68,18 @@ fn opened_with(path: &Path) -> Vec<Option<String>> {
 /// reads as the capture.
 struct Scene {
     capture: Capture,
-    menus: Menus,
+    over: Over,
     panel: Size,
     ctx: egui::Context,
     size: egui::Vec2,
+}
+
+/// What the window has over the capture.
+#[derive(Default)]
+struct Over {
+    menus: Menus,
+    corner: Corner,
+    tab: TabId,
 }
 
 impl std::ops::Deref for Scene {
@@ -87,10 +97,10 @@ impl std::ops::DerefMut for Scene {
 }
 
 /// The window as the app draws it, but for what the app itself is under way with: the toolbar, the
-/// sidecar's problems, the capture with its panel, and the rows at the foot. Of what is pressed,
+/// sidecar's problems, the corner, the capture with its panel, and the rows at the foot. Of what is pressed,
 /// only what saves the notes is done.
 fn window(
-    menus: &mut Menus,
+    over: &mut Over,
     capture: &mut Capture,
     panel: &mut Size,
     ui: &mut egui::Ui,
@@ -106,10 +116,12 @@ fn window(
             opening: false,
             at: 0,
         };
-        menus.show(ui, on, &mut pressed);
+        over.menus.show(ui, on, &mut pressed);
     });
     capture.sidecar_problems(ui);
-    let body = capture.body(ui, palette, panel, FOOT, ("", false));
+    let read = "Not since the viewer opened";
+    over.corner.show(ui, palette, (over.tab, capture), read);
+    let body = capture.body(ui, palette, panel, FOOT, false);
     capture.home(ui.ctx());
     capture.back(ui.ctx());
     let layout = egui::Layout::left_to_right(egui::Align::Center);
@@ -159,7 +171,7 @@ impl Scene {
         let ctx = ctx.clone();
         Self {
             capture,
-            menus: Menus::default(),
+            over: Over::default(),
             panel: Size::default(),
             ctx,
             size,
@@ -235,14 +247,14 @@ impl Scene {
             events,
             ..Default::default()
         };
-        let (capture, menus, ctx) = (&mut self.capture, &mut self.menus, &self.ctx);
+        let (capture, over, ctx) = (&mut self.capture, &mut self.over, &self.ctx);
         let panel = &mut self.panel;
         capture.picture.before(&mut input);
         crate::testing::as_frame(|| {
             capture.keep_following(ctx, false);
             capture.poll_navigation();
             ctx.run_ui(input, |ui| {
-                window(menus, capture, panel, ui, palette);
+                window(over, capture, panel, ui, palette);
             })
         })
     }
@@ -284,11 +296,11 @@ impl Scene {
             events,
             ..Default::default()
         };
-        let (capture, menus) = (&mut self.capture, &mut self.menus);
+        let (capture, over) = (&mut self.capture, &mut self.over);
         let panel = &mut self.panel;
         capture.poll_navigation();
         let out = self.ctx.run_ui(input, |ui| {
-            window(menus, capture, panel, ui, &palette);
+            window(over, capture, panel, ui, &palette);
             escapement_tickwave_desktop::focus_ring(ui.ctx());
         });
         let mut nodes = labelled(&out);

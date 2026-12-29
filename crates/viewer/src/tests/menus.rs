@@ -162,7 +162,6 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Zoom out ↓",
         "Reset the view to how it was saved",
         "Channels",
-        "Recording",
         "Settings… Ctrl+,",
     ];
     let help = ["Keys F1", "The documentation", "About tickwave"];
@@ -171,7 +170,7 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
     noted(&mut recording, &ctx);
     // How many of File's and of View's are off. Open recent is, but for the capture, which was dropped.
     let of = [
-        (app(None), [11, 6], "nothing"),
+        (app(None), [11, 5], "nothing"),
         (recording, [4, 1], "a recording"),
         (shaped, [5, 1], "a capture"),
         (merge, [7, 1], "a merge"),

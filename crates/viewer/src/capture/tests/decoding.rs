@@ -6,7 +6,6 @@ use escapement_tickwave_decode::recipe::{Entry, Recipe};
 use escapement_tickwave_egui::{Look, Progress};
 
 use super::*;
-use crate::capture::decoding::record_job;
 use crate::testing::Recorder;
 
 /// An alias of a decoded item added in the editor resolves: the decode binds again in place,
@@ -465,9 +464,8 @@ fn add_decoder_with_no_decode_opens_the_dialog_in_one_press() {
     assert!(nodes.iter().all(|(l, _)| l != "Clock"), "{nodes:?}");
 }
 
-/// identify-swd with its decoders and no decode record: the line above the plot says so in
-/// plain words, the record's own as its hover text, and keeps its row once the decode lets go
-/// of the file, so the graph doesn't move; with no decoder there is no row.
+/// identify-swd with its decoders and no decode record: the sheet of its name says so in plain
+/// words, the record's own as its hover text, until the decode lets go of the file.
 #[test]
 fn the_record_line_says_why_the_decode_runs_from_the_start() {
     let dir = tempfile::tempdir().unwrap();
@@ -478,13 +476,6 @@ fn the_record_line_says_why_the_decode_runs_from_the_start() {
         s.interaction.tooltip_delay = 0.0;
         s.interaction.show_tooltips_only_when_still = false;
     });
-    let size = egui::vec2(1400.0, 900.0);
-    let mut bare = Scene::new(&ctx, recording.clone(), None, size);
-    let top = |nodes: &[(String, egui::Rect)]| {
-        let plot = nodes.iter().find(|(l, _)| l.starts_with("Plot."));
-        plot.expect("the plot").1.top()
-    };
-    let unrecorded = top(&bare.whole(vec![]));
     fs::write(
         sidecar::beside(&recording),
         format!(
@@ -496,71 +487,30 @@ id = "wire"
 decoder = "swd"
 version = 1
 inputs = {{ SWCLK = "SWCLK", SWDIO = "SWDIO" }}
-
-[[decode]]
-id = "adi"
-decoder = "adiv5"
-version = 1
-inputs = {{ transfers = {{ analysis = "wire" }} }}
-
-[[decode]]
-id = "mem"
-decoder = "mem-ap"
-version = 1
-inputs = {{ accesses = {{ analysis = "adi" }} }}
 "#
         ),
     )
     .unwrap();
-    let mut capture = Scene::new(&ctx, recording, None, size);
+    let mut capture = Scene::new(&ctx, recording, None, egui::vec2(1400.0, 900.0));
+    capture.quiet();
     let said = "Decoded from the start, as the recording has no decode record";
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let nodes = loop {
-        let nodes = capture.whole(vec![]);
-        if nodes.iter().any(|(l, _)| l == said) {
-            break nodes;
-        }
-        assert!(Instant::now() < deadline, "no record line in {nodes:?}");
-        std::thread::sleep(Duration::from_millis(10));
+    let says = |scene: &mut Scene| {
+        let nodes = scene.whole(vec![]);
+        nodes.into_iter().find(|(l, _)| l == said).map(|n| n.1)
     };
-    let recorded = top(&nodes);
-    assert!(recorded > unrecorded, "{recorded} under {unrecorded}");
-    let line = *at(&nodes, said);
+    assert_eq!(says(&mut capture), None, "not over the plot");
+    capture.press("capture");
+    capture.whole(vec![]);
+    let line = says(&mut capture).expect("in the sheet");
     capture.whole(vec![egui::Event::PointerMoved(line.center())]);
+    // Past the moment after a press in which nothing says more.
+    for _ in 0..10 {
+        capture.whole(vec![]);
+    }
     let hovered = capture.whole(vec![]);
     at(&hovered, "decode record: none; decoded");
     capture.decoding.decode.as_ref().unwrap().0.release();
-    let released = capture.whole(vec![]);
-    assert!(!released.iter().any(|(l, _)| l == said));
-    assert_eq!(top(&released), recorded);
-    // A decode with no analyses has no line, and the last decode's row goes with it.
-    capture.decode_with(&ctx, Recipe::default());
-    assert_eq!(top(&capture.whole(vec![])), unrecorded);
-}
-
-/// The record line's share decoded is set in the figures font, and the rest in words.
-#[test]
-fn the_record_lines_share_is_in_figures() {
-    let ctx = egui::Context::default();
-    let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
-    let said = "Decoding from the start, 37 %, as the recording has no decode record";
-    let mut sections = vec![];
-    ctx.run_ui(egui::RawInput::default(), |ui| {
-        let job = record_job(said, ui, &palette);
-        sections = (job.sections.iter())
-            .map(|s| (s.byte_range.start.0..s.byte_range.end.0, &s.format.font_id))
-            .map(|(range, font)| (said[range].to_owned(), *font == palette.figures))
-            .collect();
-    })
-    .drop_without_applying_deltas();
-    assert_eq!(
-        sections,
-        [
-            ("Decoding from the start, ".to_owned(), false),
-            ("37 %".into(), true),
-            (", as the recording has no decode record".into(), false),
-        ]
-    );
+    assert_eq!(says(&mut capture), None);
 }
 
 /// A sidecar's table whose decoder a module gives is left out, and the toolbar says why, until the

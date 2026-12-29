@@ -87,7 +87,7 @@ fn the_capture_alone_is_on_the_sheet() {
     assert_eq!(day.under(flag), DAY.page, "beside A's flag");
 }
 
-/// The panel and the shelf are raised, and the strip and the rows at the foot are on the page with
+/// The panel and the shelf are raised, and the rows at the foot are on the page with
 /// what is round the sheet, which stands off all of them as far.
 #[test]
 fn the_sheet_stands_off_the_panel_and_the_foot() {
@@ -101,17 +101,17 @@ fn the_sheet_stands_off_the_panel_and_the_foot() {
             matches!(d.progress(), escapement_tickwave_egui::Progress::Running(_))
         })
     });
-    scene.tabs.show(Tab::Recording);
+    scene.channels_open = true;
     scene.shelf.open(Some(List::Notes));
     scene.quiet();
     let day = day(&mut scene, vec![]);
-    let head = "decoding.bundle.tickwave";
+    let head = "Channels";
     for (on, ground) in [
         (head, DAY.raised),
         ("this window", DAY.raised),
+        ("Digital lanes", DAY.page),
         ("SWD", DAY.page),
         ("find", DAY.page),
-        ("Channels", DAY.page),
     ] {
         assert_eq!(day.under(day.beside(on)), ground, "{on}");
     }
@@ -140,7 +140,7 @@ fn the_panels_edge_shows_its_grip() {
         ("under", egui::vec2(640.0, 900.0)),
     ] {
         let mut scene = Scene::open(fixture("energy.tickwave"), None, size);
-        scene.tabs.show(Tab::Recording);
+        scene.channels_open = true;
         scene.quiet();
         let beside = panel == "beside";
         // The rows' and the overview's are others, at the names and at the overview's ends.

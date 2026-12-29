@@ -19,7 +19,6 @@ use crate::opening::{Opening, STILL_LOADING, takes_place};
 use crate::pick_list::Set;
 use crate::recent::{EMPTY_WIDTH, HINT};
 use crate::repairing::Repairing;
-use crate::side::Tab;
 use crate::source::{At, Item};
 use crate::tabs::Do;
 use crate::testing::{NOBODY, generated, labelled};
@@ -89,6 +88,7 @@ fn app(capture: Option<Capture>) -> App {
         ),
         face: KeptFace::load(None),
         menus: Menus::default(),
+        corner: Corner::default(),
         help: Help::default(),
         asking: Asking::default(),
         handed: Handed::default(),
@@ -156,12 +156,8 @@ fn press(app: &mut App, ctx: &Context, label: &str) {
     click(app, ctx, at);
 }
 
-/// Opens `tab`, where it isn't open.
-fn open_tab(app: &mut App, tab: Tab) {
-    let capture = app.tab.capture.as_mut().unwrap();
-    if capture.tab() != Some(tab) {
-        capture.press_tab(tab);
-    }
+fn open_channels(app: &mut App) {
+    app.tab.capture.as_mut().unwrap().channels_open = true;
 }
 
 /// Opens `list` in the shelf.
@@ -1979,41 +1975,6 @@ fn a_failed_open_says_why_on_the_toolbar_and_in_the_empty_window() {
     );
 }
 
-/// Another recording opens with its own tab, and not the one the reader had open here.
-#[test]
-fn a_tab_stays_with_its_recording() {
-    let fixtures = crate::testing::fixtures();
-    let ctx = Context::default();
-    dressed(&ctx);
-    ctx.enable_accesskit();
-    let shown = Capture::open(&ctx, fixtures.join("identify-swd.tickwave"), None).unwrap();
-    let mut app = app(Some(shown));
-    from_menu(&mut app, &ctx, "View", "Recording");
-    let said = |app: &mut App, words: &str| quiet(app, &ctx).iter().any(|(l, _)| l == words);
-    assert!(said(&mut app, "identify-swd.tickwave"), "the panel is on");
-    app.tab.open(
-        &mut app.shared,
-        &ctx,
-        fixtures.join("energy.tickwave"),
-        None,
-        OpenAt::default(),
-    );
-    let t = std::time::Instant::now();
-    while app.tab.opening.is_some() {
-        assert!(
-            t.elapsed() < std::time::Duration::from_secs(20),
-            "energy opens"
-        );
-        ctx.run_ui(egui::RawInput::default(), |ui| {
-            eframe::App::logic(&mut app, ui.ctx(), &mut eframe::Frame::_new_kittest())
-        })
-        .drop_without_applying_deltas();
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-    assert!(!said(&mut app, "Length"), "none open");
-    assert!(said(&mut app, "Height of V"), "energy's");
-}
-
 /// The window takes the recording's title once it opens, its file's name where it states
 /// none.
 #[test]
@@ -2103,6 +2064,7 @@ mod asked;
 mod browser;
 mod carrying;
 mod converting;
+mod corner;
 mod deriving;
 mod exporting;
 mod following;

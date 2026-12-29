@@ -15,7 +15,6 @@ use self::notes::{Kept, StandIn};
 use super::{Capture, Opened, Stage};
 use crate::annotation_edit::Editing;
 use crate::explain::Failure;
-use crate::facts;
 use crate::following::{Following, Stands, Started};
 use crate::keys;
 use crate::source::{Hand, Source};
@@ -208,11 +207,7 @@ impl Capture {
         if let Some(snapshot) = news.snapshot {
             self.viewer.update(snapshot);
             self.length = news.length;
-            facts::grown(
-                &mut self.details,
-                (self.timebase, self.cursor_step),
-                (news.length, news.read),
-            );
+            (self.described.length, self.described.bytes) = (news.length, Some(news.read));
             followed.fresh = true;
             // Now too: a viewer that is never done between two snapshots leaves them no other time.
             self.annotating.grew();
@@ -298,7 +293,7 @@ impl Capture {
         (self.source, self.read_at, self.stage) = (opened.source, opened.read_at, opened.stage);
         opened.viewer.take_place_of(&self.viewer);
         (self.viewer, self.room, self.busy_since) = (opened.viewer, None, None);
-        (self.stored, self.details) = (opened.stored, opened.details);
+        (self.stored, self.described) = (opened.stored, opened.described);
         self.folding.finish(opened.folding);
         let was = std::mem::replace(&mut self.annotating, opened.annotating);
         (self.annotating.writing, self.annotating.wants) = (was.writing, was.wants);
@@ -357,8 +352,8 @@ impl Capture {
 
 #[cfg(test)]
 impl Capture {
-    pub fn details(&self) -> &[(String, String)] {
-        &self.details
+    pub fn details(&self) -> Vec<(String, String)> {
+        crate::facts::rows(&self.described)
     }
 
     /// How many annotations the list has.

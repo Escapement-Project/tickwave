@@ -313,7 +313,7 @@ fn asks(app: &mut App, ctx: &Context) -> bool {
 }
 
 /// A decoder added and not saved is kept without asking, as the window closes and as another opens,
-/// with the tab that was open. The recording opens with it, not saved still, and Save puts it in
+/// with the channels' panel where it was open. The recording opens with it, not saved still, and Save puts it in
 /// the recording, which then opens so by itself.
 #[test]
 fn a_decoder_added_is_kept_without_asking() {
@@ -323,15 +323,12 @@ fn a_decoder_added_is_kept_without_asking() {
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
     add_decoder(&mut app, &ctx, "SWD, SWCLK SWDIO");
     press(&mut app, &ctx, "SWD's rows");
-    press(&mut app, &ctx, "Recording");
+    open_channels(&mut app);
     assert!(!asks(&mut app, &ctx));
     drop(app);
 
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
-    assert_eq!(
-        capture(&mut app).decoders(),
-        (names(&["swd"]), Some(Tab::Recording))
-    );
+    assert_eq!(capture(&mut app).decoders(), (names(&["swd"]), true));
     let (_, state, ..) = capture(&mut app).decoding().unwrap();
     assert_eq!(state.opened(), names(&["swd"]));
     unsaved(&mut app, &ctx);
@@ -706,7 +703,7 @@ fn as_it_was_saved_goes_back_and_again() {
 
     add_decoder(&mut app, &ctx, "Clock");
     tick(&mut app, &ctx, &["SWCLK"]);
-    press(&mut app, &ctx, "Recording");
+    open_channels(&mut app);
     let shown = capture(&mut app);
     shown.set_window(2_000..5_000);
     let row = shown.rows()[0];
@@ -720,7 +717,7 @@ fn as_it_was_saved_goes_back_and_again() {
     let shown = capture(&mut app);
     assert!(shown.rows_mut().0.is_empty());
     // The panel is as the reader has it.
-    assert_eq!(shown.decoders(), (names(&[]), Some(Tab::Recording)));
+    assert_eq!(shown.decoders(), (names(&[]), true));
     until(&mut app, &ctx, "the text as saved", |app| {
         !app.tab.capture.as_ref().unwrap().editing_changed()
     });
@@ -732,7 +729,7 @@ fn as_it_was_saved_goes_back_and_again() {
     assert_eq!(view(&mut app), mine);
     let shown = capture(&mut app);
     assert_eq!(shown.rows_mut().0.get(&row), Some(&80.0));
-    assert_eq!(shown.decoders(), (names(&["clock"]), Some(Tab::Recording)));
+    assert_eq!(shown.decoders(), (names(&["clock"]), true));
     unsaved(&mut app, &ctx);
     add_a_note(&mut app, &ctx);
     until(&mut app, &ctx, "the note", |app| {
