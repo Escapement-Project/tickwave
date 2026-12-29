@@ -156,6 +156,44 @@ test.describe("the viewer", () => {
     expect(await shown()).toBe(stretch);
   });
 
+  test("Send's link names A and B as they stand, and an address with them opens with them placed, A alone too and by times", async ({ page }) => {
+    const opened = async (query: string) => {
+      await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave${query}`);
+      await viewReady(page);
+      await page.locator("tickwave-view").evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+    };
+    const view = page.locator("tickwave-view");
+    type Marked = { cursors: { a: number | null; b: number | null } | null };
+    const placed = () => view.evaluate((v) => (v as unknown as Marked).cursors);
+    const place = (to: Marked["cursors"]) => view.evaluate((v, to) => void ((v as unknown as Marked).cursors = to), to);
+    const named = async () => new URL(await linkOf(page)).searchParams.get("cursors");
+    await opened("");
+    expect(await named()).toBeNull();
+    // B before A, which stays so.
+    await place({ a: 377_130_000, b: 377_105_000 });
+    expect(await named()).toBe("377130000 377105000");
+    await page.goto(await linkOf(page));
+    await viewReady(page);
+    await expect.poll(placed).toEqual({ a: 377_130_000, b: 377_105_000 });
+    // The page's own address keeps those it came with, and the link has what there is now, open too.
+    await sending(page);
+    await place({ a: 377_120_000, b: null });
+    const link = page.locator("#share");
+    await expect(link).toHaveAttribute("href", /&cursors=377120000$/);
+    expect(new URL(page.url()).searchParams.get("cursors")).toBe("377130000 377105000");
+    await place(null);
+    await expect(link).not.toHaveAttribute("href", /cursors/);
+
+    await opened("&cursors=377.1ms+377130000");
+    await expect.poll(placed).toEqual({ a: 377_100_000, b: 377_130_000 });
+    await opened("&cursors=377.1ms");
+    await expect.poll(placed).toEqual({ a: 377_100_000, b: null });
+    await expect(page.locator("#problem")).toBeHidden();
+    await opened("&cursors=here");
+    await expect(page.locator("#problem")).toContainText('cursors="here" isn\'t read');
+    expect(await placed()).toEqual({ a: null, b: null });
+  });
+
   test("the plain wheel zooms the plot and an analog scale with no click first, and over the other channels' names it scrolls the rows", async ({ page }) => {
     await page.setViewportSize({ width: 800, height: 360 });
     await page.goto(`${SITE}open.html?src=fixtures/session50-cut.tickwave`);

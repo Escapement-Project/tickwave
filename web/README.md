@@ -605,7 +605,7 @@ A recording on a third site needs that one in `connect-src` too.
 The whole recording. Closed, it has a title, a line of facts and an Open button. Open, your readers
 can look around in it, read it at the pointer, time it from A to B, and press an item or a note for
 what it was. For the rest, such as the lists, the find and writing notes, Open in tickwave opens the
-same stretch, with the same item selected, on [the Open
+same stretch, with the same cursors and the same item selected, on [the Open
 page](https://escapement-project.github.io/tickwave/open.html). [The
 viewer](../site/docs/viewer.md#in-an-article) says which is where.
 
@@ -1030,7 +1030,7 @@ in these tables:
 | `tickAt(clientX)` | the tick under a point in the window, or null before the view has drawn |
 | `open` | whether the view is open; setting it opens or closes it |
 | `window` | where the view is going, `{start, end}` in ticks: the span shown, or while a zoom step eases, the span it eases to. Setting it, to such a span or to what the attribute takes, sets the attribute |
-| `cursors` | cursors A and B, `{a, b}` in ticks; null where one is not placed |
+| `cursors` | cursors A and B, `{a, b}` in ticks; null where one is not placed. Setting it places them, inside the capture, and null takes both away. Like cursors a reader places one after the other, it fires no `tickwave-select`. Set before the recording is in, it waits for it |
 | `selection` | from cursor A to cursor B, `{start, end}` in ticks with the earlier first; null unless both are placed, apart. Setting it to whole ticks puts A at its start and B at its end, inside the capture, and `tickwave-select` fires. Null, or a stretch of no length, takes both away. Set before the recording is in, it waits for it |
 | `shaping` | the attribute, as a boolean |
 | `values` | the attribute, or null; setting null removes it |
@@ -1199,9 +1199,9 @@ A view in a page is for reading. The rest of this part describes the view the Op
 all its tools, and a view with `shaping` is the same. One in a page has these of them:
 
 - **Beside its name**, Open in tickwave while it's open. The link takes the recording and its
-  sidecar to the Open page, with the span on screen, the item or the note selected and the
-  persistence view shown, as they are when it's pressed or takes the focus. It isn't there for a
-  file of the reader's own, nor for an address the Open page can't read.
+  sidecar to the Open page, with the span on screen, the cursors, the item or the note
+  selected and the persistence view shown, as they are when it's pressed or takes the focus. It isn't
+  there for a file of the reader's own, nor for an address the Open page can't read.
 - **At the time axis's left**, back, forward and the whole recording, and how many errors its
   decoders found, which goes to the first of them. In a view under 640 px wide they're a line over
   the axis, which comes with the first of them that has anywhere to go. If that's as the window

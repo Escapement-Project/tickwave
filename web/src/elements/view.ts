@@ -7,7 +7,7 @@ import { agentsIn, around, citesItem, indexAnnotations, noteText, ofKind, withou
 import { parseChannels, parseWindow, unreadWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { onPaper, reducedMotion } from "../face.ts";
 import { viewCame } from "../host.ts";
-import { stretch, type Linked } from "../link.ts";
+import { cursorsText, stretch, type Linked } from "../link.ts";
 import { fileNameOf } from "../names.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
 import { formatInterval, formatMarksSaid, measureReading, plainMs, type Reading } from "../readouts.ts";
@@ -247,6 +247,11 @@ function sameItem(a: Picked | null, b: Picked | null): boolean {
 
 export type { ChannelGroup, ChannelShape, GroupClock } from "./shaping.ts";
 
+/** A and B as a page sets them: `made` where they are the ends of a stretch, which it is told of. */
+interface PageMarks extends Marks {
+  readonly made: boolean;
+}
+
 /** What a page sets by property that is one recording's: `#pageSet`. */
 interface PageSet {
   shape?: Record<string, ChannelShape>;
@@ -254,7 +259,7 @@ interface PageSet {
   clocks?: Record<string, GroupClock | null>;
   recipe?: string;
   item?: string;
-  selection?: Marks;
+  marks?: PageMarks;
   /** Why the recording shown can't take one of them. */
   refused?: unknown;
 }
@@ -308,7 +313,7 @@ export class TickwaveView extends TickwaveElement {
    * another recording beside it, before or after, means it for that one. */
   #pageSet: PageSet = {};
   /** A and B as the page set them before the recording was in. */
-  #pendingMarks: Marks | null = null;
+  #pendingMarks: PageMarks | null = null;
   /** Whether the view is on screen: a collapsed one fetches its head then. */
   #inView = false;
   #size = { width: 0, height: 0, shelf: 0 };
@@ -929,6 +934,21 @@ export class TickwaveView extends TickwaveElement {
     return { ...this.#plot.cursors };
   }
 
+  /** Places them, held to the capture, as a reader's clicks do; null takes both away. Set before
+   * the recording is in, it applies once it is. */
+  set cursors(v: { readonly a: number | null; readonly b: number | null } | null) {
+    const whole = (t: number | null) => (t === null ? null : Math.round(t));
+    const marks = { a: whole(v?.a ?? null), b: whole(v?.b ?? null), made: false };
+    if (![marks.a, marks.b].every((t) => t === null || Number.isSafeInteger(t))) throw new TypeError("cursors takes {a, b} in ticks, each null where it isn't placed, or null");
+    this.#place(marks);
+  }
+
+  #place(marks: PageMarks): void {
+    this.#pageSet.marks = marks;
+    if (this.#current) this.#setStretch(marks);
+    this.queueUpdate();
+  }
+
   /** The span from A to B in ticks, whichever comes first; null unless both are placed, apart. */
   get selection(): { start: number; end: number } | null {
     const { a, b } = this.#plot.cursors;
@@ -941,10 +961,7 @@ export class TickwaveView extends TickwaveElement {
   set selection(v: { readonly start: number; readonly end: number } | null) {
     const ends = v ? [Math.round(v.start), Math.round(v.end)].sort((x, y) => x - y) : [];
     if (!ends.every(Number.isSafeInteger)) throw new TypeError("selection takes {start, end} in ticks, or null");
-    const marks = ends[0] === ends[1] ? { a: null, b: null } : { a: ends[0], b: ends[1] };
-    this.#pageSet.selection = marks;
-    if (this.#current) this.#setStretch(marks);
-    this.queueUpdate();
+    this.#place({ ...(ends[0] === ends[1] ? { a: null, b: null } : { a: ends[0], b: ends[1] }), made: true });
   }
 
   /**
@@ -1219,13 +1236,13 @@ export class TickwaveView extends TickwaveElement {
     if (src !== this.#askedSrc) {
       if (this.#askedSrc !== null) {
         if (this.#pendingFor !== src) this.#pendingWindow = null;
-        this.#pendingMarks = given.selection ?? null;
+        this.#pendingMarks = given.marks ?? null;
         this.#editor.otherRecording(given.shape ?? null, given.aligns ?? null, given.clocks ?? null);
         this.#decoding.otherRecording();
       }
       this.#askedSrc = src;
     } else if (given.refused !== undefined) this.fail(given.refused);
-    if (given.selection && !this.#loaded) this.#pendingMarks = given.selection;
+    if (given.marks && !this.#loaded) this.#pendingMarks = given.marks;
     if (given.recipe !== undefined) this.#decoding.recipe = given.recipe;
     if (given.item !== undefined) this.#decoding.selectedItem = given.item;
     if (!open) {
@@ -1493,12 +1510,13 @@ export class TickwaveView extends TickwaveElement {
     this.#openLink.show(this.open && this.#article ? src : null, title);
   }
 
-  /** What the Open page takes to show the same: the stretch on screen, and what is selected. */
+  /** What the Open page takes to show the same: the stretch on screen, A and B, and what is selected. */
   #onScreen(): Linked {
     return {
       ...this.#filesNamed(),
       annotation: this.#under.noted ? this.#plot.focus : this.selectedItem?.citation,
       window: stretch(this.window),
+      cursors: cursorsText(this.cursors),
       persistence: this.#persistence.id,
     };
   }
@@ -3950,7 +3968,7 @@ export class TickwaveView extends TickwaveElement {
     const pulse = await this.#lengths.pulseAt(spot, finger);
     if (!pulse) return;
     this.#along = spot.channel;
-    this.#setStretch({ a: pulse.from, b: pulse.to });
+    this.#setStretch({ a: pulse.from, b: pulse.to, made: true });
   }
 
   /** Has A stand where drag `d` began, and B at `x`. */
@@ -4118,12 +4136,12 @@ export class TickwaveView extends TickwaveElement {
     this.#setMarks({ a: null, b: null });
   }
 
-  /** A and B on a stretch's ends as a page sets them, held to the capture, or both away. */
-  #setStretch({ a, b }: Marks): void {
+  /** A and B as a page sets them, held to the capture; both away where a stretch has no length. */
+  #setStretch({ a, b, made }: PageMarks): void {
     const held = (tick: number | null) => (tick === null ? null : Math.max(this.#start(), Math.min(this.#extent(), tick)));
     const [from, to] = [held(a), held(b)];
-    this.#setMarks(from === to ? { a: null, b: null } : { a: from, b: to });
-    if (this.selection) void this.#marks.render(true);
+    this.#setMarks(made && from === to ? { a: null, b: null } : { a: from, b: to });
+    if (made && this.selection) void this.#marks.render(true);
   }
 
   #setMarks({ a, b }: Marks): void {

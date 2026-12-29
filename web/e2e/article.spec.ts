@@ -635,7 +635,7 @@ test.describe("Open in tickwave", () => {
     return { page: `${url.origin}${url.pathname}`, ...Object.fromEntries(url.searchParams) };
   };
 
-  test("names the recording, the stretch on screen and the item selected, as they are when it's pressed", async ({ page }) => {
+  test("names the recording, the stretch on screen, the cursors and the item selected, as they are when it's pressed", async ({ page }) => {
     const view = await published(page, READ);
     await expect(link(view)).toHaveAttribute("target", "_blank");
     expect(await names(view)).toEqual({ page: PAGE, src: `https://example.org/${RECORD}` });
@@ -647,8 +647,10 @@ test.describe("Open in tickwave", () => {
       await come();
       expect(await names(view)).toEqual({ page: PAGE, src: `https://example.org/${RECORD}`, annotation: TRANSFER, window: "377090000 377150000" });
       await details(view).getByRole("button", { name: "Shut" }).click();
+      await view.evaluate((v) => void ((v as unknown as { cursors: object }).cursors = { a: 377_100_000, b: 377_120_000 }));
       await link(view).dispatchEvent("pointerdown");
-      expect(await names(view)).not.toHaveProperty("annotation");
+      expect(await names(view)).toEqual({ page: PAGE, src: `https://example.org/${RECORD}`, window: "377090000 377150000", cursors: "377100000 377120000" });
+      await view.evaluate((v) => void ((v as unknown as { cursors: null }).cursors = null));
       await show(view, TRANSFER);
       await setWindow(view, 377_090_000, 377_150_000);
     }

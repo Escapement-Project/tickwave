@@ -64,9 +64,9 @@ it was. If the article links to something in the recording, the link opens its c
 If a decoder found errors, the axis has how many at its left. Press that to go to the first one.
 
 For everything else, press **Open in tickwave**, beside the recording's name. The same stretch opens
-in a new tab on the Open page, with the same item selected, and there you have the lists, the find,
-Measure, notes and the rest of this page. If the link isn't there, the recording is somewhere the
-Open page can't read it from. Look for Download instead, and open the file.
+in a new tab on the Open page, with A and B where you put them and the same item selected, and there
+you have the lists, the find, Measure, notes and the rest of this page. If the link isn't there, the
+recording is somewhere the Open page can't read it from. Look for Download instead, and open the file.
 
 ## Moving and zooming
 
@@ -577,9 +577,9 @@ without its sidecar, choose Open annotations from a file… there.
 
 Press Send it in the corner, the arrow out of a box. There are two ways:
 
-- **A link to this window** opens the recording at the stretch you have on screen. It only works for
-  a recording you opened from an address. Your own notes aren't at that address, so they don't go
-  along.
+- **A link to this window** opens the recording at the stretch you have on screen, with A and B where
+  you put them. It only works for a recording you opened from an address. Your own notes aren't at
+  that address, so they don't go along.
 - **The file** has your notes and decoders in it. Whoever you send it to drops it on the Open page.
   It says how many notes go along. To send it without those that agents wrote, take the tick off
   Agents' notes too. Tick What was decoded too for a long capture, and it opens with [the decoding
@@ -615,6 +615,7 @@ You can write a link to the Open page by hand. Each part after the first is opti
 | `&annotations=` | its sidecar's address, if that's a file of its own |
 | `&annotation=` | the note to open at, by its id, or a decoded item by its [citation](#citing-a-decoded-item) |
 | `&window=` | the stretch to open at, as two times: `377.09ms+377.15ms`. Whole numbers without a unit are ticks |
+| `&cursors=` | where to put [A, or A and B](#between-two-points), as one or two such times: `377.1ms+377.13ms` |
 | `&persistence=` | a [persistence view](#persistence-views) to show, by its id |
 
 If an address in it has an `&`, a `+` or a `#` of its own, encode it (`%26`, `%2B`, `%23`).
@@ -719,7 +720,8 @@ edge.
 ### Row heights
 
 Drag a row's lower edge, at the names, to make it taller or shorter. Double-click the edge for its
-usual height. On a touch screen, press the row's name and choose Taller or Shorter. The rows share the height there is until you do, a digital row up to 84 pixels.
+usual height. On a touch screen, press the row's name and choose Taller or Shorter. The rows share the
+height there is until you do, a digital row up to 84 pixels.
 
 ### An analog channel's scale
 

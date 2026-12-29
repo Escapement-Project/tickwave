@@ -241,8 +241,9 @@ In the lists, the Menu key and Shift+F10 open it too.
   Put the recording beside the page, and the sidecar if yours is a separate file. A page shows what's in
   those files, so save your notes and decoders first.
 - **Open in the browser** shows the same stretch in the web viewer. A recording you opened from an
-  address opens on the Open page. For a file, you need the `tickwave` command, beside the app or on your
-  `PATH`. Your recording doesn't leave the computer, and the page can read it until you close the app.
+  address opens on the Open page, with A and B where they are. For a file, you need the `tickwave`
+  command, beside the app or on your `PATH`. Your recording doesn't leave the computer, and the page
+  can read it until you close the app.
 
 ## Settings
 

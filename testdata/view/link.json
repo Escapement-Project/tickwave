@@ -1,5 +1,5 @@
 {
-  "about": "The Open page's address with a recording in it, after the page's own: the recording's address, its sidecar's, the annotation or the decoded item it opens at, and the stretch. web/src/link.ts and the native viewer's Open in the browser read the same rows. README.md here gives a row's layout.",
+  "about": "The Open page's address with a recording in it, after the page's own: the recording's address, its sidecar's, the annotation or the decoded item it opens at, the stretch, and cursors A and B. web/src/link.ts and the native viewer's Open in the browser read the same rows. README.md here gives a row's layout.",
   "tests": [
     {
       "name": "a link to a recording on the Open page",
@@ -29,6 +29,29 @@
           },
           "expect": "?src=https%3A%2F%2Fexample.org%2Fa%2520b%2Bc.tickwave%3Fof%3D1%26key%3Dx%23y&annotation=n%C2%B01%2B%28a%29*%7E&window=-5+5",
           "note": "an address with a query, a fragment and escapes of its own reads back whole"
+        },
+        {
+          "fn": "link",
+          "args": { "src": "https://example.org/r.tickwave", "window": [0, 1000], "cursors": [250, 750] },
+          "expect": "?src=https%3A%2F%2Fexample.org%2Fr.tickwave&window=0+1000&cursors=250+750"
+        },
+        {
+          "fn": "link",
+          "args": { "src": "https://example.org/r.tickwave", "window": [0, 1000], "cursors": [750, 250] },
+          "expect": "?src=https%3A%2F%2Fexample.org%2Fr.tickwave&window=0+1000&cursors=750+250",
+          "note": "A first, where it's the later one too"
+        },
+        {
+          "fn": "link",
+          "args": { "src": "https://example.org/r.tickwave", "window": [0, 1000], "cursors": [0, null] },
+          "expect": "?src=https%3A%2F%2Fexample.org%2Fr.tickwave&window=0+1000&cursors=0",
+          "note": "A alone, at the recording's start"
+        },
+        {
+          "fn": "link",
+          "args": { "src": "https://example.org/r.tickwave", "window": [0, 1000], "cursors": [null, null] },
+          "expect": "?src=https%3A%2F%2Fexample.org%2Fr.tickwave&window=0+1000",
+          "note": "neither placed"
         }
       ]
     }
