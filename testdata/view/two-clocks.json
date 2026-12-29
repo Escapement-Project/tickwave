@@ -1,0 +1,56 @@
+{
+  "about": "Two recordings of a merge whose clocks don't run alike. A lie is `[align, [num, den]]`: the recording's tick `x`, in merged ticks as its own clock has them, lies at `align + floor(x × num / den)`. `stretched` gives the lie of a recording held at its tick `pin` once its tick `at` is moved to merged tick `to`: the pin stays, and the stretch is the nearest ratio whose denominator is 2^26 at most, or 2^53 over twice `term`, the largest term of its sources' ticks as ratios of merged ones, and a tenth off at most. `place` is where `tick` lies, and `tick` the first that lies at `at` or later. `drift` is what is said of a stretch.",
+  "tests": [
+    {
+      "name": "held at a place and moved at another",
+      "rows": [
+        {"fn": "stretched", "args": {"lie": [187312300, [1, 1]], "pin": 22687700, "at": 782687700, "to": 970028880}, "expect": [187311438, [500019, 500000]], "note": "Its event at 782,687,700 of its own lies 28,880 ticks late, 760 ms after the pin: 38 ppm."},
+        {"fn": "stretched", "args": {"lie": [187312300, [1, 1]], "pin": 22687700, "at": 782687700, "to": 970000000}, "expect": [187312300, [1, 1]], "note": "Let go where it was: the clocks run alike."},
+        {"fn": "stretched", "args": {"lie": [0, [1, 1]], "pin": 1000, "at": 501000, "to": 500995}, "expect": [1, [99999, 100000]], "note": "Moved earlier, its ticks are shorter: 10 ppm fast."},
+        {"fn": "stretched", "args": {"lie": [500, [1, 1]], "pin": 900000, "at": 100000, "to": 100492}, "expect": [491, [100001, 100000]], "note": "The place moved lies before the pin."},
+        {"fn": "stretched", "args": {"lie": [187312300, [1000038, 1000000]], "pin": 22687700, "at": 482687700, "to": 670018442}, "expect": [187312295, [23000879, 23000000]], "note": "Stretched already, it stretches further about the same pin."},
+        {"fn": "stretched", "args": {"lie": [0, [1, 1]], "pin": 0, "at": 1000000007, "to": 1000038049}, "expect": [0, [10252217, 10251827]], "note": "Its ratio's terms are held to 2^26."},
+        {"fn": "stretched", "args": {"lie": [0, [1, 1]], "pin": 0, "at": 1000000002, "to": 1000038044}, "expect": [0, [65561613, 65559119]], "note": "Held so, the nearest needn't be a convergent."},
+        {"fn": "stretched", "args": {"lie": [0, [1, 1]], "pin": 5, "at": 1000000012, "to": 1000038054, "term": 8589934592}, "expect": [0, [499467, 499448]], "note": "Held to fewer where a source's ticks have a long ratio of their own."},
+        {"fn": "stretched", "args": {"lie": [-40, [1, 1]], "pin": 7, "at": 7, "to": 90}, "expect": [-40, [1, 1]], "note": "At the pin itself nothing moves."}
+      ]
+    },
+    {
+      "name": "a tenth off at most",
+      "rows": [
+        {"fn": "stretched", "args": {"lie": [0, [1, 1]], "pin": 100, "at": 200, "to": 210}, "expect": [-10, [11, 10]], "note": "A tenth."},
+        {"fn": "stretched", "args": {"lie": [0, [1, 1]], "pin": 100, "at": 200, "to": 211}, "expect": [-10, [11, 10]], "note": "Further than a tenth: it stops there."},
+        {"fn": "stretched", "args": {"lie": [0, [1, 1]], "pin": 100, "at": 200, "to": 189}, "expect": [10, [9, 10]], "note": "As far the other way."},
+        {"fn": "stretched", "args": {"lie": [0, [1, 1]], "pin": 100, "at": 200, "to": 20}, "expect": [10, [9, 10]], "note": "Past the pin, it stops there too."},
+        {"fn": "stretched", "args": {"lie": [0, [1, 1]], "pin": 200, "at": 100, "to": 260}, "expect": [20, [9, 10]], "note": "And from the pin's other side."}
+      ]
+    },
+    {
+      "name": "where its ticks lie",
+      "rows": [
+        {"fn": "place", "args": {"lie": [187312300, [1000038, 1000000]], "tick": 0}, "expect": 187312300, "note": "Its start."},
+        {"fn": "place", "args": {"lie": [187312300, [1000038, 1000000]], "tick": 1000000}, "expect": 188312338, "note": "Later by its stretch."},
+        {"fn": "place", "args": {"lie": [0, [1000001, 1000000]], "tick": 999999}, "expect": 999999, "note": "Down to a whole tick."},
+        {"fn": "place", "args": {"lie": [-30, [9, 10]], "tick": -15}, "expect": -44, "note": "Before its start."},
+        {"fn": "tick", "args": {"lie": [187312300, [1000038, 1000000]], "at": 187312300}, "expect": 0, "note": "Its start."},
+        {"fn": "tick", "args": {"lie": [187312300, [1000038, 1000000]], "at": 188312338}, "expect": 1000000, "note": "The tick that lies there."},
+        {"fn": "tick", "args": {"lie": [0, [11, 10]], "at": 10}, "expect": 10, "note": "Between two ticks, the later."},
+        {"fn": "tick", "args": {"lie": [0, [9, 10]], "at": 9}, "expect": 10, "note": "Two lie there: the first."}
+      ]
+    },
+    {
+      "name": "how far a clock is off, in words",
+      "rows": [
+        {"fn": "drift", "args": {"stretch": [1, 1]}, "expect": "", "note": "Nothing to say."},
+        {"fn": "drift", "args": {"stretch": [1000038, 1000000]}, "expect": "38.0 ppm slow", "note": "Its ticks are to be longer: it counts too few."},
+        {"fn": "drift", "args": {"stretch": [999990, 1000000]}, "expect": "10.0 ppm fast"},
+        {"fn": "drift", "args": {"stretch": [1000000041, 1000000000]}, "expect": "under 0.1 ppm slow"},
+        {"fn": "drift", "args": {"stretch": [10000001, 10000000]}, "expect": "0.1 ppm slow"},
+        {"fn": "drift", "args": {"stretch": [1000999, 1000000]}, "expect": "999.0 ppm slow"},
+        {"fn": "drift", "args": {"stretch": [1001234, 1000000]}, "expect": "1,234 ppm slow", "note": "From a thousand, whole."},
+        {"fn": "drift", "args": {"stretch": [99, 100]}, "expect": "1.00 % fast", "note": "From ten thousand, in per cent."},
+        {"fn": "drift", "args": {"stretch": [11, 10]}, "expect": "10.00 % slow"}
+      ]
+    }
+  ]
+}
