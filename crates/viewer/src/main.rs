@@ -84,7 +84,7 @@ use folders::dropped_set;
 use handed::Handed;
 use help::{Help, Page};
 use left::{LEFT_OFF, Memory};
-use navigation::{OpenAt, parse_window};
+use navigation::{OpenAt, parse_cursor, parse_window};
 use recent::Recent;
 use reopened::{Reopened, TABS};
 use settings::{Settings, settings_path, settings_problem};
@@ -118,6 +118,15 @@ struct Args {
     /// Open at START..END, both in ticks or both with time units.
     #[arg(long, requires = "capture", value_parser = as_window, value_name = "START..END")]
     window: Option<String>,
+    /// Open with a cursor at a time, in ticks or with a unit. Give it twice for A and B.
+    #[arg(
+        long = "cursor",
+        requires = "capture",
+        value_parser = as_cursor,
+        allow_hyphen_values = true,
+        value_name = "TIME"
+    )]
+    cursors: Vec<String>,
     /// Open on the persistence view the sidecar's `[[persistence]]` table of this ID gives, in
     /// place of the plot. With an ID the sidecar lacks, the plot shows, and the window says so.
     #[arg(long, requires = "capture", value_name = "ID")]
@@ -133,12 +142,20 @@ fn as_window(text: &str) -> Result<String, String> {
     parse_window(text).map(|_| text.to_owned())
 }
 
+/// `text`, where it reads as a time.
+fn as_cursor(text: &str) -> Result<String, String> {
+    parse_cursor(text).map(|_| text.to_owned())
+}
+
 impl Args {
-    /// Where the capture given opens: `--at`, `--window` and `--persistence`.
+    /// Where the capture given opens: `--at`, `--window`, `--cursor` and `--persistence`.
     fn target(&mut self) -> OpenAt {
         OpenAt {
             id: self.at.take(),
             window: self.window.take().and_then(|w| parse_window(&w).ok()),
+            cursors: (self.cursors.drain(..))
+                .filter_map(|c| parse_cursor(&c).ok())
+                .collect(),
             persistence: self.persistence.take(),
         }
     }

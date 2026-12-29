@@ -176,22 +176,35 @@ fn it_goes_to_an_annotation_and_to_and_from_a_persistence_view() {
     });
 }
 
-/// An empty window opens it as the command line would, in the stretch asked for.
+/// An empty window opens it as the command line would, in the stretch asked for and with the
+/// cursors. One handed later takes their place, inside the capture, and one without leaves them.
 #[test]
 fn an_empty_window_takes_a_recording() {
     let dir = copies(&[("identify-swd.tickwave", "x.tickwave")]);
+    let file = dir.path().join("x.tickwave");
     let ctx = desktop_context();
     let mut app = app(None);
     let (_dir, places) = listening(&ctx, &mut app);
     let there = Request {
         window: Some("1000..3000".into()),
-        ..request(dir.path().join("x.tickwave"))
+        cursors: vec!["2us".into(), "1500".into()],
+        ..request(&file)
     };
     assert!(takes(&mut app, &ctx, &places, there));
     settled(&mut app, &ctx, "the recording");
     assert_eq!(app.tab.error, None);
     assert_eq!(capture(&mut app).source.name(), "x.tickwave");
     assert_eq!(capture(&mut app).window(), Some(1000..3000));
+    let cursors = |app: &mut App| capture(app).cursor_ticks();
+    assert_eq!(cursors(&mut app), [Some(2000), Some(1500)]);
+    assert!(takes(&mut app, &ctx, &places, request(&file)));
+    assert_eq!(cursors(&mut app), [Some(2000), Some(1500)]);
+    let before_it = Request {
+        cursors: vec!["-5us".into()],
+        ..request(&file)
+    };
+    assert!(takes(&mut app, &ctx, &places, before_it));
+    assert_eq!(cursors(&mut app), [Some(0), None]);
 }
 
 /// A capture is converted, as a double click on it has it. What isn't saved as a recording is no
@@ -503,6 +516,9 @@ fn the_command_line_is_handed_over_whole() {
         "--sidecar=y.toml",
         "--at=a",
         "--window=1us..2us",
+        "--cursor=2us",
+        "--cursor",
+        "-1us",
         "--persistence=p",
     ]);
     let expected = Request {
@@ -510,6 +526,7 @@ fn the_command_line_is_handed_over_whole() {
         sidecar: Some(whole("y.toml")),
         at: Some("a".into()),
         window: Some("1us..2us".into()),
+        cursors: vec!["2us".into(), "-1us".into()],
         persistence: Some("p".into()),
     };
     assert_eq!(given, Some(expected));

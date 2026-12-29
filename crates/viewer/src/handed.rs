@@ -12,7 +12,7 @@ use escapement_tickwave_viewing::{Listener, Places};
 
 use crate::folders::filename;
 use crate::http::{is_address, name_of_address};
-use crate::navigation::{OpenAt, parse_window};
+use crate::navigation::{OpenAt, parse_cursor, parse_window};
 use crate::{App, Args};
 
 /// What to open, as the command line gives it: by another program, or the reader.
@@ -70,6 +70,7 @@ impl Given {
             sidecar,
             at,
             window,
+            cursors,
             persistence,
         } = request;
         if !whole(&recording) || !sidecar.iter().all(whole) {
@@ -78,6 +79,9 @@ impl Given {
         let target = OpenAt {
             id: at,
             window: window.map(|w| parse_window(&w)).transpose().ok()?,
+            cursors: (cursors.iter().map(|c| parse_cursor(c)))
+                .collect::<Result<_, _>>()
+                .ok()?,
             persistence,
         };
         Some(Self::new(
@@ -100,16 +104,6 @@ impl Given {
         let sidecar = || other.sidecar_at.is_none() || other.sidecar_at == self.sidecar_at;
         self.at.is_some() && self.at == other.at && sidecar()
     }
-
-    /// It says where in the recording to open.
-    pub fn aims(&self) -> bool {
-        let OpenAt {
-            id,
-            window,
-            persistence,
-        } = &self.target;
-        id.is_some() || window.is_some() || persistence.is_some()
-    }
 }
 
 /// What `args` give another window to open. None where they ask for a window of their own, or name
@@ -125,6 +119,7 @@ pub fn request(args: &Args) -> Option<Request> {
         sidecar,
         at: args.at.clone(),
         window: args.window.clone(),
+        cursors: args.cursors.clone(),
         persistence: args.persistence.clone(),
     })
 }

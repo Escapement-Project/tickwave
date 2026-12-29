@@ -815,6 +815,9 @@ comes to the front, or it opens in a tab there, where each used to get a window 
 SSH. It always opened the browser unless you gave it `--native`. `--browser` still does, and so do
 `--port` and `--no-browser`. `--open`, after a conversion or a merge, goes the same way.
 
+`tickwave open` and `tickwave-viewer` take `--cursor 377.2ms`, twice for A and B. Open in the browser brings
+the cursors along for a file too, where only a recording from an address had them.
+
 Both viewers save a picture of the plot as it stands, cursors included, as a PNG:
 "Save a picture" in the page's ⋯ menu, and Save a picture of this window… under the recording's name in the
 native viewer. There, give it a name ending in `.svg` for an SVG, with all your rows as you've folded, ordered and scaled them.

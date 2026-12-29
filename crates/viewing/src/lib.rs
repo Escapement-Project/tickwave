@@ -11,14 +11,17 @@
 //! viewer or writes a file.
 //!
 //! A program that would have a viewer open something says so in [`open`], at another socket: none of
-//! it can be asked for here.
+//! it can be asked for here. [`app`] starts the app where none is, and [`page`] is a recording's link
+//! to the Open page.
 
 mod answer;
+pub mod app;
 mod ask;
 mod decoders;
 mod ends;
 mod listen;
 pub mod open;
+pub mod page;
 mod wire;
 
 pub use answer::{

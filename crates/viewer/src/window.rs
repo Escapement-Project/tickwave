@@ -130,7 +130,7 @@ impl App {
                 Whose::Open(place) => {
                     self.behind.show(&mut self.tab, place);
                     if let What::Given(given) = what {
-                        self.tab.go_to(given);
+                        self.tab.go_to(*given);
                     }
                     continue;
                 }
@@ -141,12 +141,15 @@ impl App {
             };
             let shared = &mut self.shared;
             match what {
-                What::Given(Given {
-                    recording,
-                    sidecar,
-                    target,
-                    ..
-                }) => tab.open_given(shared, ctx, recording, sidecar, target),
+                What::Given(given) => {
+                    let Given {
+                        recording,
+                        sidecar,
+                        target,
+                        ..
+                    } = *given;
+                    tab.open_given(shared, ctx, recording, sidecar, target);
+                }
                 What::Items(items, folder) => tab.take_items(shared, ctx, items, folder),
             }
         }

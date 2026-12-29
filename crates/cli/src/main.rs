@@ -834,6 +834,15 @@ struct OpenArgs {
     /// Open over START..END, both in ticks or both with time units, such as 377ms..378ms.
     #[arg(long, value_name = "START..END", value_parser = parse_window, allow_hyphen_values = true)]
     window: Option<(String, String)>,
+    /// Open with a cursor at a time, in ticks or with a unit, such as 377.2ms. Give it twice for A
+    /// and B.
+    #[arg(
+        long = "cursor",
+        value_name = "TIME",
+        value_parser = parse_cursor,
+        allow_hyphen_values = true
+    )]
+    cursors: Vec<String>,
     /// Open on the persistence view the sidecar's `[[persistence]]` table of this ID gives, in
     /// place of the plot.
     #[arg(long, value_name = "ID")]
@@ -1600,6 +1609,12 @@ fn parse_window(text: &str) -> std::result::Result<(String, String), String> {
         .ok_or_else(|| {
             "expected START..END, both in ticks or both with a unit, such as 0ms..5ms".into()
         })
+}
+
+/// `text`, where it reads as a time: the viewer is given it as it is.
+fn parse_cursor(text: &str) -> std::result::Result<String, String> {
+    (escapement_tickwave_view::time::parse_time(text).map(|_| text.trim().to_owned()))
+        .ok_or_else(|| "expected a time, in ticks or with a unit, such as 8.6ms".into())
 }
 
 #[cfg(test)]

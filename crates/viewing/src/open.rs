@@ -50,6 +50,9 @@ pub struct Request {
     /// `START..END`, both in ticks or both with a unit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<String>,
+    /// Cursors A and B, or A alone, each in ticks or with a unit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cursors: Vec<String>,
     /// A persistence view, by its table's id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persistence: Option<String>,
