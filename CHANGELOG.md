@@ -545,6 +545,8 @@ and `DecodeState::frame_item` for its entries, and `Asks::measure` and `Asks::wr
 
 For Rust hosts, `edit::Fields` has a note's `values`, so an edit sets and removes the figures a note
 states. `Op::Replace` takes them out where it isn't given them, as it does any other field.
+`Op::Overlay` sets one `[[overlay]]` table, and `Op::Role` one `[[role]]` table. Every other table stays
+as it's written.
 
 In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
 value wraps inside the shelf.
