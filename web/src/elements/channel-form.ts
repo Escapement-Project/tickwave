@@ -19,6 +19,8 @@ export interface ChannelRow {
   readonly place: RowPlace | null;
   /** Null for the last row. */
   readonly hide: (() => void) | null;
+  /** Null for a channel that is recorded. */
+  readonly remove: (() => void) | null;
 }
 
 export interface ChannelFormHost {
@@ -35,6 +37,9 @@ export interface ChannelFormHost {
 
 /** Why the last row can't be hidden. */
 export const ONLY_ROW = "the only row";
+
+/** What takes out a channel worked out from others. */
+export const TAKE_OUT = { label: "Take it out", title: "It's worked out from other channels, which stay as they are" } as const;
 
 export const fitWords = (zoomed: boolean): string => (zoomed ? "Back to the whole scale" : "Fit its values to the window");
 
@@ -128,6 +133,10 @@ export class ChannelForm {
           this.#sheet.shut(true);
           row.hide!();
         } },
+        ...(row.remove ? [{ id: "row-out", icon: "bin", ...TAKE_OUT, run: () => {
+          this.#sheet.shut(true);
+          row.remove!();
+        } } as const] : []),
       ],
     ], () => {});
     if (active) this.#entries.querySelector<HTMLElement>(`#${active}`)?.focus({ preventScroll: true });

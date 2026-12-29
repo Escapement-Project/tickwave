@@ -4,11 +4,13 @@
 
 import type { StoredView } from "../annotations.ts";
 import type { RecordLine, Values } from "../decode/protocol.ts";
+import type { CapturePictures } from "./capture-pictures.ts";
 import { el } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { Menu, type MenuItem } from "./menu.ts";
 import type { PageRows } from "./row-setup.ts";
 import type { Ticks } from "./showing.ts";
+import type { Stand } from "./stands.ts";
 
 /** `view[CORNER](own)` puts the page's own in the view's corner, and gives the page what the view
  * can do; with null it takes them out. The page and the view are built into different modules, so
@@ -84,6 +86,17 @@ export interface CornerView {
   /** The channels shown, in their rows' order, and the window; and how the recording's sidecar has it
    * open. Null until that is read. */
   opens(): { readonly shown: readonly string[]; readonly window: Ticks; readonly stored: StoredView | null } | null;
+  /** How the reader has it, and the channels shown in their rows' order. */
+  stands(): ViewStands | null;
+  /** Takes up `to`, from the first it draws where its recording isn't in yet. */
+  stand(to: ViewStands): void;
+  readonly pictures: CapturePictures;
+}
+
+export interface ViewStands {
+  readonly view: Stand;
+  readonly cursors: { readonly a: number | null; readonly b: number | null };
+  readonly shown: readonly string[];
 }
 
 export const CORNER_CSS = `.corner .file { flex: none; display: flex; align-items: center; min-width: 0; height: var(--high); box-sizing: border-box; padding: 0 8px; }

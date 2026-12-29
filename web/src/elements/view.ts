@@ -33,7 +33,7 @@ import { CHANGING } from "./changing.ts";
 import type { NoteOf, NoteShown } from "./card.ts";
 import { Capture, CAPTURE, type CaptureOwn, type CaptureView } from "./capture.ts";
 import { CardShelf, type CardShelfHost, type Under } from "./card-shelf.ts";
-import { Corner, CORNER, type CornerEntries, type CornerOwn, type CornerView, type Ways } from "./corner.ts";
+import { Corner, CORNER, type CornerEntries, type CornerOwn, type CornerView, type ViewStands, type Ways } from "./corner.ts";
 import { Decoding } from "./decoding.ts";
 import { deepActiveElement, download, el, scroller } from "./dom.ts";
 import { Ends } from "./trim-ends.ts";
@@ -1104,6 +1104,7 @@ export class TickwaveView extends TickwaveElement {
             if (l.src.href !== this.#shownSrc || this.#unmoved) this.#windowAttr = null;
             this.#apply();
             if (this.#editor.on) this.#editor.applyPending();
+            if (this.#toStand) this.#standLike(this.#toStand);
           };
           // A downloaded file opened with nothing said of it shows the view it stores from its
           // first frame: what its bundle declares is read first, the bundle alone. So does one
@@ -2354,6 +2355,16 @@ export class TickwaveView extends TickwaveElement {
     return { window, channels: null, persistence: null, shown: [], hid: [], open: [], order: null, kept: [], heights: [], overlays: [], ranges: [], mine: false };
   }
 
+  /** How the view is to stand once its recording is in. */
+  #toStand: ViewStands | null = null;
+
+  #standLike(to: ViewStands): void {
+    this.#toStand = this.#loaded ? null : to;
+    if (!this.#loaded) return;
+    this.#standAt(to.view);
+    this.#setCursors(to.cursors.a, to.cursors.b);
+  }
+
   #standAt(to: Stand): void {
     const { heights, overlayHeights, ranges } = this.#plot;
     const { mine } = this.#standNow();
@@ -2560,6 +2571,9 @@ export class TickwaveView extends TickwaveElement {
         pressNote: () => (writer.on ? writer.leave() : writer.write()),
         works: (ways) => this.#works(ways),
         stays: (columns) => this.#decoding.stays(columns),
+        stands: () => (this.#loaded ? { view: this.#standNow(), cursors: this.cursors, shown: this.#rows.shown } : null),
+        stand: (to) => this.#standLike(to),
+        pictures: capture.pictures,
         opens: () => (this.#loaded && this.#annotated ? { shown: this.#rows.shown, window: wholeTicks(this.#plot.target), stored: this.#loaded.annotations.declared.view } : null),
       }),
       shelf,

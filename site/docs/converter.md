@@ -298,6 +298,15 @@ last row's name, and choose A channel worked out from others….
 
 It takes a row like any other. To change it, press Remove at its name and work it out again.
 
+A recording you've already saved can have one too, if there's a voltage or a current in it. It's the
+same form, under the same + Row. Your window, cursors, notes and decoders stay as they are, and Save
+gives you the recording with the new channel and all of that in it. The channels you captured aren't
+touched. To take the new one out again, press its name and choose Take it out. If a note is on it, you
+have to change the note first.
+
+The file you save has another content id than the one you opened. So a sidecar you keep beside the old
+file, or a page that names its id, won't fit the new one. Your notes are inside it already.
+
 ### Moving and trimming in the view
 
 [![The view of the export's SWCLK and SWDIO: SWDIO's grip, at the left of its name, dragged sideways to move SWDIO later, then the bar at the start of SWCLK's data dragged in, and the part of SWCLK left out fading](img/converter/shape-day.webp)](img/converter/shape-day.mp4)

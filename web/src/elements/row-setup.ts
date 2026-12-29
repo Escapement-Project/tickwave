@@ -6,7 +6,7 @@ import { loadDecoders, rank } from "../decode/client.ts";
 import type { Plot } from "../render/plot.ts";
 import type { Channel } from "../source.ts";
 import type { Loaded } from "./base.ts";
-import { ChannelForm, ONLY_ROW, fitWords, type ChannelRow } from "./channel-form.ts";
+import { ChannelForm, ONLY_ROW, TAKE_OUT, fitWords, type ChannelRow } from "./channel-form.ts";
 import { DecoderSheet } from "./decoders.ts";
 import type { Decoding } from "./decoding.ts";
 import { el } from "./dom.ts";
@@ -39,7 +39,10 @@ export interface PageRows {
   entries(opener: HTMLElement): readonly Entry[];
   /** Puts away what one of them opened; false where nothing is open. */
   shut(): boolean;
+  /** Takes channel `name` out, which is worked out from others; null for any other. */
+  remove(name: string): (() => void) | null;
 }
+
 
 export class RowSetup {
   readonly addRow = el("button", "add-row", "Row");
@@ -126,6 +129,8 @@ export class RowSetup {
       fit: (on) => this.#host.fit(this.#rowAt(c), on),
       place: rows.placeOf({ channel: c }),
       hide: channels.length < plot.tracks.length ? () => hidden.hide(...channels.map((x) => x.name)) : null,
+      // The overlay of a row that several share names each.
+      remove: channels.length === 1 ? (this.page?.remove(channels[0].name) ?? null) : null,
     };
   }
 
@@ -140,6 +145,7 @@ export class RowSetup {
     if (rename) items.push({ label: "Rename…", run: rename });
     if (r.zoomed !== null) items.push({ label: fitWords(r.zoomed), run: () => r.fit(!r.zoomed) });
     if (rename === null) items.push({ label: "Hide it", title: "+ Row brings it back", disabled: hide === null, why: ONLY_ROW, run: () => hide!() });
+    if (r.remove) items.push({ ...TAKE_OUT, run: r.remove });
     return items.map((item, i) => (i === 0 ? { ...item, of: r.name } : item));
   }
 }

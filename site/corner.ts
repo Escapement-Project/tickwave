@@ -6,7 +6,8 @@
 import type { RecordingInfo, TickwaveView } from "tickwave";
 import { zoomKey } from "../web/src/elements/base.ts";
 import { deepActiveElement } from "../web/src/elements/dom.ts";
-import { CORNER, type CornerOwn, type CornerView } from "../web/src/elements/corner.ts";
+import type { CapturePictures } from "../web/src/elements/capture-pictures.ts";
+import { CORNER, type CornerOwn, type CornerView, type ViewStands } from "../web/src/elements/corner.ts";
 import { ICON_CSS, icon } from "../web/src/elements/icons.ts";
 import { keepBy } from "../web/src/elements/keep-by.ts";
 import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
@@ -264,6 +265,23 @@ export class RecordingCorner {
     if (!info || !at) return null;
     const axis = axisOf(info);
     return keptIn(at.stored, { shown: at.shown, window: at.window, from: axis }, axis, info.channels.map((c) => c.name));
+  }
+
+  /** The view as the reader has it, for one that takes its place to `stand` so. */
+  get stands(): ViewStands | null {
+    return this.#view?.stands() ?? null;
+  }
+
+  stand(to: ViewStands): void {
+    this.#view?.stand(to);
+  }
+
+  get pictures(): CapturePictures | null {
+    return this.#view?.pictures ?? null;
+  }
+
+  get info(): RecordingInfo | null {
+    return this.#info;
   }
 
   async included(name: string, hand: string): Promise<File[]> {

@@ -146,6 +146,17 @@ export interface TrimAsk {
   annotations: Record<string, string> | null;
 }
 
+/** What to change of the channels worked out from a finished recording's own. */
+export interface WorkedAsk {
+  /** The new recording's file name. */
+  name: string;
+  add: readonly Derive[];
+  /** Those to take out, by name. */
+  remove: readonly string[];
+  /** For a picture of `add`: only the channels it takes come along, and no sidecar. */
+  alone: boolean;
+}
+
 /** How many annotations came along and how many lie outside the stretch, and what else of the
  * sidecar didn't come, a sentence each. */
 export interface Trimmed {
@@ -206,6 +217,8 @@ export type ToWorker =
   /** A stretch of `file`; `sidecar` is the files of the one the view has, as `TrimAsk.annotations`,
    * none for the one the recording bundles. */
   | { op: "trim"; file: File; sidecar: File[]; ask: Omit<TrimAsk, "annotations"> }
+  /** `file` written again as `ask` says, with the sidecar in it. */
+  | { op: "work-out"; file: File; ask: WorkedAsk }
   /** `edit` applied to `text`, or `text` only read when it is null. */
   | { op: "edit"; text: string; edit: Edit | null }
   /** The files in a zip whose names end in one of `ends` (lower case), out of their folders. */
@@ -243,6 +256,7 @@ export type FromWorker =
   /** `report`: what the merge left out or renamed, a sentence each. */
   | { op: "merged"; file: ArrayBuffer; report: string[]; seconds: number }
   | { op: "trimmed"; file: Blob; trimmed: Trimmed }
+  | { op: "worked-out"; file: Blob }
   | { op: "failed"; message: string };
 
 /** The module's request for `kind` over `files`, as JSON. */

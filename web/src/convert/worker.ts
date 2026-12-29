@@ -4,7 +4,7 @@
 // page keeps for editing a sidecar's hand-written file takes only edits, which read no
 // files.
 
-import init, { bundle, convert, derive, describe, editAnnotations, exportAs, merge, repair, trim, unzip } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import init, { bundle, convert, derive, describe, editAnnotations, exportAs, merge, repair, trim, unzip, worked } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import { handJson } from "../wasm/hand.ts";
 import { DEFAULTS, request, type Exported, type FromWorker, type HandAnnotation, type Pass, type ToWorker, type Trimmed, type ViewTable } from "./protocol.ts";
 
@@ -126,6 +126,12 @@ async function answer(m: ToWorker): Promise<void> {
       files = [m.file];
       const out = trim(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, ...m.ask, annotations: texts(m.sidecar) }));
       post({ op: "trimmed", file: new Blob([out.file as Uint8Array<ArrayBuffer>]), trimmed: JSON.parse(out.report) as Trimmed });
+      return;
+    }
+    if (m.op === "work-out") {
+      files = [m.file];
+      const out = worked(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, ...m.ask }));
+      post({ op: "worked-out", file: new Blob([out as Uint8Array<ArrayBuffer>]) });
       return;
     }
     files = m.files;

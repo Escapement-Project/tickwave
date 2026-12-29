@@ -1,20 +1,24 @@
-// The sheet at `+ Row` for a channel worked out from the capture's: a current from the voltage over
-// a shunt, a power, or a difference. What it comes to is drawn over the whole capture before it is
-// added, from a quick conversion of only the channels it takes.
+// The sheet at `+ Row` for a channel worked out from others: a current from the voltage over a shunt,
+// a power, or a difference. What it comes to is drawn over the whole of a capture or a recording before
+// it is added, from a small recording of only the channels it takes.
 
 import type { Derive, FromWorker, Settings, ToWorker } from "../web/src/convert/protocol.ts";
 import type { CapturePictures } from "../web/src/elements/capture-pictures.ts";
 import { Sheet } from "../web/src/elements/sheet.ts";
+import type { RecordingInfo } from "../web/src/source.ts";
 import { converter } from "./converter.ts";
 import { inputsOf, operands, product, renamed, type Choice, type Make } from "./derive.ts";
 import type { Row, Taking } from "./taking.ts";
 
 export interface WorkedOutHost {
-  readonly taking: Taking;
-  /** Null while the view shows no capture. */
+  /** The analog channels there are to work from. */
+  choices(): readonly Choice[];
+  /** The names no other channel can have. */
+  names(): readonly string[];
+  /** Null while there is no view. */
   pictures(): CapturePictures | null;
-  /** What converts the capture with what `settings` makes of its own; null where there is none. */
-  trial(settings: (of: Settings) => Settings): ToWorker | null;
+  /** What makes the small recording for a picture of `d`; null where there is nothing to make it from. */
+  trial(d: Derive): Promise<ToWorker | null> | ToWorker | null;
   /** Adds `d`, or answers why it can't be. */
   add(d: Derive): Promise<string | null>;
 }
@@ -32,14 +36,20 @@ interface Missing {
   readonly at: HTMLElement;
 }
 
-/** The analog channels there are to work from. */
-const choicesIn = (taking: Taking): Choice[] =>
+/** The channels to work from in a capture's table. */
+export const captureChoices = (taking: Taking): Choice[] =>
   taking.rows
     .filter((r) => r.typedUnit || r.derive?.rule === "sensor")
     .map((r) => ({ key: r.key, name: taking.nameOf(r.key), unit: r.typedUnit?.value.trim() ?? r.unit ?? "", added: r.derive !== null }));
 
-/** `of`, for only `d` and the channels it takes, made quickly rather than small. */
-function alone(d: Derive, taking: Taking, of: Settings): Settings {
+/** The channels to work from in a finished recording. One that states no unit can't be given one there. */
+export const recordingChoices = (info: RecordingInfo): Choice[] =>
+  info.channels.flatMap((c) =>
+    c.kind === "analog" && c.unit !== "" && (!c.derived || c.derived.op === "scale") ? [{ key: c.name, name: c.name, unit: c.unit, added: c.derived !== undefined }] : [],
+  );
+
+/** `of`, a capture's settings, for only `d` and the channels it takes, made quickly rather than small. */
+export function alone(d: Derive, taking: Taking, of: Settings): Settings {
   const rowOf = (key: string): Row => taking.row(key)!;
   const takes = operands(d).map(rowOf);
   const sensors = takes.flatMap((r) => r.derive ?? []);
@@ -128,7 +138,7 @@ export class WorkedOut {
     this.#get("circuit").hidden = make !== "current";
     for (const e of box.querySelectorAll<HTMLElement>("[data-by]")) e.classList.toggle("off", (e.dataset.by === "output") !== this.#byOutput);
     this.#get("by").textContent = this.#byOutput ? "By a shunt and its gain" : "By what its output stands for";
-    const wants = inputsOf(make, choicesIn(this.#host.taking));
+    const wants = inputsOf(make, this.#host.choices());
     const taken: string[] = [];
     for (const [i, { row, word, select, canvas }] of this.#inputs.entries()) {
       const want = wants[i];
@@ -154,7 +164,7 @@ export class WorkedOut {
 
   /** The kind's own name, or with a number after it where a channel has that. */
   #freeName(): string {
-    const taken = new Set(choicesIn(this.#host.taking).map((c) => c.name));
+    const taken = new Set(this.#host.names());
     for (let n = 1; ; n++) {
       const name = n === 1 ? NAMES[this.#make] : `${NAMES[this.#make]} ${n}`;
       if (!taken.has(name)) return name;
@@ -192,12 +202,14 @@ export class WorkedOut {
     this.#say(null);
     this.#get("out").classList.toggle("stale", what !== "");
     if ("why" in d) this.#blank();
-    else this.#timer = setTimeout(() => this.#try(d), TRY_MS);
+    else this.#timer = setTimeout(() => void this.#try(d), TRY_MS);
   }
 
-  #try(d: Derive): void {
-    const message = this.#host.trial((of) => alone(d, this.#host.taking, of));
-    if (!message) return;
+  async #try(d: Derive): Promise<void> {
+    const what = this.#tried;
+    const message = await this.#host.trial(d);
+    // Asked for something else since, or shut.
+    if (!message || what !== this.#tried) return;
     const refused = (why: string) => {
       this.#stop();
       // The next one is tried whatever changed, the name too.
@@ -207,7 +219,7 @@ export class WorkedOut {
     };
     this.#trial = converter("tickwave trial", message, (m: FromWorker) => {
       if (m.op === "failed") refused(m.message);
-      if (m.op !== "converted") return;
+      if (m.op !== "converted" && m.op !== "worked-out") return;
       this.#stop();
       const reach = this.#get("reach");
       void this.#host.pictures()?.tried(this.#get<HTMLCanvasElement>("result"), new File([m.file], "trial.tickwave"), d.name, (...figures) => {

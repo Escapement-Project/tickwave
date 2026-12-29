@@ -227,7 +227,9 @@ and yours at its top. Give a decoder a name of its own there too, such as Debug 
 at any time after.
 
 Work out a current, a power or a difference with the result drawn as you type, over the whole capture and
-with its smallest and largest value, before you add it.
+with its smallest and largest value, before you add it. You can add one to a recording you've already
+saved, too, and take it out again. The view and your notes stay as they were, and Save writes the
+recording with the new channel in it.
 
 A second capture comes in under a line with its name. Drag the line to line it up, type the time in it,
 fold its rows away, or take it out there. Shape again keeps each capture's alignment, where all but the
@@ -648,7 +650,7 @@ from these, under the list of a capture's channels, and in `tickwave convert` it
 and `--difference`, and the same form, multiply a voltage by a current and take one channel from
 another. A recording with a sensor's reading states format 1.1: tickwave 0.3 opens it and shows its
 other channels, but not that one. For Rust hosts, `import::derive` has the rules, `import`'s `Settings`
-takes `derived`, `header::Derived` has `scale` and `multiply_scaled`, `Reader::version` gives a file's
+takes `derived`, `merge::worked` adds such channels to a finished recording, `header::Derived` has `scale` and `multiply_scaled`, `Reader::version` gives a file's
 version, `Op` has `Scale`, and `Product` has variants for a scaled channel.
 
 A product, such as power from a voltage and a current, reads to as many digits as they carry: 3.301 mW
