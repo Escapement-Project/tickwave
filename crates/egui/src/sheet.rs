@@ -21,7 +21,7 @@ const TOP: f32 = 14.0;
 const APART: f32 = 8.0;
 /// Between a sheet's parts.
 const BETWEEN: f32 = 12.0;
-/// The least height it has the room for before it moves up.
+/// The least height it has the room for before it moves up, while how high it is isn't known.
 const LEAST: f32 = 320.0;
 const ROUND: u8 = 8;
 const TITLE: f32 = 15.0;
@@ -37,7 +37,8 @@ const OFF: f32 = 0.45;
 pub enum Stands {
     /// Under it, from its left edge, or over it where there is more room there.
     Under,
-    /// Right of it, from its top.
+    /// Right of it, from its top, or higher where it goes past the window's end: up as it grows, and
+    /// where it is as it shrinks, so that a field typed in stays.
     Beside,
 }
 
@@ -63,6 +64,9 @@ struct Last {
     pass: u64,
     /// The focus was in it: egui drops that at Escape before the sheet can read it.
     focus: bool,
+    /// Where what it stands by began, and the highest it has been since.
+    top: f32,
+    tall: f32,
 }
 
 /// What shuts a sheet, and whether the focus goes back to its control.
@@ -163,7 +167,9 @@ impl<'a> Sheet<'a> {
             ctx.request_repaint();
             return None;
         }
-        let (at, corner, room) = self.place(ctx.content_rect());
+        let stood = last.filter(|last| last.top == self.at.top());
+        let least = stood.map_or(LEAST, |last| last.tall);
+        let (at, corner, room) = self.place(ctx.content_rect(), least);
         let shown = Area::new(self.id)
             .order(Order::Middle)
             .pivot(corner)
@@ -188,14 +194,23 @@ impl<'a> Sheet<'a> {
                     })
                     .inner
             });
-        let focus = self.has_focus(ctx);
-        ctx.data_mut(|d| d.insert_temp(self.id, Last { pass, focus }));
+        let (inner, tall) = shown.inner;
+        let last = Last {
+            pass,
+            focus: self.has_focus(ctx),
+            top: self.at.top(),
+            tall: stood.map_or(tall, |last| last.tall.max(tall)),
+        };
+        ctx.data_mut(|d| d.insert_temp(self.id, last));
+        if self.stands == Stands::Beside && self.place(ctx.content_rect(), last.tall).0 != at {
+            ctx.request_discard("a sheet's height");
+        }
         if shown.response.should_close() {
             *open = false;
             self.give_back(ctx);
             ctx.request_repaint();
         }
-        Some(shown.inner)
+        Some(inner)
     }
 
     fn give_back(&self, ctx: &Context) {
@@ -223,14 +238,15 @@ impl<'a> Sheet<'a> {
         })
     }
 
-    /// Its title and its cross over what `add` lays out, which scrolls where `room` is too low.
+    /// Its title and its cross over what `add` lays out, which scrolls where `room` is too low; and how
+    /// high all of it is.
     fn lay<R>(
         &self,
         ui: &mut Ui,
         p: &Palette,
         (room, opens): (egui::Vec2, bool),
         add: impl FnOnce(&mut Ui) -> R,
-    ) -> R {
+    ) -> (R, f32) {
         ui.set_width(room.x);
         // The area gives it what it took last, which what grows in it would be cut to.
         ui.set_max_height(room.y);
@@ -261,10 +277,10 @@ impl<'a> Sheet<'a> {
                 }
             })
         });
-        let tall = room.y - title.response.rect.height() - BETWEEN;
-        ScrollArea::vertical()
+        let over = title.response.rect.height() + BETWEEN;
+        let held = ScrollArea::vertical()
             .id_salt(self.id)
-            .max_height(tall)
+            .max_height(room.y - over)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 let inside = Margin {
@@ -280,22 +296,25 @@ impl<'a> Sheet<'a> {
                         added
                     })
                     .inner
-            })
-            .inner
+            });
+        (held.inner, over + held.content_size.y)
     }
 
     /// Where it stands in `window`, by which of its corners, and the size it can have there: moved
-    /// to the left where it is too wide for its place, and up where that is too low.
-    fn place(&self, window: Rect) -> (Pos2, Align2, egui::Vec2) {
+    /// to the left where it is too wide for its place, and up where there is less than `tall` under it.
+    fn place(&self, window: Rect, tall: f32) -> (Pos2, Align2, egui::Vec2) {
         let window = window.shrink(APART);
         let wide = self.wide.min(window.width());
         let across = |x: f32| x.min(window.right() - wide).max(window.left());
-        let least = LEAST.min(window.height());
         let (x, y) = match self.stands {
             Stands::Under => (self.at.left(), self.at.bottom() + APART),
             Stands::Beside => (self.at.right() + APART, self.at.top()),
         };
         let (under, over) = (window.bottom() - y, self.at.top() - APART - window.top());
+        let least = match self.stands {
+            Stands::Under => LEAST,
+            Stands::Beside => tall,
+        };
         if self.stands == Stands::Under && under < least && over > under {
             let at = pos2(across(x), window.top() + over);
             return (at, Align2::LEFT_BOTTOM, vec2(wide, over));
