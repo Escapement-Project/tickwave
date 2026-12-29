@@ -5,6 +5,7 @@ import type { Selected } from "../decode/protocol.ts";
 import type { ViewDecode } from "../decode/tracks.ts";
 import { Card, CARD_CSS, type CardHost, type NoteShown } from "./card.ts";
 import { el } from "./dom.ts";
+import { FINGER_PX } from "./finger.ts";
 import { decoderIcon, ICON_CSS, type IconName } from "./icons.ts";
 
 /** What the view and its decoding have of what stands under the rows, whichever that is. */
@@ -61,6 +62,9 @@ export const UNDER_CSS = `
 .shelf, .shelf .who { scroll-margin-top: 24px; }
 @media (prefers-reduced-motion: reduce) { .shelf { animation: none; } }
 @media print { .shelf { display: none; } }
+/* As high as half the window at most: the rest of it comes as the page is scrolled to the view's end.
+   Its round corners stand under the window's foot, as rows show past them. */
+.shelf.held { position: sticky; z-index: 2; bottom: min(-10px, 50svh - var(--tall, 0px)); }
 .in-article > .shelf { border-radius: 0 0 10px 10px; overflow: hidden; }
 /* The last row's line keeps off the view's round corners. */
 .in-article > .stage:has(~ .shelf[hidden]) { padding-bottom: 6px; border-radius: 0 0 9px 9px; }
@@ -70,6 +74,7 @@ export const UNDER_CSS = `
 .in-article .card > .who { padding: 14px 8px 6px 12px; gap: 4px; }
 .in-article .card > .what { gap: 6px; padding-bottom: 4px; }
 .in-article .card .cells .cell:not(.plain) { min-height: 38px; padding-block: 2px; }
+@media (pointer: coarse) { .in-article .card .cells .cell:not(.plain) { min-height: ${FINGER_PX}px; } }
 /* It is as tall as it comes. */
 .in-article .card .named .heading { display: block; overflow: visible; }
 .in-article .card.narrowed > .who { padding-right: 40px; }
@@ -90,6 +95,7 @@ export class CardShelf implements Under {
   readonly #host: CardShelfHost;
   readonly #card: Card;
   #detailed = false;
+  readonly #grows = new ResizeObserver(() => this.#tall());
 
   constructor(host: CardShelfHost) {
     this.#host = host;
@@ -113,7 +119,9 @@ export class CardShelf implements Under {
   }
 
   get top(): number {
-    return this.el.parentElement!.getBoundingClientRect().bottom - this.height;
+    const foot = this.el.parentElement!.getBoundingClientRect().bottom;
+    const { bottom } = getComputedStyle(this.el);
+    return (this.#held ? Math.min(foot, innerHeight - parseFloat(bottom)) : foot) - this.height;
   }
 
   get below(): boolean {
@@ -122,6 +130,32 @@ export class CardShelf implements Under {
 
   get height(): number {
     return this.el.offsetHeight;
+  }
+
+  get #held(): boolean {
+    return this.el.classList.contains("held");
+  }
+
+  /** At most as high as `high` CSS px, in a view the page gives a height: what it says scrolls in that. */
+  limit(high: number | null): void {
+    this.el.style.maxHeight = high === null ? "" : `${high}px`;
+  }
+
+  /** Has it stand over the rows' lower part, where the window has no room for it under them, until it
+   * is shut: its head stays in sight. The height of what does. */
+  hold(on: boolean): number {
+    if (on !== this.#held) {
+      this.el.classList.toggle("held", on);
+      if (on) this.#grows.observe(this.el);
+      else this.#grows.disconnect();
+    }
+    if (!on) return this.height;
+    this.#tall();
+    return this.height + parseFloat(getComputedStyle(this.el).bottom);
+  }
+
+  #tall(): void {
+    this.el.style.setProperty("--tall", `${this.height}px`);
   }
 
   showsNote(id: string): boolean {
@@ -177,6 +211,7 @@ export class CardShelf implements Under {
     if (this.#detailed === this.shown) return make();
     this.#host.changing(() => {
       this.el.hidden = !this.#detailed;
+      if (!this.#detailed) this.hold(false);
       make();
     }, null);
   }

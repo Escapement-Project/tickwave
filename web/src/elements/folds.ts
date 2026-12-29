@@ -46,6 +46,8 @@ export const FOLDS_CSS = `
 .folds .which { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; pointer-events: auto; }
 /* As high as its text, for the rule at the anchor to go on over and under it. */
 .folds > b.which { display: block; height: ${WORDS}px; margin: ${(LINE - WORDS) / 2}px 0; line-height: ${WORDS}px; background: var(--ground); }
+/* A name longer than the line stands on two. */
+.folds.long > b.which { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; height: ${2 * WORDS}px; margin: ${(LINE - 2 * WORDS) / 2}px 0; white-space: normal; }
 .folds.low > b.which { margin: ${(LOW.line - WORDS) / 2}px 0; }
 .folds > select.which { height: 28px; min-height: 0; margin: ${(LINE - 28) / 2}px 0; padding: 0 2px 0 6px; }
 .folds.low > select.which { margin: 0; }
@@ -154,8 +156,10 @@ export class Folds {
     };
     const parts = [...this.key.children] as HTMLElement[];
     const first = parts[0] ? wide(parts[0]) : 0;
-    this.#tall = this.#which === null && first > 0 && FROM + wide(this.#left) + GAP + first + TO > this.#room;
+    const named = FROM + wide(this.#left) + TO;
+    this.#tall = this.#which === null && first > 0 && named + GAP + first > this.#room;
     this.el.classList.toggle("tall", this.#tall);
+    this.el.classList.toggle("long", !this.#low && named > this.#room);
     fitParts(this.key, this.key.children as HTMLCollectionOf<HTMLElement>);
     return was !== this.#tall;
   }

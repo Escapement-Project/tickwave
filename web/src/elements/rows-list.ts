@@ -127,6 +127,8 @@ export class RowsList {
   /** The channels whose rows the reader keeps at the top, by name. */
   #kept: ReadonlySet<string> = new Set();
   #cited: { readonly analysis: string; readonly lane: number; all: boolean } | null = null;
+  /** What was selected, cited or asked for last, whose row a citation brings into sight. */
+  #brought: { readonly analysis: string; readonly lane: number } | { readonly channel: number } | null = null;
   /** Around the row that the one being moved would join. */
   readonly #joining = el("div", "joining");
   /** The row the reader is moving: the first channel it holds, and the order it would leave. */
@@ -142,6 +144,7 @@ export class RowsList {
     this.#order = null;
     this.#kept = new Set();
     this.#cited = null;
+    this.#brought = null;
     this.#moving = null;
   }
 
@@ -227,8 +230,10 @@ export class RowsList {
     this.#bring(id, lane);
   }
 
-  /** The page shows something other than an item: no rows are left out for one. */
-  uncite(): void {
+  /** The page shows a note on `channel`, below 0 where it is on none, and not an item: no rows are left
+   * out for one. */
+  uncite(channel: number): void {
+    this.#brought = channel < 0 ? null : { channel };
     if (!this.#cited) return;
     this.#cited = null;
     this.#host.layout();
@@ -265,31 +270,48 @@ export class RowsList {
   }
 
   #bring(id: string, lane: number): void {
-    const line = this.#lineOf(id, lane);
-    if (line) this.#scrollTo(line);
+    this.#brought = { analysis: id, lane };
+    this.bringAgain();
   }
 
   /** Scrolls to the row `channel` is drawn in, an overlay's among them; to the first of a decoder
    * that reads it, where it is folded away under one. */
   bringChannel(channel: number): void {
-    const l = this.#host.plot.layout;
-    const own = l?.rows.find((r) => r.track.index === channel || r.overlay?.traces.some((t) => t.track.index === channel));
-    const name = this.#host.info()?.channels[channel].name;
-    const analyses = this.#host.analyses()?.analyses ?? [];
-    const row = own ?? l?.lines.find(({ row }) => "analysis" in row && analyses[row.analysis]?.inputs.some(([, on]) => on === name));
-    if (row) this.#scrollTo(row);
+    this.#brought = { channel };
+    this.bringAgain();
   }
 
-  /** Scrolls the rows, not the page, as far as shows the middle of `line`. */
-  #scrollTo(line: { readonly top: number; readonly height: number }): void {
+  /** Its row, or undefined where that isn't shown. */
+  get brought(): ListLine | undefined {
+    const b = this.#brought;
+    return !b ? undefined : "channel" in b ? this.#lineWith(b.channel) : this.#lineOf(b.analysis, b.lane);
+  }
+
+  /** Scrolls to it, once more where what stands under the rows took of their room since. */
+  bringAgain(): void {
+    const line = this.brought;
+    if (line) this.#scrollTo(line);
+  }
+
+  #lineWith(channel: number): ListLine | undefined {
+    const l = this.#host.plot.layout;
+    const own = l?.rows.find((r) => r.track.index === channel || r.overlay?.traces.some((t) => t.track.index === channel))?.line;
+    const name = this.#host.info()?.channels[channel].name;
+    const analyses = this.#host.analyses()?.analyses ?? [];
+    return own ?? l?.lines.find(({ row }) => "analysis" in row && analyses[row.analysis]?.inputs.some(([, on]) => on === name));
+  }
+
+  /** Scrolls the rows, not the page, as far as shows the middle of `line`; all of it in an article, and
+   * where its name stands over it, as half would be the name alone. */
+  #scrollTo(line: ListLine): void {
     const box = this.#host.plotBox.parentElement!;
     const { head } = this.#host;
     // One that is kept in sight is there.
     if (line.top < head.foot) return;
     const [top, bottom] = [line.top - head.foot, line.top + line.height - box.clientHeight];
-    const middle = line.height / 2;
+    const middle = this.#host.article() || (this.#host.plot.list?.band ?? 0) > 0 ? 0 : line.height / 2;
     if (box.scrollTop > top + middle) box.scrollTop = top;
-    else if (box.scrollTop < bottom - middle) box.scrollTop = bottom;
+    else if (box.scrollTop < Math.min(top, bottom - middle)) box.scrollTop = Math.min(top, bottom);
   }
 
   // Order ----------------------------------------------------------------------------------------

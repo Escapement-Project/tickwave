@@ -665,7 +665,7 @@ ones your text is about in `channels`.
 
 A view with `open` grows to that height as it loads. If the page under it mustn't move, give it a
 `min-height` in your CSS. Give it a `height` and it keeps to that, and the rows scroll inside it,
-under the time axis.
+under the time axis. So does what a card says that is too tall to leave the rows some of it.
 
 A view draws some 800 analog rows or 2,300 digital ones at most. With more than that it says how many
 it shows, and `channels` picks others.
@@ -1022,7 +1022,7 @@ in these tables:
 | Method or property | Does |
 |---|---|
 | `show(id, span?)` | opens the view at an annotation or a decoded item's citation, with its card, over `span` (`{start, end}` in ticks) if one is given. Resolves once it has drawn |
-| `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its shelf, brings it into sight as far as the screen holds it, from its top, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
+| `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its shelf, brings it into sight as far as the screen holds it, from its top or from where the cited row stands over its card, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
 | `hold(name)` | holds group `name` at an edge in sight that it shares with another group, the one nearest the middle of the window, or at the middle where it shares none. From then on its band stretches it from there. A group that's held is let go: its clock runs as the others do again, and the place it was held at stays where it is |
@@ -1211,7 +1211,10 @@ all its tools, and a view with `shaping` is the same. One in a page has these of
   shown.
 - **Cursors A and B**, with the time between them and the ×.
 - **The card** of the item or the note selected, with its cells, its figures and its text, and a ×
-  to put it away. The rows stay where they are as it comes and goes.
+  to put it away. The rows stay where they are as it comes and goes. Where a citation brought it up
+  and the window doesn't hold the rows and the card, as on a phone, the row that was cited stands over
+  the card, which lies over the rows under that one, with half the window at most. Scroll on, and the
+  rest of the card comes at the view's end.
 
 It has no foot, lists, find, ⋯ or form, and no key for them. None of those is made and hidden, and
 nothing is counted or decoded for them.

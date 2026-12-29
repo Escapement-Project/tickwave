@@ -1977,9 +1977,11 @@ export class TickwaveView extends TickwaveElement {
     const held = box < height - 1;
     const rows = held ? box : height;
     let most = rows;
+    // Under a card an article's rows have the room too that keeps them off the view's round corners.
+    const all = given > 0 ? Math.max(given, rows, this.#article ? box : 0) : rows;
+    if (under instanceof CardShelf) under.limit(given > 0 ? Math.min(Math.max(SHELF_FIRST, all - this.#rowsLeft), all - ROWS_DRAGGED) : null);
     // In an article a card makes the view higher by what it takes.
     if (under.shown && (this.#tools || given > 0)) {
-      const all = given > 0 ? Math.max(given, rows) : rows;
       const took = this.#tools?.shelf.limit(...this.#shelfRoom(all, given > 0)) ?? under.height;
       if (given > 0) most = Math.max(all - took, this.#rowsLeft);
       else most = Math.max(rows - took, Math.min(rows, this.#rowsLeft));
@@ -2315,7 +2317,7 @@ export class TickwaveView extends TickwaveElement {
   /** The note `a` is the one in focus: on the plot and on the card. */
   #stand(a: Annotation): void {
     if (a.ref !== null && citesItem(a.ref, this.#loaded!.annotations.decode.analyses)) this.#decoding.cite(a.ref);
-    else this.#rows.uncite();
+    else this.#rows.uncite(this.#loaded!.info.channels.findIndex((c) => a.channels?.includes(c.name)));
     this.#plot.focus = a.id;
     this.#under.setNote(this.#noteShown(a));
   }
@@ -2396,18 +2398,37 @@ export class TickwaveView extends TickwaveElement {
 
   /** Scrolls the plot into sight, in an article with what is over it, and the whole card of an item
    * selected, where they aren't. Where the window doesn't hold the view, its title and buttons leave
-   * the rows and the card their room. */
+   * the rows and the card their room; and where it doesn't hold those, the row that was cited stands
+   * over the card's head. */
   #toSight(): void {
     const page = scroller(this);
     const inner = page && page !== document.scrollingElement ? page.getBoundingClientRect() : null;
     const [above, bottom] = inner ? [inner.top, inner.bottom] : [0, window.visualViewport?.height ?? window.innerHeight];
     const top = above + this.#over.stop;
     const from = (this.#article ? this.#viewer : this.#over.el).getBoundingClientRect().top;
+    const behavior = reducedMotion() ? "auto" : "smooth";
+    if (this.#under instanceof CardShelf && this.#under.shown) {
+      this.#scrolling(() => this.#rows.bringAgain());
+      const over = this.#viewer.offsetHeight > bottom - top;
+      const seen = this.#under.hold(over);
+      if (over) {
+        const line = this.#rows.brought;
+        const axis = this.#over.el.getBoundingClientRect();
+        const card = bottom - seen;
+        // Rows that scroll in the view go under its axis, which stays; the page takes the rest.
+        if (line) this.#scrolling(() => (this.#scroll.scrollTop += Math.max(0, this.#plotBox.getBoundingClientRect().top + line.top + line.height - (from - top) - card)));
+        const rows = this.#plotBox.getBoundingClientRect().top;
+        const [first, last] = line ? [rows + line.top, rows + line.top + line.height] : [axis.bottom, axis.bottom];
+        if (axis.top >= top - 0.5 && first >= axis.bottom - 0.5 && last <= card + 0.5) return;
+        const by = Math.max(from - top, Math.min(last - card, first - top - axis.height));
+        page?.scrollTo({ top: page.scrollTop + by, behavior });
+        return;
+      }
+    }
     const view = this.getBoundingClientRect();
     // The view's own foot and not the card's, which may be rising yet.
     const foot = this.#under.shown ? view.bottom : this.#scroll.getBoundingClientRect().bottom;
     if (from >= top - 0.5 && foot <= bottom + 0.5) return;
-    const behavior = reducedMotion() ? "auto" : "smooth";
     if (view.height <= bottom - top) this.scrollIntoView({ block: "nearest", behavior });
     else this.#viewer.scrollIntoView({ block: "start", behavior });
   }
