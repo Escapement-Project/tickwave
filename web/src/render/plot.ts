@@ -39,6 +39,7 @@ import { boxAt, DASH, drawTracks, LANE_PX, PALE, sameKey, stacked, trackGutter, 
 import { onPaper, reducedMotion } from "../face.ts";
 import { LONGEST_SIDE, canvasRatio, clear, onColours, tallestCanvas } from "./canvas.ts";
 import { fitName } from "./fit.ts";
+import { drawHeld, inOneSheet } from "./strips.ts";
 import { grown, GROWS_TO } from "./heights.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { inOneLane, layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
@@ -1522,9 +1523,10 @@ export class Plot {
   /** Every row's traces, the lengths under them and the tracks. */
   #drawRows(l: Layout, p: Palette, grid: Grid, revealX: number): void {
     const ctx = this.#ctx;
-    for (const r of l.rows) {
+    inOneSheet(ctx, () => l.rows.forEach((r) => {
       this.#drawRow(r, grid, revealX);
-      if (!this.pale.has(r.track.index)) continue;
+      if (!this.pale.has(r.track.index)) return;
+      drawHeld(ctx);
       // Thinned, whatever ground the canvas lies on.
       ctx.globalCompositeOperation = "destination-out";
       ctx.globalAlpha = 0.6;
@@ -1532,7 +1534,7 @@ export class Plot {
       ctx.fillRect(l.plotLeft, r.top, l.plotRight - l.plotLeft, r.height - 1);
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = "source-over";
-    }
+    }));
     for (const line of l.lines) if (line.row.kind === "lengths") this.#drawLengths(line, line.row.of);
     // Every box's ends go through this scale.
     const [{ start }, per] = [this.view, this.perPx];
@@ -1940,6 +1942,7 @@ export class Plot {
     // Faded under the page's colour: still there to trim back to.
     const l = this.layout!;
     const ctx = this.#ctx;
+    drawHeld(ctx);
     const x0 = Math.max(l.plotLeft, this.xAt(channelStart(track.channel)));
     const x1 = Math.min(l.plotRight, this.xAt(track.channel.end), revealX);
     ctx.save();

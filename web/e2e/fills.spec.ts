@@ -71,7 +71,7 @@ test("a crowded row's band and rails each draw at one opacity down the column, t
   expect(unlike).toBeGreaterThan(10);
 });
 
-test("a crowded row its notes split into stretches puts and draws each line width's fills once a draw, however many stretches take turns at them", async ({ page }) => {
+test("the rows' fills are put in one go a draw, and each line width's drawn once, however many stretches a row's notes split it into", async ({ page }) => {
   // 40 ms of identify-swd: SWCLK and SWDIO crowd, and the sidecar paints the probe's and the
   // target's turns, the target's heavier, so each row's stretches take turns at a line width's
   // fills and another's.
@@ -103,12 +103,11 @@ test("a crowded row its notes split into stretches puts and draws each line widt
   await frames();
   const draws = await page.evaluate(() => (window as unknown as { e2eDraws: { puts: number; images: number }[] }).e2eDraws);
   expect(draws).not.toEqual([]);
-  // Two rows, each at two line widths at most: four sets of fills, put once each, and each drawn
-  // as its band and its two rails.
+  // Two rows, SWDIO's at two line widths: three sets of fills, put in one go, and each drawn as its band
+  // and its two rails.
   for (const { puts, images } of draws) {
-    expect(puts).toBeGreaterThan(0);
-    expect(puts).toBeLessThanOrEqual(4);
-    expect(images).toBe(3 * puts);
+    expect(puts).toBe(1);
+    expect(images).toBe(3 * 3);
   }
   // Not vacuous: dozens of stretches take turns along SWDIO, the target's painted taller.
   const spans = (await columns(page, 1)).map((c) => painted(c).join());
