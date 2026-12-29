@@ -2,7 +2,8 @@
 //! reader picked. JavaScript keeps the files and reads them for it through `tickwaveConvert.read`,
 //! a slice at a time, so a Saleae export larger than WASM's memory still converts. It also writes a
 //! recording in another tool's format, finishes one cut off, edits a sidecar's hand-written file for
-//! the Open page, and bundles a sidecar into a recording.
+//! the Open page, keeps the persistence views a reader sets up there, and bundles a sidecar into a
+//! recording.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
 mod copy;
+mod persistences;
 use copy::Copy;
 
 // The worker defines these on `globalThis.tickwaveConvert` before it calls in. Free functions,

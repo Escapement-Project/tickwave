@@ -30,6 +30,8 @@ export interface MenuItem {
   readonly ticked?: boolean;
   /** What it and those after it are of, said over it, where that isn't what the menu is of. */
   readonly of?: string;
+  /** Is given its element, to put more in it. */
+  made?(e: HTMLElement): void;
   run(): void;
 }
 
@@ -199,6 +201,7 @@ export class Menu extends Popover {
       } else if (item.gesture) e.append(el("span", "keys", item.gesture));
       if (item.disabled) e.setAttribute("aria-disabled", "true");
       if (item.title) e.title = item.title;
+      item.made?.(e);
       const run = () => {
         if (item.disabled) return;
         if (tick) e.ariaChecked = String((tick.checked = !tick.checked));

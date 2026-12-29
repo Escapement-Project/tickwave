@@ -504,8 +504,8 @@ scissors there trim every channel to A to B, and put it back when pressed again,
 is gone from the list of channels. Move and Select are gone from the toolbar. While you trim one channel,
 the end you drag says what it keeps.
 
-In a persistence view too, a drag sets cursors A and B at its two ends. It selected a span of its own beside
-them.
+In a persistence view too, in both viewers, a drag sets cursors A and B at its two ends. It selected a span
+of its own beside them.
 
 Measure there, or M, lists what every channel does from A to B over the foot, so the rows keep their width.
 It has the figures of the Measure tab, which is gone, and those of the web viewer's list: how many rises a
@@ -567,12 +567,16 @@ channel's own row has. Chips narrow the list by kind, or errors by what they say
 it to what's on screen. What you select shows beside the list. What a UART or a memory read says is there
 as lines, or as one text.
 
-The native viewer sets up persistence views, where you had to write one in a sidecar. Press persistence
-at the foot, and every rise of the clock lies over the others. A sentence on the plot says what's laid over
-the others, and its dropdowns take another edge, another channel, or a kind of decoded item or note. Or
-right-click an edge, an item or a note, and choose Lay every … over the others. The view has rows of its
-own, the strip's window says which part of the recording it looks at, and Save puts it in with your notes.
-Persistence has gone from the end of the toolbar.
+Both viewers set up persistence views, where you had to write one in a sidecar. Press persistence at the
+foot, and every rise of the clock lies over the others. A sentence on the plot says what's laid over the
+others, and its dropdowns take another edge, another channel, or a kind of decoded item or note. Or
+right-click an edge, an item or a note, and choose Lay every … over the others; on a touch screen, a row's
+own sheet has it. The view has rows of its own, the strip's window says which part of the recording it looks
+at, and Save puts it in with your notes. Persistence has gone from the end of the native viewer's toolbar.
+
+On your own pages, a persistence view has its label over the plot, or else what is laid over itself, as
+"Every rise of SCL". While there is nothing to draw yet, the plot says why. Cursors A and B have the plot's
+flags in it, so its parts `readout` and `clear-button` are gone.
 
 For hosts of the egui renderer, `Lays` holds the persistence views that a reader sets up. `Graph::lays`
 draws the one that shows, `Shelf::lays` puts their entry at the foot, and `Lays::entry` offers one in a

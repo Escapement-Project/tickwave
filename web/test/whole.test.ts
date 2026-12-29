@@ -66,7 +66,7 @@ test("two errors in one column are one mark, and one at the very end is in the l
 });
 
 const palette = { ink: "ink", rule: "rule", faultFill: "fault" } as unknown as Palette;
-const NONE: Marks = { errors: [], searched: null, listed: null, picked: null, cursors: { a: null, b: null }, pins: [] };
+const NONE: Marks = { errors: [], searched: null, listed: null, laid: null, picked: null, cursors: { a: null, b: null }, pins: [] };
 
 /** What the marks `m` draw on a strip 100 by 40 over 1,000 ticks. */
 function marked(m: Partial<Marks>): Required<Pick<Drawn, "rects" | "clips">> & { hatched: boolean } {

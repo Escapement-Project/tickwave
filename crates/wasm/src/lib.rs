@@ -21,6 +21,8 @@ use escapement_tickwave_format::decode::{self, DecodeError, Footer};
 use escapement_tickwave_format::header::{
     ChannelKind, MAGIC, MAJOR, PREAMBLE_LEN, TRAILER_LEN, Trailer,
 };
+#[cfg(feature = "annotations")]
+use escapement_tickwave_present::persistence::{Anchor, Channel, Holds};
 use escapement_tickwave_view as view;
 #[cfg(feature = "annotations")]
 use serde::Serialize;
@@ -190,6 +192,7 @@ impl Recording {
             return Err(JsError::new(&resolved.problems.join("\n")));
         }
         // `problems` names what each of these leaves out.
+        let persistences = annotations::persistences_json(hand, &included, header).0;
         let out = Sidecar {
             annotations: &resolved.annotations,
             problems: &resolved.problems,
@@ -200,7 +203,8 @@ impl Recording {
             roles: annotations::roles_json(hand, &included).0,
             view: annotations::view_json(hand, header).ok().flatten(),
             overlays: annotations::overlays_json(hand, header).0,
-            persistences: annotations::persistences_json(hand, &included, header).0,
+            called: persistences.iter().map(called).collect(),
+            persistences,
         };
         Ok(serde_json::to_string(&out).expect("annotations serialise"))
     }
@@ -237,10 +241,13 @@ impl Recording {
             Err(view::Error::Annotations(why)) => Ok(Err(why)),
             read => read.map(Ok),
         })?;
+        let persistences = annotations::persistences_json(hand, &included, header).0;
         let json = match read {
             None => return Ok(None),
             Some(Err(why)) => serde_json::to_string(&Refused { refused: &why }),
             Some(Ok(read)) => serde_json::to_string(&Read {
+                called: persistences.iter().map(called).collect(),
+                persistences,
                 list: &read.list,
                 problems: &read.problems,
                 notes: &read.notes,
@@ -248,7 +255,6 @@ impl Recording {
                 roles: annotations::roles_json(hand, &included).0,
                 view: annotations::view_json(hand, header).ok().flatten(),
                 overlays: annotations::overlays_json(hand, header).0,
-                persistences: annotations::persistences_json(hand, &included, header).0,
                 analyses: annotations::analyses_json(hand, &included, header).0,
                 pending: placed(&read.pending),
                 generators: annotations::generator_names(&included),
@@ -318,6 +324,7 @@ struct Sidecar<'a> {
     overlays: Vec<Overlay>,
     /// The persistence views that hold to the rules (ANNOTATIONS.md, "Persistence").
     persistences: Vec<Persistence>,
+    called: Vec<Called>,
 }
 
 /// `annotations`' answer, whose fields opened.ts describes. What the sidecar declares is in its
@@ -333,9 +340,31 @@ struct Read<'a> {
     view: Option<View>,
     overlays: Vec<Overlay>,
     persistences: Vec<Persistence>,
+    called: Vec<Called>,
     analyses: Vec<Analysis>,
     pending: Vec<Waiting<'a>>,
     generators: Vec<String>,
+}
+
+/// What a persistence view is taken at in words, and one and several of those: a channel's name
+/// stands in them as `CHANNEL`, for the view to put what it shows the channel as.
+#[cfg(feature = "annotations")]
+type Called = [String; 3];
+#[cfg(feature = "annotations")]
+const CHANNEL: &str = "\u{fffc}";
+
+#[cfg(feature = "annotations")]
+fn called(table: &Persistence) -> Called {
+    let mut holds = Holds::default();
+    if let Anchor::Edge { channel, .. } = &table.anchor {
+        holds.channels.push(Channel {
+            name: channel.clone(),
+            shown: CHANNEL.into(),
+            ..Channel::default()
+        });
+    }
+    let at = &table.anchor;
+    [holds.every(at), holds.many(at, 1), holds.many(at, 2)]
 }
 
 #[cfg(feature = "annotations")]

@@ -32,7 +32,7 @@ import {
   type SpanStatistics,
   type Swings,
 } from "../source.ts";
-import type { Analysis, CoreAnnotation, DeclaredOverlay, DeclaredPersistence, StoredView, Waiting } from "../annotations.ts";
+import type { Analysis, Called, CoreAnnotation, DeclaredOverlay, DeclaredPersistence, StoredView, Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
 import { HttpBytes, join, type Bytes } from "./bytes.ts";
 import type { FileTail } from "./client.ts";
@@ -161,6 +161,7 @@ export interface AnnotationsRead {
   readonly view: StoredView | null;
   readonly overlays: DeclaredOverlay[];
   readonly persistences: DeclaredPersistence[];
+  readonly called: Called[];
   /** The analyses the bundle's `[[decode]]` tables give, whole before any part is read. */
   readonly analyses: Analysis[];
   /** The hand-written file's aliases of decoded items, each at the index it takes in `list`. */

@@ -64,7 +64,7 @@ for (const [scheme, width] of [["light", 1440], ["dark", 2560], ["dark", 390]] a
     await expect(page.locator("#paper-name")).toHaveText("decoding.record");
     await expect(page.locator("#paper-stretch")).toHaveText("377.0000 ms to 377.1500 ms, of 523.6 ms");
     for (const gone of ["header", "footer", "#corner-name", "#about"]) await expect(page.locator(gone).first(), gone).toBeHidden();
-    for (const gone of [".strip", ".foot", ".add-row", ".drawing"]) await expect(view.locator(gone), gone).toBeHidden();
+    for (const gone of [".strip", ".foot", ".add-row", ".drawing"]) await expect(view.locator(gone).first(), gone).toBeHidden();
     // With the browser's backgrounds on, too.
     expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgb(255, 255, 255)");
     const paper = view.locator(".paper");

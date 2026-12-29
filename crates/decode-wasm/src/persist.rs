@@ -8,6 +8,7 @@
 use crate::bytes::Held;
 use crate::session::Session;
 use escapement_tickwave_present::decoding::persist::Feed;
+use escapement_tickwave_present::persistence::Usual;
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::persistence::{
     Anchor, Budget, Fold, Given, Grid, NO_DECODE, PIXELS_AT_MOST, PaintFrom, PaintSpan,
@@ -27,6 +28,8 @@ const BATCH: u64 = 256;
 /// About the bytes a plan fetches ahead: it takes the stretch of the region whose blocks come to
 /// between half and twice this.
 const PLAN_BYTES: u64 = 4 << 20;
+/// How many equal parts of the recording `starts` tells apart: more than a view's strip has columns.
+const PARTS: i64 = 2048;
 
 /// A grid as the page lays it out (`persistence::Grid`): the window in ticks from the
 /// occurrence, its columns, and each row's top and height in device px with each trace's value
@@ -96,6 +99,8 @@ pub struct Persist {
     cancel: AtomicBool,
     /// What the view's decode session feeds the fold, where it has one.
     feed: Option<Feed>,
+    /// Where it fed the table's own anchor, a decoded kind: a tick of each of the `PARTS`.
+    starts: Vec<i64>,
     /// The span, where known: the table's ticks, what `@<id>` names once resolved, or the whole
     /// recording.
     span: Option<Range<i64>>,
@@ -156,18 +161,9 @@ impl Persist {
                 grid.columns
             ));
         }
-        let digital = |c: usize| {
-            matches!(
-                rec.channels().get(c).map(|i| &i.kind),
-                Some(ChannelKind::Digital)
-            )
-        };
-        let unavailable = |c: usize| {
-            matches!(
-                rec.channels().get(c).map(|i| &i.kind),
-                Some(ChannelKind::Unavailable)
-            )
-        };
+        let kind = |c: usize| rec.channels().get(c).map(|i| &i.kind);
+        let digital = |c| matches!(kind(c), Some(ChannelKind::Digital));
+        let unavailable = |c| matches!(kind(c), Some(ChannelKind::Unavailable));
         let mut row_of = vec![None; table.traces().len()];
         for (r, row) in rows(&table, digital, unavailable).into_iter().enumerate() {
             match row {
@@ -192,6 +188,7 @@ impl Persist {
             looks,
             cancel: AtomicBool::new(false),
             feed: None,
+            starts: vec![],
             span,
             refused: None,
             planned: planned.max(0),
@@ -249,6 +246,17 @@ impl Persist {
             return;
         };
         if let Some(given) = feed.feed(s.running_mut()) {
+            let part = |t: i64| t / (self.rec.length() / PARTS).max(1);
+            for &t in given
+                .occurrences
+                .iter()
+                .filter(|o| o.0 == 0)
+                .flat_map(|o| &o.1)
+            {
+                if self.starts.last().is_none_or(|&last| part(last) != part(t)) {
+                    self.starts.push(t);
+                }
+            }
             self.fold.give(given);
         }
         if self.span.is_none()
@@ -265,9 +273,11 @@ impl Persist {
     }
 
     /// Folds while `more` says to and the fold can go on; then where it stands, as JSON:
-    /// `{folded, total, complete, waiting, failed, refused, shown}`, `folded` and `total` by
-    /// anchor; `shown` by trace, each analog trace's least and greatest value over the window so
-    /// far as [low, high] (`Fold::values`), null for a digital one or one with none yet.
+    /// `{folded, total, complete, waiting, failed, refused, shown, usual, starts}`, `folded` and
+    /// `total` by anchor; `shown` by trace, each analog trace's least and greatest value over the
+    /// window so far as [low, high] (`Fold::values`), null for a digital one or one with none yet;
+    /// and of the table's own anchor where that is a decoded kind, what is usual of it, null until
+    /// that is known, and where along the recording it was found.
     pub fn step(&mut self, more: &mut dyn FnMut() -> bool) -> Result<Json, String> {
         if self.refusal().is_none() {
             loop {
@@ -294,10 +304,17 @@ impl Persist {
             Some(_) => None,
             None => waiting_words(&self.fold.needs(), feed.and_then(Feed::said)),
         };
+        let complete = self.fold.complete();
+        let spans = feed.map_or(&[][..], |f| f.spans());
+        let decoded = matches!(self.table.anchors()[0], Anchor::Decoded { .. });
+        let known = complete || spans.len() > 1 || spans.iter().any(|&(_, lasts)| lasts > 0);
+        let usual = (decoded && known).then(|| Usual::of(spans, self.rec.length()));
         json!({
+            "usual": usual,
+            "starts": self.starts,
             "folded": anchors.clone().map(|a| self.fold.folded(a)).collect::<Vec<_>>(),
             "total": anchors.map(|a| self.fold.total(a)).collect::<Vec<_>>(),
-            "complete": self.fold.complete(),
+            "complete": complete,
             "waiting": waiting,
             "failed": feed.and_then(Feed::failed),
             "refused": self.refusal(),

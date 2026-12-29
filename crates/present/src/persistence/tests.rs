@@ -14,32 +14,8 @@ fn list<T>(v: &Value, of: impl Fn(&Value) -> T) -> Vec<T> {
         .map_or_else(Vec::new, |l| l.iter().map(of).collect())
 }
 
-fn pair<T>(v: &Value, second: impl Fn(&Value) -> T) -> (String, T) {
-    (text(&v[0]), second(&v[1]))
-}
-
 fn holds(v: &Value) -> Holds {
-    let number = |v: &Value| v.as_u64().unwrap();
-    Holds {
-        channels: list(&v["channels"], |c| Channel {
-            name: text(&c["name"]),
-            shown: text(&c["shown"]),
-            digital: c["digital"] == true,
-            unit: c["unit"].as_str().map(str::to_owned),
-            edges: number(&c["edges"]),
-        }),
-        decoders: list(&v["decoders"], |d| Decoder {
-            id: text(&d["id"]),
-            shown: text(&d["shown"]),
-            on: list(&d["on"], |on| pair(on, text)),
-            kinds: list(&d["kinds"], |k| pair(k, number)),
-        }),
-        noted: list(&v["noted"], |n| Noted {
-            kind: text(&n["kind"]),
-            count: number(&n["count"]),
-            channels: list(&n["channels"], text),
-        }),
-    }
+    serde_json::from_value(v.clone()).unwrap()
 }
 
 fn table(v: &Value) -> Persistence {
@@ -47,10 +23,7 @@ fn table(v: &Value) -> Persistence {
 }
 
 fn usual(v: &Value) -> Usual {
-    match v["lasts"].as_i64() {
-        Some(t) => Usual::Lasts(t),
-        None => Usual::Between(v["between"].as_i64().unwrap()),
-    }
+    serde_json::from_value(v.clone()).unwrap()
 }
 
 /// What the row's function gives.
@@ -66,13 +39,11 @@ fn given(row: &Value, all: &Value) -> Value {
                 (s[0].as_i64().unwrap(), s[1].as_i64().unwrap())
             });
             let usual = Usual::of(&spans, args["length"].as_i64().unwrap());
-            let (between, lasts) = match usual {
-                Usual::Between(t) => (Some(t), None),
-                Usual::Lasts(t) => (None, Some(t)),
-            };
             let around = usual.around();
-            json!({ "between": between, "lasts": lasts, "around": around,
-                    "reach": usual.reach(around) })
+            let mut got = json!(usual);
+            got["around"] = json!(around);
+            got["reach"] = json!(usual.reach(around));
+            got
         }
         "first" => json!(holds.first().map(|a| a.to_string())),
         "wires" => json!(holds.wires().map(|w| &w.name).collect::<Vec<_>>()),
@@ -101,6 +72,13 @@ fn given(row: &Value, all: &Value) -> Value {
             let clock = Ratio::integer(CLOCK).unwrap();
             written(&list(&args["views"], table), &filed, clock)
                 .map_or_else(|why| json!({ "refused": why }), |t| json!(t))
+        }
+        "renamed" => {
+            let decoders = list(&args["decoders"], text);
+            let channel = |c: &str| Some(args["channels"].get(c)?.as_str()?.to_owned());
+            json!(renamed(&was(), channel, |id| decoders
+                .iter()
+                .any(|d| d == id)))
         }
         name => panic!("no function {name}"),
     }
@@ -160,10 +138,7 @@ fn a_file_reads_back_as_the_views_it_was_left_with() {
         header.content_id
     );
     let read = |hand: &str| annotations::persistences(hand, &[], &header).0;
-    let filed = Filed {
-        ids: vec![Some("odd".into()), Some("eye".into())],
-        kept: read(&hand),
-    };
+    let filed = Filed::of(&annotations::hand_keys(&hand).unwrap(), read(&hand));
     assert_eq!(filed.kept.len(), 1, "{hand}");
     let wire = |name: &str| Channel {
         name: name.into(),

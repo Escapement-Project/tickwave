@@ -41,6 +41,8 @@ export interface ItemMenuHost {
   expect(): ((of: GroupKey, expects: boolean) => void) | null;
   /** The recording as another page names it, and its sidecar where that isn't in the recording. */
   files(): { readonly src: string; readonly annotations: string | null };
+  /** What lays every item of its kind over the others; null for nothing. */
+  lay(at: ItemAt): MenuItem | null;
   /** Whether the sidecar has analysis `id`: one that the reader added isn't in it yet. */
   inSidecar(id: string): boolean;
 }
@@ -81,7 +83,9 @@ export class ItemMenu {
   /** Opens over `of` at a point on screen, `back` giving the focus back. */
   open(of: ItemOf, at: Point, back: () => void): void {
     const h = this.#host;
-    const saved = h.inSidecar(of.citation.split("/")[0]);
+    const [id] = of.citation.split("/");
+    const saved = h.inSidecar(id);
+    const lay = h.lay(of.at);
     const { error } = of;
     const expect = h.expect();
     this.#menu.openAt(at, of.heading, [
@@ -96,6 +100,7 @@ export class ItemMenu {
         run: () => h.copy(forPage(h.files(), of.citation, of.heading)),
       },
       { label: "Zoom to it", gesture: "double-click", run: () => h.frame(of.at) },
+      ...(lay ? [lay] : []),
       ...(error && expect ? [expecting(error, expect)] : []),
     ], back);
   }

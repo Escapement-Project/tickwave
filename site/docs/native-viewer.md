@@ -262,7 +262,6 @@ the list stays decoded, and the line under that says how much of it.
 
 ## What the page doesn't have
 
-- **[Set up a persistence view](#setting-up-a-persistence-view)** without writing it in a sidecar.
 - **Hide a channel.** Untick it in Channels, or [right-click it](#right-clicking). Beside + Row
   it says how many are hidden. If you then save, the recording opens that way for others too, and
   they can still bring the channel back.

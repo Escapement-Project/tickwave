@@ -11,6 +11,9 @@ import { ENDS_CSS } from "./trim-ends.ts";
 import { FILE_FORM_CSS } from "./file-form.ts";
 import { FOLDS_CSS } from "./folds.ts";
 import { KEYS_CSS } from "./keys-list.ts";
+import { LAY_OFFER_CSS } from "./lay-offer.ts";
+import { LAYS_LINE_CSS } from "./lays-line.ts";
+import { LAYS_ROWS_CSS } from "./lays-rows.ts";
 import { SHEET_CSS } from "./sheet.ts";
 import { OVER_CSS } from "./over.ts";
 import { ROW_HANDLES_CSS } from "./row-handles.ts";
@@ -71,6 +74,8 @@ canvas { display: block; }
   padding: 6px 12px; border-radius: 6px; background: var(--ink, CanvasText); color: var(--page, Canvas);
   font-size: 13px; opacity: 0; transition: opacity .15s; }
 .hint.shown { opacity: 1; }
+.hint button { margin: -3px -6px -3px 10px; color: inherit; border-color: currentColor; pointer-events: auto; }
+.hint:not(.shown) button { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .hint { transition: none; } }
 /* What a print has in place of all of it (view.ts's #toPaper), whole on one sheet. */
 .paper { display: none; }
@@ -109,7 +114,7 @@ export const TOOLS_CSS = `
   border: 1px solid var(--rule, GrayText); border-radius: 6px; background: none; color: var(--ink, CanvasText); font: inherit; font-size: 13px; cursor: pointer; }
 .add-row:hover { background: var(--wash, transparent); }
 @media print { .add-row { display: none; } }
-${ROW_HANDLES_CSS}.grip { position: absolute; left: 4px; width: ${GRIP_PX}px; cursor: grab; touch-action: none; border-radius: 4px; }
+${LAYS_LINE_CSS}${LAYS_ROWS_CSS}${LAY_OFFER_CSS}${ROW_HANDLES_CSS}.grip { position: absolute; left: 4px; width: ${GRIP_PX}px; cursor: grab; touch-action: none; border-radius: 4px; }
 /* Three dots a row, in the middle of it, so each row's grip stands apart from the next. */
 .grip::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 16px; margin-top: -8px;
   background: radial-gradient(circle, var(--ink-2, GrayText) 1.2px, transparent 1.5px) center / 6px 6px repeat-y; }

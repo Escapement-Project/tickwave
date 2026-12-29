@@ -15,7 +15,7 @@ use crate::capture_words::exact_time;
 
 mod laid;
 
-pub use laid::{Laid, named};
+pub use laid::Laid;
 
 /// A hand-written note on the capture, with its ticks as the file holds them, unmoved.
 #[derive(Clone, Debug)]

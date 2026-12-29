@@ -19,6 +19,8 @@ export interface ChannelRow {
   /** Its row of how long each pulse lasts; null for one that can have none. */
   readonly lengths: { readonly on: boolean; show(on: boolean): void } | null;
   readonly place: RowPlace | null;
+  /** What lays every rise of it over the others; null for a row of values. */
+  readonly lay: { readonly label: string; run(): void } | null;
   /** Null for the last row. */
   readonly hide: (() => void) | null;
   /** Null for a channel that is recorded. */
@@ -134,6 +136,10 @@ export class ChannelForm {
       row.lengths === null ? [] : [{ id: "row-lengths", icon: "lengths", label: lengthsWords(row.lengths.on), run: () => {
         row.lengths!.show(!row.lengths!.on);
         again();
+      } }],
+      row.lay === null ? [] : [{ id: "row-lay", icon: "fold", label: row.lay.label.replace("\n", " "), run: () => {
+        this.#sheet.shut(true);
+        row.lay!.run();
       } }],
       [
         ...placeEntries(row.place, again),

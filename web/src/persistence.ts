@@ -53,38 +53,6 @@ function fromTheAnchor(ticks: number, timebase: Ratio, step: Ratio): string {
   return `${ticks > 0 ? "+" : ""}${formatInterval(ticks, timebase, step)} from the anchor`;
 }
 
-/** A line of the readout under the plot: each figure's name and its words. */
-export type ReadoutLine = readonly (readonly [string, string])[];
-
-/**
- * The readout under a persistence view's plot, a line each: cursors `a` and `b` from the anchor,
- * and B − A where both are placed; and the selection's start and end from the anchor, either way
- * round, and its duration. Ticks, at the source's resolution as `readingWords` takes them.
- */
-export function readoutWords(
-  a: number | null,
-  b: number | null,
-  selection: readonly [number, number] | null,
-  timebase: Ratio,
-  step: Ratio,
-): ReadoutLine[] {
-  const out: ReadoutLine[] = [];
-  if (a !== null) {
-    const line: [string, string][] = [["A", fromTheAnchor(a, timebase, step)]];
-    if (b !== null) line.push(["B", fromTheAnchor(b, timebase, step)], ["B − A", formatInterval(b - a, timebase, step)]);
-    out.push(line);
-  }
-  if (selection) {
-    const [start, end] = [Math.min(...selection), Math.max(...selection)];
-    out.push([
-      ["start", fromTheAnchor(start, timebase, step)],
-      ["end", fromTheAnchor(end, timebase, step)],
-      ["duration", formatInterval(end - start, timebase, step)],
-    ]);
-  }
-  return out;
-}
-
 /** The most pixels a fold counts, over all its traces' rows: the view core's
  * `persistence::PIXELS_AT_MOST`. */
 export const PIXELS_AT_MOST = 2 ** 24;

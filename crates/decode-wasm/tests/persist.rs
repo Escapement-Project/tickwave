@@ -344,6 +344,55 @@ fn a_decoded_anchor_and_an_aliass_span_come_from_the_sessions_walk() {
     assert!(state["folded"][0].as_u64().unwrap() > 1, "{state}");
 }
 
+/// What a view set up on a decoded kind opens with, and where the strip marks it: known as soon as a
+/// transfer's length is, and where its part has none, once that is all looked at.
+#[test]
+fn a_decoded_anchor_says_how_long_one_usually_is_and_where_they_are() {
+    let file = capture();
+    let (_, held) = served(file.clone());
+    let mut s = session(&held);
+    let mut taken = |span: &str| {
+        let body = format!(
+            "anchor = \"swd/transfer\"\naround = \"-2us..60us\"\n{span}\
+             traces = [{{ channel = \"SWDIO\" }}]\n"
+        );
+        let mut p = persist(&file, &held, &body, false, None);
+        p.give(r#"{"decode": true}"#).unwrap();
+        assert_eq!(p.step(&mut || true).unwrap()["usual"], Value::Null);
+        walked(&mut s, &mut p)
+    };
+    let state = taken("");
+    let lasts = state["usual"]["lasts"].as_i64().unwrap();
+    assert!((1000..100_000).contains(&lasts), "{lasts} ns");
+    // One for each part of the recording that has any, however many it has.
+    let part = Footer::parse_file(&file).unwrap().header.length / 2048;
+    let starts = state["starts"].as_array().unwrap();
+    let parts: Vec<i64> = starts.iter().map(|t| t.as_i64().unwrap() / part).collect();
+    assert!(
+        parts.len() > 1 && parts.is_sorted_by(|a, b| a < b),
+        "{parts:?}"
+    );
+    assert!(state["folded"][0].as_u64().unwrap() > parts.len() as u64);
+    let state = taken("span = \"0ns..1ns\"\n");
+    assert!(state["usual"]["between"].is_i64(), "{state}");
+    assert_eq!(state["starts"], json!([]));
+}
+
+/// An edge's is the page's to find: the fold says nothing of it.
+#[test]
+fn a_fold_at_an_edge_says_nothing_of_what_is_usual() {
+    let file = capture();
+    let (_, held) = served(file.clone());
+    let body = format!("{RISE}traces = [{{ channel = \"SWCLK\" }}]\n");
+    let mut p = persist(&file, &held, &body, false, None);
+    p.give("{}").unwrap();
+    let state = settle(&mut p);
+    assert_eq!(
+        (&state["usual"], &state["starts"]),
+        (&Value::Null, &json!([]))
+    );
+}
+
 #[test]
 fn a_paint_filter_keeps_the_occurrences_the_decode_paints_its_role() {
     let file = capture();

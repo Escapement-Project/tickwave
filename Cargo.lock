@@ -2017,6 +2017,7 @@ dependencies = [
  "escapement-tickwave-view",
  "fuzzy-matcher",
  "indexset",
+ "serde",
  "serde_json",
 ]
 

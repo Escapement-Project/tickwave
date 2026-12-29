@@ -193,14 +193,14 @@ test.describe("the viewer", () => {
     await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`);
     await viewReady(page);
     const view = page.locator("tickwave-view");
-    // A sidecar without tables: no entry.
+    // A sidecar without tables: the entry is there, to set the first one up, and counts none.
     await expect(entry(view, "notes")).toBeVisible();
-    await expect(entry(view, "persistence")).toHaveCount(0);
+    await expect(entry(view, "persistence")).toHaveText("persistence");
     const without = await controls();
 
     await page.goto(`${SITE}open.html?src=${encodeURIComponent("/fixtures/persistence-analog.bundle.tickwave")}`);
     await viewReady(page);
-    const table = view.getByLabel("Persistence view", { exact: true });
+    const table = view.getByLabel("Which persistence view", { exact: true });
     const fold = entry(view, "persistence");
     await expect(fold).toHaveAttribute("aria-pressed", "false");
     await expect(table).toBeHidden();
@@ -210,7 +210,7 @@ test.describe("the viewer", () => {
     await expect(view).toHaveAttribute("persistence", "rails");
     await expect(fold).toHaveAttribute("aria-pressed", "true");
     await expect(view.locator(".persistence")).toBeVisible();
-    await expect(table.locator("option")).toHaveText(["V5 / V3 / EN / V1", "The load"]);
+    await expect(table.locator("option")).toHaveText(["EN rises", "The load"]);
     await table.selectOption({ label: "The load" });
     await expect(view).toHaveAttribute("persistence", "load");
     await fold.click();
@@ -225,7 +225,7 @@ test.describe("the viewer", () => {
   test("the page's link names the persistence view the dropdown shows, and opening the link shows it", async ({ page }) => {
     const src = encodeURIComponent("/fixtures/persistence-analog.bundle.tickwave");
     const view = page.locator("tickwave-view");
-    const table = view.getByLabel("Persistence view", { exact: true });
+    const table = view.getByLabel("Which persistence view", { exact: true });
     const fold = entry(view, "persistence");
     const link = async () => new URL(await linkOf(page)).searchParams.get("persistence");
     await page.goto(`${SITE}open.html?src=${src}&persistence=load`);
@@ -233,7 +233,7 @@ test.describe("the viewer", () => {
     await expect(view).toHaveAttribute("persistence", "load");
     await expect(table).toHaveValue("load");
     expect(await link()).toBe("load");
-    await table.selectOption({ label: "V5 / V3 / EN / V1" });
+    await table.selectOption({ label: "EN rises" });
     expect(await link()).toBe("rails");
     expect(new URL(page.url()).searchParams.get("persistence")).toBe("rails");
 
@@ -278,25 +278,25 @@ test.describe("the viewer", () => {
     await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/tables.annotations.toml`);
     await viewReady(page);
     const view = page.locator("tickwave-view");
-    const table = view.getByLabel("Persistence view", { exact: true });
+    const table = view.getByLabel("Which persistence view", { exact: true });
     const fold = entry(view, "persistence");
     const options = () => table.locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
     await fold.click();
     await expect.poll(options).toEqual(["rises", "transfers"]);
-    await fold.click();
     expect(await told()).toEqual([["rises", "transfers"]]);
+    await fold.click();
     // SWD taken off: the sidecar would no longer check, so it keeps the decoder.
     await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
     await view.getByRole("button", { name: "SWD", exact: true }).click();
     await view.getByRole("dialog").getByRole("button", { name: "Take it off", exact: true }).click();
     await expect(page.locator("#problem")).toHaveText(`The decoders' change can't go into the sidecar: persistence 2 ("transfers"): anchor "wire/transfer": no analysis "wire"`);
     expect(await view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText)).toContain('id = "wire"');
-    expect(await options()).toEqual(["rises", "transfers"]);
     expect(await told()).toEqual([["rises", "transfers"]]);
 
     // A sidecar handed to the view without the table shown: the dropdown follows, the view shows the
     // timeline, and the link names none.
     await fold.click();
+    await expect.poll(options).toEqual(["rises", "transfers"]);
     await table.selectOption("rises");
     const link = async () => new URL(await linkOf(page)).searchParams.get("persistence");
     expect(await link()).toBe("rises");
