@@ -41,6 +41,17 @@ fn choices(h: &Harness<'_, Configuring>) -> Vec<String> {
     all.into_iter().map(|(_, label)| label).collect()
 }
 
+/// The middles of what is washed, from the top.
+fn washes(h: &Harness<'_, Configuring>) -> Vec<f32> {
+    let wash = super::palette().wash;
+    (h.output().shapes.iter())
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill == wash => Some(r.rect.center().y),
+            _ => None,
+        })
+        .collect()
+}
+
 fn ids(d: &Decode) -> Vec<String> {
     d.recipe().analyses.iter().map(|a| a.id.clone()).collect()
 }
@@ -355,6 +366,72 @@ fn hidden_channels_and_the_hosts_own_rows_are_the_hosts_to_make() {
     }
     h.run_steps(3);
     assert_eq!(h.state().asked, None, "asked once");
+
+    from_host(&mut h, ADD);
+    h.event(egui::Event::Text("DATA".to_owned()));
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    let asked = h.state_mut().asked.take();
+    assert_eq!(asked, Some(RowAsk::Shown(vec![hidden[1]])));
+    assert!(!list_open(&h), "Enter isn't its control's too");
+}
+
+/// What is typed finds the ways under the list too, which all stay: where no choice matches, the best
+/// of them that can be pressed is lit and Enter takes it, and nothing is said to match only where none
+/// does.
+#[test]
+fn typing_finds_the_ways_under_the_list_where_no_choice_matches() {
+    const OUT: &str = "A channel worked out from others…";
+    const LOAD: &str = "A decoder from a module…";
+    let mut h = over("");
+    h.state_mut().decoded.enable_modules(true);
+    let own = [
+        Entry::new(Mark::File, "Add a recording to this one…"),
+        Entry::new(Mark::File, "Add a Logic 2 export to this one…").off(Some("Not now")),
+        Entry::new(Mark::File, OUT),
+    ];
+    let hidden = vec![];
+    h.state_mut().others = Some(Others {
+        hidden,
+        own: own.to_vec(),
+    });
+    from_host(&mut h, ADD);
+    let typed = |h: &mut Harness<'_, Configuring>, words: &str| {
+        h.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
+        h.event(egui::Event::Text(words.to_owned()));
+        h.run_steps(2);
+    };
+    let lit = |h: &Harness<'_, Configuring>| -> Vec<&str> {
+        let washed = washes(h);
+        let on = |words: &&str| washed.contains(&h.get_by_label(words).rect().center().y);
+        let ways = ["Add a recording to this one…", OUT, LOAD];
+        ways.into_iter().filter(on).collect()
+    };
+    let none = |h: &Harness<'_, Configuring>| h.query_by_label("Nothing matches").is_some();
+    for (words, led, way) in [
+        ("zzqq", None, None),
+        ("logic 2 export", None, None),
+        // Both a decoder's and the module's.
+        ("de", Some("UART, both directions, 2 decoders"), None),
+        ("worked", None, Some(OUT)),
+        ("module", None, Some(LOAD)),
+    ] {
+        typed(&mut h, words);
+        assert_eq!(choices(&h).first().map(String::as_str), led, "{words}");
+        assert_eq!(lit(&h), Vec::from_iter(way), "{words}");
+        assert_eq!(none(&h), led.or(way).is_none(), "{words}");
+    }
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert!(h.state_mut().decoded.take_module_asked());
+    assert!(list_open(&h) && h.state().asked.is_none());
+
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
+    h.event(egui::Event::Text("worked".to_owned()));
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state_mut().asked.take(), Some(RowAsk::Own(2)));
+    assert!(!list_open(&h));
 }
 
 /// SPI's form starts on as many data lines as the recording has, shows the wires of as many as are
