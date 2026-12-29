@@ -169,16 +169,15 @@ impl Graph<'_> {
     fn kept_span(&self, facts: &Facts) -> Option<Span> {
         let taking = self.taking?;
         let shape = self.shape.as_deref()?;
-        let on = |r: &Range<i64>, d: i64| r.start.saturating_add(d)..r.end.saturating_add(d);
+        let on = |c: usize, r: &Range<i64>| shape.onto(c, r.start)..shape.onto(c, r.end);
         let about = |a: Range<i64>, b: Range<i64>| a.start.min(b.start)..a.end.max(b.end);
         Self::own_spans(facts)
             .filter(|(c, _)| taking.channels.contains(c))
             .map(|(c, all)| {
-                let d = shape.moved(c);
-                let kept = shape.keep(c).map_or_else(|| on(all, d), |k| on(&k, d));
+                let kept = shape.keep(c).map_or_else(|| on(c, all), |k| on(c, &k));
                 Span {
                     kept,
-                    all: on(all, d),
+                    all: on(c, all),
                 }
             })
             .reduce(|a, b| Span {
@@ -215,11 +214,10 @@ impl Graph<'_> {
         for (c, span) in Self::own_spans(facts) {
             let was = stood.keeps.iter().find(|k| k.0 == c);
             let was = was.and_then(|k| k.1.clone());
-            let d = shape.moved(c);
             let own = was.as_ref().unwrap_or(span);
-            let on = own.start.saturating_add(d)..own.end.saturating_add(d);
+            let on = shape.onto(c, own.start)..shape.onto(c, own.end);
             let on = end_moved(end, on, stood.edge, to);
-            let on = on.start.saturating_sub(d)..on.end.saturating_sub(d);
+            let on = shape.back(c, on.start)..shape.back(c, on.end);
             let keep = held_keep(on, span.clone());
             changed |= shape.keep(c) != keep;
             shape.set_keep(c, keep.clone());
@@ -241,13 +239,12 @@ impl Graph<'_> {
             Drawn::Digital {
                 edges: Some(spans), ..
             } if taking.channels.contains(&c) => {
-                let d = self.moved_since(held, c);
                 let ticks = spans.iter().flat_map(|s| &s.ticks);
-                Some(ticks.map(|t| t.saturating_add(d)).collect())
+                Some(ticks.map(|&t| self.drawn_at(held, c, t)).collect())
             }
             _ => None,
         });
-        let drawn = (taking.channels.iter()).filter_map(|&c| self.drawn_edges(held, c, 0));
+        let drawn = (taking.channels.iter()).filter_map(|&c| self.drawn_edges(held, c));
         let edges: Vec<Vec<i64>> = small.chain(drawn).collect();
         let edges: Vec<&[i64]> = edges.iter().map(Vec::as_slice).collect();
         let by = snap(&[&[tick]], &edges, 0, i64::MIN..i64::MAX, reach);

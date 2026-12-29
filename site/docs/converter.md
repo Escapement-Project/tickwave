@@ -434,7 +434,7 @@ gone. If you merged three or more, `info` leaves the option out, but `tickwave v
 
 Without a periodic signal, use two events far apart. `--align 2=1s@1.0016s,9s@9.0024s` says that
 what the second recording has at 1 s belongs at 1.0016 s, and what it has at 9 s at 9.0024 s. That
-gives both the move and the stretch, and the farther apart the two are, the better. On the Open page, you
+gives both the move and the stretch, and the farther apart the two are, the better. In either viewer, you
 [do it by dragging](#adding-another-capture).
 
 ### Laying runs over each other

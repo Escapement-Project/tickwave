@@ -15,7 +15,7 @@ const DIO2: usize = 5;
 
 /// `pulsed`'s current and its lanes in two groups, and between them one with no row, all taken but
 /// DIO2; under_range is high from 0.5 s to 0.52 s of each second.
-fn taking() -> (Harness<'static, Host>, Arc<Gate>) {
+pub(super) fn taking() -> (Harness<'static, Host>, Arc<Gate>) {
     let mut cap = pulsed();
     cap.under = |i| (500..520).contains(&(i % 1000));
     let (mut h, gate) = shaped(cap.write(), true);
@@ -35,7 +35,7 @@ fn taking() -> (Harness<'static, Host>, Arc<Gate>) {
     (h, gate)
 }
 
-fn rooms(h: &Harness<'_, Host>) -> crate::Rooms {
+pub(super) fn rooms(h: &Harness<'_, Host>) -> crate::Rooms {
     drawn(h).rooms.expect("rooms")
 }
 
@@ -47,7 +47,7 @@ fn words_in(h: &Harness<'_, Host>, room: Rect) -> Vec<String> {
 }
 
 /// A press at `from`, a move by `by` and the let-go, with `modifiers` held.
-fn drag(h: &mut Harness<'_, Host>, from: Pos2, by: Vec2, modifiers: Modifiers) {
+pub(super) fn drag(h: &mut Harness<'_, Host>, from: Pos2, by: Vec2, modifiers: Modifiers) {
     h.event(egui::Event::PointerMoved(from));
     h.step();
     h.event(egui::Event::ModifiersChanged(modifiers));
@@ -169,6 +169,25 @@ fn a_groups_band_drags_it_and_a_press_alone_leaves_it() {
         -530 * MS,
         "one that moved lands on it"
     );
+}
+
+/// Pressed on the host's words, or pressed and not moved, it stays where it is, though an edge lies
+/// within reach; dragged from the words further than a click goes, it follows.
+#[test]
+fn a_press_on_a_band_or_on_its_words_moves_nothing() {
+    let (mut h, _gate) = taking();
+    let at = rooms(&h).heads[2].rect.center();
+    // DIO3's fall 3 points short of under_range's rise.
+    let near = -536 * MS;
+    shape(&mut h).set_align(2, near);
+    landed_moved(&mut h);
+    drag(&mut h, at, Vec2::ZERO, Modifiers::NONE);
+    assert_eq!(shape(&mut h).align(2), near, "pressed on the band");
+    h.state_mut().taking.as_mut().unwrap().pressed = true;
+    drag(&mut h, at, vec2(4.0, 0.0), Modifiers::NONE);
+    assert_eq!(shape(&mut h).align(2), near, "pressed on the words");
+    drag(&mut h, at, vec2(20.0, 0.0), Modifiers::ALT);
+    assert_eq!(shape(&mut h).align(2), near + 20 * PER);
 }
 
 const START: &str = "Start of what is kept";

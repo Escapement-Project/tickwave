@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use eframe::egui;
+use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_format::header::Header;
 
 use super::Capture;
@@ -97,16 +98,20 @@ pub fn reopened(
 }
 
 /// What `adding` merges, merged into a spool file in `spools` and opened, its list with `fields` as
-/// they were; or why not, in the Open page's words. `cancelled` is the open's own flag, which
-/// Cancel sets too.
+/// they were, each recording stretched as those have it held; or why not, in the Open page's words.
+/// `cancelled` is the open's own flag, which Cancel sets too.
 pub fn merged(
     ctx: &egui::Context,
-    adding: merge::Adding,
+    mut adding: merge::Adding,
     fields: Option<TableFields>,
     spools: &Path,
     progress: &Progress,
     cancelled: &AtomicBool,
 ) -> Result<Capture, Failure> {
+    for input in &mut adding.inputs {
+        let stretch = fields.as_ref().map(|f| f.stretch(&input.name));
+        input.stretch = stretch.unwrap_or(Ratio::ONE);
+    }
     let (source, merging) = merge::add(adding, spools, progress, cancelled)
         .map_err(|message| Failure::Other { message })?;
     let mut capture = Capture::open_source(ctx, source, None)?;

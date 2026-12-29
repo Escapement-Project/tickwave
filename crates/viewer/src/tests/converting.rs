@@ -14,7 +14,7 @@ use super::*;
 use crate::testing::Gate;
 
 /// A conversion's progress nobody watches.
-struct Quiet;
+pub(super) struct Quiet;
 
 impl Progress for Quiet {
     fn start(&self, _: Pass<'_>, _: u64) -> Step {

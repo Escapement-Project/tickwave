@@ -305,6 +305,14 @@ pub fn align_label(name: &str) -> String {
     format!("Align {name} by")
 }
 
+/// What holds a recording there, its clock `drift` off, empty where it isn't.
+pub fn hold_label(name: &str, drift: &str) -> String {
+    match drift {
+        "" => format!("Hold {name} where it is"),
+        drift => format!("Hold {name} where it is, its clock {drift}"),
+    }
+}
+
 pub fn remove_label(name: &str) -> String {
     format!("Remove {name}")
 }

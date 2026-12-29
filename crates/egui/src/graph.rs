@@ -34,6 +34,7 @@ use crate::rows::{self, Row, Sized};
 use crate::state::{Kept, ShapeState, ViewState, Window, Y};
 use crate::viewer::{Facts, Held, Landed, Measure, Measured, Request, Viewer, raw_whole};
 
+mod clocks;
 mod column;
 mod ends;
 mod flags;
@@ -912,7 +913,7 @@ pub enum ShapeChange {
         channel: usize,
         before: Option<usize>,
     },
-    /// Group `group`'s alignment in the host's `ShapeState`.
+    /// Group `group`'s alignment in the host's `ShapeState`, or where it is held, how it's stretched.
     Aligned { group: usize },
     /// What every channel keeps: the stretch from A to B, or what it kept before that
     /// (`Graph::cursor_tools`), or by an end of all that is kept (`Graph::taking`).
@@ -2884,31 +2885,35 @@ impl<'a> Graph<'a> {
         shown
     }
 
-    /// With `shaping`, each channel's move since the answer `held` was read. Where the shape's
-    /// moves differ from those the viewer was last given and no grip or bar holds them, it gives
-    /// them first, and drops the pulse measured and the one waiting on its measurement: both were
-    /// read at the moves before.
+    /// With `shaping`, how each channel has moved since the answer `held` was read. Where the shape's
+    /// moves differ from those the viewer was last given and nothing holds them, it gives them first,
+    /// and drops the pulse measured and the one waiting on its measurement: both were read at the
+    /// moves before.
     fn shape_moves(&self, facts: &Facts, held: Option<&Held>, memory: &mut Memory) -> Shifts {
-        let Some(live) = self.give_moves(facts, memory) else {
+        self.give_moves(facts, memory);
+        let (Some(shape), Some(held)) = (self.shape.as_deref(), held) else {
             return Shifts::default();
         };
-        held.map_or_else(Shifts::default, |h| Shifts::of_moves(&live, &h.moves))
+        Shifts::since(shape, facts.channels.len(), &held.moves)
     }
 
-    /// The shape's moves, given to the viewer where they differ from those it reads with and no
-    /// drag holds them; None without `shaping`.
-    fn give_moves(&self, facts: &Facts, memory: &mut Memory) -> Option<Vec<(usize, i64)>> {
-        let shape = self.shape.as_deref()?;
+    /// The shape's moves, given to the viewer where they differ from those it reads with and nothing
+    /// holds them: neither a drag, nor a clock that the recording shown hasn't yet, by which they'd
+    /// leave out what the window shows.
+    fn give_moves(&self, facts: &Facts, memory: &mut Memory) {
+        let Some(shape) = self.shape.as_deref() else {
+            return;
+        };
+        if memory.holding || !shape.is_read() {
+            return;
+        }
+        self.viewer.trims(shape.trims());
         let mut live = shape.moves();
         live.retain(|&(c, _)| c < facts.channels.len());
-        if !memory.holding {
-            self.viewer.trims(shape.trims());
-        }
-        if !memory.holding && self.viewer.asked().as_deref() != Some(&live[..]) {
-            self.viewer.shape(live.clone());
+        if self.viewer.asked().as_deref() != Some(&live[..]) {
+            self.viewer.shape(live);
             (memory.rest, memory.measured) = (None, None);
         }
-        Some(live)
     }
 
     /// Row `r`'s name: its channel's as shown, or its overlaid row's label (`row_label`).
@@ -3236,7 +3241,7 @@ impl Widget for Graph<'_> {
             .filter(|_| layout.notes.is_some() && !shifts.is_empty())
             .map_or_else(Vec::new, |h| {
                 notes::moved(&h.answer.markers.window, |a| {
-                    shifts.of_named(&a.channels, &facts)
+                    (shifts.of_named(&a.channels, &facts).on(a.start)).saturating_sub(a.start)
                 })
             });
         let lane = (&names[..], lane_width, &moved_notes[..]);

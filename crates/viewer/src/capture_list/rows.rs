@@ -74,10 +74,17 @@ impl Shaping {
 
     /// What the graph's rows are to be the table of, `channels` those taken and `says` what
     /// `Shaping::says` gave.
-    pub fn taking<'a>(&self, channels: &'a [usize], says: &'a [RowSays]) -> Taking<'a> {
+    pub fn taking<'a>(
+        &mut self,
+        ctx: &egui::Context,
+        channels: &'a [usize],
+        says: &'a [RowSays],
+    ) -> Taking<'a> {
         let mut taking = Taking::default();
         (taking.channels, taking.says) = (channels, says);
         taking.cut = self.cut();
+        taking.hold = self.holds.take();
+        taking.pressed = self.pressed(ctx);
         taking
     }
 

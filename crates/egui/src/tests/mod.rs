@@ -5,6 +5,7 @@
 mod annotate;
 #[cfg(feature = "decode")]
 mod cite;
+mod clocks;
 mod column;
 mod cursors;
 #[cfg(feature = "decode")]
@@ -700,6 +701,9 @@ pub struct Taken {
     pub channels: Vec<usize>,
     pub says: Vec<crate::RowSays>,
     pub cut: Option<usize>,
+    /// Asked for in the next frame alone.
+    pub hold: Option<usize>,
+    pub pressed: bool,
 }
 
 /// What a test host's `Graph::overview` is given.
@@ -921,11 +925,13 @@ pub fn harness_sized(
             if !host.names.is_empty() {
                 graph = graph.names(&host.names);
             }
-            if let Some(taken) = &host.taking {
+            if let Some(taken) = &mut host.taking {
                 graph = graph.taking(crate::Taking {
                     channels: &taken.channels,
                     says: &taken.says,
                     cut: taken.cut,
+                    hold: taken.hold.take(),
+                    pressed: taken.pressed,
                 });
             }
             #[cfg(feature = "decode")]
