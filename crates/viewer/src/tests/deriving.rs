@@ -15,7 +15,7 @@ use escapement_tickwave_format::times::Time;
 
 use super::converting::{data, settled};
 use super::saving::{problem, saved};
-use super::shaping::{control, key, node, nodes, press_own, typing as typed};
+use super::shaping::{control, key, node, nodes, press_own, right_click, typing as typed};
 use super::*;
 use crate::testing::Gate;
 
@@ -242,6 +242,38 @@ fn a_channel_added_joins_the_capture_as_it_stands() {
     });
     let unit = |name: &str| units.iter().find(|(n, _)| n == name).unwrap().1.clone();
     assert_eq!((unit("I"), unit("P")), ("A".into(), "W".into()));
+}
+
+/// A row of how long a channel's pulses last stays under it as a channel is added.
+#[test]
+fn a_row_of_pulses_stays_as_a_channel_is_added() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = shaped(&dir.path().join("x.tickwave"));
+    assert!(right_click(&mut app, &ctx, "digital_4_0"));
+    press(&mut app, &ctx, "A row of how long each pulse lasts");
+    // From the top, once they have slid to their places.
+    let rows = |app: &mut App| {
+        for _ in 0..30 {
+            quiet(app, &ctx);
+        }
+        let mut rows = nodes(app, &ctx);
+        let of = |n: &crate::testing::Node| {
+            n.label.starts_with("Move ") || n.label.starts_with("How long each pulse")
+        };
+        rows.retain(of);
+        rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        let first = |n: &crate::testing::Node| n.label.split(&[',', ':']).next().map(str::to_owned);
+        rows.iter().filter_map(first).collect::<Vec<_>>()
+    };
+    let digital = [
+        "Move digital_4_0",
+        "How long each pulse of digital_4_0 lasts",
+    ];
+    assert_eq!(rows(&mut app)[2..], digital);
+    sensor(&mut app, &ctx, "I");
+    enter(&mut app, &ctx, "Name");
+    added(&mut app, &ctx);
+    assert_eq!(rows(&mut app)[2..], digital);
 }
 
 /// With a channel added and nothing else changed, there is something to lose, and Save writes the
