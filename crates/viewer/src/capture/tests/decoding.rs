@@ -491,8 +491,12 @@ inputs = {{ SWCLK = "SWCLK", SWDIO = "SWDIO" }}
     )
     .unwrap();
     let mut capture = Scene::new(&ctx, recording, None, egui::vec2(1400.0, 900.0));
-    capture.quiet();
     let said = "Decoded from the start, as the recording has no decode record";
+    // It says how far it is until then.
+    capture.until("the decode done", |c| {
+        c.decoded_from().is_some_and(|line| line.said == said)
+    });
+    capture.quiet();
     let says = |scene: &mut Scene| {
         let nodes = scene.whole(vec![]);
         nodes.into_iter().find(|(l, _)| l == said).map(|n| n.1)
