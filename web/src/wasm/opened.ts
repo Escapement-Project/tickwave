@@ -505,6 +505,7 @@ export class Opened implements Tenant {
         statistics: rec.statisticsNames(o),
       });
     }
+    const recorded = rec.decodeRecorded();
     this.info = {
       title: h.title ?? bytes.name,
       timebase,
@@ -515,7 +516,7 @@ export class Opened implements Tenant {
       sources: h.sources,
       ...(h.meta && { meta: h.meta }),
       ...(rec.bundled() && { bundled: true }),
-      ...(rec.decodeRecorded() && { decodeRecorded: true }),
+      ...(recorded !== undefined && { decodeRecorded: recorded }),
     };
   }
 

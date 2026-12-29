@@ -1069,7 +1069,7 @@ export class TickwaveView extends TickwaveElement {
           // at once, as ever, and a stored view in its sidecar applies when the sidecar lands.
           const bundleFirst = head.info.bundled === true && text === null && annotations === null;
           const holds =
-            !at && bundleFirst && (head.info.decodeRecorded === true || (!this.hasAttribute("channels") && !this.hasAttribute("window")));
+            !at && bundleFirst && (head.info.decodeRecorded !== undefined || (!this.hasAttribute("channels") && !this.hasAttribute("window")));
           let early: Resolved | null = null;
           if (holds) {
             early = await loadAnnotations(head.src, annotations, text, BUNDLE_ONLY);

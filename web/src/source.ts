@@ -813,8 +813,9 @@ export interface RecordingInfo {
   readonly meta?: Readonly<Record<string, string>>;
   /** The file bundles a sidecar, whose annotations a view reads when it first asks for them. */
   readonly bundled?: boolean;
-  /** The file holds a decode record, written from its sidecar's `[[decode]]` tables. */
-  readonly decodeRecorded?: boolean;
+  /** How many bytes of the file are its decode record, written from its sidecar's `[[decode]]` tables;
+   * absent where it holds none. */
+  readonly decodeRecorded?: number;
 }
 
 export interface Edges {
