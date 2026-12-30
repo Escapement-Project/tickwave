@@ -223,9 +223,9 @@ impl Given<'_> {
 }
 
 /// What the names of a graph's own rows are drawn by: what a host with names of its own there says of
-/// the channels, and how wide its fields are; where the names are buttons, the channel whose sheet is open; whether
-/// what is there for the pointer is drawn (`Graph::grips`); and whether a channel can be taken out of
-/// the row it shares (`Graph::shares`).
+/// the channels, and how wide its fields are; where the names are buttons, the channel whose sheet
+/// is open; whether what is there for the pointer is drawn (`Graph::grips`); and whether a channel
+/// can be taken out of the row it shares (`Graph::shares`).
 pub(crate) struct Names<'n> {
     pub says: Option<&'n [RowSays]>,
     pub fields: f32,

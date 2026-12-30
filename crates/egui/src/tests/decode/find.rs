@@ -3,7 +3,7 @@
 use super::*;
 use egui::accesskit::Role;
 use egui::{Key, Rect};
-use egui_kittest::kittest::by;
+use egui_kittest::kittest::{NodeT, by};
 use escapement_tickwave_decode::{Id, Item};
 use escapement_tickwave_present::Row;
 use escapement_tickwave_present::decoding::{Search, SearchFor};
@@ -228,16 +228,95 @@ fn a_finds_rows_are_the_last_texts_and_a_chip_narrows_them() {
     };
     h.get(chip("SWD transfer", some)).click();
     h.run_steps(3);
-    let counts = |h: &Harness<'static, Configuring>| {
-        let grouped = |n: usize| escapement_tickwave_decode::grouped(n as u64);
-        let says = format!("{} of {}", grouped(some), grouped(reads));
-        (super::super::texts_of(&h.output().shapes)).contains(&says)
-    };
-    assert!(counts(&h));
-    assert!(rows(&h).iter().all(|(_, r)| r.contains("  SWD  ")));
+    let others =
+        |h: &Harness<'static, Configuring>| rows(h).iter().any(|(_, r)| !r.contains("  SWD  "));
+    assert!(!others(&h));
     h.get(chip("all", reads)).click();
     h.run_steps(3);
-    assert!(!counts(&h), "all again");
+    assert!(others(&h), "all again");
+}
+
+/// The buttons in the line of the kinds that were found, that for all of them first: what each says,
+/// where it is and whether it's chosen.
+fn chips(h: &Harness<'static, Configuring>) -> Vec<(String, Rect, bool)> {
+    let all: Vec<_> = (h.query_all_by_role(Role::Button))
+        .filter_map(|n| {
+            let on = n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True);
+            Some((n.accesskit_node().label()?, n.rect(), on))
+        })
+        .collect();
+    let of_all = |words: &str| {
+        words
+            .strip_prefix("all")
+            .is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    let at = all.iter().find(|(words, ..)| of_all(words)).unwrap().1;
+    let mut row: Vec<_> = (all.into_iter())
+        .filter(|(_, r, _)| (r.center().y - at.center().y).abs() < 1.0 && r.left() >= at.left())
+        .collect();
+    row.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+    row
+}
+
+/// As a kind is chosen, and as the list is narrowed to the window, which has it say how many of all
+/// there are, the kinds stand as they stood, that for all of them whole before them. So it is in a
+/// window of any width.
+#[test]
+fn a_kind_chosen_moves_none_of_them() {
+    let mut h = whole();
+    h.state_mut().state.window = Window::At(0..open().length() / 2);
+    let count = |h: &Harness<'static, Configuring>| {
+        (super::super::flat(&h.output().shapes).iter()).find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().contains(" of ") => {
+                Some((t.pos.x, s.clip_rect))
+            }
+            _ => None,
+        })
+    };
+    let mut lasts = std::collections::BTreeSet::new();
+    for wide in (340u16..=900).step_by(40) {
+        h.set_size(egui::vec2(wide.into(), 600.0));
+        h.run_steps(3);
+        typed(&mut h, "read");
+        found(&mut h);
+        h.run_steps(10);
+        let stood = chips(&h);
+        assert!(stood.len() > 2 && stood[0].2, "{stood:?}");
+        // The last that is whole in sight, beside where the count comes.
+        let texts = super::super::flat(&h.output().shapes);
+        let seen = |(words, at, _): &(String, Rect, bool)| {
+            texts.iter().any(|s| match &s.shape {
+                egui::Shape::Text(t) => {
+                    t.galley.text() == words && s.clip_rect.x_range().contains(at.right())
+                }
+                _ => false,
+            })
+        };
+        let last = (1..stood.len())
+            .rev()
+            .find(|&k| seen(&stood[k]))
+            .unwrap_or(1);
+        lasts.insert(last);
+        let (says, at, _) = &stood[last];
+        super::super::click(&mut h, egui::pos2(at.left() + 8.0, at.center().y));
+        h.run_steps(20);
+        let now = chips(&h);
+        assert!(now[last].2, "{says} at {wide}: {now:?}");
+        let places =
+            |all: &[(String, Rect, bool)]| -> Vec<Rect> { all.iter().map(|c| c.1).collect() };
+        assert_eq!(places(&now), places(&stood), "{wide}");
+        assert_eq!(count(&h), None, "the buttons say it");
+        h.get_by_label("this window").click();
+        h.run_steps(20);
+        assert_eq!(places(&chips(&h)), places(&stood), "{wide}");
+        let (left, clip) = count(&h).unwrap();
+        assert!(left >= clip.left(), "{left} {clip:?}");
+        h.get(by().role(Role::Button).label("all")).click();
+        h.run_steps(3);
+        super::super::click(&mut h, now[0].1.center());
+        h.run_steps(3);
+    }
+    assert!(lasts.len() > 2, "{lasts:?}");
 }
 
 /// A find looks in the whole capture and keeps to a span where the reader says so.
