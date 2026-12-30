@@ -107,7 +107,7 @@ test("a stretch at a time gives what the span read whole gives, and says how far
   assert.ok(!first.done && first.count > 0 && first.count < whole.read.count);
   // A limit parts those read so far.
   const middle = first.median!;
-  const { under, over } = r.pairsPast(n, middle, middle)!;
+  const { under, over } = (await r.pairsPast(n, middle, middle))!;
   const at = [...first.first].filter((t, i) => i % 3 === 2 && t === middle).length;
   assert.deepEqual([under + at + over, at > 0], [first.count, true]);
 });
@@ -144,7 +144,7 @@ test("the first pairs are in order of time, and those asked for by how long they
   assert.deepEqual([[...some.first], some.count], [within.flat(), read.count]);
   // How many are shorter than each time, which bars count them by.
   const times = [0, read.shortest[2], least, least + 0.5, most, most + 1];
-  assert.deepEqual([...r.pairsUnder(n, Float64Array.from(times))!], times.map((x) => told.filter(([, , t]) => t < Math.floor(x)).length));
+  assert.deepEqual([...(await r.pairsUnder(n, Float64Array.from(times)))!], times.map((x) => told.filter(([, , t]) => t < Math.floor(x)).length));
 });
 
 test("of many pairs the first ten thousand are given, and all are counted", async () => {
@@ -168,6 +168,26 @@ test("pairs given up part way go on from there", async () => {
   await assert.rejects(r.pairsOn(n, AbortSignal.abort(), 0), { name: "AbortError" });
   let now = await r.pairsOn(n, undefined, 0);
   assert.ok(so.part < now.part && now.part < 1, `${so.part}, ${now.part}`);
+  while (!now.done) now = await r.pairsOn(n, undefined, 0);
+  assert.deepEqual(now, read);
+});
+
+test("pairs go on, and are counted, as if nothing had been, once the recording was let go of and is asked again", async () => {
+  const r = await open();
+  const ends = [end(SWDIO, "edge"), end(SWCLK, "rise")] as const;
+  const { read } = await readAll(r, ends);
+  const n = await r.pairs({ ends, start: 0, end: LENGTH, shape: [] }, 700);
+  const times = Float64Array.of(read.shortest[2], read.median!, read.longest[2]);
+  const counts = () => Promise.all([r.pairsPast(n, read.median!, read.median!), r.pairsUnder(n, times)]);
+  const some = await r.pairsOn(n, undefined, 0);
+  const before = await counts();
+  r.close();
+  assert.equal(r.memory(), 0);
+  assert.deepEqual(await counts(), before);
+  assert.notEqual(before[0]!.over, 0);
+  r.close();
+  let now = await r.pairsOn(n, undefined, 0);
+  assert.ok(now.part > some.part && !now.done, `${now.part} after ${some.part}`);
   while (!now.done) now = await r.pairsOn(n, undefined, 0);
   assert.deepEqual(now, read);
 });
@@ -202,12 +222,15 @@ test("a limit parts the pairs, those at it neither under nor over", async () => 
   const { n, read } = await readAll(r, [end(SWCLK, "rise"), end(SWCLK, "fall")]);
   const tb = r.info.timebase;
   assert.equal(formatPair(read.shortest[2], read.unit, tb), "499\u00a0ns");
-  const past = (text: string) => r.pairsPast(n, ...pairLimit(parseTime(text)!, read.unit, tb))!;
+  const past = async (text: string) => {
+    const { under, over } = (await r.pairsPast(n, ...pairLimit(parseTime(text)!, read.unit, tb)))!;
+    return [under, over];
+  };
   const least = [...read.shortest].filter((_, i) => i % 3 === 2);
   const at = least.filter((t) => t === least[0]).length;
-  assert.deepEqual([past("499 ns").under, past("499 ns").over], [0, read.count - at]);
-  assert.deepEqual([past("499.5 ns").under, past("499.5 ns").over], [at, read.count - at]);
-  assert.deepEqual([past("1 s").under, past("1 s").over], [read.count, 0]);
+  assert.deepEqual(await past("499 ns"), [0, read.count - at]);
+  assert.deepEqual(await past("499.5 ns"), [at, read.count - at]);
+  assert.deepEqual(await past("1 s"), [read.count, 0]);
 });
 
 test("pairs of a channel that isn't digital are refused, and pairs let go of read no further", async () => {
