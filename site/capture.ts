@@ -29,7 +29,7 @@ export function captureFacts(kind: SourceKind, channels: number, unitless: reado
 
 /** A channel's place in the capture, after its name: "digital, 15,286 edges", or "analog" where
  * the capture states no count. */
-export const channelAbout = (analog: boolean, n: number | null) => `${analog ? "analog" : "digital"}${n === null ? "" : `, ${count(n)} ${analog ? "samples" : "edges"}`}`;
+export const channelAbout = (analog: boolean, n: number | null) => `${analog ? "analog" : "digital"}${n === null ? "" : `, ${count(n)} ${analog ? "sample" : "edge"}${n === 1 ? "" : "s"}`}`;
 
 /** A channel's place in its recording, after its name in a merge's table: "analog, V", "analog"
  * where it states no unit, or "digital". */

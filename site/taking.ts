@@ -329,7 +329,7 @@ export class Taking {
     const [n, moved] = [this.#edges.get(r.key), this.#moved.get(r.key)];
     r.says.classList.toggle("moved", moved !== undefined);
     r.says.textContent = moved ?? (n === undefined ? "" : edgesSaid(n));
-    r.says.title = n === undefined ? "" : `${count(n)} edges`;
+    r.says.title = n === undefined ? "" : `${count(n)} edge${n === 1 ? "" : "s"}`;
   }
 
   #row(c: Taken, derive: Derive | null): Row {

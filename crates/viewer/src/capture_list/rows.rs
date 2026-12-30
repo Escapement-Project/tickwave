@@ -103,8 +103,9 @@ impl Shaping {
                     0 => edges_said(edges?),
                     _ => moved_said(moved, self.timebase),
                 }),
-                more: edges.map_or(String::new(), |n| {
-                    format!("{} edges", format_count(n as i64))
+                more: edges.map_or(String::new(), |n| match n {
+                    1 => "1 edge".into(),
+                    n => format!("{} edges", format_count(n as i64)),
                 }),
                 made: moved != 0,
             })

@@ -67,12 +67,13 @@ pub fn capture_facts<S: AsRef<str>>(kind: Kind, channels: usize, unitless: &[S])
 /// A channel's place in the capture, after its name: "digital, 15,286 edges", or "analog" where
 /// the capture states no count.
 pub fn channel_about(analog: bool, count: Option<u64>) -> String {
-    let (what, items) = match analog {
-        true => ("analog", "samples"),
-        false => ("digital", "edges"),
+    let (what, item) = match analog {
+        true => ("analog", "sample"),
+        false => ("digital", "edge"),
     };
     match count {
-        Some(n) => format!("{what}, {} {items}", format_count(n as i64)),
+        Some(1) => format!("{what}, 1 {item}"),
+        Some(n) => format!("{what}, {} {item}s", format_count(n as i64)),
         None => what.to_owned(),
     }
 }
