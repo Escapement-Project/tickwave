@@ -1,5 +1,7 @@
 //! A note written on the card: where it begins, what it holds, and every way out of it.
 
+use escapement_tickwave_egui::shelf::Writes;
+
 use super::*;
 
 const SIZE: egui::Vec2 = egui::vec2(1440.0, 900.0);
@@ -541,6 +543,30 @@ fn a_second_click_or_a_drag_makes_a_stretch_of_it() {
         );
         assert!(s.draws_it() && !s.button(ADDS).off, "{way}");
     }
+}
+
+/// A long stretch takes two lines, and the point that it was keeps their room.
+#[test]
+fn a_point_that_becomes_a_long_stretch_moves_no_button() {
+    let of = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/decoders/uart.tickwave"
+    );
+    let mut s = Scene::open(of.into(), None, SIZE);
+    s.tall = Some(420.0);
+    s.quiet();
+    let ctx = s.ctx.clone();
+    s.write(&ctx, Writes::New);
+    s.begun();
+    s.quiet();
+    let buttons = s.buttons();
+    for tick in [9_000_000, 13_000_000] {
+        let to = s.on_rx(tick);
+        s.click(to);
+        s.quiet();
+        assert_eq!(s.buttons(), buttons, "{:?}", s.ends());
+    }
+    assert!(matches!(s.ends(), [Some(_), Some(_)]));
 }
 
 /// Escape on the plot or in the form, and the flags' cross, take its place away again and keep what is

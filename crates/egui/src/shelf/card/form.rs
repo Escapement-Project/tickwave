@@ -220,25 +220,28 @@ impl One<'_, '_> {
     /// The stretch it lies over, which the host's cursors have, or how to give it one.
     fn ends(&self, ui: &mut Ui) {
         let (p, scene) = (self.sheet.inks.p, self.sheet.scene);
-        if self.form.floats() {
-            let line = ui.fonts_mut(|f| f.row_height(&p.figures));
-            let says = self.sheet.text(NOWHERE, &p.labels, p.ink);
-            let says = WidgetText::from(says.line_height(Some(line)));
-            let (wrap, wide) = (Some(TextWrapMode::Wrap), ui.available_width());
-            let says = says.into_galley(ui, wrap, wide, p.labels.clone());
-            // The time that comes in its place moves nothing under it.
-            ui.set_min_height(says.size().y);
-            if self.form.ends().is_none() {
-                ui.label(says);
-            }
-        }
-        let Some((start, end)) = self.form.ends() else {
-            return;
-        };
+        let line = ui.fonts_mut(|f| f.row_height(&p.figures));
         let time = |t| format_interval(t, scene.timebase, scene.facts.step);
-        let says = match end {
-            Some(end) => format!("{} to {}", time(start), time(end)),
-            None => time(start),
+        let between = |start, end| format!("{} to {}", time(start), time(end));
+        // A place that comes, and a point that becomes a stretch, move nothing under it.
+        let longest = self
+            .sheet
+            .text(between(scene.length, scene.length), &p.figures, p.ink);
+        let nowhere = self.sheet.text(NOWHERE, &p.labels, p.ink);
+        let nowhere = nowhere.line_height(Some(line));
+        let tall = [(longest, &p.figures), (nowhere.clone(), &p.labels)].map(|(says, font)| {
+            let (wrap, wide) = (Some(TextWrapMode::Wrap), ui.available_width());
+            let says = WidgetText::from(says).into_galley(ui, wrap, wide, font.clone());
+            says.size().y
+        });
+        ui.set_min_height(tall[0].max(tall[1]));
+        let says = match self.form.ends() {
+            Some((start, Some(end))) => between(start, end),
+            Some((start, None)) => time(start),
+            None => {
+                ui.add(Label::new(nowhere).wrap());
+                return;
+            }
         };
         let says = self.sheet.text(says, &p.figures, p.ink);
         ui.add(Label::new(says).wrap()).on_hover_text(ENDS);
