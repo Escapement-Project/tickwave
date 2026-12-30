@@ -457,7 +457,8 @@ export class PairsList extends Lists {
         if (reading !== this.#reading) return;
         // While it reads, too many different times are counted once it is done.
         if (under || read.done || !this.#under) [this.#under, this.#bounds] = [under, bounds];
-        this.#past = past;
+        // The limit may have gone meanwhile.
+        this.#past = this.#limit && past;
         this.#draw();
       } while (this.#countAgain);
     };

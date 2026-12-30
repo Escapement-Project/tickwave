@@ -566,6 +566,22 @@ test("a recording whose only wire has no pair says so as the list opens, and whi
   await expect.poll(() => apart(view)).toEqual(["1 edge whose partner may not be recorded"]);
 });
 
+test("a limit taken away while the pairs past it are counted leaves none of its figures", async ({ page }, info) => {
+  const { view } = await open(page, info);
+  await openPairs(view);
+  await expect(lone(view, "wider")).toBeVisible();
+  const letGo = await holdCounts(page, ["pairsPast"]);
+  await limit(view).fill("10");
+  await limit(view).press("Enter");
+  await limit(view).fill("");
+  await limit(view).press("Enter");
+  await letGo();
+  await settled(view);
+  await expect(view.locator("[part=notice]")).toBeHidden();
+  expect((await apart(view)).at(-1)).toBe(`39 with both edges of REQ, the shortest ${nbsp("3 µs")}`);
+  await expect(over(view)).toBeHidden();
+});
+
 test("the edges in no pair and the wider question are each a press away, and pressed again all are listed", async ({ page }, info) => {
   const { view } = await open(page, info);
   await openPairs(view);
