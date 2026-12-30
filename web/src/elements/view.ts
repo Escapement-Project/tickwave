@@ -2440,8 +2440,9 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** Once `shown` has drawn, brings what it shows into sight, and follows it for a second as what
-   * comes later has the view grow: the card's cells, or on a phone the line over the axis. Not where
-   * the reader has scrolled meanwhile. Of what was `pressed`, the card alone. */
+   * comes later has the view grow, as the card's cells do or on a phone the line over the axis, or
+   * as the page's header comes or goes. Not where the reader has scrolled meanwhile. Of what was
+   * `pressed`, the card alone. */
   async #bringIntoSight(shown: Promise<void>, pressed: "row" | "lane" | null = null): Promise<void> {
     this.#sight?.abort();
     const sight = (this.#sight = new AbortController());
@@ -2467,6 +2468,16 @@ export class TickwaveView extends TickwaveElement {
     if (signal.aborted) return;
     this.#toSight(pressed);
     grows.observe(this);
+    // A page's header may go or come back as the page scrolls, and its room with it. Not where the
+    // page has gone elsewhere since.
+    let stop = this.#over.stop;
+    const atRest = () => {
+      const { top, bottom } = this.getBoundingClientRect();
+      if (this.#over.stop === stop || bottom <= 0 || top >= innerHeight) return;
+      stop = this.#over.stop;
+      this.#toSight(pressed);
+    };
+    addEventListener("scrollend", atRest, { capture: true, passive: true, signal });
     setTimeout(() => sight.abort(), 1000);
   }
 
