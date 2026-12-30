@@ -364,7 +364,7 @@ label = \"The read\"
         vec![dressed(article)]
     });
     h.state_mut().figures = vec!["read"];
-    h.run_steps(8);
+    rests(&mut h);
     let texts = texts_of(&inside(&h, at(&h, 0)));
     assert_eq!(texts[0], "The read", "{texts:?}");
     assert_eq!(texts.len(), 2);

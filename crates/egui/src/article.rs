@@ -16,6 +16,7 @@ use crate::decode::{Decode, DecodeOptions, DecodeState, Expected};
 use crate::shelf::alone::Alone;
 use crate::{Cursors, Palette, TraceState, ViewState, Viewer, ViewerOptions, Window, Y};
 
+mod elsewhere;
 mod figure;
 mod link;
 mod menu;
@@ -27,6 +28,7 @@ mod view;
 
 pub use link::Linked;
 
+use elsewhere::Elsewhere;
 use figure::Figures;
 use link::Links;
 use notes::Notes;
@@ -59,6 +61,7 @@ pub struct Article {
     /// None takes the app's own colours.
     palette: Option<Arc<Palette>>,
     height: Option<f32>,
+    elsewhere: Elsewhere,
     pub(crate) reads: Reads,
     figures: Figures,
     links: Links,
@@ -93,8 +96,11 @@ impl Article {
         let path = path.as_ref().to_owned();
         let name = path.file_name().unwrap_or(path.as_os_str());
         let name = name.to_string_lossy().into_owned();
+        let file = std::path::absolute(&path).ok();
         let open = move || Ok(Arc::new(std::fs::File::open(&path)?) as Arc<dyn Bytes>);
-        Self::with(ctx, name, Arc::new(open), None)
+        let mut article = Self::with(ctx, name, Arc::new(open), None)?;
+        article.elsewhere.file = file;
+        Ok(article)
     }
 
     /// `open`, of the recording that `bytes` hold, called `name`. A `sidecar` is a TOML of annotations
@@ -160,6 +166,7 @@ impl Article {
             cursors: Cursors::default(),
             palette: None,
             height: None,
+            elsewhere: Elsewhere::default(),
             reads: Reads::default(),
             figures: Figures::default(),
             links: Links::default(),
@@ -193,6 +200,20 @@ impl Article {
     /// it shows.
     pub fn height(&mut self, height: Option<f32>) {
         self.height = height;
+    }
+
+    /// Where the recording is on the web, and its sidecar where that isn't bundled in it. Open in tickwave
+    /// then has a button where there is no file of it or no app here: tickwave's Open page reads one at
+    /// an `https://` address.
+    pub fn address(&mut self, recording: impl Into<String>, sidecar: Option<&str>) {
+        self.elsewhere.address = Some((recording.into(), sidecar.map(str::to_owned)));
+    }
+
+    /// Whether it has a button that opens the recording in tickwave, at the stretch on screen with the
+    /// cursors and what is selected: in the app, tickwave-viewer, where that is beside this program or
+    /// on PATH, and else on tickwave's Open page. It has by default, where either can open it.
+    pub fn open_in_tickwave(&mut self, on: bool) {
+        self.elsewhere.left_out = !on;
     }
 
     /// Goes to the note or the decoded item that `citation` names, as a press on a link to it does:

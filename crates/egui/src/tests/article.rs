@@ -1,6 +1,7 @@
 //! What an article's links and figures read (`article::Reads`): notes and decoded items by their
 //! citations, each over a stretch of its own while the view's window is elsewhere.
 
+mod elsewhere;
 mod figure;
 mod link;
 mod view;

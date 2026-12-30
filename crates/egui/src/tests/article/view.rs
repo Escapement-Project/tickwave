@@ -1,5 +1,6 @@
 //! An article as it is shown (`Article::show`), in a page of an app's that scrolls.
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, Pos2, Rect, Role, Vec2, pos2, vec2};
@@ -673,16 +674,22 @@ fn one_that_was_cut_off_is_an_error_with_words() {
     ));
 }
 
+/// `read`'s recording as a file in `dir`, its notes bundled.
+pub(super) fn filed(dir: &Path) -> PathBuf {
+    let path = dir.join("swd.tickwave");
+    let notes = hand(&swd(), &format!("{TABLES}{NOTES}"));
+    let footer = Footer::parse_file(&swd()).unwrap();
+    let files = [("swd.annotations.toml".to_owned(), notes)].into();
+    std::fs::write(&path, bundle(&swd(), &footer, files, 3).unwrap()).unwrap();
+    path
+}
+
 /// Dropped, it lets go of its file at once, though it is still decoding.
 #[cfg(target_os = "linux")]
 #[test]
 fn dropped_it_lets_go_of_its_file() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("swd.tickwave");
-    let notes = hand(&swd(), &format!("{TABLES}{NOTES}"));
-    let footer = Footer::parse_file(&swd()).unwrap();
-    let files = [("swd.annotations.toml".to_owned(), notes)].into();
-    std::fs::write(&path, bundle(&swd(), &footer, files, 3).unwrap()).unwrap();
+    let path = filed(dir.path());
     let held = || {
         let open = std::fs::read_dir("/proc/self/fd").unwrap();
         let on = |e: std::io::Result<std::fs::DirEntry>| std::fs::read_link(e.unwrap().path()).ok();

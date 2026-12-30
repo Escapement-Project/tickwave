@@ -33,6 +33,9 @@ struct Args {
     /// The note or decoded item to go to as it opens.
     #[arg(long)]
     cite: Option<String>,
+    /// Where the recording is on the web, for its Open in tickwave.
+    #[arg(long)]
+    address: Option<String>,
 }
 
 struct Page {
@@ -52,6 +55,9 @@ impl Page {
         let face = if args.night { NIGHT } else { DAY };
         article.palette(Palette::from(&face));
         article.height(args.height);
+        if let Some(address) = &args.address {
+            article.address(address, None);
+        }
         if let Some(citation) = &args.cite {
             article.go_to(citation);
         }

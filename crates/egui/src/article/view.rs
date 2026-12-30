@@ -3,11 +3,11 @@
 
 use egui::{
     CornerRadius, Frame, Label, Margin, Rect, Response, RichText, Role, ScrollArea, Sense, Shape,
-    Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
+    Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 
-use super::Article;
 use super::stands::{Going, Stands};
+use super::{Article, elsewhere};
 use crate::Palette;
 use crate::graph::{CursorTools, Goes, Graph, Shown, Wheel};
 use crate::icons::{self, Mark};
@@ -20,7 +20,9 @@ const UNDER: f32 = 6.0;
 /// The most that the card takes of a height given, and the least that is left to the rows.
 const CARD: f32 = 0.46;
 const LEAST: f32 = 60.0;
-
+/// Up to how wide it has its button on a line of its own, and how far that is from the name else.
+const NARROW: f32 = 640.0;
+const GAP: f32 = 12.0;
 /// From how wide the column of names is the count of errors has its word.
 const WORDED: f32 = 200.0;
 
@@ -122,19 +124,49 @@ impl Article {
         }
     }
 
-    /// The line with its name and what it is of.
-    fn head(&self, ui: &mut Ui, p: &Palette) {
-        let [name, file] = &self.name;
+    /// The line with its name and what it is of, and at its right the way to open it elsewhere: under
+    /// them where it is as narrow as a phone.
+    fn head(&mut self, ui: &mut Ui, p: &Palette) {
+        let opens = self.elsewhere.opens(ui.ctx());
+        let button = opens.then(|| elsewhere::size(ui, p));
+        let narrow = ui.available_width() <= NARROW;
         let frame = Frame::new().inner_margin(Margin::symmetric(14, 10));
         frame.show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 2.0;
-            let name = RichText::new(name).font(p.title.clone()).color(p.ink);
-            let name = ui.add(Label::new(name).truncate());
-            name.on_hover_text(file);
-            let facts = RichText::new(self.facts()).font(p.labels.clone());
-            ui.add(Label::new(facts.color(p.ink_2)).wrap());
+            let across = ui.available_rect_before_wrap().x_range();
+            ui.set_width(across.span());
+            let beside = button.filter(|_| !narrow);
+            let room = beside.map_or(0.0, |button| button.x + GAP);
+            let words = ui.scope(|ui| {
+                ui.set_max_width(across.span() - room);
+                self.words(ui, p);
+            });
+            let Some(size) = button else {
+                return;
+            };
+            let left = across.max - size.x;
+            let words = words.response.rect;
+            let from = match narrow {
+                true => pos2(left, words.bottom() + 6.0),
+                false => pos2(left, (words.center().y - size.y / 2.0).max(words.top())),
+            };
+            let at = Rect::from_min_size(from, size);
+            ui.scope_builder(UiBuilder::new().max_rect(at), |ui| self.open_button(ui, p));
         });
+    }
+
+    fn words(&self, ui: &mut Ui, p: &Palette) {
+        let [name, file] = &self.name;
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let name = RichText::new(name).font(p.title.clone()).color(p.ink);
+        let name = ui.add(Label::new(name).truncate());
+        name.on_hover_text(file);
+        let facts = RichText::new(self.facts()).font(p.labels.clone());
+        ui.add(Label::new(facts.color(p.ink_2)).wrap());
+        if let Some(why) = &self.elsewhere.failed {
+            let why = RichText::new(format!("tickwave didn't start: {why}"));
+            let why = why.font(p.labels.clone()).color(p.attention_ink);
+            ui.add(Label::new(why).wrap());
+        }
     }
 
     fn graph(&mut self, ui: &mut Ui, p: &Palette) -> Response {
