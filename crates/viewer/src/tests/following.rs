@@ -17,12 +17,11 @@ use super::*;
 use crate::capture::{Offer, Saves, UNFINISHED, UNFINISHED_SIDECAR};
 use crate::testing::{HANGS, Node, Recorder, STEP};
 
-const REPAIR: &str = "Repair a copy…";
-/// What the Live toggle under the strip says of it.
+const REPAIR: &str = "Repair a copy";
+/// How it stands: as Follow is pressed or not at the strip's end, or by what is said there.
 const FOLLOWING: &str = "Following";
 const GROWING: &str = "Being written";
-/// What is said beside its name.
-const QUIET: &str = "Nothing written for 10 s";
+const QUIET: &str = "Nothing more is being written";
 /// CLK as a serial line: from its second edge on, a byte every ten.
 const UART: &str = r#"
 [[decode]]
@@ -122,7 +121,7 @@ impl Window {
         }
     }
 
-    /// Frames until the window says `words`, or the Live toggle does.
+    /// Frames until the window says `words`, or it stands so.
     fn says(&mut self, words: &str) -> Vec<Node> {
         let t = std::time::Instant::now();
         loop {
@@ -172,10 +171,16 @@ fn told(nodes: &[Node]) -> Vec<&str> {
     words.map(|n| &*n.value).collect()
 }
 
-/// How the recording stands, by its Live toggle.
-fn stands(nodes: &[Node]) -> Option<&str> {
-    let toggle = nodes.iter().find(|n| n.label == "Live");
-    toggle.map(|n| &*n.says)
+/// How the recording stands, by the strip's end.
+fn stands(nodes: &[Node]) -> Option<&'static str> {
+    let follow = nodes.iter().find(|n| n.label == "Follow");
+    let quiet = nodes.iter().any(|n| n.label == QUIET || n.value == QUIET);
+    assert!(!(quiet && follow.is_some()), "one or the other");
+    match follow {
+        Some(n) if n.on => Some(FOLLOWING),
+        Some(_) => Some(GROWING),
+        None => quiet.then_some(QUIET),
+    }
 }
 
 /// The end moves in as it's written, the whole recording in view; a stretch the reader goes to
@@ -318,38 +323,32 @@ fn no_frame_is_empty_as_the_finished_recording_comes() {
     assert!(w.capture().viewer().answer().is_some());
 }
 
-/// Ten seconds without a byte are said beside its name, with the repair under them, and put away for as
-/// long as that lasts; and it follows again where more comes.
+/// Ten seconds without a byte are said at the strip's end, with the repair under them and no box by its
+/// name; and it follows again where more comes.
 #[test]
-fn quiet_is_said_beside_the_name_with_the_repair() {
+fn quiet_is_said_at_the_strips_end_with_the_repair() {
     let mut w = Window::new();
     let repairs = |nodes: &[Node]| nodes.iter().filter(|n| n.label == REPAIR).count();
     let nodes = w.says(FOLLOWING);
     assert_eq!(repairs(&nodes), 0);
     w.says(QUIET);
     let nodes = w.frame(vec![]);
-    assert_eq!(stands(&nodes), Some("Quiet for 10 s"));
-    let quiet = nodes.iter().find(|n| n.value == QUIET).unwrap().rect;
+    let strip = find(&nodes, "The whole capture").rect;
     let repair = find(&nodes, REPAIR);
-    assert!(!repair.off && repair.rect.top() >= quiet.bottom());
-    let shut = find(&nodes, "Shut").rect.center();
-    let shut = crate::testing::click(shut);
-    let nodes = super::entries::after(&mut w.app, &w.ctx, WIDE, shut);
-    assert!(repairs(&nodes) == 0 && !told(&nodes).contains(&QUIET));
-    assert_eq!(stands(&nodes), Some("Quiet for 10 s"), "still");
-    w.recorder.as_mut().unwrap().write(1_000);
-    w.says(FOLLOWING);
-    let nodes = w.says(QUIET);
-    assert!(told(&nodes).contains(&QUIET), "anew");
+    assert!(!repair.off && strip.contains_rect(repair.rect));
+    assert_eq!(repairs(&nodes), 1);
+    assert!(!nodes.iter().any(|n| n.label == "Shut"), "no box");
+    assert!(capture(&w.app).quiet().unwrap() >= std::time::Duration::from_secs(3));
     w.recorder.as_mut().unwrap().write(1_000);
     let nodes = w.says(FOLLOWING);
     assert_eq!(repairs(&nodes), 0);
+    assert_eq!(capture(&w.app).quiet(), None);
     w.capture().set_window(500_000..900_000);
     w.says(GROWING);
 }
 
-/// All of it is in the window from its least on, whole, and leaves in sight the recording's name and
-/// Save where there is a note to save.
+/// The repair is whole in the strip in a window of any width, and leaves in sight the recording's name,
+/// and Save where there is a note to save.
 #[test]
 fn it_fits_a_window_of_any_width() {
     let mut w = Window::new();
@@ -361,23 +360,64 @@ fn it_fits_a_window_of_any_width() {
         for width in (LEAST.x as usize..=WIDE.x as usize).step_by(20) {
             let size = egui::vec2(width as f32, LEAST.y);
             let nodes = super::entries::after(&mut w.app, &w.ctx, size, vec![]);
-            let quiet = nodes.iter().find(|n| n.value == QUIET);
             let of = |label: &str| find(&nodes, label).rect;
-            let row = [quiet.unwrap().rect, of(REPAIR), of("Shut")];
-            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
-            assert!(row.iter().all(|&r| window.contains_rect(r)), "{width}");
-            assert!(row[0].right() <= row[2].left(), "{width}: {row:?}");
+            let (strip, repair) = (of("The whole capture"), of(REPAIR));
+            assert!(strip.contains_rect(repair), "{width}: {repair:?}");
             let mut name: Vec<&Node> = (nodes.iter())
                 .filter(|n| n.label == "growing" && n.rect.top() > 40.0)
                 .collect();
             name.extend(nodes.iter().filter(|n| n.label == "Save"));
             assert_eq!(name.len(), 1 + usize::from(noted), "{width}");
             for name in name {
-                let over = row.iter().any(|r| r.intersects(name.rect));
-                assert!(!over, "{width}: {row:?} over {:?}", name.rect);
+                let at = name.rect;
+                assert!(!strip.intersects(at), "{width}: {strip:?} over {at:?}");
             }
         }
     }
+}
+
+/// The repair is of the recording shown, whatever didn't open over it, asks first where a note isn't
+/// saved, and is off while another is made.
+#[test]
+fn the_repair_is_of_the_recording_shown() {
+    let mut w = Window::new();
+    note(&mut w, "mine", 1_000_000);
+    w.says(QUIET);
+    let ctx = w.ctx.clone();
+    let cut = w.dir.path().join("cut.tickwave");
+    (w.app.tab.error, w.app.tab.repairable) = (Some("It is cut off.".into()), Some(cut));
+    w.frame(vec![]);
+    let nodes = w.frame(vec![]);
+    let ways: Vec<&Node> = nodes.iter().filter(|n| n.label == REPAIR).collect();
+    let strip = find(&nodes, "The whole capture").rect;
+    let (here, over): (Vec<&Node>, Vec<&Node>) =
+        (ways.iter()).partition(|n| strip.contains_rect(n.rect));
+    assert_eq!((here.len(), over.len()), (1, 1), "each has its own");
+    let press = crate::testing::click(here[0].rect.center());
+    super::entries::after(&mut w.app, &ctx, WIDE, press);
+    assert!(matches!(w.app.tab.leaving, Some(Leave::Open(Next::Repair))));
+    assert_eq!(w.app.tab.to_repair(), Some(w.path()));
+    super::press(&mut w.app, &ctx, "Keep editing");
+    let held = Pending::cancellable(&ctx, "held", |stop| {
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        Ok(())
+    });
+    let (from, to) = (w.path(), w.dir.path().join("copy.tickwave"));
+    w.app.tab.repairing = Some(crate::repairing::Repairing {
+        from,
+        to,
+        size: 100,
+        read: Arc::default(),
+        result: held.unwrap(),
+    });
+    let nodes = w.frame(vec![]);
+    let off = find(&nodes, REPAIR);
+    assert!(
+        off.off && off.says == "A copy is still being repaired",
+        "{off:?}"
+    );
 }
 
 /// One whose writer stopped long ago opens on what it has, and a repaired copy of it opens in its
@@ -475,7 +515,12 @@ fn a_file_that_goes_wrong_is_said_and_what_was_drawn_stays() {
         let nodes = w.frame(vec![]);
         let says = told(&nodes).iter().any(|said| said.starts_with(words));
         assert!(says, "{:?}", told(&nodes));
-        assert_eq!(nodes.iter().any(|n| n.label == REPAIR), repairs, "{words}");
+        assert_eq!(stands(&nodes), Some(QUIET), "{words}");
+        let ways = |nodes: &[Node]| nodes.iter().filter(|n| n.label == REPAIR).count();
+        assert_eq!(ways(&nodes), usize::from(repairs), "{words}");
+        // Nor by what is said of this one, where another didn't open before.
+        w.app.tab.repairable = Some(PathBuf::from("another.tickwave"));
+        assert_eq!(ways(&w.frame(vec![])), usize::from(repairs), "{words}");
         assert_eq!(w.seen(), 0..3_000 * STEP, "{words}");
         w.capture().set_window(500_000..900_000);
         assert_eq!(w.seen(), 500_000..900_000, "{words}");

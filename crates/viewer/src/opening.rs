@@ -23,7 +23,7 @@ use crate::source::{Hand, Source};
 pub struct Opens {
     /// As the row of tabs names it.
     pub name: String,
-    /// The local file it is, which Repair a copy… repairs where it is cut off.
+    /// The local file it is, which Repair a copy repairs where it is cut off.
     pub file: Option<PathBuf>,
     /// What the list of recent ones has it by, where it has it.
     pub place: Option<String>,

@@ -449,14 +449,10 @@ fn a_live_strip_grows_into_its_room_and_follows_again() {
         window: Window::At(SECOND..2 * SECOND),
         ..ViewState::default()
     });
-    h.state_mut().over = Some(Over {
-        says: Some(("being recorded", false)),
-        ..Over::default()
-    });
+    h.state_mut().over = Some(Over::default());
     h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
     answered(&mut h, SECOND..2 * SECOND);
     let wide = lens(&h).span();
-    assert!(texts(&h).iter().any(|(t, _)| t == "being recorded"));
     let grown = |h: &mut Harness<'_, Host>, live: &mut Live, to: u64| {
         viewer(h).update(live.write(to));
         let end = live.cap.tick(to);
@@ -469,28 +465,180 @@ fn a_live_strip_grows_into_its_room_and_follows_again() {
     assert_eq!(grown(&mut h, &mut live, 11_000), wide, "it has room");
     let smaller = grown(&mut h, &mut live, 20_000);
     assert!(smaller < 0.7 * wide, "{smaller} of {wide}");
-    // The toggle under it says so to who can't see that, and in the hover what a press does.
-    let toggle = h.get_by_label("Live");
-    let says = toggle.accesskit_node().description();
-    assert_eq!(says.as_deref(), Some("being recorded"));
-    toggle.hover();
+    let follow = h.get_by_label("Follow").rect();
+    h.get_by_label("Follow").hover();
     h.run_steps(60);
-    let again = |h: &Harness<'_, Host>| texts(h).iter().any(|(t, _)| t == "End follows it again");
-    assert!(again(&h));
-    let end = pos2(strip(&h).right() - 40.0, strip(&h).bottom() - 8.0);
-    press(&mut h, end);
+    let says = "Stay at the end as it grows (End)";
+    assert!(texts(&h).iter().any(|(t, _)| t == says));
+    let filled = |h: &Harness<'_, Host>| {
+        let ink = palette().ink;
+        let is = |s: &Shape| matches!(s, Shape::Rect(r) if (r.rect, r.fill) == (follow, ink));
+        flat(&h.output().shapes).iter().any(|s| is(&s.shape))
+    };
+    assert!(!filled(&h));
+    press(&mut h, follow.center());
     assert_eq!(h.state().state.window, Window::Follow { span: SECOND });
-    h.get_by_label("Live").hover();
-    h.run_steps(60);
-    assert!(!again(&h), "it does");
-    h.state_mut().state.window = Window::At(SECOND..2 * SECOND);
-    h.run_steps(2);
+    assert!(filled(&h), "pressed in");
+    assert_eq!(
+        h.get_by_label("Follow").rect(),
+        follow,
+        "it holds its place"
+    );
+    press(&mut h, follow.center());
+    assert!(!filled(&h));
+    let end = live.cap.tick(20_000);
+    let stays = Window::At(end - SECOND..end);
+    assert_eq!(h.state().state.window, stays, "pressed again");
     h.get(by().role(Role::Group).label("The whole capture"))
         .focus();
     h.run_steps(2);
     h.key_press(Key::End);
     h.run_steps(2);
     assert_eq!(h.state().state.window, Window::Follow { span: SECOND });
+}
+
+/// The dot, or where `ring`, the ring, ahead of a recording still being written.
+fn ahead(h: &Harness<'_, Host>, ring: bool) -> Option<egui::Pos2> {
+    let strip = strip(h);
+    let found: Vec<_> = (flat(&h.output().shapes).iter())
+        .filter_map(|s| match &s.shape {
+            Shape::Circle(c) if strip.contains(c.center) => {
+                Some((c.center, c.fill == Color32::TRANSPARENT))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(found.len() < 2, "{found:?}");
+    found.iter().find(|(_, r)| *r == ring).map(|(at, _)| *at)
+}
+
+/// Ten seconds of one still being written, all of it in sight.
+fn written(h: &mut Harness<'_, Host>, over: Over) -> (Live, Range<i64>) {
+    let mut live = Live::new(Capture::new(1000, 60_000, noisy));
+    let snapshot = live.write(10_000);
+    let all = 0..live.cap.tick(10_000);
+    h.state_mut().state.window = Window::At(all.clone());
+    h.state_mut().over = Some(over);
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    answered(h, all.clone());
+    (live, all)
+}
+
+/// Past the end of one still being written a dot stands, which breathes where things move, and where
+/// nothing comes, how long that has been takes Follow's place, with a line under it for the host.
+#[test]
+fn the_strips_end_says_how_long_nothing_has_come() {
+    let mut h = harness(ViewState::default());
+    let _live = written(&mut h, Over::default());
+    let end = lens(&h).max;
+    let dot = ahead(&h, false).expect("a dot");
+    assert!((dot.x - end - 12.5).abs() < 0.5, "{dot:?} past {end}");
+    assert!(h.get_by_label("Follow").rect().left() > dot.x + 4.5);
+    let delay = |h: &Harness<'_, Host>| {
+        let out = &h.output().viewport_output[&egui::ViewportId::ROOT];
+        out.repaint_delay
+    };
+    h.run_steps(30);
+    assert!(delay(&h) > Duration::from_secs(1), "it stands still");
+    h.state_mut().motion = true;
+    h.run_steps(30);
+    assert!(delay(&h) <= Duration::from_millis(66), "it breathes");
+    h.state_mut().motion = false;
+
+    let said = |h: &Harness<'_, Host>| {
+        let all = texts(h);
+        let from = all.iter().position(|(t, _)| t == "nothing for ")?;
+        let words = all[from..from + 3].iter();
+        let whole = words.clone().map(|(t, _)| t.as_str()).collect::<String>();
+        Some((whole, words.fold(Rect::NOTHING, |r, (_, at)| r | *at)))
+    };
+    assert_eq!(said(&h), None);
+    let mut lefts = Vec::new();
+    for (seconds, words) in [
+        (15, "nothing for 15 s"),
+        (16, "nothing for 16 s"),
+        (720, "nothing for 12 min"),
+    ] {
+        h.state_mut().over.as_mut().unwrap().quiet = Some(Duration::from_secs(seconds));
+        h.run_steps(30);
+        let (says, at) = said(&h).unwrap();
+        assert_eq!(says, words);
+        lefts.push(at.left());
+        assert!(ahead(&h, true).is_some_and(|ring| ring.x == dot.x));
+        assert!(h.query_by_label("Follow").is_none());
+        let node = h.get_by_label("Nothing more is being written");
+        let live = node.accesskit_node().live();
+        assert_eq!(live, egui::accesskit::Live::Polite);
+        let corner = drawn(&h).corner.unwrap();
+        let under = corner.quiet.expect("a line for the host");
+        assert!(under.top() >= at.bottom() - 1.0 && strip(&h).contains_rect(under));
+        assert!(under.left() == at.left() && at.right() <= under.right());
+    }
+    assert!(lefts.iter().all(|&x| x == lefts[0]), "it moves: {lefts:?}");
+    assert!(delay(&h) <= Duration::from_secs(60), "until the next");
+    // It follows from the keys all the same.
+    h.get(by().role(Role::Group).label("The whole capture"))
+        .focus();
+    h.run_steps(2);
+    h.key_press(Key::End);
+    h.run_steps(2);
+    let window = &h.state().state.window;
+    assert!(matches!(window, Window::Follow { .. }), "{window:?}");
+}
+
+/// However narrow the strip, and however full of the recording, what stands at its end stays in it and
+/// off what is drawn of the recording, for which half of it is kept.
+#[test]
+fn a_narrow_strips_end_keeps_off_the_recording() {
+    let mut h = harness_sized(ViewState::default(), vec2(330.0, 500.0), 1.0, false);
+    let _live = written(&mut h, Over::default());
+    // With what it has to grow into.
+    let share = lens(&h).span() / strip(&h).width();
+    assert!((0.4..0.5).contains(&share), "{share}");
+    for quiet in [None, Some(15), Some(720)].map(|q| q.map(Duration::from_secs)) {
+        for wide in [430.0, 560.0, 900.0] {
+            let over = Over {
+                quiet,
+                ..Over::default()
+            };
+            let size = vec2(wide, 500.0);
+            let mut h = harness_sized(ViewState::default(), size, 1.0, false);
+            let (mut live, _) = written(&mut h, over);
+            // Up to just short of the room the first drawing of it left.
+            viewer(&h).update(live.write(11_600));
+            let all = 0..live.cap.tick(11_600);
+            h.state_mut().state.window = Window::At(all.clone());
+            answered(&mut h, all);
+            h.run_steps(30);
+            let (end, strip) = (lens(&h).max, strip(&h));
+            let at = match quiet {
+                None => h.get_by_label("Follow").rect(),
+                Some(_) => h.get_by_label("Nothing more is being written").rect(),
+            };
+            let case = format!("{quiet:?} in {wide}: {at:?} past {end} in {strip:?}");
+            assert!(at.left() > end && strip.contains_rect(at), "{case}");
+            if let Some(dot) = ahead(&h, quiet.is_some()) {
+                assert!(dot.x + 4.5 < at.left(), "{case}, over {dot:?}");
+            }
+        }
+    }
+}
+
+/// A picture of one still being written has nothing at the strip's end.
+#[test]
+fn a_picture_has_no_follow() {
+    let mut h = harness(ViewState::default());
+    let quiet = Some(Duration::from_secs(15));
+    let _live = written(&mut h, Over::default());
+    h.state_mut().grips = false;
+    for quiet in [None, quiet] {
+        h.state_mut().over.as_mut().unwrap().quiet = quiet;
+        h.run_steps(2);
+        assert_eq!((ahead(&h, false), ahead(&h, true)), (None, None));
+        let of = |t: &str| t == "Follow" || t.starts_with("nothing for");
+        assert!(!texts(&h).iter().any(|(t, _)| of(t)));
+        assert_eq!(drawn(&h).corner.unwrap().quiet, None);
+    }
 }
 
 /// The flags' grounds, from the left, with what each says.

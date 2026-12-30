@@ -69,8 +69,9 @@ impl Tab {
     /// What the reader can do about what is `said`.
     fn way(&self, shared: &Shared, said: &Said) -> Option<Way> {
         if !matches!(said, Said::UnderWay(_)) {
-            let repairs = self.to_repair().is_some();
-            return repairs.then(|| Way::Repair(self.busy(shared)));
+            // One followed has that at its strip's end.
+            let cut = self.repairable.is_some() && self.error.as_deref() == Some(said.words());
+            return cut.then(|| Way::Repair(self.busy(shared)));
         }
         if self.repairing.is_some() {
             return Some(Way::StopRepair);

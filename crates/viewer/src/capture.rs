@@ -58,7 +58,6 @@ use self::beside::Beside;
 use self::channel::AtNames;
 use self::decoding::Decoding;
 use self::folding::Folding;
-pub use self::followed::QUIET;
 use self::left::Stored;
 use self::made::Again;
 use self::navigating::Navigating;
@@ -919,7 +918,7 @@ impl Capture {
 
     /// What there is to say of it at input time `now`, what comes first of it first: what went
     /// wrong, what is under way, where a copy of the notes went, why the decoders' change didn't go
-    /// into the sidecar, that nothing more is written of a recording, and what a conversion found.
+    /// into the sidecar, and what a conversion found.
     pub fn says(&self, now: f64) -> Vec<Said> {
         let notes = self.annotating.editing.document();
         let under_way = [
@@ -930,12 +929,10 @@ impl Capture {
         ];
         let copied = notes.and_then(Document::notice).map(str::to_owned);
         let unwritten = notes.and_then(Document::unwritten).map(str::to_owned);
-        let quiet = self.following_says().filter(|&says| says == QUIET);
         (self.failure().map(Said::Problem).into_iter())
             .chain(under_way.into_iter().flatten().map(Said::UnderWay))
             .chain(copied.map(Said::Notice))
             .chain(unwritten.map(Said::Problem))
-            .chain(quiet.map(|says| Said::Notice(says.into())))
             .chain(self.found().map(Said::Notice))
             .collect()
     }
@@ -1555,7 +1552,7 @@ impl Capture {
         let wider = (self.stage.shaping()).map_or(0.0, |shaping| shaping.wider(ui, palette));
         let mut overview = Overview::default();
         overview.leads = self.trail.leads();
-        overview.says = self.end_says();
+        overview.quiet = self.quiet();
         overview.listed = self.shelf.marks();
         overview.keeps = self.lane_taken;
         let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();

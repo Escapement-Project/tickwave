@@ -55,7 +55,7 @@ pub enum Next {
     Recent(String),
     /// The capture the recording shown was saved from, back in its place (Shape again).
     ShapeAgain,
-    /// Repair a copy… of the file the last open found cut off, which then opens.
+    /// Repair a copy, of the file the last open found cut off, which then opens.
     Repair,
     /// Files to add to merge with the recording shown, or a folder's where `folder`.
     Add {

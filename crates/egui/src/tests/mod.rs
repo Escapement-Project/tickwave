@@ -723,7 +723,7 @@ pub struct Over {
     pub leads: [bool; 2],
     pub errors: Vec<i64>,
     pub searched: Option<i64>,
-    pub says: Option<(&'static str, bool)>,
+    pub quiet: Option<Duration>,
     pub keeps: f32,
 }
 
@@ -884,7 +884,7 @@ pub fn harness_sized(
                     leads: over.leads,
                     errors: &over.errors,
                     searched: over.searched,
-                    says: over.says,
+                    quiet: over.quiet,
                     listed: &[],
                     keeps: over.keeps,
                 });

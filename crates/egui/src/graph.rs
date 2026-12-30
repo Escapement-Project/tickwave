@@ -34,6 +34,7 @@ use crate::rows::{self, Row, Sized};
 use crate::state::{Kept, ShapeState, ViewState, Window, Y};
 use crate::viewer::{Facts, Held, Landed, Measure, Measured, Request, Viewer, raw_whole};
 
+mod ahead;
 mod clocks;
 mod column;
 mod ends;
@@ -841,8 +842,8 @@ impl<'a> Graph<'a> {
 
 /// What a frame's gestures and keys read and none of them changes: the rows laid out, the
 /// recording's facts, the answer held and its extent, the plot's response and the drag's over it
-/// and the room under it, the Live toggle while the recording is being written, and that room's
-/// response.
+/// and the room under it, the Live toggle or what stands at the strip's end in its place while the
+/// recording is being written, and that room's response.
 #[derive(Clone, Copy)]
 struct Frame<'f> {
     layout: &'f Layout,
@@ -3393,7 +3394,7 @@ impl Widget for Graph<'_> {
         self.paint_handles(ui, &layout, &handles);
         clipped(ui, rows, |ui| self.paint_controls(ui, &layout, &controls));
         if let Some(rect) = live {
-            self.paint_live(ui, id.with("live"), rect);
+            self.paint_live(ui, id.with("live"), rect, lies.as_ref());
         }
         if let Some(lane) = &notes {
             if let Some(i) = lit {
@@ -3448,7 +3449,7 @@ impl Widget for Graph<'_> {
             ),
             traces: traces.iter().map(|r| (r.channel, r.y)).collect(),
             ground: layout.ground(),
-            corner: Corner::of(&layout, self.bar_clear()),
+            corner: self.corner(ui, &layout, self.bar_clear()),
             rooms: self.rooms(id, &layout, &named),
             picture: self.picture(&layout, notes.as_ref()),
             grid: held.as_ref().map(|h| h.answer.grid),
@@ -4078,11 +4079,11 @@ impl Graph<'_> {
         }
     }
 
-    /// Where the Live toggle sits: at the time axis's right end, one size whichever its state, or the
-    /// end of the strip over that.
+    /// Where the Live toggle sits: at the time axis's right end, one size whichever its state. A graph
+    /// with a strip has Follow at that one's end instead, or how long nothing has come.
     fn live_rect(&self, ui: &Ui, layout: &Layout) -> Rect {
-        if let Some(room) = self.end_room(layout) {
-            return room;
+        if let Some(at) = self.ahead(ui, layout) {
+            return at;
         }
         let p = self.palette;
         let word = ui
@@ -4106,18 +4107,16 @@ impl Graph<'_> {
         view: &View,
         extent: Option<&Range<i64>>,
     ) {
-        let following = matches!(self.state.window, Window::Follow { .. });
-        let response = ui.interact(rect, id.with("live"), Sense::click());
-        response.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, following, LIVE));
-        // Its strip says how the recording stands in paint alone.
-        if let Some((says, _)) = self.overview.as_ref().and_then(|o| o.says) {
-            ui.ctx()
-                .accesskit_node_builder(response.id, |node| node.set_description(says));
+        if self.say_quiet(ui, id, rect) {
+            return;
         }
-        let response = match following {
-            true => response,
-            false => response.on_hover_text("End follows it again"),
-        };
+        let following = matches!(self.state.window, Window::Follow { .. });
+        let (word, says) = self.live_words(following);
+        let mut response = ui.interact(rect, id.with("live"), Sense::click());
+        response.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, following, word));
+        if let Some(says) = says {
+            response = response.on_hover_text(says);
+        }
         if response.clicked() {
             let w = &view.window;
             self.state.window = match following {
@@ -4129,9 +4128,9 @@ impl Graph<'_> {
 
     /// The toggle as the window is now: filled in ink while it follows, outlined while not, with
     /// an ink ring while it has the focus.
-    fn paint_live(&self, ui: &Ui, id: egui::Id, rect: Rect) {
+    fn paint_live(&self, ui: &Ui, id: egui::Id, rect: Rect, lies: Option<&overview::Lies>) {
         if self.overview.is_some() {
-            return self.paint_end(ui, id, rect);
+            return self.paint_ahead(ui, Some(id), rect, lies);
         }
         let p = self.palette;
         let following = matches!(self.state.window, Window::Follow { .. });

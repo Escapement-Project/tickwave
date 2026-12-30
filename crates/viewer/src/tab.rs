@@ -26,9 +26,10 @@ use crate::opening::Opening;
 use crate::pick_list::Set;
 use crate::reopened::Kept;
 use crate::repairing::Repairing;
-use crate::said::Heard;
+use crate::said::{Heard, Way};
 use crate::shared::Shared;
 use crate::tabs::TabId;
+use crate::told;
 use crate::unzipping::Unzipping;
 
 /// What an empty one is called.
@@ -51,7 +52,7 @@ pub struct Tab {
     pub heard: Heard,
     /// The recordings of the last set taken that held several, which the pick list shows.
     pub set: Option<Set>,
-    /// The local file the last open found cut off, which Repair a copy… repairs.
+    /// The local file the last open found cut off, which Repair a copy repairs.
     pub repairable: Option<PathBuf>,
     pub repairing: Option<Repairing>,
     pub unzipping: Option<Unzipping>,
@@ -261,6 +262,13 @@ impl Tab {
             capture.enable_joins(joins_off);
             capture.take_registry(&shared.registry);
             let body = capture.body(ui, &palette, &mut shared.shelf, converting);
+            if let Some(at) = capture.repair_at()
+                && let Some(repair) = told::linked(ui, &palette, at, Way::Repair(joins_off))
+            {
+                // Of this one, whatever didn't open over it.
+                self.repairable = None;
+                pressed.push(repair);
+            }
             capture.home(ui.ctx());
             capture.end(ui.ctx());
             capture.back(ui.ctx());

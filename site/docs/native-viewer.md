@@ -137,10 +137,10 @@ gets a tab of its own if the file or its notes have changed on your disk since y
 ### A recording that's still being written
 
 Open a `.tickwave` file while a program is still recording into it. You see what there is so far, and the
-end moves along as more comes. The right end of the strip at the top says "Following".
+end moves along as more comes. A dot at the end of the strip over the plot breathes for as long as it does.
 
-- **Move or zoom, and the view stays where you put it.** Press End, or Live beside the time axis, to
-  follow the end again.
+- **Move or zoom, and the view stays where you put it.** Press End, or Follow at the right end of the
+  strip, to go along with the end again. Press Follow once more to stay where you are.
 - **You can write notes and add decoders,** and save them once the recording is finished. What the
   recording program noted can be edited then too.
 - **Decoded rows lag behind,** and more so the longer the recording gets, because the decoders read it
@@ -148,9 +148,9 @@ end moves along as more comes. The right end of the strip at the top says "Follo
 - **When it's finished, you have the finished recording.** It opens in place of the one you were
   following, on the same stretch, with your cursors, notes and decoders.
 
-If nothing comes for ten seconds, a box beside the recording's name says so. Whatever was writing it may
-have crashed. Press Repair a copy… in the box, and you get a finished recording of what there is, such as
-`capture-repaired.tickwave`. Yours stays as it is.
+If nothing comes for ten seconds, the end of the strip counts how long it's been. Whatever was writing it
+may have crashed. Press Repair a copy under the count, and you get a finished recording of what there is,
+such as `capture-repaired.tickwave`. Yours stays as it is.
 
 The app only follows a file on your disk, not one at an address or in a zip.
 

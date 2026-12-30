@@ -213,11 +213,9 @@ impl Tab {
     }
 
     /// The file a repaired copy is offered of: one that didn't open for being cut off, or the one
-    /// followed once nothing more comes, while the row says that rather than something of another.
+    /// followed once nothing more comes.
     pub fn to_repair(&self) -> Option<PathBuf> {
-        let says = self.opening.is_none() && self.unzipping.is_none() && self.error.is_none();
-        let followed = self.capture.as_ref().filter(|_| says);
-        (self.repairable.clone()).or_else(|| followed?.repairable())
+        (self.repairable.clone()).or_else(|| self.capture.as_ref()?.repairable())
     }
 
     /// Writes a repaired copy of the recording at `from` to `to`, then opens the copy; of one

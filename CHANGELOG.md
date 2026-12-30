@@ -478,8 +478,12 @@ For Rust hosts, `Graph::names_column` arranges a graph like that, and `Graph::de
 In the native viewer, the whole recording has a strip over the time axis, with what's on screen as a
 raised piece of it. Drag that piece to move, drag an end of it to zoom, or press elsewhere on the
 strip to go there. It shows how much happens on the digital channels, which it left out before, with
-the first analog channel above them, and marks your cursors and the item selected. While a recording is
-being written, its right end says so and follows it.
+the first analog channel above them, and marks your cursors and the item selected.
+
+While a recording is being written, that strip has room ahead of it: a dot breathes where the recording has
+got to, and Follow keeps you at its end or lets you stay where you are. After ten seconds without anything
+new, it counts the seconds there instead, over Repair a copy. For Rust hosts, that's `Overview::quiet`, with
+`Corner::quiet` for what you can do about it.
 
 Beside the strip, two arrows go back to what was on screen before and forward again, as Backspace and
 Shift+Backspace do.
@@ -629,8 +633,7 @@ forward, and `typed_tick` reads a time as a flag does. `Shown::corner` is the ro
 what you say of the recording. `sheet` drops one down from a control of yours, with facts and what can be done,
 and `icons` has the drawings beside its words. `Track::wrong` and `Track::errors` mark errors on a track, in the
 `Palette`'s new `fault_fill` and `fault_ink`. A decoder's name says on hover what the decode record gives of the
-decoder, and how far its pass is, where the record doesn't give it whole. The Live toggle tells a screen
-reader how the recording stands, and on hover that End follows it again.
+decoder, and how far its pass is, where the record doesn't give it whole.
 
 In the native viewer, a line at the foot says what the recording holds: how many items each decoder found,
 how many errors, and your notes. Press one and a list of them opens over it, under the rows. Press it again
@@ -778,7 +781,7 @@ A channel whose own unit has a prefix, such as mA, reads as 5 µA or 5 A where i
 Open a recording that another program is still writing, and the native viewer follows it: the end moves
 along as more comes, and once it's finished, the finished recording opens in its place with your view, notes
 and decoders. It used to say that the file was cut off. Move or zoom to stay where you are, and press End to
-follow again. For ten seconds without anything new, it says so and offers Repair a copy…
+follow again. For ten seconds without anything new, it says so and offers Repair a copy.
 
 For Rust hosts, a graph that follows a recording being written asks for every frame only where it's given a
 `Graph::now`. With `Graph::follow_zoomed(false)`, a zoom stops following. `Viewer::take_place_of`,

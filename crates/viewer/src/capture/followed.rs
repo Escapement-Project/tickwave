@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui;
+use eframe::egui::{self, Rect};
 use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::{Viewer, Window};
 
@@ -19,19 +19,14 @@ use crate::following::{Following, Stands, Started};
 use crate::keys;
 use crate::source::{Hand, Source};
 
-/// The words at the strip's end: while the view follows the recording's, while it holds still, and
-/// where nothing more comes.
-const FOLLOWING: &str = "Following";
-const GROWING: &str = "Being written";
-const QUIET_SHORT: &str = "Quiet for 10 s";
-/// `QUIET_SHORT`, by the recording's name.
-pub const QUIET: &str = "Nothing written for 10 s";
 /// How often, at most, the list takes in the annotations that come.
 const LIST: Duration = Duration::from_secs(1);
 
 pub struct Followed {
     following: Following,
     stands: Stands,
+    /// When something last came of it.
+    grew: Instant,
     /// The sidecar it was opened with, which the finished recording is read with.
     hand: Option<Hand>,
     /// The viewer may still have to take in the last that came.
@@ -128,6 +123,7 @@ impl Capture {
         capture.stage = Stage::Followed(Box::new(Followed {
             following,
             stands: Stands::Growing,
+            grew: Instant::now(),
             hand,
             fresh: false,
             listed: [0; 2],
@@ -164,24 +160,16 @@ impl Capture {
         }
     }
 
-    /// How the file followed stands, where it's followed.
-    pub fn following_says(&self) -> Option<&'static str> {
-        let followed = self.stage.followed()?;
-        let follows = matches!(self.state.window, Window::Follow { .. });
-        match followed.stands {
-            Stands::Quiet => Some(QUIET),
-            Stands::Stopped { .. } => None,
-            _ if follows => Some(FOLLOWING),
-            _ => Some(GROWING),
-        }
+    /// Where the link stands that repairs a copy of it, at the strip's end.
+    pub fn repair_at(&self) -> Option<Rect> {
+        self.repairable().and(self.beside()?.quiet)
     }
 
-    /// The same for the strip's end, and whether nothing comes.
-    pub(super) fn end_says(&self) -> Option<(&'static str, bool)> {
-        self.following_says().map(|says| match says {
-            QUIET => (QUIET_SHORT, true),
-            says => (says, false),
-        })
+    /// How long nothing has come of the file followed, once that is worth saying.
+    pub fn quiet(&self) -> Option<Duration> {
+        let followed = self.stage.followed()?;
+        let quiet = matches!(followed.stands, Stands::Quiet | Stands::Stopped { .. });
+        quiet.then(|| followed.grew.elapsed())
     }
 
     /// Takes in what came of a recording followed, called every frame, whether anything is drawn;
@@ -199,7 +187,7 @@ impl Capture {
         };
         let news = followed.following.take();
         if followed.stopped().is_none() {
-            followed.stands = news.stands;
+            (followed.stands, followed.grew) = (news.stands, news.grew);
             if followed.stands == Stands::Finished {
                 (followed.finished).get_or_insert_with(|| self.source.clone());
             }

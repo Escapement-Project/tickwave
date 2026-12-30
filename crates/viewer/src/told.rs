@@ -11,6 +11,7 @@ use escapement_tickwave_egui::icons::{self, Mark, SQUARE};
 
 use crate::command::Command;
 use crate::lines;
+use crate::links;
 use crate::said::{Listed, Said, Way};
 
 /// How wide a box is, and the least of that it takes beside what stands there: with less room it
@@ -26,6 +27,7 @@ const ROUND: f32 = 8.0;
 /// The bar at the left of what went wrong.
 const BAR: f32 = 4.0;
 const WORDS: f32 = 14.0;
+const LINK: f32 = 13.0;
 /// The most lines of a sidecar's problems it has.
 const LISTED: usize = 100;
 
@@ -120,6 +122,23 @@ pub fn offered(ui: &mut Ui, way: Way) -> Option<Command> {
         button = button.on_hover_text(says).on_disabled_hover_text(says);
     }
     button.clicked().then(|| way.does())
+}
+
+/// `way` as a link at `at`, and what it does once pressed.
+pub fn linked(ui: &mut Ui, p: &Palette, at: Rect, way: Way) -> Option<Command> {
+    let line = UiBuilder::new().id_salt("way").max_rect(at);
+    let ui = &mut ui.new_child(line);
+    let off = way.off();
+    if off.is_some() {
+        ui.disable();
+    }
+    let words = RichText::new(way.words()).size(LINK);
+    let link = links::link(ui, p, words);
+    let link = match off.or(way.says()) {
+        Some(says) => link.on_hover_text(says).on_disabled_hover_text(says),
+        None => link,
+    };
+    link.clicked().then(|| way.does())
 }
 
 /// What a sidecar's problems come to, and each of them.

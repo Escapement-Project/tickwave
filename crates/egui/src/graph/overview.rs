@@ -3,6 +3,7 @@
 //! piece of it, the lens, and two curves run from the lens's ends down to the plot's.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use egui::epaint::CubicBezierShape;
 use egui::{Color32, EventFilter, Mesh, Rangef, Shape};
@@ -52,9 +53,8 @@ const LISTED: Vec2 = vec2(1.5, 6.0);
 const SELECTED: Vec2 = vec2(3.0, 13.0);
 const UNSEARCHED: f32 = 8.0;
 
-/// The room a recording still being written has at the strip's end, at most and of the strip's
-/// width; and how much of the rest it fills as it is drawn smaller to go on.
-const ROOM: (f32, f32) = (172.0, 0.3);
+/// How much of the strip but the room at its end a recording still being written fills as it is drawn
+/// smaller to go on.
 const FILLS: f64 = 0.86;
 
 /// A button left of the strip.
@@ -84,15 +84,16 @@ pub struct Overview<'a> {
     pub searched: Option<i64>,
     /// Where the rows of a list the host has open start, in axis ticks, in order.
     pub listed: &'a [i64],
-    /// What the strip's end says of a recording still being written, and whether nothing comes.
-    pub says: Option<(&'a str, bool)>,
+    /// How long nothing has come of a recording still being written, once that is worth saying: the
+    /// strip's end counts it in place of Follow, over `Corner::quiet`.
+    pub quiet: Option<Duration>,
     /// How much of `Corner::lane` the host draws in, in points from its right end: the graph puts
     /// nothing there.
     pub keeps: f32,
 }
 
-/// The names' column beside the strip and beside the lane under it (`Shown::corner`), where a host
-/// can stand what it says of the recording and does with it.
+/// Round the strip and the lane under it (`Shown::corner`), where a host can stand what it says of the
+/// recording and does with it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Corner {
@@ -100,19 +101,8 @@ pub struct Corner {
     pub name: Rect,
     /// Left of the lane, as tall, past back, forward and the whole recording.
     pub lane: Rect,
-}
-
-impl Corner {
-    /// Of a graph that lies as `layout` has it, where that has the strip, `clear` of what stands left
-    /// of that.
-    pub(super) fn of(layout: &Layout, clear: f32) -> Option<Self> {
-        let (strip, lane) = (layout.overview?, layout.strip?);
-        let to = strip.left();
-        Some(Self {
-            name: Rect::from_x_y_ranges(layout.gutter.left()..=to - clear, strip.y_range()),
-            lane: Rect::from_x_y_ranges(button_left(layout, 3)..=to, lane.y_range()),
-        })
-    }
+    /// At the strip's end, the line under how long nothing has come (`Overview::quiet`).
+    pub quiet: Option<Rect>,
 }
 
 /// Where the reader asks to go by the buttons left of the strip.
@@ -289,11 +279,16 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// The room at the strip's end that says how a recording still being written stands.
-    pub(super) fn end_room(&self, layout: &Layout) -> Option<Rect> {
-        let strip = layout.overview?;
-        let room = ROOM.0.min(strip.width() * ROOM.1);
-        Some(strip.with_min_x(strip.right() - room))
+    /// Where a host can draw round the strip, where `layout` has that, `clear` of what stands left of
+    /// it.
+    pub(super) fn corner(&self, ui: &Ui, layout: &Layout, clear: f32) -> Option<Corner> {
+        let (strip, lane) = (layout.overview?, layout.strip?);
+        let to = strip.left();
+        Some(Corner {
+            name: Rect::from_x_y_ranges(layout.gutter.left()..=to - clear, strip.y_range()),
+            lane: Rect::from_x_y_ranges(button_left(layout, 3)..=to, lane.y_range()),
+            quiet: self.under_quiet(ui, layout),
+        })
     }
 
     /// The strip over `extent`, the recording's; None before that is known. One still being written
@@ -403,6 +398,8 @@ impl<'a> Graph<'a> {
         if kept.is_none()
             && pressed
             && let Some(at) = origin.or(r.interact_pointer_pos())
+            // What stands at the strip's end takes clicks alone: a drag begun there comes here.
+            && !frame.toggle.is_some_and(|t| t.contains(at))
         {
             frame.response.request_focus();
             let mut from = self.state.window.resolve(frame.extent, self.now);
@@ -654,7 +651,7 @@ impl<'a> Graph<'a> {
         let edge = Stroke::new(EDGE, if whole { p.rule } else { p.ink });
         let raised = Rect::from_x_y_ranges(lens, strip.y_range());
         painter.rect_stroke(raised, ROUND, edge, StrokeKind::Inside);
-        self.paint_lens_grips(ui, id, painter, raised, kept);
+        self.paint_lens_grips(ui, id, painter, (raised, frame.facts.live), kept);
     }
 
     /// What moves in the strip without the recording's drawing: what is selected, and `ticks`.
@@ -684,13 +681,14 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// The bars on the lens's ends, those a drag can take, and the ring of the strip's focus.
+    /// The bars on the lens's ends, those a drag can take, `live` with a recording still being
+    /// written, and the ring of the strip's focus.
     fn paint_lens_grips(
         &self,
         ui: &Ui,
         id: egui::Id,
         painter: &egui::Painter,
-        lens: Rect,
+        (lens, live): (Rect, bool),
         kept: &Kept,
     ) {
         let p = self.palette;
@@ -705,7 +703,7 @@ impl<'a> Graph<'a> {
         let follows = matches!(self.state.window, Window::Follow { .. });
         let ends = [(true, lens.left() + 6.0), (false, lens.right() - 6.0)];
         for (start, x) in ends {
-            if !start && follows && self.overview.as_ref().is_some_and(|o| o.says.is_some()) {
+            if !start && follows && live {
                 continue;
             }
             let held = (kept.holding.as_ref()).is_some_and(|h| h.part == Part::End { start });
@@ -807,57 +805,6 @@ impl<'a> Graph<'a> {
             searched: o.searched,
             mesh: mesh.into(),
         });
-    }
-
-    /// What the strip's end says of a recording still being written, in `room`: that something comes,
-    /// by a dot, or that nothing does, by a ring, and under that whether the view follows it.
-    pub(super) fn paint_end(&self, ui: &Ui, id: egui::Id, room: Rect) {
-        let p = self.palette;
-        let painter = ui.painter().with_clip_rect(room.intersect(ui.clip_rect()));
-        let says = self.overview.as_ref().and_then(|o| o.says);
-        let line = room.shrink2(vec2(9.0, 0.0));
-        let dot = pos2(line.left() + 4.0, room.top() + 11.0);
-        if let Some((says, still)) = says {
-            match still {
-                true => painter.circle_stroke(dot, 3.5, Stroke::new(1.5, p.ink_2)),
-                false => painter.circle_filled(dot, 4.0, p.ink),
-            };
-            let words = pos2(dot.x + 9.0, dot.y);
-            painter.text(
-                words,
-                egui::Align2::LEFT_CENTER,
-                says,
-                p.labels.clone(),
-                p.ink,
-            );
-        }
-        let following = matches!(self.state.window, Window::Follow { .. });
-        let (fill, ink) = match following {
-            true => (p.ink, p.surface),
-            false => (p.surface, p.ink),
-        };
-        let word = painter.layout_no_wrap(LIVE.into(), p.labels.clone(), ink);
-        let size = word.size() + vec2(27.0, 2.0);
-        let at = pos2(line.left() - 2.0, room.bottom() - size.y - 3.0);
-        let button = Rect::from_min_size(at, size);
-        painter.rect(
-            button,
-            3.0,
-            fill,
-            Stroke::new(1.0, p.ink),
-            StrokeKind::Inside,
-        );
-        paint_icon(
-            &painter,
-            pos2(at.x + 11.0, button.center().y),
-            &icon_end(),
-            ink,
-        );
-        painter.galley(pos2(at.x + 21.0, at.y + 1.0), word, ink);
-        if ui.memory(|m| m.has_focus(id)) {
-            let ring = Stroke::new(2.0, p.ink);
-            painter.rect_stroke(button.expand(2.0), 4.0, ring, StrokeKind::Outside);
-        }
     }
 }
 
@@ -1002,7 +949,7 @@ pub(crate) fn curves(
 }
 
 /// An icon's lines, in a box of 16 by 16.
-type Icon = Vec<Vec<Pos2>>;
+pub(super) type Icon = Vec<Vec<Pos2>>;
 
 /// Back's arrow, or `forward`'s, its mirror.
 fn icon_back(forward: bool) -> Icon {
@@ -1030,17 +977,7 @@ fn icon_whole() -> Icon {
     ]
 }
 
-/// The end's: an arrow to it.
-fn icon_end() -> Icon {
-    let line = |points: &[(f32, f32)]| points.iter().map(|&(x, y)| pos2(x, y)).collect();
-    vec![
-        line(&[(12.5, 3.5), (12.5, 12.5)]),
-        line(&[(3.0, 8.0), (10.0, 8.0)]),
-        line(&[(7.0, 5.0), (10.0, 8.0), (7.0, 11.0)]),
-    ]
-}
-
-fn paint_icon(painter: &egui::Painter, at: Pos2, icon: &[Vec<Pos2>], ink: Color32) {
+pub(super) fn paint_icon(painter: &egui::Painter, at: Pos2, icon: &[Vec<Pos2>], ink: Color32) {
     let from = at.to_vec2() - vec2(8.0, 8.0);
     painter.extend(icon.iter().map(|line| {
         let line = line.iter().map(|&p| p + from).collect();

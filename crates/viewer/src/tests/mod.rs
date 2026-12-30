@@ -774,7 +774,7 @@ fn a_zips_sidecar_reads_its_includes_from_the_zip() {
     }
 }
 
-/// A recording cut off inside a zip says so, and offers no Repair a copy…: there is no file
+/// A recording cut off inside a zip says so, and offers no Repair a copy: there is no file
 /// of its own to repair.
 #[test]
 fn a_cut_off_recording_in_a_zip_offers_no_repair() {
@@ -800,7 +800,7 @@ fn a_cut_off_recording_in_a_zip_offers_no_repair() {
     assert_eq!(app.tab.error.as_deref(), Some(says));
     assert_eq!(app.tab.repairable, None);
     assert!(
-        !nodes.iter().any(|(l, _)| l == "Repair a copy…"),
+        !nodes.iter().any(|(l, _)| l == "Repair a copy"),
         "{nodes:?}"
     );
 }
@@ -1643,7 +1643,7 @@ fn run_until(
     }
 }
 
-/// A local file cut off opens on what it has, and Repair a copy… is offered of it, leaving the plot
+/// A local file cut off opens on what it has, and Repair a copy is offered of it, leaving the plot
 /// where it was; another failure offers nothing. The copy written opens,
 /// and the file repaired keeps its bytes.
 #[test]
@@ -1673,14 +1673,14 @@ fn a_cut_off_file_offers_a_repaired_copy_that_opens() {
         app.tab.opening.is_none()
     });
     let before = run_until(&mut app, &ctx, size, "drawn", |_| true);
-    assert_eq!(at(&before, "Repair a copy…"), None);
+    assert_eq!(at(&before, "Repair a copy"), None);
     run_until(&mut app, &ctx, size, "the offer", |app| {
         app.tab.to_repair().is_some()
     });
     assert_eq!(app.tab.to_repair().as_ref(), Some(&cut));
     assert_eq!(app.tab.error, None);
     let offered = run_until(&mut app, &ctx, size, "drawn", |_| true);
-    let button = at(&offered, "Repair a copy…").expect("offered");
+    let button = at(&offered, "Repair a copy").expect("offered");
     assert!(button.right() <= size.x, "whole in the window: {button:?}");
     assert_eq!(
         at(&offered, "Plot."),
@@ -1693,11 +1693,9 @@ fn a_cut_off_file_offers_a_repaired_copy_that_opens() {
         app.tab.opening.is_none()
     });
     let refused = run_until(&mut app, &ctx, size, "drawn", |_| true);
-    assert_eq!(
-        at(&refused, "Repair a copy…"),
-        None,
-        "not for a file that isn't one"
-    );
+    let offers = refused.iter().filter(|(l, _)| l == "Repair a copy");
+    assert_eq!(offers.count(), 1, "not for a file that isn't one");
+    assert_eq!(app.tab.to_repair().as_ref(), Some(&cut));
     let copy = dir.path().join("cut-repaired.tickwave");
     app.tab.repair(&ctx, cut.clone(), copy.clone());
     run_until(
@@ -1753,7 +1751,7 @@ fn stop_repair_stops_the_copy() {
     let from = PathBuf::from("cut.tickwave");
     app.tab.error = Some("cut.tickwave is cut off.".into());
     app.tab.repairable = Some(from.clone());
-    assert!(tells(&mut app, &ctx, "Repair a copy…"));
+    assert!(tells(&mut app, &ctx, "Repair a copy"));
     let result = Pending::cancellable(&ctx, "held repair", |stop| {
         while !stop.load(Ordering::Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -1770,7 +1768,7 @@ fn stop_repair_stops_the_copy() {
     });
     let running = comes(&mut app, &ctx, "Stop repair");
     let is = |label: &str| running.iter().any(|(l, _)| l == label);
-    assert!(is("Repairing cut.tickwave: 40 %") && !is("Repair a copy…"));
+    assert!(is("Repairing cut.tickwave: 40 %") && !is("Repair a copy"));
     // Nothing else opens meanwhile: the copy opens once it is written.
     let fixtures = crate::testing::fixtures();
     frame(
@@ -1795,7 +1793,7 @@ fn stop_repair_stops_the_copy() {
     );
 }
 
-/// Repair a copy… opens the copy in place of the recording shown, so where the annotations
+/// Repair a copy opens the copy in place of the recording shown, so where the annotations
 /// have changes not saved it asks first, as every other open does, before anything is
 /// written; Keep editing leaves both as they were.
 #[test]
@@ -1805,8 +1803,8 @@ fn repair_a_copy_asks_first_where_changes_arent_saved() {
     let bytes = std::fs::read(crate::testing::fixture("swd50-cut.tickwave")).unwrap();
     std::fs::write(&cut, &bytes[..60_000]).unwrap();
     (app.tab.error, app.tab.repairable) = (Some("It is cut off.".into()), Some(cut));
-    comes(&mut app, &ctx, "Repair a copy…");
-    press(&mut app, &ctx, "Repair a copy…");
+    comes(&mut app, &ctx, "Repair a copy");
+    press(&mut app, &ctx, "Repair a copy");
     assert!(matches!(app.tab.leaving, Some(Leave::Open(Next::Repair))));
     assert!(app.tab.dialog.is_none(), "no file dialog before the answer");
     let said = quiet(&mut app, &ctx);

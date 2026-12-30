@@ -128,7 +128,7 @@ come from the recording's overviews. The strip's drawing is kept until its size,
 marks or the recording changes, so a pan draws only what moves with the window again.
 
 You give it an `Overview` each frame: `errors`, the ticks to mark along the strip's foot; `searched`, how far
-the search for them has come, with the rest hatched; `says`, what the strip's end says of a recording still
+the search for them has come, with the rest hatched; `quiet`, how long nothing has come of a recording still
 being written; and `leads`, whether there is a window to go back to or forward to. Two buttons beside
 the strip go there, and a third shows the whole recording. The graph keeps no windows itself:
 `Shown::goes` says which way the reader asked to go, and `Shown::target` is the window the graph is
@@ -137,6 +137,12 @@ going to, for your `present::trail::Trail`. The native viewer does both.
 `Shown::corner` is what the names' column has beside the strip: `name`, left of the strip and as tall,
 and `lane`, under it past the three buttons. A viewer can put the recording's name there, with what is
 done with it. The graph stays out of as much of the lane's right end as `Overview::keeps` says.
+
+A recording still being written leaves room ahead of it at the strip's right end, with a dot where it has
+got to and Follow, which keeps the window at the end or lets it go. The dot breathes unless
+`Graph::motion` is off. When nothing has come for a while, say so with `Overview::quiet`: the strip counts it
+there in place of Follow, and `Corner::quiet` is the line under the count, for a way out such as the native
+viewer's "Repair a copy".
 
 `Graph::lanes_fill` gives the lanes a height to grow into. Those the reader hasn't sized share what
 the rows leave of it, as much each as an unset trace, up to 84 points. A handle moved then keeps the
@@ -457,7 +463,8 @@ and now: the trace and the lanes stop where the data does. A finished recording 
   ink while the window follows, outlined while it doesn't, in one place and one size either way.
   A click, or Space or Enter while it has the focus, stops following at the window drawn, or
   follows again at its span. It shows a followed window the host sets from the next frame, and
-  makes the response `changed()` when it toggles. AccessKit reads it as a toggled button.
+  makes the response `changed()` when it toggles. AccessKit reads it as a toggled button. In a graph
+  with the strip of `Graph::overview`, that is Follow, at the strip's end.
 
 A dash whose period comes to less than a device pixel, as a tiny `line_weight` makes it, draws
 solid.
@@ -644,8 +651,7 @@ pressed again; `Graph::press_scissors` presses them from a menu of your own.
 
 On the strip over the plot, a drag on the raised piece moves the window, a drag on an end of it changes
 that end, and a press elsewhere brings the window there and goes on as a drag. The wheel zooms about
-the time under the pointer. While the recording is being written, the strip's right end takes the Live
-toggle's place.
+the time under the pointer.
 
 The wheel zooms at once. For a graph inside a scrolling area, `Graph::wheel(Wheel::ZoomsAfterPress)`
 takes the web view's rule instead: the wheel zooms once the reader has pressed in the graph, until the

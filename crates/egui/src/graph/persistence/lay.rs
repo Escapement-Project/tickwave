@@ -13,7 +13,7 @@ use escapement_tickwave_view::persistence::Persistence;
 
 use super::super::names;
 use super::super::overview::{LANE, OVER, STRIP};
-use super::super::{Corner, Frame, Graph, Memory, Overview, Shown};
+use super::super::{Frame, Graph, Memory, Overview, Shown};
 use super::controls::{Areas, Persist};
 use super::{Laid, Of, Table, draw_axis, draw_rows, draw_rule, fold_is, grid, stretched};
 use crate::column::{self, Placed};
@@ -178,7 +178,7 @@ impl Graph<'_> {
         lays.looked(None);
         kept.window = Some(lays.plot.window.clone());
         self.lay_set_up(ui, &lain, washed, lays);
-        self.lay_shown(&mut memory, &lain.layout, folded);
+        self.lay_shown(ui, &mut memory, &lain.layout, folded);
         memory.focused = response.has_focus();
         ui.data_mut(|d| {
             d.insert_temp(id, memory);
@@ -329,11 +329,12 @@ impl Graph<'_> {
         let mut state = std::mem::take(&mut lays.strip);
         let before = state.window.clone();
         let mut part = self.part(&mut state);
-        part.overview = self.overview.take().map(|o| Overview {
+        part.overview = self.overview.clone().map(|o| Overview {
             leads: [false; 2],
             listed: lays.marks(),
             ..o
         });
+        let ahead = (on.facts.live).then(|| part.ahead(ui, layout)).flatten();
         // Its ends are the reader's to drag while the recording grows too.
         let facts = Facts {
             live: false,
@@ -346,7 +347,7 @@ impl Graph<'_> {
             extent: extent.as_ref(),
             response: on.response,
             drag: on.response,
-            toggle: None,
+            toggle: ahead.filter(|_| part.quiet().is_some()),
             under: None,
         };
         if let Some(lies) = &lies {
@@ -355,6 +356,10 @@ impl Graph<'_> {
         let window = part.state.window.resolve(extent.as_ref(), None);
         let view = View::new(window.clone(), layout.plot);
         part.paint_overview(ui, id, &frame, lies.as_ref(), (&view, [None; 2]), memory);
+        if let Some(at) = ahead {
+            part.say_quiet(ui, id, at);
+            part.paint_ahead(ui, None, at, lies.as_ref());
+        }
         lays.strip = state;
         if lays.strip.window != before
             && let Some(e) = extent
@@ -658,14 +663,14 @@ impl Graph<'_> {
     }
 
     /// What a host reads of the frame (`Graph::shown`).
-    fn lay_shown(&self, memory: &mut Memory, layout: &Layout, folded: Folded) {
+    fn lay_shown(&self, ui: &Ui, memory: &mut Memory, layout: &Layout, folded: Folded) {
         let across = layout.plot.left()..layout.plot.right();
         let mut shown = memory.shown.take().unwrap_or_else(|| {
             Shown::new(self.state.window.resolve(None, self.now), across.clone())
         });
         shown.plot = across;
         shown.ground = layout.ground();
-        (shown.corner, shown.rooms) = (Corner::of(layout, 0.0), None);
+        (shown.corner, shown.rooms) = (self.corner(ui, layout, 0.0), None);
         shown.settle();
         shown.persistence = Some(folded);
         memory.shown = Some(shown);
