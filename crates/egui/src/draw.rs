@@ -584,6 +584,37 @@ impl Ink {
         }
     }
 
+    /// Takes a line over the columns that hold nothing, from each of `pieces` to the next, where a
+    /// channel has fewer samples than columns: not over what was `lost`, nor where a sample is no number
+    /// and two stand further apart than the others do.
+    fn between(
+        &mut self,
+        pieces: &[Piece],
+        lost: &[Range<i64>],
+        view: &View,
+        y_at: impl Fn(f64) -> f32,
+        p: &Palette,
+    ) {
+        let step = |[a, b]: &[Piece; 2]| b.from - a.from;
+        let Some(most) = (pieces.array_windows().map(step)).reduce(f64::min) else {
+            return;
+        };
+        // Samples as far apart in time are so to within a column.
+        let most = most + 1.5 * (pieces[0].to - pieces[0].from);
+        let over = |[a, b]: &[Piece; 2]| {
+            let was = |l: &Range<i64>| (l.start as f64) < b.from && l.end as f64 > a.to;
+            b.from > a.to && step(&[*a, *b]) < most && !lost.iter().any(was)
+        };
+        for (chain, pair) in (0..).zip(pieces.array_windows().filter(|w| over(w))) {
+            let [a, b] = pair;
+            let middle = |c: &Piece| view.x((c.from + c.to) / 2.0);
+            let from = b.min.clamp(a.min, a.max);
+            let line = [(a, from), (b, from.clamp(b.min, b.max))];
+            let mut line = line.map(|(c, v)| pos2(middle(c), y_at(v))).to_vec();
+            self.line(&mut line, Tint::trace(p, a.pale), chain);
+        }
+    }
+
     /// Takes `line`, whose x never falls back, as every line a row draws runs: `paint` cuts a
     /// line to what a stretch shows by x.
     fn line(&mut self, line: &mut Vec<Pos2>, tint: Tint, chain: u32) {
@@ -2478,6 +2509,7 @@ fn analog_trace(
         let (lo, hi) = fit(raw);
         let y_at = |v: f64| rect.bottom() - ((v - lo) / (hi - lo)) as f32 * rect.height();
         let mut ink = Ink::of(&pieces, view, y_at, p);
+        ink.between(&pieces, c.lost, view, y_at, p);
         ink.samples(points, view, y_at, p);
         shapes.extend(whole(ui, &ink, pen, rect));
     }
@@ -2701,6 +2733,43 @@ mod tests {
             let pale = crate::Palette::from_visuals(&visuals).pale;
             assert_eq!(pale, shared["pale"].as_f64().unwrap() as f32);
         }
+    }
+
+    /// A line runs from each sample to the next over the columns that hold none, but not over what was
+    /// lost, nor where a sample between them is no number.
+    #[test]
+    fn a_channel_with_fewer_samples_than_columns_is_a_line() {
+        let p = Palette::from_visuals(&egui::Visuals::light());
+        let view = View::new(0..100, Rect::from_x_y_ranges(0.0..=100.0, 0.0..=10.0));
+        let lines = |at: &[(f64, f64)], lost: &[std::ops::Range<i64>]| -> Vec<[Pos2; 2]> {
+            let piece = |&(from, v): &(f64, f64)| Piece {
+                from,
+                to: from + 1.0,
+                min: v,
+                max: v,
+                joined: false,
+                pale: false,
+            };
+            let pieces: Vec<Piece> = at.iter().map(piece).collect();
+            let y_at = |v: f64| 10.0 - v as f32;
+            let mut ink = Ink::of(&pieces, &view, y_at, &p);
+            ink.between(&pieces, lost, &view, y_at, &p);
+            (ink.lines.iter())
+                .map(|(line, ..)| line[..].try_into().unwrap())
+                .collect()
+        };
+        // Every 10.4 columns: 10 or 11 from one to the next.
+        let at = [(0.0, 1.0), (10.0, 3.0), (20.0, 3.0), (31.0, 7.0)];
+        let (a, b) = (pos2(0.5, 9.0), pos2(10.5, 7.0));
+        let (c, d) = (pos2(20.5, 7.0), pos2(31.5, 3.0));
+        assert_eq!(lines(&at, &[]), [[a, b], [b, c], [c, d]]);
+        let gone = 12..18;
+        assert_eq!(lines(&at, std::slice::from_ref(&gone)), [[a, b], [c, d]]);
+        // The one at 20 is missing.
+        assert_eq!(lines(&[at[0], at[1], at[3]], &[]), [[a, b]]);
+        // Every column has some.
+        let full: Vec<(f64, f64)> = (0..5).map(|k| (f64::from(k), 1.0)).collect();
+        assert!(lines(&full, &[]).is_empty());
     }
 
     /// The sidecar's paint cut over decoded paint cut apart is the one cut of both in sidecar
