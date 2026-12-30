@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 /// The dashes of a fifth trace and those after it, in line widths: each unlike the others, and unlike
 /// those that a view gives the second to the fourth.
-const FURTHER: [&[f64]; 6] = [
+pub(crate) const FURTHER: [&[f64]; 6] = [
     &[1.0, 3.0],
     &[6.0, 3.0],
     &[8.0, 2.0, 1.0, 2.0],

@@ -8,17 +8,23 @@ import type { Role } from "../src/roles.ts";
 
 const role = (name: string, colour: Role["colour"] = null, dash: Role["dash"] = null): Role => ({ name, label: name, colour, weight: 0, dash });
 
+const table = JSON.parse(readFileSync(new URL("../../testdata/view/new-role.json", import.meta.url), "utf8")) as {
+  colours: { called: string; day: string; night: string }[];
+  looks: { name: string; roles: { name: string; colour?: string | { day: string; night: string }; dash?: number[] }[]; expect: { called: string; dash: number[] | null }[] }[];
+  names: { label: string; taken: string[]; expect: string }[];
+};
+
 test("a role's name comes from its label, as a paint takes it, and is none of those there", () => {
-  const cases: [label: string, name: string, ...taken: string[]][] = [
-    ["Bootloader", "bootloader"],
-    ["  The Café's I2C master ", "the_cafe_s_i2c_master"],
-    ["2nd stage", "role_2nd_stage"],
-    ["Ωμέγα", "role"],
-    ["probe", "probe_3", "probe", "probe_2"],
-    [`${"x".repeat(31)} yz`, "x".repeat(31)],
-    ["x".repeat(40), `${"x".repeat(30)}_2`, "x".repeat(32)],
-  ];
-  for (const [label, name, ...taken] of cases) assert.equal(roleName(label, new Set(taken)), name);
+  for (const { label, taken, expect } of table.names) assert.equal(roleName(label, new Set(taken)), expect);
+});
+
+test("the looks offered are the shared table's", () => {
+  assert.deepEqual(COLOURS.map(({ called, colour }) => ({ called, ...colour })), table.colours);
+  const faces = (of: string) => COLOURS.find((c) => c.called === of)!.colour;
+  for (const { name, roles, expect } of table.looks) {
+    const there = roles.map((r) => role(r.name, typeof r.colour === "string" ? faces(r.colour) : (r.colour ?? null), r.dash ?? null));
+    assert.deepEqual(newLooks(there).map(({ called, dash }) => ({ called, dash })), expect, name);
+  }
 });
 
 test("no two looks offered have a line pattern in common, whatever roles there are", () => {
