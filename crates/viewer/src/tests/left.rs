@@ -319,14 +319,30 @@ fn a_decoder_added_is_kept_without_asking() {
     let path = swd(dir.path());
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
     add_decoder(&mut app, &ctx, "SWD, SWCLK SWDIO");
+    // On both channels, it is open until it is shut.
+    let open = |app: &mut App| {
+        quiet(app, &ctx);
+        capture(app).decoding().unwrap().1.opened().to_vec()
+    };
+    until(&mut app, &ctx, "its rows", |app| {
+        !app.tab
+            .capture
+            .as_ref()
+            .unwrap()
+            .decoding()
+            .unwrap()
+            .1
+            .opened()
+            .is_empty()
+    });
     press(&mut app, &ctx, "SWD's rows");
+    assert_eq!(open(&mut app), names(&[]));
     assert!(!asks(&mut app, &ctx));
     drop(app);
 
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
     assert_eq!(capture(&mut app).decoders(), names(&["swd"]));
-    let (_, state, ..) = capture(&mut app).decoding().unwrap();
-    assert_eq!(state.opened(), names(&["swd"]));
+    assert_eq!(open(&mut app), names(&[]));
     unsaved(&mut app, &ctx);
     assert!(quiet(&mut app, &ctx).iter().any(|(l, _)| l == "Save"));
     // One added as another opens in its place, as one of a set's list does, is kept too.

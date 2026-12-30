@@ -1,5 +1,5 @@
 {
-  "about": "Which rows a view has from top to bottom, before any has a height (the web's `web/src/rows.ts`, and `crates/present/src/rows.rs`). A view has so many `channels`, and `analyses`: each the one it stands `over` by its place, or null where it reads `wires`, the bits row that draws each of its rows' items (null for none), and the row that stands for it (`lead`, 0 where it isn't given). `open` are the analyses unfolded, `hidden` the channels hidden, `hidden_decoders` the analyses hidden, `wires` whether wires show whatever is folded, as in an article, and `cited` an item's analysis and row. A row is a `channel` no decoder reads, a `wire`, a `decoder` with its analysis, the row shown and how many analyses it stands on, another `track` row or `bits` row of the decoder above, or, beside a cited item, `more`: the group's other analyses and wires.",
+  "about": "Which rows a view has from top to bottom, before any has a height (the web's `web/src/rows.ts`, and `crates/present/src/rows.rs`). A view has so many `channels`, and `analyses`: each the one it stands `over` by its place, or null where it reads `wires`, the bits row that draws each of its rows' items (null for none), and the row that stands for it (`lead`, 0 where it isn't given). `open` are the analyses unfolded, `hidden` the channels hidden, `hidden_decoders` the analyses hidden, `wires` whether wires show whatever is folded, as in an article, and `cited` an item's analysis and row. A row is a `channel` no decoder reads, a `wire`, a `decoder` with its analysis, the row shown and how many analyses it stands on, another `track` row or `bits` row of the decoder above, or, beside a cited item, `more`: the group's other analyses and wires. `first` has the analysis that opens by itself as a view's first come, null for none.",
   "views": {
     "board": {"about": "3V3, SCL, SDA, IRQ, TX, and an I2C decoder and a UART, each alone on its wires.", "channels": 5, "analyses": [{"over": null, "wires": [1, 2], "bits": [0, 0, 0], "lead": 0}, {"over": null, "wires": [4], "bits": [0, 0, 0], "lead": 1}]},
     "cjtag": {"about": "TCKC, TMSC, VTref; cJTAG, JTAG on it, JTAG-DP, ADIv5 and MEM-AP each on the one before, and a clock beside them that reads TCKC alone.", "channels": 3, "analyses": [{"over": null, "wires": [0, 1], "bits": [0, 0, 0, 0, 0, 0], "lead": 4}, {"over": 0, "wires": [], "bits": [null, null, null]}, {"over": 1, "wires": [], "bits": [null, null]}, {"over": 2, "wires": [], "bits": [null]}, {"over": 3, "wires": [], "bits": [null]}, {"over": null, "wires": [0], "bits": [0, 0]}]},
@@ -38,5 +38,13 @@
     {"name": "as they do where one that stood on it is hidden", "view": "jtag", "hidden_decoders": [0, 2], "rows": [["channel", 0], ["wire", 1], ["wire", 2], ["wire", 3], ["wire", 4], ["decoder", 1, 0, 0]]},
     {"name": "open, such a one has its other rows under it, and its wires still over it", "view": "jtag", "hidden_decoders": [0, 1], "open": [2], "rows": [["channel", 0], ["wire", 1], ["wire", 2], ["wire", 3], ["wire", 4], ["decoder", 2, 0, 0], ["track", 2, 1]]},
     {"name": "a hidden one makes no two groups one", "view": "joined", "hidden_decoders": [2], "rows": [["wire", 0], ["decoder", 0, 0, 0], ["channel", 1], ["channel", 2], ["wire", 3], ["decoder", 1, 0, 0]]}
+  ],
+  "first": [
+    {"name": "a decoder on every channel opens as it comes", "view": "spi", "opens": 0},
+    {"name": "one beside a channel of its own doesn't", "view": "board", "opens": null},
+    {"name": "it does where that channel is hidden, the topmost of two", "view": "board", "hidden": [0, 3], "opens": 0},
+    {"name": "one that shares its wires has them in sight", "view": "joined", "hidden": [1, 2], "opens": null},
+    {"name": "it has none where they are hidden too", "view": "joined", "hidden": [0, 1, 2, 3], "opens": 0},
+    {"name": "a hidden decoder's wires are in sight", "view": "spi", "hidden_decoders": [0], "opens": null}
   ]
 }

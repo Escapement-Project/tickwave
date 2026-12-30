@@ -6,6 +6,7 @@ use super::{
     SESSIONS_CLOCK, SWD_TABLE, ViewState, Viewer, Window, finished, opening, palette, registry,
     two_sources,
 };
+use crate::decode::Change;
 use crate::tests::{SHEET_STEPS, flat, open_form, record};
 use crate::{Placing, RowAsk};
 use egui::{Pos2, Rect};
@@ -312,6 +313,72 @@ fn a_chevron_opens_a_decoders_rows_and_shuts_them_again() {
     assert_eq!(state(&h), is(&shut, false));
 }
 
+/// On every channel, the first decoder to come is open with its wires; folded it stays so while the
+/// decoders change, and once every one is out the next is the first again. A host is told what is open
+/// only where that isn't as it opens by itself.
+#[test]
+fn the_first_decoder_opens_by_itself_where_no_trace_is_in_sight() {
+    let two = arranged(super::TWO);
+    assert_eq!(two.state().decoded.opened().len(), 1);
+    assert_eq!(names(&two)[..3], ["SWD", "SWCLK", "SWDIO"]);
+
+    let mut h = arranged("");
+    h.state_mut().lanes = vec![0, 1];
+    still(&mut h);
+    assert_eq!(names(&h), ["SWCLK", "SWDIO"]);
+    let change = |h: &mut Harness<'_, Arranged>, change: Change| {
+        h.state_mut().decoded.decoders.change = Some(change);
+        still(h);
+    };
+    let swd = || Change::Add(Recipe::parse(SWD_TABLE).unwrap());
+    change(&mut h, swd());
+    let is_open = |h: &Harness<'_, Arranged>| {
+        let state = &h.state().decoded;
+        assert_eq!(
+            state.opened() == ["swd"],
+            names(h).len() > 1,
+            "{:?}",
+            names(h)
+        );
+        (
+            !state.opened().is_empty(),
+            state.left_open().map(<[_]>::len),
+        )
+    };
+    assert_eq!(is_open(&h), (true, None));
+    for now in [(false, Some(0)), (true, None), (false, Some(0))] {
+        h.get_by_label("SWD's rows").click();
+        h.run_steps(2);
+        assert_eq!(is_open(&h), now);
+    }
+    let clock = "[[decode]]\nid = \"clock\"\ndecoder = \"clock\"\nversion = 1\ninputs = { clock = \"CLK2\" }\n";
+    change(&mut h, Change::Add(Recipe::parse(clock).unwrap()));
+    change(&mut h, Change::Remove(1));
+    assert_eq!(is_open(&h), (false, Some(0)));
+    h.state_mut().decoded.open(None);
+    h.run_steps(2);
+    assert_eq!(is_open(&h), (true, None));
+
+    h.state_mut().decoded.unfold("swd", false);
+    change(&mut h, Change::Remove(0));
+    change(&mut h, swd());
+    assert_eq!(is_open(&h), (true, None));
+}
+
+/// Hidden as it comes, it opens by itself once it has a row.
+#[test]
+fn a_hidden_decoder_opens_by_itself_as_it_is_shown() {
+    let mut h = arranged(SWD_TABLE);
+    h.state_mut().lanes = vec![0, 1];
+    h.state_mut().decoded = DecodeState::default();
+    h.state_mut().decoded.hide(vec!["swd".into()]);
+    still(&mut h);
+    assert_eq!(names(&h)[..2], ["SWCLK", "SWDIO"]);
+    h.state_mut().decoded.hide_rows("swd", false);
+    h.run_steps(2);
+    assert_eq!(names(&h)[..3], ["SWD", "SWCLK", "SWDIO"]);
+}
+
 /// The ends of the lines beside the names, those of the trees of decoders.
 fn tree_lines(h: &Harness<'_, Arranged>) -> Vec<[Pos2; 2]> {
     let rule = palette().rule;
@@ -373,6 +440,8 @@ fn decoders_that_share_wires_are_a_tree_under_them() {
 #[test]
 fn a_decoders_grip_moves_it_with_its_wires_and_decodes_nothing_again() {
     let mut h = arranged(super::TWO);
+    h.state_mut().decoded.open(Some(vec![]));
+    still(&mut h);
     assert_eq!(names(&h), ["SWD", "SWD"]);
     assert_eq!(said(&h, "SWD"), ["SWCLK SWDIO"]);
     let before = decoded(&h);
@@ -870,10 +939,10 @@ fn a_shut_decoders_wires_have_no_row_and_keep_their_notes() {
         (layout.lanes.len(), noted)
     };
     assert_eq!(shown(&h), (2, true));
-    h.state_mut().decoded.open(vec!["swd".into()]);
+    h.state_mut().decoded.open(Some(vec!["swd".into()]));
     h.run_steps(3);
     assert_eq!(shown(&h), (4, true));
-    h.state_mut().decoded.open(vec![]);
+    h.state_mut().decoded.open(Some(vec![]));
     h.state_mut().lanes = vec![0, 2, 3];
     let t = Instant::now();
     while shown(&h) != (2, false) {

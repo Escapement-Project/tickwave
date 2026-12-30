@@ -11,6 +11,7 @@ mod errors;
 mod expected;
 mod lays;
 mod menu;
+mod opened;
 mod rows;
 mod seek;
 mod sheet;
@@ -48,6 +49,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use errors::Errors;
+use opened::Opened;
 use rows::{Laid, Listed, Naming, Of, Shows};
 use seek::{Ask, Counted, Planner};
 
@@ -1190,8 +1192,7 @@ pub struct DecodeState {
     wrong: Wrongs,
     /// The errors found so far.
     pub(crate) errors: Errors,
-    /// The decoders opened, by their analyses' ids: each shows its every row and its wires.
-    open: Vec<String>,
+    opened: Opened,
     /// Those without rows, by their analyses' ids, and ids no analysis has.
     hidden: Vec<String>,
     /// The errors the reader expects, those of decoders that are gone too.
@@ -1322,18 +1323,6 @@ impl DecodeState {
     /// for one. The item is selected, and the window stays. Given once.
     pub fn take_menu(&mut self) -> Option<ItemMenu> {
         self.menu.take()
-    }
-
-    /// The decoders opened, by their analyses' ids: each shows its every row and its wires, one
-    /// shut the row that stands for it.
-    pub fn opened(&self) -> &[String] {
-        &self.open
-    }
-
-    /// Opens the decoders whose analyses' ids are in `open`, and shuts the others: for a host that
-    /// keeps `opened` from one session to the next.
-    pub fn open(&mut self, open: Vec<String>) {
-        self.open = open;
     }
 
     /// The decoders without rows, by their analyses' ids: those the host gave `hide` and those the
@@ -1684,7 +1673,16 @@ fn listing(
                 facts,
                 names,
             };
-            let mut now = rows::listed(&of, shows, state, all);
+            if !g.rebinding {
+                let ids = r.lanes.iter().map(|lane| r.host.name(lane.id));
+                state.opened.bound(ids, &state.hidden, || {
+                    let shut = rows::listed(&of, shows, &state.hidden, Some(&[]));
+                    let first = present::rows::opens_first(&shut.rows)?;
+                    Some(r.host.name(r.lanes[first].id).to_owned())
+                });
+            }
+            let open = (!all).then(|| state.opened.now());
+            let mut now = rows::listed(&of, shows, &state.hidden, open);
             (now.run, now.all) = (g.run, all);
             if !g.rebinding {
                 state.errors.take_in(r, g.run);

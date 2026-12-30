@@ -1066,9 +1066,8 @@ fn swd_with(recipe: &str, (painted, pointed): (bool, bool), open: bool) -> Decod
     };
     let recipe = Recipe::parse(recipe).unwrap();
     let mut opened = DecodeState::default();
-    if open {
-        opened.open(recipe.analyses.iter().map(|a| a.id.clone()).collect());
-    }
+    let ids = recipe.analyses.iter().map(|a| a.id.clone());
+    opened.open(Some(ids.filter(|_| open).collect()));
     let decode = Decode::start(&ctx, DecodeOptions::default(), registry(), recipe, opener);
     let mut d = Decoded {
         host: Host {

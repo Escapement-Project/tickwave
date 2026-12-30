@@ -1269,7 +1269,7 @@ impl Capture {
     /// expected that were there, as it gives this capture its place.
     pub fn carry_view(&mut self, shown: &Capture) {
         self.shelf.carry(&shown.shelf);
-        self.decoding.open(shown.decoding.opened().to_vec());
+        self.decoding.open(shown.decoding.open_still());
         self.decoding.expect(shown.decoding.expected().to_vec());
         (self.decoding).carry_hidden(&shown.stored.hidden, shown.decoding.hidden());
     }

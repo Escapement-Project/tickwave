@@ -6,6 +6,8 @@ use crate::left::Left;
 
 const NOTHING: Result<Saves, &str> = Err(annotation_edit::NOTHING_TO_SAVE);
 const READ: &str = "wire/transfer/377095057";
+/// The rows where SWD has its own: on both channels, it is open by itself.
+const OPEN: [&str; 3] = ["SWD", "SWCLK", "SWDIO"];
 const HIDES_IT: &str = "[view]\nhidden_decoders = [\"wire\"]\n\n";
 
 /// A copy of identify-swd with a sidecar beside it: SWD decoded, a note that cites its first read, and
@@ -64,7 +66,7 @@ fn a_decoder_hidden_is_saved_as_how_the_recording_opens() {
     let (_dir, recording) = copy("");
     let mut scene = open(&recording);
     assert_eq!(scene.to_save(), NOTHING);
-    assert_eq!(names(&mut scene), ["SWD"], "its wires are folded into it");
+    assert_eq!(names(&mut scene), OPEN);
     scene.take("SWD", "Hide it");
     assert_eq!(names(&mut scene), ["SWCLK", "SWDIO"]);
     assert!(scene.labels().contains_key("175 SWD"), "at the foot");
@@ -169,7 +171,7 @@ fn a_citation_gone_to_brings_a_hidden_decoder_back() {
         jump(&mut scene, to, None);
         scene.quiet();
         assert!(scene.item().is_some(), "{to}");
-        assert_eq!(names(&mut scene), ["SWD"], "{to}");
+        assert_eq!(names(&mut scene), OPEN, "{to}");
     }
 }
 
@@ -194,7 +196,7 @@ fn a_decoder_is_hidden_and_brought_back_by_keys() {
     scene.quiet();
     scene.whole(vec![pressed(egui::Key::Enter)]);
     scene.quiet();
-    assert_eq!(names(&mut scene), ["SWD"]);
+    assert_eq!(names(&mut scene), OPEN);
 }
 
 /// It is kept as the recording is left, and put back with the rest of how it was saved, and again.
