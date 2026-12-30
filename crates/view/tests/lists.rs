@@ -472,10 +472,10 @@ fn a_paged_channels_reads_over_handed_bytes_take_few_rounds() {
     assert!(crossing > 0, "no block of D's runs across two list pages");
 }
 
-/// The extent reads at most the pages of each list's last run; a sketch reads nothing past the
+/// The extent reads at most the page of each analog list's last run and the first of each digital one; a sketch reads nothing past the
 /// footer, its channels with lists in pages drawn without their gaps and breaks.
 #[test]
-fn a_first_draw_reads_no_list_page_and_the_extent_only_the_last() {
+fn a_first_draw_reads_no_list_page_and_the_extent_only_one_of_each() {
     let (file, length) = listed();
     let (pa, pb, pd) = (
         list_pages(&file, A),
@@ -503,11 +503,7 @@ fn a_first_draw_reads_no_list_page_and_the_extent_only_the_last() {
     assert_eq!(read_pages(&pa, &reads), 1, "A's last page");
     assert_eq!(read_pages(&pb, &reads), 1, "B's last page");
     // D's gap from its start sets where it is known from, on its first page.
-    assert_eq!(
-        read_pages(&pd, &reads),
-        0,
-        "no digital channel in the extent"
-    );
+    assert_eq!(read_pages(&pd, &reads), 1, "D's first page");
     assert_eq!(Some(extent), whole(&file).extent());
     // With D alone, the extent is D's known span: from its gap from the start, on its first page.
     let (file, length) = listed_with(false);

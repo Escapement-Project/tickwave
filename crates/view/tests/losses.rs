@@ -229,7 +229,7 @@ fn the_spans_lost_at_either_end_are_pale_and_unmeasured() {
     bytes.extend(finished.tail);
     let finished = Recording::open(Arc::new(bytes), Cache::new(1 << 20)).unwrap();
     let extent = finished.extent().unwrap();
-    assert_eq!(extent, 0..480);
+    assert_eq!(extent, 0..500);
     assert_eq!(
         pale(&finished, 0..480),
         (
@@ -237,7 +237,7 @@ fn the_spans_lost_at_either_end_are_pale_and_unmeasured() {
             vec![0, 10, 20, 430, 440, 450, 460, 470]
         )
     );
-    // 40 samples of 10 ticks measured; the 30 ticks before and 50 after are not.
+    // 40 samples of 10 ticks measured; the 30 ticks before, 50 lost after and the last 20 are not.
     let s = finished
         .statistics(0..500, &AtomicBool::new(false))
         .unwrap();
@@ -245,7 +245,7 @@ fn the_spans_lost_at_either_end_are_pale_and_unmeasured() {
         let v = s.channels[c].as_ref().unwrap();
         assert_eq!(
             (v.samples, v.measured, v.unmeasured(&s.interval, &extent)),
-            (40, Ticks::whole(400), Ticks::whole(80)),
+            (40, Ticks::whole(400), Ticks::whole(100)),
             "channel {c}"
         );
     }

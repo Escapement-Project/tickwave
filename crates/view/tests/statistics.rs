@@ -170,10 +170,10 @@ fn the_energy_fixtures_power_is_the_exact_sum_of_its_codes_products() {
         (1, 1_000_000_000_000, 0)
     );
     assert_eq!((p.samples, p.measured), (2600, Ticks::whole(2600 * 960)));
-    // The capture lost 50 samples, and paused: the extent's other ticks.
+    // The capture lost 50 samples, and paused, last before its end: the extent's other ticks.
     assert_eq!(
         p.unmeasured(&extent, &extent),
-        Ticks::whole(2_768_000 - 2600 * 960)
+        Ticks::whole(2_880_000 - 2600 * 960)
     );
     check(
         &rec,
@@ -190,12 +190,12 @@ fn a_window_past_the_capture_counts_only_the_capture_as_unmeasured() {
     let rec = open(&fixture("energy.tickwave"));
     let cancel = AtomicBool::new(false);
     let extent = rec.extent().unwrap();
-    let past = extent.end - 1000..extent.end + 1_000_000;
+    // The last sample's time ends at 2,768,000, and the capture at 2,880,000.
+    let past = 2_767_000..extent.end + 1_000_000;
     let s = rec.statistics(past.clone(), &cancel).unwrap();
     let v = s.channels[0].as_ref().unwrap();
-    // The last sample's 960 ticks end the extent; 40 of them lie before the window.
     assert_eq!(v.measured, Ticks::whole(1000));
-    assert_eq!(v.unmeasured(&past, &extent), Ticks::whole(0));
+    assert_eq!(v.unmeasured(&past, &extent), Ticks::whole(112_000));
     let before = -500_000..500;
     let s = rec.statistics(before.clone(), &cancel).unwrap();
     assert_eq!(
