@@ -78,7 +78,7 @@ pub use self::showing::Showing;
 pub use self::stage::{Saved, Stage};
 pub use self::taken_over::places;
 use self::worked_out::Works;
-use self::writing::{Then, Writing};
+use self::writing::{About, Then, Writing};
 use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed, SavedNotes};
 use crate::capture_list::{Shaping, TableFields, TakenSetup};
 use crate::carry;
@@ -710,10 +710,17 @@ impl Capture {
     /// `editing_changed`, or the notes' changes alone where the decoders, the rows that channels share
     /// and the persistence views are `kept` for the recording to open with again.
     pub fn editing_lost(&self, kept: bool) -> bool {
-        match kept {
-            true => (self.annotating.editing.document()).is_some_and(Document::notes_changed),
-            false => self.editing_changed(),
-        }
+        self.notes_landing()
+            || match kept {
+                true => (self.annotating.editing.document()).is_some_and(Document::notes_changed),
+                false => self.editing_changed(),
+            }
+    }
+
+    /// Whether the reader has changed a note in a way the document doesn't say yet.
+    fn notes_landing(&self) -> bool {
+        matches!(self.annotating.wants, Some(About::Remove(_)))
+            || (self.annotating.editing.document()).is_some_and(Document::notes_landing)
     }
 
     /// The sidecar it opened with was read at `address`, where it was read at one.
@@ -723,7 +730,7 @@ impl Capture {
 
     /// The annotations have changes not saved, or the shaped capture isn't saved as it stands.
     pub fn unsaved(&self) -> bool {
-        self.editing_changed() || self.capture_changed()
+        self.editing_changed() || self.capture_changed() || self.notes_landing()
     }
 
     /// The annotation document has changes not saved, or the persistence views have: on a capture

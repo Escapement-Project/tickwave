@@ -933,7 +933,13 @@ fn removing_a_note_asks_first() {
     assert!(!s.says("Remove this note?"));
     assert_eq!(s.focused(), "Remove the note");
     s.press("Remove the note");
+    assert!(!s.unsaved() && !s.editing_lost(true));
     s.press("Remove it");
+    // Closing the window asks about it before it has landed.
+    for _ in 0..3 {
+        assert!(s.unsaved() && s.editing_lost(true), "{}", s.file());
+        s.whole(vec![]);
+    }
     s.landed();
     s.quiet();
     assert_eq!((s.heading(), s.focused()), (was.clone(), was));
