@@ -716,7 +716,7 @@ export class PairsList extends Lists {
 
   async #row(start: number, end: number, ticks: number): Promise<Row> {
     const p = Number.isNaN(ticks) ? await this.#lone(start) : this.#shown(start, end, ticks);
-    const time = this.host.time(start);
+    const time = p.when[0];
     const past = p.ticks === null ? null : this.#pastBy(p.ticks);
     const long = p.ticks === null ? null : this.#time(p.ticks);
     const words = long ?? p.heading;
@@ -791,8 +791,10 @@ export class PairsList extends Lists {
     const lines = [edges ? "time (ms)\tedge" : [`${heads[0]} (ms)`, `${heads[1]} (ms)`, "length (ms)", ...(past ? [past] : [])].join("\t")];
     for (let i = from; i < to; i++) {
       const [a, b, t] = triple(this.#rows, i);
-      if (edges) lines.push(`${this.host.ms(a)}\t${(await this.#lone(a)).heading}`);
-      else lines.push([this.host.ms(a), this.host.ms(b), plainFigure(this.#time(t), TIME_UNITS, "ms"), ...(past ? [this.#pastBy(t) ? "yes" : ""] : [])].join("\t"));
+      if (edges) {
+        const { on, heading } = await this.#lone(a);
+        lines.push(`${this.host.ms(a, on[0])}\t${heading}`);
+      } else lines.push([this.host.ms(a, this.#ends[0].channel), this.host.ms(b, this.#ends[1].channel), plainFigure(this.#time(t), TIME_UNITS, "ms"), ...(past ? [this.#pastBy(t) ? "yes" : ""] : [])].join("\t"));
     }
     const n = lines.length - 1;
     return { text: lines.join("\n") + "\n", says: `Copied ${formatCount(n)} ${n === 1 ? "row" : "rows"}` };
@@ -806,17 +808,18 @@ export class PairsList extends Lists {
     const [first, second] = [this.#edge(a), this.#edge(b)];
     const long = this.#time(ticks);
     const past = this.#pastBy(ticks);
+    const [from, to] = [this.host.time(start, a.channel), this.host.time(end, b.channel)];
     return {
       start,
       end,
       ticks,
       room: end - start,
       heading: a.channel !== b.channel ? `${this.#pairs.name(a.channel)} to ${this.#pairs.name(b.channel)}` : `${this.#pairs.name(a.channel)} ${a.kind === b.kind && a.kind !== "edge" ? "period" : "pulse"}`,
-      when: [this.host.time(start), long],
+      when: [from, long],
       cells: [
-        cell(this.host.time(start), first, start, start),
+        cell(from, first, start, start),
         cell(past ?? "to the next", long, start, end, past !== null),
-        cell(this.host.time(end), second, end, end),
+        cell(to, second, end, end),
       ],
       span: { start, end, channels: this.#named([a, b]) },
       on: [a.channel, b.channel],
@@ -832,7 +835,7 @@ export class PairsList extends Lists {
   async #lone(tick: number): Promise<PairShown> {
     const [ends, a] = [this.#ends!, this.#alone];
     const of = a === 0 || a === 1 ? ends[a] : ((await this.#endAt(tick)) ?? ends[0]);
-    const time = this.host.time(tick);
+    const time = this.host.time(tick, of.channel);
     const edge = this.#edge(of);
     const { num, den } = this.#timebase;
     return {

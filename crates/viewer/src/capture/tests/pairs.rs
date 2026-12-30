@@ -75,6 +75,42 @@ fn recording(dir: &tempfile::TempDir, wires: &[(&str, Vec<i64>)], length: i64) -
     path
 }
 
+/// REQ from an instrument at 1 MHz, up at 1, 2 and 3 ms, and ACK from one at 100 MHz, 10.37 µs after each:
+/// a merge, whose axis has the finer one's tick.
+fn of_two_clocks(dir: &tempfile::TempDir) -> PathBuf {
+    let wire = |name: &str, source: u32, m: i64, edges: [i64; 3]| Channel {
+        name: name.into(),
+        source_name: name.into(),
+        source,
+        data: ChannelData::Digital(Digital {
+            initial: false,
+            end: 400_000 / m,
+            count: 6,
+            edges: Box::new(edges.into_iter().flat_map(move |t| [t, t + 5_000 / m])),
+            gaps: vec![],
+        }),
+        shaping: Shaping::default().with_kept(Some(model::Kept {
+            from: 0,
+            to: 400_000 / m,
+        })),
+    };
+    let mhz = |f: u64| Ratio::integer(f * 1_000_000).unwrap();
+    let source = |f| Source::new(SourceFormat::Other("pairs-test".into()), mhz(f));
+    let recording = model::Recording {
+        timebase: mhz(100),
+        length: 400_000,
+        channels: vec![
+            wire("REQ", 0, 100, [1_000, 2_000, 3_000]),
+            wire("ACK", 1, 1, [101_037, 201_037, 301_037]),
+        ],
+        derived: vec![],
+        sources: vec![source(1), source(100)],
+    };
+    let path = dir.path().join("two-clocks.tickwave");
+    fs::write(&path, encode(recording, &Options::default()).unwrap()).unwrap();
+    path
+}
+
 /// The capture with a shelf as tall as this list wants.
 fn opened(path: PathBuf) -> Scene {
     let mut scene = Scene::open(path, None, SIZE);
@@ -225,6 +261,33 @@ fn limits(scene: &mut Scene, text: &str) -> Says {
 }
 
 /// Whether what opens them on the edges at the cursors is lit.
+/// An edge's time has no digit finer than its own wire's instrument, in the row, on the card and in what is
+/// copied, though the other's is finer; and the time between the two none finer than the coarser one.
+#[test]
+fn an_edges_time_reads_to_its_own_instruments_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = opened(of_two_clocks(&dir));
+    scene.press(FOOT_ENTRY);
+    until(&mut scene, "all 2");
+    takes(&mut scene, "To wire: REQ", "ACK");
+    let says = until(&mut scene, "all 3");
+    assert_eq!(says.rows, [1, 2, 3].map(|ms| format!("{ms}.000 ms  10 µs")));
+    let rows = [1, 2, 3].map(|ms| format!("{ms}.000\t{ms}.01037\t0.010\n"));
+    let copied = format!(
+        "REQ rise (ms)\tACK rise (ms)\tlength (ms)\n{}",
+        rows.concat()
+    );
+    assert_eq!(scene.copies("Copy what it shows"), [copied]);
+    let row = scene.row_that_says("2.000 ms").rect.center();
+    scene.click(row);
+    scene.drawn("REQ to ACK");
+    let card = card(&mut scene);
+    assert_eq!(
+        [&card[0], card.last().unwrap()],
+        ["2.000 ms, REQ ↑", "2.01037 ms, ACK ↑"]
+    );
+}
+
 fn every(scene: &mut Scene) -> bool {
     let nodes = scene.seen().0;
     nodes

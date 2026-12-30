@@ -191,7 +191,11 @@ impl Listing {
 
     /// How row `one` reads.
     pub fn written(&self, one: &One, of: &Scene<'_>) -> Written {
-        let (at, step) = (one.span(), of.facts.step);
+        let at = one.span();
+        let first = match one {
+            One::Pair(_) => 0,
+            One::Edge { end, .. } => *end,
+        };
         let past = matches!(one, One::Pair(p) if self.is_past(p, of.timebase));
         let label = match one {
             One::Pair(p) => self.unit.format(p.ticks, of.timebase),
@@ -204,8 +208,8 @@ impl Listing {
             key: one.key(),
             mark: Mark::Stopwatch,
             row: Row {
-                time: format_interval(at.start, of.timebase, step),
-                ms: ms(at.start, of),
+                time: format_interval(at.start, of.timebase, of.step(self.ends[first].channel)),
+                ms: self.ms(at.start, first, of),
                 kind: None,
                 label,
                 marked: false,
@@ -242,25 +246,27 @@ impl Listing {
             lines.push(match one {
                 One::Pair(p) => {
                     let long = plain_ms(&self.unit.format(p.ticks, of.timebase));
-                    let mut cells = vec![ms(p.from, of), ms(p.to, of), long];
+                    let mut cells = vec![self.ms(p.from, 0, of), self.ms(p.to, 1, of), long];
                     if self.limit.is_some() {
                         let past = self.is_past(p, of.timebase);
                         cells.push(if past { "yes" } else { "" }.to_owned());
                     }
                     cells.join("\t")
                 }
-                One::Edge { at, .. } => {
-                    let says = self.written(one, of).row.label;
-                    format!("{}\t{says}", ms(*at, of))
+                One::Edge { .. } => {
+                    let row = self.written(one, of).row;
+                    format!("{}\t{}", row.ms, row.label)
                 }
             });
         }
         lines.join("\n") + "\n"
     }
-}
 
-fn ms(at: i64, of: &Scene<'_>) -> String {
-    plain_interval(at, of.timebase, of.facts.step, "ms").unwrap_or_default()
+    /// When the edge at `at` is, one of end `end`.
+    fn ms(&self, at: i64, end: usize, of: &Scene<'_>) -> String {
+        let step = of.step(self.ends[end].channel);
+        plain_interval(at, of.timebase, step, "ms").unwrap_or_default()
+    }
 }
 
 /// How many are listed of how many there are: the words before the figure, that, and the words

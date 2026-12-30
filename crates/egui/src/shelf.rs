@@ -706,6 +706,11 @@ impl Scene<'_> {
         (self.names.iter().find(|(of, _)| *of == c)).map_or_else(own, |(_, name)| name)
     }
 
+    /// The tick of channel `c`'s source: what a time of that channel alone reads to.
+    fn step(&self, c: usize) -> Ratio {
+        self.facts.steps.get(c).copied().unwrap_or(self.facts.step)
+    }
+
     /// The place of the analysis of this `id`.
     fn lane(&self, id: &str) -> Option<usize> {
         self.analyses.iter().position(|a| a.id == id)

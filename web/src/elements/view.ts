@@ -3056,9 +3056,10 @@ export class TickwaveView extends TickwaveElement {
 
   #makeShelf(marks: MeasureList): Shelf {
     const info = () => this.#loaded?.info ?? null;
-    const time = (tick: number) => {
+    const step = (i: RecordingInfo, of?: number) => readingStep(i, of === undefined ? [] : [of]);
+    const time = (tick: number, of?: number) => {
       const i = info();
-      return i ? formatInterval(tick, i.timebase, readingStep(i)) : "";
+      return i ? formatInterval(tick, i.timebase, step(i, of)) : "";
     };
     const { length, timebase } = { length: () => info()?.length ?? 0, timebase: () => info()?.timebase ?? { num: 1, den: 1 } };
     const shelf: Shelf = new Shelf({
@@ -3068,9 +3069,9 @@ export class TickwaveView extends TickwaveElement {
       length,
       timebase,
       time,
-      ms: (tick) => {
+      ms: (tick, of) => {
         const i = info();
-        return i ? plainMs(tick, i.timebase, readingStep(i)) : "";
+        return i ? plainMs(tick, i.timebase, step(i, of)) : "";
       },
       widestTime: () => (info() ? time(length()) : null),
       about: (tick, within) => {

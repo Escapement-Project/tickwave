@@ -263,6 +263,12 @@ pub(crate) struct Facts {
     pub timebase: Ratio,
     /// The finest source's tick, in the recording's: what a time tied to no channel reads to.
     pub step: Ratio,
+    /// Each channel's source's: what a time of that channel alone reads to.
+    #[cfg_attr(
+        not(feature = "decode"),
+        expect(dead_code, reason = "the shelf's lists read it")
+    )]
+    pub steps: Arc<[Ratio]>,
     pub channels: Arc<[ChannelInfo]>,
     /// The recording has annotations, read or not, its aliases of decoded items among them: the
     /// graph shows its lane of notes where `Notes::Annotated` asks.
@@ -317,6 +323,9 @@ impl Facts {
         Self {
             timebase: r.timebase(),
             step: finest_step(r.timebase(), r.sources()),
+            steps: (0..r.channels().len())
+                .map(|c| r.mapping(c).map_or(Ratio::ONE, |map| map.m()))
+                .collect(),
             channels: r.channels().into(),
             markers: annotated,
             live,
@@ -1779,6 +1788,7 @@ mod tests {
             facts: Facts {
                 timebase: Ratio::ONE,
                 step: Ratio::ONE,
+                steps: Arc::new([]),
                 channels: Arc::new([]),
                 markers: false,
                 live: true,

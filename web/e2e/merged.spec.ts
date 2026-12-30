@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test, expect, type Page, type TestInfo } from "@playwright/test";
 import { notesBeside } from "./lists.ts";
+import { details, inHead, openList, rows } from "./shelf.ts";
 
 /** Serves the merge beside the fixtures as merged.tickwave, and `annotation`, a TOML table's lines,
  * as its sidecar. */
@@ -41,4 +42,21 @@ test("the annotation editor lists times to the finest source's tick", async ({ p
   await page.goto("/dist/site/open.html?src=fixtures/merged.tickwave&annotations=fixtures/merged.annotations.toml");
   await notesBeside(page);
   await expect(page.locator(".when")).toHaveText(["10.001\u00a0µs to 30.001\u00a0µs"]);
+});
+
+test("the time of an edge in the list of pairs reads to its own channel's tick, though the other's is finer", async ({ page }, info) => {
+  // DIO0's rise is 1.0416667 ms in, by a clock of 96 MHz: its tick carries 10 ns, and identify-swd's 1.
+  await merged(page, info, 'id = "a"\nstart = 1\nend = 2');
+  await page.goto("/e2e/pages/view.html?open&editor&src=fixtures/merged.tickwave&channels=DIO0,SWCLK");
+  const view = page.locator("#v");
+  await view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
+  await openList(view, "pairs");
+  await inHead(view, "wire 0").selectOption({ label: "DIO0" });
+  await inHead(view, "wire 1").selectOption({ label: "DIO0" });
+  await inHead(view, "kind 1").selectOption("fall");
+  await expect(rows(view)).toHaveCount(3);
+  const row = rows(view).nth(1);
+  await expect(row.locator(".time")).toHaveText("1.04167\u00a0ms");
+  await row.click();
+  await expect(details(view).locator(".cells .cell").first()).toContainText("1.04167\u00a0ms");
 });
