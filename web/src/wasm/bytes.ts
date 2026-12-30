@@ -385,9 +385,9 @@ export class HttpBytes implements Bytes {
   }
 
   /** An answer for `range` from the file read, and what stops its body. */
-  async #get(range: string, signal?: AbortSignal, allow416 = false): Promise<Answered> {
+  async #get(range: string, signal?: AbortSignal, allow416 = false, cache?: RequestCache): Promise<Answered> {
     let stop = new AbortController();
-    let res = await this.#send(range, signal, stop);
+    let res = await this.#send(range, signal, stop, cache);
     // Chromium's cache asks for a range by `If-Range` where it holds others of an older version, and
     // is sent all of the new one. The file is kept only where the server sends it whole by itself.
     if (res.status === 200 && !(Number(res.headers.get("content-length") ?? NaN) <= FIRST_READ)) {
@@ -534,16 +534,23 @@ export class HttpBytes implements Bytes {
     return bytes;
   }
 
-  /** Bytes [from, to) by one range, and the answer that brought them. */
-  async #part(from: number, to: number, signal?: AbortSignal): Promise<{ bytes: Uint8Array; res: Response }> {
-    const { res } = await this.#get(`bytes=${from}-${to - 1}`, signal);
+  /** Bytes [from, to) by one range, and the answer that brought them. One that brings fewer than it
+   * says is asked for again past the browser's cache: Chromium puts a range together from the server
+   * and from its cache, and stops where its cache lets go of the rest meanwhile. */
+  async #part(from: number, to: number, signal?: AbortSignal, cache?: RequestCache): Promise<{ bytes: Uint8Array; res: Response }> {
+    const { res } = await this.#get(`bytes=${from}-${to - 1}`, signal, false, cache);
     if (res.status === 200) {
       const whole = await this.#keepWhole(res);
       return { bytes: whole.subarray(from, Math.min(to, whole.length)), res };
     }
-    const range = /^bytes (\d+)-\d+\//.exec(res.headers.get("content-range") ?? "");
+    const range = /^bytes (\d+)-(\d+)\//.exec(res.headers.get("content-range") ?? "");
     if (range && Number(range[1]) !== from) throw new Error(`${this.name}: asked for bytes from ${from}, got ${range[1]}`);
     const bytes = new Uint8Array(await res.arrayBuffer());
+    const said = range ? Number(range[2]) + 1 - from : Number(res.headers.get("content-length"));
+    if (bytes.length < said) {
+      if (cache !== "reload") return this.#part(from, to, signal, "reload");
+      throw named("TickwaveNetworkError", `${this.name}: asked for bytes ${from} to ${to}, got ${bytes.length}`);
+    }
     // Where the answer starts can't be seen: its length is checked instead.
     const { size } = this.versions;
     if (!range && (size === undefined ? bytes.length > to - from : bytes.length !== Math.max(0, Math.min(to, size) - from))) {
