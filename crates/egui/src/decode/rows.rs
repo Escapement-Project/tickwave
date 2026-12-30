@@ -350,6 +350,13 @@ impl Laid<'_> {
         usize::from(row.kept && self.held.parts.len() > 1)
     }
 
+    /// The decoders' rows out of sight that Tab goes on to.
+    fn beyond_sight(&self) -> Vec<usize> {
+        let rows = self.listed.rows.iter().zip(&self.held.rows).enumerate();
+        let decoders = rows.filter(|(_, (row, _))| matches!(row, Row::Decoder { .. }));
+        cells::beyond_sight(decoders.map(|(i, (_, at))| (i, at.rect.intersects(self.clip(at)))))
+    }
+
     /// What shows of the rows that `row` is one of.
     fn clip(&self, row: &HeldRow) -> Rect {
         self.held.parts[self.part_of(row)].clip
@@ -489,20 +496,20 @@ pub(super) fn names(
     let set_up = state.set_up.take();
     tree(ui, p, laid);
     let rows = laid.listed.rows.iter().zip(&laid.held.rows);
-    for ((row, at), listed) in rows.zip(&laid.listed.listing.rows) {
+    let beyond = laid.beyond_sight();
+    for (i, ((row, at), listed)) in rows.zip(&laid.listed.listing.rows).enumerate() {
         let (cell, clip) = (at.rect.with_max_x(laid.held.plot), laid.clip(at));
         let Some(k) = analysis(row) else {
             clipped(ui, clip, |ui| reading::more(ui, p, of, (row, cell), state));
             continue;
         };
-        if !cell.intersects(clip) {
+        if !cell.intersects(clip) && !beyond.contains(&i) {
             continue;
         }
         let painter = ui.painter().with_clip_rect(clip);
         let (lane, id) = (&r.lanes[k], r.host.name(r.lanes[k].id));
         if let Some(at) = beside_it.filter(|&at| cell.intersect(clip).contains(at)) {
-            let id = id.to_owned();
-            state.row_menu = Some(RowMenu { at, id });
+            state.row_menu = Some(RowMenu { at, id: id.into() });
         }
         let decoder = matches!(row, Row::Decoder { .. });
         let quiet = match *row {

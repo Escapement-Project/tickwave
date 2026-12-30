@@ -271,7 +271,7 @@ impl Scene {
         nodes
     }
 
-    /// A whole frame's nodes and the text it drew, each with where, the frame's output
+    /// A whole frame's nodes and the text that shows, each with where, the frame's output
     /// dropped first: dropped as a failing assertion unwinds, an output that carries texture
     /// changes panics and aborts the run.
     fn seen(&mut self) -> (Vec<Node>, Vec<(String, egui::Rect)>) {
@@ -280,7 +280,8 @@ impl Scene {
         let texts = (out.shapes.iter())
             .filter_map(|s| match &s.shape {
                 egui::Shape::Text(t) => {
-                    Some((t.galley.text().to_owned(), t.visual_bounding_rect()))
+                    let at = t.visual_bounding_rect();
+                    (s.clip_rect.intersects(at)).then(|| (t.galley.text().to_owned(), at))
                 }
                 _ => None,
             })

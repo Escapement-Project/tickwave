@@ -914,7 +914,8 @@ it. `ShapeState::is_read` is whether the recording shown has every group as its 
 the native viewer's Convert does. The channels in `Taking::channels` are the ones taken, and the rows
 of the others are drawn pale. The graph leaves the names' column to the host: `Shown::rooms` has
 where each channel's name was, with room for the host's fields, each group's whole band, and the
-room over the names, where a box can take all of them. A row says `Taking::says` of its channel, and
+room over the names, where a box can take all of them. `Rooms::beyond_sight` has the rows to lay out
+besides those that show, so that Tab goes from each to the next. A row says `Taking::says` of its channel, and
 in its place what the channel reads while the pointer is on the plot. A row has bars at its ends
 only where `Taking::cut` names its channel. The part of a group's band beside the plot is its grip,
 and `HeadRoom::grip` is that grip's id: a field of yours that lies there takes a click and leaves

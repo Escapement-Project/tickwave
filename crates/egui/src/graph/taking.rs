@@ -6,7 +6,7 @@ use egui::{Color32, Mesh, Rangef, Shape};
 
 use super::column::Named;
 use super::*;
-use crate::cells::{FIELD, ROOM_AT, RowSays};
+use crate::cells::{self, FIELD, ROOM_AT, RowSays};
 
 /// A group's head band at its least, as tall as a host's fields with room above and below.
 const BAND: f32 = 32.0;
@@ -57,6 +57,15 @@ pub struct Rooms {
     pub heads: Vec<HeadRoom>,
     /// Over the names, beside the time axis, as far as what says when they read.
     pub over: Rect,
+}
+
+impl Rooms {
+    /// The `rows` out of sight, by their places, that a host lays out too for Tab to go on to: the
+    /// first, the last, and the ones beside those that show.
+    pub fn beyond_sight(&self) -> Vec<usize> {
+        let shows = |&(_, room): &(usize, Rect)| self.shows.intersects(room);
+        cells::beyond_sight(self.rows.iter().map(shows).enumerate())
+    }
 }
 
 /// The head band of a group of channels, where a host stands the group's name.

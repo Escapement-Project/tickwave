@@ -315,6 +315,32 @@ pub(crate) fn ring(ui: &Ui, p: &Palette, response: &Response) {
     }
 }
 
+/// Of `rows` with something to press, each by its place and whether it is in sight, those out of it
+/// that are laid out for Tab to go on to: the first, the last, and the ones beside those in sight.
+pub(crate) fn beyond_sight(rows: impl Iterator<Item = (usize, bool)>) -> Vec<usize> {
+    let rows: Vec<(usize, bool)> = rows.collect();
+    let seen = |i: usize| rows.get(i).is_some_and(|&(_, seen)| seen);
+    let last = rows.len().saturating_sub(1);
+    let beyond = |&i: &usize| !seen(i) && (i == 0 || i == last || seen(i - 1) || seen(i + 1));
+    (0..rows.len()).filter(beyond).map(|i| rows[i].0).collect()
+}
+
+/// The graph's own rows that `f` draws this time and `clip` shows, each with its place and its cell
+/// across `gutter`, and those `beyond_sight`.
+fn laid_out<'a>(
+    f: &'a Frame,
+    gutter: Rangef,
+    clip: Rect,
+) -> impl Iterator<Item = (usize, Row, Rect)> + 'a {
+    let cell = move |r| Rect::from_x_y_ranges(gutter, f.layout.row(r).y_range());
+    let own = |r: Row| f.draws(r) && !matches!(r, Row::Held(_) | Row::Under(_));
+    let rows = (f.layout.order.iter().enumerate())
+        .map(move |(place, &r)| (place, r, cell(r)))
+        .filter(move |&(_, r, _)| own(r));
+    let beyond = beyond_sight(rows.clone().map(|(i, _, at)| (i, at.intersects(clip))));
+    rows.filter(move |(i, _, at)| at.intersects(clip) || beyond.contains(i))
+}
+
 /// The cells of the graph's own rows, each with what its channels read at `moment`, their names left
 /// to a host that says more of them; in `lines` how far down the line of each's name is, by its
 /// place; and in `presses` what was done at the names.
@@ -329,11 +355,7 @@ pub(crate) fn rows(
     let (l, p) = (f.layout, f.palette);
     let painter = ui.painter();
     let gutter = l.gutter.x_range();
-    for (place, &r) in l.order.iter().enumerate() {
-        let rect = Rect::from_x_y_ranges(gutter, l.row(r).y_range());
-        if !f.draws(r) || !rect.intersects(ui.clip_rect()) {
-            continue;
-        }
+    for (place, r, rect) in laid_out(f, gutter, ui.clip_rect()) {
         let read = (f.read.as_ref()).is_some_and(|read| read.row == r);
         let ink = if read { p.ink } else { p.ink_2 };
         let inset = placed.insets[place];

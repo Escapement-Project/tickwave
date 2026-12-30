@@ -126,13 +126,13 @@ impl Shaping {
     ) {
         let held = self.held.take();
         let own = self.own_width(ui, p);
-        let near = rooms.shows.expand2(vec2(0.0, rooms.shows.height()));
+        let beyond = rooms.beyond_sight();
         let naming = self.naming.take().filter(|_| ui.is_enabled());
         let open = self.opened.as_ref().map(|o| o.channel);
         let (mut goes, mut next) = (naming, None);
         for (i, &(channel, room)) in rooms.rows.iter().enumerate() {
             let there = [held, goes].contains(&Some(channel));
-            if !near.intersects(room) && !there {
+            if !(rooms.shows.intersects(room) || beyond.contains(&i) || there) {
                 continue;
             }
             // Beneath what stands in it.
@@ -158,7 +158,7 @@ impl Shaping {
             inside = inside.layout(egui::Layout::left_to_right(egui::Align::Center));
             let mut inside = ui.new_child(inside);
             inside.shrink_clip_rect(rooms.shows);
-            let did = row_ui(&mut inside, p, row, &place, rooms);
+            let did = row_ui(&mut inside, p, row, &place);
             if let Some(by) = did.own.filter(|_| did.opens || place.open) {
                 let view = InView::new(all, rooms, names);
                 self.sheet_at(channel, (by, room, view), did.opens);
@@ -225,7 +225,7 @@ impl Shaping {
 }
 
 /// A row's fields in `ui`, which is as large as its room.
-fn row_ui(ui: &mut Ui, p: &Palette, row: &mut Row, place: &Place, rooms: &Rooms) -> Did {
+fn row_ui(ui: &mut Ui, p: &Palette, row: &mut Row, place: &Place) -> Did {
     let mut did = Did::default();
     let room = place.room;
     let part = |left: f32, wide: f32| {
@@ -272,9 +272,6 @@ fn row_ui(ui: &mut Ui, p: &Palette, row: &mut Row, place: &Place, rooms: &Rooms)
         did.left |= APP.pressed(&field.ctx, FIELDS, Key::Escape);
     }
     did.held = all.iter().any(egui::Response::has_focus);
-    if all.iter().any(egui::Response::gained_focus) {
-        reveal(ui, rooms, room);
-    }
     did
 }
 
