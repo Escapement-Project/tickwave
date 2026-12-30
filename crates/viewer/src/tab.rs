@@ -2,6 +2,7 @@
 //! on the reader about it.
 
 mod leaves;
+mod lists;
 mod opens;
 mod picks;
 mod reworks;
@@ -18,7 +19,7 @@ use crate::capture::{Capture, OPENING, Refused, STALL};
 use crate::capture_list::Asked;
 use crate::command::{Command, Next};
 use crate::dialog::Dialog;
-use crate::empty::{self, Start};
+use crate::empty::{self, Several, Start};
 use crate::handed::{Given, Place};
 use crate::jobs::landed;
 use crate::leaving::Leave;
@@ -52,7 +53,7 @@ pub struct Tab {
     /// What didn't open last, and what `error` says of it.
     pub unopened: Option<(String, String)>,
     pub heard: Heard,
-    /// The recordings of the last set taken that held several, which the pick list shows.
+    /// The recordings of a set that held several, one of which it opens at a time.
     pub set: Option<Set>,
     /// What it is with nothing open.
     pub start: Start,
@@ -192,7 +193,7 @@ impl Tab {
         match (&self.capture, &self.opening, &self.set, &self.waits) {
             (Some(capture), ..) => capture.name(),
             (None, Some(opening), ..) => opening.what.name.clone(),
-            (None, None, Some(set), _) => format!("{} recordings", set.members.len()),
+            (None, None, Some(set), _) => set.name(),
             (None, None, None, Some(waits)) => waits.name(),
             (None, None, None, None) => self.unopened().unwrap_or(EMPTY).into(),
         }
@@ -234,8 +235,9 @@ impl Tab {
         (self.capture.as_ref()).is_some_and(|c| c.exporting.is_some())
     }
 
-    /// The window under its tabs: the capture with its shelf, or where none is open, what can be. It
-    /// then gives what the settings drop down from, and what they stand beside.
+    /// The window under its tabs: the capture with its shelf; or where none is open, or the list shows
+    /// that it was chosen from, what can be. It then gives what the settings drop down from, and what
+    /// they stand beside.
     pub fn under_the_tabs(
         &mut self,
         shared: &mut Shared,
@@ -252,12 +254,14 @@ impl Tab {
         let joins_off = self.busy(shared).or(opening);
         let palette = shared.palettes[theme].clone();
         let frame = egui::Frame::new().fill(ui.visuals().panel_fill);
+        let (lists, open) = (self.lists(), self.listed());
         let shown = egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            let Some(capture) = &mut self.capture else {
+            let Some(capture) = self.capture.as_mut().filter(|_| !lists) else {
                 let on = empty::On {
                     said: self.heard(shared, ui.ctx()),
                     unopened: self.unopened().map(str::to_owned),
                     start: &mut self.start,
+                    several: self.set.as_mut().map(|set| Several { set, open }),
                     problem: &mut self.error,
                     recent: &mut shared.recent,
                     examples: shared.examples.each(ui.ctx(), &shared.spools),

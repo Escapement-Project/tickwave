@@ -16,7 +16,7 @@ use crate::{lines, look};
 /// A row, and in it the room round its picture and its words.
 pub const ROW: f32 = 60.0;
 pub const INSIDE: f32 = 8.0;
-const PICTURE: Vec2 = vec2(104.0, 44.0);
+const PICTURE: f32 = 44.0;
 const APART: f32 = 12.0;
 /// How tall a card's picture is, and the room round its words.
 const CARD: f32 = 104.0;
@@ -29,15 +29,17 @@ const UNDER: f32 = 2.0;
 pub struct One<'a> {
     pub name: &'a str,
     pub sketch: Option<&'a mut Sketch>,
+    /// It is the one the tab has open.
+    pub open: bool,
 }
 
-/// `one` as a row across `at`.
-pub fn row(ui: &Ui, p: &Palette, (at, id): (Rect, Id), one: One<'_>) -> Response {
+/// `one` as a row across `at`, its picture `wide`.
+pub fn row(ui: &Ui, p: &Palette, (at, id, wide): (Rect, Id, f32), one: One<'_>) -> Response {
     let r = pressed(ui, p, (at, id), &one);
     let facts = facts(ui, p, &one);
     let known = one.sketch.is_some();
-    let picture = Rect::from_center_size(at.left_center(), PICTURE);
-    let picture = picture.translate(vec2(INSIDE + PICTURE.x / 2.0, 0.0));
+    let picture = Rect::from_center_size(at.left_center(), vec2(wide, PICTURE));
+    let picture = picture.translate(vec2(INSIDE + wide / 2.0, 0.0));
     ui.painter().rect_filled(picture, 4.0, p.surface);
     if let Some(Sketch { small, .. }) = one.sketch
         && let Some(small) = small
@@ -95,12 +97,20 @@ pub fn card(ui: &Ui, p: &Palette, (at, id): (Rect, Id), one: One<'_>) -> Respons
 fn pressed(ui: &Ui, p: &Palette, (at, id): (Rect, Id), one: &One<'_>) -> Response {
     let r = lines::in_sight(ui.interact(at, id, Sense::click()));
     let says = match &one.sketch {
-        Some(sketch) => format!("{}, {}", one.name, sketch.facts),
-        None => one.name.to_owned(),
+        Some(sketch) if !sketch.facts.is_empty() => format!("{}, {}", one.name, sketch.facts),
+        _ => one.name.to_owned(),
     };
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &says));
+    r.widget_info(|| match one.open {
+        true => WidgetInfo::selected(Role::Button, ui.is_enabled(), true, &says),
+        false => WidgetInfo::labeled(Role::Button, ui.is_enabled(), &says),
+    });
     if ui.is_enabled() && (r.hovered() || r.is_pointer_button_down_on()) {
         ui.painter().rect_filled(at, ROUND, p.wash);
+    }
+    if one.open {
+        let edge = Stroke::new(1.0, p.ink);
+        ui.painter()
+            .rect_stroke(at, ROUND, edge, StrokeKind::Inside);
     }
     r
 }

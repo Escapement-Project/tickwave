@@ -413,14 +413,14 @@ impl Tab {
         });
     }
 
-    /// Opens the pick list's recording at `place`, which the list marks as chosen.
+    /// Opens the list's recording at `place`.
     pub fn open_member(&mut self, shared: &mut Shared, ctx: &Context, place: usize) {
-        let Some(set) = &mut self.set else { return };
-        let Some(member) = set.members.get(place).cloned() else {
+        let member = self.set.as_ref().and_then(|set| set.members.get(place));
+        let Some(member) = member.cloned() else {
             return;
         };
-        set.chosen = Some(place);
-        let target = std::mem::take(&mut set.target);
+        let target = self.set.as_mut().map(|set| std::mem::take(&mut set.target));
+        let target = target.unwrap_or_default();
         self.open_source(shared, ctx, member.source, member.hand, target);
     }
 
@@ -505,5 +505,8 @@ impl Tab {
         }
         self.keep_left(shared);
         self.capture = Some(opened);
+        if let Some(set) = &mut self.set {
+            set.listed = false;
+        }
     }
 }

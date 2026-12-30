@@ -19,13 +19,14 @@ pub enum Command {
     CancelSave,
     /// Discard the changes.
     Discard,
-    /// Stop, while an address opens, or Cancel, while a capture converts; or Back, where one didn't
-    /// open.
+    /// Stop, while an address opens, or Cancel, while a capture converts.
     Stop,
+    /// Back, under what didn't open or a list: to the list, or to the recording open before it.
+    Back,
+    /// Back to the list, that the recording shown was chosen from.
+    List,
     /// Stop repair, while a copy is written.
     StopRepair,
-    /// Close, on the pick list.
-    ClosePicks,
     /// Remove, on a merge's recording at this place.
     Remove(usize),
     /// The merge shown to be made again, as the clocks of its recordings are held.
@@ -50,7 +51,7 @@ pub enum Next {
     Annotations,
     /// The files dropped, a dropped folder's own files in its place, with its name.
     Dropped(Vec<PathBuf>, Option<String>),
-    /// The pick list's recording at this place.
+    /// The list's recording at this place.
     Member(usize),
     /// One of the recent ones.
     Recent(String),

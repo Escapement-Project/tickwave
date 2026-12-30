@@ -202,14 +202,13 @@ impl Tab {
 
     /// Opens what `files` hold, as the Open page takes a set (`files::taken`): a recording with its
     /// sidecar, the pick list for several, a sidecar over the recording shown, a capture converted;
-    /// or says why not. A new set puts the last one's list away.
+    /// or says why not.
     pub fn take(&mut self, shared: &mut Shared, ctx: &Context, files: Files) {
         let Files {
             items,
             folder,
             target,
         } = files;
-        self.set = None;
         let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
         let taken = self.taken(&names);
         let together = files::together(&names, folder.as_deref());
@@ -226,8 +225,9 @@ impl Tab {
             }
             Taken::Pick { members, jsonl } => {
                 self.error = None;
-                let set = Set::of(&members, &jsonl, &items);
-                self.set = Some(Set { target, ..set });
+                let mut set = Set::of(&members, &jsonl, &items);
+                set.target = target;
+                self.set = Some(set);
             }
             Taken::Annotate { hand } => {
                 if let Some(shown) = shown {

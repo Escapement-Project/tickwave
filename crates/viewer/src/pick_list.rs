@@ -1,13 +1,19 @@
 //! The recordings of a set that holds several, for the reader to choose from.
 
-use eframe::egui::{self, Ui};
+use std::sync::atomic::AtomicBool;
 
-use crate::command::{Command, Next};
+use eframe::egui::Context;
+use escapement_tickwave_desktop::Pending;
+use escapement_tickwave_egui::view::Error;
+
+use crate::jobs::landed;
 use crate::navigation::OpenAt;
+use crate::sketch::Sketch;
 use crate::source::{self, Hand, Item, Source};
 
-/// The most the list takes of the window's height; past it, it scrolls.
-pub const HEIGHT: f32 = 160.0;
+/// How many columns each is drawn in, about two for each point of its picture.
+const COLUMNS: u16 = 296;
+const WITH: &str = ", with its annotations";
 
 /// A recording of a set, to open with its sidecar's hand-written file.
 #[derive(Clone, Debug)]
@@ -16,14 +22,19 @@ pub struct Member {
     pub hand: Option<Hand>,
 }
 
-/// The recordings of a set to choose from, in the list's order: what the pick list shows, and
-/// which one it opened last.
-#[derive(Clone, Debug)]
+/// The recordings of a set to choose from, in the list's order.
+#[derive(Debug)]
 pub struct Set {
     pub members: Vec<Member>,
-    pub chosen: Option<usize>,
     /// Where the first one chosen opens.
     pub target: OpenAt,
+    /// The tab shows the list, over the recording that it has open where it has one.
+    pub listed: bool,
+    /// The list takes the focus.
+    pub focus: bool,
+    /// What each looks like, the first ones first, and the next one being read.
+    looks: Vec<Sketch>,
+    reading: Option<Pending<Sketch>>,
 }
 
 impl Set {
@@ -39,63 +50,64 @@ impl Set {
                     Some(Member { source, hand })
                 })
                 .collect(),
-            chosen: None,
             target: OpenAt::default(),
+            listed: true,
+            focus: false,
+            looks: Vec::new(),
+            reading: None,
         }
     }
 
-    /// The list's lead: the web's `pickTitle`.
-    fn title(&self) -> String {
-        format!(
-            "There are {} recordings here. Choose one to open:",
-            self.members.len()
-        )
+    /// What a tab with nothing open but this is called.
+    pub fn name(&self) -> String {
+        format!("{} recordings", self.members.len())
     }
 
-    /// The list over the recording: the web's lead, a row a recording, "with its annotations" where
-    /// it has its own sidecar, and Close. It stays while recordings open from it, and takes nothing
-    /// unless `idle`.
-    pub fn show(&self, ui: &mut Ui, idle: bool, pressed: &mut Vec<Command>) {
-        egui::Panel::top("pick list")
-            .resizable(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(ui.visuals().panel_fill)
-                    .inner_margin(egui::Margin::symmetric(16, 8)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(self.title());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Close").clicked() {
-                            pressed.push(Command::ClosePicks);
-                        }
-                    });
-                });
-                egui::ScrollArea::vertical()
-                    .id_salt("pick list")
-                    .max_height(HEIGHT)
-                    // Past the 64 points it takes by default, which in a panel sized to its last
-                    // frame is all the room it gets: the rows that fit would scroll.
-                    .min_scrolled_height(HEIGHT)
-                    .show(ui, |ui| {
-                        for (place, member) in self.members.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                // The note reads on from the name, as the web's label does.
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                let row = egui::Button::selectable(
-                                    self.chosen == Some(place),
-                                    member.source.name(),
-                                );
-                                if ui.add_enabled(idle, row).clicked() {
-                                    pressed.push(Command::Open(Next::Member(place)));
-                                }
-                                if member.hand.is_some() {
-                                    ui.weak("with its annotations");
-                                }
-                            });
-                        }
-                    });
-            });
+    /// The list's lead: the web's `pickTitle`.
+    pub fn title(&self) -> String {
+        format!("There are {} here. Choose one to open:", self.name())
+    }
+
+    /// Has one after the other read on a worker, what they look like. Called in each frame that lists
+    /// them.
+    pub fn look(&mut self, ctx: &Context) {
+        if let Some((_, read)) = landed(&mut self.reading, |reading| reading) {
+            self.looks.push(read.unwrap_or_default());
+        }
+        let Some(member) = self.members.get(self.looks.len()) else {
+            return;
+        };
+        if self.reading.is_none() {
+            let member = member.clone();
+            let reading =
+                Pending::cancellable(ctx, "tickwave small", move |stop| member.look(stop));
+            match reading {
+                Ok(reading) => self.reading = Some(reading),
+                Err(_) => self.looks.push(Sketch::default()),
+            }
+        }
+    }
+
+    /// What the one at `place` looks like, once that is known.
+    pub fn looks(&mut self, place: usize) -> Option<&mut Sketch> {
+        self.looks.get_mut(place)
+    }
+}
+
+impl Member {
+    /// What it looks like, or in place of its length and channels why it can't be said.
+    fn look(&self, stop: &AtomicBool) -> Sketch {
+        let facts = match Sketch::read(&self.source, COLUMNS, stop) {
+            Ok(mut sketch) => {
+                sketch.facts += if self.hand.is_some() { WITH } else { "" };
+                return sketch;
+            }
+            Err(Error::Unfinished) => "Cut off before its end",
+            Err(_) => "It doesn't open",
+        };
+        Sketch {
+            facts: facts.into(),
+            small: None,
+        }
     }
 }

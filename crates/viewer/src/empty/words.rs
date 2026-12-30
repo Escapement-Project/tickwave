@@ -15,6 +15,12 @@ pub fn title(ui: &Ui, p: &Palette, words: &str, wide: f32) -> Arc<Galley> {
     set(ui, RichText::new(words).font(font).color(p.ink), wide)
 }
 
+/// What asks the reader for something.
+pub fn asks(ui: &Ui, p: &Palette, words: &str, wide: f32) -> Arc<Galley> {
+    let font = FontId::new(20.0, Role::Title.font().family);
+    set(ui, RichText::new(words).font(font).color(p.ink), wide)
+}
+
 /// Adds a `title` as what heads the rest.
 pub fn heads(ui: &mut Ui, title: Arc<Galley>) {
     let words = title.text().to_owned();

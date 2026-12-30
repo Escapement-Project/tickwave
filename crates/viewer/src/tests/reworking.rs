@@ -568,7 +568,8 @@ fn leaving_one_that_no_file_has_asks_first() {
     s.press("Keep editing");
     let items = [Item::path(crate::testing::fixture("identify-swd.tickwave"))];
     s.app.tab.set = Some(Set::of(&[(0, None)], &[], &items));
-    s.press("identify-swd.tickwave");
+    let listed = "identify-swd.tickwave, 524\u{a0}ms, 2 channels";
+    press_listed(&mut s.app, &s.ctx, listed);
     assert!(s.says(&format!("{LOSE} Open another recording and lose them?")));
     s.press("Keep editing");
     s.app.tab.set = None;

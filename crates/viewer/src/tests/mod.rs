@@ -144,6 +144,12 @@ fn click(app: &mut App, ctx: &Context, at: egui::Pos2) {
     }
 }
 
+/// Presses the recording of a set's list that says `label` once it has been read.
+fn press_listed(app: &mut App, ctx: &Context, label: &str) {
+    comes(app, ctx, label);
+    press(app, ctx, label);
+}
+
 fn press(app: &mut App, ctx: &Context, label: &str) {
     let place = |app: &mut App| {
         let nodes = quiet(app, ctx);
@@ -495,121 +501,6 @@ fn copies(names: &[(&str, &str)]) -> tempfile::TempDir {
     dir
 }
 
-/// Two recordings dropped with one's sidecar make the pick list: the web's lead, the
-/// recordings in order, "with its annotations" by the one that has its sidecar. Choosing one
-/// opens it with that sidecar, and the list stays, marking it; Close puts the list away.
-#[test]
-fn several_recordings_dropped_make_a_list_each_opens_from() {
-    if !generated("identify-swd.swd.jsonl") {
-        return;
-    }
-    let dir = copies(&[
-        ("identify-swd.tickwave", "identify-swd.tickwave"),
-        (
-            "identify-swd.annotations.toml",
-            "identify-swd.annotations.toml",
-        ),
-        ("identify-swd.swd.jsonl", "identify-swd.swd.jsonl"),
-        ("identify-jtag.tickwave", "identify-jtag.tickwave"),
-    ]);
-    let d = dir.path();
-    let ctx = desktop_context();
-    let mut app = app(None);
-    let names = [
-        "identify-swd.tickwave",
-        "identify-swd.annotations.toml",
-        "identify-jtag.tickwave",
-    ];
-    dropping(&mut app, &ctx, &names.map(|n| d.join(n)));
-    let nodes = quiet(&mut app, &ctx);
-    let said: Vec<&str> = nodes.iter().map(|(l, _)| l.as_str()).collect();
-    let at = |l: &str| {
-        said.iter()
-            .position(|s| *s == l)
-            .unwrap_or_else(|| panic!("{l} in {said:?}"))
-    };
-    at("There are 2 recordings here. Choose one to open:");
-    let (jtag, swd) = (at("identify-jtag.tickwave"), at("identify-swd.tickwave"));
-    let row = |l: &str| nodes.iter().find(|(s, _)| s == l).unwrap().1;
-    assert!(
-        row("identify-jtag.tickwave").top() < row("identify-swd.tickwave").top(),
-        "{jtag} {swd}"
-    );
-    assert_eq!(
-        said.iter()
-            .filter(|s| **s == "with its annotations")
-            .count(),
-        1
-    );
-    assert!(row("with its annotations").center().y == row("identify-swd.tickwave").center().y);
-    press(&mut app, &ctx, "identify-swd.tickwave");
-    run_until(&mut app, &ctx, SIZE, "the open", |app| {
-        app.tab.opening.is_none() && app.tab.capture.is_some()
-    });
-    let sidecar = app
-        .tab
-        .capture
-        .as_ref()
-        .and_then(|c| c.sidecar_path().map(Path::to_path_buf));
-    assert_eq!(sidecar, Some(d.join("identify-swd.annotations.toml")));
-    assert_eq!(
-        app.tab.set.as_ref().and_then(|s| s.chosen),
-        Some(1),
-        "marked, and still shown"
-    );
-    press(&mut app, &ctx, "Close");
-    assert!(app.tab.set.is_none());
-}
-
-/// The pick list holds its rows whole: with a few, every row shows in full and the list
-/// doesn't scroll, so nothing is cut at the panel's edge and no scroll bar shows; with more
-/// than its height holds, it scrolls.
-#[test]
-fn the_pick_list_shows_its_rows_whole_and_scrolls_past_its_height() {
-    let ctx = desktop_context();
-    for (count, scrolls) in [(2, false), (12, true)] {
-        let mut app = app(None);
-        let items: Vec<Item> = (0..count)
-            .map(|i| Item::path(PathBuf::from(format!("/nowhere/r{i}.tickwave"))))
-            .collect();
-        let members: Vec<_> = (0..count).map(|i| (i, None)).collect();
-        let mut set = Set::of(&members, &[], &items);
-        set.chosen = Some(count - 1);
-        app.tab.set = Some(set);
-        let row = |app: &mut App| {
-            let nodes = quiet(app, &ctx);
-            (nodes.iter())
-                .find(|(l, _)| l == "r0.tickwave")
-                .unwrap_or_else(|| panic!("{nodes:?}"))
-                .1
-        };
-        for _ in 0..3 {
-            row(&mut app);
-        }
-        let before = row(&mut app);
-        let wheel = vec![
-            egui::Event::PointerMoved(before.center()),
-            egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, -200.0),
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Wheel,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ];
-        frame(&mut app, &ctx, wheel, false, None).drop_without_applying_deltas();
-        for _ in 0..30 {
-            row(&mut app);
-        }
-        let after = row(&mut app);
-        assert_eq!(
-            after != before,
-            scrolls,
-            "{count} rows: {before:?} then {after:?}"
-        );
-    }
-}
-
 /// A recording dropped with the only sidecar beside it opens with that sidecar, whatever its
 /// name; a folder dropped alone opens as its own files would, those in folders inside it left
 /// out.
@@ -680,6 +571,8 @@ fn a_zip_opens_as_its_files_would_whichever_tool_wrote_it() {
     }
 }
 
+const SWD_WITH: &str = "identify-swd.tickwave, 524\u{a0}ms, 2 channels, with its annotations";
+
 /// A zip of several recordings, or one dropped with a recording beside it, makes the pick
 /// list, each recording with its own sidecar from the zip.
 #[test]
@@ -710,7 +603,7 @@ fn a_zip_of_several_recordings_makes_the_list() {
         assert_eq!(listed, names, "{drop:?}");
         let hands: Vec<bool> = set.members.iter().map(|m| m.hand.is_some()).collect();
         assert_eq!(hands, [false, true], "{drop:?}");
-        press(&mut app, &ctx, "identify-swd.tickwave");
+        press_listed(&mut app, &ctx, SWD_WITH);
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
             app.tab.opening.is_none() && app.tab.capture.is_some()
         });
@@ -759,7 +652,7 @@ fn a_zips_sidecar_reads_its_includes_from_the_zip() {
         let mut app = app(None);
         app.tab.take(&mut app.shared, &ctx, Files::of(items, None));
         if app.tab.set.is_some() {
-            press(&mut app, &ctx, "identify-swd.tickwave");
+            press_listed(&mut app, &ctx, SWD_WITH);
         }
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
             app.tab.opening.is_none() && app.tab.capture.is_some()
@@ -1589,28 +1482,6 @@ fn a_sidecar_dropped_alone_reads_over_the_recording_shown() {
     );
 }
 
-/// Choosing from the list with the annotations' changes not saved asks first, in the web's
-/// words, as another recording dropped does.
-#[test]
-fn choosing_from_the_list_with_unsaved_changes_asks_first() {
-    let (_dir, ctx, mut app) = shown(true);
-    let fixtures = crate::testing::fixtures();
-    let paths = [
-        fixtures.join("energy.tickwave"),
-        fixtures.join("phased.tickwave"),
-    ];
-    let items: Vec<Item> = paths.into_iter().map(Item::path).collect();
-    app.tab.set = Some(Set::of(&[(0, None), (1, None)], &[], &items));
-    press(&mut app, &ctx, "phased.tickwave");
-    assert!(matches!(
-        app.tab.leaving,
-        Some(Leave::Open(Next::Member(1)))
-    ));
-    assert!(app.tab.opening.is_none());
-    let said = quiet(&mut app, &ctx);
-    assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
-}
-
 /// Frames of `app` in a window `size` points, the app's logic run in each, until `done`.
 /// Returns the last frame's labelled nodes.
 fn run_until(
@@ -1948,6 +1819,7 @@ mod reworking;
 mod saving;
 mod sending;
 mod setup;
+mod several;
 mod shaping;
 mod sizes;
 mod start;

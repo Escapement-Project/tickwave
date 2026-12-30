@@ -107,6 +107,8 @@ different:
 - **A recording you drop opens in a tab.** On the page, dropping it on the recording you have adds it to
   that one. Here [Add a recording to this one…](#merging-recordings) does that. Drop a sidecar, and it
   opens on the recording in front.
+- **Several recordings in a folder or a zip** get a list, and the one you choose opens in its tab. For
+  another one, press the recording's name, and Back to the list of 4 recordings, or however many there are.
 - **An address** goes in the field in an empty tab, or in the one that Ctrl+L gives you over a recording.
   It has to be a recording's. If there's a sidecar, give its address too, because the app doesn't look for
   one. You only download the parts you look at, if the server can send parts of a file.

@@ -12,7 +12,7 @@ use crate::source::Source;
 /// The most of its blocks that are held while it is read.
 const CACHE: usize = 16 << 20;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Sketch {
     pub facts: String,
     /// None where no channel of it can be read.

@@ -639,7 +639,7 @@ fn the_command_line_converts_a_capture() {
             app.tab.capture.is_some() || app.tab.error.is_some() || app.tab.set.is_some()
         });
         if app.tab.set.is_some() {
-            press(&mut app, &ctx, "identify-swd.tickwave");
+            press_listed(&mut app, &ctx, SWD_WITH);
             run_until(&mut app, &ctx, SIZE, "the one chosen", |app| {
                 app.tab.capture.is_some()
             });

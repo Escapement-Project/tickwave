@@ -5,6 +5,7 @@
 mod ones;
 mod place;
 mod refused;
+mod several;
 mod steps;
 mod ways;
 mod words;
@@ -17,6 +18,7 @@ use escapement_tickwave_egui::Palette;
 
 use self::ones::One;
 use self::place::Place;
+pub use self::several::Several;
 use crate::address::{Addresses, SIDECARS};
 use crate::command::{Command, Next};
 use crate::examples::EXAMPLES;
@@ -41,6 +43,8 @@ const TWO: f32 = 540.0;
 /// Between the examples, and between those of the list.
 const CARDS: f32 = 16.0;
 const ROWS: f32 = 4.0;
+/// How wide the pictures of the list are.
+const PICTURE: f32 = 104.0;
 const FIELD: f32 = 38.0;
 /// How wide the button beside it is.
 const OPEN: f32 = 68.0;
@@ -59,7 +63,8 @@ pub struct Start {
     pub given: Addresses,
     /// The address's field takes the focus.
     pub focus: bool,
-    /// The recording that its tab was made from, which it can go back to.
+    /// What it can go back to: the recording that its tab was made from or still has open, or the
+    /// list.
     pub back: Option<String>,
     /// The reader has seen what can be opened.
     seen: bool,
@@ -67,6 +72,8 @@ pub struct Start {
 
 pub struct On<'a> {
     pub start: &'a mut Start,
+    /// The recordings to choose from, where the tab has a set of them.
+    pub several: Option<Several<'a>>,
     /// What there is to say, and what the reader can do about it.
     pub said: Option<(Said, Option<Way>)>,
     /// What that calls what didn't open.
@@ -122,6 +129,7 @@ fn what_opens(ui: &mut Ui, p: &Palette, on: On<'_>, pressed: &mut Vec<Command>) 
             said: on.said.as_ref(),
             unopened: on.unopened.as_deref(),
             idle: on.idle,
+            several: on.several,
         };
         place::show(ui, p, place, pressed);
         if !on.start.seen {
@@ -131,8 +139,8 @@ fn what_opens(ui: &mut Ui, p: &Palette, on: On<'_>, pressed: &mut Vec<Command>) 
             ui.disable();
         }
         ui.add_space(PARTS);
-        if let Some(by) = &on.start.back {
-            ways::back(ui, p, by, pressed);
+        if let Some(to) = &on.start.back {
+            ways::back(ui, p, to, pressed);
             ui.add_space(PARTS);
         }
         if let Err(why) = address(ui, p, on.start, pressed) {
@@ -207,9 +215,11 @@ fn before(ui: &mut Ui, p: &Palette, recent: &mut Recent, pressed: &mut Vec<Comma
     let grid = Grid::of(Rect::from_min_size(corner, size), ROWS);
     let mut laid = 0;
     recent.list(|name, place, sketch| {
-        let at = (grid.at(laid), Id::unique(("opened before", place)));
+        let id = Id::unique(("opened before", place));
+        let at = (grid.at(laid), id, PICTURE);
         laid += 1;
-        let row = ones::row(ui, p, at, One { name, sketch });
+        let open = false;
+        let row = ones::row(ui, p, at, One { name, sketch, open });
         if row.on_hover_text(place).clicked() {
             pressed.push(Command::Open(Next::Recent(place.to_owned())));
         }
@@ -224,9 +234,13 @@ fn examples(ui: &mut Ui, p: &Palette, sketches: &mut [Option<Sketch>], pressed: 
     let tall = ones::card_height(ui, &names, grid.first.width());
     grid.first.set_height(tall);
     for (k, (name, sketch)) in names.into_iter().zip(sketches).enumerate() {
-        let sketch = sketch.as_mut();
+        let one = One {
+            name,
+            sketch: sketch.as_mut(),
+            open: false,
+        };
         let at = (grid.at(k), Id::unique(("example", k)));
-        if ones::card(ui, p, at, One { name, sketch }).clicked() {
+        if ones::card(ui, p, at, one).clicked() {
             pressed.push(Command::Open(Next::Example(k)));
         }
     }

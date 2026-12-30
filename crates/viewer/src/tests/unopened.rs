@@ -30,11 +30,11 @@ fn dropped(app: &mut App, ctx: &Context, names: &[&str], bytes: &[u8]) -> Vec<No
     after(app, ctx, WIDE, vec![])
 }
 
-fn says(nodes: &[Node], words: &str) -> bool {
+pub(super) fn says(nodes: &[Node], words: &str) -> bool {
     nodes.iter().any(|n| n.value == words || n.label == words)
 }
 
-fn names(app: &App) -> Vec<String> {
+pub(super) fn names(app: &App) -> Vec<String> {
     app.behind.row(&app.tab).map(|tab| tab.name()).collect()
 }
 

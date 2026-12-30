@@ -144,12 +144,12 @@ fn choose(ui: &mut Ui, p: &Palette, (size, idle): (&Size, bool), pressed: &mut V
     }
 }
 
-/// The way back to the recording called `by`, in the middle of `ui`.
-pub fn back(ui: &mut Ui, p: &Palette, by: &str, pressed: &mut Vec<Command>) {
+/// The way back to what is called `to`, in the middle of `ui`.
+pub fn back(ui: &mut Ui, p: &Palette, to: &str, pressed: &mut Vec<Command>) {
     let font = FontId::new(WORDS, desktop::Role::Body.font().family);
     let before = AT_SIDES + MARK + AFTER_MARK;
     let most = ui.available_width() - before - AT_SIDES;
-    let words = format!("Back to {by}");
+    let words = format!("Back to {to}");
     let line = WidgetText::from(RichText::new(&words).font(font.clone()).color(p.ink));
     let line = line.into_galley(ui, Some(TextWrapMode::Truncate), most, font);
     let size = vec2(before + line.size().x + AT_SIDES, BACK);
@@ -165,6 +165,6 @@ pub fn back(ui: &mut Ui, p: &Palette, by: &str, pressed: &mut Vec<Command>) {
     let corner = pos2(at.left() + before, at.center().y - line.size().y / 2.0);
     ui.painter().galley(corner, line, p.ink);
     if r.clicked() {
-        pressed.push(Command::Stop);
+        pressed.push(Command::Back);
     }
 }

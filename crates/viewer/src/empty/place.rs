@@ -9,6 +9,7 @@ use eframe::egui::{
 use escapement_tickwave_egui::Palette;
 
 use super::refused::{self, Refused};
+use super::several::{self, Several};
 use super::ways;
 use super::words::{self, WIDE};
 use crate::command::Command;
@@ -41,6 +42,8 @@ pub struct Place<'a> {
     pub unopened: Option<&'a str>,
     /// It takes a press.
     pub idle: bool,
+    /// What it lists while nothing is wrong.
+    pub several: Option<Several<'a>>,
 }
 
 /// Lays it out across `ui`, as tall as what opens takes, or taller where there is more to say: what is
@@ -52,6 +55,7 @@ pub fn show(
         said,
         unopened,
         idle,
+        several,
     }: Place<'_>,
     pressed: &mut Vec<Command>,
 ) {
@@ -73,20 +77,26 @@ pub fn show(
         .layout(Layout::top_down(Align::Center));
     let held = ui.scope_builder(build, |ui| {
         ui.spacing_mut().item_spacing.y = APART;
-        match said {
-            None => {
+        match (said, several) {
+            (None, None) => {
                 wire(ui, p);
                 let [title, hint] = opens;
                 words::heads(ui, title);
                 ui.add(Label::new(hint));
                 ways::show(ui, p, (None, idle), pressed);
             }
-            Some((Said::Problem(why), way)) => {
+            (Some((Said::Problem(why), way)), _) => {
                 let (name, way) = (unopened, *way);
                 let refused = Refused { name, why, way };
                 refused::show(ui, p, &refused, (tall, idle), pressed);
             }
-            Some((said, way)) => under_way(ui, p, (said.words(), *way, tall), pressed),
+            (said, Some(several)) => {
+                let under_way = said.map(|(said, way)| (said.words(), *way));
+                several::show(ui, p, several, (under_way, idle), pressed);
+            }
+            (Some((said, way)), None) => {
+                under_way(ui, p, (said.words(), *way, tall), pressed);
+            }
         }
     });
     let held = held.response.rect.height().max(tall);
