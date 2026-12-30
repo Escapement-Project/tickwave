@@ -108,6 +108,20 @@ const PRESSED = 40;
 /** What a line of `none` is high, and leaves free at its ends. */
 const NONE_LINE = 18;
 const NONE_PAD = 16;
+/** What a picture says over the plot, as the line there has it on screen (folds.ts): what a line is
+ * high, what is free at its ends, over the first and under the last, and between two items. */
+const SAID = { line: 20, from: 8, to: 13, pad: 4, gap: 24 } as const;
+/** In an item: before its first count, and beside the shades. */
+const SAID_ONE = 14;
+const SAID_SHADES = 6;
+
+/** What a picture and a sheet of paper say over the plot: what it is of; its key, an item an anchor, its
+ * words and then the shades between their two counts; and why there is no picture, where there is none. */
+export interface PersistSaid {
+  readonly of: string;
+  readonly key: readonly (readonly (string | HTMLCanvasElement)[])[];
+  readonly none: string;
+}
 
 /** Whether the traces of `img` are those of `now`, each where it lies now. */
 const inPlace = (img: PersistImage, now: readonly PersistPlace[]) =>
@@ -167,7 +181,7 @@ export class PersistencePlot {
   image: PersistImage | null = null;
   cursors: { a: number | null; b: number | null } = { a: null, b: null };
   onDraw: (() => void) | null = null;
-  /** For paper, why there is no picture, in the middle of where it would be. */
+  /** For paper and a picture, why there is no picture, in the middle of where it would be. */
   none = "";
   /** Whether this is a sheet's, made before the page is on paper. */
   #sheet = false;
@@ -276,6 +290,83 @@ export class PersistencePlot {
     Object.assign(sheet.canvas, { width: Math.round(width * sheet.#dpr), height: Math.round(l.height * sheet.#dpr) });
     sheet.drawNow();
     return onColours(sheet.canvas, [on.palette.page]);
+  }
+
+  /** The plot as it stands over `colours` (`onColours`), with what is `said` of it in the line under the
+   * axis, whose foot goes on down as far as that takes. */
+  picture(colours: readonly string[], said: PersistSaid): HTMLCanvasElement {
+    const [l, p, d] = [this.layout, this.palette, this.#dpr];
+    if (!l || !p) return onColours(this.canvas, colours);
+    const [bold, font] = [this.#font(NAME_PX, 600), this.#font(NAME_PX)];
+    const [left, right] = [l.plotLeft + SAID.from, l.plotRight - SAID.to];
+    const room = right - left;
+    const before = (i: number) => (i === 0 ? 0 : i === 1 ? SAID_ONE : SAID_SHADES);
+    const wide = (part: string | HTMLCanvasElement) => (typeof part === "string" ? this.measure(part, font) : parseFloat(part.style.width));
+    const takes = (item: PersistSaid["key"][number]) => item.reduce((sum, part, i) => sum + before(i) + wide(part), 0);
+    const items = said.key.flatMap((item) => (takes(item) <= room ? [item] : [...this.#wrapped(String(item[0]), font, room).map((words) => [words]), item.slice(1)]));
+    const names = this.#wrapped(said.of, bold, room);
+    const lines: (typeof items)[] = names.map(() => []);
+    let free = room - this.measure(names.at(-1)!, bold) - SAID.gap;
+    for (const item of items) {
+      if (item.length === 0) continue;
+      if (takes(item) > free) {
+        lines.push([]);
+        free = room;
+      }
+      lines.at(-1)!.push(item);
+      free -= takes(item) + SAID.gap;
+    }
+
+    this.none = said.none;
+    this.drawNow();
+    const { canvas } = this;
+    const [head, high] = [this.head ?? 0, lines.length * SAID.line + 2 * SAID.pad];
+    const [from, more] = [Math.round((AXIS_HEIGHT + head) * d) - 1, Math.round(Math.max(0, high - head) * d)];
+    const picture = Object.assign(document.createElement("canvas"), { width: canvas.width, height: canvas.height + more });
+    const ctx = picture.getContext("2d")!;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(canvas, 0, 0, canvas.width, from, 0, 0, canvas.width, from);
+    // The line's last row of pixels again and again: the rules down it go on.
+    if (more > 0) ctx.drawImage(canvas, 0, from, canvas.width, 1, 0, from, canvas.width, more);
+    ctx.drawImage(canvas, 0, from, canvas.width, canvas.height - from, 0, from + more, canvas.width, canvas.height - from);
+    this.none = "";
+    this.drawNow();
+
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = p.ink;
+    const put = (part: string | HTMLCanvasElement, x: number, y: number, font: string) => {
+      if (typeof part !== "string") return ctx.drawImage(part, x, y - part.height / d / 2, wide(part), part.height / d);
+      ctx.font = font;
+      // Off the rules behind it.
+      ctx.clearRect(x - 2, y - SAID.line / 2, this.measure(part, font) + 4, SAID.line);
+      ctx.fillText(part, x, y + 4.5);
+    };
+    lines.forEach((items, n) => {
+      const y = AXIS_HEIGHT + Math.max(head, high) / 2 + (n - (lines.length - 1) / 2) * SAID.line;
+      if (names[n]) put(names[n], left, y, bold);
+      let x = right - items.reduce((sum, item, i) => sum + takes(item) + (i > 0 ? SAID.gap : 0), 0);
+      for (const item of items) {
+        item.forEach((part, i) => {
+          x += before(i);
+          put(part, x, y, font);
+          x += wide(part);
+        });
+        x += SAID.gap;
+      }
+    });
+    return onColours(picture, colours);
+  }
+
+  /** `text` on as many lines of `room` as it takes, a word longer than that cut. */
+  #wrapped(text: string, font: string, room: number): string[] {
+    const measure = (t: string) => this.measure(t, font);
+    const lines = [""];
+    for (const word of text.split(" ")) {
+      const longer = `${lines.at(-1)} ${word}`.trim();
+      if (measure(longer) <= room) lines[lines.length - 1] = longer;
+      else lines.push(elide(word, room, measure, 1) ?? word);
+    }
+    return lines[0] === "" && lines.length > 1 ? lines.slice(1) : lines;
   }
 
   /** The rows under the axis and the line under that, which stand still as rows come and go; for paper,
@@ -555,13 +646,7 @@ export class PersistencePlot {
 
   #drawNone(l: PersistLayout, p: Palette): void {
     const [ctx, font] = [this.#ctx, this.#font(NAME_PX)];
-    const room = l.plotRight - l.plotLeft - 2 * NONE_PAD;
-    const lines = [""];
-    for (const word of this.none.split(" ")) {
-      const longer = `${lines.at(-1)} ${word}`.trim();
-      if (this.measure(longer, font) <= room) lines[lines.length - 1] = longer;
-      else lines.push(word);
-    }
+    const lines = this.#wrapped(this.none, font, l.plotRight - l.plotLeft - 2 * NONE_PAD);
     Object.assign(ctx, { font, textAlign: "center", fillStyle: p.ink2 });
     const [x, y] = [(l.plotLeft + l.plotRight) / 2, ((l.rows[0]?.top ?? 0) + l.reach[1]) / 2];
     lines.forEach((line, i) => ctx.fillText(line, x, y + (i - (lines.length - 1) / 2) * NONE_LINE + 4.5));

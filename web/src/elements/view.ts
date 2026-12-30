@@ -1183,7 +1183,7 @@ export class TickwaveView extends TickwaveElement {
       const sheet =
         this.#persistence.id === null
           ? this.#plot.sheet(width, list, palette, [palette.page])
-          : this.#persistence.sheet(width, { column: list.column, over: list.band > 0 }, palette);
+          : this.#persistence.sheet(width, { column: list.column, over: list.band > 0 }, palette, this.#laidOver());
       this.#rows.list(this.#viewer.clientWidth);
       return sheet;
     });
@@ -1667,14 +1667,28 @@ export class TickwaveView extends TickwaveElement {
     return table.label ?? `${every.charAt(0).toUpperCase()}${every.slice(1)}`;
   }
 
+  /** What the persistence view that shows is of, where there is nothing to press: "At every rise of SCL",
+   * its label before that, and after it what no control of it shows. */
+  #laidOver(): string {
+    const { setup, stand } = this.#lays;
+    const table = this.#lays.table(this.#persistence.id!)?.table;
+    if (!table) return "";
+    const every = setup?.every(table.anchor) ?? this.#takenAt(table, false);
+    const at = every === null ? this.#called(table) : table.label ? `${table.label}, at ${every}` : `At ${every}`;
+    return stand?.besides ? `${at}, ${stand.besides}` : at;
+  }
+
   /** What view `table` is taken at: "every rise of SCL", or `several`, "SCL rises". */
   #calledIn(table: DeclaredPersistence, several: boolean): string {
-    const name = (channel: string) => this.#plot.shownName({ name: channel });
+    return this.#takenAt(table, several) ?? tableLabel(table, (channel) => this.#plot.shownName({ name: channel }));
+  }
+
+  /** The same, or null of one whose page has its own loader: for that there are no words. */
+  #takenAt(table: DeclaredPersistence, several: boolean): string | null {
     const { persistences, called } = this.#loaded!.annotations.declared;
     const said = called[persistences.indexOf(table)]?.[several ? 2 : 0];
     const channel = table.anchor.by === "edge" ? table.anchor.channel : "";
-    // Of one whose page has its own loader there are no words.
-    return said?.replace("\ufffc", () => name(channel)) ?? tableLabel(table, name);
+    return said?.replace("\ufffc", () => this.#plot.shownName({ name: channel })) ?? null;
   }
 
   /** What lays every rise of channel `c` over the others, or every fall where the edge nearest the
@@ -2779,7 +2793,7 @@ export class TickwaveView extends TickwaveElement {
     const folded = this.#persistence.id !== null;
     if (!folded) await this.#plot.whenSettled();
     const under = [this.#plot.palette!.page, getComputedStyle(this.#viewer).backgroundColor];
-    const picture = (folded ? this.#persistence : this.#plot).picture(under);
+    const picture = folded ? this.#persistence.picture(under, this.#laidOver()) : this.#plot.picture(under);
     const name = `${this.#fileStem(src)}.png`;
     const png = await new Promise<Blob | null>((made) => picture.toBlob(made));
     if (!png) return this.fail(new Error(`the picture, ${picture.width} by ${picture.height} pixels, is larger than this browser saves`));

@@ -264,7 +264,8 @@ Press Every pair again to close the list. If you're merging captures, save the m
 
 To show somebody what you see, for example in a forum post, press the recording's name and choose
 Save a picture of this window. You get a PNG of the plot with your cursors, the notes and every
-track. For a picture of another width, use [`tickwave render`](render.md).
+track. A [persistence view](#persistence-views) has over it what it's of, how many occurrences it counts
+and what its shades stand for. For a picture of another width, use [`tickwave render`](render.md).
 
 To have the window on paper, choose Print there. The sheet has the recording's name, the stretch you see
 and the plot, dark on white. With a persistence view open, the stretch is the part of the recording it
