@@ -22,14 +22,15 @@ def plainly(samples, low, high):
 @pytest.fixture(scope="module")
 def noisy(tmp_path_factory):
     """400,000 samples of a slow wave with noise on it that crosses a single threshold many times.
-    It begins between -0.5 and 0.5, where neither is reached yet."""
+    It begins between -0.5 and 0.5, where neither is reached yet, which D is worked out by."""
     path = tmp_path_factory.mktemp("noisy")
     n = 400_000
     wave = np.sin(np.arange(n) / 900) + np.random.default_rng(2).normal(0, 0.2, n)
     wave[:3] = [0.1, -0.2, 0.3]
     wave[1000] = np.nan
     made.write_sr(path / "a.sr", "A", wave, 1_000_000)
-    made.tickwave("convert", "sigrok", path / "a.sr", "-o", path / "a.tickwave")
+    digital = ["--digital", "D=A:-0.5..0.5"]
+    made.tickwave("convert", "sigrok", path / "a.sr", "-o", path / "a.tickwave", *digital)
     rec = tickwave.open(path / "a.tickwave")
     return rec, list(enumerate(wave.astype(np.float32).tolist()))
 
@@ -44,6 +45,16 @@ def test_edges_are_where_the_samples_reach_a_threshold(noisy, low, high):
     assert read.level_at(np.arange(rec.length)).tolist() == levels
     settled = next((t for t, level in enumerate(levels) if level != -1), rec.length)
     assert read.unknown.tolist() == ([[0, settled]] if settled else [])
+
+
+def test_a_digital_channel_the_converter_works_out_has_the_same_edges(noisy):
+    rec, _ = noisy
+    stored, read = rec.edges("D"), rec.edges("A", low=-0.5, high=0.5)
+    assert len(stored.ticks) and len(stored.unknown)
+    np.testing.assert_array_equal(stored.ticks, read.ticks)
+    np.testing.assert_array_equal(stored.unknown, read.unknown)
+    everywhere = np.arange(rec.length)
+    np.testing.assert_array_equal(stored.level_at(everywhere), read.level_at(everywhere))
 
 
 def test_a_threshold_is_reached_at_its_own_value(tmp_path):

@@ -20,7 +20,7 @@ use crate::palette::{Palette, in_line};
 use crate::pick::{self, Choice, Pick};
 use crate::shelf::act::Act;
 use crate::shelf::icons::{self, Mark};
-use crate::shelf::list::{Boxed, Columns, ROW, TRACED, View};
+use crate::shelf::list::{Boxed, Columns, TRACED, View};
 use crate::shelf::rows::Rows;
 use crate::shelf::trace::Traces;
 use crate::shelf::{BOTH, Did, Export, LIST, List, SIDE, Scene, foot, placed, within};
@@ -66,7 +66,7 @@ pub(in crate::shelf) struct On<'t> {
 
 impl Pairs {
     /// Draws them in `at`, or where something else has its place, lists them all the same for a
-    /// step to go through, which goes the way `step` says. How tall all of it is.
+    /// step to go through, which goes the way `step` says.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -74,17 +74,15 @@ impl Pairs {
         on: &On<'_>,
         (view, step): (&mut View, Option<bool>),
         did: &mut Did,
-    ) -> f32 {
+    ) {
         let scene = on.scene;
         self.list(on.from, scene.length);
         self.settle(scene);
-        let mut needs = 0.0;
         if let Some(at) = at {
             let ui = &mut within(ui, at, "list");
             view.waits(ui);
             let line = self.head(ui, on, did);
-            needs = ui.cursor().top() - at.top();
-            needs += self.rows(Some((ui, line)), on, (view, step), did);
+            self.rows(Some((ui, line)), on, (view, step), did);
         } else {
             self.rows(None, on, (view, step), did);
             self.traces.iter_mut().for_each(Traces::let_go);
@@ -96,7 +94,6 @@ impl Pairs {
         if !first.ask(on.from.viewer) {
             second.ask(on.from.viewer);
         }
-        needs + 2.0
     }
 
     /// What the small traces are of, and how long a stretch each shows.
@@ -124,19 +121,19 @@ impl Pairs {
     }
 
     /// Draws the rows in what `ui` has left, where it draws any, and in the line over them what the
-    /// figures beside their traces are. How tall they are.
+    /// figures beside their traces are.
     fn rows(
         &mut self,
         ui: Option<(&mut Ui, Rect)>,
         on: &On<'_>,
         (view, step): (&mut View, Option<bool>),
         did: &mut Did,
-    ) -> f32 {
+    ) {
         let scene = on.scene;
         let empty = self.empty();
         let traced = self.traced();
         let Some(listing) = self.listing.take() else {
-            return ROW;
+            return;
         };
         let rows = Rows::Pairs(&listing);
         let columns = match &ui {
@@ -158,11 +155,10 @@ impl Pairs {
         if let Some(next) = step {
             boxed.step(view, scene, (next, false), did);
         }
-        let mut needs = 2.0 * ROW;
         if let Some((ui, line)) = ui {
             columns.heads(ui, scene.p, line);
             let traces = &mut self.traces[..traced];
-            needs = needs.max(boxed.show(ui, view, scene, traces, did));
+            boxed.show(ui, view, scene, traces, did);
             if let Some(says) = empty.filter(|_| listing.rows.is_empty()) {
                 ui.add_space(PAD);
                 ui.horizontal(|ui| {
@@ -172,7 +168,6 @@ impl Pairs {
             }
         }
         self.listing = Some(listing);
-        needs
     }
 
     /// What it says in place of rows.

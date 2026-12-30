@@ -626,9 +626,11 @@ fn a_click_on_a_note_shows_it_focused_and_says_which() {
     assert_eq!(clicked(&h), None);
     // A point, in a 20 s recording: 10 ms either side.
     h.state_mut().state.window = Window::At(4 * SECOND..6 * SECOND);
+    // The answer for the note's window comes first, and the point isn't in it.
     stepped(&mut h, "the point, the window back", |h| {
-        let back = drawn(h).window == (4 * SECOND..6 * SECOND);
-        back && texts(h).iter().any(|(t, _)| t == "a point")
+        let back = |w: &Range<i64>| *w == (4 * SECOND..6 * SECOND);
+        let answered = viewer(h).answer().is_some_and(|a| back(&a.window));
+        back(&drawn(h).window) && answered && !viewer(h).busy()
     });
     // What goes with the window has come to rest too.
     h.run_steps(20);

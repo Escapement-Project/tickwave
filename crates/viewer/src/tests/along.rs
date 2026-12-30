@@ -320,6 +320,8 @@ fn a_note_being_written_is_asked_about_alone() {
     let (dir, ctx) = (copies(&SWD), desktop_context());
     let mut app = showing(&ctx, &dir.path().join("identify-swd.tickwave"));
     write_a_note(&mut app, &ctx);
+    // Low enough for + Row to be in sight over it.
+    app.shared.shelf = Some(300.0);
     press(&mut app, &ctx, "+ Row");
     press(&mut app, &ctx, "Add a recording to this one…");
     comes(&mut app, &ctx, ASKS);

@@ -322,10 +322,8 @@ impl<'a> Graph<'a> {
             reading: reading.unwrap_or_default(),
         };
         let across = plot.left()..plot.right();
-        let mut shown = memory.shown.take().unwrap_or_else(|| {
-            Shown::new(self.state.window.resolve(None, self.now), across.clone())
-        });
-        (shown.plot, shown.corner) = (across, None);
+        let mut shown = self.last_shown(&mut memory, across);
+        shown.corner = None;
         shown.scales = (scale.iter())
             .filter(|_| self.values)
             .map(|(_, r, _)| *r)
@@ -341,6 +339,18 @@ impl<'a> Graph<'a> {
             d.insert_temp(id.with(PERSIST), view);
         });
         response
+    }
+
+    /// What a host read of the frame before, or before the first of the window alone, with the plot
+    /// `across` now.
+    fn last_shown(&self, memory: &mut Memory, across: Range<f32>) -> Shown {
+        let mut shown = memory.shown.take().unwrap_or_else(|| {
+            let extent = self.viewer.facts().covers(None);
+            let window = self.state.window.resolve(extent.as_ref(), self.now);
+            Shown::new(window, across.clone())
+        });
+        shown.plot = across;
+        shown
     }
 
     /// `table` as this frame lays it out, from what `folding` has measured.

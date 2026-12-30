@@ -4,6 +4,7 @@
 use escapement_tickwave_decode::Factory;
 use escapement_tickwave_decode::recipe::{Entry, Recipe};
 use escapement_tickwave_egui::{Look, Progress};
+use escapement_tickwave_format::edit::{Fields, Op};
 
 use super::*;
 use crate::testing::Recorder;
@@ -105,7 +106,7 @@ fn an_alias_whose_reference_changed_waits_and_keeps_no_old_place() {
     let (index, mut fields) = of.expect("first-read");
     fields.target = Some("wire/transfer/1".to_owned());
     let ctx = capture.ctx.clone();
-    let op = escapement_tickwave_format::edit::Op::Replace { index, fields };
+    let op = Op::Replace { index, fields };
     assert!(capture.capture.edit(&ctx, op));
     capture.landed();
     capture.until("the catalog read again", |c| {
@@ -127,6 +128,47 @@ fn an_alias_whose_reference_changed_waits_and_keeps_no_old_place() {
         capture.whole(vec![]);
         std::thread::sleep(Duration::from_millis(1));
     }
+}
+
+/// The decode says once where an alias's item is. Said while the catalog is still read again, it is
+/// there as that lands.
+#[test]
+fn an_alias_resolved_while_the_catalog_is_read_has_its_place_as_it_lands() {
+    if !generated("decoding.bundle.tickwave") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let recording = dir.path().join("decoding.bundle.tickwave");
+    fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
+    capture.state.window = Window::At(377_000_000..377_600_000);
+    capture.until("first-read resolved", |s| s.note_at("first-read").is_some());
+    capture.annotations();
+    let (starts, item) = (capture.decoding.starts, "wire/transfer/377230978");
+    let read = testing::hold_catalog(&capture.viewer);
+    let fields = Fields {
+        id: Some("mine".to_owned()),
+        target: Some(item.to_owned()),
+        ..Fields::default()
+    };
+    let ctx = capture.ctx.clone();
+    assert!((capture.capture).edit(&ctx, Op::Insert { index: 0, fields }));
+    capture.landed();
+    assert_eq!(capture.decoding.starts, starts + 1);
+    let t = Instant::now();
+    loop {
+        capture.whole(vec![]);
+        let (decode, state) = capture.decoding.decode.as_mut().unwrap();
+        if let Ok(Some(_)) = decode.select_citation(state, item) {
+            break;
+        }
+        assert!(t.elapsed() < HANGS, "the item found");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    capture.whole(vec![]);
+    assert!(capture.reading_notes());
+    drop(read);
+    capture.catalog_holds("mine");
 }
 
 /// The decoders as the reader changes them go into the document's `[[decode]]` tables,

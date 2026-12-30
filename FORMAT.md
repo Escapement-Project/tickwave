@@ -179,7 +179,7 @@ still being written (see Reading in order, and Repairing a cut-off file).
 | --- | --- | --- |
 | 0 | 8 bytes | magic: `89 54 4b 57 0d 0a 1a 0a` (`\x89TKW\r\n\x1a\n`) |
 | 8 | u16 | major version, 1 |
-| 10 | u16 | minor version, 0 or 1 |
+| 10 | u16 | minor version, 0 to 2 |
 
 A minor version adds only what an older reader can leave out and still read everything else as the
 writer meant: a header field whose absence changes nothing else's meaning, an optional record
@@ -189,8 +189,9 @@ of an earlier minor version computes the content id without it (see Content id).
 it adds, or of an operation or with terms, is content, which that reader can't hash.
 
 Version 1.1 adds the operation `"scale"`, and its terms for `"multiply"`'s second operand (see
-Derived channels), and nothing else. A writer states the least minor version that defines what the
-recording holds, so one without either is a 1.0 recording, the same bytes as a writer of 1.0 gives.
+Derived channels), and nothing else. Version 1.2 adds a digital channel's `levels` (see Header), and
+nothing else. A writer states the least minor version that defines what the recording holds, so one
+without any of these is a 1.0 recording, the same bytes as a writer of 1.0 gives.
 
 A tool that writes a recording again (see Facts and results) writes only what its own version
 defines, so it refuses an input of a later minor version than its own.
@@ -259,12 +260,12 @@ UTF-8 JSON: the header's `timebase`, `channels`, `derived`, `sources`, `title`, 
 and `overview_shift`, as far as a writer knows them before any data.
 
 A channel entry has the header's `name`, `source_name`, `source` and `kind`, and `offset`,
-`offset_kind`, `kept`, `significant`, `overview_shift`, `codec` and `requires` where it states
-them. A digital channel has `initial`, and an analog channel `unit`, `period`, `coding` and `phase`
-where it states one. What only the end settles is left out: a digital channel's `end`, `edges` and
-gaps, an analog channel's `first`, `count`, breaks and losses, and every channel's `blocks` and
-`overview_blocks`. A writer that does not know a level at the channel's start (see Header) declares
-it false and starts the channel with a gap from its start.
+`offset_kind`, `kept`, `significant`, `overview_shift`, `codec` and `requires` where it states them.
+A digital channel has `initial`, and `levels` where it states them, and an analog channel `unit`,
+`period`, `coding` and `phase` where it states one. What only the end settles is left out: a digital
+channel's `end`, `edges` and gaps, an analog channel's `first`, `count`, breaks and losses, and
+every channel's `blocks` and `overview_blocks`. A writer that does not know a level at the channel's
+start (see Header) declares it false and starts the channel with a gap from its start.
 
 The footer's header holds the same values for every field this version defines. It may add keys to a
 source's `extra`, for what the source states only at its end, such as a probe's totals. A
@@ -325,6 +326,18 @@ that doesn't know it still parses the entry.
   when 0),
   `period` (source ticks from one sample to the next, `[num, den]`), `count`, its breaks where the
   samples stopped for a while and its losses at either end (see Gaps), and `coding` (see Codings).
+
+A digital channel worked out from another channel's readings can state `levels`, as `{"of": "V",
+"low": "0.8", "high": "2"}`: that channel's name, and the levels it was worked out by, in that
+channel's unit. It is high from a sample at or over `high` until one at or under `low`. Each level
+is a string of digits, with an optional `-` before them and an optional `.` among them. Like a
+source's `align`, `levels` is a claim, not something an instrument recorded. The channel's edges are
+its own, and nothing checks them against it. No source had a name for it, so its `source_name` is
+the one it was made under. A reader refuses a header where `of` names no analog or derived channel
+of the recording, and no channel of a kind it doesn't know. It also refuses one where a level isn't
+such a decimal or is past what an f64 holds, or where `low` is over `high`, each taken as the
+nearest f64. A tool that renames the channel `of` names renames it here too, and one that leaves
+that channel out leaves `levels` out.
 
 A channel's `kind` can be one a later version defines. Such an entry has `name`, `source_name`,
 `source`, `kind`, `blocks` and `overview_blocks`, as every channel's does, its `offset`,
@@ -1209,14 +1222,15 @@ data alone gives.
   it knows the operation. So changing an operation, or swapping the operands of a subtraction,
   changes the id, and so does editing the recipe an annotation pinned.
 
-`significant`, `overview_shift`, `codec`, `requires`, and a source's fields other than the four flag
-4 adds are not part of the content: they describe it, say how a file stores it, or follow from it. A
-source's `timebase` follows from its `m`, its `stretch` and the recording's `timebase`. Neither are
-`auxiliary`, auxiliary records, nor a field or record a later minor version adds: a reader of an
-earlier minor version computes the id without them, and a full check and re-cutting compare that id
-with the header's. A later version that makes a field or record content puts it behind `requires`. A
-channel of a kind a later version adds is content by that version's rule for the kind. A reader that
-doesn't know the kind can't compute its part, so it can't check the id (see Unavailable channels).
+`significant`, `overview_shift`, `levels`, `codec`, `requires`, and a source's fields other than the
+four flag 4 adds are not part of the content: they describe it, say how a file stores it, or follow
+from it. A source's `timebase` follows from its `m`, its `stretch` and the recording's `timebase`.
+Neither are `auxiliary`, auxiliary records, nor a field or record a later minor version adds: a
+reader of an earlier minor version computes the id without them, and a full check and re-cutting
+compare that id with the header's. A later version that makes a field or record content puts it
+behind `requires`. A channel of a kind a later version adds is content by that version's rule for
+the kind. A reader that doesn't know the kind can't compute its part, so it can't check the id (see
+Unavailable channels).
 
 The header writes the id as `blake3:` and 64 lower-case hex digits, one spelling, as a sidecar
 compares it as text. A reader refuses any other.
