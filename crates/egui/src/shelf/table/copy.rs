@@ -76,7 +76,8 @@ pub(super) fn table(ends: &Ends, (rows, falls): (&[Row<'_>], bool), swings: &[Ro
         let is = |r: &&Row<'_>| !is_wire(r.channel) && r.channel.unit == unit;
         let of: Vec<&Row<'_>> = rows.iter().filter(is).collect();
         let total = total_name(unit).filter(|_| both).map(|(_, unit)| unit);
-        let (values, totals) = (prefixed_units(unit), prefixed_units(total.unwrap_or("")));
+        let totals = prefixed_units(total.as_deref().unwrap_or(""));
+        let values = prefixed_units(unit);
         let value = (&values[..], largest(&values, &of, 0..5));
         let heads = analog_heads([of[0].channel], both);
         let mut columns: Vec<Column<'_>> = (heads.into_iter().enumerate())

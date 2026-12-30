@@ -8,7 +8,9 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_view::{ChannelKind, ChannelStatistics, Recording, Resolution, Sum, Ticks};
+use escapement_tickwave_view::{
+    ChannelKind, ChannelStatistics, Recording, Resolution, Sum, Ticks, statistics_names, total_name,
+};
 
 mod common;
 use common::{Oracle, Truth, bare, fixture, handed, kept_file, open, oracle, synth_cases};
@@ -283,6 +285,26 @@ fn what_a_span_takes_is_known_before_any_of_it_is_read() {
             assert!(rounds.len() <= 2, "{at}: {} rounds", rounds.len());
         }
     }
+}
+
+/// A current's total over time is a charge and a power's an energy, under the prefix of its unit.
+#[test]
+fn a_total_keeps_the_prefix_of_its_unit() {
+    for (unit, total) in [
+        ("A", Some(("charge", "C"))),
+        ("mA", Some(("charge", "mC"))),
+        ("uA", Some(("charge", "uC"))),
+        ("kW", Some(("energy", "kJ"))),
+        ("mAh", None),
+        ("mA/s", None),
+        ("V", None),
+        ("", None),
+    ] {
+        let got = total_name(unit);
+        assert_eq!(got.as_ref().map(|(n, u)| (*n, &**u)), total, "{unit}");
+    }
+    assert_eq!(statistics_names("mW").1, "mJ");
+    assert_eq!(statistics_names("mV").1, "mV·s");
 }
 
 /// A sensor's volts, 100 mV to a milliamp with 3 mV for none, as an `int` channel's millivolts and
