@@ -186,13 +186,21 @@ fn a_kind_of_note_is_laid_over_itself() {
     h.state_mut().viewer = Some(analog(3));
     let none: &[String] = &[];
     let notes = [500..500, 1400..1400, 2300..2300].map(|at| ("dip", none, at));
-    h.state_mut().lays.noted(notes);
+    h.state_mut().lays.noted(notes.clone());
     h.run_steps(2);
     h.get_by_role_and_label(Role::Button, "persistence").click();
     until(&mut h, "folded", |h| folded(h).is_some_and(|f| f.complete));
     let f = folded(&h).unwrap();
     assert_eq!((f.anchors[0].folded, f.window), (3, -360..1440));
     assert_eq!(h.state().lays.shown(), Some("dip"));
+
+    // Left, the foot has how many until there are others.
+    h.run_steps(2);
+    let lays = &mut h.state_mut().lays;
+    lays.show(None);
+    assert_eq!(lays.named().unwrap().1, Some(3));
+    lays.noted(notes[1..].to_vec());
+    assert_eq!(lays.named().unwrap().1, None);
 }
 
 /// A host's place beside the strip goes with the strip while such a view is there.
@@ -250,6 +258,20 @@ fn a_view_of_a_recording_being_written_grows_with_it() {
     }
     let now = folded(&h).unwrap();
     assert_eq!((now.window, now.id), (f.window, f.id));
+
+    // Left, the foot has its count until more comes.
+    until(&mut h, "folded", |h| folded(h).is_some_and(|f| f.complete));
+    let foot = |h: &H| h.state().lays.named().unwrap();
+    h.state_mut().lays.show(None);
+    h.run_steps(2);
+    assert_eq!(foot(&h), ("DIO3 rises".to_owned(), Some(800)));
+    let length = |h: &H| h.state().viewer.as_ref().unwrap().facts().length;
+    let was = length(&h);
+    let snapshot = live.write(12_000);
+    h.state().viewer.as_ref().unwrap().update(snapshot);
+    until(&mut h, "grown", |h| length(h) > was);
+    h.run_steps(2);
+    assert_eq!(foot(&h), ("DIO3 rises".to_owned(), None));
 }
 
 /// Over a view too, the strip's end says how long nothing has come, with a line under it for the host,

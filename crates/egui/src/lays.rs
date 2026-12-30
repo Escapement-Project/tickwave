@@ -57,8 +57,8 @@ pub struct Lays {
     /// The channels of a recording still being written, with nothing on them.
     #[cfg(feature = "live")]
     over: Option<Recording>,
-    /// How many each view took as it was last folded, by its id.
-    counted: BTreeMap<String, u64>,
+    /// How many each view took as it was last folded, by its id, and what `held` was then.
+    counted: BTreeMap<String, (u64, u64)>,
     said: Option<LaySaid>,
     grown: Grown,
     pictures: Pictures,
@@ -262,10 +262,31 @@ impl Lays {
         self.views.shown().map(|v| &v.table)
     }
 
-    /// What the view that shows, or that a press goes to, is called, and how many it took.
+    /// How much a recording `length` ticks long holds of what a view at `at` may take: where it's
+    /// another, so may the view's count be.
+    fn held(&self, at: &Anchor, length: i64) -> u64 {
+        let n = match at {
+            Anchor::Edge { .. } => Some(length.cast_unsigned()),
+            Anchor::Decoded { analysis, kind } => {
+                let decoder = (self.holds.decoders.iter()).find(|d| d.id == *analysis);
+                decoder.and_then(|d| Some(d.kinds.iter().find(|(k, _)| k == kind)?.1))
+            }
+            Anchor::Kind { kind } => {
+                let noted = self.holds.noted.iter().find(|n| n.kind == *kind);
+                noted.map(|n| n.count)
+            }
+            _ => None,
+        };
+        n.unwrap_or(0)
+    }
+
+    /// What the view that shows, or that a press goes to, is called, and how many it took, None where
+    /// the recording has come to hold others since.
     pub fn named(&self) -> Option<(String, Option<u64>)> {
         let table = &self.views.latest()?.table;
-        let count = self.counted.get(&table.id).copied();
+        let counted = self.counted.get(&table.id);
+        let stands = |of| self.shown().is_some() || of == self.held(&table.anchor, self.length);
+        let count = counted.filter(|c| stands(c.1)).map(|c| c.0);
         let name = match (&table.label, count) {
             (None, Some(n)) => self.holds.many(&table.anchor, n),
             _ => self.holds.named(table),
@@ -624,7 +645,10 @@ impl Lays {
     /// Takes in how many the view that shows took, as `folding` has them.
     pub(crate) fn count(&mut self, n: Option<u64>) {
         if let (Some(id), Some(n)) = (&self.of, n) {
-            self.counted.insert(id.clone(), n);
+            let view = self.views.list().iter().find(|v| v.table.id == *id);
+            // One still being written has grown since the fold took it.
+            let held = view.map_or(0, |v| self.held(&v.table.anchor, self.grown.stood.0));
+            self.counted.insert(id.clone(), (n, held));
         }
     }
 }
