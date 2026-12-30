@@ -10,7 +10,8 @@ use super::pairs::Does;
 use super::rows::Key as RowKey;
 use super::whole::Whole;
 use super::{Asks, Cited, Did, Export, FormAsk, List, Narrow, Over, Pinned, Shelf, Stands, Writes};
-use crate::decode::Told;
+use crate::decode::{DecodeState, Told};
+use crate::graph::Shown;
 use crate::state::Step;
 
 pub(super) enum Act {
@@ -75,6 +76,35 @@ impl Act {
             Act::Pairs(does) => does.takes_the_card(),
             Act::Link(..) | Act::Step(_) | Act::NoteStep(_) | Act::Write(_) | Act::Unselect => true,
             _ => false,
+        }
+    }
+}
+
+/// Selects `item` in `state` and brings it into view, `at` where its row says it lies: of a window
+/// that only counts its items, the view zooms to it, for panned there it would hold none to show.
+pub(super) fn go(
+    state: &mut DecodeState,
+    shown: &Shown,
+    r: Option<&Running>,
+    (item, at): ((usize, ItemId), Option<Range<i64>>),
+) {
+    state.chosen.selected = Some(item);
+    let Some(r) = r else { return };
+    let (window, width) = (&shown.window, shown.plot.end - shown.plot.start);
+    let counted = || {
+        r.source(item.0, window).counted(window, width)
+            && r.item_in(item.0, window, &item.1).is_none()
+    };
+    let framed = at.is_some() && counted();
+    let Some(at) = at.or_else(|| crate::decode::place(r, window, item)) else {
+        return;
+    };
+    match framed {
+        true => state.zoom_to(at),
+        false => {
+            if let Some(to) = bring(window, at) {
+                state.jump_to(to);
+            }
         }
     }
 }
@@ -264,8 +294,7 @@ impl Shelf<'_> {
         self.state.in_front = false;
     }
 
-    /// Selects an item and brings it into view, `at` where its row says it lies: of a window that
-    /// only counts its items, the view zooms to it, for panned there it would hold none to show.
+    /// Selects an item, its card in front, and brings it into view (`go`).
     pub(super) fn go(
         &mut self,
         r: Option<&mut Running>,
@@ -275,30 +304,9 @@ impl Shelf<'_> {
         let Some((_, state)) = &mut self.decoded else {
             return;
         };
-        state.chosen.selected = Some(item);
+        go(state, self.shown, r.as_deref(), (item, at));
         self.state.stand(Stands::Item);
         self.state.goes = Some(false);
-        let Some(r) = r else { return };
-        let (window, width) = (
-            &self.shown.window,
-            self.shown.plot.end - self.shown.plot.start,
-        );
-        let counted = || {
-            r.source(item.0, window).counted(window, width)
-                && r.item_in(item.0, window, &item.1).is_none()
-        };
-        let framed = at.is_some() && counted();
-        let Some(at) = at.or_else(|| crate::decode::place(r, window, item)) else {
-            return;
-        };
-        match framed {
-            true => state.zoom_to(at),
-            false => {
-                if let Some(to) = bring(window, at) {
-                    state.jump_to(to);
-                }
-            }
-        }
     }
 
     /// A menu is of what its row stands for, which it selects where the window stands.

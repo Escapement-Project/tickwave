@@ -57,6 +57,9 @@ impl Parts for One<'_> {
         let (s, of) = (self.sheet, self.of);
         s.row(ui, room, &mut |ui| self.heading(ui, did));
         s.row(ui, room, &mut |ui| self.when(ui, did));
+        if s.how.alone {
+            return;
+        }
         let listed = s.how.listed.map(|(k, n)| (k as u64 + 1, n as u64));
         let steps = (listed.or(of.nth), of.steps, "note");
         s.row(ui, room, &mut |ui| s.steps(ui, steps, view));

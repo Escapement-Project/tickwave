@@ -44,6 +44,7 @@ mod lengths;
 pub(crate) mod overview;
 mod persistence;
 mod place;
+mod reading;
 mod shaping;
 mod sharing;
 mod taking;
@@ -181,6 +182,8 @@ pub struct Graph<'a> {
     lanes: &'a [usize],
     include_zero: bool,
     extras: Extras,
+    /// Read and not worked on (`Graph::for_reading`).
+    bare: bool,
     height: Option<f32>,
     lanes_fill: Option<f32>,
     now: Option<i64>,
@@ -302,6 +305,7 @@ impl<'a> Graph<'a> {
             lanes: &[],
             include_zero: false,
             extras: Extras::default(),
+            bare: false,
             height: None,
             lanes_fill: None,
             reaches: 0.0,
@@ -1311,9 +1315,10 @@ struct Memory {
     measured: Option<Measured>,
     /// The viewer `rest`'s ask and `measured` came from: a host may hand the graph's id another.
     viewer: u64,
-    /// Whether the lane of notes shows, as `Notes::Annotated` decided it at the first layout of
-    /// this viewer, by its id.
-    notes: Option<(u64, bool)>,
+    /// How many lines the lane of notes has, as `Notes::Annotated` decided it at the first layout of
+    /// this viewer, by its id; and as a graph that is read has counted them (`Graph::for_reading`).
+    notes: Option<(u64, usize)>,
+    lines: Option<reading::Lines>,
     /// A grip or a bar of `Graph::shaping` drags: the moves go to the viewer once it lets go.
     holding: bool,
     /// The grip's or the bar's drag under way.
@@ -1575,7 +1580,7 @@ impl<'a> Graph<'a> {
         &self,
         ui: &mut Ui,
         facts: &Facts,
-        notes: bool,
+        notes: usize,
         painted: &[usize],
     ) -> (Layout, Heights) {
         let _span = tracing::debug_span!("layout").entered();
@@ -1691,7 +1696,7 @@ impl<'a> Graph<'a> {
 
     /// Whether the graph's height is fixed: given, or the space left that its traces take up.
     fn fixed(&self) -> bool {
-        self.height.is_some() || self.trace_channels().next().is_some()
+        self.height.is_some() || (self.trace_channels().next().is_some() && !self.bare)
     }
 
     /// The overlays drawn: the host's, else the recording's.
@@ -1789,21 +1794,25 @@ impl<'a> Graph<'a> {
         Some(traces.iter().position(of).unwrap_or(1).max(1))
     }
 
-    /// Whether the lane of notes shows, as `Notes` asks, `Annotated` by whether the recording has
-    /// annotations now.
-    fn notes_now(&self, facts: &Facts) -> bool {
-        match self.notes {
+    /// How many lines the lane of notes has, as `Notes` asks, `Annotated` by whether the recording
+    /// has annotations now; 0 where it doesn't show.
+    fn notes_now(&self, facts: &Facts) -> usize {
+        let shows = match self.notes {
             Notes::Always => true,
             Notes::Never => false,
             Notes::Annotated => facts.markers || !self.decoded.cited.is_empty(),
-        }
+        };
+        if shows { self.most_lines() } else { 0 }
     }
 
-    /// Whether the lane of notes shows this frame: `notes_now`, but for `Notes::Annotated` as
+    /// How many the lane of notes has this frame: `notes_now`, but for `Notes::Annotated` as
     /// the graph's first layout of its viewer decided it, which `memory` keeps.
-    fn notes_laid_out(&self, facts: &Facts, memory: &mut Memory) -> bool {
+    fn notes_laid_out(&self, facts: &Facts, held: Option<&Held>, memory: &mut Memory) -> usize {
         if self.notes != Notes::Annotated {
             return self.notes_now(facts);
+        }
+        if self.bare {
+            return self.lines_read(facts, held, memory);
         }
         let viewer = self.viewer.id();
         match memory.notes {
@@ -1819,6 +1828,7 @@ impl<'a> Graph<'a> {
     /// The height of the strip the cursors' flags lie in, there whether or not any is placed.
     fn strip(&self) -> f32 {
         match (&self.overview, &self.cursors) {
+            (Some(_), _) if self.bare => 0.0,
             (Some(_), _) => overview::LANE,
             (None, Some(_)) => cursors::STRIP,
             (None, None) => 0.0,
@@ -1827,8 +1837,7 @@ impl<'a> Graph<'a> {
 
     /// The height of the recording small over that strip, with the room above it.
     fn over(&self) -> f32 {
-        self.overview
-            .as_ref()
+        (self.overview.as_ref().filter(|_| !self.bare))
             .map_or(0.0, |_| overview::OVER + overview::STRIP)
     }
 
@@ -1851,15 +1860,15 @@ impl<'a> Graph<'a> {
     }
 
     /// The rows in order, each sized by the height the reader set for it, if any, and the least
-    /// height the graph takes: each row's least, the cursors' strip, the lane of notes where
-    /// `notes` has it show, the time axis and the key. `rows` is a label's row and a figure's, which
+    /// height the graph takes: each row's least, the cursors' strip, the lane of `notes` lines, the
+    /// time axis and the key. `rows` is a label's row and a figure's, which
     /// an overlaid row's names column stacks; `keys` the channels whose rows have the key of
     /// who drives them, with how many lines it takes (`role_lines`).
     fn plan(
         &self,
         (label_row, figure_row): (f32, f32),
         facts: &Facts,
-        notes: bool,
+        notes: usize,
         keys: &[(usize, usize)],
     ) -> Plan {
         let traces: Vec<usize> = self.trace_channels().collect();
@@ -1908,10 +1917,7 @@ impl<'a> Graph<'a> {
                 }
             })
             .collect();
-        let band = match notes {
-            true => notes_height(label_row),
-            false => 0.0,
-        };
+        let band = notes_height(notes, label_row);
         let heads = self.headed(&order, &traces);
         let (over, strip) = (self.over(), self.strip());
         let around = over + strip + band + self.band() * heads.len() as f32 + AXIS_HEIGHT + key;
@@ -2751,8 +2757,11 @@ impl<'a> Graph<'a> {
     /// Each row's height handle: its row's place in the order, the id of its grip, and the band
     /// on the row's lower edge in the names column that grip takes the pointer over: none, less
     /// than no height, where the edge is out of sight. In a graph of a fixed height a last trace
-    /// has no handle, and a decode's row none in any.
+    /// has no handle, and a decode's row none in any, nor has any where it is read (`for_reading`).
     fn handle_bands(&self, id: egui::Id, layout: &Layout) -> Vec<(usize, egui::Id, Rect)> {
+        if self.bare {
+            return Vec::new();
+        }
         let last = (layout.order.iter()).rposition(|r| !matches!(r, Row::Held(_)));
         (layout.order.iter().enumerate())
             .filter_map(|(i, &r)| {
@@ -3078,13 +3087,13 @@ impl<'a> Graph<'a> {
         let following = matches!(self.state.window, Window::Follow { .. });
         let mut markers = MarkerQuery::default();
         markers.limit = match notes {
-            Some((_, width)) => NOTE_LANES * (width as usize + 3),
+            Some((_, width)) => self.most_lines() * (width as usize + 3),
             None => MARKER_LIMIT,
         };
         markers.list = self.extras.marker_list;
         markers.successor_of = self.extras.successor_of;
         markers.notes =
-            notes.map(|(names, width)| NoteLane::new(names.to_vec(), width, NOTE_LANES));
+            notes.map(|(names, width)| NoteLane::new(names.to_vec(), width, self.most_lines()));
         // Every paint over the answer's span, however many markers the window holds, where the
         // recording declares a role to draw it in.
         markers.paints = !facts.roles.is_empty();
@@ -3208,7 +3217,7 @@ impl Widget for Graph<'_> {
             persistence::forget(ui, id);
             memory.folding = false;
         }
-        let notes = self.notes_laid_out(&facts, &mut memory);
+        let notes = self.notes_laid_out(&facts, held.as_ref(), &mut memory);
         let time = ui.input(|i| i.time);
         let (layout, heights) = self.placed(ui, &facts, held.as_ref(), notes, (&mut memory, time));
         // The bars where the last frame drew them, where a press lands.
@@ -3377,7 +3386,7 @@ impl Widget for Graph<'_> {
             pointer.and_then(|p| probe::read(p, &drawn, self.flags, memory.measured.as_ref()));
         self.rest(ui, &mut memory, probed.as_mut(), held.as_ref(), time);
         drop(probing);
-        let notes_of = layout.notes.map(|_| (&names[..], lane_width));
+        let notes_of = (self.asks_notes(&layout, &facts)).then_some((&names[..], lane_width));
         self.ask_for(ui, &frame, notes_of, &view.window, asking);
         // The reading laid out before the frame, which washes the row it reads where it is short.
         let laid = (probed.as_ref()).map(|r| probe::LaidOut::of(ui, r, self.flags, self.palette));

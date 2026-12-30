@@ -23,6 +23,7 @@ use std::ops::Range;
 use super::DecodeState;
 use super::menu::{RowMenu, asked_at, opens};
 use super::opened::Opened;
+use super::reading::{self, Reading};
 
 /// How tall the row that stands for a decoder is, and another of its rows; where a row has items
 /// over one another, how far apart its lanes are, and the room about them.
@@ -113,7 +114,7 @@ impl Of<'_> {
         present::rows::wires(self.recipe, host.name(id), host.definition(id), place)
     }
 
-    fn name(&self, channel: usize) -> &str {
+    pub(super) fn name(&self, channel: usize) -> &str {
         crate::layout::shown_name(self.names, self.facts, channel)
     }
 
@@ -160,12 +161,12 @@ impl Shows<'_> {
 }
 
 /// The rows of a decode among a graph's, none of a decoder in `hidden`, and every one of those in `open`,
-/// or of all of them with None.
+/// or of all of them with None; in an article laid out as `reading` has them.
 pub(super) fn listed(
     of: &Of<'_>,
     shows: &Shows<'_>,
-    hidden: &[String],
-    open: Option<&[String]>,
+    reading: &Reading,
+    (hidden, open): (&[String], Option<&[String]>),
 ) -> Listed {
     let r = of.r;
     // One taken out goes at once, while the rest wait to be bound without it.
@@ -184,12 +185,15 @@ pub(super) fn listed(
     for w in analyses.iter_mut().flat_map(|a| &mut a.wires) {
         *w = channels.iter().position(|c| c == w).unwrap_or_default();
     }
+    let cited = (reading.cited.as_ref())
+        .and_then(|c| Some(((0..stack.len()).find(|&a| id(a) == c.id)?, c)));
     let open = Open {
         analyses: open.map_or_else(|| (0..stack.len()).collect(), within),
         hidden: (0..channels.len())
             .filter(|&c| !shows.has(channels[c]))
             .collect(),
-        ..Open::default()
+        wires: reading.on,
+        cited: cited.filter(|(_, c)| !c.all).map(|(a, c)| (a, c.row)),
     };
     let mut out = Listed::default();
     for (block, top) in tops(channels.len(), &analyses).iter().enumerate() {
@@ -205,7 +209,8 @@ pub(super) fn listed(
         // One that is alone on its wires has them under it.
         let tree = matches!(top, Top::Group(all) if all.len() > 1 || analyses[all[0]].shares);
         let rows = (top.rows(&analyses, &open).into_iter())
-            .filter_map(|row| placed(&analyses, &stack, &channels, tree, row));
+            .chain(reading::fewer(top, cited))
+            .map(|row| placed(&analyses, &stack, &channels, tree, row));
         for (is, inset) in rows {
             let row = match is {
                 Row::Channel(c) | Row::Wire(c) => ListedRow::Channel(c),
@@ -230,8 +235,8 @@ fn placed(
     channels: &[usize],
     tree: bool,
     row: Row,
-) -> Option<(Row, f32)> {
-    Some(match row {
+) -> (Row, f32) {
+    match row {
         Row::Channel(c) => (Row::Channel(channels[c]), 0.0),
         Row::Wire(c) => (Row::Wire(channels[c]), if tree { 0.0 } else { UNDER }),
         Row::Decoder {
@@ -256,9 +261,12 @@ fn placed(
             let analysis = stack[analysis];
             (Row::Bits { analysis, bits }, 0.0)
         }
-        // Only where an item is cited, which `open` never says.
-        Row::More { .. } => return None,
-    })
+        Row::More { analyses, wires } => {
+            let analyses = analyses.into_iter().map(|a| stack[a]).collect();
+            let wires = wires.into_iter().map(|w| channels[w]).collect();
+            (Row::More { analyses, wires }, 0.0)
+        }
+    }
 }
 
 /// The channels of `shows` as a graph alone orders them.
@@ -287,7 +295,8 @@ fn held(r: &Running, row: &Row) -> ListedRow {
             (analysis, (1, row), tall(lanes, OTHER))
         }
         Row::Bits { analysis, bits } => (analysis, (2, bits), OTHER),
-        Row::Channel(_) | Row::Wire(_) | Row::More { .. } => (0, (3, 0), 0.0),
+        Row::More { .. } => (0, (4, 0), OTHER),
+        Row::Channel(_) | Row::Wire(_) => (0, (3, 0), 0.0),
     };
     let key = Id::unique(("decoded row", r.host.name(r.lanes[analysis].id), part));
     ListedRow::Held { height, key }
@@ -464,13 +473,15 @@ pub(super) fn names(
     let rows = laid.listed.rows.iter().zip(&laid.held.rows);
     for ((row, at), listed) in rows.zip(&laid.listed.listing.rows) {
         let (cell, clip) = (at.rect.with_max_x(laid.held.plot), laid.clip(at));
+        let Some(k) = analysis(row) else {
+            clipped(ui, clip, |ui| reading::more(ui, p, of, (row, cell), state));
+            continue;
+        };
         if !cell.intersects(clip) {
             continue;
         }
         let painter = ui.painter().with_clip_rect(clip);
-        let Some(k) = analysis(row) else { continue };
-        let lane = &r.lanes[k];
-        let id = r.host.name(lane.id);
+        let (lane, id) = (&r.lanes[k], r.host.name(r.lanes[k].id));
         if let Some(at) = beside_it.filter(|&at| cell.intersect(clip).contains(at)) {
             let id = id.to_owned();
             state.row_menu = Some(RowMenu { at, id });
@@ -478,7 +489,7 @@ pub(super) fn names(
         let decoder = matches!(row, Row::Decoder { .. });
         let quiet = match *row {
             Row::Decoder { row, .. } => {
-                let is_open = !naming.folds || state.opened.has(id);
+                let is_open = !naming.folds || state.opens(id);
                 beside(of, k, is_open.then_some(row), laid.wired(listed.block))
             }
             _ => String::new(),
@@ -513,7 +524,7 @@ pub(super) fn names(
         let (at, was_cut) = drawn.paint(&painter, p);
         if decoder {
             clipped(ui, clip, |ui| {
-                if naming.folds && opens(r, k) {
+                if naming.folds && opens(r, k) && !state.reading.cites(id) {
                     let who = (id, name);
                     fold(ui, p, cell, listed.inset, who, naming, &mut state.opened);
                 }

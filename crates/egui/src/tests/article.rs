@@ -1,6 +1,8 @@
 //! What an article's links and figures read (`article::Reads`): notes and decoded items by their
 //! citations, each over a stretch of its own while the view's window is elsewhere.
 
+mod view;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -100,7 +102,7 @@ impl Text {
 
 fn hand(file: &[u8], notes: &str) -> String {
     let id = open(file.to_vec()).content_id().unwrap();
-    format!("format = \"tickwave-annotations/1.1\"\nrecording_id = \"{id}\"\n{notes}")
+    format!("format = \"tickwave-annotations/1.4\"\nrecording_id = \"{id}\"\n{notes}")
 }
 
 /// `NOTES` with the analysis that its alias cites an item of.

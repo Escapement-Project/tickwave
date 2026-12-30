@@ -14,6 +14,7 @@ mod expected;
 mod lays;
 mod menu;
 mod opened;
+pub(crate) mod reading;
 mod rows;
 mod seek;
 mod sheet;
@@ -1201,6 +1202,8 @@ pub struct DecodeState {
     expected: Vec<Expected>,
     /// The rows as last listed, which hold their places while the decoders are bound again.
     listed: Option<Listed>,
+    /// How an article has them.
+    pub(crate) reading: reading::Reading,
 }
 
 /// Zooming in on the items a crowded track counts in a column, for a click there: the window in
@@ -1541,6 +1544,7 @@ pub(crate) fn tracked(
     let (painting, at) = listing(decode, of, &shows, all, painted, state);
     let listed = state.listed.clone();
     let graph = graph.erring(&state.errors.all, state.errors.searched);
+    let graph = state.reading.places(graph);
     let response = add(ui, graph, &painting, listed.as_ref(), at);
     let Some(shown) = Graph::shown(&response).filter(|_| !persisting) else {
         return response;
@@ -1678,13 +1682,13 @@ fn listing(
             if !g.rebinding {
                 let ids = r.lanes.iter().map(|lane| r.host.name(lane.id));
                 state.opened.bound(ids, &state.hidden, || {
-                    let shut = rows::listed(&of, shows, &state.hidden, Some(&[]));
+                    let shut = rows::listed(&of, shows, &state.reading, (&state.hidden, Some(&[])));
                     let first = present::rows::opens_first(&shut.rows)?;
                     Some(r.host.name(r.lanes[first].id).to_owned())
                 });
             }
             let open = (!all).then(|| state.opened.now());
-            let mut now = rows::listed(&of, shows, &state.hidden, open);
+            let mut now = rows::listed(&of, shows, &state.reading, (&state.hidden, open));
             (now.run, now.all) = (g.run, all);
             if !g.rebinding {
                 state.errors.take_in(r, g.run);

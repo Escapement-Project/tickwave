@@ -11,10 +11,6 @@
 //! core's own.
 
 #[cfg(feature = "article")]
-#[expect(
-    dead_code,
-    reason = "the article's links and figures, which come next, draw it"
-)]
 mod article;
 mod cells;
 #[cfg(feature = "decode")]
@@ -71,6 +67,8 @@ mod viewer;
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "article")]
+pub use article::Article;
 pub use cells::RowSays;
 #[cfg(feature = "decode")]
 pub use channel_sheet::{ChannelRow, ChannelSheet, RowEntry, RowWay};

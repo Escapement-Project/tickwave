@@ -211,6 +211,7 @@ fn a_card_has_what_came_between_two_passes_of_a_frame() {
         r,
         recipe: &g.recipe,
         window: &window,
+        moment: true,
     };
     let mut chosen = crate::Chosen::default();
     chosen.selected = Some((0, t.id));

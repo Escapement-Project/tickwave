@@ -34,6 +34,8 @@ pub(crate) struct Of<'a> {
     pub r: &'a Running,
     pub recipe: &'a Recipe,
     pub window: &'a Range<i64>,
+    /// Whether what else happened then is read too.
+    pub moment: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -217,7 +219,9 @@ impl About {
             parent: up.map(|up| (up.id, heading(an.schema, an.labels, an.items, up))),
             nth: None,
             faults: Fault::all(r, a, an.items, item),
-            moment: Moment::next(of, (analyses, a, item), was),
+            moment: (of.moment)
+                .then(|| Moment::next(of, (analyses, a, item), was))
+                .flatten(),
             stamp: next_stamp(),
             read,
         }

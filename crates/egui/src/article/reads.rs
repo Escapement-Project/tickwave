@@ -67,7 +67,7 @@ enum Stands {
 /// What a citation names, as far as it's known.
 pub(crate) enum Says<'a> {
     /// And what it waits for, where that takes longer than a read.
-    Waits(&'a str),
+    Waits(#[expect(dead_code, reason = "a figure says it")] &'a str),
     No(&'a str),
     Is(Figure<'a>),
 }
@@ -79,6 +79,7 @@ pub(crate) struct Figure<'a> {
     /// None until they are read; of another width while those of a new one are.
     pub channels: Option<&'a FigureChannels>,
     /// None of a note, and until it is decoded; else why it isn't.
+    #[cfg_attr(not(test), expect(dead_code, reason = "a figure draws it"))]
     pub row: Option<Result<&'a Row, &'a str>>,
 }
 

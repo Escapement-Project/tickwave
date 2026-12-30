@@ -17,7 +17,7 @@ use crate::layout::View;
 use crate::palette::{PROVISIONAL_DASH, Palette};
 
 /// Room kept between two labels in a sub-lane.
-const GAP: f64 = 8.0;
+pub(crate) const GAP: f64 = 8.0;
 /// How far past a note's extent the pointer still reads it, in points.
 const REACH: f32 = 3.0;
 /// The notes' lane holds this many sub-lanes, each a label's row and its bracket under it.
@@ -81,10 +81,13 @@ pub struct ClickedNote {
     pub span: Range<i64>,
 }
 
-/// The height of the lane of notes: its sub-lanes, each a label's row and four points for its
-/// bracket, and two points over and under them.
-pub(crate) fn notes_height(label_row: f32) -> f32 {
-    NOTE_LANES as f32 * (label_row + 4.0) + 4.0
+/// The height of a lane of notes with `lines` sub-lanes, each a label's row and four points for its
+/// bracket, and two points over and under them; 0 with none.
+pub(crate) fn notes_height(lines: usize, label_row: f32) -> f32 {
+    match lines {
+        0 => 0.0,
+        n => n as f32 * (label_row + 4.0) + 4.0,
+    }
 }
 
 /// An annotation the lane takes: a marker of the recording's, or an alias a decode resolves.
@@ -260,7 +263,8 @@ impl<'a> Lane<'a> {
         let (ins, written) = ins.split_at(others);
         let own = usize::from(self.written.is_some());
         let lay = |ins, lanes| notes::layout(ins, &x_at, lane.clone(), lanes, measure, GAP);
-        let mut out = lay(ins, NOTE_LANES - own);
+        let lanes = ((self.rect.height() - 4.0) / row).round() as usize;
+        let mut out = lay(ins, lanes - own);
         if self.written.is_some() {
             out.iter_mut().for_each(|o| o.lane += own);
             out.extend(lay(written, own).into_iter().map(|mut o| {

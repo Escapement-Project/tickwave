@@ -5319,7 +5319,7 @@ const UART_END: i64 = 2_700_000;
 
 /// A UART's two lines at 115,200 baud, 8 data bits, no parity and 1 stop bit, on 1 ns ticks: TX's
 /// text, `tx`, from 100 µs on, and RX's from 1.5 ms; the recording ends at `end`.
-fn uart_lines(tx: &str, end: i64) -> Vec<u8> {
+pub(super) fn uart_lines(tx: &str, end: i64) -> Vec<u8> {
     uart_sent([(100_000, tx), (1_500_000, RX.0)], end)
 }
 

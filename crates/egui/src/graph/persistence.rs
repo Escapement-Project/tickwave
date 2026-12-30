@@ -133,7 +133,7 @@ impl<'a> Graph<'a> {
     /// comes or goes.
     fn rows_height(&self, ui: &Ui, facts: &Facts, memory: &Memory) -> f32 {
         let notes = match memory.notes {
-            Some((v, shown)) if v == self.viewer.id() => shown,
+            Some((v, lines)) if v == self.viewer.id() => lines,
             _ => self.notes_now(facts),
         };
         let lines = self.palette.line_heights(ui.ctx());

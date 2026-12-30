@@ -304,11 +304,12 @@ impl<'a> Graph<'a> {
         ui: &mut Ui,
         facts: &Facts,
         held: Option<&Held>,
-        notes: bool,
+        notes: usize,
         (memory, time): (&mut Memory, f64),
     ) -> (Layout, Heights) {
         self.see_painted(facts, held, memory);
         let (mut layout, heights) = self.layout(ui, facts, notes, &memory.column.painted);
+        self.on_axis_line(&mut layout);
         self.slide(ui, &mut layout, memory, time);
         (layout, heights)
     }
@@ -476,7 +477,8 @@ impl<'a> Graph<'a> {
     ) -> Gripped {
         let mut did = Gripped::default();
         // While the rows are shaped each has a grip of its own, which moves its row too.
-        let Some(placed) = layout.column.as_ref().filter(|_| self.shape.is_none()) else {
+        let gripped = self.shape.is_none() && !self.bare;
+        let Some(placed) = layout.column.as_ref().filter(|_| gripped) else {
             return did;
         };
         let blocks = &placed.blocks;
@@ -698,7 +700,7 @@ impl<'a> Graph<'a> {
                 if let Some(notes) = &f.notes {
                     notes.lane(ui, self.palette);
                 }
-                if let Some(moment) = &moment {
+                if let Some(moment) = moment.as_ref().filter(|_| !self.bare) {
                     let from = cells::corner(ui.painter(), self.palette, placed.corner, moment);
                     named.when = Some(from);
                 }
