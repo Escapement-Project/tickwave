@@ -505,6 +505,7 @@ test("in a shadow root, a reference finds its view, and a chart its table and it
   await expect(page.locator("#v")).toHaveAttribute("open", "");
   const legend = page.locator("#c .tw-legend");
   await expect(legend).toHaveCSS("list-style-type", "none");
+  await expect(legend.locator("li").first()).toBeVisible();
   await expect(page.locator("#c .tw-readout")).not.toContainText("1 MHz");
   await page.locator("#cell").hover();
   await expect(page.locator("#c .tw-readout")).toContainText("1 MHz");

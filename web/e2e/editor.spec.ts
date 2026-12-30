@@ -195,9 +195,10 @@ for (const width of [1440, 700])
         return at.cursors;
       }, to);
     const field = view.locator('[part~="list-find"]');
-    const notes = Number(await noted(view).textContent());
     await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("attach"));
     await expect(details(view)).toBeVisible();
+    await expect(noted(view)).toHaveText(/^[1-9]/);
+    const notes = Number(await noted(view).textContent());
     await noteButton(view).click();
     await label(view).fill("On its way");
     await hold();

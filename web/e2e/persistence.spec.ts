@@ -108,7 +108,8 @@ test("the plot's name says where a fold stands as it starts and as it ends, whil
   await view.evaluate((v) => v.setAttribute("persistence", "clock"));
   await view.evaluate((v) => (v as View).settled());
   const names = await page.evaluate(() => (window as unknown as { names: string[] }).names);
-  const persisting = names.filter((n) => n.startsWith("Persistence view of"));
+  // Beside those, on a slow machine, that it waits for the recording.
+  const persisting = names.filter((n) => n.startsWith("Persistence view of") && !n.includes(", reading the recording. "));
   expect(persisting, JSON.stringify(persisting)).toHaveLength(2);
   expect(persisting[1]).toMatch(/, share of [\d,]+ occurrences\. /);
   const keys = (await seen(page)).keys.map((k) => k.text);

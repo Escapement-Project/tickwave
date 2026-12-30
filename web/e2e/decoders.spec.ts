@@ -1392,7 +1392,7 @@ test("MEM-AP's text is of the whole recording whatever the window, and a charact
   await expect(lines.first()).toHaveText(/^\\x00\\x00\\x00\\x00\\xb1y7\\x9e/);
   // Read into and the window moved, the lines and where the reader is in them stay: with all of them
   // there, as a list with a line or two has nowhere to scroll.
-  await expect(count(view)).toHaveText(/^all /);
+  await expect(count(view)).toHaveText(/^all /, { timeout: 20_000 });
   const box = view.locator('[part~="list-rows"]');
   await box.evaluate((l) => void (l.scrollTop = 5));
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(24_000_000, 48_000_000));

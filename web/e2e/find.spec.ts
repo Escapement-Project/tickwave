@@ -305,15 +305,22 @@ test("a changed setting of the decoder finds the text again, and set back, finds
   await box(view).fill("ok");
   await expect(count(view)).toHaveText(/^all [\d,]+$/);
   const said = (await count(view).textContent())!;
+  // From the first: where the list stands is by the rows there were meanwhile.
+  const first = async () => {
+    await view.locator('[part~="list-rows"]').evaluate((l) => void (l.scrollTop = 0));
+    return words(view);
+  };
+  await first();
+  await expect(view.locator("#list-row-0")).toBeVisible();
   const [before, recipe] = [await words(view), await view.evaluate((v) => (v as unknown as { recipe: string }).recipe)];
   const set = (r: string) => view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), r);
   await set(recipe.replace("[decode.settings]", "[decode.settings]\nturnaround = 2"));
   await expect.poll(async () => { const s = (await count(view).textContent())!; return s !== said && /^all [\d,]+$/.test(s); }, { timeout: 20_000 }).toBe(true);
-  expect(await words(view)).not.toEqual(before);
+  await expect.poll(first).not.toEqual(before);
   await expect(box(view)).toHaveValue("ok");
   await set(recipe);
   await expect(count(view)).toHaveText(said, { timeout: 20_000 });
-  await expect.poll(() => words(view)).toEqual(before);
+  await expect.poll(first).toEqual(before);
 });
 
 test("a decoder added while the find stands open is looked in, too", async ({ page }) => {
