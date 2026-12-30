@@ -254,16 +254,9 @@ pub(crate) fn filtered(
     // A button's list of a few is read at a glance.
     let searched = by.is_none() || p.multi || p.choices.len() > FEW;
     let field = match searched {
-        true => ui.add(
-            TextEdit::singleline(&mut t.text)
-                .desired_width(f32::INFINITY)
-                .hint_text(p.such_as.unwrap_or(p.name)),
-        ),
+        true => search(ui, p, &mut t.text),
         false => keyed(ui, p.id),
     };
-    if p.such_as.is_some() {
-        (ui.ctx()).accesskit_node_builder(field.id, |node| node.set_label(p.name));
-    }
     let field = match by {
         Some(by) => field.labelled_by(by),
         None => field,
@@ -328,6 +321,19 @@ pub(crate) fn filtered(
     ui.allocate_space(vec2(ui.available_width(), took.tall));
     ui.data_mut(|d| d.insert_temp(p.id, t));
     took
+}
+
+/// The field that what is searched for is typed into.
+fn search(ui: &mut Ui, p: &Pick<'_>, text: &mut String) -> Response {
+    let field = ui.add(
+        TextEdit::singleline(text)
+            .desired_width(f32::INFINITY)
+            .hint_text(p.such_as.unwrap_or(p.name)),
+    );
+    if p.such_as.is_some() {
+        (ui.ctx()).accesskit_node_builder(field.id, |node| node.set_label(p.name));
+    }
+    field
 }
 
 /// What has the focus, and with it the arrows and Enter, in a list of a few that has no field.
