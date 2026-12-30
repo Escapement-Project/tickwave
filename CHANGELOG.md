@@ -1030,7 +1030,8 @@ pages, a span of it often takes one round trip fewer. `cacheBytes` now bounds th
 recordings keep as well as what they decoded. `tickwave.wasm` is larger and `tickwave-worker.js`
 smaller.
 
-Inkscape draws the SVG of `tickwave render` in its colours. It drew all of it black.
+Inkscape draws the SVG of `tickwave render` in its colours. It drew all of it black. An SVG of a persistence
+view has all its lines in every program. Some left out most of them where it wasn't enlarged.
 
 `tickwave render` draws figures for paper. `--width 85mm` gives the width in millimetres, and `--dpi`
 how finely it's drawn, 300 unless you give it. Names then print at 9.75 pt, axis labels at 8.25 pt,

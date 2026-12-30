@@ -402,13 +402,11 @@ fn items(out: &mut String, items: &[Item], ids: &mut usize) -> Result<(), Error>
                     out,
                     r#"<mask id="m{id}" maskUnits="userSpaceOnUse" {place}><image {place} "#
                 );
-                let _ = write!(
-                    out,
-                    r#"preserveAspectRatio="none" image-rendering="optimizeSpeed" "#
-                );
+                // Shown at one pixel a CSS px it's half as large as it is. With `image-rendering` set to
+                // take the nearest pixels, some programs then leave out lines that are one wide.
                 let _ = writeln!(
                     out,
-                    r#"href="data:image/png;base64,{}"/></mask>"#,
+                    r#"preserveAspectRatio="none" href="data:image/png;base64,{}"/></mask>"#,
                     base64::engine::general_purpose::STANDARD.encode(png)
                 );
                 let class = class(*paint, Use::Fill);
