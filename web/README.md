@@ -1908,7 +1908,7 @@ and under More. A preset's form has a section for each decoder. A form for one d
 which goes in its table as `label`. A form starts each port on the channel of its name. A decoder's
 clock (SWCLK, TCK, TCKC, SCL, SCK or clock) that no channel is named for starts on the channel with
 clearly the most edges, at least twice any other's. Put it on adds it, and so does Enter in a field,
-but it waits for every port that needs a channel. Another one goes back to the list. Over a run of
+but it waits for every port that needs a channel. The arrow in the form's head goes back to the list. Over a run of
 lines that comes in several counts, such as SPI's data lines, a dropdown chooses how many. The ports
 past that aren't shown and give up their channels, and a line under the rest says which of them still
 needs one. One added that's there already, the same decoder on the same inputs, is refused, saying
