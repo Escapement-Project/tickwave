@@ -29,6 +29,7 @@ import { takeSetup, type Setup } from "./setup.ts";
 import { converter } from "./converter.ts";
 import type { Bundle } from "./decoded.ts";
 import { operands, renamed } from "./derive.ts";
+import { leaving } from "./alone.ts";
 import { attachEditor, declaring, edited, opensWithout, type Editor, type Sidecar } from "./editor.ts";
 import { carriedLaid } from "./laid.ts";
 import { answerAt, told } from "./viewing.ts";
@@ -343,7 +344,9 @@ function openPage(): void {
     });
     view.addEventListener("tickwave-persistence", relink);
     const recording = link ? fileNameOf(new URL(src, location.href)) || "recording.tickwave" : name;
-    editor = attachEditor(view, info, { src, recording, annotations, file: hand, save: link ? saveTo : null, whole: !link, ...extra }, {
+    // Beside the recording, or opened with it, the files a sidecar includes are the reader's already.
+    const inside = info.bundled && !annotations && !hand ? insideWith : undefined;
+    editor = attachEditor(view, info, { src, recording, annotations, file: hand, save: link ? saveTo : null, whole: !link, inside, ...extra }, {
       changed: showUnsaved,
       done: (says, whole) => corner.state(says, whole),
       refused: say,
@@ -1738,6 +1741,14 @@ function openPage(): void {
     else return null;
     for (const f of beside) if (!/\.toml$/i.test(f.name)) files[f.name] = await f.text();
     return files;
+  }
+
+  /** The files that `hand`, the text of the sidecar in the recording shown, includes, without the
+   * notes that stay out. */
+  async function insideWith(hand: string): Promise<File[]> {
+    const gone = new Set(without());
+    const files = await corner.included(editor!.name, hand);
+    return Promise.all(files.map(async (f) => new File([leaving(await f.text(), gone)], f.name)));
   }
 
   /** The generators' notes that stay out of what Save and Send write. */

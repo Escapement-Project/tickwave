@@ -81,7 +81,8 @@ export interface CornerView {
   notes(): string;
   /** How many of them agents wrote, and whether there can be more, not read yet. */
   agents(): { readonly count: number; readonly more: boolean };
-  /** What `hand`, the text of the sidecar's file `name`, includes of the files beside it. */
+  /** What `hand`, the text of the sidecar's file `name`, includes of the files beside it, or in the
+   * recording. */
   included(name: string, hand: string): Promise<File[]>;
   /** The channels shown, in their rows' order, and the window; and how the recording's sidecar has it
    * open. Null until that is read. */
