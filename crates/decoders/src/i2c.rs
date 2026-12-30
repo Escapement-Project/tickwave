@@ -241,11 +241,21 @@ pub(crate) const SHOWN_AT_MOST: usize = 8;
 
 /// The `first` of `of` bytes as a label writes them: "0x20 0x03", and that there are more.
 pub(crate) fn shown(first: impl IntoIterator<Item = u8>, of: u64) -> String {
-    let first: Vec<String> = (first.into_iter().take(SHOWN_AT_MOST))
-        .map(|b| format!("0x{b:02X}"))
-        .collect();
-    let more = if of > first.len() as u64 { " …" } else { "" };
-    format!("{}{more}", first.join(" "))
+    // Every transfer has this made: a byte written by `format!` costs as much as decoding one.
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(5 * SHOWN_AT_MOST + 4);
+    let mut n = 0;
+    for b in first.into_iter().take(SHOWN_AT_MOST) {
+        out.push_str(if n > 0 { " 0x" } else { "0x" });
+        for digit in [b >> 4, b & 0xF] {
+            out.push(DIGITS[usize::from(digit)].into());
+        }
+        n += 1;
+    }
+    if of > n {
+        out.push_str(" …");
+    }
+    out
 }
 
 /// What table 4 reserves `address` for, as `RESERVED` names it. It lists the device ID's read alone,
@@ -660,15 +670,14 @@ impl I2c {
             Next::Data { moved, .. } => moved,
             _ => 0,
         };
-        let bytes = match moved {
-            0 => "bytes".to_owned(),
-            _ => {
-                let bytes = if moved == 1 { "byte" } else { "bytes" };
-                let held = usize::try_from(moved).unwrap_or(usize::MAX);
-                format!("{bytes}: {}", shown(t.first.into_iter().take(held), moved))
-            }
-        };
-        item.set(MOVED, &*format!("{} {bytes}", grouped(moved)));
+        let mut says = grouped(moved);
+        says.push_str(if moved == 1 { " byte" } else { " bytes" });
+        if moved > 0 {
+            let held = usize::try_from(moved).unwrap_or(usize::MAX);
+            says.push_str(": ");
+            says.push_str(&shown(t.first.into_iter().take(held), moved));
+        }
+        item.set(MOVED, &*says);
         if let Some(by) = by {
             let over = Span {
                 start: f.low.unwrap_or(f.at),
