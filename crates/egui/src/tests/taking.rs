@@ -89,7 +89,7 @@ fn a_row_says_what_the_host_has_for_it_until_the_pointer_reads_it() {
     let (mut h, _gate) = taking();
     let says = |channel, words: &str| RowSays {
         channel,
-        words: words.into(),
+        words: vec![words.into()],
         more: String::new(),
         made: false,
     };
@@ -106,6 +106,44 @@ fn a_row_says_what_the_host_has_for_it_until_the_pointer_reads_it() {
     h.hover_at(drawn(&h).layout.lanes[4].center());
     h.run_steps(2);
     assert_eq!(words_in(&h, room(&h, DIO3)), ["low"]);
+}
+
+/// Where a digital row's words have no room right of the host's fields, it says the first of the
+/// shorter that has, whole, or nothing; and all of it where the pointer rests on that.
+#[test]
+fn a_row_says_what_has_room_whole() {
+    let (mut h, _gate) = taking();
+    h.state_mut().taking.as_mut().unwrap().says = vec![RowSays {
+        channel: DIO3,
+        words: ["15,286 edges", "15,286"].map(String::from).into(),
+        more: String::new(),
+        made: false,
+    }];
+    h.run_steps(2);
+    let room = |h: &Harness<'_, Host>| {
+        let rows = rooms(h).rows;
+        rows.iter().find(|r| r.0 == DIO3).unwrap().1
+    };
+    let at = |h: &Harness<'_, Host>| {
+        let said = texts(h).into_iter().find(|(t, _)| t.starts_with("15,286"));
+        said.map(|(t, r)| (t, r.left(), r.right()))
+    };
+    let (whole, from, end) = at(&h).unwrap();
+    assert_eq!(whole, "15,286 edges");
+    let mut leave = |points: f32| {
+        let fields = end - room(&h).left() - points;
+        h.state_mut().taking.as_mut().unwrap().fields = fields;
+        h.run_steps(2);
+        at(&h)
+    };
+    let (short, left, right) = leave(end - from).unwrap();
+    assert_eq!((&*short, right), ("15,286", end));
+    assert_eq!(leave(end - left), None);
+    leave(end - left + 6.0).unwrap();
+    h.hover_at(egui::pos2(end - 4.0, room(&h).center().y));
+    h.run_steps(90);
+    let told = texts(&h).into_iter().filter(|(t, _)| t == "15,286 edges");
+    assert_eq!(told.count(), 1);
 }
 
 /// However short the reader makes its row, an analog channel's reading stands under the host's

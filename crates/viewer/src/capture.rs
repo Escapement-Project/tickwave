@@ -1589,7 +1589,7 @@ impl Capture {
             graph = graph.overlays(Some(&[]));
             graph = graph.gutter(taking::NAMES + wider);
             if let Some((taken, says)) = &table {
-                graph = graph.taking(shaping.taking(ui.ctx(), taken, says));
+                graph = graph.taking(shaping.taking(ui, palette, (taken, says)));
             }
             graph = graph.shaping(&mut shaping.shape).names(&names);
         } else {

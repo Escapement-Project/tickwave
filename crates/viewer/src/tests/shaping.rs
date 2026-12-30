@@ -359,7 +359,7 @@ fn the_list_follows_the_view() {
     let said = capture.stage.shaping().unwrap().says();
     let said = said.iter().find(|s| s.channel == digital).unwrap();
     assert_eq!(
-        said.words,
+        said.words[0],
         escapement_tickwave_present::taking::moved_said(moved, tb)
     );
 
@@ -599,6 +599,56 @@ fn a_picture_says_what_a_persistence_view_is_of() {
     let svg = taken.figure.unwrap().svg().unwrap();
     assert!(svg.contains(&format!(">{is}<")) && svg.contains(">CLK<"));
     assert!(svg.contains("share of ") && !svg.contains(">digital_3_0<"));
+}
+
+/// What a row says of its channel lies clear of its fields, set in under a decoder as at a row of its
+/// own: the count of its edges without the word, or how far it is moved without its sign.
+#[test]
+fn what_a_row_says_is_never_cut_by_its_fields() {
+    let (ctx, mut app) = shaped_from("identify-swd");
+    until(&mut app, &ctx, "the counts of its edges", |app| {
+        let shaping = app.tab.capture.as_ref().unwrap().stage.shaping().unwrap();
+        (shaping.says().iter()).any(|s| s.words[0] == "15,286 edges")
+    });
+    let says = |app: &mut App, channel: &str| {
+        // Of one frame: the rows move as the decoder over them finds its first items.
+        let out = frame(app, &ctx, vec![], false, None);
+        let named = format!("Name for {channel}");
+        let fields = (labelled(&out).into_iter()).find(|(label, _)| *label == named);
+        let (_, fields) = fields.unwrap();
+        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect())),
+            _ => None,
+        });
+        let said = texts.filter(|(_, r)| {
+            let y = r.center().y;
+            fields.y_range().contains(y)
+                && (fields.right()..fields.right() + 90.0).contains(&r.right())
+        });
+        let said: Vec<_> = said.collect();
+        out.drop_without_applying_deltas();
+        let [(words, at)] = &said[..] else {
+            panic!("{said:?}")
+        };
+        assert!(at.left() > fields.right(), "{words} is over its fields");
+        words.clone()
+    };
+    assert_eq!(says(&mut app, "digital_3_0"), "15,286 edges");
+    let swd = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+               inputs = { SWCLK = \"digital_3_0\", SWDIO = \"digital_3_1\" }\n";
+    let recipe = escapement_tickwave_decode::recipe::Recipe::parse(swd).unwrap();
+    (app.tab.capture.as_mut().unwrap()).decode_with(&ctx, recipe);
+    // The row is set in once the decoder is there.
+    let t = std::time::Instant::now();
+    while says(&mut app, "digital_3_0") != "15,286" {
+        assert!(t.elapsed() < crate::testing::HANGS, "the count alone");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let c = channel(&app, "digital_3_2");
+    let shaping = app.tab.capture.as_mut().unwrap().stage.shaping_mut();
+    shaping.unwrap().shape.set_offset(c, 2857);
+    quiet(&mut app, &ctx);
+    assert_eq!(says(&mut app, "digital_3_2"), "+2.857\u{a0}\u{b5}s");
 }
 
 /// An SVG of a capture not yet saved has the rows that Save writes: the names typed, and no row for a
@@ -989,7 +1039,7 @@ fn an_items_time_leaves_room_for_how_many_are_kept() {
             let at = s.visual_bounding_rect();
             if let egui::Shape::Text(t) = s
                 && at.y_range().contains(kept.center().y)
-                && at.right() < 300.0
+                && at.right() < 310.0
             {
                 line.push((t.galley.text().to_owned(), at));
             }

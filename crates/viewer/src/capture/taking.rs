@@ -9,7 +9,7 @@ use super::decoding::shapes_now;
 use crate::capture_list::{Asked, Shaping};
 
 /// The names' column of a capture that is shaped, where its channels' names are short.
-pub(super) const NAMES: f32 = 232.0;
+pub(super) const NAMES: f32 = 240.0;
 
 impl Capture {
     /// The channels Save writes, and what the rows say, for the graph to draw as the table of them;

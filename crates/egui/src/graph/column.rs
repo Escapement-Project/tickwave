@@ -671,6 +671,7 @@ impl<'a> Graph<'a> {
                 if let Some(placed) = &layout.column {
                     let names = cells::Names {
                         says: self.table().map(|t| t.says),
+                        fields: self.table().map_or(0.0, |t| t.fields),
                         buttons: self.name_buttons,
                         grips: self.grips,
                         shares: self.shares_rows(),

@@ -26,8 +26,10 @@ const DOTTED: [f32; 2] = [0.45, 0.8];
 pub struct Taking<'a> {
     /// The channels taken: the rows of the others are drawn pale, and what is kept is what these keep.
     pub channels: &'a [usize],
-    /// What the rows say.
+    /// What the rows say, and how far the host's fields go right from where their room starts
+    /// (`Rooms::rows`), over which a digital row says nothing.
     pub says: &'a [RowSays],
+    pub fields: f32,
     /// The channel whose ends are dragged in its own row.
     pub cut: Option<usize>,
     /// The group that the reader asked in this frame to have held, or where it is held, let go of

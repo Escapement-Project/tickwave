@@ -9,6 +9,9 @@ use escapement_tickwave_view::time::{parse_time, to_ticks};
 /// The first count of edges that a row shortens.
 const SHORTENED: u64 = 1_000_000;
 
+/// What stands before how far a channel is moved.
+const MOVED: char = '\u{2194}';
+
 /// A digital channel's edges at its row: exact below a million, above it in millions to a tenth and
 /// never more than there are.
 pub fn edges_said(count: u64) -> String {
@@ -33,7 +36,21 @@ pub fn moved_said(ticks: i64, timebase: Ratio) -> String {
     let far = ticks.saturating_abs();
     let step = Ratio::new(far.unsigned_abs().max(1000), 1000).expect("neither is 0");
     let far = format_interval(far, timebase, step);
-    format!("\u{2194} {sign}{far}")
+    format!("{MOVED} {sign}{far}")
+}
+
+/// `words` as `edges_said` or `moved_said` gives them, then the same in ever less room, with whole
+/// figures alone: a count without its word, a move without its sign for one, and that sign alone.
+pub fn in_less_room(words: String) -> Vec<String> {
+    let mut all = Vec::new();
+    if let Some(count) = words.strip_suffix(" edges") {
+        all.push(count.to_owned());
+    }
+    if let Some(far) = words.strip_prefix(MOVED) {
+        all.extend([far.trim_start().to_owned(), MOVED.into()]);
+    }
+    all.insert(0, words);
+    all
 }
 
 /// A move or a kept span's end as its field writes it: a time that reads back as the same tick, or
@@ -93,5 +110,14 @@ mod tests {
         }
         assert_eq!(read, 14, "the table's words");
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn less_room_has_whole_figures() {
+        let of = |words: &str| in_less_room(words.into());
+        assert_eq!(of("15,286 edges"), ["15,286 edges", "15,286"]);
+        assert_eq!(of("still"), ["still"]);
+        let moved = "\u{2194} +2.857 ms";
+        assert_eq!(of(moved), [moved, "+2.857 ms", "\u{2194}"]);
     }
 }
