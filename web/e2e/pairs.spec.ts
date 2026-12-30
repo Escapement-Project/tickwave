@@ -938,14 +938,31 @@ test("of a long recording the first 10,000 pairs are listed, and the 1,000 longe
   await expect.poll(() => says(view)).toBe("the first 10,000 of 192,159");
 });
 
-test("a pair past the 10,000 listed is gone to by its bar, and all those over a limit are listed alone", async ({ page }, info) => {
-  // 10,500 periods of 10 µs, then 1,500 of 20, one of 45 and another of 10.
+/** The list of CLK's 12,002 periods: 10,500 of 10 µs, then 1,500 of 20, one of 45 and another of 10.
+ * `longest` is a point on the bar of the 45. */
+async function many(page: Page, info: TestInfo): Promise<{ view: Locator; longest: readonly [number, number] }> {
   const periods = [...Array<number>(10_500).fill(10), ...Array<number>(1500).fill(20), 45, 10];
   const { view } = await openWith(page, info, { CLK: periods.reduce((at, p) => [...at, at.at(-2)! + p, at.at(-2)! + p + 5], [100, 105]) }, 150_000, { window: [100, 300] });
   await openList(view, "pairs");
   await expect.poll(() => says(view)).toBe("the first 10,000 of 12,002");
-  const last = await list(view).locator(".spread .some").evaluate((p) => { const b = p.getBoundingClientRect(); return [b.right - 1, b.bottom - 1] as const; });
-  await page.mouse.click(...last);
+  const longest = await list(view).locator(".spread .some").evaluate((p) => { const b = p.getBoundingClientRect(); return [b.right - 1, b.bottom - 1] as const; });
+  return { view, longest };
+}
+
+test("a pair looked for past the 10,000 listed isn't gone to once other edges are chosen", async ({ page }, info) => {
+  const { view, longest } = await many(page, info);
+  const letGo = await holdCounts(page, ["pairsOn"]);
+  await page.mouse.click(...longest);
+  await ask(view, 1, { kind: "fall" });
+  await letGo();
+  await expect.poll(() => figures(view)).toEqual(["5 µs", "5 µs", "5 µs"].map(nbsp));
+  await expect(view.locator("[part=notice]")).toBeHidden();
+  await expect(details(view)).toBeHidden();
+});
+
+test("a pair past the 10,000 listed is gone to by its bar, and all those over a limit are listed alone", async ({ page }, info) => {
+  const { view, longest } = await many(page, info);
+  await page.mouse.click(...longest);
   await expect.poll(() => cellsOf(view)).toEqual(["CLK \u2191 135.100 ms", "45 µs to the next", "CLK \u2191 135.145 ms"]);
   // It lies in none of the rows.
   await expect(place(view)).toHaveText("");
