@@ -58,7 +58,8 @@ const MEASURES = ["duration", "rate", "period"] as const;
 export const NOTE_FORM_CSS = `
 .card .who.of-form { gap: 8px; }
 .card .of-form h3 { display: flex; gap: 7px; align-items: center; margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
-.card .of-form .ends { margin: 0; font: 500 12.5px/18px var(--font-figures, monospace); font-variant-numeric: tabular-nums; }
+/* Two lines, as a stretch has: one that a point becomes moves nothing under it. */
+.card .of-form .ends { margin: 0; min-height: 36px; font: 500 12.5px/18px var(--font-figures, monospace); font-variant-numeric: tabular-nums; }
 .card .of-form .ends span { white-space: nowrap; }
 .card .of-form .ends.none { font-family: var(--font-text, inherit); }
 .card .of-form .acts button { padding: 0 9px; }
@@ -102,7 +103,7 @@ export const NOTE_FORM_CSS = `
 .narrow .card.writing { display: block; }
 .narrow .card > .who.of-form { display: flex; flex-flow: row wrap; align-items: center; justify-content: space-between; gap: 2px 8px; padding: 0 14px 8px; overflow: visible; }
 .narrow .card > .who.of-form > * { margin: 0; }
-.narrow .card .of-form .ends { flex: 1 0 100%; order: 1; font-size: 14px; }
+.narrow .card .of-form .ends { flex: 1 0 100%; order: 1; min-height: 0; font-size: 14px; }
 .narrow .card .of-form :is(.wrong, .ask) { flex: 1 0 100%; order: 2; }
 .narrow .card .who.of-form .acts { order: 0; flex-wrap: nowrap; }
 .narrow .card > .what.of-form { display: flex; gap: 12px; padding: 0 14px 14px; overflow: visible; }

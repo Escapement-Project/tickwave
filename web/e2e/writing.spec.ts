@@ -430,8 +430,11 @@ test("a second click makes a stretch of a note placed by the first, and so does 
   const view = await onBurst(page);
   await noteButton(view).click();
   await label(view).fill("The gap");
+  await risen(view);
+  const stood = await press(view, "add").boundingBox();
   const from = await clickAt(page, view, 377_170_000);
   const to = await clickAt(page, view, 377_200_000);
+  expect(await press(view, "add").boundingBox()).toEqual(stood);
   await expect(ends(view)).toHaveText(`${ms(from)} to ${ms(to)}`);
   expect((await marks(view))[1]).toEqual({ start: from, end: to });
   await page.keyboard.press("Escape");
