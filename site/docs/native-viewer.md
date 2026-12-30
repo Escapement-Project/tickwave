@@ -426,11 +426,13 @@ up. If you've added notes to the recording since, they aren't on the capture, so
 
 Press + Row and choose Add a recording to this one… to put another recording or another capture on the same
 time axis. For a Logic 2 export, choose Add a Logic 2 export to this one…. You line them up [as on the
-page](converter.md#adding-another-capture), and Save asks where the merged recording should go. [What
-comes along](converter.md#what-comes-along) says what happens to each one's notes.
+page](converter.md#adding-another-capture), and Save asks where the merged recording should go. Start from
+the recording with your notes on it. They go along, even those you haven't saved, and so do its decoders,
+overlays and persistence views. Of a recording you add, only the notes a program wrote do.
 
-- **A decoder you add before you save** goes into the merged recording. On the page you'd save first.
-- **You can write notes once you've saved,** and not before.
+- **The decoders go on decoding** while you line things up, and you can add one. It goes into the merged
+  recording. On the page you'd save first.
+- **The notes and persistence views you had** are back once you've saved. You can't write a note before.
 - **A recording you opened by its address** can't be added to. Download it first.
 
 ## When something won't open

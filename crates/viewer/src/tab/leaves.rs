@@ -31,7 +31,7 @@ impl Tab {
             return;
         };
         if let Some(capture) = self.capture.as_mut().filter(|c| c.unfinished()) {
-            match capture.ask_to_leave(ctx, &shared.palettes[theme]) {
+            match capture.ask_to_leave(ctx, &shared.palettes[theme], leave.adds()) {
                 Some(true) => self.leave_again(shared, ctx, frame),
                 Some(false) => self.leaving = None,
                 None => {}
@@ -56,7 +56,7 @@ impl Tab {
             }
             Some(Leave::Shut) => self.gone = true,
             Some(Leave::Open(next)) => self.go(shared, ctx, frame, next),
-            Some(Leave::Place { opened, over, .. }) => self.place(shared, *opened, over),
+            Some(Leave::Place { opened, over, .. }) => self.place(shared, ctx, *opened, over),
             None => {}
         }
     }
@@ -74,7 +74,7 @@ impl Tab {
                 opened,
                 over,
                 unsaved,
-            }) => self.place_or_ask(shared, opened, over, unsaved),
+            }) => self.place_or_ask(shared, ctx, (opened, over), unsaved),
             None => {}
         }
     }
@@ -143,10 +143,10 @@ impl Tab {
         }
     }
 
-    /// Opens what the reader asked for, or asks first where that would lose changes. Another
-    /// recording of the set, or annotations in place of these, loses what isn't saved; an Add, the annotations'
-    /// changes; each a note being written; and annotations that don't go with this one lose nothing:
-    /// why is said at once.
+    /// Opens what the reader asked for, or asks first where that would lose changes. Another recording
+    /// of the set, or annotations in place of these, loses what isn't saved; taking one out of a merge,
+    /// what was on it alone; and each, as an Add does, a note being written. Annotations that don't go
+    /// with this one lose nothing: why is said at once.
     pub fn open_next(
         &mut self,
         shared: &mut Shared,
@@ -172,7 +172,10 @@ impl Tab {
             | Next::Example(_)
             | Next::Address { .. } => false,
             _ if shown(Capture::unfinished) => true,
-            Next::Add { .. } => shown(Capture::editing_changed),
+            Next::Add { .. } => false,
+            Next::Remove(k) => {
+                (self.capture.as_ref()).is_some_and(|c| c.asks_without(*k).is_some())
+            }
             Next::ShapeAgain => shown(Capture::unsaved) || shown(Capture::sidecar_since),
             _ => shown(Capture::unsaved) && self.loses(shared),
         };
@@ -195,6 +198,7 @@ impl Tab {
             Next::Member(place) => self.open_member(shared, ctx, place),
             Next::Recent(place) => self.open_recent(shared, place),
             Next::Example(k) => self.open_example(shared, ctx, &EXAMPLES[k]),
+            Next::Remove(k) => self.remove(shared, ctx, k),
             Next::Address { recording, sidecar } => {
                 let sidecar = sidecar.map(PathBuf::from);
                 let given = Given::new(recording.into(), sidecar, OpenAt::default());

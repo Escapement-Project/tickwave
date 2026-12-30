@@ -12,7 +12,7 @@ use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 
-use escapement_tickwave_format::annotations::{self, Analysis, Citation, Included, exact_ticks};
+use escapement_tickwave_format::annotations::{self, Analysis, Included, exact_ticks};
 use escapement_tickwave_format::bundle::{Tail, bundled_tail};
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::{ContentId, Header};
@@ -134,7 +134,7 @@ impl Sidecar {
     fn of(
         input: &Input,
         layout: &Layout,
-        places: &Places<'_>,
+        places: &Places,
         annotations: Annotations,
     ) -> Option<Self> {
         let Parts { text, generated } = Parts::of(input)?;
@@ -152,8 +152,6 @@ impl Sidecar {
         }
         let mut hand = Hand {
             analyses: annotations::analyses(text, &generated, &input.header).0,
-            input,
-            layout,
             places,
             generated: ids,
             timebase: (input.header.timebase, layout.timebase),
@@ -279,9 +277,7 @@ fn put(table: &mut Table, key: &str, mut value: Value) {
 
 /// What a recording's hand-written file is moved by.
 struct Hand<'a> {
-    input: &'a Input,
-    layout: &'a Layout,
-    places: &'a Places<'a>,
+    places: &'a Places,
     analyses: Vec<Analysis>,
     /// The generated annotations that came along, by their full ids.
     generated: BTreeSet<String>,
@@ -372,33 +368,10 @@ impl Hand<'_> {
         true
     }
 
-    /// Whether what a `ref` names came along: a generated annotation, or a decoded item, by the tick
-    /// it's anchored at.
+    /// Whether what a `ref` names came along: a decoded item, by the tick it's anchored at, or a
+    /// generated annotation.
     fn named(&self, named: &str) -> bool {
-        let Some(cited) = (Citation::parse(named).ok())
-            .filter(|c| self.analyses.iter().any(|a| a.id == c.analysis))
-        else {
-            return self.generated.contains(named);
-        };
-        let channels = &self.input.recording.channels;
-        let read = self.wire(cited.analysis);
-        let read = read.and_then(|name| {
-            (self.layout.channels.iter()).find(|c| channels[c.channel].name == name)
-        });
-        read.is_some_and(|c| (c.from..c.to).contains(&cited.anchor))
-    }
-
-    /// A channel that analysis `id` reads, by itself or through the analyses it reads.
-    fn wire(&self, id: &str) -> Option<&str> {
-        let mut at = id;
-        // The tables that read hold no cycle.
-        loop {
-            let a = self.analyses.iter().find(|a| a.id == at)?;
-            match a.inputs.values().next()? {
-                annotations::Input::Channel(name) => return Some(name),
-                annotations::Input::Analysis { analysis } => at = analysis,
-            }
-        }
+        (self.places.cites(&self.analyses, named)).unwrap_or_else(|| self.generated.contains(named))
     }
 }
 

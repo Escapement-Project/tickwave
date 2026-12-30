@@ -248,7 +248,18 @@ fn chunks(
     Ok(())
 }
 
-/// The files bundled in the recording `bytes` hold, of `footer`, by name.
+/// The files of the sidecar in the recording `bytes` hold, of `footer`, by name, with every note that
+/// programs wrote. To bundle others in their place takes out of it what those lack.
+pub fn whole(
+    bytes: &dyn Bytes,
+    footer: &Footer,
+) -> Result<Option<BTreeMap<String, String>>, Error> {
+    let sidecar = footer.read_sidecar(|offset, len| read(bytes, offset, len))?;
+    Ok(sidecar.map(|sidecar| sidecar.files))
+}
+
+/// The files bundled in the recording `bytes` hold, of `footer`, by name: the hand-written one, and of
+/// the others no more than how they begin.
 pub fn files(
     bytes: &dyn Bytes,
     footer: &Footer,

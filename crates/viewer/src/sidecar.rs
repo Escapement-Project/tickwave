@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use escapement_tickwave_egui::view::format::{
-    annotations::{self, Included},
+    annotations::{self, Colour, Included, Role},
     record::MAX_BUNDLE,
 };
 use escapement_tickwave_files::{Staged, Update, check as check_place, held};
 use escapement_tickwave_import::sidecar;
+use serde_json::{Map, Value, json};
 
 use crate::folders::filename;
 
@@ -196,6 +197,31 @@ impl Sidecar {
         };
         write().map_err(|error| format!("Could not save {}: {error}", path.display()))
     }
+}
+
+/// The fields of the `[[role]]` table that declares `role`.
+pub fn declares(role: &Role) -> Map<String, Value> {
+    let mut fields = Map::new();
+    let mut set = |key: &str, to: Value| fields.insert(key.to_owned(), to);
+    set("name", json!(role.name));
+    if role.label != role.name {
+        set("label", json!(role.label));
+    }
+    if let Some(Colour { day, night }) = &role.colour {
+        set("colour", json!([day, night]));
+    }
+    if role.weight > 0.0 {
+        set("weight", json!(role.weight));
+    }
+    if let Some(dash) = &role.dash {
+        // As the page writes them.
+        let plain = |&d: &f64| match d.fract() == 0.0 {
+            true => json!(d as i64),
+            false => json!(d),
+        };
+        set("dash", dash.iter().map(plain).collect());
+    }
+    fields
 }
 
 /// Takes the notes `gone` out of the generator's file at `path`, as its program has it by then.

@@ -1,12 +1,13 @@
 //! The notes made on a capture and its decoders, and how its view stands, carried into the sidecar
 //! of the recording Save writes from it, as the Open page carries them (site/carry.ts;
-//! testdata/view/carry.json).
+//! testdata/view/carry.json). What is on a merge's first recording is placed in the merge first
+//! (`first`).
 
 use std::collections::BTreeSet;
 use std::ops::Range;
 
 use escapement_tickwave_egui::Expected;
-use escapement_tickwave_format::annotations::{self, Analysis, Input, View};
+use escapement_tickwave_format::annotations::{self, Analysis, Included, Input, View};
 use escapement_tickwave_format::edit::{self, Fields, MeasureField, Op};
 use escapement_tickwave_format::header::{Header, SourceHeader};
 use escapement_tickwave_format::model::Ratio;
@@ -14,8 +15,10 @@ use escapement_tickwave_format::times::Time;
 
 use crate::capture_words::exact_time;
 
+mod first;
 mod laid;
 
+pub use first::{Merge, OnFirst};
 pub use laid::Laid;
 
 /// A hand-written note on the capture, with its ticks as the file holds them, unmoved.
@@ -26,6 +29,32 @@ pub struct Note {
     pub end: Option<i64>,
     /// None, or none listed: every channel.
     pub channels: Option<Vec<String>>,
+}
+
+/// The notes written by hand in `hand`, a sidecar's hand-written file with those it includes, held to
+/// the recording's `header`.
+pub fn notes(hand: &str, included: &[Included<'_>], header: &Header) -> Result<Vec<Note>, String> {
+    let resolved = annotations::resolve_lenient(hand, included, header, None);
+    let own = |id: &str| (resolved.annotations.iter()).find(|a| a.source.is_none() && a.id == id);
+    let noted = |fields: Fields| {
+        if fields.target.is_some() {
+            return Some(Note {
+                fields,
+                start: 0,
+                end: None,
+                channels: None,
+            });
+        }
+        let a = own(fields.id.as_deref()?)?;
+        Some(Note {
+            start: a.start,
+            end: a.end,
+            channels: Some(a.channels.clone()),
+            fields,
+        })
+    };
+    let fields = edit::fields(hand).map_err(|e| e.to_string())?;
+    Ok(fields.into_iter().filter_map(noted).collect())
 }
 
 /// A capture channel as Save keeps it, all in the capture's ticks.
@@ -304,6 +333,8 @@ pub struct Saved {
     pub from: Axis,
     pub to: Axis,
     pub length: i64,
+    /// Of what notes name, a decoded item or a program's note, what the saved recording has.
+    pub there: Vec<String>,
 }
 
 impl Saved {
@@ -320,8 +351,8 @@ pub struct Carried {
     pub decode: Vec<Analysis>,
     /// Notes carried that lie outside what Save keeps of their channels.
     pub outside: usize,
-    /// Left out: notes wholly outside the saved recording, notes on channels Save leaves out,
-    /// notes naming a decoded item, and decoders reading a channel left out or a decoder that went.
+    /// Left out: notes wholly outside the saved recording, notes on channels Save leaves out, notes
+    /// naming what isn't there, and decoders reading a channel left out or a decoder that went.
     pub past: usize,
     pub unkept: usize,
     pub aliases: usize,
@@ -363,8 +394,11 @@ pub fn carry(notes: &[Note], tables: &[Analysis], saved: &Saved) -> Carried {
     let tick = |t: i64| from.tick(t, to);
     let mut out = Carried::default();
     for n in notes {
-        if n.fields.target.is_some() {
-            out.aliases += 1;
+        if let Some(named) = &n.fields.target {
+            match saved.there.contains(named) {
+                true => out.fields.push(n.fields.clone()),
+                false => out.aliases += 1,
+            }
             continue;
         }
         let on = n.channels.as_ref().filter(|c| !c.is_empty());
@@ -467,9 +501,9 @@ pub fn decoders(tables: &[Analysis], named: impl Fn(&str) -> Option<String>) -> 
         .collect()
 }
 
-/// What Save says of the notes and decoders it carried into the recording from `what`, a capture or a
-/// merge, or None where there were none.
-pub fn carried_text(c: &Carried, what: &str) -> Option<String> {
+/// What Save says of the notes and decoders it carried into the recording from `of`, or None where
+/// there were none.
+pub fn carried_text(c: &Carried, of: &str) -> Option<String> {
     let count = |k: usize, one: &str| format!("{k} {one}{}", if k == 1 { "" } else { "s" });
     let held: Vec<String> = [
         (!c.fields.is_empty()).then(|| count(c.fields.len(), "note")),
@@ -485,7 +519,7 @@ pub fn carried_text(c: &Carried, what: &str) -> Option<String> {
             k => format!(", {k} outside what was kept"),
         };
         said.push(format!(
-            "The recording holds {} from the {what}{outside}.",
+            "The recording holds {} from {of}{outside}.",
             held.join(" and ")
         ));
     }
@@ -567,6 +601,7 @@ mod tests {
                 from: axis(&s["from"]),
                 to: axis(&s["to"]),
                 length: s["to"]["length"].as_i64().unwrap(),
+                there: Vec::new(),
             };
             let carried = carry(&notes, &tables, &saved);
             let e = &case["expect"];
@@ -581,7 +616,7 @@ mod tests {
             };
             assert_eq!(carried, expected, "{name}");
             assert_eq!(
-                carried_text(&carried, "capture").as_deref(),
+                carried_text(&carried, "the capture").as_deref(),
                 e["said"].as_str(),
                 "{name}"
             );

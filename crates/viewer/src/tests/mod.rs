@@ -1800,6 +1800,7 @@ fn file_mode(path: &Path) -> u32 {
 }
 
 mod adding;
+mod along;
 mod asked;
 mod browser;
 mod carrying;
