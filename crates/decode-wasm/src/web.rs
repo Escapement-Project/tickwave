@@ -531,7 +531,8 @@ impl DecodeSession {
 
     /// Finds what `typed` spells among the items of analysis `analysis`, by its id, or of every one,
     /// over `span`, `[start, end]` on the axis, or the whole capture; `notes` is where each note
-    /// starts that it matches (`matches`, `Session::find`). Whether it looks for anything.
+    /// that it matches starts and ends, one after another (`matches`, `Session::find`). Whether it
+    /// looks for anything.
     pub fn find(
         &mut self,
         analysis: Option<String>,
@@ -540,7 +541,8 @@ impl DecodeSession {
         notes: Vec<f64>,
     ) -> Result<bool, JsError> {
         let span = span.as_deref().map(read_span).transpose()?;
-        let notes = notes.into_iter().map(|t| t as i64).collect();
+        let notes = notes.as_chunks::<2>().0.iter();
+        let notes = notes.map(|&[from, to]| (from as i64, to as i64)).collect();
         Ok(self.s.find(analysis.as_deref(), span, typed, notes))
     }
 

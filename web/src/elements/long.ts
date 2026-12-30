@@ -2,7 +2,7 @@
 // before and after the part it has, about when one not decoded yet is, where the recording has
 // some, and all of them, read through for a file.
 
-import type { Listed } from "../decode/protocol.ts";
+import type { Listed, RowsRead } from "../decode/protocol.ts";
 import type { ViewDecode } from "../decode/tracks.ts";
 import type { Part } from "./reel.ts";
 
@@ -67,11 +67,11 @@ export class Long {
 
   /** All its rows as a file has them, some at a time, with the share of them read. Leaves off where
    * `stop` is aborted; fails where a change of the decode let them go. */
-  async *all(stop: AbortSignal): AsyncGenerator<{ readonly text: string; readonly rows: number; readonly share: number }> {
+  async *all(stop: AbortSignal): AsyncGenerator<RowsRead> {
     const d = this.#decode;
     let over = false;
     try {
-      if (this.#header !== null) yield { text: `${this.#header}\n`, rows: 0, share: 0 };
+      if (this.#header !== null) yield { text: `${this.#header}\n`, rows: 0, spans: [], share: 0 };
       for (let got = await d.listAll("begin"); !stop.aborted; got = await d.listAll("on")) {
         over = got === null || got.share === 1;
         if (!got) throw new Error("The decode changed while its rows were read.");

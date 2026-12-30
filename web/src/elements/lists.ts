@@ -526,7 +526,7 @@ export class FindList extends Search {
       ...(got.time === null ? [] : [this.#row("clock", host.time(got.time), "go to this time", got.time, () => host.goToTime(got.time!))]),
       ...got.matched.filter((k) => k >= notes.length).map((k) => this.#row("wave", "", channels[k - notes.length], 0, () => host.goToChannel(k - notes.length))),
     ];
-    await d?.find(text, this.#notes.map((n) => n.start));
+    await d?.find(text, this.#notes.flatMap((n) => [n.start, n.end ?? n.start]));
   }
 
   #row(mark: IconName, time: string, words: string, start: number, pick: () => void): Row {
