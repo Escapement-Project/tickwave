@@ -1305,8 +1305,9 @@ decoders" for a UART's two directions. A decoder on an analysis is offered while
 and a preset while not all of it is there. Under the list are your own entries, and the sidecar's citations of
 items of analyses the recipe lacks, with where each stands. Taking a decoder shows its form in the same sheet,
 a section for each decoder of a preset, with each port on the channel of its name, and the clock that no
-channel is named for on the channel with clearly the most edges. "Put it on", or Enter in a field, adds it,
-right under the one it reads, and shuts the sheet. One that is there already is refused, saying so.
+channel is named for on the channel with clearly the most edges. The arrow left of the form's title goes back
+to the list. "Put it on", or Enter in a field, adds it, right under the one it reads, and shuts the sheet. One
+that is there already is refused, saying so.
 
 Where another decode takes the place of one, as for a capture you've converted again, start it with
 `Decode::recipe` of the one before, and give that and its state to the new one's `DecodeState::carry_sheet`.
