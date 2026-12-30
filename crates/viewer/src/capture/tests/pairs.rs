@@ -775,10 +775,18 @@ fn the_edges_in_no_pair_and_the_wider_question_are_a_press_away() {
         assert_eq!(says.rows, [row]);
         assert!(says.chips.contains(&format!("*{chip}")));
     }
+    let was = window(&scene);
     let row = scene.rows_in_sight()[0].rect.center();
     scene.click(row);
     scene.whole(vec![]);
     assert_eq!(card(&mut scene), ["40.000 ms, REQ ↑"]);
+    // As near as a pair of the usual length would be: a line among all the others says nothing.
+    let there = window(&scene);
+    assert!(there.contains(&40_000), "{there:?}");
+    assert!(
+        (there.end - there.start) * 100 < was.end - was.start,
+        "{there:?}"
+    );
     scene.press("1 edge whose partner may not be recorded");
     assert_eq!(says_of(&mut scene).tally, "all 38");
 

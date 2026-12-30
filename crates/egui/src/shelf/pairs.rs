@@ -339,6 +339,12 @@ impl Pairs {
         Some((now.ask.ends, now.pairs.as_ref()?.unit))
     }
 
+    /// How long the pairs last, by the median of them, in the axis's ticks.
+    pub fn usual(&self) -> Option<i64> {
+        let pairs = self.now.as_ref()?.pairs.as_ref()?;
+        Some(on_axis(pairs.unit, pairs.median?))
+    }
+
     /// What `pair` is past, where it is on the wrong side of the limit: "over 10 µs".
     pub fn past(&self, pair: &Pair, timebase: Ratio) -> Option<String> {
         let (_, unit) = self.read()?;
