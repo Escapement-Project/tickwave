@@ -286,7 +286,7 @@ impl Pairs {
         let id = ui.scope_id().with(("wire", k));
         let at = wires.iter().position(|&c| c == to[k].channel);
         let choose = Pick::new(id, listed(to[k].channel), "Wire", &names);
-        let choose = choose.width(wide).current(at);
+        let choose = choose.width(wide).most(wide).current(at);
         let (button, taken) = pick::pick(ui, p, &choose);
         icons::named(&button, &format!("{name}: {now}"));
         if let Some(n) = taken {

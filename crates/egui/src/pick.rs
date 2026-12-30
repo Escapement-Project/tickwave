@@ -7,12 +7,13 @@
 
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align2, Atom, AtomExt as _, Button, Id, Key, Label, Popup, PopupCloseBehavior, Rect, Response,
-    RichText, Role, Sense, Shape, TextEdit, TextFormat, TextStyle, TextWrapMode, Ui, UiBuilder,
-    Vec2, WidgetInfo, WidgetText, pos2, style::ScrollAnimation, vec2,
+    Align2, Atom, AtomExt as _, Button, Color32, Id, Key, Label, Popup, PopupCloseBehavior, Rect,
+    Response, RichText, Role, Sense, Shape, TextEdit, TextFormat, TextStyle, TextWrapMode, Ui,
+    UiBuilder, Vec2, WidgetInfo, WidgetText, pos2, style::ScrollAnimation, vec2,
 };
 use escapement_tickwave_present::rank;
 
+use crate::cells::cut_name;
 use crate::icons::{self, Mark};
 use crate::keyboard::keyboard_last;
 use crate::keys::{self, KEYS};
@@ -91,6 +92,8 @@ pub struct Pick<'a> {
     /// The button's words, and the least width it keeps, so it holds its place as they change.
     pub(crate) text: RichText,
     pub(crate) width: f32,
+    /// The most it takes, its words cut to that.
+    pub(crate) most: f32,
     /// The field's hint, which names the list.
     pub(crate) name: &'a str,
     /// What the field shows while it is empty, where that isn't its `name`.
@@ -137,6 +140,7 @@ impl<'a> Pick<'a> {
             id,
             text: text.into(),
             width: 0.0,
+            most: f32::INFINITY,
             name,
             such_as: None,
             choices,
@@ -153,6 +157,12 @@ impl<'a> Pick<'a> {
     /// place as they change.
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
+        self
+    }
+
+    /// The most width the button takes: words that need more are cut, as a channel's name is.
+    pub fn most(mut self, most: f32) -> Self {
+        self.most = most;
         self
     }
 
@@ -219,7 +229,16 @@ pub fn width(ui: &Ui, words: &[String]) -> f32 {
 /// frame.
 pub fn pick(ui: &mut Ui, palette: &Palette, p: &Pick<'_>) -> (Response, Option<usize>) {
     let (id, width, multi) = (p.id, p.width, p.multi);
-    let words = (p.text.clone(), arrow(ui));
+    let said = p.text.text();
+    let room = p.most - self::width(ui, &[String::new()]);
+    let words = match button_width(ui, said) - button_width(ui, "") > room {
+        true => {
+            let (painter, font) = (ui.painter(), words_font(ui));
+            WidgetText::from(cut_name(painter, said, &font, Color32::PLACEHOLDER, room).0)
+        }
+        false => p.text.clone().into(),
+    };
+    let words = (words, arrow(ui));
     let button = ui.add(Button::new(words).min_size(egui::vec2(width, 0.0)));
     button.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), p.text.text()));
     let popup = id.with("popup");
