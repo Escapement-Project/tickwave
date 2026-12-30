@@ -253,7 +253,9 @@ fn the_empty_window_opens_a_recent_one() {
         text(&gone)
     );
     assert_eq!(app.tab.error, Some(said));
-    assert!(!labels(&nodes).contains(&"gone.tickwave"));
+    assert_eq!(app.tab.name(), "gone.tickwave");
+    let listed = |n: &&crate::testing::Node| n.label == "gone.tickwave" && n.rect.top() >= at.top();
+    assert!(nodes.iter().find(listed).is_none());
     assert_eq!(kept(dir.path()).len(), 2);
     let place = |nodes: &[crate::testing::Node], words: &str| find(nodes, words).rect;
     for still in ["identify-swd.tickwave", "Open"] {

@@ -90,6 +90,21 @@ fn refused(names: &[String], nothing: &'static str) -> Cow<'static, str> {
 const ZIP: &[&str] = &[".zip"];
 const CAPTURE: &[&str] = &[".sr", ".vcd", ".bin", ".csv"];
 
+/// What the files named `names` are called together, `folder` the name of the folder or zip they came
+/// from: the Open page's words.
+pub fn together(names: &[String], folder: Option<&str>) -> String {
+    match (folder, names) {
+        (Some(folder), _) => folder.into(),
+        (None, [one]) => one.clone(),
+        (None, names) => format!("{} files", names.len()),
+    }
+}
+
+/// Whether they go with a recording, and are none.
+pub fn only_sidecars(names: &[String]) -> bool {
+    !names.is_empty() && names.iter().all(|n| sidecar(n))
+}
+
 /// The places in `names` of the names `test` passes.
 fn places(names: &[String], test: &dyn Fn(&str) -> bool) -> Vec<usize> {
     (0..names.len()).filter(|&i| test(&names[i])).collect()
@@ -108,8 +123,7 @@ pub fn taken(names: &[String], alone: Result<(), &'static str>) -> Taken {
         return Taken::Unzip { zips, rest };
     }
     let sidecars = places(names, &sidecar);
-    let only_sidecars = !names.is_empty() && sidecars.len() == names.len();
-    if !(names.iter().any(|n| recording(n)) || only_sidecars) {
+    if !(names.iter().any(|n| recording(n)) || only_sidecars(names)) {
         if names.iter().any(|n| ends(n, CAPTURE)) {
             return Taken::Convert;
         }

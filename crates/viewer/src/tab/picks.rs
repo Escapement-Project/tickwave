@@ -17,7 +17,7 @@ use crate::jobs::{landed, start};
 use crate::navigation::OpenAt;
 use crate::opening::Opens;
 use crate::pick_list::Set;
-use crate::shared::Shared;
+use crate::shared::{Asked, Shared, What};
 use crate::source::{self, Files, Hand, Item, items};
 use crate::unzipping::Unzipping;
 use crate::{merge, picker};
@@ -29,11 +29,18 @@ impl Tab {
         files::taken(names, off.map_or(Ok(()), Err))
     }
 
-    /// Why the files at `paths`, dropped, can't be opened over what is shown, where they can't.
-    pub fn refused(&self, paths: &[PathBuf]) -> Option<Cow<'static, str>> {
+    /// What the annotations dropped, the files at `paths`, are called, and why they don't go with what
+    /// is shown, where they don't; `folder` names the one they are all of. Not of other files.
+    pub fn refused(
+        &self,
+        paths: &[PathBuf],
+        folder: Option<&str>,
+    ) -> Option<(String, Cow<'static, str>)> {
         let names: Vec<String> = paths.iter().map(|p| filename(p)).collect();
         match self.taken(&names) {
-            Taken::Refuse(say) => Some(say),
+            Taken::Refuse(say) if files::only_sidecars(&names) => {
+                Some((files::together(&names, folder), say))
+            }
             _ => None,
         }
     }
@@ -44,7 +51,8 @@ impl Tab {
         match own_files(folder) {
             Ok(files) => Some((files, folder_name(folder))),
             Err(why) => {
-                self.error = Some(format!("Could not read {}: {why}", folder.display()));
+                let why = format!("Could not read {}: {why}", folder.display());
+                self.unopen(filename(folder), why);
                 None
             }
         }
@@ -204,6 +212,7 @@ impl Tab {
         self.set = None;
         let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
         let taken = self.taken(&names);
+        let together = files::together(&names, folder.as_deref());
         let shown = self.capture.as_ref().map(|c| c.source.clone());
         match taken {
             Taken::Open { recording, sidecar } => {
@@ -233,7 +242,7 @@ impl Tab {
             }
             Taken::Convert => match files::capture(&names, folder.as_deref()) {
                 Ok(chosen) => self.convert(shared, ctx, (chosen, items), target),
-                Err(say) => self.error = Some(say.into()),
+                Err(say) => self.unopen(together, say.into()),
             },
             Taken::Unzip { zips, rest } => {
                 self.unzip(shared, ctx, &items, (&zips, &rest), folder, false);
@@ -241,7 +250,7 @@ impl Tab {
                     unzipping.target = target;
                 }
             }
-            Taken::Refuse(say) => self.error = Some(say.into()),
+            Taken::Refuse(say) => self.unopen(together, say.into()),
         }
     }
 
@@ -278,12 +287,23 @@ impl Tab {
                 };
                 self.ask_for(shared, files);
             }
-            Ok(Err(words)) => self.error = Some(words),
+            Ok(Err(words)) => self.not_unzipped(shared, unzipping, words),
             Err(Stopped) => {
-                let names = unzipping.names;
-                self.error = Some(format!("Unzipping {names} stopped without an answer."));
+                let words = format!("Unzipping {} stopped without an answer.", unzipping.names);
+                self.not_unzipped(shared, unzipping, words);
             }
         }
+    }
+
+    /// Says `why` its files can't be had: here where they were to join what is shown, else in a tab of
+    /// their own.
+    fn not_unzipped(&mut self, shared: &mut Shared, unzipping: Unzipping, why: String) {
+        if unzipping.adding {
+            self.error = Some(why);
+            return;
+        }
+        let (by, what) = (self.id, What::Unopened(unzipping.names, why));
+        shared.asked.push(Asked { by, what });
     }
 
     /// Adds the files at `paths` to merge with what is shown, as the Open page's Add takes them

@@ -796,7 +796,7 @@ fn a_cut_off_recording_in_a_zip_offers_no_repair() {
         app.tab.unzipping.is_none() && app.tab.opening.is_none()
     });
     let says = "identify-swd.tickwave is a tickwave recording cut off before its end, or still \
-                being written. Unzip it, and the command tickwave repair finishes the copy.";
+                being written. Unzip it and open the file, and Repair a copy finishes it.";
     assert_eq!(app.tab.error.as_deref(), Some(says));
     assert_eq!(app.tab.repairable, None);
     assert!(
@@ -1046,7 +1046,7 @@ fn an_address_that_fails_says_why_in_the_open_pages_words() {
         (
             server.url("/f/cut.tickwave"),
             "cut.tickwave is a tickwave recording cut off before its end, or still being \
-             written. Download it, and the command tickwave repair finishes the copy."
+             written. Download it and open the file, and Repair a copy finishes it."
                 .to_owned(),
         ),
     ] {
@@ -1953,5 +1953,6 @@ mod sizes;
 mod start;
 mod tabs;
 mod told;
+mod unopened;
 mod unsaved;
 mod writing;

@@ -421,14 +421,18 @@ comes along](converter.md#what-comes-along) says what happens to each one's note
 
 ## When something won't open
 
-The reason is in a box beside the recording's name, or in the middle of a tab that has nothing open.
+A file that won't open gets a tab of its own, which says why. The recording you had open stays as it was,
+and Back to it, under the reason, closes that tab. For one of Logic 2's own `.sal` files, the tab shows
+where to click in Logic 2, and Choose the folder it wrote opens what you exported. If it's a sidecar that
+won't go with your recording, the reason is in a box beside the recording's name.
+
 [When a recording won't open or convert](viewer.md#when-a-recording-wont-open-or-convert) says what to do
-about each one. These are the app's own:
+about each reason. These are the app's own:
 
 - **"… is a tickwave recording cut off before its end, or still being written."** If it's at an address
   or in a zip, get it onto your disk and open it there. The app then shows what there is, and
   [follows it](#a-recording-thats-still-being-written) if there's more to come. If it's on your disk
-  already, there's nothing in it yet that the app could show.
+  already and it "can't be repaired", there's nothing in it yet that the app could show.
 - **"Data did not load: …"** The app couldn't read a part of the recording, for example because it
   lost the server. It tries again every three seconds. If somebody has put another recording at that
   address, open it again.

@@ -13,6 +13,8 @@ pub enum Failure {
     NotRecording { name: String },
     /// A recording's start with no trailer: cut off, or still being written.
     Unfinished { name: String },
+    /// The same of a file of which nothing can be shown or repaired: `message` says why.
+    Unrepairable { name: String, message: String },
     /// The same of a recording read by its address, which only a copy downloaded repairs.
     UnfinishedAddress { name: String },
     /// The same of a recording in a zip, which only a copy unzipped repairs.
@@ -72,16 +74,19 @@ impl Failure {
                  converts a capture into one first."
             ),
             Self::Unfinished { name } => format!(
+                "{name} is a tickwave recording cut off before its end, or still being written."
+            ),
+            Self::Unrepairable { name, message } => format!(
                 "{name} is a tickwave recording cut off before its end, or still being written. \
-                 The command tickwave repair finishes it."
+                 It can't be repaired: {message}."
             ),
             Self::UnfinishedZipped { name } => format!(
                 "{name} is a tickwave recording cut off before its end, or still being written. \
-                 Unzip it, and the command tickwave repair finishes the copy."
+                 Unzip it and open the file, and Repair a copy finishes it."
             ),
             Self::UnfinishedAddress { name } => format!(
                 "{name} is a tickwave recording cut off before its end, or still being written. \
-                 Download it, and the command tickwave repair finishes the copy."
+                 Download it and open the file, and Repair a copy finishes it."
             ),
             Self::Network { name } => format!("{name} didn't arrive: the server gave no answer."),
             Self::Http { url, status } if status.as_deref() == Some("404") => {
@@ -123,6 +128,10 @@ mod tests {
                     _ if row["only"] == "web" => continue,
                     "not-recording" => Failure::NotRecording { name: name() },
                     "unfinished" => Failure::Unfinished { name: name() },
+                    "unrepairable" => Failure::Unrepairable {
+                        name: name(),
+                        message: a["message"].as_str().unwrap().to_owned(),
+                    },
                     "unfinished-address" => Failure::UnfinishedAddress { name: name() },
                     "unfinished-zipped" => Failure::UnfinishedZipped { name: name() },
                     "network" => Failure::Network { name: name() },
@@ -141,7 +150,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 8, "{checked} rows");
+        assert!(checked >= 9, "{checked} rows");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
@@ -166,8 +175,7 @@ mod tests {
         };
         assert_eq!(
             open("cut.tickwave", Some(&cut[..60_000])),
-            "cut.tickwave is a tickwave recording cut off before its end, or still being written. \
-             The command tickwave repair finishes it."
+            "cut.tickwave is a tickwave recording cut off before its end, or still being written."
         );
         assert_eq!(
             open(

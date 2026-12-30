@@ -83,8 +83,7 @@ impl Tab {
                 }
                 _ => {
                     if let Some(why) = files::unread_own(&[filename(&capture)]) {
-                        self.error = Some(why.into());
-                        return;
+                        return self.unopen(filename(&capture), why.into());
                     }
                 }
             }
@@ -223,7 +222,11 @@ impl Tab {
             false => "",
         };
         self.kept(shared, |recent| recent.remove(place));
-        self.error = Some(why + off);
+        let name = match is_address(place) {
+            true => http::name_of_address(place),
+            false => filename(Path::new(place)),
+        };
+        self.unopen(name, why + off);
     }
 
     /// Changes the list of recent ones, and says where it can't be kept.
@@ -451,7 +454,7 @@ impl Tab {
                 }
                 match &what.place {
                     Some(place) if failure.gone() => self.gone(shared, place, failure.words()),
-                    _ => self.error = Some(failure.words()),
+                    _ => self.unopen(what.name, failure.words()),
                 }
                 return;
             }

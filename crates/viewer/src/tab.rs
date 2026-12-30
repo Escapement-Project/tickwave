@@ -49,6 +49,8 @@ pub struct Tab {
     pub dialog: Option<Dialog>,
     pub saving: Option<Pending<Result<(), String>>>,
     pub error: Option<String>,
+    /// What didn't open last, and what `error` says of it.
+    pub unopened: Option<(String, String)>,
     pub heard: Heard,
     /// The recordings of the last set taken that held several, which the pick list shows.
     pub set: Option<Set>,
@@ -192,7 +194,7 @@ impl Tab {
             (None, Some(opening), ..) => opening.what.name.clone(),
             (None, None, Some(set), _) => format!("{} recordings", set.members.len()),
             (None, None, None, Some(waits)) => waits.name(),
-            (None, None, None, None) => EMPTY.into(),
+            (None, None, None, None) => self.unopened().unwrap_or(EMPTY).into(),
         }
     }
 
@@ -254,6 +256,7 @@ impl Tab {
             let Some(capture) = &mut self.capture else {
                 let on = empty::On {
                     said: self.heard(shared, ui.ctx()),
+                    unopened: self.unopened().map(str::to_owned),
                     start: &mut self.start,
                     problem: &mut self.error,
                     recent: &mut shared.recent,

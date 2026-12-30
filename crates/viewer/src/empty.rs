@@ -4,6 +4,10 @@
 
 mod ones;
 mod place;
+mod refused;
+mod steps;
+mod ways;
+mod words;
 
 use eframe::egui::{
     Align, Button, CollapsingHeader, Id, Layout, Rect, Response, RichText, ScrollArea, TextStyle,
@@ -12,6 +16,7 @@ use eframe::egui::{
 use escapement_tickwave_egui::Palette;
 
 use self::ones::One;
+use self::place::Place;
 use crate::address::{Addresses, SIDECARS};
 use crate::command::{Command, Next};
 use crate::examples::EXAMPLES;
@@ -54,6 +59,8 @@ pub struct Start {
     pub given: Addresses,
     /// The address's field takes the focus.
     pub focus: bool,
+    /// The recording that its tab was made from, which it can go back to.
+    pub back: Option<String>,
     /// The reader has seen what can be opened.
     seen: bool,
 }
@@ -62,6 +69,8 @@ pub struct On<'a> {
     pub start: &'a mut Start,
     /// What there is to say, and what the reader can do about it.
     pub said: Option<(Said, Option<Way>)>,
+    /// What that calls what didn't open.
+    pub unopened: Option<String>,
     /// Where to say what is wrong with an address.
     pub problem: &'a mut Option<String>,
     pub recent: &'a mut Recent,
@@ -109,7 +118,12 @@ fn what_opens(ui: &mut Ui, p: &Palette, on: On<'_>, pressed: &mut Vec<Command>) 
         .layout(Layout::top_down(Align::Min));
     ui.scope_builder(build, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        place::show(ui, p, (&on.said, on.idle), pressed);
+        let place = Place {
+            said: on.said.as_ref(),
+            unopened: on.unopened.as_deref(),
+            idle: on.idle,
+        };
+        place::show(ui, p, place, pressed);
         if !on.start.seen {
             return;
         }
@@ -117,6 +131,10 @@ fn what_opens(ui: &mut Ui, p: &Palette, on: On<'_>, pressed: &mut Vec<Command>) 
             ui.disable();
         }
         ui.add_space(PARTS);
+        if let Some(by) = &on.start.back {
+            ways::back(ui, p, by, pressed);
+            ui.add_space(PARTS);
+        }
         if let Err(why) = address(ui, p, on.start, pressed) {
             *on.problem = Some(why.into());
         }

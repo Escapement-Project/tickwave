@@ -145,7 +145,8 @@ impl Tab {
 
     /// Opens what the reader asked for, or asks first where that would lose changes. Another
     /// recording of the set, or annotations in place of these, loses what isn't saved; an Add, the annotations'
-    /// changes; each a note being written; and files that can't open lose nothing: they say why at once.
+    /// changes; each a note being written; and annotations that don't go with this one lose nothing:
+    /// why is said at once.
     pub fn open_next(
         &mut self,
         shared: &mut Shared,
@@ -156,11 +157,10 @@ impl Tab {
         if self.busy(shared).is_some() && !matches!(next, Next::ShapeAgain) {
             return;
         }
-        if let Next::Dropped(paths, _) = &next
-            && let Some(say) = self.refused(paths)
+        if let Next::Dropped(paths, folder) = &next
+            && let Some((name, say)) = self.refused(paths, folder.as_deref())
         {
-            self.error = Some(say.into());
-            return;
+            return self.unopen(name, say.into());
         }
         let shown = |of: fn(&Capture) -> bool| self.capture.as_ref().is_some_and(of);
         let loses = match &next {

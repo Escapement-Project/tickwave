@@ -70,6 +70,8 @@ pub enum What {
     /// A file, a folder or an address, as the command line gives one.
     Given(Box<Given>),
     Files(Files),
+    /// What this names, which didn't open, and why: only to be said.
+    Unopened(String, String),
 }
 
 impl Shared {

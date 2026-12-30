@@ -144,6 +144,11 @@ examples under it, as on the Open page. What you opened last is there with its c
 length and how many it has. For Rust hosts, `SmallRecording` draws a whole recording so, for a list of
 them, and can be kept as bytes.
 
+A file that the native viewer can't open gets a tab that says why, with a way back to the recording you had
+open. For Logic 2's own `.sal` file, it draws the clicks that export it, as the Open page does. If a
+recording was cut off before anything in it was whole, it says that it can't be repaired. For one at an
+address or in a zip, it says to download or unzip it first, and then press Repair a copy.
+
 Beside the strip, two arrows go back to what was on screen before and forward again, as Backspace and
 Shift+Backspace do. The button after them shows the whole capture, and Fit the whole capture is gone
 from the ⋯ menu.

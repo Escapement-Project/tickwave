@@ -553,8 +553,9 @@ fn what_needs_it_finished_says_so() {
     assert_eq!(capture.off(Offer::CopyNotes), Some(UNFINISHED));
     assert!(capture.leaving().is_none());
     let sidecar = w.dir.path().join("growing.annotations.toml");
-    let refused = w.app.tab.refused(&[sidecar]);
-    assert_eq!(refused.as_deref(), Some(UNFINISHED_SIDECAR));
+    let refused = w.app.tab.refused(&[sidecar], None);
+    let (_, why) = refused.expect("it's refused");
+    assert_eq!(why, UNFINISHED_SIDECAR);
     let nodes = w.frame(vec![]);
     assert!(!nodes.iter().any(|n| n.label == "Save"));
 }

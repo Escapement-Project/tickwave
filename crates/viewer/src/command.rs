@@ -19,7 +19,8 @@ pub enum Command {
     CancelSave,
     /// Discard the changes.
     Discard,
-    /// Stop, while an address opens, or Cancel, while a capture converts.
+    /// Stop, while an address opens, or Cancel, while a capture converts; or Back, where one didn't
+    /// open.
     Stop,
     /// Stop repair, while a copy is written.
     StopRepair,

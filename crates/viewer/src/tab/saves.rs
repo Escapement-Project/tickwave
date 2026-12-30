@@ -249,10 +249,11 @@ impl Tab {
                     }
                 }
             }
-            Ok(Err(words)) => self.error = Some(words),
+            Ok(Err(words)) => self.unopen(filename(&repairing.from), words),
             Err(Stopped) => {
                 let name = filename(&repairing.from);
-                self.error = Some(format!("The repair of {name} stopped without an answer."));
+                let words = format!("The repair of {name} stopped without an answer.");
+                self.unopen(name, words);
             }
         }
     }

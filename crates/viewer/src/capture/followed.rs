@@ -17,6 +17,7 @@ use crate::annotation_edit::Editing;
 use crate::explain::Failure;
 use crate::following::{Following, Stands, Started};
 use crate::keys;
+use crate::repairing::unrepairable;
 use crate::source::{Hand, Source};
 
 /// How often, at most, the list takes in the annotations that come.
@@ -110,7 +111,16 @@ impl Capture {
         let (following, first) = match Following::start(ctx, path, spools) {
             Ok(Started::Following(following, first)) => (following, first),
             Ok(Started::Finished) => return Self::open_source(ctx, source, hand),
-            Ok(Started::Nothing) | Err(_) => return Err(failure),
+            Ok(Started::Nothing) => {
+                return Err(match unrepairable(path) {
+                    Some(message) => Failure::Unrepairable {
+                        name: source.name(),
+                        message,
+                    },
+                    None => failure,
+                });
+            }
+            Err(_) => return Err(failure),
         };
         let viewer = Viewer::live(ctx, following.copy().path(), *first)
             .map_err(|error| Failure::of_open(&error, &source.name()))?;

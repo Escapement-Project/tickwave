@@ -1,18 +1,36 @@
 //! A repaired copy of a recording cut off, written on a worker.
 
+use std::fs::File;
+use std::io::{self, Cursor};
 use std::ops::ControlFlow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use eframe::egui::Context;
 use escapement_tickwave_desktop::Pending;
+use escapement_tickwave_format::writer::WriteOptions;
 use escapement_tickwave_import::repair::{self, Error};
 
 use crate::folders::filename;
 
 /// The zstd level for what a repair writes, as `tickwave repair` takes by default.
 const LEVEL: i32 = 19;
+
+/// Why no copy of the recording at `path` can be repaired, where none can, after "It can't be
+/// repaired: ". Writes nothing.
+pub fn unrepairable(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let written_again = || Err::<Cursor<Vec<u8>>, _>(io::Error::other("it can be"));
+    let mut on = |_| ControlFlow::Continue(());
+    let options = WriteOptions::default();
+    match repair::mend(&mut file, "", options, written_again, &mut on) {
+        Ok(_) | Err(Error::Io(_) | Error::Stopped) => None,
+        Err(Error::Repair(e)) => Some(e.to_string()),
+        Err(e @ (Error::Shaped | Error::Damaged { .. })) => Some(format!("it {e}")),
+        Err(e) => Some(e.to_string()),
+    }
+}
 
 /// A repaired copy being written: of the file at `from`, `size` bytes, into `to`, `read` the bytes
 /// of `from` read so far in the pass under way.

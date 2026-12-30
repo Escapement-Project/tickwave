@@ -1,8 +1,8 @@
-//! A button filled with ink, with others like it behind its ▾.
+//! A button filled with ink, or with an edge alone, with others like it behind its ▾.
 
 use eframe::egui::{
-    CornerRadius, FontId, Id, Rect, Response, RichText, Role, Sense, Ui, WidgetInfo, WidgetText,
-    pos2, vec2,
+    Color32, CornerRadius, FontId, Id, Rect, Response, RichText, Role, Sense, StrokeKind, Ui,
+    WidgetInfo, WidgetText, pos2, vec2,
 };
 use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::Palette;
@@ -21,6 +21,8 @@ pub struct Size {
     /// How wide its ▾ is, and what is drawn there.
     pub more: f32,
     pub arrow: f32,
+    /// It has an edge and no fill: another is filled beside it.
+    pub edged: bool,
 }
 
 impl Size {
@@ -49,12 +51,12 @@ impl Size {
             ..CornerRadius::same(ROUND)
         };
         let r = self.part(ui, p, (id, at, round), words);
-        let page = look::face(ui.style()).page;
+        let ink = self.ink(ui, p);
         let font = self.font();
-        let words = WidgetText::from(RichText::new(words).font(font.clone()).color(page));
+        let words = WidgetText::from(RichText::new(words).font(font.clone()).color(ink));
         let words = words.into_galley(ui, None, f32::INFINITY, font);
         let corner = at.center() - words.size() / 2.0;
-        ui.painter().galley(corner, words, page);
+        ui.painter().galley(corner, words, ink);
         r
     }
 
@@ -65,12 +67,20 @@ impl Size {
             se: ROUND,
             ..CornerRadius::ZERO
         };
-        let r = self.part(ui, p, (id, at, round), name);
-        let page = look::face(ui.style()).page;
-        let (painter, edge) = (ui.painter(), at.left() + 0.5);
-        painter.vline(edge, at.y_range(), (1.0, page));
+        // The edge between the two is one of theirs, not two.
+        let around = if self.edged {
+            at.with_min_x(at.left() - 1.0)
+        } else {
+            at
+        };
+        let r = self.part(ui, p, (id, around, round), name);
+        let ink = self.ink(ui, p);
+        if !self.edged {
+            let edge = at.left() + 0.5;
+            ui.painter().vline(edge, at.y_range(), (1.0, ink));
+        }
         let middle = pos2(at.center().x + 0.5, at.center().y);
-        icons::sized(painter, (Mark::Down, self.arrow), middle, page);
+        icons::sized(ui.painter(), (Mark::Down, self.arrow), middle, ink);
         r
     }
 
@@ -85,8 +95,21 @@ impl Size {
         let r = lines::in_sight(ui.interact(at, id, Sense::click()));
         r.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), name));
         let lit = ui.is_enabled() && (r.hovered() || r.is_pointer_button_down_on());
+        if self.edged {
+            let fill = if lit { p.wash } else { Color32::TRANSPARENT };
+            (ui.painter()).rect(at, round, fill, (1.0, p.rule), StrokeKind::Inside);
+            return r;
+        }
         let fill = if lit { p.ink_2 } else { p.ink };
         ui.painter().rect_filled(at, round, fill);
         r
+    }
+
+    /// The ink of what is on it.
+    fn ink(&self, ui: &Ui, p: &Palette) -> Color32 {
+        match self.edged {
+            true => p.ink,
+            false => look::face(ui.style()).page,
+        }
     }
 }

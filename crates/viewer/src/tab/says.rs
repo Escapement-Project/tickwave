@@ -25,6 +25,18 @@ impl Tab {
             .collect()
     }
 
+    /// Says `why` what goes by `name` doesn't open.
+    pub fn unopen(&mut self, name: String, why: String) {
+        self.unopened = Some((name, why.clone()));
+        self.error = Some(why);
+    }
+
+    /// The name of what didn't open, while that is what is wrong.
+    pub fn unopened(&self) -> Option<&str> {
+        let (name, why) = self.unopened.as_ref()?;
+        (self.error.as_ref() == Some(why)).then_some(name)
+    }
+
     /// What it says in this frame, and what the reader can do about that.
     pub fn heard(&mut self, shared: &Shared, ctx: &Context) -> Option<(Said, Option<Way>)> {
         let all = self.says(ctx.input(|i| i.time));

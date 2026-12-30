@@ -22,6 +22,7 @@ const SAVE: Size = Size {
     pad: 9.0,
     more: 22.0,
     arrow: 12.0,
+    edged: false,
 };
 /// The room right of what became of it.
 const AFTER: f32 = 6.0;
