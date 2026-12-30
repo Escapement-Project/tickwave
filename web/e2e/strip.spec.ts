@@ -415,6 +415,7 @@ test("a bus's activity stays in the strip when a decoder folds its wires away", 
   await expect.poll(active).toBeGreaterThan(50);
   const before = await active();
   await view.evaluate((v) => void ((v as unknown as { recipe: string }).recipe = '[[decode]]\nid = "i2c"\ndecoder = "i2c"\nversion = 1\ninputs = { SCL = "SCL", SDA = "SDA" }\n'));
+  await view.getByRole("button", { name: "The rows of I2C" }).click();
   await expect(view.getByRole("button", { name: "The rows of I2C" })).toHaveAttribute("aria-expanded", "false");
   await settled(view);
   // The strip draws after the frame that laid the rows out.

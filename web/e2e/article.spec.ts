@@ -65,7 +65,7 @@ const laid = (view: Locator) =>
     return { height: v.getBoundingClientRect().height, rows: r(".plot").top, below: r(".viewer").bottom, card: r(".shelf").height, scrolls: scroll.scrollHeight - scroll.clientHeight };
   });
 
-test("a view for reading makes none of the tools and has the decode count and list nothing for them", async ({ page }) => {
+test("a view for reading makes none of the tools and has the decode count nothing for them", async ({ page }) => {
   await page.addInitScript(() => {
     const w = window as unknown as { asked: string[] };
     w.asked = [];
@@ -78,13 +78,13 @@ test("a view for reading makes none of the tools and has the decode count and li
   const TOOLS = '.strip, .foot, .list, .pull, .add-row, .row-grip, .row-handle, .stepper, .moment, .acts:not(.corner *), [part~="corner-menu-button"], [part~="note-button"], [part~="decoder-dialog"]';
   const has = (view: Locator) => view.evaluate((v, tools) => v.shadowRoot!.querySelectorAll(tools).length, TOOLS);
   const asked = () => page.evaluate(() => (window as unknown as { asked: string[] }).asked);
-  // The full tools' own, or neither count says anything.
+  // The full tools' own, or this says nothing.
   let view = await atRead(page, "&editor");
   expect(await has(view)).toBeGreaterThan(10);
-  for (const op of ["foot", "edgeCount"]) expect(await asked()).toContain(op);
+  expect(await asked()).toContain("foot");
   view = await atRead(page);
   expect(await has(view)).toBe(0);
-  for (const op of ["foot", "edgeCount"]) expect(await asked()).not.toContain(op);
+  expect(await asked()).not.toContain("foot");
   // A decoder's name is text: no settings stand behind it.
   await expect(view.locator('[part~="row-name"] button.name:visible')).toHaveCount(0);
 });

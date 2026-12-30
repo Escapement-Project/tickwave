@@ -130,7 +130,8 @@ end stays on the screen.
 
 In the web viewer, a decoder's track stands among the channels and takes its wires in, where it was
 under all of them. It starts as one row, and the chevron before its name opens its other rows and its
-wires. Drag any row by the dots before its name, or press the arrow keys on them, to put it elsewhere.
+wires. The first one starts open if the decoders read every channel, as you'd see no trace otherwise.
+Drag any row by the dots before its name, or press the arrow keys on them, to put it elsewhere.
 Each row says at the right of its name what it reads at the pointer, or at the item you've selected.
 The time axis and the notes are over the rows, and stay in sight while the rows scroll.
 

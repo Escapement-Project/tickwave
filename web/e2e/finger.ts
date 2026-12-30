@@ -74,7 +74,10 @@ export const small = (page: Page): Promise<string[]> =>
       const cut = (n: Element | null): boolean => {
         if (!n) return false;
         const b = n.getBoundingClientRect();
-        return (getComputedStyle(n).overflowX !== "visible" && (left < b.left - 1 || right > b.right + 1)) || cut(n.parentElement);
+        const { overflowX, overflowY } = getComputedStyle(n);
+        const across = overflowX !== "visible" && (left < b.left - 1 || right > b.right + 1);
+        const down = overflowY !== "visible" && (top < b.top - 1 || bottom > b.bottom + 1);
+        return across || down || cut(n.parentElement);
       };
       if (cut(e.parentElement)) continue;
       // Something else lies over an end of it.

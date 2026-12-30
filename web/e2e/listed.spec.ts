@@ -399,9 +399,29 @@ test("under 640 px a name stands over its row, and the trace takes the width", a
   expect(await apart()).toBeLessThan(over - 15);
 });
 
+test("a decoder on all there is opens by itself, and folded it stays so until it is put on again", async ({ page }) => {
+  const view = await open(page, `src=${I2C}&editor`);
+  const decode = (rate: number | null) =>
+    view.evaluate((v, rate) => {
+      const table = '[[decode]]\nid = "i2c"\ndecoder = "i2c"\nversion = 1\ninputs = { SCL = "SCL", SDA = "SDA" }\n';
+      (v as unknown as { recipe: string }).recipe = rate === null ? "" : `${table}label = "At ${rate}"\n`;
+    }, rate);
+  await decode(1);
+  await expect.poll(() => rowNames(view)).toEqual(["At 1, transfers", "SCL", "SDA", "bytes", "notes", "bits"]);
+  await view.getByRole("button", { name: "The rows of At 1" }).click();
+  await expect.poll(() => rowNames(view)).toEqual(["At 1, SCL SDA"]);
+  await decode(2);
+  await expect.poll(() => rowNames(view)).toEqual(["At 2, SCL SDA"]);
+  await decode(null);
+  await expect.poll(() => rowNames(view)).toEqual(["SCL", "SDA"]);
+  await decode(3);
+  await expect.poll(async () => (await rowNames(view))[1]).toBe("SCL");
+});
+
 test("a bus that nobody answered says so in its shut row and beside its name, and nothing does where all went well", async ({ page }) => {
   const view = await open(page, `src=${I2C}&editor&style=${encodeURIComponent("--fault-fill: rgb(255, 0, 254)")}`);
   await view.evaluate((v) => void ((v as unknown as { recipe: string }).recipe = '[[decode]]\nid = "i2c"\ndecoder = "i2c"\nversion = 1\ninputs = { SCL = "SCL", SDA = "SDA" }\n'));
+  await view.getByRole("button", { name: "The rows of I2C" }).click();
   await expect.poll(() => rowNames(view)).toEqual(["I2C, SCL SDA"]);
   await settled(view);
   /** The stretches of the row's foot in the fault colour, CSS px from the plot's left edge. */

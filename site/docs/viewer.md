@@ -328,7 +328,8 @@ built](decoders.md#a-decoder-somebody-else-built).
 
 Each decoder has a track among the channels, where its wires would be. It starts as one row, which
 shows the items that sum up the rest. Press the chevron before its name to open its other rows and
-its wires, and press it again to shut them. This is SWD's open, on the same recording:
+its wires, and press it again to shut them. If your decoders read every channel, the first one is
+open from the start, so you still see its wires. This is SWD's open, on the same recording:
 
 ![SWD open, zoomed in on the debug port's first read. Its row says "Read DP 0x00: OK, 0x6BA02477". Under it are its wires SWCLK and SWDIO, then the parts, Request, OK and "Data and parity", and the bits, the request as 0xA5 and then the data's. SWDIO is drawn thin where the probe drives it and heavier where the target does, as the key by its name shows](img/viewer/tracks-day.webp)
 

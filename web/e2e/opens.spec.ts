@@ -113,6 +113,23 @@ test("a window, a row's place and a hidden channel are something to save, though
   await expect(entry(page, "Reset the view to how it was saved")).toHaveAttribute("aria-disabled", "true");
 });
 
+test("a decoder on all there is opens with the recording, folded is a way to have the view, and Reset opens it", async ({ page }) => {
+  const view = await open(page, "fixtures/decoding.record.tickwave");
+  const fold = view.getByRole("button", { name: "The rows of SWD" });
+  const reset = entry(page, "Reset the view to how it was saved");
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await about(page);
+  await expect(reset).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+  await fold.click();
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await about(page);
+  await reset.click();
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await fromName(page, "Go back to how I had the view");
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+});
+
 test("the order alone is stored with every channel, and Save says so; Copy for a page has it too", async ({ page }) => {
   await page.addInitScript(() => {
     const texts: string[] = ((window as unknown as { copied: string[] }).copied = []);
