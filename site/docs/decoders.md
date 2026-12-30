@@ -451,7 +451,7 @@ them, and gives each one's address and data.
 Choose "SPI, Flash", or if SPI is in the view already, "Serial flash on SPI". If your flash uses 4
 lines, set SPI's Lines used together to flash commands. "SPI, Flash" has it that way already.
 
-![SPI's row and the flash's under it. The flash's says Write Enable, "Erase 4 KiB 0x001000", then four times "Read Status: 0x03, busy", one that says ready, and "Page Program 0x0010F0, 38 bytes"](img/decoders/flash-day.webp)
+![SPI's row, and the flash's rows opened under it. "Page Program 0x012FE0, 54 bytes" ends, "Read Status: 0x03, busy" comes twice and "Read Status: 0x00, ready" once, and a second Page Program follows. The busy row says "Busy 27.5 µs to 41.25 µs". The notes say that the first program went past the page's end, and "No Write Enable" under the second, which is marked red](img/decoders/flash-day.webp)
 
 - **commands** has a box for each time the select is on.
 - **parts** has its address, its dummy clocks and its data, up to 32 bytes at a time. The data says
