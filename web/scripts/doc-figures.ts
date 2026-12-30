@@ -531,7 +531,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await more.click();
   await still(page, page.locator("#view"), f("editor"));
 
-  // SWD decoded and open, zoomed in on the debug port's first read. The sidecar declares the
+  // SWD decoded, open as it's on both channels, zoomed in on the debug port's first read. The sidecar declares the
   // roles SWD paints, which stand by SWDIO's name.
   view = await openPage(page, "src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml");
   await view.locator('[part~="add-row"]').click();
@@ -540,7 +540,6 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await dialog.locator("[role=option]").filter({ has: page.locator(".label", { hasText: /^SWD$/ }) }).click();
   await putOn(dialog).click();
   await decoded(view);
-  await view.getByRole("button", { name: "The rows of SWD", exact: true }).click();
   await setWindow(view, 377_090_000, 377_145_000);
   await settled(view);
   await still(page, page.locator("#view"), f("tracks"));

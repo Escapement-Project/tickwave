@@ -112,6 +112,13 @@ export function rowsOf(top: Top, analyses: readonly RowAnalysis[], open: OpenRow
   return [...shown, ...group.flatMap((a) => trackOf(analyses, a, open.analyses.has(a)))];
 }
 
+/** The analysis that opens by itself as a view's first come, of its `rows` with none open: the topmost,
+ * where they have no trace in sight. */
+export function opensFirst(rows: readonly ViewRow[]): number | null {
+  if (rows.some((row) => row.kind === "channel" || row.kind === "wire")) return null;
+  return rows.find((row) => row.kind === "decoder")?.analysis ?? null;
+}
+
 /** The channels `top` holds, each once: its own, or its analyses' wires in their ports' order. */
 export function wiresOf(top: Top, analyses: readonly RowAnalysis[]): number[] {
   return "channel" in top ? [top.channel] : [...new Set(top.group.flatMap((a) => analyses[a].wires))];

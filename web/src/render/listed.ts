@@ -29,9 +29,9 @@ export interface ListRow {
 
 export interface RowList {
   readonly rows: readonly ListRow[];
-  /** The rows there would be with every decoder folded: the plot's height is shared among these, so
-   * opening one moves nothing above it. */
-  readonly folded: readonly ViewRow[];
+  /** The rows there would be if the reader had opened and folded no decoder: the plot's height is shared
+   * among these, so opening one moves nothing above it. */
+  readonly first: readonly ViewRow[];
   /** The group of channels named in a band over what stands at a place, with its first channel. */
   readonly heads: ReadonlyMap<number, { readonly group: string; readonly index: number }>;
   /** The names column's width. Where names stand over their rows, the plot's margin. */
@@ -69,14 +69,14 @@ export interface Sized {
   readonly most: number;
 }
 
-/** `list`'s rows from `top` on, each as high as `sized` says or, for those of the folded list,
+/** `list`'s rows from `top` on, each as high as `sized` says or, for those of the first,
  * with its share of `room`, and where the bands of its `heads` stand, each `head` high, by their
  * places. Only the first rows that end by `tallest`, one at least. */
 export function placed(list: RowList, top: number, room: number | null, tallest: number, sized: (row: ShownRow) => Sized, head: number): { readonly lines: ListLine[]; readonly heads: ReadonlyMap<number, number> } {
-  const folded = list.folded.map(sized);
-  const taken = folded.reduce((sum, s) => sum + s.height + list.band, list.heads.size * head);
-  const shared = grown(folded.map((s) => s.height), folded.map((s) => s.most), room === null ? 0 : Math.max(0, room - taken));
-  const heights = new Map(list.folded.map((row, i) => [rowId(row), shared[i]]));
+  const first = list.first.map(sized);
+  const taken = first.reduce((sum, s) => sum + s.height + list.band, list.heads.size * head);
+  const shared = grown(first.map((s) => s.height), first.map((s) => s.most), room === null ? 0 : Math.max(0, room - taken));
+  const heights = new Map(list.first.map((row, i) => [rowId(row), shared[i]]));
   const lines: ListLine[] = [];
   const heads = new Map<number, number>();
   // A group that is shut has its band and no rows.

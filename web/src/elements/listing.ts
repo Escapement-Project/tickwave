@@ -36,8 +36,9 @@ export interface Listing {
   readonly lengths: ReadonlySet<number>;
   /** The groups whose rows are put away, by name: their heads stay. */
   readonly shut: ReadonlySet<string>;
-  /** The analyses open, and those without a row, by id. */
+  /** The analyses open, those open by themselves, and those without a row, by id. */
   readonly open: ReadonlySet<string>;
+  readonly opened: ReadonlySet<string>;
   readonly hidden: ReadonlySet<string>;
   /** The item a page cites, by its analysis's id and its row's first lane; `all` once the reader
    * has asked for the rest of its rows. */
@@ -104,8 +105,9 @@ export function listOf(from: Listing): Listed {
   const tops = kept.length > 0 ? [...kept, ...all.filter((top) => !kept.includes(top))] : all;
   const row = citedAt < 0 ? -1 : decoders[turn[citedAt]].listed.findIndex(([lane]) => lane === cited!.lane);
   const hidden = new Set(channels.flatMap((c, i) => (from.channels.has(c) ? [] : [i])));
+  const placesOf = (ids: ReadonlySet<string>) => turn.flatMap((k, i) => (ids.has(decoders[k].id) ? [i] : []));
   const open: OpenRows = {
-    analyses: new Set(turn.flatMap((k, i) => (from.open.has(decoders[k].id) || (cited?.all && i === citedAt) ? [i] : []))),
+    analyses: new Set([...placesOf(from.open), ...(cited?.all ? [citedAt] : [])]),
     hidden,
     wires: from.wires,
     cited: row >= 0 && !cited!.all ? { analysis: citedAt, row } : null,
@@ -133,7 +135,7 @@ export function listOf(from: Listing): Listed {
   return {
     list: {
       rows,
-      folded: tops.flatMap((top) => rowsIn(top, { ...open, analyses: new Set() })),
+      first: tops.flatMap((top) => rowsIn(top, { ...open, analyses: new Set(placesOf(from.opened)) })),
       heads: new Map(heads),
       column: !wide ? OVER_COLUMN : from.given !== null ? WIDE.column + from.given : from.width >= WIDE.at ? WIDE.column : COLUMN,
       band: wide ? 0 : from.given !== null ? GIVEN_BAND : BAND,

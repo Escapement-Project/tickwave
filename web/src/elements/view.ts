@@ -2649,7 +2649,7 @@ export class TickwaveView extends TickwaveElement {
     const stored = this.#loaded?.annotations.declared.view;
     const [first, last] = [stored?.start ?? this.#start(), stored?.end ?? this.#extent()];
     const window = first <= this.#start() && last >= this.#extent() ? null : this.#clamped({ start: first, end: last });
-    return { window, channels: null, persistence: null, shown: [], hid: [], decoders: { shown: [], hid: [] }, open: [], order: null, kept: [], lengths: [], heights: [], overlays: [], ranges: [], mine: false };
+    return { window, channels: null, persistence: null, shown: [], hid: [], decoders: { shown: [], hid: [] }, open: this.#rows.opened, order: null, kept: [], lengths: [], heights: [], overlays: [], ranges: [], mine: false };
   }
 
   /** How the view is to stand once its recording is in. */
