@@ -979,10 +979,12 @@ function openPage(): void {
     if (m?.op !== "worked-out") return m?.op === "failed" ? m.message : STOPPED;
     if (token !== opened) return STOPPED;
     const [back, at] = [reworked ?? comesBack(), corner.stands];
-    // The row of a new one goes under that of the first it's worked out from.
+    // The row of a new one goes under that of the first it's worked out from, though the file lists
+    // the rows it opens with.
     const order = [...(at?.shown ?? [])];
     for (const d of add) order.splice(order.indexOf(operands(d)[0]) + 1 || order.length, 0, d.name);
-    openOne(new File([m.file], from.name), [], undefined, at && { ...at, view: { ...at.view, order: add.length > 0 ? order : at.view.order } });
+    const shown = at && [...at.view.shown, ...add.map((d) => d.name)];
+    openOne(new File([m.file], from.name), [], undefined, at && { ...at, view: { ...at.view, shown: shown!, order: add.length > 0 ? order : at.view.order } });
     reworked = back;
     return null;
   }

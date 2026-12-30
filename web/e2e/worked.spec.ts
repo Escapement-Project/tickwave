@@ -110,6 +110,19 @@ test("one added to a recording shows under what it's worked out from, all else a
   await expect(save(page)).toBeHidden();
 });
 
+test("one added to a recording whose file lists its rows has its row, and Save lists it", async ({ page, browserName }) => {
+  const view = await open(page, ENERGY);
+  await (await rowSheet(view, "range")).getByRole("button", { name: "Hide it" }).click();
+  await addNote(view, "here");
+  await saved(page, `listed-${browserName}.tickwave`);
+  await expect(page.locator("#edit-state")).toHaveText("Saved");
+  await add(page, "Power", ["V", "I"], "Drawn");
+  await shows(view, ["V", "Drawn", "I", "under_range", "DIO0", "P"]);
+  const { path } = await saved(page, `drawn-listed-${browserName}.tickwave`);
+  const [hand] = (JSON.parse(execFileSync(process.execPath, ["scripts/bundled.ts", path], { encoding: "utf8" })) as string[]).filter((n) => n.endsWith(".toml"));
+  expect(execFileSync(process.execPath, ["scripts/bundled.ts", path, hand], { encoding: "utf8" })).toContain('channels = ["V", "Drawn", "I", "under_range", "DIO0", "P"]');
+});
+
 test("one taken out comes back with Discard, and is out of the file once saved", async ({ page, browserName }) => {
   const view = await open(page, ENERGY);
   // One that is recorded can't go.
