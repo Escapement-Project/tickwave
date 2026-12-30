@@ -65,6 +65,11 @@ pub struct Opened {
 pub struct Check(Arc<Blocks>);
 
 impl Check {
+    /// The recording, opened once more.
+    pub(crate) fn recording(&self) -> Result<Recording, Error> {
+        Ok(open(Arc::clone(&self.0.input))?.recording)
+    }
+
     /// Decodes every block of channel `c`.
     pub fn channel(&self, c: usize) -> Result<(), Error> {
         for b in self.0.refs.get(c).into_iter().flatten() {

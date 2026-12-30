@@ -13,8 +13,10 @@ use escapement_tickwave_format::model::{
     Analog, Channel, ChannelData, Digital, Ratio, Recording, Samples, Shaping, Source, SourceFormat,
 };
 use escapement_tickwave_import::convert::{self, Pass, Progress, Settings, Step};
+use escapement_tickwave_import::derive::{Derive, Rule};
 use escapement_tickwave_import::input::Input;
 use escapement_tickwave_import::merge;
+use escapement_tickwave_import::merge::worked::{Change, worked};
 use escapement_tickwave_import::saleae::{self, SampleRate};
 
 /// The items a pass reports at a time.
@@ -371,6 +373,47 @@ fn a_stop_ends_a_merge_before_it_counts_a_cut_channels_edges() {
         "{} bytes written",
         out.get_ref().len()
     );
+}
+
+/// A stop as a digital channel worked out from V is added to a finished recording ends the count of
+/// its edges at V's next run of samples, so the rest of V isn't read.
+#[test]
+fn a_stop_ends_the_count_of_an_added_channels_edges() {
+    // Samples with no pattern, enough of them for several blocks.
+    let noisy = || {
+        let mut r = capture(Arc::default());
+        if let ChannelData::Analog(a) = &mut r.channels[1].data {
+            let mut rng = fastrand::Rng::with_seed(1);
+            (a.period, a.count) = (Ratio::ONE, 6 * ITEMS);
+            a.samples = Samples::F32(Box::new((0..6 * ITEMS).map(move |_| rng.f32())));
+        }
+        Ok(r)
+    };
+    let mut out = Cursor::new(Vec::new());
+    convert::convert(&noisy, &settings(), &Quiet, &mut out).unwrap();
+    let bytes: Arc<[u8]> = out.into_inner().into();
+    let read = Arc::new(AtomicU64::new(0));
+    let rx = Derive {
+        name: "RX".into(),
+        rule: Rule::Levels {
+            from: "V".into(),
+            low: "0.2".into(),
+            high: "0.8".into(),
+        },
+    };
+    let change = Change {
+        add: vec![rx],
+        ..Change::default()
+    };
+    let progress = Stopping::at(None);
+    progress.flag.store(true, Ordering::Relaxed);
+    let input = inputs(&bytes, &read).unwrap().remove(0);
+    read.store(0, Ordering::Relaxed);
+    let mut out = Cursor::new(Vec::new());
+    let made = worked(input, &change, "new.tickwave", &progress, &mut out);
+    assert!(matches!(made, Err(merge::Error::Stopped)));
+    let read = read.load(Ordering::Relaxed);
+    assert!(read < bytes.len() as u64 / 2, "{read} of {}", bytes.len());
 }
 
 /// A stop as the merge's encoding starts ends each channel at its next run of items, and the merge
