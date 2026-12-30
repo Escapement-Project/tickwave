@@ -7,7 +7,7 @@ use escapement_tickwave_egui::view::format::header::{Kept, Offset, RateOrigin, S
 use escapement_tickwave_egui::view::format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::readouts::{
-    format_bytes, format_interval, format_source_interval, format_tick,
+    format_brief, format_bytes, format_interval, format_source_interval, format_tick,
 };
 use escapement_tickwave_egui::view::{ChannelKind, Recording};
 
@@ -244,6 +244,17 @@ pub fn rows(d: &Described) -> Vec<(String, String)> {
         rows.push(("Content id".into(), id.clone()));
     }
     rows
+}
+
+/// How long `r` is and how many channels it has, as the Open page's lists of recordings say it.
+pub fn line(r: &Recording) -> String {
+    let sources = r.sources().iter().map(|s| (s.stretch, s.timebase));
+    let long = format_brief(r.length(), r.timebase(), finest(r.timebase(), sources));
+    let (n, s) = match r.channels().len() {
+        1 => (1, ""),
+        n => (n, "s"),
+    };
+    format!("{long}, {n} channel{s}")
 }
 
 /// `r` as the details read it, `name` its file's or address's and `bytes` its size where known.

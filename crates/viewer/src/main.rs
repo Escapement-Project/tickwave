@@ -16,6 +16,7 @@ mod corner;
 mod dialog;
 mod drawn;
 mod empty;
+mod examples;
 mod explain;
 mod export_form;
 mod facts;
@@ -55,7 +56,9 @@ mod settings;
 mod setup;
 mod shared;
 mod sidecar;
+mod sketch;
 mod source;
+mod split;
 mod spool;
 mod tab;
 mod tabs;
@@ -246,7 +249,10 @@ impl App {
             Command::Open(next) => tab.open_next(shared, ctx, frame, next),
             Command::Address => {
                 if tab.busy(shared).is_none() {
-                    shared.address = Some(AddressForm::default());
+                    match tab.capture.is_none() && tab.opening.is_none() {
+                        true => tab.start.focus = true,
+                        false => shared.address = Some(AddressForm::default()),
+                    }
                 }
             }
             Command::Setup => tab.pick_setup(ctx, frame),

@@ -129,7 +129,7 @@ fn the_settings_open_from_an_empty_tab() {
     let mut app = super::app(None);
     let nodes = after(&mut app, &ctx, SIZE, vec![vec![]]);
     let settings = find(&nodes, "Settings…").rect;
-    let middle = find(&nodes, "Open an address…").rect;
+    let middle = find(&nodes, "Open").rect;
     let open = after(&mut app, &ctx, SIZE, clicked(settings.center()));
     let sheet = find(&open, "Settings").rect;
     assert!(sheet.left() > middle.right(), "{sheet:?} on {middle:?}");

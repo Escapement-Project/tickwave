@@ -139,8 +139,10 @@ raised piece of it. Drag that piece to move, drag an end of it to zoom, or press
 to go there. It shows how much happens on the digital channels, with the first analog channel above
 them, and marks your cursors and the item selected.
 
-For Rust hosts, `SmallRecording` draws a whole recording in small, for a list of them, and can be kept as
-bytes.
+An empty tab of the native viewer has one place to drop a capture or choose it, with an address and two
+examples under it, as on the Open page. What you opened last is there with its channels drawn small, its
+length and how many it has. For Rust hosts, `SmallRecording` draws a whole recording so, for a list of
+them, and can be kept as bytes.
 
 Beside the strip, two arrows go back to what was on screen before and forward again, as Backspace and
 Shift+Backspace do. The button after them shows the whole capture, and Fit the whole capture is gone
@@ -511,7 +513,7 @@ an empty sidecar put in it.
 What you can do with a recording is under its name too, in the native viewer as on the Open page: open
 another, export it, take a picture, or change the settings. What you can't do now says why. The File, View
 and Help menus are gone, and with them Alt+F, Alt+V and Alt+H. Every other key is as it was. An empty tab
-has the ways to open something, what you opened last, the settings, the keys and About tickwave.
+has the settings, the keys and About tickwave at its foot.
 
 You set a capture up in its rows in the native viewer too, as on the Open page. Each has a tick to leave
 the channel out, its name and its unit, and says how many edges it has. Press the name a channel has in

@@ -407,7 +407,7 @@ fn a_new_window_opens_once_a_press() {
 #[test]
 fn closing_goes_the_windows_own_way() {
     let ctx = desktop_context();
-    let mut app = app(None);
+    let mut app = showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
     after(&mut app, &ctx, SIZE, vec![vec![key(Key::L, CTRL)]]);
     let typed = vec![Event::Text("some words".into())];
     frame(&mut app, &ctx, typed, false, None).drop_without_applying_deltas();
@@ -415,7 +415,8 @@ fn closing_goes_the_windows_own_way() {
     assert!(!commands(out).contains(&egui::ViewportCommand::Close));
     let out = frame(&mut app, &ctx, vec![key(Key::Q, CTRL)], false, None);
     assert!(commands(out).contains(&egui::ViewportCommand::Close));
-    assert_eq!(app.shared.address.as_ref().unwrap().recording, "some words");
+    let form = app.shared.address.as_ref().unwrap();
+    assert_eq!(form.given.recording, "some words");
 }
 
 /// F1, or the sheet's Keys, opens every key by place, with what each does, over what is there, and shuts

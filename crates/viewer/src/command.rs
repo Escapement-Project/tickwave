@@ -9,7 +9,7 @@ use crate::tabs::Do;
 
 pub enum Command {
     Open(Next),
-    /// Open an address…, whose form then asks for one.
+    /// To type an address: in the tab where that has nothing open, else in Open an address…'s form.
     Address,
     /// Take names and decoders from a recording….
     Setup,
@@ -53,6 +53,8 @@ pub enum Next {
     Member(usize),
     /// One of the recent ones.
     Recent(String),
+    /// One of those that come with the program, by its place.
+    Example(usize),
     /// The capture the recording shown was saved from, back in its place (Shape again).
     ShapeAgain,
     /// Repair a copy, of the file the last open found cut off, which then opens.

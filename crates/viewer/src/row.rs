@@ -5,6 +5,8 @@ use escapement_tickwave_egui::controls::menu_item;
 use escapement_tickwave_egui::keys::Press;
 use escapement_tickwave_egui::{RowEntry, RowWay};
 
+use crate::lines;
+
 /// An entry of a menu: its words, the key that does the same, what it does where the words don't
 /// say, and why it is off, where it is. Whether it was chosen.
 pub fn entry(
@@ -29,10 +31,7 @@ pub fn told(ui: &mut Ui, item: impl Widget, says: Option<&str>, off: Option<&str
 /// `told`'s, for one that says `more` of itself, or of why it isn't `on` where that isn't plain.
 pub fn offered(ui: &mut Ui, item: impl Widget, on: bool, more: Option<&str>) -> bool {
     menu_item(ui, on, |ui: &mut Ui| {
-        let entry = ui.add(item);
-        if entry.gained_focus() {
-            entry.scroll_to_me(None);
-        }
+        let entry = lines::in_sight(ui.add(item));
         match more {
             Some(words) => entry.on_hover_text(words).on_disabled_hover_text(words),
             None => entry,

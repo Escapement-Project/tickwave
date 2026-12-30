@@ -7,6 +7,7 @@ use eframe::egui::{self, Context};
 use super::Tab;
 use crate::capture::Capture;
 use crate::command::Next;
+use crate::examples::EXAMPLES;
 use crate::handed::Given;
 use crate::leaving::{Leave, Unsaved};
 use crate::navigation::OpenAt;
@@ -168,6 +169,7 @@ impl Tab {
             | Next::Folder
             | Next::Dropped(..)
             | Next::Recent(_)
+            | Next::Example(_)
             | Next::Address { .. } => false,
             _ if shown(Capture::unfinished) => true,
             Next::Add { .. } => shown(Capture::editing_changed),
@@ -192,6 +194,7 @@ impl Tab {
             }
             Next::Member(place) => self.open_member(shared, ctx, place),
             Next::Recent(place) => self.open_recent(shared, place),
+            Next::Example(k) => self.open_example(shared, ctx, &EXAMPLES[k]),
             Next::Address { recording, sidecar } => {
                 let sidecar = sidecar.map(PathBuf::from);
                 let given = Given::new(recording.into(), sidecar, OpenAt::default());

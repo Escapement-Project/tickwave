@@ -140,6 +140,15 @@ impl Capture {
         self.stage.followed().and_then(|_| self.source.file())
     }
 
+    /// Its place in the list of those opened before and what holds it, once it is all there and its
+    /// plot has what it waits for.
+    pub fn to_sketch(&self) -> Option<(&str, &Source)> {
+        let changes = self.follows().is_some() || self.stage.reworked().is_some();
+        let settled = !changes && !self.viewer.busy();
+        let place = self.place.as_deref().filter(|_| settled)?;
+        Some((place, &self.source))
+    }
+
     /// Whether its finished recording is being opened.
     #[cfg(test)]
     pub fn finishing(&self) -> bool {

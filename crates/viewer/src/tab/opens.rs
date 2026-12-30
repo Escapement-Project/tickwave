@@ -12,6 +12,7 @@ use super::Tab;
 use crate::capture::{Capture, made};
 use crate::capture_list::TableFields;
 use crate::convert::{self, Converting, Progress};
+use crate::examples::Example;
 use crate::explain::Failure;
 use crate::files::{self, SIDECAR_ALONE, Taken};
 use crate::folders::filename;
@@ -172,6 +173,22 @@ impl Tab {
             let mut capture = open_at(ctx, source, hand, left, target, &options.spools)?;
             capture.sidecar_from(sidecar.filter(|sidecar| is_address(sidecar)));
             Ok(capture)
+        });
+    }
+
+    /// Opens `example`, which the list of recent ones doesn't have: it is always there.
+    pub fn open_example(&mut self, shared: &mut Shared, ctx: &Context, example: &'static Example) {
+        let what = Opens {
+            name: example.name(),
+            ..Opens::default()
+        };
+        let left = shared.left_off();
+        let spools = shared.spools.clone();
+        self.begin(shared, ctx, what, move |ctx, _, _| {
+            let opened = example.open(&spools).map_err(|why| Failure::Other {
+                message: format!("Could not open {}: {why}", example.name()),
+            });
+            open_at(ctx, opened?, None, left, OpenAt::default(), &spools)
         });
     }
 

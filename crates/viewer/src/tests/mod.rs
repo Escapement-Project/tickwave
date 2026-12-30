@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::shelf::List;
 
-use crate::address::NOT_AN_ADDRESS;
+use crate::address::{Addresses, NOT_AN_ADDRESS};
 use crate::capture::{Capture, Offer, STILL_LOADING, Stage};
 use crate::dialog::Wants;
-use crate::empty::{HINT, WIDTH as EMPTY_WIDTH};
+use crate::empty::WIDTH as EMPTY_WIDTH;
 use crate::folders::filename;
 use crate::http::is_address;
 use crate::leaving::{
@@ -847,10 +847,12 @@ fn an_address_opens_with_the_sidecar_at_its_address() {
             .into(),
     );
     let ctx = desktop_context();
-    let mut app = app(None);
+    let mut app = adding::showing(&ctx, &crate::testing::fixture("energy.tickwave"));
     app.shared.address = Some(AddressForm {
-        recording: server.url("/f/identify-swd.tickwave"),
-        sidecar: server.url("/f/identify-swd.annotations.toml"),
+        given: Addresses {
+            recording: server.url("/f/identify-swd.tickwave"),
+            sidecar: server.url("/f/identify-swd.annotations.toml"),
+        },
         ..AddressForm::default()
     });
     // A modal lays itself out in its first frame and shows from the next.
@@ -980,12 +982,12 @@ fn the_command_line_takes_addresses() {
     assert!(!is_address("http:/"));
 }
 
-/// Ctrl+L (Cmd+L on macOS), and File → Open an address…, show the form; an Open with something
-/// that isn't an address says so and keeps the form; Cancel puts it away.
+/// Ctrl+L (Cmd+L on macOS) over a recording shows the form; an Open with something that isn't an
+/// address says so and keeps the form; Cancel puts it away.
 #[test]
 fn open_an_address_shows_its_form_and_says_what_isnt_an_address() {
     let ctx = desktop_context();
-    let mut app = app(None);
+    let mut app = adding::showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
     let ctrl_l = egui::Event::Key {
         key: egui::Key::L,
         physical_key: None,
@@ -1006,7 +1008,7 @@ fn open_an_address_shows_its_form_and_says_what_isnt_an_address() {
     )
     .drop_without_applying_deltas();
     assert_eq!(
-        app.shared.address.as_ref().unwrap().recording,
+        app.shared.address.as_ref().unwrap().given.recording,
         "https://e.org/x"
     );
     for (recording, sidecar) in [
@@ -1014,16 +1016,14 @@ fn open_an_address_shows_its_form_and_says_what_isnt_an_address() {
         ("https://e.org/a.tickwave", "a.toml"),
     ] {
         let form = app.shared.address.as_mut().unwrap();
-        form.recording = recording.into();
-        form.sidecar = sidecar.into();
+        form.given.recording = recording.into();
+        form.given.sidecar = sidecar.into();
         press(&mut app, &ctx, "Open");
         assert!(app.tab.opening.is_none(), "{recording}");
         assert!(tells(&mut app, &ctx, NOT_AN_ADDRESS), "{recording}");
     }
     press(&mut app, &ctx, "Cancel");
     assert!(app.shared.address.is_none());
-    press(&mut app, &ctx, "Open an address…");
-    assert!(app.shared.address.is_some());
 }
 
 /// An address that doesn't give a recording says why in the Open page's words: a 404, no
@@ -1815,8 +1815,8 @@ fn repair_a_copy_asks_first_where_changes_arent_saved() {
     assert!(app.tab.capture.as_ref().is_some_and(Capture::unsaved));
 }
 
-/// An open that fails says why in the Open page's words, read out as it comes: with nothing shown, in
-/// the middle of the window, under what that says, which keeps its place.
+/// An open that fails says why in the Open page's words, read out as it comes: with nothing shown,
+/// where captures are dropped, and what is under that keeps its place.
 #[test]
 fn a_failed_open_says_why_in_the_empty_window() {
     let dir = tempfile::tempdir().unwrap();
@@ -1828,10 +1828,9 @@ fn a_failed_open_says_why_in_the_empty_window() {
     dressed(&ctx);
     ctx.enable_accesskit();
     let mut app = app(None);
-    let hint = HINT;
     let place = |app: &mut App| {
         let nodes = quiet(app, &ctx);
-        (nodes.iter()).find(|(l, _)| l == hint).unwrap().1
+        (nodes.iter()).find(|(l, _)| l == "Open").unwrap().1
     };
     let before = place(&mut app);
     app.tab
@@ -1868,11 +1867,7 @@ fn a_failed_open_says_why_in_the_empty_window() {
         .map(|(_, r)| r.width())
         .fold(f32::INFINITY, f32::min);
     assert!(widest <= EMPTY_WIDTH, "the window's, wrapped: {widest}");
-    assert_eq!(
-        place(&mut app),
-        before,
-        "what the window says keeps its place"
-    );
+    assert_eq!(place(&mut app), before);
 }
 
 /// The window takes the recording's title once it opens, its file's name where it states
@@ -1955,6 +1950,7 @@ mod sending;
 mod setup;
 mod shaping;
 mod sizes;
+mod start;
 mod tabs;
 mod told;
 mod unsaved;

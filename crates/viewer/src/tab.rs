@@ -18,7 +18,7 @@ use crate::capture::{Capture, OPENING, Refused, STALL};
 use crate::capture_list::Asked;
 use crate::command::{Command, Next};
 use crate::dialog::Dialog;
-use crate::empty;
+use crate::empty::{self, Start};
 use crate::handed::{Given, Place};
 use crate::jobs::landed;
 use crate::leaving::Leave;
@@ -52,6 +52,8 @@ pub struct Tab {
     pub heard: Heard,
     /// The recordings of the last set taken that held several, which the pick list shows.
     pub set: Option<Set>,
+    /// What it is with nothing open.
+    pub start: Start,
     /// The local file the last open found cut off, which Repair a copy repairs.
     pub repairable: Option<PathBuf>,
     pub repairing: Option<Repairing>,
@@ -75,6 +77,9 @@ impl Tab {
         if let Some(capture) = &mut self.capture {
             capture.poll_setup(ctx);
             capture.keep_following(ctx, held);
+            if let Some((place, source)) = capture.to_sketch() {
+                shared.recent.draw(ctx, place, source);
+            }
         }
         // One that opens while an ask waits keeps until it is answered, and while the export form is
         // open until it closes: they are about the capture shown. So is a Save, until it's done.
@@ -247,16 +252,16 @@ impl Tab {
         let frame = egui::Frame::new().fill(ui.visuals().panel_fill);
         let shown = egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             let Some(capture) = &mut self.capture else {
-                let all = ui.available_rect_before_wrap();
-                let inside = egui::UiBuilder::new().max_rect(all.shrink(16.0));
                 let on = empty::On {
                     said: self.heard(shared, ui.ctx()),
+                    start: &mut self.start,
+                    problem: &mut self.error,
                     recent: &mut shared.recent,
+                    examples: shared.examples.each(ui.ctx(), &shared.spools),
                     idle,
                     opening: self.opening.is_some(),
                 };
-                let from = ui.scope_builder(inside, |ui| empty::show(ui, &palette, on, pressed));
-                return Some(from.inner);
+                return Some(empty::show(ui, &palette, on, pressed));
             };
             capture.enable_export(can_export);
             capture.enable_joins(joins_off);

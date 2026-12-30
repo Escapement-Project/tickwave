@@ -1,7 +1,7 @@
-//! Open an address…'s form: the recording's address and, optionally, its sidecar's, as the Open
-//! page's form takes them.
+//! A recording's address and, optionally, its sidecar's, as the reader types them: in a tab with
+//! nothing open, and in Open an address…'s form over what is open.
 
-use eframe::egui::{self, Context, Ui};
+use eframe::egui::{self, Align2, Context, Response, TextEdit, Ui, Vec2, vec2};
 use escapement_tickwave_egui::{Palette, modal};
 
 use crate::command::Next;
@@ -13,13 +13,53 @@ use crate::lines;
 const WIDTH: f32 = 640.0;
 /// What Open says to a field that holds no address.
 pub const NOT_AN_ADDRESS: &str = "Give an address starting http:// or https://.";
+pub const SIDECARS: &str = "Its sidecar's address, if it has one";
 
 #[derive(Default)]
-pub struct AddressForm {
+pub struct Addresses {
     pub recording: String,
     pub sidecar: String,
+}
+
+impl Addresses {
+    /// What opens them, or why they can't be.
+    pub fn next(&self) -> Result<Next, &'static str> {
+        let recording = self.recording.trim().to_owned();
+        let sidecar = Some(self.sidecar.trim().to_owned()).filter(|s| !s.is_empty());
+        let given = || std::iter::once(&recording).chain(&sidecar);
+        match given().all(|given| is_address(given)) {
+            true => Ok(Next::Address { recording, sidecar }),
+            false => Err(NOT_AN_ADDRESS),
+        }
+    }
+
+    /// The fields, each `size` large, and whether Enter ended the typing there.
+    pub fn recording_field(&mut self, ui: &mut Ui, size: Vec2) -> (Response, bool) {
+        let hint = "https://example.org/capture.tickwave";
+        field(ui, (&mut self.recording, hint), size)
+    }
+
+    pub fn sidecar_field(&mut self, ui: &mut Ui, size: Vec2) -> (Response, bool) {
+        let hint = "https://example.org/capture.annotations.toml";
+        field(ui, (&mut self.sidecar, hint), size)
+    }
+}
+
+fn field(ui: &mut Ui, (text, hint): (&mut String, &str), size: Vec2) -> (Response, bool) {
+    let edit = TextEdit::singleline(text)
+        .hint_text(hint)
+        .align(Align2::LEFT_CENTER);
+    let edit = ui.add_sized(size, edit);
+    let entered = edit.lost_focus() && VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Enter);
+    (edit, entered)
+}
+
+/// Open an address…'s form.
+#[derive(Default)]
+pub struct AddressForm {
+    pub given: Addresses,
     /// Why the last Open was refused.
-    pub problem: Option<String>,
+    pub problem: Option<&'static str>,
     /// The form's first frame has put the keyboard in the recording's field.
     pub focused: bool,
 }
@@ -39,49 +79,31 @@ impl AddressForm {
         let id = egui::Id::unique("open an address");
         let modal = modal::show(ctx, palette, id, WIDTH, |ui| {
             modal::title(ui, palette, "Open an address");
-            let names = [
-                "The recording's address",
-                "Its sidecar's address, if it has one",
-            ];
+            let names = ["The recording's address", SIDECARS];
             let rows = modal::Rows::new(ui, names);
-            let field = |ui: &mut Ui, name: &str, text: &mut String, hint: &str| {
-                rows.row(ui, name, |ui, said| {
-                    let edit = ui.add(
-                        egui::TextEdit::singleline(text)
-                            .hint_text(hint)
-                            .desired_width(f32::INFINITY),
-                    );
-                    let edit = edit.labelled_by(said.id);
-                    let entered =
-                        edit.lost_focus() && VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Enter);
-                    (edit, entered)
-                })
-            };
-            let (first_field, first) = field(
-                ui,
-                names[0],
-                &mut self.recording,
-                "https://example.org/capture.tickwave",
-            );
-            let (_, second) = field(
-                ui,
-                names[1],
-                &mut self.sidecar,
-                "https://example.org/capture.annotations.toml",
-            );
-            if !self.focused {
-                first_field.request_focus();
-                self.focused = true;
+            let given = &mut self.given;
+            let size = |ui: &Ui| vec2(ui.available_width(), ui.spacing().interact_size.y);
+            let (recording, first) = rows.row(ui, names[0], |ui, said| {
+                let (field, entered) = given.recording_field(ui, size(ui));
+                (field.labelled_by(said.id), entered)
+            });
+            let second = rows.row(ui, names[1], |ui, said| {
+                let (field, entered) = given.sidecar_field(ui, size(ui));
+                field.labelled_by(said.id);
+                entered
+            });
+            if !std::mem::replace(&mut self.focused, true) {
+                recording.request_focus();
             }
             open = first || second;
-            if let Some(problem) = &self.problem {
+            if let Some(problem) = self.problem {
                 let text = egui::RichText::new(problem).color(ui.visuals().error_fg_color);
                 let said = ui.label(text);
                 lines::live(ui, said.id);
             }
             modal::buttons(ui, &["Cancel", "Open"], |ui| {
                 cancel = ui.button("Cancel").clicked();
-                let given = !self.recording.trim().is_empty();
+                let given = !self.given.recording.trim().is_empty();
                 open |= modal::primary(ui, palette, given, "Open").clicked();
             });
         });
@@ -91,16 +113,12 @@ impl AddressForm {
         if !open {
             return None;
         }
-        let recording = self.recording.trim().to_owned();
-        let sidecar = Some(self.sidecar.trim().to_owned()).filter(|s| !s.is_empty());
-        if ![&recording]
-            .into_iter()
-            .chain(&sidecar)
-            .all(|a| is_address(a))
-        {
-            self.problem = Some(NOT_AN_ADDRESS.into());
-            return None;
+        match self.given.next() {
+            Ok(next) => Some(Answer::Open(next)),
+            Err(why) => {
+                self.problem = Some(why);
+                None
+            }
         }
-        Some(Answer::Open(Next::Address { recording, sidecar }))
     }
 }
