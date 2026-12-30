@@ -34,6 +34,8 @@ mod around;
 #[cfg(feature = "decode")]
 mod aside;
 mod edge;
+#[cfg(feature = "article")]
+mod figures;
 mod fold;
 #[cfg(feature = "decode")]
 mod picture;
@@ -48,6 +50,10 @@ pub(crate) use around::{Ask as AroundAsk, Did as ChannelDid, Read as AroundRead}
 pub(crate) use aside::Pending;
 pub(crate) use edge::{Found, PendingSeek, Seek};
 use edge::{SeekJob, Seeks, seek_job};
+#[cfg(feature = "article")]
+pub(crate) use figures::{
+    Ask as FigureAsk, Channels as FigureChannels, Of as FigureOf, Read as FigureRead, stretch_of,
+};
 #[cfg(feature = "decode")]
 pub(crate) use fold::whole;
 pub(crate) use fold::{At, FoldAsk, FoldState, Folding, Image, Of};
@@ -409,6 +415,8 @@ pub(crate) struct Slot {
     arounds: aside::Aside<around::Ask>,
     #[cfg(feature = "decode")]
     pictures: aside::Aside<picture::Ask>,
+    #[cfg(feature = "article")]
+    figures: aside::Aside<figures::Ask>,
     /// The newest pulse a graph asked to have measured, not yet started, by its ask's number.
     measure: Option<(u64, Measure)>,
     /// The measurement running, which a newer ask or `cancel_measure` cancels.
@@ -469,6 +477,8 @@ impl Slot {
             self.arounds.cancel();
             self.pictures.cancel();
         }
+        #[cfg(feature = "article")]
+        self.figures.cancel();
     }
 
     /// Drops the measurement not yet started and cancels the one under way.
@@ -800,6 +810,8 @@ impl Viewer {
                 arounds: Default::default(),
                 #[cfg(feature = "decode")]
                 pictures: Default::default(),
+                #[cfg(feature = "article")]
+                figures: Default::default(),
                 measuring: None,
                 measured: None,
                 measures: 0,
@@ -1054,6 +1066,8 @@ impl Viewer {
             slot.arounds.cancel();
             slot.pictures.cancel();
         }
+        #[cfg(feature = "article")]
+        slot.figures.cancel();
         slot.cancel_measure();
         cancel(slot.running.as_ref());
         slot.sent = None;
@@ -1404,6 +1418,11 @@ fn answer(shared: &Shared) {
                 #[cfg(feature = "decode")]
                 if slot.pictures.waits() {
                     slot = aside::aside_job::<picture::Ask>(shared, slot);
+                    continue;
+                }
+                #[cfg(feature = "article")]
+                if slot.figures.waits() {
+                    slot = aside::aside_job::<figures::Ask>(shared, slot);
                     continue;
                 }
                 if slot.fold.due() {
@@ -1784,6 +1803,8 @@ mod tests {
             arounds: Default::default(),
             #[cfg(feature = "decode")]
             pictures: Default::default(),
+            #[cfg(feature = "article")]
+            figures: Default::default(),
             measure: None,
             measuring: None,
             measured: None,

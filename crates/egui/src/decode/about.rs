@@ -11,7 +11,7 @@ use escapement_tickwave_decode::{
     AnalysisId, Id, Item, Notation, Ref, Revision, Schema, Span, Store, Tick,
 };
 use escapement_tickwave_present::cells::{self, cells, read_as};
-use escapement_tickwave_present::decoding::{Common, Running, clock_port};
+use escapement_tickwave_present::decoding::{Common, Running, Source, clock_port};
 use escapement_tickwave_present::moment::{self, moment, reach};
 use escapement_tickwave_present::selected::{Panelled, part_elements};
 use escapement_tickwave_present::wrong::{Wrong, wrong};
@@ -484,11 +484,11 @@ impl Held {
         stretch: &Range<i64>,
     ) -> Option<Self> {
         let k = found.analysis;
-        let held = Self::of(of, analyses, k, stretch);
+        let (an, src) = (&analyses[k], of.r.source(k, stretch));
+        let held = Self::of(of.r, k, &src, stretch);
         if found.lines.is_empty() {
             return held;
         }
-        let (an, src) = (&analyses[k], of.r.source(k, stretch));
         let axis = |t| an.map.axis_saturating(t);
         let line = |l: &moment::Line| {
             let mut line = Item::new(l.first, l.at.start);
@@ -553,9 +553,9 @@ impl Held {
         };
     }
 
-    fn of(of: &Of<'_>, analyses: &[Panelled<'_>], k: usize, stretch: &Range<i64>) -> Option<Self> {
-        let (r, an) = (of.r, &analyses[k]);
-        let src = r.source(k, stretch);
+    /// What `src` has of lane `k` over `stretch`; None where that is counts, or too many items.
+    pub fn of(r: &Running, k: usize, src: &Source<'_>, stretch: &Range<i64>) -> Option<Self> {
+        let an = &r.lanes[k];
         if src.to_counts {
             return None;
         }
@@ -580,7 +580,7 @@ impl Held {
         if items.len() > HELD {
             return None;
         }
-        let overlap = overlap(an.schema, items.values());
+        let overlap = overlap(&an.schema, items.values());
         // What their labels are read from beside them, and what an error happened to.
         let own = |to: &Ref| match to {
             Ref::Own(id) => Some(*id),
@@ -596,8 +596,8 @@ impl Held {
             .collect();
         let is_error = |i: &Item| faults.get(&i.id).is_some_and(|f| !f.expected);
         Some(Self {
-            density: Density::of(an.schema, &items, &an.map, condition),
-            wrong: wrong(an.schema, &items, an.schema.lead, is_error),
+            density: Density::of(&an.schema, &items, &an.map, condition),
+            wrong: wrong(&an.schema, &items, an.schema.lead, is_error),
             faults,
             spelt: None,
             settled: src.settled,

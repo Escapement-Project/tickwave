@@ -35,6 +35,8 @@ default = ["live"]
 live = ["escapement-tickwave-view/live"]
 # Decode tracks: an analysis's items drawn under a graph.
 decode = ["dep:escapement-tickwave-decode", "escapement-tickwave-decode/record", "dep:escapement-tickwave-look", "dep:escapement-tickwave-present"]
+# A view for reading, with links and figures in an app's own text.
+article = ["decode"]
 # `Palette::from(&Face)`: the Escapement Project's desktop face, with its tokens and fonts.
 face = ["dep:escapement-tickwave-desktop"]
 

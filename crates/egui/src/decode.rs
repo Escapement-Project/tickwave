@@ -6,6 +6,8 @@
 //! worker, in a chain of its own (`Running::list_span`).
 
 pub(crate) mod about;
+#[cfg(feature = "article")]
+pub(crate) mod aside;
 mod chosen;
 mod errors;
 mod expected;
@@ -981,7 +983,7 @@ fn work(
             refused = taken.err();
         }
         read_beside(shared, r, (shown.is_some(), *finds));
-        let drawn = r.after_step();
+        let drawn = r.after_step() | r.aside_step();
         let fed = feed(shared, r, *run);
         let now = Instant::now();
         failed.iter_mut().for_each(|f| f.needed = false);

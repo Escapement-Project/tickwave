@@ -3,6 +3,8 @@
 //! `ViewState`, and readers of what a frame painted.
 
 mod annotate;
+#[cfg(feature = "article")]
+mod article;
 #[cfg(feature = "decode")]
 mod channel_sheet;
 #[cfg(feature = "decode")]

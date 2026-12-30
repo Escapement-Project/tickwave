@@ -10,6 +10,12 @@
 //! thread's are `sketch job`, `query job`, `shape job`, `fold job` and `snapshot`, around the view
 //! core's own.
 
+#[cfg(feature = "article")]
+#[expect(
+    dead_code,
+    reason = "the article's links and figures, which come next, draw it"
+)]
+mod article;
 mod cells;
 #[cfg(feature = "decode")]
 mod channel_sheet;
