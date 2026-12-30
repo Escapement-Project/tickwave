@@ -1676,7 +1676,9 @@ impl Standing<'_> {
                 };
                 let from = &from;
                 let on = pairs::On { scene, from, wide };
-                (state.pairs).show(ui, list, &on, (&mut state.view, step), did)
+                (state.pairs).show(ui, list, &on, (&mut state.view, step), did);
+                // At once as tall as it gets, or what is over its rows would move as they come.
+                f32::MAX
             }
             Some(open) => {
                 // Its rows are read for the strip's marks and a step though the item has its place.

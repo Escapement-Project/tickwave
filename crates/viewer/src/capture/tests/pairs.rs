@@ -1146,13 +1146,10 @@ fn tab_goes_through_the_list_as_it_reads() {
     assert_eq!(named(&mut scene).as_deref(), Some("pairs"));
 }
 
-/// All of it is read again now and then, and until that is done what was read before stands, the
-/// pair selected with it.
-#[test]
-fn a_recording_still_written_has_its_pairs_read_again() {
-    let dir = tempfile::tempdir().unwrap();
+/// A recording of CLK still being written, `edges` of it so far, and followed.
+fn still_written(dir: &tempfile::TempDir, edges: i64) -> (Recorder, Scene) {
     let mut recorder = Recorder::new(dir.path().join("growing.tickwave"));
-    recorder.write(2000);
+    recorder.write(edges);
     let ctx = context();
     let source = super::Source::File(recorder.path.clone());
     let mut scene = Scene {
@@ -1162,8 +1159,18 @@ fn a_recording_still_written_has_its_pairs_read_again() {
         ctx,
         size: SIZE,
     };
+    let length = recorder.at;
+    scene.until("what there is of it", |s| s.length() == Some(length));
+    (recorder, scene)
+}
+
+/// All of it is read again now and then, and until that is done what was read before stands, the
+/// pair selected with it.
+#[test]
+fn a_recording_still_written_has_its_pairs_read_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut recorder, mut scene) = still_written(&dir, 2000);
     scene.tall = Some(420.0);
-    scene.until("what there is of it", |s| s.length() == Some(2_000_000));
     scene.press(FOOT_ENTRY);
     until(&mut scene, "all 999");
     let row = scene.rows_in_sight()[1].rect.center();
@@ -1178,6 +1185,26 @@ fn a_recording_still_written_has_its_pairs_read_again() {
         says.tally == "all 1,499"
     });
     assert_eq!(says.chips[0], "shortest 2.000 µs");
+}
+
+/// The list is at once as tall as it gets: what is over its rows stays where it is as they come.
+#[test]
+fn nothing_over_the_list_moves_as_pairs_come() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut recorder, mut scene) = still_written(&dir, 6);
+    scene.press(FOOT_ENTRY);
+    until(&mut scene, "all 2");
+    let at = |scene: &mut Scene| {
+        let nodes = scene.seen().0;
+        let is = |n: &&Node| n.label == "From which of its edges: rises";
+        nodes.iter().rfind(is).expect("the kind of edge").rect
+    };
+    let was = at(&mut scene);
+    recorder.write(1000);
+    let all = "How long the pairs are: 502 pairs";
+    scene.heard_until(all, |says| says.iter().any(|said| said == all));
+    scene.whole(vec![]);
+    assert_eq!(at(&mut scene), was);
 }
 
 /// The pair selected was an answer to the question before. The list stays as the cursors go.
