@@ -238,5 +238,5 @@ test("pairs of a channel that isn't digital are refused, and pairs let go of rea
   await assert.rejects(readAll(r, [end(SWCLK, "rise"), end(2, "rise")]), /channel 2/);
   const n = await r.pairs({ ends: [end(SWCLK, "rise"), end(SWDIO, "rise")], start: 0, end: LENGTH, shape: [] });
   r.pairsClose(n);
-  await assert.rejects(r.pairsOn(n), /no pairs/);
+  await assert.rejects(r.pairsOn(n), /not being read/);
 });

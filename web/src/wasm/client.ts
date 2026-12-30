@@ -4,7 +4,7 @@
 import { declaredFromCore, fromCore, NONE_DECLARED, type Analysis, type Called, type CoreAnnotation, type DeclaredOverlay, type DeclaredPersistence, type Sidecar, type StoredView, type Waiting } from "../annotations.ts";
 import { fileNameOf } from "../names.ts";
 import type { Role } from "../roles.ts";
-import type { PairsAsk, PairsPast, PairsRead, PairsReading } from "../pairs.ts";
+import type { PairsAsk, PairsPast, PairsRead, PairsReading, TotalsAsk, TotalsRead, TotalsReading } from "../pairs.ts";
 import type { DotsAsk, LengthDots, Pulse, PulseAsk } from "../render/lengths.ts";
 import type { Cycles, CyclesAsk } from "../readouts.ts";
 import { insist, type Insisting } from "../insist.ts";
@@ -213,6 +213,21 @@ export class WasmSource implements Source {
   async statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
     await this.#open();
     return this.#call<SpanStatistics>({ op: "statistics", key: this.#key, channel, start, end, atMost }, signal);
+  }
+
+  async figures(channel: number, figure: string, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array> {
+    await this.#open();
+    return this.#call<Float64Array>({ op: "figures", key: this.#key, channel, figure, spans, atMost }, signal);
+  }
+
+  async totals(ask: TotalsAsk): Promise<TotalsReading> {
+    await this.#open();
+    const key = this.#key;
+    const totals = await this.#call<number>({ op: "totals", key, ask });
+    return {
+      on: (signal) => this.#call<TotalsRead>({ op: "totalsOn", key, totals }, signal),
+      close: () => void call({ op: "totalsClose", key, totals }).catch(() => {}),
+    };
   }
 
   async swings(channel: number, levels: readonly [string, string], start: number, end: number, atMost: number, signal?: AbortSignal): Promise<Swings> {

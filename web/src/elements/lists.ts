@@ -10,6 +10,7 @@ import { stretchOf } from "../render/small.ts";
 import { lowerBound } from "../search.ts";
 import { el } from "./dom.ts";
 import { decoderIcon, type IconName } from "./icons.ts";
+import type { Figured } from "./figured.ts";
 import type { ItemOf } from "./item-menu.ts";
 import type { Chip, ListSource, Row, Tally } from "./list.ts";
 import { COLUMNS, Long } from "./long.ts";
@@ -141,6 +142,12 @@ export abstract class Lists implements ListSource {
     const all = this.host.decode()?.analyses?.analyses ?? [];
     return firstWire(all, all.find((a) => a.inputs.length > 0));
   }
+  summed(rows: () => Float64Array | null): ReturnType<ListSource["summed"]> {
+    if (this.long) return null;
+    const over = this.done === null ? rows() : null;
+    return over === null ? undefined : over.length > 0 ? over : null;
+  }
+  totalled(_of: Figured | null): void {}
   get stand(): HTMLElement | null {
     return null;
   }

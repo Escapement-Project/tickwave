@@ -390,6 +390,7 @@ export class Shelf implements Under {
       headed: open(() => list.render()),
       toSelected: () => list.toSelected(),
       said: (p) => this.#card.setPair(p),
+      total: () => list.total(),
       leaving: (then) => this.#host.leaving(then),
     });
     return pairs;
