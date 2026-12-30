@@ -566,6 +566,28 @@ test("a recording whose only wire has no pair says so as the list opens, and whi
   await expect.poll(() => apart(view)).toEqual(["1 edge whose partner may not be recorded"]);
 });
 
+test("Every pair, slow to find the cursors' edges, opens nothing once the reader has gone on, even if back to where they were", async ({ page }, info) => {
+  const { view, every } = await open(page, info);
+  await onFirst(page, view);
+  const { a, b } = await cursors(view);
+  const set = (b: number) => view.evaluate((v, c) => void ((v as View).cursors = c), { a, b });
+  const gone = [
+    async () => (await tool(view, "measure").click(), await tool(view, "measure").click()),
+    async () => (await set(b! + 7), await set(b!)),
+  ];
+  for (const on of gone) {
+    const letGo = await holdCounts(page, ["edges"]);
+    await every.click();
+    await on();
+    await letGo();
+    await settled(view);
+    await expect(shelf(view)).toBeHidden();
+    expect(await cursors(view)).toEqual({ a, b });
+  }
+  await every.click();
+  await expect.poll(() => says(view)).toBe("all 38");
+});
+
 test("a limit taken away while the pairs past it are counted leaves none of its figures", async ({ page }, info) => {
   const { view } = await open(page, info);
   await openPairs(view);

@@ -3173,6 +3173,7 @@ export class TickwaveView extends TickwaveElement {
       sized: () => this.#sized(),
       marked: () => this.#tools?.strip.follow(),
       listed: (key) => {
+        this.#pairsPress = null;
         if (key === "marks") void this.#marks.render();
         this.#flags.follow();
       },
@@ -3531,6 +3532,10 @@ export class TickwaveView extends TickwaveElement {
     return !!shelf && shelf.inSight("pairs") && shelf.pairs.isFor(this.#marked);
   }
 
+  /** The press on every pair whose edges are looked for: none any more once a list opens or shuts, or a
+   * cursor moves. */
+  #pairsPress: object | null = null;
+
   /** Lists every pair of edges like those the cursors stand on; pressed again, what was listed
    * before, or nothing. */
   async #pressPairs(): Promise<void> {
@@ -3542,11 +3547,10 @@ export class TickwaveView extends TickwaveElement {
       else shelf.shutList(tool);
       return;
     }
-    const [of, listed] = [this.#marked, shelf.listed];
+    const [of, press] = [this.#marked, (this.#pairsPress = {})];
     try {
       const ends = await this.#cursorEnds();
-      // Another list was asked for since.
-      if (!ends || of !== this.#marked || shelf.listed !== listed) return;
+      if (!ends || of !== this.#marked || press !== this.#pairsPress) return;
       pairs.take(ends, of);
       shelf.openList("pairs", tool);
     } catch (e) {
@@ -4254,6 +4258,7 @@ export class TickwaveView extends TickwaveElement {
     const was = this.#plot.cursors;
     this.#plot.cursors = { a, b };
     if (was.a === a && was.b === b) return;
+    this.#pairsPress = null;
     this.#on = { a: was.a === a ? this.#on.a : this.#along, b: was.b === b ? this.#on.b : this.#along };
     this.#editor.forgetTrim();
     this.#tools?.shelf.marksChanged();
