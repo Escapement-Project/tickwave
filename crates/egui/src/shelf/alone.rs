@@ -13,7 +13,7 @@ use super::card::{self, Beam, Card, How, NoteOn};
 use super::rows::Key;
 use super::{Did, EDGE, Note, NoteCard, Notes, Scene, analyses, ends, join, roles};
 use crate::decode::about::Of;
-use crate::decode::{Chosen, Decode, DecodeState};
+use crate::decode::{Chosen, Decode, DecodeState, rebound_since};
 use crate::graph::Shown;
 use crate::icons::Mark;
 use crate::palette::Palette;
@@ -91,7 +91,11 @@ impl Alone {
         let mut did = Did::default();
         let reads = decoded.as_ref().is_some_and(|(decode, _)| decode.busy());
         let (mut state, mut held) = match decoded {
-            Some((decode, state)) => (Some(state), Some(decode.lock())),
+            Some((decode, state)) => {
+                let g = decode.lock();
+                rebound_since(ui.ctx(), &g, state);
+                (Some(state), Some(g))
+            }
             None => (None, None),
         };
         let mut bound = held.as_mut().and_then(|g| g.bound());
