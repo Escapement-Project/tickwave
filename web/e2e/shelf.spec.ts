@@ -550,6 +550,36 @@ test("a small trace stands beside each row on one scale, and what the channel re
   await expect.poll(() => traces(view)).toBe(5);
 });
 
+for (const width of [1280, 1000, 390]) {
+  test(`at ${width}, "as it starts" stands over the figures beside the traces, right over the rows, and keeps its room where both wires have none`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const view = await open(page, "src=fixtures/i2c.tickwave", I2C);
+    const head = list(view).getByText("as it starts", { exact: true });
+    /** How far its right edge is from the first figure's; and the rows' top. */
+    const stands = () =>
+      list(view).evaluate((l) => {
+        const at = (s: string) => l.querySelector(s)!.getBoundingClientRect();
+        return { off: at(".figured").right - at(".row .value").right, over: at(".figured").bottom, rows: at(".rows").top };
+      });
+    for (const key of ["bus", "pairs"]) {
+      await openList(view, key);
+      if (key === "pairs") for (const [n, label] of ["SCL", "SDA"].entries()) await inHead(view, `wire ${n}`).selectOption({ label });
+      await expect.poll(() => traces(view)).toBeGreaterThan(0);
+      await inHead(view, "beside").selectOption({ label: "SDA" });
+      await expect(head).toBeVisible();
+      await expect(rows(view).first().locator(".value")).toHaveText(/^(low|high)$/);
+      const at = await stands();
+      expect(Math.abs(at.off)).toBeLessThanOrEqual(1);
+      expect(at.rows - at.over).toBeLessThanOrEqual(10);
+      expect(at.over).toBeLessThanOrEqual(at.rows + 1);
+      if (key === "bus") continue;
+      await inHead(view, "beside").selectOption({ label: "both wires" });
+      await expect(head).toBeHidden();
+      expect((await stands()).rows).toBe(at.rows);
+    }
+  });
+}
+
 test("with no analog channel the small trace is of a wire the decoder reads, but not of its clock", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const view = await open(page, "src=fixtures/i2c.tickwave", I2C);

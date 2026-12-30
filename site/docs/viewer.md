@@ -379,7 +379,7 @@ and its list opens at the time you're looking at:
 
 Press a row, and the plot goes there. The arrow keys go from row to row, and N and P to the next one
 and the one before from anywhere in the view. Each row has a small trace of what one channel did
-just then. Choose the channel in the list's head.
+just then, and what that channel read as the row's item starts. Choose the channel in the list's head.
 
 **This window** keeps the list to what you see in the plot, and it follows as you move. A decoder's
 list has a dropdown with the kinds of items it finds. An ! marks an item that's outlined in orange.

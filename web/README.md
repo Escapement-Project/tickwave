@@ -1754,9 +1754,9 @@ a bar at its top to drag: up to the whole, down to the half, and off. Under 420 
 A list opens at what's selected, or else where the window starts, and doesn't move by itself after
 that. A press on a row takes the plot there and selects it. Beside each row is a trace of what one
 channel did around it. Every row's trace has the same length and the same scale, and the row's own
-time is in the same place in each, washed. After it comes the channel's value there. The channel is
-the first analog one, or else the first the decoder reads, and a dropdown in the list's head takes
-another. Only the rows in sight are read.
+time is in the same place in each, washed. Before it stands the channel's value as the row's item
+starts, under "as it starts". The channel is the first analog one, or else the first the decoder
+reads, and a dropdown in the list's head takes another. Only the rows in sight are read.
 
 "This window" in the head keeps to the rows that meet the window, follows it as it moves, and says
 how many of all those are, as "12 of 239". The strip marks where the open list's rows are along its

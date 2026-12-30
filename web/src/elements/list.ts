@@ -258,6 +258,10 @@ export const LIST_CSS = `
   border-bottom: 1px solid var(--hair, GrayText); white-space: nowrap; cursor: pointer; }
 .list.traced .row { grid-template-columns: ${MARK}px var(--time-width, auto) var(--words) var(--value) minmax(0, 1fr); padding-right: 0; }
 .list.traced .l2 { grid-template-columns: minmax(var(--beside), auto) minmax(min-content, 1fr); gap: 0; }
+/* Its right edge is that of the figures under it. */
+.list .figured { flex: none; margin: 0 ${GAP}px 0 auto; color: var(--ink-2, GrayText); font-size: 12.5px; line-height: 18px; text-align: right; white-space: nowrap; }
+.list > .figured { width: calc(var(--beside) + ${LEFT - GAP}px); margin: 0; }
+.list:not(.traced) .figured { display: none; }
 @media (pointer: coarse) { .list .row { height: ${FINGER_PX}px; } .list .astext .row { height: ${ROW}px; } }
 .list .row:hover, .list .row.active { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .list .row .ic { width: 14px; height: 14px; color: var(--ink-2, GrayText); }
@@ -309,6 +313,7 @@ export const LIST_CSS = `
 .narrow .list .row > .words { grid-area: words; font-size: 14px; }
 .narrow .list.traced .row { grid-template-columns: ${MARK}px minmax(0, 1fr) ${TALL_TRACE}px; padding-right: 10px; }
 .narrow .list .row > .value { grid-area: value; }
+.narrow .list > .figured { width: auto; margin-right: 10px; }
 .list .row > canvas { display: block; width: 100%; height: ${TRACE}px; }
 .narrow .list .row > canvas { grid-area: trace; height: ${TALL_ROW_TRACE}px; }
 ${BESIDE_CSS}`;
@@ -357,6 +362,8 @@ export class List {
   readonly #more = el("button", "link", "Show all");
   readonly #halt = el("button", "link");
   readonly #said = el("span", "said");
+  /** What the figure beside a row's trace is. */
+  readonly #figured = el("span", "figured", "as it starts");
   readonly #scroll = el("div", "rows");
   readonly #spacer = el("div", "spacer");
   readonly #instead = el("div", "stand");
@@ -464,7 +471,7 @@ export class List {
     asksForMenu(this.#scroll, (at, e) => this.#menuOf(at, e));
     for (const from of [this.#scroll, this.#field]) from.addEventListener("keydown", (e) => this.#key(e));
     this.#none.setAttribute("role", "status");
-    this.el.append(this.#l1, this.#over, this.#l2, this.#below, this.#none, this.#scroll, this.#instead);
+    this.el.append(this.#l1, this.#over, this.#l2, this.#below, this.#figured, this.#none, this.#scroll, this.#instead);
     this.el.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
@@ -570,7 +577,8 @@ export class List {
   /** What it takes to show what stands over its rows and a few of them, CSS pixels. */
   get least(): number {
     if (this.el.hidden || this.#scroll.hidden) return 0;
-    const over = [this.#l1, this.#over, this.#l2, this.#below].reduce((h, e) => h + e.offsetHeight, 0);
+    const own = this.#figured.parentElement === this.el ? [this.#figured] : [];
+    const over = [this.#l1, this.#over, this.#l2, this.#below, ...own].reduce((h, e) => h + e.offsetHeight, 0);
     return over + (this.#narrow ? 2 : 3) * this.#height;
   }
 
@@ -1045,6 +1053,9 @@ export class List {
       dataset.widest = String(widest);
     });
     this.#chips.hidden = chips.length === 0;
+    // Chips take the room beside the chooser, as a phone's buttons do.
+    const own = this.#narrow || chips.length > 0;
+    if ((this.#figured.parentElement === this.el) !== own) own ? this.#none.before(this.#figured) : this.#left.append(this.#figured);
     this.#chosenInSight(chips);
     this.#renderCount(s);
   }
@@ -1270,6 +1281,7 @@ export class List {
     this.#palette = of?.palette ?? null;
     this.#beside.el.hidden = !on;
     if (this.el.classList.toggle("traced", on)) this.#widths();
+    this.#figured.style.visibility = this.#beside.widest.length > 0 ? "" : "hidden";
     if (!on || this.#stretch === null || this.#trace < 1) return;
     const rows: BesideRow[] = [];
     // Its number may come to be another item's in a long list, not that and its start.
