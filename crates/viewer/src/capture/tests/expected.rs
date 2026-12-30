@@ -185,7 +185,7 @@ fn a_capture_in_anothers_place_expects_the_same() {
     let expected = "1 error, 1 more that you expect";
     says(&mut scene, expected);
     let mut next = Scene::open(bus(), None, egui::vec2(1440.0, 900.0));
-    next.capture.carry_view(&scene.capture);
+    next.capture.carry_view(&scene.capture, &[]);
     for _ in 0..2 {
         decoded(&mut next, BUS, expected);
         assert_eq!(next.decoding.expected(), std::slice::from_ref(&named));

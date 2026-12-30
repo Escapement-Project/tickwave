@@ -9,7 +9,7 @@ use eframe::egui::Context;
 use escapement_tickwave_desktop::Stopped;
 
 use super::Tab;
-use crate::capture::{Capture, made};
+use crate::capture::{Capture, made, places};
 use crate::capture_list::TableFields;
 use crate::convert::{self, Converting, Progress};
 use crate::examples::Example;
@@ -515,7 +515,7 @@ impl Tab {
         // persistence views and what is open.
         if let Some(shown) = self.capture.as_ref().filter(|_| over) {
             opened.carry_views(shown);
-            opened.carry_view(shown);
+            opened.carry_view(shown, &places(&shown.own_names(), &opened.own_names()));
             opened.place = opened.place.or_else(|| shown.place.clone());
         }
         if opened.stage.merging().is_some()

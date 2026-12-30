@@ -76,6 +76,7 @@ use self::saving::Saving;
 use self::shelved::{Reveal, Revealed};
 pub use self::showing::Showing;
 pub use self::stage::{Saved, Stage};
+pub use self::taken_over::places;
 use self::worked_out::Works;
 use self::writing::{Then, Writing};
 use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed, SavedNotes};
@@ -1281,9 +1282,10 @@ impl Capture {
     }
 
     /// Has the shelf as `shown` was left with it, its decoders opened and hidden, and the errors
-    /// expected that were there, as it gives this capture its place.
-    pub fn carry_view(&mut self, shown: &Capture) {
-        self.shelf.carry(&shown.shelf);
+    /// expected that were there, as it gives this capture its place. `places` has the number that
+    /// each of its channels has here.
+    pub fn carry_view(&mut self, shown: &Capture, places: &[Option<usize>]) {
+        (self.shelf).carry(&shown.shelf, |c| places.get(c).copied().flatten());
         self.decoding.open(shown.decoding.open_still());
         self.decoding.expect(shown.decoding.expected().to_vec());
         (self.decoding).carry_hidden(&shown.stored.hidden, shown.decoding.hidden());

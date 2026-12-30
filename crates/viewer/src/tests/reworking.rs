@@ -435,6 +435,64 @@ fn one_taken_out_comes_back_with_discard_and_is_not_in_what_save_writes() {
     assert_eq!(std::fs::read(&s.opened).unwrap(), was, "the one opened");
 }
 
+/// A list's small traces and the time between two wires stay of the channels they were of, though one
+/// before those goes; and the traces go back to the list's own once theirs does.
+#[test]
+fn the_lists_stay_of_their_channels() {
+    let mut s = Shown::new("overlaid.tickwave", "more.tickwave");
+    for name in ["First", "Second"] {
+        s.fill("Difference", &[("This", "V5"), ("less", "V3")], name);
+        s.add();
+    }
+    s.press("1 note");
+    let of = |s: &mut Shown| {
+        let nodes = nodes(&mut s.app, &s.ctx);
+        let of = |n: &Node| n.label.strip_prefix("Channel: ").map(str::to_owned);
+        nodes.iter().find_map(of).expect("the traces' channel")
+    };
+    let own = of(&mut s);
+    s.press(&format!("Channel: {own}"));
+    let there = nodes(&mut s.app, &s.ctx);
+    let second = there.iter().rposition(|n| n.label == "Second").unwrap();
+    click(&mut s.app, &s.ctx, there[second].rect.center());
+    assert_eq!(of(&mut s), "Second");
+    s.take_out("First");
+    assert_eq!(of(&mut s), "Second");
+    s.take_out("Second");
+    assert_eq!(of(&mut s), own);
+}
+
+/// The time between two wires is between the same ones in what Save writes, though one before them is
+/// left out and one goes by another name, and again as the capture is shaped again.
+#[test]
+fn the_pairs_stay_between_their_wires() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("x.tickwave");
+    let (ctx, mut app) = super::carrying::shaped(&data().join("import/demo-logic.vcd"), &to);
+    press(&mut app, &ctx, "time between two wires");
+    for end in ["From", "To"] {
+        press(&mut app, &ctx, &format!("{end} wire: libsigrok.D0"));
+        let there = nodes(&mut app, &ctx);
+        let wire = there.iter().rfind(|n| n.label.ends_with("D2")).unwrap();
+        click(&mut app, &ctx, wire.rect.center());
+    }
+    // The two wires, once so many pairs of theirs are read.
+    let stands = |app: &mut App, name: &str| {
+        comes(app, &ctx, "How long the pairs are: 780 pairs");
+        for end in ["From", "To"] {
+            comes(app, &ctx, &format!("{end} wire: {name}"));
+        }
+    };
+    stands(&mut app, "libsigrok.D2");
+    press(&mut app, &ctx, "Take libsigrok.D1");
+    typing(&mut app, &ctx, "Name for libsigrok.D2", "CS");
+    press(&mut app, &ctx, "Save");
+    saved(&mut app, &ctx);
+    stands(&mut app, "CS");
+    in_sheet(&mut app, &ctx, "Shape again");
+    stands(&mut app, "CS");
+}
+
 /// One that a note names stays, and the window says why, by its name.
 #[test]
 fn one_that_the_notes_name_stays() {

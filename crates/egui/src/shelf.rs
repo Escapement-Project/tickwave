@@ -431,8 +431,9 @@ impl ShelfState {
     }
 
     /// Goes on as `was` was left, for a recording that takes another's place: its list as narrowed
-    /// and scrolled there, and a note of the host's at the right.
-    pub fn carry(&mut self, was: &ShelfState) {
+    /// and scrolled there, and a note of the host's at the right. `now` gives each of the other's
+    /// channels its number in this one, where it has it.
+    pub fn carry(&mut self, was: &ShelfState, now: impl Fn(usize) -> Option<usize>) {
         *self = Self {
             open: was.open.clone(),
             stands: was.stands.filter(|stands| *stands == Stands::Note),
@@ -442,7 +443,7 @@ impl ShelfState {
             narrow: was.narrow.clone(),
             group: was.group.clone(),
             over: was.over.clone(),
-            channel: was.channel,
+            channel: was.channel.and_then(&now),
             find: Finding {
                 typed: was.find.typed.clone(),
                 focused: was.find.focused,
@@ -454,7 +455,7 @@ impl ShelfState {
             expects: was.expects.clone(),
             turned: was.turned,
             focus_in: was.focus_in,
-            pairs: Pairs::carry(&was.pairs),
+            pairs: Pairs::carry(&was.pairs, now),
             exports: self.exports,
             ..Self::default()
         };
