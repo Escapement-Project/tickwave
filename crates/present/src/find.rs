@@ -31,6 +31,8 @@ pub struct Query {
     /// Bit `n` says that no item may take only the first `n` words: punctuation keeps word `n` with
     /// the one before it.
     within: u32,
+    /// Whether any was typed: it is read as a label, where a value has to stand right after its word.
+    marked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,7 +69,7 @@ impl Query {
     /// The query `typed` spells; None where it holds no word.
     pub fn parse(typed: &str) -> Option<Self> {
         let mut query = vec![];
-        let mut within = 0;
+        let (mut within, mut marked) = (0, false);
         // A quote left open runs to the end, as one is while it's being typed.
         for (k, part) in typed.split('"').enumerate() {
             if k % 2 == 1 {
@@ -83,6 +85,7 @@ impl Query {
                 }));
                 if n > 0 {
                     within |= joined(&query, before, within);
+                    marked = true;
                 }
             }
         }
@@ -90,6 +93,7 @@ impl Query {
         (!query.is_empty()).then_some(Self {
             words: query,
             within,
+            marked,
         })
     }
 
@@ -102,7 +106,7 @@ impl Query {
             words,
             text: text.as_bytes().to_vec(),
         };
-        said.takes(&self.words, true) >> (self.words.len() - 1) & 1 == 1
+        said.takes(self, 0) >> (self.words.len() - 1) & 1 == 1
     }
 }
 
@@ -179,21 +183,25 @@ fn said(schema: &Schema, item: &Item, label: &str) -> Said {
 }
 
 impl Said {
-    /// How many words of `query`, from its first and in order, it may take: bit `n` for the first
-    /// `n + 1`. A match's `first` item is taken from anywhere in what it says. One after it is taken from
-    /// where that begins, up to its first value.
-    fn takes(&self, query: &[Word], first: bool) -> u32 {
+    /// How many words of `query` it may take, in order from its word `from`: bit `n` for the first
+    /// `n + 1`. A match's first item, whose `from` is 0, is taken from anywhere in what it says. One after
+    /// it is taken from where that begins, up to its first value.
+    fn takes(&self, query: &Query, from: usize) -> u32 {
+        let marked = query.marked;
+        let query = &query.words[from..];
         let values = || self.words.iter().map(|w| hex(w));
-        let begun = values().position(|v| v.is_some()).filter(|_| !first);
+        let begun = values().position(|v| v.is_some()).filter(|_| from > 0);
         let (mut at, mut text, mut in_text) = (0, &self.text[..], false);
         let mut may = 0;
         for (n, q) in query.iter().enumerate() {
             let end = begun.filter(|_| n == 0).map_or(self.words.len(), |k| k + 1);
+            let then = match query.get(n + 1) {
+                Some(Word::Hex(d)) => Some(d.as_str()),
+                _ => None,
+            };
             let (next, alone) = match q {
-                Word::Hex(d) => {
-                    self.word(|w| hex(w) == Some(d), query.get(n + 1), at..end, |_| true)
-                }
-                Word::Part(p) => self.word(|w| begins(w, p), query.get(n + 1), at..end, |k| k == 0),
+                Word::Hex(d) => self.word(|w| hex(w) == Some(d), then, at..end, usize::MAX, false),
+                Word::Part(p) => self.word(|w| begins(w, p), then, at..end, 1, !marked),
                 // The bytes of a text stand side by side, or begin where this one's end.
                 Word::Byte(b) => {
                     let from = match in_text {
@@ -214,27 +222,28 @@ impl Said {
         may
     }
 
-    /// The first of its words `among` those that `is` one asked for, with `then` typed after it; and
-    /// whether a match's next item may take that. Where `then` is a value, the label's next one has to be
-    /// it: right after a word, as that is the word's, and after another value, however far on.
+    /// The first of its words `among` those that `is` one asked for, with the value `then` typed after it;
+    /// and whether a match's next item may take that. It may not where this one's label has a value within
+    /// `reach` words of that word: that is the word's own, and has to be `then`, or one `later` in the item.
     fn word(
         &self,
         is: impl Fn(&str) -> bool,
-        then: Option<&Word>,
+        then: Option<&str>,
         among: Range<usize>,
-        near: impl Fn(usize) -> bool,
+        reach: usize,
+        later: bool,
     ) -> (Option<usize>, bool) {
         let mut those = among.filter(|&k| is(&self.words[k]));
-        let Some(Word::Hex(asked)) = then else {
+        let Some(then) = then else {
             return (those.next(), true);
         };
-        let next = |k: usize| {
+        let own = |k: usize| {
             let after = self.words[..self.headed].iter().skip(k + 1);
-            let mut values = after.enumerate().filter(|(off, _)| near(*off));
-            values.find_map(|(_, w)| hex(w))
+            after.take(reach).find_map(|w| hex(w))
         };
-        let found = those.find(|&k| next(k).is_none_or(|of| of == asked));
-        (found, found.is_some_and(|k| next(k).is_none()))
+        let holds = |k: usize| self.words[k..].iter().skip(1).any(|w| hex(w) == Some(then));
+        let found = those.find(|&k| own(k).is_none_or(|v| v == then || later && holds(k)));
+        (found, found.is_some_and(|k| own(k).is_none()))
     }
 }
 
@@ -475,7 +484,7 @@ impl Finder {
             return;
         };
         let said = said(schema, item, &label);
-        let (query, within) = (&query.words[..], query.within);
+        let (many, within) = (query.words.len(), query.within);
         let row = schema.kind(item.id.kind).map_or(0, |k| k.row);
         let row = self.rows.entry(row).or_default();
         if row.parent != item.parent {
@@ -509,8 +518,8 @@ impl Finder {
         let mut shortest = None;
         row.begun.retain_mut(|b| {
             let mut taken = 0u32;
-            for n in (0..query.len()).filter(|n| b.taken >> n & 1 == 1) {
-                taken |= said.takes(&query[n..], n == 0) << (n + 1);
+            for n in (0..many).filter(|n| b.taken >> n & 1 == 1) {
+                taken |= said.takes(query, n) << (n + 1);
             }
             taken &= !within;
             b.taken = taken;
@@ -521,7 +530,7 @@ impl Finder {
                 b.of.shown += 1;
             }
             k += 1;
-            let whole = taken >> query.len() & 1 == 1;
+            let whole = taken >> many & 1 == 1;
             if whole {
                 shortest = Some(b.of.clone());
             }
@@ -717,12 +726,13 @@ mod tests {
     fn an_item_leaves_a_word_to_the_next_where_the_rest_need_it() {
         let bus = bus(&[(false, 0x1a, &[0x1a, 0x20])]);
         assert_eq!(starts(&bus, "write 1a 0x20"), [1]);
-        // What is typed right after "write" is what was written to: 0x20 isn't what came first.
+        // This write has a value, and it isn't followed by 0x20.
         assert_eq!(starts(&bus, "write 0x1a 0x20"), [] as [Tick; 0]);
     }
 
-    /// Messages that say their values by name, as SMBus's do: a value typed after a word is that word's,
-    /// and the message after is no part of what this one says.
+    /// Messages that say their values by name, as SMBus's do. A value typed after a word is one that its
+    /// message says after it, never the next message's; typed with the label's punctuation, it is that
+    /// word's own.
     #[test]
     fn a_value_is_found_by_the_word_before_it() {
         let word = |name: &'static str| FieldDecl::new(name, FieldType::Word { bits: 8 });
@@ -759,10 +769,16 @@ mod tests {
         };
         assert_eq!(starts("Write Byte 0x1A, command 0x20"), [0, 500]);
         assert_eq!(starts("0x1A, command 0x20"), [0, 500]);
-        assert_eq!(starts("command 0x20"), [0, 300, 500]);
+        assert_eq!(starts("command 0x20:"), [0, 300, 500]);
+        assert_eq!(starts("command 0x20"), [0, 100, 300, 500]);
+        assert_eq!(starts("write 0x20"), [0, 100, 300, 400, 500]);
+        assert_eq!(starts("byte 0x20"), [0, 100, 300, 400, 500]);
+        assert_eq!(starts("byte 0x20,"), [400]);
+        assert_eq!(starts("command 0x1a"), [400]);
         assert_eq!(starts("command 0x20: 0x13"), [300, 500]);
         // A word with another between it and the value, and a value by itself.
         assert_eq!(starts("write 0x7f"), [200]);
+        assert_eq!(starts("write 0x7f,"), [200]);
         assert_eq!(starts("0x20"), [0, 100, 300, 400, 500]);
         // Two in a row, the second from its beginning.
         assert_eq!(starts("command 0x05: 0x7F Write Byte 0x50"), [200]);
