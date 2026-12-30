@@ -142,6 +142,30 @@ fn an_analog_channel_reaches_as_far_as_its_values_and_has_nothing_in_a_gap() {
 }
 
 #[test]
+fn an_analog_channel_with_fewer_samples_than_columns_is_a_line() {
+    let volts = DeclaredKind::analog(
+        "V".into(),
+        Ratio::integer(1_000).unwrap(),
+        AnalogCoding::F32,
+    );
+    // Every ten columns a sample: 10 V, 0 V, 0 V, and 10 V twice after three that were lost.
+    let file = recorded(vec![volts], 9_000, |w| {
+        w.run(0, 0, 0).unwrap();
+        (0..3).for_each(|k| w.sample(0, [10.0_f32, 0.0, 0.0][k]).unwrap());
+        w.run(0, 6_000, 3).unwrap();
+        (0..2).for_each(|_| w.sample(0, 10.0_f32).unwrap());
+    });
+    let lane = &lanes(&read(file, 90).unwrap())[0];
+    assert_eq!((lane[0], lane[10], lane[20]), (HIGH, LOW, LOW));
+    assert_eq!(lane[5], [128, 153, 255]);
+    assert_eq!(lane[15], LOW);
+    assert!(lane[30..60].iter().all(|c| *c == NOTHING), "{lane:?}");
+    assert_eq!(lane[60..=70], [HIGH; 11]);
+    // Down the slope, each from where the one before it ends.
+    assert!(lane[1..10].array_windows().all(|[a, b]| a[1] == b[0]));
+}
+
+#[test]
 fn the_first_six_channels_that_can_be_read_are_drawn() {
     let first = lanes(&read(eight(), 90).unwrap());
     let edge = |lane: &Vec<Column>| lane.iter().position(|c| *c != LOW).unwrap();

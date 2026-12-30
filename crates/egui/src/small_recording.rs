@@ -142,7 +142,9 @@ impl SmallRecording {
     }
 }
 
-/// An analog channel's columns, from the top of its rounded range to its foot.
+/// An analog channel's columns, from the top of its rounded range to its foot. Where it has fewer
+/// samples than columns, those between two have the line from one to the other, but not where these
+/// stand further apart than the others do.
 fn analog(columns: &AnalogColumns, channel: &ChannelInfo) -> Vec<Column> {
     let step = channel.resolution.map(Resolution::step);
     let Some(range) = finite_range(columns).and_then(|r| rounded(r, step)) else {
@@ -153,7 +155,24 @@ fn analog(columns: &AnalogColumns, channel: &ChannelInfo) -> Vec<Column> {
         true => [down(max), down(min), u8::MAX],
         false => NOTHING,
     };
-    columns.min.iter().zip(&columns.max).map(of).collect()
+    let mut lane: Vec<Column> = columns.min.iter().zip(&columns.max).map(of).collect();
+    let full: Vec<usize> = (0..lane.len()).filter(|&k| lane[k] != NOTHING).collect();
+    let apart = full.array_windows().map(|[a, b]| b - a).min().unwrap_or(0);
+    for &[a, b] in full.array_windows() {
+        if b - a > apart + 1 || columns.pale[a..=b].contains(&true) {
+            continue;
+        }
+        let ([_, from, _], [_, to, _]) = (lane[a], lane[b]);
+        let at = |k: usize| {
+            let along = (k - a) as f32 / (b - a) as f32;
+            (f32::from(from) + (f32::from(to) - f32::from(from)) * along).round() as u8
+        };
+        for (k, column) in (a + 1..).zip(&mut lane[a + 1..b]) {
+            let (here, next) = (at(k), at(k + 1));
+            *column = [here.min(next), here.max(next), u8::MAX];
+        }
+    }
+    lane
 }
 
 /// A wire's columns: its levels, a stroke where it changes, and a paler block where it does so more
