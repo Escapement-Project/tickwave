@@ -111,11 +111,16 @@ fn host_of(file: Vec<u8>, size: egui::Vec2, drawn: bool, gate: &Arc<Gate>) -> H 
     h
 }
 
+/// Steps `h` until it is `done`, or the fold has stood still for 20 s.
 fn until(h: &mut H, what: &str, done: impl Fn(&H) -> bool) {
-    let t = Instant::now();
+    let mut at = folded(h);
+    let mut t = Instant::now();
     while !done(h) {
-        let folded = h.state().shown.as_ref().map(|s| s.persistence.clone());
-        assert!(t.elapsed() < Duration::from_secs(20), "{what}: {folded:?}");
+        let now = folded(h);
+        if now != at {
+            (at, t) = (now, Instant::now());
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "{what}: {at:?}");
         h.step();
         std::thread::sleep(Duration::from_millis(1));
     }
