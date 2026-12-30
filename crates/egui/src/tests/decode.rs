@@ -4,6 +4,7 @@
 
 mod adding;
 mod card;
+mod carried;
 mod changed;
 mod expected;
 mod find;

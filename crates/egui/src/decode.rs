@@ -787,6 +787,12 @@ impl Decode {
     }
 }
 
+impl std::fmt::Debug for Decode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Decode").finish_non_exhaustive()
+    }
+}
+
 impl Drop for Decode {
     fn drop(&mut self) {
         self.shared.pass_on();
@@ -1158,6 +1164,8 @@ pub struct DecodeState {
     pub chosen: Chosen,
     /// The decoders' sheet, and what else the reader asked of the decode.
     pub(crate) decoders: DecodersState,
+    /// The decode the sheet was carried over from, which it shows until the one in its place is bound.
+    before: Option<Decode>,
     /// What the graph drew last frame, where this frame's decoded paint comes from.
     pub(crate) shown: Option<Shown>,
     /// The window a step or the shelf asked for, to bring its item into view: set on the graph's view
@@ -1388,6 +1396,12 @@ impl DecodeState {
         if let Some((k, id)) = self.chosen.selected {
             self.reselect = Some(Reselect::Decoding(k, id));
         }
+    }
+
+    /// Whether the sheet shows what the decode before has.
+    #[cfg(test)]
+    pub(crate) fn stands_in(&self) -> bool {
+        self.before.is_some()
     }
 
     /// Whether a panel control's window waits to be set.

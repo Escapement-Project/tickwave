@@ -589,7 +589,8 @@ of channels beside the fields of a form.
 
 The dialog of a decoder is such a sheet for Rust hosts too. `DecodeState::add_row` opens it at a control of
 yours, where `add_decoder` did, and `Decode::sheet` adds rows of your own to its list. `Decode::menu` is gone:
-`Decode::switch_settings` puts the recording's settings back.
+`Decode::switch_settings` puts the recording's settings back. `DecodeState::carry_sheet` keeps it open, with
+what is typed in it, where you put another decode in the place of its own.
 
 The flags of cursors A and B have their times on them there. Press one and type another time, such as
 "5.2 ms". A cursor that's out of sight leaves its flag at that end, and a press on it brings the cursor

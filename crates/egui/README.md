@@ -1227,6 +1227,11 @@ a section for each decoder of a preset, with each port on the channel of its nam
 channel is named for on the channel with clearly the most edges. "Put it on", or Enter in a field, adds it,
 right under the one it reads, and shuts the sheet. One that is there already is refused, saying so.
 
+Where another decode takes the place of one, as for a capture you've converted again, start it with
+`Decode::recipe` of the one before, and give that and its state to the new one's `DecodeState::carry_sheet`.
+The sheet stays open, with what is typed in it, and nothing in it moves while the new decode is bound. What
+the reader presses meanwhile is done then.
+
 For a host that loads modules of decoders, `DecodeState::enable_modules` has the list offer one, and
 `DecodeState::take_module_asked` says when the reader asks for it. Give its decoders to `Decode::set_registry`
 and what came of it to `DecodeState::module_loaded`. The list then says so, and leads with them.
