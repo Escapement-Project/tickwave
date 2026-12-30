@@ -860,6 +860,40 @@ pub(super) fn started(app: &mut App, ctx: &Context, n: usize) {
     });
 }
 
+/// The time of what is selected and how many channels are kept share a line, and neither is written over
+/// the other.
+#[test]
+fn an_items_time_leaves_room_for_how_many_are_kept() {
+    let ctx = desktop_context();
+    let mut app = decoding_swd(&ctx);
+    decoded(&mut app, &ctx, "swd/transfer/377095057").unwrap();
+    let nodes = comes(&mut app, &ctx, "3 of 3 kept");
+    let kept = nodes.iter().find(|(l, _)| l == "3 of 3 kept").unwrap().1;
+    let out = frame(&mut app, &ctx, vec![], false, None);
+    let mut line = Vec::new();
+    for shape in &out.shapes {
+        let mut each = |s: &egui::Shape| {
+            let at = s.visual_bounding_rect();
+            if let egui::Shape::Text(t) = s
+                && at.y_range().contains(kept.center().y)
+                && at.right() < 300.0
+            {
+                line.push((t.galley.text().to_owned(), at));
+            }
+        };
+        match &shape.shape {
+            egui::Shape::Vec(all) => all.iter().for_each(&mut each),
+            one => each(one),
+        }
+    }
+    out.drop_without_applying_deltas();
+    let time = line.iter().find(|(t, _)| t.starts_with("377.09"));
+    let time = time.unwrap_or_else(|| panic!("{line:?}")).1;
+    assert!(time.left() > kept.right(), "{line:?} {kept:?}");
+    let over = |(t, at): &&(String, egui::Rect)| t != "3 of 3 kept" && at.left() < kept.right();
+    assert_eq!(line.iter().find(over), None);
+}
+
 /// Decoders on a shaped capture read it as the plot does, the moves testdata/view/decode-moved.json
 /// holds to Save's recording: as recorded, SWD's first transfer at 377,095,057; both channels
 /// 1000 later, it is 1000 later and its citation follows its tick; SWCLK alone 1000 later, the

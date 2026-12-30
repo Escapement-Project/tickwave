@@ -652,7 +652,11 @@ impl<'a> Graph<'a> {
         did: &Gripped,
     ) -> Named {
         let layout = f.layout;
-        let moment = self.moment(f, hover);
+        let mut moment = self.moment(f, hover);
+        // Of what a host takes, how many are kept stands beside the time (`Rooms::over`).
+        if let Some(moment) = moment.as_mut().filter(|_| self.taking.is_some()) {
+            moment.long = None;
+        }
         let rows = layout.order.iter();
         let mut lines: Vec<f32> = rows.map(|&r| layout.row(r).center().y).collect();
         let mut parts = Vec::new();
