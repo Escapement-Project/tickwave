@@ -402,6 +402,8 @@ export class List {
   #whole: { readonly to: "copy" | "save"; readonly stop: AbortController; share: number } | null = null;
   /** The rows read, by their numbers, and the pages asked for. */
   #rows = new Map<number, Row>();
+  /** Those of them that were read of the list before: they stand until the list's own come. */
+  #before = new Set<number>();
   #asked = new Set<number>();
   #gen = 0;
   #seq = 0;
@@ -532,6 +534,7 @@ export class List {
     this.#reaches(false);
     [this.#aim, this.#aimedUntil] = [null, 0];
     this.#rows.clear();
+    this.#before.clear();
     this.#asked.clear();
     this.#windowed = false;
     this.#active = this.#selected = null;
@@ -668,6 +671,7 @@ export class List {
       this.#selected = this.#active = null;
       if (long || this.#long) this.#rows.clear();
       else for (const i of this.#rows.keys()) if (i >= now.length / 2) this.#rows.delete(i);
+      this.#before = new Set(this.#rows.keys());
     } else if (now.length > this.#spans.length) this.#asked.delete(Math.floor(this.#spans.length / 2 / PAGE));
     this.#hold(now, long);
     this.#host.marked();
@@ -1417,7 +1421,10 @@ export class List {
       void source.rows(start - base, end - base).then(
         (got) => {
           if (source !== this.#source || gen !== this.#gen) return;
-          got?.rows.forEach((row, k) => this.#rows.set(start + k, row));
+          got?.rows.forEach((row, k) => {
+            this.#rows.set(start + k, row);
+            this.#before.delete(start + k);
+          });
           if (got?.stretch) this.#stretch = got.stretch;
           this.#prune(start);
           this.#draw();
@@ -1600,7 +1607,8 @@ export class List {
       }
       const [least, most] = ends();
       if (i < least || i >= most) return true;
-      const row = this.#rows.get(i) ?? (await source.rows(i - least, i - least + 1))?.rows[0];
+      const held = this.#before.has(i) ? undefined : this.#rows.get(i);
+      const row = held ?? (await source.rows(i - least, i - least + 1))?.rows[0];
       if (source !== this.#source) return true;
       if (row) {
         if (this.#long || (i >= this.#from && i < this.#to)) {
