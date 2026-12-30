@@ -190,8 +190,10 @@ impl Said {
         for (n, q) in query.iter().enumerate() {
             let end = begun.filter(|_| n == 0).map_or(self.words.len(), |k| k + 1);
             let (next, alone) = match q {
-                Word::Hex(d) => ((at..end).find(|&k| hex(&self.words[k]) == Some(d)), true),
-                Word::Part(p) => self.word(p, query.get(n + 1), at..end),
+                Word::Hex(d) => {
+                    self.word(|w| hex(w) == Some(d), query.get(n + 1), at..end, |_| true)
+                }
+                Word::Part(p) => self.word(|w| begins(w, p), query.get(n + 1), at..end, |k| k == 0),
                 // The bytes of a text stand side by side, or begin where this one's end.
                 Word::Byte(b) => {
                     let from = match in_text {
@@ -212,17 +214,27 @@ impl Said {
         may
     }
 
-    /// Which of its words `among` those the part `p` begins, with `then` typed after it; and whether a
-    /// match's next item may take that. A value right after a word of the label is that word's: another
-    /// typed there asks for something else.
-    fn word(&self, p: &str, then: Option<&Word>, among: Range<usize>) -> (Option<usize>, bool) {
-        let mut begun = among.filter(|&k| begins(&self.words[k], p));
+    /// The first of its words `among` those that `is` one asked for, with `then` typed after it; and
+    /// whether a match's next item may take that. Where `then` is a value, the label's next one has to be
+    /// it: right after a word, as that is the word's, and after another value, however far on.
+    fn word(
+        &self,
+        is: impl Fn(&str) -> bool,
+        then: Option<&Word>,
+        among: Range<usize>,
+        near: impl Fn(usize) -> bool,
+    ) -> (Option<usize>, bool) {
+        let mut those = among.filter(|&k| is(&self.words[k]));
         let Some(Word::Hex(asked)) = then else {
-            return (begun.next(), true);
+            return (those.next(), true);
         };
-        let own = |k: usize| self.words[..self.headed].get(k + 1).and_then(|w| hex(w));
-        let found = begun.find(|&k| own(k).is_none_or(|of| of == asked));
-        (found, found.is_some_and(|k| own(k).is_none()))
+        let next = |k: usize| {
+            let after = self.words[..self.headed].iter().skip(k + 1);
+            let mut values = after.enumerate().filter(|(off, _)| near(*off));
+            values.find_map(|(_, w)| hex(w))
+        };
+        let found = those.find(|&k| next(k).is_none_or(|of| of == asked));
+        (found, found.is_some_and(|k| next(k).is_none()))
     }
 }
 
@@ -755,6 +767,10 @@ mod tests {
         // Two in a row, the second from its beginning.
         assert_eq!(starts("command 0x05: 0x7F Write Byte 0x50"), [200]);
         assert_eq!(starts("0x7F 0x50, command 0x20"), [200]);
+        // And two values, one right after the other.
+        assert_eq!(starts("0x1A 0x20"), [0, 500]);
+        assert_eq!(starts("0x13 0x20"), [300]);
+        assert_eq!(starts("0x20 0x20"), [] as [Tick; 0]);
         assert_eq!(starts("0x7F command 0x20"), [] as [Tick; 0]);
     }
 
