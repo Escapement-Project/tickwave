@@ -1553,7 +1553,8 @@ export class TickwaveView extends TickwaveElement {
     if (!l) return;
     this.#renderSummary();
     this.#labelPlot();
-    if (l.src.href !== this.#shownSrc) for (const of of [this.#hidden, this.#hiddenDecoders]) of.forget();
+    // What the page hid before the first was in is of that one.
+    if (this.#shownSrc !== "" && l.src.href !== this.#shownSrc) for (const of of [this.#hidden, this.#hiddenDecoders]) of.forget();
     const opened = channelIndices(l.info, this.#channelsOpened(l.annotations.declared.view));
     for (const m of opened.missing) this.fail(new Error(`no channel ${m}`));
     const added = channelIndices(l.info, this.#hidden.back).indices;

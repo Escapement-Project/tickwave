@@ -165,12 +165,17 @@ test("an agent's note taken out stays out of the merge", async ({ page }) => {
 test("the recording added taken out again leaves what was on the other as it was, still to save, and Discard goes back to its file", async ({ page }) => {
   const { view, asked } = await opened(page, SWD);
   await noteUnsaved(view);
+  const its = view.locator('[part~="row-name"]').getByRole("button", { name: "SWD", exact: true });
+  await its.click({ button: "right" });
+  await view.getByRole("menu").getByRole("menuitem", { name: "Hide it" }).click();
+  await expect(its).toHaveCount(0);
   await add(page, "energy.tickwave");
   await page.getByRole("button", { name: "Remove energy.tickwave" }).click();
   await expect(view).not.toHaveAttribute("shaping");
   await settled(view);
   await expect(noted(view)).toHaveText("3");
   expect(await view.evaluate((v) => (v as View).decoders.map((d) => d.id))).toEqual(["swd"]);
+  await expect(its).toHaveCount(0);
   await expect(page.locator("#save")).toBeVisible();
   expect(asked).toEqual([]);
   await fromPageMenu(page, "stage", "Discard the changes");
