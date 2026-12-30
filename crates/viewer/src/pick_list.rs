@@ -3,6 +3,7 @@
 use eframe::egui::{self, Ui};
 
 use crate::command::{Command, Next};
+use crate::navigation::OpenAt;
 use crate::source::{self, Hand, Item, Source};
 
 /// The most the list takes of the window's height; past it, it scrolls.
@@ -21,6 +22,8 @@ pub struct Member {
 pub struct Set {
     pub members: Vec<Member>,
     pub chosen: Option<usize>,
+    /// Where the first one chosen opens.
+    pub target: OpenAt,
 }
 
 impl Set {
@@ -37,6 +40,7 @@ impl Set {
                 })
                 .collect(),
             chosen: None,
+            target: OpenAt::default(),
         }
     }
 

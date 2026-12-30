@@ -13,7 +13,7 @@ use escapement_tickwave_egui::view::time::{TimeSpec, parse_span, parse_time, to_
 use escapement_tickwave_egui::{Aliased, Decode, Look, Viewer};
 use escapement_tickwave_import::sidecar::is_agents;
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct OpenAt {
     pub id: Option<String>,
     pub window: Option<Range<TimeSpec>>,

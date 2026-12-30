@@ -18,7 +18,7 @@ use crate::navigation::OpenAt;
 use crate::opening::Opens;
 use crate::pick_list::Set;
 use crate::shared::Shared;
-use crate::source::{self, Hand, Item, items};
+use crate::source::{self, Files, Hand, Item, items};
 use crate::unzipping::Unzipping;
 use crate::{merge, picker};
 
@@ -158,10 +158,10 @@ impl Tab {
         let mut path = || paths.pop().unwrap_or_default();
         match wants {
             Wants::Files { add: true } => self.add(shared, ctx, paths, None),
-            Wants::Files { add: false } => self.ask_for(shared, items(paths), None),
+            Wants::Files { add: false } => self.ask_for(shared, Files::of(items(paths), None)),
             Wants::Folder { add } => match (self.read_folder(&path()), add) {
                 (Some((paths, name)), true) => self.add(shared, ctx, paths, name),
-                (Some((paths, name)), false) => self.ask_for(shared, items(paths), name),
+                (Some((paths, name)), false) => self.ask_for(shared, Files::of(items(paths), name)),
                 (None, _) => {}
             },
             Wants::Annotations(capture) => self.open_source(
@@ -192,29 +192,15 @@ impl Tab {
         }
     }
 
-    /// Opens what the files at `paths` take, as the Open page takes a set (`files::taken`): a
-    /// recording with its sidecar, the pick list for several, a sidecar over the recording shown,
-    /// a capture converted; or says why not. A new set puts the last one's list away.
-    /// `folder` names the folder they are the files of, where a folder was dropped or chosen.
-    pub fn take(
-        &mut self,
-        shared: &mut Shared,
-        ctx: &Context,
-        paths: Vec<PathBuf>,
-        folder: Option<String>,
-    ) {
-        self.take_items(shared, ctx, items(paths), folder);
-    }
-
-    /// `take` over a set's files, files from a zip among them, `folder` the name of the folder or
-    /// zip they came from.
-    pub fn take_items(
-        &mut self,
-        shared: &mut Shared,
-        ctx: &Context,
-        items: Vec<Item>,
-        folder: Option<String>,
-    ) {
+    /// Opens what `files` hold, as the Open page takes a set (`files::taken`): a recording with its
+    /// sidecar, the pick list for several, a sidecar over the recording shown, a capture converted;
+    /// or says why not. A new set puts the last one's list away.
+    pub fn take(&mut self, shared: &mut Shared, ctx: &Context, files: Files) {
+        let Files {
+            items,
+            folder,
+            target,
+        } = files;
         self.set = None;
         let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
         let taken = self.taken(&names);
@@ -227,11 +213,12 @@ impl Tab {
                 let jsonl: Vec<&Item> = sidecar.iter().skip(1).map(|&j| &items[j]).collect();
                 let hand = (sidecar.first())
                     .and_then(|&h| source::hand(&items[h], &jsonl, &source.path()));
-                self.open_source(shared, ctx, source, hand, OpenAt::default());
+                self.open_source(shared, ctx, source, hand, target);
             }
             Taken::Pick { members, jsonl } => {
                 self.error = None;
-                self.set = Some(Set::of(&members, &jsonl, &items));
+                let set = Set::of(&members, &jsonl, &items);
+                self.set = Some(Set { target, ..set });
             }
             Taken::Annotate { hand } => {
                 if let Some(shown) = shown {
@@ -245,11 +232,14 @@ impl Tab {
                 }
             }
             Taken::Convert => match files::capture(&names, folder.as_deref()) {
-                Ok(chosen) => self.convert(shared, ctx, chosen, items),
+                Ok(chosen) => self.convert(shared, ctx, (chosen, items), target),
                 Err(say) => self.error = Some(say.into()),
             },
             Taken::Unzip { zips, rest } => {
-                self.unzip(shared, ctx, &items, (&zips, &rest), folder, false)
+                self.unzip(shared, ctx, &items, (&zips, &rest), folder, false);
+                if let Some(unzipping) = &mut self.unzipping {
+                    unzipping.target = target;
+                }
             }
             Taken::Refuse(say) => self.error = Some(say.into()),
         }
@@ -279,7 +269,15 @@ impl Tab {
             Ok(Ok(items)) if unzipping.adding => {
                 self.add_items(shared, ctx, items, unzipping.folder)
             }
-            Ok(Ok(items)) => self.ask_for(shared, items, unzipping.folder),
+            Ok(Ok(items)) => {
+                let (folder, target) = (unzipping.folder, unzipping.target);
+                let files = Files {
+                    items,
+                    folder,
+                    target,
+                };
+                self.ask_for(shared, files);
+            }
             Ok(Err(words)) => self.error = Some(words),
             Err(Stopped) => {
                 let names = unzipping.names;

@@ -16,6 +16,7 @@ use tempfile::NamedTempFile;
 
 use crate::folders::filename;
 use crate::http::Http;
+use crate::navigation::OpenAt;
 use crate::sidecar::Sidecar;
 use crate::spool;
 
@@ -282,6 +283,25 @@ pub enum At {
     Zipped(Source),
     /// A zip's sidecar file, read.
     Text(String),
+}
+
+/// Files to open, together.
+pub struct Files {
+    pub items: Vec<Item>,
+    /// The name of the folder or the zip they came from.
+    pub folder: Option<String>,
+    /// Where what they hold opens.
+    pub target: OpenAt,
+}
+
+impl Files {
+    pub fn of(items: Vec<Item>, folder: Option<String>) -> Self {
+        Self {
+            items,
+            folder,
+            target: OpenAt::default(),
+        }
+    }
 }
 
 /// The files at `paths`, as a set takes them.

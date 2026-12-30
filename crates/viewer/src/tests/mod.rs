@@ -19,7 +19,7 @@ use crate::leaving::{
 use crate::opening::{Opening, takes_place};
 use crate::pick_list::Set;
 use crate::repairing::Repairing;
-use crate::source::{At, Item};
+use crate::source::{At, Files, Item};
 use crate::tabs::Do;
 use crate::testing::{NOBODY, generated, labelled};
 
@@ -757,7 +757,7 @@ fn a_zips_sidecar_reads_its_includes_from_the_zip() {
         let mut items: Vec<Item> = recordings.iter().map(|r| Item::path(d.join(r))).collect();
         items.extend(sidecar.iter().cloned());
         let mut app = app(None);
-        app.tab.take_items(&mut app.shared, &ctx, items, None);
+        app.tab.take(&mut app.shared, &ctx, Files::of(items, None));
         if app.tab.set.is_some() {
             press(&mut app, &ctx, "identify-swd.tickwave");
         }

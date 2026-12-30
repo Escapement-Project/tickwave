@@ -13,7 +13,7 @@ use crate::navigation::OpenAt;
 use crate::question;
 use crate::recent::Recent;
 use crate::shared::Shared;
-use crate::source::items;
+use crate::source::{Files, items};
 
 impl Tab {
     /// Asks before what loses the annotations' unsaved changes: the window's close, cancelled
@@ -187,7 +187,7 @@ impl Tab {
             Next::Add { folder: true } => self.pick_folder(ctx, frame, true),
             Next::Annotations => self.pick_annotations(ctx, frame),
             Next::Dropped(paths, folder) => {
-                self.ask_for(shared, items(paths), folder);
+                self.ask_for(shared, Files::of(items(paths), folder));
             }
             Next::Member(place) => self.open_member(shared, ctx, place),
             Next::Recent(place) => self.open_recent(shared, place),

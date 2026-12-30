@@ -161,8 +161,8 @@ tickwave-viewer https://example.org/capture.tickwave
 tickwave-viewer --at first-read capture.tickwave
 ```
 
-It takes a capture, a folder, a zip, a recording or a recording's address. With a recording, you can
-also say what to open on:
+It takes a capture, a folder, a zip, a recording or a recording's address. You can also say what to open
+on:
 
 | Option | What it does |
 |---|---|
@@ -170,7 +170,7 @@ also say what to open on:
 | `--window '377.09 ms..377.25 ms'` | opens on that stretch |
 | `--cursor 377.2ms` | puts a cursor there. Give it twice for A and B |
 | `--persistence rises` | opens on that [persistence view](viewer.md#persistence-views) |
-| `--sidecar notes.toml` | takes that sidecar, a file or an address, and not the one beside the recording |
+| `--sidecar notes.toml` | takes that sidecar for a recording, a file or an address, and not the one beside it |
 | `--new-window` | opens a new window, not a tab |
 
 If you have the `tickwave` command too, `tickwave open` starts the app and takes the same options. The

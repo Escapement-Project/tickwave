@@ -832,7 +832,8 @@ SSH. It always opened the browser unless you gave it `--native`. `--browser` sti
 `--port` and `--no-browser`. `--open`, after a conversion or a merge, goes the same way.
 
 `tickwave open` and `tickwave-viewer` take `--cursor 377.2ms`, twice for A and B. Open in the browser brings
-the cursors along for a file too, where only a recording from an address had them.
+the cursors along for a file too, where only a recording from an address had them. The native viewer opens a
+capture it converts at `--window`, too, which it refused.
 
 Both viewers save a picture of the plot as it stands, cursors included, as a PNG:
 "Save a picture" in the page's ⋯ menu, and Save a picture of this window… under the recording's name in the

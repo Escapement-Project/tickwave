@@ -6,6 +6,7 @@ use eframe::egui::Context;
 use escapement_tickwave_desktop::Pending;
 
 use crate::folders::filename;
+use crate::navigation::OpenAt;
 use crate::source::{self, At, Item};
 
 /// Zips being unzipped, `names` theirs, before their files are taken with the rest of a set, or
@@ -14,6 +15,8 @@ pub struct Unzipping {
     pub names: String,
     pub folder: Option<String>,
     pub adding: bool,
+    /// Where what they hold opens.
+    pub target: OpenAt,
     pub result: Pending<Result<Vec<Item>, String>>,
 }
 
@@ -52,6 +55,7 @@ impl Unzipping {
             names,
             folder,
             adding,
+            target: OpenAt::default(),
             result,
         })
     }

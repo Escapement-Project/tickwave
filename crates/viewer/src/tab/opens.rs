@@ -23,7 +23,7 @@ use crate::navigation::OpenAt;
 use crate::opening::{Opening, Opens, Received, open_at, sidecar_at, takes_place};
 use crate::recent::{self, Recent};
 use crate::shared::{Asked, Shared, What};
-use crate::source::{Hand, Item, Source};
+use crate::source::{Files, Hand, Item, Source, items};
 use crate::{capture_words, merge};
 
 impl Tab {
@@ -44,9 +44,9 @@ impl Tab {
         );
     }
 
-    /// Opens what the command line gave: a file or an address, with a sidecar that is either;
-    /// with neither a sidecar nor a place to open at, a folder, a capture or a zip as Open… takes
-    /// it. Any other file opens as a recording, whatever its name.
+    /// Opens what the command line gave, at `target`: a file or an address, with a sidecar that is
+    /// either; without a sidecar, a folder, a capture or a zip as Open… takes it. Any other file opens
+    /// as a recording, whatever its name.
     pub fn open_given(
         &mut self,
         shared: &mut Shared,
@@ -57,18 +57,28 @@ impl Tab {
     ) {
         let text = |p: &PathBuf| p.to_string_lossy().into_owned();
         let sidecar = annotations.as_ref().map(text);
-        let plain = sidecar.is_none() && !target.aims();
-        if plain && !is_address(&text(&capture)) {
+        if sidecar.is_none() && !is_address(&text(&capture)) {
             if capture.is_dir() {
-                if let Some((paths, name)) = self.read_folder(&capture) {
-                    self.take(shared, ctx, paths, name);
+                if let Some((paths, folder)) = self.read_folder(&capture) {
+                    let items = items(paths);
+                    let files = Files {
+                        items,
+                        folder,
+                        target,
+                    };
+                    self.take(shared, ctx, files);
                 }
                 return;
             }
             let taken = files::taken(&[filename(&capture)], Err(SIDECAR_ALONE));
             match taken {
                 Taken::Convert | Taken::Unzip { .. } => {
-                    return self.take(shared, ctx, vec![capture], None);
+                    let files = Files {
+                        items: vec![Item::path(capture)],
+                        folder: None,
+                        target,
+                    };
+                    return self.take(shared, ctx, files);
                 }
                 _ => {
                     if let Some(why) = files::unread_own(&[filename(&capture)]) {
@@ -171,9 +181,9 @@ impl Tab {
         shared.asked.push(Asked { by, what });
     }
 
-    /// Asks for a tab to open `items` in, `folder` the name of the folder or zip they came from.
-    pub fn ask_for(&self, shared: &mut Shared, items: Vec<Item>, folder: Option<String>) {
-        let (by, what) = (self.id, What::Items(items, folder));
+    /// Asks for a tab to open `files` in.
+    pub fn ask_for(&self, shared: &mut Shared, files: Files) {
+        let (by, what) = (self.id, What::Files(files));
         shared.asked.push(Asked { by, what });
     }
 
@@ -232,13 +242,13 @@ impl Tab {
     }
 
     /// Converts the capture `chosen` names among `items` on a worker as the open under way, and
-    /// opens it, saying how far each pass has got.
+    /// opens it at `target`, saying how far each pass has got.
     pub fn convert(
         &mut self,
         shared: &mut Shared,
         ctx: &Context,
-        chosen: files::CaptureFiles,
-        items: Vec<Item>,
+        (chosen, items): (files::CaptureFiles, Vec<Item>),
+        target: OpenAt,
     ) {
         let first = chosen.files.first().map_or("", |&i| items[i].name.as_str());
         let (spools, progress) = (shared.spools.clone(), Progress::new(ctx));
@@ -249,7 +259,9 @@ impl Tab {
             ..Opens::default()
         };
         self.begin(shared, ctx, what, move |ctx, cancelled, _| {
-            made::converted(ctx, &chosen, &items, &spools, &progress, cancelled)
+            let mut made = made::converted(ctx, &chosen, &items, &spools, &progress, cancelled)?;
+            made.open_at(target);
+            Ok(made)
         });
     }
 
@@ -388,7 +400,8 @@ impl Tab {
             return;
         };
         set.chosen = Some(place);
-        self.open_source(shared, ctx, member.source, member.hand, OpenAt::default());
+        let target = std::mem::take(&mut set.target);
+        self.open_source(shared, ctx, member.source, member.hand, target);
     }
 
     /// Shows what `opening` opened, or says why it didn't open.

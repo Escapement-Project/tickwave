@@ -11,6 +11,7 @@ use escapement_tickwave_import::convert::{Pass, Progress, Settings, Step};
 use serde_json::Value;
 
 use super::*;
+use crate::navigation::{parse_cursor, parse_window};
 use crate::testing::Gate;
 
 /// A conversion's progress nobody watches.
@@ -597,7 +598,7 @@ fn a_converted_capture_reads_no_sidecar_beside_it() {
 }
 
 /// The command line converts a capture, a Saleae export's folder named after it, as a drop
-/// does; with a place to open at, it opens a recording only.
+/// does, and opens it at the place given.
 #[test]
 fn the_command_line_converts_a_capture() {
     let ctx = desktop_context();
@@ -618,24 +619,38 @@ fn the_command_line_converts_a_capture() {
         let shown = app.tab.capture.as_ref().map(|c| c.source.name());
         assert_eq!(shown.as_deref(), Some(named));
     }
-    let mut app = app(None);
-    let at = OpenAt {
-        id: Some("x".into()),
-        ..OpenAt::default()
-    };
-    app.tab.open_given(
-        &mut app.shared,
-        &ctx,
-        data().join("import/marker.vcd"),
-        None,
-        at,
-    );
-    settled(&mut app, &ctx, "marker.vcd as a recording");
-    let error = app.tab.error.clone().unwrap_or_default();
-    assert!(
-        error.starts_with("marker.vcd isn't a tickwave recording."),
-        "{error}"
-    );
+    let zip = |name: &str| crate::testing::fixture("zip").join(name);
+    for (given, from, tick) in [
+        (data().join("import/marker.vcd"), 2, 1),
+        (zip("stored.zip"), 377, 1_000_000),
+        (zip("set.zip"), 377, 1_000_000),
+    ] {
+        let mut app = app(None);
+        let ms = |at: i64| format!("{at}ms");
+        let at = OpenAt {
+            id: Some("nowhere".into()),
+            window: parse_window(&format!("{}..{}", ms(from), ms(from + 9))).ok(),
+            cursors: vec![parse_cursor(&ms(from + 3)).unwrap()],
+            ..OpenAt::default()
+        };
+        app.tab
+            .open_given(&mut app.shared, &ctx, given.clone(), None, at);
+        run_until(&mut app, &ctx, SIZE, "it to open", |app| {
+            app.tab.capture.is_some() || app.tab.error.is_some() || app.tab.set.is_some()
+        });
+        if app.tab.set.is_some() {
+            press(&mut app, &ctx, "identify-swd.tickwave");
+            run_until(&mut app, &ctx, SIZE, "the one chosen", |app| {
+                app.tab.capture.is_some()
+            });
+        }
+        assert_eq!(app.tab.error, None, "{given:?}");
+        let shown = app.tab.capture.as_ref().unwrap();
+        let window = from * tick..(from + 9) * tick;
+        assert_eq!(shown.window(), Some(window), "{given:?}");
+        assert_eq!(shown.cursor_ticks(), [Some((from + 3) * tick), None]);
+        comes(&mut app, &ctx, "No annotation named \"nowhere\".");
+    }
     // A recording whose name doesn't end in .tickwave still opens as one.
     let dir = tempfile::tempdir().unwrap();
     let renamed = dir.path().join("energy.rec");
@@ -663,7 +678,8 @@ fn what_a_capture_cant_take_is_said() {
         .open_given(&mut app.shared, &ctx, sal.clone(), None, OpenAt::default());
     assert_eq!(app.tab.error.as_deref(), Some(crate::files::LOGIC2_OWN));
     app.tab.error = None;
-    app.tab.take(&mut app.shared, &ctx, vec![sal], None);
+    let files = |paths| Files::of(crate::source::items(paths), None);
+    app.tab.take(&mut app.shared, &ctx, files(vec![sal]));
     assert_eq!(app.tab.error.as_deref(), Some(crate::files::LOGIC2_OWN));
     let dsl = dir.path().join("bench.dsl");
     std::fs::write(&dsl, "PK").unwrap();
@@ -674,12 +690,8 @@ fn what_a_capture_cant_take_is_said() {
     assert!(error.contains("In DSView, open bench.dsl"), "{error}");
     let notes = dir.path().join("marker.annotations.toml");
     std::fs::write(&notes, "").unwrap();
-    app.tab.take(
-        &mut app.shared,
-        &ctx,
-        vec![data().join("import/marker.vcd"), notes],
-        None,
-    );
+    let paths = vec![data().join("import/marker.vcd"), notes];
+    app.tab.take(&mut app.shared, &ctx, files(paths));
     settled(&mut app, &ctx, "marker.vcd with a sidecar");
     let output = frame(&mut app, &ctx, vec![], false, None);
     let nodes = crate::testing::nodes_of(&output);
