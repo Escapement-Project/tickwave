@@ -95,6 +95,7 @@ const chip = (view: Locator, name: "shortest" | "median" | "longest") => list(vi
 const apart = (view: Locator) => list(view).locator(".apart .chip").evaluateAll((all) => all.map((c) => [...c.children].map((e) => e.textContent).join(" ")));
 const lone = (view: Locator, key: string) => list(view).locator(`.apart [data-key="${key}"]`);
 const limit = (view: Locator) => inHead(view, "limit");
+const under = (view: Locator) => inHead(view, "under");
 const over = (view: Locator) => inHead(view, "over");
 /** The rows as they read: when, and how long. */
 const read = (view: Locator) => rows(view).evaluateAll((all) => all.map((r) => [".time", ".words"].map((c) => r.querySelector(c)!.textContent!.trim())));
@@ -216,6 +217,7 @@ test("pressed again, Every pair gives back what the list was asked before, and o
   await ask(view, 0, { kind: "fall" });
   await limit(view).fill("2 ms");
   await limit(view).press("Enter");
+  await under(view).click();
   const was = await sentence(view);
   await expect(every).toHaveAttribute("aria-pressed", "false");
   await every.click();
@@ -226,6 +228,8 @@ test("pressed again, Every pair gives back what the list was asked before, and o
   await expect(every).toHaveAttribute("aria-pressed", "false");
   expect(await sentence(view)).toEqual(was);
   await expect(limit(view)).toHaveValue(nbsp("2 ms"));
+  await expect(under(view)).toBeVisible();
+  await expect(under(view)).toHaveClass(/wrong/);
   await expect(list(view)).toBeVisible();
   await every.click();
   await expect(every).toHaveAttribute("aria-pressed", "true");
@@ -352,7 +356,9 @@ test("a limit parts the pairs as it is typed, a number alone in the unit shown, 
   await limit(view).press("Enter");
   await expect(limit(view)).toHaveValue(nbsp("10 µs"));
   // 35 are at it: neither under nor over.
-  await expect(over(view)).toHaveText(nbsp("2over 10 µs"));
+  await expect(over(view)).toHaveText("2over");
+  await expect(over(view)).toHaveAccessibleName(`2 over ${nbsp("10 µs")}`);
+  await expect(under(view)).toHaveText("1under");
   await expect(limit(view)).toHaveAttribute("title", nbsp("2 pairs over 10 µs, 1 under it").replaceAll("\u00a0pair", " pair").replace("pairs\u00a0over\u00a0", "pairs over ").replace(",\u00a01\u00a0under\u00a0it", ", 1 under it"));
   expect((await apart(view)).at(-1)).toBe(`39 with both edges of REQ, the shortest ${nbsp("3 µs")}, 1 under ${nbsp("10 µs")}`);
   await over(view).click();
@@ -371,21 +377,63 @@ test("a limit parts the pairs as it is typed, a number alone in the unit shown, 
   // Another limit lists others, and the pair on the card is past it no more.
   await limit(view).fill("0.3 ms");
   await limit(view).press("Enter");
-  await expect(list(view)).toContainText("none over it");
+  await expect(over(view)).toHaveText("0over");
   await expect(details(view).locator(".cells .wrong")).toHaveCount(0);
   await expect(list(view)).toContainText(`None over ${nbsp("0.3 ms")}.`);
   await limit(view).fill("");
   await limit(view).press("Enter");
   await expect.poll(() => says(view)).toBe("all 38");
-  await expect(list(view)).not.toContainText("none over it");
+  await expect(over(view)).toBeHidden();
   // Of other wires it says nothing.
   await limit(view).fill("20");
   await limit(view).press("Enter");
-  await expect(over(view)).toHaveText(nbsp("2over 20 µs"));
+  await expect(over(view)).toHaveText("2over");
   await ask(view, 1, { kind: "edge" });
   await expect(limit(view)).toHaveValue(nbsp("20 µs"));
   await ask(view, 1, { wire: "REQ" });
   await expect(limit(view)).toHaveValue("");
+});
+
+test("a press on the pairs under the limit lists those alone, and they are the wrong ones till those over it are pressed", async ({ page }, info) => {
+  const { view } = await open(page, info);
+  await openPairs(view);
+  const red = () => rows(view).evaluateAll((all) => all.filter((r) => r.classList.contains("fault")).map((r) => r.querySelector(".words")!.textContent!.trim()));
+  /** From where to where of the drawing its red bars go, once they are counted. */
+  const redBars = () => list(view).locator(".spread .bars .wrong").evaluate((p) => { const [b, s] = [p.getBoundingClientRect(), p.closest(".spread")!.getBoundingClientRect()]; return [(b.left - s.left) / s.width, (b.right - s.left) / s.width]; });
+  await limit(view).fill("20");
+  await limit(view).press("Enter");
+  await expect(under(view)).toHaveText("36under");
+  await expect.poll(async () => (await redBars())[0]).toBeGreaterThan(0.3);
+  await limit(view).fill("10");
+  await limit(view).press("Enter");
+  await under(view).click();
+  await expect(under(view)).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => says(view)).toMatch(/^1 of 38 /);
+  expect(await read(view)).toEqual([["7.000 ms", "3 µs"].map(nbsp)]);
+  expect(await red()).toEqual([nbsp("3 µs")]);
+  await expect.poll(async () => (await redBars())[1]).toBeLessThan(0.3);
+  await rows(view).first().click();
+  await expect.poll(() => cellsOf(view)).toEqual(["REQ \u2191 7.000 ms", "3 µs under 10 µs", "ACK \u2191 7.003 ms"]);
+  await expect(details(view).locator(".cells .wrong")).toHaveCount(1);
+  // All again: the side stays the one pressed last.
+  await under(view).click();
+  await expect.poll(() => says(view)).toBe("all 38");
+  expect((await redBars())[1]).toBeLessThan(0.3);
+  await expect(details(view).locator(".cells .wrong")).toHaveCount(1);
+  // The other's press has the card follow, though its pair is listed no more.
+  await over(view).click();
+  await expect.poll(() => read(view)).toEqual([["12.000 ms", "300 µs"], ["20.000 ms", "45 µs"]].map((r) => r.map(nbsp)));
+  await expect(details(view).locator(".cells .wrong")).toHaveCount(0);
+  await expect(under(view)).toHaveAttribute("aria-pressed", "false");
+  // A limit taken away takes its side with it.
+  await under(view).click();
+  await limit(view).fill("");
+  await limit(view).press("Enter");
+  await expect.poll(() => says(view)).toBe("all 38");
+  await limit(view).fill("20");
+  await limit(view).press("Enter");
+  await expect(over(view)).toHaveText("2over");
+  await expect.poll(async () => (await redBars())[0]).toBeGreaterThan(0.3);
 });
 
 test("the limit is dragged over the bars, steps by the arrow keys, and goes off the end", async ({ page }, info) => {
@@ -418,7 +466,7 @@ test("the limit is dragged over the bars, steps by the arrow keys, and goes off 
   await page.mouse.move(box.x + box.width + 40, box.y + 40, { steps: 4 });
   await page.mouse.up();
   await expect(limit(view)).toHaveValue("");
-  await expect(over(view)).toHaveCount(0);
+  await expect(over(view)).toBeHidden();
   expect(await x()).toBe(was);
 });
 
@@ -436,7 +484,7 @@ test("the limit moves without a new read, and its scale stands still while it is
       return (post as (...a: unknown[]) => void).call(this, m, ...rest);
     } as typeof post;
   });
-  const bars = () => list(view).locator(".spread .bars").evaluate((s) => [...s.querySelectorAll("path:not(.late):not(.some), text")].map((e) => e.getAttribute("d") ?? `${e.getAttribute("x")} ${e.textContent}`));
+  const bars = () => list(view).locator(".spread .bars").evaluate((s) => [...s.querySelectorAll("path:not(.wrong):not(.some), text")].map((e) => e.getAttribute("d") ?? `${e.getAttribute("x")} ${e.textContent}`));
   const box = await spread(view);
   const was = await bars();
   await page.mouse.move((await list(view).locator(".spread .limit").boundingBox())!.x, box.y + box.height - 24);
@@ -547,12 +595,12 @@ test("a channel moved while it is shaped has its pairs moved with it", async ({ 
   await expect.poll(() => figures(view)).toEqual(["8 µs", "15 µs", "305 µs"].map(nbsp));
 });
 
-for (const [size, width] of [["phone", 390], ["article", 760], ["computer", 1280]] as const)
+for (const [size, width] of [["small phone", 320], ["phone", 390], ["article", 760], ["computer", 1280]] as const)
   test(`on a ${size}, nothing of the list lies past the view, and a figure pressed or a limit set moves nothing in it`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 844 });
     const { view } = await open(page, info);
     await onFirst(page, view);
-    if (width === 390) await fromMenu(view, "cursor-tools", "Every pair of edges like these two");
+    if (width < 400) await fromMenu(view, "cursor-tools", "Every pair of edges like these two");
     else await tool(view, "pairs").click();
     await expect.poll(() => says(view)).toBe("all 38");
     await risen(view);
@@ -567,15 +615,19 @@ for (const [size, width] of [["phone", 390], ["article", 760], ["computer", 1280
     for (const typed of ["20", "3.0001", "10.0001", "40.0001", "299.9999", "40.000000001"]) {
       await limit(view).fill(typed);
       await limit(view).press("Enter");
-      await expect(over(view)).toHaveText(new RegExp(`over ${typed}`));
-      const all = await list(view).locator("select, .chips .chip, .spread, .overs, .limit input").evaluateAll((es) => es.filter((e) => e.getClientRects().length > 0).map((e) => { const b = e.getBoundingClientRect(); return [b.left, b.right]; }));
+      await expect(over(view)).toHaveAccessibleName(new RegExp(`over ${typed}`));
+      const all = await list(view).locator("select, .chips .chip, .spread, .limit .chip, .limit input").evaluateAll((es) => es.filter((e) => e.getClientRects().length > 0).map((e) => { const b = e.getBoundingClientRect(); return [b.left, b.right]; }));
       for (const [left, right] of all) {
         expect(left, typed).toBeGreaterThanOrEqual(v.x);
         expect(right, typed).toBeLessThanOrEqual(v.x + v.width);
       }
-      const [field, chip] = await list(view).locator(".limit input, .overs").evaluateAll((es) => es.map((e) => e.getBoundingClientRect()).map((b) => [b.left, b.right]));
-      expect(field[1] <= chip[0] || chip[1] <= field[0], `${typed}: ${field} beside ${chip}`).toBe(true);
+      const beside = await list(view).locator(".limit input, .limit .chip").evaluateAll((es) => es.map((e) => e.getBoundingClientRect()).map((b) => [b.left, b.right]).sort((a, b) => a[0] - b[0]));
+      expect(beside).toHaveLength(3);
+      for (const i of [1, 2]) expect(beside[i][0], `${typed}: ${beside.join(" beside ")}`).toBeGreaterThan(beside[i - 1][1]);
     }
+    // The counts stand alone where their words have no room.
+    await expect(over(view).locator("span")).toBeVisible({ visible: width > 400 });
+    await expect(over(view)).toHaveText("2over");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (width === 1280) return;
     // One panel at a time: the pair's card comes in front, and behind it the list is as it was.
@@ -751,11 +803,22 @@ test("a pair past the 10,000 listed is gone to by its bar, and all those over a 
   await expect(place(view)).toHaveText("1,501 of 1,501");
   await list(view).locator('[part~="list-rows"]').press("Home");
   await expect.poll(async () => (await read(view))[0]).toEqual(["105.100 ms", "20 µs"].map(nbsp));
+  // More under it than are listed: the first of them in time, and by their length the shortest.
+  await under(view).click();
+  await expect.poll(() => says(view)).toMatch(/^the first 10,000 of 10,501/);
+  const order = list(view).locator(".order select");
+  await order.selectOption({ label: "Shortest first" });
+  await expect.poll(() => says(view)).toMatch(/^the shortest 1,000 of 10,501/);
+  await order.selectOption({ label: "Longest first" });
+  await expect.poll(() => says(view)).toMatch(/^the first 10,000 of 10,501/);
 });
 
 test("the keyboard goes through the sentence, the limit, the figures and the rows, and Escape back to the plot", async ({ page }, info) => {
   const { view } = await open(page, info);
   await openPairs(view);
+  await limit(view).fill("10");
+  await limit(view).press("Enter");
+  await expect(over(view)).toBeVisible();
   await inHead(view, "wire 0").focus();
   const active = () => view.evaluate((v) => {
     const a = v.shadowRoot!.activeElement as HTMLElement;
@@ -766,7 +829,7 @@ test("the keyboard goes through the sentence, the limit, the figures and the row
     await page.keyboard.press("Tab");
     stops.push(await active());
   }
-  expect(stops).toEqual(["wire 0", "kind 0", "wire 1", "kind 1", "order", "copy", "save", "shut", "limit", "narrows shortest", "narrows median", "narrows longest", "beside", "lone 0", "lone 1", "unsure", "wider", "rows"]);
+  expect(stops).toEqual(["wire 0", "kind 0", "wire 1", "kind 1", "order", "copy", "save", "shut", "under", "limit", "over", "narrows shortest", "narrows median", "narrows longest", "beside", "lone 0", "lone 1", "unsure", "wider", "rows"]);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(details(view)).toBeVisible();

@@ -35,6 +35,16 @@ export interface PairsAsk {
   readonly lasting?: readonly [number, number];
 }
 
+/** The sides of a limit, and what each is called. */
+export const SIDES = ["under", "over"] as const;
+export type Side = (typeof SIDES)[number];
+
+/** From how many ticks to less than how many a pair on `side` of a limit lasts, the limit as `pairLimit`
+ * gives it: one at the limit is on neither. */
+export function ticksPast(side: Side, [floor, ceil]: readonly [number, number]): readonly [least: number, end: number] {
+  return side === "under" ? [0, ceil] : [floor + 1, Infinity];
+}
+
 /** Edges in no pair: how many, and the first of them, by their ticks. */
 export interface LeftOut {
   readonly count: number;

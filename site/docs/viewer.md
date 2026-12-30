@@ -242,8 +242,10 @@ thousands, so the odd one out is easy to spot.
 - **Go to one.** Press the shortest, the median, the longest, a bar or a row, and the plot shows that
   pair. The first four go back when you press them again. N and P go through the rows.
 - **Set a limit.** Drag the line at the right end over the bars, or type a time on it, such as `10 us`.
-  Pairs that last longer turn red. Press "3 over 10 µs" beside the line to list only those. To
-  take the limit away, drag it off the right end, or empty it.
+  Pairs that last longer turn red. Beside the line stands how many are under it and how many over it.
+  Press one of the two to list only those, and that's the red side from then on. So for a setup time,
+  which must not be too short, press "3 under". Press it again to list them all. To take the limit
+  away, drag it off the right end, or empty it.
 - **Put the longest first.** The list is in order of time. The mark beside Copy sorts it by length.
 - **Take them with you.** Copy and Download give the pairs listed as a table, with the units in its
   heads.

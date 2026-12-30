@@ -177,10 +177,11 @@ as the scissors between the flags do it, and put it back when pressed again.
 
 In the web viewer, Every pair lists the pairs of edges like A and B's, each with how long it lasts and
 a small trace of both wires, and bars over them show how those times spread. Drag a line over the bars
-to set a limit, and the pairs over it are red, a press away from a list of their own. A press on a
-bar, a row, or the shortest, the median or the longest goes to that pair, and the cursors stay where
-they are. "Time between two wires" at the foot opens the same list without cursors, on any two wires
-or on one, for a clock's periods. Copy and Download take the table.
+to set a limit: how many are under it and how many over it stand beside the line. Press either to list
+those, and they turn red. A press on a bar, a row, or the shortest, the median or the longest goes to
+that pair, and the cursors stay where they are. "Time between two wires" at the foot opens the same
+list without cursors, on any two wires or on one, for a clock's periods. Copy and Download take the
+table.
 
 An open view has no toolbar. The corner at its upper left has the way back and the whole recording, and
 on the Open page Note. What the decode record gives of a decoder shows as you point at the decoder's
