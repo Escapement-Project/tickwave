@@ -319,6 +319,28 @@ fn a_view_of_one_being_written_says_that_nothing_comes() {
     assert_eq!(span(&h), window);
 }
 
+/// Taken at something else, a view has no count until that's counted, and the count of what it was
+/// taken at before is none of its.
+#[test]
+fn a_view_taken_at_something_else_has_no_count_of_what_it_was_taken_at() {
+    let mut h = host(&[DIO3]);
+    h.state_mut().viewer = Some(switched(&h.ctx));
+    h.run_steps(3);
+    let at = |edge| {
+        let channel = "DIO3".into();
+        Anchor::Edge { channel, edge }
+    };
+    h.state_mut().lays.lay(&at(Edge::Rise), None);
+    let n = full(&mut h).anchors[0].folded;
+    let lays = &mut h.state_mut().lays;
+    assert_eq!(lays.named(), Some(("DIO3 rises".to_owned(), Some(n))));
+    lays.take_at(&at(Edge::Either));
+    assert_eq!(lays.named(), Some(("DIO3 changes".to_owned(), None)));
+    full(&mut h);
+    let now = h.state().lays.named().unwrap().1;
+    assert!(now.is_some_and(|now| now > n), "{now:?}, {n} rises");
+}
+
 /// A finished capture of a supply and a load that switches, whose DIO3 is high while it draws.
 fn switched(ctx: &egui::Context) -> Viewer {
     let mut cap = Capture::new(1000, 10_000, |i| if i / 5 % 2 == 1 { 2_000_000 } else { 0 });
