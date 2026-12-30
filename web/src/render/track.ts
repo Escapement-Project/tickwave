@@ -32,6 +32,9 @@ type Overviewed = Extract<Tile, { readonly asked: number }>;
 /** A digital channel's tile. */
 export type DigitalTile = Extract<Tile, { readonly kind: "edges" | "digital-overview" }>;
 
+/** An analog one's. */
+export type AnalogTile = Extract<Tile, { readonly kind: "samples" | "analog-overview" }>;
+
 /** A row's tile of its finest overview level, where its edges or samples are too many to read, is
  * `dense`. */
 type Mode = "edges" | "overview" | "samples" | "dense";
@@ -226,12 +229,10 @@ export class Track {
   }
 
   /** The channel whole, for the strip: what the row reads there at `per` ticks a column, of `most`
-   * edges at most, but an analog channel's overview, never its samples. What the row has read is
-   * taken, and what it hasn't is asked for once the row's own read is over. The coarser level stands
-   * meanwhile; null until the base lands. */
+   * edges or samples at most. What the row has read is taken, and what it hasn't is asked for once
+   * the row's own read is over. The coarser level stands meanwhile; null until the base lands. */
   whole(per: number, most: number): Tile | null {
     const c = this.channel;
-    if (c.kind === "analog") most = 0;
     const [start, end] = [channelStart(c), c.end];
     const mode = this.#mode(start, end, per, most);
     const fits = (t: Tile | null) => t !== null && this.#fits(t, mode, start, end, per, most);
