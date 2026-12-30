@@ -1,5 +1,58 @@
 // Starts tickwave's workers from beside the module that holds this code.
 
+import { AFTER_MS, TRIES } from "../module.ts";
+
+/** A worker that starts again where its script didn't load: what was posted to it is posted to the
+ * next one, until one has answered. */
+export class StartedWorker {
+  onmessage: ((e: MessageEvent) => void) | null = null;
+  /** Hears why it stopped, or that no try started it. */
+  onerror: ((e: ErrorEvent) => void) | null = null;
+  readonly #make: () => Worker;
+  /** The one that runs: none between two tries. */
+  #now: Worker | null = null;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #posted: unknown[] | null = [];
+  #left = TRIES;
+
+  constructor(make: () => Worker) {
+    this.#make = make;
+    this.#start();
+  }
+
+  #start(): void {
+    this.#left--;
+    const w = (this.#now = this.#make());
+    w.onmessage = (e) => {
+      this.#posted = null;
+      this.onmessage?.(e);
+    };
+    w.onerror = (e) => {
+      if (!this.#posted || this.#left === 0) return this.onerror?.(e);
+      e.preventDefault();
+      w.terminate();
+      this.#now = null;
+      this.#timer = setTimeout(() => this.#start(), AFTER_MS);
+    };
+    for (const m of this.#posted!) w.postMessage(m);
+  }
+
+  postMessage(m: unknown): void {
+    this.#posted?.push(m);
+    this.#now?.postMessage(m);
+  }
+
+  terminate(): void {
+    clearTimeout(this.#timer);
+    this.#now?.terminate();
+  }
+}
+
+/** Worker `file`, from beside this module, however often it takes to load. */
+export function startWorker(file: string, name: string): StartedWorker {
+  return new StartedWorker(() => made(file, name));
+}
+
 /**
  * Worker `file`, from beside this module. A browser starts a worker only from the page's own
  * origin. When this module came from another one, as from a release's directory on tickwave's
@@ -11,7 +64,7 @@
  * one finds its WASM beside itself, by its own URL. The script's blob URL is never revoked: not
  * every engine is known to keep it for a worker that is still starting.
  */
-export function startWorker(file: string, name: string): Worker {
+function made(file: string, name: string): Worker {
   const url = new URL(`./${file}`, import.meta.url);
   if (url.origin === location.origin) return new Worker(url, { type: "module", name });
   const script = `const held = [];

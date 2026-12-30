@@ -37,6 +37,7 @@ import { WorkedOut, alone, captureChoices, recordingChoices } from "./worked-out
 import { RecordingCorner, problems } from "./corner.ts";
 import { closeButton, type Entry } from "../web/src/elements/sheet.ts";
 import type { Role } from "../web/src/roles.ts";
+import type { StartedWorker } from "../web/src/wasm/start.ts";
 import { DEFAULTS, type ChannelInfo, type Derive, type Described, type Edit, type FromWorker, type MergeInput, type MergeSettings, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -94,7 +95,7 @@ function openPage(): void {
    * of that. */
   let shapedView: TickwaveView | null = null;
   let shapedRows: CaptureView | null = null;
-  let worker: Worker | null = null;
+  let worker: StartedWorker | null = null;
   /** The capture converted whole, every channel under its own name: what the view shapes, and
    * what Save keeps when nothing is changed. */
   let capture: Conversion | null = null;
@@ -556,7 +557,7 @@ function openPage(): void {
   const failure = (m: FromWorker) => (m.op === "failed" ? m.message : "the converter gave no answer");
 
   /** The worker reading what was chosen last, beside any job under way, which goes on. */
-  let reader: Worker | null = null;
+  let reader: StartedWorker | null = null;
   /** Lets go of what was chosen before and is still being read. */
   const letGo = () => {
     asked++;

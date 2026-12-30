@@ -300,19 +300,21 @@ for (const hidden of [false, true]) {
   });
 }
 
-/** Add pressed, with the conversion it starts held at its worker's script: `go` answers that. */
+/** Add pressed, with the conversion it starts held at its worker's script: `go` answers that, and
+ * the two more tries that one that fails has. */
 async function heldAdding(page: Page): Promise<(how: "continue" | "abort") => Promise<void>> {
   await amps(page);
   // What it comes to is drawn first, by a worker of its own.
   await expect(reach(page)).toHaveCount(2, { timeout: 30_000 });
   // The first worker works out the unit; the second converts.
   let asked = 0;
+  let says: "continue" | "abort" = "continue";
   let arrived!: (r: Route) => void;
   const held = new Promise<Route>((done) => (arrived = done));
-  await page.route("**/tickwave-convert-worker.js", (r) => (++asked === 2 ? arrived(r) : r.continue()));
+  await page.route("**/tickwave-convert-worker.js", (r) => (++asked === 2 ? arrived(r) : asked < 5 ? r[says]() : r.continue()));
   await form(page).getByRole("button", { name: "Add the row" }).click();
   const r = await held;
-  return (how) => r[how]();
+  return (how) => r[(says = how)]();
 }
 
 test("Save waits while a channel is being added, then writes the capture with it", async ({ page }) => {
