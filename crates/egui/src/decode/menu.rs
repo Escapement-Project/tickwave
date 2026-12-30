@@ -33,15 +33,6 @@ pub(super) fn pressed_at(r: &Response) -> Option<Pos2> {
     r.interact_pointer_pos().filter(|_| r.secondary_clicked())
 }
 
-/// Has the decoder `id` show its wires and its every row where `on`, else the one that stands for it,
-/// in `open`.
-pub(super) fn unfold(open: &mut Vec<String>, id: &str, on: bool) {
-    open.retain(|o| o != id);
-    if on {
-        open.push(id.to_owned());
-    }
-}
-
 /// Whether a chevron on decoder `k` would show anything: its other rows, its bits, or its wires,
 /// which all are a wire analysis's own.
 pub(super) fn opens(r: &Running, k: usize) -> bool {
@@ -61,12 +52,6 @@ impl DecodeState {
     /// the decode view next draws: for a host's menu.
     pub fn set_up(&mut self, id: &str) {
         self.set_up = Some(id.to_owned());
-    }
-
-    /// Opens the decoder of this analysis's `id`, or with `on` false shuts it, and leaves the others as
-    /// they are (`open`).
-    pub fn unfold(&mut self, id: &str, on: bool) {
-        unfold(&mut self.open, id, on);
     }
 
     /// Hides the rows of the decoder of this analysis's `id`, or with `on` false shows them again, and
@@ -102,7 +87,7 @@ impl Decode {
         Some(DecoderRow {
             id: id.to_owned(),
             name: r.lanes[k].name.clone(),
-            open: (folds && opens(r, k)).then(|| state.open.iter().any(|o| o == id)),
+            open: (folds && opens(r, k)).then(|| state.opened.has(id)),
             listed: None,
             place: place.filter(|_| folds).cloned(),
         })

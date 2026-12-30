@@ -54,9 +54,9 @@ pub struct Left {
     /// The channels whose rows stay in sight at the top.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub kept: Vec<String>,
-    /// The decoders opened, by their ids.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub opened: Vec<String>,
+    /// The decoders open, by their ids, where the reader has opened or shut any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opened: Option<Vec<String>>,
     /// Cursors A and B, in ticks.
     pub cursors: [Option<i64>; 2],
     /// The decoders, as their `[[decode]]` tables.
@@ -450,7 +450,7 @@ mod tests {
             scales: [("A".to_owned(), (0.1 + 0.2, 1.0 / 3.0 * 1e-12))].into(),
             fitted: vec!["B".into()],
             kept: vec!["B".into()],
-            opened: vec!["swd".into()],
+            opened: Some(vec!["swd".into()]),
             cursors: [None, Some(41)],
             decoders: Some(Changed {
                 saved: vec![table("swd", 1.0 / 3.0)],

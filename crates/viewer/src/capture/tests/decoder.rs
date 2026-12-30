@@ -3,11 +3,12 @@
 use super::right_click::words;
 use super::*;
 
-/// What the row of SWD has in its menu while it is folded and no list is open.
+/// What the row of SWD has in its menu while it is open, as it is by itself on both channels, and no
+/// list is.
 const ON_SWD: [&str; 9] = [
     "SWD",
     "Settings…",
-    "Show its wires and rows",
+    "Fold into one row",
     "List what it found",
     "Move up",
     "Move down",
@@ -28,6 +29,23 @@ impl Scene {
     }
 }
 
+/// The decoder that opened by itself stays open as one comes that shares its wires, with which none
+/// would have.
+#[test]
+fn a_decoder_open_by_itself_stays_so_as_another_comes() {
+    let (_dir, mut scene) = super::right_click::decoded();
+    assert_eq!(scene.decoding.opened(), ["wire"]);
+    let mut tables = scene.decoding.running().to_tables();
+    let clock = "[[decode]]\nid = \"clock\"\ndecoder = \"clock\"\nversion = 1\ninputs = { clock = \"SWCLK\" }\n";
+    tables.extend(Recipe::parse(clock).unwrap().to_tables());
+    let recipe = Recipe::from_tables(&tables).unwrap();
+    let Scene { capture, ctx, .. } = &mut scene;
+    capture.decode(ctx, recipe);
+    scene.quiet();
+    assert_eq!(scene.decoding.running().analyses.len(), 2);
+    assert_eq!(scene.decoding.opened(), ["wire"]);
+}
+
 /// Each entry does what the sheet, the chevron and the foot do, and says the other way once it's done.
 #[test]
 fn a_decoders_menu_does_what_is_elsewhere_for_it() {
@@ -37,10 +55,11 @@ fn a_decoders_menu_does_what_is_elsewhere_for_it() {
     assert_eq!(words(&menu), ON_SWD);
     scene.whole(vec![pressed(egui::Key::Escape)]);
 
-    scene.take("SWD", "Show its wires and rows");
     assert_eq!(scene.decoding.opened(), ["wire"]);
     scene.take("SWD", "Fold into one row");
     assert!(scene.decoding.opened().is_empty());
+    scene.take("SWD", "Show its wires and rows");
+    assert_eq!(scene.decoding.opened(), ["wire"]);
     scene.take("SWD", "List what it found");
     assert_eq!(scene.shelf.opened(), Some(&List::Decoder("wire".into())));
     scene.take("SWD", "Shut its list");

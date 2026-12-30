@@ -156,7 +156,7 @@ fn a_picture_takes_the_decoded_tracks_and_leaves_the_shelf() {
     });
     // The decoder's every row, which start folded into one.
     let (_, state) = scene.decoding.decode.as_mut().unwrap();
-    state.open(vec!["wire".to_string()]);
+    state.open(Some(vec!["wire".to_string()]));
     scene.shelf.open(Some(List::Decoder("wire".into())));
     scene.tall = Some(200.0);
     let t = taken(&mut scene);
@@ -279,7 +279,7 @@ fn opened(scene: &mut Scene, open: bool) {
         })
     });
     let (_, state) = scene.decoding.decode.as_mut().unwrap();
-    state.open(open.then(|| "wire".to_string()).into_iter().collect());
+    state.open(Some(open.then(|| "wire".to_string()).into_iter().collect()));
 }
 
 /// The rows of a decoder as the reader has them, folded or open, with who drives a wire and the cursors,

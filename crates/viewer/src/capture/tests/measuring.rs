@@ -244,8 +244,8 @@ fn every_channel_shown_has_a_row() {
     let (_dir, recording) = identify_copy(false);
     let mut scene = Scene::open(recording, None, SIZE);
     scene.add_swd();
-    scene.until("the wires folded", |s| s.decoding.decode.is_some());
     scene.quiet();
+    scene.press("SWD's rows");
     let nodes = scene.whole(vec![]);
     assert!(!nodes.iter().any(|(l, _)| l == "Height of SWCLK"));
     place(&mut scene, 376_000_000, Some(390_000_000));

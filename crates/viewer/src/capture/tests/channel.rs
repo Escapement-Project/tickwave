@@ -67,8 +67,6 @@ fn a_channels_sheet_does_to_its_row_what_it_says() {
 fn a_digital_channels_sheet_lays_its_edges_over_one_another() {
     let (_dir, mut scene) = super::right_click::decoded();
     let swdio = scene.channel("SWDIO");
-    // One of the decoder's wires, which have rows once it is open.
-    scene.press("SWD's rows");
     scene.press_name("SWDIO");
     scene.press("A row of how long each pulse lasts");
     assert!(scene.lengths.shows(swdio));

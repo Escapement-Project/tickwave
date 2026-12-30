@@ -55,8 +55,8 @@ fn read_all(decode: &Decode) -> bool {
 pub(super) struct Decoding {
     pub(super) problem: Option<String>,
     pub(super) decode: Option<(Decode, DecodeState)>,
-    /// The decoders to open in a decode started, by their ids (`opened`).
-    open: Vec<String>,
+    /// The decoders to open in a decode started, by their ids (`left_open`).
+    open: Option<Vec<String>>,
     /// Those it is to have hidden (`hidden`).
     hide: Vec<String>,
     /// The errors to expect in a decode started (`expected`).
@@ -175,10 +175,25 @@ impl Decoding {
 
     /// The decoders opened, by their ids: every row of each shows.
     pub(super) fn opened(&self) -> &[String] {
-        (self.decode.as_ref()).map_or(&self.open, |(_, state)| state.opened())
+        (self.decode.as_ref()).map_or(&[], |(_, state)| state.opened())
     }
 
-    pub(super) fn open(&mut self, open: Vec<String>) {
+    /// The same, but None where they are as they open by themselves (`DecodeState::left_open`).
+    pub(super) fn left_open(&self) -> Option<&[String]> {
+        match &self.decode {
+            Some((_, state)) => state.left_open(),
+            None => self.open.as_deref(),
+        }
+    }
+
+    /// For a decode that takes this one's place: what is open stays so, though it wouldn't open by
+    /// itself there.
+    pub(super) fn open_still(&self) -> Option<Vec<String>> {
+        let open = Some(self.opened()).filter(|open| !open.is_empty());
+        open.or(self.left_open()).map(<[String]>::to_vec)
+    }
+
+    pub(super) fn open(&mut self, open: Option<Vec<String>>) {
         if let Some((_, state)) = &mut self.decode {
             state.open(open.clone());
         }
@@ -298,7 +313,7 @@ impl Decoding {
         );
         let mut state = DecodeState::default();
         state.enable_modules(true);
-        state.open(self.opened().to_vec());
+        state.open(self.open_still());
         state.hide(self.hidden().to_vec());
         state.expect(self.expected().to_vec());
         self.decode = Some((decode, state));

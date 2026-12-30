@@ -108,7 +108,7 @@ pub(super) fn opened(recipe: &str) -> DecodeState {
 
 pub(super) fn all_open(recipe: Recipe) -> DecodeState {
     let mut state = DecodeState::default();
-    state.open(recipe.analyses.into_iter().map(|a| a.id).collect());
+    state.open(Some(recipe.analyses.into_iter().map(|a| a.id).collect()));
     state
 }
 

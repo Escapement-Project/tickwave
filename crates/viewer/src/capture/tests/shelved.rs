@@ -77,7 +77,7 @@ fn an_item_picked_in_the_list_has_its_row_come_over_the_shelf() {
     let (_dir, mut scene) = super::right_click::decoded();
     scene.size.y = 858.0;
     let decoded = &mut scene.decoding.decode.as_mut().unwrap().1;
-    decoded.open(vec!["wire".to_owned()]);
+    decoded.open(Some(vec!["wire".to_owned()]));
     scene.tall = Some(616.0);
     scene.shelf.open(Some(List::Decoder("wire".to_owned())));
     scene.whole(vec![]);

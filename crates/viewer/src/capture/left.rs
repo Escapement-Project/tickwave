@@ -242,7 +242,10 @@ impl Capture {
         let now = self.now();
         let (mine, saved) = (self.decoding.running(), self.decoding.saved_recipe());
         let is = |id: &String| mine.analyses.iter().any(|a| a.id == *id);
-        let opened = self.decoding.opened().iter().filter(|id| is(id));
+        let open = self
+            .decoding
+            .left_open()
+            .filter(|_| !mine.analyses.is_empty());
         Left {
             view: (now != self.stored).then(|| Changed {
                 saved: self.stored.view(&self.channels),
@@ -265,7 +268,7 @@ impl Capture {
                 .filter_map(|t| name(t.channel))
                 .collect(),
             kept: self.rows.kept.iter().filter_map(|&c| name(c)).collect(),
-            opened: opened.cloned().collect(),
+            opened: open.map(|open| open.iter().filter(|id| is(id)).cloned().collect()),
             cursors: self.cursors.resolved_ticks(),
             decoders: (mine != saved).then(|| Changed {
                 saved: self.decoding.saved.to_vec(),

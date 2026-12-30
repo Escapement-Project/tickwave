@@ -239,6 +239,20 @@ impl Top {
     }
 }
 
+/// The analysis that opens by itself as a view's first come, of its `rows` with none open: the
+/// topmost, where they have no trace in sight.
+pub fn opens_first(rows: &[Row]) -> Option<usize> {
+    let mut first = None;
+    for row in rows {
+        match row {
+            Row::Channel(_) | Row::Wire(_) => return None,
+            Row::Decoder { analysis, .. } => first = first.or(Some(*analysis)),
+            Row::Track { .. } | Row::Bits { .. } | Row::More { .. } => {}
+        }
+    }
+    first
+}
+
 /// How many analyses `a` stands on.
 pub fn depth(analyses: &[Analysis], a: usize) -> usize {
     std::iter::successors(analyses[a].over, |&u| analyses[u].over).count()
@@ -362,30 +376,43 @@ mod tests {
         }
     }
 
+    fn rows_in(table: &Value, case: &Value) -> Vec<Row> {
+        let view = &table["views"][case["view"].as_str().unwrap()];
+        let all = view["analyses"].as_array().unwrap();
+        let analyses: Vec<Analysis> = all.iter().map(analysis).collect();
+        let analyses = without(&analyses, &places(&case["hidden_decoders"]));
+        let cited = places(&case["cited"]);
+        let open = Open {
+            analyses: places(&case["open"]),
+            hidden: places(&case["hidden"]),
+            wires: case["wires"] == true,
+            cited: (!cited.is_empty()).then(|| (cited[0], cited[1])),
+        };
+        let tops = tops(view["channels"].as_u64().unwrap() as usize, &analyses);
+        tops.iter().flat_map(|t| t.rows(&analyses, &open)).collect()
+    }
+
     /// The rows as testdata/view/rows.json gives them, which the web's are held to too.
     #[test]
     fn a_views_rows_are_those_of_the_shared_table() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/view/rows.json");
         let table: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let mut failures = vec![];
-        for case in table["cases"].as_array().unwrap() {
-            let view = &table["views"][case["view"].as_str().unwrap()];
-            let all = view["analyses"].as_array().unwrap();
-            let analyses: Vec<Analysis> = all.iter().map(analysis).collect();
-            let analyses = without(&analyses, &places(&case["hidden_decoders"]));
-            let cited = places(&case["cited"]);
-            let open = Open {
-                analyses: places(&case["open"]),
-                hidden: places(&case["hidden"]),
-                wires: case["wires"] == true,
-                cited: (!cited.is_empty()).then(|| (cited[0], cited[1])),
-            };
-            let tops = tops(view["channels"].as_u64().unwrap() as usize, &analyses);
-            let rows: Vec<Row> = tops.iter().flat_map(|t| t.rows(&analyses, &open)).collect();
-            let got = Value::Array(rows.iter().map(said).collect());
-            if got != case["rows"] {
-                failures.push(format!("{}:\n  {got}\n  {}", case["name"], case["rows"]));
+        let mut check = |case: &Value, got: Value, want: &Value| {
+            if got != *want {
+                failures.push(format!("{}:\n  {got}\n  {want}", case["name"]));
             }
+        };
+        for case in table["cases"].as_array().unwrap() {
+            let rows = rows_in(&table, case).iter().map(said).collect();
+            check(case, Value::Array(rows), &case["rows"]);
+        }
+        for case in table["first"].as_array().unwrap() {
+            check(
+                case,
+                json!(opens_first(&rows_in(&table, case))),
+                &case["opens"],
+            );
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
