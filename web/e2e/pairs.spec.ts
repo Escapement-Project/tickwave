@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { holdCounts } from "./held.ts";
 import { fromMenu } from "./menus.ts";
-import { details, entry, inHead, list, openList, place, risen, rows, says, shelf, tool, traces } from "./shelf.ts";
+import { count, details, entry, inHead, list, openList, place, risen, rows, says, shelf, tool, traces } from "./shelf.ts";
 
 type View = HTMLElement & {
   settled(): Promise<void>;
@@ -692,12 +692,51 @@ for (const [size, width] of [["small phone", 320], ["phone", 390], ["article", 7
     expect(await at()).toEqual(was);
   });
 
+for (const width of [320, 390])
+  test(`at ${width} px the buttons beside the count keep their line and their place, whatever is said there`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    const often = Array.from({ length: 10_050 }, (_, i) => 10 * (i + 1));
+    const { view } = await openWith(page, info, { REQ: often.flatMap((t) => [t, t + 5]), ACK: often.flatMap((t, i) => [t + (i < 3 ? 1 : 3), t + 7]) }, 100_520);
+    await openList(view, "pairs");
+    await ask(view, 0, { wire: "REQ" });
+    await ask(view, 1, { wire: "ACK" });
+    await expect.poll(() => says(view)).toBe("the first 10,000 of 10,050");
+    /** The controls' places and the rows' in the list, as the page may scroll. */
+    const at = () => list(view).evaluate((l) => {
+      const from = l.getBoundingClientRect();
+      return [...l.querySelectorAll(".l2 :is(select, button.sq), [part~=list-rows]")].map((e) => { const { x, y, width } = e.getBoundingClientRect(); return [x - from.x, y - from.y, width].map(Math.round).join(); });
+    });
+    /** Whether all of `what` is seen: in the count's room, and left of the first control beside it. */
+    const whole = (what: string) => list(view).evaluate((l, what) => {
+      const [e, line, next] = [what, ".l2", ".l2 select"].map((s) => l.querySelector(s)!.getBoundingClientRect());
+      return e.width > 0 && e.left >= line.left && e.top >= line.top && e.bottom <= line.bottom && e.right <= next.left;
+    }, what);
+    const was = await at();
+    expect(new Set(was.slice(0, -1).map((b) => b.split(",")[1])).size, `one line: ${was.join(" ")}`).toBeLessThanOrEqual(2);
+    expect(await whole(".count b")).toBe(true);
+    await limit(view).fill("2");
+    await limit(view).press("Enter");
+    await under(view).click();
+    await expect.poll(() => says(view)).toBe("3 of 10,050 Show all");
+    expect(await at()).toEqual(was);
+    expect([await whole(".count b"), await whole(".count .link")]).toEqual([true, true]);
+    await inHead(view, "show-all").click();
+    await expect.poll(() => says(view)).toBe("the first 10,000 of 10,050");
+    const saved = page.waitForEvent("download");
+    await inHead(view, "save").click();
+    await saved;
+    await expect(list(view).locator(".said")).toHaveText(/^Saved /);
+    expect(await at()).toEqual(was);
+    expect(await whole(".said")).toBe(true);
+    await expect(count(view)).toBeHidden();
+  });
+
 // A long recording -------------------------------------------------------------------------------
 
 /** The list of how long one rise is from the next, of `file`'s first wire. A read takes a while of
  * `burst`, whose 10,000,179 pairs come in parts: what is `held` are those after the second. */
-async function clocks(page: Page, file: "burst" | "swd-long", held: boolean): Promise<{ view: Locator; letGo: () => Promise<void> }> {
-  await page.setViewportSize({ width: 1280, height: 900 });
+async function clocks(page: Page, file: "burst" | "swd-long", held: boolean, width = 1280): Promise<{ view: Locator; letGo: () => Promise<void> }> {
+  await page.setViewportSize({ width, height: 900 });
   await page.goto(`/e2e/pages/view.html?open&editor&src=fixtures/${file}.tickwave`);
   const view = page.locator("#v");
   await settled(view);
@@ -726,6 +765,18 @@ test("while a long recording is read its pairs are counted and listed so far; Es
   await inHead(view, "halt").click();
   await expect.poll(() => says(view), { timeout: 30_000 }).toBe("the first 10,000 of 10,000,179");
   await expect(inHead(view, "halt")).toBeHidden();
+});
+
+test("on a small phone a count still going up is whole beside how far the read is and what stops it", async ({ page }) => {
+  const { view, letGo } = await clocks(page, "burst", true, 320);
+  await expect(inHead(view, "halt")).toHaveText("Stop");
+  const { figure, room, stop, next } = await list(view).evaluate((l) => {
+    const box = (s: string) => l.querySelector(s)!.getBoundingClientRect();
+    return { figure: box(".count b").right, room: box(".count .tallied").right, stop: box(".count .link").right, next: box(".l2 select").left };
+  });
+  expect(figure).toBeLessThanOrEqual(room);
+  expect(stop).toBeLessThanOrEqual(next);
+  await letGo();
 });
 
 test("Escape on the plot too stops a read first, and takes the cursors once there is none to stop", async ({ page }) => {

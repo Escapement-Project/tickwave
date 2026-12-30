@@ -30,7 +30,7 @@ export const BESIDE_CSS = `
 .list .row > canvas { background: var(--surface, Canvas); }
 .list:not(.traced) .row > :is(.value, canvas) { display: none; }
 .list .row[aria-selected=true] > canvas { outline: 2px solid var(--ink, CanvasText); outline-offset: -2px; }
-.narrow .list .beside select { height: 36px; font-size: 16px; }
+.narrow .list .beside select { min-width: 0; height: 36px; font-size: 16px; text-overflow: ellipsis; }
 .narrow .list .beside .figures { display: none; }
 `;
 
