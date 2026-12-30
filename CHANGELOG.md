@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### The command line
+
+- **`--digital RX=V:0.8V..2V` makes a digital channel from an analog one,** high from 2 V until it's down
+  to 0.8 V. So you can decode a line that you recorded with an analog channel, list its edges and time
+  them. It takes a `--sensor`'s channel too, a `--power`'s or a `--difference`'s.
+
+### Recordings and sidecars
+
+- A recording with such a channel states format 1.2, and says which channel it was worked out from, and at
+  which levels. tickwave 0.4 or older opens it and shows the channel, but doesn't say where it's from, and
+  won't re-cut or bundle the recording.
+
+### The Rust crates
+
+- **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
+- **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
+  `derive::resolve` leaves those out, and `derive::levels` checks them.
+
 ## v0.4.0
 
 Both viewers have a new interface. The whole capture is a strip over the rows, each decoder is one row

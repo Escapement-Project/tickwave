@@ -231,6 +231,26 @@ The volts stay in the recording as they were captured, with the rule beside them
 check your sum. tickwave 0.3 or older opens the recording too, but it can't show a sensor's channel,
 or a power worked out from one.
 
+## A digital channel from an analog one
+
+Edges are what you list, time and decode, and an analog channel has none. If you recorded a UART line
+with one, say at which levels the line turns high and low, and you get it as a digital channel too:
+
+```sh
+tickwave convert saleae uart/ --channel analog_0=V --digital RX=V:0.8V..2V -o uart.tickwave
+```
+
+RX goes high at the first sample of 2 V or more, and low at the first of 0.8 V or less. In between it
+stays as it was, so noise on a slow edge doesn't turn it back and forth. If the line has no noise to
+speak of, one level will do: `--digital RX=V:1.5V`.
+
+An edge is only as exact as the analog samples are close: it stands at the sample that reached the
+level, up to a sample after the line did. Until a sample reaches either level, RX could be high or low,
+so it can have a gap at the start, and after a pause in the capture.
+
+It works on a channel from `--sensor`, `--power` or `--difference` too. For a differential line, that's
+`--difference D=VP,VN --digital RX=D:-0.2V..0.2V`.
+
 ## Keeping only a part
 
 `--keep` keeps a stretch of the capture and drops the rest:
@@ -463,7 +483,8 @@ The notes a program wrote come along, and stay on their edges. Notes written by 
 their times are the old recording's, and `merge` says how many it left out. The decoders, overlays
 and persistence views in an old recording's sidecar stay behind too, so add those again.
 
-A channel that's worked out from others, such as a power, comes along if the ones it's from do.
+A channel that's worked out from others, such as a power, comes along if the ones it's from do. One you
+made with `--digital` comes along without them, because its edges are in the recording.
 
 If `merge` says that a sidecar "was made for" another recording, you've probably converted the
 capture again with other settings. Its times may not fit any more. If they still do, change its
@@ -879,9 +900,10 @@ tickwave info identify-swd.tickwave
   stays the same as long as the channels and their names do, however the file is packed. It's what a
   sidecar's `recording_id` has to be.
 - **Each source** is an instrument, with the files it came from.
-- **Each channel** has its edges or samples, and at the end what the capture called it. If the
-  instrument lost data, the line says so, as in "but for 1 gap of 0.250 s: 100..350". Up to three
-  gaps have their places there, in ticks. `--json` has them all.
+- **Each channel** has its edges or samples, and at the end what the capture called it. One made with
+  `--digital` says which channel it's from, and at which levels it turns. If the instrument lost data,
+  the line says so, as in "but for 1 gap of 0.250 s: 100..350". Up to three gaps have their places
+  there, in ticks. `--json` has them all.
 - **The rest** is how the file is laid out, which only matters if you're [making it
   smaller](#re-cutting-a-recording).
 
@@ -904,6 +926,8 @@ identify-swd.tickwave: matches identify-swd/
 If you cut the recording or moved a channel, it compares the part that's there. For a merged one,
 give `--against` once for each recording in it, in the same order as you merged them. Each can be
 the recording or its capture.
+
+A channel you made with `--digital` isn't in the capture, so it can't be compared, and a line says so.
 
 If you haven't got the capture, leave `--against` out. That checks that the file is whole and hasn't
 been damaged.
