@@ -173,6 +173,23 @@ export async function edited(text: string, edit: Edit): Promise<string> {
   }
 }
 
+/** `text`, a sidecar's hand-written file, without the channels `gone` among those its recording opens
+ * with; as it is where it can't be read, which whatever takes it next says. */
+export async function opensWithout(text: string, gone: readonly string[]): Promise<string> {
+  if (gone.length === 0 || text === "") return text;
+  const worker = new EditWorker();
+  try {
+    const { view } = await worker.run(text, null);
+    const channels = view.channels?.filter((c) => !gone.includes(c));
+    if (channels?.length === view.channels?.length) return text;
+    return (await worker.run(text, { op: "view", channels, start: view.start, end: view.end })).text;
+  } catch {
+    return text;
+  } finally {
+    worker.end();
+  }
+}
+
 /** A new hand-written file for the recording named `recording` whose content id is `id`, holding
  * `notes` and `tables` in order. */
 export async function newSidecar(recording: string, id: string, notes: readonly Fields[], tables: readonly Analysis[]): Promise<string> {

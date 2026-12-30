@@ -28,7 +28,7 @@ import { takeSetup, type Setup } from "./setup.ts";
 import { converter } from "./converter.ts";
 import type { Bundle } from "./decoded.ts";
 import { operands, renamed } from "./derive.ts";
-import { attachEditor, edited, newSidecar, type Editor, type Sidecar } from "./editor.ts";
+import { attachEditor, edited, newSidecar, opensWithout, type Editor, type Sidecar } from "./editor.ts";
 import { carriedLaid } from "./laid.ts";
 import { answerAt, told } from "./viewing.ts";
 import { WorkedOut, alone, captureChoices, recordingChoices } from "./worked-out.ts";
@@ -933,9 +933,15 @@ function openPage(): void {
     if (!from || token !== opened) return STOPPED;
     const { gone } = editor?.agents ?? { gone: [] };
     const beside = linked ? linked.annotations != null : onStage!.sidecar.length > 0;
+    const goes = beside || editor?.altered || gone.length > 0;
+    const files = goes || remove.length > 0 ? await sidecarFiles() : null;
+    const hand = Object.keys(files ?? {}).find((name) => /\.toml$/i.test(name));
+    const was = hand === undefined ? "" : files![hand];
+    // Save keeps the order of the rows by the channels' names, which holds none of them there.
+    const now = await opensWithout(was, remove);
+    if (hand !== undefined) files![hand] = now;
     let file = from;
-    if (beside || editor?.altered || gone.length > 0) {
-      const files = await sidecarFiles();
+    if (goes || now !== was) {
       const m = files && (await made({ op: "bundle", file, files, without: gone }, "Putting its notes in"));
       if (m?.op !== "bundled") return m?.op === "failed" ? m.message : STOPPED;
       file = new File([from.slice(0, m.keep), m.tail], from.name);
