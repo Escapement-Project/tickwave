@@ -12,10 +12,6 @@
    "store -> contract",
    "store -> schema"
   ],
-  "egui": [
-   "decode -> shelf",
-   "shelf -> decode"
-  ],
   "view": [
    "cache -> markers",
    "columns -> shade",

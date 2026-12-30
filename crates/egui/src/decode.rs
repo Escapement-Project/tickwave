@@ -1,7 +1,7 @@
-//! A decode view's analyses on a worker thread, and the widget that draws them. `Decode` binds a
+//! A decode view's analyses on a worker thread, and their rows in a graph. `Decode` binds a
 //! recipe over a recording, as `present`'s `decoding::Running` holds it, and runs its host on a
 //! thread of its own, which makes every read with nothing locked, so a frame waits for none of
-//! them. `Graph::decoded` draws the analyses in rows among a graph's own, and the decoders'
+//! them. `tracked` draws the analyses in rows among a graph's own, and the decoders'
 //! sheet changes them (`Decode::sheet`). A span the shelf's list asks for is decoded on the same
 //! worker, in a chain of its own (`Running::list_span`).
 
@@ -21,12 +21,11 @@ use crate::draw::DecodedPaint;
 use crate::graph::{self as graphs, Graph, Shown};
 use crate::notes::{CitedLook, CitedMarker};
 use crate::palette::Palette;
-use crate::shelf::{Export, Shelf, ShelfState, Told};
 use crate::state::{Step, Window};
 use crate::sync::unpoisoned;
 use crate::track::{Track, Under, decoder_roles, driver_paints};
 use crate::viewer::{Facts, Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_under};
-use egui::{CursorIcon, Id, Pos2, Rect, Response, Shape, Ui, UiBuilder, Widget};
+use egui::{CursorIcon, Id, Pos2, Rect, Response, Shape, Ui};
 use escapement_tickwave_decode::recipe::{Input, Recipe, Registry};
 use escapement_tickwave_decode::{
     AnalysisId, Id as ItemId, Item, KindDecl, Notation, Schema, Tick, citation,
@@ -1155,7 +1154,7 @@ pub struct DecodeState {
     /// The decoders' sheet, and what else the reader asked of the decode.
     pub(crate) decoders: DecodersState,
     /// What the graph drew last frame, where this frame's decoded paint comes from.
-    shown: Option<Shown>,
+    pub(crate) shown: Option<Shown>,
     /// The window a step or the shelf asked for, to bring its item into view: set on the graph's view
     /// state before the graph draws again.
     jump: Option<Range<i64>>,
@@ -1400,21 +1399,6 @@ impl DecodeState {
     }
 }
 
-impl<'a> Graph<'a> {
-    /// This graph with `decode`'s rows among its channels', arranged as `names_column` has them.
-    pub fn decoded(self, decode: &'a Decode, state: &'a mut DecodeState) -> DecodedGraph<'a> {
-        DecodedGraph {
-            graph: self,
-            decode,
-            state,
-            shelf: None,
-            named: false,
-            painted: None,
-            cursors: None,
-        }
-    }
-}
-
 /// The channels analysis `k` reads, by their places among `facts`'s, in the order it names them.
 pub(crate) fn wires(r: &Running, recipe: &Recipe, facts: &Facts, k: usize) -> Vec<usize> {
     let of = Of {
@@ -1426,63 +1410,51 @@ pub(crate) fn wires(r: &Running, recipe: &Recipe, facts: &Facts, k: usize) -> Ve
     of.wires(k)
 }
 
-/// A graph with a recording's decoders among its rows and, with `shelf`, what lists them under it:
-/// `Graph::decoded`. Its response is the graph's, so `Graph::shown` reads it.
-///
-/// A decoder has one row until the chevron before its name opens it, and takes the place of the
-/// wires it reads alone, which show under it then. Decoders that share wires stand as a tree under
-/// them. A grip moves a decoder's rows as one (`Shown::rows_moved`).
-///
-/// An item chosen in a shelf that the window does not show whole comes into view in the same
-/// frame, drawn in a second pass: the window keeps its span with the item in its middle, or fits
-/// an item longer than it with a quarter of the item's length either side. It jumps there,
-/// without easing. A click on a track selects what the plot already shows, and moves nothing; a
-/// double click zooms to the item, as a shelf's Zoom to it does (`Graph::frame`).
-pub struct DecodedGraph<'a> {
-    graph: Graph<'a>,
-    decode: &'a Decode,
-    state: &'a mut DecodeState,
-    shelf: Option<&'a mut ShelfState>,
-    /// A decoder's name opens its settings.
-    named: bool,
-    painted: Option<&'a [String]>,
-    cursors: Option<Range<i64>>,
-}
-
-impl<'a> DecodedGraph<'a> {
-    /// With the foot under it and the shelf over that, as `state` has them, in the room `ui` has: for
-    /// a view whose host draws no `Shelf` of its own. An open shelf covers the rows under it.
-    pub fn shelf(mut self, state: &'a mut ShelfState) -> Self {
-        self.shelf = Some(state);
-        self.named = true;
-        self
-    }
-
-    /// For a host that draws a `Shelf` after it: a decoder's name opens its settings, as it does
-    /// with `shelf`.
-    pub fn shelved(mut self) -> Self {
-        self.named = true;
-        self
-    }
-
-    /// Paints `channels` by who drives each part of the first analysis's items, in place of the
-    /// channels the decode paints itself: each bound to a port that several drivers take turns
-    /// on, of an analysis that reads the wire, as SWD's SWDIO, by its own analysis's items. None
-    /// where `channels` is empty.
-    pub fn painted(mut self, channels: &'a [String]) -> Self {
-        self.painted = Some(channels);
-        self
-    }
-
-    /// The host's cursors A and B on the axis, where it has both: a list can be of what lies between
-    /// them.
-    pub fn cursors(mut self, a: i64, b: i64) -> Self {
-        self.cursors = (a != b).then(|| a.min(b)..a.max(b));
-        self
-    }
-}
-
 impl Decode {
+    /// Readies `graph` to be drawn with the decode's rows: what the reader asked of the decoders, where the
+    /// view is to go, and what its persistence views need. `ended` once it is drawn.
+    pub(crate) fn begun<'g>(
+        &self,
+        ctx: &egui::Context,
+        mut graph: Graph<'g>,
+        state: &mut DecodeState,
+    ) -> Graph<'g> {
+        // One asked for in a pass drawn again stands until the host has had a frame to take it.
+        if ctx.current_pass_index() == 0 {
+            (state.menu, state.row_menu) = (None, None);
+        }
+        if state.decoders.pass != ctx.cumulative_pass_nr() {
+            let (viewer, palette) = graph.borrows();
+            let others = OtherRows::new().names(graph.shown_names());
+            self.sheet(ctx, palette, viewer, state, &others);
+        }
+        if let Some(window) = state.jump.take() {
+            graph.state_mut().window = Window::At(window);
+        }
+        if let Some(item) = state.framing.take() {
+            graph = graph.frame(item);
+        }
+        graph.lays_decoded(|| self.lock().bound().map(|(r, _)| r.laid()));
+        match graph.persisting() {
+            true => graph.fed(),
+            false => graph,
+        }
+    }
+
+    /// The graph `id` of `viewer` is drawn, a persistence view where `persisting`: says why the
+    /// decoders were refused, and feeds the view's fold.
+    pub(crate) fn ended(
+        &self,
+        ctx: &egui::Context,
+        (viewer, id, persisting): (&Viewer, Id, bool),
+        state: &mut DecodeState,
+    ) {
+        if let Some(why) = state.decoders.refused.take() {
+            graphs::say(ctx, id, &why, graphs::HINT_SHOWN);
+        }
+        self.feed_fold(viewer, persisting);
+    }
+
     /// Feeds `viewer`'s persistence fold where its graph shows one that needs the decode
     /// (`Folding::feeds`), from the next step on, and stops feeding any other. A fold fed from a
     /// run of the decode before this one is asked again from its start (Q6): the walk it was fed
@@ -1547,83 +1519,8 @@ impl Decode {
     }
 }
 
-impl Widget for DecodedGraph<'_> {
-    fn ui(self, ui: &mut Ui) -> Response {
-        let DecodedGraph {
-            mut graph,
-            decode,
-            state,
-            shelf,
-            named,
-            painted,
-            cursors,
-        } = self;
-        // One asked for in a pass drawn again stands until the host has had a frame to take it.
-        if ui.ctx().current_pass_index() == 0 {
-            (state.menu, state.row_menu) = (None, None);
-        }
-        if state.decoders.pass != ui.ctx().cumulative_pass_nr() {
-            let (viewer, palette) = graph.borrows();
-            let others = OtherRows::new().names(graph.shown_names());
-            decode.sheet(ui.ctx(), palette, viewer, state, &others);
-        }
-        if let Some(window) = state.jump.take() {
-            graph.state_mut().window = Window::At(window);
-        }
-        if let Some(item) = state.framing.take() {
-            graph = graph.frame(item);
-        }
-        graph.lays_decoded(|| decode.lock().bound().map(|(r, _)| r.laid()));
-        let persisting = graph.persisting();
-        if persisting {
-            graph = graph.fed();
-        }
-        let (viewer, palette) = graph.borrows();
-        let names = graph.shown_names();
-        let shape = graph.shaped();
-        let mut lays = graph.take_lays();
-        let graph = graph.with_lays(lays.as_deref_mut());
-        let response = match shelf {
-            None => tracked(ui, graph, decode, state, painted, named),
-            Some(shelf) => {
-                let room = shelf.room(ui.available_rect_before_wrap());
-                // Its rows stay where they stood as a shelf opens over them.
-                let above = UiBuilder::new().max_rect(room.above.union(room.shelf));
-                let graph = |ui: &mut Ui| {
-                    ui.shrink_clip_rect(room.above);
-                    tracked(ui, graph, decode, state, painted, named)
-                };
-                let response = ui.scope_builder(above, graph).inner;
-                if let Some(shown) = state.shown.clone() {
-                    let cursors = cursors.or_else(|| shown.cursor_span.clone());
-                    let shelf = Shelf::new(palette, shelf, viewer, &shown, response.id);
-                    let shelf = match &shape {
-                        Some(shape) => shelf.shaped(shape),
-                        None => shelf,
-                    };
-                    let shelf = match lays {
-                        Some(lays) => shelf.lays(lays),
-                        None => shelf,
-                    };
-                    let asks = (shelf.decoded(decode, state).names(names))
-                        .marked(cursors)
-                        .show(ui, room);
-                    state.jump = asks.window.or(asks.time).or(state.jump.take());
-                }
-                ui.advance_cursor_after_rect(room.shelf.union(room.foot));
-                response
-            }
-        };
-        if let Some(why) = state.decoders.refused.take() {
-            graphs::say(ui.ctx(), response.id, &why, graphs::HINT_SHOWN);
-        }
-        decode.feed_fold(viewer, persisting);
-        response
-    }
-}
-
 /// The graph with the decode's rows among its own, their names opening their settings where `named`.
-fn tracked(
+pub(crate) fn tracked(
     ui: &mut Ui,
     graph: Graph<'_>,
     decode: &Decode,
@@ -2465,6 +2362,25 @@ fn zoomed(
 /// of it. One that grows does so while its analyses are decoded (`Decode::again`).
 fn read_to(r: &Running, length: i64) -> Option<i64> {
     Some(r.recording.length()).filter(|&to| to < length)
+}
+
+/// Text to save, and the name it offers: the selected item (`DecodeState::item_text`), as
+/// `<analysis id>-item.txt`, or what a shelf lists, a list's rows as `<analysis id>.tsv`, the lines as
+/// `<analysis id>.txt` (`<analysis id>-<kind>.txt` where it has more than one kind of text).
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Export {
+    pub filename: String,
+    pub text: String,
+}
+
+/// What a menu on an item's row is of: its words, the ends of what it names, the last where that is
+/// recorded, and what went wrong with it.
+pub(crate) struct Told {
+    pub says: String,
+    pub start: Tick,
+    pub end: Option<Tick>,
+    pub faults: Vec<Fault>,
 }
 
 /// What there is around the selected item for a shelf.

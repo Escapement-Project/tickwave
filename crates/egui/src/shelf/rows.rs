@@ -13,7 +13,7 @@ use escapement_tickwave_view::readouts::{format_interval, plain_interval};
 
 use super::pairs::Listing;
 use super::{Note, Scene, icons::Mark};
-use crate::decode::Fault;
+use crate::decode::{Fault, Told};
 
 /// What a row stands for, which is what a press on it goes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,15 +76,6 @@ pub(super) struct Written {
     pub figure: bool,
     /// What it is over, where it lasts longer than the reader allows.
     pub late: Option<String>,
-}
-
-/// What a menu on a row is of: its words, the ends of what it names, the last where that is
-/// recorded, and what went wrong with it.
-pub(crate) struct Told {
-    pub says: String,
-    pub start: Tick,
-    pub end: Option<Tick>,
-    pub faults: Vec<Fault>,
 }
 
 impl Rows<'_> {
