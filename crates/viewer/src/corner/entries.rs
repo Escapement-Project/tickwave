@@ -52,7 +52,7 @@ pub fn show(
     });
     group(ui, p, |ui| {
         let words = capture.back_words();
-        let back = Entry::new(Mark::Back, words).says(Some(BACK));
+        let back = Entry::new(Mark::Reset, words).says(Some(BACK));
         if back.off(capture.off(Offer::GoBack)).show(ui, p) {
             capture.go_back(ui.ctx());
         }
