@@ -311,8 +311,8 @@ If the entry is grey, save your capture as a recording first.
 
 ## Reading a bus
 
-tickwave reads SWD, JTAG, cJTAG, UART, I2C, SMBus, SPI and CAN. [The decoders](decoders.md) says
-what each one needs and what it shows. If whoever made the recording added a decoder, its track is
+tickwave reads SWD, JTAG, cJTAG, UART, I2C, SMBus, SPI, serial flash and CAN. [The
+decoders](decoders.md) says what each one needs and what it shows. If whoever made the recording added a decoder, its track is
 there from the start.
 
 ### Adding a decoder

@@ -30,6 +30,7 @@ const IDENTIFY_SWD_ID = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e07
 const UART_LINES_ID = "blake3:489cbd8318126d5ddd84b07b238e00850ad88899ff18fb5f0b9dd188968dc5d9";
 const JTAG_DAP_ID = "blake3:d04329d8f8ebdc8db1b57c72402dfa4c91596c612c0ab2269b09b309fd9605b4";
 const CAN_ID = "blake3:a59270d9e5ff16e409a22fa28828fee705935c511b4c920e8dc71a98ae92aa17";
+const FLASH_ID = "blake3:ef6b204070328181492f4ca20b500f8e348367b495551b9277a6c99ec9226ba9";
 
 /** The viewport every figure is taken in, and its pixel ratio: a figure shows at the size it was
  * taken at, the docs' column width (720 px) at most, so a 900 px page keeps the UI's text close to
@@ -582,6 +583,7 @@ async function decoders(page: Page, face: Face): Promise<void> {
   await uart(page, f);
   await i2c(page, f);
   await spi(page, f);
+  await flash(page, f);
   await can(page, f);
 }
 
@@ -645,10 +647,10 @@ inputs = { RX = "CAN" }
   await windowOnly(page, view, 1_050_000, 1_170_000, f("can"));
 }
 
-/** Stops unless a quote in the decoders' doc begins with `words`. */
+/** Stops unless a quote in the decoders' doc, or an entry of a list there, begins with `words`. */
 function quoted(words: string): void {
   const doc = readFileSync(join(web, "..", "site", "docs", "decoders.md"), "utf8").replace(/\s+/g, " ");
-  if (!doc.includes(`"${words}`)) fail(`the decoders' doc doesn't quote "${words}"`);
+  if (!doc.includes(`"${words}`) && !doc.includes(`**${words}`)) fail(`the decoders' doc doesn't quote "${words}"`);
 }
 
 /** The card of what's selected, not the one kept beside it. */
@@ -849,6 +851,27 @@ async function spi(page: Page, f: (name: string) => string): Promise<void> {
     await settled(view);
     await still(page, page.locator("#view"), f(name));
   }
+}
+
+/** Serial flash (site/docs/decoders.md, "Serial flash"): the end of a page written past its own, the
+ * status read until it's done, and one written with no Write Enable. */
+async function flash(page: Page, f: (name: string) => string): Promise<void> {
+  const recipe = readFileSync(join(web, "..", "crates", "decoders", "recipes", "flash.toml"), "utf8");
+  const view = await ownRecording(page, "flash", FLASH_ID, `[view]\nchannels = ["SCK", "CS", "MOSI", "MISO"]\n\n${recipe}`);
+  await says(view, "flash/busy/30050", "Busy 127 µs to 158.75 µs");
+  await says(view, "flash/busy/423150", "Busy over 6.75 µs");
+  await says(view, "flash/while-busy/430000", "Sent though the last status said busy");
+  await says(view, "flash/wrong-end/416250", "Ignored: its select doesn't end with its last byte");
+  await says(view, "flash/not-enabled/277650", "Ignored: no Write Enable before it");
+  await says(view, "flash/wrapped/189850", "Past the page's end");
+  await says(view, "flash/command/189850", "Page Program 0x012FE0, 54 bytes");
+  await says(view, "flash/command/262150", "Read Status: 0x03, busy");
+  await says(view, "flash/command/275900", "Read Status: 0x00, ready");
+  for (const [name, open] of [["SPI", "false"], ["Flash", "true"]]) {
+    const rows = view.getByRole("button", { name: `The rows of ${name}`, exact: true });
+    if ((await rows.getAttribute("aria-expanded")) !== open) await rows.click();
+  }
+  await windowOnly(page, view, 218_000, 291_000, f("flash"));
 }
 
 /** The viewer's persistence views (site/docs/viewer.md, "Persistence views"): one set up on the SWD

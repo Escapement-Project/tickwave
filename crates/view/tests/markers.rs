@@ -573,7 +573,7 @@ fn with_header(file: &[u8], header: &Header) -> Vec<u8> {
         &mut out,
         0,
         &new,
-        escapement_tickwave_format::header::Preamble::stating(&[]),
+        escapement_tickwave_format::header::Preamble::stating(&[], &[]),
     );
     out
 }
@@ -1514,7 +1514,7 @@ fn parts_repeated(file: &[u8], times: usize) -> Vec<u8> {
         &mut out,
         0,
         &bytes,
-        escapement_tickwave_format::header::Preamble::stating(&[]),
+        escapement_tickwave_format::header::Preamble::stating(&[], &[]),
     );
     out
 }

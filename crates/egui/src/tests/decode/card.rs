@@ -113,9 +113,10 @@ fn the_arrows_stand_still_as_the_items_change() {
     assert!(headings.len() > 6, "unlike one another: {headings:?}");
 }
 
-/// The shelf is made taller for an item that needs it, but not for one that an arrow went to.
+/// A card has its room at once: what it says can grow, as it's read or with the next item, and the
+/// shelf stays as tall.
 #[test]
-fn the_shelf_stays_as_tall_as_it_is_while_an_arrow_steps() {
+fn the_shelf_stays_as_tall_from_one_item_to_the_next() {
     let mut h = whole(920.0);
     // One that says what it read and what it waited for has a line more than the one before it.
     let says_both = |t: &Item| !t.links.is_empty() && t.field(swd::DATA).is_some();
@@ -131,7 +132,7 @@ fn the_shelf_stays_as_tall_as_it_is_while_an_arrow_steps() {
     show(&mut h, 0, transfer(n - 1).id);
     click(&mut h, egui::pos2(4.0, 4.0));
     show(&mut h, 0, transfer(n).id);
-    assert!(edge(&h).top() < stood.top(), "{stood:?}");
+    assert_eq!(edge(&h), stood);
 }
 
 /// The arrows go through the rows of the list open where the item is one of them, with it shut

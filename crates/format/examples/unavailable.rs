@@ -158,7 +158,7 @@ fn with_header(file: &[u8], json: &[u8]) -> Vec<u8> {
         &mut out,
         0,
         &footer,
-        escapement_tickwave_format::header::Preamble::stating(&[]),
+        escapement_tickwave_format::header::Preamble::stating(&[], &[]),
     );
     out
 }

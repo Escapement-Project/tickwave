@@ -19,8 +19,8 @@ use serde_json::value::RawValue;
 use crate::mapping::{Mapping, Spacing, finest_shift};
 use crate::model::{Break, Gap, Ratio, pair, significant};
 pub use crate::model::{
-    Derived, Exact, IntCoding, JSON_SAFE, Kept, MAX_SIGNIFICANT, Offset, Op, RateOrigin, Scale,
-    Shaping, SourceFormat,
+    Derived, Exact, IntCoding, JSON_SAFE, Kept, Levels, MAX_SIGNIFICANT, Offset, Op, RateOrigin,
+    Scale, Shaping, SourceFormat,
 };
 
 pub const MAGIC: [u8; 8] = *b"\x89TKW\r\n\x1a\n";
@@ -28,7 +28,7 @@ pub const TRAILER_MAGIC: [u8; 8] = *b"\x89TKWEND\n";
 pub const MAJOR: u16 = 1;
 /// The latest minor version this library reads. A writer states the least one that has what a
 /// recording holds (`Preamble::stating`).
-pub const MINOR: u16 = 1;
+pub const MINOR: u16 = 2;
 pub const PREAMBLE_LEN: usize = 12;
 pub const TRAILER_LEN: usize = 24;
 pub const LEVEL_BIT: u32 = 1 << 31;
@@ -40,12 +40,14 @@ pub struct Preamble {
 }
 
 impl Preamble {
-    /// The version of a recording of these derived channels: 1.0, which every reader reads whole,
-    /// where they need no later one.
-    pub fn stating(derived: &[Derived]) -> Self {
+    /// The version of a recording of these channels: 1.0, which every reader reads whole, where
+    /// they need no later one.
+    pub fn stating(channels: &[DeclaredChannel], derived: &[Derived]) -> Self {
+        let levels = channels.iter().any(|c| c.shaping.levels.is_some());
+        let derived = derived.iter().map(Derived::minor).max().unwrap_or(0);
         Self {
             major: MAJOR,
-            minor: derived.iter().map(Derived::minor).max().unwrap_or(0),
+            minor: if levels { 2 } else { derived },
         }
     }
 
@@ -778,6 +780,7 @@ struct RawChannel {
     offset: Option<Box<RawValue>>,
     offset_kind: Option<Box<RawValue>>,
     kept: Option<Box<RawValue>>,
+    levels: Option<Box<RawValue>>,
     phase: Option<Box<RawValue>>,
     codec: Option<Box<RawValue>>,
 }
@@ -822,8 +825,8 @@ impl RawChannel {
         })
     }
 
-    /// The channel's move and cut. An offset comes with its kind, which the content id pins with
-    /// it, so a reader refuses either without the other.
+    /// The channel's move, cut and levels. An offset comes with its kind, which the content id
+    /// pins with it, so a reader refuses either without the other.
     fn shaping(&self) -> Result<Shaping, String> {
         let offset = match (
             self.typed::<i64>("offset", &self.offset)?,
@@ -847,6 +850,10 @@ impl RawChannel {
         Ok(Shaping {
             offset,
             kept: self.typed("kept", &self.kept)?,
+            levels: match self.kind() {
+                RawKind::Digital => self.typed("levels", &self.levels)?,
+                RawKind::Analog | RawKind::Other(_) => None,
+            },
         })
     }
 
@@ -1753,14 +1760,12 @@ mod tests {
             kind: Offset::DELAY.into(),
         });
         let kept = Some(Kept { from: 3, to: 7 });
+        let whole = Shaping::default;
         [
-            Shaping::default(),
-            Shaping {
-                offset: offset.clone(),
-                kept: None,
-            },
-            Shaping { offset: None, kept },
-            Shaping { offset, kept },
+            whole(),
+            whole().with_offset(offset.clone()),
+            whole().with_kept(kept),
+            whole().with_offset(offset).with_kept(kept),
         ]
     }
 

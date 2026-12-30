@@ -15,6 +15,7 @@ use escapement_tickwave_format::record::MAX_CHANNELS;
 
 use crate::derive::{self, Derive};
 use crate::shape::{self, Plan};
+use crate::thresholds::Crossed;
 use crate::{codes, csv, saleae, sigrok, vcd};
 
 pub use crate::shape::{Keep, KeepAll};
@@ -88,7 +89,7 @@ pub struct Settings {
     /// conversion's tick 0, which lies later in a Saleae export where a channel left out began
     /// first.
     pub keeps_begin_s: Option<f64>,
-    /// Channels to add, worked out from those the recording stores.
+    /// Channels to add, worked out from the capture's.
     pub derived: Vec<Derive>,
 }
 
@@ -133,7 +134,7 @@ pub trait Progress {
         let _ = pass;
     }
     /// A flag that stops the conversion once set: each pass, the check of a Saleae export's
-    /// edges and the count of a cut channel's edges end at their next run of items, and
+    /// edges and the count of a digital channel's edges end at their next run of items, and
     /// `convert` and `check_saleae` return `Error::Stopped`, and `merge::merge` its own. None,
     /// the default, never stops.
     fn stop(&self) -> Option<Arc<AtomicBool>> {
@@ -256,29 +257,12 @@ impl<I: Iterator> Iterator for Counted<I> {
     }
 }
 
-/// `recording` with each digital channel's edges ending at the end of a run once `stop` is set,
-/// for a read that reports no progress.
-fn stoppable(recording: Recording, stop: &Option<Arc<AtomicBool>>) -> Recording {
-    let Some(stop) = stop else {
-        return recording;
-    };
-    let quiet: Step = Arc::new(|_| {});
-    let channels = (recording.channels.into_iter())
-        .map(|mut c| {
-            c.data = match c.data {
-                ChannelData::Digital(mut d) => {
-                    let stop = Some(Arc::clone(stop));
-                    d.edges = Box::new(Counted::new(d.edges, Arc::clone(&quiet), stop));
-                    ChannelData::Digital(d)
-                }
-                analog => analog,
-            };
-            c
-        })
-        .collect();
-    Recording {
-        channels,
-        ..recording
+/// `recording` with each channel's items ending at the end of a run once `stop` is set, for a read
+/// that reports no progress.
+pub(crate) fn stoppable(recording: Recording, stop: &Option<Arc<AtomicBool>>) -> Recording {
+    match stop {
+        None => recording,
+        Some(_) => counted_by(recording, Arc::new(|_| {}), stop.clone()),
     }
 }
 
@@ -420,8 +404,9 @@ fn recover_codes(
 
 /// Converts what `open` reads into `out`, from its start, moved and cut as `settings` asks.
 /// `open` is called once for each pass, to find analog codes and to encode, and once more before
-/// them where a cut digital channel's edges need counting. Once `progress`'s stop flag is set it
-/// returns `Error::Stopped`, and `out` then holds nothing to keep.
+/// them where a cut digital channel's edges need counting. Each digital channel worked out from an
+/// analog one takes a call to count its edges, and one more in each of those. Once `progress`'s
+/// stop flag is set it returns `Error::Stopped`, and `out` then holds nothing to keep.
 pub fn convert<F: Write + Seek>(
     open: &dyn Fn() -> Result<Recording, Error>,
     settings: &Settings,
@@ -430,6 +415,24 @@ pub fn convert<F: Write + Seek>(
 ) -> Result<Converted, Error> {
     let stop = progress.stop();
     let open = || set_units(open()?, &settings.units);
+    let again = || Ok::<_, Error>(stoppable(open()?, &stop));
+    let digital = Crossed::of(&again, &settings.derived)?;
+    halt(&stop)?;
+    let open = || {
+        let mut recording = open()?;
+        for d in &digital {
+            recording.channels.push(d.channel(again()?));
+        }
+        Ok::<_, Error>(recording)
+    };
+    // One goes with its channel, unless it's given a move of its own.
+    let mut offsets = settings.offsets.clone();
+    for d in &digital {
+        let of = |channel: &str| offsets.iter().find(|(name, _)| name == channel);
+        if let (None, Some((_, by))) = (of(&d.name), of(&d.from)) {
+            offsets.push((d.name.clone(), by.clone()));
+        }
+    }
     // The first pass's recording resolves the moves and cuts, before any pass reads an item.
     let whole = open()?;
     match whole.channels.len() {
@@ -439,7 +442,7 @@ pub fn convert<F: Write + Seek>(
     }
     let mut plan = Plan::new(
         &whole,
-        &settings.offsets,
+        &offsets,
         &settings.keeps,
         &settings.keep_all,
         settings.keeps_begin_s,

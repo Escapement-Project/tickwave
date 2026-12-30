@@ -14,6 +14,7 @@ import tickwave
 RECIPES = {
     "can": ["can"],
     "cjtag": ["cjtag", "jtag"],
+    "flash": ["spi", "flash"],
     "i2c": ["i2c", "smbus"],
     "jtag-dap": ["jtag", "jtag-dp", "adiv5", "mem-ap"],
     "smbus": ["i2c", "smbus"],
