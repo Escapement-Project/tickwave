@@ -832,11 +832,14 @@ fn taken(place: Place, scene: impl Fn() -> Scene) -> Option<String> {
         at
     };
     let quiet: Vec<_> = sent.into_iter().filter(|e| !eguis(e)).collect();
-    let mut at = shown();
-    let before = at.still();
-    at.frame(quiet.clone());
-    if at.still() == before {
-        return None;
+    // What is read late changes the scene too, but not every time.
+    for _ in 0..3 {
+        let mut at = shown();
+        let before = at.still();
+        at.frame(quiet.clone());
+        if at.still() == before {
+            return None;
+        }
     }
     let mut at = shown();
     let mut before = at.still();
