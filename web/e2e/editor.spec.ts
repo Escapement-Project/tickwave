@@ -170,6 +170,18 @@ test("a new annotation from A to B goes at the end of the sidecar, which keeps e
   await expect(page.locator("#edit-state")).toHaveText("");
 });
 
+test("a note that goes in the second time takes back why it couldn't the first", async ({ page }) => {
+  await page.route("**/tickwave-convert.wasm", (route) => route.fulfill({ status: 404 }), { times: 1 });
+  await page.goto(IDENTIFY);
+  const view = await viewReady(page);
+  await noteButton(view).click();
+  await label(view).fill("Twice");
+  await press(view, "add").click();
+  await expect(page.locator("#problem")).toContainText("The sidecar can't be edited here");
+  await put(view);
+  await expect(page.locator("#problem")).toBeHidden();
+});
+
 for (const width of [1440, 700])
   test(`at ${width} px, what the reader goes on to while a note is on its way into the file stays as they have it: the find they type in, and cursors they place`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });

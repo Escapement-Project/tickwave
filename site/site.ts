@@ -351,6 +351,7 @@ function openPage(): void {
       changed: showUnsaved,
       done: (says, whole) => corner.state(says, whole),
       refused: say,
+      reads: clear,
     });
     const spec = parseWindow(span);
     const ticks = spec?.kind === "span" ? { start: toTicks(spec.start, info.timebase), end: toTicks(spec.end, info.timebase) } : null;
