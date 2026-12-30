@@ -52,6 +52,9 @@ export interface PairShown {
   readonly end: number;
   /** Its ticks in the pairs' unit; null for an edge in no pair. */
   readonly ticks: number | null;
+  /** How long it needs on the plot, in the axis's ticks: as long as it lasts, and for an edge in no
+   * pair as the others usually do. */
+  readonly room: number;
   readonly heading: string;
   /** When it starts, and how long it lasts. */
   readonly when: readonly [string, string | null];
@@ -810,6 +813,7 @@ export class PairsList extends Lists {
       start,
       end,
       ticks,
+      room: end - start,
       heading: a.channel !== b.channel ? `${this.#pairs.name(a.channel)} to ${this.#pairs.name(b.channel)}` : `${this.#pairs.name(a.channel)} ${a.kind === b.kind && a.kind !== "edge" ? "period" : "pulse"}`,
       when: [this.host.time(start), long],
       cells: [
@@ -833,10 +837,12 @@ export class PairsList extends Lists {
     const of = a === 0 || a === 1 ? ends[a] : ((await this.#endAt(tick)) ?? ends[0]);
     const time = this.host.time(tick);
     const edge = this.#edge(of);
+    const { num, den } = this.#timebase;
     return {
       start: tick,
       end: tick,
       ticks: null,
+      room: ((this.#read!.median ?? 0) * num) / den / this.#rate,
       heading: `${this.#pairs.name(of.channel)} ${KINDS[of.kind].one}${a === "unsure" ? "" : ", in no pair"}`,
       when: [time, null],
       cells: [cell(time, edge, tick, tick)],

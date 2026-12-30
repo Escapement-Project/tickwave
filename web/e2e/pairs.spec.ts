@@ -524,6 +524,31 @@ test("the edges in no pair and the wider question are each a press away, and pre
   expect(await sentence(view)).toEqual(["REQ", "\u2191 rises", "ACK", "\u2191 rises"]);
 });
 
+test("an edge in no pair gets the room its pair would need, and the window stays where it shows that", async ({ page }, info) => {
+  const { view } = await open(page, info, { window: [0, END] });
+  await openPairs(view);
+  await lone(view, "lone 0").click();
+  await expect.poll(() => read(view)).toEqual([[nbsp("25.000 ms"), "REQ rise, in no pair"]]);
+  await rows(view).first().click();
+  // The others are usually 10 µs long: about as many, as near as the view goes.
+  await expect.poll(async () => { const w = await windowOf(view); return w.end - w.start; }).toBeLessThan(40);
+  const { start, end } = await windowOf(view);
+  expect(start).toBeLessThan(25_000);
+  expect(end).toBeGreaterThan(25_010);
+  // From an answer to the next request it's 990 µs: a window that has less of that shows the edge as well.
+  await ask(view, 0, { wire: "ACK" });
+  await ask(view, 1, { wire: "REQ" });
+  await lone(view, "lone 1").click();
+  await expect.poll(async () => (await read(view))[0]).toEqual([nbsp("26.000 ms"), "REQ rise, in no pair"]);
+  for (const window of [{ start: 25_800, end: 30_000 }, { start: 25_900, end: 26_100 }]) {
+    await view.evaluate((v, { start, end }) => (v as View).setWindow(start, end), window);
+    await rows(view).first().click();
+    await expect(place(view)).toHaveText(/^1 of/);
+    await settled(view);
+    expect(await windowOf(view)).toEqual(window);
+  }
+});
+
 test("the rows go by length as they go by time, and are copied as they stand", async ({ page, browserName }, info) => {
   test.skip(browserName !== "chromium", "reads the clipboard");
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
