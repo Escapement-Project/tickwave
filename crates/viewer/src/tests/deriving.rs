@@ -625,6 +625,49 @@ fn the_sheet_draws_what_it_comes_to() {
     }
 }
 
+/// An empty field that has to be filled gives an example of what to type, all of it in sight and in
+/// another face than what is typed. One that can stay empty says what it counts as then.
+#[test]
+fn an_empty_field_isnt_taken_for_a_filled_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = shaped(&dir.path().join("x.tickwave"));
+    // What stands in each of these fields, and its font: the last drawn there, over the plot.
+    let stands = |app: &mut App, fields: [&str; 3]| {
+        let nodes = nodes(app, &ctx);
+        let out = frame(app, &ctx, vec![], false, None);
+        let texts: Vec<_> = (out.shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((t.visual_bounding_rect(), t.galley.clone())),
+                _ => None,
+            })
+            .collect();
+        out.drop_without_applying_deltas();
+        fields.map(|label| {
+            let field = node(&nodes, label).rect;
+            let within = |(at, _): &&(egui::Rect, _)| field.contains(at.center());
+            let (_, text) = texts.iter().rev().find(within).unwrap();
+            assert!(!text.elided, "{} is cut", text.text());
+            let font = text.job.sections[0].format.font_id.clone();
+            (text.text().to_owned(), font)
+        })
+    };
+    let says = |of: &[(String, egui::FontId); 3]| of.clone().map(|(says, _)| says);
+    let by_shunt = ["Shunt, Ω", "Gain", "At no current, mV"];
+    form(&mut app, &ctx);
+    choose(&mut app, &ctx, "Sensor", "VI");
+    let shunt = stands(&mut app, by_shunt);
+    assert_eq!(says(&shunt), ["such as 0.5", "1", "0"]);
+    typed(&mut app, &ctx, "Gain", "200");
+    let filled = stands(&mut app, by_shunt);
+    assert_eq!(says(&filled), ["such as 0.5", "200", "0"]);
+    assert_ne!(filled[1].1, shunt[1].1);
+    assert_ne!(filled[1].1, filled[0].1);
+    press(&mut app, &ctx, BY_OUTPUT);
+    quiet(&mut app, &ctx);
+    let output = stands(&mut app, ["Its output", "is a reading of", "Output at 0"]);
+    assert_eq!(says(&output), ["such as 100 mV", "such as 1 mA", "0 V"]);
+}
+
 /// What is missing has the focus and is said, and nothing is drawn of it. What is typed stays as the
 /// sheet shuts, until the channel is added. A shunt times its gain is what its output stands for.
 #[test]

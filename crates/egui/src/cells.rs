@@ -71,6 +71,62 @@ pub(crate) fn cut(
     (galley, was)
 }
 
+/// Whether `name` is a wire's path through a simulator's scopes, as `top.i2c.scl`: many of a recording
+/// then begin alike, and its end says which it is.
+pub(crate) fn is_path(name: &str) -> bool {
+    let begins = name.starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '\\' | '$'));
+    let last = name.rsplit(['.', '/']).next().map_or(0, str::len);
+    begins && (1..name.len()).contains(&last) && !name.contains(char::is_whitespace)
+}
+
+/// How many bytes of each of `names` a list to choose from leaves out: the scopes that all of them share,
+/// where they are paths.
+#[cfg(any(feature = "decode", test))]
+pub(crate) fn scopes<'n>(names: impl Iterator<Item = &'n str> + Clone) -> usize {
+    let Some(first) = names.clone().next() else {
+        return 0;
+    };
+    if !names.clone().all(is_path) {
+        return 0;
+    }
+    let mut shared = first;
+    loop {
+        // As far as, and with, the last separator before the one before.
+        let Some(end) = shared[..shared.len().saturating_sub(1)].rfind(['.', '/']) else {
+            return 0;
+        };
+        shared = &first[..=end];
+        if names.clone().all(|name| name.starts_with(shared)) {
+            return shared.len();
+        }
+    }
+}
+
+/// A channel's `name` in `font`, cut to `width` with an ellipsis where it is wider, and whether it was
+/// cut. A path through a simulator's scopes, as `top.i2c.scl`, keeps its end.
+pub fn cut_name(
+    painter: &Painter,
+    name: &str,
+    font: &FontId,
+    ink: Color32,
+    width: f32,
+) -> (Arc<Galley>, bool) {
+    let whole = painter.layout_no_wrap(name.to_owned(), font.clone(), ink);
+    if whole.size().x <= width {
+        return (whole, false);
+    }
+    if !is_path(name) {
+        return cut(painter, name, font, ink, width);
+    }
+    let from: Vec<usize> = name.char_indices().map(|(at, _)| at).collect();
+    let end =
+        |k: usize| painter.layout_no_wrap(format!("…{}", &name[from[k]..]), font.clone(), ink);
+    // The first of the ends that fits, or the last letter.
+    let fits: Vec<usize> = (1..from.len()).collect();
+    let k = fits.partition_point(|&k| end(k).size().x > width) + 1;
+    (end(k.min(from.len() - 1)), true)
+}
+
 /// What a row's cell says: its name in `ink`, cut before its reading is and shown whole where the
 /// pointer rests on it, and after it, while the row reads nothing, `quiet`.
 pub(crate) struct Cell<'c> {
@@ -109,7 +165,7 @@ impl Cell<'_> {
             painter.galley(at.min, galley, p.ink);
         }
         let left = self.left();
-        let (name, was_cut) = cut(painter, self.name, &p.labels, self.ink, right - left);
+        let (name, was_cut) = cut_name(painter, self.name, &p.labels, self.ink, right - left);
         let at = Align2::LEFT_CENTER.anchor_size(pos2(left, self.y), name.size());
         painter.galley(at.min, name, self.ink);
         let after = at.right() + GAP;
@@ -315,6 +371,32 @@ pub(crate) fn ring(ui: &Ui, p: &Palette, response: &Response) {
     }
 }
 
+/// Of `rows` with something to press, each by its place and whether it is in sight, those out of it
+/// that are laid out for Tab to go on to: the first, the last, and the ones beside those in sight.
+pub(crate) fn beyond_sight(rows: impl Iterator<Item = (usize, bool)>) -> Vec<usize> {
+    let rows: Vec<(usize, bool)> = rows.collect();
+    let seen = |i: usize| rows.get(i).is_some_and(|&(_, seen)| seen);
+    let last = rows.len().saturating_sub(1);
+    let beyond = |&i: &usize| !seen(i) && (i == 0 || i == last || seen(i - 1) || seen(i + 1));
+    (0..rows.len()).filter(beyond).map(|i| rows[i].0).collect()
+}
+
+/// The graph's own rows that `f` draws this time and `clip` shows, each with its place and its cell
+/// across `gutter`, and those `beyond_sight`.
+fn laid_out<'a>(
+    f: &'a Frame,
+    gutter: Rangef,
+    clip: Rect,
+) -> impl Iterator<Item = (usize, Row, Rect)> + 'a {
+    let cell = move |r| Rect::from_x_y_ranges(gutter, f.layout.row(r).y_range());
+    let own = |r: Row| f.draws(r) && !matches!(r, Row::Held(_) | Row::Under(_));
+    let rows = (f.layout.order.iter().enumerate())
+        .map(move |(place, &r)| (place, r, cell(r)))
+        .filter(move |&(_, r, _)| own(r));
+    let beyond = beyond_sight(rows.clone().map(|(i, _, at)| (i, at.intersects(clip))));
+    rows.filter(move |(i, _, at)| at.intersects(clip) || beyond.contains(i))
+}
+
 /// The cells of the graph's own rows, each with what its channels read at `moment`, their names left
 /// to a host that says more of them; in `lines` how far down the line of each's name is, by its
 /// place; and in `presses` what was done at the names.
@@ -329,11 +411,7 @@ pub(crate) fn rows(
     let (l, p) = (f.layout, f.palette);
     let painter = ui.painter();
     let gutter = l.gutter.x_range();
-    for (place, &r) in l.order.iter().enumerate() {
-        let rect = Rect::from_x_y_ranges(gutter, l.row(r).y_range());
-        if !f.draws(r) || !rect.intersects(ui.clip_rect()) {
-            continue;
-        }
+    for (place, r, rect) in laid_out(f, gutter, ui.clip_rect()) {
         let read = (f.read.as_ref()).is_some_and(|read| read.row == r);
         let ink = if read { p.ink } else { p.ink_2 };
         let inset = placed.insets[place];
@@ -530,6 +608,48 @@ pub(crate) fn corner(painter: &Painter, p: &Palette, rect: Rect, moment: &Moment
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The names that the page's test reads too; and one that has no room keeps as much of its end as fits.
+    #[test]
+    fn a_path_keeps_its_end() {
+        let table = include_str!("../../../testdata/view/names.json");
+        let table: serde_json::Value = serde_json::from_str(table).unwrap();
+        for (names, want) in [("paths", true), ("names", false)] {
+            for name in table[names].as_array().unwrap() {
+                assert_eq!(is_path(name.as_str().unwrap()), want, "{name}");
+            }
+        }
+        for list in table["lists"].as_array().unwrap() {
+            let [all, listed] = [0, 1].map(|k| {
+                let names = list[k].as_array().unwrap().iter();
+                names.map(|n| n.as_str().unwrap()).collect::<Vec<_>>()
+            });
+            let from = scopes(all.iter().copied());
+            let got: Vec<&str> = all.iter().map(|n| &n[from..]).collect();
+            assert_eq!(got, listed);
+        }
+        let ctx = egui::Context::default();
+        let font = FontId::monospace(12.0);
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let painter = ui.painter();
+            let wide = |s: &str| {
+                let galley = painter.layout_no_wrap(s.to_owned(), font.clone(), Color32::BLACK);
+                galley.size().x
+            };
+            let cut = |name: &str, room: f32| {
+                let (galley, was) = cut_name(painter, name, &font, Color32::BLACK, room);
+                (galley.text().to_owned(), was)
+            };
+            let path = "top.board.i2c.scl";
+            let room = wide("….i2c.scl") + 0.5;
+            assert_eq!(cut(path, room), ("….i2c.scl".to_owned(), true));
+            assert_eq!(cut(path, wide(path)), (path.to_owned(), false));
+            assert_eq!(cut(path, 0.0), ("…l".to_owned(), true));
+            assert_eq!(cut("a.é", 0.0), ("…é".to_owned(), true));
+            assert!(cut("SWD sessions", room).1);
+        });
+        out.drop_without_applying_deltas();
+    }
 
     /// A column too narrow for both says the whole time and not how long; one too narrow for the
     /// time cuts it at its end, and says so.

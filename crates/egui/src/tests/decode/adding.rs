@@ -139,8 +139,9 @@ fn a_module_loaded_leads_the_list() {
 }
 
 /// The list is filtered as one types, its field staying where it is as it shortens; what is taken has
-/// its form in the same sheet, a section a decoder where it is a stack, and "Another one" goes back to
-/// the list, which then has it first.
+/// its form in the same sheet, a section a decoder where it is a stack, and the arrow left of its title
+/// goes back to the list, which then has it first, with nothing put on. The list has no arrow, nor has
+/// the form of a decoder that is there.
 #[test]
 fn what_is_taken_from_the_list_has_its_form_in_the_same_sheet() {
     let mut h = over(SWD);
@@ -157,9 +158,21 @@ fn what_is_taken_from_the_list_has_its_form_in_the_same_sheet() {
     h.run_steps(2);
     assert!(sheet_titled(&h, "Add Clock").is_some());
     assert!(form_open(&h) && !list_open(&h));
-    h.get_by_label("Another one").click();
-    h.run_steps(2);
+    let arrow = h.get_by_label("Back to the list").rect();
+    let title = h.get(by().role(Role::Heading).label("Add Clock")).rect();
+    let sheet = sheet_titled(&h, "Add Clock").unwrap().rect();
+    assert!((0.0..16.0).contains(&(arrow.left() - sheet.left())));
+    assert!(arrow.right() <= title.left() && arrow.y_range().contains(title.center().y));
+    h.get_by_label("Back to the list").click();
+    h.run_steps(3);
     assert!(list_open(&h) && !form_open(&h));
+    assert!(h.get(by().role(Role::TextInput)).is_focused());
+    assert!(h.query_by_label("Back to the list").is_none());
+    assert_eq!(
+        h.state().decode.recipe().analyses.len(),
+        2,
+        "nothing put on"
+    );
     let first =
         (choices(&h).into_iter()).find(|c| ["JTAG", "cJTAG", "Clock"].contains(&c.as_str()));
     assert_eq!(first.as_deref(), Some("Clock"));
@@ -174,6 +187,9 @@ fn what_is_taken_from_the_list_has_its_form_in_the_same_sheet() {
         h.query_by_label("Name").is_none(),
         "a stack has no one name"
     );
+    shut_sheet(&mut h);
+    open_form(&mut h, "SWD");
+    assert!(form_open(&h) && h.query_by_label("Back to the list").is_none());
 }
 
 /// Enter right after what is typed takes the first choice for it, though no frame has shown that yet.

@@ -131,7 +131,7 @@ impl Room {
                 painter.galley(at.min, galley, p.ink);
             }
         }
-        let (galley, was_cut) = cut(painter, name, &p.labels, ink, to - self.from);
+        let (galley, was_cut) = cut_name(painter, name, &p.labels, ink, to - self.from);
         let at = Align2::LEFT_CENTER.anchor_size(pos2(self.from, y), galley.size());
         painter.galley(at.min, galley, ink);
         (at, was_cut)

@@ -41,6 +41,7 @@ mod ends;
 mod flags;
 #[cfg(feature = "decode")]
 mod lengths;
+mod meets;
 pub(crate) mod overview;
 mod persistence;
 mod place;

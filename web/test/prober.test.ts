@@ -11,7 +11,7 @@ import type { AnalogChannel, Channel, DigitalChannel, Edges, RecordingInfo, Sour
 
 // The prober waits for a rest on the page's timers.
 (globalThis as { window?: unknown }).window = globalThis;
-const { Prober } = await import("../src/prober.ts");
+const { Prober, readAt } = await import("../src/prober.ts");
 
 /** D: low to 1,000, high to 3,000, low to a gap from 4,000 to 5,000, low after it to 7,000, high
  * to the end, 10,000. */
@@ -197,6 +197,15 @@ test("a crowded pixel gives no time high where a bucket it reads meets a gap or 
   // it: a fall and a rise a bucket, a tick of 100 either way.
   const merged: DigitalChannel = { ...lane, map: { origin: 0, offset: 0, m: { num: 3, den: 2 } } };
   assert.deepEqual(said(merged, tile, 200, [3900]), [crowded(["high 45.4 to 54.6 %"])]);
+});
+
+test("beside a name, a level changes at its edge's tick, not in the one before it", () => {
+  // Rises at 1,000 and falls at 1,003, a pixel a tenth of a tick wide.
+  const lane: DigitalChannel = { kind: "digital", name: "D", end: 10_000, gaps: [] };
+  const tile: Tile = { kind: "edges", start: 900, end: 1100, data: { level: 0, ticks: Float64Array.from([1000, 1003]) } };
+  const track = { channel: lane, tile, layers: () => [{ tile, start: 900, end: 1100 }] };
+  const reads = (tick: number) => readAt(track, tick, [tick, tick + 0.1])?.[0];
+  assert.deepEqual([999, 999.1, 999.9, 1000, 1000.5, 1002.9, 1003, 1003.5].map(reads), ["low", "low", "low", "high", "high", "high", "low", "low"]);
 });
 
 test("beside a gap that starts at a pixel's first whole tick, the pointer reads the pulse on its side", () => {

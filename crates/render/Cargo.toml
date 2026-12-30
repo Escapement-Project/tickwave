@@ -27,6 +27,7 @@ escapement-tickwave-bench = { path = "../bench" }
 escapement-tickwave-decoders = { path = "../decoders", features = ["recipe"] }
 resvg = { version = "0.51.0", default-features = false, features = ["text"] }
 roxmltree = "0.21.3"
+serde_json = "1.0.157"
 
 [features]
 default = ["png"]

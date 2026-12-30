@@ -27,6 +27,7 @@ mod sharing;
 mod shelved;
 mod showing;
 mod stage;
+mod tabbing;
 mod taken_over;
 mod taking;
 mod worked_out;
@@ -136,6 +137,7 @@ pub struct Capture {
     shelf: ShelfState,
     /// Where the rows scroll to as they are next drawn, and the row that comes into sight.
     scroll: Option<f32>,
+    tabbing: tabbing::Tabbing,
     reveal: Option<Reveal>,
     revealed: Option<Revealed>,
     right_click: RightClick,
@@ -459,6 +461,7 @@ impl Capture {
             lane_taken: 0.0,
             shelf: ShelfState::default(),
             scroll: None,
+            tabbing: tabbing::Tabbing::default(),
             reveal: None,
             revealed: None,
             right_click: RightClick::default(),
@@ -1504,6 +1507,7 @@ impl Capture {
         }
         let adds = if folded { 0.0 } else { self.under_rows };
         let height = (view + covered - adds).max(0.0);
+        let first = self.tabbing.begin(ui);
         let plot = area.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let (response, shown) = self.graph(ui, palette, height, press);
@@ -1528,12 +1532,9 @@ impl Capture {
             let foot = foot.min(plot.inner_rect.bottom());
             let at = shown.ground.with_max_y(foot);
             ui.painter().set(ground, look::sheet(palette, at));
-            self.covered(
-                ui,
-                palette,
-                shown,
-                (plot.inner_rect, plot.state.clamped_offset().y),
-            );
+            let view = (plot.inner_rect, plot.state.clamped_offset().y);
+            self.follow_tab(ui, first, shown, view);
+            self.covered(ui, palette, shown, view);
             drawn = shown.picture;
         }
         // As far as the window shows them.
@@ -1598,9 +1599,11 @@ impl Capture {
         if let Some(shaping) = self.stage.shaping_mut() {
             // Each channel's own row, whatever its recording lays over another.
             graph = graph.overlays(Some(&[]));
-            graph = graph.gutter(taking::NAMES + wider);
+            let gutter = taking::NAMES + wider;
+            let wide = ui.available_width() - gutter;
+            graph = graph.gutter(gutter);
             if let Some((taken, says)) = &table {
-                graph = graph.taking(shaping.taking(ui, palette, (taken, says)));
+                graph = graph.taking(shaping.taking(ui, palette, (taken, says), wide));
             }
             graph = graph.shaping(&mut shaping.shape).names(&names);
         } else {

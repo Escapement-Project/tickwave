@@ -23,6 +23,8 @@ interface Served {
   slow?: Promise<void>;
   /** It answers with this status alone. */
   fails?: number;
+  /** Its answer's body stops after this many bytes, whatever its headers say. */
+  stops?: number;
 }
 
 const OLD = new Uint8Array(1000).fill(1);
@@ -44,7 +46,7 @@ function server(now: Served, { site = false, exposed = false } = {}, given?: Fil
   const fetchFn: Fetch = async (_url, init) => {
     const range = new Headers(init.headers).get("range")!;
     log.push({ range, cache: init.cache, signal: init.signal! });
-    const { file, etag, modified, whole, slow, fails } = range === "bytes=0-" && init.cache !== "reload" && s.stale ? s.stale : (s.next.shift() ?? s.machine?.(n0++) ?? s.now);
+    const { file, etag, modified, whole, slow, fails, stops } = range === "bytes=0-" && init.cache !== "reload" && s.stale ? s.stale : (s.next.shift() ?? s.machine?.(n0++) ?? s.now);
     if (fails) return new Response(null, { status: fails });
     const n = file.length;
     const old = s.endOf > 0 && init.cache !== "reload" ? /^bytes=-(\d+)$/.exec(range) : null;
@@ -59,7 +61,7 @@ function server(now: Served, { site = false, exposed = false } = {}, given?: Fil
       if (etag) headers.set("etag", etag);
       if (!whole) headers.set("content-range", none ? `bytes */${n}` : `bytes ${from}-${to - 1}/${n}`);
     }
-    const bytes = file.slice(...(whole ? [] : [from, to]));
+    const bytes = file.slice(...(whole ? [] : [from, to])).slice(0, stops);
     const late = slow && new ReadableStream<Uint8Array>({ start: (c) => slow.then(() => (c.enqueue(bytes), c.close())) });
     return new Response(none ? null : (late ?? bytes), { status: none ? 416 : whole ? 200 : 206, headers });
   };
@@ -346,6 +348,31 @@ test("where the file's end doesn't come, the read fails for that, and the next o
   await assert.rejects(s.bytes.read(500, 600), { name: "TickwaveHttpError", message: "f.tickwave: HTTP 503" });
   assert.equal((await s.bytes.read(500, 600)).length, 100);
 });
+
+for (const [where, options] of [
+  ["its own origin", {}],
+  ["another origin", SITE],
+] as const) {
+  test(`an answer on ${where} that stops before the range it names is asked for again, past the browser's cache`, async () => {
+    const s = server({ file: OLD, etag: '"a"' }, options);
+    await s.bytes.tail(100);
+    asked(s);
+    s.next = [{ file: OLD, etag: '"a"', stops: 150 }];
+    assert.deepEqual(await s.bytes.read(700, 930), OLD.slice(700, 930));
+    assert.deepEqual(
+      asked(s).map(([range, cache]) => [range, cache]),
+      [
+        ["bytes=700-929", undefined],
+        ["bytes=700-929", "reload"],
+      ],
+    );
+    s.next = [
+      { file: OLD, etag: '"a"', stops: 150 },
+      { file: OLD, etag: '"a"', stops: 20 },
+    ];
+    await assert.rejects(s.bytes.read(600, 800), { name: "TickwaveNetworkError", message: "f.tickwave: asked for bytes 600 to 800, got 20" });
+  });
+}
 
 test("an empty file is no changed one", async () => {
   for (const where of [{}, SITE]) {

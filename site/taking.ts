@@ -6,6 +6,7 @@
 import type { ChannelShape, GroupClock } from "tickwave";
 import type { Derive } from "../web/src/convert/protocol.ts";
 import type { CaptureOwn } from "../web/src/elements/capture.ts";
+import { sayName } from "../web/src/elements/dom.ts";
 import { icon } from "../web/src/elements/icons.ts";
 import { closeButton } from "../web/src/elements/sheet.ts";
 import { wayOf, type EdgeOf, type Met } from "../web/src/shape-rules.ts";
@@ -375,7 +376,8 @@ export class Taking {
     el.classList.toggle("analog", c.analog);
     const take = make("input", "take", { type: "checkbox", checked: true });
     take.setAttribute("aria-label", `Take ${c.key}`);
-    const opens = make("button", "own", { type: "button", textContent: c.own, title: `${c.own}: move it, or keep part of it` });
+    const opens = make("button", "own", { type: "button", title: `${c.own}: move it, or keep part of it` });
+    sayName(opens, c.own);
     if (derive) opens.title = `${c.own}: what it's worked out from`;
     opens.setAttribute("aria-haspopup", "dialog");
     opens.setAttribute("aria-expanded", "false");

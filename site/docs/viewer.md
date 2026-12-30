@@ -777,7 +777,7 @@ takes effect as you press it, and your browser remembers it for the next recordi
 | Setting | What you can choose |
 |---|---|
 | The wheel | whether it zooms in time over the rows, or scrolls them. A phone doesn't have this one |
-| Decoded values | hex, decimal or binary. An error keeps the words its decoder has for it, and a count or a length is always decimal |
+| Decoded values | hex, decimal or binary. An error keeps the words its decoder has for it, the bytes at the end of a transfer's line stay hex, and a count or a length is always decimal |
 | Analog rows | whether each has its whole scale at first, or always fits what's in view |
 | Memory for decoded items | how much of a long list stays decoded, from 40 MB to 2.4 GB. A megabyte is about 1,000 items |
 
@@ -850,8 +850,9 @@ exact than it looks, or comes with a condition:
 - **An analog value** reads to one step of the instrument that measured it. If the capture doesn't
   say what a step is, it reads to four figures ([Analog channels](converter.md#analog-channels)).
 - **A merged recording.** Two instruments' clocks drift apart, so their channels only line up as
-  well as you lined them up ([Merging recordings](converter.md#merging-recordings)). A time between
-  the two reads to the coarser one's tick.
+  well as you lined them up ([Merging recordings](converter.md#merging-recordings)). In the list of
+  pairs, a time between the two reads to the coarser one's tick. A cursor belongs to no channel, so
+  its flag reads to the finer one's, and the last digits can be more than the coarser one knew.
 - **A Logic 2 export of version 0** doesn't say how fast its digital channels were sampled, so
   tickwave works it out from the edges. With few edges that can come out too slow. If you know the
   rate, type it under Sample rate when you open the export ([The sample

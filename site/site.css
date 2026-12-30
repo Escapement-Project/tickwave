@@ -121,7 +121,7 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .try:hover { background: var(--wash); }
 .try .small { height: 104px; border-bottom: 1px solid var(--hair); }
 .try b { padding: 10px 12px 0; font-size: 15px; font-weight: 600; line-height: 1.35; }
-.try .quiet { min-height: 1.5em; padding: 2px 12px 10px; font-size: 14px; }
+.try .quiet { box-sizing: content-box; min-height: 1lh; padding: 2px 12px 10px; font-size: 14px; }
 /* What is being read or converted stands in the place, whose size what it covers holds. */
 .drop > .running:not([hidden]) { position: absolute; inset: 0; z-index: 1; display: grid; align-content: center; justify-items: center; gap: 12px; padding: 14px 24px; }
 .drop:has(> .running:not([hidden])) > :not(.running) { visibility: hidden; }

@@ -250,6 +250,107 @@ fn the_foots_names_go_before_its_figures() {
     assert!(has(&h, "timing"));
 }
 
+/// SWD under the id `id` over `clk` and `dio`, called `label` where there is one, and ADIv5 over it.
+fn chained(id: &str, (clk, dio): (&str, &str), label: &str) -> String {
+    let label = match label {
+        "" => String::new(),
+        label => format!("label = \"{label}\"\n"),
+    };
+    format!(
+        "[[decode]]\nid = \"{id}\"\ndecoder = \"swd\"\nversion = 1\n{label}\
+         inputs = {{ SWDIO = \"{dio}\", SWCLK = \"{clk}\" }}\n\
+         [[decode]]\nid = \"adi-{id}\"\ndecoder = \"adiv5\"\nversion = 1\n\
+         inputs = {{ transfers = {{ analysis = \"{id}\" }} }}\n"
+    )
+}
+
+/// The foot of a view of `recipe`, the clock called `clock`: what each decoder's entry says but for
+/// its count.
+fn decoders_said(recipe: &str, clock: &'static str) -> (H, Vec<String>) {
+    let mut h = configuring(recipe, 0..open().length());
+    h.state_mut().names = vec![(0, clock)];
+    h.set_size(egui::vec2(1300.0, 1300.0));
+    stepped(&mut h, "decoded", finished);
+    h.run_steps(2);
+    let said = said(&h).into_iter().skip(2);
+    let said = said.map(|s| {
+        s.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ')
+            .into()
+    });
+    let said: Vec<String> = said.filter(|s| s != TIMING).collect();
+    (h, said)
+}
+
+/// Decoders of one name have their first wire after it, by the name the rows show that under: the
+/// first of the decoder's own, whatever the order in the file. One that reads another decoder has
+/// that one's. One that is the only one of its name says nothing more.
+#[test]
+fn decoders_of_one_name_say_their_first_wire() {
+    let first = chained("a", ("SWCLK", "SWDIO"), "");
+    let (_, alone) = decoders_said(&first, "clock");
+    assert_eq!(alone, ["SWD", "ADIv5"]);
+    let both = first.clone() + &chained("b", ("SWDIO", "SWCLK"), "");
+    let (h, said) = decoders_said(&both, "clock");
+    let wires = ["SWD clock", "ADIv5 clock", "SWD SWDIO", "ADIv5 SWDIO"];
+    assert_eq!(said, wires);
+    // Each beside its name, in its entry.
+    let words = foot_words(&h);
+    let places = foot(&h);
+    for (k, wire) in [(2, "clock"), (4, "SWDIO")] {
+        let within = |says: &str| {
+            let at = words
+                .iter()
+                .filter(|(s, at)| s == says && places[k].2.contains_rect(*at));
+            at.map(|(_, at)| *at).next().expect(says)
+        };
+        let (name, wire) = (within("SWD"), within(wire));
+        assert!(wire.left() > name.right() && wire.height() < name.height());
+    }
+    let named = first + &chained("b", ("SWDIO", "SWCLK"), "Sensors");
+    let (_, said) = decoders_said(&named, "clock");
+    assert_eq!(said, ["SWD", "ADIv5 clock", "Sensors", "ADIv5 SWDIO"]);
+}
+
+/// A wire's long name is cut in the foot, and shown whole under the pointer. Where there is no room
+/// for the names, the wires go with them.
+#[test]
+fn a_foots_long_wire_is_cut_and_goes_with_the_names() {
+    let both = chained("a", ("SWCLK", "SWDIO"), "") + &chained("b", ("SWDIO", "SWCLK"), "");
+    let long = "the clock of the second board's debug port";
+    let (mut h, said) = decoders_said(&both, long);
+    assert_eq!(said[0], format!("SWD {long}"));
+    h.set_size(egui::vec2(1700.0, 1300.0));
+    h.run_steps(2);
+    let cut = |h: &H| {
+        foot_words(h)
+            .iter()
+            .filter(|(s, _)| s.starts_with("the clock"))
+            .count()
+    };
+    assert_eq!(cut(&h), 2);
+    let at = foot(&h)[2].2;
+    let words = foot_words(&h);
+    let wire = words
+        .iter()
+        .find(|(s, _)| s.starts_with("the clock"))
+        .unwrap();
+    assert!(
+        wire.1.width() <= 132.0 && at.contains_rect(wire.1),
+        "{wire:?} {at:?}"
+    );
+    h.hover_at(at.center());
+    h.run_steps(60);
+    let said = format!("SWD {long}");
+    assert!(drawn(&h).iter().any(|s| s.ends_with(&said)), "shown whole");
+    h.set_size(egui::vec2(430.0, 1300.0));
+    h.run_steps(3);
+    assert_eq!(cut(&h), 0);
+    assert!(
+        foot(&h)[2].0.ends_with(long),
+        "its button is named all the same"
+    );
+}
+
 /// The words of the card's heading.
 pub(super) fn heading<S>(h: &Harness<'_, S>) -> String {
     let heading = h.get_by_role(Role::Heading);

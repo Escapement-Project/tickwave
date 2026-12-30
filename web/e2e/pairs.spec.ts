@@ -147,6 +147,19 @@ test("Every pair beside the flags lists every pair like the cursors', the edges 
   await expect(every).toHaveAttribute("aria-pressed", "false");
 });
 
+test("wires named by their paths through a simulator's scopes go by what tells them apart", async ({ page }, info) => {
+  const path = (name: string) => `testbench.board.i2c_master_core.${name}`;
+  const { view } = await openWith(page, info, { [path("scl_io")]: [1000, 1005, 2000, 2005, 2500, 2505, 3000, 3005], [path("sda_io")]: [1010, 1015, 2010, 2015, 3010, 3015] }, 5000);
+  await openList(view, "pairs");
+  await ask(view, 0, { wire: "scl_io" });
+  await ask(view, 1, { wire: "sda_io" });
+  await expect.poll(() => says(view)).toBe("all 3");
+  expect(await sentence(view)).toEqual(["scl_io", "\u2191 rises", "sda_io", "\u2191 rises"]);
+  expect((await apart(view))[0]).toBe("1 scl_io rise in no pair");
+  await rows(view).nth(1).click();
+  await expect.poll(async () => (await cellsOf(view))[0]).toBe("scl_io \u2191 2.000 ms");
+});
+
 test("the earlier cursor gives the first edge, and the channel each was put on is the one taken", async ({ page }, info) => {
   const { view, every } = await open(page, info);
   // B before A: the answer's rise, then the request's fall after it.
@@ -503,10 +516,10 @@ test("the limit moves without a new read, and its scale stands still while it is
 test("the sentence keeps to one line in the list's head beside a card, however long the wires' names", async ({ page }, info) => {
   await page.setViewportSize({ width: 1000, height: 800 });
   const { view } = await open(page, info);
-  await view.evaluate((v) => void ((v as unknown as { names: Record<string, string> }).names = { REQ: "sensor-board/top.REQUEST", ACK: "sensor-board/top.HANDLER" }));
+  await view.evaluate((v) => void ((v as unknown as { names: Record<string, string> }).names = { REQ: "sensor-board/top.REQUEST", ACK: "second-board/top.HANDLER" }));
   await openList(view, "pairs");
   await ask(view, 0, { wire: "sensor-board/top.REQUEST" });
-  await ask(view, 1, { wire: "sensor-board/top.HANDLER" });
+  await ask(view, 1, { wire: "second-board/top.HANDLER" });
   await expect.poll(() => says(view)).toBe("all 38");
   /** Each part's middle, from the middle of the list's head, and how far the last goes past the head's buttons. */
   const parts = () =>
@@ -526,6 +539,13 @@ test("the sentence keeps to one line in the list's head beside a card, however l
   await expect(details(view)).toBeVisible();
   await expect(list(view)).toBeVisible();
   await kept();
+});
+
+test("a recording whose only wire has no pair says so as the list opens, and which edge is left", async ({ page }, info) => {
+  const { view } = await openWith(page, info, { WAKE: [1000] }, 2000, { window: [0, 2000] });
+  await openList(view, "pairs");
+  await expect(list(view).locator(".none")).toHaveText("No pairs of these edges.");
+  await expect.poll(() => apart(view)).toEqual(["1 edge whose partner may not be recorded"]);
 });
 
 test("the edges in no pair and the wider question are each a press away, and pressed again all are listed", async ({ page }, info) => {

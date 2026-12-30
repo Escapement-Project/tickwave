@@ -2,10 +2,10 @@
 //! name.
 
 use egui::{
-    Align2, Color32, Galley, Id, Rect, Response, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui,
-    WidgetInfo, pos2, vec2,
+    Align2, Color32, FontId, Galley, Id, Rect, Response, Role, ScrollArea, Sense, Stroke,
+    StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
-use escapement_tickwave_decode::grouped;
+use escapement_tickwave_decode::{grouped, recipe::Recipe};
 use escapement_tickwave_present::decoding::{Count, Entry, Opens, Running, SearchFor};
 use escapement_tickwave_present::find::FOUND_AT_MOST;
 use std::sync::Arc;
@@ -13,8 +13,12 @@ use std::sync::Arc;
 use super::act::Act;
 use super::icons::{self, Mark};
 use super::{Did, List, SIDE, ShelfState, within};
+use crate::cells::cut_name;
+use crate::decode::wires;
 use crate::draw::hatched;
+use crate::layout::shown_name;
 use crate::palette::Palette;
+use crate::viewer::Facts;
 
 /// How tall an entry is, and the room between two, at its sides and between its parts.
 const TALL: f32 = 28.0;
@@ -23,6 +27,8 @@ const PAD: f32 = 10.0;
 const GAP: f32 = 7.0;
 /// The key that opens the find, as its entry draws it.
 const KEY: f32 = 18.0;
+/// How wide the wire after a decoder's name may be.
+const WIRE: f32 = 132.0;
 /// What the time between two wires is called, where there is room for the names and where not.
 const PAIRS: [&str; 2] = ["time between two wires", "timing"];
 
@@ -37,6 +43,25 @@ pub(super) fn ids(entries: &[Entry], r: Option<&Running>) -> Vec<List> {
             Opens::Notes => List::Notes,
         })
         .collect()
+}
+
+/// What tells each of `entries` from the others of its name, where a decoder has any: the first wire it
+/// reads, or what it reads does, by the name the rows show that under.
+pub(super) fn first_wires(
+    entries: &[Entry],
+    held: Option<(&Running, &Recipe)>,
+    (facts, names): (&Facts, &[(usize, &str)]),
+) -> Vec<Option<String>> {
+    let wire = |e: &Entry| {
+        let ((r, recipe), Opens::Decoder(k)) = (held?, e.opens) else {
+            return None;
+        };
+        let decoders = (entries.iter()).filter(|o| matches!(o.opens, Opens::Decoder(_)));
+        let alike = decoders.filter(|o| o.name == e.name).count();
+        let first = *wires(r, recipe, facts, r.lanes[k].root).first()?;
+        (alike > 1).then(|| shown_name(names, facts, first).to_owned())
+    };
+    entries.iter().map(wire).collect()
 }
 
 /// The marks of the `count` analyses that `entries` list.
@@ -74,11 +99,13 @@ fn counted(e: &Entry) -> Option<&Count> {
 struct Laid {
     count: Option<(Arc<Galley>, f32)>,
     name: (Arc<Galley>, f32),
+    /// The wire after its name, and whether that was cut.
+    wire: Option<(Arc<Galley>, bool)>,
 }
 
 impl Laid {
-    fn of(ui: &Ui, p: &Palette, e: &Entry, unsearched: bool) -> Self {
-        let lay = |s: &str, font: &egui::FontId| {
+    fn of(ui: &Ui, p: &Palette, (e, wire): (&Entry, Option<&str>), unsearched: bool) -> Self {
+        let lay = |s: &str, font: &FontId| {
             (ui.painter()).layout_no_wrap(s.to_owned(), font.clone(), Color32::PLACEHOLDER)
         };
         let most = (unsearched && e.opens == Opens::Errors)
@@ -92,6 +119,10 @@ impl Laid {
                 None => None,
             },
             name: (lay(e.named(), &p.labels), lay(&e.name, &p.labels).size().x),
+            wire: wire.map(|wire| {
+                let small = FontId::new(p.labels.size - 1.0, p.labels.family.clone());
+                cut_name(ui.painter(), wire, &small, Color32::PLACEHOLDER, WIRE)
+            }),
         }
     }
 
@@ -102,8 +133,9 @@ impl Laid {
 
     fn wide(&self, opens: Opens, names: bool) -> f32 {
         let count = self.count.as_ref().map_or(0.0, |(_, wide)| wide + GAP);
+        let wire = self.wire.as_ref().map_or(0.0, |(w, _)| w.size().x + GAP);
         let name = if self.named(names) {
-            self.name.1 + GAP
+            self.name.1 + GAP + wire
         } else {
             0.0
         };
@@ -127,7 +159,7 @@ pub(super) fn show(
     ui: &mut Ui,
     p: &Palette,
     at: Rect,
-    entries: &[Entry],
+    (entries, firsts): (&[Entry], &[Option<String>]),
     (lists, r): (&[List], Option<&Running>),
     (state, wires, lays): (&ShelfState, bool, Option<&LaysEntry>),
     did: &mut Did,
@@ -136,9 +168,8 @@ pub(super) fn show(
     painter.rect_filled(at, 0.0, ui.visuals().panel_fill);
     painter.hline(at.x_range(), at.top() + 0.5, Stroke::new(1.0, p.hair));
     let unsearched = state.unsearched;
-    let laid: Vec<Laid> = entries
-        .iter()
-        .map(|e| Laid::of(ui, p, e, unsearched))
+    let laid: Vec<Laid> = (entries.iter().zip(firsts))
+        .map(|(e, wire)| Laid::of(ui, p, (e, wire.as_deref()), unsearched))
         .collect();
     let all: f32 = (entries.iter().zip(&laid))
         .map(|(e, l)| l.wide(e.opens, true) + BETWEEN)
@@ -168,9 +199,10 @@ pub(super) fn show(
                     }
                     laid_over |= response.clicked();
                 };
-                for ((e, laid), list) in entries.iter().zip(&laid).zip(lists) {
+                let words = firsts.iter().map(Option::as_deref).zip(&laid);
+                for ((e, (wire, laid)), list) in entries.iter().zip(words).zip(lists) {
                     let on = state.open.as_ref() == Some(list) && !state.aside;
-                    let response = entry(ui, p, (e, laid), (names, on), r);
+                    let response = entry(ui, p, (e, wire, laid), (names, on), r);
                     if response.gained_focus() {
                         response.scroll_to_me(None);
                     }
@@ -316,7 +348,7 @@ fn opens_salt(opens: Opens) -> usize {
 fn entry(
     ui: &mut Ui,
     p: &Palette,
-    (e, laid): (&Entry, &Laid),
+    (e, wire, laid): (&Entry, Option<&str>, &Laid),
     (names, on): (bool, bool),
     r: Option<&Running>,
 ) -> Response {
@@ -327,7 +359,7 @@ fn entry(
         Opens::Decoder(k) => r.and_then(|r| r.stopped_before(k, &(0..r.recording.length()))),
         _ => None,
     };
-    let (said, more) = says(e, r);
+    let (said, more) = says((e, wire), r);
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &said));
     let painter = ui.painter_at(rect);
     let ground = ui.visuals().panel_fill;
@@ -370,6 +402,10 @@ fn entry(
         let top = y - name.size().y / 2.0;
         painter.galley(pos2(x, top), name.clone(), quiet);
         x += name.size().x + GAP;
+        if let Some((wire, _)) = &laid.wire {
+            let top = top + name.size().y - wire.size().y;
+            painter.galley(pos2(x, top), wire.clone(), quiet);
+        }
     }
     if e.opens == Opens::Find {
         let key = Rect::from_center_size(pos2(x + KEY / 2.0, y), vec2(KEY, KEY));
@@ -382,7 +418,8 @@ fn entry(
             quiet,
         );
     }
-    let tip = stopped.or_else(|| (!laid.named(names)).then_some(said).or(more));
+    let whole = laid.named(names) && !laid.wire.as_ref().is_some_and(|(_, cut)| *cut);
+    let tip = stopped.or_else(|| (!whole).then_some(said).or(more));
     match tip {
         Some(tip) => response.on_hover_text(tip),
         None => response,
@@ -391,11 +428,14 @@ fn entry(
 
 /// What the entry says in words, and the part of it that its figure leaves out: how many errors
 /// more the reader expects.
-fn says(e: &Entry, r: Option<&Running>) -> (String, Option<String>) {
-    let said = match counted(e) {
+fn says((e, wire): (&Entry, Option<&str>), r: Option<&Running>) -> (String, Option<String>) {
+    let mut said = match counted(e) {
         Some(c) => format!("{} {}", c.says, e.named()),
         None => e.name.clone(),
     };
+    if let Some(wire) = wire {
+        said = format!("{said} {wire}");
+    }
     let expected = match e.opens {
         Opens::Errors => (r.and_then(|r| r.search(SearchFor::Errors))).map_or(0, |s| s.expected()),
         _ => 0,

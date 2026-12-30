@@ -75,6 +75,42 @@ fn recording(dir: &tempfile::TempDir, wires: &[(&str, Vec<i64>)], length: i64) -
     path
 }
 
+/// REQ from an instrument at 1 MHz, up at 1, 2 and 3 ms, and ACK from one at 100 MHz, 10.37 µs after each:
+/// a merge, whose axis has the finer one's tick.
+fn of_two_clocks(dir: &tempfile::TempDir) -> PathBuf {
+    let wire = |name: &str, source: u32, m: i64, edges: [i64; 3]| Channel {
+        name: name.into(),
+        source_name: name.into(),
+        source,
+        data: ChannelData::Digital(Digital {
+            initial: false,
+            end: 400_000 / m,
+            count: 6,
+            edges: Box::new(edges.into_iter().flat_map(move |t| [t, t + 5_000 / m])),
+            gaps: vec![],
+        }),
+        shaping: Shaping::default().with_kept(Some(model::Kept {
+            from: 0,
+            to: 400_000 / m,
+        })),
+    };
+    let mhz = |f: u64| Ratio::integer(f * 1_000_000).unwrap();
+    let source = |f| Source::new(SourceFormat::Other("pairs-test".into()), mhz(f));
+    let recording = model::Recording {
+        timebase: mhz(100),
+        length: 400_000,
+        channels: vec![
+            wire("REQ", 0, 100, [1_000, 2_000, 3_000]),
+            wire("ACK", 1, 1, [101_037, 201_037, 301_037]),
+        ],
+        derived: vec![],
+        sources: vec![source(1), source(100)],
+    };
+    let path = dir.path().join("two-clocks.tickwave");
+    fs::write(&path, encode(recording, &Options::default()).unwrap()).unwrap();
+    path
+}
+
 /// The capture with a shelf as tall as this list wants.
 fn opened(path: PathBuf) -> Scene {
     let mut scene = Scene::open(path, None, SIZE);
@@ -225,6 +261,67 @@ fn limits(scene: &mut Scene, text: &str) -> Says {
 }
 
 /// Whether what opens them on the edges at the cursors is lit.
+/// Wires named by their paths through a simulator's scopes go by what tells them apart, in the sentence, on
+/// the chips and on the card. What is copied has them whole.
+#[test]
+fn wires_go_without_the_scopes_they_share() {
+    let dir = tempfile::tempdir().unwrap();
+    // The clock's third rise has no answer.
+    let wires = [
+        ("scl_io", vec![1000, 2000, 2500, 3000]),
+        ("sda_io", vec![1010, 2010, 3010]),
+    ];
+    let wires = wires.map(|(name, rises)| {
+        let edges: Vec<i64> = rises.into_iter().flat_map(|t| [t, t + 5]).collect();
+        (format!("testbench.board.i2c_master_core.{name}"), edges)
+    });
+    let named: Vec<(&str, Vec<i64>)> = wires.iter().map(|(n, e)| (&**n, e.clone())).collect();
+    let mut scene = opened(recording(&dir, &named, 5000));
+    scene.press(FOOT_ENTRY);
+    until(&mut scene, "all 3");
+    // A screen reader has them whole there.
+    takes(&mut scene, &format!("To wire: {}", wires[0].0), "sda_io");
+    let says = until(&mut scene, "all 3");
+    let lone = says.chips.iter().any(|c| c == "1 scl_io rise in no pair");
+    assert!(lone, "{says:#?}");
+    let row = scene.row_that_says("2.000 ms").rect.center();
+    scene.click(row);
+    scene.drawn("scl_io to sda_io");
+    assert_eq!(card(&mut scene)[0], "2.000 ms, scl_io ↑");
+    let [copied] = &scene.copies("Copy what it shows")[..] else {
+        panic!("one text")
+    };
+    let head = format!("{} rise (ms)\t{} rise (ms)\t", wires[0].0, wires[1].0);
+    assert!(copied.starts_with(&head), "{copied}");
+}
+
+/// An edge's time has no digit finer than its own wire's instrument, in the row, on the card and in what is
+/// copied, though the other's is finer; and the time between the two none finer than the coarser one.
+#[test]
+fn an_edges_time_reads_to_its_own_instruments_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = opened(of_two_clocks(&dir));
+    scene.press(FOOT_ENTRY);
+    until(&mut scene, "all 2");
+    takes(&mut scene, "To wire: REQ", "ACK");
+    let says = until(&mut scene, "all 3");
+    assert_eq!(says.rows, [1, 2, 3].map(|ms| format!("{ms}.000 ms  10 µs")));
+    let rows = [1, 2, 3].map(|ms| format!("{ms}.000\t{ms}.01037\t0.010\n"));
+    let copied = format!(
+        "REQ rise (ms)\tACK rise (ms)\tlength (ms)\n{}",
+        rows.concat()
+    );
+    assert_eq!(scene.copies("Copy what it shows"), [copied]);
+    let row = scene.row_that_says("2.000 ms").rect.center();
+    scene.click(row);
+    scene.drawn("REQ to ACK");
+    let card = card(&mut scene);
+    assert_eq!(
+        [&card[0], card.last().unwrap()],
+        ["2.000 ms, REQ ↑", "2.01037 ms, ACK ↑"]
+    );
+}
+
 fn every(scene: &mut Scene) -> bool {
     let nodes = scene.seen().0;
     nodes
@@ -868,6 +965,101 @@ fn the_small_traces_are_of_both_wires_or_of_a_channel_chosen() {
     takes(&mut scene, "To wire: ACK", "REQ");
     until(&mut scene, "all 39");
     assert_eq!(choices(&mut scene, "ACK"), ["REQ", "ACK"]);
+}
+
+/// The list in a window `wide`, open on the pairs of three wires, the third named `third`.
+fn asked_of(dir: &tempfile::TempDir, wide: f32, third: &str) -> Scene {
+    let edges = |from: i64| (0..20).map(|k| k * 1000 + from).collect();
+    let wires = [("CS", edges(10)), ("MOSI", edges(20)), (third, edges(30))];
+    let path = recording(dir, &wires, 20_000);
+    let mut scene = Scene::open(path, None, egui::vec2(wide, 1000.0));
+    scene.tall = Some(420.0);
+    scene.until("the view", |s| s.viewer_answered() && !s.viewer_busy());
+    scene.press(FOOT_ENTRY);
+    until(&mut scene, "all 9");
+    scene
+}
+
+/// Where the sentence's four dropdowns are, and what there is to do with the list.
+fn places(scene: &mut Scene) -> [egui::Rect; 5] {
+    scene.quiet();
+    let nodes = scene.seen().0;
+    let at = |name| nodes.iter().find(|n| n.label.starts_with(name));
+    let [a, b, c, d] = ASKED;
+    [a, b, c, d, "Order: "].map(|name| at(name).expect(name).rect)
+}
+
+/// Over the figures beside the traces, right over the rows and clear of how long the pairs last, stands
+/// what they are. Both wires' traces have none, and the rows stay where they are.
+#[test]
+fn what_the_figures_beside_the_traces_are_stands_over_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    let list = |scene: &mut Scene| {
+        let nodes = scene.seen().0;
+        nodes.iter().find(|n| n.role == Role::ListBox).unwrap().rect
+    };
+    let rows = list(&mut scene);
+    let find = |texts: &[(String, egui::Rect)], says: &str| -> Vec<egui::Rect> {
+        let is = |(text, at): &&(String, egui::Rect)| {
+            text.replace('\u{a0}', " ") == says && at.top() > SIZE.y / 2.0
+        };
+        texts.iter().filter(is).map(|(_, at)| *at).collect()
+    };
+    let texts = scene.seen().1;
+    assert_eq!(find(&texts, "as it starts"), [], "both wires");
+    takes(&mut scene, "Channel: both wires", "ACK");
+    scene.quiet();
+    assert_eq!(list(&mut scene), rows, "the rows stay");
+    let texts = scene.seen().1;
+    let head = find(&texts, "as it starts");
+    let [head] = head[..] else { panic!("{head:?}") };
+    let (reads, mut lasts) = (find(&texts, "low"), find(&texts, "10 µs"));
+    // Not the spread's or the median's.
+    lasts.retain(|at| rows.contains(at.center()));
+    assert!(reads.len() > 3 && lasts.len() > 3, "{texts:#?}");
+    for at in reads {
+        assert!((at.right() - head.right()).abs() < 1.0, "{at:?}, {head:?}");
+    }
+    assert!(lasts.iter().all(|at| at.right() < head.left()), "{head:?}");
+    let over = rows.top() - head.bottom();
+    assert!((0.0..10.0).contains(&over), "{head:?}, {rows:?}");
+}
+
+/// Another wire in the sentence, or other edges of it, moves nothing: not on, and not to a second line.
+#[test]
+fn the_sentence_holds_its_places() {
+    let dir = tempfile::tempdir().unwrap();
+    for (wide, third, lines) in [
+        (1440.0, "SCLK_2", 1),
+        (640.0, "SCLK_2", 2),
+        (480.0, "flash.write_protect", 2),
+    ] {
+        let mut scene = asked_of(&dir, wide, third);
+        let was = places(&mut scene);
+        let second = was[2].top() > was[0].bottom();
+        assert_eq!(1 + usize::from(second), lines, "{wide}: {was:?}");
+        for (now, then) in [
+            ("From wire: CS", third),
+            ("To wire: CS", "MOSI"),
+            ("To which of its edges: rises", "falls"),
+            ("To wire: MOSI", third),
+        ] {
+            takes(&mut scene, now, then);
+            assert_eq!(places(&mut scene), was, "{wide}: {then}");
+        }
+    }
+}
+
+/// The room held for a name that has none in its line leaves the rest of the line its own.
+#[test]
+fn a_wires_name_too_long_for_the_sentence_covers_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let long = "top.board.power.sequencer.flash_write_protect_released";
+    let mut scene = asked_of(&dir, 480.0, long);
+    let [from, its, to, of, order] = places(&mut scene);
+    assert!(from.right() < its.left() && its.right() < order.left());
+    assert!(to.right() < of.left() && of.right() < 480.0, "{of:?}");
 }
 
 /// The sentence, what there is to do with the list, the limit, the figures, and its rows last.

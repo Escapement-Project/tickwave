@@ -688,14 +688,15 @@ function feed(counter: { gap(level: 0 | 1): void }, ticks: ArrayLike<number>, ga
   for (; next < gapEnds.length; next++) counter.gap(gapEnds[next][1]);
 }
 
-/** The running clock's rate, with its digits, `m` the channel's source's. */
-export function formatClockRate(s: PeriodStats, timebase: Ratio, m: Ratio): string {
-  return formatSourceRate(s.used, s.sourceSpan, timebase, s.runs, m)!;
+/** The running clock's rate, with its digits, `m` the channel's source's. Null where its periods take no
+ * time: a source can have two edges at one tick. */
+export function formatClockRate(s: PeriodStats, timebase: Ratio, m: Ratio): string | null {
+  return formatSourceRate(s.used, s.sourceSpan, timebase, s.runs, m);
 }
 
 /** The running clock's period, as `formatClockRate`. */
-export function formatClockPeriod(s: PeriodStats, timebase: Ratio, m: Ratio): string {
-  return formatSourceMeanPeriod(s.used, s.sourceSpan, timebase, s.runs, m)!;
+export function formatClockPeriod(s: PeriodStats, timebase: Ratio, m: Ratio): string | null {
+  return formatSourceMeanPeriod(s.used, s.sourceSpan, timebase, s.runs, m);
 }
 
 /**
@@ -784,7 +785,8 @@ export function measureReading(what: MeasureKind, edges: SourceEdges, timebase: 
   }
   const stats = periodStats(edges);
   if (!stats) return { value: "\u2013", note: "no full period" };
-  return { value: what === "rate" ? formatClockRate(stats, timebase, m) : formatClockPeriod(stats, timebase, m), note: clockNote(stats) };
+  const value = what === "rate" ? formatClockRate(stats, timebase, m) : formatClockPeriod(stats, timebase, m);
+  return { value: value ?? "\u2013", note: clockNote(stats) };
 }
 
 /** A download size: 4828 bytes is 4.7 KiB. */

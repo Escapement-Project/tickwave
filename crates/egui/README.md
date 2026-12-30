@@ -884,11 +884,17 @@ among its group's rows. Every channel of a group draws at the group's alignment 
 move (`align`, `set_align`). A grip on each group's first band aligns the group: a drag sideways
 moves it by the ticks the pointer crosses, an edge of it landing on another row's edge shown within
 6 points, and on its let-go within 24, unless Alt is held. Beside the pointer it says the alignment,
-and held at the plot's edge, or past it, it scrolls the window that way. With its focus, ← and →
+and which two edges met, such as "Aligned by 184.9123 ms, PGOOD ↑ on nRESET ↑", by the names the rows
+have. Held at the plot's edge, or past it, it scrolls the window that way. With its focus, ← and →
 move the group about a point's worth, ten with Shift. It comes before its rows' grips in the focus
 order, and reports `ShapeChange::Aligned`. `ShapeState::moves` gives every channel moved with its
 whole move, its own and its group's alignment, and `clear` puts every channel back where the
 recording has it, keeping the groups.
+
+`ShapeState::met` has the two edges of a group let go of, for as long as they lie on each other: once
+the channel or the group of either is moved they're gone, and a move of yours doesn't bring them.
+`Met::words` writes them with the names you give it. Put them back with `set_met` where you show
+another recording with the same groups.
 
 A recording whose clock doesn't run as the others' do can be held at one place and stretched about it.
 `ShapeState::hold` holds a group at a tick of the axis, or lets go of one that is held, and
@@ -906,14 +912,17 @@ it. `ShapeState::is_read` is whether the recording shown has every group as its 
 
 `Graph::taking` makes the rows the table of what a host takes of a recording that isn't saved yet, as
 the native viewer's Convert does. The channels in `Taking::channels` are the ones taken, and the rows
-of the others are drawn pale. The graph leaves the names' column to the host: `Shown::rooms` has
-where each channel's name was, with room for the host's fields, each group's whole band, and the
-room over the names, where a box can take all of them. A row says `Taking::says` of its channel, and
-in its place what the channel reads while the pointer is on the plot. A row has bars at its ends
-only where `Taking::cut` names its channel. The part of a group's band beside the plot is its grip,
-and `HeadRoom::grip` is that grip's id: a field of yours that lies there takes a click and leaves
-the drag to the band. Set `Taking::pressed` while a press that began on such a field is down, so that the
-band moves only once it is a drag. A group none of whose channels the graph shows keeps its band.
+of the others are drawn pale, with no edge for a drag to catch on. The graph leaves the names' column
+to the host: `Shown::rooms` has where each channel's name was, with room for the host's fields, each
+group's whole band, and the room over the names, where a box can take all of them.
+`Rooms::beyond_sight` has the rows to lay out besides those that show, so that Tab goes from each to
+the next. A row says `Taking::says` of its channel, and in its place what the channel reads while the
+pointer is on the plot. A row has bars at its ends only where `Taking::cut` names its channel. The
+part of a group's band beside the plot is its grip, and `HeadRoom::grip` is that grip's id: a field of
+yours that lies there takes a click and leaves the drag to the band. `Taking::band` makes the bands
+taller, where you have a second line of your own for them. Set `Taking::pressed` while a press that
+began on such a field is down, so that the band moves only once it is a drag. A group none of whose
+channels the graph shows keeps its band.
 
 With `Graph::overview` too, the strip has a bar at each end of all that the channels taken keep, with
 its time in a field beside it, and what goes is hatched. Dragged in, an end cuts every channel there,
@@ -1148,7 +1157,8 @@ names are plain text.
 The foot is one line under the rows that says what the recording holds: how many items each decoder found,
 of the kind its schema leads with, how many errors, how many notes, the way to find something, and the time
 between two wires. Press an entry and the shelf over the foot lists it. Press it again and the shelf shuts. A decoder whose list is
-lines of text says no count, only a 0 where nothing was sent. A count that still grows has the room of the
+lines of text says no count, only a 0 where nothing was sent. Decoders of one name each have their first
+wire after it, or the first of the decoder they read. A count that still grows has the room of the
 largest it can come to, and where the entries don't all fit, their names go before their figures do.
 
 `DecodedGraph::shelf` draws both from a `ShelfState` you keep. For notes, or a recording with nothing to
@@ -1200,9 +1210,9 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
   analysis's id and their kind, so they stay so while its decoders change, and `DecodeState::expect` sets
   those a host kept from before.
 - **A small trace** in each row shows what one channel did around the item, on the scale that the channel's
-  whole range has on the plot, and its value there. That's the first analog channel or, in a recording that
-  has none, the first wire the decoder reads that isn't its clock. The reader can choose another over the
-  list. Only the rows in sight are read.
+  whole range has on the plot, and what it read as the item starts: "as it starts" stands over those
+  figures. That's the first analog channel or, in a recording that has none, the first wire the decoder
+  reads that isn't its clock. The reader can choose another over the list. Only the rows in sight are read.
 - **A list of any length** scrolls from its first row to its last. Where all the items of its chain, every
   analysis's with their parts, are more than 150,000 (`DecodeOptions::list_at_most`), only the rows around
   those in sight are decoded, and the counts give the list its length. A row that isn't decoded yet shows
@@ -1296,8 +1306,9 @@ decoders" for a UART's two directions. A decoder on an analysis is offered while
 and a preset while not all of it is there. Under the list are your own entries, and the sidecar's citations of
 items of analyses the recipe lacks, with where each stands. Taking a decoder shows its form in the same sheet,
 a section for each decoder of a preset, with each port on the channel of its name, and the clock that no
-channel is named for on the channel with clearly the most edges. "Put it on", or Enter in a field, adds it,
-right under the one it reads, and shuts the sheet. One that is there already is refused, saying so.
+channel is named for on the channel with clearly the most edges. The arrow left of the form's title goes back
+to the list. "Put it on", or Enter in a field, adds it, right under the one it reads, and shuts the sheet. One
+that is there already is refused, saying so.
 
 Where another decode takes the place of one, as for a capture you've converted again, start it with
 `Decode::recipe` of the one before, and give that and its state to the new one's `DecodeState::carry_sheet`.

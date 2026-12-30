@@ -274,7 +274,7 @@ the plot, so you can try one. Press Ctrl+, again to close them.
 | Setting | What you can choose |
 |---|---|
 | The wheel | whether it zooms in time over the rows, or scrolls them. If it scrolls them, hold Ctrl to zoom |
-| Decoded values | hex, decimal or binary. An error keeps the words its decoder has for it, and a count or a length is always decimal |
+| Decoded values | hex, decimal or binary. An error keeps the words its decoder has for it, the bytes at the end of a transfer's line stay hex, and a count or a length is always decimal |
 | Analog rows | whether each has its whole scale at first, or always fits what's in view. If it always fits, you can't move its scale by hand |
 | Memory for decoded items | how much of a long list stays decoded |
 | Day and night | it follows your desktop until you choose one |

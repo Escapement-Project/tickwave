@@ -4,8 +4,8 @@ use std::ops::Range;
 
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align2, Color32, Id, Key, Painter, Pos2, Rect, Response, Role, ScrollArea, Sense, Stroke, Ui,
-    WidgetInfo, pos2, vec2,
+    Align, Align2, Color32, Id, Key, Label, Layout, Painter, Pos2, Rect, Response, Role,
+    ScrollArea, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::Span;
 use escapement_tickwave_view::readouts::format_interval;
@@ -16,9 +16,10 @@ use super::long::{self, Goal, Long, Part, Reel, Rolled, Units};
 use super::pairs::Listing;
 use super::rows::{Key as RowKey, Rows, Written};
 use super::trace::{self, STEP, Traces, WIDE, WIDEST};
-use super::{Did, SIDE, Scene};
+use super::{Did, SIDE, Scene, placed};
 use crate::controls::region;
 use crate::keys::{self, KEYS, Press};
+use crate::palette::Palette;
 
 /// How tall a row is.
 pub(super) const ROW: f32 = 27.0;
@@ -27,8 +28,10 @@ const GAP: f32 = 12.0;
 const AFTER: f32 = 7.0;
 /// The least width a list has small traces at, and how wide its words get before a trace is wider
 /// than it has to be.
-const TRACED: f32 = 460.0;
+pub(super) const TRACED: f32 = 460.0;
 const WORDS: f32 = 360.0;
+/// What the figure beside a row's trace is.
+const FIGURED: &str = "as it starts";
 
 /// How a list was last drawn.
 #[derive(Clone, Default)]
@@ -149,9 +152,7 @@ impl Columns {
                 .size()
                 .x
         };
-        let step = (scene.analyses.iter().map(|a| a.map.m())).next();
-        let step = step.unwrap_or(escapement_tickwave_view::format::mapping::Mapping::IDENTITY.m());
-        let longest = format_interval(scene.length, scene.timebase, step);
+        let longest = format_interval(scene.length, scene.timebase, scene.facts.step);
         let time = SIDE + icons::ROOM + AFTER;
         let after = time + width(&longest, &p.figures) + GAP;
         let widest =
@@ -181,8 +182,8 @@ impl Columns {
         }
     }
 
-    /// Of a list `wide` of pairs, whose traces take what the figures leave: a value comes before
-    /// those of one channel.
+    /// Of a list `wide` of pairs, whose traces take what the figures leave: a value comes before those
+    /// of one channel, its column no narrower than what `heads` it.
     pub fn of_pairs(
         ui: &Ui,
         wide: f32,
@@ -204,7 +205,7 @@ impl Columns {
         let ends = words + long.fold(0.0, f32::max);
         let room = match traces {
             [one] => (one.widest(scene).into_iter())
-                .map(|v| width(v, &p.figures) + GAP)
+                .map(|v| width(v, &p.figures).max(width(FIGURED.to_owned(), &p.labels)) + GAP)
                 .fold(0.0, f32::max),
             _ => 0.0,
         };
@@ -219,6 +220,20 @@ impl Columns {
             value,
             trace: (drawn && long > 0.0).then_some((right - long, right)),
         }
+    }
+
+    /// Says what the figures beside the traces are, in a `line` over them as wide as the rows. Where
+    /// its room starts, which it keeps while there are none.
+    pub fn heads(&self, ui: &mut Ui, p: &Palette, line: Rect) -> f32 {
+        let says = (ui.painter()).layout_no_wrap(FIGURED.to_owned(), p.labels.clone(), p.ink_2);
+        let right = line.left() + self.value;
+        let at = line.with_max_x(right).with_min_x(right - says.size().x);
+        if self.trace.is_some() && self.value - self.ends > GAP {
+            let layout = Layout::right_to_left(Align::Center);
+            let mut ui = ui.new_child(placed(ui, at, "as it starts").layout(layout));
+            ui.add(Label::new(says).extend());
+        }
+        at.left()
     }
 }
 

@@ -1611,7 +1611,8 @@ place), and the running clock is the mean of every period, the pauses included, 
 hover. `tickwave-select`'s `periods` carries the same figures, always from rise to rise. Its `min`,
 `median`, `max` and `span` are in the recording's ticks, and need not be whole: a period is a whole
 number of its source's ticks, and in a merged or stretched recording one of those may not last a
-whole number of the recording's.
+whole number of the recording's. Its `rate` and `period` are null where the periods take no time, as
+between two edges at one tick of the source.
 
 A sample counts for as long as it lasts between the cursors, and time the recording lost or the
 instrument paused counts in neither the mean nor the charge. A channel stored as whole numbers,

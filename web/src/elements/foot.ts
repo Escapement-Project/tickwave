@@ -1,7 +1,7 @@
 // The line at a view's foot: what its recording holds, each kind with its mark, how many there are
 // and its name. Pressed, one opens its list in the shelf over the foot, and pressed again shuts it.
 
-import { el } from "./dom.ts";
+import { el, sayName } from "./dom.ts";
 import { FADE, fade } from "./fades.ts";
 import { icon, type IconName } from "./icons.ts";
 
@@ -166,7 +166,11 @@ export class Foot {
       counted?.prepend(mark);
       const named = el("span", "name", e.short ? "" : name);
       if (e.short) named.append(el("span", "full", name), el("span", "short", e.short));
-      if (e.wire) named.append(el("span", "wire", e.wire));
+      if (e.wire) {
+        const wire = el("span", "wire");
+        sayName(wire, e.wire);
+        named.append(wire);
+      }
       const all: Element[] = [counted ?? mark, named];
       if (e.key === "find") all.push(el("kbd", null, "/"));
       if (e.stopped) {

@@ -4,6 +4,7 @@
 //! field is left. One being added is put on as a whole. A refusal keeps the form open, saying why and
 //! marking the setting it names.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -308,7 +309,11 @@ impl DecodersState {
         let mut stays =
             !(open.form.as_ref().zip(stack)).is_some_and(|(form, stack)| form.is_gone(stack));
         let by = open.by.clone();
-        let sheet = Sheet::new(by.id.with("tickwave decoders"), &by, open.title(stack));
+        let mut sheet = Sheet::new(by.id.with("tickwave decoders"), &by, open.title(stack));
+        let leads = Cell::new(false);
+        if open.form.as_ref().is_some_and(Form::is_new) {
+            sheet = sheet.leads("Back to the list", &leads);
+        }
         let act = sheet.show(ctx, p, &mut stays, |ui| match (&mut open.form, stack) {
             (Some(form), Some(stack)) => {
                 form.show(ui, p, stack, (viewer, window), others, &mut self.kept)
@@ -318,6 +323,10 @@ impl DecodersState {
                 (self.list.show(ui, p, decoders, viewer, others)).map_or(Act::Keep, Act::Take)
             }
         });
+        if leads.get() {
+            self.list.begin();
+            open.form = None;
+        }
         if self.act(ctx, act.unwrap_or(Act::Keep), &mut open, stack, &mut asks) {
             stays = false;
             by.request_focus();
@@ -359,10 +368,6 @@ impl DecodersState {
     ) -> bool {
         match act {
             Act::Keep => {}
-            Act::Back => {
-                self.list.begin();
-                open.form = None;
-            }
             Act::Remove => {
                 let form = open.form.take();
                 asks.change = form.zip(stack).and_then(|(form, stack)| form.remove(stack));

@@ -23,8 +23,9 @@ export interface ListsHost {
   /** The recording's length on the axis, and its ticks as a time, and as milliseconds in a file. */
   length(): number;
   timebase(): { readonly num: number; readonly den: number };
-  time(tick: number): string;
-  ms(tick: number): string;
+  /** Of channel `of` alone, by its source's tick; of none, by the finest source's. */
+  time(tick: number, of?: number): string;
+  ms(tick: number, of?: number): string;
   window(): readonly [number, number];
   /** The annotations read, and a read of the rest where only a part of them is. */
   notes(): readonly Annotation[];

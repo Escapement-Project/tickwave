@@ -677,6 +677,7 @@ test("the corner and the view keep their places as Save comes and goes: nothing 
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles("fixtures/energy.tickwave");
   await expect(page.locator("#name")).toBeVisible();
+  await expect(page.locator(".corner button:visible", { hasText: "Note" })).toBeVisible();
   const where = () =>
     page.locator("#name, #send, #view, .corner button:visible").evaluateAll((es) =>
       es.map((e) => {
