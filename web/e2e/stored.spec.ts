@@ -114,3 +114,30 @@ test("a stored channel the recording lacks is reported by an inset as a view rep
   }, annotations);
   await expect(page.locator("#made .notice")).toHaveText(said, { timeout: 20_000 });
 });
+
+test("a view taken off its page as it loads, its src another for that while, has its summary once it's back", async ({ page }) => {
+  await page.goto("/e2e/pages/view.html");
+  const [was, next] = ["../../fixtures/roles.bundle.tickwave", "../../fixtures/overlaid.bundle.tickwave"];
+  const summary = await page.evaluate(
+    async ([was, next]) => {
+      type View = HTMLElement & { settled(): Promise<void>; summary: { title: string } | null };
+      const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const v = document.createElement("tickwave-view") as View;
+      v.setAttribute("open", "");
+      v.setAttribute("src", was);
+      document.body.prepend(v);
+      await v.settled();
+      v.setAttribute("src", next);
+      await wait(0);
+      v.remove();
+      v.setAttribute("src", was);
+      await wait(600);
+      v.setAttribute("src", next);
+      document.body.prepend(v);
+      await Promise.race([v.settled(), wait(4000)]);
+      return v.summary?.title ?? null;
+    },
+    [was, next],
+  );
+  expect(summary).toBe("Three supply rails and a load");
+});

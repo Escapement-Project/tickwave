@@ -1358,6 +1358,8 @@ export class TickwaveView extends TickwaveElement {
       );
       return;
     }
+    // What was read while `src` was another for a moment, the view off its page, wasn't taken then.
+    if (this.#annotated && this.#loaded) this.#settleStored(this.#storedKey(this.#loaded.src), this.#loaded.annotations.declared.view);
     this.#apply();
   }
 
