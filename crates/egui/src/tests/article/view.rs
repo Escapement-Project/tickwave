@@ -425,7 +425,7 @@ fn the_card_keeps_its_room_while_another_is_read() {
     assert!(least >= was.min(height(&h)) - 1.0, "{was} {least}");
 }
 
-/// Back and forward go through where it was, and stand at none before it has moved.
+/// Back and forward ease through where it was, and stand at none before it has moved.
 #[test]
 fn back_and_forward_go_through_where_it_was() {
     let mut h = read(WIDE);
@@ -435,6 +435,9 @@ fn back_and_forward_go_through_where_it_was() {
     let near = article(&h).window();
     h.get_by_label_contains("Back to what was shown before")
         .click();
+    frames(&mut h, 4);
+    let on_the_way = shown(&h, 0).window;
+    assert!(on_the_way != near && on_the_way != whole, "{on_the_way:?}");
     rests(&mut h);
     assert_eq!(article(&h).window(), whole);
     h.get_by_label_contains("Forward again").click();

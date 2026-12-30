@@ -8,10 +8,10 @@ use egui::{
 
 use super::Article;
 use super::stands::{Going, Stands};
+use crate::Palette;
 use crate::graph::{CursorTools, Goes, Graph, Shown, Wheel};
 use crate::icons::{self, Mark};
 use crate::shelf::alone::{Asked, Drawn};
-use crate::{Palette, Window};
 
 /// The corners of the line round it.
 const ROUND: u8 = 10;
@@ -230,7 +230,7 @@ impl Article {
             None => None,
         };
         if let Some(window) = window {
-            self.state.window = Window::At(window);
+            self.state.go(window);
             ui.ctx().request_repaint();
         }
     }
@@ -244,7 +244,7 @@ impl Article {
             self.going = Some(Going::words(id.to_owned()));
         }
         if let Some(window) = asked.window {
-            self.state.window = Window::At(window);
+            self.state.go(window);
         }
         self.framing = asked.frame.or(self.framing.take());
         self.notes.on_item = asked.reads;

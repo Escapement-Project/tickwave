@@ -306,7 +306,7 @@ fn act(
                     state.frame_selected(r, &shown.window);
                 }
             }
-            Act::Bring(at) => asked.window = bring(&shown.window, at).or(asked.window.take()),
+            Act::Bring(at) => asked.window = bring(&shown.target, at).or(asked.window.take()),
             Act::Menu(at, Key::Item(k, id), Some(told)) => {
                 if let Some((state, r)) = state.as_deref_mut().zip(r) {
                     state.ask_menu(r, at, (k, id), told);
