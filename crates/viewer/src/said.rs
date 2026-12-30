@@ -49,7 +49,7 @@ impl Way {
     pub fn words(self) -> &'static str {
         match self {
             Way::StopRepair => "Stop repair",
-            Way::Repair(_) => "Repair a copy…",
+            Way::Repair(_) => "Repair a copy",
             Way::Stop => "Stop",
             Way::Cancel | Way::CancelSave => "Cancel",
         }
@@ -63,7 +63,7 @@ impl Way {
     }
 
     pub fn says(self) -> Option<&'static str> {
-        let copies = "Writes a repaired copy where you choose, then opens it";
+        let copies = "What there is, as a finished recording. This one stays as it is";
         matches!(self, Way::Repair(_)).then_some(copies)
     }
 

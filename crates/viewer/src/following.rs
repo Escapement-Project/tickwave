@@ -69,6 +69,8 @@ pub struct News {
     pub annotations: usize,
     /// How much of the file is copied.
     pub read: u64,
+    /// When something last came.
+    pub grew: Instant,
     pub stands: Stands,
 }
 
@@ -132,6 +134,7 @@ impl Following {
                 length: 0,
                 annotations: 0,
                 read: 0,
+                grew: Instant::now(),
                 stands: Stands::Growing,
             }),
             stop: AtomicBool::new(false),
@@ -261,6 +264,7 @@ impl Watched {
                     length: self.copier.length(),
                     annotations: self.copier.annotations(),
                     read: self.read,
+                    grew,
                     stands,
                 };
                 (given, more) = (Instant::now(), false);

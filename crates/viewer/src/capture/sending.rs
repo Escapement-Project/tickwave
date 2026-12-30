@@ -39,8 +39,13 @@ impl Capture {
             return None;
         };
         let document = self.annotating.editing.document();
+        let decoders = || {
+            self.decoding.running() != self.decoding.saved_recipe()
+                || self.decoding.expects_otherwise()
+        };
         let more = match document {
             Some(document) if document.notes_changed() => Some("notes"),
+            Some(document) if document.shares().is_some() && !decoders() => Some("joined rows"),
             Some(document) if document.changed() => Some("decoders"),
             _ => (self.folding.lays.unsaved()).then_some("persistence views"),
         };

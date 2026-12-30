@@ -18,7 +18,7 @@ use crate::jobs::{landed, start};
 use crate::left::{self, Memory, Wrote};
 use crate::recent::Recent;
 use crate::settings::{Settings, settings_problem};
-use crate::source::Item;
+use crate::source::Files;
 use crate::tabs::TabId;
 
 /// A module's decoders, or why it gives none.
@@ -67,8 +67,7 @@ pub struct Asked {
 pub enum What {
     /// A file, a folder or an address, as the command line gives one.
     Given(Box<Given>),
-    /// Files, and the name of the folder or the zip they came from.
-    Items(Vec<Item>, Option<String>),
+    Files(Files),
 }
 
 impl Shared {

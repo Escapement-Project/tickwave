@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2};
-use escapement_tickwave_view::format::annotations::Annotation;
+use escapement_tickwave_view::format::annotations::{Annotation, Role};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::notes::{self, NoteIn, NoteOut};
 use escapement_tickwave_view::readouts::{format_count, format_interval};
@@ -61,6 +61,11 @@ pub struct WrittenNote {
     /// The ids of the notes it is drawn in place of: its own as the file has it, and the one it
     /// names.
     pub instead: Vec<String>,
+    /// The place in the sidecar's order of the note it changes (`MarkerCursor::arrival`), which paints
+    /// nothing meanwhile.
+    pub changes: Option<u64>,
+    /// The role that comes with it, which its paint may name.
+    pub role: Option<Role>,
 }
 
 /// The note the reader clicked in the lane of notes in a frame. The graph shows it, as the web

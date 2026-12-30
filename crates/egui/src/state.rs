@@ -58,6 +58,10 @@ pub struct ViewState {
     /// overlay's list of traces, whichever of them a graph shows. An overlaid row is at least as
     /// tall as its names column needs.
     pub overlay_heights: BTreeMap<usize, f32>,
+    /// With `Graph::names_column`, the channel whose scale stands at the right of an overlaid row whose
+    /// traces have one each, by the overlay's first channel, which has its own beside the row. The
+    /// second trace shown without one. A press on a name sets it.
+    pub overlay_right: BTreeMap<usize, usize>,
     /// Heights the reader set for the rows of pulse lengths, held to 24 to 400, by channel.
     pub length_heights: BTreeMap<usize, f32>,
     /// The focused note in the lane of notes, by annotation id: drawn in ink and its bounds ruled
@@ -73,6 +77,7 @@ impl Default for ViewState {
             y: Y::Fit,
             heights: BTreeMap::new(),
             overlay_heights: BTreeMap::new(),
+            overlay_right: BTreeMap::new(),
             length_heights: BTreeMap::new(),
             note: None,
         }

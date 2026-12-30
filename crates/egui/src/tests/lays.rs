@@ -33,6 +33,8 @@ struct Host {
     cursors: Cursors,
     lanes: Vec<usize>,
     wheel: Wheel,
+    /// `Overview::quiet`.
+    quiet: Option<Duration>,
     shown: Option<Shown>,
     /// A menu of the host's on C, asked for at this tick, and the stretch from A to B.
     menu: Option<(i64, Option<Range<i64>>)>,
@@ -55,6 +57,7 @@ fn host_of(lanes: &[usize], size: egui::Vec2, drawn: bool) -> H {
         cursors: Cursors::default(),
         lanes: lanes.to_vec(),
         wheel: Wheel::Zooms,
+        quiet: None,
         shown: None,
         menu: None,
         changes: 0,
@@ -65,13 +68,17 @@ fn host_of(lanes: &[usize], size: egui::Vec2, drawn: bool) -> H {
         |ui, v: &mut Host| {
             let Some(viewer) = &v.viewer else { return };
             let palette = palette();
+            let overview = Overview {
+                quiet: v.quiet,
+                ..Overview::default()
+            };
             let room = v.shelf.room(ui.available_rect_before_wrap());
             let graph = Graph::lanes_only(viewer, &mut v.state, &palette)
                 .lanes(&v.lanes)
                 .names_column(true)
                 .wheel(v.wheel)
                 .motion(false)
-                .overview(Overview::default())
+                .overview(overview)
                 .cursors(&mut v.cursors)
                 .height(room.above.height())
                 .lays(&mut v.lays);
@@ -243,6 +250,51 @@ fn a_view_of_a_recording_being_written_grows_with_it() {
     }
     let now = folded(&h).unwrap();
     assert_eq!((now.window, now.id), (f.window, f.id));
+}
+
+/// Over a view too, the strip's end says how long nothing has come, with a line under it for the host,
+/// and a press there leaves the view's window as it was. There is nothing to follow.
+#[test]
+fn a_view_of_one_being_written_says_that_nothing_comes() {
+    let mut cap = Capture::new(1000, 10_000, |i| if i / 5 % 2 == 1 { 2_000_000 } else { 0 });
+    cap.dio = true;
+    let mut live = Live::new(cap);
+    let snapshot = live.write(4000);
+    let mut h = host(&[DIO3]);
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    h.run_steps(3);
+    let follow = |h: &H| h.query_by_label("Follow").is_some();
+    assert!(follow(&h));
+    let at = Anchor::Edge {
+        channel: "DIO3".into(),
+        edge: Edge::Rise,
+    };
+    h.state_mut().lays.lay(&at, None);
+    until(&mut h, "folded", |h| folded(h).is_some_and(|f| f.complete));
+    let dots = |h: &H, ring: bool| {
+        let strip = strip(h);
+        let shapes = flat(&h.output().shapes);
+        let circles = shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Circle(c) if strip.contains(c.center) => Some(c),
+            _ => None,
+        });
+        circles.filter(|c| (c.stroke.width > 0.0) == ring).count()
+    };
+    assert_eq!((dots(&h, false), dots(&h, true)), (1, 0));
+    assert!(!follow(&h));
+    h.state_mut().quiet = Some(Duration::from_secs(15));
+    h.run_steps(3);
+    assert_eq!((dots(&h, false), dots(&h, true)), (0, 1));
+    let said = h.get_by_label("Nothing more is being written").rect();
+    let corner = h.state().shown.as_ref().unwrap().corner.unwrap();
+    assert!(said.contains_rect(corner.quiet.expect("a line for the host")));
+    drag(&mut h, 0.002, 0.3);
+    let window = span(&h);
+    assert!(window.is_some());
+    button(&mut h, said.center(), true);
+    button(&mut h, said.center(), false);
+    h.run_steps(3);
+    assert_eq!(span(&h), window);
 }
 
 /// A finished capture of a supply and a load that switches, whose DIO3 is high while it draws.

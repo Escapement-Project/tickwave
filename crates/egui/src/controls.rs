@@ -1,10 +1,14 @@
 //! Controls a view and its host make alike: buttons joined at their edges, a menu's items, signs that
 //! draw whatever the host's font holds, and a region that is one Tab stop.
 
-use egui::{Button, CornerRadius, FontFamily, Response, RichText, Ui, Widget, WidgetText};
+use egui::{CornerRadius, Ui, Widget};
 #[cfg(feature = "decode")]
-use egui::{EventFilter, Role, Sense, TextStyle, TextWrapMode, UiBuilder, WidgetInfo};
+use egui::{
+    EventFilter, FontFamily, RichText, Role, Sense, TextStyle, TextWrapMode, UiBuilder, WidgetInfo,
+    WidgetText,
+};
 
+#[cfg(feature = "decode")]
 use crate::modal::words_font;
 
 /// Whether the item `item` of the menu `ui` is in was chosen this frame, which closes the menu:
@@ -39,6 +43,7 @@ pub fn end(ui: &Ui, first: bool) -> CornerRadius {
 
 /// `words` with one of the signs ⋯, ◂, ▸ and ▾, which not every host's own font has: in monospace
 /// where it lacks one, so that no box is drawn.
+#[cfg(feature = "decode")]
 pub(crate) fn signed(ui: &Ui, words: impl Into<String>) -> WidgetText {
     let words = words.into();
     let mut font = words_font(ui);
@@ -58,15 +63,6 @@ pub(crate) fn signed_width(ui: &Ui, words: &str) -> f32 {
     let wrap = Some(TextWrapMode::Extend);
     let galley = words.into_galley(ui, wrap, f32::INFINITY, TextStyle::Button);
     galley.size().x.ceil() + 2.0 * ui.spacing().button_padding.x
-}
-
-/// The button that goes back to what a part has the place of: `to`, "list".
-pub fn back_to(ui: &mut Ui, to: &str) -> Response {
-    ui.add(Button::new(signed(ui, back_words(to))))
-}
-
-pub(crate) fn back_words(to: &str) -> String {
-    format!("◂ Back to the {to}")
 }
 
 /// A region that scrolls, `role` named `name`: one Tab stop, which keeps the arrow keys while it has

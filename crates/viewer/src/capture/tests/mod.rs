@@ -23,6 +23,7 @@ mod persistence;
 mod picture;
 mod right_click;
 mod rising;
+mod sharing;
 mod shelved;
 mod showing;
 mod viewing;

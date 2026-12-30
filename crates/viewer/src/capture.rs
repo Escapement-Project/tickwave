@@ -15,12 +15,14 @@ mod measures;
 mod navigating;
 mod noted;
 mod off;
+mod over_foot;
 mod readout;
 mod reworked;
 pub mod right_click;
 mod rows;
 mod saving;
 pub mod sending;
+mod sharing;
 mod shelved;
 mod showing;
 mod stage;
@@ -56,7 +58,6 @@ use self::beside::Beside;
 use self::channel::AtNames;
 use self::decoding::Decoding;
 use self::folding::Folding;
-pub use self::followed::QUIET;
 use self::left::Stored;
 use self::made::Again;
 use self::navigating::Navigating;
@@ -65,7 +66,7 @@ pub use self::off::{
     BY_ADDRESS, CAPTURE_SIDECAR, MERGE_UNEDITED, SAVING, UNFINISHED, UNFINISHED_SIDECAR, UNSAVED,
 };
 pub use self::off::{NO_SETUP, OPENING, Offer, Saves, UNREAD};
-pub use self::reworked::{Rework, Reworking};
+pub use self::reworked::{Refused, Rework, Reworking};
 use self::right_click::RightClick;
 use self::rows::Rows;
 use self::saving::Saving;
@@ -674,6 +675,14 @@ impl Capture {
         self.annotating.editing.take(ctx, change);
     }
 
+    fn editing_mode(&self) -> annotation_edit::Mode {
+        annotation_edit::Mode {
+            placed: self.annotating.placed,
+            held: self.stage.shaping().is_some(),
+            makes: self.stage.reworked().map(|r| r.makes().clone()),
+        }
+    }
+
     /// Reads the sidecar into the document on a worker, where it isn't read or being read.
     fn open_document(&mut self, ctx: &egui::Context) {
         if matches!(self.annotating.editing, Editing::Idle | Editing::Failed(_)) {
@@ -683,11 +692,7 @@ impl Capture {
                     source,
                     viewer,
                     self.annotating.sidecar.clone(),
-                    annotation_edit::Mode {
-                        placed: self.annotating.placed,
-                        held: self.stage.shaping().is_some(),
-                        makes: self.stage.reworked().map(|r| r.makes().clone()),
-                    },
+                    self.editing_mode(),
                 ),
                 Err(why) => Editing::Failed(why),
             };
@@ -695,8 +700,8 @@ impl Capture {
     }
 
     /// What another in its place, or the window's close, would lose of the annotations: all of
-    /// `editing_changed`, or the notes' changes alone where the decoders and the persistence views are
-    /// `kept` for the recording to open with again.
+    /// `editing_changed`, or the notes' changes alone where the decoders, the rows that channels share
+    /// and the persistence views are `kept` for the recording to open with again.
     pub fn editing_lost(&self, kept: bool) -> bool {
         match kept {
             true => (self.annotating.editing.document()).is_some_and(Document::notes_changed),
@@ -913,7 +918,7 @@ impl Capture {
 
     /// What there is to say of it at input time `now`, what comes first of it first: what went
     /// wrong, what is under way, where a copy of the notes went, why the decoders' change didn't go
-    /// into the sidecar, that nothing more is written of a recording, and what a conversion found.
+    /// into the sidecar, and what a conversion found.
     pub fn says(&self, now: f64) -> Vec<Said> {
         let notes = self.annotating.editing.document();
         let under_way = [
@@ -924,12 +929,10 @@ impl Capture {
         ];
         let copied = notes.and_then(Document::notice).map(str::to_owned);
         let unwritten = notes.and_then(Document::unwritten).map(str::to_owned);
-        let quiet = self.following_says().filter(|&says| says == QUIET);
         (self.failure().map(Said::Problem).into_iter())
             .chain(under_way.into_iter().flatten().map(Said::UnderWay))
             .chain(copied.map(Said::Notice))
             .chain(unwritten.map(Said::Problem))
-            .chain(quiet.map(|says| Said::Notice(says.into())))
             .chain(self.found().map(Said::Notice))
             .collect()
     }
@@ -1452,8 +1455,9 @@ impl Capture {
     fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, covered: f32, idle: bool) -> Drawn {
         self.watch_busy(ui.ctx());
         self.shaping_sheets(ui.ctx(), palette, idle);
-        self.worked_out_sheet(ui.ctx(), palette, idle);
-        self.decoders_sheet(ui.ctx(), palette, idle);
+        self.works_while(idle);
+        self.worked_out_sheet(ui.ctx(), palette);
+        self.decoders_sheet(ui.ctx(), palette);
         self.channel_sheet(ui.ctx(), palette);
         if let Some(shaping) = self.stage.shaping() {
             self.decoding
@@ -1548,7 +1552,7 @@ impl Capture {
         let wider = (self.stage.shaping()).map_or(0.0, |shaping| shaping.wider(ui, palette));
         let mut overview = Overview::default();
         overview.leads = self.trail.leads();
-        overview.says = self.end_says();
+        overview.quiet = self.quiet();
         overview.listed = self.shelf.marks();
         overview.keeps = self.lane_taken;
         let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
@@ -1557,6 +1561,7 @@ impl Capture {
         let written = self.annotating.writing.as_ref().map(Writing::plotted);
         let (tools, cuts) = (self.tools(), std::mem::take(&mut self.right_click.cuts));
         let (order, kept) = self.rows.drawn();
+        let shares = self.shares_rows();
         let mut graph = Graph::traces(
             &self.viewer,
             &mut self.state,
@@ -1589,7 +1594,7 @@ impl Capture {
             }
             graph = graph.shaping(&mut shaping.shape).names(&names);
         } else {
-            graph = graph.name_buttons(self.at_names.sheet.channel());
+            graph = (graph.name_buttons(self.at_names.sheet.channel())).shares(shares);
         }
         graph = graph.lanes_fill(height).reaches(height);
         if has_trace {
@@ -1653,7 +1658,10 @@ impl Capture {
             self.at_names.sheet.toggle(channel, by);
         }
         if let Some(moved) = &shown.rows_moved {
-            self.rows.move_to(&moved.channels, moved.before);
+            self.move_rows(moved);
+        }
+        if let Some(share) = shown.share {
+            self.share(ctx, share);
         }
         if let Some(note) = &shown.clicked_note {
             match self.editing() {

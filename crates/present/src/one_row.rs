@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 /// The dashes of a fifth trace and those after it, in line widths: each unlike the others, and unlike
 /// those that a view gives the second to the fourth.
-const FURTHER: [&[f64]; 6] = [
+pub(crate) const FURTHER: [&[f64]; 6] = [
     &[1.0, 3.0],
     &[6.0, 3.0],
     &[8.0, 2.0, 1.0, 2.0],
@@ -84,6 +84,29 @@ impl Rows<'_> {
             },
             _ => self.changed(Some(there), others),
         })
+    }
+
+    /// The tables `to` in place of those there are: one that is in both stays as it is.
+    pub fn replaced(&self, to: &[Overlay]) -> Vec<Edit> {
+        let gone = self.overlays.iter().filter(|o| !to.contains(o));
+        let new = to.iter().filter(|o| !self.overlays.contains(o));
+        let taken_out = gone.map(|o| Edit {
+            of: Some(channels(o)),
+            fields: Map::from_iter([("traces".into(), json!([]))]),
+        });
+        let put_in = new.map(|o| {
+            let traces: Vec<_> = o.traces.iter().map(written).collect();
+            let fields = [
+                ("label".into(), json!(o.label)),
+                ("scale".into(), json!(o.scale)),
+                ("traces".into(), json!(traces)),
+            ];
+            Edit {
+                of: None,
+                fields: Map::from_iter(fields),
+            }
+        });
+        taken_out.chain(put_in).collect()
     }
 
     /// The table `was`, or a new one, with `traces`. One unit is on one scale, and several have one each,
@@ -191,5 +214,26 @@ mod tests {
                 .map(|e| json!({"of": e.of, "fields": e.fields}));
             assert_eq!(said.collect::<Value>(), case["expect"], "{}", case["name"]);
         }
+    }
+
+    /// A table that both have stays as it is, the others go, and one that is new has all it says.
+    #[test]
+    fn tables_give_way_to_others_but_for_those_in_both() {
+        let of = |table: Value| -> Overlay { serde_json::from_value(table).unwrap() };
+        let [gone, both] = [["A", "B"], ["C", "D"]].map(|[a, b]| {
+            let traces = json!([{"channel": a}, {"channel": b}]);
+            of(json!({"label": null, "scale": "shared", "traces": traces}))
+        });
+        let traces =
+            json!([{"channel": "B", "series": "verge"}, {"channel": "A", "dash": [2, 1.5]}]);
+        let new = json!({"label": "Load", "scale": "own", "traces": traces});
+        let rows = Rows {
+            overlays: &[gone, both.clone()],
+            unit: &|_| None,
+        };
+        let edits = rows.replaced(&[both, of(new.clone())]);
+        let said = edits.iter().map(|e| json!([e.of, e.fields]));
+        let expect = json!([[["A", "B"], {"traces": []}], [null, new]]);
+        assert_eq!(said.collect::<Value>(), expect);
     }
 }

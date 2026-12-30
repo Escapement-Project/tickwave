@@ -95,7 +95,8 @@ pub struct Unsaved {
 }
 
 impl Unsaved {
-    /// Where the decoders and the persistence views are `kept`, they aren't lost.
+    /// Where the decoders, the persistence views and the rows that channels share are `kept`, they
+    /// aren't lost.
     pub fn of(shown: Option<&Capture>, kept: bool) -> Self {
         shown.map_or_else(Self::default, |c| {
             let annotations = c.editing_lost(kept);

@@ -478,7 +478,7 @@ fn a_flick_from_a_handle_moves_its_edge() {
 /// A height for a channel the graph draws no row for changes nothing; one past a row's limits
 /// draws at the limit; and without handles the rows have none.
 #[test]
-fn a_height_for_a_channel_not_drawn_is_passed_over_and_handles_can_be_off() {
+fn a_height_for_a_channel_not_drawn_is_passed_over() {
     let (mut h, _gate) = lanes_alone();
     let before = drawn(&h).layout;
     h.state_mut().state.heights.insert(UNDER, 300.0);
@@ -489,10 +489,6 @@ fn a_height_for_a_channel_not_drawn_is_passed_over_and_handles_can_be_off() {
     h.state_mut().state.heights.insert(DIO[3], 900.0);
     h.run_steps(2);
     assert!((drawn(&h).layout.lanes[3].height() - 400.0).abs() < 0.01);
-    assert!(h.query_by_label("Height of DIO0").is_some());
-    h.state_mut().handles = false;
-    h.run_steps(2);
-    assert!(h.query_by_label_contains("Height of").is_none());
 }
 
 /// Three traces the graph has scaled from the heights set to fill it: a drag on a handle still
@@ -616,21 +612,6 @@ fn the_least_height_holds_the_rows_and_the_axis() {
         h.state().least
     );
     assert!((drawn(&h).layout.rect.height() - least).abs() < 0.01);
-}
-
-/// What a graph draws besides its rows: the cursors' strip, the lane of notes and the axis.
-#[test]
-fn a_host_is_told_what_isnt_the_rows() {
-    let (mut h, _gate) = drawing();
-    assert!((h.state().round - 24.0).abs() < 0.01, "the axis alone");
-    h.state_mut().cursors = Some(Default::default());
-    h.state_mut().notes = Some(crate::Notes::Always);
-    h.state_mut().height = Some(400.0);
-    h.run_steps(2);
-    let layout = drawn(&h).layout;
-    let rows: f32 = rows(&h).iter().map(|r| r.height()).sum();
-    assert!(layout.strip.is_some() && layout.notes.is_some());
-    assert!((h.state().round + rows - layout.rect.height()).abs() < 0.01);
 }
 
 fn unavailable() -> PathBuf {

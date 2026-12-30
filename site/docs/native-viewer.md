@@ -95,9 +95,10 @@ different:
 
 - **What you opened last** is listed in an empty tab, which Ctrl+T gives you. It has the last ten. An
   address with a `?` in it isn't kept, because that part can hold a password.
-- **A recording you've had open before opens as you left it:** the stretch, the channels you hid or
-  moved, the cursors, and your decoders and persistence views. Reset the view to how it was saved, under
-  the recording's name, undoes all that, and the same entry then brings it back.
+- **A recording you've had open before opens as you left it:** the stretch, the channels you hid, moved or
+  put in one row, the cursors, and your decoders and persistence views. Reset the view to how it was saved,
+  under the recording's name, undoes all that but for the channels in one row, and the same entry then
+  brings it back.
 - **Notes beside a recording open with it.** You only choose `capture.tickwave`, and the app finds
   `capture.annotations.toml` next to it. That's its sidecar, a text file of notes and decoders. Open
   annotations from a file…, under the recording's name, takes another one.
@@ -136,10 +137,10 @@ gets a tab of its own if the file or its notes have changed on your disk since y
 ### A recording that's still being written
 
 Open a `.tickwave` file while a program is still recording into it. You see what there is so far, and the
-end moves along as more comes. The right end of the strip at the top says "Following".
+end moves along as more comes. A dot at the end of the strip over the plot breathes for as long as it does.
 
-- **Move or zoom, and the view stays where you put it.** Press End, or Live beside the time axis, to
-  follow the end again.
+- **Move or zoom, and the view stays where you put it.** Press End, or Follow at the right end of the
+  strip, to go along with the end again. Press Follow once more to stay where you are.
 - **You can write notes and add decoders,** and save them once the recording is finished. What the
   recording program noted can be edited then too.
 - **Decoded rows lag behind,** and more so the longer the recording gets, because the decoders read it
@@ -147,9 +148,9 @@ end moves along as more comes. The right end of the strip at the top says "Follo
 - **When it's finished, you have the finished recording.** It opens in place of the one you were
   following, on the same stretch, with your cursors, notes and decoders.
 
-If nothing comes for ten seconds, a box beside the recording's name says so. Whatever was writing it may
-have crashed. Press Repair a copy… in the box, and you get a finished recording of what there is, such as
-`capture-repaired.tickwave`. Yours stays as it is.
+If nothing comes for ten seconds, the end of the strip counts how long it's been. Whatever was writing it
+may have crashed. Press Repair a copy under the count, and you get a finished recording of what there is,
+such as `capture-repaired.tickwave`. Yours stays as it is.
 
 The app only follows a file on your disk, not one at an address or in a zip.
 
@@ -161,8 +162,8 @@ tickwave-viewer https://example.org/capture.tickwave
 tickwave-viewer --at first-read capture.tickwave
 ```
 
-It takes a capture, a folder, a zip, a recording or a recording's address. With a recording, you can
-also say what to open on:
+It takes a capture, a folder, a zip, a recording or a recording's address. You can also say what to open
+on:
 
 | Option | What it does |
 |---|---|
@@ -170,7 +171,7 @@ also say what to open on:
 | `--window '377.09 ms..377.25 ms'` | opens on that stretch |
 | `--cursor 377.2ms` | puts a cursor there. Give it twice for A and B |
 | `--persistence rises` | opens on that [persistence view](viewer.md#persistence-views) |
-| `--sidecar notes.toml` | takes that sidecar, a file or an address, and not the one beside the recording |
+| `--sidecar notes.toml` | takes that sidecar for a recording, a file or an address, and not the one beside it |
 | `--new-window` | opens a new window, not a tab |
 
 If you have the `tickwave` command too, `tickwave open` starts the app and takes the same options. The
@@ -203,6 +204,12 @@ Hide it, in the same places, takes a channel or a decoder out of the way until y
 A decoder goes on decoding while it's hidden, so you still have its list, its errors and your notes on what
 it found.
 
+To see several analog channels against each other, [put them in one row](viewer.md#channels-in-one-row):
+take a row by its grip and let it go over the middle of another, which has a dashed line round it while
+you're there. Each has its name on a line of its own, with a × after it that gives the channel its row back.
+A channel's name and its menu have both as well. If it wasn't what you wanted, press Undo over the foot in
+the next few seconds. In a merge, or a capture you haven't saved yet, save it first.
+
 The decoders and your notes are at the foot, under the plot. Press one for its list. What you click there,
 or on the plot, shows on a card beside the list. If the window is too narrow for both, the card takes the
 list's place, and the arrow at its top brings the list back. Drag the bar over them to give them more room.
@@ -228,7 +235,7 @@ F1, and the app lists every key it has.
 | something decoded, on its row or in its list | Copy its value, Copy its citation, Note this…, Copy for a page, Lay every … over the others |
 | a note, over the plot or in the list of notes | Edit…, Copy its id, Move up in the file, Move down in the file, Copy for a page, Lay every … over the others |
 | what's from A to B | Zoom to it, Note this…, Save A to B as a recording…, Copy for a page, Open in the browser |
-| a channel, on its row or its name | Move up, Move down, Keep it at the top and Hide it, for an analog one Fit its values to the window, and for a digital one A row of how long each pulse lasts and Lay every … over the others. That's what its name opens too. A capture you haven't saved yet has more, such as Rename… |
+| a channel, on its row or its name | Move up, Move down, Keep it at the top and Hide it, for an analog one Fit its values to the window, Put it in one row with the one over or under it and Give … a row of its own, and for a digital one A row of how long each pulse lasts and Lay every … over the others. One that was worked out from others has Take it out. Its name opens the same entries. A capture you haven't saved yet has more, such as Rename… |
 | a decoder, on its name or on its row where nothing is decoded | Settings…, Show its wires and rows, List what it found, Move up, Move down, Keep it at the top, Hide it and Take it off, which takes off every decoder that reads it too |
 
 In the lists and at a decoder's name, the Menu key and Shift+F10 open it too.
@@ -267,7 +274,7 @@ the plot, so you can try one. Press Ctrl+, again to close them.
 | Memory for decoded items | how much of a long list stays decoded |
 | Day and night | it follows your desktop until you choose one |
 | Size of text and controls | from 85 % to 150 %. Ctrl++ and Ctrl+− change it too, and Ctrl+0 puts it back |
-| Open a recording where I left it | turn it off, and a recording opens as it was saved. The decoders and persistence views you've added and not saved are there all the same |
+| Open a recording where I left it | turn it off, and a recording opens as it was saved. The decoders and persistence views you've added and not saved, and the channels you've put in one row, are there all the same |
 
 A list with more in it than the memory holds keeps what's around the part on the screen. If you go far
 from there, you wait a moment while the rest is decoded. The drawing under the slider shows which part of
@@ -329,14 +336,15 @@ writing a note, by Ctrl+S or Save how it opens, under the recording's name. The 
 when you close it.
 
 If you close a tab or the window before you've saved, the app asks. To go back to the last save, press the
-arrow on Save and choose Discard the changes. That puts back the decoders and the persistence views too.
+arrow on Save and choose Discard the changes. That puts back the decoders, the persistence views and which
+channels share a row too.
 
 The list goes by time, and the file keeps an order of its own. To move a note in the file, click it and
 press Alt+↑ or Alt+↓.
 
-A decoder you add or change is saved with the notes, and so is which errors you expect. The app doesn't
-ask about those, because the recording opens with them next time, on this computer. Anybody you send the
-file to only has them if you save.
+A decoder you add or change is saved with the notes, and so is which errors you expect and which channels
+share a row. The app doesn't ask about those, because the recording opens with them next time, on this
+computer. Anybody you send the file to only has them if you save.
 
 If another program changed the notes on your disk in the meantime, Save says they "changed on disk",
 and doesn't write over them. Save yours as a copy, as below, and open the file again.
@@ -386,6 +394,10 @@ new channel until you press Save, which asks for a name and leaves the recording
 notes and decoders are in the new file as well, and Save writes that one from then on. To go back instead,
 press the arrow on Save and choose Discard the changes. A recording at an address has to be on your disk
 first.
+
+To get rid of one, press its name and choose Take it out. The channels it came from stay. This also makes a
+recording that Save asks a name for, and Discard the changes brings the channel back. A channel that one of
+your notes is on can't go, so change the note first.
 
 A right-click on a row has Rename…, which takes you to its name. On a voltage it also has Work out a
 current from it…, for a sensor's output.

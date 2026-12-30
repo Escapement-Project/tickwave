@@ -34,8 +34,9 @@ pub(super) use pair::PairOn;
 
 use super::act::Act;
 use super::icons::{self, Mark};
-use super::rows::{Key as RowKey, Told};
+use super::rows::Key as RowKey;
 use super::{Did, EDGE, Scene, Writes, within};
+use crate::decode::Told;
 use crate::decode::{Expected, Fault, KeptItem};
 use crate::graph::Shown;
 use sheet::{APART, BEAM, Inks, LEFT, Parts, Sheet, link, underlined};

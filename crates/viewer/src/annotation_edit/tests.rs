@@ -925,7 +925,7 @@ fn change(document: &mut Document, id: &str, change: impl FnOnce(&mut Written)) 
     let mut now = was.clone();
     change(&mut now);
     let note = document.filed(&now, id.to_owned(), Some((&was, &fields)));
-    document.put(&egui::Context::default(), Some(&fields), note);
+    document.put(&egui::Context::default(), Some(&fields), note, None);
     finish(document);
     assert_eq!(document.take_wrote(), Some(Ok(())));
     document.hand.clone()
@@ -1084,14 +1084,14 @@ fn a_note_put_changes_only_what_the_reader_did() {
         ..Written::default()
     };
     let note = document.filed(&new, "two".into(), None);
-    document.put(&ctx, None, note.clone());
+    document.put(&ctx, None, note.clone(), None);
     finish(&mut document);
     assert_eq!(document.take_wrote(), Some(Ok(())));
     let added = "\n[[annotation]]\nid = \"two\"\nstart = \"7.000 µs\"\nlabel = \"Another\"\n";
     assert_eq!(document.hand, longer.clone() + added);
 
     // The id is taken: the file refuses it, and stays.
-    document.put(&ctx, None, note.clone());
+    document.put(&ctx, None, note.clone(), None);
     finish(&mut document);
     let refused = document.take_wrote();
     assert!(
@@ -1105,10 +1105,59 @@ fn a_note_put_changes_only_what_the_reader_did() {
     finish(&mut document);
     assert_eq!(document.take_wrote(), Some(Ok(())));
     assert_eq!(document.hand, longer);
-    document.put(&ctx, Some(&note), note.clone());
+    document.put(&ctx, Some(&note), note.clone(), None);
     assert_eq!(document.take_wrote(), Some(Err(GONE.into())));
     document.remove(&ctx, "two");
     assert_eq!(document.take_wrote(), Some(Err(GONE.into())));
+}
+
+/// The role that comes with a note is declared as the note goes in, and isn't where the note can't.
+#[test]
+fn a_role_goes_into_the_file_with_the_note_that_brings_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let capture = dir.path().join("capture.tickwave");
+    let bytes = include_bytes!("../../../../web/fixtures/identify-swd.tickwave");
+    fs::write(&capture, bytes).unwrap();
+    let ctx = egui::Context::default();
+    let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+    let id = viewer.recording(|r| r.content_id()).unwrap();
+    let hand = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n\
+         [[annotation]]\nid = \"one\"\nstart = 2000\nend = 3000\n"
+    );
+    let sidecar = Arc::new(Sidecar {
+        path: sidecar::beside(&capture),
+        hand: hand.clone(),
+        files: Vec::new(),
+    });
+    let mut document = Document::open(capture, viewer, Some(sidecar), placed(true)).unwrap();
+    let new = Written {
+        start: 7000,
+        end: Some(8000),
+        paint: Some("loader".into()),
+        values: [("asked".into(), "50 MHz".into())].into(),
+        ..Written::default()
+    };
+    let role = Role {
+        name: "loader".into(),
+        label: "The loader".into(),
+        colour: None,
+        weight: 0.0,
+        dash: Some(vec![6.0, 3.0]),
+    };
+    let put = |document: &mut Document, id: &str| {
+        let note = document.filed(&new, id.into(), None);
+        document.put(&ctx, None, note, Some(&role));
+        finish(document);
+        document.take_wrote()
+    };
+    assert!(matches!(put(&mut document, "one"), Some(Err(why)) if why.contains("one")));
+    assert_eq!(document.hand, hand);
+    assert_eq!(put(&mut document, "two"), Some(Ok(())));
+    let text = &document.hand;
+    let declared = "[[role]]\nname = \"loader\"\nlabel = \"The loader\"\ndash = [6, 3]\n";
+    let painted = "paint = \"loader\"\nvalues = { asked = \"50 MHz\" }\n";
+    assert!(text.contains(declared) && text.contains(painted), "{text}");
 }
 
 fn settle(document: &mut Document) -> Option<Landed> {

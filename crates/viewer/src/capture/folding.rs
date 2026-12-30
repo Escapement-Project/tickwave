@@ -1,23 +1,16 @@
-//! The persistence views over a capture: those its sidecar declares and those the reader sets up, the
-//! one shown in the graph's place, and what is said of the one taken away last.
+//! The persistence views over a capture: those its sidecar declares and those the reader sets up, and
+//! the one shown in the graph's place.
 
 use std::sync::Arc;
 
-use eframe::egui::{self, Align2, Button, Id, Margin, Rect, vec2};
 use escapement_tickwave_egui::view::format::annotations::{self, Persistence};
-use escapement_tickwave_egui::{Folded, LaySaid, Lays, Palette};
+use escapement_tickwave_egui::{Folded, Lays};
 
+use super::over_foot::OverFoot;
 use super::{Capture, bundled};
 use crate::annotation_bundle;
 use crate::left::Changed;
 use crate::navigation::Navigation;
-
-/// Seconds that what is said stays: longer where it can be undone.
-const UNDONE: f64 = 8.0;
-const SAID: f64 = 5.0;
-/// How far over the foot it stands.
-const OVER_FOOT: f32 = 14.0;
-const FULL: &str = "A recording holds no more persistence views: take one away first";
 
 #[derive(Default)]
 pub(super) struct Folding {
@@ -29,14 +22,8 @@ pub(super) struct Folding {
     pub(super) folded: Option<Folded>,
     /// The notes `lays` was given, by their generation.
     noted: u64,
-    said: Option<Said>,
-}
-
-/// Words over the foot, until input time `until`, where that is set.
-struct Said {
-    words: String,
-    undoes: bool,
-    until: Option<f64>,
+    /// What is said over the foot of the last press.
+    pub(super) said: Option<OverFoot>,
 }
 
 impl Folding {
@@ -93,72 +80,6 @@ impl Folding {
             self.lays.noted(navigation.kinds());
         }
     }
-
-    /// Says what the reader's last press did to the views, over the foot, whose top is at `foot`'s;
-    /// one taken away comes back by Undo there.
-    pub(super) fn say(&mut self, ctx: &egui::Context, palette: &Palette, foot: Rect) {
-        let new = self.lays.take_said().map(|said| match said {
-            LaySaid::TakenAway(name) => (format!("{name}: taken away"), true),
-            _ => (FULL.to_owned(), false),
-        });
-        if let Some((words, undoes)) = new {
-            let until = None;
-            self.said = Some(Said {
-                words,
-                undoes,
-                until,
-            });
-        }
-        // Another view in its place: there is no going back to before.
-        if (self.said.as_ref()).is_some_and(|s| s.undoes && self.shown().is_some()) {
-            self.said = None;
-        }
-        let Some(said) = &mut self.said else {
-            return;
-        };
-        let now = ctx.input(|i| i.time);
-        let stays = if said.undoes { UNDONE } else { SAID };
-        let until = *said.until.get_or_insert(now + stays);
-        if now >= until {
-            self.said = None;
-            return;
-        }
-        ctx.request_repaint_after_secs((until - now) as f32);
-        if over_foot(ctx, palette, foot, (&said.words, said.undoes)) {
-            self.said = None;
-            self.lays.undo();
-            ctx.request_repaint();
-        }
-    }
-}
-
-/// Draws `words` in the middle over `foot`, with Undo where that is to be had. Whether it was
-/// pressed.
-fn over_foot(
-    ctx: &egui::Context,
-    palette: &Palette,
-    foot: Rect,
-    (words, undoes): (&str, bool),
-) -> bool {
-    let up = ctx.content_rect().bottom() - foot.top() + OVER_FOOT;
-    let area = egui::Area::new(Id::unique("said of a persistence view"))
-        .order(egui::Order::Foreground)
-        .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -up));
-    let frame = egui::Frame::new()
-        .fill(palette.ink)
-        .corner_radius(7)
-        .inner_margin(Margin::symmetric(14, 9));
-    let shown = area.show(ctx, |ui| {
-        let (page, ink) = (ui.visuals().panel_fill, palette.ink);
-        let inside = |ui: &mut egui::Ui| {
-            ui.colored_label(page, words);
-            let undo = Button::new(egui::RichText::new("Undo").color(page));
-            let undo = undo.fill(ink).stroke(egui::Stroke::new(1.0, page));
-            undoes && ui.add(undo).clicked()
-        };
-        frame.show(ui, |ui| ui.horizontal(inside).inner).inner
-    });
-    shown.inner
 }
 
 impl Capture {

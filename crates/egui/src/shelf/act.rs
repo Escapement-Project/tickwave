@@ -7,9 +7,10 @@ use escapement_tickwave_decode::Id as ItemId;
 use escapement_tickwave_present::decoding::{Common, Running, bring};
 
 use super::pairs::Does;
-use super::rows::{Key as RowKey, Told};
+use super::rows::Key as RowKey;
 use super::whole::Whole;
 use super::{Asks, Cited, Did, Export, FormAsk, List, Narrow, Over, Pinned, Shelf, Stands, Writes};
+use crate::decode::Told;
 use crate::state::Step;
 
 pub(super) enum Act {

@@ -17,8 +17,11 @@ use crate::keys::{self, KEYS, Press};
 use crate::modal;
 use crate::pick::{self, Choice, Pick};
 use crate::shelf::icons::{self, Mark};
-use crate::shelf::writing::{FormAsk, NoteForm, Writing};
+use crate::shelf::writing::{FormAsk, NoteForm, Spot, Writing};
 use crate::shelf::{Did, Scene, takes_focus};
+
+mod figures;
+mod role;
 
 /// The most its fields are wide, the most what is behind More is, and how much of a card's width
 /// that has at least beside them, the gap included.
@@ -97,6 +100,8 @@ struct Chip<'c> {
     /// What follows its words in figures.
     figure: &'c str,
     pen: Option<Pen>,
+    /// Before its words, in place of a pen.
+    mark: Option<Mark>,
     on: bool,
     can: bool,
     /// It is one of several that can all be on.
@@ -109,6 +114,7 @@ impl<'c> Chip<'c> {
             says,
             figure: "",
             pen: None,
+            mark: None,
             on,
             can: true,
             ticks: false,
@@ -267,7 +273,11 @@ impl One<'_, '_> {
         );
         if self.form.focus && takes_focus(ui) {
             self.form.focus = false;
-            let to = self.form.field.unwrap_or(ids[0]);
+            let to = match self.form.spot.take() {
+                Some(Spot::Figure(at)) => figures::field(at, self.id),
+                Some(Spot::Role) => role::field(self.id),
+                None => self.form.field.unwrap_or(ids[0]),
+            };
             ui.memory_mut(|m| m.request_focus(to));
         }
         let (label, text) = (self.sized(16.0), self.sized(14.0));
@@ -455,15 +465,27 @@ impl One<'_, '_> {
             }
             ui.add_space(APART);
         }
-        self.drives(ui);
+        self.drives(ui, did);
         if self.form.measured() {
             says(ui, "a figure it measures");
             self.measures(ui);
+            ui.add_space(APART);
         }
+        says(ui, "figures of its own");
+        self.stated(ui, did);
+    }
+
+    /// `why` the field of this id isn't as it can be, under it.
+    fn says_wrong(&self, ui: &mut Ui, why: &str, of: Id) {
+        let p = self.sheet.inks.p;
+        // Clear of the ring round the field.
+        ui.add_space(5.0);
+        let said = ui.add(Label::new(self.sheet.text(why, &p.labels, p.fault_ink)).wrap());
+        (ui.ctx()).accesskit_node_builder(of, |n| n.push_described_by(said.id.accesskit_id()));
     }
 
     /// Who drives its wires, of the roles the recording has.
-    fn drives(&mut self, ui: &mut Ui) {
+    fn drives(&mut self, ui: &mut Ui, did: &mut Did) {
         let (scene, inks) = (self.sheet.scene, &self.sheet.inks);
         let mut roles: Vec<(&str, &str)> = (scene.facts.roles.iter())
             .map(|r| {
@@ -484,7 +506,7 @@ impl One<'_, '_> {
         {
             roles.push((own, own));
         }
-        if roles.is_empty() {
+        if roles.is_empty() && self.form.adding.is_none() {
             return;
         }
         let on = (0..scene.facts.channels.len()).filter(|&c| self.form.is_on(c));
@@ -506,7 +528,9 @@ impl One<'_, '_> {
                     self.form.press_paint(role);
                 }
             }
+            self.adds_role(ui);
         });
+        self.added(ui, did);
         ui.add_space(APART);
     }
 
@@ -571,7 +595,11 @@ impl One<'_, '_> {
         let ink = fade(if chip.on { ground } else { p.ink });
         let lay = |t: &str, font: &FontId| ui.painter().layout_no_wrap(t.into(), font.clone(), ink);
         let (says, figure) = (lay(chip.says, &p.labels), lay(chip.figure, &p.figures));
-        let line = chip.pen.as_ref().map_or(0.0, |_| LINE + 5.0);
+        let line = match (&chip.pen, chip.mark) {
+            (Some(_), _) => LINE + 5.0,
+            (None, Some(_)) => icons::ROOM + 3.0,
+            (None, None) => 0.0,
+        };
         let after = if chip.figure.is_empty() { 0.0 } else { 5.0 };
         let wide = line + says.size().x + after + figure.size().x;
         let size = vec2(wide.min(ui.available_width() - 2.0 * PAD) + 2.0 * PAD, CHIP);
@@ -600,8 +628,11 @@ impl One<'_, '_> {
                 painter.rect_filled(at, 3.0, ground);
             }
             swatch(&painter, pos2(x, rect.center().y), LINE, pen);
-            x += line;
+        } else if let Some(mark) = chip.mark {
+            let at = pos2(x + icons::ROOM / 2.0, rect.center().y);
+            icons::draw(&painter, mark, at, ink);
         }
+        x += line;
         for galley in [says, figure] {
             let at = pos2(x, rect.center().y - galley.size().y / 2.0);
             x += galley.size().x + after;

@@ -45,6 +45,7 @@ mod record;
 mod roles;
 mod rows;
 mod shape;
+mod sharing;
 mod sheet;
 #[cfg(feature = "decode")]
 mod stops;
@@ -651,8 +652,6 @@ pub struct Host {
     pub column: bool,
     /// What the strip over the axis shows, where a test asks for one (`Graph::overview`).
     pub over: Option<Over>,
-    /// Whether the rows have height handles (`Graph::row_handles`).
-    pub handles: bool,
     /// Whether the grips are drawn (`Graph::grips`).
     pub grips: bool,
     /// Whether the value scales take their gestures (`Graph::value_gestures`).
@@ -667,8 +666,6 @@ pub struct Host {
     pub reaches: Option<f32>,
     /// What `Graph::least_height` said in the last frame.
     pub least: f32,
-    /// What `Graph::round_rows` said in it.
-    pub round: f32,
     /// When the graph shows its lane of notes, where the test sets it (`Graph::notes`).
     pub notes: Option<crate::Notes>,
     /// What the lane says where it takes nothing (`Graph::empty_notes`).
@@ -691,6 +688,10 @@ pub struct Host {
     pub frame: Option<std::ops::Range<i64>>,
     /// The shape the rows draw at, where a test shapes them (`Graph::shaping`).
     pub shape: Option<crate::ShapeState>,
+    /// Whether the reader has analog channels share a row (`Graph::shares`).
+    pub shares: bool,
+    /// What each frame said was asked of that, in order.
+    pub shared: Vec<crate::Share>,
     /// The names the rows show channels under (`Graph::names`).
     pub names: Vec<(usize, &'static str)>,
     /// What is taken of a recording that isn't saved, where a test asks for it (`Graph::taking`).
@@ -722,7 +723,7 @@ pub struct Over {
     pub leads: [bool; 2],
     pub errors: Vec<i64>,
     pub searched: Option<i64>,
-    pub says: Option<(&'static str, bool)>,
+    pub quiet: Option<Duration>,
     pub keeps: f32,
 }
 
@@ -795,7 +796,6 @@ pub fn harness_sized(
         rows_moved: Vec::new(),
         column: false,
         over: None,
-        handles: true,
         grips: true,
         value_gestures: true,
         follow_zoomed: true,
@@ -803,7 +803,6 @@ pub fn harness_sized(
         lanes_fill: None,
         reaches: None,
         least: 0.0,
-        round: 0.0,
         notes: None,
         empty_notes: None,
         written: None,
@@ -813,6 +812,8 @@ pub fn harness_sized(
         overlays: None,
         frame: None,
         shape: None,
+        shares: false,
+        shared: Vec::new(),
         names: Vec::new(),
         taking: None,
         shape_changes: Vec::new(),
@@ -871,6 +872,9 @@ pub fn harness_sized(
             if let Some(kept) = host.kept {
                 graph = graph.kept(kept);
             }
+            if host.shares {
+                graph = graph.shares(true);
+            }
             #[cfg(feature = "decode")]
             if let Some(open) = sheeted {
                 graph = graph.name_buttons(open);
@@ -880,7 +884,7 @@ pub fn harness_sized(
                     leads: over.leads,
                     errors: &over.errors,
                     searched: over.searched,
-                    says: over.says,
+                    quiet: over.quiet,
                     listed: &[],
                     keeps: over.keeps,
                 });
@@ -904,9 +908,6 @@ pub fn harness_sized(
             }
             if host.strip {
                 graph = graph.height(ui.available_height() - STRIP - 8.0);
-            }
-            if !host.handles {
-                graph = graph.row_handles(false);
             }
             if !host.grips {
                 graph = graph.grips(false);
@@ -964,7 +965,6 @@ pub fn harness_sized(
                 graph = graph.persistence(Some(table));
             }
             host.least = graph.least_height(ui.ctx());
-            host.round = graph.round_rows(ui.ctx());
             let whole = ui.clip_rect();
             if let Some(seen) = host.seen {
                 ui.set_clip_rect(Rect::from_x_y_ranges(whole.x_range(), seen));
@@ -991,6 +991,8 @@ pub fn harness_sized(
                     .fixed_pos(over.min)
                     .show(ui.ctx(), |ui| ui.allocate_space(over.size()));
             }
+            host.shared
+                .extend(host.shown.as_ref().and_then(|s| s.share));
             host.shape_changes
                 .extend(host.shown.as_ref().and_then(|s| s.shape_change));
             if host.strip {

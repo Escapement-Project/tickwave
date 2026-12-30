@@ -672,17 +672,6 @@ impl Viewer {
         Self::opened(ctx, Box::new(open), options.cache_bytes, sidecar)
     }
 
-    /// Open with an external sidecar in place of the bundled annotations. A later `reopen`
-    /// reads the annotations bundled in the new file.
-    pub fn open_annotated(
-        ctx: &egui::Context,
-        path: &Path,
-        hand: &str,
-        included: &[Included<'_>],
-    ) -> Result<Self, Error> {
-        Self::opened(ctx, file(path), CACHE_BYTES, Some((hand, included)))
-    }
-
     fn opened(
         ctx: &egui::Context,
         open: Opener,
@@ -1271,7 +1260,7 @@ impl Viewer {
         Self::opened(ctx, open, cache_bytes, None)
     }
 
-    /// `with_opener`, the annotations read from the hand-written file `hand`, as `open_annotated`.
+    /// `with_opener`, the annotations read from the hand-written file `hand`.
     #[cfg(test)]
     pub(crate) fn annotated_with_opener(
         ctx: &egui::Context,

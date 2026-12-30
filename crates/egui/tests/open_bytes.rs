@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use egui_kittest::Harness;
 use escapement_tickwave_egui::{Graph, Palette, ViewState, Viewer, ViewerOptions};
-use escapement_tickwave_view::format::annotations::Included;
 use escapement_tickwave_view::{Answer, Bytes, Error};
 
 fn fixture(name: &str) -> PathBuf {
@@ -78,31 +77,24 @@ fn bytes_in_memory_answer_as_the_file_does() {
     assert!(in_bytes == by_path, "the same answer");
 }
 
-/// A sidecar handed to `open_bytes` is read as `open_annotated` reads it from a path.
+/// A sidecar handed to `open_bytes` has its annotations.
 #[test]
-fn a_sidecar_is_read_as_beside_a_path() {
+fn a_sidecar_is_read_with_the_bytes() {
     let hand = "format = \"tickwave-annotations/1\"\nrecording = \"energy.tickwave\"\n\
                 recording_id = \"blake3:d9a38a24d16a4cdb984ed2a901f89973b02a8c44d80cf3a5deed33b489148326\"\n\n[[annotation]]\nid = \"a\"\nstart = 1000\n\n\
                 [[annotation]]\nid = \"b\"\nstart = 2000\nend = 3000\n";
     let ctx = egui::Context::default();
-    let included: [Included<'_>; 0] = [];
-    let markers = |v: &Viewer| {
-        v.recording(|r| {
-            r.load_markers().unwrap();
-            r.marker_count()
-        })
-    };
-    let by_path =
-        Viewer::open_annotated(&ctx, &fixture("energy.tickwave"), hand, &included).unwrap();
-    let in_bytes = Viewer::open_bytes(
+    let viewer = Viewer::open_bytes(
         &ctx,
         in_memory("energy.tickwave"),
         ViewerOptions::default(),
-        Some((hand, &included)),
+        Some((hand, &[])),
     )
     .unwrap();
-    assert_eq!(markers(&in_bytes), 2);
-    assert_eq!(markers(&in_bytes), markers(&by_path));
+    viewer.recording(|r| {
+        r.load_markers().unwrap();
+        assert_eq!(r.marker_count(), 2);
+    });
 }
 
 /// `reopen` calls the opener again; a recording cut off before its footer is `Unfinished`.

@@ -300,6 +300,8 @@ fn the_cross_takes_the_cursors_away_but_not_a_notes_ends() {
             values: None,
         },
         instead: vec![],
+        changes: None,
+        role: None,
     });
     h.run_steps(2);
     let was = ticks(&h);

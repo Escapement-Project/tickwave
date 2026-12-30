@@ -180,6 +180,25 @@ async function placed(l: Locator): Promise<NonNullable<Awaited<ReturnType<typeof
   return at!;
 }
 
+test("decoders lay out no lane for notes where there are none, as one is added and as one saved opens", async ({ page }) => {
+  const open = async (file: string) => {
+    await page.goto(`${SITE}open.html`);
+    await page.locator("#files").setInputFiles(file);
+    const view = page.locator("#stage tickwave-view");
+    await settled(view);
+    return view;
+  };
+  // Empty, the lane says so.
+  const plot = (view: Locator) => view.locator(".plot[role=group]");
+  const view = await open("fixtures/identify-swd.tickwave");
+  await addDecoder(view, "swd", "SWD");
+  const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText ?? "");
+  await expect.poll(handed).toContain("[[decode]]");
+  await settled(view);
+  await expect(plot(view)).toHaveAccessibleDescription("");
+  await expect(plot(await open("fixtures/swd-long.bundle.tickwave"))).toHaveAccessibleDescription("");
+});
+
 test("a decoder the reader added stays, with the shelf and the selection, when a wider window reads more of the bundled sidecar, and the sidecar's alias keeps its place", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await selecting(view);
@@ -1050,9 +1069,7 @@ test("on the Open page, a capture's port dropdowns give each channel's edges and
   await port("SWDIO").selectOption("digital_3_2");
   await press(d, "Put it on").click();
   await expect.poll(() => decoders(view)).toHaveLength(1);
-  // The page then hands the view the sidecar with the new table in it, and the view makes room for
-  // its annotation lane: the track's name moves down. A click on it before then can press on the
-  // name and release on what took its place, which opens nothing.
+  // The page then hands the view the sidecar with the new table in it.
   const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText ?? "");
   await expect.poll(handed).toContain('\n[[decode]]\nid = "swd"\ndecoder = "swd"\n');
   await row(view, "SWD").click();

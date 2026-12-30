@@ -422,7 +422,6 @@ fn the_scale_is_named_with_its_range_and_keys() {
 #[test]
 fn the_timelines_handles_and_grips_stay_hidden() {
     let mut h = shown("en", false);
-    h.state_mut().handles = true;
     h.state_mut().shape = Some(crate::ShapeState::default());
     steps(&mut h, 2);
     assert!(h.query_all_by_label_contains("Move ").next().is_none());

@@ -12,7 +12,7 @@ use crate::navigation::OpenAt;
 use crate::question;
 use crate::reopened::{Kept, Row};
 use crate::shared::{Asked, What};
-use crate::source::{At, Item};
+use crate::source::{At, Files, Item};
 use crate::tab::Tab;
 use crate::tabs::{Do, TabId};
 use crate::{App, TITLE};
@@ -150,7 +150,7 @@ impl App {
                     } = *given;
                     tab.open_given(shared, ctx, recording, sidecar, target);
                 }
-                What::Items(items, folder) => tab.take_items(shared, ctx, items, folder),
+                What::Files(files) => tab.take(shared, ctx, files),
             }
         }
     }
@@ -159,7 +159,7 @@ impl App {
         let open = |given: &Given| self.having(given).map_or(Whose::Nobodys, Whose::Open);
         match what {
             What::Given(given) => open(given),
-            What::Items(items, _) => {
+            What::Files(Files { items, .. }) => {
                 let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
                 let tab = self.behind.row(&self.tab).nth(by);
                 match tab.map(|tab| tab.taken(&names)) {

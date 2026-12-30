@@ -12,8 +12,8 @@ use egui::{
 use escapement_tickwave_decode::grouped;
 use escapement_tickwave_present::Reach;
 use escapement_tickwave_present::moment::wire_did;
-use escapement_tickwave_view::ChannelKind;
-use escapement_tickwave_view::roles::stretches_by_place;
+use escapement_tickwave_view::roles::{Driven, stretches_by_place};
+use escapement_tickwave_view::{Answer, ChannelKind};
 
 use super::{Did, Inks, link};
 use crate::cells::cut;
@@ -392,7 +392,7 @@ impl Drawing<'_> {
         match row {
             Row::Wire(n, wire) => {
                 let Some(answer) = answer else { return };
-                let cut = self.cut(ui, wire, lane);
+                let cut = self.cut(ui, (wire, answer), lane);
                 shapes.extend(driven_trace(ui, lane, (answer, *n), timebase, &cut));
             }
             Row::Analog(n, c) => {
@@ -409,32 +409,37 @@ impl Drawing<'_> {
         }
     }
 
-    /// `rect` cut where who drives `wire` changes, each stretch in their pen.
-    fn cut(&self, ui: &Ui, wire: &Wire, rect: Rect) -> Vec<(Rect, Pen)> {
+    /// `rect` cut where who drives `wire` changes, each stretch in their pen: by its decoder, and over
+    /// that by the sidecar's notes in `answer`.
+    fn cut(&self, ui: &Ui, (wire, answer): (&Wire, &Answer), rect: Rect) -> Vec<(Rect, Pen)> {
         let plain = self.inks.plain();
-        let Some((k, paint)) = &wire.paint else {
-            return vec![(rect, plain)];
-        };
-        let roles = &self.scene.analyses[*k].schema.roles;
-        let pens: Vec<Option<Pen>> = roles.iter().map(|r| self.inks.pen(r)).collect();
+        let own = self.scene.facts.channels.get(wire.channel);
+        let on = |c: &String| own.is_some_and(|own| own.name == *c);
+        let noted = (answer.markers.paints.iter())
+            .filter(|p| p.channels.is_empty() || p.channels.iter().any(on))
+            .map(|p| (&p.span, &*p.role));
+        let decoded = wire.paint.iter().flat_map(|(k, paint)| {
+            let roles = &self.scene.analyses[*k].schema.roles;
+            let role = |d: &Driven| roles.get(usize::from(d.role)).map(|role| &**role);
+            paint.iter().filter_map(move |d| Some((&d.span, role(d)?)))
+        });
+        let mut pens: Vec<(&str, Pen)> = Vec::new();
         let ppp = ui.ctx().pixels_per_point();
         let w = &self.m.stretch;
         let per = f64::from(rect.width() * ppp) / (w.end - w.start).max(1) as f64;
         let column = |t: i64| ((t.saturating_sub(w.start)) as f64 * per).round() as i64;
-        let spans: Vec<(i64, i64, usize)> = (paint.iter())
-            .map(|d| {
-                (
-                    column(d.span.start),
-                    column(d.span.end),
-                    usize::from(d.role),
-                )
-            })
-            .collect();
+        let mut spans: Vec<(i64, i64, usize)> = Vec::new();
+        for (span, role) in decoded.chain(noted) {
+            let at = pens.iter().position(|(name, _)| *name == role).or_else(|| {
+                pens.push((role, self.inks.pen(role)?));
+                Some(pens.len() - 1)
+            });
+            spans.extend(at.map(|at| (column(span.start), column(span.end), at)));
+        }
         let all = (rect.width() * ppp).round() as i64;
         let mut cut: Vec<(Rect, Pen)> = Vec::new();
         for s in stretches_by_place(&spans, 0, all) {
-            let pen = s.role.and_then(|r| pens.get(r)?.clone());
-            let pen = pen.unwrap_or_else(|| plain.clone());
+            let pen = s.role.map_or(&plain, |r| &pens[r].1).clone();
             let x = |px: i64| rect.left() + px as f32 / ppp;
             match cut.last_mut() {
                 // Neighbours in one pen are one, so no edge shows where nothing changes.

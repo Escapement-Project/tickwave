@@ -81,7 +81,7 @@ take up the difference. Where the traces at their least leave the lanes less tha
 the lanes give way, each in proportion to what it holds above 24, down to 24 points. They take
 their heights again as the graph grows. A handle moved while they give way keeps each lane at the
 height it is drawn. A graph with no trace and no height given is as tall as its rows, and a handle
-makes it taller or shorter. `Graph::row_handles(false)` turns the handles off.
+makes it taller or shorter.
 
 `Graph::grips(false)` leaves out what's drawn in the names column for the pointer to drag: the handles'
 bars, and the dots by a name whose row can move. The buttons beside the strip of `Graph::overview` go
@@ -128,7 +128,7 @@ come from the recording's overviews. The strip's drawing is kept until its size,
 marks or the recording changes, so a pan draws only what moves with the window again.
 
 You give it an `Overview` each frame: `errors`, the ticks to mark along the strip's foot; `searched`, how far
-the search for them has come, with the rest hatched; `says`, what the strip's end says of a recording still
+the search for them has come, with the rest hatched; `quiet`, how long nothing has come of a recording still
 being written; and `leads`, whether there is a window to go back to or forward to. Two buttons beside
 the strip go there, and a third shows the whole recording. The graph keeps no windows itself:
 `Shown::goes` says which way the reader asked to go, and `Shown::target` is the window the graph is
@@ -138,6 +138,12 @@ going to, for your `present::trail::Trail`. The native viewer does both.
 and `lane`, under it past the three buttons. A viewer can put the recording's name there, with what is
 done with it. The graph stays out of as much of the lane's right end as `Overview::keeps` says.
 
+A recording still being written leaves room ahead of it at the strip's right end, with a dot where it has
+got to and Follow, which keeps the window at the end or lets it go. The dot breathes unless
+`Graph::motion` is off. When nothing has come for a while, say so with `Overview::quiet`: the strip counts it
+there in place of Follow, and `Corner::quiet` is the line under the count, for a way out such as the native
+viewer's "Repair a copy".
+
 `Graph::lanes_fill` gives the lanes a height to grow into. Those the reader hasn't sized share what
 the rows leave of it, as much each as an unset trace, up to 84 points. A handle moved then keeps the
 lanes over it at the height they are drawn.
@@ -145,7 +151,7 @@ lanes over it at the height they are drawn.
 `Graph::least_height` gives the least the graph draws at: its rows, each lane at 24 points where
 the graph's height is fixed, the head bands of a shaped graph's groups ([Shaping](#shaping)), the
 time axis, the key, the strip for the cursors' flags in a graph that has cursors, and the lane of
-notes where it shows. `Graph::round_rows` gives how much of that isn't the rows'.
+notes where it shows.
 
 A channel this version can't read (FORMAT.md, "Unavailable channels") among the lanes keeps its
 row, with its name and "unavailable to this version", and draws nothing.
@@ -175,6 +181,17 @@ two ends, stacked beside its swatch, and the column keeps room for the widest of
 moves as the values change. The row is never shorter than its names column needs. Its height lives
 in `ViewState::overlay_heights`, by the first channel in the overlay's list, so it holds whichever
 of the overlay's traces show.
+
+With `Graph::names_column`, each trace has a line of the column instead: its swatch, its name and what
+it reads, under the row's label where the file gives one. The first trace's scale stands beside the
+row. Under scales of their own, the second one's stands at the row's right, and of more than two, that
+of the name pressed last (`ViewState::overlay_right`).
+
+`Graph::shares` lets the reader choose which analog channels share a row, in a graph with
+`names_column`. A row let go by its grip over the middle of another joins it, a × at each name but the
+first gives that channel its row back, and `ChannelRow` offers both. `Shown::share` says what was
+asked, or `RowWay::Share` where it was an entry. The graph changes nothing itself: `present::one_row`
+turns it into the edits of the sidecar's tables, and the rows follow once the recording has them.
 
 The probe reads every trace the row shows, each on a line of its own in the list's order: its
 swatch, its name, and its value or range as a channel's row reads it, or "–" where it holds none.
@@ -446,7 +463,8 @@ and now: the trace and the lanes stop where the data does. A finished recording 
   ink while the window follows, outlined while it doesn't, in one place and one size either way.
   A click, or Space or Enter while it has the focus, stops following at the window drawn, or
   follows again at its span. It shows a followed window the host sets from the next frame, and
-  makes the response `changed()` when it toggles. AccessKit reads it as a toggled button.
+  makes the response `changed()` when it toggles. AccessKit reads it as a toggled button. In a graph
+  with the strip of `Graph::overview`, that is Follow, at the strip's end.
 
 A dash whose period comes to less than a device pixel, as a tiny `line_weight` makes it, draws
 solid.
@@ -633,8 +651,7 @@ pressed again; `Graph::press_scissors` presses them from a menu of your own.
 
 On the strip over the plot, a drag on the raised piece moves the window, a drag on an end of it changes
 that end, and a press elsewhere brings the window there and goes on as a drag. The wheel zooms about
-the time under the pointer. While the recording is being written, the strip's right end takes the Live
-toggle's place.
+the time under the pointer.
 
 The wheel zooms at once. For a graph inside a scrolling area, `Graph::wheel(Wheel::ZoomsAfterPress)`
 takes the web view's rule instead: the wheel zooms once the reader has pressed in the graph, until the
@@ -1145,7 +1162,10 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
 - **A note being written** has the card's place. Keep a `NoteForm` for as long as the reader writes, give it
   to `Shelf::writing`, and put your cursors on its ends. `Asks::form` says what they want: to have it added
   or changed, to drop it, or to leave it for something else. That last one is yours to ask about first. What
-  they went to comes once the form is gone, or never where you say `ShelfState::stay`.
+  they went to comes once the form is gone, or never where you say `ShelfState::stay`. With
+  `NoteForm::adds_roles` they can name a role that isn't there yet. `Written::role` then has its label and its
+  look. The name is yours to give it, and it goes into the file with the note. With `WrittenNote::role`,
+  `Graph::writing` draws the note's wires in it at once.
 
 A right click on the card's heading asks for the same menu as one on the item's box
 (`DecodeState::take_menu`). For its entries, `DecodeState::item_text` gives the item as text, and
@@ -1175,7 +1195,6 @@ next call gives `Some(tick)`. If a gap or the recording's end cuts the item shor
 end stays `None`. With no item selected or held, the call itself returns `None`.
 
 `Decode::step` steps from the selected item as the shelf's previous and next do.
-For a stepper of your own, `Decode::can_step` tells you whether a step is available.
 A step goes to the next item of its row on the plot, whatever the kind, and shows it, in the shelf
 where there is one. Where the window holds no other item
 of that row, a step looks past the window over

@@ -28,7 +28,7 @@ fn columned(window: Range<i64>) -> Harness<'static, Host> {
 }
 
 /// The words in the names' column over rows `y`, from the left.
-fn cell(h: &Harness<'_, Host>, y: Rangef) -> Vec<(String, Rect)> {
+pub fn cell(h: &Harness<'_, Host>, y: Rangef) -> Vec<(String, Rect)> {
     let left = drawn(h).layout.plot.left();
     let seen = |s: &egui::epaint::ClippedShape| match &s.shape {
         egui::Shape::Text(t) if s.clip_rect.contains(t.pos) => Some((

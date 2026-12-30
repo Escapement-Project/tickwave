@@ -19,6 +19,8 @@ mod cursors;
 #[cfg(feature = "decode")]
 mod decode;
 #[cfg(feature = "decode")]
+mod decoded;
+#[cfg(feature = "decode")]
 mod decoder_row;
 #[cfg(feature = "decode")]
 mod decoders;
@@ -69,9 +71,11 @@ pub use cursors::Cursors;
 #[cfg(feature = "decode")]
 pub use decode::{
     AHEAD_AT_MOST, Aliased, BindFailure, Bound, Chosen, Decode, DecodeOptions, DecodeState,
-    DecodedGraph, Expected, ItemMenu, Keeps, Look, Progress, Reached, RecordLine, RowMenu,
-    SelectedItem, Settings, WINDOW_ITEMS_AT_MOST,
+    Expected, ItemMenu, Keeps, Look, Progress, Reached, RecordLine, RowMenu, SelectedItem,
+    Settings, WINDOW_ITEMS_AT_MOST,
 };
+#[cfg(feature = "decode")]
+pub use decoded::DecodedGraph;
 #[cfg(feature = "decode")]
 pub use decoder_row::DecoderRow;
 #[cfg(feature = "decode")]
@@ -81,8 +85,8 @@ pub use escapement_tickwave_view as view;
 pub use escapement_tickwave_view::roles::Driven;
 pub use graph::{
     Corner, CursorTool, CursorTools, Extras, Folded, FoldedAnchor, Goes, Graph, HeadRoom, Notes,
-    Overview, Place, Placing, Rooms, RowAt, RowsMoved, ShapeChange, Shown, Taking, TraceState,
-    Wheel, typed_tick,
+    Overview, Place, Placing, Rooms, RowAt, RowsMoved, ShapeChange, Share, Shown, Taking,
+    TraceState, Wheel, typed_tick,
 };
 #[cfg(feature = "decode")]
 pub use lays::{LaySaid, Lays};

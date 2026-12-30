@@ -42,7 +42,7 @@ pub(super) fn tabled_with(dir: &Path, more: &str) -> Scene {
 
 impl Scene {
     /// The foot's entry of the persistence views.
-    fn foot_entry(&mut self) -> Node {
+    pub(super) fn foot_entry(&mut self) -> Node {
         self.whole(vec![]);
         let mut nodes = self.seen().0.into_iter();
         let says = |n: &Node| {

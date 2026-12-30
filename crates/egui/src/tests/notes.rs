@@ -421,6 +421,8 @@ fn a_note_being_written_has_the_first_row() {
             values: None,
         },
         instead: vec!["point".into()],
+        changes: None,
+        role: None,
     };
     h.state_mut().written = Some(written(4_700_000));
     h.step();

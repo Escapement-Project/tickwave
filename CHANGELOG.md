@@ -258,8 +258,8 @@ annotations.
 On the Open page, a short note's card shows what its wires, the analog channels and the decoders did at
 the same moment, as an item's does.
 
-In the web viewer, a note's card lists the figures the note states in its `values`, by name. On the Open
-page you write them with the note, under More: a name and what it is, such as the clock you asked for.
+A note's card lists the figures the note states in its `values`, by name. You write them with the note, under
+More: a name and what it is, such as the clock you asked for.
 
 If none of the sidecar's roles drives the wires where your note is, add one there. Press name one, say who
 it is, and choose how its line is drawn. The wire is drawn that way at once, and the role goes into the
@@ -467,7 +467,8 @@ arrow on it, and the row moves, a decoder with everything on it. A decoder's nam
 which can remove it too.
 
 The names have a column of their own there, where each row says what its channel or decoder reads
-under the pointer. The time axis and the lane of notes are over the rows and stay in sight. An
+under the pointer. The time axis and the lane of notes are over the rows and stay in sight. A recording
+without a note has no lane for them, where one with a sidecar kept an empty one. An
 analog row keeps the scale of the whole recording while you zoom. Press its scale to fit what's in
 view, and again to go back.
 
@@ -478,8 +479,12 @@ For Rust hosts, `Graph::names_column` arranges a graph like that, and `Graph::de
 In the native viewer, the whole recording has a strip over the time axis, with what's on screen as a
 raised piece of it. Drag that piece to move, drag an end of it to zoom, or press elsewhere on the
 strip to go there. It shows how much happens on the digital channels, which it left out before, with
-the first analog channel above them, and marks your cursors and the item selected. While a recording is
-being written, its right end says so and follows it.
+the first analog channel above them, and marks your cursors and the item selected.
+
+While a recording is being written, that strip has room ahead of it: a dot breathes where the recording has
+got to, and Follow keeps you at its end or lets you stay where you are. After ten seconds without anything
+new, it counts the seconds there instead, over Repair a copy. For Rust hosts, that's `Overview::quiet`, with
+`Corner::quiet` for what you can do about it.
 
 Beside the strip, two arrows go back to what was on screen before and forward again, as Backspace and
 Shift+Backspace do.
@@ -541,6 +546,13 @@ In the native viewer you can hide a decoder too, there or in its settings. It go
 back, and Save keeps it that way. A recording saved with a decoder hidden opens so, where the app showed all of
 them, and so does a capture that takes its setup. For Rust hosts, `DecodeState::hide` hides decoders, and
 `OtherRows::hides` lets the reader do it.
+
+In the native viewer you can put several analog channels in one row too, by a row's grip, by its name or by a
+right click. Undo takes it back, and Save keeps the rows in the sidecar. Channels that share a row each have
+their name and value on a line of their own beside it. If each has a scale of its own, the second one's is at
+the row's right, and in a row of three or more that's the scale of the name you press. For Rust hosts,
+`Graph::shares` lets the reader put channels in one row and take them out, and `Shown::share` says what they
+asked for.
 
 For Rust hosts, `Graph::name_buttons` makes the names of a graph's rows buttons, and `ChannelSheet` is a sheet
 to drop down there, with the channel drawn small and what can be done with its row.
@@ -622,8 +634,7 @@ forward, and `typed_tick` reads a time as a flag does. `Shown::corner` is the ro
 what you say of the recording. `sheet` drops one down from a control of yours, with facts and what can be done,
 and `icons` has the drawings beside its words. `Track::wrong` and `Track::errors` mark errors on a track, in the
 `Palette`'s new `fault_fill` and `fault_ink`. A decoder's name says on hover what the decode record gives of the
-decoder, and how far its pass is, where the record doesn't give it whole. The Live toggle tells a screen
-reader how the recording stands, and on hover that End follows it again.
+decoder, and how far its pass is, where the record doesn't give it whole.
 
 In the native viewer, a line at the foot says what the recording holds: how many items each decoder found,
 how many errors, and your notes. Press one and a list of them opens over it, under the rows. Press it again
@@ -686,7 +697,8 @@ the foot and the lists, and the `shelf` module's `Shelf` does for a host with no
 nothing to decode. The buttons and the filtered list that were in `panel` are in `controls` and `pick`, `modal`
 draws a dialog, and `Palette` has a `backdrop` and a `title`. `Decode::analyses`, `Decode::settings`,
 `DecodeState::edit_decoder` and `DecodeState::take_picked` are for a list of decoders of a host's own.
-`Graph::round_rows` says how much of a graph's height isn't its rows', and `Shown::rows` where each row is.
+`Shown::rows` says where each row is. `Graph::row_handles`, `Decode::can_step`, `Decode::checkpoint_bytes`
+and `Viewer::open_annotated` are gone, and `Viewer::open_bytes` takes a sidecar of yours.
 The menu of the selected item is yours to open from `DecodeState::take_menu`, with `DecodeState::item_text`
 and `DecodeState::frame_item` for its entries, and `Asks::measure` and `Asks::writes` are what its card asks.
 `Notes::card` is the card of a note, `NoteForm` with `Shelf::writing` a note being written, and
@@ -770,7 +782,7 @@ A channel whose own unit has a prefix, such as mA, reads as 5 µA or 5 A where i
 Open a recording that another program is still writing, and the native viewer follows it: the end moves
 along as more comes, and once it's finished, the finished recording opens in its place with your view, notes
 and decoders. It used to say that the file was cut off. Move or zoom to stay where you are, and press End to
-follow again. For ten seconds without anything new, it says so and offers Repair a copy…
+follow again. For ten seconds without anything new, it says so and offers Repair a copy.
 
 For Rust hosts, a graph that follows a recording being written asks for every frame only where it's given a
 `Graph::now`. With `Graph::follow_zoomed(false)`, a zoom stops following. `Viewer::take_place_of`,
@@ -826,7 +838,8 @@ SSH. It always opened the browser unless you gave it `--native`. `--browser` sti
 `--port` and `--no-browser`. `--open`, after a conversion or a merge, goes the same way.
 
 `tickwave open` and `tickwave-viewer` take `--cursor 377.2ms`, twice for A and B. Open in the browser brings
-the cursors along for a file too, where only a recording from an address had them.
+the cursors along for a file too, where only a recording from an address had them. The native viewer opens a
+capture it converts at `--window`, too, which it refused.
 
 Both viewers save a picture of the plot as it stands, cursors included, as a PNG:
 "Save a picture" in the page's ⋯ menu, and Save a picture of this window… under the recording's name in the

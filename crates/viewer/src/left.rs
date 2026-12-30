@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 
 use eframe::egui::Context;
 use escapement_tickwave_desktop as desktop;
-use escapement_tickwave_format::annotations::{Analysis, Persistence, View};
+use escapement_tickwave_format::annotations::{Analysis, Overlay, Persistence, View};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -65,6 +65,9 @@ pub struct Left {
     /// The persistence views, as their `[[persistence]]` tables.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub laid: Option<Changed<Vec<Persistence>>>,
+    /// The analog channels that share rows, as their `[[overlay]]` tables.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared: Option<Changed<Vec<Overlay>>>,
     /// The list open in the shelf.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lists: Option<Lists>,
@@ -175,7 +178,7 @@ fn read(recording: &Value) -> Option<Left> {
 pub struct From {
     pub file: PathBuf,
     /// All of how it was left. Else what the reader has set up and hasn't saved: the decoders, the
-    /// persistence views, and the errors they expect.
+    /// persistence views, the rows that channels share, and the errors they expect.
     pub whole: bool,
 }
 
@@ -188,6 +191,7 @@ impl From {
             false => Left {
                 decoders: left.decoders,
                 laid: left.laid,
+                shared: left.shared,
                 expected: left.expected,
                 ..Left::default()
             },
@@ -216,10 +220,12 @@ pub fn open(path: &Path, id: &str) -> Option<Left> {
 }
 
 /// Writes how a recording stands to the file at `path`, and gives what this window has seen there.
-/// Its decoders and its persistence views are in the file wherever this succeeds.
+/// Its decoders, its persistence views and the rows its channels share are in the file wherever this
+/// succeeds.
 fn keep(path: &Path, leaving: &Leaving) -> io::Result<Left> {
     let Leaving { id, now, had } = leaving;
-    if now == had && now.decoders.is_none() && now.laid.is_none() {
+    let sets_up = now.decoders.is_some() || now.laid.is_some() || now.shared.is_some();
+    if now == had && !sets_up {
         // What another window has written since stays.
         return Ok(now.clone());
     }
@@ -230,6 +236,7 @@ fn keep(path: &Path, leaving: &Leaving) -> io::Result<Left> {
         let left = Left {
             decoders: together(&there.decoders, &now.decoders, &had.decoders)?,
             laid: together(&there.laid, &now.laid, &had.laid)?,
+            shared: together(&there.shared, &now.shared, &had.shared)?,
             ..if now == had { there } else { now.clone() }
         };
         let entry = Entry {
@@ -252,9 +259,9 @@ fn keep(path: &Path, leaving: &Leaving) -> io::Result<Left> {
     Ok(now.clone())
 }
 
-/// The decoders, or the persistence views, that the file has from now on, where it has those of
-/// `there`. Those another window has changed since stay where this one changed none; where both did
-/// it's refused, for the reader to be asked rather than lose either.
+/// The decoders, the persistence views, or the rows that channels share, that the file has from now
+/// on, where it has those of `there`. Those another window has changed since stay where this one
+/// changed none; where both did it's refused, for the reader to be asked rather than lose either.
 fn together<T: Clone + PartialEq>(
     there: &Option<Changed<T>>,
     now: &Option<Changed<T>>,
@@ -381,6 +388,10 @@ mod tests {
         "span": {"by": "ticks", "start": 1, "end": 9007199254740993},
         "traces": [{"channel": "A/ä \"1\""}, {"channel": "B", "dash": [5.0, 2.0]}]}"#;
 
+    /// Channels in one row, as JSON.
+    const SHARED: &str = r#"{"label": "Rails", "scale": "own",
+        "traces": [{"channel": "A/ä \"1\""}, {"channel": "B", "dash": [5.0, 2.5]}]}"#;
+
     /// A decoder reading SWCLK, with a setting.
     fn table(id: &str, share: f64) -> Analysis {
         Analysis {
@@ -448,6 +459,10 @@ mod tests {
             laid: Some(Changed {
                 saved: vec![],
                 mine: vec![serde_json::from_str(LAID).unwrap()],
+            }),
+            shared: Some(Changed {
+                saved: vec![],
+                mine: vec![serde_json::from_str(SHARED).unwrap()],
             }),
             lists: Some(Lists::Decoder("swd".into())),
             expected: Some(vec![

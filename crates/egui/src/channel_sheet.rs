@@ -8,7 +8,7 @@ use egui::{Align, Context, FontId, Label, Layout, Response, RichText, Sense, Ui,
 use escapement_tickwave_view::ChannelKind;
 use escapement_tickwave_view::readouts::format_count;
 
-use crate::graph::{Place, Placing, Shown};
+use crate::graph::{Place, Placing, Share, Shown};
 use crate::icons::Mark;
 use crate::palette::Palette;
 use crate::pictures::Pictures;
@@ -43,6 +43,8 @@ pub struct ChannelRow<'r> {
     pub only: bool,
     /// Whether its scale is another than the whole recording's; None where the reader can't set it.
     pub zoomed: Option<bool>,
+    /// What it can share a row with, and what can be taken out of it (`Graph::shares`).
+    shares: Vec<RowEntry<'r>>,
     /// Whether a row of how long each pulse lasts is under it (`Lengths::shows`); None where it can
     /// have none.
     pub lengths: Option<bool>,
@@ -59,6 +61,8 @@ pub struct ChannelRow<'r> {
 pub enum RowWay {
     /// Its scale to fit what the window shows (`Y::Fit`), or with false the whole recording's.
     Fit(bool),
+    /// As `Shown::share`.
+    Share(Share),
     /// A row of how long each pulse lasts under it (`Lengths::show`), or none.
     Lengths(bool),
     /// `ChannelRow::every` of its channel over the others (`Lays::lay`).
@@ -113,6 +117,7 @@ impl<'r> ChannelRow<'r> {
             name: name.into(),
             place: shown.place_of(channel),
             only: shown.channels.iter().all(|(c, _)| shows(c)),
+            shares: shares(&shown.column.analog, &channels, &named),
             channels: channels.into_iter().map(|c| (c, named(c))).collect(),
             zoomed: None,
             lengths: None,
@@ -156,10 +161,47 @@ impl<'r> ChannelRow<'r> {
             ..RowEntry::new(Mark::Bin, "Take it out", RowWay::TakeOut)
         });
         let rest = placed(self.place).chain([hide]).chain(out).collect();
-        (([fit, lengths, lay].into_iter().flatten()).map(|entry| vec![entry]))
-            .chain([rest])
+        let alone = |entry: Option<RowEntry<'r>>| entry.into_iter().collect::<Vec<_>>();
+        let groups = [
+            alone(fit),
+            self.shares.clone(),
+            alone(lengths),
+            alone(lay),
+            rest,
+        ];
+        groups
+            .into_iter()
+            .filter(|group| !group.is_empty())
             .collect()
     }
+}
+
+/// For the row of `channels` among the `analog` ones: to be in one row with the nearest over it and
+/// under it, and each channel but its first out of it.
+fn shares<'r>(
+    analog: &'r [(String, usize)],
+    channels: &[usize],
+    named: impl Fn(usize) -> &'r str,
+) -> Vec<RowEntry<'r>> {
+    let Some(at) = analog.iter().position(|(_, c)| channels.contains(c)) else {
+        return Vec::new();
+    };
+    let near = [at.checked_sub(1), Some(at + 1)].into_iter().flatten();
+    let near = near.filter_map(|k| analog.get(k)).map(|(name, onto)| {
+        let (from, onto) = (analog[at].1, *onto);
+        let words = format!("Put it in one row with {name}");
+        (Mark::Together, words, Share::Join { from, onto })
+    });
+    let out = channels.iter().skip(1).map(|&c| {
+        let words = format!("Give {} a row of its own", named(c));
+        (Mark::Apart, words, Share::Split(c))
+    });
+    (near.chain(out))
+        .map(|(mark, words, share)| RowEntry {
+            words: words.into(),
+            ..RowEntry::new(mark, "", RowWay::Share(share))
+        })
+        .collect()
 }
 
 /// What hides a row.

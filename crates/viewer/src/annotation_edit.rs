@@ -11,7 +11,8 @@ use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::Error;
 use escapement_tickwave_egui::{Expected, Palette, Viewer};
 use escapement_tickwave_format::annotations::{
-    self, Analysis, Annotation, Checked, Included, Persistence, View, persistence::SpanOf,
+    self, Analysis, Annotation, Checked, Included, Overlay, Persistence, Role, View,
+    persistence::SpanOf,
 };
 use escapement_tickwave_format::edit::{self, Fields, Op};
 use escapement_tickwave_format::header::Header;
@@ -29,11 +30,14 @@ mod brought;
 mod list;
 mod note;
 mod saving;
+mod sharing;
 
 use list::List;
-pub use note::id_from;
+pub use note::{id_from, role_name};
 pub use saving::{Elsewhere, Makes};
 use saving::{Has, Home, Output};
+use sharing::Shared;
+pub use sharing::Sharing;
 
 /// Why the notes of a capture shaped go into no file of their own: the page's words.
 pub const HELD: &str = "Save puts the notes in the recording it writes.";
@@ -64,14 +68,20 @@ pub enum Change {
     Decoders(Result<String, String>),
     /// The errors they expect.
     Expected(Vec<Expected>),
+    /// Which analog channels share a row.
+    Rows(Sharing),
     /// Save, how the view stands with it.
     Save(Opens),
 }
 
 impl Change {
-    /// Last among `waiting`, in place of one of its kind.
+    /// Last among `waiting`, in place of one of its kind; but for `Rows`, which each go on from the
+    /// last.
     fn wait(self, waiting: &mut Vec<Self>) {
-        let alike = |a: &Self| std::mem::discriminant(a) == std::mem::discriminant(&self);
+        let alike = |a: &Self| {
+            !matches!(a, Self::Rows(_))
+                && std::mem::discriminant(a) == std::mem::discriminant(&self)
+        };
         waiting.retain(|w| !alike(w));
         waiting.push(self);
     }
@@ -144,6 +154,7 @@ pub struct Document {
     /// The baseline's.
     saved_entries: Vec<Fields>,
     list: List,
+    shared: Shared,
     /// What the last change that isn't a note's said went wrong, until the next change.
     problem: Option<String>,
     /// How the last change to a note went, until `take_wrote`.
@@ -195,6 +206,7 @@ struct Applied {
     hand: String,
     entries: Vec<Fields>,
     list: List,
+    overlays: Vec<Overlay>,
     aliases: bool,
 }
 
@@ -204,6 +216,7 @@ enum After {
     Note,
     Decoders,
     Expected,
+    Rows,
     Other,
 }
 
@@ -358,6 +371,7 @@ impl Document {
         let entries = edit::fields(&hand).map_err(message)?;
         let included = baseline.included();
         let list = List::read(&entries, &hand, &included, &header);
+        let shared = Shared::of(&hand, &header);
         Ok(Self {
             capture,
             viewer,
@@ -375,6 +389,7 @@ impl Document {
             saved_entries: entries.clone(),
             entries,
             list,
+            shared,
             problem: None,
             wrote: None,
             done: None,
@@ -556,9 +571,15 @@ impl Document {
         }
     }
 
-    /// Has the file say `note`, in place of what it says as `was`, or after its others.
-    /// `take_wrote` says how it went. Not while the document is `occupied`.
-    pub fn put(&mut self, ctx: &egui::Context, was: Option<&Fields>, note: Fields) {
+    /// Has the file say `note`, in place of what it says as `was`, or after its others, and declare the
+    /// `role` that comes with it. `take_wrote` says how it went. Not while the document is `occupied`.
+    pub fn put(
+        &mut self,
+        ctx: &egui::Context,
+        was: Option<&Fields>,
+        note: Fields,
+        role: Option<&Role>,
+    ) {
         let op = match was {
             None => Op::Insert {
                 index: self.entries.len(),
@@ -577,7 +598,14 @@ impl Document {
                 }
             }
         };
-        self.edit(ctx, op, After::Note);
+        let role = role.map(|role| Op::Role {
+            fields: note::declares(role),
+        });
+        self.start(ctx, After::Note, move |hand, _, _| {
+            let with = role.map(|role| edit::edit(hand, &role)).transpose();
+            let with = with.map_err(message)?;
+            edit::edit(with.as_deref().unwrap_or(hand), &op).map_err(message)
+        });
     }
 
     /// Takes annotation `id` out of the file, as `put` puts one in, or an agent's out of the agent's.
@@ -680,6 +708,7 @@ impl Document {
                     carry::expecting(hand, &expected, header)
                 });
             }
+            Change::Rows(sharing) => self.share(ctx, sharing),
             Change::Save(opens) => {
                 self.opens = opens;
                 self.save(ctx, None);
@@ -718,9 +747,9 @@ impl Document {
         let viewer = Arc::clone(&self.viewer);
         let header = Arc::clone(&self.header);
         let hand = self.hand.clone();
-        let decoders = after == After::Decoders;
+        let brief = matches!(after, After::Decoders | After::Rows);
         // A change of these taken back leaves the text as it was saved, its version too.
-        let back = matches!(after, After::Decoders | After::Expected)
+        let back = matches!(after, After::Decoders | After::Expected | After::Rows)
             && self.entries == self.saved_entries;
         self.run(ctx, "apply annotations", after, move || {
             let included = standing.included();
@@ -732,7 +761,7 @@ impl Document {
             if edited == hand {
                 return Ok(Outcome::Applied(None));
             }
-            let applied = applied(edited, &standing, (&viewer, &header), decoders)?;
+            let applied = applied(edited, &standing, (&viewer, &header), brief)?;
             Ok(Outcome::Applied(Some(applied)))
         });
     }
@@ -783,6 +812,7 @@ impl Document {
             After::Note => self.wrote = Some(Err(why)),
             After::Decoders => self.unwritten = Some(unwritten(DECODERS, &why)),
             After::Expected => self.unwritten = Some(unwritten("Which errors you expect", &why)),
+            After::Rows => self.unwritten = Some(unwritten("Which channels share a row", &why)),
             After::Other => self.problem = Some(why),
         }
     }
@@ -826,6 +856,7 @@ impl Document {
         self.baseline = Arc::clone(&sidecar);
         self.put_back();
         self.saved_entries.clone_from(&self.entries);
+        self.shared.saved.clone_from(&self.shared.now);
         self.home = home;
         let none = matches!(self.home, Home::Recording { has, .. } if has == Has::Nothing);
         Landed::Saved(Box::new(SavedNotes {
@@ -835,6 +866,23 @@ impl Document {
             tables,
             laid,
         }))
+    }
+
+    /// Takes in what a change made of the document.
+    fn became(&mut self, applied: Applied) -> Landed {
+        if let Some((id, without)) = applied.taken {
+            self.gone.push(id);
+            self.standing = without;
+        }
+        self.hand = applied.hand;
+        self.entries = applied.entries;
+        self.list = applied.list;
+        self.shared.now = applied.overlays;
+        self.done = None;
+        self.opens_so = None;
+        Landed::Shown {
+            aliases: applied.aliases,
+        }
     }
 
     /// Every note of an agent's that the baseline has is there.
@@ -856,18 +904,10 @@ impl Document {
             Ok(Ok(Outcome::Trimmed(said))) => self.notice = Some(said),
             Ok(Ok(Outcome::Applied(applied))) => {
                 let shown = applied.map(|applied| {
-                    if let Some((id, without)) = applied.taken {
-                        self.gone.push(id);
-                        self.standing = without;
+                    if after == After::Rows {
+                        self.shared.landed(&self.hand, &applied.hand);
                     }
-                    self.hand = applied.hand;
-                    self.entries = applied.entries;
-                    self.list = applied.list;
-                    self.done = None;
-                    self.opens_so = None;
-                    Landed::Shown {
-                        aliases: applied.aliases,
-                    }
+                    self.became(applied)
                 });
                 self.unwritten = None;
                 if after == After::Note {
@@ -883,6 +923,7 @@ impl Document {
                 self.hand = self.baseline.hand.clone();
                 self.put_back();
                 self.entries.clone_from(&self.saved_entries);
+                self.shared.now.clone_from(&self.shared.saved);
                 self.list = list;
                 self.unwritten = None;
                 return Some(Landed::Discarded { aliases, tables });
@@ -894,24 +935,27 @@ impl Document {
     }
 }
 
-/// The sidecar `hand` with the files of `standing`, checked, and in the plot.
+/// The sidecar `hand` with the files of `standing`, checked, `brief` as `check` has it, and in the
+/// plot.
 fn applied(
     hand: String,
     standing: &Sidecar,
     (viewer, header): (&Viewer, &Header),
-    decoders: bool,
+    brief: bool,
 ) -> Result<Applied, String> {
     standing.check_size(&hand)?;
     let included = standing.included();
-    let checked = check(&hand, &included, header, decoders)?;
+    let checked = check(&hand, &included, header, brief)?;
     let entries = edit::fields(&hand).map_err(message)?;
     let list = List::build(&entries, checked.annotations);
+    let (overlays, _) = annotations::overlays(&hand, header);
     let aliases = preview(viewer, Some((hand.as_str(), included.as_slice())))?;
     Ok(Applied {
         taken: None,
         hand,
         entries,
         list,
+        overlays,
         aliases,
     })
 }
@@ -986,27 +1030,28 @@ fn has_decoders(hand: &str, included: &[Included<'_>], recipe: &str, header: &He
     Recipe::parse(recipe).is_ok_and(|r| Recipe::from_tables(&tables).is_ok_and(|t| t == r))
 }
 
-/// Whether two sidecars that hold the same notes have the same decoders and open alike: the document
-/// takes its text back then, which an edit there and back needn't give.
+/// Whether two sidecars that hold the same notes have the same decoders, the same channels in one row,
+/// and open alike: the document takes its text back then, which an edit there and back needn't give.
 fn says_alike(a: &str, b: &str, included: &[Included<'_>], header: &Header) -> bool {
     let of = |hand| {
         let (tables, problems) = annotations::analyses(hand, included, header);
         let view = annotations::view(hand, header).ok().flatten();
-        (tables, problems, view.unwrap_or_default())
+        let shared = annotations::overlays(hand, header);
+        (tables, problems, shared, view.unwrap_or_default())
     };
     of(a) == of(b)
 }
 
 /// `hand` with its includes resolved against the capture's header, as a change and a write check
-/// it. Its problems come back a line each, in the words the viewer refuses a sidecar with; the
-/// decoders' change gives the web's, on one line.
+/// it. Its problems come back a line each, in the words the viewer refuses a sidecar with, or
+/// `brief`, in the web's on one line.
 fn check(
     hand: &str,
     included: &[Included<'_>],
     header: &Header,
-    decoders: bool,
+    brief: bool,
 ) -> Result<Checked, String> {
-    annotations::resolve(hand, included, header, None).map_err(|why| match decoders {
+    annotations::resolve(hand, included, header, None).map_err(|why| match brief {
         true => why.join("; "),
         false => Error::Annotations(why.join("\n")).to_string(),
     })

@@ -79,6 +79,9 @@ pub enum Mark {
     Hide,
     /// How tall what it goes from and to is drawn.
     Scale,
+    /// Channels in one row, and one with a row of its own.
+    Together,
+    Apart,
     /// Another recording joined on to this one.
     Join,
     /// A channel worked out from others.
@@ -398,6 +401,34 @@ const KEYBOARD: &[&[[f32; 2]]] = &[
     &[[5.2, 9.5], [10.8, 9.5]],
 ];
 
+const TOGETHER: &[&[[f32; 2]]] = &[
+    &[
+        [1.5, 12.0],
+        [5.0, 12.0],
+        [5.0, 4.0],
+        [11.0, 4.0],
+        [11.0, 12.0],
+        [14.5, 12.0],
+    ],
+    &[[1.5, 8.0], [2.8, 8.0]],
+    &[[7.4, 8.0], [8.7, 8.0]],
+    &[[13.2, 8.0], [14.5, 8.0]],
+];
+
+const APART: &[&[[f32; 2]]] = &[
+    &[[2.0, 2.5], [14.0, 2.5]],
+    &[[2.0, 13.5], [14.0, 13.5]],
+    &[[8.0, 5.0], [8.0, 11.0]],
+    &[[6.0, 6.8], [8.0, 4.8], [10.0, 6.8]],
+    &[[6.0, 9.2], [8.0, 11.2], [10.0, 9.2]],
+];
+
+const ORDER: &[&[[f32; 2]]] = &[
+    &[[2.5, 4.0], [13.5, 4.0]],
+    &[[2.5, 8.0], [10.0, 8.0]],
+    &[[2.5, 12.0], [6.5, 12.0]],
+];
+
 const JOIN: &[&[[f32; 2]]] = &[
     &[[2.0, 3.5], [14.0, 3.5]],
     &[[2.0, 6.8], [14.0, 6.8]],
@@ -568,11 +599,7 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
         Mark::Slope => &[&[[1.0, 13.0], [4.5, 13.0], [11.5, 3.0], [15.0, 3.0]]],
         Mark::Scissors => &[&[[5.4, 5.2], [13.0, 12.6]], &[[5.4, 10.8], [13.0, 3.4]]],
         Mark::More => &[],
-        Mark::Order => &[
-            &[[2.5, 4.0], [13.5, 4.0]],
-            &[[2.5, 8.0], [10.0, 8.0]],
-            &[[2.5, 12.0], [6.5, 12.0]],
-        ],
+        Mark::Order => ORDER,
         Mark::Laid => LAID,
         Mark::Lasts => &[&[[2.0, 13.5], [14.0, 13.5]]],
         Mark::AddNote => ADD_NOTE,
@@ -585,6 +612,8 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
         Mark::Eye => EYE,
         Mark::Hide => HIDE,
         Mark::Keyboard => KEYBOARD,
+        Mark::Together => TOGETHER,
+        Mark::Apart => APART,
         Mark::Join => JOIN,
         Mark::Worked => WORKED,
         Mark::Move => MOVE,

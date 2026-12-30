@@ -134,6 +134,17 @@ test("one taken out comes back with Discard, and is out of the file once saved",
   expect(tickwave("info")).not.toMatch(/^ {2}P /m);
 });
 
+test("one in the order of the rows that Save kept can go", async ({ page, browserName }) => {
+  await open(page, ENERGY);
+  await add(page, "Power", ["V", "I"], "Drawn");
+  const { path } = await saved(page, `kept-${browserName}.tickwave`);
+  const view = await open(page, path);
+  const all = await rowNames(view);
+  await (await rowSheet(view, "Drawn")).getByRole("button", { name: TAKE_OUT }).click();
+  await shows(view, all.filter((n) => n !== "Drawn"));
+  await expect(page.locator("#problem")).toBeHidden();
+});
+
 test("one that the notes name stays, and why is said", async ({ page }) => {
   const view = await open(page, ENERGY);
   const all = await rowNames(view);

@@ -151,8 +151,12 @@ impl Annotating {
         let id = (shown.id != shown.title).then(|| shown.id.to_owned());
         let on = Some(shown.channels.join(", ")).filter(|on| !on.is_empty());
         let about = (shown.about.iter()).map(|(what, of)| (*what, Some(of.clone())));
-        let figures = [("id", id), ("kind", shown.kind.map(str::to_owned))]
-            .into_iter()
+        // Its `number` is in the heading (`notes::text`).
+        let own = (shown.values.into_iter().flatten())
+            .filter(|(name, _)| *name != "number")
+            .map(|(name, is)| (name.as_str(), Some(is.clone())));
+        let figures = own
+            .chain([("id", id), ("kind", shown.kind.map(str::to_owned))])
             .chain([("channels", on)])
             .chain(about)
             .chain([("in the file", place)]);

@@ -16,11 +16,13 @@ const OVER: f32 = 8.0;
 const LANE: f32 = 30.0;
 
 /// Where the corner lies: its name left of the strip, and under that the lane past back, forward and
-/// the whole recording.
+/// the whole recording; and at the strip's end, the line under how long nothing has come of one still
+/// being written.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Beside {
     pub name: Rect,
     pub lane: Rect,
+    pub quiet: Option<Rect>,
 }
 
 impl Beside {
@@ -28,7 +30,11 @@ impl Beside {
     pub fn alone(at: Rect) -> Self {
         let name = Rect::from_min_size(at.min + vec2(0.0, OVER), ALONE);
         let lane = Rect::from_min_size(name.left_bottom(), vec2(ALONE.x, LANE));
-        Self { name, lane }
+        Self {
+            name,
+            lane,
+            quiet: None,
+        }
     }
 }
 
@@ -46,6 +52,7 @@ impl Capture {
         let lies = Some(Beside {
             name: corner.name,
             lane: corner.lane,
+            quiet: corner.quiet,
         });
         if self.corner != lies {
             self.corner = lies;

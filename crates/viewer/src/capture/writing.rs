@@ -6,9 +6,9 @@ use std::ops::Range;
 use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::shelf::{
-    FormAsk, Named, NoteForm, Writes, Writing as Shows, Written,
+    AddedRole, FormAsk, Named, NoteForm, Writes, Writing as Shows, Written,
 };
-use escapement_tickwave_egui::view::format::annotations::{Annotation, Citation};
+use escapement_tickwave_egui::view::format::annotations::{Annotation, Citation, Role};
 use escapement_tickwave_egui::view::readouts::Measure;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
 use escapement_tickwave_egui::{Cursors, Palette, SelectedItem, Window, WrittenNote};
@@ -18,7 +18,7 @@ use super::Capture;
 use super::measures::{Ask, Measures};
 use super::reworked::Rework;
 use super::right_click::read_by;
-use crate::annotation_edit::{Document, Editing, GONE, id_from};
+use crate::annotation_edit::{Document, Editing, GONE, id_from, role_name};
 use crate::navigation;
 use crate::question;
 
@@ -60,8 +60,9 @@ pub(super) enum Question {
 /// How far a note is on its way into the file.
 enum Put {
     Not,
-    /// The document has another change under way, or a file dialog.
-    Waits(Box<Fields>),
+    /// The document has another change under way, or a file dialog. The note, and the role that goes in
+    /// with it.
+    Waits(Box<(Fields, Option<Role>)>),
     Sent(String),
     /// In the file, and the list is being read.
     Landing(String),
@@ -70,8 +71,11 @@ enum Put {
 /// The note being written.
 pub(super) struct Writing {
     form: NoteForm,
-    /// The one it changes, as the file has it.
+    /// The one it changes, as the file has it, and its place among those drawn.
     of: Option<Fields>,
+    at: Option<u64>,
+    /// The roles there were as it began.
+    roles: Vec<Role>,
     /// The item it is about is on the card once it is in the file.
     stays: bool,
     /// Where it began.
@@ -109,10 +113,32 @@ fn item_named(item: &SelectedItem, decoders: &Recipe) -> Named {
     }
 }
 
+/// The role the reader adds with `note` beside `roles`, as the file is to have it.
+fn added(note: &Written, roles: &[Role]) -> Option<Role> {
+    let AddedRole {
+        label,
+        colour,
+        dash,
+    } = note.role.clone()?;
+    Some(Role {
+        name: role_name(&label, |name| roles.iter().any(|r| r.name == name)),
+        label,
+        colour: Some(colour),
+        weight: 0.0,
+        dash,
+    })
+}
+
 /// The note in `form` as the plot draws it so far, in place of the one it changes, what it names,
-/// and itself once the file has it.
-fn drawn(form: &NoteForm, of: Option<&Fields>, put: &Put) -> WrittenNote {
+/// and itself once the file has it. `roles` are those there are.
+fn drawn(
+    form: &NoteForm,
+    (of, at): (Option<&Fields>, Option<u64>),
+    roles: &[Role],
+    put: &Put,
+) -> WrittenNote {
     let note = form.note();
+    let role = added(&note, roles);
     let named = form.named();
     let words = |own: &str, theirs: Option<&String>| {
         let theirs = theirs.map_or("", String::as_str);
@@ -140,11 +166,13 @@ fn drawn(form: &NoteForm, of: Option<&Fields>, put: &Put) -> WrittenNote {
             label: label.or_else(|| Some("…".to_owned())),
             kind: words(&note.kind, named.map(|n| &n.kind)),
             text: words(&note.text, named.map(|n| &n.text)),
-            paint: note.paint,
+            paint: role.as_ref().map(|role| role.name.clone()).or(note.paint),
             measure: None,
             values: None,
         },
         instead: instead.into_iter().flatten().collect(),
+        changes: at,
+        role,
     }
 }
 
@@ -527,10 +555,16 @@ impl Capture {
         let document = self.annotating.editing.document();
         let before = std::mem::take(&mut self.cursors);
         place(&mut self.cursors, began);
+        let roles = (self.viewer.recording(|r| r.roles())).unwrap_or_default();
+        let at = (of.as_ref().and_then(|of| of.id.as_deref()))
+            .and_then(|id| self.navigating.navigation.arrival(id));
+        let form = form.adds_roles(&roles);
         self.annotating.writing = Some(Writing {
-            drawn: drawn(&form, of.as_ref(), &Put::Not),
+            drawn: drawn(&form, (of.as_ref(), at), &roles, &Put::Not),
             form,
             of,
+            at,
+            roles,
             stays,
             began,
             before,
@@ -556,7 +590,8 @@ impl Capture {
             _ => {}
         }
         writing.read_figures(&mut self.annotating.measures, &self.channels);
-        let now = drawn(&writing.form, writing.of.as_ref(), &writing.put);
+        let of = (writing.of.as_ref(), writing.at);
+        let now = drawn(&writing.form, of, &writing.roles, &writing.put);
         if writing.drawn != now {
             writing.drawn = now;
             ctx.request_repaint();
@@ -596,13 +631,17 @@ impl Capture {
         ) else {
             return;
         };
-        let note = writing.form.note();
+        let mut note = writing.form.note();
+        let role = added(&note, &writing.roles);
+        if let Some(role) = &role {
+            note.paint = Some(role.name.clone());
+        }
         let id = match note.id.is_empty() {
             true => writing.id_in(document),
             false => note.id.clone(),
         };
         let was = writing.form.was().zip(writing.of.as_ref());
-        writing.put = Put::Waits(Box::new(document.filed(&note, id, was)));
+        writing.put = Put::Waits(Box::new((document.filed(&note, id, was), role)));
         writing.form.put();
     }
 
@@ -643,11 +682,12 @@ impl Capture {
         ) else {
             return;
         };
-        if let Put::Waits(note) = &writing.put
+        if let Put::Waits(waits) = &writing.put
             && document.idle()
         {
+            let (note, role) = &**waits;
             let id = note.id.clone().unwrap_or_default();
-            document.put(ctx, writing.of.as_ref(), Fields::clone(note));
+            document.put(ctx, writing.of.as_ref(), note.clone(), role.as_ref());
             writing.put = Put::Sent(id);
         }
     }

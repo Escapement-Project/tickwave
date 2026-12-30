@@ -559,6 +559,55 @@ settings = {{ data = 7, parity = "even" }}
     }
 }
 
+/// The small trace of a wire is in the role of a note that paints it, as the wire is over the shelf: once
+/// the sidecar says so, and as long as it does.
+#[test]
+fn a_moments_wires_draw_in_the_roles_of_the_notes_on_them() {
+    let orange = egui::Color32::from_rgb(230, 120, 0);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("uart.tickwave");
+    let file = uart_sent([(300_000, "a"), (500_000, "ok")], 1_000_000);
+    std::fs::write(&path, file).unwrap();
+    let options = DecodeOptions::default();
+    let mut h = configured_on(path, vec![0, 1], UARTS, 0..1_000_000, options);
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().shelf.set_height(Some(400.0));
+    show(&mut h, 0, Id::new(uart::BYTE, 300_000));
+    // How many of its lines the card has in the role, and the graph.
+    let lines = |h: &H| {
+        let is = |shape: &egui::Shape| match shape {
+            egui::Shape::Mesh(m) => m.vertices.iter().any(|v| v.color == orange),
+            egui::Shape::LineSegment { stroke, .. } => stroke.color == orange,
+            _ => false,
+        };
+        let shapes = super::super::flat(&h.output().shapes);
+        let edge = edge(h).center().y;
+        let (over, under): (Vec<_>, Vec<_>) =
+            (shapes.iter().filter(|s| is(&s.shape))).partition(|s| s.clip_rect.center().y < edge);
+        [over.len(), under.len()]
+    };
+    let id = h.state().viewer.recording(|r| r.content_id()).unwrap();
+    let hand = |on: &str| {
+        format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n\
+             [[role]]\nname = \"mine\"\ncolour = \"#e67800\"\n\n\
+             [[annotation]]\nid = \"n\"\nstart = 250000\nend = 350000\n\
+             channels = [\"{on}\"]\npaint = \"mine\"\n"
+        )
+    };
+    assert_eq!(lines(&h), [0, 0]);
+    let annotate = |h: &H, on: &str| h.state().viewer.annotate(Some((&hand(on), &[]))).unwrap();
+    annotate(&h, "TX");
+    until(&mut h, "both in the role", |h| {
+        lines(h).iter().all(|&n| n > 0)
+    });
+    annotate(&h, "RX");
+    until(&mut h, "the graph's alone", |h| {
+        let [over, under] = lines(h);
+        over > 0 && under == 0
+    });
+}
+
 /// The two UARTs over all of a recording in which TX sends too much for so wide a window to tell
 /// its bytes apart, up to 70 ms, and RX a word at `at`: the first byte of that selected.
 fn beside_many(at: i64) -> (H, tempfile::TempDir) {

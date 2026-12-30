@@ -743,11 +743,11 @@ shows a recording. Then you can't move them.
 
 ### Channels in one row
 
-Several analog channels can share a row, as on an oscilloscope. On the Open page, take a row by the
-grip before its name and let it go over the middle of another. Channels in the same unit share a
-scale, and others keep their own. Press × after a name to give that channel its row back. A right
-click on a row does both too, and so does the sheet that its name opens. On a touch screen, that sheet is
-the way to do it.
+Several analog channels can share a row, as on an oscilloscope. On the Open page and in the [native
+viewer](native-viewer.md), take a row by the grip before its name and let it go over the middle of
+another. Channels in the same unit share a scale, and others keep their own. Press × after a name to give
+that channel its row back. A right click on a row does both too, and so does the sheet that its name
+opens. On a touch screen, that sheet is the way to do it.
 
 Here three supply rails share a scale, and a load's current and power share a row, each with a scale
 of its own:

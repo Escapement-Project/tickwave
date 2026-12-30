@@ -3,7 +3,7 @@
 use eframe::egui::{self, Rect, Ui, UiBuilder, vec2};
 use escapement_tickwave_egui::Palette;
 
-use super::reworked::Rework;
+use super::reworked::{Refused, Rework};
 use super::{Capture, Drawn};
 use crate::capture_list::Asked;
 
@@ -16,8 +16,8 @@ pub struct Body {
     pub asked: Option<Asked>,
     /// The reader wants another recording to join this one, from a folder where true.
     pub joins: Option<bool>,
-    /// Other channels worked out from a recording's own.
-    pub rework: Option<Rework>,
+    /// Other channels worked out from a recording's own, or why not.
+    pub rework: Option<Result<Rework, Refused>>,
     /// The reader has just set the shelf's height.
     pub resized: bool,
 }
@@ -61,7 +61,7 @@ impl Capture {
         *shelf = self.shelf.height();
         self.ask_of_note(&ctx, palette);
         self.right_click_menu(&ctx);
-        self.folding.say(&ctx, palette, parts.foot);
+        self.say(&ctx, palette, parts.foot);
         Body {
             rework: self.take_rework(&ctx),
             asked: self.take_asked(),

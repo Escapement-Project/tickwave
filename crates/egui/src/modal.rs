@@ -166,11 +166,6 @@ impl Rows {
     }
 }
 
-/// How much of a dialog's height the row of its buttons takes.
-pub fn buttons_height(ui: &Ui) -> f32 {
-    2.0 * ui.spacing().item_spacing.y + OVER + button_height(ui)
-}
-
 /// The row of a dialog's buttons, at its right: `words` are theirs, in the order `add` lays them
 /// out.
 pub fn buttons<R>(ui: &mut Ui, words: &[&str], add: impl FnOnce(&mut Ui) -> R) -> R {

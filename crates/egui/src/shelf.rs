@@ -70,9 +70,9 @@ use pairs::{Does, Pairs};
 use rows::Key as RowKey;
 use table::{On, Table};
 
+pub use crate::decode::Export;
 pub use notes::{By, Note, NoteCard, Notes, Writes};
-pub(crate) use rows::Told;
-pub use writing::{FormAsk, Named, NoteForm, Writing, Written};
+pub use writing::{AddedRole, FormAsk, Named, NoteForm, Writing, Written};
 
 /// The foot's height.
 pub const FOOT: f32 = 40.0;
@@ -218,17 +218,6 @@ impl Pinned {
         self.analyses = analyses;
         Some(self)
     }
-}
-
-/// Text to save after the shelf has drawn, and the name it offers: a list's rows as
-/// `<analysis id>.tsv`, the lines as `<analysis id>.txt` (`<analysis id>-<kind>.txt` where it has
-/// more than one kind of text), the selected item, which `DecodeState::item_text` gives, as
-/// `<analysis id>-item.txt`.
-#[derive(Clone, Debug)]
-#[non_exhaustive]
-pub struct Export {
-    pub filename: String,
-    pub text: String,
 }
 
 /// What a shelf shows and keeps between frames. Its host owns it.

@@ -200,17 +200,37 @@ fn with_expected(mut op: Op, expected: &[Expected]) -> Op {
 /// how it opens as it is.
 pub fn expecting(hand: &str, expected: &[Expected], header: &Header) -> Result<String, String> {
     let was = annotations::view(hand, header).map_err(|e| e.join("; "))?;
-    let was = was.unwrap_or_default();
+    let op = opens_on(None, &was.unwrap_or_default(), header);
+    edit::edit(hand, &with_expected(op, expected)).map_err(|e| e.to_string())
+}
+
+/// `hand`, the sidecar of the recording `header` describes, without the channels `gone` among those it
+/// opens with. The reader sets those by the rows, so taking one out takes it from them too.
+pub fn opening_without(hand: String, gone: &[String], header: &Header) -> Result<String, String> {
+    // A view that can't be read is refused as itself.
+    let Ok(Some(was)) = annotations::view(&hand, header) else {
+        return Ok(hand);
+    };
+    let mut channels = was.channels.clone().unwrap_or_default();
+    if !channels.iter().any(|c| gone.contains(c)) {
+        return Ok(hand);
+    }
+    channels.retain(|c| !gone.contains(c));
+    edit::edit(&hand, &opens_on(Some(channels), &was, header)).map_err(|e| e.to_string())
+}
+
+/// The edit storing `channels`, where there are any to store, of how the recording `header` describes
+/// opens, on the window that `was` says.
+fn opens_on(channels: Option<Vec<String>>, was: &View, header: &Header) -> Op {
     let time = |t: Option<i64>| t.map(|t| time_value(t, header.timebase));
-    let op = Op::View {
-        channels: None,
+    Op::View {
+        channels,
         start: time(was.start),
         end: time(was.end),
         expected: None,
         expected_kinds: None,
         hidden_decoders: None,
-    };
-    edit::edit(hand, &with_expected(op, expected)).map_err(|e| e.to_string())
+    }
 }
 
 /// The channels of the recording `header` describes, in its order.
@@ -703,6 +723,29 @@ mod tests {
         let view = annotations::view(&hand, &header).unwrap();
         assert_eq!(expected_in(view.as_ref()), expected);
         assert!(Opens::default().stored(&header).is_none());
+    }
+
+    /// One that opens with a channel taken out opens without it, and else as it did.
+    #[test]
+    fn a_channel_taken_out_is_not_among_those_it_opens_with() {
+        let bytes = include_bytes!("../../../web/fixtures/identify-swd.tickwave").to_vec();
+        let header = crate::annotation_bundle::footer(&bytes).unwrap().header;
+        let id = &header.content_id;
+        let hand = format!(
+            "format = \"tickwave-annotations/1.4\"\nrecording_id = \"{id}\"\n\n\
+             [view]\nchannels = [\"SWDIO\", \"SWCLK\"]\nstart = 100\nend = 200\n\
+             expected = [\"No answer\"]\n"
+        );
+        let without = |gone: &str| {
+            let hand = opening_without(hand.clone(), &[gone.to_owned()], &header).unwrap();
+            let view = annotations::view(&hand, &header).unwrap().unwrap();
+            (hand, view)
+        };
+        let (_, view) = without("SWDIO");
+        assert_eq!(view.channels, Some(vec!["SWCLK".to_owned()]));
+        assert_eq!((view.start, view.end), (Some(100), Some(200)));
+        assert_eq!(view.expected, ["No answer"]);
+        assert_eq!(without("Drawn").0, hand, "it names none");
     }
 
     #[test]
