@@ -1154,6 +1154,72 @@ fn overlay_sets_one_table() {
     assert_eq!(ok(&with(RAILS, bare), &label), with(RAILS, &named));
 }
 
+/// A trace that stays in an `[[overlay]]` or `[[persistence]]` table keeps its comment, its spacing
+/// and a later version's keys as others come, change and go.
+#[test]
+fn a_trace_that_stays_keeps_what_is_written_of_it() {
+    let overlay = |of: &[&str], traces: serde_json::Value| {
+        serde_json::json!({"op": "overlay", "of": of, "fields": {"traces": traces}}).to_string()
+    };
+    const RAILS: &str = "\n[[overlay]]\nscale = \"own\"\ntraces = [\n  # The supply.\n  \
+                         { channel = \"V\", smooth = 2 },\n  # Its sensor's.\n  \
+                         { channel = \"I\", dash = [2, 1] },\n]\n";
+    let head = HEAD.replace("annotations/1\"", "annotations/1.9\"");
+    let with = |tables: &str| [&head, tables, A, B, C, TAIL].concat();
+    let text = with(RAILS);
+
+    let (v, i) = (
+        serde_json::json!({"channel": "V"}),
+        serde_json::json!({"channel": "I", "dash": [2, 1]}),
+    );
+    let third = overlay(&["V", "I"], serde_json::json!([v, i, {"channel": "P"}]));
+    let more = RAILS.replace("[2, 1] },\n", "[2, 1] },\n  { channel = \"P\" },\n");
+    assert_eq!(ok(&text, &third), with(&more));
+    let last = overlay(&["V", "I", "P"], serde_json::json!([i, {"channel": "P"}]));
+    let less = more.replace("  # The supply.\n  { channel = \"V\", smooth = 2 },\n", "");
+    assert_eq!(ok(&with(&more), &last), with(&less));
+    let plain = overlay(&["V", "I"], serde_json::json!([v, {"channel": "I"}]));
+    assert_eq!(
+        ok(&text, &plain),
+        with(&RAILS.replace(", dash = [2, 1]", ""))
+    );
+
+    const LAID: &str = "\n[[persistence]]\nid = \"eye\"\n\
+                        anchor = { channel = \"SCL\", edge = \"rise\" }\naround = \"-1 us..9 us\"\n";
+    let laid = |traces: serde_json::Value| {
+        let eye = serde_json::json!({"id": "eye", "traces": traces});
+        serde_json::json!({"op": "persistence", "tables": [eye]}).to_string()
+    };
+    let one = [
+        LAID,
+        "traces = [ { channel = \"SCL\", smooth = 2 }, { channel = \"SDA\" } ]\n",
+    ]
+    .concat();
+    let (scl, sda) = (
+        serde_json::json!({"channel": "SCL"}),
+        serde_json::json!({"channel": "SDA"}),
+    );
+    let as_it_is = laid(serde_json::json!([scl, sda]));
+    assert_eq!(ok(&with(&one), &as_it_is), with(&one));
+    let gone = one.replace(", { channel = \"SDA\" }", "");
+    assert_eq!(
+        ok(&with(&one), &laid(serde_json::json!([scl]))),
+        with(&gone)
+    );
+    let own = [
+        LAID,
+        "\n[[persistence.traces]]\nchannel = \"SCL\"\nsmooth = 2\n",
+    ]
+    .concat();
+    assert_eq!(ok(&with(&own), &laid(serde_json::json!([scl]))), with(&own));
+    let both = [
+        LAID,
+        "traces = [{ channel = \"SCL\", smooth = 2 }, { channel = \"SDA\" }]\n",
+    ]
+    .concat();
+    assert_eq!(ok(&with(&own), &as_it_is), with(&both));
+}
+
 /// The role of the name given has its fields set, and one that no table has goes after the last. The
 /// file's format stays, as every version has roles.
 #[test]

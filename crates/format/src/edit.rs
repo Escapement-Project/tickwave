@@ -1211,8 +1211,13 @@ fn set(table: &mut Table, keys: &[&str], given: &[(&str, Value)], goes: impl Fn(
             }
             let mut value = match (item.as_table_like(), value) {
                 (Some(old), Value::InlineTable(new)) => Value::InlineTable(in_order(new, old)),
+                (_, Value::Array(new)) if key == "traces" => Value::Array(traces_over(item, new)),
                 _ => value.clone(),
             };
+            // Only keys that this build doesn't know set them apart.
+            if same(item, &value) {
+                continue;
+            }
             let was_value = match item.as_value() {
                 Some(old) => {
                     *value.decor_mut() = old.decor().clone();
@@ -1241,6 +1246,64 @@ fn set(table: &mut Table, keys: &[&str], given: &[(&str, Value)], goes: impl Fn(
             table.insert_formatted(&k, item);
         }
     }
+}
+
+/// The traces `new` over those a table has: one that stays, by its channel and series, is written as
+/// it was but for what of it changes, its comment and the keys this build doesn't know with it.
+fn traces_over(old: &Item, new: &Array) -> Array {
+    let (mut out, mut were) = match old {
+        Item::Value(Value::Array(a)) => (a.clone(), a.iter().cloned().collect()),
+        Item::ArrayOfTables(a) => {
+            let inline = |t: &Table| Value::InlineTable(t.clone().into_inline_table());
+            (Array::new(), a.iter().map(inline).collect::<Vec<_>>())
+        }
+        _ => return new.clone(),
+    };
+    out.clear();
+    let text = |s: Option<&toml_edit::RawString>| s.and_then(|s| s.as_str()).map(str::to_owned);
+    let last = were.last().map(|v| v.decor().clone()).unwrap_or_default();
+    let (before, after) = (text(last.prefix()), text(last.suffix()));
+    let after = after.filter(|s| !s.contains('#'));
+    // One that is new goes on a line of its own where those before it have one.
+    let before = before.map(|s| s[s.rfind('\n').unwrap_or(0)..].to_owned());
+    let before = before.filter(|s| !s.is_empty() && !s.contains('#'));
+    let on = |v: &Value| {
+        let named = |k| v.as_inline_table()?.get(k)?.as_str().map(str::to_owned);
+        ["channel", "series"].map(named)
+    };
+    for value in new {
+        let was = were.iter().position(|w| on(w) == on(value));
+        let mut trace = match was {
+            Some(k) => were.remove(k),
+            None => {
+                let mut trace = value.clone();
+                if let Some(before) = before.as_ref().filter(|_| !out.is_empty()) {
+                    trace.decor_mut().set_prefix(before);
+                }
+                trace
+            }
+        };
+        if let (Some(trace), Some(value)) = (trace.as_inline_table_mut(), value.as_inline_table()) {
+            for key in persistence::TRACE_KEYS {
+                match (trace.get(key), value.get(key)) {
+                    (None, None) => continue,
+                    (Some(was), Some(now)) if same_value(was, now) => continue,
+                    (_, Some(now)) => drop(trace.insert(key, now.clone())),
+                    (_, None) => drop(trace.remove(key)),
+                }
+                trace.fmt();
+            }
+        }
+        if after.is_some() {
+            trace.decor_mut().set_suffix("");
+        }
+        out.push_formatted(trace);
+    }
+    if let (Some(after), Some(end)) = (after, out.len().checked_sub(1)) {
+        let end = out.get_mut(end).expect("the last");
+        end.decor_mut().set_suffix(after);
+    }
+    out
 }
 
 /// `new` with the keys that `old` has too first, in its order.
