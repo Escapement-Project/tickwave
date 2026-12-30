@@ -38,19 +38,25 @@ impl Capture {
         let Way::Link(to) = self.to_browser().ok()?.way else {
             return None;
         };
-        let document = self.annotating.editing.document();
-        let decoders = || {
-            self.decoding.running() != self.decoding.saved_recipe()
-                || self.decoding.expects_otherwise()
-        };
-        let more = match document {
-            Some(document) if document.notes_changed() => Some("notes"),
-            Some(document) if document.shares().is_some() && !decoders() => Some("joined rows"),
-            Some(document) if document.changed() => Some("decoders"),
-            _ => (self.folding.lays.unsaved()).then_some("persistence views"),
-        };
-        let without = more.map(|more| format!("Your {more} don't go along"));
+        let without = (self.added()).map(|more| format!("Your {more} don't go along"));
         Some(Linked { to, without })
+    }
+
+    /// What the reader has added or changed that isn't saved, in a word: the first there is of these.
+    pub(super) fn added(&self) -> Option<&'static str> {
+        match self.annotating.editing.document() {
+            Some(document) if document.notes_changed() => Some("notes"),
+            Some(document) if document.changed() => {
+                let decoding = &self.decoding;
+                let same = decoding.running() == decoding.saved_recipe();
+                Some(match document.shares() {
+                    _ if same && decoding.expects_otherwise() => "expected errors",
+                    Some(_) if same => "joined rows",
+                    _ => "decoders",
+                })
+            }
+            _ => (self.folding.lays.unsaved()).then_some("persistence views"),
+        }
     }
 
     /// What goes along with its file, once its notes are read.

@@ -2,6 +2,8 @@
 
 use egui::accesskit::Role;
 use escapement_tickwave_egui::Expected;
+use escapement_tickwave_format::annotations::Time;
+use escapement_tickwave_format::edit::{Fields, Op};
 
 use super::right_click::{says as reads, words};
 use super::*;
@@ -277,6 +279,35 @@ fn what_is_expected_is_saved_and_opened_with() {
         says(&mut scene, "0 errors, 2 more that you expect");
         scene.until("nothing to save", |s| s.to_save() == nothing);
     }
+}
+
+/// A link to the window leaves them out, and says so where nothing else is left out.
+#[test]
+fn what_is_expected_is_said_of_a_link_after_the_decoders_and_the_notes() {
+    let (_dir, recording, _) = beside("");
+    let mut scene = again(&recording, "2 errors");
+    assert_eq!(scene.added(), None);
+    scene.press("Expect these: No answer from 0x2C");
+    scene.until("something to save", |s| s.to_save() == Ok(Saves::Notes));
+    assert_eq!(scene.added(), Some("expected errors"));
+    let mut recipe = scene.decoding.recipe.clone();
+    recipe.analyses[0].id = "wire".to_owned();
+    let Scene { capture, ctx, .. } = &mut scene;
+    capture.decode(ctx, recipe);
+    // As one changed in its form is.
+    capture.decoding.recipe = Default::default();
+    scene.until("the decoder", |s| s.added() == Some("decoders"));
+    let Scene { capture, ctx, .. } = &mut scene;
+    let note = Op::Insert {
+        index: 0,
+        fields: Fields {
+            id: Some("mine".to_owned()),
+            start: Some(Time::Ticks(10)),
+            ..Fields::default()
+        },
+    };
+    capture.annotating.editing.apply(ctx, note);
+    scene.until("the note", |s| s.added() == Some("notes"));
 }
 
 /// Left without a Save, what the reader expects is as they left it, and what the sidecar says
