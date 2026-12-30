@@ -128,3 +128,41 @@ fn a_list_of_a_few_has_no_field() {
         assert_eq!(h.state().1, Some(4));
     }
 }
+
+/// By the keyboard alone: Enter opens the list as Space does and takes nothing yet, and the key that
+/// shuts it, on a choice or on none, leaves the focus on the button, where it was. A press on a choice
+/// leaves it off.
+#[test]
+fn the_focus_goes_into_a_list_and_back_to_its_button() {
+    for many in [5, 6] {
+        let mut h = of(many, Some(1));
+        let on = |h: &H| {
+            h.get_by_role_and_label(Role::Button, "Of what")
+                .is_focused()
+        };
+        press(&mut h, Key::Tab);
+        assert!(on(&h));
+        for (opens, shuts) in [
+            (Key::Enter, Key::Enter),
+            (Key::Space, Key::Enter),
+            (Key::Enter, Key::Escape),
+        ] {
+            h.state_mut().1 = None;
+            press(&mut h, opens);
+            assert!(
+                h.query_by_label("Wire 2").is_some(),
+                "{many}: {opens:?} opens it"
+            );
+            assert!(h.state().1.is_none() && !on(&h), "{many}: {opens:?}");
+            press(&mut h, Key::ArrowDown);
+            press(&mut h, shuts);
+            assert!(h.query_by_label("Wire 2").is_none());
+            assert_eq!(h.state().1, (shuts == Key::Enter).then_some(2));
+            assert!(on(&h), "{many}: {shuts:?} goes back");
+        }
+        press(&mut h, Key::Enter);
+        h.get_by_label("Wire 4").click();
+        h.run_steps(3);
+        assert!(h.state().1 == Some(4) && !on(&h));
+    }
+}
