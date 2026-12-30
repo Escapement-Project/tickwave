@@ -1797,7 +1797,10 @@ function openPage(): void {
     // `tickwave open` keeps it beside the recording it serves, which a copy elsewhere doesn't change.
     if (at?.name === hand && !(linked && saveTo)) at.bundled(from, files[hand], whole.name, otherwise);
     // What joins another recording, or comes back, is as saved. One without the agents' notes is a copy.
-    if (onStage && !onStage.from && !linked && corner.agentsToo) onStage = { ...onStage, file: whole, sidecar: [] };
+    if (onStage && !onStage.from && !linked && corner.agentsToo) {
+      onStage = { ...onStage, file: whole, sidecar: [] };
+      corner.decoded.saved();
+    }
     return { whole, hand: files[hand] };
   }
 
