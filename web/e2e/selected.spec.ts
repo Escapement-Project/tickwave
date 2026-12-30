@@ -653,12 +653,15 @@ async function looking(page: Page, window: string, citation: string) {
   return { view, back, moves: await countMoves(view), go: await holdLooks(view) };
 }
 
-for (const act of ["a drag", "Escape"])
-  test(`${act} while › looks past the window ends the look: the view stays there with the same item selected, and › looks again from it`, async ({ page }) => {
+for (const act of ["a drag", "Escape on the plot", "Escape on the card"])
+  test(`${act} while › looks past the window ends the look: the view stays there with the same item selected and the cursors where they were, and › looks again from it`, async ({ page }) => {
     const { view, moves, go } = await looking(page, WAITS.window, WAITS.citation);
+    const marks = { a: 384_295_000, b: null };
+    await view.evaluate((v, m) => void ((v as unknown as { cursors: typeof m }).cursors = m), marks);
     await arrow(view, "Next").click();
     await expect.poll(moves).toBe(1);
-    if (act === "Escape") await view.locator(".plot").press("Escape");
+    if (act === "Escape on the plot") await view.locator(".plot").press("Escape");
+    else if (act === "Escape on the card") await page.keyboard.press("Escape");
     else {
       const looked = await win(view);
       await view.locator(".plot").scrollIntoViewIfNeeded();
@@ -675,6 +678,7 @@ for (const act of ["a drag", "Escape"])
     await settled(view);
     await answered(page);
     expect(await win(view)).toEqual(chosen);
+    expect(await cursorsOf(view)).toEqual(marks);
     expect((await item(view))?.citation).toBe(WAITS.citation);
     await arrow(view, "Next").click();
     await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000 }).not.toBe(WAITS.citation);

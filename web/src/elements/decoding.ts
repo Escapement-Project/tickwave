@@ -1391,9 +1391,11 @@ export class Decoding {
     this.#shelf?.stepsChanged();
   }
 
-  /** Ends the look past the window under way, where it is. */
-  stopLook(): void {
+  /** Ends the look past the window under way, where it is. Whether there was one. */
+  stopLook(): boolean {
+    const looked = this.#look !== null;
     this.#look = null;
+    return looked;
   }
 
   /** The item under the pointer, if any. */
