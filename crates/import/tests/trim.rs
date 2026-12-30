@@ -313,9 +313,20 @@ fn a_stretch_keeps_its_part_of_the_sidecar() {
     let before = r#"{"channels":["CLK"],"end":200,"id":"burst/100","kind":"burst","start":100}"#;
     let burst = r#"{"channels":["CLK"],"end":1200,"id":"burst/1100","kind":"burst","start":1100}"#;
     let files = sidecar(&id, "whole", HAND, &[before, burst], &[before]);
-    let (part, trimmed) = trimmed(&file, Some(&files), 1_000..3_000).unwrap();
+    let (part, trimmed) = self::trimmed(&file, Some(&files), 1_000..3_000).unwrap();
     assert_eq!(trimmed.notes, []);
     assert_eq!((trimmed.kept, trimmed.outside), (7, 6));
+
+    // In lines that end in CRLF too.
+    let mut crlf = files.clone();
+    let hand = crlf.get_mut("whole.annotations.toml").unwrap();
+    *hand = hand.replace('\n', "\r\n");
+    let (same, _) = self::trimmed(&file, Some(&crlf), 1_000..3_000).unwrap();
+    let hand = |file: &[u8]| {
+        let files = opened(file.to_vec()).bundled.unwrap();
+        files["part.annotations.toml"].clone()
+    };
+    assert_eq!(hand(&same), hand(&part).replace('\n', "\r\n"));
 
     let part = opened(part);
     let id = part.header.content_id.to_string();
