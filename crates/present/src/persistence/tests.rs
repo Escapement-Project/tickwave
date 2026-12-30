@@ -167,7 +167,7 @@ fn a_file_reads_back_as_the_views_it_was_left_with() {
          [[persistence]]\nid = \"odd\"\nanchor = \"nothing\"\n\n\
          # why it is here\n[[persistence]]\nid = \"eye\"\nanchor = \"SWCLK:rise\"\n\
          around = \"-20ns .. 80ns\" # one bit\npaint = {{ channel = \"SWDIO\", role = \"r\" }}\n\
-         traces = [{{ channel = \"SWDIO\" }}]\n\n[[role]]\nname = \"r\"\n",
+         traces = [{{ channel = \"SWDIO\", colour = [\"#112233\", \"#ddeeff\"] }}]\n\n[[role]]\nname = \"r\"\n",
         header.content_id
     );
     let read = |hand: &str| annotations::persistences(hand, &[], &header).0;

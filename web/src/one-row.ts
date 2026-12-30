@@ -13,7 +13,7 @@ export const FURTHER: readonly (readonly number[])[] = [[1, 3], [6, 3], [8, 2, 1
 interface Trace {
   readonly channel: string;
   readonly series?: string;
-  readonly colour?: readonly [day: string, night: string];
+  readonly colour?: string | readonly [day: string, night: string];
   readonly dash?: readonly number[];
 }
 
@@ -34,7 +34,7 @@ export interface OneRow {
 export const traceOf = ({ channel, series, colour, dash }: DeclaredOverlay["traces"][number]): Trace => ({
   channel,
   ...(series !== null && { series }),
-  ...(colour && { colour: [colour.day, colour.night] as const }),
+  ...(colour && { colour: colour.day === colour.night ? colour.day : ([colour.day, colour.night] as const) }),
   ...(dash && { dash }),
 });
 const holding = (rows: OneRow, channel: string) => rows.overlays.find((o) => o.traces.some((t) => t.channel === channel));

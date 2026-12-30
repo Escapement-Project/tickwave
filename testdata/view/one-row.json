@@ -37,15 +37,15 @@
       "name": "a joined row joins whole, how its traces look with it, and its own table goes first",
       "units": {"A": "V", "B": "V", "C": "V", "D": "V"},
       "overlays": [
-        {"scale": "shared", "traces": ["A", {"channel": "B", "dash": [2, 1]}]},
+        {"scale": "shared", "traces": ["A", {"channel": "B", "colour": {"day": "#445566", "night": "#445566"}, "dash": [2, 1]}]},
         {"scale": "shared", "traces": [{"channel": "C", "series": "verge"}, {"channel": "D", "colour": {"day": "#112233", "night": "#ddeeff"}, "dash": [2, 1]}]}
       ],
       "join": ["D", "A"],
       "expect": [
         {"of": ["C", "D"], "fields": {"traces": []}},
-        {"of": ["A", "B"], "fields": {"scale": "shared", "traces": [{"channel": "A"}, {"channel": "B", "dash": [2, 1]}, {"channel": "C", "series": "verge"}, {"channel": "D", "colour": ["#112233", "#ddeeff"]}]}}
+        {"of": ["A", "B"], "fields": {"scale": "shared", "traces": [{"channel": "A"}, {"channel": "B", "colour": "#445566", "dash": [2, 1]}, {"channel": "C", "series": "verge"}, {"channel": "D", "colour": ["#112233", "#ddeeff"]}]}}
       ],
-      "note": "D's dash is B's, and the two would look alike: its place gives it one"
+      "note": "a colour goes in once where day and night have the same; D's dash is B's, and the two would look alike: its place gives it one"
     },
     {
       "name": "a fifth trace and a sixth each get a dash of their own",
