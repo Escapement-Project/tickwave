@@ -74,3 +74,19 @@ test("the keyboard bringing the focus to the plot shows its keys over it until a
   await plot.click();
   expect(await hint.getAttribute("class")).not.toMatch(/shown/);
 });
+
+test("over a persistence view the keys shown are those it takes: none goes to an edge", async ({ page }) => {
+  await page.goto("/e2e/pages/view.html?open&src=fixtures/persistence.bundle.tickwave&persistence=data");
+  const view = page.locator("#v");
+  await expect(view.locator(".folds .key .counted").first()).toBeVisible();
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  const [plot, hint] = [view.locator(".plot"), view.locator(".hint")];
+  await plot.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(plot).toBeFocused();
+  await expect(hint).toHaveText("← → pan, ↑ ↓ zoom, Home fits the window around each occurrence, Enter places a cursor, Esc clears");
+  await expect(hint).toHaveClass(/shown/);
+  await page.keyboard.press("ArrowRight");
+  await expect(hint).not.toHaveClass(/shown/);
+});

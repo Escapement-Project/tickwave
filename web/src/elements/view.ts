@@ -104,6 +104,8 @@ const EMPTY_LANE = "No notes on the channels shown";
 /** What the plot says as the keyboard brings the focus to it, until a key is pressed there: the
  * keys its label names. */
 const KEYS_SAID = "← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, . takes A to the next edge and > B, Esc clears";
+/** Of a persistence view, whose traces have no one next edge. */
+const FOLDED_KEYS_SAID = "← → pan, ↑ ↓ zoom, Home fits the window around each occurrence, Enter places a cursor, Esc clears";
 /** The most steps from edge to edge that wait their turn, so a key held down stops soon after it is
  * let go. */
 const STEPS_DUE = 8;
@@ -3575,6 +3577,10 @@ export class TickwaveView extends TickwaveElement {
     else if (s) this.#editor.trimTo(s.start, s.end);
   }
 
+  #unsayKeys(): void {
+    for (const keys of [KEYS_SAID, FOLDED_KEYS_SAID]) this.#unsay(keys);
+  }
+
   #listen(): void {
     const box = this.#plotBox;
     // A persistence view has no one place of the recording under the pointer.
@@ -3582,7 +3588,7 @@ export class TickwaveView extends TickwaveElement {
     // In the capture phase: a press on a scale or a handle counts as one in the plot.
     const pressed = (e: PointerEvent) => {
       this.#wheelZooms ||= e.pointerType !== "touch";
-      this.#unsay(KEYS_SAID);
+      this.#unsayKeys();
     };
     for (const e of [box, this.#over.el]) e.addEventListener("pointerdown", pressed, { capture: true });
     this.root.querySelector(".stage")!.addEventListener("pointerleave", () => (this.#wheelZooms = false));
@@ -3785,13 +3791,13 @@ export class TickwaveView extends TickwaveElement {
     );
     box.addEventListener("focus", () => {
       // A page may put the focus here itself as it opens, on a phone too, where there are no keys.
-      if (box.matches(":focus-visible") && !byFinger()) this.#say(KEYS_SAID, 5000);
+      if (box.matches(":focus-visible") && !byFinger()) this.#say(this.#persistence.id === null ? KEYS_SAID : FOLDED_KEYS_SAID, 5000);
     });
-    box.addEventListener("blur", () => this.#unsay(KEYS_SAID));
+    box.addEventListener("blur", () => this.#unsayKeys());
     box.addEventListener("keydown", (e) => {
       // A key a control in the plot acted on, or one on a row's name, is theirs.
       if (browserKey(e) || e.defaultPrevented || (e.target as Element).closest?.(".row-name, [slot]")) return;
-      this.#unsay(KEYS_SAID);
+      this.#unsayKeys();
       if (this.#persistence.keydown(e)) return;
       const span = this.#plot.target.end - this.#plot.target.start;
       switch (e.key) {
