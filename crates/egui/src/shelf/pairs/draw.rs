@@ -225,7 +225,8 @@ impl Pairs {
         let marks = 3.0 + f32::from(u8::from(scene.exports));
         let marks = marks * (tall + gap);
         let wires = on.from.wires();
-        let names: Vec<String> = wires.iter().map(|&c| scene.channel(c).to_owned()).collect();
+        let listed = scene.listed();
+        let names: Vec<String> = wires.iter().map(|&c| listed(c).to_owned()).collect();
         let (names, kinds) = (pick::width(ui, &names), KINDS.map(|kind| kinded(ui, kind)));
         let words = ["From", "to the next"];
         let [first, second] = words.map(|words| {
@@ -278,14 +279,14 @@ impl Pairs {
     ) {
         let (p, scene) = (on.scene.p, on.scene);
         ui.label(RichText::new(words).color(p.ink_2));
-        let names: Vec<Choice<'_>> = (wires.iter())
-            .map(|&c| Choice::new(scene.channel(c)))
-            .collect();
+        let listed = scene.listed();
+        let names: Vec<Choice<'_>> = wires.iter().map(|&c| Choice::new(listed(c))).collect();
         let name = ["From wire", "To wire"][k];
         let now = scene.channel(to[k].channel);
         let id = ui.scope_id().with(("wire", k));
         let at = wires.iter().position(|&c| c == to[k].channel);
-        let choose = Pick::new(id, now, "Wire", &names).width(wide).current(at);
+        let choose = Pick::new(id, listed(to[k].channel), "Wire", &names);
+        let choose = choose.width(wide).current(at);
         let (button, taken) = pick::pick(ui, p, &choose);
         icons::named(&button, &format!("{name}: {now}"));
         if let Some(n) = taken {
@@ -520,13 +521,13 @@ impl Pairs {
         on: &On<'_>,
         (ends, pairs): ([PairEnd; 2], &Counted),
     ) -> Vec<(Option<Alone>, String, String)> {
-        let scene = on.scene;
+        let (scene, listed) = (on.scene, on.scene.listed());
         let mut chips = Vec::new();
         for (k, left) in pairs.alone.iter().enumerate() {
             // Of one wire each edge between two pairs is of both.
             if left.count > 0 && ends[0].channel != ends[1].channel {
                 let end = ends[k];
-                let (name, kind) = (scene.channel(end.channel), edges(end.kind, left.count));
+                let (name, kind) = (listed(end.channel), edges(end.kind, left.count));
                 let says = format!("{name} {kind} in no pair");
                 chips.push((Some(Alone::End(k)), format_count(left.count as i64), says));
             }
@@ -540,7 +541,7 @@ impl Pairs {
         let cut = (self.limit.as_ref()).map(|l| pairs.unit.limit(&l.time, scene.timebase));
         let (n, says) = if let Some(wider) = &pairs.wider {
             let shortest = pairs.unit.format(wider.shortest.ticks, scene.timebase);
-            let name = scene.channel(ends[wider.end].channel);
+            let name = listed(ends[wider.end].channel);
             let under = match (&self.limit, cut.and_then(|cut| pairs.wider_past(cut))) {
                 (Some(limit), Some(past)) => {
                     format!(", {} under {}", format_count(past.under as i64), limit.says)
@@ -550,7 +551,7 @@ impl Pairs {
             let says = format!("with both edges of {name}, the shortest {shortest}{under}");
             (wider.count, says)
         } else if let Some((end, _)) = self.widened {
-            let name = scene.channel(ends[end].channel);
+            let name = listed(ends[end].channel);
             (pairs.count, format!("with both edges of {name}"))
         } else {
             return chips;
@@ -619,11 +620,12 @@ impl Pairs {
         let channels = &scene.facts.channels;
         let one = (a.channel == b.channel).then_some(a.channel);
         let other = |c: &usize| channels[*c].unavailable.is_none() && Some(*c) != one;
-        let own = one.map_or(BOTH_WIRES, |c| scene.channel(c));
+        let listed = scene.listed();
+        let own = one.map_or(BOTH_WIRES, &listed);
         let others: Vec<usize> = (0..channels.len()).filter(other).collect();
         let mut choices = vec![Choice::new(own)];
-        choices.extend(others.iter().map(|&c| Choice::new(scene.channel(c))));
-        let now = self.wire.map_or(own, |c| scene.channel(c));
+        choices.extend(others.iter().map(|&c| Choice::new(listed(c))));
+        let now = self.wire.map_or(own, &listed);
         let id = ui.scope_id().with("trace");
         // After both wires' own.
         let at = (self.wire).map_or(Some(0), |c| Some(1 + others.iter().position(|&o| o == c)?));

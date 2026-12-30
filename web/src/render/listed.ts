@@ -5,7 +5,7 @@
 import type { ViewRow } from "../rows.ts";
 import type { Palette } from "../palette.ts";
 import { grown } from "./heights.ts";
-import { elide } from "./fit.ts";
+import { elide, elideName } from "./fit.ts";
 
 /** A row of a view: one of rows.ts's, or under the digital channel `of`, how long each of its pulses lasts. */
 export type ShownRow = ViewRow | { readonly kind: "lengths"; readonly of: number };
@@ -219,7 +219,7 @@ export function drawNames(d: DrawNames): ReadonlySet<string> {
     const end = Math.min(nameEnd(line, list, d.width, scale), readingEnd(line, list, d.width, scale) - (reading > 0 ? reading + GAP : 0));
     ctx.font = nameFont;
     const measure = (s: string) => d.measure(s, nameFont);
-    const name = elide(line.name, end - x, measure, 1);
+    const name = elideName(line.name, end - x, measure, 1);
     const plain = line.row.kind === "decoder" || line.row.kind === "channel" || line.row.kind === "wire";
     ctx.fillStyle = plain ? p.ink : p.ink2;
     if (name) ctx.fillText(name, x, base);

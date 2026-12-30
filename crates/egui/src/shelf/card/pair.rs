@@ -64,7 +64,8 @@ impl<'s> PairOn<'s> {
         did: &mut Did,
     ) -> (f32, Option<Beam>) {
         view.of = None;
-        let names = self.ends.map(|end| self.scene.channel(end.channel));
+        let listed = self.scene.listed();
+        let names = self.ends.map(|end| listed(end.channel));
         let words = match self.one {
             Of::Pair(_) => heading(&self.ends, names),
             Of::Edge { end, sure, .. } => alone(names[end], self.ends[end].kind, sure),
@@ -93,7 +94,7 @@ impl<'s> PairOn<'s> {
         };
         let edge = |end: usize, at: i64| {
             let PairEnd { channel, kind: of } = self.ends[end];
-            let says = format!("{} {}", self.scene.channel(channel), kind(of));
+            let says = format!("{} {}", self.scene.listed()(channel), kind(of));
             cell(self.time(end, at), says, at..at)
         };
         match self.one {

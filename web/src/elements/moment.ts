@@ -13,7 +13,7 @@ import { Track } from "../render/track.ts";
 import { swatch } from "../roles.ts";
 import { isAbort, type AnalogChannel, type SpanStatistics } from "../source.ts";
 import type { Loaded } from "./base.ts";
-import { el } from "./dom.ts";
+import { el, sayName } from "./dom.ts";
 import { byFinger, FINGER_PX } from "./finger.ts";
 import { icon } from "./icons.ts";
 import { valueAt } from "./measured.ts";
@@ -267,7 +267,8 @@ export class Moment {
       const row = el(presses ? "button" : "div", "mrow") as HTMLElement;
       row.style.height = `${each}px`;
       row.dataset.key = r.key;
-      const name = el("span", "name", r.name);
+      const name = el("span", "name");
+      sayName(name, r.name);
       name.style.width = `${names - 6}px`;
       name.title = r.name;
       const words = el("span", "words");

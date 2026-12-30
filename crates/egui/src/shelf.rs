@@ -52,6 +52,7 @@ use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::shape::ChannelShape;
 
+use crate::cells::scopes;
 use crate::decode::about::Of;
 use crate::decode::{Analysis, Around, Chosen, Decode, DecodeState, Expected, KeptItem};
 use crate::graph::{CursorTool, Shown};
@@ -704,6 +705,12 @@ impl Scene<'_> {
     fn channel(&self, c: usize) -> &str {
         let own = || self.facts.channels.get(c).map_or("", |c| c.name.as_str());
         (self.names.iter().find(|(of, _)| *of == c)).map_or_else(own, |(_, name)| name)
+    }
+
+    /// The name of each channel in a list to choose from: without the scopes that all of them share.
+    fn listed<'s>(&'s self) -> impl Fn(usize) -> &'s str {
+        let from = scopes((0..self.facts.channels.len()).map(|c| self.channel(c)));
+        move |c| self.channel(c).get(from..).unwrap_or_default()
     }
 
     /// The tick of channel `c`'s source: what a time of that channel alone reads to.

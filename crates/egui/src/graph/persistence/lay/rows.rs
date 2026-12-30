@@ -198,7 +198,7 @@ impl Graph<'_> {
             draw::swatch(painter, pos2(left, y), length, &pen);
             let room = right - from - if several { CROSS } else { 0.0 };
             let name = &t.traces[k].name;
-            let (words, cut) = cells::cut(painter, name, &p.labels, p.ink, room);
+            let (words, cut) = cells::cut_name(painter, name, &p.labels, p.ink, room);
             let at = Align2::LEFT_CENTER.anchor_size(pos2(from, y), words.size());
             painter.galley(at.min, words, p.ink);
             if cut {

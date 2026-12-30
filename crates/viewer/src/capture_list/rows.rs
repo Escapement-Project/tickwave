@@ -6,6 +6,7 @@ use eframe::egui::{
     self, Align2, Checkbox, Id, Key, Rangef, Rect, Role, Sense, TextEdit, TextWrapMode, Ui,
     UiBuilder, WidgetInfo, WidgetText, pos2, vec2,
 };
+use escapement_tickwave_egui::controls::cut_name;
 use escapement_tickwave_egui::view::readouts::format_count;
 use escapement_tickwave_egui::{Palette, Rooms, RowSays, Taking};
 use escapement_tickwave_present::taking::{edges_said, in_less_room, kept_said, moved_said};
@@ -283,9 +284,7 @@ fn field<'t>(text: &'t mut String, hint: &str) -> TextEdit<'t> {
 /// The channel's own name: the button that drops its sheet down.
 fn own_name(ui: &Ui, p: &Palette, row: &Row, (at, open): (Rect, bool)) -> egui::Response {
     let ink = if row.take { p.ink } else { p.ink_2 };
-    let words = WidgetText::from(egui::RichText::new(&row.own).font(p.labels.clone()));
-    let wrap = Some(TextWrapMode::Truncate);
-    let words = words.into_galley(ui, wrap, at.width(), p.labels.clone());
+    let (words, _) = cut_name(ui.painter(), &row.own, &p.labels, ink, at.width());
     let middle = at.center().y;
     let tall = Rangef::point(middle).expand(words.size().y / 2.0 + 3.0);
     let at = Rect::from_x_y_ranges(at.x_range(), tall);

@@ -84,6 +84,21 @@ test("the strip's two ends cut every channel, dragged or by a time typed, and Sa
   expect((await save(page)).bytes.equals(cli(...flags)), `the recording is the CLI's with ${flags.join(" ")}`).toBe(true);
 });
 
+test("a wire named by its path through a simulator's scopes keeps the end of it where there is no room for all", async ({ page }) => {
+  const wires = ["nRST", "scl_io", "sda_io"].map((name, i) => `$var wire 1 ${"!#%"[i]} ${name} $end`);
+  const scopes = ["testbench", "board", "i2c_master_core"];
+  const vcd = ["$timescale 1ns $end", ...scopes.map((s) => `$scope module ${s} $end`), ...wires, ...scopes.map(() => "$upscope $end"), "$enddefinitions $end", "#0", "0!", "0#", "0%", "#5000", "1!", "1#", "#9000", "0!", ""].join("\n");
+  await page.goto("/dist/site/open.html");
+  await page.locator("#files").setInputFiles({ name: "sim.vcd", mimeType: "text/plain", buffer: Buffer.from(vcd) });
+  const own = page.locator(".take-row .own");
+  await expect(own).toHaveText(["nRST", "scl_io", "sda_io"].map((n) => `${scopes.join(".")}.${n}`));
+  const cut = await own.evaluateAll((all) => all.map((n) => {
+    const [room, name] = [n.getBoundingClientRect(), n.firstElementChild!.getBoundingClientRect()];
+    return { start: name.left < room.left, end: Math.abs(name.right - room.right) < 1 };
+  }));
+  expect(cut).toEqual([1, 2, 3].map(() => ({ start: true, end: true })));
+});
+
 test("the size under the rows is said to be with every channel, once one is left out", async ({ page }) => {
   await open(page);
   const size = /^[\d.]+\sKiB, converted in [\d.]+ s$/;

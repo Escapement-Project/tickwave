@@ -277,14 +277,47 @@ pub(crate) fn elide(
     least: usize,
     measure: impl Fn(&str) -> f32,
 ) -> Option<String> {
+    elided(text, (room, false), least, measure)
+}
+
+/// Whether `name` is a wire's path through a simulator's scopes, as `top.i2c.scl`: many of a recording
+/// then begin alike, and its end says which it is. fit.ts's `isPath`.
+fn is_path(name: &str) -> bool {
+    let begins = name.starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '\\' | '$'));
+    let last = name.rsplit(['.', '/']).next().map_or(0, str::len);
+    begins && (1..name.len()).contains(&last) && !name.contains(char::is_whitespace)
+}
+
+/// `elide` for a name: a path keeps its end. fit.ts's `elideName`.
+pub(crate) fn elide_name(
+    name: &str,
+    room: f32,
+    least: usize,
+    measure: impl Fn(&str) -> f32,
+) -> Option<String> {
+    elided(name, (room, is_path(name)), least, measure)
+}
+
+/// The most of `text` that fits `room` with an ellipsis: its first characters, or its last where it's to
+/// keep its `end`.
+fn elided(
+    text: &str,
+    (room, end): (f32, bool),
+    least: usize,
+    measure: impl Fn(&str) -> f32,
+) -> Option<String> {
     if measure(text) <= room {
         return Some(text.to_owned());
     }
     let chars: Vec<char> = text.chars().collect();
-    let cut = |n: usize| {
-        let mut s: String = chars[..n].iter().collect::<String>().trim_end().to_owned();
-        s.push(ELLIPSIS);
-        s
+    let cut = |n: usize| match end {
+        true => std::iter::once(&ELLIPSIS)
+            .chain(&chars[chars.len() - n..])
+            .collect(),
+        false => format!(
+            "{}{ELLIPSIS}",
+            chars[..n].iter().collect::<String>().trim_end()
+        ),
     };
     let (mut lo, mut hi) = (0, chars.len());
     while lo < hi {
@@ -303,7 +336,7 @@ pub(crate) fn elide(
 /// the room is drawn squeezed into it.
 pub(crate) fn fit_name(name: &str, room: f32, measure: impl Fn(&str) -> f32) -> Option<String> {
     match room > 0.0 {
-        true => elide(name, room / squeeze_for(name), LEAST, measure),
+        true => elide_name(name, room / squeeze_for(name), LEAST, measure),
         false => None,
     }
 }
@@ -361,6 +394,25 @@ mod tests {
             let sub_font = harfrust::Font::new(sub, 0).unwrap();
             assert_eq!(shaped(&font(face)), shaped(&sub_font), "{face:?}");
         }
+    }
+
+    /// The names that the page's test reads too.
+    #[test]
+    fn a_path_keeps_its_end() {
+        let table = include_str!("../../../testdata/view/names.json");
+        let table: serde_json::Value = serde_json::from_str(table).unwrap();
+        for (names, want) in [("paths", true), ("names", false)] {
+            for name in table[names].as_array().unwrap() {
+                assert_eq!(is_path(name.as_str().unwrap()), want, "{name}");
+            }
+        }
+        let measure = |s: &str| 6.0 * s.chars().count() as f32;
+        let cut = |name, room| elide_name(name, room, LEAST, measure);
+        let path = "top.board.i2c.scl";
+        assert_eq!(cut(path, 60.0).as_deref(), Some("…d.i2c.scl"));
+        assert_eq!(cut("SWD sessions", 60.0).as_deref(), Some("SWD sessi…"));
+        assert_eq!(cut(path, 102.0).as_deref(), Some(path));
+        assert_eq!(cut(path, 36.0), None);
     }
 
     #[test]

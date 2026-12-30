@@ -6,6 +6,7 @@
 import { isMergePreview } from "../merge-preview.ts";
 import { EDGE_KINDS, formatPair, pairLimit, ticksPast, type ChannelShape, type EdgeKind, type PairEnd, type PairOrder, type PairsAsk, type PairsPast, type PairsRead, type PairsReading, type Side } from "../pairs.ts";
 import { formatCount, plainFigure, TIME_UNITS } from "../readouts.ts";
+import { unscoped } from "../render/fit.ts";
 import { stretchOf } from "../render/small.ts";
 import { isAbort, type Ratio } from "../source.ts";
 import { Spread } from "../spread.ts";
@@ -298,10 +299,16 @@ export class PairsList extends Lists {
     if (l.source.pairs) void this.#begin(l, ask);
   }
 
+  /** The name each channel has in the list, by its index: without the scopes that all of them share. */
+  #names(): string[] {
+    return unscoped((this.#pairs.loaded()?.info.channels ?? []).map((_, i) => this.#pairs.name(i)));
+  }
+
   /** What the sentence can be about: the channels drawn before those that aren't. Whether they have
    * other names now. */
   #sentence(l: Loaded): boolean {
-    const all = this.#digital(l).map((i) => [i, this.#pairs.name(i)] as const);
+    const names = this.#names();
+    const all = this.#digital(l).map((i) => [i, names[i]] as const);
     const says = JSON.stringify(all);
     const other = this.#wires[0].dataset.says !== says;
     this.#ends!.forEach((e, i) => {
@@ -793,7 +800,7 @@ export class PairsList extends Lists {
       const [a, b, t] = triple(this.#rows, i);
       if (edges) {
         const { on, heading } = await this.#lone(a);
-        lines.push(`${this.host.ms(a, on[0])}\t${heading}`);
+        lines.push(`${this.host.ms(a, on[0])}\t${heading.replace(this.#names()[on[0]], () => this.#pairs.name(on[0]))}`);
       } else lines.push([this.host.ms(a, this.#ends[0].channel), this.host.ms(b, this.#ends[1].channel), plainFigure(this.#time(t), TIME_UNITS, "ms"), ...(past ? [this.#pastBy(t) ? "yes" : ""] : [])].join("\t"));
     }
     const n = lines.length - 1;
@@ -808,13 +815,14 @@ export class PairsList extends Lists {
     const [first, second] = [this.#edge(a), this.#edge(b)];
     const long = this.#time(ticks);
     const past = this.#pastBy(ticks);
+    const names = this.#names();
     const [from, to] = [this.host.time(start, a.channel), this.host.time(end, b.channel)];
     return {
       start,
       end,
       ticks,
       room: end - start,
-      heading: a.channel !== b.channel ? `${this.#pairs.name(a.channel)} to ${this.#pairs.name(b.channel)}` : `${this.#pairs.name(a.channel)} ${a.kind === b.kind && a.kind !== "edge" ? "period" : "pulse"}`,
+      heading: a.channel !== b.channel ? `${names[a.channel]} to ${names[b.channel]}` : `${names[a.channel]} ${a.kind === b.kind && a.kind !== "edge" ? "period" : "pulse"}`,
       when: [from, long],
       cells: [
         cell(from, first, start, start),
@@ -843,7 +851,7 @@ export class PairsList extends Lists {
       end: tick,
       ticks: null,
       room: ((this.#read!.median ?? 0) * num) / den / this.#rate,
-      heading: `${this.#pairs.name(of.channel)} ${KINDS[of.kind].one}${a === "unsure" ? "" : ", in no pair"}`,
+      heading: `${this.#names()[of.channel]} ${KINDS[of.kind].one}${a === "unsure" ? "" : ", in no pair"}`,
       when: [time, null],
       cells: [cell(time, edge, tick, tick)],
       span: { start: tick, end: tick, channels: this.#named([of]) },
@@ -862,7 +870,7 @@ export class PairsList extends Lists {
   }
 
   #edge(e: PairEnd): string {
-    return `${this.#pairs.name(e.channel)} ${KINDS[e.kind].mark}`;
+    return `${this.#names()[e.channel]} ${KINDS[e.kind].mark}`;
   }
 
   #named(ends: readonly PairEnd[]): readonly string[] {
@@ -932,27 +940,27 @@ export class PairsList extends Lists {
   }
 
   #sayApart(): void {
-    const [r, ends] = [this.#read, this.#ends];
+    const [r, ends, names] = [this.#read, this.#ends, this.#names()];
     const chips: { readonly key: string; readonly n: number; readonly says: string; readonly on: boolean; press(): void }[] = [];
     if (r && ends) {
       const unpaired = (end: 0 | 1) => {
         const { count } = r.alone[end];
         const k = KINDS[ends[end].kind];
         // On one wire each edge has its next: none is left out but at a gap or an end.
-        if (count > 0 && ends[0].channel !== ends[1].channel) chips.push({ key: `lone ${end}`, n: count, says: `${this.#pairs.name(ends[end].channel)} ${count === 1 ? k.one : k.many} in no pair`, on: this.#alone === end, press: () => this.#narrow(end) });
+        if (count > 0 && ends[0].channel !== ends[1].channel) chips.push({ key: `lone ${end}`, n: count, says: `${names[ends[end].channel]} ${count === 1 ? k.one : k.many} in no pair`, on: this.#alone === end, press: () => this.#narrow(end) });
       };
       unpaired(0);
       unpaired(1);
       const n = r.unsure.count;
       if (n > 0) chips.push({ key: "unsure", n, says: `${n === 1 ? "edge" : "edges"} whose partner may not be recorded`, on: this.#alone === "unsure", press: () => this.#narrow("unsure") });
       const [w, was] = [r.wider, this.#widened];
-      if (was) chips.push({ key: "wider", n: r.count, says: `with both edges of ${this.#pairs.name(ends[was.end].channel)}`, on: true, press: () => this.#change(was.end, { kind: was.from }) });
+      if (was) chips.push({ key: "wider", n: r.count, says: `with both edges of ${names[ends[was.end].channel]}`, on: true, press: () => this.#change(was.end, { kind: was.from }) });
       else if (w) {
         const under = this.#past?.wider;
         chips.push({
           key: "wider",
           n: w.count,
-          says: `with both edges of ${this.#pairs.name(ends[w.end].channel)}, the shortest ${this.#time(w.shortest[2])}${under ? `, ${formatCount(under)} under ${this.#limit!.says}` : ""}`,
+          says: `with both edges of ${names[ends[w.end].channel]}, the shortest ${this.#time(w.shortest[2])}${under ? `, ${formatCount(under)} under ${this.#limit!.says}` : ""}`,
           on: false,
           press: () => this.#widen(w.end),
         });

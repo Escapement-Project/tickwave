@@ -1,10 +1,11 @@
 //! Drawing the table: its head, with what is done with it, and its rows under theirs, the names
 //! staying at the left where it is wider than its room.
 
-use egui::text::{LayoutJob, TextWrapping};
+use std::sync::Arc;
+
 use egui::{
-    Align, Align2, Color32, EventFilter, FontId, Id, Key, Label, Layout, Painter, Pos2, Rect,
-    Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
+    Align, Align2, Color32, EventFilter, FontId, Galley, Id, Key, Label, Layout, Painter, Pos2,
+    Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
     WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_present::levels::Level;
@@ -15,6 +16,7 @@ use super::columns::{AFTER, ARROW, Fonts, PAD, width};
 use super::go::Place;
 use super::read::stretch;
 use super::{AROUND, Got, Line, Look, On, Table, Wants, slopes};
+use crate::cells::{cut, cut_name};
 use crate::controls::region;
 use crate::draw::small_height;
 use crate::icons::{self, Mark};
@@ -478,10 +480,11 @@ impl<'p> Paint<'p> {
 
     /// `words` cut to `wide`, and whether that cut them.
     fn cut(&self, ui: &Ui, words: &str, (font, ink): (&FontId, Color32), at: Rect) -> bool {
-        let mut job = LayoutJob::simple_singleline(words.to_owned(), font.clone(), ink);
-        job.wrap = TextWrapping::truncate_at_width(at.width().max(0.0));
-        let galley = ui.painter().layout_job(job);
-        let cut = galley.elided;
+        self.put(cut(ui.painter(), words, font, ink, at.width()), ink, at)
+    }
+
+    /// Words laid out, and whether they were cut, in the middle of `at`.
+    fn put(&self, (galley, cut): (Arc<Galley>, bool), ink: Color32, at: Rect) -> bool {
         let from = at.left_center() - vec2(0.0, galley.size().y / 2.0);
         self.rest.galley(from, galley, ink);
         cut
@@ -503,7 +506,9 @@ impl<'p> Paint<'p> {
         let y = row.top() + ROW / 2.0;
         let at = Rect::from_x_y_ranges(ground.left() + PAD..=ground.right(), y..=y);
         let pressed = opens.is_some_and(|on| names.opens(ui, (ground, y, id), (name, on)));
-        if names.cut(ui, name, (&self.fonts.names, self.p.ink), at) {
+        let ink = self.p.ink;
+        let said = cut_name(ui.painter(), name, &self.fonts.names, ink, at.width());
+        if names.put(said, ink, at) {
             let at = Rect::from_center_size(at.center(), vec2(at.width(), ROW));
             (ui.interact(at, id.with("name"), Sense::hover())).on_hover_text(name);
         }

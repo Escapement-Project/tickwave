@@ -14,7 +14,7 @@ use escapement_tickwave_present::moment::wire_did;
 use escapement_tickwave_view::{Answer, ChannelKind};
 
 use super::{Did, Inks, link};
-use crate::cells::cut;
+use crate::cells::{cut, cut_name};
 use crate::decode::about::{Beside, Moment, Wire};
 use crate::decode::stretch::{Drawn, Stretch, drove, noted};
 use crate::decode::{Analysis, lead_in};
@@ -548,7 +548,7 @@ impl Drawing<'_> {
             painter.rect_filled(right, 0.0, p.wash);
         }
         let room = rect.left() - GAP / 2.0 - line.left();
-        let (galley, was_cut) = cut(painter, name, &inks.name, p.ink_2, room);
+        let (galley, was_cut) = cut_name(painter, name, &inks.name, p.ink_2, room);
         painter.galley(
             pos2(line.left(), y - galley.size().y / 2.0),
             galley,

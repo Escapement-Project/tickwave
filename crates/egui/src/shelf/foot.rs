@@ -13,7 +13,7 @@ use std::sync::Arc;
 use super::act::Act;
 use super::icons::{self, Mark};
 use super::{Did, List, SIDE, ShelfState, within};
-use crate::cells::cut;
+use crate::cells::cut_name;
 use crate::decode::wires;
 use crate::draw::hatched;
 use crate::layout::shown_name;
@@ -121,7 +121,7 @@ impl Laid {
             name: (lay(e.named(), &p.labels), lay(&e.name, &p.labels).size().x),
             wire: wire.map(|wire| {
                 let small = FontId::new(p.labels.size - 1.0, p.labels.family.clone());
-                cut(ui.painter(), wire, &small, Color32::PLACEHOLDER, WIRE)
+                cut_name(ui.painter(), wire, &small, Color32::PLACEHOLDER, WIRE)
             }),
         }
     }

@@ -261,6 +261,40 @@ fn limits(scene: &mut Scene, text: &str) -> Says {
 }
 
 /// Whether what opens them on the edges at the cursors is lit.
+/// Wires named by their paths through a simulator's scopes go by what tells them apart, in the sentence, on
+/// the chips and on the card. What is copied has them whole.
+#[test]
+fn wires_go_without_the_scopes_they_share() {
+    let dir = tempfile::tempdir().unwrap();
+    // The clock's third rise has no answer.
+    let wires = [
+        ("scl_io", vec![1000, 2000, 2500, 3000]),
+        ("sda_io", vec![1010, 2010, 3010]),
+    ];
+    let wires = wires.map(|(name, rises)| {
+        let edges: Vec<i64> = rises.into_iter().flat_map(|t| [t, t + 5]).collect();
+        (format!("testbench.board.i2c_master_core.{name}"), edges)
+    });
+    let named: Vec<(&str, Vec<i64>)> = wires.iter().map(|(n, e)| (&**n, e.clone())).collect();
+    let mut scene = opened(recording(&dir, &named, 5000));
+    scene.press(FOOT_ENTRY);
+    until(&mut scene, "all 3");
+    // A screen reader has them whole there.
+    takes(&mut scene, &format!("To wire: {}", wires[0].0), "sda_io");
+    let says = until(&mut scene, "all 3");
+    let lone = says.chips.iter().any(|c| c == "1 scl_io rise in no pair");
+    assert!(lone, "{says:#?}");
+    let row = scene.row_that_says("2.000 ms").rect.center();
+    scene.click(row);
+    scene.drawn("scl_io to sda_io");
+    assert_eq!(card(&mut scene)[0], "2.000 ms, scl_io ↑");
+    let [copied] = &scene.copies("Copy what it shows")[..] else {
+        panic!("one text")
+    };
+    let head = format!("{} rise (ms)\t{} rise (ms)\t", wires[0].0, wires[1].0);
+    assert!(copied.starts_with(&head), "{copied}");
+}
+
 /// An edge's time has no digit finer than its own wire's instrument, in the row, on the card and in what is
 /// copied, though the other's is finer; and the time between the two none finer than the coarser one.
 #[test]

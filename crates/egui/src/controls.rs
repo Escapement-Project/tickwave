@@ -11,6 +11,8 @@ use egui::{
 #[cfg(feature = "decode")]
 use crate::modal::words_font;
 
+pub use crate::cells::cut_name;
+
 /// Whether the item `item` of the menu `ui` is in was chosen this frame, which closes the menu:
 /// egui's own closes on a click alone, and stays open where a key presses an item. `Decode::menu`'s
 /// items do so, and a host's beside them can.

@@ -894,11 +894,10 @@ fn traced(ui: &mut Ui, scene: &Scene<'_>, traces: &Traces, did: &mut Did) {
     let read: Vec<usize> = (0..channels.len())
         .filter(|&c| channels[c].unavailable.is_none())
         .collect();
-    let choices: Vec<Choice<'_>> = (read.iter())
-        .map(|&c| Choice::new(scene.channel(c)))
-        .collect();
+    let listed = scene.listed();
+    let choices: Vec<Choice<'_>> = read.iter().map(|&c| Choice::new(listed(c))).collect();
     let id = ui.scope_id().with("trace");
-    let choose = Pick::new(id, scene.channel(now), "Channel", &choices)
+    let choose = Pick::new(id, listed(now), "Channel", &choices)
         .current(read.iter().position(|&c| c == now));
     let (button, taken) = pick::pick(ui, p, &choose);
     icons::named(&button, &format!("Channel: {}", scene.channel(now)));

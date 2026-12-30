@@ -16,7 +16,7 @@ use escapement_tickwave_view::scale::{Rounded, rounded};
 use super::reads::{Figure, Says};
 use super::stands::said;
 use super::{Article, Linked};
-use crate::cells::{cut, ring};
+use crate::cells::{cut, cut_name, ring};
 use crate::decode::aside::row_of;
 use crate::decode::stretch::{Drawn as Of, Stretch, drove, noted};
 use crate::decode::{Decode, Phase, Running, decoder_tall, row_in};
@@ -580,7 +580,7 @@ fn name(
 ) {
     let painter = ui.painter();
     let right = rect.left() - GAP;
-    let (galley, _) = cut(painter, &row.name, &p.labels, p.ink_2, right - left);
+    let (galley, _) = cut_name(painter, &row.name, &p.labels, p.ink_2, right - left);
     let up = galley.size().y / 2.0;
     painter.galley(pos2(left, rect.center().y - up), galley, p.ink_2);
     let (Some(scale), Some(c)) = (scale, row.channel) else {
