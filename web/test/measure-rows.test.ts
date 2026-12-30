@@ -123,6 +123,15 @@ test("too many samples are said in the room of what would be worked out of them,
   assert.deepEqual(cells.slice(2), [{ says: "too many to read: select at most 4,000,000", title: "5,000,000 samples", wide: 4 }]);
 });
 
+test("a stretch with no sample has no total, and periods that take no time no clock: each says so in its place", () => {
+  const none = analogCells(analog(), { at: [null, null], statistics: of(NaN, NaN, NaN, 0, 0) }, ANY);
+  assert.deepEqual(none.map((c) => c.says), ["–", "–", "–", "–", "–", "–"]);
+  // Two rises at one tick of the source.
+  const periods = { count: 1, used: 1, runs: 1, sourceMin: 0, sourceMedian: 0, sourceMax: 0, sourceSpan: 0 };
+  const read = { edges: 4, gaps: 0, stays: null, cycles: { starts: 2, periods, shortestAt: 5, longestAt: 5 } } as never;
+  assert.deepEqual(digitalCells(digital(), read, "rise", TB).map((c) => plain(c.says)), ["4", "2", "0 ns", "0 ns", "0 ns", "–"]);
+});
+
 test("periods from fall to fall are named so, in their head and where there are too few", () => {
   const read = { edges: 3, gaps: 0, stays: null, cycles: { starts: 1, periods: null, shortestAt: null, longestAt: null } } as never;
   const last = (from: "rise" | "fall") => digitalCells(digital(), read, from, TB).at(-1)!.says;
