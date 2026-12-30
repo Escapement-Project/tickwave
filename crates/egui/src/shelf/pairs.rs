@@ -104,6 +104,8 @@ struct Reading {
     first: Vec<Pair>,
     share: f32,
     failed: Option<String>,
+    /// Why it stands at a read, which is made again.
+    unread: Option<String>,
 }
 
 impl Reading {
@@ -117,6 +119,7 @@ impl Reading {
             first: Vec::new(),
             share: 0.0,
             failed: None,
+            unread: None,
         }
     }
 
@@ -151,9 +154,11 @@ impl Reading {
                 Part::Read(pairs, first, share) => {
                     self.first.extend(first);
                     (self.pairs, self.share, read) = (Some(pairs), share, true);
+                    self.unread = None;
                 }
                 Part::Stands(walk) => stands = Some(walk),
                 Part::Failed(why) => (self.failed, read) = (Some(why), true),
+                Part::Unread(why) => self.unread = Some(why),
             }
         }
         match stands {
@@ -580,7 +585,9 @@ impl Pairs {
             // Of a recording that grew all is read before it takes the place of what was.
             let grown = |now: &Reading| now.ask == coming.ask && now.done();
             let grown = self.now.as_ref().is_some_and(grown);
-            if coming.done() || coming.pairs.is_some() && !grown {
+            // While its first read fails, nothing of the last stands for it.
+            let fails = coming.unread.is_some() && self.next.is_empty();
+            if coming.done() || (coming.pairs.is_some() || fails) && !grown {
                 let time = ui.input(|i| i.time);
                 self.again = time + (AGAIN_TIMES * (time - coming.since)).max(AGAIN);
                 self.now = self.coming.take();
@@ -601,6 +608,16 @@ impl Pairs {
         {
             self.next.clear();
         }
+    }
+
+    /// Why they stand as they are, where a read of the recording failed: one that is made again as
+    /// long as the reader doesn't stop it.
+    fn failed(&self) -> Option<&str> {
+        let mut both = [&self.now, &self.coming].into_iter().flatten();
+        both.find_map(|r| {
+            let unread = r.unread.as_deref().filter(|_| !self.stopped);
+            r.failed.as_deref().or(unread)
+        })
     }
 
     /// Whether more of them is read now, or was stopped: with how much of the recording is.

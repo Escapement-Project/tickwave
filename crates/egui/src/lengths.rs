@@ -16,7 +16,7 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_brief;
 
 use crate::palette::Palette;
-use crate::viewer::{Alone, Viewer};
+use crate::viewer::{Alone, RETRY, Viewer, insist, passes};
 
 /// Of a recording still written, the pulses are gone over again after this many seconds, or this many
 /// times as long as that took.
@@ -54,13 +54,15 @@ struct Whole {
     of: ReadAs,
     length: i64,
     is: Result<Arc<Lasts>, String>,
+    /// That failed, and another try may give them.
+    unread: bool,
 }
 
 struct Reading {
     of: ReadAs,
     length: i64,
     since: f64,
-    alone: Alone<Result<Lasts, String>>,
+    alone: Alone<(Result<Lasts, String>, bool)>,
 }
 
 /// What a picture is of: what was read, over which window, how large in pixels, and in what colours.
@@ -263,6 +265,12 @@ impl Of {
         }
     }
 
+    /// The window its dots are of.
+    #[cfg(test)]
+    pub fn window(&self) -> Option<Range<i64>> {
+        Some(self.drawn.as_ref()?.key.window.clone())
+    }
+
     /// Whether what it shows is still being read.
     pub fn waits(&self) -> bool {
         self.reading.is_some() || self.painting.is_some()
@@ -278,20 +286,29 @@ impl Of {
                 self.reading = Some(reading);
                 return;
             };
-            let is = is.unwrap_or_else(|| Err(STOPPED.to_owned()));
-            self.again = now + (AGAIN_TIMES * (now - reading.since)).max(AGAIN);
+            let (is, unread) = is.unwrap_or_else(|| (Err(STOPPED.to_owned()), false));
+            let least = if unread { RETRY } else { AGAIN };
+            self.again = now + (AGAIN_TIMES * (now - reading.since)).max(least);
             self.whole = Some(Whole {
                 of: reading.of,
                 length: reading.length,
                 is: is.map(Arc::new),
+                unread,
             });
         }
-        let had = self.whole.as_ref().filter(|w| w.of == of);
-        if had.is_some_and(|w| w.length == length || now < self.again) {
-            return;
+        if let Some(had) = self.whole.as_ref().filter(|w| w.of == of) {
+            let rests = now < self.again;
+            if had.unread && rests {
+                ctx.request_repaint_after_secs((self.again - now) as f32);
+            }
+            if rests || had.length == length && !had.unread {
+                return;
+            }
         }
         let read = move |rec: &Recording, cancel: &AtomicBool, give: &dyn Fn(_)| {
-            give(Lasts::of(rec, channel, cancel).map_err(|e| e.to_string()));
+            let read = Lasts::of(rec, channel, cancel);
+            let unread = read.as_ref().is_err_and(passes);
+            give((read.map_err(|e| e.to_string()), unread));
         };
         self.reading = Some(Reading {
             of,
@@ -344,7 +361,8 @@ impl Of {
         let of = key.clone();
         let read = move |rec: &Recording, cancel: &AtomicBool, give: &dyn Fn(_)| {
             let grid = of.row(&lasts, scale).grid();
-            if let Ok(dots) = lasts.dots(rec, &grid, cancel) {
+            let dots = insist(cancel, &|_| {}, || lasts.dots(rec, &grid, cancel));
+            if let Ok(dots) = dots {
                 let image = picture(&dots, &of);
                 give((dots, image));
             }

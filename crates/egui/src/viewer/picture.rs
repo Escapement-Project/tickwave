@@ -2,13 +2,12 @@
 //! rows, each of a channel and a stretch of its own.
 
 use std::ops::Range;
-use std::sync::atomic::AtomicBool;
 
 use egui::Id;
 use escapement_tickwave_view::{Answer, Query, Recording};
 
 use super::Slot;
-use super::aside::{self, Aside, part};
+use super::aside::{self, Aside, Tries};
 
 /// One trace: `channel` over `stretch`, in `columns` columns.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,15 +24,19 @@ pub(crate) type Read = (Id, Of, Option<Answer>);
 pub(crate) struct Ask(pub Vec<(Id, Of)>);
 
 impl aside::Ask for Ask {
+    /// Without those that are to be asked for again.
     type Read = Vec<Read>;
 
-    fn read(&self, recording: &Recording, cancel: &AtomicBool) -> Option<Vec<Read>> {
-        let read = |(id, of): &(Id, Of)| {
+    fn read(&self, recording: &Recording, tries: &Tries<'_>) -> Option<Vec<Read>> {
+        let mut read = Vec::with_capacity(self.0.len());
+        for (id, of) in &self.0 {
             let mut query = Query::new(of.stretch.clone(), of.columns);
             query.channels = vec![of.channel];
-            Some((*id, of.clone(), part(|| recording.query(&query, cancel))?))
-        };
-        self.0.iter().map(read).collect()
+            if let Ok(answer) = tries.part(|| recording.query(&query, tries.cancel))? {
+                read.push((*id, of.clone(), answer));
+            }
+        }
+        Some(read)
     }
 
     fn aside(slot: &mut Slot) -> &mut Aside<Self> {

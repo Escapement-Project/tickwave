@@ -305,8 +305,9 @@ fn the_scale_stands_while_the_limit_is_in_hand() {
 }
 
 /// What was read before stands, and is said to be only that. One that fails at once says why too.
+/// Either goes on by itself once the file can be read again, each pair counted once.
 #[test]
-fn a_reading_that_fails_says_why() {
+fn a_reading_that_fails_says_why_and_goes_on() {
     let (mut h, gate) = timed(long());
     gate.0.close();
     h.get_by_label(TIMING).click();
@@ -322,7 +323,12 @@ fn a_reading_that_fails_says_why() {
     for name in ["Stop", "Read on"] {
         assert!(h.query_by_label(name).is_none(), "{name}");
     }
+    gate.0.fail(false);
+    let all = |h: &H| tally(h) == "the first 10,000 of 1,200,000";
+    waits(&mut h, "all of them", all);
+    assert_eq!(why(&h), None);
 
+    gate.0.fail(true);
     let takes = |h: &mut H, now: &str, then: &str| {
         h.get_by_label(&format!("To which of its edges: {now}"))
             .click();
@@ -334,12 +340,35 @@ fn a_reading_that_fails_says_why() {
     waits(&mut h, "why once more", |h| {
         why(h).is_some() && tally(h).is_empty()
     });
+    let tries = gate.0.failed();
+    steps_for(&mut h, Duration::from_millis(500));
+    assert_eq!(gate.0.failed(), tries, "not one after the other");
     gate.0.fail(false);
-    takes(&mut h, "falls", "rises");
+    waits(&mut h, "all of them", |h| {
+        tally(h) == "the first 10,000 of 1,200,001"
+    });
+    assert_eq!(why(&h), None);
+}
+
+/// The reader can stop one that fails too, and it stands stopped.
+#[test]
+fn a_reading_that_fails_can_be_stopped() {
+    let (mut h, gate) = timed(long());
+    gate.0.close();
+    h.get_by_label(TIMING).click();
+    some(&mut h, &gate.0);
+    gate.0.fail(true);
+    gate.0.open();
+    let why = |h: &H| heard(h).iter().any(|says| says == "unreadable");
+    waits(&mut h, "why", why);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Read on").is_some() && !why(&h));
+    gate.0.fail(false);
+    h.get_by_label("Read on").click();
     waits(&mut h, "all of them", |h| {
         tally(h) == "the first 10,000 of 1,200,000"
     });
-    assert_eq!(why(&h), None);
 }
 
 /// E pressed with B in hand is of the edge that B is let go on.

@@ -1,33 +1,66 @@
 //! What the query thread reads beside a frame's queries, for what a shelf draws: once nothing the
 //! graph asked for waits, one kind of ask at a time in the place of those of its kind before.
 
+use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, MutexGuard};
+use std::time::{Duration, Instant};
 
 use escapement_tickwave_view::{Error, Recording};
 
-use super::{Shared, Slot, Viewer};
+use super::{RETRY, Shared, Slot, Viewer, passes};
 use crate::sync::cancel;
 
 pub(crate) trait Ask: Sized + Send {
     type Read: Send;
 
-    /// None once `cancel` is set.
-    fn read(&self, recording: &Recording, cancel: &AtomicBool) -> Option<Self::Read>;
+    /// None once it is cancelled.
+    fn read(&self, recording: &Recording, tries: &Tries<'_>) -> Option<Self::Read>;
 
     /// Where the asks of its kind wait.
     fn aside(slot: &mut Slot) -> &mut Aside<Self>;
 }
 
-/// What `read` gives, None once it is cancelled. One that fails or panics gives nothing, which
-/// who asked keeps as any other: left out, it would be asked for again every frame.
-pub(super) fn part<T>(read: impl FnOnce() -> Result<T, Error>) -> Option<Option<T>> {
-    match catch_unwind(AssertUnwindSafe(read)) {
-        Ok(Err(Error::Cancelled)) => None,
-        Ok(read) => Some(read.ok()),
-        Err(_) => Some(None),
+/// How an ask is read: until it is cancelled, and noting whether another try may answer some of it.
+pub(crate) struct Tries<'t> {
+    pub cancel: &'t AtomicBool,
+    unread: Cell<bool>,
+}
+
+/// A read failed that another try may answer. Who asked is to be given that it is missing, and asks
+/// again, which waits for `RETRY`.
+#[derive(Debug)]
+pub(crate) struct Unread;
+
+impl<'t> Tries<'t> {
+    pub fn new(cancel: &'t AtomicBool) -> Self {
+        Self {
+            cancel,
+            unread: Cell::new(false),
+        }
+    }
+
+    /// What `read` gives, None once it is cancelled. One that fails for good or panics gives nothing,
+    /// which who asked keeps as any other: left out, it would be asked for again every frame.
+    pub fn part<T>(
+        &self,
+        read: impl FnOnce() -> Result<T, Error>,
+    ) -> Option<Result<Option<T>, Unread>> {
+        match catch_unwind(AssertUnwindSafe(read)) {
+            Ok(Err(Error::Cancelled)) => None,
+            Ok(Err(why)) if self.passes(&why) => Some(Err(Unread)),
+            Ok(read) => Some(Ok(read.ok())),
+            Err(_) => Some(Ok(None)),
+        }
+    }
+
+    /// Whether another try may answer what failed with `why`.
+    pub fn passes(&self, why: &Error) -> bool {
+        let passes = passes(why);
+        self.unread.set(self.unread.get() || passes);
+        passes
     }
 }
 
@@ -64,6 +97,8 @@ struct Job<A: Ask> {
 pub(crate) struct Aside<A: Ask> {
     pending: Option<Job<A>>,
     running: Option<Arc<AtomicBool>>,
+    /// When the next is read, where some of the last is to be read again.
+    due: Option<Instant>,
 }
 
 impl<A: Ask> Default for Aside<A> {
@@ -71,18 +106,30 @@ impl<A: Ask> Default for Aside<A> {
         Self {
             pending: None,
             running: None,
+            due: None,
         }
     }
 }
 
 impl<A: Ask> Aside<A> {
     pub(super) fn cancel(&mut self) {
-        self.pending = None;
+        (self.pending, self.due) = (None, None);
         cancel(self.running.as_ref());
     }
 
+    /// Whether one is to be read now.
     pub(super) fn waits(&self) -> bool {
-        self.pending.is_some()
+        self.due_in().is_some_and(|due| due.is_zero())
+    }
+
+    /// How long until the one that waits is read.
+    pub(super) fn due_in(&self) -> Option<Duration> {
+        self.pending.as_ref()?;
+        let now = Instant::now();
+        Some(
+            self.due
+                .map_or(Duration::ZERO, |due| due.saturating_duration_since(now)),
+        )
     }
 }
 
@@ -118,12 +165,16 @@ pub(super) fn aside_job<'s, A: Ask>(
     }
     A::aside(&mut slot).running = Some(Arc::clone(&job.cancel));
     drop(slot);
+    let tries = Tries::new(&job.cancel);
     let read = {
         let _span = tracing::debug_span!("beside the graph").entered();
-        job.ask.read(&shared.read(), &job.cancel)
+        job.ask.read(&shared.read(), &tries)
     };
     slot = shared.slot();
-    A::aside(&mut slot).running = None;
+    let aside = A::aside(&mut slot);
+    aside.running = None;
+    let again = || Instant::now() + Duration::from_secs_f64(RETRY);
+    aside.due = tries.unread.get().then(again);
     if job.answer.send(read).is_ok() {
         shared.ctx.request_repaint();
     }

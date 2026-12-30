@@ -9,7 +9,7 @@ use escapement_tickwave_view::format::annotations::persistence::Edge;
 
 use super::pictures::Pictures;
 use super::{Lays, Measuring, measured, part_of};
-use crate::viewer::{Alone, Seek, Viewer};
+use crate::viewer::{Alone, Seek, Viewer, insist};
 
 /// The picture, which has the view's first rows, `ROWS` at most and `APART` from each other; and
 /// how tall the entry is about it.
@@ -194,9 +194,13 @@ fn nearest(viewer: &Viewer, c: usize, tick: i64) -> Alone<Edge> {
         at: 0.0,
     };
     viewer.alone(move |rec, cancel, give| {
-        let found = seek.find(rec, cancel).ok().flatten();
-        let before = found.and_then(|(at, _)| rec.edges(c, at, at + 1, cancel).ok());
-        if let Some((high, _)) = before {
+        let before = insist(cancel, &|_| {}, || {
+            let found = seek.find(rec, cancel)?;
+            found
+                .map(|(at, _)| rec.edges(c, at, at + 1, cancel))
+                .transpose()
+        });
+        if let Ok(Some((high, _))) = before {
             give(if high { Edge::Fall } else { Edge::Rise });
         }
     })

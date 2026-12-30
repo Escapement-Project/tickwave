@@ -9,7 +9,8 @@ use escapement_tickwave_view::readouts::format_value;
 use escapement_tickwave_view::{Answer, ChannelInfo, Drawn, Error, Query, Recording, Resolution};
 
 use super::Slot;
-use super::aside::{self, Aside, part};
+use super::aside::{self, Aside, Tries};
+use super::passes;
 
 /// The columns the whole recording is read in for the values its channel takes.
 const WHOLE: u32 = 256;
@@ -38,31 +39,32 @@ pub(crate) enum Value {
     Of(f64),
 }
 
-/// The traces of an `Ask`, each by its row's tick.
+/// The traces of an `Ask`, each by its row's tick, without what is to be asked for again.
 pub(crate) struct Smalls {
-    pub whole: Option<(f64, f64)>,
+    /// The least and greatest value, where they were asked for: None in it for a channel without.
+    pub whole: Option<Option<(f64, f64)>>,
     pub rows: Vec<(i64, Small)>,
 }
 
 impl aside::Ask for Ask {
     type Read = Smalls;
 
-    fn read(&self, recording: &Recording, cancel: &AtomicBool) -> Option<Smalls> {
-        let whole = match self.whole {
-            true => {
-                let whole = self.over(0..recording.length().max(1), WHOLE);
-                let answer = part(|| recording.query(&whole, cancel))?;
-                match answer.as_ref().and_then(|a| a.channels.first()) {
-                    Some(Drawn::Analog { fit, .. }) => *fit,
-                    _ => None,
-                }
-            }
-            false => None,
-        };
+    fn read(&self, recording: &Recording, tries: &Tries<'_>) -> Option<Smalls> {
+        let mut whole = None;
+        if self.whole {
+            let over = self.over(0..recording.length().max(1), WHOLE);
+            let answer = tries.part(|| recording.query(&over, tries.cancel))?;
+            whole = (answer.ok()).map(|a| match a.as_ref().and_then(|a| a.channels.first()) {
+                Some(Drawn::Analog { fit, .. }) => *fit,
+                _ => None,
+            });
+        }
         let mut rows = Vec::with_capacity(self.rows.len());
         for (at, span) in &self.rows {
-            let small = part(|| self.row(recording, *at, span.clone(), cancel))?;
-            rows.push((*at, small.unwrap_or_default()));
+            let row = || self.row(recording, *at, span.clone(), tries.cancel);
+            if let Ok(small) = tries.part(row)? {
+                rows.push((*at, small.unwrap_or_default()));
+            }
         }
         Some(Smalls { whole, rows })
     }
@@ -90,18 +92,27 @@ impl Ask {
         let value = match answer.channels.first() {
             Some(Drawn::Digital { .. }) => match level(&answer, at) {
                 At::Level(level) => Some(Value::Level(level)),
-                At::Edges => (recording.edges(self.channel, at, at.saturating_add(1), cancel))
-                    .ok()
-                    .map(|(before, edges)| Value::Level(before ^ (edges.len() % 2 == 1))),
+                At::Edges => {
+                    known(recording.edges(self.channel, at, at.saturating_add(1), cancel))?
+                        .map(|(before, edges)| Value::Level(before ^ (edges.len() % 2 == 1)))
+                }
                 At::Nothing => None,
             },
-            Some(Drawn::Analog { .. }) => (value_at(recording, self.channel, at, cancel).ok())
+            Some(Drawn::Analog { .. }) => known(value_at(recording, self.channel, at, cancel))?
                 .flatten()
                 .map(Value::Of),
             _ => None,
         };
         let answer = Some(answer);
         Ok(Small { answer, value })
+    }
+}
+
+/// What was read, None where it can't be; an error where another try may answer it.
+fn known<T>(read: Result<T, Error>) -> Result<Option<T>, Error> {
+    match read {
+        Err(why) if passes(&why) || matches!(why, Error::Cancelled) => Err(why),
+        read => Ok(read.ok()),
     }
 }
 

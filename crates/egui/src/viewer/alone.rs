@@ -5,10 +5,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::task::Poll;
+use std::time::{Duration, Instant};
 
-use escapement_tickwave_view::Recording;
+use escapement_tickwave_view::{Error, Recording};
 
-use super::Viewer;
+use super::{RETRY, Viewer, passes};
+
+/// How often a thread that waits to read again looks at whether it is still to.
+const LOOKS: Duration = Duration::from_millis(50);
 
 /// What is read in parts: dropped, it is read no further.
 pub(crate) struct Alone<T> {
@@ -51,6 +55,28 @@ struct Repaints(egui::Context);
 impl Drop for Repaints {
     fn drop(&mut self) {
         self.0.request_repaint();
+    }
+}
+
+/// What `read` gives, made again `RETRY` after each time it fails in a way that `passes`, of which
+/// `failed` is told. `Cancelled` where `cancel` is set in between.
+pub(crate) fn insist<T>(
+    cancel: &AtomicBool,
+    failed: &dyn Fn(&Error),
+    mut read: impl FnMut() -> Result<T, Error>,
+) -> Result<T, Error> {
+    loop {
+        match read() {
+            Err(why) if passes(&why) => failed(&why),
+            read => return read,
+        }
+        let due = Instant::now() + Duration::from_secs_f64(RETRY);
+        while Instant::now() < due {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Error::Cancelled);
+            }
+            std::thread::sleep(LOOKS);
+        }
     }
 }
 

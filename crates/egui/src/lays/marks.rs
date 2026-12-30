@@ -9,7 +9,7 @@ use escapement_tickwave_view::Error;
 use escapement_tickwave_view::format::annotations::persistence::Edge;
 use escapement_tickwave_view::persistence::Persistence;
 
-use crate::viewer::{Alone, Viewer};
+use crate::viewer::{Alone, Viewer, insist};
 
 /// How many equal parts of the recording are told apart: more than a strip has columns.
 const PARTS: i64 = 2048;
@@ -99,15 +99,16 @@ fn edges(viewer: &Viewer, (c, edge): (usize, Edge), within: Range<i64>, per: i64
     viewer.alone(move |recording, cancel, give| {
         for from in within.clone().step_by(per as usize) {
             let to = from.saturating_add(per).min(within.end);
-            let part = match recording.edge_count(c, from, to, cancel) {
-                Ok(1) => recording.edges(c, from, to, cancel).map(|(high, ticks)| {
+            let part = || match recording.edge_count(c, from, to, cancel)? {
+                1 => {
+                    let (high, ticks) = recording.edges(c, from, to, cancel)?;
                     let ours = edge == Edge::Either || high == (edge == Edge::Fall);
-                    ticks.first().copied().filter(|_| ours)
-                }),
+                    Ok(ticks.first().copied().filter(|_| ours))
+                }
                 // Of two, one is a rise.
-                counted => counted.map(|n| (n > 1).then_some(from + (to - from) / 2)),
+                n => Ok((n > 1).then_some(from + (to - from) / 2)),
             };
-            match part {
+            match insist(cancel, &|_| {}, part) {
                 Ok(at) => at.into_iter().for_each(give),
                 Err(Error::Cancelled) => return,
                 // What can't be read has no mark.

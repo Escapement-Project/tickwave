@@ -446,6 +446,35 @@ fn one_can_stand_twice() {
     }
 }
 
+/// One whose channels fail to read has them once they can be.
+#[test]
+fn one_that_fails_to_read_comes_by_itself() {
+    let gate: Arc<Gate> = Arc::default();
+    let mut h = page(WIDE, |_| vec![]);
+    let (file, held) = (swd(), Arc::clone(&gate));
+    let bytes: Arc<dyn Bytes> = Arc::new(Arc::<[u8]>::from(file.clone()));
+    let open = move || Ok(gating(Arc::clone(&bytes), &held));
+    let notes = hand(&file, DRIVEN);
+    let article = Article::with(&h.ctx, "swd".into(), Arc::new(open), Some(&notes)).unwrap();
+    gate.fail(true);
+    h.state_mut().articles = vec![dressed(article)];
+    h.state_mut().figures = vec!["driven"];
+    let until = |h: &mut Harness<'_, Page>, done: &dyn Fn(&Harness<'_, Page>) -> bool| {
+        let t = std::time::Instant::now();
+        while !done(h) {
+            assert!(t.elapsed().as_secs() < 20, "{} failed", gate.failed());
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    h.step();
+    until(&mut h, &|h| at(h, 0).height() > 0.0 && gate.failed() > 3);
+    let drawn = |h: &Harness<'_, Page>| uprights(h, ground(h, 0), None).len();
+    assert!(drawn(&h) <= 3);
+    gate.fail(false);
+    until(&mut h, &|h| drawn(h) > 3);
+}
+
 /// What turns up after it was laid out doesn't make it taller.
 #[test]
 fn one_laid_out_too_early_keeps_its_height() {

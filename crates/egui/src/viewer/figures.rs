@@ -13,7 +13,7 @@ use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{Answer, ChannelKind, Error, Query, Recording};
 
 use super::Slot;
-use super::aside::{self, Aside, part};
+use super::aside::{self, Aside, Tries, Unread};
 
 /// How many notes are read at once, and an ask let go of between.
 const PAGE: usize = 4096;
@@ -33,7 +33,16 @@ pub(crate) struct Ask(pub Vec<(Of, Option<u32>)>);
 #[derive(Clone, Debug)]
 pub(crate) struct Read {
     pub note: Annotation,
+    /// None where they weren't asked for, or are to be asked for again.
     pub channels: Option<Channels>,
+}
+
+/// Why a note doesn't read.
+#[derive(Clone, Debug)]
+pub(crate) struct Failed {
+    pub why: String,
+    /// It is to be asked for again.
+    pub unread: bool,
 }
 
 /// The channels that a note is on, over its stretch.
@@ -58,17 +67,20 @@ pub(crate) fn stretch_of(note: &Annotation, length: i64) -> Range<i64> {
 
 impl aside::Ask for Ask {
     /// Each asked for, in order: none where the sidecar has no such note, or why it doesn't read.
-    type Read = Vec<Result<Option<Read>, String>>;
+    type Read = Vec<Result<Option<Read>, Failed>>;
 
-    fn read(&self, recording: &Recording, cancel: &AtomicBool) -> Option<Self::Read> {
+    fn read(&self, recording: &Recording, tries: &Tries<'_>) -> Option<Self::Read> {
         let mut named: HashMap<&str, Option<Annotation>> = HashMap::new();
         named.extend(self.0.iter().filter_map(|(of, _)| match of {
             Of::Named(id) => Some((id.as_str(), None)),
             Of::Note(_) => None,
         }));
-        let found = match find(recording, &mut named, cancel) {
+        let found = match find(recording, &mut named, tries.cancel) {
             Err(Error::Cancelled) => return None,
-            found => found.map_err(|why| why.to_string()),
+            found => found.map_err(|why| Failed {
+                why: why.to_string(),
+                unread: tries.passes(&why),
+            }),
         };
         let mut read = Vec::with_capacity(self.0.len());
         for (of, columns) in &self.0 {
@@ -87,7 +99,7 @@ impl aside::Ask for Ask {
                 continue;
             };
             let channels = match columns {
-                Some(columns) => Some(Channels::read(recording, &note, *columns, cancel)?),
+                Some(columns) => Channels::read(recording, &note, *columns, tries)?.ok(),
                 None => None,
             };
             read.push(Ok(Some(Read { note, channels })));
@@ -131,8 +143,13 @@ fn find(
 }
 
 impl Channels {
-    /// None once `cancel` is set.
-    fn read(of: &Recording, note: &Annotation, columns: u32, cancel: &AtomicBool) -> Option<Self> {
+    /// None once it is cancelled.
+    fn read(
+        of: &Recording,
+        note: &Annotation,
+        columns: u32,
+        tries: &Tries<'_>,
+    ) -> Option<Result<Self, Unread>> {
         let all = of.channels();
         let channels = shown(of, note);
         let analog = |c: &usize| !matches!(all[*c].kind, ChannelKind::Digital);
@@ -143,19 +160,25 @@ impl Channels {
         query.fallbacks = analog.iter().map(|&c| (c, columns)).collect();
         // The sidecar's paint alone, and no note.
         (query.markers.paints, query.markers.limit) = (true, 0);
-        let answer = part(|| of.query(&query, cancel))?;
+        let (answer, measure) = (
+            tries.part(|| of.query(&query, tries.cancel))?,
+            measured(of, note, tries)?,
+        );
+        let (Ok(answer), Ok(measure)) = (answer, measure) else {
+            return Some(Err(Unread));
+        };
         let whole = |(n, c)| {
             let over = answer.as_ref().and_then(|a| a.fallbacks.get(n));
             (c, over.and_then(super::extremes))
         };
-        Some(Self {
+        Some(Ok(Self {
             wholes: analog.into_iter().enumerate().map(whole).collect(),
-            measure: measured(of, note, cancel)?,
+            measure,
             stretch,
             columns,
             channels,
             answer,
-        })
+        }))
     }
 }
 
@@ -180,20 +203,23 @@ pub(crate) fn shown(of: &Recording, note: &Annotation) -> Vec<usize> {
 fn measured(
     of: &Recording,
     note: &Annotation,
-    cancel: &AtomicBool,
-) -> Option<Option<(String, Reading)>> {
+    tries: &Tries<'_>,
+) -> Option<Result<Option<(String, Reading)>, Unread>> {
     let (Some(measure), Some(end)) = (&note.measure, note.end) else {
-        return Some(None);
+        return Some(Ok(None));
     };
     let Some(c) = of.channel(&measure.channel) else {
-        return Some(None);
+        return Some(Ok(None));
     };
-    let edges = part(|| of.source_edges(c, note.start..end, cancel))?;
+    let edges = match tries.part(|| of.source_edges(c, note.start..end, tries.cancel))? {
+        Ok(edges) => edges,
+        Err(unread) => return Some(Err(unread)),
+    };
     let what = match measure.what {
         MeasureKind::Rate => Measure::Rate,
         MeasureKind::Period => Measure::Period,
         MeasureKind::Duration => Measure::Duration,
     };
     let reading = edges.and_then(|edges| measure_reading(what, &edges, of.timebase()));
-    Some(reading.map(|reading| (measure.channel.clone(), reading)))
+    Some(Ok(reading.map(|reading| (measure.channel.clone(), reading))))
 }

@@ -92,7 +92,8 @@ impl View {
             ctx.request_discard("what the channels did was read");
         }
         let same = |(was, asked): (&Of, &AroundAsk)| *was == of && *asked == ask;
-        let has = self.read.as_ref().is_some_and(|(o, a, _)| same((o, a)));
+        let has = |(o, a, read): &(Of, AroundAsk, AroundRead)| same((o, a)) && !read.unread;
+        let has = self.read.as_ref().is_some_and(has);
         let waits = self.pending.as_ref().is_some_and(|(o, a, _)| same((o, a)));
         if !has && !waits {
             let read = viewer.aside(ask.clone());

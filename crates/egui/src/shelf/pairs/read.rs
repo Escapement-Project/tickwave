@@ -11,7 +11,7 @@ use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{Error, Recording};
 
 use super::Order;
-use crate::viewer::{Alone, Viewer};
+use crate::viewer::{Alone, Viewer, insist};
 
 /// About how many edges are read between two looks at whether to go on.
 const STRETCH: u64 = 1 << 20;
@@ -38,6 +38,8 @@ pub(super) enum Part {
     Read(Box<Pairs>, Vec<Pair>, f32),
     /// It was stopped here.
     Stands(Box<Walk>),
+    /// A read failed as this says, and is made again.
+    Unread(String),
     Failed(String),
 }
 
@@ -87,10 +89,19 @@ impl Ask {
         }
     }
 
-    fn walk(&self, recording: &Recording, cancel: &AtomicBool) -> Result<Walk, Error> {
+    /// One that stands at the recording's start, where `failed` is told of each read made again.
+    fn walk(
+        &self,
+        recording: &Recording,
+        cancel: &AtomicBool,
+        failed: &dyn Fn(&Error),
+    ) -> Result<Walk, Error> {
         let recording = self.of(recording)?;
-        let reader = PairReader::new(&recording, self.ends, EVERY_TICK, cancel)?;
-        let cuts = reader.stretches(&recording, STRETCH)?;
+        let (reader, cuts) = insist(cancel, failed, || {
+            let reader = PairReader::new(&recording, self.ends, EVERY_TICK, cancel)?;
+            let cuts = reader.stretches(&recording, STRETCH)?;
+            Ok((reader, cuts))
+        })?;
         Ok(Walk {
             recording,
             reader,
@@ -107,13 +118,14 @@ impl Ask {
         (stop, cancel): (&AtomicBool, &AtomicBool),
         give: &dyn Fn(Part),
     ) -> Result<(), Error> {
+        let failed = |why: &Error| give(Part::Unread(why.to_string()));
         let mut walk = match walk {
             Some(walk) => walk,
-            None => Box::new(self.walk(recording, cancel)?),
+            None => Box::new(self.walk(recording, cancel, &failed)?),
         };
         let (mut said, mut first) = (Instant::now(), Vec::new());
         loop {
-            let ended = walk.on(cancel, &mut |pair, n| {
+            let ended = walk.on(cancel, &failed, &mut |pair, n| {
                 if n < IN_TIME {
                     first.push(pair);
                 }
@@ -142,10 +154,10 @@ impl Ask {
         recording: &Recording,
         cancel: &AtomicBool,
     ) -> Result<Vec<Pair>, Error> {
-        let mut walk = self.walk(recording, cancel)?;
+        let mut walk = self.walk(recording, cancel, &|_| {})?;
         let mut found: Vec<Pair> = Vec::new();
         loop {
-            let ended = walk.on(cancel, &mut |pair, _| {
+            let ended = walk.on(cancel, &|_| {}, &mut |pair, _| {
                 if ticks.contains(&pair.ticks) && (by != Order::Time || found.len() < most) {
                     found.push(pair);
                     // Those there is no room for go now and then, not one at a time.
@@ -173,7 +185,7 @@ impl Ask {
         let recording = &self.of(recording)?;
         let side = |&at: &i64| {
             for (k, end) in self.ends.iter().enumerate() {
-                let kind = edge(recording, end.channel, at, cancel)?;
+                let kind = insist(cancel, &|_| {}, || edge(recording, end.channel, at, cancel))?;
                 if kind.is_some_and(|kind| end.kind == EdgeKind::Edge || end.kind == kind) {
                     return Ok(k);
                 }
@@ -200,7 +212,8 @@ impl Ask {
             let own = own.or(wires.first().copied())?;
             let others = wires.iter().copied().filter(|c| *c != own);
             let stands = std::iter::once(own).chain(others).find_map(|channel| {
-                let kind = edge(recording, channel, at, cancel).ok().flatten()?;
+                let kind = insist(cancel, &|_| {}, || edge(recording, channel, at, cancel));
+                let kind = kind.ok().flatten()?;
                 Some(PairEnd { channel, kind })
             });
             let kind = EdgeKind::Rise;
@@ -217,6 +230,7 @@ impl Walk {
     fn on(
         &mut self,
         cancel: &AtomicBool,
+        failed: &dyn Fn(&Error),
         each: &mut dyn FnMut(Pair, usize),
     ) -> Result<bool, Error> {
         let Self {
@@ -227,9 +241,12 @@ impl Walk {
             given,
         } = self;
         let until = cuts.get(*read + 1).copied().unwrap_or(EVERY_TICK.end);
-        let ended = reader.read_each(recording, until, cancel, &mut |pair| {
-            each(pair, *given);
-            *given += 1;
+        // One made again goes on from where it stood.
+        let ended = insist(cancel, failed, || {
+            reader.read_each(recording, until, cancel, &mut |pair| {
+                each(pair, *given);
+                *given += 1;
+            })
         })?;
         *read += 1;
         Ok(ended)

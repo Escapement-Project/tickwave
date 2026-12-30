@@ -13,13 +13,15 @@ use escapement_tickwave_view::format::annotations::Annotation;
 use crate::Decode;
 use crate::decode::Phase;
 use crate::decode::aside::{self, Known, Row, stands};
-use crate::viewer::{FigureAsk, FigureChannels, FigureOf, FigureRead, Pending, Viewer, stretch_of};
+use crate::viewer::{
+    FigureAsk, FigureChannels, FigureFailed, FigureOf, FigureRead, Pending, Viewer, stretch_of,
+};
 
 /// The recording and the moves that something was read with (`Viewer::read_as`).
 type Of = (u64, u64, Vec<(usize, i64)>);
 /// A citation, and how many columns its channels are read in: none for the words alone.
 type Asked = (String, Option<u32>);
-type Answers = Vec<Result<Option<FigureRead>, String>>;
+type Answers = Vec<Result<Option<FigureRead>, FigureFailed>>;
 
 #[derive(Default)]
 pub(crate) struct Reads {
@@ -53,16 +55,20 @@ struct Drawn {
     pass: u64,
 }
 
-#[derive(Default)]
 enum Stands {
-    /// Looked for in the sidecar.
-    #[default]
-    Unread,
+    /// Looked for in the sidecar, again where a read of it failed as this says.
+    Unread(String),
     /// In no sidecar: the decode is asked for it, which waits for what this says.
     Decodes(Option<Known>, String),
     /// There is none, and why.
     No(Option<Known>, String),
     Is(Known),
+}
+
+impl Default for Stands {
+    fn default() -> Self {
+        Self::Unread(String::new())
+    }
 }
 
 /// What a citation names, as far as it's known: an item with its own words before it's decoded, and
@@ -177,12 +183,15 @@ impl Reads {
                     cited.stands = Stands::No(None, absent(&name));
                     continue;
                 }
-                Err(why) => {
-                    cited.stands = Stands::No(None, why);
+                Err(failed) => {
+                    cited.stands = match failed.unread {
+                        true => Stands::Unread(failed.why),
+                        false => Stands::No(None, failed.why),
+                    };
                     continue;
                 }
             };
-            if matches!(cited.stands, Stands::Unread) {
+            if matches!(cited.stands, Stands::Unread(_)) {
                 cited.stands = Stands::Is((Box::new(read.note), None));
             }
             cited.drawn.retain(|d| d.pass >= last);
@@ -254,7 +263,7 @@ impl Reads {
 impl Cited {
     /// Lets go of what was read of a recording, or by a decode, that another took the place of.
     fn forget(&mut self) {
-        (self.stands, self.row) = (Stands::Unread, None);
+        (self.stands, self.row) = (Stands::default(), None);
         self.drawn.iter_mut().for_each(|d| d.read = None);
         self.stamp += 1;
     }
@@ -270,7 +279,7 @@ impl Cited {
             move |d: &Drawn| (d.pass == last && d.read.is_none()).then_some(Some(d.columns));
         let known = matches!(self.stands, Stands::Is(..));
         let widths = self.drawn.iter().filter_map(drawn);
-        let unread = matches!(self.stands, Stands::Unread);
+        let unread = matches!(self.stands, Stands::Unread(_));
         let alone = unread && !self.drawn.iter().any(|d| d.pass == last);
         (widths.filter(move |_| known || unread)).chain(alone.then_some(None))
     }
@@ -301,7 +310,7 @@ impl Cited {
     fn says(&self, columns: Option<u32>) -> Says<'_> {
         let of = |known| self.figure(known, columns);
         match &self.stands {
-            Stands::Unread => Says::Waits(None, ""),
+            Stands::Unread(why) => Says::Waits(None, why),
             Stands::Decodes(known, why) => Says::Waits(known.as_ref().map(of), why),
             Stands::No(known, why) => Says::No(known.as_ref().map(of), why),
             Stands::Is(known) => Says::Is(of(known)),

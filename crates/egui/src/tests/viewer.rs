@@ -429,6 +429,69 @@ fn a_reading_of_its_own_ends_as_it_is_let_go() {
     assert_eq!(end.recv_timeout(Duration::from_secs(20)), Ok(true));
 }
 
+/// Another try is made only of what one may answer, and none once it is let go of.
+#[test]
+#[cfg(feature = "decode")]
+fn a_read_is_made_again_until_it_is_let_go_of() {
+    use super::super::viewer::{REPLACED, insist};
+    let (cancel, tries) = (AtomicBool::new(false), std::cell::Cell::new(0));
+    let fails = |kind: std::io::ErrorKind| {
+        tries.set(0);
+        let read = || {
+            tries.set(tries.get() + 1);
+            Err::<(), _>(Error::Io(kind.into()))
+        };
+        insist(&cancel, &|_| cancel.store(true, Ordering::Relaxed), read)
+    };
+    assert!(matches!(fails(REPLACED), Err(Error::Io(_))));
+    assert!(!cancel.load(Ordering::Relaxed), "it isn't to be made again");
+    let t = std::time::Instant::now();
+    let gone = std::io::ErrorKind::ConnectionReset;
+    assert!(matches!(fails(gone), Err(Error::Cancelled)));
+    assert!(t.elapsed().as_secs_f64() < 1.0 && tries.get() == 1);
+}
+
+/// What is read beside the plot and fails is missing from the answer. Asked for again it waits as long
+/// as the plot does, and what is asked after that doesn't.
+#[test]
+#[cfg(feature = "decode")]
+fn what_fails_beside_the_plot_is_read_again_later() {
+    use super::super::viewer::{Pending, RETRY, SmallAsk, Smalls};
+    let ctx = egui::Context::default();
+    let gate = Arc::new(Gate::default());
+    let v = gated(&ctx, fixture().write(), &gate, false);
+    let ask = || {
+        v.aside(SmallAsk {
+            channel: 0,
+            whole: true,
+            rows: vec![(1_000, 900..1_100)],
+            columns: 20,
+        })
+    };
+    let read = |pending: &Pending<Smalls>| {
+        let t = std::time::Instant::now();
+        loop {
+            if let Some(read) = pending.poll() {
+                return (read.unwrap(), t.elapsed().as_secs_f64());
+            }
+            assert!(t.elapsed() < Duration::from_secs(20), "no answer");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    gate.fail(true);
+    let (first, _) = read(&ask());
+    assert!(first.whole.is_none() && first.rows.is_empty());
+    let (failed, again) = (gate.failed(), ask());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(gate.failed(), failed);
+    gate.fail(false);
+    let (all, took) = read(&again);
+    assert!(took > RETRY - 1.0, "{took}");
+    assert!(all.whole.is_some() && all.rows[0].1.answer.is_some());
+    let (_, took) = read(&ask());
+    assert!(took < 1.0, "{took}");
+}
+
 /// A frame can come between a thread's answer and its end: it has the answer, whole.
 #[test]
 #[cfg(feature = "decode")]

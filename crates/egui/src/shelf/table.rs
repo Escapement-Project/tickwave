@@ -26,7 +26,7 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{format_interval, format_rate};
 use escapement_tickwave_view::{ChannelInfo, ChannelKind};
 
-use self::ask::{Ask, Of, Part, Whole};
+use self::ask::{Ask, Given, Of, Part, Whole};
 pub(super) use self::cells::is_wire;
 use self::cells::{
     Cell, PULSE_HEADS, Read, Totals, analog_heads, cells, counted, digital_heads, note,
@@ -42,7 +42,7 @@ use super::{Did, Export, Scene};
 use crate::graph::Shown;
 use crate::palette::Palette;
 use crate::small::{self, Look};
-use crate::viewer::{Alone, Viewer};
+use crate::viewer::{Alone, RETRY, Viewer};
 
 /// How much of A to B a trace shows on either side of it.
 const AROUND: f64 = 0.12;
@@ -55,17 +55,27 @@ const AGAIN_TIMES: f64 = 4.0;
 /// What a figure says whose reading ended without it.
 const STOPPED: &str = "The reader stopped.";
 
-/// What was read of something, and which of a growing recording's lengths it was read at.
+/// What was read of something, and which of a growing recording's lengths it was read at: None where
+/// that failed and is to be read again.
 struct Got<K, T> {
     of: K,
-    at: u64,
+    at: Option<u64>,
     is: T,
 }
 
 impl<K: PartialEq, T> Got<K, T> {
     fn is_of(got: &Option<Self>, of: &K, at: u64) -> bool {
         got.as_ref()
-            .is_some_and(|got| got.of == *of && got.at == at)
+            .is_some_and(|got| got.of == *of && got.at == Some(at))
+    }
+
+    /// Whether a reading at `at` gave it, though it may have failed.
+    fn came(got: &Option<Self>, of: &K, at: u64) -> bool {
+        Self::is_of(got, of, at) || Self::unread(got) && got.as_ref().is_some_and(|g| g.of == *of)
+    }
+
+    fn unread(got: &Option<Self>) -> bool {
+        got.as_ref().is_some_and(|got| got.at.is_none())
     }
 }
 
@@ -91,6 +101,15 @@ struct Line {
 }
 
 impl Line {
+    /// Some of it failed, and is to be read again.
+    fn unread(&self) -> bool {
+        self.whole.is_some_and(|whole| whole.unread)
+            || Got::unread(&self.read)
+            || Got::unread(&self.totals)
+            || Got::unread(&self.swings)
+            || Got::unread(&self.trace)
+    }
+
     /// What its figures are of, where a table's are of `of`: which way periods are counted says
     /// something of a wire's from A to B alone.
     fn of(&self, (cursors, falls): Of) -> Of {
@@ -108,7 +127,7 @@ struct Job {
     ask: Ask,
     at: u64,
     since: f64,
-    alone: Alone<(usize, Part)>,
+    alone: Alone<Given>,
 }
 
 /// What the reader asked for before every figure was in.
@@ -144,7 +163,7 @@ pub(super) struct Table {
     quick: Option<Job>,
     totals: Option<Job>,
     slopes: Option<Job>,
-    /// When the recording may be read again for what it has grown by.
+    /// When the recording may be read again for what it has grown by, or for what failed.
     again: f64,
     /// The last frame took in what was read.
     took: bool,
@@ -335,8 +354,8 @@ impl Table {
             let job = job?;
             let (parts, ended) = job.alone.take();
             self.took |= !parts.is_empty();
-            for (channel, part) in parts {
-                self.put(&job, channel, part);
+            for given in parts {
+                self.put(&job, given);
             }
             if ended {
                 self.ended(&job, ctx.input(|i| i.time));
@@ -346,11 +365,16 @@ impl Table {
         (self.quick, self.totals, self.slopes) = (quick, totals, slopes);
     }
 
-    fn put(&mut self, job: &Job, channel: usize, part: Part) {
+    fn put(&mut self, job: &Job, given: Given) {
+        let Given {
+            channel,
+            part,
+            unread,
+        } = given;
         let Some(line) = self.lines.iter_mut().find(|l| l.channel == channel) else {
             return;
         };
-        let at = job.at;
+        let at = (!unread).then_some(job.at);
         line.stale = true;
         match part {
             Part::Whole(whole) => line.whole = Some(whole),
@@ -379,7 +403,6 @@ impl Table {
     /// `job` has ended: what it was to read and didn't, a thread that couldn't start say, isn't
     /// asked again in every frame.
     fn ended(&mut self, job: &Job, now: f64) {
-        self.again = now + (AGAIN_TIMES * (now - job.since)).max(AGAIN);
         let of = job.ask.of;
         let (over, columns, traced) = &job.ask.traces;
         let over = (over.clone(), *columns);
@@ -388,30 +411,37 @@ impl Table {
             let channel = line.channel;
             let missing = |asked: &[usize], has: bool| asked.contains(&channel) && !has;
             let whole = missing(&job.ask.wholes, line.whole.is_some());
-            let read = Got::is_of(&line.read, &line.of(of), job.at);
+            let read = Got::came(&line.read, &line.of(of), job.at);
             let read = missing(&job.ask.reads, read);
-            let totals = Got::is_of(&line.totals, &of.0, job.at);
+            let totals = Got::came(&line.totals, &of.0, job.at);
             let totals = missing(&job.ask.totals, totals);
-            let trace = missing(traced, Got::is_of(&line.trace, &over, job.at));
+            let trace = missing(traced, Got::came(&line.trace, &over, job.at));
             let swings = job.ask.swings.iter().find(|(c, _)| *c == channel);
             let swings =
-                swings.is_some_and(|(_, of_)| !Got::is_of(&line.swings, &(of.0, *of_), job.at));
-            if whole {
-                self.put(job, channel, Part::Whole(Whole::default()));
-            }
-            if read {
-                self.put(job, channel, Part::Read(Read::Failed(STOPPED.into())));
-            }
-            if totals {
-                self.put(job, channel, Part::Totals(Err(STOPPED.into())));
-            }
-            if swings {
-                self.put(job, channel, Part::Swings(Err(STOPPED.into())));
-            }
-            if trace {
-                self.put(job, channel, Part::Trace(None));
+                swings.is_some_and(|(_, of_)| !Got::came(&line.swings, &(of.0, *of_), job.at));
+            let stopped = [
+                (whole, Part::Whole(Whole::default())),
+                (read, Part::Read(Read::Failed(STOPPED.into()))),
+                (totals, Part::Totals(Err(STOPPED.into()))),
+                (swings, Part::Swings(Err(STOPPED.into()))),
+                (trace, Part::Trace(None)),
+            ];
+            for (_, part) in stopped.into_iter().filter(|(missing, _)| *missing) {
+                self.put(
+                    job,
+                    Given {
+                        channel,
+                        part,
+                        unread: false,
+                    },
+                );
             }
         }
+        let least = match self.lines.iter().any(Line::unread) {
+            true => RETRY,
+            false => AGAIN,
+        };
+        self.again = now + (AGAIN_TIMES * (now - job.since)).max(least);
     }
 
     /// Works out what each row says where that changed, and how wide the columns are.
@@ -538,7 +568,7 @@ impl Table {
         let mut slopes = quick.clone();
         for line in &self.lines {
             let wanted = line.of(of);
-            if line.whole.is_none() {
+            if line.whole.is_none_or(|whole| whole.unread && !rests) {
                 quick.wholes.push(line.channel);
             }
             let was = line.read.as_ref().is_some_and(|got| got.of == wanted);
@@ -612,9 +642,11 @@ impl Table {
         (self.quick.is_some() || self.totals.is_some(), timed)
     }
 
-    /// Whether the recording has grown since a figure was read.
+    /// Whether the recording has grown since a figure was read, or one is to be read again.
     fn behind(&self) -> bool {
-        let behind = |line: &Line| line.read.as_ref().is_some_and(|got| got.at != self.grown.1);
+        let grown = Some(self.grown.1);
+        let grew = |line: &Line| line.read.as_ref().is_some_and(|got| got.at != grown);
+        let behind = |line: &Line| line.unread() || grew(line);
         self.lines.iter().any(behind)
     }
 
