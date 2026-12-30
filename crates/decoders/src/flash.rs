@@ -33,6 +33,7 @@ use escapement_tickwave_decode::{
     StackedDecoder, Status, Tick, TickLength, UpstreamDecl, Val, field, name,
 };
 use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 
 pub const COMMAND: KindId = KindId(0);
 /// What follows a command's first byte: its address, its mode byte, its dummy clocks, up to 32 bytes
@@ -294,7 +295,7 @@ const COMMANDS: [Command; 58] = {
 const TAKEN_BUSY: [u8; 8] = [0x05, 0x35, 0x15, 0x75, 0xB0, 0x66, 0x99, 0x7A];
 
 /// The names of `COMMANDS`, each once, in their order.
-fn names() -> Vec<&'static str> {
+static NAMES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     let mut all: Vec<&'static str> = vec![];
     for name in COMMANDS.iter().flat_map(|c| [Some(c.name), c.alone]) {
         if let Some(name) = name.filter(|n| !all.contains(n)) {
@@ -302,47 +303,49 @@ fn names() -> Vec<&'static str> {
         }
     }
     all
+});
+
+/// An address, of 3 bytes or of 4.
+const ADDRESS_BITS: FieldType = FieldType::Bits { max: 32 };
+
+const fn word(bits: u8) -> FieldType {
+    FieldType::Word { bits }
 }
 
-pub fn schema() -> Schema {
-    let label = Label::default;
-    let word = |bits| FieldType::Word { bits };
-    let part = |kind| KindDecl::new(kind).with_parents(["command"]).with_row(1);
-    let noted = |kind: &'static str, says: [&'static str; 2]| {
-        KindDecl::error(kind)
-            .with_parents(["command"])
-            .with_read_as("command")
-            .with_row(3)
-            .with_lanes(3)
-            .with_labels(says.map(|s| label().text(s)).to_vec())
-    };
+fn label() -> Label {
+    Label::default()
+}
+
+fn command_kind() -> KindDecl {
     let which = || label().field(WHICH);
-    // Of 3 bytes or of 4.
-    let address = || FieldType::Bits { max: 32 };
-    Schema::new(vec![
-        KindDecl::new("command")
-            .with_fields(vec![
-                field(
-                    "command",
-                    FieldType::Name(names().into_iter().map(name).collect()),
-                ),
-                field("code", word(8)),
-                field("address", address()),
-                field("moved", FieldType::Text { max: 96 }),
-                field("says", FieldType::Text { max: 64 }),
-            ])
-            .with_labels(vec![
-                which().text(": ").field(TOLD),
-                label().field(TOLD),
-                which().text(" 0x").field(AT).text(", ").field(MOVED),
-                which().text(" 0x").field(AT),
-                which().text(", ").field(MOVED),
-                which(),
-                label().text("Command ").field(CODE).text(", ").field(MOVED),
-                label().text("Command ").field(CODE),
-            ]),
+    KindDecl::new("command")
+        .with_fields(vec![
+            field(
+                "command",
+                FieldType::Name(NAMES.iter().copied().map(name).collect()),
+            ),
+            field("code", word(8)),
+            field("address", ADDRESS_BITS),
+            field("moved", FieldType::Text { max: 96 }),
+            field("says", FieldType::Text { max: 64 }),
+        ])
+        .with_labels(vec![
+            which().text(": ").field(TOLD),
+            label().field(TOLD),
+            which().text(" 0x").field(AT).text(", ").field(MOVED),
+            which().text(" 0x").field(AT),
+            which().text(", ").field(MOVED),
+            which(),
+            label().text("Command ").field(CODE).text(", ").field(MOVED),
+            label().text("Command ").field(CODE),
+        ])
+}
+
+fn parts() -> [KindDecl; 5] {
+    let part = |kind| KindDecl::new(kind).with_parents(["command"]).with_row(1);
+    [
         part("address")
-            .with_fields(vec![field("address", address())])
+            .with_fields(vec![field("address", ADDRESS_BITS)])
             .with_labels(vec![
                 label().text("address 0x").field(VALUE),
                 label().text("0x").field(VALUE),
@@ -358,7 +361,7 @@ pub fn schema() -> Schema {
             .with_fields(vec![
                 field("bytes", FieldType::Bits { max: 256 }),
                 field("shown", FieldType::Text { max: 128 }),
-                field("from", address()),
+                field("from", ADDRESS_BITS),
             ])
             .with_labels(vec![
                 label().text("0x").field(FROM).text(": ").field(SHOWN),
@@ -375,14 +378,19 @@ pub fn schema() -> Schema {
                 label().field(SAYS),
                 label().field(VALUE),
             ]),
-        KindDecl::new("busy")
-            .with_row(2)
-            .with_fields(vec![field("took", FieldType::Text { max: 64 })])
-            .with_measure(Measure::Duration, "CS")
-            .with_labels(vec![
-                label().text("Busy ").field(TOOK),
-                label().text("Busy"),
-            ]),
+    ]
+}
+
+fn notes() -> [KindDecl; 4] {
+    let noted = |kind: &'static str, says: [&'static str; 2]| {
+        KindDecl::error(kind)
+            .with_parents(["command"])
+            .with_read_as("command")
+            .with_row(3)
+            .with_lanes(3)
+            .with_labels(says.map(|s| label().text(s)).to_vec())
+    };
+    [
         noted(
             "not-enabled",
             ["Ignored: no Write Enable before it", "No Write Enable"],
@@ -410,11 +418,27 @@ pub fn schema() -> Schema {
                 label().text("Past the page's end by ").field(PAST),
                 label().text("Past the page's end"),
             ]),
-    ])
-    .with_causes(["no status that says it's done was read before the next command"])
-    .with_rows(["commands", "parts", "busy", "notes"])
-    // A command, and what one before it left going on.
-    .with_open_at_most(2)
+    ]
+}
+
+pub fn schema() -> Schema {
+    let busy = KindDecl::new("busy")
+        .with_row(2)
+        .with_fields(vec![field("took", FieldType::Text { max: 64 })])
+        .with_measure(Measure::Duration, "SCK")
+        .with_labels(vec![
+            label().text("Busy ").field(TOOK),
+            label().text("Busy"),
+        ]);
+    let mut kinds = vec![command_kind()];
+    kinds.extend(parts());
+    kinds.push(busy);
+    kinds.extend(notes());
+    Schema::new(kinds)
+        .with_causes(["no status that says it's done was read before the next command"])
+        .with_rows(["commands", "parts", "busy", "notes"])
+        // A command, and what one before it left going on.
+        .with_open_at_most(2)
 }
 
 pub fn factory() -> Factory {
@@ -622,17 +646,6 @@ fn address(le: &[u8; 4], bytes: usize) -> Val<'_> {
     Val::Bits(&le[..bytes], 8 * bytes as u32)
 }
 
-/// Bytes as a reader wants them: as text where they're all printable ASCII, and otherwise in hex.
-fn shown(bytes: &[u8]) -> String {
-    match std::str::from_utf8(bytes) {
-        Ok(text) if bytes.iter().all(|b| (b' '..=b'~').contains(b)) => format!("\"{text}\""),
-        _ => {
-            let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02X}")).collect();
-            hex.join(" ")
-        }
-    }
-}
-
 /// What the first status says: whether the flash is busy and, where it isn't, takes a write.
 fn says(status: u8) -> &'static str {
     match status & 3 {
@@ -762,7 +775,7 @@ impl Open {
         let values: Vec<u8> = bytes.iter().map(|b| b.value).collect();
         let mut item = out.anchored(DATA, first.start, first.first).within(self.id);
         item.set(VALUE, Val::Bits(&values, 8 * values.len() as u32));
-        item.set(SHOWN, &*shown(&values));
+        item.set(SHOWN, &*i2c::as_read(&values));
         if let Some((at, bytes)) = self.address {
             let before = self.moved - values.len() as u64;
             let from = at.wrapping_add(before as u32).to_le_bytes();
@@ -942,7 +955,7 @@ impl Flash {
 
 /// The value of `COMMAND`'s name.
 fn named(of: &'static str) -> Val<'static> {
-    let at = names().iter().position(|n| *n == of);
+    let at = NAMES.iter().position(|n| *n == of);
     Val::Name(at.unwrap_or(0) as u16)
 }
 

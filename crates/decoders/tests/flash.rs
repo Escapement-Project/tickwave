@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::spi_wire::{Bus, past};
+use common::spi_wire::{Bus, CS, past};
 use common::*;
 use escapement_tickwave_decode::{
     AnalysisId, Host, InputSpec, Item, KindId, Setting, Source, Tick,
@@ -163,6 +163,34 @@ fn how_long_it_is_busy_lies_between_the_last_status_that_says_so_and_the_first_t
     assert_eq!(said(&items, &NOTES), [""; 0]);
 }
 
+/// With no select captured, SPI takes a pause for its end.
+#[test]
+fn without_the_select_a_command_ends_at_a_pause() {
+    let mut f = Flash::new();
+    for (out, back) in [
+        (&[0x06][..], &[][..]),
+        (&[0x20, 0, 0x10, 0], &[]),
+        (&[0x05], &[0x03]),
+        (&[0x05], &[0x00]),
+    ] {
+        f.sends(out, back).waits(5 * US);
+    }
+    let mut wires = f.wires(2);
+    wires.ports.push(CS as u8);
+    let items = read(wires, &[]);
+    assert_eq!(
+        said(&items, &[COMMAND]),
+        [
+            "Write Enable",
+            "Erase 4 KiB 0x001000",
+            "Read Status: 0x03, busy",
+            "Read Status: 0x00, ready",
+        ]
+    );
+    assert_eq!(said(&items, &[BUSY]).len(), 1);
+    assert!(said(&items, &NOTES).is_empty());
+}
+
 #[test]
 fn a_command_that_the_flash_ignores_says_why() {
     let program = [&[0x02, 0, 1, 0][..], &[1, 2, 3]].concat();
@@ -204,6 +232,13 @@ fn a_command_that_the_flash_ignores_says_why() {
         said(&f.read(), &NOTES),
         ["Sent though the last status said busy"]
     );
+
+    // A driver that waits, and never asks whether it's done.
+    let mut f = Flash::new();
+    for _ in 0..2 {
+        f.sends(&[0x06], &[]).sends(&program, &[]).waits(5_000 * US);
+    }
+    assert!(said(&f.read(), &NOTES).is_empty());
 }
 
 #[test]
