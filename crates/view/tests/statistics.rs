@@ -8,7 +8,9 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_view::{ChannelKind, ChannelStatistics, Recording, Resolution, Sum, Ticks};
+use escapement_tickwave_view::{
+    ChannelKind, ChannelStatistics, Recording, Resolution, Sum, Ticks, statistics_names, total_name,
+};
 
 mod common;
 use common::{Oracle, Truth, bare, fixture, handed, kept_file, open, oracle, synth_cases};
@@ -170,10 +172,10 @@ fn the_energy_fixtures_power_is_the_exact_sum_of_its_codes_products() {
         (1, 1_000_000_000_000, 0)
     );
     assert_eq!((p.samples, p.measured), (2600, Ticks::whole(2600 * 960)));
-    // The capture lost 50 samples, and paused: the extent's other ticks.
+    // The capture lost 50 samples, and paused, last before its end: the extent's other ticks.
     assert_eq!(
         p.unmeasured(&extent, &extent),
-        Ticks::whole(2_768_000 - 2600 * 960)
+        Ticks::whole(2_880_000 - 2600 * 960)
     );
     check(
         &rec,
@@ -190,12 +192,12 @@ fn a_window_past_the_capture_counts_only_the_capture_as_unmeasured() {
     let rec = open(&fixture("energy.tickwave"));
     let cancel = AtomicBool::new(false);
     let extent = rec.extent().unwrap();
-    let past = extent.end - 1000..extent.end + 1_000_000;
+    // The last sample's time ends at 2,768,000, and the capture at 2,880,000.
+    let past = 2_767_000..extent.end + 1_000_000;
     let s = rec.statistics(past.clone(), &cancel).unwrap();
     let v = s.channels[0].as_ref().unwrap();
-    // The last sample's 960 ticks end the extent; 40 of them lie before the window.
     assert_eq!(v.measured, Ticks::whole(1000));
-    assert_eq!(v.unmeasured(&past, &extent), Ticks::whole(0));
+    assert_eq!(v.unmeasured(&past, &extent), Ticks::whole(112_000));
     let before = -500_000..500;
     let s = rec.statistics(before.clone(), &cancel).unwrap();
     assert_eq!(
@@ -283,6 +285,26 @@ fn what_a_span_takes_is_known_before_any_of_it_is_read() {
             assert!(rounds.len() <= 2, "{at}: {} rounds", rounds.len());
         }
     }
+}
+
+/// A current's total over time is a charge and a power's an energy, under the prefix of its unit.
+#[test]
+fn a_total_keeps_the_prefix_of_its_unit() {
+    for (unit, total) in [
+        ("A", Some(("charge", "C"))),
+        ("mA", Some(("charge", "mC"))),
+        ("uA", Some(("charge", "uC"))),
+        ("kW", Some(("energy", "kJ"))),
+        ("mAh", None),
+        ("mA/s", None),
+        ("V", None),
+        ("", None),
+    ] {
+        let got = total_name(unit);
+        assert_eq!(got.as_ref().map(|(n, u)| (*n, &**u)), total, "{unit}");
+    }
+    assert_eq!(statistics_names("mW").1, "mJ");
+    assert_eq!(statistics_names("mV").1, "mV·s");
 }
 
 /// A sensor's volts, 100 mV to a milliamp with 3 mV for none, as an `int` channel's millivolts and

@@ -103,7 +103,7 @@ export function places(digital: readonly boolean[]): number[] {
 }
 
 /** The share of the shade a pixel one occurrence passed through takes, of all of them's. */
-const FLOOR = 0.2;
+const FLOOR = 1 / 3;
 
 /** The window a table shows at a fixed scale, `span` ticks across the plot: centred on the anchor,
  * slid along to lie inside `around` where centring would cross it, so the scale holds; all of

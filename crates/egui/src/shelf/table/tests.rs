@@ -157,6 +157,11 @@ fn a_cell_still_to_come_has_its_place_and_one_there_is_none_of_says_so() {
         says(&now),
         "1.000 mA | – | – | 2.000 mA | 1.500 mA | 3.000 nC"
     );
+    // In milliamps the same figures are a thousandth each.
+    let milliamps = analog(|c| c.unit = "mA".into());
+    let now_in = cells(&milliamps, (Some(&read), Some(&of)), BOTH, TB);
+    assert_eq!(now_in[5].says, "3.000\u{a0}pC");
+
     // There is no going to a least there is none of.
     let goes: Vec<_> = now.iter().map(|c| c.goes).collect();
     assert_eq!(goes, [None, None, None, Some(Goes::Greatest), None, None]);

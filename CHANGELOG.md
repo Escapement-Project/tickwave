@@ -1108,10 +1108,12 @@ to 22.
 In the native viewer, the decoders you add to a merge before you save it go into the recording Save
 writes. They were lost, and nothing said so.
 
-In the native viewer, a merge of an analog recording and a longer digital one ended where the analog
-samples did, and nothing after that could be reached. It goes on to the end now. The saved files were
-whole. For Rust hosts, `Recording::extent` reaches there too, in a recording that was merged, moved or
-cut.
+In the native viewer, a recording whose digital channels go on after its analog samples ended where the
+samples did, and nothing after that could be reached. It goes on to the end now, as on the web. For Rust
+hosts, `Recording::extent` reaches there too, in a finished recording.
+
+A wire with no edge between two gaps, or up to the end, reads "high at least 4.000 ms". It read "high the
+whole capture, 4.000 ms", also where the capture was longer.
 
 In the native viewer and in `tickwave render`, a recording whose bundled annotations are empty keeps
 no empty strip over its rows, as on a page.

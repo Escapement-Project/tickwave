@@ -223,7 +223,8 @@ fn analog_cells(
                 ..value(s.mean)
             });
             // A code step is no total's resolution: its significant figures alone.
-            cells.push(totalled.map_or_else(|| cell(""), |(_, unit)| says(s.integral, None, unit)));
+            cells
+                .push(totalled.map_or_else(|| cell(""), |(_, unit)| says(s.integral, None, &unit)));
         }
     }
     cells
@@ -388,7 +389,7 @@ pub(super) fn widest_analog(c: &ChannelInfo, range: Option<ValueRange>, both: bo
     if !both {
         return vec![value];
     }
-    let total = total_name(&c.unit).map(|(_, unit)| widest_value(c, None, None, unit));
+    let total = total_name(&c.unit).map(|(_, unit)| widest_value(c, None, None, &unit));
     let mut all = vec![value; 5];
     all.push(total.unwrap_or_default());
     all

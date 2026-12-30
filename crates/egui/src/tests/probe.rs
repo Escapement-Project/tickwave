@@ -604,14 +604,8 @@ fn a_pointer_outside_the_data_its_column_holds_measures_nothing() {
     assert_eq!(l, ["high"]);
     // Each span its own pulse, before the loss and after it.
     for (tick, want) in [
-        (
-            1_050_000,
-            ["high all it records, 96.000 µs", "edges lost after"],
-        ),
-        (
-            9_300_000,
-            ["high all it records, 500.000 µs", "edges lost before"],
-        ),
+        (1_050_000, ["high at least 96.000 µs", "edges lost after"]),
+        (9_300_000, ["high at least 500.000 µs", "edges lost before"]),
     ] {
         assert!(at(&mut h, tick, 0).is_some_and(|r| r.measuring), "{tick}");
         let l = until_read(&mut h, "measured", |l| {
