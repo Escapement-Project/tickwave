@@ -205,7 +205,7 @@ pub fn value(decl: &SettingDecl, given: &Given<'_>) -> Result<Setting, String> {
             .collect::<Result<_, _>>()
             .map(Setting::List),
         (SettingType::Time { .. }, Given::Text(t)) => {
-            Time::parse(t).map(Setting::Time).ok_or_else(refused)
+            (Time::parse(&spaced(t)).map(Setting::Time)).ok_or_else(refused)
         }
         (
             &SettingType::Decimal {
@@ -225,6 +225,14 @@ pub fn value(decl: &SettingDecl, given: &Given<'_>) -> Result<Setting, String> {
         }
         _ => Err(refused()),
     }
+}
+
+/// `time` as a recipe has it, with one space before its unit, however it was typed: "6us".
+fn spaced(time: &str) -> String {
+    let time = time.trim();
+    let unit = time.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let number = &time[..time.len() - unit.len()];
+    format!("{number} {}", unit.trim_start())
 }
 
 #[cfg(test)]
@@ -321,10 +329,13 @@ mod tests {
             value(&choice, &Given::Text("b")),
             Ok(Setting::Name("b".into()))
         );
-        assert!(matches!(
-            value(&time, &Given::Text("2.5 ns")),
-            Ok(Setting::Time(_))
-        ));
+        for typed in ["2.5 ns", "2.5ns", " 2.5  ns "] {
+            let is = Setting::Time(Time::parse("2.5 ns").unwrap());
+            assert_eq!(value(&time, &Given::Text(typed)), Ok(is), "{typed:?}");
+        }
+        for junk in ["2.5", "ns", "2.5 n s", "-1ns", "1 ns ns"] {
+            assert!(value(&time, &Given::Text(junk)).is_err(), "{junk:?}");
+        }
         assert_eq!(value(&flag, &Given::Flag(true)), Ok(Setting::Flag(true)));
         let big = "9".repeat(4000);
         for junk in [
