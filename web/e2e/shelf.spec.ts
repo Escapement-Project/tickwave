@@ -97,12 +97,14 @@ test("the foot says what the recording holds: find, the errors, each decoder in 
 });
 
 test("the foot stands closer, then has its names under its counts, and then scrolls, fading where there is more, an entry just opened whole in sight", async ({ page }) => {
-  await page.setViewportSize({ width: 1000, height: 900 });
-  const view = await open(page, "src=fixtures/uart.tickwave");
+  await page.setViewportSize({ width: 1900, height: 900 });
+  const view = await open(page, "src=fixtures/uart.tickwave", Array.from({ length: 12 }, (_, i) => uart(`d${i}`, i % 2 ? "RX" : "TX", "data = 8")).join("\n"));
+  await expect(entry(view, "d11")).toBeAttached();
   const foot = view.locator('[part="foot"]');
-  const stands = async (n: number) => {
-    await decode(view, Array.from({ length: n }, (_, i) => uart(`d${i}`, i % 2 ? "RX" : "TX", "data = 8")).join("\n"));
-    await expect(entry(view, `d${n - 1}`)).toBeAttached();
+  /** How it stands in a window `width` wide: each step takes less than an entry's room. */
+  const stands = async (width: number) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await settled(view);
     return foot.evaluate((f) => ({
       hint: f.querySelector("kbd")!.getClientRects().length > 0,
@@ -115,7 +117,7 @@ test("the foot stands closer, then has its names under its counts, and then scro
     }));
   };
   const seen = [];
-  for (const n of [1, 3, 4, 5, 6, 7, 8, 12, 20, 40]) seen.push(JSON.stringify(await stands(n)));
+  for (let width = 1900; width >= 700; width -= 40) seen.push(JSON.stringify(await stands(width)));
   const say = (hint: boolean, names: "beside" | "under", scrolls: boolean) => JSON.stringify({ hint, names, scrolls, fades: scrolls ? ["after"] : [] });
   expect([...new Set(seen)]).toEqual([say(true, "beside", false), say(false, "beside", false), say(false, "under", false), say(false, "under", true)]);
   // The last of them, reached by the keyboard.
