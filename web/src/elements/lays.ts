@@ -70,8 +70,9 @@ export class Lays implements Laying {
   #again = 0;
   /** By what they are taken at. */
   readonly #found = new Map<string, Found>();
-  /** By the view's id, how many it is of, as far as they are counted, and whether that is all. */
-  readonly #counted = new Map<string, { readonly n: number; readonly total: number; readonly done: boolean; readonly all: boolean }>();
+  /** By the view's id, how many it is of, as far as they are counted, and whether that is all; null
+   * where the fold was refused before it counted any. */
+  readonly #counted = new Map<string, { readonly n: number; readonly total: number; readonly done: boolean; readonly all: boolean } | null>();
   /** The decoders and the notes that what is found and counted is of. */
   #recipe: string | null = null;
   #notes: readonly Annotation[] = [];
@@ -266,7 +267,7 @@ export class Lays implements Laying {
   /** The fold of the view that shows, by its id, went on. */
   folded(id: string, state: PersistState): void {
     const [folded, total] = [state.folded[0] ?? 0, state.total[0] ?? null];
-    if (state.refused === null) this.#counted.set(id, { n: total ?? folded, total: total ?? folded, done: state.complete, all: state.complete || total !== null });
+    this.#counted.set(id, state.refused === null ? { n: total ?? folded, total: total ?? folded, done: state.complete, all: state.complete || total !== null } : (this.#counted.get(id) ?? null));
     const v = this.stood;
     if (v?.table.anchor.by === "decoded" && v.table.id === id) {
       const f = this.#foundOf(v.table.anchor);
@@ -523,6 +524,7 @@ export class Lays implements Laying {
     const table = id === null ? null : (this.table(id)?.table ?? null);
     const none = { key: LAYS, icon: "fold", count: null, fault: false, done: null, on } as const;
     const count = id === null ? undefined : this.#counted.get(id);
+    if (count === null) return { ...none, name: "persistence" };
     // One left before all were counted says none.
     const counted = (on || count?.all ? count : null) ?? (on ? { n: 0, total: 0, done: false } : null);
     // The first one's name comes with its count: what stands beside it moves once.
