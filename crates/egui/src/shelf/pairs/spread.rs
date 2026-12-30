@@ -487,7 +487,8 @@ fn past_it(
     }
     let r = ui.put(at, chip);
     let side = side.word();
-    r.widget_info(|| WidgetInfo::selected(Role::Button, true, alone, format!("{says} {}", l.says)));
+    let named = format!("{} {side} {}", format_count(n as i64), l.says);
+    r.widget_info(|| WidgetInfo::selected(Role::Button, true, alone, &named));
     r.on_hover_text(format!("List only the pairs {side} {}", l.says))
         .clicked()
 }

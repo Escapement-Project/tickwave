@@ -215,6 +215,10 @@ type Finds = Thread<Option<[PairEnd; 2]>>;
 /// of the limit, their order, what it is narrowed to, and whether the limit is being dragged.
 type Listed = (u64, Option<Range<i64>>, Order, Option<Alone>, bool);
 
+/// Which pairs are read that the answer doesn't hold: the answer's number, the ticks they last and their
+/// order.
+type Past = (u64, Range<i64>, Order);
+
 #[derive(Default)]
 pub(super) struct Pairs {
     /// The recording they are of.
@@ -251,7 +255,7 @@ pub(super) struct Pairs {
     finds: Option<([i64; 2], Finds)>,
     /// The pairs on one side of the limit, where the answer doesn't hold all of them, by the ticks they
     /// last and the order; and which end each of the edges that may have a partner is of.
-    past: Option<Held<(u64, Range<i64>, Order), Vec<Pair>>>,
+    past: Option<Held<Past, Vec<Pair>>>,
     sides: Option<Held<u64, Vec<usize>>>,
     listing: Option<Listing>,
     listed: Option<Listed>,
@@ -675,16 +679,9 @@ impl Pairs {
             }
         };
         let edges = matches!(self.alone, Some(Alone::End(_) | Alone::Unsure));
-        let mut marks: Vec<i64> = rows.iter().map(|one: &One| one.span().start).collect();
-        if self.order != Order::Time {
-            marks.sort_unstable();
-        }
-        // No strip is wide enough to tell more of them apart.
-        let per = (length / 8192).max(1);
-        marks.dedup_by_key(|t| *t / per);
         let (count, all) = self.counted(timebase);
         self.held = (rows.len(), count, all);
-        self.marks = marks;
+        self.marks = marks(&rows, length);
         self.listing = Some(Listing {
             rows,
             in_time: self.order == Order::Time || edges,
@@ -738,4 +735,14 @@ fn on_axis(unit: PairUnit, ticks: i64) -> i64 {
         PairUnit::Source(m) => (ticks as f64 * m.num() as f64 / m.den() as f64).round() as i64,
         PairUnit::Axis(_) => ticks,
     }
+}
+
+/// Where `rows` start in a recording `length` ticks long, in order of time.
+fn marks(rows: &[One], length: i64) -> Vec<i64> {
+    let mut marks: Vec<i64> = rows.iter().map(|one| one.span().start).collect();
+    marks.sort_unstable();
+    // No strip is wide enough to tell more of them apart.
+    let per = (length / 8192).max(1);
+    marks.dedup_by_key(|t| *t / per);
+    marks
 }
