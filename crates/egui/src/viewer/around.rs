@@ -42,6 +42,8 @@ impl aside::Ask for Ask {
     fn read(&self, recording: &Recording, cancel: &AtomicBool) -> Option<Read> {
         let mut query = Query::new(self.stretch.clone(), self.columns);
         query.channels = self.channels.clone();
+        // The sidecar's paint alone, and no note.
+        (query.markers.paints, query.markers.limit) = (true, 0);
         let answer = part(|| recording.query(&query, cancel))?;
         let mut did = Vec::with_capacity(self.channels.len());
         for &c in &self.channels {
