@@ -1447,3 +1447,21 @@ test("a view sent to another recording, and back before that one is here, has ev
   });
   await expect.poll(entries).toEqual(was);
 });
+
+test("a list still being read as its decoder is taken away says nothing of that", async ({ page }) => {
+  await holdable(page);
+  const view = await open(page, "src=fixtures/uart.tickwave", uart("tx", "TX", "data = 8"));
+  await openList(view, "tx");
+  await settled(view);
+  await view.evaluate((v) => v.addEventListener("tickwave-error", (e) => (v.dataset.said = String((e as CustomEvent).detail))));
+  await hold(page, "list", "listOn", "spans");
+  const to = (recipe: string) => view.evaluate((v, r) => void ((v as unknown as Viewer).recipe = r), recipe);
+  await to(uart("tx", "TX", "data = 7"));
+  await expect.poll(() => waiting(page)).toBeGreaterThan(0);
+  await to("");
+  await expect(entry(view, "tx")).toHaveCount(0);
+  await letGo(page);
+  await answered(page);
+  await expect(view).not.toHaveAttribute("data-said");
+  await expect(view.locator(".notice")).toBeHidden();
+});

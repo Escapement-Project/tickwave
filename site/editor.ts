@@ -63,6 +63,8 @@ export interface EditorTells {
   done(says: string, whole: string): void;
   /** Why something couldn't be done, and a line for each part of it. */
   refused(lead: string, items?: readonly string[]): void;
+  /** The file has been read that couldn't be: what `refused` said of it holds no more. */
+  reads(): void;
 }
 
 /** How a recording is to open in place of how its sidecar has it, and what Save says of that. */
@@ -335,6 +337,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       starting = null;
       return false;
     }
+    if (unread) tell.reads();
+    unread = "";
     const tables = recipe;
     recipe = null;
     const unwrittenWhy = await takeRecipe(tables);

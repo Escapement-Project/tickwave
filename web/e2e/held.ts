@@ -34,3 +34,27 @@ export async function holdCounts(page: Page, ops = ["edgeCount", "cycles", "stat
   }, [ops, spared] as const);
   return () => held.evaluate((h) => h.go());
 }
+
+/** Has each message to a worker wait while the page holds them, so that a change lands only when the
+ * test lets it. */
+export async function holdable(page: Page): Promise<{ hold(): Promise<void>; release(): Promise<void> }> {
+  await page.addInitScript(() => {
+    const w = window as unknown as { hold: Promise<void> | null; release: () => void };
+    w.hold = null;
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      const held = w.hold;
+      const post = () => (send as (...a: unknown[]) => void).apply(this, args);
+      if (held) void held.then(post);
+      else post();
+    } as Worker["postMessage"];
+  });
+  return {
+    hold: () =>
+      page.evaluate(() => {
+        const w = window as unknown as { hold: Promise<void> | null; release: () => void };
+        w.hold = new Promise<void>((r) => (w.release = () => ((w.hold = null), r())));
+      }),
+    release: () => page.evaluate(() => (window as unknown as { release: () => void }).release()),
+  };
+}
