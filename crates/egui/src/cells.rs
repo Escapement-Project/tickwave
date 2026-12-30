@@ -9,7 +9,7 @@ use egui::{
     Sense, Stroke, StrokeKind, TextStyle, Ui, WidgetInfo, pos2, vec2,
 };
 
-use crate::column::{Column, Moment, Placed};
+use crate::column::{Moment, Placed};
 use crate::draw::{self, Frame};
 use crate::palette::Palette;
 use crate::probe;
@@ -196,12 +196,11 @@ impl Given<'_> {
     }
 }
 
-/// What the names of a graph's own rows are drawn by: the column; what a host with names of its own
+/// What the names of a graph's own rows are drawn by: what a host with names of its own
 /// there says of the channels; where the names are buttons, the channel whose sheet is open; whether
 /// what is there for the pointer is drawn (`Graph::grips`); and whether a channel can be taken out of
 /// the row it shares (`Graph::shares`).
 pub(crate) struct Names<'n> {
-    pub column: &'n Column<'n>,
     pub says: Option<&'n [RowSays]>,
     pub buttons: Option<Option<usize>>,
     pub grips: bool,
@@ -326,8 +325,9 @@ pub(crate) fn rows(
         // The key under the name, as far as the row has room for both.
         let room = (rect.height() / line) as usize;
         let from = rect.left() + NAME_AT + inset;
-        let key = key_of(f, names.column, channel);
-        let key = Key::of(painter, f, &key, reads_to(gutter) - from, room.max(1) - 1);
+        let key = l.keys.iter().find(|k| k.channel == channel);
+        let key = key.map_or(&[][..], |k| &k.roles);
+        let key = Key::of(painter, f, key, reads_to(gutter) - from, room.max(1) - 1);
         let y = rect.center().y - key.lines as f32 * line / 2.0;
         lines[place] = y;
         let reading = moment.and_then(|m| probe::said_at(f, channel, m.tick));
@@ -374,23 +374,6 @@ pub(crate) fn rows(
 pub(crate) fn whole_name(ui: &Ui, at: Rect, id: impl AsIdSalt, name: &str) {
     let id = ui.make_persistent_id(id);
     ui.interact(at, id, Sense::hover()).on_hover_text(name);
-}
-
-/// The roles that paint channel `c`, by their place in the frame's: those the decode paints it
-/// with, and the sidecar's where it has painted the channel in an answer yet.
-fn key_of(f: &Frame, column: &Column, c: usize) -> Vec<usize> {
-    let decoded = (column.keyed.iter()).find(|(k, _)| *k == c);
-    let declared = f.painted.contains(&c).then_some(f.facts.roles.iter());
-    let named: Vec<&str> = (declared.into_iter().flatten().map(|r| r.name.as_str()))
-        .chain(
-            decoded
-                .iter()
-                .flat_map(|(_, on)| on.iter().map(|r| r.name.as_str())),
-        )
-        .collect();
-    (0..f.roles.len())
-        .filter(|&k| named.contains(&f.roles[k].name.as_str()))
-        .collect()
 }
 
 /// How many lines the key of the roles labelled `labels` takes in `width`, as `Key::of` wraps it.

@@ -39,6 +39,7 @@ struct Arranged {
     /// Whether it has the whole recording over the rows (`Graph::overview`).
     over: bool,
     shown: Option<crate::Shown>,
+    palette: crate::Palette,
     /// The recording's directory, there as long as it is read.
     _dir: tempfile::TempDir,
 }
@@ -80,7 +81,7 @@ fn arranged_from(file: Vec<u8>, recipe: &str, annotations: &str) -> Harness<'sta
         .with_step_dt(1.0 / 60.0)
         .build_ui_state(
             |ui, v: &mut Arranged| {
-                let palette = palette();
+                let palette = v.palette.clone();
                 let others = crate::OtherRows::new().places(v.places).hides(v.places);
                 let asked =
                     (v.decode).sheet(ui.ctx(), &palette, &v.viewer, &mut v.decoded, &others);
@@ -138,6 +139,7 @@ fn arranged_from(file: Vec<u8>, recipe: &str, annotations: &str) -> Harness<'sta
                 places: false,
                 over: false,
                 shown: None,
+                palette: palette(),
                 _dir: dir,
             },
         );
@@ -311,6 +313,32 @@ fn a_chevron_opens_a_decoders_rows_and_shuts_them_again() {
     h.get_by_label("SWD's rows").click();
     h.run_steps(2);
     assert_eq!(state(&h), is(&shut, false));
+}
+
+/// The key of who drives a wire stands under its name where one of them has a look of its own, and is
+/// left out where all draw alike. A note that paints no channel by name paints every one.
+#[test]
+fn a_wire_has_a_key_where_who_drives_it_draw_apart() {
+    const TARGET: &str = "[[role]]\nname = \"target\"\nlabel = \"chip\"\ndash = [2, 1]\n";
+    const PAINT: &str = "[[annotation]]\nid = \"p\"\nstart = 0\nend = 40000\npaint = \"target\"\n";
+    let rows = |annotations: &str| {
+        let mut h = annotated(SWD_TABLE, annotations);
+        let palette = &mut h.state_mut().palette;
+        palette.roles.clear();
+        palette.trace = Some(palette.ink);
+        h.state_mut().decoded.unfold("swd", true);
+        still(&mut h);
+        let all = names(&h);
+        let after = |name: &str| {
+            let at = all.iter().position(|n| n == name).unwrap() + 1;
+            all.get(at).cloned().unwrap_or_default()
+        };
+        ["SWCLK", "SWDIO", "CLK2", "DIO2"].map(after)
+    };
+    assert_eq!(rows(""), ["SWDIO", "parts", "DIO2", ""]);
+    assert_eq!(rows(TARGET), ["SWDIO", "chip", "DIO2", ""]);
+    let painted = rows(&format!("{TARGET}{PAINT}"));
+    assert_eq!(painted, ["chip", "chip", "chip", "chip"]);
 }
 
 /// On every channel, the first decoder to come is open with its wires; folded it stays so while the

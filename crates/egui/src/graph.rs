@@ -24,8 +24,8 @@ use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
 use crate::layout::{
-    AXIS_HEIGHT, HEAD, Head, KEY_GAP, KEY_PAD, Layout, MARKS_GAP, Overlaid, Part, Shifts, Stays,
-    View, row_label, shown_name,
+    AXIS_HEIGHT, HEAD, Head, KEY_GAP, KEY_PAD, Keyed, Layout, MARKS_GAP, Overlaid, Part, Shifts,
+    Stays, View, row_label, shown_name,
 };
 use crate::notes::{self, ClickedNote, NOTE_LANES, WrittenNote, notes_height};
 use crate::palette::Palette;
@@ -1163,6 +1163,7 @@ impl Shown {
                 overlaid: Vec::new(),
                 heads: Vec::new(),
                 column: None,
+                keys: Vec::new(),
                 stays: None,
             },
             #[cfg(test)]
@@ -1585,7 +1586,7 @@ impl<'a> Graph<'a> {
     ) -> (Layout, Heights) {
         let _span = tracing::debug_span!("layout").entered();
         let (label_row, figure_row) = self.palette.line_heights(ui.ctx());
-        let keys = self.role_lines(ui, facts, painted);
+        let keys = self.keys(ui, facts, painted);
         let plan = self.plan((label_row, figure_row), facts, notes, &keys);
         let gutter = self.gutter_width(ui, facts, &plan);
         // With `shaping`, room for the bars past the plot's end.
@@ -1635,6 +1636,7 @@ impl<'a> Graph<'a> {
             figure_row,
             notes: (plan.band > 0.0).then(|| across(down.notes + over, plan.band)),
             column: None,
+            keys,
             stays: None,
         };
         layout.column = self.columned(&layout, facts);
@@ -1863,13 +1865,13 @@ impl<'a> Graph<'a> {
     /// height the graph takes: each row's least, the cursors' strip, the lane of `notes` lines, the
     /// time axis and the key. `rows` is a label's row and a figure's, which
     /// an overlaid row's names column stacks; `keys` the channels whose rows have the key of
-    /// who drives them, with how many lines it takes (`role_lines`).
+    /// who drives them, with how many lines it takes (`keys`).
     fn plan(
         &self,
         (label_row, figure_row): (f32, f32),
         facts: &Facts,
         notes: usize,
-        keys: &[(usize, usize)],
+        keys: &[Keyed],
     ) -> Plan {
         let traces: Vec<usize> = self.trace_channels().collect();
         let (order, overlaid) = self.rows_of(&traces, facts);
@@ -1898,7 +1900,7 @@ impl<'a> Graph<'a> {
                     Row::Lane(k) => {
                         let c = self.lanes[k];
                         let row = Sized::new(false, set(c), least);
-                        let lines = keys.iter().find(|(k, _)| *k == c).map(|k| k.1 as f32);
+                        let lines = keys.iter().find(|k| k.channel == c).map(|k| k.lines as f32);
                         match (self.taking, lines) {
                             (None, None) => row,
                             (None, Some(n)) => row.keyed((1.0 + n) * label_row + 6.0),
@@ -3031,11 +3033,13 @@ impl<'a> Graph<'a> {
     }
 
     /// The paint roles the sidecar declares, then the one of the note being written, then the decoders'
-    /// that neither has.
+    /// that neither has, those yet to paint too where the column has a key of them.
     fn roles<'f>(&self, facts: &'f Facts) -> Cow<'f, [Role]> {
         let mut roles = Cow::Borrowed(&facts.roles[..]);
         let written = self.written.iter().flat_map(|w| &w.role);
-        for r in written.chain(self.decoded.paints.iter().flat_map(|p| p.roles)) {
+        let keyed = (self.column.iter()).flat_map(|c| c.keyed.iter().flat_map(|(_, on)| on));
+        let decoded = self.decoded.paints.iter().flat_map(|p| p.roles);
+        for r in written.chain(decoded).chain(keyed) {
             if !roles.iter().any(|d| d.name == r.name) {
                 roles.to_mut().push(r.clone());
             }
@@ -3336,7 +3340,6 @@ impl Widget for Graph<'_> {
         let roles = self.roles(&facts);
         let fades = (self.shape.as_deref()).map_or_else(Vec::new, ShapeState::kept);
         let pale = self.left_out();
-        let painted = memory.column.painted.clone();
         let stretch = apart(ticks);
         #[cfg(feature = "decode")]
         let lengths = self.lengths.take();
@@ -3372,7 +3375,6 @@ impl Widget for Graph<'_> {
             fades: &fades,
             pale: &pale,
             names: self.names,
-            painted: &painted,
             item: (self.column.as_ref()).and_then(|c| c.at.as_ref()?.span.as_ref()),
         };
         // What the probe reads at the pointer, from the answer held, while no drag holds the

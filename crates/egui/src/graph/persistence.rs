@@ -137,7 +137,7 @@ impl<'a> Graph<'a> {
             _ => self.notes_now(facts),
         };
         let lines = self.palette.line_heights(ui.ctx());
-        let keys = self.role_lines(ui, facts, &memory.column.painted);
+        let keys = self.keys(ui, facts, &memory.column.painted);
         self.height_of(ui, &self.plan(lines, facts, notes, &keys))
     }
 

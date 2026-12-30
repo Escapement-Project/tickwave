@@ -96,7 +96,8 @@ always draws so. The time axis and the lane of notes lie over the rows and stay 
 scroll. The names stand in a column 232 points wide, or two fifths of a graph too narrow for that.
 There each row reads what its channel does at the pointer, and the column's corner gives the time. A
 name gives way to its reading, and the pointer resting on a name that's cut shows it whole. The key
-of who drives a wire stands under the wire's name, where a decoder or the sidecar paints it.
+of who drives a wire stands under the wire's name, where a decoder or the sidecar paints it and
+they don't all look the same.
 
 In that column, a grip before a name moves its row among the others, by a drag or by the up and down
 arrows while the grip has the focus. The graph keeps no order: `Shown::rows_moved` says which

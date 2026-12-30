@@ -662,9 +662,8 @@ impl<'a> Graph<'a> {
             clipped(ui, clip, |ui| {
                 draw::graph(ui, f);
                 self.paint_heads(ui, layout);
-                if let Some((column, placed)) = self.column.as_ref().zip(layout.column.as_ref()) {
+                if let Some(placed) = &layout.column {
                     let names = cells::Names {
-                        column,
                         says: self.taking.map(|t| t.says),
                         buttons: self.name_buttons,
                         grips: self.grips,
@@ -767,48 +766,62 @@ impl<'a> Graph<'a> {
         }
         let seen = &mut memory.column.painted;
         for paint in held.iter().flat_map(|h| &h.answer.markers.paints) {
-            for c in &paint.channels {
-                let at = facts.channels.iter().position(|i| i.name == *c);
-                if let Some(c) = at.filter(|c| !seen.contains(c)) {
+            let every = match paint.channels.is_empty() {
+                true => 0..facts.channels.len(),
+                false => 0..0,
+            };
+            let named = (paint.channels.iter())
+                .filter_map(|c| facts.channels.iter().position(|i| i.name == *c));
+            for c in every.chain(named) {
+                if !seen.contains(&c) {
                     seen.push(c);
                 }
             }
         }
     }
 
-    /// How many lines the key of who drives a channel takes in its row, for each channel that has
-    /// one: those of `painted`, which the sidecar paints, and those the decode does.
-    pub(super) fn role_lines(
-        &self,
-        ui: &Ui,
-        facts: &Facts,
-        painted: &[usize],
-    ) -> Vec<(usize, usize)> {
+    /// The keys of who drives a channel: of the roles a decode paints it with, and where the sidecar
+    /// does (`painted`) of all that declares. A channel has none where several all draw alike, for it
+    /// would tell nothing.
+    pub(super) fn keys(&self, ui: &Ui, facts: &Facts, painted: &[usize]) -> Vec<Keyed> {
         let Some(column) = &self.column else {
             return Vec::new();
         };
+        let roles = self.roles(facts);
+        let trace = self.palette.trace_colour(facts.stored.as_ref());
+        let pens: Vec<_> = (roles.iter())
+            .map(|r| {
+                let on = (trace, ui.pixels_per_point());
+                draw::role_pen_of(&roles, &r.name, self.palette, on)
+            })
+            .collect();
         let across = Rangef::new(0.0, names::width(ui.available_width(), self.gutter));
-        let declared = |c: usize| match painted.contains(&c) {
-            true => &facts.roles[..],
-            false => &[],
-        };
-        let lines = |c: usize, decoded: &[Role]| {
-            let theirs = (decoded.iter()).filter(|r| declared(c).iter().all(|d| d.name != r.name));
-            let labels = declared(c).iter().chain(theirs).map(|r| r.label.as_str());
-            let inset = self
-                .listing()
-                .and_then(|l| l.channel(c))
-                .map_or(0.0, |l| l.inset);
-            let width = cells::reads_to(across) - cells::NAME_AT - inset;
-            (
-                c,
-                cells::key_lines(ui.painter(), self.palette, labels, width),
-            )
-        };
+        let mut keys = Vec::new();
         let only = |c: &&usize| column.keyed.iter().all(|(k, _)| k != *c);
-        (column.keyed.iter().map(|(c, roles)| lines(*c, roles)))
-            .chain(painted.iter().filter(only).map(|&c| lines(c, &[])))
-            .collect()
+        let decoded = column.keyed.iter().map(|(c, on)| (*c, &on[..]));
+        for (c, on) in decoded.chain(painted.iter().filter(only).map(|&c| (c, &[][..]))) {
+            let declared = if painted.contains(&c) {
+                &facts.roles[..]
+            } else {
+                &[]
+            };
+            let has = |k: &usize| (declared.iter().chain(on)).any(|r| r.name == roles[*k].name);
+            let key: Vec<usize> = (0..roles.len()).filter(has).collect();
+            if key.len() > 1 && key.iter().all(|&k| pens[k] == pens[key[0]]) {
+                continue;
+            }
+            let listed = self.listing().and_then(|l| l.channel(c));
+            let from = cells::NAME_AT + listed.map_or(0.0, |l| l.inset);
+            let labels = key.iter().map(|&k| roles[k].label.as_str());
+            let width = cells::reads_to(across) - from;
+            let lines = cells::key_lines(ui.painter(), self.palette, labels, width);
+            keys.push(Keyed {
+                channel: c,
+                roles: key,
+                lines,
+            });
+        }
+        keys
     }
 }
 
