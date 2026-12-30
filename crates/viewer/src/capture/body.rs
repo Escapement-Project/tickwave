@@ -61,7 +61,7 @@ impl Capture {
         *shelf = self.shelf.height();
         self.ask_of_note(&ctx, palette);
         self.right_click_menu(&ctx);
-        self.folding.say(&ctx, palette, parts.foot);
+        self.say(&ctx, palette, parts.foot);
         Body {
             rework: self.take_rework(&ctx),
             asked: self.take_asked(),

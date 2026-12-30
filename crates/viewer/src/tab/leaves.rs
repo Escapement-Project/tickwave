@@ -79,7 +79,7 @@ impl Tab {
     }
 
     /// Keeps where the reader left off in the recording open, for it to open so again. Whether the
-    /// file has it, the decoders and the persistence views with it.
+    /// file has it, with the decoders, the persistence views and the rows that channels share.
     pub fn keep_left(&mut self, shared: &mut Shared) -> bool {
         shared.written.extend(shared.left.wait());
         self.told(shared);
@@ -97,7 +97,8 @@ impl Tab {
     }
 
     /// Whether the window's close, or another opened in its place, would lose changes: not the
-    /// decoders' or the persistence views', which the recording opens with again once they're kept.
+    /// decoders', the persistence views' or the shared rows', which the recording opens with again once
+    /// they're kept.
     pub fn loses(&mut self, shared: &mut Shared) -> bool {
         let kept = self.keep_left(shared);
         Unsaved::of(self.capture.as_ref(), kept).any

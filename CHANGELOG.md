@@ -542,10 +542,12 @@ back, and Save keeps it that way. A recording saved with a decoder hidden opens 
 them, and so does a capture that takes its setup. For Rust hosts, `DecodeState::hide` hides decoders, and
 `OtherRows::hides` lets the reader do it.
 
-In the native viewer, analog channels that share a row each have their name and value on a line of their own
-beside it. If each has a scale of its own, the second one's is at the row's right, and in a row of three or more
-that's the scale of the name you press. For Rust hosts, `Graph::shares` lets the reader put channels in one row
-and take them out, and `Shown::share` says what they asked for.
+In the native viewer you can put several analog channels in one row too, by a row's grip, by its name or by a
+right click. Undo takes it back, and Save keeps the rows in the sidecar. Channels that share a row each have
+their name and value on a line of their own beside it. If each has a scale of its own, the second one's is at
+the row's right, and in a row of three or more that's the scale of the name you press. For Rust hosts,
+`Graph::shares` lets the reader put channels in one row and take them out, and `Shown::share` says what they
+asked for.
 
 For Rust hosts, `Graph::name_buttons` makes the names of a graph's rows buttons, and `ChannelSheet` is a sheet
 to drop down there, with the channel drawn small and what can be done with its row.

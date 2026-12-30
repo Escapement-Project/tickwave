@@ -15,12 +15,14 @@ mod measures;
 mod navigating;
 mod noted;
 mod off;
+mod over_foot;
 mod readout;
 mod reworked;
 pub mod right_click;
 mod rows;
 mod saving;
 pub mod sending;
+mod sharing;
 mod shelved;
 mod showing;
 mod stage;
@@ -674,6 +676,14 @@ impl Capture {
         self.annotating.editing.take(ctx, change);
     }
 
+    fn editing_mode(&self) -> annotation_edit::Mode {
+        annotation_edit::Mode {
+            placed: self.annotating.placed,
+            held: self.stage.shaping().is_some(),
+            makes: self.stage.reworked().map(|r| r.makes().clone()),
+        }
+    }
+
     /// Reads the sidecar into the document on a worker, where it isn't read or being read.
     fn open_document(&mut self, ctx: &egui::Context) {
         if matches!(self.annotating.editing, Editing::Idle | Editing::Failed(_)) {
@@ -683,11 +693,7 @@ impl Capture {
                     source,
                     viewer,
                     self.annotating.sidecar.clone(),
-                    annotation_edit::Mode {
-                        placed: self.annotating.placed,
-                        held: self.stage.shaping().is_some(),
-                        makes: self.stage.reworked().map(|r| r.makes().clone()),
-                    },
+                    self.editing_mode(),
                 ),
                 Err(why) => Editing::Failed(why),
             };
@@ -695,8 +701,8 @@ impl Capture {
     }
 
     /// What another in its place, or the window's close, would lose of the annotations: all of
-    /// `editing_changed`, or the notes' changes alone where the decoders and the persistence views are
-    /// `kept` for the recording to open with again.
+    /// `editing_changed`, or the notes' changes alone where the decoders, the rows that channels share
+    /// and the persistence views are `kept` for the recording to open with again.
     pub fn editing_lost(&self, kept: bool) -> bool {
         match kept {
             true => (self.annotating.editing.document()).is_some_and(Document::notes_changed),
@@ -1558,6 +1564,7 @@ impl Capture {
         let written = self.annotating.writing.as_ref().map(Writing::plotted);
         let (tools, cuts) = (self.tools(), std::mem::take(&mut self.right_click.cuts));
         let (order, kept) = self.rows.drawn();
+        let shares = self.shares_rows();
         let mut graph = Graph::traces(
             &self.viewer,
             &mut self.state,
@@ -1590,7 +1597,7 @@ impl Capture {
             }
             graph = graph.shaping(&mut shaping.shape).names(&names);
         } else {
-            graph = graph.name_buttons(self.at_names.sheet.channel());
+            graph = (graph.name_buttons(self.at_names.sheet.channel())).shares(shares);
         }
         graph = graph.lanes_fill(height).reaches(height);
         if has_trace {
@@ -1654,7 +1661,10 @@ impl Capture {
             self.at_names.sheet.toggle(channel, by);
         }
         if let Some(moved) = &shown.rows_moved {
-            self.rows.move_to(&moved.channels, moved.before);
+            self.move_rows(moved);
+        }
+        if let Some(share) = shown.share {
+            self.share(ctx, share);
         }
         if let Some(note) = &shown.clicked_note {
             match self.editing() {

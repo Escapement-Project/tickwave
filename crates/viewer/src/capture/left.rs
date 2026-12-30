@@ -12,7 +12,7 @@ use escapement_tickwave_egui::{Expected, Window, Y};
 
 use super::off::Offer;
 use super::rows::Rows;
-use super::{Capture, Stage, bundled_hand};
+use super::{Capture, Document, Stage, bundled_hand};
 use crate::carry;
 use crate::left::{Changed, Errors, Leaving, Left, Lists};
 
@@ -123,7 +123,7 @@ impl Capture {
         })
     }
 
-    fn recorded(&self) -> bool {
+    pub(super) fn recorded(&self) -> bool {
         matches!(self.stage, Stage::Recording | Stage::Saved(_))
     }
 
@@ -141,8 +141,8 @@ impl Capture {
         self.changes() == Left::default()
     }
 
-    /// What that entry does. The notes, the cursors, the shelf and the errors the
-    /// reader expects stay.
+    /// What that entry does. The notes, the cursors, the shelf, the rows that channels share and the
+    /// errors the reader expects stay.
     pub fn go_back(&mut self, ctx: &egui::Context) {
         let changes = self.changes();
         let to = match changes == Left::default() {
@@ -161,6 +161,7 @@ impl Capture {
         Left {
             cursors: [None; 2],
             lists: None,
+            shared: None,
             expected: None,
             ..self.stands()
         }
@@ -274,6 +275,7 @@ impl Capture {
                 saved: self.folding.lays.filed().to_vec(),
                 mine: self.folding.lays.written(),
             }),
+            shared: (self.annotating.editing.document()).and_then(Document::shares),
             lists: match self.shelf.opened() {
                 Some(List::Decoder(id)) => Some(Lists::Decoder(id.clone())),
                 Some(List::Notes) => Some(Lists::Notes),
@@ -299,6 +301,9 @@ impl Capture {
     /// Opens as `left`, which the file has of it.
     pub fn open_as(&mut self, ctx: &egui::Context, left: Left) {
         self.stand(&left);
+        if let Some(shared) = &left.shared {
+            self.share_as(shared);
+        }
         self.decode_as(ctx, &left);
         self.shelf.open(left.lists.clone().map(|list| match list {
             Lists::Decoder(id) => List::Decoder(id),

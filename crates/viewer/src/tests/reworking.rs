@@ -675,10 +675,11 @@ fn the_next_save_writes_the_file_that_the_first_made() {
     assert!(s.capture().unsaved());
 }
 
-/// Decoders and persistence views set up here and saved nowhere go into the one that Save makes, and
-/// not into the one that Discard opens again. Where the reader left off in one no file has isn't kept.
+/// Decoders, persistence views and which channels share a row, set up here and saved nowhere, go into the
+/// one that Save makes, and not into the one that Discard opens again. Where the reader left off in one
+/// no file has isn't kept.
 #[test]
-fn decoders_and_views_not_saved_go_with_it() {
+fn what_is_set_up_and_not_saved_goes_with_it() {
     let mut s = Shown::new("overlaid.tickwave", "drop.tickwave");
     let clock = "[[decode]]\nid = \"ticks\"\ndecoder = \"clock\"\nversion = 1\n\
                  inputs = { clock = \"EN\" }\n";
@@ -689,10 +690,17 @@ fn decoders_and_views_not_saved_go_with_it() {
     s.settled();
     let had = s.capture().decoders();
     assert_eq!(had.len(), 1);
+    s.press("Give P a row of its own");
+    s.settled();
+    let shared = |app: &mut App| {
+        capture(app)
+            .viewer()
+            .recording(|r| r.overlays().unwrap().len())
+    };
     s.fill("Difference", &[("This", "V5"), ("less", "V3")], "Drop");
     s.add();
     assert_eq!(s.capture().decoders(), had);
-    assert_eq!(laid(&mut s.app).len(), 1);
+    assert_eq!((laid(&mut s.app).len(), shared(&mut s.app)), (1, 1));
     assert!(
         s.capture().leaving().is_none(),
         "nothing to keep where he left off by"
@@ -701,7 +709,7 @@ fn decoders_and_views_not_saved_go_with_it() {
     assert!(s.capture().leaving().is_some());
     let mut saved = showing(&s.ctx, &s.at("drop.tickwave"));
     assert_eq!(capture(&mut saved).decoders(), had);
-    assert_eq!(laid(&mut saved).len(), 1);
+    assert_eq!((laid(&mut saved).len(), shared(&mut saved)), (1, 1));
 
     let mut s = Shown::new("overlaid.tickwave", "never.tickwave");
     s.fill("Difference", &[("This", "V5"), ("less", "V3")], "Drop");

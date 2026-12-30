@@ -410,6 +410,7 @@ fn save_puts_them_in_the_finished_recording_or_its_sidecar() {
 #[test]
 fn a_view_grows_with_the_recording_and_stays_once_it_is_finished() {
     let mut w = Written::new();
+    assert!(!w.shares_rows(), "there is no file for that yet");
     w.press("persistence");
     let counted = |s: &Scene| {
         let folded = s.folding.folded.as_ref()?;

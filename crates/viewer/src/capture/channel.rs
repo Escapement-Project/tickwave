@@ -97,6 +97,7 @@ impl Capture {
             }
             RowWay::Lengths(on) => channels.iter().for_each(|&c| self.lengths.show(c, on)),
             RowWay::Lay => self.folding.lays.lay(&row.edge, self.stretch()),
+            RowWay::Share(share) => self.share(ctx, share),
             RowWay::Place(placing) => self.place_rows(placing),
             RowWay::Hide => channels.iter().for_each(|&c| self.rows.set(c, false)),
             RowWay::TakeOut => {
@@ -119,7 +120,7 @@ impl Capture {
                     let before = moved.before;
                     self.follow_shape(ShapeChange::Reordered { channel, before });
                 }
-                _ => self.rows.move_to(&moved.channels, moved.before),
+                _ => self.move_rows(&moved),
             },
             Placing::Keep(channels, on) => self.rows.keep(&channels, on),
         }

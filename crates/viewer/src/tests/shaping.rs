@@ -594,6 +594,29 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
     assert_eq!(top(&seen, "Move digital_4_0,"), None);
 }
 
+/// Before Save, no row can go into one with another, by its sheet or its menu: there is no sidecar yet.
+#[test]
+fn a_capture_not_saved_has_no_rows_to_share() {
+    let (ctx, mut app) = shaped();
+    let sheet = |app: &mut App| press_own(app, &ctx, "analog_1");
+    let menu = |app: &mut App| assert!(right_click(app, &ctx, "analog_1"));
+    for (opens, has) in [
+        (&sheet as &dyn Fn(&mut App), "Take analog_1"),
+        (&menu, "Hide it"),
+    ] {
+        opens(&mut app);
+        let nodes = nodes(&mut app, &ctx);
+        let said: Vec<&str> = nodes.iter().map(|n| &*n.label).collect();
+        assert!(said.contains(&has), "{said:?}");
+        assert!(
+            !said.iter().any(|l| l.contains("in one row with")),
+            "{said:?}"
+        );
+        frame(&mut app, &ctx, vec![key(egui::Key::Escape)], false, None)
+            .drop_without_applying_deltas();
+    }
+}
+
 /// Before Save, the list A to B calls a channel by the name typed for it, as its row does: its own
 /// may be another row's new one.
 #[test]

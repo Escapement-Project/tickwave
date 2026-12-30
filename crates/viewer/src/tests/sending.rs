@@ -316,6 +316,37 @@ fn a_link_is_copied_and_says_what_it_leaves_out() {
     assert!(lacks(&nodes, "notes"), "{:?}", lines(&nodes));
 }
 
+/// Channels put in one row are in no file at the address, so the link leaves them out and says so; a
+/// note, which it also does, is said before them.
+#[test]
+fn a_link_leaves_joined_rows_out() {
+    let ctx = desktop_context();
+    let name = "overlaid.tickwave";
+    let server = site(vec![(name.into(), fixture_bytes(name))]);
+    let source = PathBuf::from(server.url(&format!("/f/{name}")));
+    let mut app = app(None);
+    (app.tab).open_given(&mut app.shared, &ctx, source, None, OpenAt::default());
+    super::converting::settled(&mut app, &ctx, "the recording");
+    pressed(&mut app, &ctx, "V3");
+    pressed(&mut app, &ctx, "Put it in one row with V5");
+    until(&mut app, &ctx, "the change", |app| {
+        (capture_of(app).document()).is_some_and(|d| d.idle() && d.changed())
+    });
+    let nodes = sent(&mut app, &ctx);
+    assert!(
+        lines(&nodes).contains(&"Your joined rows don't go along"),
+        "{:?}",
+        lines(&nodes)
+    );
+    edit(&mut app, &ctx, note(0, "mine", (100, 200), &[]));
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    assert!(
+        lines(&nodes).contains(&"Your notes don't go along"),
+        "{:?}",
+        lines(&nodes)
+    );
+}
+
 /// Saved with nothing added, the file is the one that came, byte for byte; with a note it has that,
 /// and the recording shown stays as it was. The sheet goes either way, and Send has the focus.
 #[test]
