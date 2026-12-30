@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use escapement_tickwave_format::encode::{Options, encode};
 use escapement_tickwave_format::header::{Derived, Header, Op};
 use escapement_tickwave_format::model::{
     Analog, Break, Channel, ChannelData, Digital, Gap, Grid, Levels, Ratio, Recording, Samples,
@@ -464,6 +465,36 @@ fn added_to_a_finished_recording_it_is_as_if_converted_with_it() {
 }
 
 #[test]
+fn it_is_taken_out_as_other_channels_worked_out_are() {
+    let rx = |high: &str| between("RX", "V", "1", high);
+    let (_, bare) = converted(&capture, &settings(vec![])).unwrap();
+    let (file, _) = converted(&capture, &settings(vec![rx("3")])).unwrap();
+    let removing = |add: Vec<Derive>| Change {
+        remove: vec!["RX".into()],
+        ..adding(add)
+    };
+    let (_, without) = changed(&file, &removing(vec![])).unwrap();
+    assert_eq!(without.content_id, bare.content_id);
+    assert_eq!(without.channels.len(), 2);
+    let (again, header) = changed(&file, &removing(vec![rx("2")])).unwrap();
+    assert_eq!(header.channels.len(), 3);
+    let (shaping, _, edges) = digital(&again, "RX");
+    assert_eq!(shaping.levels, of("V", "1", "2"));
+    assert_eq!(edges, [8, 20, 28, 32, 40, 44]);
+    let sensor = changed(&file, &removing(vec![sensor("RX", "V")])).unwrap();
+    assert_eq!((sensor.1.channels.len(), sensor.1.derived.len()), (2, 1));
+
+    // A digital channel that doesn't say so may be one that was recorded.
+    let (_, mut recorded) = read(Arc::new(file)).unwrap();
+    for c in &mut recorded.channels {
+        c.shaping.levels = None;
+    }
+    let recorded = encode(recorded, &Options::default()).unwrap();
+    let refused = changed(&recorded, &removing(vec![])).err().unwrap();
+    assert!(matches!(refused, merge::Error::NotWorkedOut(name) if name == "RX"));
+}
+
+#[test]
 fn it_says_what_it_is_of_only_where_that_comes_along() {
     let asked = vec![
         sensor("I", "V"),
@@ -485,6 +516,17 @@ fn it_says_what_it_is_of_only_where_that_comes_along() {
     let (without, _) = changed(&file, &remove).unwrap();
     assert_eq!(stated(&without, "RX"), None);
     assert_eq!(stated(&without, "CK"), of("V", "1", "3"));
+    // Another I isn't the one RX was worked out from.
+    let other = Change {
+        add: vec![
+            two("I", "V", "W", |from| Rule::Difference { from }),
+            between("LATER", "I", "0.5", "1.5"),
+        ],
+        ..remove
+    };
+    let (other, _) = changed(&file, &other).unwrap();
+    assert_eq!(stated(&other, "RX"), None);
+    assert_eq!(stated(&other, "LATER"), of("I", "0.5", "1.5"));
     // Only what is added, and all that it takes.
     for (of, takes) in [("J", &["W", "NEW"][..]), ("D", &["V", "W", "NEW"])] {
         let alone = Change {
