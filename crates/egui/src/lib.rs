@@ -123,6 +123,7 @@ pub use viewer::{Viewer, ViewerOptions};
 #[cfg(doctest)]
 pub struct NonExhaustive;
 
-#[cfg(doctest)]
+// One of its programs is of an article.
+#[cfg(all(doctest, feature = "article"))]
 #[doc = include_str!("../README.md")]
 pub struct Readme;

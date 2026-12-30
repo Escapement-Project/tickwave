@@ -29,6 +29,11 @@ whole card, clear of a header of the page's own that `--tickwave-toolbar-top` le
 that a page gives a recording with none as it opens the view stay when the notes are read again. They
 were lost then.
 
+For Rust hosts, an egui app can put a recording into its own text, as a web page does. With the
+`article` feature of `escapement-tickwave-egui`, `Article::open` takes a finished recording, `Article::show`
+draws the view for reading, `Article::link` has a phrase of the text lead to a note or a decoded item, with
+a small figure of it when you point at it, and `Article::figure` puts that figure in the text.
+
 A citation opens its preview when you point at it, and not when the page scrolls it under a mouse at
 rest, as it does when another citation has just opened a view.
 

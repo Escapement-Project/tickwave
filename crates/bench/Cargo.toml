@@ -15,7 +15,7 @@ egui = { version = "0.37.0", features = ["default_fonts"] }
 escapement-tickwave-decode = { path = "../decode", features = ["record"] }
 escapement-tickwave-decode-wasm = { path = "../decode-wasm" }
 escapement-tickwave-decoders = { path = "../decoders", features = ["recipe"] }
-escapement-tickwave-egui = { path = "../egui", features = ["decode"] }
+escapement-tickwave-egui = { path = "../egui", features = ["article"] }
 escapement-tickwave-import = { path = "../import" }
 escapement-tickwave-look = { path = "../look" }
 escapement-tickwave-present = { path = "../present" }
@@ -45,6 +45,10 @@ harness = false
 
 [[bench]]
 name = "egui_rows"
+harness = false
+
+[[bench]]
+name = "egui_article"
 harness = false
 
 [[bench]]
