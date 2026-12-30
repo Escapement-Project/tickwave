@@ -16,7 +16,7 @@ use escapement_tickwave_format::compress::compress;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, Exact, IntCoding, Kept,
-    Offset, Shaping, SourceFormat, SourceHeader,
+    Levels, Offset, Shaping, SourceFormat, SourceHeader,
 };
 use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::{Break, Gap, Grid, Ratio, Sample};
@@ -173,6 +173,9 @@ struct Plan {
     /// Each derived channel's operation: a subtraction where true.
     subtract: Vec<bool>,
     copies: Vec<Copy>,
+    /// Each digital channel's levels, by channel: one of the channels and derived channels, its
+    /// low level and how far its high one lies over that.
+    levels: Vec<Option<(u8, i8, u8)>>,
 }
 
 fn ratio((n, d): (u32, u16)) -> Ratio {
@@ -225,6 +228,7 @@ fn declaration(p: &Plan) -> Declaration {
         ([], _) => Ratio::ONE,
     };
     let n = sources.len().max(1) as u8;
+    let chans = p.chans.len().min(6);
     let channels: Vec<DeclaredChannel> = p
         .chans
         .iter()
@@ -254,10 +258,22 @@ fn declaration(p: &Plan) -> Declaration {
             .with_source_name(format!("s{i}"))
             .with_source(u32::from(c.source % n))
             .with_shaping(
-                Shaping::default().with_offset(
-                    c.offset
-                        .map(|t| Offset::new(i64::from(t), Offset::DELAY.into())),
-                ),
+                Shaping::default()
+                    .with_offset(
+                        c.offset
+                            .map(|t| Offset::new(i64::from(t), Offset::DELAY.into())),
+                    )
+                    .with_levels(match (&c.kind, p.levels.get(i)) {
+                        (Kind::Digital(_), Some(&Some((of, low, over)))) => Some(Levels {
+                            of: match usize::from(of) % (chans + 2) {
+                                of if of < chans => format!("c{of}"),
+                                of => format!("d{}", of - chans),
+                            },
+                            low: low.to_string(),
+                            high: (i16::from(low) + i16::from(over)).to_string(),
+                        }),
+                        _ => None,
+                    }),
             )
             .with_overview_shift(p.shifts.get(i).copied().flatten().map(|s| s % 63))
         })
@@ -683,6 +699,9 @@ fuzz_target!(|p: Plan| {
     }
     let footer = Footer::parse_file(&bytes).expect("a finished recording reads");
     assert_eq!(footer.header.content_id, finished.header.content_id);
+    for (read, written) in footer.header.channels.iter().zip(&finished.header.channels) {
+        assert_eq!(read.shaping, written.shaping);
+    }
     let mut reader = Reader::default();
     reader.feed(&bytes);
     while reader

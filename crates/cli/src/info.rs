@@ -757,7 +757,7 @@ mod tests {
             &mut edited,
             0,
             &new,
-            escapement_tickwave_format::header::Preamble::stating(&[]),
+            escapement_tickwave_format::header::Preamble::stating(&[], &[]),
         );
         let input = Counted {
             bytes: edited,
@@ -1108,7 +1108,7 @@ mod tests {
             &mut edited,
             0,
             &new,
-            escapement_tickwave_format::header::Preamble::stating(&[]),
+            escapement_tickwave_format::header::Preamble::stating(&[], &[]),
         );
 
         let input = Counted {
@@ -1239,7 +1239,7 @@ mod tests {
             &mut edited,
             0,
             &new,
-            escapement_tickwave_format::header::Preamble::stating(&[]),
+            escapement_tickwave_format::header::Preamble::stating(&[], &[]),
         );
         let input = Counted {
             bytes: edited,

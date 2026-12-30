@@ -258,7 +258,7 @@ impl Verify {
             }
             if declared.shaping != e.shaping {
                 return Err(mismatch(format!(
-                    "channel {name}: the offset or the kept span differs"
+                    "channel {name}: the offset, the kept span or the levels differ"
                 )));
             }
             let fits = match (&declared.data, &mut e.want) {

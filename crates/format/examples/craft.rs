@@ -63,7 +63,7 @@ fn with_footer(file: &[u8], footer: &Footer, payload: &[u8]) -> Vec<u8> {
         &mut tail,
         keep as u64,
         payload,
-        escapement_tickwave_format::header::Preamble::stating(&[]),
+        escapement_tickwave_format::header::Preamble::stating(&[], &[]),
     );
     out.extend(tail);
     out

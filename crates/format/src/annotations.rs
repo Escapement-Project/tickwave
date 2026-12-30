@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::header::{ChannelKind, ContentId, Declaration, DeclaredKind, Header};
-use crate::model::Ratio;
+use crate::model::{Ratio, decimal};
 use crate::record::check_source;
 pub use crate::times::{ExactTicks, Time, exact_ticks, ticks};
 
@@ -487,15 +487,6 @@ fn check_value(name: &str, value: &str) -> Option<String> {
             "values: name {name:?} is not lower-case letters, digits and '_', starting with a letter"
         ));
     }
-    let decimal = |s: &str| {
-        let digits = s.strip_prefix('-').unwrap_or(s);
-        let (whole, fraction) = match digits.split_once('.') {
-            Some((w, f)) => (w, Some(f)),
-            None => (digits, None),
-        };
-        let all_digits = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit());
-        all_digits(whole) && fraction.is_none_or(all_digits)
-    };
     let fits = match value.split_once(' ') {
         Some((number, unit)) => {
             decimal(number) && !unit.is_empty() && !unit.chars().any(char::is_whitespace)
