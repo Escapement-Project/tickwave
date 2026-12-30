@@ -12,6 +12,15 @@
 
 - N and P pass over an error you've just said to expect.
 
+### The native viewer
+
+- A click or a zoom in the first moment of a recording lands where you made it.
+- A double click on an example or a recent recording opens it, and doesn't leave a cursor on it.
+- Close the window right after you remove or move a note, and it asks before the change is lost.
+- The list of the time between two wires opens as tall as it gets, so its controls stay where they are as
+  pairs come.
+- A note on a decoded item doesn't lose its place while the notes are read again.
+
 ### Decoders
 
 - **Serial flash,** on top of SPI, names each command and gives its address and its data. It measures how
