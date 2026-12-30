@@ -199,7 +199,7 @@ fn a_transfer_an_error_happened_to_says_it_in_its_box() {
     let p = palette();
     for (own, error) in [
         ("Write 0x2C, 0 bytes", "No answer from 0x2C"),
-        ("Write 0x50, 2 bytes", "Byte refused"),
+        ("Write 0x50, 2 bytes: 0x10 0xEE", "Byte refused"),
     ] {
         let at = named(&h, ("i2c", I2C, 0), own);
         show(&mut h, &at, (at.end - at.start) / 4);
@@ -233,12 +233,13 @@ fn a_transfer_an_error_happened_to_says_it_in_its_box() {
         let said = of(&h, across(&h, &at));
         assert!(said.len() == 1 && said[0].0 == error, "{said:?}");
     }
-    let well = named(&h, ("i2c", I2C, 0), "Read 0x50, 10 bytes");
+    let whole = "Read 0x50, 10 bytes: 0x74 0x69 0x63 0x6B 0x77 0x61 0x76 0x65 …";
+    let well = named(&h, ("i2c", I2C, 0), whole);
     show(&mut h, &well, (well.end - well.start) / 4);
     let x = across(&h, &well);
     let said = words(&h, 0);
     let own = said.iter().find(|w| x.contains(w.2)).expect("its words");
-    assert_eq!((own.0.as_str(), own.1), ("Read 0x50, 10 bytes", p.ink));
+    assert_eq!((own.0.as_str(), own.1), (whole, p.ink));
     assert!(!feet(&h, 0).iter().any(|f| x.contains(f.center().x)));
 }
 

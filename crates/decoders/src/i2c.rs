@@ -57,7 +57,8 @@ pub const TO_10: FieldId = FieldId(2);
 pub const DIR: FieldId = FieldId(3);
 /// What its address is reserved for, where it is, as `RESERVED` names it.
 pub const TO_RESERVED: FieldId = FieldId(4);
-/// How many whole data bytes it has, as its labels write it. Its last byte's `PLACE` is the number.
+/// How many whole data bytes it has and the first of them, as its labels write them. Its last byte's
+/// `PLACE` is the number.
 pub const MOVED: FieldId = FieldId(5);
 /// What ended it, from its last bit on, as `ENDS` names it. A gap or the recording's end is its cut.
 pub const ENDED_BY: FieldId = FieldId(6);
@@ -167,7 +168,7 @@ pub fn schema() -> Schema {
                 field("10-bit address", FieldType::Word { bits: 10 }),
                 field("direction", names(&DIRECTIONS)),
                 field("reserved", names(&RESERVED)),
-                field("moved", FieldType::Text { max: 32 }),
+                field("moved", FieldType::Text { max: 80 }),
                 field("ended by", names(&ENDS)),
             ])
             // A box tries every label whose fields an item holds, so one of text alone would have to
@@ -233,6 +234,18 @@ pub fn schema() -> Schema {
 
 pub fn factory() -> Factory {
     Factory::frames::<I2c>()
+}
+
+/// The most bytes that a label writes out.
+pub(crate) const SHOWN_AT_MOST: usize = 8;
+
+/// The `first` of `of` bytes as a label writes them: "0x20 0x03", and that there are more.
+pub(crate) fn shown(first: impl IntoIterator<Item = u8>, of: u64) -> String {
+    let first: Vec<String> = (first.into_iter().take(SHOWN_AT_MOST))
+        .map(|b| format!("0x{b:02X}"))
+        .collect();
+    let more = if of > first.len() as u64 { " …" } else { "" };
+    format!("{}{more}", first.join(" "))
 }
 
 /// What table 4 reserves `address` for, as `RESERVED` names it. It lists the device ID's read alone,
@@ -367,6 +380,8 @@ struct Transfer {
     /// The 10-bit address last written since the STOP before it, which a read on a repeated START
     /// means.
     long: Option<u16>,
+    /// Its first data bytes, as many as it has.
+    first: [u8; SHOWN_AT_MOST],
 }
 
 /// What the bus so far leaves for the next frame.
@@ -390,7 +405,7 @@ impl WireDecoder for I2c {
 
     fn definition() -> Definition {
         Definition::new("i2c", 1, schema())
-            .with_versions(1, 1)
+            .with_versions(2, 2)
             .with_ports([
                 PortDecl::new("SCL").about("The clock. SDA is read at each of its rises."),
                 PortDecl::new("SDA")
@@ -471,6 +486,7 @@ impl WireDecoder for I2c {
                 id: out.item(TRANSFER, f.at).id(),
                 next: Next::Address,
                 long: bus.transfer.and_then(|t| t.long),
+                first: [0; SHOWN_AT_MOST],
             }),
             Ends::Stop | Ends::Input(_) => None,
         };
@@ -644,7 +660,14 @@ impl I2c {
             Next::Data { moved, .. } => moved,
             _ => 0,
         };
-        let bytes = if moved == 1 { "byte" } else { "bytes" };
+        let bytes = match moved {
+            0 => "bytes".to_owned(),
+            _ => {
+                let bytes = if moved == 1 { "byte" } else { "bytes" };
+                let held = usize::try_from(moved).unwrap_or(usize::MAX);
+                format!("{bytes}: {}", shown(t.first.into_iter().take(held), moved))
+            }
+        };
         item.set(MOVED, &*format!("{} {bytes}", grouped(moved)));
         if let Some(by) = by {
             let over = Span {
@@ -718,6 +741,10 @@ impl Transfer {
         match self.next {
             Next::Data { read, moved } => {
                 if !f.last() {
+                    let at = usize::try_from(moved).unwrap_or(usize::MAX);
+                    if let (Some(of), Some(byte)) = (self.first.get_mut(at), f.value()) {
+                        *of = byte;
+                    }
                     let moved = moved + 1;
                     self.next = Next::Data { read, moved };
                 }
@@ -785,6 +812,7 @@ mod tests {
                     id: Id::new(TRANSFER, 0),
                     next,
                     long,
+                    first: [0; SHOWN_AT_MOST],
                 }),
             };
             i2c.restore(&mut bus).is_ok()

@@ -261,7 +261,8 @@ A transfer's fields:
   Without one, it's unknown.
 - `reserved` names what the specification reserves the address for, such as a general call or a
   START byte.
-- `moved` is how many data bytes it has, as text for its label: "Write 0x50, 3 bytes".
+- `moved` is how many data bytes it has and the first eight, as text for its label: "Write 0x50, 3
+  bytes: 0x00 0x12 0x34".
 - `ended by` is `STOP` or `repeated START`. It has none where a gap or the recording's end cuts it.
 
 An `address` item is one byte: the address and direction, or a 10-bit address's low bits. A `byte`

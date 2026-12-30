@@ -1,10 +1,10 @@
 # The expected output of decoder smbus on the committed fixtures, written by
 # TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
-decoder smbus major 1 output 1 state 1
+decoder smbus major 1 output 2 state 1
 
 case smbus analysis smbus
 fixture testdata/decoders/smbus.tickwave blake3:38dbc6a614fbaa3604a9e841fd21f79e964279869177298f264b5f19df17fbf4
-items 170 sha256 d8e6ddaf9e58c64ebc22d6ea9750211f9abe988981ee46c747debf6a8047ec83
+items 170 sha256 e437a211c30ec49f252eca8cfb4f7c88b8a857ce27d4b944a77eb5d8cee7a988
 kind block 3
 kind byte-extended 1
 kind command 43
@@ -17,14 +17,14 @@ kind pec 28
 kind timeout 1
 kind wrong-pec 1
 hashes
-29d3fc5c b2947411 7d7266d9 f40a5ad4 ae90925e 6cb9bd74 395b323b f39be7f1
-c278da53 0b2df901 c6c52ef5 d38b0837 19440641 b212a57b fdaf3cc6 8d03ce23
+6cf12437 b2947411 7d7266d9 f40a5ad4 ae90925e 6cb9bd74 395b323b f39be7f1
+c278da53 0b2df901 741fdc56 d38b0837 19440641 b212a57b fdaf3cc6 8d03ce23
 7a92c587 55694cc2 028bebee 0be271c4 6e91acf3 871be5e7 1686bd04 bcba75d4
-a1e7cc9d 47704f02 2a69ec3a 9b44bcc5 11fc083b 051f79ed 0ae6841f eca15650
-638eff33 a761c40a 91fca528 907a2cc4 afc555c3 0b9d937d d38aa430 82a9f7f9
-421ead47 111ecfd1 8853fa03 bed5528a a55347a9 e7311362 7b67e22a 6afe9f21
+a1e7cc9d 47704f02 2a69ec3a 9b44bcc5 11fc083b 78930d53 0ae6841f eca15650
+351e3215 a761c40a 91fca528 907a2cc4 afc555c3 0b9d937d d38aa430 82a9f7f9
+421ead47 cacd6b9f 8853fa03 bed5528a a55347a9 e7311362 7b67e22a 6afe9f21
 d30943c2 9e8f2d08 9d5d6c1b b845c7c6 aee7a890 0f3b8367 658cb20a f94afbf8
-6c878dab 1ce1f713 67dca3f4 8c96729d 9b636402 f2a59ffd b33bc802 81a3b624
+6c878dab 1ce1f713 67dca3f4 8c96729d 9b636402 f2a59ffd 9a7dee12 81a3b624
 572a6faa 5d8decad f170d58b 9efdf650 2794104c c752fa1f 0b99df18 c0f63400
 f7b767ab 18a2eb8e 2f0a2223 5584045b 7d4f0c4c 88516f2f cc0b92f2 877b9129
 3c6c7380 42d3a0a0 90f497c1 6d8c6378 39a27438 5bed5569 b0578343 5e6f6b63
@@ -68,7 +68,7 @@ checkpoints 25
 
 case smbus analysis smbus-told
 fixture testdata/decoders/smbus.tickwave blake3:38dbc6a614fbaa3604a9e841fd21f79e964279869177298f264b5f19df17fbf4
-items 174 sha256 ac5dbaf4a91cc8c4e7898536ab1b9a68719f30f6cea28270a552d7ef9e614de8
+items 174 sha256 4fd8b71026357f639e64044b19c7d8499ea515697e88bdd115ae7236cd4dc7d7
 kind block 3
 kind byte-extended 1
 kind command 43
@@ -81,11 +81,11 @@ kind pec 28
 kind timeout 1
 kind wrong-pec 1
 hashes
-20c69092 ebaf4be6 05e8ce3f 99650d36 1874ae40 ecf0d836 601a91c3 53dd120b
+e8fc4011 ebaf4be6 05e8ce3f 99650d36 1874ae40 ecf0d836 601a91c3 53dd120b
 2b5a6b55 2b27517a 46b8c1fb e6cedb86 da8d4507 d5cd3abb 6cd4d470 7af4e8d6
 c5763b90 5285db9b 06266af3 9a2c5c21 0d457a0b 878604dc 68b3d02b 906840b0
 2e014c9f 1aa05658 c6c19689 71928eff 0cc5641e 0c035f16 0c96f51b 1f8389c2
-e9ae3f08 0c5432e1 3b429c1b 88e9ab32 00e8e188 fa695d36 061d4d71 82a6ca02
+e9ae3f08 0c5432e1 79e4da5a 88e9ab32 00e8e188 fa695d36 061d4d71 82a6ca02
 6e3d9fd2 5436081d 63e2bc01 4ab1407a c768a21b 667e00d0 8a3146e3 ded10c9e
 0a88404b 7aa83cc5 05b7eaef 77003162 cfe8a2ff 28d4534e 528b9d48 991b3350
 c63261ea a64f578d 1dd1138c 62adc7f7 a459c0f1 a3aeefd2 71516f42 f2e73223

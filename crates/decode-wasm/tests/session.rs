@@ -679,7 +679,10 @@ fn an_item_says_what_went_wrong_with_it_and_an_error_whether_its_row_has_to_show
             "Write 0x2C, 0 bytes",
             &["No answer from 0x2C", "No answer", "NACK"],
         ),
-        wrong("Write 0x50, 2 bytes", &["Byte refused", "Refused"]),
+        wrong(
+            "Write 0x50, 2 bytes: 0x10 0xEE",
+            &["Byte refused", "Refused"],
+        ),
         error("No answer from 0x2C", false),
         error("Byte refused", false),
         json!(["0x10, ACK", null]),
@@ -6177,7 +6180,7 @@ fn a_card_comes_whole_with_the_item() {
 
     // The bus's own row has it at its place; SMBus reads the bus, and draws one row.
     let [n, of] = [0, 1].map(|i| write["nth"][i].as_u64().unwrap());
-    let next = card(&s, &answer, 0, "Write 0x50, 2 bytes");
+    let next = card(&s, &answer, 0, "Write 0x50, 2 bytes: 0x10 0xEE");
     assert_eq!(next["nth"], json!([n + 1, of]));
     let moment = &write["moment"];
     let wires: Vec<_> = (moment["wires"].as_array().unwrap().iter())
@@ -6370,12 +6373,12 @@ fn an_error_expected_marks_nothing_and_its_card_says_so() {
         .filter(|i| i.get("wrong").is_some())
         .map(|i| &i["labels"][0])
         .collect();
-    assert_eq!(marked, ["Write 0x50, 2 bytes", "Byte refused"]);
+    assert_eq!(marked, ["Write 0x50, 2 bytes: 0x10 0xEE", "Byte refused"]);
     let write = card(&s, &answer, 0, "Write 0x2C, 0 bytes");
     assert_eq!(write["error"]["expected"], true);
     let wrong = |c: &Value| c["error"].as_bool().unwrap();
     assert!(!write["cells"].as_array().unwrap().iter().any(wrong));
-    let next = card(&s, &answer, 0, "Write 0x50, 2 bytes");
+    let next = card(&s, &answer, 0, "Write 0x50, 2 bytes: 0x10 0xEE");
     assert_eq!(next["error"]["expected"], false);
     assert!(next["cells"].as_array().unwrap().iter().any(wrong));
 }
@@ -6449,7 +6452,10 @@ fn what_is_expected_is_what_was_said_last_and_nothing_before() {
     let nobody = json!({"words": "No answer from 0x2C"});
     let refused = json!({"kind": {"analysis": "bus", "kind": "refused"}});
     let elsewhere = json!({"kind": {"analysis": "wire", "kind": "parity"}});
-    let [none, write] = [json!([]), json!(["Write 0x50, 2 bytes", "Byte refused"])];
+    let [none, write] = [
+        json!([]),
+        json!(["Write 0x50, 2 bytes: 0x10 0xEE", "Byte refused"]),
+    ];
     assert_eq!(said(json!([nobody])), (write.clone(), json!(1), json!(1)));
     assert_eq!(
         said(json!([refused, elsewhere, nobody])),

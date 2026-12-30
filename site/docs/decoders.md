@@ -267,7 +267,7 @@ SCL and SDA are on the right channels, and press Put it on.
 Here, on a made-up bus, a controller reads two bytes from a sensor's register, and the sensor keeps
 it waiting for the first:
 
-![I2C open over its wires. Its row holds "Write 0x48, 1 byte" and, right after it, "Read 0x48, 2 bytes". In the bytes row the first has the address and 0x00, and the second the address, then "0x19, ACK" and 0x80. SCL stays low through most of the 0x19, and the notes row says "SCL held low" there](img/decoders/i2c-day.webp)
+![I2C open over its wires. Its row holds "Write 0x48, 1 byte: 0x00" and, right after it, "Read 0x48, 2 bytes: 0x19 0x80". In the bytes row the first has the address and 0x00, and the second the address, then "0x19, ACK" and 0x80. SCL stays low through most of the 0x19, and the notes row says "SCL held low" there](img/decoders/i2c-day.webp)
 
 - **transfers** has a box from each START to its STOP or the next START, so reading a register takes
   two. The controller writes the register's number, here 0x00, then sends another START and reads.
@@ -297,7 +297,7 @@ drawn in the look of whoever should be driving it.
 
 A little later on the same bus, one address gets no answer, and then a device turns down a byte:
 
-![I2C over two writes that went wrong, both in red: "No answer from 0x2C", and "Write 0x50, 2 bytes: Byte refused", whose last byte is "0xEE, NACK". The notes row marks where each went wrong. Over the second mark, a thin line stands under a pulse on SCL too short to have a width here](img/decoders/i2c-notes-day.webp)
+![I2C over two writes that went wrong, both in red: "No answer from 0x2C", and "Write 0x50, 2 bytes: 0x10 0xEE: Byte refused", whose last byte is "0xEE, NACK". The notes row marks where each went wrong. Over the second mark, a thin line stands under a pulse on SCL too short to have a width here](img/decoders/i2c-notes-day.webp)
 
 - **"No answer from 0x2C"** Nobody acknowledged the address. Check it against the datasheet, then
   check that the device has power and is out of reset. If it answers elsewhere in the capture, it
@@ -351,8 +351,8 @@ so read the transfers.
 ### When a message could be two things
 
 Nothing on the wire names a protocol. A device's address, a command and two more bytes can be a
-Write Word, or a Write Byte with a PEC, so the message says both: "0x48, command 0x04: Write Word or
-Write Byte with PEC". Two settings tell the decoder which it is:
+Write Word, or a Write Byte with a PEC, so the message says both: "0x48, command 0x04: 0x10 0x27, as
+Write Word or Write Byte with PEC". Two settings tell the decoder which it is:
 
 - **Packet error codes** says whose messages end in a PEC: none, all, or those of the devices you
   list. Look for "PEC" or "packet error checking" in the device's datasheet. Or select a message,
