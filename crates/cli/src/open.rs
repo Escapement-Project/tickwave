@@ -13,7 +13,8 @@
 //! A save must come from the server's own origin, as `application/toml`, which a cross-site form
 //! can't send. It names the file it replaces by the ETag its GET gave, or `If-None-Match: *` to
 //! create it, so an edit made meanwhile in a text editor isn't overwritten. The text must check
-//! as `annotations check` checks it, and include the files served and no others.
+//! as `annotations check` checks it, and include the files served and no others. The first sidecar of a
+//! recording that bundles one has the files which that includes put beside it.
 //!
 //! While it serves, a program of the same user can ask what its pages show (`tickwave viewing`):
 //! this process answers for them (`pages`). A page says so over a WebSocket it opens at the token's
@@ -37,7 +38,7 @@ use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{FromRequestParts, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use escapement_tickwave_files::Update;
+use escapement_tickwave_files::{Update, held};
 use escapement_tickwave_format::annotations::include_order;
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::sidecar::is_beside;
@@ -50,8 +51,8 @@ use tracing::{info, warn};
 use self::pages::{MAX_REPORT, Pages};
 use crate::input::read_footer;
 use crate::sidecar::{
-    read_sidecar, resolve_files, resolve_sidecar, say_later, say_unread, sidecar_beside,
-    with_includes,
+    SidecarFiles, bundled, read_sidecar, resolve_files, resolve_sidecar, say_later, say_unread,
+    sidecar_beside, with_includes,
 };
 use crate::words::annotations;
 use crate::{OpenArgs, TARGET};
@@ -255,8 +256,9 @@ pub struct Named {
     pub path: PathBuf,
 }
 
-/// Checks a hand-written file's text the page saves: the problems, if there are any.
-pub type Check = Box<dyn Fn(&str) -> Result<(), Vec<String>> + Send + Sync>;
+/// Checks a hand-written file's text the page saves: the files to be put beside it first, by their paths,
+/// or the problems, if there are any.
+pub type Check = Box<dyn Fn(&str) -> Result<Vec<(PathBuf, String)>, Vec<String>> + Send + Sync>;
 
 /// A sidecar's hand-written file and the files it includes.
 pub struct Sidecar {
@@ -692,11 +694,21 @@ impl Save {
         }
     }
 
-    /// Writes `new` over the file whose ETag is `expected`, or where there's none, as a new one.
-    /// False, and the file as it is, where an editor has saved another meanwhile, or a program has
-    /// changed a file it includes so that `new` doesn't check any more.
-    fn write(&self, new: &str, expected: Option<&str>) -> io::Result<bool> {
+    /// Writes `new` over the file whose ETag is `expected`, or where there's none, as a new one, with
+    /// each `beside` it first. False, and the file as it is, where an editor has saved another
+    /// meanwhile, or a program has changed a file it includes so that `new` doesn't check any more.
+    fn write(
+        &self,
+        new: &str,
+        expected: Option<&str>,
+        beside: &[(PathBuf, String)],
+    ) -> io::Result<bool> {
         let update = Update::new(&self.path, expected.is_some(), new.as_bytes())?;
+        for (path, text) in beside {
+            if !Update::new(path, false, text.as_bytes())?.place_if(|| Ok(true))? {
+                return Ok(false);
+            }
+        }
         update.place_if(|| Ok(self.current()?.as_deref() == expected && (self.check)(new).is_ok()))
     }
 
@@ -723,10 +735,13 @@ impl Save {
         if !(matched && absent) {
             return changed();
         }
-        if let Err(problems) = (self.check)(new) {
-            return (StatusCode::BAD_REQUEST, problems.join("\n") + "\n").into_response();
-        }
-        match self.write(new, current.as_deref()) {
+        let beside = match (self.check)(new) {
+            Ok(beside) => beside,
+            Err(problems) => {
+                return (StatusCode::BAD_REQUEST, problems.join("\n") + "\n").into_response();
+            }
+        };
+        match self.write(new, current.as_deref(), &beside) {
             Ok(true) => {}
             Ok(false) => return changed(),
             Err(e) => {
@@ -813,13 +828,14 @@ fn open_file(
     port: u16,
     browser: bool,
 ) -> Result<()> {
-    let (_, _, head) = read_footer(recording)?;
+    let (mut file, _, head) = read_footer(recording)?;
+    let inside = || Ok(bundled(recording, &mut file, &head)?.map(|(_, files)| files));
     let files = Files {
         recording: Named {
             name: file_name(recording)?,
             path: recording.to_owned(),
         },
-        sidecar: sidecar_for(&head.header, recording, sidecar)?,
+        sidecar: sidecar_for(&head.header, recording, sidecar, inside)?,
     };
     serve(site, files, at, port, browser)
 }
@@ -833,8 +849,13 @@ fn is_address(path: &Path) -> bool {
 
 /// The sidecar `open` serves with `recording`: the one `given`, or `<stem>.annotations.toml`
 /// beside the recording. The page may save it when it checks, or when there is none beside the
-/// recording, which the page then starts.
-fn sidecar_for(header: &Header, recording: &Path, given: Option<&Path>) -> Result<Option<Sidecar>> {
+/// recording, which the page then starts, from the one that the recording has `inside` where it does.
+fn sidecar_for(
+    header: &Header,
+    recording: &Path,
+    given: Option<&Path>,
+    inside: impl FnOnce() -> Result<Option<SidecarFiles>>,
+) -> Result<Option<Sidecar>> {
     let (path, exists) = match given {
         Some(given) => (given.to_owned(), true),
         None => {
@@ -857,7 +878,8 @@ fn sidecar_for(header: &Header, recording: &Path, given: Option<&Path>) -> Resul
             recording.display(),
             path.display()
         );
-        let check = save_check(header.clone(), recording.to_owned(), path);
+        let included = (inside()?.into_iter().flatten().skip(1)).collect();
+        let check = save_check(header.clone(), recording.to_owned(), path, included);
         return Ok(Some(Sidecar {
             hand,
             included: Vec::new(),
@@ -900,30 +922,67 @@ fn sidecar_for(header: &Header, recording: &Path, given: Option<&Path>) -> Resul
         hand,
         included,
         exists,
-        check: checks.then(|| save_check(header.clone(), recording.to_owned(), path)),
+        check: checks.then(|| save_check(header.clone(), recording.to_owned(), path, Vec::new())),
     }))
 }
 
 /// Checks a text the page saves as the sidecar at `sidecar` as `annotations check` does, with its
 /// includes read from disk. It must include the files that the one on disk does and no others, as
-/// this server gives the page whatever that one includes.
-fn save_check(header: Header, recording: PathBuf, sidecar: PathBuf) -> Check {
+/// this server gives the page whatever that one includes. Where there is none on disk, those are the
+/// files that the one in the recording includes, `inside`, which are to be put beside it.
+fn save_check(header: Header, recording: PathBuf, sidecar: PathBuf, inside: SidecarFiles) -> Check {
     Box::new(move |text| {
+        let new = !sidecar.exists();
         if let Some(mut names) = include_order(text) {
-            let mut there = includes_of(&sidecar);
+            let (mut there, whose) = match new {
+                true => (
+                    inside.iter().map(|(name, _)| name.clone()).collect(),
+                    "in the recording",
+                ),
+                false => (includes_of(&sidecar), "on disk"),
+            };
             for names in [&mut names, &mut there] {
                 names.sort();
                 names.dedup();
             }
             if names != there {
                 return Err(vec![format!(
-                    "it includes {names:?}, and the sidecar on disk {there:?}, which the page can't \
+                    "it includes {names:?}, and the sidecar {whose} {there:?}, which the page can't \
                      change. Change that in the file itself, then reload the page"
                 )]);
             }
         }
-        let files = say_unread(&sidecar, with_includes(&sidecar, text.to_owned()));
-        resolve_files(&header, &recording, &files).map(drop)
+        let mut beside = Vec::new();
+        for (name, text) in inside.iter().filter(|_| new) {
+            let path = sidecar.with_file_name(name);
+            match held(&path) {
+                _ if !is_beside(name) => {
+                    return Err(vec![format!(
+                        "the recording has a file named {name:?} inside, which can't go beside it"
+                    )]);
+                }
+                Ok(None) => beside.push((path, text.clone())),
+                Ok(Some(there)) if there == text.as_bytes() => {}
+                Ok(Some(_)) => {
+                    return Err(vec![format!(
+                        "the recording has a file named {name:?} inside, which goes beside it with \
+                         the sidecar, and another is there. Move that away"
+                    )]);
+                }
+                Err(e) => return Err(vec![format!("reading {}: {e}", path.display())]),
+            }
+        }
+        let mut read = with_includes(&sidecar, text.to_owned());
+        read.unread
+            .retain(|(name, _)| !(new && inside.iter().any(|(has, _)| has == name)));
+        let mut files = say_unread(&sidecar, read);
+        let of = |path: &PathBuf| path.file_name().map(|n| n.to_string_lossy().into_owned());
+        files.extend(
+            beside
+                .iter()
+                .filter_map(|(path, text)| Some((of(path)?, text.clone()))),
+        );
+        resolve_files(&header, &recording, &files).map(|_| beside)
     })
 }
 
@@ -1015,16 +1074,21 @@ mod tests {
     /// them that nothing serves. The sidecar is written through `link`, a symlink, if given.
     fn writable(exists: bool) -> (tempfile::TempDir, Router) {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path();
+        let swd = write(dir.path(), "rec 1.swd.jsonl", generated("swd").as_bytes());
+        let router = served_in(dir.path(), exists.then_some(swd), Vec::new());
+        (dir, router)
+    }
+
+    /// As `writable`, the generator file `beside` the recording, or `inside` it with a sidecar.
+    fn served_in(path: &Path, beside: Option<Named>, inside: SidecarFiles) -> Router {
+        let exists = beside.is_some();
         let recording = write(path, "rec 1.tickwave", b"not read");
-        let swd_file = write(path, "rec 1.swd.jsonl", generated("swd").as_bytes());
         write(path, "rec 1.other.jsonl", generated("other").as_bytes());
         let name = "rec 1.annotations.toml";
         if exists {
             fs::write(path.join(name), swd()).unwrap();
         }
-        let included = if exists { vec![swd_file] } else { Vec::new() };
-        let check = save_check(header(), recording.path.clone(), path.join(name));
+        let check = save_check(header(), recording.path.clone(), path.join(name), inside);
         let files = Files {
             recording,
             sidecar: Some(Sidecar {
@@ -1032,13 +1096,12 @@ mod tests {
                     name: name.into(),
                     path: path.join(name),
                 },
-                included,
+                included: beside.into_iter().collect(),
                 exists,
                 check: Some(check),
             }),
         };
-        let served = Served::new(Box::new(Fake), TOKEN, LAUNCH.into(), files, PORT).unwrap();
-        (dir, router(served))
+        router(Served::new(Box::new(Fake), TOKEN, LAUNCH.into(), files, PORT).unwrap())
     }
 
     /// The status, the headers and the body of a request with exactly `headers`.
@@ -1705,6 +1768,58 @@ mod tests {
         });
     }
 
+    /// The first sidecar of a recording that has one inside goes beside it with the files it includes.
+    #[test]
+    fn a_first_save_puts_what_the_recording_has_inside_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let inside = vec![("rec 1.swd.jsonl".to_owned(), generated("swd"))];
+        let router = served_in(dir.path(), None, inside);
+        let new = page_headers(&[("if-none-match", "*")]);
+        let refused = async |text: String| {
+            let (status, _, why) = put(&router, HAND_AT, &new, text).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            why
+        };
+        run(async {
+            // It has to include them, as the page can't take one out.
+            let none = hand("", "id = \"first\"\nstart = 10");
+            let why = refused(none).await;
+            assert!(
+                why.contains("the sidecar in the recording [\"rec 1.swd.jsonl\"]"),
+                "{why}"
+            );
+            fs::write(at("rec 1.swd.jsonl"), "another").unwrap();
+            let why = refused(swd()).await;
+            assert!(why.contains("another is there"), "{why}");
+            assert!(!at("rec 1.annotations.toml").exists());
+
+            fs::remove_file(at("rec 1.swd.jsonl")).unwrap();
+            let (status, headers, _) = put(&router, HAND_AT, &new, swd()).await;
+            assert_eq!(status, StatusCode::CREATED);
+            assert_eq!(
+                fs::read_to_string(at("rec 1.annotations.toml")).unwrap(),
+                swd()
+            );
+            let there = fs::read_to_string(at("rec 1.swd.jsonl")).unwrap();
+            assert_eq!(there, generated("swd"));
+            let file = format!("/{TOKEN}/rec%201.swd.jsonl");
+            assert_eq!(get(&router, &file, &[]).await.0, StatusCode::OK);
+
+            // From then on what is on disk counts.
+            fs::write(at("rec 1.swd.jsonl"), there + "\n").unwrap();
+            let etag = headers["etag"].to_str().unwrap();
+            let (status, ..) = put(
+                &router,
+                HAND_AT,
+                &page_headers(&[("if-match", etag)]),
+                swd(),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+        });
+    }
+
     /// What an agent's first note leaves: its file, and the person's with a line that includes it.
     fn agent_adds(dir: &Path, includes: &str) -> String {
         fs::write(dir.join("rec 1.agent.jsonl"), generated("agent")).unwrap();
@@ -1776,10 +1891,16 @@ mod tests {
             let save = Save {
                 name: String::new(),
                 path: path.clone(),
-                check: Box::new(move |_| if checks { Ok(()) } else { Err(Vec::new()) }),
+                check: Box::new(move |_| {
+                    if checks {
+                        Ok(Vec::new())
+                    } else {
+                        Err(Vec::new())
+                    }
+                }),
                 lock: Mutex::new(()),
             };
-            assert_eq!(save.write("new", Some(&etag(b"old"))).unwrap(), checks);
+            assert_eq!(save.write("new", Some(&etag(b"old")), &[]).unwrap(), checks);
             assert_eq!(fs::read_to_string(&path).unwrap(), holds);
         }
     }
@@ -1887,7 +2008,7 @@ mod tests {
             path: path.clone(),
             check: Box::new(move |_| {
                 fs::write(&editor, "the editor's").unwrap();
-                Ok(())
+                Ok(Vec::new())
             }),
             lock: Mutex::new(()),
         };
@@ -1968,11 +2089,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let recording = dir.path().join("rec.tickwave");
         fs::write(dir.path().join("rec.annotations.toml"), HAND).unwrap();
-        let sidecar = sidecar_for(&header(), &recording, None).unwrap().unwrap();
+        let sidecar = sidecar_for(&header(), &recording, None, || Ok(None))
+            .unwrap()
+            .unwrap();
         assert!(sidecar.exists);
         assert_eq!(sidecar.hand.name, "rec.annotations.toml");
         let check = sidecar.check.expect("a sidecar that checks may be saved");
-        assert_eq!(check(HAND), Ok(()));
+        assert_eq!(check(HAND), Ok(vec![]));
     }
 
     #[test]
@@ -1981,7 +2104,7 @@ mod tests {
         let recording = dir.path().join("rec.tickwave");
         let given = dir.path().join("other.toml");
         fs::write(&given, HAND.replace("00ff", "11ff")).unwrap();
-        let sidecar = sidecar_for(&header(), &recording, Some(&given))
+        let sidecar = sidecar_for(&header(), &recording, Some(&given), || Ok(None))
             .unwrap()
             .unwrap();
         assert!(sidecar.exists);
@@ -1993,15 +2116,21 @@ mod tests {
     fn the_page_starts_a_sidecar_beside_the_recording_when_there_is_none() {
         let dir = tempfile::tempdir().unwrap();
         let recording = dir.path().join("rec.tickwave");
-        let sidecar = sidecar_for(&header(), &recording, None).unwrap().unwrap();
+        let sidecar = sidecar_for(&header(), &recording, None, || Ok(None))
+            .unwrap()
+            .unwrap();
         assert!(!sidecar.exists);
         assert_eq!(sidecar.hand.path, dir.path().join("rec.annotations.toml"));
         assert!(sidecar.included.is_empty());
         let check = sidecar.check.expect("the page may start one");
-        assert_eq!(check(HAND), Ok(()));
+        assert_eq!(check(HAND), Ok(vec![]));
         // Something else by that name: nothing to show, and nowhere to save.
         fs::create_dir(dir.path().join("rec.annotations.toml")).unwrap();
-        assert!(sidecar_for(&header(), &recording, None).unwrap().is_none());
+        assert!(
+            sidecar_for(&header(), &recording, None, || Ok(None))
+                .unwrap()
+                .is_none()
+        );
     }
 
     /// What a test's log lines go to.
@@ -2033,8 +2162,9 @@ mod tests {
             .with_writer(move || writer.clone())
             .with_ansi(false)
             .finish();
-        let sidecar =
-            tracing::subscriber::with_default(log, || sidecar_for(&header(), &recording, None));
+        let sidecar = tracing::subscriber::with_default(log, || {
+            sidecar_for(&header(), &recording, None, || Ok(None))
+        });
         assert!(sidecar.unwrap().unwrap().check.is_some());
         let said = String::from_utf8(said.0.lock().unwrap().clone()).unwrap();
         let named = "rec.annotations.toml: the TOML file: \"tickwave-annotations/1.9\" is newer \
@@ -2047,7 +2177,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let recording = dir.path().join("rec.tickwave");
         let given = dir.path().join("missing.toml");
-        let e = sidecar_for(&header(), &recording, Some(&given))
+        let e = sidecar_for(&header(), &recording, Some(&given), || Ok(None))
             .err()
             .expect("refused");
         assert!(e.to_string().starts_with("reading "), "{e}");
