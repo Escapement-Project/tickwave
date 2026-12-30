@@ -95,10 +95,20 @@ test("a persistence view is saved as its fold stands", async ({ page }) => {
 test("the room for the grips and a lane that holds no note stay out of the picture", async ({ page }) => {
   await page.goto("/e2e/pages/view.html?open&shaping&src=fixtures/identify-swd.4k.tickwave");
   const view = page.locator("#v");
+  await view.evaluate((v) => v.setAttribute("channels", "SWCLK"));
   await settled(view);
   const height = () => view.locator(".plot > canvas").evaluate((c) => (c as HTMLCanvasElement).height);
   const bare = await height();
-  await view.evaluate((v) => ((v as unknown as { annotationsText: string }).annotationsText = 'format = "tickwave-annotations/1"\n'));
+  // On the channel that isn't shown.
+  const elsewhere = [
+    'format = "tickwave-annotations/1"',
+    'recording_id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697"',
+    "[[annotation]]",
+    'id = "data"',
+    'start = "1 ms"',
+    'channels = ["SWDIO"]',
+  ].join("\n");
+  await view.evaluate((v, text) => ((v as unknown as { annotationsText: string }).annotationsText = text), elsewhere);
   await expect.poll(height).toBeGreaterThan(bare);
   await settled(view);
   const lane = (await height()) - bare;

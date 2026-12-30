@@ -972,8 +972,7 @@ export class TickwaveView extends TickwaveElement {
   /**
    * The sidecar's hand-written file as text, in place of the file at `annotations`, whose
    * includes it still reads. Set by a page that edits the annotations: the view redraws them and
-   * keeps its place and cursors, and keeps the annotation lane while it is set. Null
-   * goes back to the file.
+   * keeps its place and cursors. Null goes back to the file.
    */
   get annotationsText(): string | null {
     return this.#annotationsText;
@@ -983,7 +982,7 @@ export class TickwaveView extends TickwaveElement {
     const text = v ?? null;
     if (text === this.#annotationsText) return;
     this.#annotationsText = text;
-    this.#keepLane();
+    if (!this.#annotated) this.#keepLane(null);
     this.#annotating = this.#reannotate();
   }
 
@@ -1116,7 +1115,7 @@ export class TickwaveView extends TickwaveElement {
     if (annotations.partial) this.#readSpans.push(span);
     // Set while the load reads the file it stands in for, the text's are the view's.
     this.#annotated = true;
-    this.#keepLane();
+    this.#keepLane(annotations);
     this.#reannotated(now, annotations);
   }
 
@@ -1127,10 +1126,12 @@ export class TickwaveView extends TickwaveElement {
     while (last !== this.#annotating);
   }
 
-  /** The notes' lane keeps its room where the recording's load expected some, or while a page writes
-   * them; where the view is for reading, only until they are in. */
-  #keepLane(): void {
-    this.#plot.keepLane = (this.#laneKept || this.#annotationsText !== null) && !(this.#article && this.#annotated);
+  /** The notes' lane keeps its room with none on the channels shown: until they are `read`, where the
+   * recording's load expects some or a page has given a text, and from then on where there are any at all,
+   * but in a view for reading. */
+  #keepLane(read: Resolved | null): void {
+    const expected = this.#laneKept || this.#annotationsText !== null;
+    this.#plot.keepLane = read === null ? expected : !this.#article && (read.partial === true || read.byTime.length > 0);
   }
 
   /** `l`, the recording shown, has `annotations` now: the note in focus stays. */
@@ -1276,7 +1277,7 @@ export class TickwaveView extends TickwaveElement {
         async (head) => {
           if (this.#loadKey !== key) return null;
           this.#laneKept = text !== null || annotations !== null || head.info.bundled === true;
-          this.#keepLane();
+          this.#keepLane(null);
           const first = (l: Loaded) => {
             this.#loaded = this.#editor.wrap(l);
             // With another sidecar alone, a reader who has moved on from the window it gives stays.
@@ -1309,7 +1310,7 @@ export class TickwaveView extends TickwaveElement {
           if (span && list.partial) this.#readSpans.push(span);
           if (this.#loadKey !== key) return null;
           this.#annotated = true;
-          this.#keepLane();
+          this.#keepLane(list);
           this.#settleStored(this.#storedKey(head.src), list.declared.view);
           if (!at && this.#textSeq !== seq) return this.#loaded;
           this.#plot.emptyLane = this.#tools && list.errors.length === 0 ? EMPTY_LANE : null;

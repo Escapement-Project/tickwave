@@ -117,6 +117,9 @@ test("the plot's name says where a fold stands as it starts and as it ends, whil
 
 test("a view shows a persistence table in its plot's place, its key counting in place as the fold grows, and the timeline back as it was once the attribute goes", async ({ page }) => {
   const view = await open(page, "&editor");
+  // As tall as the table's least.
+  await view.getByRole("button", { name: /^The rows of/ }).click();
+  await view.evaluate((v) => (v as View).settled());
   const before = await heights(view);
   const window = await view.evaluate((v) => (v as View).window);
   const plot = view.locator('[part="plot"]');

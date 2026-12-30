@@ -467,7 +467,8 @@ arrow on it, and the row moves, a decoder with everything on it. A decoder's nam
 which can remove it too.
 
 The names have a column of their own there, where each row says what its channel or decoder reads
-under the pointer. The time axis and the lane of notes are over the rows and stay in sight. An
+under the pointer. The time axis and the lane of notes are over the rows and stay in sight. A recording
+without a note has no lane for them, where one with a sidecar kept an empty one. An
 analog row keeps the scale of the whole recording while you zoom. Press its scale to fit what's in
 view, and again to go back.
 

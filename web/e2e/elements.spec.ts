@@ -741,15 +741,13 @@ test("the lane tests the channels shown again when they change, and a failed sid
   await frames(page);
   expect((await laneInk(view)).ink).not.toBeNull();
   await expect(plotGroup(view)).toHaveAccessibleDescription(EMPTY_LANE);
-  // A sidecar that fails: its notice, and the lane says nothing.
+  // A sidecar that fails: its notice, and no words of a lane.
   await page.unrouteAll();
   const fail = await heldSidecar(page, 404);
   fail();
   const failed = await openWith(page, "SWCLK");
   await drawn(failed);
   await expect(notice(failed)).toBeVisible();
-  await frames(page);
-  expect((await laneInk(failed)).ink).toBeNull();
   await expect(plotGroup(failed)).toHaveAccessibleDescription("");
 });
 
