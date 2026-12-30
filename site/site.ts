@@ -1788,8 +1788,8 @@ function openPage(): void {
     const whole = await bundled(file, files, without(at));
     if (!whole) return null;
     download(whole);
-    // `tickwave open` keeps it beside the recording, which a copy elsewhere doesn't change.
-    if (at?.name === hand && !saveTo) at.bundled(from, files[hand], whole.name, otherwise);
+    // `tickwave open` keeps it beside the recording it serves, which a copy elsewhere doesn't change.
+    if (at?.name === hand && !(linked && saveTo)) at.bundled(from, files[hand], whole.name, otherwise);
     return { whole, hand: files[hand] };
   }
 
@@ -1892,6 +1892,8 @@ function openPage(): void {
 
   /** Save, wherever what there is to save goes. */
   function keep(): void {
+    // What it said before, of an earlier Save too, is no more so.
+    clear();
     if (making() && editor?.writing) say(WRITING);
     else if (making()) void still(saveRecording());
     else if (result) void saveRecording();

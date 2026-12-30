@@ -246,3 +246,18 @@ test("typing finds the ways under + Row's list too, and Enter takes one where no
   await expect(form(page)).toBeVisible();
   await expect(rows).toBeHidden();
 });
+
+test("under tickwave open, a recording with a channel worked out is downloaded once and saved", async ({ page }) => {
+  await page.goto(`${PAGE}?src=../../${ENERGY}&save=../../fixtures/energy.annotations.toml&local`);
+  const view = viewOf(page);
+  await settled(view);
+  await add(page, "Power", ["V", "I"], "Drawn");
+  await settled(view);
+  await view.locator(".plot").focus();
+  await page.keyboard.press("Enter");
+  await addNote(view, "Mine");
+  const [saved] = await Promise.all([page.waitForEvent("download"), save(page).click()]);
+  expect(saved.suggestedFilename()).toBe("energy.tickwave");
+  await expect(page.locator("#edit-state")).toHaveText("Saved");
+  await expect(save(page)).toBeHidden();
+});

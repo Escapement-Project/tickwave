@@ -602,7 +602,11 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (!sidecar.save && !sidecar.held) kept(w.from, w.body, { ...w.holds, gone: savedHolds.gone }, `Downloaded ${ownName}`, so);
   }
 
-  async function save(so: Opens | null): Promise<void> {
+  /** One at a time: each goes over the version that the one before it wrote. */
+  let saves = Promise.resolve();
+  const save = (so: Opens | null) => (saves = saves.then(() => saveNow(so)));
+
+  async function saveNow(so: Opens | null): Promise<void> {
     if (!sidecar.save) return download(so);
     const w = await writes(so);
     if (!w) return;
