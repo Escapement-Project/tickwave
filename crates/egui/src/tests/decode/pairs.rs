@@ -401,6 +401,24 @@ fn every_pair_waits_for_the_cursor_to_land() {
     }
 }
 
+/// What is opened while the edges at the cursors are looked for stays open.
+#[test]
+fn what_is_opened_after_every_pair_stays() {
+    let (mut h, gate) = timed(clock([50, 50, 50, 50].into_iter()));
+    h.state_mut()
+        .cursors
+        .place_on([(100, Some(0)), (150, Some(0))]);
+    h.run_steps(5);
+    gate.0.close();
+    h.key_press(Key::E);
+    waits(&mut h, "the edges looked for", |_| gate.0.holding() > 0);
+    h.state_mut().shelf.open(Some(List::Find));
+    h.run_steps(2);
+    gate.0.open();
+    steps_for(&mut h, Duration::from_millis(200));
+    assert_eq!(h.state().shelf.opened(), Some(&List::Find));
+}
+
 /// Shut while it is read the list reads no further, and goes on where it stood once it's opened.
 #[test]
 fn shut_while_it_reads_it_goes_on_from_there() {

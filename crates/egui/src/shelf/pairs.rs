@@ -303,6 +303,11 @@ impl Pairs {
         self.cursors.is_some()
     }
 
+    /// The edges at the cursors aren't asked for any more: another list was opened since.
+    pub fn looks_no_more(&mut self) {
+        (self.wants, self.finds) = (false, None);
+    }
+
     /// Nothing is selected, and nowhere to go back to.
     pub fn lets_go(&mut self) {
         (self.selected, self.going) = (None, Going::default());

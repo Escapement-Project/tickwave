@@ -401,6 +401,7 @@ impl ShelfState {
             self.find.focus = true;
         }
         self.in_front = false;
+        self.pairs.looks_no_more();
         (self.open, self.group, self.over) = (list, None, Over::All);
         self.turned = false;
         // The find's own field has it.
