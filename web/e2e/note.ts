@@ -24,8 +24,17 @@ export const looks = (view: Locator) => form(view).getByRole("radiogroup", { nam
 /** Why the note isn't taken, or what is asked before it is let go. */
 export const wrong = (view: Locator) => details(view).locator(".of-form [role=alert]");
 export const asks = (view: Locator) => details(view).locator(".ask:visible");
-/** What the card says of the note's ends. */
+/** What the card says of the note's ends, and for the time of one that has no place yet. */
 export const ends = (view: Locator) => details(view).locator(".of-form .ends");
+export const UNPLACED = "click where it happens";
+
+/** Puts A and B, the ends of the note being written, about the window's middle. */
+export const spread = (view: Locator): Promise<void> =>
+  view.evaluate((v) => {
+    const at = v as unknown as { window: { start: number; end: number }; cursors: { a: number; b: number } };
+    const { start, end } = at.window;
+    at.cursors = { a: Math.round(start + (end - start) * 0.42), b: Math.round(start + (end - start) * 0.58) };
+  });
 
 /** Types `time` as the end `which` of the note, in its cursor's flag. */
 export async function typeEnd(view: Locator, which: "A" | "B", time: string): Promise<void> {
@@ -43,9 +52,10 @@ export async function put(view: Locator): Promise<void> {
 /** Note, in the view's corner. */
 export const noteButton = (view: Locator) => view.locator('[part~="note-button"]');
 
-/** A note labelled `says`, from A to B or at A. */
+/** A note labelled `says`, from A to B or at A, else about the window's middle. */
 export async function addNote(view: Locator, says: string): Promise<void> {
   await noteButton(view).click();
+  if ((await ends(view).textContent()) === UNPLACED) await spread(view);
   await label(view).fill(says);
   await put(view);
 }

@@ -56,7 +56,7 @@ export interface NoteWriter {
 export interface NoteWriting {
   /** Whether a note is being written that would be lost with the view. */
   readonly unfinished: boolean;
-  /** Begins a note: from A to B or at A alone, else about the item selected. */
+  /** Begins a note: from A to B or at A alone, else about the item selected, else with no place yet. */
   write(): void;
   /** Shows note `id` on its card. */
   read(id: string): void;

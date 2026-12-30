@@ -859,7 +859,7 @@ fn a_channel_past_the_directory_threshold_gets_directory_pages() {
         &mut reheadered,
         0,
         &p,
-        escapement_tickwave_format::header::Preamble::stating(&[]),
+        escapement_tickwave_format::header::Preamble::stating(&[], &[]),
     );
     let Err(err) = Footer::parse_file(&reheadered) else {
         panic!("the top index refuses its depth")

@@ -1467,8 +1467,20 @@ impl<'a> Shelf<'a> {
             return;
         }
         if self.state.writing {
-            if escaped || self.shown.escaped {
-                asks.form = Some(FormAsk::Leave);
+            if anywhere {
+                let placed = self.shown.marks[0].is_some();
+                let form = self.writing.as_mut().map(|w| &mut *w.form);
+                asks.form = Some(match form.filter(|f| placed && f.floats() && !f.busy()) {
+                    Some(form) => {
+                        // Escape has had the field let go of the focus.
+                        let field = |f| ui.memory(|m| m.had_focus_last_frame(f));
+                        if form.field.is_some_and(field) {
+                            form.resume();
+                        }
+                        FormAsk::Unplace
+                    }
+                    None => FormAsk::Leave,
+                });
             }
         } else if escaped {
             ui.memory_mut(|m| m.request_focus(self.plot));

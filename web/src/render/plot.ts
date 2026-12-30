@@ -619,11 +619,11 @@ export class Plot {
   }
 
   /** What the lane says for itself: `emptyLane` where no annotation, drawn in the lane or painting
-   * a row, falls on a shown channel; else nothing. */
+   * a row, falls on a shown channel, nor one is being written; else nothing. */
   laneSays(): string | null {
     const say = this.emptyLane;
     const l = this.layout;
-    if (say === null || !l || l.laneHeight === 0) return null;
+    if (say === null || this.draft !== null || !l || l.laneHeight === 0) return null;
     // Asked at every draw; the list is walked again only for other annotations or other channels.
     const names = this.tracks.map((t) => t.channel.name);
     const key = names.join("\n");

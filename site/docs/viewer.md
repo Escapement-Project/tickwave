@@ -501,6 +501,10 @@ On the Open page, you write a note right under the plot, on the card that shows 
 Cursors A and B are the note's two ends while you write it. Drag them, or type a time on their flags,
 and the note goes with them. With B on A it's a single point.
 
+You can also press Note first, with nothing selected and no cursor on the plot. The note has no place
+then, so you can write it, but not add it yet. Click the plot where it happens. For a stretch, click
+again where it ends, or drag along the time axis.
+
 The other fields are optional. You can say more about it, choose the channels it's on, and give it a
 kind, such as fault, so that ‹ and › go from it to the next of its kind. More has the rest:
 
@@ -517,6 +521,8 @@ kind, such as fault, so that ‹ and › go from it to the next of its kind. Mor
   written, and a page can draw them in a chart.
 
 Cancel leaves everything as it was. So does Escape, but if you've written something, it asks first.
+If you pressed Note first, Escape takes the cursors away and keeps what you wrote. Press it again to
+drop the note.
 
 To change a note, click it in the plot, or find it in the notes at the foot, and press the pencil on
 its card. The bin beside that takes the note out. A right click on a note has Edit… too, and copies its

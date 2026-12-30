@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+### Both viewers
+
+- **A new note waits for its place.** Press Note with nothing selected and no cursor on the plot, and write
+  it. Then click the plot where it happens. For a stretch, click again where it ends, or drag along the
+  time axis.
+
+### On the web
+
+- N and P pass over an error you've just said to expect.
+
+### The command line
+
+- **`--digital RX=V:0.8V..2V` makes a digital channel from an analog one,** high from 2 V until it's down
+  to 0.8 V. So you can decode a line that you recorded with an analog channel, list its edges and time
+  them. It takes a `--sensor`'s channel too, a `--power`'s or a `--difference`'s.
+
+### Recordings and sidecars
+
+- A recording with such a channel states format 1.2, and says which channel it was worked out from, and at
+  which levels. tickwave 0.4 or older opens it and shows the channel, but doesn't say where it's from, and
+  won't re-cut or bundle the recording.
+
+### The Rust crates
+
+- **`egui`.** A note can begin with no place, so `Written::start` and `WrittenNote::annotation` are options.
+  `FormAsk` has `Unplace`, which asks you to take your cursors away.
+- **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
+- **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
+  `derive::resolve` leaves those out, and `derive::levels` checks them.
+
 ## v0.4.0
 
 Both viewers have a new interface. The whole capture is a strip over the rows, each decoder is one row

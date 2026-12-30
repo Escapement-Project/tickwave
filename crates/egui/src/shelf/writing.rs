@@ -24,7 +24,8 @@ const FIRST: &str = "Write what happens here first";
 pub struct Written {
     /// As the reader typed it: empty where it is to follow from the words (`NoteForm::follows`).
     pub id: String,
-    pub start: i64,
+    /// None while it has no place yet.
+    pub start: Option<i64>,
     /// None for a point.
     pub end: Option<i64>,
     /// None for every one.
@@ -75,6 +76,8 @@ pub enum FormAsk {
     Leave,
     /// The host's cursors on the ends it now has.
     Ends,
+    /// The host's cursors away: it began with no place, and has none again.
+    Unplace,
 }
 
 /// What the form of a frame says beside what the reader wrote.
@@ -129,7 +132,8 @@ pub struct NoteForm {
     pub(super) stated: Stated,
     /// The wire measured, where the reader chose one: else it is the first the note is on.
     wire: Option<String>,
-    ends: (i64, Option<i64>),
+    /// None while it has no place.
+    ends: Option<(i64, Option<i64>)>,
     named: Option<Named>,
     names: bool,
     opened: Written,
@@ -167,7 +171,7 @@ impl NoteForm {
                 || !note.values.is_empty(),
             names: named.is_some() && note.names.is_some(),
             named,
-            ends: (note.start, note.end),
+            ends: note.start.map(|start| (start, note.end)),
             id: note.id,
             label: note.label,
             kind: note.kind,
@@ -198,7 +202,10 @@ impl NoteForm {
     /// The note as it stands.
     pub fn note(&self) -> Written {
         let named = self.named();
-        let (start, end) = named.map_or(self.ends, |n| (n.start, n.end));
+        let (start, end) = match named.map(|n| (n.start, n.end)).or(self.ends) {
+            Some((start, end)) => (Some(start), end),
+            None => (None, None),
+        };
         let measures = end.is_some() && !named.is_some_and(|n| n.measures);
         let measure = self.measure.clone().filter(|_| measures);
         let trimmed = |t: &String| t.trim().to_owned();
@@ -242,7 +249,7 @@ impl NoteForm {
     pub fn unfinished(&self) -> bool {
         let told = |note: Written| match self.fresh || note.names.is_some() {
             true => Written {
-                start: 0,
+                start: None,
                 end: None,
                 ..note
             },
@@ -251,11 +258,12 @@ impl NoteForm {
         told(self.note()) != told(self.opened.clone())
     }
 
-    /// The host's cursors stand at `ends`, a point's second none. A note that names something has
-    /// that one's: moved off them, it names it no more.
-    pub fn moved(&mut self, ends: (i64, Option<i64>)) {
+    /// The host's cursors stand at `ends`, a point's second none; with none placed, a note that
+    /// began with no place has none. A note that names something has that one's: moved off them, it
+    /// names it no more.
+    pub fn moved(&mut self, ends: Option<(i64, Option<i64>)>) {
         self.ends = ends;
-        if self.named().is_some_and(|n| (n.start, n.end) != ends) {
+        if self.named().is_some_and(|n| Some((n.start, n.end)) != ends) {
             self.names = false;
         }
     }
@@ -263,13 +271,11 @@ impl NoteForm {
     /// The channels it is on were shifted `by` ticks, and it goes with them.
     pub fn shift(&mut self, by: i64) {
         let shifted = |tick: i64| tick.saturating_add(by);
-        let shift = |start: &mut i64, end: &mut Option<i64>| {
-            (*start, *end) = (shifted(*start), end.map(shifted));
-        };
-        shift(&mut self.ends.0, &mut self.ends.1);
-        shift(&mut self.opened.start, &mut self.opened.end);
+        self.ends = (self.ends).map(|(start, end)| (shifted(start), end.map(shifted)));
+        self.opened.start = self.opened.start.map(shifted);
+        self.opened.end = self.opened.end.map(shifted);
         if let Some(named) = &mut self.named {
-            shift(&mut named.start, &mut named.end);
+            (named.start, named.end) = (shifted(named.start), named.end.map(shifted));
         }
     }
 
@@ -329,8 +335,8 @@ impl NoteForm {
     /// The wire whose figures it shows, over which stretch, and what each is called: the host reads
     /// them (`Writing::figures`).
     pub fn figures(&self) -> Option<(&str, Range<i64>, Vec<&str>)> {
-        let end = self.ends.1.filter(|_| self.more && self.measured())?;
-        Some((self.wire(), self.ends.0..end, self.measures().collect()))
+        let (start, end) = self.ends.filter(|_| self.more && self.measured())?;
+        Some((self.wire(), start..end?, self.measures().collect()))
     }
 
     // What its drawing reads and does ------------------------------------------------------------
@@ -339,8 +345,13 @@ impl NoteForm {
         self.fresh
     }
 
-    pub(super) fn ends(&self) -> (i64, Option<i64>) {
+    pub(super) fn ends(&self) -> Option<(i64, Option<i64>)> {
         self.ends
+    }
+
+    /// Whether it began with no place, and so has none without the host's cursors.
+    pub(super) fn floats(&self) -> bool {
+        self.opened.start.is_none()
     }
 
     pub(super) fn wrong(&self) -> Option<&str> {
@@ -445,7 +456,7 @@ impl NoteForm {
     pub(super) fn press_name(&mut self) {
         self.names = !self.names;
         if let Some(named) = self.named.as_ref().filter(|_| self.names) {
-            self.ends = (named.start, named.end);
+            self.ends = Some((named.start, named.end));
             for c in &mut self.channels {
                 c.on = named.channels.contains(&c.name);
             }
@@ -463,9 +474,10 @@ impl NoteForm {
         self.wrong = None;
     }
 
-    /// Whether it holds enough to be put among the others. Where it doesn't, it says so.
+    /// Whether it holds enough to be put among the others. Where it doesn't, it says so, but for a
+    /// place, which it asks for all along.
     pub(super) fn done(&mut self) -> bool {
-        if self.busy {
+        if self.busy || self.ends.is_none() {
             return false;
         }
         if self.fresh && self.named().is_none() && !self.unfinished() {
@@ -516,7 +528,7 @@ mod tests {
             measures: true,
         };
         let note = Written {
-            start: 100,
+            start: Some(100),
             end: Some(200),
             channels: named.channels.clone(),
             ..Written::default()
@@ -526,7 +538,7 @@ mod tests {
 
     fn plain() -> NoteForm {
         let note = Written {
-            start: 10,
+            start: Some(10),
             end: Some(20),
             ..Written::default()
         };
@@ -536,7 +548,7 @@ mod tests {
     #[test]
     fn a_new_note_is_unfinished_only_once_something_is_written_in_it() {
         let mut form = plain();
-        form.moved((15, Some(40)));
+        form.moved(Some((15, Some(40))));
         assert!(!form.unfinished(), "its ends are the cursors'");
         assert!(!form.done());
         assert_eq!(form.wrong(), Some(FIRST));
@@ -547,11 +559,30 @@ mod tests {
         assert!(!form.unfinished(), "blanks are nothing written");
     }
 
+    /// It takes what the reader writes meanwhile, and can't be put among the others.
+    #[test]
+    fn a_note_with_no_place_waits_for_one_and_says_nothing_is_wrong() {
+        let mut form = NoteForm::new(Written::default(), None, &channels());
+        assert!(form.floats() && !form.unfinished());
+        assert!(!form.done() && form.wrong().is_none());
+        form.label = "Reset".into();
+        form.more = true;
+        assert!(form.unfinished() && !form.done() && form.wrong().is_none());
+        assert_eq!((form.note().start, form.figures()), (None, None));
+        form.shift(5);
+        assert_eq!(form.ends(), None);
+        form.moved(Some((10, Some(20))));
+        assert!(form.done() && form.figures().is_some());
+        form.moved(None);
+        assert!(!form.done() && form.unfinished());
+        assert!(!plain().floats(), "it began somewhere");
+    }
+
     #[test]
     fn a_changed_note_is_unfinished_once_its_ends_are_others() {
         let note = Written {
             id: "reset".into(),
-            start: 10,
+            start: Some(10),
             end: Some(20),
             label: "Reset".into(),
             ..Written::default()
@@ -559,9 +590,9 @@ mod tests {
         let mut form = NoteForm::change(note.clone(), None, &channels());
         assert_eq!((form.note(), form.was()), (note.clone(), Some(&note)));
         assert!(!form.unfinished() && form.done(), "as it is, it can stay");
-        form.moved((10, None));
+        form.moved(Some((10, None)));
         assert!(form.unfinished());
-        form.moved((10, Some(20)));
+        form.moved(Some((10, Some(20))));
         assert!(!form.unfinished());
     }
 
@@ -570,19 +601,19 @@ mod tests {
         let mut form = about_an_item();
         assert_eq!(form.note().names, None);
         form.press_channel(Some(1));
-        form.moved((120, Some(140)));
+        form.moved(Some((120, Some(140))));
         form.press_name();
         let note = form.note();
         assert_eq!(note.names.as_deref(), Some("swd/transfer:3"));
-        assert_eq!((note.start, note.end), (100, Some(200)));
+        assert_eq!((note.start, note.end), (Some(100), Some(200)));
         assert_eq!(note.channels, ["swclk", "swdio"]);
         assert!(form.done(), "a name alone says enough");
         assert_eq!(form.follows(), "Read DPIDR");
         form.label = "First read".into();
         assert_eq!(form.follows(), "First read");
-        form.moved((100, Some(200)));
+        form.moved(Some((100, Some(200))));
         assert!(form.named().is_some(), "the cursors on its ends");
-        form.moved((100, Some(210)));
+        form.moved(Some((100, Some(210))));
         assert_eq!((form.note().names, form.note().end), (None, Some(210)));
     }
 
@@ -597,10 +628,10 @@ mod tests {
         assert_eq!((form.note().measure, form.figures()), (None, None));
         form.press_name();
         assert_eq!(form.note().measure, rate(), "as the reader had it");
-        form.moved((100, None));
+        form.moved(Some((100, None)));
         assert_eq!(form.note().measure, None, "a point has no figure");
         form.press_measure("rate");
-        form.moved((100, Some(200)));
+        form.moved(Some((100, Some(200))));
         assert_eq!(form.note().measure, None);
     }
 
@@ -610,8 +641,8 @@ mod tests {
         let mut form = about_an_item();
         form.press_name();
         form.shift(50);
-        assert_eq!(form.ends(), (150, Some(250)));
-        form.moved((150, Some(250)));
+        assert_eq!(form.ends(), Some((150, Some(250))));
+        form.moved(Some((150, Some(250))));
         assert!(form.named().is_some(), "what it names was shifted too");
         assert!(form.unfinished(), "the name");
         form.press_name();
@@ -655,7 +686,7 @@ mod tests {
         form.choose_wire("swclk".into());
         form.press_channel(Some(2));
         assert_eq!(form.wire(), "swclk");
-        form.moved((10, None));
+        form.moved(Some((10, None)));
         assert_eq!(form.figures(), None);
     }
 }

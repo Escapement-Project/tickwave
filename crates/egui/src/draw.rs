@@ -1421,7 +1421,7 @@ fn stretches<'p>(
     let on = |channels: &[String]| channels.is_empty() || channels.iter().any(|n| n == name);
     // The one being written lies where it is drawn already.
     let written = f.written.and_then(|w| {
-        let note = &w.annotation;
+        let note = w.annotation.as_ref()?;
         let (end, role) = (note.end?, note.paint.as_deref()?);
         on(&note.channels).then(|| (column(note.start), column(end), role))
     });

@@ -4,8 +4,8 @@ use std::io::{BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use escapement_tickwave_format::header::{ChannelKind, Header};
-use escapement_tickwave_format::model::{Recording, SourceFormat};
+use escapement_tickwave_format::header::{ChannelHeader, ChannelKind, Header};
+use escapement_tickwave_format::model::{Recording, Shaping, SourceFormat};
 use escapement_tickwave_format::verify::verify_limited;
 use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{Pass, Progress, counted, set_units};
@@ -22,14 +22,25 @@ use crate::progress::Bars;
 use crate::recording::is_recording;
 use crate::words::{Origin, describe_drift, number_of, origins};
 
-/// The capture at `against` imported as the source `source` of the recording `h` says it was: its
-/// channels of that source by their source names, under the recording's names and units, and the
-/// recording's derived channels over them.
-fn capture(h: &Header, source: usize, against: &Path) -> Result<Recording> {
+/// The recording at `path`.
+fn recording(path: &Path) -> Result<Recording> {
+    let reading = || format!("reading {}", path.display());
+    let input = map(path).with_context(reading)?;
+    let (_, recording) =
+        escapement_tickwave_import::recording::read(input).with_context(reading)?;
+    Ok(recording)
+}
+
+/// The capture at `against` imported as the source `source` of the recording `h` of `file` says it
+/// was: its channels of that source by their source names, under the recording's names and units, and
+/// the recording's derived channels over them. A digital channel worked out from another isn't in the
+/// capture, so it's `file`'s own.
+fn capture(h: &Header, file: &Path, source: usize, against: &Path) -> Result<Recording> {
+    let of_source = |c: &ChannelHeader| c.source as usize == source;
     let wanted: Vec<(String, String)> = h
         .channels
         .iter()
-        .filter(|c| c.source as usize == source)
+        .filter(|c| of_source(c) && c.shaping.levels.is_none())
         .map(|c| (c.source_name.clone(), c.name.clone()))
         .collect();
     let stated = &h.sources[source];
@@ -64,7 +75,7 @@ fn capture(h: &Header, source: usize, against: &Path) -> Result<Recording> {
     let units: Vec<(String, String)> = h
         .channels
         .iter()
-        .filter(|c| c.source as usize == source)
+        .filter(|c| of_source(c))
         .filter_map(|c| match &c.data {
             ChannelKind::Analog { unit, .. } => Some((c.name.clone(), unit.clone())),
             ChannelKind::Digital { .. } | ChannelKind::Other { .. } => None,
@@ -75,7 +86,25 @@ fn capture(h: &Header, source: usize, against: &Path) -> Result<Recording> {
         .filter(|d| (d.operands.iter()).all(|o| wanted.iter().any(|(_, name)| name == o)))
         .map(|d| d.declared())
         .collect();
+    if worked_out(h, source).next().is_some() {
+        let own = self::recording(file)?.channels;
+        let of_source = (h.channels.iter().zip(own)).filter(|(c, _)| of_source(c));
+        for (at, (c, mut channel)) in of_source.enumerate() {
+            if let Some(levels) = &c.shaping.levels {
+                channel.source = 0;
+                channel.shaping = Shaping::default().with_levels(Some(levels.clone()));
+                recording.channels.insert(at, channel);
+            }
+        }
+    }
     Ok(recording)
+}
+
+/// The digital channels of the source `source` that say what they were worked out from, and that.
+fn worked_out(h: &Header, source: usize) -> impl Iterator<Item = (&str, &str)> {
+    (h.channels.iter())
+        .filter(move |c| c.source as usize == source)
+        .filter_map(|c| Some((&*c.name, &*c.shaping.levels.as_ref()?.of)))
 }
 
 pub fn verify_file(file: &Path, against: &[PathBuf], max: usize) -> Result<()> {
@@ -83,19 +112,19 @@ pub fn verify_file(file: &Path, against: &[PathBuf], max: usize) -> Result<()> {
     let h = &head.header;
     let one_capture = h.sources.len() == 1 && against.len() == 1 && !is_recording(&against[0]);
     let mut came_from = origins(h);
+    // The channels that no capture holds.
+    let mut apart = Vec::new();
     let source = if against.is_empty() {
         // The recording as its index places its blocks, against its records read in order.
-        let input = map(file).with_context(|| format!("reading {}", file.display()))?;
-        escapement_tickwave_import::recording::read(input)
-            .with_context(|| format!("reading {}", file.display()))?
-            .1
+        recording(file)?
     } else if one_capture {
         // A conversion: its moves and cuts from the header, its origin among them.
-        let source = capture(h, 0, &against[0])?;
+        let source = capture(h, file, 0, &against[0])?;
+        apart.extend(worked_out(h, 0));
         let mut plan = Plan::of_header(&source, h)
             .context("the recording's moves and cuts do not fit its source")?;
         if plan.cuts_edges() {
-            plan.count(capture(h, 0, &against[0])?);
+            plan.count(capture(h, file, 0, &against[0])?);
         }
         plan.apply(source)
     } else {
@@ -103,10 +132,7 @@ pub fn verify_file(file: &Path, against: &[PathBuf], max: usize) -> Result<()> {
         let mut at = 0;
         for path in against {
             let recording = if is_recording(path) {
-                let input = map(path).with_context(|| format!("reading {}", path.display()))?;
-                escapement_tickwave_import::recording::read(input)
-                    .with_context(|| format!("reading {}", path.display()))?
-                    .1
+                self::recording(path)?
             } else {
                 if at >= h.sources.len() {
                     bail!(
@@ -115,7 +141,8 @@ pub fn verify_file(file: &Path, against: &[PathBuf], max: usize) -> Result<()> {
                         number_of(h.sources.len() as u64, "source", "sources")
                     );
                 }
-                capture(h, at, path)?
+                apart.extend(worked_out(h, at));
+                capture(h, file, at, path)?
             };
             let from = at;
             at += recording.sources.len();
@@ -148,6 +175,9 @@ pub fn verify_file(file: &Path, against: &[PathBuf], max: usize) -> Result<()> {
     } else {
         let names: Vec<String> = against.iter().map(|p| p.display().to_string()).collect();
         info!(target: TARGET, "{}: matches {}", file.display(), names.join(", "));
+        for (name, of) in apart {
+            info!(target: TARGET, "{name} is worked out from {of}: it wasn't held to the capture");
+        }
     }
     let (h, drifts) = drift::of_file(map(file)?)?;
     for d in &drifts {
