@@ -69,7 +69,8 @@ fn a_decoder_hidden_is_saved_as_how_the_recording_opens() {
     assert_eq!(names(&mut scene), OPEN);
     scene.take("SWD", "Hide it");
     assert_eq!(names(&mut scene), ["SWCLK", "SWDIO"]);
-    assert!(scene.labels().contains_key("175 SWD"), "at the foot");
+    // At the foot, once they are counted.
+    scene.hears("175 SWD");
     assert!(!scene.unsaved() && !scene.editing_changed());
     assert_eq!(save(&mut scene), ". It opens with 1 decoder hidden.");
 

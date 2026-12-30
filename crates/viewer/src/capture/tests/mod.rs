@@ -609,13 +609,10 @@ impl Scene {
         (0..30).map(|_| self.whole(vec![])).last().unwrap()
     }
 
-    /// Frames until the document has taken in what its worker did.
+    /// Frames until the document is read, and has taken in what its worker did.
     fn landed(&mut self) {
         self.whole(vec![]);
-        self.until("the change landed", |s| {
-            let document = s.annotating.editing.document();
-            document.is_none_or(annotation_edit::Document::idle)
-        });
+        self.until("the change landed", |s| !s.notes_busy());
         self.whole(vec![]);
     }
 

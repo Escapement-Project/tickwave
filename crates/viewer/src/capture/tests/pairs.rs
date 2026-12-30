@@ -282,9 +282,10 @@ fn wires_go_without_the_scopes_they_share() {
     until(&mut scene, "all 3");
     // A screen reader has them whole there.
     takes(&mut scene, &format!("To wire: {}", wires[0].0), "sda_io");
-    let says = until(&mut scene, "all 3");
-    let lone = says.chips.iter().any(|c| c == "1 scl_io rise in no pair");
-    assert!(lone, "{says:#?}");
+    waits(&mut scene, "all 3, and the lone one", |says| {
+        let lone = says.chips.iter().any(|c| c == "1 scl_io rise in no pair");
+        says.tally == "all 3" && lone
+    });
     let row = scene.row_that_says("2.000 ms").rect.center();
     scene.click(row);
     scene.drawn("scl_io to sda_io");

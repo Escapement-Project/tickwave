@@ -891,6 +891,16 @@ impl Capture {
         self.viewer.busy() || (self.decoding.decode.as_ref()).is_some_and(|(d, _)| d.busy())
     }
 
+    /// Whether the notes' document is being read, or a change to it is under way.
+    #[cfg(test)]
+    pub fn notes_busy(&self) -> bool {
+        match &self.annotating.editing {
+            Editing::Loading { .. } => true,
+            Editing::Ready(document) => !document.idle() || document.queued(),
+            Editing::Idle | Editing::Failed(_) => false,
+        }
+    }
+
     /// Whether the plot holds an answer to a query, the first frame's data.
     #[cfg(test)]
     pub fn viewer_answered(&self) -> bool {

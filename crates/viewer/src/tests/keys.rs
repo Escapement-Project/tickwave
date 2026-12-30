@@ -16,6 +16,7 @@ use std::sync::Mutex;
 use super::adding::showing;
 use super::converting::settled;
 use super::merging::merging;
+use super::shaping::nodes;
 use super::*;
 use crate::keys::{ANYWHERE, APP, FIELDS, HELP, TABS};
 
@@ -162,7 +163,19 @@ impl Scene {
             .as_mut()
             .unwrap()
             .set_window(376_700_000..380_000_000);
-        Self::new(ctx, app, None)
+        let mut scene = Self::new(ctx, app, None);
+        // The list of errors says how much of the recording it has looked through, up to all of it.
+        open_list(&mut scene.app, List::Errors);
+        scene.find(Control(Some(Role::ListBox), "errors"));
+        let share = |n: &crate::testing::Node| n.role == Role::Label && n.value.ends_with(" %");
+        let started = std::time::Instant::now();
+        while nodes(&mut scene.app, &scene.ctx).iter().any(share) {
+            assert!(started.elapsed() < crate::testing::HANGS, "the errors");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        scene.capture().shelf_mut().open(None);
+        scene.still();
+        scene
     }
 
     /// `decoding` with the list of the decoder `id` open.
@@ -253,7 +266,8 @@ impl Scene {
         while same < 8 {
             assert!(started.elapsed() < crate::testing::HANGS, "never still");
             let now = self.frame(vec![]);
-            let busy = (self.app.tab.capture.as_ref()).is_some_and(|c| c.viewer_busy());
+            let busy = (self.app.tab.capture.as_ref())
+                .is_some_and(|c| c.viewer_busy() || c.notes_busy() || c.reading_notes());
             same = if now == was && !busy { same + 1 } else { 0 };
             was = now;
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -261,21 +275,28 @@ impl Scene {
         was
     }
 
-    /// The control's node, and where it is.
+    /// The control's node, and where it is, once it's there: a list is as its rows are read.
     fn find(&mut self, Control(role, start): Control) -> (accesskit::NodeId, egui::Rect) {
-        let out = frame(&mut self.app, &self.ctx, vec![], false, None);
-        let update = out.platform_output.accesskit_update.clone().unwrap();
-        out.drop_without_applying_deltas();
         let words = |n: &accesskit::Node| {
             let shown = (n.role() == Role::Label).then(|| n.value()).flatten();
             let words = n.label().or(n.placeholder()).or(shown);
             words.map(str::to_owned)
         };
-        let found: Vec<_> = (update.nodes.iter())
-            .filter(|(_, n)| {
-                words(n).is_some_and(|l| l.starts_with(start)) && role.is_none_or(|r| n.role() == r)
-            })
-            .collect();
+        let is = |n: &accesskit::Node| {
+            words(n).is_some_and(|l| l.starts_with(start)) && role.is_none_or(|r| n.role() == r)
+        };
+        let started = std::time::Instant::now();
+        let update = loop {
+            let out = frame(&mut self.app, &self.ctx, vec![], false, None);
+            let update = out.platform_output.accesskit_update.clone().unwrap();
+            out.drop_without_applying_deltas();
+            if update.nodes.iter().any(|(_, n)| is(n)) || started.elapsed() > crate::testing::HANGS
+            {
+                break update;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        let found: Vec<_> = update.nodes.iter().filter(|(_, n)| is(n)).collect();
         let whole = (found.iter()).any(|(_, n)| words(n).as_deref() == Some(start));
         let found: Vec<_> = (found.into_iter())
             .filter(|(_, n)| !whole || words(n).as_deref() == Some(start))
@@ -486,6 +507,15 @@ fn scene(place: Place, press: Press) -> Scene {
             scene.press_key(Key::Enter);
             scene.press_key(Key::ArrowRight);
             scene.send(held(Key::Enter, Modifiers::SHIFT));
+            until(
+                &mut scene.app,
+                &scene.ctx,
+                "A and B on their edges",
+                |app| {
+                    (app.tab.capture.as_ref())
+                        .is_some_and(|c| c.placed().iter().all(Option::is_some))
+                },
+            );
             scene
         }
         places::VIEW => swd(),
@@ -522,6 +552,7 @@ fn scene(place: Place, press: Press) -> Scene {
             let mut scene = Scene::decoding();
             scene.send(Event::Text("/".into()));
             scene.send(Event::Text("read".into()));
+            scene.find(a(Role::ListBox, "found"));
             scene.still();
             scene
         }
@@ -627,17 +658,24 @@ fn wrong<T: Sync>(all: &[T], test: impl Fn(&T) -> Option<String> + Sync) -> Vec<
     wrong.into_inner().unwrap()
 }
 
-/// What is wrong where `press` does nothing in `scene`.
+/// What is wrong where `press` does nothing in `scene`, however long that is waited for: a scene
+/// changes only by what is done in it.
 fn idle(scene: &mut Scene, keys: &Keys, press: Press) -> Option<String> {
     let before = scene.still();
     // What closes the window says so in the press's frame alone.
-    let closes = scene.frame(vec![event(press)]).contains("asked Close");
-    (!closes && scene.still() == before).then(|| {
-        format!(
-            "{press:?} at {:?} did nothing, which the table says does this: {}",
-            keys.place.0, keys.does
-        )
-    })
+    if scene.frame(vec![event(press)]).contains("asked Close") {
+        return None;
+    }
+    let started = std::time::Instant::now();
+    while started.elapsed() < crate::testing::HANGS {
+        if scene.still() != before {
+            return None;
+        }
+    }
+    Some(format!(
+        "{press:?} at {:?} did nothing, which the table says does this: {}",
+        keys.place.0, keys.does
+    ))
 }
 
 #[test]
