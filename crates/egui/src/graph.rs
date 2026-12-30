@@ -635,7 +635,8 @@ impl<'a> Graph<'a> {
     /// Whether what can be dragged in the names column is drawn there: each row's handle, a grip of
     /// `shaping`, a decoder's place among its siblings; and the buttons beside `overview`'s strip. On by
     /// default; a host taking a picture of the graph turns it off for that frame, and each still takes
-    /// the pointer.
+    /// the pointer. The rows of `taking` then have their names in place of the host's fields, and those
+    /// not taken go, the rest as tall as they were.
     pub fn grips(mut self, on: bool) -> Self {
         self.grips = on;
         self
@@ -873,6 +874,17 @@ struct RowRects {
     held: Vec<Rect>,
     under: Vec<Rect>,
     heads: Vec<Head>,
+}
+
+impl RowRects {
+    fn row(&self, r: Row) -> Rect {
+        match r {
+            Row::Trace(i) => self.traces[i],
+            Row::Lane(k) => self.lanes[k],
+            Row::Held(k) => self.held[k],
+            Row::Under(k) => self.under[k],
+        }
+    }
 }
 
 /// The rows a graph lays out: in order, the overlaid ones, how each is sized, the head bands as
@@ -1587,27 +1599,34 @@ impl<'a> Graph<'a> {
         let _span = tracing::debug_span!("layout").entered();
         let (label_row, figure_row) = self.palette.line_heights(ui.ctx());
         let keys = self.keys(ui, facts, painted);
-        let plan = self.plan((label_row, figure_row), facts, notes, &keys);
+        let mut plan = self.plan((label_row, figure_row), facts, notes, &keys);
         let gutter = self.gutter_width(ui, facts, &plan);
         // With `shaping`, room for the bars past the plot's end.
         let bar = self.bars_room();
         let height = self.height_of(ui, &plan);
         let width = ui.available_width().max(gutter + 40.0);
-        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        let (mut rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         let banded = self.band() * plan.heads.len() as f32;
         let down = self.down(rect, ui.clip_rect(), &plan, banded);
-        let plot = Rect::from_x_y_ranges(rect.left() + gutter..=rect.right() - bar, down.plot);
-        let across = |top: f32, height: f32| {
-            Rect::from_min_max(pos2(plot.left(), top), pos2(plot.right(), top + height))
-        };
+        let mut plot = Rect::from_x_y_ranges(rect.left() + gutter..=rect.right() - bar, down.plot);
+        let wide = plot.x_range();
+        let across = |top: f32, height: f32| Rect::from_x_y_ranges(wide, top..=top + height);
         let room = self.fixed().then_some(down.room);
-        let heights = rows::heights(&plan.heights.sized, room);
+        let mut heights = rows::heights(&plan.heights.sized, room);
         // A fixed height that no trace takes up is left over the rows, or with `names_column`, under
         // which the time axis lies, under them.
         let over = room
             .filter(|_| self.column.is_none())
             .map_or(0.0, |r| (r - heights.iter().sum::<f32>()).max(0.0));
-        let rows = self.rows_from(down.from + over, (&plan, &heights), rect.left(), across);
+        let lay = |from, plan: &Plan, heights: &[f32]| {
+            self.rows_from(from, (plan, heights), rect.left(), across)
+        };
+        let rows = lay(down.from + over, &plan, &heights);
+        let taken = (&mut plan, &mut heights[..]);
+        let (rows, foot) = self.only_taken(taken, rows, plot.y_range(), lay);
+        if let Some(foot) = foot {
+            (rect.max.y, plot.max.y) = (foot, plot.max.y.min(foot));
+        }
         let mut layout = Layout {
             gutter: Rect::from_min_max(pos2(rect.left(), plot.top()), plot.left_bottom()),
             overview: (plan.over > 0.0)
@@ -1920,7 +1939,8 @@ impl<'a> Graph<'a> {
             })
             .collect();
         let band = notes_height(notes, label_row);
-        let heads = self.headed(&order, &traces);
+        let mut heads = self.headed(&order, &traces);
+        self.with_empty(&mut heads, order.len());
         let (over, strip) = (self.over(), self.strip());
         let around = over + strip + band + self.band() * heads.len() as f32 + AXIS_HEIGHT + key;
         let least = around + rows::least(&sized, self.fixed());
@@ -1971,7 +1991,6 @@ impl<'a> Graph<'a> {
             }
             above = g;
         }
-        self.with_empty(&mut heads, shape.groups().len(), order.len());
         heads
     }
 

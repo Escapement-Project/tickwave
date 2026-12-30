@@ -1589,7 +1589,6 @@ impl Capture {
         if let Some(shaping) = self.stage.shaping_mut() {
             // Each channel's own row, whatever its recording lays over another.
             graph = graph.overlays(Some(&[]));
-            // A picture of the rows is no table, and its plot is as wide as the window's.
             graph = graph.gutter(taking::NAMES + wider);
             if let Some((taken, says)) = &table {
                 graph = graph.taking(shaping.taking(ui.ctx(), taken, says));
@@ -1690,7 +1689,7 @@ impl Capture {
                 let names = shaping.map(Shaping::names).unwrap_or_default();
                 let away = self.left_out();
                 let (drawn, _) = self.rows.drawn();
-                let shows = |c: &usize| self.rows.shows(*c) && !away.contains(c);
+                let shows = |c: &usize| self.rows.shows(*c) && self.saves(*c) && !away.contains(c);
                 let drawn = drawn.into_iter().filter(shows);
                 let heights = shown.rows.iter();
                 let heights = heights.filter_map(|(c, y)| Some(((*c)?, f64::from(y.at.span()))));

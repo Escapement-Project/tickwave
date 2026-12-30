@@ -655,7 +655,7 @@ impl<'a> Graph<'a> {
         let layout = f.layout;
         let mut moment = self.moment(f, hover);
         // Of what a host takes, how many are kept stands beside the time (`Rooms::over`).
-        if let Some(moment) = moment.as_mut().filter(|_| self.taking.is_some()) {
+        if let Some(moment) = moment.as_mut().filter(|_| self.table().is_some()) {
             moment.long = None;
         }
         let rows = layout.order.iter();
@@ -670,7 +670,7 @@ impl<'a> Graph<'a> {
                 self.paint_heads(ui, layout);
                 if let Some(placed) = &layout.column {
                     let names = cells::Names {
-                        says: self.taking.map(|t| t.says),
+                        says: self.table().map(|t| t.says),
                         buttons: self.name_buttons,
                         grips: self.grips,
                         shares: self.shares_rows(),

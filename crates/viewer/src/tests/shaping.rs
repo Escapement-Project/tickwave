@@ -490,40 +490,53 @@ pub(super) fn svg(app: &mut App, ctx: &Context) -> String {
     taken.figure.unwrap().svg().unwrap()
 }
 
-/// The rows under a channel left out lie under each other in a picture, which hasn't it, and in the
-/// window they are where they were.
+/// The words that frame `out` wrote, and how far down each is.
+fn written(out: egui::FullOutput) -> Vec<(String, i32)> {
+    let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Text(t) => {
+            let y = t.visual_bounding_rect().center().y;
+            Some((t.galley.text().replace('\u{a0}', " "), y.round() as i32))
+        }
+        _ => None,
+    });
+    let texts = texts.collect();
+    out.drop_without_applying_deltas();
+    texts
+}
+
+/// The rows under a channel left out lie under each other in a picture, which hasn't it, as tall as
+/// the window has them, and in the window they are where they were. Nothing in the picture is there to
+/// set the capture up with.
 #[test]
 fn a_picture_slides_no_row() {
     let (ctx, mut app) = shaped();
     press(&mut app, &ctx, "Take analog_0");
-    let rows = |out: egui::FullOutput| -> Vec<(String, i32)> {
-        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
-            egui::Shape::Text(t) => {
-                let y = t.visual_bounding_rect().center().y;
-                Some((t.galley.text().to_owned(), y.round() as i32))
-            }
-            _ => None,
-        });
-        let row = |n: &str| ["analog_0", "analog_1", "digital_4_0"].contains(&n);
-        let rows = texts.filter(|(n, _)| row(n)).collect();
-        out.drop_without_applying_deltas();
-        rows
+    let rows = |mut texts: Vec<(String, i32)>| {
+        texts.retain(|(n, _)| ["analog_0", "analog_1", "digital_4_0"].contains(&&**n));
+        texts
     };
     for _ in 0..30 {
         quiet(&mut app, &ctx);
     }
-    let window = rows(frame(&mut app, &ctx, vec![], false, None));
+    let all = written(frame(&mut app, &ctx, vec![], false, None));
+    let edits = |(says, _): &(String, i32)| says.contains(" edges") || says.contains(" kept");
+    assert!(all.iter().any(edits), "{all:?}");
+    let window = rows(all);
     let [_, above, under] = &window[..] else {
         panic!("{window:?}");
     };
     let (out, _) = pictured(&mut app, &ctx);
-    let picture = rows(out);
+    let all = written(out);
+    assert!(!all.iter().any(edits), "{all:?}");
+    let picture = rows(all);
     let [of_above, of_under] = &picture[..] else {
         panic!("{picture:?}");
     };
     assert_eq!((&of_above.0, &of_under.0), (&above.0, &under.0));
     assert!(of_above.1 < above.1, "in the place of the one left out");
-    assert_eq!(rows(frame(&mut app, &ctx, vec![], false, None)), window);
+    assert_eq!(of_under.1 - of_above.1, under.1 - above.1, "as tall");
+    let out = frame(&mut app, &ctx, vec![], false, None);
+    assert_eq!(rows(written(out)), window);
 }
 
 /// A persistence view's rows are drawn a texel to a pixel, in a picture of a capture being set up as

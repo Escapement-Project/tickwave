@@ -1235,9 +1235,9 @@ impl Graph<'_> {
 
     /// Each head band's group name, at the labels' size in ink right of the grips' column, over a
     /// hairline that runs from past it to the plot's right edge, as the web view's `#drawHeads`. With
-    /// `taking`, the host says it.
+    /// `taking`, the host says it, but in a picture.
     pub(super) fn paint_heads(&self, ui: &Ui, layout: &Layout) {
-        let Some(shape) = self.shape.as_deref().filter(|_| self.taking.is_none()) else {
+        let Some(shape) = self.shape.as_deref().filter(|_| self.table().is_none()) else {
             return;
         };
         let p = self.palette;
