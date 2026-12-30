@@ -14,7 +14,12 @@ type H = Harness<'static, (Option<usize>, Option<usize>)>;
 
 /// A dropdown of `MANY` choices under a heading: which is current, and the one taken last.
 fn host(current: Option<usize>) -> H {
-    let names: Vec<String> = (0..MANY).map(|k| format!("Wire {k}")).collect();
+    of(MANY, current)
+}
+
+/// `host`, of `many`.
+fn of(many: usize, current: Option<usize>) -> H {
+    let names: Vec<String> = (0..many).map(|k| format!("Wire {k}")).collect();
     let builder = Harness::builder().with_size(vec2(400.0, 500.0));
     builder.build_ui_state(
         move |ui, (current, taken): &mut (Option<usize>, Option<usize>)| {
@@ -97,4 +102,29 @@ fn typing_lights_the_first_match() {
     opened(&mut h);
     press(&mut h, Key::Enter);
     assert_eq!(h.state().1, Some(30));
+}
+
+/// A list of a few has no field to type in, and the arrows, Enter and Escape do as in one that has.
+#[test]
+fn a_list_of_a_few_has_no_field() {
+    for (many, has) in [(5, false), (6, true)] {
+        let mut h = of(many, Some(1));
+        opened(&mut h);
+        assert_eq!(h.query_by_role(Role::TextInput).is_some(), has, "{many}");
+        press(&mut h, Key::ArrowDown);
+        press(&mut h, Key::ArrowDown);
+        press(&mut h, Key::ArrowUp);
+        press(&mut h, Key::Enter);
+        assert_eq!(h.state().1, Some(2), "{many}");
+        assert!(h.query_by_label("Wire 2").is_none(), "it shuts");
+        opened(&mut h);
+        press(&mut h, Key::ArrowDown);
+        press(&mut h, Key::Escape);
+        assert!(h.query_by_label("Wire 2").is_none());
+        assert_eq!(h.state().1, Some(2));
+        opened(&mut h);
+        h.get_by_label("Wire 4").click();
+        h.run_steps(3);
+        assert_eq!(h.state().1, Some(4));
+    }
 }

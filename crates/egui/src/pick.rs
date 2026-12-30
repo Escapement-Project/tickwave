@@ -1,7 +1,7 @@
 //! A list of choices filtered as the reader types, ranked as the browser's lists rank theirs
 //! (`present::rank`): the kinds a list shows, behind a button that opens it, and what can have a row
-//! in the decoders' sheet, in place. A host shows one behind a button of its own with `pick`. The field
-//! takes the focus as the list opens, the current choice lit and in sight; the arrows light another
+//! in the decoders' sheet, in place. A host shows one behind a button of its own with `pick`, which has
+//! no field where the choices are few. The field, or that list, takes the focus as it opens, the current choice lit and in sight; the arrows light another
 //! and Enter takes it. A button's list closes on Escape or a press off it, and one of several
 //! choices at once stays open as each is taken.
 
@@ -75,6 +75,8 @@ struct Typed {
 const WIDTH: f32 = 260.0;
 /// How tall it gets before it scrolls.
 pub(crate) const TALL: f32 = 280.0;
+/// The most choices a button's list has without a field to type in.
+const FEW: usize = 5;
 /// The row of a choice with a mark: its height, and the room at its ends and between its parts.
 const MARKED: f32 = 30.0;
 const INSIDE: f32 = 8.0;
@@ -211,7 +213,7 @@ pub fn width(ui: &Ui, words: &[String]) -> f32 {
 }
 
 /// The button `p.text` names, a dropdown's, and under it while it is open, the field and the
-/// choices that match what is typed there, best first. The place among the choices of the one taken
+/// choices that match what is typed there, best first; five choices or fewer have no field. The place among the choices of the one taken
 /// this frame.
 pub fn pick(ui: &mut Ui, palette: &Palette, p: &Pick<'_>) -> (Response, Option<usize>) {
     let (id, width, multi) = (p.id, p.width, p.multi);
@@ -249,11 +251,16 @@ pub(crate) fn filtered(
     if opening {
         t = Typed::default();
     }
-    let field = ui.add(
-        TextEdit::singleline(&mut t.text)
-            .desired_width(f32::INFINITY)
-            .hint_text(p.such_as.unwrap_or(p.name)),
-    );
+    // A button's list of a few is read at a glance.
+    let searched = by.is_none() || p.multi || p.choices.len() > FEW;
+    let field = match searched {
+        true => ui.add(
+            TextEdit::singleline(&mut t.text)
+                .desired_width(f32::INFINITY)
+                .hint_text(p.such_as.unwrap_or(p.name)),
+        ),
+        false => keyed(ui, p.id),
+    };
     if p.such_as.is_some() {
         (ui.ctx()).accesskit_node_builder(field.id, |node| node.set_label(p.name));
     }
@@ -282,7 +289,11 @@ pub(crate) fn filtered(
             t.lit = (t.lit + shown.len() - 1) % shown.len();
         }
     }
-    let entered = field.lost_focus() && enter;
+    let entered = enter
+        && match searched {
+            true => field.lost_focus(),
+            false => field.has_focus(),
+        };
     if entered {
         took.taken = shown.get(t.lit).map(|(c, _)| *c);
         field.request_focus();
@@ -317,6 +328,21 @@ pub(crate) fn filtered(
     ui.allocate_space(vec2(ui.available_width(), took.tall));
     ui.data_mut(|d| d.insert_temp(p.id, t));
     took
+}
+
+/// What has the focus, and with it the arrows and Enter, in a list of a few that has no field.
+fn keyed(ui: &Ui, of: Id) -> Response {
+    let at = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 0.0));
+    let keys = ui.interact(at, of.with("keys"), Sense::focusable_noninteractive());
+    keys.widget_info(|| WidgetInfo::new(Role::ListBox));
+    if keys.has_focus() {
+        let arrows = egui::EventFilter {
+            vertical_arrows: true,
+            ..egui::EventFilter::default()
+        };
+        ui.memory_mut(|m| m.set_focus_lock_filter(keys.id, arrows));
+    }
+    keys
 }
 
 /// Those of the choices that are `shown`, by their places and with what matched of each, the lit one
