@@ -372,7 +372,7 @@ second one: the first card stays beside it.
 The foot has an entry for each decoder, one for all their errors and one for the notes. Press one,
 and its list opens at the time you're looking at:
 
-![The list of what SWD found: 175 transfers, each with its time, such as 377.094557 ms, what it is, such as "Read DP 0x00: OK, 0x6BA02477", and what SWCLK did around it. Over them are the kind to list, all of them or this window's, Set up, Copy and Save](img/viewer/list-day.webp)
+![The list of what SWD found: 175 transfers, each with its time, such as 377.094557 ms, what it is, such as "Read DP 0x00: OK, 0x6BA02477", and what SWDIO did around it. Over them are the kind to list, all of them or this window's, Set up, Copy and Save](img/viewer/list-day.webp)
 
 Press a row, and the plot goes there. The arrow keys go from row to row, and N and P to the next one
 and the one before from anywhere in the view. Each row has a small trace of what one channel did
