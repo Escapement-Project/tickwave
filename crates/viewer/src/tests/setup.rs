@@ -11,7 +11,7 @@ use super::converting::data;
 use super::*;
 
 /// The setup of the recording at `path` read, and taken or refused.
-fn using(app: &mut App, ctx: &Context, path: PathBuf) {
+pub(super) fn using(app: &mut App, ctx: &Context, path: PathBuf) {
     capture(app).read_setup(ctx, path);
     run_until(app, ctx, SIZE, "the setup", |app| {
         let shaping = app.tab.capture.as_ref().unwrap().stage.shaping();
@@ -48,8 +48,18 @@ fn set_up(to: &Path, hides: bool) {
     saved(&mut app, &ctx);
 }
 
+/// The capture's channels that have a row and that Save would write, by its own names for them.
+fn taken(app: &mut App) -> Vec<String> {
+    let (taken, _) = capture(app).takes().unwrap();
+    let mut rows = capture(app).rows();
+    rows.retain(|c| taken.contains(c));
+    let own = |c: usize| (capture(app).viewer()).recording(|r| r.channels()[c].name.clone());
+    rows.into_iter().map(own).collect()
+}
+
 /// The next capture, taking the setup of the last one's recording, has its names, order, hidden
-/// channels and decoder, and says so; what Save writes from it has them too.
+/// channels and decoder, leaves out the channel that one did, and says so; what Save writes from it has
+/// them too. One that the reader had left out comes back where that recording has it.
 #[test]
 fn the_next_capture_takes_the_last_ones_setup() {
     let dir = tempfile::tempdir().unwrap();
@@ -59,11 +69,14 @@ fn the_next_capture_takes_the_last_ones_setup() {
     let (ctx, mut app) = shaped(&data().join("saleae/identify-swd"), &to);
     let own = ["digital_3_0", "digital_3_1", "digital_3_2"];
     assert_eq!(view(&mut app).0, own);
+    press(&mut app, &ctx, "Take digital_3_1");
+    assert_eq!(taken(&mut app), ["digital_3_0", "digital_3_2"]);
     using(&mut app, &ctx, last);
-    let said = "2 of 3 channels set up as in last.tickwave, with 1 decoder. The file Save writes \
-                hides 1 of them.";
+    let said = "2 of 3 channels set up as in last.tickwave, with 1 decoder, and the other channel \
+                left out. The file Save writes hides 1 of the 2.";
     assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
-    // SWCLK is hidden, and the channel the recording doesn't have comes last.
+    // SWCLK is hidden, and the channel left out comes last.
+    assert_eq!(taken(&mut app), ["digital_3_1"]);
     assert_eq!(view(&mut app).0, ["digital_3_1", "digital_3_2"]);
     let names = capture(&mut app).stage.shaping().unwrap().names();
     let names: Vec<&str> = names.iter().map(|(_, n)| n.as_str()).collect();
@@ -78,12 +91,9 @@ fn the_next_capture_takes_the_last_ones_setup() {
 
     press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
-    assert_eq!(view(&mut app).0, ["SWDIO", "digital_3_2"]);
+    assert_eq!(view(&mut app).0, ["SWDIO"]);
     let hand = &bundled(&mut app)["next.annotations.toml"];
-    assert!(
-        hand.contains("[view]\nchannels = [\"SWDIO\", \"digital_3_2\"]\n"),
-        "{hand}"
-    );
+    assert!(hand.contains("[view]\nchannels = [\"SWDIO\"]\n"), "{hand}");
     assert!(hand.contains("SWCLK = \"SWCLK\""), "{hand}");
 }
 
@@ -96,7 +106,8 @@ fn a_setup_hides_the_decoders_it_hid() {
     let to = dir.path().join("next.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/identify-swd"), &to);
     using(&mut app, &ctx, last);
-    let said = "2 of 3 channels set up as in last.tickwave, with 1 decoder, hidden.";
+    let said = "2 of 3 channels set up as in last.tickwave, with 1 decoder, hidden, and the other \
+                channel left out.";
     assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
     let hidden = |app: &mut App| capture(app).decoding().unwrap().1.hidden().to_vec();
     assert_eq!(hidden(&mut app), ["swd"]);
@@ -115,9 +126,9 @@ fn a_setup_hides_the_decoders_it_hid() {
 }
 
 /// Units are taken too, and the order of the plot's rows. The sidecar beside the recording says what
-/// it hides, not the one in it, and a channel the reader left out stays out.
+/// it hides, not the one in it, and a channel the reader left out comes back, as the recording has it.
 #[test]
-fn a_setup_gives_units_and_order_and_leaves_out_what_the_reader_did() {
+fn a_setup_gives_units_and_order_and_takes_all_that_it_has() {
     let dir = tempfile::tempdir().unwrap();
     let last = dir.path().join("last.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &last);
@@ -139,24 +150,12 @@ fn a_setup_gives_units_and_order_and_leaves_out_what_the_reader_did() {
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
     press(&mut app, &ctx, "Take digital_4_0");
     using(&mut app, &ctx, last);
-    let mut order: Vec<String> = own.iter().rev().cloned().collect();
+    let order: Vec<String> = own.iter().rev().cloned().collect();
     let names = capture(&mut app).stage.shaping().unwrap().names();
     let names: Vec<String> = names.into_iter().map(|(_, n)| n).collect();
     let given: Vec<String> = order.iter().map(|c| format!("{c} again")).collect();
     assert_eq!(names, given);
     assert_eq!(view(&mut app).0, order);
-    order.retain(|c| c != "digital_4_0");
-    let taken = |app: &mut App| {
-        let (taken, _) = capture(app).takes().unwrap();
-        let rows = capture(app)
-            .rows()
-            .into_iter()
-            .filter(|c| taken.contains(c));
-        let rows: Vec<usize> = rows.collect();
-        let named =
-            |c: &usize| (capture(app).viewer()).recording(|r| r.channels()[*c].name.clone());
-        rows.iter().map(named).collect::<Vec<_>>()
-    };
     assert_eq!(taken(&mut app), order);
     let shown = super::shaping::nodes(&mut app, &ctx);
     let unit = shown

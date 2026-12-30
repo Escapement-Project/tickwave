@@ -332,7 +332,8 @@ file, or a page that names its id, won't fit the new one. Your notes are inside 
 If you capture the same board again, you don't have to name everything a second time. Press the
 capture's name, choose Take names and decoders from a recording…, and pick one you saved before. The
 capture takes over its names, units, order and decoders. It matches channels by what the instrument
-calls them, such as `digital_3`, and a line under the rows says how many it knew.
+calls them, such as `digital_3`. Channels that the saved one doesn't have are left out, and a line under
+the rows says how many. Tick any that you'd like to keep after all.
 
 ### Notes and decoders on a capture
 
@@ -349,17 +350,21 @@ folder has an entry of its own, Add a Logic 2 export to this one…. Both are th
 axis, each under a line with its name. + Row has both entries too.
 
 Drag that line sideways to line the capture up with the first. It moves all of its channels, and
-catches on edges as a single one does. You can also type the time in the line, such as +184.9123 ms.
-The chevron before the name folds the capture's rows away, and the × after it takes the capture out
-again.
+catches on edges as a single one does. The line then says which two edges met, such as PGOOD ↑ on
+nRESET ↑, so you can see if it caught on the wrong one. You can also type the time in the line, such as
++184.9123 ms. The chevron before the name folds the capture's rows away, and the × after it takes the
+capture out again.
 
 If the two line up at one event and are apart at a later one, their clocks don't run alike. Go back to
 the first event and press Hold it here in the capture's line. Then find an event as far from there as
 you can, and drag the line again. This time the capture stretches from the place you held, and the line
 says how far its clock is off, such as 38.0 ppm slow. Press that to let go.
 
-Save then [merges](#merging-recordings) them. If you want a decoder on the result, save first,
-because the page decodes one file at a time.
+Save then [merges](#merging-recordings) them. The notes, decoders, overlays and persistence views on the
+recording you started from go along, even those you haven't saved, and the notes lie where you lined it
+up. You don't see them while you line things up, but they're back once you've saved. From a recording
+that you add, only the notes a program wrote come along, so start from the one with your notes on it. If
+you want a new decoder on the result, save first.
 
 ### Large captures
 

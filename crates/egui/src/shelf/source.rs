@@ -327,6 +327,20 @@ pub(super) fn seek(find: &mut Finding, r: Option<&mut Running>, notes: super::No
     true
 }
 
+/// The group that the reader narrowed the open list to, where it is among those that list has: until
+/// it's back, it has them all.
+pub(super) fn group<'s>(state: &'s ShelfState, scene: &Scene<'_>) -> Option<&'s Common> {
+    let search = |which| scene.r.and_then(|r| r.search(which));
+    let (groups, over) = match state.open {
+        Some(List::Notes) => (&state.kinds.1[..], true),
+        Some(List::Errors) => search(SearchFor::Errors).map(|s| (s.groups(), s.over()))?,
+        // Until it has looked everywhere, some may come.
+        _ => search(SearchFor::Find).map(|s| (s.groups(), s.over()))?,
+    };
+    let there = |of: &&Common| !over || groups.iter().any(|g| g.of == **of);
+    state.group.as_ref().filter(there)
+}
+
 /// What the list `open` shows, over the span chosen where `narrowed`.
 pub(super) fn body<'s>(
     state: &'s ShelfState,
@@ -351,9 +365,10 @@ pub(super) fn body<'s>(
         // These read what they show.
         List::Cursors | List::Pairs => Body::default(),
         List::Notes => {
+            let chosen = group(state, scene);
             let rows = (0..scene.notes.rows.len()).filter(|&n| {
                 let note = &scene.notes.rows[n];
-                let grouped = state.group.as_ref().is_none_or(
+                let grouped = chosen.is_none_or(
                     |g| matches!(g, Common::Words(kind) if note.kind.as_ref() == Some(kind)),
                 );
                 let at = note.at.as_ref();
@@ -594,7 +609,7 @@ fn searched<'s>(
         Hit::Item(lane, m) => Some(scene.analyses.get(*lane)?.on_axis(m.start, m.end)),
         Hit::Note(n) => scene.notes.rows.get(*notes.get(*n)?)?.at.clone(),
     };
-    let rows = (s.rows(state.group.as_ref()))
+    let rows = (s.rows(group(state, scene)))
         .filter(|hit| (span.as_ref()).is_none_or(|s| on(hit).is_some_and(|at| meets(&at, s))))
         .filter_map(|hit| match hit {
             Hit::Item(lane, m) => (lane < scene.analyses.len()).then_some(Found::Item(lane, m)),
@@ -651,7 +666,8 @@ fn found<'s>(
         None => Body::default(),
     };
     let mut rows = Vec::new();
-    if state.group.is_none() && span.is_none() {
+    let all = group(state, scene).is_none();
+    if all && span.is_none() {
         let at = typed_time(&find.typed, scene.timebase, scene.length);
         rows.extend(at.map(Found::Time));
         rows.extend(cited(find, scene));
@@ -671,7 +687,7 @@ fn found<'s>(
         .notes
         .iter()
         .filter(|n| scene.r.is_none() || waits(n));
-    if state.group.is_none() && span.is_none() {
+    if all && span.is_none() {
         rows.extend(late.map(|&n| Found::Note(n)));
     }
     body.of = body.of.max(rows.len());

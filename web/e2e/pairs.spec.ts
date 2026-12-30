@@ -835,7 +835,7 @@ test("a pair past the 10,000 listed is gone to by its bar, and all those over a 
   await order.selectOption({ label: "Shortest first" });
   await expect.poll(() => says(view)).toMatch(/^the shortest 1,000 of 10,501/);
   await order.selectOption({ label: "Longest first" });
-  await expect.poll(() => says(view)).toMatch(/^the first 10,000 of 10,501/);
+  await expect.poll(() => says(view)).toMatch(/^the longest 1,000 of 10,501/);
 });
 
 test("the keyboard goes through the sentence, the limit, the figures and the rows, and Escape back to the plot", async ({ page }, info) => {

@@ -89,7 +89,7 @@ fn a_row_says_what_the_host_has_for_it_until_the_pointer_reads_it() {
     let (mut h, _gate) = taking();
     let says = |channel, words: &str| RowSays {
         channel,
-        words: words.into(),
+        words: vec![words.into()],
         more: String::new(),
         made: false,
     };
@@ -106,6 +106,44 @@ fn a_row_says_what_the_host_has_for_it_until_the_pointer_reads_it() {
     h.hover_at(drawn(&h).layout.lanes[4].center());
     h.run_steps(2);
     assert_eq!(words_in(&h, room(&h, DIO3)), ["low"]);
+}
+
+/// Where a digital row's words have no room right of the host's fields, it says the first of the
+/// shorter that has, whole, or nothing; and all of it where the pointer rests on that.
+#[test]
+fn a_row_says_what_has_room_whole() {
+    let (mut h, _gate) = taking();
+    h.state_mut().taking.as_mut().unwrap().says = vec![RowSays {
+        channel: DIO3,
+        words: ["15,286 edges", "15,286"].map(String::from).into(),
+        more: String::new(),
+        made: false,
+    }];
+    h.run_steps(2);
+    let room = |h: &Harness<'_, Host>| {
+        let rows = rooms(h).rows;
+        rows.iter().find(|r| r.0 == DIO3).unwrap().1
+    };
+    let at = |h: &Harness<'_, Host>| {
+        let said = texts(h).into_iter().find(|(t, _)| t.starts_with("15,286"));
+        said.map(|(t, r)| (t, r.left(), r.right()))
+    };
+    let (whole, from, end) = at(&h).unwrap();
+    assert_eq!(whole, "15,286 edges");
+    let mut leave = |points: f32| {
+        let fields = end - room(&h).left() - points;
+        h.state_mut().taking.as_mut().unwrap().fields = fields;
+        h.run_steps(2);
+        at(&h)
+    };
+    let (short, left, right) = leave(end - from).unwrap();
+    assert_eq!((&*short, right), ("15,286", end));
+    assert_eq!(leave(end - left), None);
+    leave(end - left + 6.0).unwrap();
+    h.hover_at(egui::pos2(end - 4.0, room(&h).center().y));
+    h.run_steps(90);
+    let told = texts(&h).into_iter().filter(|(t, _)| t == "15,286 edges");
+    assert_eq!(told.count(), 1);
 }
 
 /// However short the reader makes its row, an analog channel's reading stands under the host's
@@ -159,6 +197,78 @@ fn a_row_that_isnt_taken_is_pale() {
     assert!(!pale(&layout.traces[0]));
     let lanes: Vec<bool> = layout.lanes.iter().map(pale).collect();
     assert_eq!(lanes, [false, false, false, true, false]);
+}
+
+/// The rows of the frame drawn last, each by its channel, and how far down it is.
+fn rows_down(h: &Harness<'_, Host>) -> Vec<(usize, egui::Rangef)> {
+    let rows = drawn(h).rows.into_iter();
+    rows.map(|(c, r)| (c.unwrap(), r.at)).collect()
+}
+
+/// A frame of a picture, and the rows it has.
+fn pictured(h: &mut Harness<'_, Host>) -> Vec<(usize, egui::Rangef)> {
+    h.state_mut().grips = false;
+    h.step();
+    rows_down(h)
+}
+
+/// A picture has the rows taken, each as tall as the window has it and one under the other to the
+/// picture's end, under the names of the groups they are of, and leaves the host no room.
+#[test]
+fn a_picture_closes_up_over_what_isnt_taken() {
+    let (mut h, _gate) = taking();
+    let window = rows_down(&h);
+    let picture = pictured(&mut h);
+    let taken: Vec<usize> = picture.iter().map(|r| r.0).collect();
+    assert_eq!(taken, [I, UNDER, DIO0, DIO1, DIO3]);
+    let tall = |rows: &[(usize, egui::Rangef)], of: usize| {
+        let row = rows.iter().find(|r| r.0 == of).unwrap();
+        row.1.span()
+    };
+    for &c in &taken {
+        assert!((tall(&picture, c) - tall(&window, c)).abs() < 0.01, "{c}");
+    }
+    let shown = drawn(&h);
+    let gaps = picture.windows(2).map(|two| two[1].1.min - two[0].1.max);
+    let band = shown.layout.heads[1].rect.height();
+    assert_eq!(
+        gaps.map(|g| g.round()).collect::<Vec<_>>(),
+        [0.0, 0.0, band, 0.0]
+    );
+    assert_eq!(shown.picture.bottom(), picture[4].1.max);
+    assert_eq!(shown.rooms, None);
+    let says = |name: &str| texts(&h).iter().any(|(t, _)| t == name);
+    assert_eq!(["first", "folded", "second"].map(says), [true, false, true]);
+}
+
+/// The first row that the window shows is the picture's first, whatever goes over it.
+#[test]
+fn a_picture_of_rows_scrolled_starts_with_the_first_shown() {
+    let (mut h, _gate) = taking();
+    let host = h.state_mut();
+    host.taking.as_mut().unwrap().channels = vec![I, DIO0, DIO1, DIO3];
+    host.state
+        .heights
+        .extend([UNDER, DIO0, DIO1, DIO2, DIO3].map(|c| (c, 200.0)));
+    h.run_steps(2);
+    let (window, layout) = (rows_down(&h), drawn(&h).layout);
+    let over = layout.plot.top() - layout.rect.top();
+    let row = |rows: &[(usize, egui::Rangef)], c| rows.iter().find(|r| r.0 == c).unwrap().1;
+    // Half of DIO0 is over the top of what shows, and UNDER, which isn't taken, whole.
+    let middle = row(&window, DIO0).center();
+    h.state_mut().seen = Some(egui::Rangef::new(middle - over, middle + 150.0));
+    h.run_steps(2);
+    let picture = pictured(&mut h);
+    let shown = drawn(&h);
+    assert_eq!(shown.layout.plot.top(), middle);
+    assert_eq!(row(&picture, DIO0), row(&window, DIO0));
+    // The band of the group with no row is gone.
+    let band = shown.layout.heads[1].rect.height();
+    assert_eq!(row(&picture, DIO1).min, row(&window, DIO1).min - band);
+    // With that row left out too, the next one's band is the first thing in it.
+    h.state_mut().taking.as_mut().unwrap().channels = vec![I, DIO1, DIO3];
+    let picture = pictured(&mut h);
+    assert_eq!(row(&picture, DIO1).min, middle + band);
 }
 
 #[test]

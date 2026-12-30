@@ -368,7 +368,7 @@ export class RecordingCorner {
     putEntries(byId("entries"), [
       this.#host.entries(),
       [own(e?.note, "addnote")],
-      [own(e?.reset, "back"), own(e?.settings, "sliders")],
+      [own(e?.reset, "reset"), own(e?.settings, "sliders")],
       [own(e?.picture, "wave"), own(e?.export, "copy"), ...(phone ? [] : [{ label: "Print", icon: "text", run: () => print() } as const, own(e?.keys, "keyboard")])],
       [{ label: "Settings…", icon: "setup", ...(phone ? {} : { keys: `${zoomKey()} ,` }), run: () => this.#settings.sheet.show() }],
     ], () => this.about.shut(true));

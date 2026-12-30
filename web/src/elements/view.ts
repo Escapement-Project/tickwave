@@ -582,6 +582,7 @@ export class TickwaveView extends TickwaveElement {
       },
       asked: (id) => this.#asked(id),
       reach: (id, lane) => this.#scrolling(() => this.#rows.reach(id, lane)),
+      pressed: () => this.#pressed("row"),
       viewChanged: () => this.#viewChanged(),
       clamped: (w) => this.#clamped(w),
       around: (start, end, length) => this.#around(start, end, length),
@@ -740,6 +741,7 @@ export class TickwaveView extends TickwaveElement {
         this.#tools?.shelf.pairsChanged();
         void this.#marks.render();
       },
+      met: (group, met) => this.#tools?.capture.own?.met(group, met),
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
     });
@@ -1182,7 +1184,7 @@ export class TickwaveView extends TickwaveElement {
       const sheet =
         this.#persistence.id === null
           ? this.#plot.sheet(width, list, palette, [palette.page])
-          : this.#persistence.sheet(width, { column: list.column, over: list.band > 0 }, palette);
+          : this.#persistence.sheet(width, { column: list.column, over: list.band > 0 }, palette, this.#laidOver());
       this.#rows.list(this.#viewer.clientWidth);
       return sheet;
     });
@@ -1666,14 +1668,28 @@ export class TickwaveView extends TickwaveElement {
     return table.label ?? `${every.charAt(0).toUpperCase()}${every.slice(1)}`;
   }
 
+  /** What the persistence view that shows is of, where there is nothing to press: "At every rise of SCL",
+   * its label before that, and after it what no control of it shows. */
+  #laidOver(): string {
+    const { setup, stand } = this.#lays;
+    const table = this.#lays.table(this.#persistence.id!)?.table;
+    if (!table) return "";
+    const every = setup?.every(table.anchor) ?? this.#takenAt(table, false);
+    const at = every === null ? this.#called(table) : table.label ? `${table.label}, at ${every}` : `At ${every}`;
+    return stand?.besides ? `${at}, ${stand.besides}` : at;
+  }
+
   /** What view `table` is taken at: "every rise of SCL", or `several`, "SCL rises". */
   #calledIn(table: DeclaredPersistence, several: boolean): string {
-    const name = (channel: string) => this.#plot.shownName({ name: channel });
+    return this.#takenAt(table, several) ?? tableLabel(table, (channel) => this.#plot.shownName({ name: channel }));
+  }
+
+  /** The same, or null of one whose page has its own loader: for that there are no words. */
+  #takenAt(table: DeclaredPersistence, several: boolean): string | null {
     const { persistences, called } = this.#loaded!.annotations.declared;
     const said = called[persistences.indexOf(table)]?.[several ? 2 : 0];
     const channel = table.anchor.by === "edge" ? table.anchor.channel : "";
-    // Of one whose page has its own loader there are no words.
-    return said?.replace("\ufffc", () => name(channel)) ?? tableLabel(table, name);
+    return said?.replace("\ufffc", () => this.#plot.shownName({ name: channel })) ?? null;
   }
 
   /** What lays every rise of channel `c` over the others, or every fall where the edge nearest the
@@ -1957,6 +1973,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.list = this.#rows.list(this.#viewer.clientWidth);
     const narrow = (this.#plot.list?.band ?? 0) > 0;
     const tools = this.#tools;
+    tools?.capture.room(narrow);
     this.#over.room(this.#article, narrow);
     this.#viewer.classList.toggle("narrow", narrow);
     this.#viewer.classList.toggle("in-article", this.#article);
@@ -2391,10 +2408,16 @@ export class TickwaveView extends TickwaveElement {
    * its height. */
   #sight: AbortController | null = null;
 
+  /** The reader pressed the item in a row, or a note in the lane, whose card shows now: in an article
+   * that comes into sight. */
+  #pressed(on: "row" | "lane"): void {
+    if (this.#article) void this.#bringIntoSight(Promise.resolve(), on);
+  }
+
   /** Once `shown` has drawn, brings what it shows into sight, and follows it for a second as what
    * comes later has the view grow: the card's cells, or on a phone the line over the axis. Not where
-   * the reader has scrolled meanwhile. */
-  async #bringIntoSight(shown: Promise<void>): Promise<void> {
+   * the reader has scrolled meanwhile. Of what was `pressed`, the card alone. */
+  async #bringIntoSight(shown: Promise<void>, pressed: "row" | "lane" | null = null): Promise<void> {
     this.#sight?.abort();
     const sight = (this.#sight = new AbortController());
     const { signal } = sight;
@@ -2403,8 +2426,10 @@ export class TickwaveView extends TickwaveElement {
     const scrolled = (e: Event) => {
       if (!(e instanceof KeyboardEvent) || SCROLL_KEYS.has(e.key)) sight.abort();
     };
-    for (const k of ["wheel", "touchmove", "keydown", "pointerdown", "click"]) addEventListener(k, scrolled, { capture: true, passive: true, signal });
-    const grows = new ResizeObserver(() => this.#toSight());
+    for (const k of ["wheel", "touchmove", "keydown", "pointerdown"]) addEventListener(k, scrolled, { capture: true, passive: true, signal });
+    // The press's own click is still to come.
+    if (!pressed) addEventListener("click", scrolled, { capture: true, passive: true, signal });
+    const grows = new ResizeObserver(() => this.#toSight(pressed));
     signal.addEventListener("abort", () => grows.disconnect());
     try {
       await shown;
@@ -2415,7 +2440,7 @@ export class TickwaveView extends TickwaveElement {
       throw e;
     }
     if (signal.aborted) return;
-    this.#toSight();
+    this.#toSight(pressed);
     grows.observe(this);
     setTimeout(() => sight.abort(), 1000);
   }
@@ -2423,8 +2448,9 @@ export class TickwaveView extends TickwaveElement {
   /** Scrolls the plot into sight, in an article with what is over it, and the whole card of an item
    * selected, where they aren't. Where the window doesn't hold the view, its title and buttons leave
    * the rows and the card their room; and where it doesn't hold those, the row that was cited stands
-   * over the card's head. */
-  #toSight(): void {
+   * over the card's head. What was `pressed` is in sight: its card comes over the rows under it, and
+   * the page scrolls by as much of it as that covers. */
+  #toSight(pressed: "row" | "lane" | null): void {
     const page = scroller(this);
     const inner = page && page !== document.scrollingElement ? page.getBoundingClientRect() : null;
     const [above, bottom] = inner ? [inner.top, inner.bottom] : [0, window.visualViewport?.height ?? window.innerHeight];
@@ -2432,20 +2458,23 @@ export class TickwaveView extends TickwaveElement {
     const from = (this.#article ? this.#viewer : this.#over.el).getBoundingClientRect().top;
     const behavior = reducedMotion() ? "auto" : "smooth";
     if (this.#under instanceof CardShelf && this.#under.shown) {
-      this.#scrolling(() => this.#rows.bringAgain());
-      const over = this.#viewer.offsetHeight > bottom - top;
+      if (pressed && this.#under.top + this.#under.height <= bottom + 0.5) return;
+      if (pressed !== "lane") this.#scrolling(() => this.#rows.bringAgain());
+      const over = pressed !== null || this.#viewer.offsetHeight > bottom - top;
       const seen = this.#under.hold(over);
       if (over) {
-        const line = this.#rows.brought;
+        const { laneTop, laneHeight } = this.#plot.layout!;
+        const line = pressed === "lane" ? { top: laneTop, height: laneHeight } : this.#rows.brought;
+        const goes = pressed ? 0 : from - top;
         const axis = this.#over.el.getBoundingClientRect();
         const card = bottom - seen;
         // Rows that scroll in the view go under its axis, which stays; the page takes the rest.
-        if (line) this.#scrolling(() => (this.#scroll.scrollTop += Math.max(0, this.#plotBox.getBoundingClientRect().top + line.top + line.height - (from - top) - card)));
+        if (line) this.#scrolling(() => (this.#scroll.scrollTop += Math.max(0, this.#plotBox.getBoundingClientRect().top + line.top + line.height - goes - card)));
         const rows = this.#plotBox.getBoundingClientRect().top;
         const [first, last] = line ? [rows + line.top, rows + line.top + line.height] : [axis.bottom, axis.bottom];
-        if (axis.top >= top - 0.5 && first >= axis.bottom - 0.5 && last <= card + 0.5) return;
-        const by = Math.max(from - top, Math.min(last - card, first - top - axis.height));
-        page?.scrollTo({ top: page.scrollTop + by, behavior });
+        const by = Math.min(last - card, first - top - axis.height);
+        if (pressed ? by <= 0.5 : axis.top >= top - 0.5 && first >= axis.bottom - 0.5 && last <= card + 0.5) return;
+        page?.scrollTo({ top: page.scrollTop + (pressed ? by : Math.max(from - top, by)), behavior });
         return;
       }
     }
@@ -2777,7 +2806,7 @@ export class TickwaveView extends TickwaveElement {
     const folded = this.#persistence.id !== null;
     if (!folded) await this.#plot.whenSettled();
     const under = [this.#plot.palette!.page, getComputedStyle(this.#viewer).backgroundColor];
-    const picture = (folded ? this.#persistence : this.#plot).picture(under);
+    const picture = folded ? this.#persistence.picture(under, this.#laidOver()) : this.#plot.picture(under);
     const name = `${this.#fileStem(src)}.png`;
     const png = await new Promise<Blob | null>((made) => picture.toBlob(made));
     if (!png) return this.fail(new Error(`the picture, ${picture.width} by ${picture.height} pixels, is larger than this browser saves`));
@@ -3188,7 +3217,7 @@ export class TickwaveView extends TickwaveElement {
   #pressNote(id: string): void {
     if (!this.emit("tickwave-annotation", { id }, true)) return void this.#show(id, null, false);
     this.#openNote(id);
-    if (this.#under.below) this.#say("The note's card is below");
+    this.#pressed("lane");
   }
 
   /** Shows note `id` on the plot, and what it says on its card. */

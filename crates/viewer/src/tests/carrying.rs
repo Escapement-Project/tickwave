@@ -73,6 +73,17 @@ pub(super) fn says(app: &mut App, ctx: &Context, said: &str) -> bool {
     quiet(app, ctx).iter().any(|(l, _)| l.contains(said))
 }
 
+/// Holds what is said of the Save that ended to the size of the file at `to`, with what's in it.
+pub(super) fn says_its_size(app: &mut App, to: &Path) {
+    let size = std::fs::metadata(to).unwrap().len();
+    let of = escapement_tickwave_egui::view::readouts::format_bytes(size);
+    let took = &capture(app).stage.saved().unwrap().written.took;
+    assert!(
+        took.starts_with(&format!("{of}, ")),
+        "{took} of {size} bytes"
+    );
+}
+
 /// The files of the sidecar in the recording shown, by name.
 pub(super) fn bundled(app: &mut App) -> std::collections::BTreeMap<String, String> {
     (capture(app).viewer())
@@ -608,6 +619,33 @@ fn save_writes_one_file_with_the_notes_in_it() {
     );
     in_sheet(&mut app, &ctx, "Shape again");
     assert!(capture(&mut app).stage.shaping().is_some(), "no ask");
+}
+
+/// Save says how large the file is that it wrote, with the note in it: where it copies the first
+/// conversion's recording, and where it converts the capture again.
+#[test]
+fn a_save_says_the_size_of_the_file_it_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    let from = dir.path().join("export");
+    early_analog(&from);
+    let mut sizes = Vec::new();
+    for (noted, named) in [(false, false), (true, false), (true, true)] {
+        let to = dir.path().join(format!("{noted}-{named}.tickwave"));
+        let (ctx, mut app) = shaped(&from, &to);
+        if noted {
+            edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
+        }
+        if named {
+            let list = capture(&mut app).stage.shaping_mut().unwrap();
+            list.take_as(&[("digital_0".to_owned(), "CLK".to_owned())]);
+        }
+        press(&mut app, &ctx, "Save");
+        saved(&mut app, &ctx);
+        says_its_size(&mut app, &to);
+        let took = &capture(&mut app).stage.saved().unwrap().written.took;
+        sizes.push(took.split(',').next().unwrap().to_owned());
+    }
+    assert!(sizes[0] != sizes[1], "the note shows in it: {sizes:?}");
 }
 
 /// Notes saved in the recording Save wrote are notes the capture hasn't: Shape again asks before it

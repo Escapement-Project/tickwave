@@ -211,7 +211,7 @@ for (const [scheme, width] of [["light", 1440], ["dark", 2560], ["dark", 390]] a
     // The part it looks at.
     await expect(page.locator("#paper-stretch")).toHaveText("377.05000 ms to 377.12000 ms, of 523.6 ms");
     const paper = view.locator(".paper");
-    await expect(paper.locator(".of > b")).toHaveText("Every rise of SWCLK");
+    await expect(paper.locator(".of > b")).toHaveText("At every rise of SWCLK");
     await expect(paper.locator(".of > span")).toHaveText(["share of 25 occurrences125"]);
     await expect(paper.locator(".of canvas")).toHaveCount(1);
     for (const gone of ["header", "footer", "#corner-name", "#about"]) await expect(page.locator(gone).first(), gone).toBeHidden();
@@ -287,7 +287,7 @@ test("a persistence view printed before its picture has come says why there is n
   const view = page.locator("#stage tickwave-view");
   await expect(view.locator(".persistence .none")).toHaveText("reading the recording");
   expect(await wordsOnPaper(page)).toMatch(/^SWCLK SWDIO .* reading the recording$/);
-  await expect(view.locator(".paper > .of")).toHaveText("Both lines about each SWCLK rise");
+  await expect(view.locator(".paper > .of")).toHaveText("Both lines about each SWCLK rise, at every rise of SWCLK");
   await off(page, size);
   await page.request.get(`/__up?tag=${tag}`);
   await expect(view.locator(".key .counted").first()).toBeVisible({ timeout: 20_000 });

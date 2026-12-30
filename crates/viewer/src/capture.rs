@@ -1230,7 +1230,9 @@ impl Capture {
         };
         self.rows.put_first(rows.iter().map(|&(c, _)| c).collect());
         for (channel, shown) in rows {
-            self.rows.set(channel, shown);
+            if let Some(shown) = shown {
+                self.rows.set(channel, shown);
+            }
         }
         if decoders.is_empty() {
             return;
@@ -1523,9 +1525,7 @@ impl Capture {
                 shown,
                 (plot.inner_rect, plot.state.clamped_offset().y),
             );
-            if shown.persistence.is_none() {
-                drawn = shown.picture;
-            }
+            drawn = shown.picture;
         }
         // As far as the window shows them.
         let drawn = drawn.intersect(plot.inner_rect);
@@ -1589,10 +1589,9 @@ impl Capture {
         if let Some(shaping) = self.stage.shaping_mut() {
             // Each channel's own row, whatever its recording lays over another.
             graph = graph.overlays(Some(&[]));
-            // A picture of the rows is no table, and its plot is as wide as the window's.
             graph = graph.gutter(taking::NAMES + wider);
             if let Some((taken, says)) = &table {
-                graph = graph.taking(shaping.taking(ui.ctx(), taken, says));
+                graph = graph.taking(shaping.taking(ui, palette, (taken, says)));
             }
             graph = graph.shaping(&mut shaping.shape).names(&names);
         } else {
@@ -1683,14 +1682,15 @@ impl Capture {
             return None;
         }
         let open = self.decoding.opener(&self.source, &self.annotating.viewed);
-        let shows = match self.folding.lays.table() {
-            Some(table) => Shows::Persistence(Box::new(table.clone())),
+        let shaping = self.stage.shaping();
+        let names = shaping.map(Shaping::names).unwrap_or_default();
+        let lays = &self.folding.lays;
+        let shows = match lays.table().zip(lays.said()) {
+            Some((table, says)) => Shows::Persistence(Box::new(table.clone()), says, names),
             None => {
-                let shaping = self.stage.shaping();
-                let names = shaping.map(Shaping::names).unwrap_or_default();
                 let away = self.left_out();
                 let (drawn, _) = self.rows.drawn();
-                let shows = |c: &usize| self.rows.shows(*c) && !away.contains(c);
+                let shows = |c: &usize| self.rows.shows(*c) && self.saves(*c) && !away.contains(c);
                 let drawn = drawn.into_iter().filter(shows);
                 let heights = shown.rows.iter();
                 let heights = heights.filter_map(|(c, y)| Some(((*c)?, f64::from(y.at.span()))));

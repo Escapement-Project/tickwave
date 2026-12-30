@@ -844,10 +844,10 @@ export class Opened implements Tenant {
 
   /** Starts reading the pairs `ask` wants, in stretches of `edges` edges or so, and gives the number
    * `pairsOn` reads them by. */
-  async pairs({ ends: [a, b], start, end, shape, lasting: [least, most] = [-Infinity, Infinity] }: PairsAsk, edges = PIECE_EDGES): Promise<number> {
+  async pairs({ ends: [a, b], start, end, shape, lasting: [least, most] = [-Infinity, Infinity], by = "time" }: PairsAsk, edges = PIECE_EDGES): Promise<number> {
     for (const c of [a.channel, b.channel]) this.#digital(c);
     const shapes = Float64Array.from(shape.flatMap(({ channel, by, keep }) => [channel, by, ...(keep ?? [NaN, NaN])]));
-    const pairs = await this.#ask(() => this.#rec.pairs(a.channel, a.kind, b.channel, b.kind, start, end, shapes, edges, least, most));
+    const pairs = await this.#ask(() => this.#rec.pairs(a.channel, a.kind, b.channel, b.kind, start, end, shapes, edges, least, most, by));
     this.#pairs.set(++this.#pairsMade, { pairs, read: 0, next: null });
     return this.#pairsMade;
   }

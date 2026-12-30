@@ -16,8 +16,6 @@ export interface Under {
   readonly noted: boolean;
   /** Its upper edge on screen; while it still rises, where that comes to stand. */
   readonly top: number;
-  /** Whether it lies under the screen's foot, or nearly all of it. */
-  readonly below: boolean;
   readonly height: number;
   /** Whether the reader sees note `id` in it. */
   showsNote(id: string): boolean;
@@ -40,12 +38,6 @@ export interface Under {
   /** Nothing stands in it, nor will as it did: another recording. */
   reset(): void;
 }
-
-/** How much of it a reader needs on screen to see what it says. */
-const SEEN = 90;
-
-/** Whether `under` lies under the screen's foot, or nearly all of it. */
-export const isBelow = (under: Under): boolean => under.shown && under.top + SEEN > (window.visualViewport?.height ?? window.innerHeight);
 
 /** The mark and the name of analysis `k`. */
 export function analysisOf(decode: ViewDecode | null, k: number): { readonly icon: IconName; readonly name: string } {
@@ -122,10 +114,6 @@ export class CardShelf implements Under {
     const foot = this.el.parentElement!.getBoundingClientRect().bottom;
     const { bottom } = getComputedStyle(this.el);
     return (this.#held ? Math.min(foot, innerHeight - parseFloat(bottom)) : foot) - this.height;
-  }
-
-  get below(): boolean {
-    return isBelow(this);
   }
 
   get height(): number {

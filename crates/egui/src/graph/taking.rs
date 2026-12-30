@@ -2,7 +2,7 @@
 //! (`Graph::taking`): the rooms where a host stands its fields, the bands that drag a group, and the
 //! rows of what isn't taken, drawn pale.
 
-use egui::{Color32, Mesh, Shape};
+use egui::{Color32, Mesh, Rangef, Shape};
 
 use super::column::Named;
 use super::*;
@@ -26,8 +26,10 @@ const DOTTED: [f32; 2] = [0.45, 0.8];
 pub struct Taking<'a> {
     /// The channels taken: the rows of the others are drawn pale, and what is kept is what these keep.
     pub channels: &'a [usize],
-    /// What the rows say.
+    /// What the rows say, and how far the host's fields go right from where their room starts
+    /// (`Rooms::rows`), over which a digital row says nothing.
     pub says: &'a [RowSays],
+    pub fields: f32,
     /// The channel whose ends are dragged in its own row.
     pub cut: Option<usize>,
     /// The group that the reader asked in this frame to have held, or where it is held, let go of
@@ -92,18 +94,23 @@ impl<'a> Graph<'a> {
         self.taking.map_or(HEAD, |_| BAND)
     }
 
+    /// What is taken, where the rows are the table of it: a picture of them isn't (`Graph::grips`).
+    pub(super) fn table(&self) -> Option<Taking<'a>> {
+        self.taking.filter(|_| self.grips)
+    }
+
     /// Whether channel `c`'s row has bars at the ends of what it keeps.
     pub(super) fn barred(&self, c: usize) -> bool {
-        self.taking.is_none_or(|t| t.cut == Some(c))
+        self.taking.is_none_or(|t| self.grips && t.cut == Some(c))
     }
 
     /// `heads`, by the row each goes over, with those of the groups that have no row: over the
     /// next group's, or under the last row, `rows` rows down.
-    pub(super) fn with_empty(&self, heads: &mut Vec<(usize, usize)>, groups: usize, rows: usize) {
-        if self.taking.is_none() {
+    pub(super) fn with_empty(&self, heads: &mut Vec<(usize, usize)>, rows: usize) {
+        let Some(shape) = self.shape.as_deref().filter(|_| self.taking.is_some()) else {
             return;
-        }
-        for g in 0..groups {
+        };
+        for g in 0..shape.groups().len() {
             if heads.iter().any(|&(_, of)| of == g) {
                 continue;
             }
@@ -113,13 +120,66 @@ impl<'a> Graph<'a> {
         }
     }
 
+    /// The rows of a picture, laid by `lay` from the row's top it is given: `was` as the window has
+    /// them, `seen` of which shows, but closed up over those that aren't taken. These lie under the
+    /// others, past the foot, and `plan` has them no more. The first that shows in the window is the
+    /// picture's first. Also gives the foot.
+    pub(super) fn only_taken(
+        &self,
+        (plan, heights): (&mut Plan, &mut [f32]),
+        was: RowRects,
+        seen: Rangef,
+        lay: impl Fn(f32, &Plan, &[f32]) -> RowRects,
+    ) -> (RowRects, Option<f32>) {
+        let Some(taking) = self.taking.filter(|_| !self.grips) else {
+            return (was, None);
+        };
+        let traces: Vec<usize> = self.trace_channels().collect();
+        let takes = |c: usize| taking.channels.contains(&c);
+        let taken = |r: Row| match r {
+            Row::Trace(i) => match plan.overlaid.iter().find(|o| o.traces[0].0 == i) {
+                Some(o) => o.traces.iter().any(|&(t, _)| takes(traces[t])),
+                None => takes(traces[i]),
+            },
+            Row::Lane(k) | Row::Under(k) => takes(self.lanes[k]),
+            Row::Held(_) => true,
+        };
+        let mut places: Vec<usize> = (0..plan.order.len()).collect();
+        places.sort_by_key(|&k| !taken(plan.order[k]));
+        let count = plan.order.iter().filter(|&&r| taken(r)).count();
+        let tall: Vec<f32> = places.iter().map(|&k| heights[k]).collect();
+        heights.copy_from_slice(&tall);
+        plan.heights.sized = places.iter().map(|&k| plan.heights.sized[k]).collect();
+        plan.order = places.iter().map(|&k| plan.order[k]).collect();
+        plan.heads = self.headed(&plan.order[..count], &traces);
+        let at_top = lay(0.0, plan, heights);
+        let band = |place| plan.heads.iter().any(|h| h.0 == place);
+        let over = |place| if band(place) { self.band() } else { 0.0 };
+        let from = plan.order[..count]
+            .iter()
+            .enumerate()
+            .find_map(|(place, &r)| {
+                let (now, then) = (at_top.row(r).top(), was.row(r));
+                // Cut by the top as the window has it, or else whole.
+                let top = then.top().min(seen.min + over(place));
+                (then.bottom() > seen.min).then_some(top - now)
+            });
+        let tall = heights[..count].iter().sum::<f32>() + self.band() * plan.heads.len() as f32;
+        let last = seen.max - tall;
+        let from = from.map_or(last, |from| from.max(last)).min(seen.min);
+        let rows = lay(from, plan, heights);
+        plan.order.truncate(count);
+        plan.heights.sized.truncate(count);
+        (rows, Some(from + tall))
+    }
+
     /// Where the host's own stands, as the frame drew the names.
     pub(super) fn rooms(&self, id: egui::Id, layout: &Layout, named: &Named) -> Option<Rooms> {
-        self.taking?;
+        self.table()?;
         let placed = layout.column.as_ref()?;
         let across = |inset: f32| {
             let left = layout.gutter.left() + ROOM_AT + inset;
-            egui::Rangef::new(left, layout.gutter.right() - ROOM_END)
+            Rangef::new(left, layout.gutter.right() - ROOM_END)
         };
         let rows = (layout.order.iter().zip(&named.lines)).enumerate();
         let rows = rows.filter_map(|(place, (&r, &y))| {
@@ -129,7 +189,7 @@ impl<'a> Graph<'a> {
                 Row::Held(_) | Row::Under(_) => return None,
             };
             let half = FIELD.min(layout.row(r).height()) / 2.0;
-            let down = egui::Rangef::new(y - half, y + half);
+            let down = Rangef::new(y - half, y + half);
             Some((
                 channel,
                 Rect::from_x_y_ranges(across(placed.insets[place]), down),
@@ -164,8 +224,11 @@ impl<'a> Graph<'a> {
     }
 
     /// The groups' bands, each a hairline over it and one under, dotted between them where it can be
-    /// dragged: more where the pointer is on it.
+    /// dragged: more where the pointer is on it. A picture has the groups' names there (`paint_heads`).
     pub(super) fn paint_bands(&self, ui: &Ui, layout: &Layout, bands: &[(Rect, bool, bool)]) {
+        if !self.grips {
+            return;
+        }
         let p = self.palette;
         let clip = layout.rows().intersect(ui.clip_rect());
         let painter = ui.painter().with_clip_rect(clip);
@@ -173,7 +236,7 @@ impl<'a> Graph<'a> {
             for y in [band.top() + 0.5, band.bottom() - 0.5] {
                 painter.hline(band.x_range(), y, Stroke::new(1.0, p.hair));
             }
-            if self.grips && band.intersects(clip) {
+            if band.intersects(clip) {
                 let ink = p.ink_2.gamma_multiply(DOTTED[usize::from(lit)]);
                 painter.add(Shape::mesh(dotted(band.shrink2(vec2(0.0, 2.0)), ink)));
             }

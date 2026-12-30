@@ -149,12 +149,12 @@ impl Plan {
 }
 
 /// What a capture's Save writes: `chosen` from `origin`, or, where `first` holds the first
-/// conversion's recording and what it found, that recording as it is; with what `carry` carries,
-/// where there is any, in a sidecar bundled in it.
+/// conversion's recording, the seconds that took and how it's stored, that recording as it is; with
+/// what `carry` carries, where there is any, in a sidecar bundled in it.
 pub struct CapturePlan {
     pub origin: Arc<Origin>,
     pub chosen: Chosen,
-    pub first: Option<(File, String, String)>,
+    pub first: Option<(File, f64, String)>,
     pub carry: Carry,
     pub destination: PathBuf,
 }
@@ -171,10 +171,10 @@ fn save(plan: CapturePlan, progress: &Progress, cancelled: &AtomicBool) -> Resul
     let could_not = |why: &dyn std::fmt::Display| format!("Could not save {name}: {why}");
     refuse_read(&destination, origin.files.iter().map(Item::read_from))?;
     let mut out = Staged::replacing(&destination).map_err(|e| could_not(&e))?;
-    let (took_words, stored_words) = match first {
-        Some((mut from, took_words, stored_words)) => {
+    let (seconds, stored_words) = match first {
+        Some((mut from, seconds, stored_words)) => {
             std::io::copy(&mut from, out.file()).map_err(|e| could_not(&e))?;
-            (took_words, stored_words)
+            (seconds, stored_words)
         }
         None => {
             let rate = (chosen.rate.as_deref())
@@ -189,11 +189,7 @@ fn save(plan: CapturePlan, progress: &Progress, cancelled: &AtomicBool) -> Resul
                     Error::Stopped => why.to_string(),
                     why => failed(&why.to_string(), false),
                 })?;
-            let size = out.file().metadata().map_or(0, |m| m.len());
-            (
-                took(size, started.elapsed().as_secs_f64(), false),
-                stored(&converted.codes),
-            )
+            (started.elapsed().as_secs_f64(), stored(&converted.codes))
         }
     };
     if cancelled.load(Ordering::Relaxed) {
@@ -205,23 +201,31 @@ fn save(plan: CapturePlan, progress: &Progress, cancelled: &AtomicBool) -> Resul
         (annotation_bundle::footer(&*bytes).map_err(|e| could_not(&e))?).header
     };
     let (sidecar, said) = carried_or_said(carry, &header, &name);
-    match sidecar {
-        Some(text) => {
-            let sidecar = filename(&sidecar::beside(&destination));
-            let files = BTreeMap::from([(sidecar, text)]);
-            let bundled = with_files(&written, &destination, &header, files)?;
-            if cancelled.load(Ordering::Relaxed) {
-                return Err(Error::Stopped.to_string());
-            }
-            bundled.place().map_err(|e| could_not(&e))?;
+    if let Some(text) = sidecar {
+        let sidecar = filename(&sidecar::beside(&destination));
+        out = with_files(
+            &written,
+            &destination,
+            &header,
+            BTreeMap::from([(sidecar, text)]),
+        )?;
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(Error::Stopped.to_string());
         }
-        None => out.place().map_err(|e| could_not(&e))?,
     }
+    let size = placed(out).map_err(|e| could_not(&e))?;
     Ok(Written {
-        took: took_words,
+        took: took(size, seconds, false),
         stored: stored_words,
         carried: said,
     })
+}
+
+/// Puts `out` in its place: how large it is with all that's in it.
+fn placed(mut out: Staged) -> std::io::Result<u64> {
+    let size = out.file().metadata()?.len();
+    out.place()?;
+    Ok(size)
 }
 
 /// The recording `written`, of `header`, with the sidecar `files` bundled in it, to be placed at
@@ -305,7 +309,6 @@ fn save_merge(
     if cancelled.load(Ordering::Relaxed) {
         return Err(merge::Error::Stopped.to_string());
     }
-    let size = out.file().metadata().map_or(0, |m| m.len());
     let written = Source::File(out.path().to_owned());
     let (header, files) = {
         let bytes = written.bytes().map_err(|e| could_not(&e))?;
@@ -326,9 +329,7 @@ fn save_merge(
         ops.push(op);
         said.push(words);
     }
-    if ops.is_empty() && opens.laid.is_none() {
-        out.place().map_err(|e| could_not(&e))?;
-    } else {
+    if !ops.is_empty() || opens.laid.is_some() {
         let sidecar = bundled_or_new(files, &destination, &header)?;
         let hand = (ops.iter())
             .try_fold(sidecar.hand.clone(), |hand, op| edit::edit(&hand, op))
@@ -336,9 +337,9 @@ fn save_merge(
         let (hand, words) = opens.laid_or_said(hand, &sidecar.included(), &header);
         said.extend(words);
         let files = sidecar.bundle_files(hand);
-        let bundled = with_files(&written, &destination, &header, files)?;
-        bundled.place().map_err(|e| could_not(&e))?;
+        out = with_files(&written, &destination, &header, files)?;
     }
+    let size = placed(out).map_err(|e| could_not(&e))?;
     let report: Vec<String> = merged.notes.iter().map(ToString::to_string).collect();
     Ok(Written {
         took: took(size, started.elapsed().as_secs_f64(), true),

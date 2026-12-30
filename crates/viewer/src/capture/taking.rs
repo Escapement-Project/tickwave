@@ -9,28 +9,21 @@ use super::decoding::shapes_now;
 use crate::capture_list::{Asked, Shaping};
 
 /// The names' column of a capture that is shaped, where its channels' names are short.
-pub(super) const NAMES: f32 = 232.0;
+pub(super) const NAMES: f32 = 240.0;
 
 impl Capture {
     /// The channels Save writes, and what the rows say, for the graph to draw as the table of them;
-    /// None where the rows aren't one, as in a picture of them.
+    /// None where the rows aren't one.
     pub fn takes(&self) -> Option<(Vec<usize>, Vec<RowSays>)> {
-        let shaping = self.stage.shaping().filter(|_| !self.picture.next())?;
+        let shaping = self.stage.shaping()?;
         let taken = (0..self.channels.len()).filter(|&c| self.saves(c));
         Some((taken.collect(), shaping.says()))
     }
 
-    /// The channels of what is shaped that have a row and aren't drawn now: those put away under
-    /// their recordings' names, and in a picture what isn't taken too.
+    /// The channels of what is shaped that have a row and aren't drawn now, put away under their
+    /// recordings' names.
     pub(super) fn left_out(&self) -> Vec<usize> {
-        let Some(shaping) = self.stage.shaping() else {
-            return Vec::new();
-        };
-        let mut out = shaping.folded();
-        if self.picture.next() {
-            out.extend((0..self.channels.len()).filter(|&c| !self.saves(c)));
-        }
-        out
+        (self.stage.shaping()).map_or_else(Vec::new, Shaping::folded)
     }
 
     /// The sheets of what is shaped, before the graph is drawn, which would have their Escape.

@@ -30,8 +30,9 @@ pub struct Figure {
 pub enum Shows {
     /// The rows, over this window.
     Rows(Range<i64>, Box<Ask>),
-    /// This persistence view, in their place.
-    Persistence(Box<Persistence>),
+    /// This persistence view, in their place, with the words for what it is of and the names typed for
+    /// channels.
+    Persistence(Box<Persistence>, String, Vec<(usize, String)>),
 }
 
 impl Figure {
@@ -41,11 +42,12 @@ impl Figure {
         let mut recording = (self.open)()?.with_analyses(tables)?;
         let (window, ask) = match self.shows {
             Shows::Rows(window, ask) => (Some(window), *ask),
-            Shows::Persistence(table) => {
+            Shows::Persistence(table, says, names) => {
                 recording = recording.with_persistences(vec![*table])?;
                 let view = recording.persistences()?.into_iter().next();
                 let gone = || Error::Persistence("the recording has nothing to lay over".into());
-                (None, Ask::fold(view.ok_or_else(gone)?))
+                let ask = Ask::fold(view.ok_or_else(gone)?).says(says);
+                (None, ask.names(names))
             }
         };
         let recording = Arc::new(recording);

@@ -110,6 +110,34 @@ test("a power takes the current just added, which can't go before it", async ({ 
   await expect.poll(() => shown(page)).not.toMatch(/\bI\b|\bP\b/);
 });
 
+test("as the capture is set up like another recording, what's worked out here goes with the channel it's from", async ({ page }) => {
+  test.setTimeout(120_000);
+  page.on("filechooser", () => {});
+  await open(page);
+  await amps(page);
+  await added(page, "I");
+  await adding(page);
+  await form(page).getByRole("button", { name: "Power" }).click();
+  await form(page).getByRole("combobox", { name: "Voltage" }).selectOption({ label: "VDD" });
+  await form(page).getByRole("combobox", { name: "Current" }).selectOption({ label: "I" });
+  await form(page).getByLabel("Name").fill("P");
+  await added(page, "P");
+  await expect.poll(() => shown(page)).toMatch(/analog_0 P analog_1 I\b/);
+  const dir = mkdtempSync(join(tmpdir(), "escapement-tickwave-cli-"));
+  try {
+    const last = join(dir, "last.tickwave");
+    const args = ["convert", "saleae", EXPORT, "-o", last, "--channel", "analog_1=SHUNT", "--channel", "analog_0=RAIL"];
+    execFileSync(...tickwaveCommand(...args), { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), fromName(page, "Take names and decoders from a recording…")]);
+    await chooser.setFiles(last);
+    await expect(page.locator("#setup-said")).toContainText("set up as in last.tickwave");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  await expect.poll(() => shown(page)).toMatch(/^analog_1 I analog_0 P\b/);
+  await expect(row(page, "I").locator("input.take")).toBeChecked();
+});
+
 test("figures that don't make a channel are refused beside them, and nothing converts", async ({ page }) => {
   await open(page);
   await amps(page);

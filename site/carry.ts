@@ -2,8 +2,9 @@
 // carried into the sidecar of the recording Save writes from it. Apart from the page, so tests run it
 // without the elements.
 
-import type { Analysis, DeclaredPersistence, StoredView } from "../web/src/annotations.ts";
+import type { Analysis, DeclaredOverlay, DeclaredPersistence, StoredView } from "../web/src/annotations.ts";
 import type { Fields } from "../web/src/convert/protocol.ts";
+import { traceOf, type OverlayEdit } from "../web/src/one-row.ts";
 import type { RecordingInfo } from "../web/src/source.ts";
 import { timeText } from "./editor-fields.ts";
 
@@ -42,6 +43,9 @@ export interface Saved {
   /** The capture's axis, and the saved recording's with its length. */
   readonly from: Axis;
   readonly to: Axis & { readonly length: number };
+  /** Whether what a note's `ref` names is in the saved recording, which has the decoders `decode`.
+   * Absent where nothing is: a conversion's items are cited by other ticks than the capture's. */
+  readonly holds?: (ref: string, decode: readonly Analysis[]) => boolean;
 }
 
 export interface Carried {
@@ -52,8 +56,8 @@ export interface Carried {
   /** Notes carried that lie outside what Save keeps of their channels. */
   readonly outside: number;
   /** Left out: notes wholly outside the saved recording, which its sidecar's check refuses; notes
-   * on channels Save leaves out; names of decoded items, whose citations name the capture's ticks;
-   * and decoders reading a channel Save leaves out, or a decoder left out. */
+   * on channels Save leaves out; names of decoded items that aren't there; and decoders reading a
+   * channel Save leaves out, or a decoder left out. */
   readonly past: number;
   readonly unkept: number;
   readonly aliases: number;
@@ -167,10 +171,21 @@ export function carry(notes: readonly Note[], tables: readonly Analysis[], saved
   const ticks = (d: number) => rescale(d, from.timebase, to.timebase);
   const tick = ticker(from, to);
   const fields: Fields[] = [];
+  const decode = decoders(tables, (c) => saved.channels.get(c)?.name);
   let [outside, past, unkept, aliases] = [0, 0, 0, 0];
+  /** Into `out`, what of note `n` has no time in it. */
+  const rest = (n: Note, out: Fields) => {
+    for (const k of ["label", "kind", "text", "paint"] as const) if (n.fields[k] !== undefined) out[k] = n.fields[k];
+    if (n.fields.values !== undefined) out.values = n.fields.values;
+    const measured = n.fields.measure && saved.channels.get(n.fields.measure.channel);
+    if (n.fields.measure && measured) out.measure = { channel: measured.name, what: n.fields.measure.what };
+    return out;
+  };
   for (const n of notes) {
-    if (n.fields.ref !== undefined) {
-      aliases++;
+    const { ref } = n.fields;
+    if (ref !== undefined) {
+      if (saved.holds?.(ref, decode)) fields.push(rest(n, { id: n.fields.id, ref }));
+      else aliases++;
       continue;
     }
     const on = n.channels === null || n.channels.length === 0 ? null : n.channels;
@@ -195,12 +210,8 @@ export function carry(notes: readonly Note[], tables: readonly Analysis[], saved
     const out: Fields = { id: n.fields.id, start: timeText(start, to.timebase) };
     if (end !== null) out.end = timeText(end, to.timebase);
     if (kept) out.channels = kept.map((k) => k.name);
-    for (const k of ["label", "kind", "text", "paint"] as const) if (n.fields[k] !== undefined) out[k] = n.fields[k];
-    const measured = n.fields.measure && saved.channels.get(n.fields.measure.channel);
-    if (n.fields.measure && measured) out.measure = { channel: measured.name, what: n.fields.measure.what };
-    fields.push(out);
+    fields.push(rest(n, out));
   }
-  const decode = decoders(tables, (c) => saved.channels.get(c)?.name);
   return { fields, decode, outside, past, unkept, aliases, decoders: tables.length - decode.length };
 }
 
@@ -242,13 +253,25 @@ export function laidText(kept: number, leftOut: number): string {
   return [kept > 0 && "It keeps your persistence views.", left].filter(Boolean).join(" ");
 }
 
-/** What Save says of the notes and decoders it carried into the recording, or null where there were
- * none. */
-export function carriedText(c: Carried): string | null {
+/** The tables that have the channels of `overlays` share a row on the saved recording, by the names
+ * `named` gives them. One with fewer than two of its channels there goes. */
+export function carriedRows(overlays: readonly DeclaredOverlay[], named: (channel: string) => string | undefined): OverlayEdit[] {
+  return overlays.flatMap(({ label, scale, traces }) => {
+    const kept = traces.flatMap((t) => {
+      const channel = named(t.channel);
+      return channel === undefined ? [] : [{ ...traceOf(t), channel }];
+    });
+    return kept.length < 2 ? [] : [{ of: null, fields: { ...(label !== null && { label }), scale, traces: kept } }];
+  });
+}
+
+/** What Save says of the notes and decoders it carried into the recording from `of`, or null where
+ * there were none. */
+export function carriedText(c: Carried, of = "the capture"): string | null {
   const count = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
   const held = [c.fields.length > 0 ? count(c.fields.length, "note") : null, c.decode.length > 0 ? count(c.decode.length, "decoder") : null].filter((s): s is string => s !== null);
   const said: string[] = [];
-  if (held.length > 0) said.push(`The recording holds ${held.join(" and ")} from the capture${c.outside > 0 ? `, ${c.outside} outside what was kept` : ""}.`);
+  if (held.length > 0) said.push(`The recording holds ${held.join(" and ")} from ${of}${c.outside > 0 ? `, ${c.outside} outside what was kept` : ""}.`);
   const left = [
     c.past > 0 ? `${count(c.past, "note")} outside the recording` : null,
     c.unkept > 0 ? `${count(c.unkept, "note")} on channels not kept` : null,

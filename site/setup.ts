@@ -27,7 +27,7 @@ export interface Channel {
 }
 
 /** What a capture takes of a setup: every channel of it by its own name, in order, null given to one
- * the setup doesn't know, the decoders reading them by those names, the ids of those hidden, and what
+ * the setup doesn't know, which is left out, the decoders reading them by those names, the ids of those hidden, and what
  * that comes to in words. */
 export interface Taken {
   rows: { source: string; given: { name: string; unit: string | null; hidden: boolean } | null }[];
@@ -57,7 +57,9 @@ export function takeSetup(setup: Setup, capture: readonly Channel[]): Taken | { 
   const with_ = all === 0 ? "" : on.length === all ? `, with ${all} decoder${s(all)}` : `, with ${on.length} of its ${all} decoder${s(all)}`;
   const away = on.map((d) => d.id).filter((id) => setup.hidden.includes(id));
   const hidden_ = away.length === 0 ? "" : on.length === 1 ? ", hidden" : `, ${away.length} of them hidden`;
-  const hides = hidden === 0 || hidden === matched.length ? "" : ` The file Save writes hides ${hidden} of them.`;
+  const n = rest.length;
+  const out = n === 0 ? "" : all === 0 ? `, the other ${n === 1 ? "one" : n} left out` : `, and the other ${n === 1 ? "channel" : `${n} channels`} left out`;
+  const hides = hidden === 0 || hidden === matched.length ? "" : ` The file Save writes hides ${hidden} of ${n === 0 ? "them" : `the ${matched.length}`}.`;
   return {
     rows: [
       ...matched.map(({ at, as }) => ({ source: at.source, given: { name: free(as.name) ? as.name : at.source, unit: as.unit, hidden: !shown(as.name) } })),
@@ -65,6 +67,6 @@ export function takeSetup(setup: Setup, capture: readonly Channel[]): Taken | { 
     ],
     decoders: on,
     hidden: away,
-    said: `${matched.length} of ${capture.length} channel${s(capture.length)} set up as in ${setup.file}${with_}${hidden_}.${hides}`,
+    said: `${matched.length} of ${capture.length} channel${s(capture.length)} set up as in ${setup.file}${with_}${hidden_}${out}.${hides}`,
   };
 }

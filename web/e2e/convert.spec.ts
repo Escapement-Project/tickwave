@@ -2,11 +2,11 @@
 // channel, and Save converts it again with the table's settings when they change anything. Each conversion's saved file must be the CLI's, byte
 // for byte, from the same capture and settings (../test/cli.ts).
 
-import { test, expect, type Download, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Download, type Page } from "@playwright/test";
 import { about, another, entry, facts, factsSay, fromName, refused, saveAlone, sendFile, storing } from "./corner.ts";
-import { menuButton, menuItems, openTimes } from "./menus.ts";
+import { addFrom, menuButton, menuItems, openTimes } from "./menus.ts";
 import { notesBeside } from "./lists.ts";
-import { addNote, channel, editNote, ends, label, noteButton, press, put, typeEnd } from "./note.ts";
+import { addNote, channel, editNote, ends, figureIs, figureName, figures, label, newRole, noteButton, press, put, typeEnd } from "./note.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -443,16 +443,6 @@ test("a channel renamed at its row has its new name in the view as it is typed, 
   await expect(all).toHaveText("3 of 3 kept");
 });
 
-/** The foot's "+ Row", its list filtered by `typed`, and the option `label` names taken:
- * its form in the decoders' sheet. */
-async function addFrom(view: Locator, typed: string, label: RegExp): Promise<Locator> {
-  await view.locator('[part~="add-row"]').click();
-  const d = view.locator(".decoder-dialog");
-  await d.locator("input.find").fill(typed);
-  await d.locator("[role=option]").filter({ has: view.page().locator(".label", { hasText: label }) }).first().click();
-  return d;
-}
-
 test("a converted capture takes notes and decoders, and Save puts them in the recording it writes: a note on one channel moves with it, the rest keep their time, a decoder stays on the channels kept", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
@@ -741,7 +731,7 @@ test("a saved recording opens on the window its view showed, a capture's and the
   expect(stored(await sent())).toBeNull();
 });
 
-test("the next capture takes the last one's setup: its names, order, hidden channel and decoder, which Save writes too", async ({ page }) => {
+test("the next capture takes the last one's setup: its names, order, hidden channel and decoder, which Save writes too, without the channel that one left out", async ({ page }) => {
   const capture = join(DATA, "saleae/identify-swd");
   /** The names its channels get, in the capture's order. */
   const list = () => page.locator(".take-row").evaluateAll((es) => es.map((e) => e.querySelector<HTMLInputElement>("input.name")!.value || (e as HTMLElement).dataset.source!));
@@ -773,10 +763,16 @@ test("the next capture takes the last one's setup: its names, order, hidden chan
   await expect(page.locator("#problem")).toContainText("other.tickwave isn't a tickwave recording.");
   expect(await list()).toEqual(["digital_3_0", "digital_3_1", "digital_3_2"]);
 
+  // Those the reader left out and that recording has come back, and one it doesn't have is left out.
+  const taken = () => page.locator(".take-row input.take:checked").evaluateAll((es) => es.map((e) => e.closest<HTMLElement>(".take-row")!.dataset.source!));
+  for (const key of ["digital_3_0", "digital_3_1"]) await page.locator(`.take-row[data-source="${key}"] input.take`).uncheck();
+  await expect(page.locator(".take-all")).toHaveText("1 of 3 kept");
   await use(last);
-  await expect(page.locator("#setup-said")).toHaveText("2 of 3 channels set up as in last.tickwave, with 1 decoder, hidden. The file Save writes hides 1 of them.");
+  await expect(page.locator("#setup-said")).toHaveText("2 of 3 channels set up as in last.tickwave, with 1 decoder, hidden, and the other channel left out. The file Save writes hides 1 of the 2.");
   await expect(page.locator("#problem")).toBeHidden();
   expect(await list()).toEqual(["SWCLK", "SWDIO", "digital_3_2"]);
+  expect(await taken()).toEqual(["digital_3_0", "digital_3_1"]);
+  await expect(page.locator(".take-all")).toHaveText("2 of 3 kept");
   await expect(view).toHaveAttribute("channels", "digital_3_1 digital_3_0 digital_3_2");
   expect(await view.evaluate((v) => (v as unknown as { names: Record<string, string> }).names)).toEqual({ digital_3_1: "SWDIO", digital_3_0: "SWCLK" });
   await expect.poll(decoders, { timeout: 20_000 }).toEqual(["swd"]);
@@ -787,21 +783,22 @@ test("the next capture takes the last one's setup: its names, order, hidden chan
   writeFileSync(saved, await save(page));
   await expect(page.locator("#found")).toContainText("The recording holds 1 decoder from the capture. It opens with 1 channel and 1 decoder hidden.");
   const written = execFileSync(process.execPath, ["scripts/bundled.ts", saved, "identify-swd.annotations.toml"], { encoding: "utf8" });
-  expect(written).toContain('[view]\nchannels = ["SWDIO", "digital_3_2"]\nhidden_decoders = ["swd"]\n');
+  expect(written).toContain('[view]\nchannels = ["SWDIO"]\nhidden_decoders = ["swd"]\n');
   expect(written).toContain('inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }');
   // The recording saved is no capture being shaped, which takes none.
   await about(page);
   await expect(entry(page, "Shape again")).toBeVisible();
   await expect(entry(page, "Take names and decoders from a recording…")).toHaveCount(0);
   await page.keyboard.press("Escape");
-  // Merged with another recording, it takes no setup: Save's file hides nothing.
+  // Merged with another recording, it takes no setup: Save's file hides no channel. The decoder hidden
+  // on it goes along so.
   await page.locator("#add-files").setInputFiles("fixtures/energy.tickwave");
   await expect(page.locator(".take-head")).toHaveCount(2);
   await expect(page.locator("#setup-said")).toBeHidden();
   const merged = join(dir, "merged.tickwave");
   writeFileSync(merged, await save(page));
-  await expect(page.locator("#found")).not.toContainText("hidden");
-  expect(readFileSync(merged).includes("[view]")).toBe(false);
+  await expect(page.locator("#found")).toContainText("The recording holds 1 decoder from identify-swd.tickwave. It opens with 1 decoder hidden.");
+  expect(execFileSync(process.execPath, ["scripts/bundled.ts", merged, "identify-swd+energy.annotations.toml"], { encoding: "utf8" })).toContain('[view]\nhidden_decoders = ["swd"]\n');
 });
 
 test("Save gives one file with the notes in it, as tickwave bundle writes it, on the capture and after a note on the recording it saved", async ({ page }) => {
@@ -908,6 +905,33 @@ test("a note taken while Save writes the file is in the next one", async ({ page
   expect(await bundledIn(page, second, LABEL)).toEqual(["First", "Second"]);
 });
 
+test("a note on a capture keeps the figure it states and the role it paints with through Save", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const view = page.locator("#stage tickwave-view");
+  await view.locator(".plot").focus();
+  await page.keyboard.press("Enter");
+  await noteButton(view).click();
+  await label(view).fill("The clock");
+  await press(view, "more").click();
+  await figureName(figures(view).first()).fill("asked");
+  await figureIs(figures(view).first()).fill("50 MHz");
+  await press(view, "new-role").click();
+  await newRole(view).fill("The bootloader");
+  await put(view);
+  const saved = page.waitForEvent("download", { timeout: 30_000 });
+  await page.locator("#save").click();
+  expect(await bundledIn(page, saved, /^(\[\[role\]\]|name = .*|label = .*|paint = .*|values = .*)$/gm)).toEqual([
+    "[[role]]",
+    'name = "the_bootloader"',
+    'label = "The bootloader"',
+    'label = "The clock"',
+    'paint = "the_bootloader"',
+    'values = { asked = "50 MHz" }',
+  ]);
+});
+
 test("Shape again asks before it puts away a note on the recording saved", async ({ page }) => {
   const answer = { yes: false };
   const said = asked(page, answer);
@@ -932,7 +956,7 @@ test("Shape again asks before it puts away a note on the recording saved", async
   expect(said).toHaveLength(2);
 });
 
-test("a decoder alone on a capture is asked about before another is opened or added, and stays through Save and Shape again", async ({ page }) => {
+test("a decoder alone on a capture is asked about before another is opened, and stays through Save and Shape again", async ({ page }) => {
   const said = asked(page, { yes: false });
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
@@ -954,12 +978,7 @@ test("a decoder alone on a capture is asked about before another is opened or ad
   await expect.poll(decoders).toEqual(["clock"]);
   await another(page);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
-  await expect.poll(() => said).toHaveLength(1);
-  await page.locator("#add-files").setInputFiles(join(REPO, "web/fixtures/energy.tickwave"));
-  await expect.poll(() => said).toEqual([
-    "The annotations have changes that aren't saved. Open another recording and lose them?",
-    "The annotations have changes that aren't saved. Add another recording and lose them?",
-  ]);
+  await expect.poll(() => said).toEqual(["The annotations have changes that aren't saved. Open another recording and lose them?"]);
   expect(await decoders()).toEqual(["clock"]);
   const saved = page.waitForEvent("download", { timeout: 30_000 });
   await page.locator("#save").click();

@@ -10,7 +10,7 @@ use crate::lines::live;
 use crate::links::link;
 use crate::look;
 
-/// What a merge does with the recordings' notes, as the page says it.
+/// What a merge does with the recordings' notes.
 pub const MERGE_NOTE: &str = "A recording's generated annotations come with it; annotations written \
                               by hand don't, as their times are the recording's own.";
 

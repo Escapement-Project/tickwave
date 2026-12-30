@@ -9,7 +9,7 @@ those of every one. `--cursor 377.2ms` marks a time, and given twice, how long i
 other. A picture of one decoded item has that item's row and bits, and leaves the other decoders on
 its wires out. A wire is drawn in the look your notes give whoever drives it, with a key under its
 name. For Rust hosts, `Ask::unfold` and `Ask::cursors` are new, and so are `Ask::wires`, `Ask::names`,
-`Ask::heights`, `Ask::ranges` and `Decode::expect`, for a viewer that draws its own rows with it.
+`Ask::heights`, `Ask::ranges`, `Ask::says` and `Decode::expect`, for a viewer that draws its own rows with it.
 
 In the native viewer, a decoder's wires stand in the decoder's own order, such as SCK, CS, MOSI and MISO,
 as they do in the web viewer. They were in the order of their names.
@@ -85,6 +85,10 @@ from A to B, even those you haven't saved, and the form says how many notes came
 
 What was left out of a capture shows under its rows in both viewers. A capture you add to a merge says
 what was left out of it too.
+
+On the Open page, the notes, decoders, overlays and persistence views on a recording go along when you
+add another to it, even those you haven't saved, and are in the merged recording that Save writes. The
+page used to ask whether to lose them.
 
 For Rust hosts, `repair::mend` in `escapement-tickwave-import` finishes a cut-off recording from anything
 that reads and seeks, and leaves writing the copy to you. What `Repaired` and `Recut` said of the
@@ -252,8 +256,9 @@ saved, too, and take it out again. The view and your notes stay as they were, an
 recording with the new channel in it. One at an address is downloaded for that, all of it.
 
 A second capture comes in under a line with its name. Drag the line to line it up, type the time in it,
-fold its rows away, or take it out there. Shape again keeps each capture's alignment, where all but the
-first one's were lost.
+fold its rows away, or take it out there. When it catches on an edge, it says which two met, such as
+PGOOD ↑ on nRESET ↑. Shape again keeps each capture's alignment, where all but the first one's were
+lost.
 
 Keep a channel or a decoder at the top, and it stays in sight while the other rows scroll. Hide one you
 don't need. A decoder goes on decoding while it's hidden, and Save keeps it that way. Both are at the
@@ -1030,7 +1035,8 @@ pages, a span of it often takes one round trip fewer. `cacheBytes` now bounds th
 recordings keep as well as what they decoded. `tickwave.wasm` is larger and `tickwave-worker.js`
 smaller.
 
-Inkscape draws the SVG of `tickwave render` in its colours. It drew all of it black.
+Inkscape draws the SVG of `tickwave render` in its colours. It drew all of it black. An SVG of a persistence
+view has all its lines in every program. Some left out most of them where it wasn't enlarged.
 
 `tickwave render` draws figures for paper. `--width 85mm` gives the width in millimetres, and `--dpi`
 how finely it's drawn, 300 unless you give it. Names then print at 9.75 pt, axis labels at 8.25 pt,
@@ -1087,6 +1093,9 @@ event that both have, press Hold it here, and drag it at another event: it stret
 it, and says how far its clock is off. Save writes that into the recording, as `tickwave merge --stretch`
 does. On your own pages, a view's `clocks` and `hold(name)` do the same for a group of channels. For Rust
 hosts, `ShapeState::hold` and `Taking::hold` do.
+
+On the Open page, a press on a capture's line could move the capture onto an edge near it, though you
+hadn't dragged it. It stays where it is now.
 
 `tickwave merge` and both viewers say how many decoders, overlays and persistence views of each
 recording a merge leaves out.
@@ -1489,7 +1498,8 @@ Where a recording opens with channels hidden, + Row under the rows brings one ba
 
 A capture can take the setup of a recording you've saved: its channels' names, units and order, the
 ones it hides, and its decoders. In both viewers, choose Take names and decoders from a recording… under
-the capture's name. It goes by the instrument's own name for each channel.
+the capture's name. It goes by the instrument's own name for each channel, and leaves out channels that
+the recording doesn't have.
 
 A drag that starts at the very end of a row no longer trims the channel, and a click there places a
 cursor. The bars that trim lie just outside the data, and Escape takes back the trim you just

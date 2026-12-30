@@ -12,10 +12,11 @@ const VIEW = "/e2e/pages/view.html";
 const RECORD = "fixtures/decoding.record.tickwave";
 const NAKS = "fixtures/naks.tickwave";
 const OCTAL = "fixtures/octal.tickwave";
+const SESSIONS = "fixtures/sessions.record.tickwave";
 const CLI = "../target/release/tickwave";
 const IDENTIFY = "fixtures/identify-swd.tickwave";
 const NOTES = "annotations=fixtures/identify-swd.annotations.toml";
-test.skip(![RECORD, NAKS, OCTAL].every(existsSync), "scripts/generate.ts writes the recordings with a release build of the CLI");
+test.skip(![RECORD, NAKS, OCTAL, SESSIONS].every(existsSync), "scripts/generate.ts writes the recordings with a release build of the CLI");
 
 const TRANSFER = "wire/transfer/377095057";
 const READ = "window=377000000%20377150000";
@@ -289,6 +290,92 @@ test.describe("what a citation or an error brings up", () => {
         }
       });
     }
+  });
+
+  test.describe("what is pressed has its card in sight at once", () => {
+    /** Where the row named `row` ends, the card and the window's height, from the window's top. */
+    const at = async (view: Locator, row: string) => {
+      const middle = await rowMiddle(view, row);
+      return view.evaluate((v, middle) => {
+        const r = (s: string) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect();
+        const under = v.shadowRoot!.querySelector(".narrow") !== null ? 36 : 12;
+        return { row: r(".plot").top + middle + under, axis: r(".over").bottom, card: r(".shelf").top, foot: r(".shelf").bottom, end: r(".viewer").bottom, window: innerHeight };
+      }, middle);
+    };
+    const scrolled = (view: Locator) => view.page().evaluate(() => scrollY);
+    /** Presses the plot at `tick`, `y` px down the window. */
+    const press = async (view: Locator, tick: number, y: number) => {
+      const x = await view.evaluate((v, tick) => {
+        let [lo, hi] = [0, innerWidth];
+        for (let i = 0; i < 30; i++) (v as unknown as { tickAt(x: number): number }).tickAt((lo + hi) / 2) < tick ? (lo = (lo + hi) / 2) : (hi = (lo + hi) / 2);
+        return lo;
+      }, tick);
+      await view.page().mouse.click(x, y);
+      await expect(details(view)).toBeVisible();
+      await risen(view);
+      await rested(view);
+    };
+    const rested = (view: Locator) => expect(async () => {
+      const y = await scrolled(view);
+      await view.page().waitForTimeout(80);
+      expect(await scrolled(view)).toBe(y);
+    }).toPass({ timeout: 5000 });
+
+    for (const [width, height] of [[390, 844], [844, 390], [1280, 720]]) {
+      test(`at ${width} by ${height}, an item's lies over the rows under its own, and the page moves by what it would cover of that, no more`, async ({ page }) => {
+        await page.setViewportSize({ width, height });
+        const view = await open(page, `src=${SESSIONS}&${READ}&${FAR}`);
+        /** Has the row end at `foot` and presses it. */
+        const pressed = async (foot: number) => {
+          await page.evaluate((by) => scrollBy({ top: by, behavior: "instant" }), (await at(view, "SWD")).row - foot);
+          const was = await at(view, "SWD");
+          await press(view, 377_120_000, foot - 6);
+          expect(await picked(view)).toBe("swd/transfer/377095057");
+          const now = await at(view, "SWD");
+          return { was, now, by: was.row - now.row };
+        };
+        const { now: all } = await pressed(height / 2);
+        const card = all.foot - all.card;
+        for (const covered of [0, 40]) {
+          await details(view).getByRole("button", { name: "Shut" }).click();
+          await expect(shelf(view)).toBeHidden();
+          const { was, now, by } = await pressed(height - card + covered);
+          expect(now.end).toBeGreaterThan(height + 15);
+          expect(now.foot).toBeLessThanOrEqual(height + 11);
+          expect(now.row).toBeLessThanOrEqual(now.card + 1);
+          // Its lower edge is within 8 px of `row`.
+          expect(Math.abs(by - Math.max(0, was.row - now.card))).toBeLessThanOrEqual(8);
+          expect(by > 8).toBe(covered > 0);
+        }
+      });
+    }
+
+    test("a note's does, and the lane stays where it was pressed", async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 500 });
+      const view = await noted(page, FAR, 1);
+      await page.evaluate((by) => scrollBy({ top: by, behavior: "instant" }), (await view.locator(".over").boundingBox())!.y - 60);
+      const [plot, was] = [(await view.locator(".plot").boundingBox())!, await at(view, "SCK")];
+      await press(view, 11_000, plot.y + (await rowMiddle(view, null)) - 25);
+      const now = await at(view, "SCK");
+      expect(now.end).toBeGreaterThan(500 + 30);
+      expect(now.foot).toBeLessThanOrEqual(500 + 11);
+      // The page's scroll makes up for the line that Back comes in, over the axis.
+      expect(Math.abs(now.row - was.row)).toBeLessThanOrEqual(1);
+    });
+
+    test("a pressed note stays over its card as what comes later has that grow", async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 700 });
+      const view = await noted(page, FAR, 1);
+      const lane = async () => (await view.locator(".plot").boundingBox())!.y + (await rowMiddle(view, null)) - 25;
+      await page.evaluate((by) => scrollBy({ top: by, behavior: "instant" }), (await lane()) - 540);
+      await press(view, 11_000, await lane());
+      const { card } = await at(view, "SCK");
+      await view.locator(".card .heading").evaluate((e: HTMLElement) => void (e.style.paddingTop = "80px"));
+      await rested(view);
+      const now = await at(view, "SCK");
+      expect(now.card).toBeLessThan(card - 40);
+      expect(await lane()).toBeLessThan(now.card - 8);
+    });
   });
 
   test("in a view the page gives a height, a card taller than that leaves rows over it and scrolls, and nothing stands past the view's end", async ({ page }) => {

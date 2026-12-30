@@ -247,6 +247,11 @@ impl Lays {
         self.holds.every(at)
     }
 
+    /// What a picture of the view that shows says it is: "At every rise of SCL".
+    pub fn said(&self) -> Option<String> {
+        Some(self.holds.said(self.table()?))
+    }
+
     /// The id of the view that shows, None for the timeline.
     pub fn shown(&self) -> Option<&str> {
         self.views.shown().map(|v| v.table.id.as_str())

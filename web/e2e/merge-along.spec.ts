@@ -1,0 +1,203 @@
+// What is on the recording shown as another is added to it goes along into the merge, saved or not,
+// with nothing asked: its notes, decoders, overlays, persistence views and roles, each where its
+// recording lies by then. Taken out again, the other leaves it as it was.
+
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { addFrom, fromPageMenu, openTimes } from "./menus.ts";
+import { addNote, asks, channel, label, noteButton, put } from "./note.ts";
+import { details, noted } from "./shelf.ts";
+
+const FIXTURES = new URL("../fixtures/", import.meta.url).pathname;
+const OTHERS = "Of a recording you add, the notes a program wrote come along. Those written by hand don't, and nor do its decoders.";
+
+type View = HTMLElement & { settled(): Promise<void>; show(id: string): Promise<void>; selection: { start: number; end: number }; decoders: { id: string; hidden?: boolean }[]; hiddenDecoders?: readonly string[] };
+const viewOf = (page: Page) => page.locator("#stage tickwave-view");
+const settled = (view: Locator) => view.evaluate((v) => (v as View).settled());
+
+/** `files`, fixtures by name or files of a test's own, opened; and all that the page asks from then on, answered `yes`. */
+async function opened(page: Page, files: readonly (string | { name: string; text: string })[], yes = true): Promise<{ view: Locator; asked: string[] }> {
+  const asked: string[] = [];
+  page.on("dialog", (d) => {
+    asked.push(d.message());
+    void (yes ? d.accept() : d.dismiss());
+  });
+  await page.goto("/dist/site/open.html");
+  await page.locator("#files").setInputFiles(files.map((f) => (typeof f === "string" ? { name: f, mimeType: "", buffer: readFileSync(join(FIXTURES, f)) } : { name: f.name, mimeType: "", buffer: Buffer.from(f.text) })));
+  await settled(viewOf(page));
+  return { view: viewOf(page), asked };
+}
+
+/** Another added to what is shown, whose rows then stand under its own head. */
+async function add(page: Page, file: string): Promise<void> {
+  await page.locator("#add-files").setInputFiles(join(FIXTURES, file));
+  await expect(page.locator(".take-head")).toHaveCount(2, { timeout: 30_000 });
+}
+
+const align = async (page: Page, of: string, by: string) => {
+  const field = page.getByLabel(`Align ${of} by`);
+  await field.fill(by);
+  await field.press("Tab");
+};
+
+/** Save pressed, and the hand-written file and all the notes of what it writes. */
+async function save(page: Page): Promise<{ hand: string; notes: string[] }> {
+  const [d] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.locator("#save").click()]);
+  const path = (await d.path())!;
+  const read = (...what: string[]) => execFileSync(process.execPath, ["scripts/bundled.ts", path, ...what], { encoding: "utf8" });
+  const name = d.suggestedFilename().replace(/tickwave$/, "annotations.toml");
+  return { hand: read(name), notes: JSON.parse(read("--notes")) as string[] };
+}
+
+/** The table of `kind` in `hand` that has the line `has`, without its heading. */
+const table = (hand: string, kind: string, has: string) => hand.split(/\n(?=\[)/).find((t) => t.startsWith(`[[${kind}]]\n`) && t.includes(has))?.replace(/^.*\n/, "").trim();
+
+/** A note at 378.2 ms that isn't saved. */
+async function noteUnsaved(view: Locator): Promise<void> {
+  await view.evaluate((v) => void ((v as View).selection = { start: 378_200_000, end: 378_201_000 }));
+  await addNote(view, "Not saved yet");
+}
+
+const SWD = ["identify-swd.tickwave", "persistence.annotations.toml"];
+
+test("notes, decoders and persistence views go along, one not saved too, and lie where their recording is aligned", async ({ page }) => {
+  const { view, asked } = await opened(page, SWD);
+  await noteUnsaved(view);
+  await add(page, "energy.tickwave");
+  await expect(page.locator("#merge-note")).toHaveText(`The 3 notes, 1 decoder and 6 persistence views on identify-swd.tickwave come along, and show again once you've saved. ${OTHERS}`);
+  await align(page, "identify-swd.tickwave", "1 ms");
+  const { hand } = await save(page);
+  await expect(page.locator("#found")).toContainText("The recording holds 3 notes and 1 decoder from identify-swd.tickwave. It keeps your persistence views.");
+  expect(table(hand, "annotation", 'label = "Not saved yet"')).toMatch(/\nstart = "379\.20+ ms"\nend = "379\.2010+ ms"\n/);
+  expect(table(hand, "annotation", 'id = "span"')).toMatch(/\nstart = "378\.050+ ms"\nend = "378\.120+ ms"\n/);
+  // A name for a decoded item cites it by its wire's own clock, which the merge leaves as it is.
+  expect(table(hand, "annotation", 'id = "read"')).toContain('ref = "swd/transfer/377095057"');
+  expect(table(hand, "decode", 'id = "swd"')).toContain('inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }');
+  expect(hand.match(/^\[\[persistence\]\]$/gm)).toHaveLength(6);
+  expect(table(hand, "persistence", 'id = "times"')).toMatch(/\nspan = "378\.050+ms\.\.378\.120+ms"\n/);
+  // They show again, and nothing is left to save.
+  await expect(view).not.toHaveAttribute("shaping");
+  await expect(page.locator("#edit-state")).toHaveText("Saved");
+  await view.evaluate((v) => (v as View).show("read"));
+  await expect(details(view)).toContainText("Read DP 0x00: OK, 0x6BA02477");
+  expect(asked).toEqual([]);
+});
+
+test("a capture's go along as well, by its channels' new names, a note on a channel that's moved with it", async ({ page }) => {
+  await page.goto("/dist/site/open.html");
+  await page.locator("#files").setInputFiles(join(FIXTURES, "../../testdata/import/demo-logic.vcd"));
+  await expect(page.locator("#save")).toBeFocused({ timeout: 30_000 });
+  const view = viewOf(page);
+  const [clk] = await page.locator(".take-row[data-source]").evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.source!));
+  await view.evaluate((v) => void ((v as View).selection = { start: 100, end: 200 }));
+  await addNote(view, "On all");
+  await noteButton(view).click();
+  await label(view).fill("On one");
+  await channel(view, clk).check();
+  await put(view);
+  const clock = await addFrom(view, "clock", /^Clock$/);
+  await clock.locator("select").first().selectOption(clk);
+  await clock.getByRole("button", { name: "Put it on", exact: true }).click();
+  await expect.poll(() => view.evaluate((v) => (v as View).decoders.length)).toBe(1);
+  await add(page, "middle-gap.tickwave");
+  await page.getByLabel(`Name for ${clk}`).fill("CK");
+  await openTimes(page, clk);
+  const move = page.getByLabel(`Move ${clk} by`);
+  await move.fill("5 us");
+  await move.press("Tab");
+  const { hand } = await save(page);
+  expect(table(hand, "annotation", 'label = "On all"')).toMatch(/\nstart = "10\.0+ µs"\nend = "20\.0+ µs"\nlabel/);
+  expect(table(hand, "annotation", 'label = "On one"')).toMatch(/\nstart = "15\.0+ µs"\nend = "25\.0+ µs"\nchannels = \["CK"\]\n/);
+  expect(table(hand, "decode", 'decoder = "clock"')).toMatch(/\ninputs = { \w+ = "CK" }/);
+  await expect(page.locator("#found")).toContainText("The recording holds 2 notes and 1 decoder from demo-logic.vcd.");
+});
+
+test("what reads a channel left out of the merge stays behind, and Save says so", async ({ page }) => {
+  await opened(page, SWD);
+  await add(page, "energy.tickwave");
+  await page.getByLabel("Take SWCLK").uncheck();
+  const { hand } = await save(page);
+  await expect(page.locator("#found")).toContainText("The recording holds 1 note from identify-swd.tickwave. Left out: 1 note naming a decoded item, 1 decoder on channels not kept. Left out: 6 persistence views of what isn't kept.");
+  expect(hand).not.toMatch(/\[\[(decode|persistence)\]\]/);
+  expect(table(hand, "annotation", 'id = "span"')).toBeDefined();
+});
+
+test("overlays and roles go along, and a channel left out leaves its overlay", async ({ page }) => {
+  await opened(page, ["overlaid.bundle.tickwave"]);
+  await add(page, "middle-gap.tickwave");
+  await page.getByLabel("Take V3").uncheck();
+  await page.getByLabel("Take I", { exact: true }).uncheck();
+  const rails = (await save(page)).hand;
+  expect(rails.match(/^\[\[overlay\]\]$/gm)).toHaveLength(1);
+  expect(table(rails, "overlay", 'label = "Rails"')).toBe('label = "Rails"\nscale = "shared"\ntraces = [{ channel = "V5" }, { channel = "V1" }]');
+  await expect(page.locator("#found")).toContainText("Left out: 1 note on channels not kept.");
+
+  await opened(page, ["roles.bundle.tickwave"]);
+  await add(page, "energy.tickwave");
+  const { hand, notes } = await save(page);
+  expect(table(hand, "role", 'name = "neither"')).toBe('name = "neither"\nlabel = "neither drives"\ncolour = ["#8a8a8a", "#5c5c5c"]\ndash = [2, 1]');
+  expect(table(hand, "annotation", 'id = "read-request-turnaround"')).toContain('paint = "neither"');
+  // The decoder's notes are the merge's own to bring, once.
+  expect(new Set(notes).size).toBe(notes.length);
+  expect(notes.some((n) => n.startsWith("swd/reset/376719436:"))).toBe(true);
+});
+
+test("an agent's note taken out stays out of the merge", async ({ page }) => {
+  const id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
+  const line = (id: string, start: number) => JSON.stringify({ id, start, end: start + 200, label: `At ${start}` });
+  const { view, asked } = await opened(page, [
+    "identify-swd.tickwave",
+    { name: "identify-swd.annotations.toml", text: `format = "tickwave-annotations/1"\nrecording_id = "${id}"\ninclude = ["r.agent.jsonl"]\n` },
+    { name: "r.agent.jsonl", text: `{"format":"tickwave-annotations/1","source":"agent","recording_id":"${id}"}\n${line("odd", 376_800_000)}\n${line("late", 376_900_000)}\n` },
+  ]);
+  await view.evaluate((v) => (v as View).show("agent/odd"));
+  await details(view).getByRole("button", { name: "Remove the note" }).click();
+  await details(view).getByRole("button", { name: "Remove it" }).click();
+  await expect(noted(view)).toHaveText("1");
+  await add(page, "energy.tickwave");
+  const agents = (await save(page)).notes.filter((n) => n.startsWith("agent/"));
+  expect(agents).toEqual(["agent/late: At 376900000"]);
+  expect(asked).toEqual([]);
+});
+
+test("the recording added taken out again leaves what was on the other as it was, still to save, and Discard goes back to its file", async ({ page }) => {
+  const { view, asked } = await opened(page, SWD);
+  await noteUnsaved(view);
+  await add(page, "energy.tickwave");
+  await page.getByRole("button", { name: "Remove energy.tickwave" }).click();
+  await expect(view).not.toHaveAttribute("shaping");
+  await settled(view);
+  await expect(noted(view)).toHaveText("3");
+  expect(await view.evaluate((v) => (v as View).decoders.map((d) => d.id))).toEqual(["swd"]);
+  await expect(page.locator("#save")).toBeVisible();
+  expect(asked).toEqual([]);
+  await fromPageMenu(page, "stage", "Discard the changes");
+  await expect(noted(view)).toHaveText("2");
+  await expect(page.locator("#save")).toBeHidden();
+});
+
+test("a note being written can't come along: the page asks for that alone, and goes back to it", async ({ page }) => {
+  const { view, asked } = await opened(page, SWD, false);
+  await view.evaluate((v) => void ((v as View).selection = { start: 378_200_000, end: 378_201_000 }));
+  await noteButton(view).click();
+  await label(view).fill("Half a");
+  await page.locator("#add-files").setInputFiles(join(FIXTURES, "energy.tickwave"));
+  await expect.poll(() => asked).toEqual(["The note you're writing isn't finished, so it can't come along. Add another recording and lose it?"]);
+  await expect(label(view)).toHaveValue("Half a");
+  await expect(asks(view)).toHaveCount(0);
+  await expect(page.locator(".take-head")).toHaveCount(0);
+});
+
+test("what comes along and isn't saved is asked about before its recording is taken out, or another opened", async ({ page }) => {
+  const { view, asked } = await opened(page, SWD, false);
+  await noteUnsaved(view);
+  await add(page, "energy.tickwave");
+  await page.getByRole("button", { name: "Remove identify-swd.tickwave" }).click();
+  await expect.poll(() => asked).toEqual(["The annotations have changes that aren't saved. Take identify-swd.tickwave out and lose them?"]);
+  await expect(page.locator(".take-head")).toHaveCount(2);
+  await page.locator("#files").setInputFiles(join(FIXTURES, "energy.tickwave"));
+  await expect.poll(() => asked).toEqual([expect.any(String), "The annotations have changes that aren't saved. Open another recording and lose them?"]);
+  await expect(page.locator(".take-head")).toHaveCount(2);
+});

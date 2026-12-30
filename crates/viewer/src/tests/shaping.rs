@@ -19,10 +19,14 @@ const SCISSORS: &str = "Keep only A to B of every channel";
 
 /// swd50-cut dropped on the window and converted.
 fn shaped() -> (Context, App) {
+    shaped_from("swd50-cut")
+}
+
+fn shaped_from(name: &str) -> (Context, App) {
     let ctx = desktop_context();
     let mut app = app(None);
-    dropping(&mut app, &ctx, &[data().join("saleae/swd50-cut")]);
-    settled(&mut app, &ctx, "swd50-cut");
+    dropping(&mut app, &ctx, &[data().join("saleae").join(name)]);
+    settled(&mut app, &ctx, name);
     assert!(
         app.tab
             .capture
@@ -355,7 +359,7 @@ fn the_list_follows_the_view() {
     let said = capture.stage.shaping().unwrap().says();
     let said = said.iter().find(|s| s.channel == digital).unwrap();
     assert_eq!(
-        said.words,
+        said.words[0],
         escapement_tickwave_present::taking::moved_said(moved, tb)
     );
 
@@ -490,40 +494,53 @@ pub(super) fn svg(app: &mut App, ctx: &Context) -> String {
     taken.figure.unwrap().svg().unwrap()
 }
 
-/// The rows under a channel left out lie under each other in a picture, which hasn't it, and in the
-/// window they are where they were.
+/// The words that frame `out` wrote, and how far down each is.
+fn written(out: egui::FullOutput) -> Vec<(String, i32)> {
+    let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Text(t) => {
+            let y = t.visual_bounding_rect().center().y;
+            Some((t.galley.text().replace('\u{a0}', " "), y.round() as i32))
+        }
+        _ => None,
+    });
+    let texts = texts.collect();
+    out.drop_without_applying_deltas();
+    texts
+}
+
+/// The rows under a channel left out lie under each other in a picture, which hasn't it, as tall as
+/// the window has them, and in the window they are where they were. Nothing in the picture is there to
+/// set the capture up with.
 #[test]
 fn a_picture_slides_no_row() {
     let (ctx, mut app) = shaped();
     press(&mut app, &ctx, "Take analog_0");
-    let rows = |out: egui::FullOutput| -> Vec<(String, i32)> {
-        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
-            egui::Shape::Text(t) => {
-                let y = t.visual_bounding_rect().center().y;
-                Some((t.galley.text().to_owned(), y.round() as i32))
-            }
-            _ => None,
-        });
-        let row = |n: &str| ["analog_0", "analog_1", "digital_4_0"].contains(&n);
-        let rows = texts.filter(|(n, _)| row(n)).collect();
-        out.drop_without_applying_deltas();
-        rows
+    let rows = |mut texts: Vec<(String, i32)>| {
+        texts.retain(|(n, _)| ["analog_0", "analog_1", "digital_4_0"].contains(&&**n));
+        texts
     };
     for _ in 0..30 {
         quiet(&mut app, &ctx);
     }
-    let window = rows(frame(&mut app, &ctx, vec![], false, None));
+    let all = written(frame(&mut app, &ctx, vec![], false, None));
+    let edits = |(says, _): &(String, i32)| says.contains(" edges") || says.contains(" kept");
+    assert!(all.iter().any(edits), "{all:?}");
+    let window = rows(all);
     let [_, above, under] = &window[..] else {
         panic!("{window:?}");
     };
     let (out, _) = pictured(&mut app, &ctx);
-    let picture = rows(out);
+    let all = written(out);
+    assert!(!all.iter().any(edits), "{all:?}");
+    let picture = rows(all);
     let [of_above, of_under] = &picture[..] else {
         panic!("{picture:?}");
     };
     assert_eq!((&of_above.0, &of_under.0), (&above.0, &under.0));
     assert!(of_above.1 < above.1, "in the place of the one left out");
-    assert_eq!(rows(frame(&mut app, &ctx, vec![], false, None)), window);
+    assert_eq!(of_under.1 - of_above.1, under.1 - above.1, "as tall");
+    let out = frame(&mut app, &ctx, vec![], false, None);
+    assert_eq!(rows(written(out)), window);
 }
 
 /// A persistence view's rows are drawn a texel to a pixel, in a picture of a capture being set up as
@@ -551,6 +568,80 @@ fn a_picture_has_every_line_of_a_persistence_view() {
     assert!(!window.is_empty());
     let (out, _) = pictured(&mut app, &ctx);
     assert_eq!(drawn(out), window);
+}
+
+/// A picture of a persistence view says in words what the window has controls for, under the names
+/// typed, with the key to its shades, and an SVG the same.
+#[test]
+fn a_picture_says_what_a_persistence_view_is_of() {
+    let (ctx, mut app) = shaped_from("identify-swd");
+    type_into(&mut app, &ctx, "Name for digital_3_0", "CLK");
+    press(&mut app, &ctx, "persistence");
+    until(&mut app, &ctx, "the fold", |app| {
+        (app.tab.capture.as_ref().unwrap().folded()).is_some_and(|f| f.complete)
+    });
+    let is = "At every rise of CLK";
+    let window = written(frame(&mut app, &ctx, vec![], false, None));
+    let says = |all: &[(String, i32)], words: &str| all.iter().any(|(t, _)| t == words);
+    assert!(says(&window, "every rise") && says(&window, "+ Row") && !says(&window, is));
+    let (out, taken) = pictured(&mut app, &ctx);
+    let picture = written(out);
+    assert!(says(&picture, is) && says(&picture, "CLK"), "{picture:?}");
+    assert!(!says(&picture, "every rise") && !says(&picture, "+ Row"));
+    let count = |all: &[(String, i32)]| {
+        let one = all
+            .iter()
+            .position(|(t, _)| t == "1")
+            .unwrap_or_else(|| panic!("{all:?}"));
+        [one - 1, one].map(|k| all[k].clone())
+    };
+    assert_eq!(count(&picture), count(&window), "the key as it was");
+    let svg = taken.figure.unwrap().svg().unwrap();
+    assert!(svg.contains(&format!(">{is}<")) && svg.contains(">CLK<"));
+    assert!(svg.contains("share of ") && !svg.contains(">digital_3_0<"));
+}
+
+/// What a row says of its channel lies clear of its fields, set in under a decoder as at a row of its
+/// own: the count of its edges without the word, or how far it is moved without its sign.
+#[test]
+fn what_a_row_says_is_never_cut_by_its_fields() {
+    let (ctx, mut app) = shaped_from("identify-swd");
+    // What a row says as its rows have come to rest, some frames after a decoder is put on.
+    let comes = |app: &mut App, channel: &str, words: &str| {
+        let t = std::time::Instant::now();
+        loop {
+            let fields = node(&nodes(app, &ctx), &format!("Name for {channel}")).rect;
+            let out = frame(app, &ctx, vec![], false, None);
+            let said: Vec<_> = (out.shapes.iter())
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => {
+                        Some((t.galley.text().to_owned(), t.visual_bounding_rect()))
+                    }
+                    _ => None,
+                })
+                .filter(|(_, r)| fields.y_range().contains(r.center().y))
+                .filter(|(_, r)| (0.0..90.0).contains(&(r.right() - fields.right())))
+                .collect();
+            out.drop_without_applying_deltas();
+            if let [(is, at)] = &said[..]
+                && is == words
+            {
+                assert!(at.left() > fields.right(), "{words} is over its fields");
+                return;
+            }
+            assert!(t.elapsed() < crate::testing::HANGS, "{words}: {said:?}");
+        }
+    };
+    comes(&mut app, "digital_3_0", "15,286 edges");
+    let swd = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+               inputs = { SWCLK = \"digital_3_0\", SWDIO = \"digital_3_1\" }\n";
+    let recipe = escapement_tickwave_decode::recipe::Recipe::parse(swd).unwrap();
+    (app.tab.capture.as_mut().unwrap()).decode_with(&ctx, recipe);
+    comes(&mut app, "digital_3_0", "15,286");
+    let c = channel(&app, "digital_3_2");
+    let shaping = app.tab.capture.as_mut().unwrap().stage.shaping_mut();
+    shaping.unwrap().shape.set_offset(c, 2857);
+    comes(&mut app, "digital_3_2", "+2.857\u{a0}\u{b5}s");
 }
 
 /// An SVG of a capture not yet saved has the rows that Save writes: the names typed, and no row for a
@@ -941,7 +1032,7 @@ fn an_items_time_leaves_room_for_how_many_are_kept() {
             let at = s.visual_bounding_rect();
             if let egui::Shape::Text(t) = s
                 && at.y_range().contains(kept.center().y)
-                && at.right() < 300.0
+                && at.right() < 310.0
             {
                 line.push((t.galley.text().to_owned(), at));
             }

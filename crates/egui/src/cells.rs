@@ -132,7 +132,9 @@ pub(crate) fn reads_to(gutter: Rangef) -> f32 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowSays {
     pub channel: usize,
-    pub words: String,
+    /// What it says, then the same in ever less room: the first is drawn that has room beside the
+    /// fields (`Taking::fields`), and never a part of one.
+    pub words: Vec<String>,
     /// More of it, where the pointer rests on the words.
     pub more: String,
     /// In ink and in the figures' font: what the reader has made of the channel, not what it holds.
@@ -140,11 +142,12 @@ pub struct RowSays {
 }
 
 /// What a row whose fields are the host's says and reads: `reading` a line each, else `says`. `y`
-/// is the middle of its fields, `right` where its words end, and `analog` whether they lie over
-/// and under those.
+/// is the middle of its fields, `fields` where these end, `right` where its words do, and `analog`
+/// whether they lie over and under those.
 struct Given<'g> {
     rect: Rect,
     y: f32,
+    fields: f32,
     right: f32,
     analog: bool,
     reading: &'g [String],
@@ -157,6 +160,14 @@ impl Given<'_> {
         (FIELD + line) / 2.0
     }
 
+    /// Where what it reads can start: right of the fields, but that an analog row's lies under them.
+    fn left(&self) -> f32 {
+        match self.analog {
+            true => self.rect.left() + ROOM_AT,
+            false => self.fields + BETWEEN,
+        }
+    }
+
     fn paint(&self, ui: &Ui, p: &Palette, line: f32) {
         let painter = ui.painter();
         let past = if self.analog { self.under(line) } else { 0.0 };
@@ -165,7 +176,7 @@ impl Given<'_> {
                 true => on_a_line(self.reading),
                 false => self.reading.concat(),
             };
-            let room = self.right - self.rect.left() - ROOM_AT;
+            let room = self.right - self.left();
             let (words, _) = cut(painter, &words, &p.figures, p.ink, room);
             let at = pos2(
                 self.right - words.size().x,
@@ -174,34 +185,50 @@ impl Given<'_> {
             painter.galley(at, words, p.ink);
             return;
         }
-        let Some(says) = self.says.filter(|s| !s.words.is_empty()) else {
-            return;
-        };
+        let Some(says) = self.says else { return };
         let (family, ink) = match says.made {
             true => (p.figures.family.clone(), p.ink),
             false => (TextStyle::Body.resolve(ui.style()).family, p.ink_2),
         };
         let font = FontId::new(SAID, family);
-        let words = painter.layout_no_wrap(says.words.clone(), font, ink);
-        let left = match self.analog {
+        let from = match self.analog {
             true => self.rect.left() + ROOM_AT + 24.0,
+            false => self.left(),
+        };
+        let fits = |words: &String| {
+            let words = painter.layout_no_wrap(words.clone(), font.clone(), ink);
+            (words.size().x <= self.right - from).then_some(words)
+        };
+        let Some(words) = says.words.iter().find_map(fits) else {
+            return;
+        };
+        let left = match self.analog {
+            true => from,
             false => self.right - words.size().x,
         };
         let at = pos2(left, self.y - past - words.size().y / 2.0);
         let over = Rect::from_min_size(at, words.size());
+        let whole = says.words.first().filter(|w| ***w != *words.text());
         painter.galley(at, words, ink);
-        if !says.more.is_empty() {
-            whole_name(ui, over, ("tickwave row says", says.channel), &says.more);
+        let more = Some(&says.more).filter(|m| !m.is_empty());
+        let more: Vec<&str> = (whole.filter(|w| Some(*w) != more).into_iter())
+            .chain(more)
+            .map(String::as_str)
+            .collect();
+        if !more.is_empty() {
+            let id = ("tickwave row says", says.channel);
+            whole_name(ui, over, id, &more.join(", "));
         }
     }
 }
 
-/// What the names of a graph's own rows are drawn by: what a host with names of its own
-/// there says of the channels; where the names are buttons, the channel whose sheet is open; whether
-/// what is there for the pointer is drawn (`Graph::grips`); and whether a channel can be taken out of
-/// the row it shares (`Graph::shares`).
+/// What the names of a graph's own rows are drawn by: what a host with names of its own there says of
+/// the channels, and how wide its fields are; where the names are buttons, the channel whose sheet
+/// is open; whether what is there for the pointer is drawn (`Graph::grips`); and whether a channel
+/// can be taken out of the row it shares (`Graph::shares`).
 pub(crate) struct Names<'n> {
     pub says: Option<&'n [RowSays]>,
+    pub fields: f32,
     pub buttons: Option<Option<usize>>,
     pub grips: bool,
     pub shares: bool,
@@ -340,6 +367,7 @@ pub(crate) fn rows(
             let given = Given {
                 rect,
                 y,
+                fields: rect.left() + ROOM_AT + inset + names.fields,
                 right,
                 analog: matches!(r, Row::Trace(_)),
                 reading: reading.as_deref().unwrap_or_default(),

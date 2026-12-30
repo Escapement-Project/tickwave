@@ -25,9 +25,6 @@ import type { Shelf } from "./shelf.ts";
 import type { DecoderState, SelectedItem } from "./view.ts";
 import type { Writer } from "./writer.ts";
 
-/** What the plot says when a tap opens the details under the screen's foot. */
-const DETAILS_BELOW = "The item's details are below";
-
 /** Why nothing is selected where a decoder change, or a change of the moves the recording is read
  * with, left the selected item undecoded. */
 const GONE = "The change leaves no such item here.";
@@ -85,6 +82,8 @@ export interface DecodingHost {
   progressed(): void;
   /** The pair of edges selected. */
   pair(): { readonly start: number; readonly end: number } | null;
+  /** The reader pressed the item selected. */
+  pressed(): void;
   say(text: string): void;
   emit(name: string, detail: unknown): void;
   fail(e: unknown): void;
@@ -849,14 +848,13 @@ export class Decoding {
     if (l && this.cannot === null && this.#sheet?.open) this.#bareDecode(l);
   }
 
-  /** Clears the selection, or selects the item in `box`, which stays where it is drawn: where the
-   * details it opens lie under the screen's foot, the plot says they are below, and the page stays
+  /** Clears the selection, or selects the item in `box`, which the reader pressed: the window stays
    * where it is. */
   selectItem(box: Box | null): void {
     if (box) {
       const at = { analysis: box.analysis, key: box.key, start: box.start, end: null, frameEnd: box.end };
       void this.select(at, false).then(() => {
-        if (this.#selectedFull && this.#under.below) this.#host.say(DETAILS_BELOW);
+        if (this.#selectedFull) this.#host.pressed();
       });
       return;
     }

@@ -37,17 +37,18 @@ pub struct Setup {
     pub hidden: Vec<String>,
 }
 
-/// A channel of the capture that takes one: its own name, the one its list gives it now, and whether
-/// it's analog.
+/// A channel of the capture that takes one: its own name, the one its list gives it now, whether it's
+/// analog, and whether it was worked out from others here, which no setup changes.
 #[derive(Clone, Debug)]
 pub struct Channel {
     pub source: String,
     pub name: String,
     pub analog: bool,
+    pub worked_out: bool,
 }
 
-/// A channel of the capture as a setup leaves it, by its own name. One the setup doesn't know keeps
-/// what it has.
+/// A channel of the capture as a setup leaves it, by its own name. One the setup doesn't know is left
+/// out, under the name it has.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub source: String,
@@ -61,8 +62,8 @@ pub struct Given {
     pub hidden: bool,
 }
 
-/// What a capture takes of a setup: every channel of it, in order, the decoders reading them by the
-/// capture's names, the ids of those hidden, and what that comes to in words.
+/// What a capture takes of a setup: every channel it was captured with, in order, the decoders reading
+/// them by the capture's names, the ids of those hidden, and what that comes to in words.
 #[derive(Clone, Debug)]
 pub struct Taken {
     pub rows: Vec<Row>,
@@ -125,13 +126,14 @@ impl Setup {
             let shown = self.shown.iter().flatten().position(|s| *s == c.name);
             shown.unwrap_or(usize::MAX)
         };
+        let own = || capture.iter().filter(|c| !c.worked_out);
         let mut named: Vec<&Named> = self.channels.iter().collect();
         named.sort_by_key(|c| place(c));
         let mut matched: Vec<(&Channel, &Named)> = Vec::new();
         for n in named {
             let is = |c: &&Channel| c.source == n.source_name && c.analog == n.unit.is_some();
             let taken = |c: &Channel| matched.iter().any(|(m, _)| m.source == c.source);
-            if let Some(c) = capture.iter().find(is).filter(|c| !taken(c)) {
+            if let Some(c) = own().find(is).filter(|c| !taken(c)) {
                 matched.push((c, n));
             }
         }
@@ -141,11 +143,10 @@ impl Setup {
                 self.file
             ));
         }
-        let rest: Vec<&Channel> = (capture.iter())
-            .filter(|c| !matched.iter().any(|(m, _)| m.source == c.source))
-            .collect();
-        // A name one of the rest has already stays with it.
-        let free = |n: &Named| rest.iter().all(|r| r.name != n.name);
+        let known = |c: &Channel| matched.iter().any(|(m, _)| m.source == c.source);
+        let rest: Vec<&Channel> = own().filter(|c| !known(c)).collect();
+        // A name one of the others has already stays with it.
+        let free = |n: &Named| capture.iter().all(|c| known(c) || c.name != n.name);
         let given = matched.iter().map(|(c, n)| Row {
             source: c.source.clone(),
             given: Some(Given {
@@ -154,7 +155,7 @@ impl Setup {
                 hidden: !shown(n),
             }),
         });
-        let kept = rest.iter().map(|c| Row {
+        let left_out = rest.iter().map(|c| Row {
             source: c.source.clone(),
             given: None,
         });
@@ -168,16 +169,17 @@ impl Setup {
         let hidden = matched.iter().filter(|(_, n)| !shown(n)).count();
         let on = (decoders.len(), away.len());
         Ok(Taken {
-            rows: given.chain(kept).collect(),
-            said: self.said(matched.len(), capture.len(), hidden, on),
+            rows: given.chain(left_out).collect(),
+            said: self.said((matched.len(), rest.len()), hidden, on),
             decoders,
             hidden: away,
         })
     }
 
-    fn said(&self, matched: usize, of: usize, hidden: usize, on: (usize, usize)) -> String {
+    /// Of the capture's channels `matched` are in the setup and `out` aren't.
+    fn said(&self, (matched, out): (usize, usize), hidden: usize, on: (usize, usize)) -> String {
         let s = |n: usize| if n == 1 { "" } else { "s" };
-        let all = self.decoders.len();
+        let (of, all) = (matched + out, self.decoders.len());
         let (decoders, away) = on;
         let with = match decoders {
             _ if all == 0 => String::new(),
@@ -192,10 +194,18 @@ impl Setup {
         let hides = match hidden {
             0 => String::new(),
             n if n == matched => String::new(),
-            n => format!(" The file Save writes hides {n} of them."),
+            n if out == 0 => format!(" The file Save writes hides {n} of them."),
+            n => format!(" The file Save writes hides {n} of the {matched}."),
+        };
+        let out = match (out, all) {
+            (0, _) => String::new(),
+            (1, 0) => ", the other one left out".into(),
+            (n, 0) => format!(", the other {n} left out"),
+            (1, _) => ", and the other channel left out".into(),
+            (n, _) => format!(", and the other {n} channels left out"),
         };
         format!(
-            "{matched} of {of} channel{} set up as in {}{with}{away}.{hides}",
+            "{matched} of {of} channel{} set up as in {}{with}{away}{out}.{hides}",
             s(of),
             self.file
         )
@@ -240,6 +250,7 @@ mod tests {
                     source: text(&c["source"]),
                     name: text(&c["name"]),
                     analog: c["analog"].as_bool().unwrap(),
+                    worked_out: false,
                 })
                 .collect();
             let got = match setup.on(&capture) {

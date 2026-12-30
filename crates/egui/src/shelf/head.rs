@@ -235,7 +235,7 @@ fn marks(
     let of = MarksOf {
         list: open.clone(),
         narrow: narrow.map(|n| (n.lines, n.hidden.clone(), n.marked)),
-        group: state.group.clone(),
+        group: source::group(state, scene).cloned(),
         expected: scene.r.map_or_else(Vec::new, |r| r.expected().to_vec()),
         sought: find.sought.clone().filter(|_| *open == List::Find),
         notes: scene.notes.generation,
@@ -622,6 +622,11 @@ impl Head<'_> {
             left.max.x = ui.min_rect().left().min(left.right()) - PAD;
         }
         let ui = &mut row_in(ui, left, "groups");
+        if groups {
+            // The way back is there however many groups come and however far they scroll.
+            let all = ("all", self.body.of);
+            self.chip(ui, all, (None, 12.0.into()), did);
+        }
         ScrollArea::horizontal()
             .auto_shrink(false)
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -635,64 +640,63 @@ impl Head<'_> {
             });
     }
 
-    fn groups(&self, ui: &mut Ui, did: &mut Did) {
+    /// The button that narrows the list to the group `to`, or with None to none, with how many are of
+    /// it.
+    fn chip(
+        &self,
+        ui: &mut Ui,
+        (words, count): (&str, usize),
+        (to, corners): (Option<&Common>, CornerRadius),
+        did: &mut Did,
+    ) -> Response {
         let p = self.scene.p;
-        if self.body.groups.is_empty() {
-            return;
+        let on = source::group(self.state, self.scene) == to;
+        let mut job = egui::text::LayoutJob::default();
+        let ink = if on { ui.visuals().panel_fill } else { p.ink };
+        let quiet = if on { ink } else { p.ink_2 };
+        let format = |font: &egui::FontId, ink| egui::TextFormat::simple(font.clone(), ink);
+        let named = if to.is_some() { ink } else { quiet };
+        job.append(words, 0.0, format(&p.labels, named));
+        job.append(&grouped(count as u64), 6.0, format(&p.figures, quiet));
+        let mut button = Button::selectable(on, job)
+            .corner_radius(corners)
+            .min_size(vec2(0.0, CHIP));
+        if on {
+            button = button.fill(p.ink);
+        } else if to.is_some() {
+            button = button.frame_when_inactive(true);
         }
-        type Chip<'c> = (&'c str, usize);
-        let (chosen, from) = (ui.scope_id().with("chosen"), ui.min_rect().left());
-        if self.state.group.is_none() {
-            ui.data_mut(|d| d.remove_temp::<Option<(Common, f32)>>(chosen));
+        let response = ui.add(button);
+        in_sight(ui, &response);
+        if response.clicked() {
+            // The one chosen pressed again goes back to all.
+            let to = if on { None } else { to.cloned() };
+            did.acts.push(Act::Group(to));
         }
-        let chip = |ui: &mut Ui,
-                    (words, count): Chip<'_>,
-                    to: Option<&Common>,
-                    corners: CornerRadius,
-                    did: &mut Did|
-         -> f32 {
-            let on = self.state.group.as_ref() == to;
-            let mut job = egui::text::LayoutJob::default();
-            let ink = if on { ui.visuals().panel_fill } else { p.ink };
-            let quiet = if on { ink } else { p.ink_2 };
-            let format = |font: &egui::FontId, ink| egui::TextFormat::simple(font.clone(), ink);
-            job.append(
-                words,
-                0.0,
-                format(&p.labels, if to.is_some() { ink } else { quiet }),
-            );
-            job.append(&grouped(count as u64), 6.0, format(&p.figures, quiet));
-            let mut button = Button::selectable(on, job)
-                .corner_radius(corners)
-                .min_size(vec2(0.0, CHIP));
-            if on {
-                button = button.fill(p.ink);
-            } else if to.is_some() {
-                button = button.frame_when_inactive(true);
-            }
-            let response = ui.add(button);
-            in_sight(ui, &response);
-            if let Some(of) = to.filter(|_| on) {
-                // Brought in as it's chosen elsewhere than here, and as others put it somewhere else.
-                let is = Some((of.clone(), response.rect.left() - from));
-                if ui.data(|d| d.get_temp(chosen)) != Some(is.clone()) {
-                    response.scroll_to_me(None);
-                    ui.data_mut(|d| d.insert_temp(chosen, is));
-                }
-            }
-            if response.clicked() {
-                // The one chosen pressed again goes back to all.
-                let to = if on { None } else { to.cloned() };
-                did.acts.push(Act::Group(to));
+        response
+    }
+
+    fn groups(&self, ui: &mut Ui, did: &mut Did) {
+        let (last, from) = (ui.scope_id().with("chosen"), ui.min_rect().left());
+        let chosen = source::group(self.state, self.scene);
+        if chosen.is_none() {
+            ui.data_mut(|d| d.remove_temp::<Option<(Common, f32)>>(last));
+        }
+        let chip = |ui: &mut Ui, says: &str, group: &Group, corners, did: &mut Did| -> f32 {
+            let to = (Some(&group.of), corners);
+            let response = self.chip(ui, (says, group.count), to, did);
+            // Brought in as it's chosen elsewhere than here, and as others put it somewhere else.
+            let is = Some((group.of.clone(), response.rect.left() - from));
+            if chosen == Some(&group.of) && ui.data(|d| d.get_temp(last)) != Some(is.clone()) {
+                response.scroll_to_me(None);
+                ui.data_mut(|d| d.insert_temp(last, is));
             }
             response.rect.height()
         };
-        // The way back stays where it is however many groups come.
-        chip(ui, ("all", self.body.of), None, 12.0.into(), did);
         for group in self.body.groups {
             let says = self.scene.common(&group.of);
             if *self.open != List::Errors {
-                chip(ui, (&says, group.count), Some(&group.of), 12.0.into(), did);
+                chip(ui, &says, group, 12.0.into(), did);
                 continue;
             }
             // Its place among the others changes as it is pressed, and the focus goes with it.
@@ -701,10 +705,7 @@ impl Head<'_> {
                 joined(ui, |ui| {
                     let tall = match group.expected {
                         true => self.quiet(ui, &says, group.count),
-                        false => {
-                            let to = Some(&group.of);
-                            chip(ui, (&says, group.count), to, LEFT, did)
-                        }
+                        false => chip(ui, &says, group, LEFT, did),
                     };
                     self.expects(ui, (&says, tall), group, did);
                 });
@@ -784,7 +785,11 @@ impl Head<'_> {
             false => grouped(n as u64),
         };
         let known = long.is_none_or(|long| long.text || long.apart);
-        let says = match self.body.rows.is_some() && known {
+        let chosen = source::group(self.state, self.scene);
+        let chosen = (self.body.groups.iter()).find(|g| Some(&g.of) == chosen);
+        // A group that shows whole says how many are of it, and what's there for all, of how many.
+        let said = chosen.is_some_and(|g| g.count == n);
+        let says = match self.body.rows.is_some() && known && !said {
             false => String::new(),
             true if n < of => format!("{} of {}", figure(n), figure(of)),
             true if self.body.groups.is_empty() && of > 0 => figure(of),

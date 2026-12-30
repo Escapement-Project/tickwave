@@ -12,7 +12,7 @@ runTable("capture-rows", {
   edges_said: (a) => edgesSaid(a.count),
   kept_said: (a) => keptSaid(a.taken, a.of),
   moved_said: (a) => movedSaid(a.ticks, a.timebase),
-  moved_by: (a) => movedBy(a.moved, ratio(a.timebase), ratio(a.step), a.snapped),
+  moved_by: (a) => movedBy(a.moved, ratio(a.timebase), ratio(a.step), a.snapped ? "on an edge" : null),
   end_moved: (a) => {
     const { from, to } = endMoved(a.side, span(a.keep), a.edge, a.to);
     return [from, to];

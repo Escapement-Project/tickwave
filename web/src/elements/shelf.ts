@@ -8,7 +8,7 @@ import { sameKey } from "../render/decoded.ts";
 import { DRAG_PX } from "./base.ts";
 import type { Beside } from "./beside.ts";
 import type { ActsHost } from "./card-acts.ts";
-import { analysisOf, isBelow, type Under } from "./card-shelf.ts";
+import { analysisOf, type Under } from "./card-shelf.ts";
 import { Card, CARD_TOOLS_CSS, type CardHost, type NoteShown } from "./card.ts";
 import { el } from "./dom.ts";
 import { FINGER_PX } from "./finger.ts";
@@ -297,10 +297,6 @@ export class Shelf implements Under {
 
   get top(): number {
     return this.foot.el.getBoundingClientRect().top - (this.#stands === "sheet" ? this.#high : this.el.offsetHeight);
-  }
-
-  get below(): boolean {
-    return isBelow(this);
   }
 
   showsNote(id: string): boolean {

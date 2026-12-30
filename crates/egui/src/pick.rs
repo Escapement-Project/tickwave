@@ -1,9 +1,9 @@
 //! A list of choices filtered as the reader types, ranked as the browser's lists rank theirs
 //! (`present::rank`): the kinds a list shows, behind a button that opens it, and what can have a row
 //! in the decoders' sheet, in place. A host shows one behind a button of its own with `pick`, which has
-//! no field where the choices are few. The field, or that list, takes the focus as it opens, the current choice lit and in sight; the arrows light another
-//! and Enter takes it. A button's list closes on Escape or a press off it, and one of several
-//! choices at once stays open as each is taken.
+//! no field where the choices are few. The field, or that list, takes the focus as it opens, the
+//! current choice lit and in sight; the arrows light another and Enter takes it. A button's list closes
+//! on Escape or a press off it, and one of several choices at once stays open as each is taken.
 
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
@@ -14,6 +14,7 @@ use egui::{
 use escapement_tickwave_present::rank;
 
 use crate::icons::{self, Mark};
+use crate::keyboard::keyboard_last;
 use crate::keys::{self, KEYS};
 use crate::modal::{button_width, words_font};
 use crate::palette::Palette;
@@ -213,17 +214,20 @@ pub fn width(ui: &Ui, words: &[String]) -> f32 {
 }
 
 /// The button `p.text` names, a dropdown's, and under it while it is open, the field and the
-/// choices that match what is typed there, best first; five choices or fewer have no field. The place among the choices of the one taken
-/// this frame.
+/// choices that match what is typed there, best first; five choices or fewer have no field. A key that
+/// shuts the list gives the button the focus back. The place among the choices of the one taken this
+/// frame.
 pub fn pick(ui: &mut Ui, palette: &Palette, p: &Pick<'_>) -> (Response, Option<usize>) {
     let (id, width, multi) = (p.id, p.width, p.multi);
     let words = (p.text.clone(), arrow(ui));
     let button = ui.add(Button::new(words).min_size(egui::vec2(width, 0.0)));
     button.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), p.text.text()));
-    let opening = button.clicked() && !Popup::is_id_open(ui.ctx(), id.with("popup"));
+    let popup = id.with("popup");
+    let was = Popup::is_id_open(ui.ctx(), popup);
+    let opening = button.clicked() && !was;
     let mut taken = None;
     Popup::from_toggle_button_response(&button)
-        .id(id.with("popup"))
+        .id(popup)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .width(WIDTH)
         .show(|ui| {
@@ -231,7 +235,10 @@ pub fn pick(ui: &mut Ui, palette: &Palette, p: &Pick<'_>) -> (Response, Option<u
             taken = filtered(ui, palette, p, opening, Some(button.id)).taken;
         });
     if taken.is_some() && !multi {
-        Popup::close_id(ui.ctx(), id.with("popup"));
+        Popup::close_id(ui.ctx(), popup);
+    }
+    if was && !Popup::is_id_open(ui.ctx(), popup) && keyboard_last(ui.ctx()) {
+        button.request_focus();
     }
     (button, taken)
 }
@@ -282,11 +289,12 @@ pub(crate) fn filtered(
             t.lit = (t.lit + shown.len() - 1) % shown.len();
         }
     }
-    let entered = enter
-        && match searched {
-            true => field.lost_focus(),
-            false => field.has_focus(),
-        };
+    let here = match searched {
+        true => field.lost_focus(),
+        false => field.has_focus(),
+    };
+    // The Enter that opened it takes none.
+    let entered = enter && here && !opening;
     if entered {
         took.taken = shown.get(t.lit).map(|(c, _)| *c);
         field.request_focus();

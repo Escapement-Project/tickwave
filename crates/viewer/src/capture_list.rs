@@ -12,6 +12,7 @@ mod sheet;
 mod storing;
 mod worked_out;
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -42,7 +43,7 @@ use crate::folders::filename;
 use crate::merge::{Merging, stem_of};
 use crate::merge_settings::{Landing, MergingInput, MergingRow, merge_settings};
 use crate::save::{CapturePlan, Carry, Chosen};
-use crate::setup::{self, Setup};
+use crate::setup::{self, Given, Setup};
 
 /// The most a block aims for, in KiB, as the command line's `--block-kib` takes, and the zstd
 /// levels it takes.
@@ -109,6 +110,20 @@ impl Row {
         }
     }
 
+    /// Takes what a setup has `given` it, or is left out where that doesn't know it. Whether it shows.
+    fn set_up(&mut self, given: Option<Given>) -> bool {
+        self.take = given.is_some();
+        let Some(given) = given else {
+            return true;
+        };
+        let other = given.name != self.source;
+        self.name = if other { given.name } else { String::new() };
+        if let Some(unit) = given.unit.filter(|u| !u.is_empty()) {
+            self.unit = unit;
+        }
+        !given.hidden
+    }
+
     /// The unit typed for it, where that isn't the one the capture gives it.
     fn typed_unit(&self) -> Option<&str> {
         let typed = self.unit.trim();
@@ -118,8 +133,9 @@ impl Row {
 
 /// What the view takes of a recording's setup the list took.
 pub struct TakenSetup {
-    /// The list's channels, in their new order, and whether each shows.
-    pub rows: Vec<(usize, bool)>,
+    /// The list's channels, in their new order, and whether each shows; None for one worked out here,
+    /// which stays as it is.
+    pub rows: Vec<(usize, Option<bool>)>,
     pub decoders: Vec<Analysis>,
     /// The ids of those that have no rows.
     pub hidden: Vec<String>,
@@ -907,20 +923,26 @@ impl Shaping {
             })
             .collect();
         for row in self.rows.iter().filter(|r| r.take && r.derived.is_some()) {
-            let mut on = row;
-            while let Some(d) = &on.derived {
-                let from = d.operands().first();
-                let Some(next) = self.rows.iter().find(|r| Some(&r.source) == from) else {
-                    break;
-                };
-                on = next;
-            }
+            let on = self.first_from(row);
             if let Some((_, k)) = kept.iter().find(|(source, _)| *source == on.source) {
                 let name = row.called().to_owned();
                 kept.push((row.source.clone(), Kept { name, ..k.clone() }));
             }
         }
         kept
+    }
+
+    /// The row of the capture's own channel that `row` is worked out from first; `row`, where it's one.
+    fn first_from<'a>(&'a self, row: &'a Row) -> &'a Row {
+        let mut on = row;
+        while let Some(d) = &on.derived {
+            let from = d.operands().first();
+            let Some(next) = self.rows.iter().find(|r| Some(&r.source) == from) else {
+                break;
+            };
+            on = next;
+        }
+        on
     }
 
     /// The Save of `chosen` to `destination` with what `carry` carries: a copy of the first
@@ -936,8 +958,8 @@ impl Shaping {
         let Of::Capture { from, first: took } = &self.of else {
             return None;
         };
-        let first = (first.filter(|_| chosen == *took))
-            .map(|f| (f, self.took.clone(), self.stored.clone()));
+        let first =
+            (first.filter(|_| chosen == *took)).map(|f| (f, from.found.2, self.stored.clone()));
         Some(CapturePlan {
             origin: Arc::clone(&from.origin),
             chosen,
@@ -1000,6 +1022,7 @@ impl Shaping {
                 source: r.source.clone(),
                 name: r.called().to_owned(),
                 analog: r.analog,
+                worked_out: r.derived.is_some(),
             })
             .collect();
         let read = read.unwrap_or_else(|stopped| Err(stopped.to_string()));
@@ -1011,19 +1034,22 @@ impl Shaping {
             }
         };
         (self.taken, self.problem) = (taken.said, None);
-        let place = |r: &Row| taken.rows.iter().position(|t| t.source == r.source);
-        self.rows.sort_by_key(place);
-        let rows = (self.rows.iter_mut().zip(taken.rows))
-            .map(|(row, new)| {
-                let hidden = new.given.as_ref().is_some_and(|g| g.hidden);
-                if let Some(given) = new.given {
-                    let other = given.name != row.source;
-                    row.name = if other { given.name } else { String::new() };
-                    if let Some(unit) = given.unit.filter(|u| !u.is_empty()) {
-                        row.unit = unit;
-                    }
-                }
-                (row.channel, !hidden)
+        // One worked out here goes with the channel it's from.
+        let place = |r: &Row| {
+            let on = &self.first_from(r).source;
+            (r.channel, taken.rows.iter().position(|t| t.source == *on))
+        };
+        let places: HashMap<usize, _> = self.rows.iter().map(place).collect();
+        self.rows.sort_by_key(|r| places[&r.channel]);
+        let mut own = taken.rows.into_iter();
+        let rows = (self.rows.iter_mut())
+            .map(|row| {
+                let new = if row.derived.is_some() {
+                    None
+                } else {
+                    own.next()
+                };
+                (row.channel, new.map(|new| row.set_up(new.given)))
             })
             .collect();
         Some(TakenSetup {

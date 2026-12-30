@@ -21,9 +21,8 @@ import {
   traceDash,
   wholes,
 } from "../render/overlay.ts";
-import { onColours } from "../render/canvas.ts";
 import { AXIS_HEIGHT, flagsOf, heldAt } from "../render/marks.ts";
-import { INSET, PersistencePlot, type PersistPlace, type PersistTrace } from "../render/persistence.ts";
+import { INSET, PersistencePlot, type PersistPlace, type PersistSaid, type PersistTrace } from "../render/persistence.ts";
 import { KEY_SWATCH, leastSpan } from "../render/plot.ts";
 import { clampRange, edgePlace, fitRange, type Rounded, type ScaleLimits, type ValueRange } from "../render/scale.ts";
 import { named, readingStep } from "../source.ts";
@@ -380,18 +379,38 @@ export class PersistenceView {
     if (!this.#due) void this.#start(true);
   }
 
-  /** The plot as it stands over `colours` (`onColours`): the pointer adds nothing to its canvas. */
-  picture(colours: readonly string[]): HTMLCanvasElement {
-    return onColours(this.#plot.canvas, colours);
+  /** The plot as it stands over `colours` (`onColours`), what it is `of` over it and its key in words:
+   * the pointer adds nothing to its canvas. */
+  picture(colours: readonly string[], of: string): HTMLCanvasElement {
+    const palette = this.#host.palette()!;
+    return this.#plot.picture(colours, this.#saying(of, palette, this.#plot.traces, this.#host.shades() ?? SHEET_SHADES));
   }
 
-  /** What a print has in place of the view: what it is of and its key in words, over its plot laid out
+  /** What a print has in place of the view: what it is `of` and its key in words, over its plot laid out
    * `width` CSS pixels wide, its names as `on` has them, in the colours of `palette`; null before there
    * is a plot. */
-  sheet(width: number, on: { readonly column: number; readonly over: boolean }, palette: Palette): HTMLElement | null {
-    const [l, table] = [this.#host.loaded(), this.#table];
-    if (!l || !table) return null;
+  sheet(width: number, on: { readonly column: number; readonly over: boolean }, palette: Palette, of: string): HTMLElement | null {
+    const l = this.#host.loaded();
+    if (!l || !this.#table) return null;
     const traces = this.#traces(l, this.#plot.traces.map((t) => t.range), palette);
+    const said = this.#saying(of, palette, traces, SHEET_SHADES);
+    const plot = this.#plot.sheet(width, { ...on, palette, traces, none: said.none });
+    if (!plot) return null;
+    const over = el("div", "of");
+    over.append(el("b", null, said.of));
+    for (const [words, ...shades] of said.key) {
+      const item = el("span", null);
+      item.append(words, ...shades.map((part, i) => (i === 0 ? el("span", "one", String(part)) : part)));
+      over.append(item);
+    }
+    const sheet = el("div", null);
+    Object.assign(sheet.style, { color: palette.ink, background: palette.page });
+    sheet.append(over, plot);
+    return sheet;
+  }
+
+  /** What paper and a picture say of the plot, `of` first, its shades `wide` CSS pixels. */
+  #saying(of: string, palette: Palette, traces: readonly PersistTrace[], wide: number): PersistSaid {
     const state = this.#shown?.state ?? null;
     const folded = state?.folded.map((n) => (this.#plot.image ? n : 0)) ?? [];
     const why = this.#anchors.anchors.map((anchor, a) => {
@@ -399,22 +418,12 @@ export class PersistenceView {
       return this.#instead(anchor, state) ?? (none ? this.#counted(state, a) : READING);
     });
     const none = folded.some((n) => n > 0) ? "" : why[0];
-    const plot = this.#plot.sheet(width, { ...on, palette, traces, none });
-    if (!plot) return null;
     const key = why.flatMap((said, a) => {
-      if (!folded[a]) return none ? [] : [el("span", null, said)];
-      const item = el("span", null, this.#counted(state!, a));
-      item.append(el("span", "one", "1"), ...this.#swatches(a, folded[a], palette, SHEET_SHADES, traces), formatCount(folded[a]));
-      return [item];
+      if (!folded[a]) return none ? [] : [[said]];
+      return [[this.#counted(state!, a), "1", ...this.#swatches(a, folded[a], palette, wide, traces), formatCount(folded[a])]];
     });
-    for (const t of traces) if (this.#unavailable(t.channel)) key.push(el("span", null, unavailableWords(t.name)));
-    const words = this.#host.called(table);
-    const of = el("div", "of");
-    of.append(el("b", null, `${words.charAt(0).toUpperCase()}${words.slice(1)}`), ...key);
-    const sheet = el("div", null);
-    Object.assign(sheet.style, { color: palette.ink, background: palette.page });
-    sheet.append(of, plot);
-    return sheet;
+    const unread = traces.filter((t) => this.#unavailable(t.channel)).map((t) => [unavailableWords(t.name)]);
+    return { of, key: [...key, ...unread], none };
   }
 
   /** Resolves once the fold shown, and any refold a move has asked for, can go no further; at once

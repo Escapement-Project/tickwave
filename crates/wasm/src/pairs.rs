@@ -1,11 +1,12 @@
 //! The pairs of two channels' edges (`escapement_tickwave_view::pairs`), read a stretch of the span
 //! at a time: the page fetches the next stretch's bytes while one is read.
 
+use std::cmp::Reverse;
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_view::pairs::{
-    self, EdgeKind, LeftOut, Limit, Pair, PairEnd, PairReader, PairUnit,
+    self, EdgeKind, LISTED, LeftOut, Limit, Pair, PairEnd, PairReader, PairUnit,
 };
 use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{self as view, ChannelKind, Error};
@@ -20,6 +21,48 @@ static NEVER: AtomicBool = AtomicBool::new(false);
 /// The most pairs listed in order of time.
 const IN_TIME: usize = 10_000;
 
+/// Which of the pairs that last so long are listed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Order {
+    /// The first `IN_TIME` of them.
+    Time,
+    /// The longest or the shortest `LISTED`.
+    Longest,
+    Shortest,
+}
+
+impl Order {
+    fn of(word: &str) -> Result<Self, JsError> {
+        match word {
+            "time" => Ok(Self::Time),
+            "longest" => Ok(Self::Longest),
+            "shortest" => Ok(Self::Shortest),
+            _ => Err(JsError::new(&format!("{word:?} is no order of pairs"))),
+        }
+    }
+
+    /// Has `listed` take `pair` in, which comes after those it has.
+    fn take(self, listed: &mut Vec<Pair>, pair: Pair) {
+        if self != Self::Time || listed.len() < IN_TIME {
+            listed.push(pair);
+        }
+        // Those there is no room for go now and then, not one at a time.
+        if self != Self::Time && listed.len() > 2 * LISTED {
+            self.settle(listed);
+        }
+    }
+
+    /// Leaves out of `listed` those there is no room for, and puts the rest in order.
+    fn settle(self, listed: &mut Vec<Pair>) {
+        match self {
+            Self::Time => return,
+            Self::Longest => listed.sort_unstable_by_key(|p| (Reverse(p.ticks), p.from)),
+            Self::Shortest => listed.sort_unstable_by_key(|p| (p.ticks, p.from)),
+        }
+        listed.truncate(LISTED);
+    }
+}
+
 /// Pairs as they are read.
 #[wasm_bindgen]
 pub struct Pairs {
@@ -32,9 +75,10 @@ pub struct Pairs {
     cuts: Vec<i64>,
     /// How many are read.
     read: usize,
-    /// The first `IN_TIME` pairs that last so long.
+    /// The pairs listed: those that last so long, by this order.
     lasting: Range<i64>,
-    first: Vec<Pair>,
+    by: Order,
+    listed: Vec<Pair>,
     /// The answer as it was last given.
     so_far: Option<pairs::Pairs>,
 }
@@ -51,8 +95,9 @@ impl Recording {
     /// Starts reading the pairs from each `first_kind` edge of channel `first` to the next
     /// `second_kind` edge of channel `second` in `[start, end)`, stretches of about `edges` edges at
     /// a time. `shape` is the page's own, four numbers a channel: its index, its move, and the ticks
-    /// it keeps from and to, not numbers where it keeps all. Those listed in order of time last
-    /// from `least` ticks of their unit to less than `most`.
+    /// it keeps from and to, not numbers where it keeps all. Those listed last from `least` ticks of
+    /// their unit to less than `most`: the first of them where `by` is "time", or the "longest" or the
+    /// "shortest".
     #[expect(
         clippy::too_many_arguments,
         reason = "JavaScript passes each as a number or a word"
@@ -69,7 +114,9 @@ impl Recording {
         edges: f64,
         least: f64,
         most: f64,
+        by: &str,
     ) -> Result<Option<Pairs>, JsError> {
+        let by = Order::of(by)?;
         let ends = [(first, first_kind), (second, second_kind)];
         let [a, b] = ends.map(|(channel, kind)| {
             Ok::<_, JsError>(PairEnd {
@@ -113,7 +160,8 @@ impl Recording {
             cuts,
             read: 0,
             lasting: least as i64..most as i64,
-            first: vec![],
+            by,
+            listed: vec![],
             so_far: None,
         }))
     }
@@ -140,13 +188,13 @@ impl Recording {
         let Some(&until) = pairs.cuts.get(pairs.read + 1) else {
             return Ok(Some(true));
         };
-        let (reader, shaped, first) = (&mut pairs.reader, &pairs.shaped, &mut pairs.first);
-        let lasting = &pairs.lasting;
+        let (reader, shaped, listed) = (&mut pairs.reader, &pairs.shaped, &mut pairs.listed);
+        let (lasting, by) = (&pairs.lasting, pairs.by);
         let got = self.ask(|v| {
             let v = shaped.as_ref().unwrap_or(v);
             reader.read_each(v, until, &NEVER, &mut |p| {
-                if first.len() < IN_TIME && lasting.contains(&p.ticks) {
-                    first.push(p);
+                if lasting.contains(&p.ticks) {
+                    by.take(listed, p);
                 }
             })
         })?;
@@ -167,6 +215,7 @@ impl Recording {
             Some(p) if p.done => p,
             so_far => so_far.insert(pairs.reader.pairs()),
         };
+        pairs.by.settle(&mut pairs.listed);
         let listed = |l: &[Pair]| f64s(&l.iter().flat_map(|p| numbers(*p)).collect::<Vec<f64>>());
         let left = |l: &LeftOut| {
             object([
@@ -201,7 +250,7 @@ impl Recording {
             ("unit", object(unit)),
             ("shortest", listed(&p.shortest)),
             ("longest", listed(&p.longest)),
-            ("first", listed(&pairs.first)),
+            ("first", listed(&pairs.listed)),
             ("alone", p.alone.iter().map(left).collect::<Array>().into()),
             ("unsure", left(&p.unsure)),
             ("wider", wider),

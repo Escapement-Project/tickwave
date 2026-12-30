@@ -178,7 +178,7 @@ impl Graph<'_> {
         lays.looked(None);
         kept.window = Some(lays.plot.window.clone());
         self.lay_set_up(ui, &lain, washed, lays);
-        self.lay_shown(ui, &mut memory, &lain.layout, folded);
+        self.lay_shown(ui, &mut memory, &lain, folded);
         memory.focused = response.has_focus();
         ui.data_mut(|d| {
             d.insert_temp(id, memory);
@@ -191,13 +191,16 @@ impl Graph<'_> {
     }
 
     /// The controls that set up the view that shows: its sentence, and the button that adds a row.
-    /// `washed` is the stretch between A and B.
+    /// `washed` is the stretch between A and B. A picture has the sentence alone.
     fn lay_set_up(&self, ui: &mut Ui, lain: &Lain, washed: Option<Rect>, lays: &mut Lays) {
         let over = says::Over {
             p: self.palette,
             line: lain.head,
             washed,
         };
+        if !self.grips {
+            return says::plain(ui, &over, lays);
+        }
         if let Some(says) = says::sentence(ui, &over, lays) {
             says.done(lays);
             ui.ctx().request_repaint();
@@ -664,13 +667,21 @@ impl Graph<'_> {
     }
 
     /// What a host reads of the frame (`Graph::shown`).
-    fn lay_shown(&self, ui: &Ui, memory: &mut Memory, layout: &Layout, folded: Folded) {
+    fn lay_shown(&self, ui: &Ui, memory: &mut Memory, lain: &Lain, folded: Folded) {
+        let layout = &lain.layout;
         let across = layout.plot.left()..layout.plot.right();
         let mut shown = memory.shown.take().unwrap_or_else(|| {
             Shown::new(self.state.window.resolve(None, self.now), across.clone())
         });
         shown.plot = across;
         shown.ground = layout.ground();
+        // All but the recording small over it, the strip of no cursor, and what adds a row.
+        let top = match (layout.strip, folded.cursors[0]) {
+            (Some(strip), Some(_)) => strip.top(),
+            _ => layout.axis.top(),
+        };
+        shown.picture = layout.rect.with_min_y(top);
+        shown.picture.max.y = lain.areas.plot.bottom() + 1.0;
         (shown.corner, shown.rooms) = (self.corner(ui, layout, 0.0), None);
         shown.settle();
         shown.persistence = Some(folded);

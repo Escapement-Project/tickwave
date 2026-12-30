@@ -256,8 +256,7 @@ measure = {{ channel = "SWDIO", what = "rate" }}
     capture.hears(&reading);
 }
 
-/// Each kind of note has a chip, which leaves the others' rows out and says so; the way back to all
-/// is the first.
+/// Each kind of note has a chip, which leaves the others' rows out; the way back to all is the first.
 #[test]
 fn a_notes_kinds_narrow_the_list() {
     if !generated("identify-swd.swd.jsonl") {
@@ -278,17 +277,16 @@ fn a_notes_kinds_narrow_the_list() {
     let n = words.len();
     assert!((4..all).contains(&n), "{n} of {all}");
     scene.press(&format!("wait{n}"));
-    let says = heard(&scene.whole(vec![]));
-    let of = format!("{n} of {all}");
-    assert!(says.contains(&of), "{of} in {says:?}");
+    scene.whole(vec![]);
     let shown = scene.rows_in_sight();
     assert!(shown.len() > 3);
     for (row, words) in shown.iter().zip(&words) {
         assert!(row.label.contains(words), "{} is {words}", row.label);
     }
     scene.press(&format!("all{all}"));
-    let says = heard(&scene.whole(vec![]));
-    assert!(!says.contains(&of), "{says:?}");
+    scene.whole(vec![]);
+    let others = |label: &str| !words.iter().any(|w| label.contains(w));
+    assert!(scene.rows_in_sight().iter().any(|row| others(&row.label)));
 }
 
 /// What `says` is in its unit without a prefix: "1.8 mA" is 0.0018.

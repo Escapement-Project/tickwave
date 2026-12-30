@@ -246,7 +246,11 @@ fn the_group_chosen_is_in_sight_among_more_than_fit() {
     h.get_by_label("Parity wrong3").click_accesskit();
     h.run_steps(20);
     let there = parity(&h);
-    assert!(there.left() > 0.0 && there.right() < wide, "{there:?}");
+    let all = h.get_by_label("all33").rect();
+    assert!(
+        there.left() > all.right() && there.right() < wide,
+        "{there:?} {all:?}"
+    );
     super::super::wheel(
         &mut h,
         there.center(),

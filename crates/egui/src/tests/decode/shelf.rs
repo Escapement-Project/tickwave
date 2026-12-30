@@ -1170,9 +1170,7 @@ fn errors_come_in_groups_that_narrow_the_list() {
     for on in [true, false] {
         h.get(chip()).click();
         h.run_steps(3);
-        let of = format!("{} of {all}", rows(&h).len());
         assert_eq!(rows(&h).iter().all(|(_, r)| r.contains("No answer")), on);
-        assert_eq!(drawn(&h).contains(&of), on, "{of}");
     }
     // One picked has no row of its own while its decoder is shut: the one that stands for it.
     let at = rows(&h)[1].0.center();

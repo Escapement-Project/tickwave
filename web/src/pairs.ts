@@ -33,7 +33,11 @@ export interface PairsAsk {
   /** `PairsRead.first` holds only those that last from the one to less than the other, in their
    * unit's ticks. */
   readonly lasting?: readonly [number, number];
+  /** Which of them it holds: the first in time, where this is left out, or the longest or the shortest. */
+  readonly by?: PairOrder;
 }
+
+export type PairOrder = "time" | "longest" | "shortest";
 
 /** The sides of a limit, and what each is called. */
 export const SIDES = ["under", "over"] as const;

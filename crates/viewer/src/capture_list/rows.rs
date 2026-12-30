@@ -8,7 +8,7 @@ use eframe::egui::{
 };
 use escapement_tickwave_egui::view::readouts::format_count;
 use escapement_tickwave_egui::{Palette, Rooms, RowSays, Taking};
-use escapement_tickwave_present::taking::{edges_said, kept_said, moved_said};
+use escapement_tickwave_present::taking::{edges_said, in_less_room, kept_said, moved_said};
 
 use super::sheet::InView;
 use super::{AtRows, Row, Shaping, take_whole};
@@ -76,15 +76,16 @@ impl Shaping {
     /// `Shaping::says` gave.
     pub fn taking<'a>(
         &mut self,
-        ctx: &egui::Context,
-        channels: &'a [usize],
-        says: &'a [RowSays],
+        ui: &Ui,
+        p: &Palette,
+        (channels, says): (&'a [usize], &'a [RowSays]),
     ) -> Taking<'a> {
         let mut taking = Taking::default();
         (taking.channels, taking.says) = (channels, says);
+        taking.fields = TICK + BEFORE + self.own_width(ui, p) + AFTER + NAME;
         taking.cut = self.cut();
         taking.hold = self.holds.take();
-        taking.pressed = self.pressed(ctx);
+        taking.pressed = self.pressed(ui.ctx());
         taking
     }
 
@@ -98,12 +99,13 @@ impl Shaping {
             }
             Some(RowSays {
                 channel: row.channel,
-                words: match moved {
+                words: in_less_room(match moved {
                     0 => edges_said(edges?),
                     _ => moved_said(moved, self.timebase),
-                },
-                more: edges.map_or(String::new(), |n| {
-                    format!("{} edges", format_count(n as i64))
+                }),
+                more: edges.map_or(String::new(), |n| match n {
+                    1 => "1 edge".into(),
+                    n => format!("{} edges", format_count(n as i64)),
                 }),
                 made: moved != 0,
             })

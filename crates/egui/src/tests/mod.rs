@@ -721,6 +721,7 @@ pub struct Host {
 pub struct Taken {
     pub channels: Vec<usize>,
     pub says: Vec<crate::RowSays>,
+    pub fields: f32,
     pub cut: Option<usize>,
     /// Asked for in the next frame alone.
     pub hold: Option<usize>,
@@ -962,6 +963,7 @@ pub fn harness_sized(
                 graph = graph.taking(crate::Taking {
                     channels: &taken.channels,
                     says: &taken.says,
+                    fields: taken.fields,
                     cut: taken.cut,
                     hold: taken.hold.take(),
                     pressed: taken.pressed,

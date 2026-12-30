@@ -30,6 +30,8 @@
         {"fn":"channel_about","args":{"analog":true,"count":50000},"expect":"analog, 50,000 samples","note":"An analog channel's samples."},
         {"fn":"channel_about","args":{"analog":false,"count":1234567},"expect":"digital, 1,234,567 edges","note":"A comma every three digits."},
         {"fn":"channel_about","args":{"analog":false,"count":999},"expect":"digital, 999 edges","note":"No comma under a thousand."},
+        {"fn":"channel_about","args":{"analog":false,"count":1},"expect":"digital, 1 edge","note":"One of them."},
+        {"fn":"channel_about","args":{"analog":true,"count":1},"expect":"analog, 1 sample","note":"And one of those."},
         {"fn":"channel_about","args":{"analog":false,"count":0},"expect":"digital, 0 edges","note":"A channel that never changes."},
         {"fn":"channel_about","args":{"analog":true,"count":null},"expect":"analog","note":"A capture that states no count before it is read."}
       ]

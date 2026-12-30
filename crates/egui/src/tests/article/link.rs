@@ -275,7 +275,7 @@ fn the_page_scrolls_to_what_it_goes_to() {
 fn the_page_scrolls_back_up_to_it() {
     for (tall, whole, tops) in [
         (700.0, true, 200.0..220.0),
-        (370.0, false, 130.0..160.0),
+        (370.0, false, 130.0..165.0),
         (200.0, false, 0.0..20.0),
     ] {
         let mut h = linked(vec2(1000.0, tall), ONE, 0.0);
@@ -297,7 +297,8 @@ fn the_page_scrolls_back_up_to_it() {
         let (at, row) = (h.state().at[0], state.chosen.row.unwrap().at);
         assert_eq!(at.top() > 0.0, whole, "{at:?}");
         assert!(tops.contains(&row.min), "{tall}: {row:?}");
-        assert!(at.bottom() < tall + 10.0, "its card too");
+        // egui leaves its spacing over it or under it, by where the page came from last.
+        assert!(at.bottom() < tall + 13.0, "its card too: {at:?}");
     }
 }
 

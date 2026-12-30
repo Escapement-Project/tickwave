@@ -293,6 +293,32 @@ fn a_digital_trace_takes_the_first_places_look_in_its_own_row() {
     );
 }
 
+/// What the view is of stands in a line of its own over the key, which goes down by it with all that
+/// is under it. A channel has the name it's given.
+#[test]
+fn a_fold_says_what_it_is_of_under_the_names_given() {
+    let rec = swd();
+    let named = |name: &str| rec.channels().iter().position(|c| c.name == name).unwrap();
+    let table = (rec.persistences().unwrap().into_iter())
+        .find(|t| t.id() == "times")
+        .unwrap();
+    let ask = Ask::fold(table).width(640.0).scale(1.0);
+    let svg = |ask: &Ask| {
+        render(&rec, ask, &NEVER, &|_, _, _| {})
+            .unwrap()
+            .svg()
+            .unwrap()
+    };
+    let (was, now) = (svg(&ask), svg(&ask.clone().says("At every rise of CLK")));
+    assert_eq!(trace_mask(&now).y, trace_mask(&was).y + 15);
+    let (was, now) = (texts(&was), texts(&now));
+    assert_eq!(now[0], "At every rise of CLK");
+    assert_eq!(now[1..], was[..]);
+    let called = svg(&ask.names([(named("SWCLK"), "CLK".to_owned())]));
+    assert!(texts(&called).iter().any(|t| t == "CLK"));
+    assert!(!called.contains(">SWCLK<"));
+}
+
 #[test]
 fn a_fold_takes_a_size_on_paper_and_a_background_as_a_window_does() {
     let rec = swd();

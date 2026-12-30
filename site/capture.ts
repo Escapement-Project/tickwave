@@ -29,7 +29,7 @@ export function captureFacts(kind: SourceKind, channels: number, unitless: reado
 
 /** A channel's place in the capture, after its name: "digital, 15,286 edges", or "analog" where
  * the capture states no count. */
-export const channelAbout = (analog: boolean, n: number | null) => `${analog ? "analog" : "digital"}${n === null ? "" : `, ${count(n)} ${analog ? "samples" : "edges"}`}`;
+export const channelAbout = (analog: boolean, n: number | null) => `${analog ? "analog" : "digital"}${n === null ? "" : `, ${count(n)} ${analog ? "sample" : "edge"}${n === 1 ? "" : "s"}`}`;
 
 /** A channel's place in its recording, after its name in a merge's table: "analog, V", "analog"
  * where it states no unit, or "digital". */
@@ -182,6 +182,18 @@ export function trimmed(channels: readonly Trimmed[], tb: { num: number; den: nu
 
 /** The recording's size, and the seconds its conversion or merge took. */
 export const took = (size: number, seconds: number, merged: boolean) => `${formatBytes(size)}, ${merged ? "merged" : "converted"} in ${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`;
+
+/** What of the recordings goes into the merge, before Save: what the page has on one of them, `held`,
+ * and of any other the notes a program wrote. */
+export function comingAlong(held: { readonly name: string; readonly notes: readonly unknown[]; readonly tables: readonly unknown[]; readonly laid: readonly unknown[] } | null): string {
+  const others = "Of a recording you add, the notes a program wrote come along. Those written by hand don't, and nor do its decoders.";
+  const kinds = (held ? ([[held.notes, "note"], [held.tables, "decoder"], [held.laid, "persistence view"]] as const) : []).filter(([of]) => of.length > 0);
+  if (kinds.length === 0) return others;
+  if (kinds.length === 1 && kinds[0][0].length === 1) return `The ${kinds[0][1]} on ${held!.name} comes along, and shows again once you've saved. ${others}`;
+  const parts = kinds.map(([of, one]) => `${of.length} ${one}${of.length === 1 ? "" : "s"}`);
+  const all = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  return `The ${all} on ${held!.name} come along, and show again once you've saved. ${others}`;
+}
 
 /** What a merge carried, left out or renamed, after Save: its notes, which import writes as
  * clauses, each a sentence. */

@@ -46,6 +46,9 @@ export interface Sidecar {
   whole?: boolean;
   /** `file` was written here and is saved nowhere: the editor reads it at once. */
   written?: boolean;
+  /** What the reader had made of the file before, and the agents' notes they had taken out, saved
+   * nowhere: the editor has that at once. */
+  again?: { readonly text: string; readonly gone: readonly string[] };
 }
 
 /** What the editor has to say, where the page's Save is. */
@@ -68,6 +71,8 @@ export interface Editor {
   /** What has changes not yet saved or downloaded, null for nothing: a note being written is one;
    * with `held`, any note is. */
   readonly unsaved: "annotations" | "persistence views" | null;
+  /** Whether a note is being written that isn't in the file. */
+  readonly writing: boolean;
   /** Whether the file holds something that isn't saved: what `save` would write. */
   readonly differs: boolean;
   /** What it holds that the file as it came doesn't, by what a reader calls that; null for nothing. */
@@ -80,8 +85,12 @@ export interface Editor {
   notes(): Note[];
   /** The file's `[[decode]]` tables, which take the view's decoders as the reader changes them. */
   tables(): readonly Analysis[];
+  /** The roles that its sidecar declares. */
+  roles(): readonly Role[];
   /** The errors the file says are expected, as its `[view]` table has them. */
   readonly expected: Pick<ViewTable, "expected" | "expected_kinds">;
+  /** The file's overlays: which channels share a row. */
+  overlays(): readonly DeclaredOverlay[];
   /** The file's persistence views, which it has as the reader set them up once `settled`. */
   laid(): readonly DeclaredPersistence[];
   /** Whether the reader has a persistence view `id`, in the file or not. */
@@ -163,11 +172,12 @@ class EditWorker {
   }
 }
 
-/** `text`, a sidecar's hand-written file, with `edit` made. */
-export async function edited(text: string, edit: Edit): Promise<string> {
+/** `text`, a sidecar's hand-written file, or "" for a new one, with `edits` made one after another. */
+export async function edited(text: string, ...edits: readonly Edit[]): Promise<string> {
   const worker = new EditWorker();
   try {
-    return (await worker.run(text, edit)).text;
+    for (const edit of edits) ({ text } = await worker.run(text, edit));
+    return text;
   } finally {
     worker.end();
   }
@@ -190,18 +200,9 @@ export async function opensWithout(text: string, gone: readonly string[]): Promi
   }
 }
 
-/** A new hand-written file for the recording named `recording` whose content id is `id`, holding
- * `notes` and `tables` in order. */
-export async function newSidecar(recording: string, id: string, notes: readonly Fields[], tables: readonly Analysis[]): Promise<string> {
-  const worker = new EditWorker();
-  try {
-    let { text } = await worker.run("", { op: "start", recording, recording_id: id });
-    for (const [index, fields] of notes.entries()) ({ text } = await worker.run(text, { op: "insert", index, fields }));
-    if (tables.length > 0) ({ text } = await worker.run(text, { op: "decode", tables }));
-    return text;
-  } finally {
-    worker.end();
-  }
+/** The edit that has a file declare `role`. */
+export function declaring({ name, label, colour, weight, dash }: Role): Edit {
+  return { op: "role", fields: { name, ...(label !== name && { label }), ...(colour && { colour: [colour.day, colour.night] }), ...(weight !== 0 && { weight }), ...(dash && { dash }) } };
 }
 
 /** The editor for the recording `info` shown in `view`. */
@@ -230,11 +231,12 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   let resolved: Annotation[] = [];
   /** The file's `[[decode]]` tables, as it was last read. */
   let decodeTables: readonly Analysis[] = [];
+  let roles: readonly Role[] = [];
   let { opens, gone, laid, overlays } = nothing;
   /** The file in hand is `next`, which reads as `whole`. */
   function has(next: Edited, whole: Read): void {
     [text, hand, opens, resolved, decodeTables] = [next.text, next.hand, wholeView(next.view), whole.annotations, whole.analyses ?? []];
-    [overlays, laid] = [whole.overlays, whole.persistences];
+    [overlays, laid, roles] = [whole.overlays, whole.persistences, whole.roles];
     views.saved(laid);
   }
   const views = new LaidViews(view, () => tell.changed());
@@ -308,6 +310,12 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       saved = (sidecar.annotations || sidecar.file || bundled) && !sidecar.written ? read.text : null;
       savedHolds = saved === null ? nothing : holds();
       came = { text: saved, ...savedHolds };
+      const { again } = sidecar;
+      if (again) {
+        const made = await worker.run(again.text, null);
+        has(made, await readSidecar(sidecar.src, made.text, sidecar.annotations));
+        without(again.gone);
+      }
     } catch (e) {
       unread = `The sidecar can't be edited here: ${message(e)}`;
       tell.refused(unread);
@@ -521,11 +529,6 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     return out;
   }
 
-  /** The edit that has the file declare `role`. */
-  function added({ name, label, colour, dash }: Role): Edit {
-    return { op: "role", fields: { name, ...(label !== name && { label }), ...(colour && { colour: [colour.day, colour.night] }), ...(dash && { dash }) } };
-  }
-
   /** What the reader made of note `was`, as an edit of it: the fields to set, and those to take
    * out. The rest stay as the file has them. */
   function changes(was: WrittenNote, note: WrittenNote): { fields: Partial<Fields>; remove: string[] } {
@@ -541,7 +544,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
         const index = was ? placeOf(was.id) : hand.length;
         if (index < 0) return null;
         const written: Edit = was ? { op: "change", index, ...changes(was, note) } : { op: "insert", index, fields: fields(note) };
-        return note.role ? [added(note.role), written] : written;
+        return note.role ? [declaring(note.role), written] : written;
       }),
     removes: (id) => sidecar.whole === true && isAgents(id.split("/")[0]),
     // No id that a person gives has a "/".
@@ -641,11 +644,14 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   }
 
   list.replaceChildren();
-  if (sidecar.written) void read();
+  if (sidecar.written || sidecar.again) void read();
 
   return {
     get unsaved() {
       return unsaved();
+    },
+    get writing() {
+      return writing.unfinished;
     },
     get differs() {
       return differs();
@@ -694,6 +700,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     tables() {
       return decodeTables;
     },
+    roles: () => roles,
+    overlays: () => overlays,
     laid: () => laid,
     lays: (id) => views.has(id),
     get expected() {
