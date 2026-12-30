@@ -15,7 +15,7 @@ function drawn(name: string, reading: number, band = 0): string[] {
   drawNames({
     ctx: context({ texts, strokes: [] }),
     palette: {} as Palette,
-    list: { rows: [line], folded: [line.row], column: 176, band, names: { channel: 24, lengths: 24 } } as never,
+    list: { rows: [line], first: [line.row], column: 176, band, names: { channel: 24, lengths: 24 } } as never,
     lines: [line],
     width: band > 0 ? 320 : 860,
     measure,

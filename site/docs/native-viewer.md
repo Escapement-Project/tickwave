@@ -89,12 +89,14 @@ That's for your account only. The commands come from the packages `desktop-file-
 ## Opening something
 
 Press Ctrl+O (Cmd+O on a Mac), or drop a file on the window. Open another…, under the name of a recording
-you have open, does the same. For a Logic 2 export, press Open a folder… in an empty tab. The app takes
-[what the Open page takes](viewer.md#opening-a-recording), and converts a capture first. A few things are
+you have open, does the same. For a Logic 2 export, press the arrow beside Choose files in an empty tab,
+and Choose a folder. The app takes [what the Open page takes](viewer.md#opening-a-recording), and converts
+a capture first. If you have nothing to open yet, there are two examples in an empty tab. A few things are
 different:
 
-- **What you opened last** is listed in an empty tab, which Ctrl+T gives you. It has the last ten. An
-  address with a `?` in it isn't kept, because that part can hold a password.
+- **What you opened last** is listed in an empty tab, which Ctrl+T gives you. It has the last ten, each
+  with its first six channels drawn small. An address with a `?` in it isn't kept, because that part can
+  hold a password.
 - **A recording you've had open before opens as you left it:** the stretch, the channels you hid, moved or
   put in one row, the cursors, and your decoders and persistence views. Reset the view to how it was saved,
   under the recording's name, undoes all that but for the channels in one row, and the same entry then
@@ -105,9 +107,11 @@ different:
 - **A recording you drop opens in a tab.** On the page, dropping it on the recording you have adds it to
   that one. Here [Add a recording to this one…](#merging-recordings) does that. Drop a sidecar, and it
   opens on the recording in front.
-- **An address** goes in Open an address…, in an empty tab (Ctrl+L). It has to be a recording's. If
-  there's a sidecar, give its address too, because the app doesn't look for one. You only download
-  the parts you look at, if the server can send parts of a file.
+- **Several recordings in a folder or a zip** get a list, and the one you choose opens in its tab. For
+  another one, press the recording's name, and Back to the list of 4 recordings, or however many there are.
+- **An address** goes in the field in an empty tab, or in the one that Ctrl+L gives you over a recording.
+  It has to be a recording's. If there's a sidecar, give its address too, because the app doesn't look for
+  one. You only download the parts you look at, if the server can send parts of a file.
 
 ### Tabs and windows
 
@@ -419,21 +423,25 @@ comes along](converter.md#what-comes-along) says what happens to each one's note
 
 ## When something won't open
 
-The reason is in a box beside the recording's name, or in the middle of a tab that has nothing open.
+A file that won't open gets a tab of its own, which says why. The recording you had open stays as it was,
+and Back to it, under the reason, closes that tab. For one of Logic 2's own `.sal` files, the tab shows
+where to click in Logic 2, and Choose the folder it wrote opens what you exported. If it's a sidecar that
+won't go with your recording, the reason is in a box beside the recording's name.
+
 [When a recording won't open or convert](viewer.md#when-a-recording-wont-open-or-convert) says what to do
-about each one. These are the app's own:
+about each reason. These are the app's own:
 
 - **"… is a tickwave recording cut off before its end, or still being written."** If it's at an address
   or in a zip, get it onto your disk and open it there. The app then shows what there is, and
   [follows it](#a-recording-thats-still-being-written) if there's more to come. If it's on your disk
-  already, there's nothing in it yet that the app could show.
+  already and it "can't be repaired", there's nothing in it yet that the app could show.
 - **"Data did not load: …"** The app couldn't read a part of the recording, for example because it
   lost the server. It tries again every three seconds. If somebody has put another recording at that
   address, open it again.
-- **Open… does nothing,** on Linux. The app asks your desktop for its file dialog. Install the
+- **Choose files does nothing,** on Linux. The app asks your desktop for its file dialog. Install the
   `xdg-desktop-portal` package for your desktop, or Zenity.
-- **Dropping a file does nothing,** on Linux. In a Wayland session the window can't take one. Open…
-  does the same.
+- **Dropping a file does nothing,** on Linux. In a Wayland session the window can't take one. Choose
+  files does the same.
 
 ## Asking an agent about what you see
 
@@ -453,10 +461,11 @@ an eye stays beside the recording's name until you close the app. Press it for w
 | macOS | `~/Library/Application Support/tickwave` | `~/Library/Caches/tickwave` |
 | Windows | `%APPDATA%\tickwave` | `%LOCALAPPDATA%\tickwave` |
 
-Your settings are what you chose [there](#settings), the list of what you opened last, the tabs you have
-open, and how you left the last hundred recordings. Clear the list, under what you opened last in an empty
-tab, empties the first and the last. The last has no file names in it. The app knows a recording by what's
-in it, so a copy opens as you left the first one.
+Your settings are what you chose [there](#settings), the list of what you opened last and what each looks
+like in small, the tabs you have open, and how you left the last hundred recordings. Clear the list, over
+what you opened last in an empty tab, empties the list and forgets how you left them. What the app keeps of
+how you left a recording has no file name in it. It knows a recording by what's in it, so a copy opens as
+you left the first one.
 
 The temporary files are a capture's recording until you save it, what the app unzipped, a recording from a
 server that only sends it whole, which can be up to 1 GiB, and a copy of a recording that's still being

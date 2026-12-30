@@ -48,6 +48,7 @@ const listing = (over: Partial<Listing> = {}): Listing => ({
   finger: false,
   order: null,
   open: new Set(),
+  opened: new Set(),
   hidden: new Set(),
   kept: new Set(),
   lengths: new Set(),
@@ -63,10 +64,10 @@ test("a row of how long each pulse lasts stands under its channel's, and goes wh
   const [CLK, LED] = [0, 1];
   const long = "how long each lasts";
   assert.deepEqual(said(listing({ lengths: new Set([CLK, LED]) })), ["CLK", `: ${long}`, "OUT", "IN", "SPI", "FLASH: on SPI", "CLOCK", "lamp", `: ${long}`]);
-  const { rows, folded } = listOf(listing({ lengths: new Set([LED]) })).list;
+  const { rows, first } = listOf(listing({ lengths: new Set([LED]) })).list;
   const [lamp, under] = rows.slice(-2);
   assert.deepEqual([under.row, under.of], [{ kind: "lengths", of: LED }, lamp.of]);
-  assert.ok(!folded.some((r) => r.kind !== "channel" && r.kind !== "wire" && r.kind !== "decoder"), "the spare height isn't shared with it");
+  assert.ok(!first.some((r) => r.kind !== "channel" && r.kind !== "wire" && r.kind !== "decoder"), "the spare height isn't shared with it");
   // Folded, SPI has no rows for its wires.
   const alone = { ...analyses, analyses: analyses.analyses.slice(0, 1), order: [0] };
   assert.deepEqual(said(listing({ analyses: alone, lengths: new Set([CLK]) })), ["SPI: CLK OUT IN", "lamp"]);
@@ -139,11 +140,16 @@ test("a group that is put away keeps its head and loses its rows", () => {
   assert.deepEqual([from(["a"]).rows.map((r) => r.name), [...from(["a"]).heads.values()].map((h) => h.group)], [["lamp"], ["a", "b"]]);
 });
 
-test("an open decoder leaves the shut rows' list as it was, which the rows' heights are shared by", () => {
-  const folded = (from: Listing) => listOf(from).list.folded.map(rowId);
-  const shut = folded(listing());
-  assert.deepEqual(folded(listing({ open: new Set(["spi", "clock"]) })), shut);
-  assert.ok(listOf(listing({ open: new Set(["spi"]) })).list.rows.length > shut.length);
+test("the rows' heights are shared as before the reader opened or shut a decoder", () => {
+  const first = (over: Partial<Listing>) => listOf(listing(over)).list.first.map(rowId);
+  const [none, spi] = [new Set<string>(), new Set(["spi"])];
+  const shut = first({});
+  assert.deepEqual(first({ open: new Set(["spi", "clock"]) }), shut);
+  assert.ok(listOf(listing({ open: spi })).list.rows.length > shut.length);
+  // One that opened by itself has its rows' share, folded too.
+  const rows = listOf(listing({ open: spi, opened: spi })).list.rows.map((r) => rowId(r.row));
+  assert.ok(rows.length > shut.length);
+  for (const open of [spi, none]) assert.deepEqual(first({ open, opened: spi }), rows);
 });
 
 test("the names' column goes by the view's width, until the names go over their rows", () => {

@@ -11,6 +11,7 @@ use escapement_tickwave_egui::Palette;
 
 use crate::address::AddressForm;
 use crate::browser::Served;
+use crate::examples::Examples;
 use crate::folders::filename;
 use crate::handed::Given;
 use crate::http;
@@ -52,6 +53,7 @@ pub struct Shared {
     /// The files the window has open in the browser, which stop being served as it closes.
     pub served: Vec<Served>,
     pub recent: Recent,
+    pub examples: Examples,
     /// Where the reader left off in the recordings opened last.
     pub left: Memory,
     /// What a tab wrote there that another waited for, for it to hear.
@@ -68,6 +70,8 @@ pub enum What {
     /// A file, a folder or an address, as the command line gives one.
     Given(Box<Given>),
     Files(Files),
+    /// What this names, which didn't open, and why: only to be said.
+    Unopened(String, String),
 }
 
 impl Shared {
@@ -93,6 +97,7 @@ impl Shared {
             asked: Vec::new(),
             served: Vec::new(),
             recent,
+            examples: Examples::default(),
             left,
             written: Vec::new(),
         }

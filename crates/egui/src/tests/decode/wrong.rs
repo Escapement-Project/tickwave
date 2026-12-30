@@ -299,7 +299,7 @@ fn an_error_that_happened_to_nothing_on_the_row_is_drawn_there_itself() {
     let said = read(&mut h, 1, x.center());
     assert!(said.iter().any(|w| w == "Time-out"), "{said:?}");
     // Its own row has it, as any item, once that is there.
-    h.state_mut().decoded.open(vec!["s".into()]);
+    h.state_mut().decoded.open(Some(vec!["s".into()]));
     h.run_steps(3);
     let rows = h.state().shown.as_ref().unwrap().layout.held.len();
     let times = (1..rows).filter(|&r| words(&h, r).iter().any(|w| w.0 == error));

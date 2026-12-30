@@ -120,6 +120,7 @@ fn window(
         capture: &mut *capture,
         read: &Read::default(),
         off: Off::default(),
+        listed: None,
     };
     over.corner.show(ui, palette, of, &mut pressed);
     if let Some((takes, name)) = over.corner.takes(&ctx) {

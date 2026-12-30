@@ -16,6 +16,7 @@ mod corner;
 mod dialog;
 mod drawn;
 mod empty;
+mod examples;
 mod explain;
 mod export_form;
 mod facts;
@@ -55,7 +56,9 @@ mod settings;
 mod setup;
 mod shared;
 mod sidecar;
+mod sketch;
 mod source;
+mod split;
 mod spool;
 mod tab;
 mod tabs;
@@ -246,7 +249,10 @@ impl App {
             Command::Open(next) => tab.open_next(shared, ctx, frame, next),
             Command::Address => {
                 if tab.busy(shared).is_none() {
-                    shared.address = Some(AddressForm::default());
+                    match (tab.capture.is_none() || tab.lists()) && tab.opening.is_none() {
+                        true => tab.start.focus = true,
+                        false => shared.address = Some(AddressForm::default()),
+                    }
                 }
             }
             Command::Setup => tab.pick_setup(ctx, frame),
@@ -265,12 +271,18 @@ impl App {
                 tab.opening = None;
                 self.stopped();
             }
+            Command::Back => {
+                tab.opening = None;
+                if !tab.step_back() {
+                    self.stopped();
+                }
+            }
+            Command::List => tab.list(),
             Command::StopRepair => {
                 if let Some(repairing) = &tab.repairing {
                     repairing.result.cancel();
                 }
             }
-            Command::ClosePicks => tab.set = None,
             Command::Remove(place) => tab.remove(shared, ctx, place),
             Command::MergeAgain => tab.merge_again(shared, ctx),
             Command::Derive(adding) => tab.add_channel(shared, ctx, adding),
@@ -308,12 +320,15 @@ impl App {
             asked: tab.asked(shared),
             busy: tab.busy(shared),
         };
-        let Some(capture) = &mut tab.capture else {
+        let listed = tab.set.as_ref().map(|set| set.members.len());
+        let lists = tab.lists();
+        let Some(capture) = tab.capture.as_mut().filter(|_| !lists) else {
             return;
         };
         let of = Of {
             tab: tab.id,
             capture,
+            listed,
             read: &self.asking.read(),
             off,
         };
@@ -467,10 +482,8 @@ impl eframe::App for App {
         if let Some(capture) = &mut self.tab.capture {
             capture.heed(&self.shared.settings);
         }
-        if let Some(set) = &self.tab.set {
-            set.show(ui, self.tab.busy(&self.shared).is_none(), &mut pressed);
-        }
         self.cornered(ui, &mut pressed, theme);
+        self.tab.start.back = self.tab.step().or_else(|| self.asker());
         let (tab, shared) = (&mut self.tab, &mut self.shared);
         if let Some((by, at)) = tab.under_the_tabs(shared, ui, &mut pressed, theme) {
             self.corner.drops_from(by, at);

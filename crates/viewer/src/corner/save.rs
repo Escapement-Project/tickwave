@@ -2,31 +2,30 @@
 //! discard behind its ▾; and what became of the last one.
 
 use eframe::egui::{
-    Align, CornerRadius, FontId, Id, Label, Layout, Popup, PopupCloseBehavior, Rect, Response,
-    RichText, Role, Sense, Ui, UiBuilder, WidgetInfo, WidgetText, pos2, vec2,
+    Align, Id, Label, Layout, Popup, PopupCloseBehavior, Rect, RichText, Ui, UiBuilder,
 };
-use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::Palette;
-use escapement_tickwave_egui::icons::{self, Mark};
 
 use crate::annotation_edit::Elsewhere;
 use crate::capture::{Capture, Offer};
 use crate::command::Command;
 use crate::folders::filename;
 use crate::row::entry;
-use crate::{keys, lines, look};
+use crate::split::Size;
+use crate::{keys, lines};
 
 /// The width of its place, which a recording keeps for it whatever stands there.
 const WIDE: f32 = 68.0;
-const TALL: f32 = 28.0;
-const WORDS: f32 = 13.0;
-/// The room at the sides of its word, and right of what became of it.
-const PAD: f32 = 9.0;
+const SAVE: Size = Size {
+    tall: 28.0,
+    words: 13.0,
+    pad: 9.0,
+    more: 22.0,
+    arrow: 12.0,
+    edged: false,
+};
+/// The room right of what became of it.
 const AFTER: f32 = 6.0;
-/// How wide its ▾ is.
-const MORE: f32 = 22.0;
-const ARROW: f32 = 12.0;
-const ROUND: u8 = 6;
 const WAYS: &str = "More ways to save, and to discard";
 const ALONE: &str = "In a sidecar's file, with how the recording opens";
 /// The tick for the notes of agents in what is written elsewhere, here and on Send's sheet.
@@ -75,7 +74,7 @@ impl Stands {
     /// save.
     pub fn wide(&self) -> f32 {
         match self {
-            Self::Save { changes: false, .. } => WIDE - MORE,
+            Self::Save { changes: false, .. } => WIDE - SAVE.more,
             _ => WIDE,
         }
     }
@@ -105,7 +104,7 @@ pub fn show(
             let from_right = Layout::right_to_left(Align::Center);
             let place = at.with_max_x(at.right() - AFTER);
             let build = UiBuilder::new().max_rect(place).layout(from_right);
-            let said = RichText::new("Saved").size(WORDS).color(p.ink_2);
+            let said = RichText::new("Saved").size(SAVE.words).color(p.ink_2);
             let said = ui.new_child(build).add(Label::new(said));
             lines::live(ui, said.id);
             said.on_hover_text(words);
@@ -113,7 +112,7 @@ pub fn show(
         Stands::Save { changes, says, off } => {
             let mut left = at;
             if *changes {
-                let more = at.with_min_x(at.right() - MORE);
+                let more = at.with_min_x(at.right() - SAVE.more);
                 left.max.x = more.left();
                 ways(ui, p, (ids[1], more), (capture, asked), pressed);
             }
@@ -121,7 +120,8 @@ pub fn show(
             if off.is_some() {
                 ui.disable();
             }
-            let save = save(ui, p, (ids[0], left), *changes);
+            left.min.x = left.right() - SAVE.wide(ui, "Save");
+            let save = SAVE.button(ui, p, (ids[0], left), "Save", *changes);
             let keyed = format!("{says} ({})", keys::SAVE.text(ui.ctx()));
             let told = off.unwrap_or(says);
             ui.ctx()
@@ -136,29 +136,6 @@ pub fn show(
     (ids.iter().zip(there)).any(|(&id, there)| !there && focus == Some(id))
 }
 
-/// Save itself, at the right end of `at`, with its ▾ to come after it where it is `joined`.
-fn save(ui: &mut Ui, p: &Palette, (id, at): (Id, Rect), joined: bool) -> Response {
-    let page = look::face(ui.style()).page;
-    let font = FontId::new(WORDS, desktop::Role::Body.font().family);
-    let words = WidgetText::from(RichText::new("Save").font(font.clone()).color(page));
-    let words = words.into_galley(ui, None, f32::INFINITY, font);
-    let wide = (words.size().x + 2.0 * PAD).round();
-    let at = at.with_min_x(at.right() - wide);
-    let round = CornerRadius::same(ROUND);
-    let round = match joined {
-        true => CornerRadius {
-            ne: 0,
-            se: 0,
-            ..round
-        },
-        false => round,
-    };
-    let r = part(ui, p, (id, at, round), "Save");
-    let corner = at.center() - words.size() / 2.0;
-    ui.painter().galley(corner, words, page);
-    r
-}
-
 /// The ▾ after it, and the menu that opens.
 fn ways(
     ui: &mut Ui,
@@ -167,17 +144,7 @@ fn ways(
     (capture, asked): (&mut Capture, Option<&'static str>),
     pressed: &mut Vec<Command>,
 ) {
-    let round = CornerRadius {
-        ne: ROUND,
-        se: ROUND,
-        ..CornerRadius::ZERO
-    };
-    let more = part(ui, p, (id, at, round), WAYS);
-    let page = look::face(ui.style()).page;
-    let (painter, edge) = (ui.painter(), at.left() + 0.5);
-    painter.vline(edge, at.y_range(), (1.0, page));
-    let middle = pos2(at.center().x + 0.5, at.center().y);
-    icons::sized(painter, (Mark::Down, ARROW), middle, page);
+    let more = SAVE.arrow(ui, p, (id, at), WAYS);
     let menu = Popup::menu(&more).close_behavior(PopupCloseBehavior::CloseOnClickOutside);
     let open = menu.show(|ui| way(ui, capture, asked));
     ui.ctx()
@@ -230,15 +197,4 @@ fn way(ui: &mut Ui, capture: &mut Capture, asked: Option<&'static str>) -> Optio
         }
     }
     chosen
-}
-
-/// One part of it: a button filled with ink at `at`.
-fn part(ui: &Ui, p: &Palette, (id, at, round): (Id, Rect, CornerRadius), name: &str) -> Response {
-    let at = Rect::from_center_size(at.center(), vec2(at.width(), TALL));
-    let r = ui.interact(at, id, Sense::click());
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), name));
-    let lit = ui.is_enabled() && (r.hovered() || r.is_pointer_button_down_on());
-    let fill = if lit { p.ink_2 } else { p.ink };
-    ui.painter().rect_filled(at, round, fill);
-    r
 }

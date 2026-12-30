@@ -422,12 +422,12 @@ test.describe("the viewer", () => {
     await expect(page.locator("#stage")).toBeVisible();
   });
 
-  test("says a recording cut off before its end is one, and that tickwave repair finishes it; a file as long that isn't one, isn't", async ({ page }) => {
+  test("says a recording cut off before its end is one; a file as long that isn't one, isn't", async ({ page }) => {
     await page.goto(`${SITE}open.html`);
     // Both longer than the end an open reads first, so the open reads their start too.
     const cut = readFileSync("fixtures/swd50-cut.tickwave").subarray(0, 60_000);
     await page.locator("#files").setInputFiles({ name: "cut.tickwave", mimeType: "application/octet-stream", buffer: Buffer.from(cut) });
-    await expect(refused(page)).toHaveText(/^cut\.tickwave is a tickwave recording cut off before its end.*tickwave repair/);
+    await expect(refused(page)).toHaveText("cut.tickwave is a tickwave recording cut off before its end, or still being written.");
     await expect(page.locator("#stage")).toBeHidden();
     await page.locator("#files").setInputFiles({ name: "notes.tickwave", mimeType: "application/octet-stream", buffer: Buffer.from("not a recording\n".repeat(4000)) });
     await expect(refused(page)).toHaveText(/^notes\.tickwave isn't a tickwave recording/);
@@ -446,7 +446,7 @@ test.describe("the viewer", () => {
       await route.fulfill({ status: 206, headers: { "content-range": `bytes ${from}-${to}/${cut.length}` }, body: Buffer.from(cut.subarray(from, to + 1)) });
     });
     await page.goto(`${SITE}open.html?src=fixtures/cut-off.tickwave`);
-    await expect(refused(page)).toHaveText("fixtures/cut-off.tickwave is a tickwave recording cut off before its end, or still being written. The command tickwave repair finishes it.");
+    await expect(refused(page)).toHaveText("fixtures/cut-off.tickwave is a tickwave recording cut off before its end, or still being written.");
     // Twice, the second time past the browser's cache, which can hold part of an older file.
     const open = ["bytes=-32768", "bytes=0-7"];
     expect(ranges).toEqual([...open, ...open]);

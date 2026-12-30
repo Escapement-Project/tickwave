@@ -21,7 +21,8 @@ use escapement_tickwave_present::wrong::Wrong;
 use std::ops::Range;
 
 use super::DecodeState;
-use super::menu::{RowMenu, asked_at, opens, unfold};
+use super::menu::{RowMenu, asked_at, opens};
+use super::opened::Opened;
 
 /// How tall the row that stands for a decoder is, and another of its rows; where a row has items
 /// over one another, how far apart its lanes are, and the room about them.
@@ -158,9 +159,14 @@ impl Shows<'_> {
     }
 }
 
-/// The rows of a decode among a graph's, with the decoders `state` has open opened, or `all`, and none
-/// of those it has hidden.
-pub(super) fn listed(of: &Of<'_>, shows: &Shows<'_>, state: &DecodeState, all: bool) -> Listed {
+/// The rows of a decode among a graph's, none of a decoder in `hidden`, and every one of those in `open`,
+/// or of all of them with None.
+pub(super) fn listed(
+    of: &Of<'_>,
+    shows: &Shows<'_>,
+    hidden: &[String],
+    open: Option<&[String]>,
+) -> Listed {
     let r = of.r;
     // One taken out goes at once, while the rest wait to be bound without it.
     let stays = |&k: &usize| {
@@ -173,16 +179,13 @@ pub(super) fn listed(of: &Of<'_>, shows: &Shows<'_>, state: &DecodeState, all: b
         let has = |&a: &usize| ids.iter().any(|of| of == id(a));
         (0..stack.len()).filter(has).collect()
     };
-    let mut analyses = without(&of.analyses(&stack), &within(&state.hidden));
+    let mut analyses = without(&of.analyses(&stack), &within(hidden));
     let channels = shows.channels(&analyses);
     for w in analyses.iter_mut().flat_map(|a| &mut a.wires) {
         *w = channels.iter().position(|c| c == w).unwrap_or_default();
     }
     let open = Open {
-        analyses: match all {
-            true => (0..stack.len()).collect(),
-            false => within(&state.open),
-        },
+        analyses: open.map_or_else(|| (0..stack.len()).collect(), within),
         hidden: (0..channels.len())
             .filter(|&c| !shows.has(channels[c]))
             .collect(),
@@ -475,7 +478,7 @@ pub(super) fn names(
         let decoder = matches!(row, Row::Decoder { .. });
         let quiet = match *row {
             Row::Decoder { row, .. } => {
-                let is_open = !naming.folds || state.open.iter().any(|o| o == id);
+                let is_open = !naming.folds || state.opened.has(id);
                 beside(of, k, is_open.then_some(row), laid.wired(listed.block))
             }
             _ => String::new(),
@@ -512,7 +515,7 @@ pub(super) fn names(
             clipped(ui, clip, |ui| {
                 if naming.folds && opens(r, k) {
                     let who = (id, name);
-                    fold(ui, p, cell, listed.inset, who, naming, &mut state.open);
+                    fold(ui, p, cell, listed.inset, who, naming, &mut state.opened);
                 }
                 if naming.named {
                     let of = (id, name, settings_says(r, k));
@@ -551,16 +554,16 @@ fn fold(
     inset: f32,
     (id, name): (&str, &str),
     naming: Naming,
-    open: &mut Vec<String>,
+    opened: &mut Opened,
 ) {
     let rect = column::chevron_rect(cell).translate(vec2(inset, 0.0));
-    let is_open = open.iter().any(|o| o == id);
+    let is_open = opened.has(id);
     let base = ui.make_persistent_id(("tickwave decoder's rows", id));
     let response = ui.interact(rect, base, Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name}'s rows")));
     (ui.ctx()).accesskit_node_builder(response.id, |node| node.set_expanded(is_open));
     if response.clicked() {
-        unfold(open, id, !is_open);
+        opened.turn(id, !is_open);
         // Laid out again this frame, the rows there as the press is let go of.
         ui.ctx()
             .request_discard("a decoder's rows were opened or shut");

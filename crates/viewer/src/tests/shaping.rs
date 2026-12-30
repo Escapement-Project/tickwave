@@ -713,7 +713,7 @@ fn the_scissors_trim_every_channel_to_a_to_b() {
 
 /// While a capture is shaped, Open annotations from a file… is off, and a sidecar dropped alone is refused at
 /// once in its words, the capture changed or not, which stays as it was: no ask comes first. Nor
-/// for files that can't open at all.
+/// for files that can't open at all, which have a tab of their own to say so.
 #[test]
 fn a_shaped_capture_takes_no_sidecar() {
     use crate::capture::CAPTURE_SIDECAR;
@@ -744,11 +744,13 @@ fn a_shaped_capture_takes_no_sidecar() {
     std::fs::write(&notes, "format = \"tickwave-annotations/1\"\n").unwrap();
     let other = dir.path().join("notes.txt");
     std::fs::write(&other, "words\n").unwrap();
-    for (dropped, said) in [(&notes, CAPTURE_SIDECAR), (&other, NOTHING_HERE)] {
+    for (dropped, said, tab) in [(&notes, CAPTURE_SIDECAR, 0), (&other, NOTHING_HERE, 1)] {
         frame(&mut app, &ctx, vec![], false, Some(dropped)).drop_without_applying_deltas();
         quiet(&mut app, &ctx);
         assert!(app.tab.leaving.is_none(), "no ask for {dropped:?}");
+        assert_eq!(app.behind.place(), tab);
         assert_eq!(app.tab.error.as_deref(), Some(said));
+        app.tabs_do(&ctx, Do::Show(0));
         let capture = app.tab.capture.as_ref().unwrap();
         assert!(capture.stage.shaping().is_some(), "the capture stays");
         assert!(capture.unsaved(), "as it was");

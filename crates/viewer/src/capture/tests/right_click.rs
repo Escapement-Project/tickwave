@@ -95,7 +95,7 @@ impl Scene {
     /// shut, one stands for its wires.
     fn on_row(&mut self, name: &str) -> egui::Pos2 {
         let ids = self.decoding.running().analyses.into_iter().map(|a| a.id);
-        self.decoding.open(ids.collect());
+        self.decoding.open(Some(ids.collect()));
         let nodes = self.whole(vec![]);
         let plot = (nodes.iter())
             .find(|(l, _)| l.starts_with("Plot."))
@@ -475,8 +475,9 @@ fn a_page_is_given_what_is_saved() {
     // A stretch, with the rows shown.
     let lanes = std::mem::replace(&mut scene.rows.lanes, vec![1]);
     scene.quiet();
-    let on = scene.on_row("SWDIO");
     scene.place_cursors([377_105_000, 377_130_000]);
+    scene.quiet();
+    let on = scene.on_row("SWDIO");
     let menu = scene.right_clicked(on);
     let view = format!(
         "<tickwave-view {files} window=\"377105000 377130000\" channels=\"SWDIO\"></tickwave-view>"

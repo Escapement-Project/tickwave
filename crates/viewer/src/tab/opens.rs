@@ -12,6 +12,7 @@ use super::Tab;
 use crate::capture::{Capture, made};
 use crate::capture_list::TableFields;
 use crate::convert::{self, Converting, Progress};
+use crate::examples::Example;
 use crate::explain::Failure;
 use crate::files::{self, SIDECAR_ALONE, Taken};
 use crate::folders::filename;
@@ -82,8 +83,7 @@ impl Tab {
                 }
                 _ => {
                     if let Some(why) = files::unread_own(&[filename(&capture)]) {
-                        self.error = Some(why.into());
-                        return;
+                        return self.unopen(filename(&capture), why.into());
                     }
                 }
             }
@@ -175,6 +175,22 @@ impl Tab {
         });
     }
 
+    /// Opens `example`, which the list of recent ones doesn't have: it is always there.
+    pub fn open_example(&mut self, shared: &mut Shared, ctx: &Context, example: &'static Example) {
+        let what = Opens {
+            name: example.name(),
+            ..Opens::default()
+        };
+        let left = shared.left_off();
+        let spools = shared.spools.clone();
+        self.begin(shared, ctx, what, move |ctx, _, _| {
+            let opened = example.open(&spools).map_err(|why| Failure::Other {
+                message: format!("Could not open {}: {why}", example.name()),
+            });
+            open_at(ctx, opened?, None, left, OpenAt::default(), &spools)
+        });
+    }
+
     /// Asks for a tab to open `given` in.
     pub fn ask_to_open(&self, shared: &mut Shared, given: Given) {
         let (by, what) = (self.id, What::Given(Box::new(given)));
@@ -206,7 +222,11 @@ impl Tab {
             false => "",
         };
         self.kept(shared, |recent| recent.remove(place));
-        self.error = Some(why + off);
+        let name = match is_address(place) {
+            true => http::name_of_address(place),
+            false => filename(Path::new(place)),
+        };
+        self.unopen(name, why + off);
     }
 
     /// Changes the list of recent ones, and says where it can't be kept.
@@ -393,14 +413,14 @@ impl Tab {
         });
     }
 
-    /// Opens the pick list's recording at `place`, which the list marks as chosen.
+    /// Opens the list's recording at `place`.
     pub fn open_member(&mut self, shared: &mut Shared, ctx: &Context, place: usize) {
-        let Some(set) = &mut self.set else { return };
-        let Some(member) = set.members.get(place).cloned() else {
+        let member = self.set.as_ref().and_then(|set| set.members.get(place));
+        let Some(member) = member.cloned() else {
             return;
         };
-        set.chosen = Some(place);
-        let target = std::mem::take(&mut set.target);
+        let target = self.set.as_mut().map(|set| std::mem::take(&mut set.target));
+        let target = target.unwrap_or_default();
         self.open_source(shared, ctx, member.source, member.hand, target);
     }
 
@@ -434,7 +454,7 @@ impl Tab {
                 }
                 match &what.place {
                     Some(place) if failure.gone() => self.gone(shared, place, failure.words()),
-                    _ => self.error = Some(failure.words()),
+                    _ => self.unopen(what.name, failure.words()),
                 }
                 return;
             }
@@ -485,5 +505,8 @@ impl Tab {
         }
         self.keep_left(shared);
         self.capture = Some(opened);
+        if let Some(set) = &mut self.set {
+            set.listed = false;
+        }
     }
 }

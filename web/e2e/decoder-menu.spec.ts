@@ -226,7 +226,7 @@ test("a stretch between the cursors comes first where it's asked for on a decode
   await page.mouse.click(plot.x + 400, y, { button: "right" });
   await expect(menu(view).locator(".of")).toHaveText([/^A to B, /, "I2C"]);
   const all = await labels(view);
-  expect(all.slice(all.indexOf("Settings…"))).toEqual(["Settings…", "Show its wires and rows", "List what it found", ...PLACES, "Hide it", "Take it off"]);
+  expect(all.slice(all.indexOf("Settings…"))).toEqual(["Settings…", "Fold into one row", "List what it found", ...PLACES, "Hide it", "Take it off"]);
   expect(all.indexOf("Settings…")).toBeGreaterThan(0);
 });
 
@@ -297,6 +297,15 @@ test.describe("on the Open page", () => {
     await bringBack(view, "SWD");
     await expect.poll(() => rowNames(view)).toEqual(all);
     expect(hides(await saved(page, "back.tickwave"))).toBeNull();
+  });
+
+  test("the only decoder, saved hidden, opens by itself as it is brought back", async ({ page }) => {
+    let view = await opened(page, "fixtures/decoding.record.tickwave");
+    await take(view, "SWD", "Hide it");
+    view = await opened(page, await saved(page, "alone.tickwave"));
+    await expect.poll(() => rowNames(view), { timeout: 30_000 }).toEqual(["SWCLK", "SWDIO"]);
+    await bringBack(view, "SWD");
+    await expect.poll(async () => (await rowNames(view)).slice(0, 3)).toEqual(["SWD, transfers", "SWCLK", "SWDIO"]);
   });
 });
 

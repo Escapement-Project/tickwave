@@ -2499,6 +2499,23 @@ fn whole(ui: &Ui, ink: &Ink, pen: &Pen, rect: Rect) -> impl Iterator<Item = Shap
         .map(Shape::mesh)
 }
 
+/// A channel's line along `columns`, each from its top to its foot and with its share of ink; what
+/// doesn't touch the one before it starts a line of its own.
+pub(crate) fn small_columns(ui: &Ui, columns: &[(Rect, f32)], p: &Palette) -> Option<Shape> {
+    let pen = Pen::plain(p.ink, p.line_weight);
+    let mut s = Scratch::new(ui);
+    for run in columns.chunk_by(|a, b| a.0.right() == b.0.left() && a.1 == b.1) {
+        let tint = Tint(run[0].1, 1.0);
+        let run = run.iter().map(|&(rect, _)| Column {
+            rect,
+            tint,
+            joined: true,
+        });
+        s.run(&run.collect::<Vec<_>>(), 1.0, &pen);
+    }
+    (!s.mesh.is_empty()).then(|| Shape::mesh(s.mesh))
+}
+
 /// The trace beside a row of a list, or of what else happened on a card: channel `c` of `answer`
 /// over its window, stretched across `rect`, an analog one's from the least to the greatest value
 /// of `scale`, or with none of its own.

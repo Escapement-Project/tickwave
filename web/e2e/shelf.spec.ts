@@ -132,6 +132,7 @@ test("a press on an entry opens its list, another entry's takes its place, and a
   // Low on the page, so there is room above the view for what it grows by.
   const view = await open(page, `src=${RECORD}&${READ}&style=${encodeURIComponent("margin: 400px 0")}`);
   await expect.poll(() => entries(view)).toHaveLength(5);
+  await view.locator(".foot").evaluate((foot) => foot.scrollIntoView({ block: "end" }));
   const [canvas, ...controls] = await places(view);
   const pressed = await entry(view, "wire").boundingBox();
   await expect(shelf(view)).toBeHidden();

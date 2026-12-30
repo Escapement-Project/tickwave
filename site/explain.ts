@@ -35,7 +35,7 @@ export function explanation(f: Failure): string {
     case "not-recording":
       return `${f.name} isn't a tickwave recording. The viewer reads .tickwave files, and converts a capture into one first.`;
     case "unfinished":
-      return `${f.name} is a tickwave recording cut off before its end, or still being written. The command tickwave repair finishes it.`;
+      return `${f.name} is a tickwave recording cut off before its end, or still being written.`;
     case "unrepairable":
       return `${f.name} is a tickwave recording cut off before its end, or still being written. It can't be repaired: ${f.message}.`;
     case "no-loader":

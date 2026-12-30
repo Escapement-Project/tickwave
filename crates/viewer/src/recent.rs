@@ -1,22 +1,23 @@
 //! The recordings, captures and addresses opened last, which a tab with nothing open opens again. The
 //! list is in the settings file and nowhere else.
 
+mod sketches;
+
 use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
-use eframe::egui::{Context, Event, Ui};
+use eframe::egui::{Context, Event};
 use escapement_tickwave_desktop as desktop;
 use serde::{Deserialize, Serialize};
 
-use crate::command::{Command, Next};
 use crate::files::{self, CaptureFiles, Kind, SIDECAR_ALONE, Taken};
 use crate::folders::{filename, own_files};
 use crate::http::{self, is_address};
 use crate::settings::settings_problem;
-use crate::source::{At, Item};
+use crate::sketch::Sketch;
+use crate::source::{At, Item, Source};
+use sketches::Sketches;
 
-pub const MOST: usize = 10;
-/// What Clear the list does beside.
-const CLEARS: &str = "Also forgets where you left off in each recording";
+const MOST: usize = 10;
 
 /// The settings file's key.
 #[derive(Default, Serialize, Deserialize)]
@@ -32,8 +33,9 @@ pub struct Recent {
     /// Without one, the list goes with the window.
     file: Option<PathBuf>,
     places: Vec<String>,
-    /// There was a list as the window opened.
-    pub began: bool,
+    sketches: Sketches,
+    /// Those opened since they were last drawn.
+    undrawn: Vec<String>,
     /// The last frame that showed it.
     shown: u64,
     /// The list couldn't be kept, which the window has said once.
@@ -47,7 +49,6 @@ impl Recent {
             ..Self::default()
         };
         recent.read();
-        recent.began = !recent.is_empty();
         recent
     }
 
@@ -70,6 +71,7 @@ impl Recent {
         {
             self.places = kept.recent;
             self.places.truncate(MOST);
+            self.sketches.read(file);
         }
     }
 
@@ -83,6 +85,9 @@ impl Recent {
 
     /// Puts `place` first. What is wrong, where the list can't be kept.
     pub fn add(&mut self, place: &str) -> Option<String> {
+        if !self.undrawn.iter().any(|p| p == place) {
+            self.undrawn.push(place.to_owned());
+        }
         self.change(|places| {
             places.retain(|p| p != place);
             places.insert(0, place.to_owned());
@@ -95,7 +100,12 @@ impl Recent {
     }
 
     pub fn clear(&mut self) -> Option<String> {
-        self.change(Vec::clear)
+        let problem = self.change(Vec::clear);
+        if let Some(file) = &self.file {
+            // They are of no recording listed, and go with the next one drawn.
+            let _ = sketches::keep(file, None);
+        }
+        problem
     }
 
     /// Changes the file's list and not this window's copy, so what other windows opened stays.
@@ -142,22 +152,22 @@ impl Recent {
         words.collect()
     }
 
-    /// An entry for each and one that clears the list, each drawn by `entry` from its words and what
-    /// they don't say: the whole place.
-    pub fn entries(
-        &self,
-        ui: &mut Ui,
-        pressed: &mut Vec<Command>,
-        mut entry: impl FnMut(&mut Ui, &str, &str) -> bool,
-    ) {
-        for (words, place) in self.words().iter().zip(&self.places) {
-            if entry(ui, words, place) {
-                pressed.push(Command::Open(Next::Recent(place.clone())));
-            }
+    /// Has the recording at `place`, which `source` holds, drawn for the list, where it was opened
+    /// since it was last drawn. One at a time: called in each frame, for each recording open.
+    pub fn draw(&mut self, ctx: &Context, place: &str, source: &Source) {
+        self.sketches.go_on();
+        if self.undrawn.iter().any(|p| p == place) && !self.sketches.drawing() {
+            self.undrawn.retain(|p| p != place);
+            let file = self.file.clone().filter(|_| !self.unkept);
+            self.sketches.draw(ctx, place, source.clone(), file);
         }
-        ui.separator();
-        if entry(ui, "Clear the list", CLEARS) {
-            pressed.push(Command::Forget);
+    }
+
+    /// Gives `each` of them what it is called, its whole place, and what it looks like.
+    pub fn list(&mut self, mut each: impl FnMut(&str, &str, Option<&mut Sketch>)) {
+        self.sketches.go_on();
+        for (words, place) in self.words().iter().zip(&self.places) {
+            each(words, place, self.sketches.of(place));
         }
     }
 }

@@ -19,10 +19,23 @@ impl Tab {
         let unzipping = names.map(|names| format!("Unzipping {names}…"));
         let opening = self.opening.as_ref().map(|o| o.line(now));
         let under_way = [repairing, unzipping, opening].into_iter().flatten();
+        let shown = self.capture.iter().filter(|_| !self.lists());
         (under_way.map(Said::UnderWay))
             .chain(self.error.clone().map(Said::Problem))
-            .chain(self.capture.iter().flat_map(|c| c.says(now)))
+            .chain(shown.flat_map(|c| c.says(now)))
             .collect()
+    }
+
+    /// Says `why` what goes by `name` doesn't open.
+    pub fn unopen(&mut self, name: String, why: String) {
+        self.unopened = Some((name, why.clone()));
+        self.error = Some(why);
+    }
+
+    /// The name of what didn't open, while that is what is wrong.
+    pub fn unopened(&self) -> Option<&str> {
+        let (name, why) = self.unopened.as_ref()?;
+        (self.error.as_ref() == Some(why)).then_some(name)
     }
 
     /// What it says in this frame, and what the reader can do about that.

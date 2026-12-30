@@ -55,7 +55,7 @@ pub fn show(
             all.push((READ_BY.into(), of.read.line.clone()));
             listed(ui, palette, &all);
         });
-        entries::show(ui, palette, by.id, (capture, of.off), pressed);
+        entries::show(ui, palette, by.id, (capture, of.off, of.listed), pressed);
     });
 }
 

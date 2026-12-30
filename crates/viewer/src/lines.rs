@@ -1,4 +1,4 @@
-//! What words take across, and what a screen reader reads of them.
+//! What words take across, what a screen reader reads of them, and what the keys bring in sight.
 
 use eframe::egui;
 
@@ -23,4 +23,12 @@ pub fn live(ui: &egui::Ui, id: egui::Id) {
     ui.ctx().accesskit_node_builder(id, |node| {
         node.set_live(egui::accesskit::Live::Polite);
     });
+}
+
+/// `response`'s widget, scrolled into sight as the keys come to it.
+pub fn in_sight(response: egui::Response) -> egui::Response {
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+    response
 }

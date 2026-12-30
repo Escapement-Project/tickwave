@@ -9,7 +9,7 @@ use crate::tabs::Do;
 
 pub enum Command {
     Open(Next),
-    /// Open an address…, whose form then asks for one.
+    /// To type an address: in the tab where that has nothing open, else in Open an address…'s form.
     Address,
     /// Take names and decoders from a recording….
     Setup,
@@ -21,10 +21,12 @@ pub enum Command {
     Discard,
     /// Stop, while an address opens, or Cancel, while a capture converts.
     Stop,
+    /// Back, under what didn't open or a list: to the list, or to the recording open before it.
+    Back,
+    /// Back to the list, that the recording shown was chosen from.
+    List,
     /// Stop repair, while a copy is written.
     StopRepair,
-    /// Close, on the pick list.
-    ClosePicks,
     /// Remove, on a merge's recording at this place.
     Remove(usize),
     /// The merge shown to be made again, as the clocks of its recordings are held.
@@ -49,10 +51,12 @@ pub enum Next {
     Annotations,
     /// The files dropped, a dropped folder's own files in its place, with its name.
     Dropped(Vec<PathBuf>, Option<String>),
-    /// The pick list's recording at this place.
+    /// The list's recording at this place.
     Member(usize),
     /// One of the recent ones.
     Recent(String),
+    /// One of those that come with the program, by its place.
+    Example(usize),
     /// The capture the recording shown was saved from, back in its place (Shape again).
     ShapeAgain,
     /// Repair a copy, of the file the last open found cut off, which then opens.

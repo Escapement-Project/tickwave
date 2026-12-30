@@ -11,6 +11,7 @@ name = "tickwave-viewer"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive"] }
 eframe = "0.37"
 egui = { version = "0.37", default-features = false, features = ["experimental"] }

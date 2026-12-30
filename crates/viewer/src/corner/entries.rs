@@ -30,18 +30,27 @@ pub struct Off {
     pub busy: Option<&'static str>,
 }
 
-/// Lays them out. `by`, which opened the sheet, has the focus back once the export's form is shut.
+/// Lays them out, with the way back to the list of as many recordings as are `listed` that it was
+/// chosen from. `by`, which opened the sheet, has the focus back once the export's form is shut.
 pub fn show(
     ui: &mut Ui,
     p: &Palette,
     by: Id,
-    (capture, off): (&mut Capture, Off),
+    (capture, off, listed): (&mut Capture, Off, Option<usize>),
     pressed: &mut Vec<Command>,
 ) {
     // What saves them elsewhere needs them read.
     capture.read_notes(ui.ctx());
     ui.spacing_mut().item_spacing.y = 6.0;
-    group(ui, p, |ui| files(ui, p, (capture, off), pressed));
+    group(ui, p, |ui| {
+        if let Some(count) = listed {
+            let words = format!("Back to the list of {count} recordings");
+            if Entry::new(Mark::Order, &words).off(off.busy).show(ui, p) {
+                pressed.push(Command::List);
+            }
+        }
+        files(ui, p, (capture, off), pressed);
+    });
     group(ui, p, |ui| {
         let words = capture.back_words();
         let back = Entry::new(Mark::Back, words).says(Some(BACK));

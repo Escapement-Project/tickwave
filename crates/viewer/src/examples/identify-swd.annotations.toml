@@ -1,0 +1,41 @@
+format = "tickwave-annotations/1.3"
+recording = "identify-swd.tickwave"
+recording_id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697"
+
+[[annotation]]
+id = "first-wait"
+ref = "swd/wait/379057159"
+label = "The target answers WAIT"
+
+[[annotation]]
+id = "attach"
+start = "376.719436 ms"
+end = "377.140560 ms"
+channels = ["SWCLK", "SWDIO"]
+label = "Attaching: line reset, select, line reset, then the first read"
+
+[[annotation]]
+id = "line-reset"
+start = "376.719436 ms"
+end = "376.774581 ms"
+channels = ["SWCLK", "SWDIO"]
+label = "Line reset: SWDIO held high for 51 clocks"
+
+[[annotation]]
+id = "jtag-to-swd"
+start = "376.845430 ms"
+end = "376.862938 ms"
+channels = ["SWCLK", "SWDIO"]
+label = "The JTAG-to-SWD select sequence, 0xE79E"
+
+[[annotation]]
+id = "dpidr-read"
+ref = "swd/transfer/377095057"
+label = "Reading the debug port's ID register"
+text = "A DP read of DPIDR. The probe drives the request; the target drives the acknowledge and the data, 0x6BA02477."
+
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }

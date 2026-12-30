@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{Context, ViewportCommand};
 
-use crate::files::Taken;
+use crate::files::{Taken, only_sidecars};
 use crate::handed::Given;
 use crate::leaving::Leave;
 use crate::navigation::OpenAt;
@@ -68,8 +68,8 @@ impl App {
         }
     }
 
-    /// Takes the tab in front away where it was made for what has just been stopped from opening, and
-    /// goes back to the one that asked for it.
+    /// Takes the tab in front away where it was made for what has just been stopped from opening, or
+    /// didn't open, and goes back to the one that asked for it.
     pub(crate) fn stopped(&mut self) {
         let Some(by) = self.tab.by.filter(|_| self.tab.empty()) else {
             return;
@@ -120,8 +120,8 @@ impl App {
     }
 
     /// Gives what tabs were asked to open a tab: the one that has it open already, the one it was
-    /// asked in where that is empty, else one of its own. What goes with the recording shown, or
-    /// can't be opened, stays with the tab it was asked in.
+    /// asked in where that is empty, else one of its own, as what can't be opened has. What goes with
+    /// the recording shown stays with the tab it was asked in.
     pub(crate) fn open_asked(&mut self, ctx: &Context) {
         for Asked { by, what } in std::mem::take(&mut self.shared.asked) {
             let by = self.place_of(by);
@@ -151,6 +151,7 @@ impl App {
                     tab.open_given(shared, ctx, recording, sidecar, target);
                 }
                 What::Files(files) => tab.take(shared, ctx, files),
+                What::Unopened(name, why) => tab.unopen(name, why),
             }
         }
     }
@@ -159,6 +160,7 @@ impl App {
         let open = |given: &Given| self.having(given).map_or(Whose::Nobodys, Whose::Open);
         match what {
             What::Given(given) => open(given),
+            What::Unopened(..) => Whose::Nobodys,
             What::Files(Files { items, .. }) => {
                 let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
                 let tab = self.behind.row(&self.tab).nth(by);
@@ -167,6 +169,7 @@ impl App {
                         (on_disk(items, recording, &sidecar).as_ref()).map_or(Whose::Nobodys, open)
                     }
                     Some(Taken::Pick { .. } | Taken::Convert) => Whose::Nobodys,
+                    Some(Taken::Refuse(_)) if !only_sidecars(&names) => Whose::Nobodys,
                     _ => Whose::Its,
                 }
             }
@@ -176,6 +179,14 @@ impl App {
     /// The place of the first tab that has what `given` names open, or is opening it.
     pub(crate) fn having(&self, given: &Given) -> Option<usize> {
         self.behind.row(&self.tab).position(|tab| tab.has(given))
+    }
+
+    /// The name of the tab that the one in front was made from, where that is there and nothing but
+    /// what is opening keeps this one.
+    pub(crate) fn asker(&self) -> Option<String> {
+        let by = self.tab.by.filter(|_| self.tab.set.is_none())?;
+        let tab = self.behind.row(&self.tab).find(|tab| tab.id == by)?;
+        Some(tab.name())
     }
 
     fn place_of(&self, tab: TabId) -> usize {

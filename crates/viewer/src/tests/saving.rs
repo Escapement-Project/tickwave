@@ -419,7 +419,7 @@ fn leaving_a_changed_capture_asks_first() {
     // As a recording chosen from a set's list, which opens in its place, asks.
     let items = [Item::path(crate::testing::fixture("energy.tickwave"))];
     app.tab.set = Some(Set::of(&[(0, None)], &[], &items));
-    press(&mut app, &ctx, "energy.tickwave");
+    press_listed(&mut app, &ctx, "energy.tickwave, 30.0\u{a0}ms, 6 channels");
     let said = quiet(&mut app, &ctx);
     assert!(
         said.iter().any(|(l, _)| l == LOSE_CAPTURE_ON_OPEN),

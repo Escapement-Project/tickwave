@@ -353,6 +353,11 @@ off the UI thread; the graph draws meanwhile. A sidecar that doesn't fit the rec
 writer hasn't finished, or a viewer `release` let go of returns an error, and the viewer keeps the
 annotations it had.
 
+`SmallRecording` draws a whole recording in small, for a list of them: up to six of its channels, from its
+first tick to its last. Read one from an open `Recording`, in about two columns for each point it will be
+wide, and paint it in a rect of any size. `to_bytes` and `from_bytes` let you keep it, so that a list shows
+its recordings without opening them.
+
 ## A recording being written
 
 What you do for a viewer of a recording that its writer is still writing:
@@ -1033,8 +1038,12 @@ names after its own. The row draws the items of the kind the decoder's schema le
 that overlap share its height. The chevron before the name opens its wires and its other rows under
 it, and shuts them again. Decoders that read the same wires are a tree under one set of them, joined
 to it by lines, and one that reads another decoder lies under that one. Which rows a view has comes
-from `present::rows`, so the web view has the same. `DecodeState::opened` names the open ones and
-`DecodeState::open` opens those a host kept from before.
+from `present::rows`, so the web view has the same.
+
+As the first decoders come, the topmost opens by itself if you'd see no trace otherwise, because they
+read every channel. `DecodeState::opened` names the open ones. To open the same ones next time, keep
+what `DecodeState::left_open` gives, and hand it to `DecodeState::open`. It gives None while the reader
+hasn't opened or shut any.
 
 A decoder's row reads its item at the pointer, in the fullest words that fit, or while the pointer
 is elsewhere, at the item selected. A box too narrow for its label has it to its right, where it

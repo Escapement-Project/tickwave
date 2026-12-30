@@ -8,6 +8,7 @@ import { readAt } from "../prober.ts";
 import { sameKey } from "../render/decoded.ts";
 import { FOLD_X, GRIP_X, NAME_X, nameEnd, nameMiddle, nameX, readingEnd, type ListLine, type RowList } from "../render/listed.ts";
 import type { Plot, Row } from "../render/plot.ts";
+import { opensFirst, type ViewRow } from "../rows.ts";
 import { asksForMenu, placeAt, type Point } from "./menu.ts";
 import type { RecordingInfo } from "../source.ts";
 import type { Analyses, ItemKey } from "../decode/protocol.ts";
@@ -18,7 +19,7 @@ import { byFinger, FINGER_PX } from "./finger.ts";
 import type { KeptHead } from "./kept-head.ts";
 import { icon } from "./icons.ts";
 import type { LengthRows } from "./length-rows.ts";
-import { listOf, type Block, type Listed } from "./listing.ts";
+import { listOf, type Block, type Listed, type Listing } from "./listing.ts";
 import type { RowPlace } from "./row-place.ts";
 import type { Sharing } from "./sharing.ts";
 import { TRACE_NAMES_CSS, TraceNames } from "./trace-names.ts";
@@ -53,7 +54,7 @@ export const ROWS_CSS = `.row-name { position: absolute; left: 0; width: 100%; h
 @media (pointer: coarse) {
   .row-name > .row-grip { display: none; }
   .row-name > button:is(.name, .fold, .row-out) { min-width: ${FINGER_PX}px; height: ${FINGER_PX}px; margin-top: ${-FINGER_PX / 2}px; }
-  .row-name > button.name { height: var(--high, ${FINGER_PX}px); margin-top: calc(var(--high, ${FINGER_PX}px) / -2); }
+  .row-name > button.name { height: var(--high, ${FINGER_PX}px); margin-top: calc(var(--high, ${FINGER_PX}px) / -2 + var(--lower, 0px)); }
 }
 @media print { .row-name { display: none; } }
 /* The row that one being dragged joins where it's let go. */
@@ -121,8 +122,12 @@ export class RowsList {
   readonly #host: RowsHost;
   readonly #cells = new Map<string, Cell>();
   #listed: Listed | null = null;
-  /** The analyses the reader opened, by id. */
+  /** The analyses open, by id. */
   readonly #open = new Set<string>();
+  /** The one that opens by itself, or null for none, once the first with a row have come (`opensFirst`). */
+  #first: string | null | undefined;
+  /** The view was told which are open. */
+  #told = false;
   #order: readonly string[] | null = null;
   /** The channels whose rows the reader keeps at the top, by name. */
   #kept: ReadonlySet<string> = new Set();
@@ -141,6 +146,8 @@ export class RowsList {
   /** Another recording: nothing open, moved or cited. */
   forget(): void {
     this.#open.clear();
+    this.#first = undefined;
+    this.#told = false;
     this.#order = null;
     this.#kept = new Set();
     this.#cited = null;
@@ -148,15 +155,22 @@ export class RowsList {
     this.#moving = null;
   }
 
-  /** The analyses the reader opened, the order given to the rows, null for their own, and the
-   * channels whose rows are kept at the top. */
+  /** The analyses open before the reader opened or shut any. */
+  get opened(): readonly string[] {
+    return this.#first ? [this.#first] : [];
+  }
+
+  /** The analyses open, the order given to the rows, null for their own, and the channels whose rows
+   * are kept at the top. */
   get stand(): { readonly open: readonly string[]; readonly order: readonly string[] | null; readonly kept: readonly string[] } {
     return { open: [...this.#open].sort(), order: this.#order, kept: [...this.#kept].sort() };
   }
 
   set stand({ open, order, kept }) {
+    const first = this.#first;
     this.forget();
     for (const id of open) this.#open.add(id);
+    [this.#first, this.#told] = [first, true];
     [this.#order, this.#kept] = [order, new Set(kept)];
   }
 
@@ -198,7 +212,7 @@ export class RowsList {
     if (!info) return null;
     const { plot } = this.#host;
     const own = this.#host.capture()?.own;
-    const listed = listOf({
+    const from = (): Listing => ({
       channels: plot.rowChannels(),
       info,
       shown: (c) => plot.shownName(info.channels[c]),
@@ -209,6 +223,7 @@ export class RowsList {
       lengths: this.#host.lengths().channels,
       shut: this.#host.capture()?.shut ?? new Set(),
       open: this.#open,
+      opened: new Set(this.opened),
       hidden: this.#host.hidden(),
       cited: this.#cited,
       wires: this.#host.article() || own != null,
@@ -217,9 +232,26 @@ export class RowsList {
       finger: byFinger(),
       width,
     });
+    let listed = listOf(from());
+    if (this.#opensFirst(listed.list.first)) listed = listOf(from());
     this.#listed = listed;
     const moving = this.#moving ? this.#blockOf(this.#moving.channel) : -1;
     return { ...listed.list, moving: moving < 0 ? null : moving };
+  }
+
+  /** Whether one opens by itself, as the first decoders with a row come: `rows` with none open. */
+  #opensFirst(rows: readonly ViewRow[]): boolean {
+    const analyses = this.#host.analyses()?.analyses ?? [];
+    if (analyses.length === 0) {
+      // Those added once the reader has taken out every one are the first again.
+      if (this.#first !== undefined) [this.#first, this.#told] = [undefined, false];
+      return false;
+    }
+    if (this.#first !== undefined || analyses.every((a) => this.#host.hidden().has(a.id))) return false;
+    const k = opensFirst(rows);
+    this.#first = k === null ? null : analyses[k].id;
+    if (this.#first !== null && !this.#told) this.#open.add(this.#first);
+    return this.#first !== null;
   }
 
   /** Shows the group of analysis `id` as a page that cites an item of its row at `lane` has it. */
@@ -719,8 +751,13 @@ export class RowsList {
     const { plot } = this.#host;
     for (const { box, line, name } of this.#cells.values()) {
       if (line.row.kind === "lengths") this.#tell(name, line.row.of);
-      const top = `${(plot.drawnTop(line.id) ?? line.top) + nameMiddle(line, plot.list?.band ?? 0, plot.keyed.has(line.id))}px`;
+      const band = plot.list?.band ?? 0;
+      const [plain, middle] = [false, plot.keyed.has(line.id)].map((keyed) => nameMiddle(line, band, keyed));
+      const top = `${(plot.drawnTop(line.id) ?? line.top) + middle}px`;
       if (box.style.top !== top) box.style.top = top;
+      // By finger a name over its key is pressed about its row's middle, off the row above.
+      const lower = plain === middle ? "" : `${plain - middle}px`;
+      if (box.style.getPropertyValue("--lower") !== lower) box.style.setProperty("--lower", lower);
     }
   }
 

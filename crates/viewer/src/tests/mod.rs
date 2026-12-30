@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::shelf::List;
 
-use crate::address::NOT_AN_ADDRESS;
+use crate::address::{Addresses, NOT_AN_ADDRESS};
 use crate::capture::{Capture, Offer, STILL_LOADING, Stage};
 use crate::dialog::Wants;
-use crate::empty::{HINT, WIDTH as EMPTY_WIDTH};
+use crate::empty::WIDTH as EMPTY_WIDTH;
 use crate::folders::filename;
 use crate::http::is_address;
 use crate::leaving::{
@@ -142,6 +142,12 @@ fn click(app: &mut App, ctx: &Context, at: egui::Pos2) {
     for events in crate::testing::click(at) {
         frame(app, ctx, events, false, None).drop_without_applying_deltas();
     }
+}
+
+/// Presses the recording of a set's list that says `label` once it has been read.
+fn press_listed(app: &mut App, ctx: &Context, label: &str) {
+    comes(app, ctx, label);
+    press(app, ctx, label);
 }
 
 fn press(app: &mut App, ctx: &Context, label: &str) {
@@ -495,121 +501,6 @@ fn copies(names: &[(&str, &str)]) -> tempfile::TempDir {
     dir
 }
 
-/// Two recordings dropped with one's sidecar make the pick list: the web's lead, the
-/// recordings in order, "with its annotations" by the one that has its sidecar. Choosing one
-/// opens it with that sidecar, and the list stays, marking it; Close puts the list away.
-#[test]
-fn several_recordings_dropped_make_a_list_each_opens_from() {
-    if !generated("identify-swd.swd.jsonl") {
-        return;
-    }
-    let dir = copies(&[
-        ("identify-swd.tickwave", "identify-swd.tickwave"),
-        (
-            "identify-swd.annotations.toml",
-            "identify-swd.annotations.toml",
-        ),
-        ("identify-swd.swd.jsonl", "identify-swd.swd.jsonl"),
-        ("identify-jtag.tickwave", "identify-jtag.tickwave"),
-    ]);
-    let d = dir.path();
-    let ctx = desktop_context();
-    let mut app = app(None);
-    let names = [
-        "identify-swd.tickwave",
-        "identify-swd.annotations.toml",
-        "identify-jtag.tickwave",
-    ];
-    dropping(&mut app, &ctx, &names.map(|n| d.join(n)));
-    let nodes = quiet(&mut app, &ctx);
-    let said: Vec<&str> = nodes.iter().map(|(l, _)| l.as_str()).collect();
-    let at = |l: &str| {
-        said.iter()
-            .position(|s| *s == l)
-            .unwrap_or_else(|| panic!("{l} in {said:?}"))
-    };
-    at("There are 2 recordings here. Choose one to open:");
-    let (jtag, swd) = (at("identify-jtag.tickwave"), at("identify-swd.tickwave"));
-    let row = |l: &str| nodes.iter().find(|(s, _)| s == l).unwrap().1;
-    assert!(
-        row("identify-jtag.tickwave").top() < row("identify-swd.tickwave").top(),
-        "{jtag} {swd}"
-    );
-    assert_eq!(
-        said.iter()
-            .filter(|s| **s == "with its annotations")
-            .count(),
-        1
-    );
-    assert!(row("with its annotations").center().y == row("identify-swd.tickwave").center().y);
-    press(&mut app, &ctx, "identify-swd.tickwave");
-    run_until(&mut app, &ctx, SIZE, "the open", |app| {
-        app.tab.opening.is_none() && app.tab.capture.is_some()
-    });
-    let sidecar = app
-        .tab
-        .capture
-        .as_ref()
-        .and_then(|c| c.sidecar_path().map(Path::to_path_buf));
-    assert_eq!(sidecar, Some(d.join("identify-swd.annotations.toml")));
-    assert_eq!(
-        app.tab.set.as_ref().and_then(|s| s.chosen),
-        Some(1),
-        "marked, and still shown"
-    );
-    press(&mut app, &ctx, "Close");
-    assert!(app.tab.set.is_none());
-}
-
-/// The pick list holds its rows whole: with a few, every row shows in full and the list
-/// doesn't scroll, so nothing is cut at the panel's edge and no scroll bar shows; with more
-/// than its height holds, it scrolls.
-#[test]
-fn the_pick_list_shows_its_rows_whole_and_scrolls_past_its_height() {
-    let ctx = desktop_context();
-    for (count, scrolls) in [(2, false), (12, true)] {
-        let mut app = app(None);
-        let items: Vec<Item> = (0..count)
-            .map(|i| Item::path(PathBuf::from(format!("/nowhere/r{i}.tickwave"))))
-            .collect();
-        let members: Vec<_> = (0..count).map(|i| (i, None)).collect();
-        let mut set = Set::of(&members, &[], &items);
-        set.chosen = Some(count - 1);
-        app.tab.set = Some(set);
-        let row = |app: &mut App| {
-            let nodes = quiet(app, &ctx);
-            (nodes.iter())
-                .find(|(l, _)| l == "r0.tickwave")
-                .unwrap_or_else(|| panic!("{nodes:?}"))
-                .1
-        };
-        for _ in 0..3 {
-            row(&mut app);
-        }
-        let before = row(&mut app);
-        let wheel = vec![
-            egui::Event::PointerMoved(before.center()),
-            egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, -200.0),
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Wheel,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ];
-        frame(&mut app, &ctx, wheel, false, None).drop_without_applying_deltas();
-        for _ in 0..30 {
-            row(&mut app);
-        }
-        let after = row(&mut app);
-        assert_eq!(
-            after != before,
-            scrolls,
-            "{count} rows: {before:?} then {after:?}"
-        );
-    }
-}
-
 /// A recording dropped with the only sidecar beside it opens with that sidecar, whatever its
 /// name; a folder dropped alone opens as its own files would, those in folders inside it left
 /// out.
@@ -680,6 +571,8 @@ fn a_zip_opens_as_its_files_would_whichever_tool_wrote_it() {
     }
 }
 
+const SWD_WITH: &str = "identify-swd.tickwave, 524\u{a0}ms, 2 channels, with its annotations";
+
 /// A zip of several recordings, or one dropped with a recording beside it, makes the pick
 /// list, each recording with its own sidecar from the zip.
 #[test]
@@ -710,7 +603,7 @@ fn a_zip_of_several_recordings_makes_the_list() {
         assert_eq!(listed, names, "{drop:?}");
         let hands: Vec<bool> = set.members.iter().map(|m| m.hand.is_some()).collect();
         assert_eq!(hands, [false, true], "{drop:?}");
-        press(&mut app, &ctx, "identify-swd.tickwave");
+        press_listed(&mut app, &ctx, SWD_WITH);
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
             app.tab.opening.is_none() && app.tab.capture.is_some()
         });
@@ -759,7 +652,7 @@ fn a_zips_sidecar_reads_its_includes_from_the_zip() {
         let mut app = app(None);
         app.tab.take(&mut app.shared, &ctx, Files::of(items, None));
         if app.tab.set.is_some() {
-            press(&mut app, &ctx, "identify-swd.tickwave");
+            press_listed(&mut app, &ctx, SWD_WITH);
         }
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
             app.tab.opening.is_none() && app.tab.capture.is_some()
@@ -796,7 +689,7 @@ fn a_cut_off_recording_in_a_zip_offers_no_repair() {
         app.tab.unzipping.is_none() && app.tab.opening.is_none()
     });
     let says = "identify-swd.tickwave is a tickwave recording cut off before its end, or still \
-                being written. Unzip it, and the command tickwave repair finishes the copy.";
+                being written. Unzip it and open the file, and Repair a copy finishes it.";
     assert_eq!(app.tab.error.as_deref(), Some(says));
     assert_eq!(app.tab.repairable, None);
     assert!(
@@ -847,10 +740,12 @@ fn an_address_opens_with_the_sidecar_at_its_address() {
             .into(),
     );
     let ctx = desktop_context();
-    let mut app = app(None);
+    let mut app = adding::showing(&ctx, &crate::testing::fixture("energy.tickwave"));
     app.shared.address = Some(AddressForm {
-        recording: server.url("/f/identify-swd.tickwave"),
-        sidecar: server.url("/f/identify-swd.annotations.toml"),
+        given: Addresses {
+            recording: server.url("/f/identify-swd.tickwave"),
+            sidecar: server.url("/f/identify-swd.annotations.toml"),
+        },
         ..AddressForm::default()
     });
     // A modal lays itself out in its first frame and shows from the next.
@@ -980,12 +875,12 @@ fn the_command_line_takes_addresses() {
     assert!(!is_address("http:/"));
 }
 
-/// Ctrl+L (Cmd+L on macOS), and File → Open an address…, show the form; an Open with something
-/// that isn't an address says so and keeps the form; Cancel puts it away.
+/// Ctrl+L (Cmd+L on macOS) over a recording shows the form; an Open with something that isn't an
+/// address says so and keeps the form; Cancel puts it away.
 #[test]
 fn open_an_address_shows_its_form_and_says_what_isnt_an_address() {
     let ctx = desktop_context();
-    let mut app = app(None);
+    let mut app = adding::showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
     let ctrl_l = egui::Event::Key {
         key: egui::Key::L,
         physical_key: None,
@@ -1006,7 +901,7 @@ fn open_an_address_shows_its_form_and_says_what_isnt_an_address() {
     )
     .drop_without_applying_deltas();
     assert_eq!(
-        app.shared.address.as_ref().unwrap().recording,
+        app.shared.address.as_ref().unwrap().given.recording,
         "https://e.org/x"
     );
     for (recording, sidecar) in [
@@ -1014,16 +909,14 @@ fn open_an_address_shows_its_form_and_says_what_isnt_an_address() {
         ("https://e.org/a.tickwave", "a.toml"),
     ] {
         let form = app.shared.address.as_mut().unwrap();
-        form.recording = recording.into();
-        form.sidecar = sidecar.into();
+        form.given.recording = recording.into();
+        form.given.sidecar = sidecar.into();
         press(&mut app, &ctx, "Open");
         assert!(app.tab.opening.is_none(), "{recording}");
         assert!(tells(&mut app, &ctx, NOT_AN_ADDRESS), "{recording}");
     }
     press(&mut app, &ctx, "Cancel");
     assert!(app.shared.address.is_none());
-    press(&mut app, &ctx, "Open an address…");
-    assert!(app.shared.address.is_some());
 }
 
 /// An address that doesn't give a recording says why in the Open page's words: a 404, no
@@ -1046,7 +939,7 @@ fn an_address_that_fails_says_why_in_the_open_pages_words() {
         (
             server.url("/f/cut.tickwave"),
             "cut.tickwave is a tickwave recording cut off before its end, or still being \
-             written. Download it, and the command tickwave repair finishes the copy."
+             written. Download it and open the file, and Repair a copy finishes it."
                 .to_owned(),
         ),
     ] {
@@ -1589,28 +1482,6 @@ fn a_sidecar_dropped_alone_reads_over_the_recording_shown() {
     );
 }
 
-/// Choosing from the list with the annotations' changes not saved asks first, in the web's
-/// words, as another recording dropped does.
-#[test]
-fn choosing_from_the_list_with_unsaved_changes_asks_first() {
-    let (_dir, ctx, mut app) = shown(true);
-    let fixtures = crate::testing::fixtures();
-    let paths = [
-        fixtures.join("energy.tickwave"),
-        fixtures.join("phased.tickwave"),
-    ];
-    let items: Vec<Item> = paths.into_iter().map(Item::path).collect();
-    app.tab.set = Some(Set::of(&[(0, None), (1, None)], &[], &items));
-    press(&mut app, &ctx, "phased.tickwave");
-    assert!(matches!(
-        app.tab.leaving,
-        Some(Leave::Open(Next::Member(1)))
-    ));
-    assert!(app.tab.opening.is_none());
-    let said = quiet(&mut app, &ctx);
-    assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
-}
-
 /// Frames of `app` in a window `size` points, the app's logic run in each, until `done`.
 /// Returns the last frame's labelled nodes.
 fn run_until(
@@ -1815,8 +1686,8 @@ fn repair_a_copy_asks_first_where_changes_arent_saved() {
     assert!(app.tab.capture.as_ref().is_some_and(Capture::unsaved));
 }
 
-/// An open that fails says why in the Open page's words, read out as it comes: with nothing shown, in
-/// the middle of the window, under what that says, which keeps its place.
+/// An open that fails says why in the Open page's words, read out as it comes: with nothing shown,
+/// where captures are dropped, and what is under that keeps its place.
 #[test]
 fn a_failed_open_says_why_in_the_empty_window() {
     let dir = tempfile::tempdir().unwrap();
@@ -1828,10 +1699,9 @@ fn a_failed_open_says_why_in_the_empty_window() {
     dressed(&ctx);
     ctx.enable_accesskit();
     let mut app = app(None);
-    let hint = HINT;
     let place = |app: &mut App| {
         let nodes = quiet(app, &ctx);
-        (nodes.iter()).find(|(l, _)| l == hint).unwrap().1
+        (nodes.iter()).find(|(l, _)| l == "Open").unwrap().1
     };
     let before = place(&mut app);
     app.tab
@@ -1868,11 +1738,7 @@ fn a_failed_open_says_why_in_the_empty_window() {
         .map(|(_, r)| r.width())
         .fold(f32::INFINITY, f32::min);
     assert!(widest <= EMPTY_WIDTH, "the window's, wrapped: {widest}");
-    assert_eq!(
-        place(&mut app),
-        before,
-        "what the window says keeps its place"
-    );
+    assert_eq!(place(&mut app), before);
 }
 
 /// The window takes the recording's title once it opens, its file's name where it states
@@ -1953,9 +1819,12 @@ mod reworking;
 mod saving;
 mod sending;
 mod setup;
+mod several;
 mod shaping;
 mod sizes;
+mod start;
 mod tabs;
 mod told;
+mod unopened;
 mod unsaved;
 mod writing;

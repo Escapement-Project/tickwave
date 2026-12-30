@@ -130,7 +130,8 @@ end stays on the screen.
 
 In the web viewer, a decoder's track stands among the channels and takes its wires in, where it was
 under all of them. It starts as one row, and the chevron before its name opens its other rows and its
-wires. Drag any row by the dots before its name, or press the arrow keys on them, to put it elsewhere.
+wires. The first one starts open if the decoders read every channel, as you'd see no trace otherwise.
+Drag any row by the dots before its name, or press the arrow keys on them, to put it elsewhere.
 Each row says at the right of its name what it reads at the pointer, or at the item you've selected.
 The time axis and the notes are over the rows, and stay in sight while the rows scroll.
 
@@ -138,6 +139,20 @@ In the web viewer, a strip over the time axis has the whole recording, with what
 raised piece of it. Drag that piece to move, drag an end of it to zoom, or press elsewhere on the strip
 to go there. It shows how much happens on the digital channels, with the first analog channel above
 them, and marks your cursors and the item selected.
+
+An empty tab of the native viewer has one place to drop a capture or choose it, with an address and two
+examples under it, as on the Open page. What you opened last is there with its channels drawn small, its
+length and how many it has. For Rust hosts, `SmallRecording` draws a whole recording so, for a list of
+them, and can be kept as bytes.
+
+A file that the native viewer can't open gets a tab that says why, with a way back to the recording you had
+open. For Logic 2's own `.sal` file, it draws the clicks that export it, as the Open page does. If a
+recording was cut off before anything in it was whole, it says that it can't be repaired. For one at an
+address or in a zip, it says to download or unzip it first, and then press Repair a copy.
+
+In the native viewer, a folder or a `.zip` with several recordings gives you a list with each one's channels
+drawn small, its length and how many it has. The one you choose opens in the same tab, and the bar over it
+is gone. Under its name is the way back to the list.
 
 Beside the strip, two arrows go back to what was on screen before and forward again, as Backspace and
 Shift+Backspace do. The button after them shows the whole capture, and Fit the whole capture is gone
@@ -461,7 +476,8 @@ For Rust hosts, the graph draws the grips, and `Graph::grips(false)` leaves them
 edge of your own.
 
 In the native viewer, a decoder has one row among the channels, where the wires it reads were, with
-their names after its own. The arrow before its name opens its wires and its other rows. Decoders on
+their names after its own. The arrow before its name opens its wires and its other rows. The first one
+starts open if the decoders read every channel, as you'd see no trace otherwise. Decoders on
 the same wires stand under them as a tree. Every row has a grip: drag it, or press the up or down
 arrow on it, and the row moves, a decoder with everything on it. A decoder's name opens its settings,
 which can remove it too.
@@ -474,7 +490,8 @@ view, and again to go back.
 
 For Rust hosts, `Graph::names_column` arranges a graph like that, and `Graph::decoded` always does.
 `Shown::rows_moved` says which rows moved, `DecodeState::opened` which decoders are open, and
-`Y::Whole` keeps a trace on its whole range. `Decode::tracks_height` and `keys::TRACK` are gone.
+`DecodeState::left_open` which to open again next time. `Y::Whole` keeps a trace on its whole range.
+`Decode::tracks_height` and `keys::TRACK` are gone.
 
 In the native viewer, the whole recording has a strip over the time axis, with what's on screen as a
 raised piece of it. Drag that piece to move, drag an end of it to zoom, or press elsewhere on the
@@ -508,7 +525,7 @@ an empty sidecar put in it.
 What you can do with a recording is under its name too, in the native viewer as on the Open page: open
 another, export it, take a picture, or change the settings. What you can't do now says why. The File, View
 and Help menus are gone, and with them Alt+F, Alt+V and Alt+H. Every other key is as it was. An empty tab
-has the ways to open something, what you opened last, the settings, the keys and About tickwave.
+has the settings, the keys and About tickwave at its foot.
 
 You set a capture up in its rows in the native viewer too, as on the Open page. Each has a tick to leave
 the channel out, its name and its unit, and says how many edges it has. Press the name a channel has in

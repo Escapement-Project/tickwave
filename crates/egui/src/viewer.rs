@@ -193,7 +193,7 @@ fn extremes(over: &StripAnswer) -> Option<ValueRange> {
 }
 
 /// The least and greatest finite value of `columns`; None where they hold none.
-fn finite_range(columns: &AnalogColumns) -> Option<ValueRange> {
+pub(crate) fn finite_range(columns: &AnalogColumns) -> Option<ValueRange> {
     let finite = |v: &&f64| v.is_finite();
     let lo = (columns.min.iter())
         .filter(finite)

@@ -245,7 +245,7 @@ click a character to select its byte. A byte you shouldn't trust is underlined.
 
 ### The first bytes are outlined
 
-![A UART's row at the start of a capture. The first seven bytes and the eight after them, "sending" and a space, are outlined in orange, and the seventh is underlined in red for its error. The line then idles, and the bytes after that, "boot", have a plain outline](img/decoders/uart-marked-day.webp)
+![A UART open at the start of a capture. In its row the first seven bytes and the eight after them, "sending" and a space, are outlined in orange, and the seventh is underlined in red for its error, which the errors row calls "Framing error". The line then idles, and the bytes after that, "boot", have a plain outline](img/decoders/uart-marked-day.webp)
 
 This capture started while the line was already talking. The decoder takes the first fall it sees
 for a start bit, but that one was in the middle of a byte. So seven bytes came out wrong before it

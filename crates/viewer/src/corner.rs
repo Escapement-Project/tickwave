@@ -86,6 +86,8 @@ pub struct Of<'a> {
     pub capture: &'a mut Capture,
     pub read: &'a Read,
     pub off: entries::Off,
+    /// How many recordings are in the list it was chosen from, where it was.
+    pub listed: Option<usize>,
 }
 
 impl Corner {

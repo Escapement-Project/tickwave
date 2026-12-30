@@ -13,7 +13,7 @@ use crate::http::tests::{Reply, head, ranged, serve};
 use crate::testing::{click, fixture};
 
 /// An app with nothing open and `places` in its list, the first the last opened, kept in `dir`.
-fn listing(dir: &Path, places: &[String]) -> App {
+pub(super) fn listing(dir: &Path, places: &[String]) -> App {
     let file = Some(dir.join("tickwave-viewer.json"));
     let mut list = Recent::load(file.clone());
     for place in places.iter().rev() {
@@ -25,19 +25,19 @@ fn listing(dir: &Path, places: &[String]) -> App {
 }
 
 /// `path` as the list keeps it: on Windows, without its `..` and with one kind of slash.
-fn text(path: &Path) -> String {
+pub(super) fn text(path: &Path) -> String {
     let whole = std::path::absolute(path).unwrap();
     whole.to_str().unwrap().to_owned()
 }
 
 /// The list as another window would read it.
-fn kept(dir: &Path) -> Vec<String> {
+pub(super) fn kept(dir: &Path) -> Vec<String> {
     let file = std::fs::read(dir.join("tickwave-viewer.json")).unwrap();
     let file: serde_json::Value = serde_json::from_slice(&file).unwrap();
     serde_json::from_value(file["recent"].clone()).unwrap()
 }
 
-fn open(app: &mut App, ctx: &Context, what: &str) {
+pub(super) fn open(app: &mut App, ctx: &Context, what: &str) {
     app.open_asked(ctx);
     run_until(app, ctx, WIDE, what, |app| {
         app.tab.opening.is_none() && app.tab.unzipping.is_none()
@@ -206,7 +206,7 @@ fn a_new_tab_opens_a_recent_one() {
     find(&nodes, "demo-logic.vcd");
     let clear = find(&nodes, "Clear the list").rect.center();
     let nodes = after(&mut app, &ctx, WIDE, click(clear));
-    assert!(!labels(&nodes).contains(&"Open recent"));
+    assert!(!labels(&nodes).contains(&"Opened before"));
     assert_eq!(kept(dir.path()), [""; 0]);
 }
 
@@ -225,8 +225,8 @@ fn a_recent_one_opens_beside_what_is_there() {
     assert!(first.capture.as_ref().unwrap().editing_changed());
 }
 
-/// The empty window has the list under what it says, whole in the least window. One that's gone
-/// says so and leaves it, and nothing over it moves; another opens.
+/// The empty window has the list under where captures are dropped, whole across the least window. One
+/// that's gone says so and leaves it, and nothing over it moves; another opens.
 #[test]
 fn the_empty_window_opens_a_recent_one() {
     let ctx = desktop_context();
@@ -253,20 +253,15 @@ fn the_empty_window_opens_a_recent_one() {
         text(&gone)
     );
     assert_eq!(app.tab.error, Some(said));
-    assert!(!labels(&nodes).contains(&"gone.tickwave"));
+    assert_eq!(app.tab.name(), "gone.tickwave");
+    let listed = |n: &&crate::testing::Node| n.label == "gone.tickwave" && n.rect.top() >= at.top();
+    assert!(nodes.iter().find(listed).is_none());
     assert_eq!(kept(dir.path()).len(), 2);
     let place = |nodes: &[crate::testing::Node], words: &str| find(nodes, words).rect;
-    let first = "identify-swd.tickwave";
-    assert_eq!(place(&nodes, first), place(&before, first));
+    for still in ["identify-swd.tickwave", "Open"] {
+        assert_eq!(place(&nodes, still), place(&before, still), "{still}");
+    }
     assert_eq!(place(&nodes, "energy.tickwave"), at, "in its place");
-    let hint = |nodes: &[crate::testing::Node]| {
-        nodes
-            .iter()
-            .find(|n| n.value == HINT || n.label == HINT)
-            .unwrap()
-            .rect
-    };
-    assert_eq!(hint(&nodes), hint(&before));
     after(&mut app, &ctx, WIDE, click(at.center()));
     open(&mut app, &ctx, "the last");
     let name = app.tab.capture.as_ref().unwrap().source.name();
@@ -300,39 +295,6 @@ fn the_empty_windows_foot_has_what_the_name_would() {
             let nodes = after(&mut app, &ctx, SIZE, click(at));
             let has = nodes.iter().any(|n| n.label.starts_with(shows));
             assert_eq!(has, shown, "{link}");
-        }
-    }
-}
-
-/// An empty tab opens files, a folder or an address, each by a button of its own in the middle, and none
-/// while it waits for an answer.
-#[test]
-fn the_empty_window_has_the_ways_to_open() {
-    let ctx = desktop_context();
-    let dir = tempfile::tempdir().unwrap();
-    let ways = ["Open…", "Open a folder…", "Open an address…"];
-    for places in [vec![], vec![text(&fixture("identify-swd.tickwave"))]] {
-        for way in ways {
-            let mut app = listing(dir.path(), &places);
-            let nodes = after(&mut app, &ctx, WIDE, vec![vec![]]);
-            let button = find(&nodes, way);
-            assert!(!button.off);
-            let [left, right] = [find(&nodes, ways[0]).rect, find(&nodes, ways[2]).rect];
-            let middle = (left.left() + right.right()) / 2.0;
-            assert!((middle - WIDE.x / 2.0).abs() < 2.0, "{middle}");
-            let pressed = after(&mut app, &ctx, WIDE, click(button.rect.center()));
-            match way {
-                "Open…" => {
-                    let wants = &app.tab.dialog.as_ref().unwrap().wants;
-                    assert!(matches!(wants, Wants::Files { add: false }));
-                }
-                "Open a folder…" => {
-                    let wants = &app.tab.dialog.as_ref().unwrap().wants;
-                    assert!(matches!(wants, Wants::Folder { add: false }));
-                }
-                _ => assert!(app.shared.address.is_some()),
-            }
-            assert!(ways.iter().all(|way| find(&pressed, way).off), "{way}");
         }
     }
 }
