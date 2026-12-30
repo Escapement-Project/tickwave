@@ -634,7 +634,8 @@ export class List {
       const near = this.#near(seq >= this.#afresh);
       spans = await source.read(this.#windowed ? this.#host.window() : null, near, Math.ceil(this.#reel.shown) || FEW);
     } catch (e) {
-      if (!isAbort(e)) this.#host.fail(e);
+      // What was read of a decoder that is gone, or decodes otherwise by now, nobody waits for.
+      if (source === this.#source && seq === this.#seq && !isAbort(e)) this.#host.fail(e);
       return;
     }
     if (source !== this.#source || seq !== this.#seq) return;
@@ -1413,7 +1414,8 @@ export class List {
           if ((got?.rows.length ?? 0) < end - start) this.#asked.delete(page);
         },
         (e: unknown) => {
-          if (gen === this.#gen) this.#asked.delete(page);
+          if (source !== this.#source || gen !== this.#gen) return;
+          this.#asked.delete(page);
           if (!isAbort(e)) this.#host.fail(e);
         },
       );
