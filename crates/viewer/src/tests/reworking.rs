@@ -613,6 +613,7 @@ fn leaving_one_that_no_file_has_asks_first() {
     let mut s = Shown::new("energy.tickwave", "never.tickwave");
     s.power("Drawn");
     let asks = |s: &mut Shown, words: &str| {
+        rest(&s.ctx);
         frame(&mut s.app, &s.ctx, vec![], true, None).drop_without_applying_deltas();
         assert!(
             s.says(&format!("{words} Close the window and lose them?")),
