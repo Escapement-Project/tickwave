@@ -319,6 +319,36 @@ fn a_kind_chosen_moves_none_of_them() {
     assert!(lasts.len() > 2, "{lasts:?}");
 }
 
+/// Where what's typed finds none of the kind that was chosen, the list has all that was found, and
+/// the kind is chosen again as there are some of it.
+#[test]
+fn a_kind_no_longer_found_leaves_all() {
+    let mut h = whole();
+    typed(&mut h, "read");
+    found(&mut h);
+    let of = "SWD transfer";
+    let chosen = |h: &Harness<'static, Configuring>| -> Vec<String> {
+        chips(h).into_iter().filter(|c| c.2).map(|c| c.0).collect()
+    };
+    let (_, at, _) = (chips(&h).into_iter())
+        .find(|c| c.0.starts_with(of))
+        .unwrap();
+    super::super::click(&mut h, at.center());
+    h.run_steps(3);
+    assert!(chosen(&h)[0].starts_with(of), "{:?}", chosen(&h));
+    let transfers = rows(&h);
+    typed(&mut h, "idr");
+    found(&mut h);
+    assert_eq!(chosen(&h), ["all2"]);
+    let two = rows(&h);
+    assert_eq!(two.len(), 2, "{two:?}");
+    assert!(two.iter().all(|(_, r)| r.contains("  ADIv5  ")), "{two:?}");
+    typed(&mut h, "read");
+    found(&mut h);
+    assert!(chosen(&h)[0].starts_with(of), "{:?}", chosen(&h));
+    assert_eq!(rows(&h), transfers);
+}
+
 /// A find looks in the whole capture and keeps to a span where the reader says so.
 #[test]
 fn a_find_keeps_to_the_stretch_from_a_to_b() {

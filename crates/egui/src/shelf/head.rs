@@ -235,7 +235,7 @@ fn marks(
     let of = MarksOf {
         list: open.clone(),
         narrow: narrow.map(|n| (n.lines, n.hidden.clone(), n.marked)),
-        group: state.group.clone(),
+        group: source::group(state, scene).cloned(),
         expected: scene.r.map_or_else(Vec::new, |r| r.expected().to_vec()),
         sought: find.sought.clone().filter(|_| *open == List::Find),
         notes: scene.notes.generation,
@@ -650,7 +650,7 @@ impl Head<'_> {
         did: &mut Did,
     ) -> Response {
         let p = self.scene.p;
-        let on = self.state.group.as_ref() == to;
+        let on = source::group(self.state, self.scene) == to;
         let mut job = egui::text::LayoutJob::default();
         let ink = if on { ui.visuals().panel_fill } else { p.ink };
         let quiet = if on { ink } else { p.ink_2 };
@@ -678,7 +678,7 @@ impl Head<'_> {
 
     fn groups(&self, ui: &mut Ui, did: &mut Did) {
         let (last, from) = (ui.scope_id().with("chosen"), ui.min_rect().left());
-        let chosen = self.state.group.as_ref();
+        let chosen = source::group(self.state, self.scene);
         if chosen.is_none() {
             ui.data_mut(|d| d.remove_temp::<Option<(Common, f32)>>(last));
         }
@@ -785,7 +785,7 @@ impl Head<'_> {
             false => grouped(n as u64),
         };
         let known = long.is_none_or(|long| long.text || long.apart);
-        let chosen = self.state.group.as_ref();
+        let chosen = source::group(self.state, self.scene);
         let chosen = (self.body.groups.iter()).find(|g| Some(&g.of) == chosen);
         // A group that shows whole says how many are of it, and what's there for all, of how many.
         let said = chosen.is_some_and(|g| g.count == n);
