@@ -29,6 +29,11 @@ impl DecodeState {
         by.ctx.request_repaint();
     }
 
+    /// Whether the decoders' sheet is open, or has a change of the reader's still to make.
+    pub fn has_sheet(&self) -> bool {
+        self.decoders.shows()
+    }
+
     /// Has the sheet that `was` has open over the decode `of`, with what is typed in it, and whatever
     /// else the reader asked for there: for a host that puts another decode in that one's place, one
     /// started with its `Decode::recipe`, as for a capture converted again. The sheet goes on with what
