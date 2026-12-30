@@ -237,7 +237,7 @@ test("a press on what + Row drops down is heard though the decoders come while i
   await expect(form(page).getByRole("button", { name: "Power" })).toBeVisible();
 });
 
-test("the window, a trim and a note stay as a channel is added", async ({ page }) => {
+test("the window, the cursors, a trim and a note stay as a channel is added", async ({ page }) => {
   test.setTimeout(120_000);
   await open(page);
   const view = page.locator("tickwave-view");
@@ -246,13 +246,21 @@ test("the window, a trim and a note stay as a channel is added", async ({ page }
   await page.getByLabel("Keep analog_1 from").press("Tab");
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(1000, 9000));
   await expect.poll(() => view.evaluate((v) => (v as unknown as { window: { start: number } }).window.start)).toBe(1000);
+  const cursors = (to?: { a: number; b: number }) =>
+    view.evaluate((v, to) => {
+      const at = v as unknown as { cursors: { a: number | null; b: number | null } };
+      if (to) at.cursors = to;
+      return at.cursors;
+    }, to);
   await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
   await addNote(view, "here");
   await expect(page.locator("#notes")).toContainText("here");
+  await cursors({ a: 2000, b: 4000 });
   await amps(page);
   await added(page, "I");
   await expect.poll(() => view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window)).toEqual({ start: 1000, end: 9000 });
+  expect(await cursors()).toEqual({ a: 2000, b: 4000 });
   await expect(page.getByLabel("Keep analog_1 from")).toHaveValue(/^5\.0*\sµs$/);
   await expect.poll(() => view.evaluate((v) => (v as unknown as { shape: Record<string, { keep: { from: number } | null }> }).shape.analog_1?.keep?.from ?? null)).not.toBeNull();
   await notesBeside(page);

@@ -886,7 +886,7 @@ function openPage(): void {
   /** The capture converted again with a channel added, shown as it was. */
   async function convertedAgain(made: Conversion): Promise<void> {
     await editor?.settled();
-    const { window, persistence } = shapedView!;
+    const { window, cursors, persistence } = shapedView!;
     const hidden = corner.hiddenDecoders;
     const notes = editor?.holds ? editor.text : null;
     const was = captureInfo?.contentId;
@@ -898,6 +898,7 @@ function openPage(): void {
     captureNotes = notes === null ? null : new File([was && info.contentId ? notes.replaceAll(was, info.contentId) : notes], `${stem}.annotations.toml`);
     shapeCapture((view) => {
       view.setWindow(window.start, window.end);
+      view.cursors = cursors;
       corner.hideDecoders(hidden);
       view.persistence = persistence;
     });
