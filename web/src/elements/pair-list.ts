@@ -644,7 +644,7 @@ export class PairsList extends Lists {
     const figure = (says: "shortest" | "median" | "longest", ticks: number | null, find: () => Promise<PairShown | null>): Chip => ({
       says,
       figure: ticks === null || r?.count === 0 ? "\u2013" : this.#time(ticks),
-      holds: r?.done === false,
+      holds: !r?.done,
       count: 0,
       on: this.#isAt(says),
       press: () => void this.#goTo(says, find),

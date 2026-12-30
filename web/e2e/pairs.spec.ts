@@ -955,6 +955,19 @@ test("a pair past the 10,000 listed is gone to by its bar, and all those over a 
   await expect.poll(() => says(view)).toMatch(/^the longest 1,000 of 10,501/);
 });
 
+test("the figures keep their places while pairs of other edges are looked for", async ({ page }, info) => {
+  const { view } = await open(page, info);
+  await openPairs(view);
+  const lefts = () => list(view).locator(".chips .chip").evaluateAll((all) => all.map((c) => Math.round(c.getBoundingClientRect().left)));
+  const were = await lefts();
+  const letGo = await holdCounts(page, ["pairsOn"]);
+  await ask(view, 1, { kind: "fall" });
+  await expect.poll(() => figures(view)).toEqual(["\u2013", "\u2013", "\u2013"]);
+  expect(await lefts()).toEqual(were);
+  await letGo();
+  await expect.poll(() => figures(view)).not.toContain("\u2013");
+});
+
 test("the keyboard goes through the sentence, the limit, the figures and the rows, and Escape back to the plot", async ({ page }, info) => {
   const { view } = await open(page, info);
   await openPairs(view);
