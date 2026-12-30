@@ -47,6 +47,7 @@ mod rows;
 mod shape;
 mod sharing;
 mod sheet;
+mod small_recording;
 #[cfg(feature = "decode")]
 mod stops;
 mod stretch;

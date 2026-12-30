@@ -53,6 +53,7 @@ pub mod sheet;
 pub mod shelf;
 #[cfg(feature = "decode")]
 mod small;
+mod small_recording;
 mod state;
 mod strip;
 mod sync;
@@ -97,6 +98,7 @@ pub use palette::Palette;
 #[cfg(feature = "decode")]
 pub use pictures::Pictures;
 pub use probe::{Flag, Reading};
+pub use small_recording::SmallRecording;
 #[cfg(feature = "decode")]
 pub use state::Step;
 pub use state::{Clock, ShapeState, ViewState, Window, Y};

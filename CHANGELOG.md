@@ -139,6 +139,9 @@ raised piece of it. Drag that piece to move, drag an end of it to zoom, or press
 to go there. It shows how much happens on the digital channels, with the first analog channel above
 them, and marks your cursors and the item selected.
 
+For Rust hosts, `SmallRecording` draws a whole recording in small, for a list of them, and can be kept as
+bytes.
+
 Beside the strip, two arrows go back to what was on screen before and forward again, as Backspace and
 Shift+Backspace do. The button after them shows the whole capture, and Fit the whole capture is gone
 from the ⋯ menu.

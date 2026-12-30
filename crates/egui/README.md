@@ -353,6 +353,11 @@ off the UI thread; the graph draws meanwhile. A sidecar that doesn't fit the rec
 writer hasn't finished, or a viewer `release` let go of returns an error, and the viewer keeps the
 annotations it had.
 
+`SmallRecording` draws a whole recording in small, for a list of them: up to six of its channels, from its
+first tick to its last. Read one from an open `Recording`, in about two columns for each point it will be
+wide, and paint it in a rect of any size. `to_bytes` and `from_bytes` let you keep it, so that a list shows
+its recordings without opening them.
+
 ## A recording being written
 
 What you do for a viewer of a recording that its writer is still writing:
