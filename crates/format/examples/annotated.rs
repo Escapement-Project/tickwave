@@ -125,7 +125,7 @@ fn swapped(file: &[u8], files: &Files) -> Vec<u8> {
         &mut out,
         0,
         &payload,
-        escapement_tickwave_format::header::Preamble::stating(&[]),
+        escapement_tickwave_format::header::Preamble::stating(&[], &[]),
     );
     out
 }

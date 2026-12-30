@@ -17,5 +17,6 @@ pub mod shape;
 pub mod sidecar;
 pub mod sigrok;
 mod text;
+pub mod thresholds;
 pub mod vcd;
 pub mod zipped;
