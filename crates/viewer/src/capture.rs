@@ -1058,9 +1058,8 @@ impl Capture {
     }
 
     /// Shapes the merge this recording previews, as `merging` merged it: the graph has a band a
-    /// recording over its rows, and the list its `fields` as they were. Reads where each channel's
-    /// data lies, so it belongs off the frame.
-    pub fn start_merging(&mut self, merging: Merging, fields: Option<TableFields>) {
+    /// recording over its rows. Reads where each channel's data lies, so it belongs off the frame.
+    pub fn start_merging(&mut self, merging: Merging) {
         let index = |name: &str| self.channels.iter().position(|c| c.name == name);
         let groups: Vec<(String, Vec<usize>)> = (merging.inputs.iter().enumerate())
             .map(|(k, input)| {
@@ -1085,9 +1084,6 @@ impl Capture {
         shaping.shape.set_groups(groups);
         shaping.set_clocks(&self.channels, &self.steps);
         self.shape(shaping);
-        if let Some(fields) = fields {
-            self.restore_fields(fields);
-        }
     }
 
     /// Has the rows be `shaping`'s table.

@@ -7,10 +7,10 @@ use std::sync::atomic::AtomicBool;
 
 use eframe::egui::Context;
 use escapement_tickwave_desktop::Stopped;
+use escapement_tickwave_egui::view::format::model::Ratio;
 
 use super::Tab;
 use crate::capture::{Capture, made, places};
-use crate::capture_list::TableFields;
 use crate::convert::{self, Converting, Progress};
 use crate::examples::Example;
 use crate::explain::Failure;
@@ -350,16 +350,16 @@ impl Tab {
         let Some(merging) = shown.stage.merging() else {
             return;
         };
-        let fields = shown.table_fields();
         let mut inputs = merging.inputs.clone();
         if k >= inputs.len() {
             return;
         }
         inputs.remove(k);
         if inputs.len() >= 2 {
-            return self.merge(shared, ctx, merge::Adding::of(inputs), fields);
+            return self.merge(shared, ctx, merge::Adding::of(inputs));
         }
         let Some(last) = inputs.pop() else { return };
+        let fields = shown.table_fields();
         let first = self.capture.as_mut().filter(|_| k > 0);
         if let Some(mut first) = first.and_then(Capture::take_first) {
             if let Some(mut fields) = fields {
@@ -372,11 +372,10 @@ impl Tab {
         let what = Opens {
             name: last.name.clone(),
             file: last.source.file().map(Path::to_path_buf),
+            left: Some(last.added.clone()),
             ..Opens::default()
         };
-        self.begin(shared, ctx, what, move |ctx, _, _| {
-            made::alone(ctx, last, fields)
-        });
+        self.begin(shared, ctx, what, move |ctx, _, _| made::alone(ctx, last));
     }
 
     /// Merges the recordings of the merge shown again, each stretched as its clock is held, to stand as
@@ -391,19 +390,13 @@ impl Tab {
             again: Some(None),
             ..Opens::default()
         };
-        self.merge_as(shared, ctx, what, adding, shown.table_fields());
+        self.merge_as(shared, ctx, what, adding);
     }
 
     /// Merges what `adding` merges on a worker as the open under way, saying how far each pass has got;
-    /// Cancel puts it away and leaves what is shown. The merge's list has `fields`.
-    pub fn merge(
-        &mut self,
-        shared: &mut Shared,
-        ctx: &Context,
-        adding: merge::Adding,
-        fields: Option<TableFields>,
-    ) {
-        self.merge_as(shared, ctx, Opens::default(), adding, fields);
+    /// Cancel puts it away and leaves what is shown.
+    pub fn merge(&mut self, shared: &mut Shared, ctx: &Context, adding: merge::Adding) {
+        self.merge_as(shared, ctx, Opens::default(), adding);
     }
 
     fn merge_as(
@@ -411,9 +404,14 @@ impl Tab {
         shared: &mut Shared,
         ctx: &Context,
         what: Opens,
-        adding: merge::Adding,
-        fields: Option<TableFields>,
+        mut adding: merge::Adding,
     ) {
+        // Each stretched as the list has it held.
+        let fields = self.capture.as_ref().and_then(Capture::table_fields);
+        for input in &mut adding.inputs {
+            let stretch = fields.as_ref().map(|f| f.stretch(&input.name));
+            input.stretch = stretch.unwrap_or(Ratio::ONE);
+        }
         let (spools, progress) = (shared.spools.clone(), Progress::new(ctx));
         let what = Opens {
             name: format!("{}.tickwave", adding.name()),
@@ -421,7 +419,7 @@ impl Tab {
             ..what
         };
         self.begin(shared, ctx, what, move |ctx, cancelled, _| {
-            made::merged(ctx, adding, fields, &spools, &progress, cancelled)
+            made::merged(ctx, adding, &spools, &progress, cancelled)
         });
     }
 
@@ -474,6 +472,11 @@ impl Tab {
         if !takes_place(self.capture.as_mut(), &mut opened, what.over) {
             return;
         }
+        let shown = || self.capture.as_ref()?.table_fields();
+        if let Some((added, mut fields)) = what.left.and_then(|left| Some((left, shown()?))) {
+            fields.add(&added);
+            opened.restore_fields(fields);
+        }
         if let Some(place) = &what.place {
             self.kept(shared, |recent| recent.add(place));
         }
@@ -521,6 +524,10 @@ impl Tab {
         if opened.stage.merging().is_some()
             && let Some(shown) = self.capture.take()
         {
+            // As the list stands by now: the reader could go on with it as the merge was made.
+            if let Some(fields) = shown.table_fields() {
+                opened.restore_fields(fields);
+            }
             opened.begin_from(ctx, shown, kept);
         }
         self.seat(shared, opened);

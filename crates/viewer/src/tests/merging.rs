@@ -16,6 +16,7 @@ use super::converting::{Quiet, data, settled};
 use super::shaping::{decoded, focus, key, node, nodes, press_own, started};
 use super::*;
 use crate::capture_words::{setting_time, ticks_of, time_of};
+use crate::testing::Gate;
 
 /// `key` pressed on the control labelled `label`, the keyboard's focus taken there with Tab: the
 /// list's rows past its height take no click.
@@ -410,6 +411,51 @@ fn a_merges_derived_channel_hides_as_any_does() {
         assert_eq!(shown(&app), on);
         assert_eq!(taken(&app, "V"), Some(true), "its operands stay");
     }
+}
+
+/// What the reader does to the list while another recording is being added, or one taken out, stays as
+/// that lands.
+#[test]
+fn the_list_goes_on_while_the_merge_is_made() {
+    let ctx = desktop_context();
+    let dir = copies(&[("energy.tickwave", "energy.tickwave")]);
+    let seven = dir.path().join("seven.tickwave");
+    ticking(&seven, 7_000_000, 1000);
+    let mut app = super::app(None);
+    dropping(&mut app, &ctx, &[data().join("import/demo-logic.vcd")]);
+    settled(&mut app, &ctx, "the capture");
+    let energy = dir.path().join("energy.tickwave");
+    (app.tab).add(&mut app.shared, &ctx, vec![energy], None);
+    settled(&mut app, &ctx, "two");
+    let meanwhile = |app: &mut App, does: &dyn Fn(&mut App), name: &str| {
+        let gate = Gate::shut();
+        crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
+        does(app);
+        run_until(app, &ctx, SIZE, "its first pass", |_| {
+            gate.reached.load(Ordering::Relaxed) > 0
+        });
+        typed(app, &ctx, "Name for libsigrok.D0", name);
+        keyed(app, &ctx, "Take libsigrok.D1", egui::Key::Space);
+        gate.open();
+        crate::testing::hold_passes(&ctx, None);
+        settled(app, &ctx, "it");
+        let said = node(&nodes(app, &ctx), "Name for libsigrok.D0")
+            .value
+            .clone();
+        assert_eq!(said, name);
+        taken(app, "libsigrok.D1")
+    };
+    let adds = |app: &mut App| {
+        app.tab
+            .add(&mut app.shared, &ctx, vec![seven.clone()], None);
+    };
+    assert_eq!(meanwhile(&mut app, &adds, "CS"), Some(false));
+    assert_eq!(merged(&app).len(), 3);
+    let removes = |app: &mut App| {
+        keyed(app, &ctx, "Remove seven.tickwave", egui::Key::Space);
+    };
+    assert_eq!(meanwhile(&mut app, &removes, "CK"), Some(true));
+    assert_eq!(merged(&app).len(), 2);
 }
 
 /// Remove merges what is left again, the list's fields kept by row and by recording, times as
