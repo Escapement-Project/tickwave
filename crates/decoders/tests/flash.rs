@@ -202,7 +202,7 @@ fn a_command_that_the_flash_ignores_says_why() {
     f.sends(&[0x03, 0, 0, 0], &[0xFF, 0xFF]);
     assert_eq!(
         said(&f.read(), &NOTES),
-        ["Ignored: the last status said busy"]
+        ["Sent though the last status said busy"]
     );
 }
 

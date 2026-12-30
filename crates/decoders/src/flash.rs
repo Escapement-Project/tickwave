@@ -44,7 +44,8 @@ pub const DATA: KindId = KindId(4);
 pub const STATUS: KindId = KindId(5);
 /// From the end of a program, an erase or a write of a status until the flash says it's done.
 pub const BUSY: KindId = KindId(6);
-/// The notes: a command that the flash ignores, for each reason, and a program past its page's end.
+/// The notes: a command that the flash ignores, for either reason; one sent while it may be busy; and a
+/// program past its page's end.
 pub const NOT_ENABLED: KindId = KindId(7);
 pub const WRONG_END: KindId = KindId(8);
 pub const WHILE_BUSY: KindId = KindId(9);
@@ -307,7 +308,7 @@ pub fn schema() -> Schema {
     let label = Label::default;
     let word = |bits| FieldType::Word { bits };
     let part = |kind| KindDecl::new(kind).with_parents(["command"]).with_row(1);
-    let ignored = |kind: &'static str, says: [&'static str; 2]| {
+    let noted = |kind: &'static str, says: [&'static str; 2]| {
         KindDecl::error(kind)
             .with_parents(["command"])
             .with_read_as("command")
@@ -382,20 +383,20 @@ pub fn schema() -> Schema {
                 label().text("Busy ").field(TOOK),
                 label().text("Busy"),
             ]),
-        ignored(
+        noted(
             "not-enabled",
             ["Ignored: no Write Enable before it", "Ignored"],
         ),
-        ignored(
+        noted(
             "wrong-end",
             [
                 "Ignored: its select doesn't end with its last byte",
                 "Ignored",
             ],
         ),
-        ignored(
+        noted(
             "while-busy",
-            ["Ignored: the last status said busy", "Ignored"],
+            ["Sent though the last status said busy", "Sent while busy"],
         ),
         KindDecl::new("wrapped")
             .with_parents(["command"])
@@ -871,9 +872,12 @@ impl Flash {
     /// is busy from there.
     fn does(&self, k: &mut Known, c: &Command, o: &Open, end: Tick, out: &mut Out<'_>) -> bool {
         let writes = matches!(c.does, Does::Writes | Does::Erases | Does::Programs);
-        let ignored = if k.busy && !TAKEN_BUSY.contains(&c.code) {
-            Some(WHILE_BUSY)
-        } else if writes && o.left {
+        if k.busy && !TAKEN_BUSY.contains(&c.code) {
+            out.item(WHILE_BUSY, o.start).within(o.id).close(end);
+            // It may have become ready since, unasked.
+            (k.busy, k.enabled) = (false, None);
+        }
+        let ignored = if writes && o.left {
             Some(WRONG_END)
         } else if writes && k.enabled == Some(false) {
             Some(NOT_ENABLED)
