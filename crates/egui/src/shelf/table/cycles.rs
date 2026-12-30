@@ -123,7 +123,8 @@ struct Edges<'r> {
     parts: Vec<Range<i64>>,
     /// The one part, where there is one: what is walked twice is then read once.
     held: Option<SourceEdges>,
-    closing: SourceEdges,
+    /// None where the wire ends with the span, and an edge read there would be its last again.
+    closing: Option<SourceEdges>,
 }
 
 impl<'r> Edges<'r> {
@@ -135,12 +136,14 @@ impl<'r> Edges<'r> {
         let mut parts = Vec::new();
         cut(recording, (channel, most), span, cancel, &mut parts)?;
         let read = |part: Range<i64>| recording.source_edges(channel, part, cancel);
+        let ends = recording.known(channel)?.end() <= span.end;
+        let closing = (!ends).then(|| read(span.end..span.end.saturating_add(1)));
         let held = match &parts[..] {
             [part] => Some(read(part.clone())?),
             _ => None,
         };
         Ok(Self {
-            closing: read(span.end..span.end.saturating_add(1))?,
+            closing: closing.transpose()?,
             recording,
             channel,
             cancel,
@@ -176,7 +179,9 @@ impl<'r> Edges<'r> {
                 }
             }
         }
-        part(&self.closing, false);
+        if let Some(closing) = &self.closing {
+            part(closing, false);
+        }
         Ok(())
     }
 }
