@@ -18,6 +18,7 @@ pub(crate) mod reading;
 mod rows;
 mod seek;
 mod sheet;
+pub(crate) mod stretch;
 
 use crate::column::Moment;
 use crate::decoders::{DecodersState, OtherRows};

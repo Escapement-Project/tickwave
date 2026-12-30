@@ -2514,18 +2514,17 @@ pub(crate) fn small_columns(ui: &Ui, columns: &[(Rect, f32)], p: &Palette) -> Op
 }
 
 /// The trace beside a row of a list, or of what else happened on a card: channel `c` of `answer`
-/// over its window, stretched across `rect`, an analog one's from the least to the greatest value
-/// of `scale`, or with none of its own.
+/// over its window in `pen`, stretched across `rect`, an analog one's from the least to the greatest
+/// value of `scale`, or with none of its own.
 #[cfg(feature = "decode")]
 pub(crate) fn small_trace(
     ui: &Ui,
     rect: Rect,
     (answer, c): (&Answer, usize),
     (scale, timebase): (Option<(f64, f64)>, Ratio),
-    p: &Palette,
+    (pen, p): (&Pen, &Palette),
 ) -> Vec<Shape> {
     let view = View::new(answer.window.clone(), rect);
-    let pen = Pen::plain(p.ink, p.line_weight);
     match answer.channels.get(c) {
         Some(Drawn::Analog {
             columns,
@@ -2543,10 +2542,10 @@ pub(crate) fn small_trace(
                 let scale = scale.unwrap_or_else(|| fitted(raw, false));
                 cleared(rect, scale, pen.width)
             };
-            analog_trace(ui, rect, (&c, samples.as_deref()), &view, fit, &pen, p)
+            analog_trace(ui, rect, (&c, samples.as_deref()), &view, fit, pen, p)
         }
         Some(Drawn::Digital { .. }) => {
-            driven_trace(ui, rect, (answer, c), timebase, &[(rect, pen)])
+            driven_trace(ui, rect, (answer, c), timebase, &[(rect, pen.clone())])
                 .into_iter()
                 .map(|(_, shape)| shape)
                 .collect()
