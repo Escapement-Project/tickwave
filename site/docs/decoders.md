@@ -15,7 +15,8 @@ carried under the signal. These are the ones tickwave has:
 | [UART](#uart) | one line, so add one for each direction | the baud rate, or to measure it, and the format | |
 | [I2C](#i2c) | SCL and SDA | nothing | SMBus |
 | [SMBus](#smbus) | I2C's transfers | nothing, until a message could be two things | |
-| [SPI](#spi) | SCK, the data lines, and CS if you have it | nothing, unless CS is high when it's on | |
+| [SPI](#spi) | SCK, the data lines, and CS if you have it | nothing, unless CS is high when it's on | Serial flash |
+| [Serial flash](#serial-flash) | SPI's transactions | nothing, unless it was set to 4-byte addresses before the capture began | |
 | [CAN](#can) | the line from the transceiver to its controller | the bit rate, and for CAN FD the data rate | |
 | [Clock](#a-clock) | any digital channel | nothing | |
 
@@ -24,8 +25,8 @@ app](native-viewer.md#where-things-are), it's under Decoders. [Adding a decoder]
 goes through the form. If your channels have the names in the table, the form starts on them. Each
 decoder gets a track with a few rows, and a row called bits takes the others apart.
 
-I2C, SMBus, SPI and CAN are written from their specifications, and haven't been tried on a real bus
-yet. If one reads yours wrong, please [send the
+I2C, SMBus, SPI, serial flash and CAN are written from their documents, and haven't been tried on a
+real bus yet. If one reads yours wrong, please [send the
 capture](https://github.com/Escapement-Project/tickwave/issues).
 
 `tickwave decoders` prints the list, and `tickwave decoders uart` every setting the UART one takes.
@@ -438,6 +439,52 @@ If that gets it wrong, change Lines used together:
 
 A command's dummy clocks show as bytes, because the lines don't say which clocks those are. The
 bytes that came on several lines have a text of their own, "lines of wide".
+
+[The decoder for serial flash](#serial-flash) knows how many dummy clocks each command has, and leaves
+them out of the data.
+
+## Serial flash
+
+Most of the flash chips beside a microcontroller take the same commands over SPI. This decoder names
+them, and gives each one's address and data.
+
+Choose "SPI, Flash", or if SPI is in the view already, "Serial flash on SPI". If your flash uses 4
+lines, set SPI's Lines used together to flash commands. "SPI, Flash" has it that way already.
+
+![SPI's row and the flash's under it. The flash's says Write Enable, "Erase 4 KiB 0x001000", then four times "Read Status: 0x03, busy", one that says ready, and "Page Program 0x0010F0, 38 bytes"](img/decoders/flash-day.webp)
+
+- **commands** has a box for each time the select is on.
+- **parts** has its address, its dummy clocks and its data, up to 32 bytes at a time. The data says
+  which address it's from.
+- **busy** starts where a program or an erase ends. The flash gives no signal when it's done, so the row
+  goes by the status your firmware read: "Busy 127 µs to 158.75 µs" is from the last read that said busy
+  to the first that didn't. If nothing asked again, it says "Busy over 6.75 µs".
+- **notes** says why the flash ignored a command, and where a write went somewhere else than its address
+  says.
+
+### Addresses that look wrong
+
+A flash takes addresses of 3 or 4 bytes, and a command switches between them. If that came before the
+capture began, the decoder can't know it. The first erase shows it, but what came before stays wrong. Set
+Addresses to 4 bytes.
+
+### What the flash's notes mean
+
+- **Ignored: no Write Enable before it.** Each program and each erase needs a Write Enable of its own.
+- **Ignored: its select doesn't end with its last byte.** CS went high in the middle of a byte, or too
+  late.
+- **Sent though the last status said busy.** A busy flash ignores nearly everything. It may have been
+  done by then: firmware that asks once and then waits a fixed time gets this note after each write. If
+  you know that yours waits long enough, tell the viewer to expect these.
+- **Past the page's end.** The bytes that don't fit go to the start of the same page. This one isn't an
+  error, as some drivers mean to do it.
+
+### If a name is another maker's
+
+The commands are from one part by Winbond and one by Macronix. Nearly all makers share them, but a few
+bytes mean different things: 0x15 is named Read Status 3, as Winbond has it, and reads the configuration
+register on a Macronix part. If reads come out shifted by a byte or two, your flash is set to another
+number of dummy clocks than it starts with.
 
 ## CAN
 
