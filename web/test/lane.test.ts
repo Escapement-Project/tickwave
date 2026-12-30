@@ -52,6 +52,10 @@ test("the lane says its words only with no annotation on a shown channel, and wa
   give(plot, "tracks", tracks("SWCLK"));
   assert.equal(plot.laneSays(), "No notes on the channels shown");
   assert.equal(again.walks(), 1);
+  // Beside a note being written: no words.
+  plot.draft = {} as typeof plot.draft;
+  assert.equal(plot.laneSays(), null);
+  plot.draft = null;
   // A recording-wide annotation falls on every channel.
   const wide = counted([{ id: "all", channels: null }]);
   plot.annotate(wide.annotations);
