@@ -5,10 +5,11 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { fromName } from "./corner.ts";
+import { holdable } from "./held.ts";
 import { notesBeside } from "./lists.ts";
 import { asks, channel, ends, form, id, kind, label, noteButton, press, put, text, typeEnd, wrong } from "./note.ts";
 import { rowMiddle } from "./rows.ts";
-import { details, inHead, list, openList, rows, tool } from "./shelf.ts";
+import { details, entry, inHead, list, openList, rows, tool } from "./shelf.ts";
 
 const PAGE = "/dist/site/open.html";
 const UART = "fixtures/uart.tickwave";
@@ -361,6 +362,21 @@ test("Remove asks, and takes the note out with nothing else of the file; Escape 
   await expect(heading(view)).toHaveText(byte.label);
   const [head, , tail] = SIDECAR.split(/(?=\[\[)/);
   expect(await file(view)).toBe(head + tail);
+});
+
+test("a note taken out leaves the reader in the find they have gone on to", async ({ page }) => {
+  const { hold, release } = await holdable(page);
+  const { view, byte } = await onItem(page);
+  await openList(view, "notes");
+  await rows(view).first().click();
+  await mark(view, "Remove the note").click();
+  await hold();
+  await mark(view, "Remove it").click();
+  await entry(view, "find").click();
+  await release();
+  await expect(heading(view)).toHaveText(byte.label);
+  await settled(view);
+  await expect(view.locator('[part~="list-find"]')).toBeFocused();
 });
 
 test("a note with no kind is one of those that have none, which its arrows go through", async ({ page }) => {

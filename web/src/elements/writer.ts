@@ -73,6 +73,8 @@ export class Writer implements NoteWriting {
   #begun: Begun | null = null;
   /** The marks as they stood before the note. */
   #before: Marks | null = null;
+  /** The marks as they stood when it was sent to the file: its ends there. */
+  #sent: Marks | null = null;
   #moved = 0;
   #drawing = 0;
   /** The programs' notes that the page has taken out. */
@@ -207,7 +209,7 @@ export class Writer implements NoteWriting {
     const why = await this.#page?.remove(id);
     if (why) return this.#host.fail(new Error(why.join("\n")));
     await this.#host.landed();
-    if (here) this.#host.shelf().focusCard();
+    if (here && !this.#host.shelf().left) this.#host.shelf().focusCard();
   }
 
   /** Lets the note go, asking first where the reader has written something, then runs `then`. */
@@ -225,6 +227,7 @@ export class Writer implements NoteWriting {
 
   /** The cursors moved. */
   marked(): void {
+    if (this.#sent) return;
     this.#form?.moved();
     this.#changed();
   }
@@ -352,25 +355,34 @@ export class Writer implements NoteWriting {
     const [form, page, begun] = [this.#form!, this.#page!, this.#begun!];
     form.busy = true;
     const { note } = form;
+    const sent = (this.#sent = this.#host.marks());
     const why = await page.put(note, form.was).catch((e: unknown) => [e instanceof Error ? e.message : String(e)]);
     if (this.#form !== form) return;
     form.busy = false;
     if (why) {
+      this.#sent = null;
+      this.marked();
       this.#host.shelf().showForm();
       return form.refused(why);
     }
     await this.#host.landed();
     if (this.#form !== form) return;
-    const here = this.#host.shelf().focused;
+    // What the reader went on to meanwhile stays: cursors they placed, and the list they are at, which
+    // the card can come over.
+    const now = this.#host.marks();
+    if (now.a !== sent.a || now.b !== sent.b) this.#before = null;
+    const shelf = this.#host.shelf();
+    const [here, left] = [shelf.focused, shelf.left];
     this.#end();
+    if (here && left) return;
     if (!begun.onItem) await this.#host.open(note.id, false);
-    if (here) this.#host.shelf().focusCard();
+    if (here && !shelf.left) shelf.focusCard();
   }
 
   /** Puts the form away, and the cursors where they stood. */
   #end(): void {
     if (!this.#form) return;
-    this.#form = this.#begun = null;
+    this.#form = this.#begun = this.#sent = null;
     cancelAnimationFrame(this.#drawing);
     this.#drawing = 0;
     this.#host.shelf().setForm(null);
