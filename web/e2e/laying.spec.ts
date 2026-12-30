@@ -631,6 +631,48 @@ test("a view of a decoded kind fills as the decoding goes on, and the picture it
   expect(Math.min(...each), String(each)).toBeGreaterThan(each[0] / 150);
 });
 
+test("a decoder set otherwise takes the count at the foot of what it decoded before with it, and the marks on the strip", async ({ page }) => {
+  const toml = join(dir, "uart.annotations.toml");
+  const recipe = (baud: number) => `[[decode]]\nid = "tx"\ndecoder = "uart"\nversion = 1\ninputs = { line = "TX" }\nsettings = { baud = ${baud} }\n`;
+  const file = "fixtures/uart.tickwave";
+  writeFileSync(toml, `format = "tickwave-annotations/1.1"\nrecording_id = "blake3:3c5eabd275573da6dcbef563a0bca6b27646466225b3f4127ee1a70193ae4c6c"\n\n${recipe(230_400)}`);
+  /** What of the strip's top has a mark, as its pixels say. */
+  const marks = () => strip(view).locator("canvas").first().evaluate((c) => {
+    const { width } = c as HTMLCanvasElement;
+    const { data } = (c as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, width, 6);
+    return data.reduce((h, v) => (Math.imul(h, 31) + v) | 0, 0);
+  });
+  const set = async (baud: number) => {
+    await view.evaluate((v, r) => Object.assign(v, { recipe: r }), recipe(baud));
+    await expect.poll(() => view.evaluate((v) => (v as unknown as { recipe: string }).recipe)).toContain(`baud = ${baud}`);
+    await settled(view);
+  };
+  const view = await open(page, file, toml);
+  await foot(view).click();
+  await choice(view, "what").selectOption({ label: "every UART byte" });
+  await settled(view);
+  await expect(foot(view)).toHaveText(/^\d+UART bytes$/);
+  const [slow, all] = [await count(view), await marks()];
+  await foot(view).click();
+  await settled(view);
+  await expect(foot(view)).toHaveText(`${slow}UART bytes`);
+  await set(460_800);
+  await expect(foot(view)).toHaveText("UART bytes");
+  await foot(view).click();
+  await settled(view);
+  const fast = await count(view);
+  expect(fast).not.toBe(slow);
+  const [some, kept] = [await marks(), await foot(view).textContent()];
+  expect(some).not.toBe(all);
+  // Set as it was while the view shows, it is as it was.
+  await set(230_400);
+  await expect.poll(() => count(view)).toBe(slow);
+  await expect.poll(marks).toBe(all);
+  await set(460_800);
+  await expect(foot(view)).toHaveText(kept!);
+  await expect.poll(marks).toBe(some);
+});
+
 test("a view in a page's text has its label or its sentence and the key, with nothing to change it by", async ({ page }) => {
   const table = '\n[[persistence]]\nid = "one"\nanchor = "SWCLK:rise"\naround = "-1us..2us"\ntraces = [{ channel = "SWCLK" }, { channel = "SWDIO" }]\n';
   // One that a page gives its other tools, the strip among them, hasn't got these either.

@@ -70,8 +70,11 @@ export class Lays implements Laying {
   #again = 0;
   /** By what they are taken at. */
   readonly #found = new Map<string, Found>();
-  /** By the view's id, how many it is of, as far as they are counted. */
-  readonly #counted = new Map<string, { readonly n: number; readonly total: number; readonly done: boolean }>();
+  /** By the view's id, how many it is of, as far as they are counted, and whether that is all. */
+  readonly #counted = new Map<string, { readonly n: number; readonly total: number; readonly done: boolean; readonly all: boolean }>();
+  /** The decoders and the notes that what is found and counted is of. */
+  #recipe: string | null = null;
+  #notes: readonly Annotation[] = [];
   /** The view that showed last, before the page says so. */
   #last: string | null = null;
   /** The foot's entry has had a view's name. */
@@ -237,6 +240,10 @@ export class Lays implements Laying {
 
   /** The recording's annotations, its decoders or what they found may be others. */
   changed(): void {
+    const [recipe, notes] = [this.#host.decode()?.analyses?.recipe ?? null, this.#host.notes()];
+    if (recipe !== this.#recipe) this.#others("decoded");
+    if (notes !== this.#notes) this.#others("kind");
+    [this.#recipe, this.#notes] = [recipe, notes];
     if (!this.#setup) return;
     if (this.#tables !== this.#declared) {
       this.#declared = this.#tables;
@@ -248,10 +255,18 @@ export class Lays implements Laying {
     }, AGAIN_MS);
   }
 
+  /** Lets go of where what is taken `by` its kind is, and of how many there are, as they are others
+   * now. The view that shows folds them anew, and its count stands until then. */
+  #others(by: "decoded" | "kind"): void {
+    for (const key of this.#found.keys()) if ((JSON.parse(key) as string[])[0] === by) this.#found.delete(key);
+    for (const id of this.#counted.keys()) if (id !== this.shown && this.table(id)?.table.anchor.by === by) this.#counted.delete(id);
+    if (this.at?.by === "kind") this.#findShown();
+  }
+
   /** The fold of the view that shows, by its id, went on. */
   folded(id: string, state: PersistState): void {
     const [folded, total] = [state.folded[0] ?? 0, state.total[0] ?? null];
-    if (state.refused === null) this.#counted.set(id, { n: total ?? folded, total: total ?? folded, done: state.complete });
+    if (state.refused === null) this.#counted.set(id, { n: total ?? folded, total: total ?? folded, done: state.complete, all: state.complete || total !== null });
     const v = this.stood;
     if (v?.table.anchor.by === "decoded" && v.table.id === id) {
       const f = this.#foundOf(v.table.anchor);
@@ -507,7 +522,9 @@ export class Lays implements Laying {
     const id = shown ?? (this.#stand ? this.#stand.latest : (this.#last ?? this.#tables[0]?.id ?? null));
     const table = id === null ? null : (this.table(id)?.table ?? null);
     const none = { key: LAYS, icon: "fold", count: null, fault: false, done: null, on } as const;
-    const counted = (id !== null && this.#counted.get(id)) || (on ? { n: 0, total: 0, done: false } : null);
+    const count = id === null ? undefined : this.#counted.get(id);
+    // One left before all were counted says none.
+    const counted = (on || count?.all ? count : null) ?? (on ? { n: 0, total: 0, done: false } : null);
     // The first one's name comes with its count: what stands beside it moves once.
     if (!table || (counted?.n === 0 && !counted.done && !this.#named)) return { ...none, name: "persistence" };
     this.#named = true;
