@@ -528,6 +528,13 @@ test("the sentence keeps to one line in the list's head beside a card, however l
   await kept();
 });
 
+test("a recording whose only wire has no pair says so as the list opens, and which edge is left", async ({ page }, info) => {
+  const { view } = await openWith(page, info, { WAKE: [1000] }, 2000, { window: [0, 2000] });
+  await openList(view, "pairs");
+  await expect(list(view).locator(".none")).toHaveText("No pairs of these edges.");
+  await expect.poll(() => apart(view)).toEqual(["1 edge whose partner may not be recorded"]);
+});
+
 test("the edges in no pair and the wider question are each a press away, and pressed again all are listed", async ({ page }, info) => {
   const { view } = await open(page, info);
   await openPairs(view);

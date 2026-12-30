@@ -222,7 +222,8 @@ export class PairsList extends Lists {
     const l = this.#pairs.loaded();
     if (this.#ends || !l) return;
     const [pointed, all] = [this.#pairs.pointed(), this.#digital(l)];
-    this.#try(pointed !== null ? [pointed] : [...all, ...all.slice(0, 1)]);
+    // Of the only one there is, it is told once that it has none.
+    this.#try(pointed !== null ? [pointed] : all.length > 1 ? [...all, all[0]] : all);
   }
 
   #try([channel, ...next]: readonly number[]): void {
