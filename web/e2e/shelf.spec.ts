@@ -7,7 +7,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { answered, holdable, hold, letGo, letGoOne, waiting } from "./held-decode.ts";
 import { rowNames, unfold } from "./rows.ts";
-import { count, details, entry, find, inHead, list, openList, place, pressAsItGrows, risen, rows, says, shelf, traces } from "./shelf.ts";
+import { count, details, entry, find, inHead, list, noted, openList, place, pressAsItGrows, risen, rows, says, shelf, traces } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
 const RECORD = "fixtures/decoding.record.tickwave";
@@ -1428,4 +1428,22 @@ test("the rows a shelf covers are counted in a pill at the plot's foot, which sc
   await expect.poll(async () => ((await pill.isVisible()) ? number(await pill.textContent()) : 0)).toBeLessThan(before);
   await entry(view, "find").click();
   await expect(shelf(view)).toBeHidden();
+});
+
+test("a view sent to another recording, and back before that one is here, has every entry of its foot again", async ({ page }) => {
+  await page.route("**/overlaid.bundle.tickwave", () => {});
+  await page.goto(`${VIEW}?src=fixtures/decoding.bundle.tickwave&open&editor`);
+  const view = page.locator("#v");
+  await expect(noted(view)).toHaveText(/^\d+$/);
+  await view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
+  const entries = () => view.locator('[part~="foot-button"]').evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")));
+  const was = await entries();
+  await view.evaluate(async (v) => {
+    const src = v.getAttribute("src")!;
+    v.setAttribute("src", src.replace("decoding", "overlaid"));
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+    v.setAttribute("src", src);
+    await (v as HTMLElement & { settled(): Promise<void> }).settled();
+  });
+  await expect.poll(entries).toEqual(was);
 });

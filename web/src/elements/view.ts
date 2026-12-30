@@ -1625,6 +1625,8 @@ export class TickwaveView extends TickwaveElement {
       this.#tools?.corner.noted();
     }
     this.#decoding.decodeFor(l);
+    // Told while no recording was here, the foot lacks the notes of one that is back.
+    this.#tools?.shelf.foots();
     if (fresh || annotated) this.#plot.overlays = overlaysIn(l.annotations.declared.overlays, (name) => channelIndex(l.info, name));
     this.#layout(fresh || annotated);
     this.#describeLane();
