@@ -2,12 +2,13 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use escapement_tickwave_egui::view::{Bytes, Error};
 use escapement_tickwave_files::{Original, Staged, same_file};
+use escapement_tickwave_format::auxiliary::place_decode_record;
 use escapement_tickwave_format::bundle::{Tail, bundled_tail};
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::ContentId;
@@ -23,16 +24,31 @@ use crate::source::Source;
 /// Bytes read at a time from the recording copied.
 const CHUNK: usize = 1 << 20;
 
-/// Writes the recording `capture` holds, with `files` bundled in it, or as it is where there are none,
+/// What a recording is written with: the files of its sidecar, and its decode record, framing included.
+pub struct Within {
+    pub files: BTreeMap<String, String>,
+    pub record: Option<Vec<u8>>,
+}
+
+impl From<BTreeMap<String, String>> for Within {
+    fn from(files: BTreeMap<String, String>) -> Self {
+        Self {
+            files,
+            record: None,
+        }
+    }
+}
+
+/// Writes the recording `capture` holds, with what is to be `within` it, or as it is where nothing is,
 /// at `path`; over a file there where `over`. The notes, as the new recording has them.
 pub fn write(
     capture: &Source,
     path: &Path,
     expected: ContentId,
-    files: Option<BTreeMap<String, String>>,
+    within: Option<Within>,
     over: bool,
 ) -> Result<Option<Sidecar>, Error> {
-    let (out, notes) = written(capture, staged(capture, path, over)?, expected, files)?;
+    let (out, notes) = written(capture, staged(capture, path, over)?, expected, within)?;
     out.place()?;
     Ok(notes)
 }
@@ -43,10 +59,13 @@ fn written(
     capture: &Source,
     mut out: Staged,
     expected: ContentId,
-    files: Option<BTreeMap<String, String>>,
+    within: Option<Within>,
 ) -> Result<(Staged, Option<Sidecar>), Error> {
-    if let Some(files) = files {
-        let (out, notes) = bundled(capture, out, expected, files)?;
+    if let Some(Within { files, record }) = within {
+        let (mut out, notes) = bundled(capture, out, expected, files)?;
+        if let Some(record) = record {
+            put_record(out.file(), &record)?;
+        }
         return Ok((out, Some(notes)));
     }
     let source = capture.bytes()?;
@@ -92,15 +111,15 @@ pub struct Filed {
     pub held: Option<Arc<Sidecar>>,
 }
 
-/// Puts `files` in the recording's file `of`, in the place of the notes it had, or has the file be the
-/// recording `now` holds, of its content id, with `files` in it, or as it is where there are none. The
+/// Puts what is to be `within` it in the recording's file `of`, in the place of what it had, or has the
+/// file be the recording `now` holds, of its content id, with that in it, or as it is with None. The
 /// file stays as it was until the new one is whole. Refused where it isn't as `of` says, as another
 /// program may have saved notes there, or is written to meanwhile, and where there is a sidecar beside
 /// it now, which is read instead of them. The notes, as the recording has them now.
 pub fn put_in(
     of: &Filed,
     now: Option<(&Source, ContentId)>,
-    files: Option<BTreeMap<String, String>>,
+    within: Option<Within>,
 ) -> Result<Option<Sidecar>, Error> {
     let path = &*of.at;
     let changed = match now {
@@ -124,7 +143,7 @@ pub fn put_in(
     }
     let itself = Source::File(path.to_owned());
     let (capture, expected) = now.unwrap_or((&itself, of.id));
-    let (out, notes) = written(capture, Staged::replacing(path)?, expected, files)?;
+    let (out, notes) = written(capture, Staged::replacing(path)?, expected, within)?;
     let placed = out.place_if(|| {
         if beside(path).is_file() {
             return Err(io::Error::other(
@@ -194,6 +213,17 @@ pub fn bundled(
     Ok((out, notes))
 }
 
+/// Puts the decode record `record` in the recording that `out` holds.
+fn put_record(out: &mut fs::File, record: &[u8]) -> Result<(), Error> {
+    let head = footer(&*out)?;
+    let own = read(&*out, head.trailer.footer_offset, head.trailer.footer_len)?;
+    let placed = place_decode_record(&own, &head, Some(record), |at, len| read(&*out, at, len))?;
+    out.set_len(placed.keep)?;
+    out.seek(SeekFrom::Start(placed.keep))?;
+    out.write_all(&placed.tail)?;
+    footer(&*out).map(drop)
+}
+
 /// The first `end` bytes of `source`, through `take` a chunk at a time.
 fn chunks(
     source: &dyn Bytes,
@@ -231,7 +261,7 @@ pub fn footer(bytes: &dyn Bytes) -> Result<Footer, Error> {
     Footer::read(bytes.size()?, |offset, len| read(bytes, offset, len))
 }
 
-fn read(from: &dyn Bytes, offset: u64, length: u32) -> Result<Vec<u8>, Error> {
+pub fn read(from: &dyn Bytes, offset: u64, length: u32) -> Result<Vec<u8>, Error> {
     let mut bytes = vec![0; length as usize];
     from.read_at(offset, &mut bytes)?;
     Ok(bytes)

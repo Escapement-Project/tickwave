@@ -366,13 +366,24 @@ There are more ways to save:
 If agents wrote some of the notes, Agents' notes too is behind the arrow as well. Without its tick, the first
 two leave those notes out. They stay in your own recording, and Save keeps them there.
 
+Tick What was decoded too in the same place for a long capture. The recording then has [its decode
+record](converter.md#writing-the-decode-into-the-recording), and opens with the decoding done. The app
+decodes all of it as you tick it, and then says how much that adds to the file. The tick is for the recording
+that Save writes as well as for a copy. If the notes are in a sidecar, Save leaves the recording alone, so
+there it's only for the copy.
+
+A recording that has a decode record already keeps it, and the tick is on. If you change the decoders, Save
+decodes it again first. You can go on working meanwhile, or press Cancel beside the recording's name, which
+leaves your changes unsaved.
+
 ## Sending a recording
 
 Press Send it, under the recording's name:
 
 - **The file** has your notes and decoders in it, whether you've saved them or not. The recording you have
   open stays as it is. If you've added nothing, the new file is the one you opened, byte for byte. To send it
-  without the notes that agents wrote, take the tick off Agents' notes too.
+  without the notes that agents wrote, take the tick off Agents' notes too. With [What was decoded
+  too](#saving-your-notes) it opens with its decoding done.
 - **A link to this window** opens the recording on the Open page, at the stretch you have on screen. It only
   works for a recording you opened from an address. What you haven't put at that address doesn't go along.
 - **Copy for a page and Open in the browser** are the two [a right-click has](#right-clicking), for all that's

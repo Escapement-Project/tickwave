@@ -11,7 +11,7 @@ use escapement_tickwave_egui::icons::{self, Mark, ROOM};
 use escapement_tickwave_egui::sheet::{Entry, Sheet, Stands, group};
 
 use super::save::AGENTS_TOO;
-use super::{Dropped, lane};
+use super::{Dropped, decoded, lane};
 use crate::annotation_edit::Elsewhere;
 use crate::capture::sending::{Along, Linked};
 use crate::capture::{Capture, Offer, UNREAD};
@@ -78,6 +78,7 @@ impl Sending {
                         {
                             capture.set_agents_too(too);
                         }
+                        decoded::tick(ui, capture);
                     });
                 });
                 ui.columns(2, |ui| {

@@ -1,8 +1,10 @@
 //! What Send gives of the recording (`crate::corner`), and what goes along.
 
+use eframe::egui;
 use escapement_tickwave_egui::view::readouts::format_count;
 
 use super::Capture;
+use crate::annotation_edit::Too;
 use crate::browser::Way;
 use crate::source::Source;
 
@@ -96,6 +98,22 @@ impl Capture {
     pub fn agents_too(&self) -> Option<bool> {
         let document = self.annotating.editing.document()?;
         (document.agents() > 0).then(|| document.agents_too())
+    }
+
+    /// Whether what was decoded goes along in the recording that Save or a copy writes, where the notes
+    /// are read and anything decodes. That of a capture being set up isn't kept, and one that is still
+    /// being written has no end to decode to.
+    pub fn decoded_too(&self) -> Option<Too> {
+        let recorded = self.stage.shaping().is_none() && self.stage.followed().is_none();
+        let recipe = &self.decoding.recipe;
+        let document = self.annotating.editing.document()?;
+        (recorded && !recipe.analyses.is_empty()).then(|| document.decoded_too(recipe))
+    }
+
+    pub fn set_decoded_too(&mut self, ctx: &egui::Context, on: bool) {
+        if let Some(document) = self.annotating.editing.document_mut() {
+            document.set_decoded_too(ctx, on, &self.decoding.recipe);
+        }
     }
 
     pub fn set_agents_too(&mut self, too: bool) {

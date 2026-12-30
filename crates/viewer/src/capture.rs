@@ -563,7 +563,7 @@ impl Capture {
         // One that only the list has, as its writer's on a recording followed, goes with none.
         let chosen =
             chosen.filter(|id| (self.annotating.editing.document()).is_some_and(|d| d.has(id)));
-        let landed = self.annotating.editing.poll(ctx);
+        let landed = (self.annotating.editing).poll(ctx, &self.decoding.registry());
         // After the poll: a document read in this frame doesn't know the shape yet.
         if let Some(shaping) = self.stage.shaping() {
             let moves: Vec<_> = (shaping.shape.moves().into_iter())
@@ -923,6 +923,7 @@ impl Capture {
         let notes = self.annotating.editing.document();
         let under_way = [
             self.save_line(),
+            notes.and_then(Document::decodes),
             (self.stalled(now)).then(|| STILL_LOADING.to_owned()),
             self.navigating.status(),
             self.unread(),

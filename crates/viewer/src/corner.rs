@@ -3,6 +3,7 @@
 //! which drop down from there too.
 
 pub mod about;
+mod decoded;
 pub mod entries;
 mod lane;
 mod making;

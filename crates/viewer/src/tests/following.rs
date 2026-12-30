@@ -23,7 +23,7 @@ const FOLLOWING: &str = "Following";
 const GROWING: &str = "Being written";
 const QUIET: &str = "Nothing more is being written";
 /// CLK as a serial line: from its second edge on, a byte every ten.
-const UART: &str = r#"
+pub(super) const UART: &str = r#"
 [[decode]]
 id = "uart"
 decoder = "uart"

@@ -380,6 +380,11 @@ much that adds before you save. A recording that has a decode record keeps it as
 gets a new one where you changed the decoders. It lost it before. For pages that embed a view,
 `RecordingInfo`'s `decodeRecorded` is how many bytes that record is, where it was `true`.
 
+In the native viewer, Save's menu and Send have a tick for what was decoded too. With it, the recording they
+write has the decode record that `tickwave decode --record` writes, and opens with its decoding done. The app
+says how much that adds before you save. Save keeps the record that a recording has, and writes a new one
+where you changed the decoders. It lost it before.
+
 `tickwave skill --install` puts three skills where a coding agent looks for them: one on putting a
 recording on a web page, one on getting a recording from a Saleae analyser, and a short one that has it
 begin with `tickwave look` when it's given a capture. The commands' own `--help` does for the rest.
