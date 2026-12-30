@@ -73,7 +73,7 @@ jobs:
       - run: cargo test --workspace --no-fail-fast
 
       # An article as an app that only reads has it.
-      - run: cargo test -p escapement-tickwave-egui --features article --lib article::
+      - run: "cargo test -p escapement-tickwave-egui --features article --lib article::"
 
       # A release carries each dependency's licence (THIRD-PARTY-LICENSES.md): every crate the
       # `tickwave` and `tickwave-viewer` are built from must be under a licence the about.toml of
