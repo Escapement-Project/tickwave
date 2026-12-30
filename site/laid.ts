@@ -69,18 +69,20 @@ export class LaidViews {
 
 /** What an edit's `persistence` op takes for `hand`, the hand-written file of the recording Save made
  * of a capture, to have the capture's views `tables`; and what Save says of them. `on` has the
- * capture's channels that were kept, each by its new name, and the decoders. */
+ * capture's channels that were kept, each by its new name, the decoders, and the notes by their ids. */
 export async function carriedLaid(
   tables: readonly DeclaredPersistence[],
-  on: { readonly channels: ReadonlyMap<string, string>; readonly decoders: readonly string[]; readonly from: Axis; readonly to: Saved["to"] },
+  on: { readonly channels: ReadonlyMap<string, string>; readonly decoders: readonly string[]; readonly notes: ReadonlySet<string>; readonly from: Axis; readonly to: Saved["to"] },
   hand: string,
 ): Promise<{ tables: readonly LaidTable[] | null; said: string }> {
   await loadLaid();
-  const { tables: named, leftOut } = renamed(tables, on.channels, on.decoders);
+  // One over a note goes with it.
+  const over = tables.filter(({ span }) => span?.by !== "annotation" || on.notes.has(span.id));
+  const { tables: named, leftOut } = renamed(over, on.channels, on.decoders);
   const laid = new Laid();
   try {
     laid.ask({ resume: [[], named.map((t) => laidOver(t, on.from, on.to))] });
-    return { tables: laid.written(hand, on.to.timebase), said: laidText(named.length, leftOut) };
+    return { tables: laid.written(hand, on.to.timebase), said: laidText(named.length, leftOut + tables.length - over.length) };
   } finally {
     laid.free();
   }

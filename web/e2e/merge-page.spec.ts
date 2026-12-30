@@ -2,7 +2,8 @@
 // by its head's field, a channel left out, and saved. Save writes what `tickwave merge` writes with
 // the same settings, and `tickwave verify` checks it against the two. identify-swd ticks at 1 GHz
 // and the energy fixture at 96 MHz, so they merge at 12 GHz: 1 ms is 12,000,000 ticks. identify-swd
-// opens with its sidecar, which the CLI reads beside it: its decoder's annotations come along.
+// opens with its sidecar, which the CLI reads beside it: its decoder's annotations come along. What
+// more of it does here is merge-along.spec.ts's.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -83,16 +84,21 @@ test("a recording added merges with the one shown, each under its head, lined up
   const out = join(dir, "identify-swd+energy.tickwave");
   const flags = [...["SWCLK", "SWDIO"].flatMap((c) => ["--channel", `1:${c}=${c}`]), ...["V", "I", "range", "DIO0"].flatMap((c) => ["--channel", `2:${c}=${c}`]), "--align", "2=1ms", "--offset", "DIO0=-1us"];
   tickwave(["merge", join(FIXTURES, "identify-swd.tickwave"), join(FIXTURES, "energy.tickwave"), ...flags, "-o", out]);
-  expect(saved.equals(readFileSync(out)), `the saved recording is tickwave merge's with ${flags.join(" ")}`).toBe(true);
   const copy = join(dir, "saved.tickwave");
   writeFileSync(copy, saved);
+  const bundled = (path: string, ...name: string[]) => execFileSync(process.execPath, ["scripts/bundled.ts", path, ...name], { encoding: "utf8" });
+  // Beside the notes that the page takes along, it is the CLI's: the content, by its id, and what the merge bundles.
+  const hand = "identify-swd+energy.annotations.toml";
+  const id = (path: string) => /^recording_id = "blake3:.*"$/m.exec(bundled(path, hand))![0];
+  expect(id(copy), `the saved recording's content is tickwave merge's with ${flags.join(" ")}`).toBe(id(out));
   expect(() => tickwave(["verify", copy, "--against", join(FIXTURES, "identify-swd.tickwave"), "--against", join(FIXTURES, "energy.tickwave")])).not.toThrow();
   // identify-swd's decoder's annotations came with it, from its sidecar, and the energy fixture's
-  // bundled ones with it, under the merged recording's id; the hand-written ones did not.
-  const bundled = JSON.parse(execFileSync(process.execPath, ["scripts/bundled.ts", copy], { encoding: "utf8" })) as string[];
-  expect(bundled).toEqual(["identify-swd+energy.annotations.toml", "identify-swd+energy.swd.jsonl", "identify-swd+energy.verge.jsonl"]);
-  // What the merge left out, each note a sentence.
-  await expect(page.locator("#found")).toContainText("Input 1 (identify-swd): 8 hand-written annotations left out, since their times are the input's. ");
+  // bundled ones with it, under the merged recording's id.
+  const generated = ["identify-swd+energy.swd.jsonl", "identify-swd+energy.verge.jsonl"];
+  expect(JSON.parse(bundled(copy))).toEqual([hand, ...generated]);
+  for (const name of generated) expect(bundled(copy, name), name).toBe(bundled(out, name));
+  // So did what is written by hand on the recording shown, with nothing of it said to be left out.
+  await expect(page.locator("#found")).toHaveText(/^Input 1 \(identify-swd\): \d+ generated annotations carried\. Input 2 \(energy\): 5 generated annotations carried\. The recording holds 8 notes from identify-swd\.tickwave\.$/);
   // The merged recording opens as saved, and Shape again goes back to the merge as it was.
   await expect(view).not.toHaveAttribute("shaping");
   await factsSay(page, "Written", "merged in");

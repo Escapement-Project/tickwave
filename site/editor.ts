@@ -46,6 +46,9 @@ export interface Sidecar {
   whole?: boolean;
   /** `file` was written here and is saved nowhere: the editor reads it at once. */
   written?: boolean;
+  /** What the reader had made of the file before, and the agents' notes they had taken out, saved
+   * nowhere: the editor has that at once. */
+  again?: { readonly text: string; readonly gone: readonly string[] };
 }
 
 /** What the editor has to say, where the page's Save is. */
@@ -68,6 +71,8 @@ export interface Editor {
   /** What has changes not yet saved or downloaded, null for nothing: a note being written is one;
    * with `held`, any note is. */
   readonly unsaved: "annotations" | "persistence views" | null;
+  /** Whether a note is being written that isn't in the file. */
+  readonly writing: boolean;
   /** Whether the file holds something that isn't saved: what `save` would write. */
   readonly differs: boolean;
   /** What it holds that the file as it came doesn't, by what a reader calls that; null for nothing. */
@@ -84,6 +89,8 @@ export interface Editor {
   roles(): readonly Role[];
   /** The errors the file says are expected, as its `[view]` table has them. */
   readonly expected: Pick<ViewTable, "expected" | "expected_kinds">;
+  /** The file's overlays: which channels share a row. */
+  overlays(): readonly DeclaredOverlay[];
   /** The file's persistence views, which it has as the reader set them up once `settled`. */
   laid(): readonly DeclaredPersistence[];
   /** Whether the reader has a persistence view `id`, in the file or not. */
@@ -303,6 +310,12 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       saved = (sidecar.annotations || sidecar.file || bundled) && !sidecar.written ? read.text : null;
       savedHolds = saved === null ? nothing : holds();
       came = { text: saved, ...savedHolds };
+      const { again } = sidecar;
+      if (again) {
+        const made = await worker.run(again.text, null);
+        has(made, await readSidecar(sidecar.src, made.text, sidecar.annotations));
+        without(again.gone);
+      }
     } catch (e) {
       unread = `The sidecar can't be edited here: ${message(e)}`;
       tell.refused(unread);
@@ -631,11 +644,14 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   }
 
   list.replaceChildren();
-  if (sidecar.written) void read();
+  if (sidecar.written || sidecar.again) void read();
 
   return {
     get unsaved() {
       return unsaved();
+    },
+    get writing() {
+      return writing.unfinished;
     },
     get differs() {
       return differs();
@@ -685,6 +701,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       return decodeTables;
     },
     roles: () => roles,
+    overlays: () => overlays,
     laid: () => laid,
     lays: (id) => views.has(id),
     get expected() {

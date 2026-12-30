@@ -86,6 +86,10 @@ from A to B, even those you haven't saved, and the form says how many notes came
 What was left out of a capture shows under its rows in both viewers. A capture you add to a merge says
 what was left out of it too.
 
+On the Open page, the notes, decoders, overlays and persistence views on a recording go along when you
+add another to it, even those you haven't saved, and are in the merged recording that Save writes. The
+page used to ask whether to lose them.
+
 For Rust hosts, `repair::mend` in `escapement-tickwave-import` finishes a cut-off recording from anything
 that reads and seeks, and leaves writing the copy to you. What `Repaired` and `Recut` said of the
 annotations and the operands is in their `rewritten`, and its `lines` says it in words.

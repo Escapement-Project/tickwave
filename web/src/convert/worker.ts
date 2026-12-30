@@ -113,6 +113,7 @@ async function answer(m: ToWorker): Promise<void> {
         channels: i.channels,
         derived: i.derived,
         annotations: texts(i.sidecar),
+        along: i.along,
       }));
       const started = performance.now();
       const out = merge(JSON.stringify({ inputs, ...m.settings }));

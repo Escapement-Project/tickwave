@@ -358,8 +358,11 @@ the first event and press Hold it here in the capture's line. Then find an event
 you can, and drag the line again. This time the capture stretches from the place you held, and the line
 says how far its clock is off, such as 38.0 ppm slow. Press that to let go.
 
-Save then [merges](#merging-recordings) them. If you want a decoder on the result, save first,
-because the page decodes one file at a time.
+Save then [merges](#merging-recordings) them. The notes, decoders, overlays and persistence views on the
+recording you started from go along, even those you haven't saved, and the notes lie where you lined it
+up. You don't see them while you line things up, but they're back once you've saved. From a recording
+that you add, only the notes a program wrote come along, so start from the one with your notes on it. If
+you want a new decoder on the result, save first.
 
 ### Large captures
 

@@ -409,6 +409,10 @@ struct MergeInput {
     /// The sidecar beside the file, name to text, for a recording that bundles none.
     #[serde(default)]
     annotations: Option<std::collections::BTreeMap<String, String>>,
+    /// Whether the page takes along what its hand-written file holds: the report doesn't count that
+    /// as left out.
+    #[serde(default)]
+    along: bool,
 }
 
 #[derive(Deserialize)]
@@ -456,11 +460,11 @@ impl MergedFile {
 
 /// Merges .tickwave recordings as `tickwave merge` does, with the same defaults and checks. It
 /// decodes only the channels the merge takes.
-/// `request` is `{inputs: [{file, stem, align, stretch, channels, derived, annotations}], offsets, keeps, units,
-/// title, meta, level, blockKib, stem}`, as JSON.
+/// `request` is `{inputs: [{file, stem, align, stretch, channels, derived, annotations, along}], offsets, keeps,
+/// units, title, meta, level, blockKib, stem}`, as JSON.
 #[wasm_bindgen]
 pub fn merge(request: &str) -> Result<MergedFile, JsError> {
-    use escapement_tickwave_import::merge::{self, Input, InputSettings, Settings};
+    use escapement_tickwave_import::merge::{self, Input, InputSettings, Note, Settings};
     hook();
     let r: MergeRequest = serde_json::from_str(request).map_err(js)?;
     let settings = Settings {
@@ -504,7 +508,15 @@ pub fn merge(request: &str) -> Result<MergedFile, JsError> {
     _ = out.try_reserve_exact(r.inputs.iter().map(|i| i.file.size as usize).sum());
     let mut out = std::io::Cursor::new(out);
     let merged = merge::merge(&open, &settings, &Report, &mut out).map_err(js)?;
-    let report: Vec<String> = merged.notes.iter().map(|n| n.to_string()).collect();
+    let along = |n: &&Note| match n {
+        Note::HandWrittenLeftOut { input, .. } | Note::TablesLeftOut { input, .. } => {
+            r.inputs[input - 1].along
+        }
+        _ => false,
+    };
+    let report: Vec<String> = (merged.notes.iter().filter(|n| !along(n)))
+        .map(|n| n.to_string())
+        .collect();
     Ok(MergedFile {
         report: serde_json::to_string(&report).map_err(js)?,
         file: out.into_inner(),

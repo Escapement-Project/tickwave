@@ -208,17 +208,16 @@ test("a merge the page made takes agents' notes, one taken out goes from it, and
   await saved(page, "merge.tickwave", () => save.click());
   const view = viewOf(page);
   await expect(save).toBeHidden();
-  // The reader's own note stays behind, as a merge leaves those out.
-  await expect(many(view)).toHaveText("4");
+  await expect(many(view)).toHaveText("5");
   await sending(page);
   await page.locator("#agents-too").uncheck();
   const labels = async (name: string, act: () => Promise<unknown>) => notesIn(await saved(page, name, act)).map((n) => n.split(": ")[1]).sort();
-  expect(await labels("copy.tickwave", () => sendFile(page))).toEqual(["WAIT"]);
+  expect(await labels("copy.tickwave", () => sendFile(page))).toEqual(["Mine", "WAIT"]);
   await sending(page);
   await page.locator("#agents-too").check();
   await page.keyboard.press("Escape");
   await takeOut(view, "agent/look/1");
-  const left = ["Late answer", "Spike", "WAIT"];
+  const left = ["Late answer", "Mine", "Spike", "WAIT"];
   expect(await labels("less-merge.tickwave", () => save.click())).toEqual(left);
   await expect(save).toBeHidden();
   expect(await labels("less-again.tickwave", () => sendFile(page))).toEqual(left);

@@ -69,6 +69,9 @@ export interface MergeInput {
   /** Its sidecar's files, read where the recording bundles none: the hand-written .toml and the
    * files it includes. */
   sidecar: File[];
+  /** Whether the page takes along what its hand-written file holds, which the report then doesn't
+   * count as left out. */
+  along: boolean;
 }
 
 /** What `tickwave merge` takes beyond its inputs. */

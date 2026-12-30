@@ -67,7 +67,7 @@ test("a capture in a zip converts", async ({ page }) => {
   await expect(page.locator(".take-row[data-source]")).toHaveCount(8);
 });
 
-test("a zip added to a recording with a note that isn't saved asks about it once, and one that can't be unzipped doesn't ask", async ({ page }) => {
+test("a zip added to a recording with a note that isn't saved takes the note along, and one that can't be unzipped leaves it", async ({ page }) => {
   const asked: string[] = [];
   page.on("dialog", (d) => {
     asked.push(d.message());
@@ -86,10 +86,11 @@ test("a zip added to a recording with a note that isn't saved asks about it once
   await expect(page.locator("#notes li", { hasText: "added" })).toBeVisible();
   await page.locator("#add-files").setInputFiles(join(ZIPS, "encrypted.zip"));
   await expect(page.locator("#problem")).toHaveText("encrypted.zip couldn't be unzipped: identify-swd.tickwave is encrypted.");
-  expect(asked).toEqual([]);
+  await expect(page.locator("#notes li", { hasText: "added" })).toBeVisible();
   await page.locator("#add-files").setInputFiles(join(ZIPS, "stored.zip"));
   await expect(page.locator(".take-head")).toHaveCount(2);
-  expect(asked).toEqual(["The annotations have changes that aren't saved. Add another recording and lose them?"]);
+  await expect(page.locator("#merge-note")).toContainText("The note on energy.tickwave comes along, and shows again once you've saved.");
+  expect(asked).toEqual([]);
 });
 
 test("a zip it can't open says why", async ({ page }) => {

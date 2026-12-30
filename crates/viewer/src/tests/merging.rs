@@ -137,15 +137,8 @@ fn the_list_heads_each_recordings_rows() {
         .map(|n| node(&all, &format!("Align {n} by")).rect)
         .to_vec();
     assert_eq!(aligns[0].x_range(), aligns[1].x_range());
-    // The page's merge note ends this one, which says besides what the page's own rows show.
-    let page = std::fs::read_to_string(data().join("../site/pages/open.html")).unwrap();
-    let (_, note) = page.split_once("<p id=\"merge-note\"").unwrap();
-    let (_, note) = note.split_once('>').unwrap();
-    let (note, _) = note.split_once("</p>").unwrap();
-    assert!(
-        !note.is_empty() && all.iter().any(|n| n.value.ends_with(note)),
-        "{note}"
-    );
+    let left = "annotations written by hand don't, as their times are the recording's own.";
+    assert!(all.iter().any(|n| n.value.ends_with(left)), "{left}");
     let save = node(&all, "Save");
     assert!(!save.off && save.says == "Save identify-swd+energy.tickwave");
     let groups: Vec<(String, Vec<usize>)> = shape(&app).groups().to_vec();

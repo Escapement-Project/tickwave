@@ -34,6 +34,14 @@ export async function addingRow(view: Locator): Promise<Locator> {
   return sheet;
 }
 
+/** What `+ Row` drops down, its list filtered by `typed` and the option `label` names taken: its form. */
+export async function addFrom(view: Locator, typed: string, label: RegExp): Promise<Locator> {
+  const d = await addingRow(view);
+  await d.locator("input.find").fill(typed);
+  await d.locator("[role=option]").filter({ has: view.page().locator(".label", { hasText: label }) }).first().click();
+  return d;
+}
+
 /** The sheet of the row `name` in a recording that is saved, dropped down from its name. */
 export async function rowSheet(view: Locator, name: string): Promise<Locator> {
   await view.locator('[part~="row-name"] button.name').and(view.getByRole("button", { name, exact: true })).click();

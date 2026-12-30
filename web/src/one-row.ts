@@ -21,7 +21,7 @@ interface Trace {
 export interface OverlayEdit {
   /** The channels of the table's traces, in order; null for a new table. */
   readonly of: readonly string[] | null;
-  readonly fields: { readonly scale?: "shared" | "own"; readonly traces: readonly Trace[] };
+  readonly fields: { readonly label?: string; readonly scale?: "shared" | "own"; readonly traces: readonly Trace[] };
 }
 
 /** The tables as they are, and each channel's unit, null where it isn't known. */
@@ -30,7 +30,8 @@ export interface OneRow {
   unit(channel: string): string | null;
 }
 
-const written = ({ channel, series, colour, dash }: DeclaredOverlay["traces"][number]): Trace => ({
+/** A trace of a table as the sidecar's editor takes it. */
+export const traceOf = ({ channel, series, colour, dash }: DeclaredOverlay["traces"][number]): Trace => ({
   channel,
   ...(series !== null && { series }),
   ...(colour && { colour: [colour.day, colour.night] as const }),
@@ -44,8 +45,8 @@ const same = (a: readonly number[] | undefined, b: readonly number[] | undefined
 export function join(rows: OneRow, from: string, onto: string): OverlayEdit[] {
   const [there, moved] = [holding(rows, onto), holding(rows, from)];
   if (from === onto || (there && there === moved)) return [];
-  const all: Trace[] = there?.traces.map(written) ?? [{ channel: onto }];
-  for (const { dash, ...trace } of moved?.traces.map(written) ?? [{ channel: from } as Trace]) {
+  const all: Trace[] = there?.traces.map(traceOf) ?? [{ channel: onto }];
+  for (const { dash, ...trace } of moved?.traces.map(traceOf) ?? [{ channel: from } as Trace]) {
     const taken = (d: readonly number[] | undefined) => all.some((t) => same(t.dash, d));
     // Two of one dash would look alike.
     const own = taken(dash) ? undefined : dash;
@@ -59,7 +60,7 @@ export function join(rows: OneRow, from: string, onto: string): OverlayEdit[] {
 export function split(rows: OneRow, channel: string): OverlayEdit | null {
   const there = holding(rows, channel);
   if (!there) return null;
-  const others = there.traces.filter((t) => t.channel !== channel).map(written);
+  const others = there.traces.filter((t) => t.channel !== channel).map(traceOf);
   return others.length < 2 ? { of: channels(there), fields: { traces: [] } } : changed(rows, there, others);
 }
 
