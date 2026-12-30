@@ -25,7 +25,7 @@ page](https://escapement-project.github.io/tickwave/open.html). It's converted i
 nothing is uploaded. What you get is a recording, tickwave's own kind of file, which ends in
 `.tickwave`:
 
-![The Open page on a Logic 2 export, converted: its name in the corner with Save beside it, the view of SWCLK and SWDIO, and the list of the export's channels, with digital_3_0 named SWCLK, digital_3_1 named SWDIO, and digital_3_2, with 0 edges, left out](img/converter/convert-day.webp)
+![The Open page on a Logic 2 export, converted. The name of its file is a field at the upper left, with Save beside it. Each of the export's three channels has a row with a tick, the name it has there and a field for its own: digital_3_0 is SWCLK, digital_3_1 is SWDIO, and digital_3_2, which says "still", has no tick](img/converter/convert-day.webp)
 
 Untick the channels you don't need, at the left of their rows, and name the rest after what they were
 wired to. Decoders look for their channels by name, so that saves you work in
@@ -41,20 +41,20 @@ for a trackpad, a phone and the keyboard.
 Press + Row, under the last row's name, and type the name of your bus. tickwave knows [SWD, JTAG,
 cJTAG, UART, I2C, SMBus, SPI and CAN](decoders.md). The example is SWD, so type `swd`:
 
-![The Add decoder dialog with "swd" typed, offering SWD on its own and the stack "SWD, ADIv5, MEM-AP"](img/getting-started/add-day.webp)
+!["Add a row" with "swd" typed. It offers SWD, which reads SWCLK and SWDIO, and "SWD, ADIv5, MEM-AP", a stack, and under a line a decoder from a module](img/getting-started/add-day.webp)
 
 SWD on its own gives you the transfers on the wire. The stack goes further: ADIv5 says which debug
 register each transfer read or wrote, and MEM-AP which memory accesses they add up to. Choose the
 stack, and check that each input is on the right channel:
 
-![The stack's form, with its SWCLK and SWDIO inputs on the channels of the same names and each channel listed with its number of edges](img/getting-started/form-day.webp)
+![The stack's form. SWD has SWCLK and SWDIO on the channels of the same names, a small trace beside each, and its settings, each at its default. ADIv5 reads SWD, and MEM-AP reads ADIv5. At the foot are Put it on and Another one](img/getting-started/form-day.webp)
 
-Each channel has its number of edges beside it, so you'd notice a clock that's on the wrong one. The
-example's settings are right as they are. A UART needs its baud rate, or you can [have it
-measured](decoders.md#measuring-the-baud-rate). Press Put it on, and each decoder gets a track under
-the channels:
+Beside each is a small trace of its channel, and the list to choose from says how many edges each one
+has, so you'd notice a clock that's on the wrong one. The example's settings are right as they are. A UART
+needs its baud rate, or you can [have it measured](decoders.md#measuring-the-baud-rate). Press Put it on,
+and each decoder gets a row under the channels:
 
-![The view with three tracks under the channels: SWD with its rows (transfers, parts, after ack, errors, WAIT runs and bits), then ADIv5 and MEM-AP, each shaded where the burst is](img/getting-started/decoded-day.webp)
+![The recording with its decoders. SWD's row is under SWCLK and SWDIO, then ADIv5, which reads SWD, and MEM-AP, which reads ADIv5, each shaded where the two bursts are. The foot counts what each found: 175 for SWD, 144 for ADIv5 and 82 for MEM-AP](img/getting-started/decoded-day.webp)
 
 Point at a decoder's name, and it says the recording has no decode record. That's a copy of what the
 decoders found, kept in the recording so that a view needn't decode it all again. You'd want one for
@@ -65,12 +65,12 @@ a long capture, and [the command writes it](converter.md#writing-the-decode-into
 From this far out you only see where the traffic is. Point at the shaded part of a track, and it
 says "Click to zoom in". Do that, and the view goes in until the transfers stand apart as boxes:
 
-[![The pointer over the SWD track's shaded columns, the tip "Click to zoom in", and the view zooming in to 374 to 381 ms, where each transfer is a box](img/getting-started/zoom-day.webp)](img/getting-started/zoom-day.mp4)
+[![The pointer over the shaded columns of SWD's row, the tip "Click to zoom in", and the view zooming in to 373 to 381 ms, where each transfer is a box](img/getting-started/zoom-day.webp)](img/getting-started/zoom-day.mp4)
 
 Then click a box, and what it was opens under the rows. This is the first transfer in the example,
 at 377.09 ms:
 
-![The first transfer outlined in the transfers row, and the panel's Selected tab under the plot: the heading "Read DP 0x00: OK, 0x6BA02477", its time, status, citation, fields and parts, and the line "read as DP read DPIDR 0x6BA02477 (ADIv5, its transfer)"](img/getting-started/selected-day.webp)
+![The first transfer selected, and its card under the rows, joined to its place there: "Read DP 0x00: OK, 0x6BA02477", its time and length, and its parts as cells, from the request 0xA5 to the data 0x6BA02477. Under them are port, dir and a, the line "read as DP read DPIDR 0x6BA02477 (ADIv5, its transfer)", and what SWDIO, SWCLK and ADIv5 did at the same moment](img/getting-started/selected-day.webp)
 
 The probe read register 0x00 of the debug port, and the chip answered OK with 0x6BA02477. "DPIDR
 read 0x6BA02477" is ADIv5's reading of the same transfer. It knows that register as DPIDR, the debug
@@ -166,9 +166,9 @@ tickwave open identify-swd.tickwave
 ```
 
 If you've installed [the app](native-viewer.md), it opens there. Otherwise it opens in your browser.
-That's the same page as on the site, served from your own computer until you press Ctrl-C. Edit
-annotations has Save the sidecar there, which writes your notes and decoders beside the recording as
-`identify-swd.annotations.toml`. The next `tickwave open` reads them again.
+That's the same page as on the site, served from your own computer until you press Ctrl-C. Save there
+writes your notes and decoders beside the recording as `identify-swd.annotations.toml`. The next `tickwave
+open` reads them again.
 
 You don't need a viewer to read a bus either:
 

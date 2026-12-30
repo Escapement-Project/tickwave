@@ -24,7 +24,9 @@
     {
       "name": "moved_said: how far a channel is moved, at its row",
       "rows": [
-        {"fn":"moved_said","args":{"ticks":28412,"timebase":{"num":1000000000,"den":1}},"expect":"↔ +28.412\u00a0µs","note":"Later, to the nanosecond a tick is, with a no-break space before the unit."},
+        {"fn":"moved_said","args":{"ticks":2841,"timebase":{"num":1000000000,"den":1}},"expect":"↔ +2.841\u00a0µs","note":"Later, to the nanosecond a tick is, with a no-break space before the unit."},
+        {"fn":"moved_said","args":{"ticks":80276796,"timebase":{"num":1000000000,"den":1}},"expect":"↔ +80.28\u00a0ms","note":"To four figures: the row has room for no more."},
+        {"fn":"moved_said","args":{"ticks":-120000000,"timebase":{"num":12000000000,"den":1}},"expect":"↔ −10.00\u00a0ms","note":"At 12 GHz, by the place of its fourth figure in ticks."},
         {"fn":"moved_said","args":{"ticks":-40,"timebase":{"num":1000000000,"den":1}},"expect":"↔ −40\u00a0ns","note":"Earlier: the minus sign, not a hyphen."}
       ]
     },

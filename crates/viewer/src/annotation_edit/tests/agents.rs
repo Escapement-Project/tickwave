@@ -119,7 +119,7 @@ fn an_agents_note_goes_from_its_file_with_a_save() {
     document.save(&on.ctx, None);
     let saved = finish(&mut document);
     assert_eq!(document.problem, None);
-    assert!(matches!(saved, Some(Landed::Saved { .. })));
+    assert!(matches!(saved, Some(Landed::Saved(_))));
     assert_eq!(on.read(AGENTS), on.of("agent", &["two", "three"]));
     assert_eq!(on.read(HAND), hand);
     assert_eq!(on.read(EVENTS), on.of("events", &["ready"]));

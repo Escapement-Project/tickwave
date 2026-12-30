@@ -28,6 +28,7 @@ fn request() -> Request {
         sidecar: Some("https://e.org/notes.toml".into()),
         at: Some("swd/read/377094557".into()),
         window: Some("-5us..5us".into()),
+        cursors: vec!["-1us".into(), "2us".into()],
         persistence: Some("rails".into()),
     }
 }

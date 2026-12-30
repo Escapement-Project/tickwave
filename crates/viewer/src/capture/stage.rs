@@ -1,5 +1,6 @@
 use super::Capture;
 use super::followed::Followed;
+use super::reworked::Reworked;
 use crate::capture_list::{Shaping, said};
 use crate::merge::Merging;
 use crate::save::Written;
@@ -13,6 +14,9 @@ pub enum Stage {
     /// A capture converted as it opened, or a merge being made, while it is shaped: the list that
     /// describes it, and what its conversion found.
     Shaped(Box<Shaping>),
+    /// A recording with channels worked out from others added or taken out, which no file has until
+    /// Save writes one: what it was made from.
+    Reworked(Box<Reworked>),
     /// A recording Save wrote from a shaped capture, which Shape again puts away for it.
     Saved(Saved),
 }
@@ -41,7 +45,14 @@ impl Stage {
     pub fn shaping(&self) -> Option<&Shaping> {
         match self {
             Stage::Shaped(shaping) => Some(shaping),
-            Stage::Recording | Stage::Followed(_) | Stage::Saved(_) => None,
+            _ => None,
+        }
+    }
+
+    pub fn reworked(&self) -> Option<&Reworked> {
+        match self {
+            Stage::Reworked(reworked) => Some(reworked),
+            _ => None,
         }
     }
 
@@ -55,7 +66,7 @@ impl Stage {
     pub fn shaping_mut(&mut self) -> Option<&mut Shaping> {
         match self {
             Stage::Shaped(shaping) => Some(shaping),
-            Stage::Recording | Stage::Followed(_) | Stage::Saved(_) => None,
+            _ => None,
         }
     }
 

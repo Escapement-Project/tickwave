@@ -532,6 +532,16 @@ With many rows, keep a channel or a decoder at the top in the native viewer, and
 scroll the others. That's at its name, with Move up and Move down. For Rust hosts, `Graph::kept` keeps rows and
 `Shown::place_of` says where one can go. What `Shown::rows` and `Shown::row_of` give is a `RowAt` now.
 
+A right click on a decoder in the native viewer has its settings, its wires and rows, its list, its place
+and Take it off. It opens on the decoder's name, or on its row where nothing is decoded, and the Menu key and
+Shift+F10 open it at the name. For Rust hosts, `DecodeState::take_row_menu` says that one was asked for, and
+`Decode::decoder_row` has its entries.
+
+In the native viewer you can hide a decoder too, there or in its settings. It goes on decoding, + Row brings it
+back, and Save keeps it that way. A recording saved with a decoder hidden opens so, where the app showed all of
+them, and so does a capture that takes its setup. For Rust hosts, `DecodeState::hide` hides decoders, and
+`OtherRows::hides` lets the reader do it.
+
 For Rust hosts, `Graph::name_buttons` makes the names of a graph's rows buttons, and `ChannelSheet` is a sheet
 to drop down there, with the channel drawn small and what can be done with its row.
 
@@ -814,6 +824,9 @@ comes to the front, or it opens in a tab there, where each used to get a window 
 `tickwave open` opens the native viewer where it's installed, and your browser where it isn't, or over
 SSH. It always opened the browser unless you gave it `--native`. `--browser` still does, and so do
 `--port` and `--no-browser`. `--open`, after a conversion or a merge, goes the same way.
+
+`tickwave open` and `tickwave-viewer` take `--cursor 377.2ms`, twice for A and B. Open in the browser brings
+the cursors along for a file too, where only a recording from an address had them.
 
 Both viewers save a picture of the plot as it stands, cursors included, as a PNG:
 "Save a picture" in the page's ⋯ menu, and Save a picture of this window… under the recording's name in the

@@ -65,7 +65,7 @@ impl Written {
             let copy = self.dir.path().join("copy.tickwave");
             fs::copy(&path, &copy).unwrap();
             let id = Capture::open(&self.ctx, copy, None).unwrap().id();
-            let format = "format = \"tickwave-annotations/1.1\"";
+            let format = "format = \"tickwave-annotations/1.4\"";
             let hand = format!("{format}\nrecording_id = \"{id}\"\n\n{tables}");
             fs::write(self.sidecar(), hand).unwrap();
         }
@@ -344,6 +344,33 @@ fn discard_takes_back_what_the_reader_put_on_it() {
             w.has(&[MARK]);
             assert!(!w.unsaved() && running(&w) == 0);
         }
+    }
+}
+
+/// The decoder the reader hid is hidden in the finished recording, one with decoders of its own too,
+/// and so is what that hides.
+#[test]
+fn a_decoder_hidden_stays_so_once_it_is_finished() {
+    let its = UART.replace("id = \"uart\"", "id = \"its\"");
+    let hides = format!("[view]\nhidden_decoders = [\"its\"]\n\n{its}");
+    let cases = [
+        (true, None, vec!["uart"]),
+        (true, Some(&its), vec!["uart"]),
+        (true, Some(&hides), vec!["its", "uart"]),
+        (false, Some(&hides), vec!["its"]),
+    ];
+    for (mine, tables, hidden) in cases {
+        let mut w = Written::new();
+        if mine {
+            let ctx = w.ctx.clone();
+            w.decode_with(&ctx, Recipe::parse(UART).unwrap());
+            w.decoding.hide(vec!["uart".into()]);
+        }
+        w.finish(tables.map(String::as_str));
+        w.finished();
+        let decoders = usize::from(mine) + usize::from(tables.is_some());
+        assert_eq!(w.decoding.running().analyses.len(), decoders);
+        assert_eq!(w.decoding.hidden(), hidden, "{tables:?}");
     }
 }
 

@@ -1,6 +1,7 @@
 //! Going to an annotation or a decoded item in a capture, from wherever it is asked: `--at`, the
 //! shelf, a note's click, the editor.
 
+use escapement_tickwave_egui::view::format::annotations::Citation;
 use escapement_tickwave_egui::{Decode, DecodeState, ViewState, Window};
 
 use crate::navigation::{self, Destination, Navigation, READING};
@@ -74,7 +75,14 @@ impl Navigating {
             return;
         };
         let result = match decode {
-            Some((decoder, state)) => decoder.select_citation(state, citation),
+            Some((decoder, state)) => {
+                let found = decoder.select_citation(state, citation);
+                // Asked for by its name, it has a row to be seen in.
+                if let (Ok(Some(_)), Ok(of)) = (&found, Citation::parse(citation)) {
+                    state.hide_rows(of.analysis, false);
+                }
+                found
+            }
             None => Err("The capture has no active decoder for this citation.".into()),
         };
         match result {

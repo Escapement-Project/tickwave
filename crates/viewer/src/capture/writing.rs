@@ -16,6 +16,7 @@ use escapement_tickwave_format::edit::Fields;
 
 use super::Capture;
 use super::measures::{Ask, Measures};
+use super::reworked::Rework;
 use super::right_click::read_by;
 use crate::annotation_edit::{Document, Editing, GONE, id_from};
 use crate::navigation;
@@ -52,6 +53,8 @@ pub(super) enum Then {
 pub(super) enum Question {
     Drop(Then),
     Remove(String),
+    /// Whether to open the recording with the channels it was opened with again.
+    Channels,
 }
 
 /// How far a note is on its way into the file.
@@ -299,6 +302,9 @@ impl Capture {
             Then::Rest => {}
             Then::Show(id) => self.show_note(&id),
             Then::Write(about) => self.annotating.wants = Some(about),
+            Then::Discard if self.stage.reworked().is_some() => {
+                self.annotating.asking = Some(Question::Channels);
+            }
             Then::Discard => {
                 if let Some(document) = self.annotating.editing.document_mut() {
                     document.ask_discard();
@@ -318,6 +324,15 @@ impl Capture {
                 let answer = question::ask(ctx, palette, "Remove this note?", &answers, 1);
                 answer.map(|answer| answer == 0)
             }
+            Some(Question::Channels) => {
+                let what = self.changed().join(" and the ");
+                let words = format!(
+                    "The {what} have changes that aren't saved. Discard the changes and lose them?"
+                );
+                let answers = ["Discard changes", "Keep editing"];
+                let answer = question::ask(ctx, palette, &words, &answers, 1);
+                answer.map(|answer| answer == 0)
+            }
         };
         let Some((question, yes)) = yes.and_then(|yes| Some((self.annotating.asking.take()?, yes)))
         else {
@@ -331,6 +346,8 @@ impl Capture {
                 self.annotating.wants = Some(About::Remove(id));
             }
             (Question::Remove(_), false) => self.shelf.focus_remove(),
+            (Question::Channels, true) => self.works.asked = Some(Rework::Back),
+            (Question::Channels, false) => {}
         }
         ctx.request_repaint();
     }

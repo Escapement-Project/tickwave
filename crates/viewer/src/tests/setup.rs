@@ -20,8 +20,8 @@ fn using(app: &mut App, ctx: &Context, path: PathBuf) {
 }
 
 /// identify-swd's Saleae export set up and saved at `to`: SWDIO over SWCLK, SWCLK hidden, an SWD
-/// decoder reading both.
-fn set_up(to: &Path) {
+/// decoder reading both, hidden where it `hides` that.
+fn set_up(to: &Path, hides: bool) {
     let (ctx, mut app) = shaped(&data().join("saleae/identify-swd"), to);
     let list = capture(&mut app).stage.shaping_mut().unwrap();
     let names = [("digital_3_1", "SWDIO"), ("digital_3_0", "SWCLK")];
@@ -40,6 +40,10 @@ fn set_up(to: &Path) {
         },
     );
     super::shaping::tick(&mut app, &ctx, &["SWCLK"]);
+    if hides {
+        press(&mut app, &ctx, "SWD");
+        press(&mut app, &ctx, "Hide it");
+    }
     press(&mut app, &ctx, "Save");
     saved(&mut app, &ctx);
 }
@@ -50,7 +54,7 @@ fn set_up(to: &Path) {
 fn the_next_capture_takes_the_last_ones_setup() {
     let dir = tempfile::tempdir().unwrap();
     let last = dir.path().join("last.tickwave");
-    set_up(&last);
+    set_up(&last, false);
     let to = dir.path().join("next.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/identify-swd"), &to);
     let own = ["digital_3_0", "digital_3_1", "digital_3_2"];
@@ -81,6 +85,33 @@ fn the_next_capture_takes_the_last_ones_setup() {
         "{hand}"
     );
     assert!(hand.contains("SWCLK = \"SWCLK\""), "{hand}");
+}
+
+/// A decoder it hides is hidden in the next capture too, and in what Save writes from it.
+#[test]
+fn a_setup_hides_the_decoders_it_hid() {
+    let dir = tempfile::tempdir().unwrap();
+    let last = dir.path().join("last.tickwave");
+    set_up(&last, true);
+    let to = dir.path().join("next.tickwave");
+    let (ctx, mut app) = shaped(&data().join("saleae/identify-swd"), &to);
+    using(&mut app, &ctx, last);
+    let said = "2 of 3 channels set up as in last.tickwave, with 1 decoder, hidden.";
+    assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
+    let hidden = |app: &mut App| capture(app).decoding().unwrap().1.hidden().to_vec();
+    assert_eq!(hidden(&mut app), ["swd"]);
+    run_until(&mut app, &ctx, SIZE, "its decoder in the notes", |app| {
+        let doc = app.tab.capture.as_ref().unwrap().document();
+        doc.is_some_and(|d| d.idle() && d.carrying().0.contains("[[decode]]"))
+    });
+    press(&mut app, &ctx, "Save");
+    saved(&mut app, &ctx);
+    let hand = &bundled(&mut app)["next.annotations.toml"];
+    assert!(hand.contains("hidden_decoders = [\"swd\"]"), "{hand}");
+    run_until(&mut app, &ctx, SIZE, "its decoder again", |app| {
+        app.tab.capture.as_ref().unwrap().decoding().is_some()
+    });
+    assert_eq!(hidden(&mut app), ["swd"]);
 }
 
 /// Units are taken too, and the order of the plot's rows. The sidecar beside the recording says what
@@ -150,7 +181,7 @@ fn a_setup_not_taken_says_why_and_changes_nothing() {
                converts a capture into one first.";
     assert!(says(&mut app, &ctx, why), "{:?}", quiet(&mut app, &ctx));
     let last = dir.path().join("last.tickwave");
-    set_up(&last);
+    set_up(&last, false);
     using(&mut app, &ctx, last);
     let why = "last.tickwave has none of this capture's channels, so nothing changed.";
     assert!(says(&mut app, &ctx, why), "{:?}", quiet(&mut app, &ctx));

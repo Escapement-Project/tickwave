@@ -434,6 +434,41 @@ fn typing_finds_the_ways_under_the_list_where_no_choice_matches() {
     assert!(!list_open(&h));
 }
 
+/// The decoders without rows come after the channels hidden, whose count leaves them out; what is typed
+/// finds them by their name and as hidden, and one taken has its rows again.
+#[test]
+fn a_hidden_decoder_is_in_the_list_and_comes_back_from_it() {
+    let mut h = over(SWD);
+    let hidden = h.state().lanes.clone();
+    h.state_mut().others = Some(Others {
+        hidden,
+        own: vec![],
+    });
+    let hide = |h: &mut Harness<'_, Configuring>| h.state_mut().decoded.hide(vec!["swd".into()]);
+    hide(&mut h);
+    let led = [
+        "All 2 hidden channels",
+        "SWCLK, hidden now",
+        "SWDIO, hidden now",
+        "SWD, hidden now",
+    ];
+    for (typed, finds) in [("", &led[..]), ("hidden", &led), ("swd", &led[2..])] {
+        hide(&mut h);
+        from_host(&mut h, ADD);
+        h.get(by().role(Role::TextInput)).type_text(typed);
+        h.run_steps(2);
+        let there = choices(&h);
+        let found = led.iter().filter(|words| there.iter().any(|c| c == *words));
+        assert_eq!(found.collect::<Vec<_>>(), finds.iter().collect::<Vec<_>>());
+        assert!(!typed.is_empty() || there[..4] == led, "{there:?}");
+        h.get_by_label(led[3]).click();
+        h.run_steps(SHEET_STEPS);
+        assert_eq!(h.state().decoded.hidden(), [""; 0]);
+        assert_eq!(h.state_mut().asked.take(), None);
+        assert!(!list_open(&h) && h.get_by_label(ADD).is_focused());
+    }
+}
+
 /// SPI's form starts on as many data lines as the recording has, shows the wires of as many as are
 /// chosen, and is put on only once each of them has a channel.
 #[test]

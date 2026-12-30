@@ -4,20 +4,24 @@
 
 use crate::cells::{self, Cell};
 use crate::column::{self, ListedRow, Listing, Moment};
-use crate::decoders::DecodersState;
 use crate::graph::{HeldRow, HeldRows, RowAt, clipped};
 use crate::palette::Palette;
 use crate::rows::ordered;
 use crate::track::Places;
 use crate::viewer::Facts;
-use egui::{Id, Painter, Rect, Response, Role, Sense, Shape, Stroke, Ui, WidgetInfo, pos2, vec2};
+use egui::{
+    Id, Painter, Pos2, Rect, Response, Role, Sense, Shape, Stroke, Ui, WidgetInfo, pos2, vec2,
+};
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{Item, KindId, Schema};
 use escapement_tickwave_present as present;
-use escapement_tickwave_present::decoding::{Lane, Origin, Running, Wrongs};
-use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, tops};
+use escapement_tickwave_present::decoding::{Origin, Running};
+use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, depth, tops, without};
 use escapement_tickwave_present::wrong::Wrong;
 use std::ops::Range;
+
+use super::DecodeState;
+use super::menu::{RowMenu, asked_at, opens, unfold};
 
 /// How tall the row that stands for a decoder is, and another of its rows; where a row has items
 /// over one another, how far apart its lanes are, and the room about them.
@@ -47,6 +51,8 @@ pub(super) struct Listed {
     pub(super) rows: Vec<Row>,
     /// The decode's run it was read from, whose lanes `rows` number.
     pub(super) run: u64,
+    /// Every decoder is open, which none can be shut from.
+    pub(super) all: bool,
 }
 
 /// The lanes of `schema` that its row `row` takes.
@@ -152,9 +158,9 @@ impl Shows<'_> {
     }
 }
 
-/// The rows of a decode among a graph's, with the decoders in `open`, by their ids, opened, or
-/// `all`.
-pub(super) fn listed(of: &Of<'_>, shows: &Shows<'_>, (open, all): (&[String], bool)) -> Listed {
+/// The rows of a decode among a graph's, with the decoders `state` has open opened, or `all`, and none
+/// of those it has hidden.
+pub(super) fn listed(of: &Of<'_>, shows: &Shows<'_>, state: &DecodeState, all: bool) -> Listed {
     let r = of.r;
     // One taken out goes at once, while the rest wait to be bound without it.
     let stays = |&k: &usize| {
@@ -162,16 +168,21 @@ pub(super) fn listed(of: &Of<'_>, shows: &Shows<'_>, (open, all): (&[String], bo
         of.recipe.analyses.iter().any(|a| a.id == id)
     };
     let stack: Vec<usize> = r.stack_order().into_iter().filter(stays).collect();
-    let mut analyses = of.analyses(&stack);
+    let id = |a: usize| r.host.name(r.lanes[stack[a]].id);
+    let within = |ids: &[String]| -> Vec<usize> {
+        let has = |&a: &usize| ids.iter().any(|of| of == id(a));
+        (0..stack.len()).filter(has).collect()
+    };
+    let mut analyses = without(&of.analyses(&stack), &within(&state.hidden));
     let channels = shows.channels(&analyses);
     for w in analyses.iter_mut().flat_map(|a| &mut a.wires) {
         *w = channels.iter().position(|c| c == w).unwrap_or_default();
     }
-    let id = |a: usize| r.host.name(r.lanes[stack[a]].id);
     let open = Open {
-        analyses: (0..stack.len())
-            .filter(|&a| all || open.iter().any(|o| o == id(a)))
-            .collect(),
+        analyses: match all {
+            true => (0..stack.len()).collect(),
+            false => within(&state.open),
+        },
         hidden: (0..channels.len())
             .filter(|&c| !shows.has(channels[c]))
             .collect(),
@@ -188,9 +199,10 @@ pub(super) fn listed(of: &Of<'_>, shows: &Shows<'_>, (open, all): (&[String], bo
                 (names.join(", "), wires.map(|&w| channels[w]).collect())
             }
         };
-        let tree = matches!(top, Top::Group(all) if all.len() > 1);
+        // One that is alone on its wires has them under it.
+        let tree = matches!(top, Top::Group(all) if all.len() > 1 || analyses[all[0]].shares);
         let rows = (top.rows(&analyses, &open).into_iter())
-            .filter_map(|row| placed(r, &stack, &channels, tree, row));
+            .filter_map(|row| placed(&analyses, &stack, &channels, tree, row));
         for (is, inset) in rows {
             let row = match is {
                 Row::Channel(c) | Row::Wire(c) => ListedRow::Channel(c),
@@ -210,7 +222,7 @@ pub(super) fn listed(of: &Of<'_>, shows: &Shows<'_>, (open, all): (&[String], bo
 /// `row`, with the recording's channel or the lane of the decode it is of, and how far its name is
 /// set in, in a `tree` or not.
 fn placed(
-    r: &Running,
+    analyses: &[Analysis],
     stack: &[usize],
     channels: &[usize],
     tree: bool,
@@ -233,8 +245,8 @@ fn placed(
             (row, depth as f32 * STEP)
         }
         Row::Track { analysis, row } => {
+            let inset = depth(analyses, analysis) as f32 * STEP;
             let analysis = stack[analysis];
-            let inset = depth(r, analysis) as f32 * STEP;
             (Row::Track { analysis, row }, inset)
         }
         Row::Bits { analysis, bits } => {
@@ -254,11 +266,6 @@ fn plain<'a>(shows: &'a Shows<'_>) -> impl Iterator<Item = usize> + 'a {
         Own::Lane(k) => Some(shows.lanes[k]),
         Own::Held(_) | Own::Under(_) => None,
     })
-}
-
-/// How many analyses lane `k` is stacked on.
-fn depth(r: &Running, k: usize) -> usize {
-    std::iter::successors(r.lanes[k].reads, |&u| r.lanes[u].reads).count()
 }
 
 /// `row`, one of a decoder's, as a graph holds room for it.
@@ -437,19 +444,20 @@ pub(super) struct Naming {
 }
 
 /// The names of the decode's rows in the graph's column, with their chevrons, what each reads, and
-/// the lines of the trees. A chevron opens its decoder's rows and shuts them, in `open`; a name
-/// opens its settings in `decoders`' sheet.
+/// the lines of the trees. A chevron opens its decoder's rows and shuts them; a name opens its
+/// settings, and asks for its rows' menu, as a right click does that is in the column off the names.
 pub(super) fn names(
     ui: &mut Ui,
     p: &Palette,
     of: &Of<'_>,
     laid: &Laid<'_>,
-    window: &Range<i64>,
+    (window, beside_it): (&Range<i64>, Option<Pos2>),
     naming: Naming,
-    (open, decoders, wrong): (&mut Vec<String>, &mut DecodersState, &mut Wrongs),
+    state: &mut DecodeState,
 ) {
     let r = of.r;
-    tree(ui, p, r, laid);
+    let set_up = state.set_up.take();
+    tree(ui, p, laid);
     let rows = laid.listed.rows.iter().zip(&laid.held.rows);
     for ((row, at), listed) in rows.zip(&laid.listed.listing.rows) {
         let (cell, clip) = (at.rect.with_max_x(laid.held.plot), laid.clip(at));
@@ -459,11 +467,15 @@ pub(super) fn names(
         let painter = ui.painter().with_clip_rect(clip);
         let Some(k) = analysis(row) else { continue };
         let lane = &r.lanes[k];
+        let id = r.host.name(lane.id);
+        if let Some(at) = beside_it.filter(|&at| cell.intersect(clip).contains(at)) {
+            let id = id.to_owned();
+            state.row_menu = Some(RowMenu { at, id });
+        }
         let decoder = matches!(row, Row::Decoder { .. });
         let quiet = match *row {
             Row::Decoder { row, .. } => {
-                let id = r.host.name(lane.id);
-                let is_open = !naming.folds || open.iter().any(|o| o == id);
+                let is_open = !naming.folds || state.open.iter().any(|o| o == id);
                 beside(of, k, is_open.then_some(row), laid.wired(listed.block))
             }
             _ => String::new(),
@@ -491,22 +503,22 @@ pub(super) fn names(
         let wide = crate::draw::text_width(&painter, p, name, &p.labels);
         let room = drawn.right - drawn.left() - wide.min(NAME_LEAST) - 8.0;
         let reading = (reads.zip(laid.held.at)).and_then(|(row, at)| {
-            let wrong = wrong.of(r, k, r.source(k, window).store);
+            let wrong = state.wrong.of(r, k, r.source(k, window).store);
             said(&painter, p, (r, k, row), wrong, window, at, room)
         });
         drawn.reading = reading.as_slice();
         let (at, was_cut) = drawn.paint(&painter, p);
         if decoder {
-            let who = (r.host.name(lane.id), name);
             clipped(ui, clip, |ui| {
                 if naming.folds && opens(r, k) {
-                    fold(ui, p, cell, listed.inset, who, naming, open);
+                    let who = (id, name);
+                    fold(ui, p, cell, listed.inset, who, naming, &mut state.open);
                 }
                 if naming.named {
-                    let of = (who.0, who.1, settings_says(r, k));
-                    settings(ui, p, at, of, naming, decoders);
+                    let of = (id, name, settings_says(r, k));
+                    settings(ui, p, at, of, naming, (set_up.as_deref(), state));
                 } else if was_cut {
-                    cells::whole_name(ui, at, ("tickwave decoder", who.0), name);
+                    cells::whole_name(ui, at, ("tickwave decoder", id), name);
                 }
             });
         }
@@ -531,13 +543,6 @@ fn beside(of: &Of<'_>, k: usize, opened: Option<usize>, wired: bool) -> String {
     }
 }
 
-/// Whether a chevron on decoder `k` would show anything: its other rows, its bits, or its wires,
-/// which all are a wire analysis's own.
-fn opens(r: &Running, k: usize) -> bool {
-    let Lane { reads, schema, .. } = &r.lanes[k];
-    reads.is_none() || schema.kinds.iter().any(|kind| kind.row != schema.lead)
-}
-
 /// The chevron of the decoder named `name`, its analysis `id`, in `cell`.
 fn fold(
     ui: &mut Ui,
@@ -555,10 +560,7 @@ fn fold(
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name}'s rows")));
     (ui.ctx()).accesskit_node_builder(response.id, |node| node.set_expanded(is_open));
     if response.clicked() {
-        match open.iter().position(|o| o == id) {
-            Some(at) => _ = open.remove(at),
-            None => open.push(id.to_owned()),
-        }
+        unfold(open, id, !is_open);
         // Laid out again this frame, the rows there as the press is let go of.
         ui.ctx()
             .request_discard("a decoder's rows were opened or shut");
@@ -584,27 +586,30 @@ fn settings_says(r: &Running, k: usize) -> String {
 }
 
 /// The name of the decoder `name`, its analysis `id`, over the text at `at`: a button for its
-/// settings, which `says` so on hover.
+/// settings, which `says` so on hover, and which open where they were `set_up` too.
 fn settings(
     ui: &mut Ui,
     p: &Palette,
     at: Rect,
     (id, name, says): (&str, &str, String),
     naming: Naming,
-    decoders: &mut DecodersState,
+    (set_up, state): (Option<&str>, &mut DecodeState),
 ) {
     let base = ui.make_persistent_id(("tickwave track name", id));
-    let is_open = decoders.is_on(id);
+    let is_open = state.decoders.is_on(id);
     let n = cells::name_button(ui, p, (at, base), (name, &says), is_open, naming.grips);
-    if n.clicked() {
-        decoders.edit(id, &n);
-        ui.ctx().request_repaint();
+    if let Some(at) = asked_at(ui, &n) {
+        let id = id.to_owned();
+        state.row_menu = Some(RowMenu { at, id });
+    } else if n.clicked() || set_up == Some(id) {
+        state.edit_decoder(id, &n);
     }
 }
 
-/// The lines at the names of decoders that share wires: down from the first wire to the last
-/// decoder that reads them, a tick to each, and from each decoder to those stacked on it.
-fn tree(ui: &Ui, p: &Palette, r: &Running, laid: &Laid<'_>) {
+/// The lines at the names of decoders under the wires they share, with one that is hidden too: down
+/// from the first wire to the last decoder that reads them, a tick to each, and from each decoder to
+/// those stacked on it.
+fn tree(ui: &Ui, p: &Palette, laid: &Laid<'_>) {
     let stroke = Stroke::new(1.0, p.rule);
     let rows: Vec<(&Row, Rect, usize)> = (laid.listed.rows.iter().zip(&laid.held.rows))
         .zip(&laid.listed.listing.rows)
@@ -613,7 +618,8 @@ fn tree(ui: &Ui, p: &Palette, r: &Running, laid: &Laid<'_>) {
     for block in 0..laid.listed.listing.blocks.len() {
         let of = || rows.iter().filter(move |(_, _, b)| *b == block);
         let leads = of().filter(|(row, ..)| matches!(row, Row::Decoder { .. }));
-        if leads.count() < 2 {
+        let under = matches!(of().next(), Some((Row::Wire(_), ..)));
+        if leads.count() < 2 && !under {
             continue;
         }
         let clip = (laid.held.rows.iter().zip(&laid.listed.listing.rows))
@@ -638,23 +644,20 @@ fn tree(ui: &Ui, p: &Palette, r: &Running, laid: &Laid<'_>) {
                 line(pos2(base, y), pos2(base + REACH, y));
             }
         }
+        // The middle of the last decoder at each depth: one under it is stacked on that.
+        let mut middles: Vec<f32> = vec![];
         for (row, rect, _) in of() {
-            let Row::Decoder {
-                analysis, depth, ..
-            } = **row
-            else {
+            let Row::Decoder { depth, .. } = **row else {
                 continue;
             };
-            let under = r.lanes[analysis].reads;
-            let up = of().find(|(row, ..)| {
-                matches!(row, Row::Decoder { analysis, .. } if Some(*analysis) == under)
-            });
-            if let Some((_, up, _)) = up {
+            let y = rect.center().y;
+            middles.truncate(depth);
+            if let Some(up) = middles.last() {
                 let x = base + 3.0 + depth as f32 * STEP;
-                let y = rect.center().y;
-                line(pos2(x, up.center().y + CLEAR), pos2(x, y));
+                line(pos2(x, up + CLEAR), pos2(x, y));
                 line(pos2(x, y), pos2(x + REACH, y));
             }
+            middles.push(y);
         }
     }
 }

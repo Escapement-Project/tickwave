@@ -15,7 +15,7 @@ why](#when-a-recording-wont-open-or-convert).
 
 This is a debug probe connecting to a chip:
 
-![identify-swd.tickwave with its sidecar, zoomed in on the probe attaching: the annotations' labels and spans above SWCLK and SWDIO, from "Attaching: line reset, select, line reset, then the first read" down to "request 0xA5" and "data", and by SWDIO's name its key, "probe" and "target"](img/viewer/annotations-day.webp)
+![identify-swd.tickwave with its sidecar, zoomed in on the probe attaching. Over SWCLK and SWDIO are two lines of notes, "Attaching: line reset, select, line reset, then the first read" across all of it and under that one for each step. Beside SWDIO's name is its key, probe drives and target drives](img/viewer/annotations-day.webp)
 
 - **The strip** at the top is the whole capture, always. The raised piece of it is what you see
   under it. [Drag it](#moving-and-zooming) to look elsewhere.
@@ -112,7 +112,7 @@ Point at a row to read it. On a touch screen, rest a finger on it for a moment, 
 come, move it to wherever you want to read. They stand by the rows' names, where your finger doesn't
 cover them. Here the pointer is on a pulse of SWCLK:
 
-![12 µs of identify-swd.tickwave with the pointer on a high pulse of SWCLK: two spans mark the pulse's width and its period, and the label under the rows reads "high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz"](img/viewer/pulse-day.webp)
+![The pointer on a high pulse of SWCLK. Two spans mark the pulse's width and its period, and the box at the pointer reads "high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz". Beside their names, SWCLK and SWDIO read "high"](img/viewer/pulse-day.webp)
 
 - **A digital channel** gives the pulse's width, its period, its duty and its frequency. 1/width is
   the width as a rate. On a UART's line, point at a single bit, and that's the baud rate.
@@ -122,7 +122,7 @@ cover them. Here the pointer is on a pulse of SWCLK:
   the time the channel was high. Far out those are a range, such as "1,024 to 1,217 edges". Zoom in
   for the exact figure.
 
-![session50-cut.tickwave zoomed in to 4 µs of its analog SWCLK and SWDIO: the pointer on one of SWCLK's edges, a bar on the trace there from the smallest value under the pointer to the largest, and the label giving both, from millivolts below zero to over 4 V](img/viewer/analog-day.webp)
+![session50-cut.tickwave zoomed in to 4 µs of its analog SWCLK and SWDIO. The pointer is on one of SWCLK's edges, with a bar on the trace from the least value in that pixel to the greatest. The box at the pointer gives both, from below zero to over 4 V, and so does SWCLK's row beside its name](img/viewer/analog-day.webp)
 
 A pulse can end far off the screen, as on a line that's quiet for seconds. The label then says it's
 measuring. Keep the pointer on the pulse until it's done.
@@ -330,7 +330,7 @@ Each decoder has a track among the channels, where its wires would be. It starts
 shows the items that sum up the rest. Press the chevron before its name to open its other rows and
 its wires, and press it again to shut them. This is SWD's open, on the same recording:
 
-![The SWD track under SWCLK and SWDIO, zoomed in on the debug port's first read. The transfers row holds "Read DP 0x00: OK, 0x6BA02477", the parts row Request, OK and "Data and parity", and the bits row the request as 0xA5, then the data's bits. SWDIO is drawn thin where the probe drives it and heavier where the target does, as the key on the toolbar shows](img/viewer/tracks-day.webp)
+![SWD open, zoomed in on the debug port's first read. Its row says "Read DP 0x00: OK, 0x6BA02477". Under it are its wires SWCLK and SWDIO, then the parts, Request, OK and "Data and parity", and the bits, the request as 0xA5 and then the data's. SWDIO is drawn thin where the probe drives it and heavier where the target does, as the key by its name shows](img/viewer/tracks-day.webp)
 
 The rows go from the whole to its parts. A transfer is at the top, what it's made of is under it,
 and the bits come last. Each box is an item, with as much of its label as fits.
@@ -371,7 +371,7 @@ second one: the first card stays beside it.
 The foot has an entry for each decoder, one for all their errors and one for the notes. Press one,
 and its list opens at the time you're looking at:
 
-![The panel's List tab on a view decoding SWD and ADIv5: the dropdowns SWD and "the window", the button "Kinds: all 12", the empty Find box, and the first transfer's rows, each with its start, kind and label, from "377.094557 ms transfer Read DP 0x00: OK, 0x6BA02477" on](img/viewer/list-day.webp)
+![The list of what SWD found: 175 transfers, each with its time, such as 377.094557 ms, what it is, such as "Read DP 0x00: OK, 0x6BA02477", and what SWCLK did around it. Over them are the kind to list, all of them or this window's, Set up, Copy and Save](img/viewer/list-day.webp)
 
 Press a row, and the plot goes there. The arrow keys go from row to row, and N and P to the next one
 and the one before from anywhere in the view. Each row has a small trace of what one channel did
@@ -425,7 +425,7 @@ it.
 
 Click the decoder's name, at the left of its track, to open its form:
 
-![The SWD track's dialog: "swd decoder, version 1", "From the pass, as the recording has no decode record.", the items decoded, the inputs SWCLK and SWDIO each on its channel with its edges, and two settings, Turnaround cycles and Overrun detection, each with its default and what it does, over Reset, Cancel and Save](img/viewer/dialog-day.webp)
+![SWD's sheet: a field for a name of your own, 191 items decoded, SWCLK and SWDIO each on its channel with a small trace, and its settings with their defaults. Under them are Move up, Move down, Keep it at the top, Hide it and Take it off](img/viewer/dialog-day.webp)
 
 Each setting has its default under it. What they do is under More, with where the decoder's items come
 from. A change counts as soon as you make it, and for one you type, once you press Enter or leave the
@@ -555,7 +555,7 @@ To have one file from a link too, press Send it and Download the file.
 [The Open page](https://escapement-project.github.io/tickwave/open.html) takes an address, or files
 from your computer. Those stay in your browser, and nothing is uploaded.
 
-![The Open page's two ways in: on the left, fields for the recording's address and its sidecar's, and the Open button; on the right, the Choose files button with a ▾ menu beside it](img/viewer/open-day.webp)
+![The Open page with nothing open. One box, "Drop a capture here", says what it takes, with Choose files and a ▾ beside it. Under it is a field for an address, with one for its sidecar's folded away](img/viewer/open-day.webp)
 
 - **A recording** is tickwave's own file, which ends in `.tickwave`. If it has a sidecar, choose the
   sidecar's `.toml` and `.jsonl` files with it.
@@ -604,7 +604,7 @@ MB.
 
 Whoever follows the link sees two steps, because GitHub doesn't let another site fetch the file:
 
-![The Open page on a GitHub attachment's address: "Open capture.zip", why it opens in two steps, then 1. Download it from GitHub and 2. Choose the file you downloaded](img/viewer/github-day.webp)
+![The Open page on a GitHub attachment's address: "Open capture.zip", why it opens in two steps, and the two buttons, Download it from GitHub and Choose the file you downloaded](img/viewer/github-day.webp)
 
 They download the zip and choose it on the page, on a phone too. If the repository is private, they
 have to be signed in to GitHub to download it.
@@ -752,7 +752,7 @@ the way to do it.
 Here three supply rails share a scale, and a load's current and power share a row, each with a scale
 of its own:
 
-![overlaid.tickwave on the Open page with its sidecar: the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the I / P row, its key I and P, and each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a row of its own; and the pointer on the rails while the load is on, the label reading V5, V3 and V1, each on a line of its own after its key](img/viewer/overlaid-day.webp)
+![overlaid.tickwave on the Open page with its sidecar. The Rails row has V5 solid, V3 and V1 dashed, on one scale from 1 V to 6 V, and beside it each one's name after its line. The row under it has I, whose scale to 150 mA is at its left, and P, whose scale to 400 mW is at its right. EN has a row of its own. The pointer is on the rails while the load is on, and the box there gives V5, V3 and V1, a line each](img/viewer/overlaid-day.webp)
 
 The names at the left say which line is which. Point at the row, and you get every channel's value
 there. If each has a scale of its own, the first one's is beside the row and the second one's at its

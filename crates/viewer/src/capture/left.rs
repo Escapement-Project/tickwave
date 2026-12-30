@@ -25,6 +25,8 @@ pub(super) struct Stored {
     pub(super) shown: Vec<usize>,
     /// The stretch, where it isn't the whole recording.
     pub(super) stretch: Option<Range<i64>>,
+    /// The ids of the decoders hidden, those no decoder has too.
+    pub(super) hidden: Vec<String>,
 }
 
 impl Stored {
@@ -44,6 +46,7 @@ impl Stored {
         Self {
             shown,
             stretch: stretch.and_then(|s| part(s, length)),
+            hidden: view.map_or_else(Vec::new, |v| v.hidden_decoders.clone()),
         }
     }
 
@@ -61,6 +64,7 @@ impl Stored {
             )
             .with_start(self.stretch.as_ref().map(|s| s.start))
             .with_end(self.stretch.as_ref().map(|s| s.end))
+            .with_hidden_decoders(self.hidden.clone())
     }
 
     pub(super) fn window(&self) -> Window {
@@ -204,7 +208,24 @@ impl Capture {
         Stored {
             shown: self.rows.shown().collect(),
             stretch,
+            hidden: self.hidden_decoders(),
         }
+    }
+
+    /// The ids of the decoders hidden, as a stored view is to list them: those it does already, one no
+    /// decoder has too, and then the others.
+    pub(super) fn hidden_decoders(&self) -> Vec<String> {
+        let (stored, hidden) = (&self.stored.hidden, self.decoding.hidden());
+        let mut hid: Vec<String> = (hidden.iter().filter(|id| !stored.contains(id)))
+            .cloned()
+            .collect();
+        if !hid.is_empty() {
+            let there = self.decoding.running().analyses;
+            hid.retain(|id| there.iter().any(|a| a.id == *id));
+            hid.sort();
+        }
+        let stay = stored.iter().filter(|id| hidden.contains(id));
+        stay.cloned().chain(hid).collect()
     }
 
     /// The rows, the stretch or the persistence views aren't what the recording opens with, as Save
@@ -311,13 +332,16 @@ impl Capture {
         if let Some(Changed { saved, mine }) = &left.view {
             let [saved, mine] =
                 [saved, mine].map(|v| self.viewer.recording(|r| Stored::of(r, Some(v))));
-            // The channels and the stretch each, where the sidecar says of it what it said then, or
-            // nothing: a copy may be without it.
+            // The channels, the stretch and the decoders hidden each, where the sidecar says of it
+            // what it said then, or nothing: a copy may be without it.
             if now.every(&self.channels) || saved.shown == now.shown {
                 now.shown = mine.shown;
             }
             if now.stretch.is_none() || saved.stretch == now.stretch {
                 now.stretch = mine.stretch;
+            }
+            if now.hidden.is_empty() || saved.hidden == now.hidden {
+                now.hidden = mine.hidden;
             }
         }
         self.state.window = now.window();
@@ -339,6 +363,7 @@ impl Capture {
         rows.kept = left.kept.iter().filter_map(index).collect();
         self.rows = rows;
         self.decoding.open(left.opened.clone());
+        self.decoding.hide(now.hidden);
         self.folding.stand(left.laid.as_ref());
     }
 

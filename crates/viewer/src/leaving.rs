@@ -1,7 +1,5 @@
 //! What the reader asked for that would lose changes, which waits while the window asks.
 
-use std::borrow::Cow;
-
 use crate::capture::Capture;
 use crate::command::Next;
 
@@ -45,9 +43,10 @@ pub enum Leave {
 
 impl Leave {
     /// What the window asks, and the words of the answer that goes on, over the capture `shown`.
-    pub fn asks(&self, shown: Option<&Capture>) -> (Cow<'static, str>, &'static str) {
+    pub fn asks(&self, shown: Option<&Capture>) -> (String, &'static str) {
         // On a capture shaped, its annotations go with the list's settings, moves and trims.
         let capture = shown.is_some_and(|c| c.stage.shaping().is_some());
+        let changed = shown.map_or(&["annotations"][..], Capture::changed);
         let (words, go) = match (self, capture) {
             (Self::Shut, _) => {
                 let name = shown.map(Capture::name).unwrap_or_default();
@@ -55,11 +54,15 @@ impl Leave {
                     true => {
                         "isn't saved: its channels' settings, moves, trims, notes, decoders and \
                          persistence views go with it"
+                            .to_owned()
                     }
-                    false => "has changes to its annotations that aren't saved",
+                    false => {
+                        let changed = changed.join(" and its ");
+                        format!("has changes to its {changed} that aren't saved")
+                    }
                 };
                 let words = format!("{name} {what}. Close it and lose them?");
-                return (words.into(), "Close without saving");
+                return (words, "Close without saving");
             }
             // The list's settings, moves and trims go into the merge; the notes don't.
             (Self::Open(Next::Add { .. }), _) => (LOSE_ON_OPEN, "Add without saving"),
@@ -72,7 +75,11 @@ impl Leave {
             },
             (_, false) => (LOSE_ON_OPEN, "Open without saving"),
         };
-        (words.into(), go)
+        let changed = changed.join(" and the ");
+        (
+            words.replacen("The annotations", &format!("The {changed}"), 1),
+            go,
+        )
     }
 }
 

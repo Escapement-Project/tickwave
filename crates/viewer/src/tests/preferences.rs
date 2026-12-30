@@ -29,7 +29,7 @@ fn chosen(app: &mut App, ctx: &Context, words: &str) -> Vec<Node> {
     after(app, ctx, WIDE, clicked(at))
 }
 
-fn wheel(by: egui::Vec2) -> Vec<Vec<Event>> {
+pub(super) fn wheel(by: egui::Vec2) -> Vec<Vec<Event>> {
     let turned = Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
         delta: by,

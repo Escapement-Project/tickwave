@@ -101,6 +101,7 @@ impl Decode {
                     running: r,
                     recipe,
                     graph: graph.map(|shown| (shown, &facts.channels[..])),
+                    hidden: &state.hidden,
                 };
                 show(&Decoders::Some(&stack))
             }
@@ -113,6 +114,9 @@ impl Decode {
         drop(g);
         if let Some(change) = asks.change {
             self.make(state, change);
+        }
+        if let Some((id, hides)) = asks.hides {
+            state.hide_rows(&id, hides);
         }
         asks.row
     }
@@ -159,7 +163,7 @@ impl Decode {
     }
 
     /// Has the decode make `change`; why it was refused is in `Inner::refused`.
-    fn make(&self, state: &mut DecodeState, change: Change) {
+    pub(super) fn make(&self, state: &mut DecodeState, change: Change) {
         let mut g = self.lock();
         let Inner {
             phase: Phase::Running(r),
@@ -184,7 +188,13 @@ impl Decode {
         };
         let carried = carry(r, &state.chosen);
         let unchanged = r.unchanged(&change);
+        let had = |recipe: &Recipe, id: &String| recipe.analyses.iter().any(|a| a.id == *id);
+        let was: Vec<bool> = state.hidden.iter().map(|id| had(recipe, id)).collect();
         let rebound = r.apply(change, recipe, refused, &registry);
+        // One put on has its rows, and one taken off leaves nothing hidden for the next of its id.
+        let mut was = was.into_iter();
+        let now = rebound.as_ref().unwrap_or(recipe);
+        (state.hidden).retain(|id| was.next() == Some(had(now, id)));
         let made = refused.is_none() && !unchanged;
         // A change of the reader's own lets go of what "Use the recording's settings" kept.
         if made {

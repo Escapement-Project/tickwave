@@ -65,7 +65,14 @@ pub enum RowWay {
     Lay,
     Place(Placing),
     Hide,
+    /// A channel out of the recording, or a decoder with every one that reads it.
     TakeOut,
+    /// A decoder's settings (`DecodeState::set_up`).
+    Settings,
+    /// A decoder's wires and its other rows shown (`DecodeState::unfold`), or with false folded away.
+    Open(bool),
+    /// The list of what a decoder found, or with false none.
+    List(bool),
 }
 
 /// One thing that can be done with a row.
@@ -75,13 +82,13 @@ pub struct RowEntry<'r> {
     pub mark: Mark,
     pub words: Cow<'r, str>,
     /// What it does where its words don't say.
-    pub says: Option<&'static str>,
+    pub says: Option<Cow<'r, str>>,
     /// None where it can't be done now.
     pub way: Option<RowWay>,
     /// Why not, where that isn't plain to see.
     pub off: Option<&'r str>,
     /// The sheet stays open for more of the same.
-    stays: bool,
+    pub(crate) stays: bool,
 }
 
 impl<'r> ChannelRow<'r> {
@@ -116,62 +123,88 @@ impl<'r> ChannelRow<'r> {
 
     /// What can be done with it, in the order and the groups its sheet has them in.
     pub fn entries(&self) -> Vec<Vec<RowEntry<'_>>> {
-        let new = |mark, words: &'static str, way| RowEntry {
-            mark,
-            words: words.into(),
-            says: None,
-            way: Some(way),
-            off: None,
-            stays: true,
-        };
         let fit = self.zoomed.map(|zoomed| {
             let words = match zoomed {
                 true => "Back to the whole scale",
                 false => "Fit its values to the window",
             };
-            new(Mark::Scale, words, RowWay::Fit(!zoomed))
+            RowEntry {
+                stays: true,
+                ..RowEntry::new(Mark::Scale, words, RowWay::Fit(!zoomed))
+            }
         });
         let lengths = self.lengths.map(|has| {
             let words = crate::lengths::words(has);
-            new(Mark::Lasts, words, RowWay::Lengths(!has))
+            RowEntry {
+                stays: true,
+                ..RowEntry::new(Mark::Lasts, words, RowWay::Lengths(!has))
+            }
         });
         let lay = self.every.as_ref().map(|every| RowEntry {
             words: format!("Lay {every} over the others").into(),
-            stays: false,
-            ..new(Mark::Laid, "", RowWay::Lay)
-        });
-        let marks = [Mark::Up, Mark::Lower, Mark::Pin];
-        let places = self.place.into_iter().flat_map(Place::ways).zip(marks);
-        let places = places.map(|((words, placing), mark)| RowEntry {
-            way: placing.map(RowWay::Place),
-            ..new(mark, words, RowWay::Hide)
+            ..RowEntry::new(Mark::Laid, "", RowWay::Lay)
         });
         let hide = RowEntry {
-            says: Some(HIDES),
             way: (!self.only).then_some(RowWay::Hide),
             off: self.only.then_some(ONLY),
-            stays: false,
-            ..new(Mark::Hide, "Hide it", RowWay::Hide)
+            ..hides()
         };
         let out = self.out.map(|out| RowEntry {
-            says: Some(TAKES_OUT),
+            says: Some(TAKES_OUT.into()),
             way: out.is_ok().then_some(RowWay::TakeOut),
             off: out.err(),
-            stays: false,
-            ..new(Mark::Bin, "Take it out", RowWay::TakeOut)
+            ..RowEntry::new(Mark::Bin, "Take it out", RowWay::TakeOut)
         });
-        let rest = places.chain([hide]).chain(out).collect();
+        let rest = placed(self.place).chain([hide]).chain(out).collect();
         (([fit, lengths, lay].into_iter().flatten()).map(|entry| vec![entry]))
             .chain([rest])
             .collect()
     }
 }
 
+/// What hides a row.
+pub(crate) fn hides<'r>() -> RowEntry<'r> {
+    RowEntry {
+        says: Some(HIDES.into()),
+        ..RowEntry::new(Mark::Hide, "Hide it", RowWay::Hide)
+    }
+}
+
+/// What moves rows that stand at `place` among the others.
+pub(crate) fn placed<'r>(place: Option<&Place>) -> impl Iterator<Item = RowEntry<'r>> {
+    let marks = [Mark::Up, Mark::Lower, Mark::Pin];
+    let ways = place.into_iter().flat_map(Place::ways).zip(marks);
+    ways.map(|((words, placing), mark)| RowEntry {
+        way: placing.map(RowWay::Place),
+        stays: true,
+        ..RowEntry::new(mark, words, RowWay::Hide)
+    })
+}
+
+/// Lays `entries` out in a sheet, as a group. What the reader asked for by one.
+pub(crate) fn asked(ui: &mut Ui, p: &Palette, entries: Vec<RowEntry<'_>>) -> Option<RowWay> {
+    group(ui, p, |ui| {
+        let pressed = entries.into_iter().filter(|entry| entry.show(ui, p));
+        pressed.filter_map(|entry| entry.way).last()
+    })
+}
+
 impl RowEntry<'_> {
+    pub(crate) fn new(mark: Mark, words: &'static str, way: RowWay) -> Self {
+        Self {
+            mark,
+            words: words.into(),
+            says: None,
+            way: Some(way),
+            off: None,
+            stays: false,
+        }
+    }
+
     /// Lays it out in a sheet. Whether it was pressed.
     fn show(&self, ui: &mut Ui, p: &Palette) -> bool {
         let entry = Entry::new(self.mark, &self.words)
-            .says(self.says)
+            .says(self.says.as_deref())
             .off(self.off)
             .waits(self.way.is_none() && self.off.is_none());
         if self.stays { entry.stays() } else { entry }.show(ui, p)
@@ -239,18 +272,9 @@ impl ChannelSheet {
             for channel in &row.channels {
                 open.whole(ui, p, viewer, (*channel, row));
             }
-            let mut asked = None;
             ui.spacing_mut().item_spacing.y = 6.0;
-            for entries in row.entries() {
-                group(ui, p, |ui| {
-                    for entry in entries {
-                        if entry.show(ui, p) {
-                            asked = entry.way;
-                        }
-                    }
-                });
-            }
-            asked
+            let groups = row.entries().into_iter();
+            groups.filter_map(|entries| asked(ui, p, entries)).last()
         });
         match stays {
             true => self.open = Some(open),

@@ -10,14 +10,14 @@ use eframe::egui;
 use escapement_tickwave_desktop::Stopped;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_egui::view::format::annotations;
-use escapement_tickwave_egui::view::format::header::Header;
+use escapement_tickwave_egui::view::format::header::{ContentId, Header};
 use escapement_tickwave_files::{Staged, same_file};
 use escapement_tickwave_import::convert::{Pass, Progress, Step};
 use escapement_tickwave_import::merge::{self, trim::trim};
 use escapement_tickwave_import::sidecar;
 
 use super::{After, Document, Outcome, check, message};
-use crate::annotation_bundle;
+use crate::annotation_bundle::{self, Filed};
 use crate::carry::Opens;
 use crate::folders::filename;
 use crate::merge::stem_of;
@@ -44,6 +44,22 @@ pub enum Has {
     Opened,
     /// Those Save has put there since, which the viewer's own reading of the file doesn't have.
     Saved,
+}
+
+/// A recording that no file has yet, which the first Save makes one of.
+#[derive(Clone, Debug)]
+pub struct Makes {
+    /// The file it offers.
+    pub offers: PathBuf,
+    /// The one that a Save of the reader's wrote of this recording before, which Save writes again.
+    pub over: Option<Filed>,
+}
+
+impl Makes {
+    /// The file that Save writes, or offers.
+    pub fn file(&self) -> &Path {
+        self.over.as_ref().map_or(&self.offers, |over| &over.at)
+    }
 }
 
 /// Another way to save the notes than Save's.
@@ -78,9 +94,13 @@ pub enum Output {
 impl Document {
     /// Save: the notes where they are kept, or, for what is on no disk, where a file dialog says.
     pub(super) fn save(&mut self, ctx: &egui::Context, frame: Option<&eframe::Frame>) {
+        let wrote = self.makes.as_ref().and_then(|makes| makes.over.as_ref());
         let (output, to) = match &self.home {
             Home::File { placed } => (Output::Sidecar, placed.then(|| self.baseline.path.clone())),
-            Home::Recording { at, .. } => (Output::Recording, at.clone()),
+            Home::Recording { at, .. } => {
+                let at = wrote.map(|file| &file.at).or(at.as_ref());
+                (Output::Recording, at.cloned())
+            }
         };
         match to {
             Some(path) => self.write(ctx, path, output, false),
@@ -167,7 +187,41 @@ impl Document {
                 }
             }
             Output::Stretch { .. } => named("part"),
-            Output::Recording => recording,
+            Output::Recording => match &self.makes {
+                Some(makes) => makes.offers.clone(),
+                None => recording,
+            },
+        }
+    }
+
+    /// The recording's file as it holds the notes last saved, where they are kept in it.
+    pub fn on_file(&self) -> Option<Filed> {
+        let Home::Recording { at, has } = &self.home else {
+            return None;
+        };
+        Some(Filed {
+            at: at.clone()?,
+            id: self.viewer.recording(|r| r.content_id())?,
+            held: (*has != Has::Nothing).then(|| Arc::clone(&self.baseline)),
+        })
+    }
+
+    /// What makes the files of its sidecar as they stand, with the persistence views of `opens`, for a
+    /// recording written anew from this one: off the frame, as it checks them. They are None where
+    /// there is nothing of a sidecar.
+    pub fn bundled(
+        &self,
+        opens: Opens,
+    ) -> impl FnOnce() -> Result<Option<BTreeMap<String, String>>, String> + Send + 'static {
+        let (standing, header) = (Arc::clone(&self.standing), Arc::clone(&self.header));
+        let (hand, home) = (self.hand.clone(), self.home.clone());
+        move || {
+            let (hand, _) = opens.laid_in(&hand, &standing.included(), &header)?;
+            if as_it_came(&home, &standing, &hand) {
+                return Ok(None);
+            }
+            standing.check_size(&hand)?;
+            Ok(Some(standing.bundle_files(hand)))
         }
     }
 
@@ -199,6 +253,9 @@ impl Document {
         let hand = self.hand.clone();
         let opens = self.opens.clone();
         let home = self.home.clone();
+        // A copy's file is another than Save's.
+        let makes = self.makes.clone().filter(|_| output == Output::Recording);
+        let filed = self.on_file().filter(|_| output == Output::Recording);
         self.run(ctx, "write annotations", After::Other, move || {
             let (hand, mut sidecar, said) =
                 opening(&opens, &hand, (&standing, &gone), &home, &header)?;
@@ -243,29 +300,23 @@ impl Document {
                 Output::Recording | Output::RecordingCopy => {
                     let expected = viewer.recording(|r| r.content_id());
                     let expected = expected.ok_or("Recording has no content ID.")?;
-                    if output == Output::RecordingCopy && as_it_came(&home, &sidecar, &hand) {
-                        annotation_bundle::copy(&capture, &path, expected, over)
-                            .map_err(message)?;
-                        return Ok(Outcome::Copied(path));
-                    }
-                    let files = sidecar.bundle_files(hand.clone());
-                    let written = match &home {
-                        Home::Recording { at: Some(at), has } if output == Output::Recording => {
-                            let held = (*has != Has::Nothing).then_some(&*baseline);
-                            annotation_bundle::put_in(at, expected, held, files)
-                        }
-                        _ => annotation_bundle::write(&capture, &path, expected, files, over),
-                    }
-                    .map_err(message)?;
+                    let files = (!as_it_came(&home, &sidecar, &hand))
+                        .then(|| sidecar.bundle_files(hand.clone()));
+                    let to = (path.as_path(), over);
+                    let written = recorded((&capture, expected), files, to, makes, filed)?;
                     if output == Output::RecordingCopy {
                         return Ok(Outcome::Copied(path));
                     }
+                    let has = match written {
+                        Some(_) => Has::Saved,
+                        None => Has::Nothing,
+                    };
                     // As the next save reads the file to check it, under the name it would have.
                     let saved = Sidecar {
                         path: baseline.path.clone(),
-                        ..written
+                        ..written.unwrap_or_else(|| Sidecar::clone(&baseline))
                     };
-                    let (at, has) = (Some(path), Has::Saved);
+                    let at = Some(path);
                     Ok(Outcome::saved(
                         saved,
                         Home::Recording { at, has },
@@ -276,6 +327,32 @@ impl Document {
             }
         });
     }
+}
+
+/// Writes the recording that `capture` holds, of content id `expected`, with `files` in it, and gives
+/// its notes: into its own file, `filed`, or for one that `makes` a file, over the one it made before;
+/// else at `path`, over a file there where `over`.
+fn recorded(
+    (capture, expected): (&Source, ContentId),
+    files: Option<BTreeMap<String, String>>,
+    (path, over): (&Path, bool),
+    makes: Option<Makes>,
+    filed: Option<Filed>,
+) -> Result<Option<Sidecar>, String> {
+    let made = makes.is_some();
+    let written = if let Some(before) = makes.and_then(|makes| makes.over) {
+        annotation_bundle::put_in(&before, Some((capture, expected)), files)
+    } else if let Some(filed) = filed {
+        annotation_bundle::put_in(&filed, None, files)
+    } else if made && same_file(&capture.path(), path) {
+        let name = capture.name();
+        return Err(format!(
+            "Choose another name: {name} stays as it was opened."
+        ));
+    } else {
+        annotation_bundle::write(capture, path, expected, files, over)
+    };
+    written.map_err(message)
 }
 
 /// Whether `hand` adds nothing to a recording that has nothing of a sidecar: a copy is the file as it

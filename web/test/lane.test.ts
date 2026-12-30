@@ -34,9 +34,9 @@ test("the lane says its words only with no annotation on a shown channel, and wa
   // While the annotations load: no words, and no walk.
   assert.equal(plot.laneSays(), null);
   assert.equal(walks(), 0);
-  plot.emptyLane = "No annotations on the channels shown";
+  plot.emptyLane = "No notes on the channels shown";
   // Redraws with nothing changed: one walk.
-  for (let i = 0; i < 5; i++) assert.equal(plot.laneSays(), "No annotations on the channels shown");
+  for (let i = 0; i < 5; i++) assert.equal(plot.laneSays(), "No notes on the channels shown");
   assert.equal(walks(), 1);
   // Another set of channels, the same names in new tracks: no walk; SWDIO shown: one, and no words.
   give(plot, "tracks", tracks("SWCLK"));
@@ -50,7 +50,7 @@ test("the lane says its words only with no annotation on a shown channel, and wa
   const again = counted([{ id: "on-swdio", channels: ["SWDIO"] }]);
   plot.annotate(again.annotations);
   give(plot, "tracks", tracks("SWCLK"));
-  assert.equal(plot.laneSays(), "No annotations on the channels shown");
+  assert.equal(plot.laneSays(), "No notes on the channels shown");
   assert.equal(again.walks(), 1);
   // A recording-wide annotation falls on every channel.
   const wide = counted([{ id: "all", channels: null }]);

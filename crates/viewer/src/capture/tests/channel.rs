@@ -5,18 +5,25 @@ use egui::accesskit::Role;
 use super::*;
 
 impl Scene {
-    /// Presses the name of a row, a channel's or a decoder's, in the names' column.
+    /// The button at the name of a row, a channel's or a decoder's, in the names' column.
     #[track_caller]
-    pub(super) fn press_name(&mut self, name: &str) {
+    pub(super) fn name_at(&mut self, name: &str) -> Node {
         let plot = at(&self.whole(vec![]), "The whole capture").left();
         let is = |n: &Node| n.role == Role::Button && n.label == name && n.rect.right() < plot;
         let name = self.seen().0.into_iter().find(is);
-        self.click(name.expect("its name in the column").rect.center());
+        name.expect("its name in the column")
+    }
+
+    /// Presses it.
+    #[track_caller]
+    pub(super) fn press_name(&mut self, name: &str) {
+        let at = self.name_at(name).rect.center();
+        self.click(at);
         self.whole(vec![]);
     }
 
     /// Whether the sheet named `of` is open.
-    fn has_sheet(&mut self, of: &str) -> bool {
+    pub(super) fn has_sheet(&mut self, of: &str) -> bool {
         let is = |n: &Node| n.role == Role::Dialog && n.label == of;
         self.seen().0.iter().any(is)
     }

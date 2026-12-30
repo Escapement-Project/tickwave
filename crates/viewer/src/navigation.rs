@@ -9,7 +9,7 @@ use escapement_tickwave_egui::view::format::annotations::{Citation, Measure};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::notes::text;
 use escapement_tickwave_egui::view::readouts::format_interval;
-use escapement_tickwave_egui::view::time::{TimeSpec, parse_span, to_ticks};
+use escapement_tickwave_egui::view::time::{TimeSpec, parse_span, parse_time, to_ticks};
 use escapement_tickwave_egui::{Aliased, Decode, Look, Viewer};
 use escapement_tickwave_import::sidecar::is_agents;
 
@@ -17,14 +17,34 @@ use escapement_tickwave_import::sidecar::is_agents;
 pub struct OpenAt {
     pub id: Option<String>,
     pub window: Option<Range<TimeSpec>>,
+    /// Cursors A and B, or A alone.
+    pub cursors: Vec<TimeSpec>,
     /// The persistence view to show, by its table's id (`--persistence`).
     pub persistence: Option<String>,
+}
+
+impl OpenAt {
+    /// It says where in the recording to open.
+    pub fn aims(&self) -> bool {
+        let Self {
+            id,
+            window,
+            cursors,
+            persistence,
+        } = self;
+        id.is_some() || window.is_some() || !cursors.is_empty() || persistence.is_some()
+    }
 }
 
 pub fn parse_window(text: &str) -> Result<Range<TimeSpec>, String> {
     parse_span(text).ok_or_else(|| {
         "expected START..END, both in ticks or both with a unit, such as 0ms..5ms".into()
     })
+}
+
+/// Reads a cursor's time.
+pub fn parse_cursor(text: &str) -> Result<TimeSpec, String> {
+    parse_time(text).ok_or_else(|| "expected a time, in ticks or with a unit, such as 8.6ms".into())
 }
 
 pub fn window_ticks(window: Range<TimeSpec>, rate: Ratio) -> Result<Range<i64>, String> {

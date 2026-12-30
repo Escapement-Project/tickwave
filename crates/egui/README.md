@@ -111,9 +111,8 @@ with the rest. `Shown::rows` and `Shown::row_of` say of a row whether it's kept,
 is where the others come into sight.
 
 To move rows from a menu or a sheet of your own, ask `Shown::place_of` for the place of a channel's row.
-`Place::ways` has what can be done with it now, up, down, and to the top or back, each with its words, and
-`sheet::places` lays those out as entries. The reader's choice is a `Placing`, for you to make in the order
-you keep.
+`Place::ways` has what can be done with it now, up, down, and to the top or back, each with its words. The
+reader's choice is a `Placing`, for you to make in the order you keep.
 
 `Graph::name_buttons` makes the names buttons, and `Shown::name_pressed` says which was pressed. With the
 `decode` feature, a `ChannelSheet` drops a sheet down there: the whole of the channel drawn small, how far
@@ -999,6 +998,18 @@ frame before you draw the graph. Its `OtherRows` has the channels you hide, whic
 of your own under it, such as the viewer's for another recording. With `OtherRows::places`, a decoder's sheet
 moves its rows too, and keeps them at the top. What the reader took of all that comes back as a `RowAsk`, for
 you to make.
+
+A decoder can go on decoding without its rows. Give `DecodeState::hide` the ids of those that do, as a
+sidecar's `[view]` table has them in `hidden_decoders`. A wire that no other decoder reads has a channel's row
+then. With `OtherRows::hides`, a decoder's sheet hides it, and the list has it first, to bring it back.
+`DecodeState::hidden` is what the reader made of that, for you to keep.
+
+A right click on a decoder's row, or a menu's key at its name, asks for a menu you draw:
+`DecodeState::take_row_menu` says where, and of which decoder. `Decode::decoder_row` has that one's rows, and
+`DecoderRow::entries` what can be done with them, in the words of its sheet. Say in `DecoderRow::listed`
+whether you have a list of its items open. For the `RowWay` the reader takes, there are `DecodeState::set_up`,
+`DecodeState::unfold`, `DecodeState::hide_rows` and `Decode::take_off`; its list and its place are yours to
+change.
 
 A decoder is shut at first: one row stands for it, in the place of the wires it reads, with their
 names after its own. The row draws the items of the kind the decoder's schema leads with, and items

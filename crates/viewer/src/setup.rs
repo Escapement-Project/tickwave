@@ -67,10 +67,6 @@ pub struct Given {
 pub struct Taken {
     pub rows: Vec<Row>,
     pub decoders: Vec<Analysis>,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the app can't hide a decoder yet")
-    )]
     pub hidden: Vec<String>,
     pub said: String,
 }
@@ -91,13 +87,13 @@ impl Setup {
                 .map(|files| Sidecar::from_bundle(path, files))
                 .transpose()?,
         };
-        let (shown, decoders) = match &sidecar {
+        let (view, decoders) = match &sidecar {
             Some(s) => {
                 let view = annotations::view(&s.hand, header).ok().flatten();
                 let (tables, _) = annotations::analyses(&s.hand, &s.included(), header);
-                (view.and_then(|v| v.channels), tables)
+                (view.unwrap_or_default(), tables)
             }
-            None => (None, Vec::new()),
+            None => Default::default(),
         };
         let channels = (header.channels.iter())
             .filter_map(|c| {
@@ -116,10 +112,9 @@ impl Setup {
         Ok(Self {
             file,
             channels,
-            shown,
+            shown: view.channels,
             decoders,
-            // The app gives every decoder its row.
-            hidden: Vec::new(),
+            hidden: view.hidden_decoders,
         })
     }
 

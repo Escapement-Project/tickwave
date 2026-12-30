@@ -282,6 +282,9 @@ impl Tab {
         if let Some(to) = self.capture.as_mut().and_then(Capture::take_stretch) {
             self.save(shared, ctx, frame, Some(to));
         }
+        if let Some(place) = self.capture.as_mut().and_then(|c| c.works.wrote.take()) {
+            self.kept(shared, |recent| recent.add(&place));
+        }
         if let Some(serve) = self.capture.as_mut().and_then(Capture::take_serve) {
             match serve.start(ctx) {
                 Ok(served) => shared.served.push(served),

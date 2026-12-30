@@ -746,9 +746,10 @@ export class RowsList {
     const inside = p !== null && p.x >= l.plotLeft && p.x < l.plotRight;
     const item = plot.selectedItem;
     const tick = inside ? plot.tickAt(p.x) : item ? item.start : null;
+    const pixel = tick === null ? null : plot.pixelAt(inside ? p.x : plot.xAt(tick));
     const taken = new Map<string, number>();
     for (const cell of this.#cells.values()) {
-      const said = tick === null ? null : this.#says(cell.line, tick, inside ? null : (item?.key ?? null));
+      const said = pixel === null ? null : this.#says(cell.line, tick!, pixel, inside ? null : (item?.key ?? null));
       const { button, reading, line } = cell;
       // The text alone is changed, in a box of its own: as the view pans, every frame reads anew.
       const words = reading.firstChild as Text;
@@ -800,13 +801,13 @@ export class RowsList {
     return width;
   }
 
-  /** What `line` reads at `tick`, or of the item `key` in its own row, a range's greatest over its
-   * least; null where it can't say. */
-  #says({ row, place, height }: ListLine, tick: number, key: ItemKey | null): string | null {
+  /** What `line` reads at `tick`, in the pixel from and to `pixel`, or of the item `key` in its own row,
+   * a range's greatest over its least; null where it can't say. */
+  #says({ row, place, height }: ListLine, tick: number, pixel: readonly [number, number], key: ItemKey | null): string | null {
     const { plot } = this.#host;
     if (row.kind === "channel" || row.kind === "wire") {
       const r = plot.layout!.rows.find((r) => r.track.index === row.channel);
-      const reads = r && !r.overlay ? readAt(r.track, tick, plot.perPx) : null;
+      const reads = r && !r.overlay ? readAt(r.track, tick, pixel) : null;
       if (!reads || reads.length === 1) return reads?.[0] ?? null;
       return plot.list!.band > 0 || plot.given.has(row.channel) ? reads.join(" to ") : height >= TWO_AT ? `${reads[1]}\n${reads[0]}` : null;
     }

@@ -167,6 +167,8 @@ fn a_file_is_served_until_the_window_closes() {
         &sidecar,
         "--at=wire/transfer/377095057",
         "--window=377100000..377135000",
+        "--cursor=377105000",
+        "--cursor=377130000",
         "--",
         recording.to_str().unwrap(),
     ];

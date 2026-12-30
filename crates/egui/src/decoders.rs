@@ -80,6 +80,8 @@ pub(crate) struct Stack<'a> {
     /// The graph as last drawn, and the recording's channels, where the host moves the graph's rows for
     /// a form (`OtherRows::places`).
     pub graph: Option<(&'a Shown, &'a [ChannelInfo])>,
+    /// The ids of the analyses without rows.
+    pub hidden: &'a [String],
 }
 
 impl Stack<'_> {
@@ -137,6 +139,12 @@ impl Stack<'_> {
             Input::Analysis(_) => None,
         });
         shown.place_of(wire?)
+    }
+
+    /// The analyses without rows, by their places.
+    fn hidden(&self) -> impl Iterator<Item = (usize, &Configured<'_>)> {
+        let all = self.analyses.iter().enumerate();
+        all.filter(|(_, a)| self.hidden.iter().any(|id| id == a.id))
     }
 
     fn analysis(&self, id: &str) -> Option<(usize, &Configured<'_>)> {
@@ -203,6 +211,8 @@ impl Open {
 pub(crate) struct Asks {
     pub row: Option<RowAsk>,
     pub change: Option<Change>,
+    /// The rows of the analysis of this id hidden, or with false shown again.
+    pub hides: Option<(String, bool)>,
 }
 
 impl DecodersState {
@@ -283,8 +293,8 @@ impl DecodersState {
         others: &OtherRows<'_>,
     ) -> Asks {
         let mut asks = Asks {
-            row: None,
             change: self.make_left(decoders),
+            ..Asks::default()
         };
         let Some(mut open) = self.open.take() else {
             return asks;
@@ -300,35 +310,17 @@ impl DecodersState {
         let by = open.by.clone();
         let sheet = Sheet::new(by.id.with("tickwave decoders"), &by, open.title(stack));
         let act = sheet.show(ctx, p, &mut stays, |ui| match (&mut open.form, stack) {
-            (Some(form), Some(stack)) => form.show(ui, p, stack, (viewer, window), &mut self.kept),
+            (Some(form), Some(stack)) => {
+                form.show(ui, p, stack, (viewer, window), others, &mut self.kept)
+            }
             (Some(_), None) => Act::Keep,
             (None, _) => {
                 (self.list.show(ui, p, decoders, viewer, others)).map_or(Act::Keep, Act::Take)
             }
         });
-        match act.unwrap_or(Act::Keep) {
-            Act::Keep => {}
-            Act::Back => {
-                self.list.begin();
-                open.form = None;
-            }
-            Act::Remove => {
-                let form = open.form.take();
-                asks.change = form.zip(stack).and_then(|(form, stack)| form.remove(stack));
-            }
-            Act::Place(placing) => {
-                asks.row = Some(RowAsk::Placed(placing));
-                ctx.request_repaint();
-            }
-            Act::Take(Taken::Tables(title, tables)) => {
-                open.form = Some(Form::adds(title, tables));
-                ctx.request_repaint();
-            }
-            Act::Take(Taken::Row(row)) => {
-                asks.row = Some(row);
-                stays = false;
-                by.request_focus();
-            }
+        if self.act(ctx, act.unwrap_or(Act::Keep), &mut open, stack, &mut asks) {
+            stays = false;
+            by.request_focus();
         }
         if let Some((form, stack)) = open.form.as_mut().zip(stack)
             && stays
@@ -353,6 +345,47 @@ impl DecodersState {
             self.leave(open);
         }
         asks
+    }
+
+    /// Does what was asked for in the sheet `open`, into `asks` where that isn't the sheet's own to do.
+    /// Whether it shuts for it.
+    fn act(
+        &mut self,
+        ctx: &Context,
+        act: Act,
+        open: &mut Open,
+        stack: Option<&Stack<'_>>,
+        asks: &mut Asks,
+    ) -> bool {
+        match act {
+            Act::Keep => {}
+            Act::Back => {
+                self.list.begin();
+                open.form = None;
+            }
+            Act::Remove => {
+                let form = open.form.take();
+                asks.change = form.zip(stack).and_then(|(form, stack)| form.remove(stack));
+            }
+            Act::Place(placing) => {
+                asks.row = Some(RowAsk::Placed(placing));
+                ctx.request_repaint();
+            }
+            Act::Hide(id) => asks.hides = Some((id, true)),
+            Act::Take(Taken::Tables(title, tables)) => {
+                open.form = Some(Form::adds(title, tables));
+                ctx.request_repaint();
+            }
+            Act::Take(Taken::Row(row)) => {
+                asks.row = Some(row);
+                return true;
+            }
+            Act::Take(Taken::Shown(id)) => {
+                asks.hides = Some((id, false));
+                return true;
+            }
+        }
+        false
     }
 
     /// The change that a form whose sheet is shut makes still.

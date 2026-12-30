@@ -205,9 +205,8 @@ fn a_window_with_no_target_holds_for_no_step() {
         egui::vec2(1600.0, 900.0),
     );
     capture.open_at(OpenAt {
-        id: None,
         window: Some(navigation::parse_window("376ms..378ms").unwrap()),
-        persistence: None,
+        ..OpenAt::default()
     });
     assert_eq!(capture.state.window, Window::At(376_000_000..378_000_000));
     capture.annotations();

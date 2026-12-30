@@ -3,6 +3,7 @@ mod annotating;
 mod beside;
 pub mod body;
 mod channel;
+mod decoder;
 mod decoding;
 mod folding;
 mod followed;
@@ -15,6 +16,7 @@ mod navigating;
 mod noted;
 mod off;
 mod readout;
+mod reworked;
 pub mod right_click;
 mod rows;
 mod saving;
@@ -41,7 +43,7 @@ use escapement_tickwave_egui::view::format::annotations::{self, Analysis};
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
-use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
+use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording, time};
 use escapement_tickwave_egui::{
     Cursors, Graph, Lengths, Notes, Overview, Palette, ShapeChange, Shown, ViewState, Viewer,
     ViewerOptions, Wheel, Window, Y,
@@ -60,9 +62,10 @@ use self::made::Again;
 use self::navigating::Navigating;
 #[cfg(test)]
 pub use self::off::{
-    BY_ADDRESS, CAPTURE_SIDECAR, MERGE_UNEDITED, SAVING, UNFINISHED, UNFINISHED_SIDECAR,
+    BY_ADDRESS, CAPTURE_SIDECAR, MERGE_UNEDITED, SAVING, UNFINISHED, UNFINISHED_SIDECAR, UNSAVED,
 };
 pub use self::off::{NO_SETUP, OPENING, Offer, Saves, UNREAD};
+pub use self::reworked::{Rework, Reworking};
 use self::right_click::RightClick;
 use self::rows::Rows;
 use self::saving::Saving;
@@ -71,7 +74,7 @@ pub use self::showing::Showing;
 pub use self::stage::{Saved, Stage};
 use self::worked_out::Works;
 use self::writing::{Then, Writing};
-use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed};
+use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed, SavedNotes};
 use crate::capture_list::{Shaping, TableFields, TakenSetup};
 use crate::carry;
 use crate::convert::{Adding, First};
@@ -270,7 +273,8 @@ fn scroll_rows(ui: &egui::Ui, shown: &Shown) {
 }
 
 /// The lane's words where no annotation lies on a channel shown: the web's `EMPTY_LANE`.
-const EMPTY_LANE: &str = "No annotations on the channels shown";
+const CURSORS: &str = "The cursors asked for are outside the tick range.";
+const EMPTY_LANE: &str = "No notes on the channels shown";
 
 impl Capture {
     /// The recording at `path`, with the sidecar `annotations` or the one beside it; or why it
@@ -462,7 +466,7 @@ impl Capture {
             channels,
             rows,
             annotating: Annotating::new(opened.sidecar, opened.placed, opened.problems),
-            decoding: Decoding::new(tables, decode_problem, expected),
+            decoding: Decoding::new(tables, decode_problem, expected, stored.hidden.clone()),
             navigating: Navigating::default(),
             folding: Folding::default(),
             lengths: Lengths::default(),
@@ -504,11 +508,29 @@ impl Capture {
                 Err(problem) => self.navigating.problem = Some(problem),
             }
         }
+        if !target.cursors.is_empty() {
+            self.mark(&target.cursors);
+        }
         if let Some(id) = target.id {
             self.navigating.target = Some(id);
         }
         if let Some(id) = target.persistence {
             self.folding.show_table(Some(id));
+        }
+    }
+
+    /// Places cursor A at the first of `times`, and B at the second, inside the capture, in place of
+    /// those there are.
+    fn mark(&mut self, times: &[time::TimeSpec]) {
+        let rate = self.viewer.recording(|r| r.timebase());
+        let ticks: Option<Vec<_>> = times.iter().map(|t| time::to_ticks(t, rate)).collect();
+        let (Some(ticks), Some(extent)) = (ticks, self.extent()) else {
+            self.navigating.problem = Some(CURSORS.into());
+            return;
+        };
+        self.cursors.clear();
+        for tick in ticks.into_iter().take(2) {
+            self.cursors.place_at(tick.clamp(extent.start, extent.end));
         }
     }
 
@@ -565,23 +587,7 @@ impl Capture {
                 );
                 self.folding.stand(None);
             }
-            Some(Landed::Saved {
-                sidecar,
-                placed,
-                view,
-                tables,
-                laid,
-            }) => {
-                self.folding.lays.saved(laid);
-                self.stored = (self.viewer).recording(|r| Stored::of(r, view.as_deref()));
-                self.decoding.saved = Arc::new(tables);
-                self.decoding.expect_saved = carry::expected_in(view.as_deref());
-                self.before = None;
-                self.annotating.sidecar = Some(sidecar);
-                self.annotating.placed = placed;
-                self.read_at = SystemTime::now();
-                *self.annotating.viewed() = self.annotating.read_sidecar();
-            }
+            Some(Landed::Saved(saved)) => self.take_saved(*saved),
             None => {}
         }
         let navigation = &mut self.navigating.navigation;
@@ -592,6 +598,27 @@ impl Capture {
             navigation.unselect();
         }
         self.follow_note(ctx);
+    }
+
+    /// Takes in what a Save of the notes wrote.
+    fn take_saved(&mut self, saved: SavedNotes) {
+        let SavedNotes {
+            sidecar,
+            placed,
+            view,
+            tables,
+            laid,
+        } = saved;
+        self.folding.lays.saved(laid);
+        self.stored = (self.viewer).recording(|r| Stored::of(r, view.as_ref()));
+        self.decoding.saved = Arc::new(tables);
+        self.decoding.expect_saved = carry::expected_in(view.as_ref());
+        self.before = None;
+        self.annotating.sidecar = sidecar;
+        self.annotating.placed = placed;
+        self.read_at = SystemTime::now();
+        *self.annotating.viewed() = self.annotating.read_sidecar();
+        self.is_filed();
     }
 
     /// Takes in the document's notes as they are now. Whether the decoders can read an alias of one of
@@ -659,6 +686,7 @@ impl Capture {
                     annotation_edit::Mode {
                         placed: self.annotating.placed,
                         held: self.stage.shaping().is_some(),
+                        makes: self.stage.reworked().map(|r| r.makes().clone()),
                     },
                 ),
                 Err(why) => Editing::Failed(why),
@@ -687,8 +715,12 @@ impl Capture {
     }
 
     /// The annotation document has changes not saved, or the persistence views have: on a capture
-    /// shaped, there are notes or decoders on it.
+    /// shaped, there are notes or decoders on it. Of a recording whose channels have changed, those.
     pub fn editing_changed(&self) -> bool {
+        self.stage.reworked().is_some() || self.notes_changed()
+    }
+
+    fn notes_changed(&self) -> bool {
         let document = match self.annotating.editing.document() {
             Some(d) if d.held() => d.notes() > 0 || !self.decoding.recipe.analyses.is_empty(),
             Some(d) => d.changed(),
@@ -742,8 +774,7 @@ impl Capture {
         }
     }
 
-    /// The recording's extent, for the tests that move the window over it.
-    #[cfg(test)]
+    /// The recording's extent.
     pub fn extent(&self) -> Option<Range<i64>> {
         self.viewer.recording(|r| r.extent())
     }
@@ -752,6 +783,11 @@ impl Capture {
     pub fn place_cursors(&mut self, [a, b]: [i64; 2]) {
         self.cursors.place_a_at(a);
         self.cursors.place_b_at(b);
+    }
+
+    #[cfg(test)]
+    pub fn cursor_ticks(&self) -> [Option<i64>; 2] {
+        self.cursors.ticks()
     }
 
     /// Shows `window`, as a pan or a zoom does.
@@ -927,7 +963,7 @@ impl Capture {
     /// What a conversion or a merge found.
     fn found(&self) -> Option<String> {
         match &self.stage {
-            Stage::Recording | Stage::Followed(_) => None,
+            Stage::Recording | Stage::Followed(_) | Stage::Reworked(_) => None,
             // It's said under the rows.
             Stage::Shaped(_) => None,
             Stage::Saved(saved) => saved.found(),
@@ -1126,10 +1162,15 @@ impl Capture {
         let sources = inputs.iter().map(|i| &i.source).chain([&self.source]);
         let followed = self.stage.followed().into_iter();
         let spools = followed.flat_map(followed::Followed::spools);
+        let spools = spools.chain(self.earlier_spools());
         for spool in sources.filter_map(Source::spool).chain(spools) {
             let _ = std::fs::remove_file(spool);
         }
-        if let Stage::Saved(saved) = &self.stage {
+        let saved = match &self.stage {
+            Stage::Saved(saved) => Some(saved),
+            stage => stage.reworked().and_then(|r| r.saved()),
+        };
+        if let Some(saved) = saved {
             saved.again.remove_spools();
         }
     }
@@ -1175,7 +1216,12 @@ impl Capture {
             return;
         }
         let taken = self.stage.shaping_mut().and_then(Shaping::poll_setup);
-        let Some(TakenSetup { rows, decoders }) = taken else {
+        let Some(TakenSetup {
+            rows,
+            decoders,
+            hidden,
+        }) = taken
+        else {
             return;
         };
         self.rows.put_first(rows.iter().map(|&(c, _)| c).collect());
@@ -1187,6 +1233,7 @@ impl Capture {
         }
         match Recipe::from_tables(&decoders) {
             Ok(recipe) => {
+                self.decoding.hide(hidden);
                 self.decode(ctx, recipe);
                 self.write_recipe(ctx, annotations::recipe_text(&decoders));
             }
@@ -1215,12 +1262,13 @@ impl Capture {
         }
     }
 
-    /// Has the shelf as `shown` was left with it, its decoders opened, and the
-    /// errors expected that were there, as it gives this capture its place.
+    /// Has the shelf as `shown` was left with it, its decoders opened and hidden, and the errors
+    /// expected that were there, as it gives this capture its place.
     pub fn carry_view(&mut self, shown: &Capture) {
         self.shelf.carry(&shown.shelf);
         self.decoding.open(shown.decoding.opened().to_vec());
         self.decoding.expect(shown.decoding.expected().to_vec());
+        (self.decoding).carry_hidden(&shown.stored.hidden, shown.decoding.hidden());
     }
 
     /// The recording's title, or its file's name where it has none.
@@ -1431,7 +1479,7 @@ impl Capture {
         // The graph takes the wheel over its plot for time, unless the reader has it scroll the rows;
         // over the names column it does that (`scroll_rows`), and so does the scrollbar.
         let mut area = egui::ScrollArea::both()
-            .id_salt(self.path())
+            .id_salt(self.scrolls_as())
             .max_height(view)
             .auto_shrink([true, false])
             .scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR);
@@ -1653,6 +1701,7 @@ impl Capture {
             registry: self.decoding.registry(),
             decoders: self.decoding.running(),
             expected: self.decoding.expected().to_vec(),
+            hidden: self.decoding.hidden().to_vec(),
             shows,
             width: f64::from(width),
         })

@@ -77,6 +77,13 @@ impl Stage {
                 Offer::SetUp => Some(NO_SETUP),
                 _ => None,
             },
+            Stage::Reworked(_) => match offer {
+                Offer::SetUp => Some(NO_SETUP),
+                Offer::Add | Offer::OpenNotes | Offer::GoBack | Offer::Cite | Offer::Browse => {
+                    Some(UNSAVED)
+                }
+                _ => None,
+            },
             Stage::Followed(_) => match offer {
                 Offer::Annotate
                 | Offer::NewNote
@@ -162,6 +169,10 @@ impl Capture {
             _ if self.unfinished() => Err(WRITING),
             (Stage::Shaped(_), _) => Ok(Saves::Capture),
             (Stage::Followed(_), _) if self.editing_changed() => Err(UNFINISHED),
+            (Stage::Reworked(_), notes) => match notes.and_then(Document::occupied) {
+                Some(why) => Err(why),
+                None => Ok(Saves::Notes),
+            },
             (_, notes) => match notes.map_or(Some(NOTHING_TO_SAVE), Document::unsaved) {
                 Some(NOTHING_TO_SAVE) if self.opens_otherwise() => Ok(Saves::Notes),
                 Some(why) => Err(why),

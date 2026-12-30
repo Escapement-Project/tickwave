@@ -30,6 +30,7 @@ pub struct OtherRows<'a> {
     pub(crate) hidden: &'a [usize],
     pub(crate) own: &'a [Entry<'a>],
     pub(crate) places: bool,
+    pub(crate) hides: bool,
 }
 
 impl<'a> OtherRows<'a> {
@@ -59,6 +60,13 @@ impl<'a> OtherRows<'a> {
     /// graph can (`RowAsk::Placed`).
     pub fn places(mut self, on: bool) -> Self {
         self.places = on;
+        self
+    }
+
+    /// With `on`, a decoder's form hides its rows (`DecodeState::hidden`): for a host that has the list
+    /// at hand, which brings them back.
+    pub fn hides(mut self, on: bool) -> Self {
+        self.hides = on;
         self
     }
 }
@@ -113,6 +121,8 @@ impl<'a> Decoders<'a> {
 /// What the reader took from it.
 pub(super) enum Taken {
     Row(RowAsk),
+    /// The hidden decoder of this analysis's id, shown again.
+    Shown(String),
     /// Tables to add, by what the list calls them.
     Tables(String, Vec<Planned>),
 }
@@ -127,6 +137,8 @@ struct Can {
 
 enum Gives {
     Hidden(Vec<usize>),
+    /// The hidden decoder at this place among the analyses.
+    Decoder(usize),
     /// The offer at this place.
     Offer(usize),
 }
@@ -182,8 +194,15 @@ impl List {
         self.lead_with(words);
     }
 
-    /// The channels hidden, then the recent picks, then the rest of `offers`.
-    fn choices(&self, hidden: &[(usize, &str)], offers: &[Offer]) -> Vec<Can> {
+    /// The channels `hidden`, then the decoders of `stack` that are, the recent picks, and the rest of
+    /// `offers`.
+    fn choices(
+        &self,
+        hidden: &[(usize, &str)],
+        stack: Option<&Stack<'_>>,
+        offers: &[Offer],
+    ) -> Vec<Can> {
+        let now = || Some("hidden now".to_owned());
         let mut all = vec![];
         if hidden.len() > 1 {
             all.push(Can {
@@ -195,9 +214,16 @@ impl List {
         }
         all.extend(hidden.iter().map(|&(c, name)| Can {
             says: name.to_owned(),
-            hint: Some("hidden now".to_owned()),
+            hint: now(),
             mark: Mark::Channel,
             gives: Gives::Hidden(vec![c]),
+        }));
+        let decoders = stack.into_iter().flat_map(Stack::hidden);
+        all.extend(decoders.map(|(k, a)| Can {
+            says: a.label.to_owned(),
+            hint: now(),
+            mark: icons::decoder(&a.definition.name, a.reads.is_some()),
+            gives: Gives::Decoder(k),
         }));
         let at = |says: &String| offers.iter().position(|o| o.says == *says);
         let recent: Vec<usize> = self.recent.iter().filter_map(at).collect();
@@ -236,7 +262,7 @@ impl List {
         if let Decoders::Some(_) = decoders {
             self.lead(&offers);
         }
-        let can = self.choices(&hidden, &offers);
+        let can = self.choices(&hidden, decoders.stack(), &offers);
         let cannot = match decoders {
             Decoders::None(why) => Some(*why),
             _ => None,
@@ -269,6 +295,7 @@ impl List {
         }
         Some(match &can[taken?].gives {
             Gives::Hidden(channels) => Taken::Row(RowAsk::Shown(channels.clone())),
+            &Gives::Decoder(k) => Taken::Shown(decoders.stack()?.analyses[k].id.to_owned()),
             &Gives::Offer(k) => {
                 let o = &offers[k];
                 self.lead_with(vec![o.says.clone()]);
@@ -290,6 +317,7 @@ impl List {
         let choices: Vec<Choice<'_>> = (can.iter())
             .map(|c| Choice {
                 hint: c.hint.as_deref(),
+                by_hint: !matches!(c.gives, Gives::Offer(_)),
                 mark: Some(c.mark),
                 ..Choice::new(&c.says)
             })

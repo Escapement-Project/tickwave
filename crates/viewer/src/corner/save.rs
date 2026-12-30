@@ -12,6 +12,7 @@ use escapement_tickwave_egui::icons::{self, Mark};
 use crate::annotation_edit::Elsewhere;
 use crate::capture::{Capture, Offer};
 use crate::command::Command;
+use crate::folders::filename;
 use crate::row::entry;
 use crate::{keys, lines, look};
 
@@ -52,9 +53,13 @@ impl Stands {
         if making.is_none() && !capture.editing_changed() {
             return capture.saved().map_or(Self::Nothing, Self::Saved);
         }
-        let says = match making {
-            Some(shaping) => format!("Save {}", shaping.recording()),
-            None => {
+        let says = match (making, capture.stage.reworked()) {
+            (Some(shaping), _) => format!("Save {}", shaping.recording()),
+            (None, Some(reworked)) => {
+                let name = filename(reworked.makes().file());
+                format!("Save {name} with its channels, its notes and how it opens")
+            }
+            (None, None) => {
                 let to = capture.saves_to();
                 format!("Save the notes, the decoders and how it opens {to}")
             }
@@ -195,7 +200,7 @@ fn way(ui: &mut Ui, capture: &mut Capture, asked: Option<&'static str>) -> Optio
         chosen = Some(Command::Discard);
     }
     let off = capture.off(Offer::CopyNotes).or(asked);
-    for (words, says, to) in [
+    let ways = [
         (
             "Save the notes and decoders on their own…",
             Some(ALONE),
@@ -206,7 +211,10 @@ fn way(ui: &mut Ui, capture: &mut Capture, asked: Option<&'static str>) -> Optio
             None,
             Elsewhere::Copy,
         ),
-    ] {
+    ];
+    // A sidecar goes beside a recording's file, and no file has this one.
+    let alone = usize::from(capture.stage.reworked().is_some());
+    for (words, says, to) in ways.into_iter().skip(alone) {
         if entry(ui, words, None, says, off) {
             chosen = Some(Command::Save(Some(to)));
         }

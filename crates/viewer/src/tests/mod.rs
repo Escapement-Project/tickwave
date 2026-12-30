@@ -1951,6 +1951,7 @@ mod left;
 mod merging;
 mod preferences;
 mod recent;
+mod reworking;
 mod saving;
 mod sending;
 mod setup;

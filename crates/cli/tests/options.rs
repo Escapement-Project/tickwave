@@ -195,6 +195,7 @@ fn a_time_with_a_minus_needs_no_equals_sign() {
         ),
         // Read before it finds no file.
         (&["open", "--browser", gone], "--window", "-1ms..1ms", 1),
+        (&["open", "--browser", gone], "--cursor", "-1ms", 1),
     ] {
         let _ = std::fs::remove_file(out);
         let joined = run(&[args, &[&format!("{name}={span}")]].concat());

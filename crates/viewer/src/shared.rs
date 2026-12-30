@@ -66,7 +66,7 @@ pub struct Asked {
 
 pub enum What {
     /// A file, a folder or an address, as the command line gives one.
-    Given(Given),
+    Given(Box<Given>),
     /// Files, and the name of the folder or the zip they came from.
     Items(Vec<Item>, Option<String>),
 }

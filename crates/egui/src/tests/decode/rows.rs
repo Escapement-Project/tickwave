@@ -13,6 +13,9 @@ use egui_kittest::kittest::NodeT;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_view::format::annotations::Included;
 
+mod hidden;
+mod menu;
+
 /// A host of four digital channels that keeps their order, as tickwave's viewer does.
 struct Arranged {
     viewer: Viewer,
@@ -28,7 +31,7 @@ struct Arranged {
     names: Vec<(usize, &'static str)>,
     motion: bool,
     shape: Option<crate::ShapeState>,
-    /// Whether a decoder's sheet has the ways to move its rows (`OtherRows::places`).
+    /// Whether a decoder's sheet moves its rows and hides them (`OtherRows`).
     places: bool,
     /// Whether it has the whole recording over the rows (`Graph::overview`).
     over: bool,
@@ -74,7 +77,7 @@ fn arranged_from(file: Vec<u8>, recipe: &str, annotations: &str) -> Harness<'sta
         .build_ui_state(
             |ui, v: &mut Arranged| {
                 let palette = palette();
-                let others = crate::OtherRows::new().places(v.places);
+                let others = crate::OtherRows::new().places(v.places).hides(v.places);
                 let asked =
                     (v.decode).sheet(ui.ctx(), &palette, &v.viewer, &mut v.decoded, &others);
                 match asked {
@@ -305,6 +308,18 @@ fn a_chevron_opens_a_decoders_rows_and_shuts_them_again() {
     assert_eq!(state(&h), is(&shut, false));
 }
 
+/// The ends of the lines beside the names, those of the trees of decoders.
+fn tree_lines(h: &Harness<'_, Arranged>) -> Vec<[Pos2; 2]> {
+    let rule = palette().rule;
+    (flat(&h.output().shapes).iter())
+        .filter_map(|s| match s.shape {
+            egui::Shape::LineSegment { points, stroke } if stroke.color == rule => Some(points),
+            _ => None,
+        })
+        .filter(|[a, _]| a.x < 40.0)
+        .collect()
+}
+
 /// Decoders that share a wire stand under one set of wires, joined to them by lines, and one that
 /// reads another under that one. A decoder alone on its wires has no lines, open or shut.
 #[test]
@@ -324,21 +339,11 @@ fn decoders_that_share_wires_are_a_tree_under_them() {
     assert_eq!(said(&h, "SWD sessions"), ["on SWD"]);
     assert_eq!(said(&h, "SWD"), [""; 0], "its wires are over it");
     // Down from the wires and from SWD, and where each ends.
-    let lines = |h: &Harness<'_, Arranged>| -> Vec<[Pos2; 2]> {
-        let rule = palette().rule;
-        (flat(&h.output().shapes).iter())
-            .filter_map(|s| match s.shape {
-                egui::Shape::LineSegment { points, stroke } if stroke.color == rule => Some(points),
-                _ => None,
-            })
-            .filter(|[a, _]| a.x < 40.0)
-            .collect()
-    };
     let middle = |h: &Harness<'_, Arranged>, name: &str| {
         let rows = column(h);
         rows.iter().find(|(_, row)| row[0].0 == name).unwrap().0
     };
-    let drawn = lines(&h);
+    let drawn = tree_lines(&h);
     let (down, across): (Vec<_>, Vec<_>) = drawn.iter().partition(|[a, b]| a.x == b.x);
     let to = |[_, b]: &[Pos2; 2]| b.y;
     let clock = middle(&h, "Clock");
@@ -356,7 +361,7 @@ fn decoders_that_share_wires_are_a_tree_under_them() {
         still(&mut h);
     }
     assert_eq!(names(&h), ["SWD", "CLK2", "DIO2"]);
-    assert_eq!(lines(&h), [[Pos2::ZERO; 2]; 0]);
+    assert_eq!(tree_lines(&h), [[Pos2::ZERO; 2]; 0]);
 }
 
 /// A decoder's grip takes it and its wires past another decoder as the pointer passes that one's

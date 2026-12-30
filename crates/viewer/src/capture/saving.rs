@@ -238,9 +238,19 @@ impl Capture {
                 .collect(),
             window,
             expected: self.decoding.expected().to_vec(),
-            hidden: None,
+            hidden: Some(self.saved_hidden()),
             laid: self.laid(),
         }
+    }
+
+    /// The ids of the decoders hidden, of those that Save writes.
+    fn saved_hidden(&self) -> Vec<String> {
+        let mut hidden = self.hidden_decoders();
+        if self.stage.shaping().is_some() && !hidden.is_empty() {
+            let decoders = self.decoders_by_saved_name().decode;
+            hidden.retain(|id| decoders.iter().any(|d| d.id == *id));
+        }
+        hidden
     }
 
     /// The persistence views as Save is to write them, where the file it writes hasn't them.

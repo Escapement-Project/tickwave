@@ -3,12 +3,14 @@
 
 mod body;
 mod channel;
+mod decoder;
 mod decoding;
 mod editing;
 mod expected;
 mod following;
 mod going;
 mod grounds;
+mod hidden;
 mod kept;
 mod lengths;
 mod measuring;
@@ -845,7 +847,7 @@ fn jump(capture: &mut Capture, id: &str, window: Option<&str>) {
     capture.open_at(OpenAt {
         id: Some(id.to_owned()),
         window: window.map(|span| navigation::parse_window(span).unwrap()),
-        persistence: None,
+        ..OpenAt::default()
     });
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {

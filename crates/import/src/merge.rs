@@ -334,6 +334,11 @@ impl Input {
         })
     }
 
+    /// The recording's, as its file says.
+    pub fn content_id(&self) -> ContentId {
+        self.header.content_id
+    }
+
     /// Where channel `channel`'s source's ticks lie on the recording's own axis; None for one past
     /// the last, or a source whose ticks the axis can't place.
     pub fn mapping(&self, channel: usize) -> Option<Mapping> {

@@ -32,7 +32,7 @@ mod saving;
 
 use list::List;
 pub use note::id_from;
-pub use saving::Elsewhere;
+pub use saving::{Elsewhere, Makes};
 use saving::{Has, Home, Output};
 
 /// Why the notes of a capture shaped go into no file of their own: the page's words.
@@ -84,30 +84,35 @@ pub struct Mode {
     pub placed: bool,
     /// The capture is shaped (`Document::held`).
     pub held: bool,
+    pub makes: Option<Makes>,
 }
 
 /// What the capture takes in when a change to the document lands.
 pub enum Landed {
     /// The viewer reads the document's text, or the baseline's again; `aliases` where the
     /// decoded items' aliases changed with it, which a decode binds only as it starts.
-    Shown { aliases: bool },
+    Shown {
+        aliases: bool,
+    },
     /// The baseline back in the viewer, as `Shown`, with the decoders its `[[decode]]` tables
     /// give: a decoder change the Discard dropped from the text leaves the decode too.
     Discarded {
         aliases: bool,
         tables: Vec<Analysis>,
     },
-    /// The sidecar saved, which the capture reads from now on: a file of its own where `placed`,
-    /// else in the recording.
-    /// It says that the recording opens on `view`, with the decoders of `tables`, and has the
-    /// persistence views `laid`.
-    Saved {
-        sidecar: Arc<Sidecar>,
-        placed: bool,
-        view: Option<Box<View>>,
-        tables: Vec<Analysis>,
-        laid: Vec<Persistence>,
-    },
+    Saved(Box<SavedNotes>),
+}
+
+/// The sidecar saved, which the capture reads from now on.
+pub struct SavedNotes {
+    /// None where it is a recording that was saved with no notes in it.
+    pub sidecar: Option<Arc<Sidecar>>,
+    /// It is a file of its own, not in the recording.
+    pub placed: bool,
+    /// What it says the recording opens on.
+    pub view: Option<View>,
+    pub tables: Vec<Analysis>,
+    pub laid: Vec<Persistence>,
 }
 
 pub struct Document {
@@ -124,6 +129,8 @@ pub struct Document {
     /// What is written elsewhere than Save writes has the notes of agents too.
     agents_too: bool,
     home: Home,
+    /// The recording is in no file, until it's saved.
+    makes: Option<Makes>,
     /// The capture is shaped: its notes go into the recording Save writes, so the document saves no
     /// file of its own, and each note is drawn moved with its one channel, while the file holds it
     /// unmoved.
@@ -165,19 +172,21 @@ enum Outcome {
         aliases: bool,
         tables: Vec<Analysis>,
     },
-    /// The sidecar saved, where it is kept from now on, and what it says of how the recording opens,
-    /// `said` in words where that is new.
-    Saved {
-        sidecar: Sidecar,
-        home: Home,
-        said: Option<String>,
-        view: Option<Box<View>>,
-        tables: Vec<Analysis>,
-        laid: Vec<Persistence>,
-    },
+    Saved(Box<Saved>),
     Copied(PathBuf),
     /// A stretch saved, and what to say of it.
     Trimmed(String),
+}
+
+/// The sidecar as saved, where it is kept from now on, and what it says of how the recording opens,
+/// `said` in words where that is new.
+struct Saved {
+    sidecar: Sidecar,
+    home: Home,
+    said: Option<String>,
+    view: Option<View>,
+    tables: Vec<Analysis>,
+    laid: Vec<Persistence>,
 }
 
 struct Applied {
@@ -200,17 +209,17 @@ enum After {
 
 impl Outcome {
     fn saved(sidecar: Sidecar, home: Home, said: Option<String>, header: &Header) -> Self {
-        let view = (annotations::view(&sidecar.hand, header).ok().flatten()).map(Box::new);
+        let view = annotations::view(&sidecar.hand, header).ok().flatten();
         let (tables, _) = annotations::analyses(&sidecar.hand, &sidecar.included(), header);
         let (laid, _) = annotations::persistences(&sidecar.hand, &sidecar.included(), header);
-        Self::Saved {
+        Self::Saved(Box::new(Saved {
             sidecar,
             home,
             said,
             view,
             tables,
             laid,
-        }
+        }))
     }
 }
 
@@ -329,7 +338,11 @@ impl Document {
         sidecar: Option<Arc<Sidecar>>,
         mode: Mode,
     ) -> Result<Self, String> {
-        let Mode { placed, held } = mode;
+        let Mode {
+            placed,
+            held,
+            makes,
+        } = mode;
         let capture = capture.into();
         let bytes = capture.bytes().map_err(message)?;
         let header = Arc::new(annotation_bundle::footer(&*bytes).map_err(message)?.header);
@@ -354,6 +367,7 @@ impl Document {
             gone: Vec::new(),
             agents_too: true,
             home,
+            makes,
             held,
             moves: Vec::new(),
             opens: Opens::default(),
@@ -787,6 +801,42 @@ impl Document {
         landed
     }
 
+    fn landed_saved(&mut self, saved: Saved) -> Landed {
+        let Saved {
+            sidecar,
+            home,
+            said,
+            view,
+            tables,
+            laid,
+        } = saved;
+        let sidecar = Arc::new(sidecar);
+        let (file, placed) = match &home {
+            Home::Recording { at: Some(at), .. } => (at.as_path(), false),
+            _ => (sidecar.path.as_path(), true),
+        };
+        if !placed && self.makes.take().is_some() {
+            self.capture = Source::File(file.to_owned());
+        }
+        self.done = Some(format!("Saved {}", filename(file)));
+        self.opens_so = said;
+        self.unwritten = None;
+        // With how the recording opens, where it went into that.
+        self.hand.clone_from(&sidecar.hand);
+        self.baseline = Arc::clone(&sidecar);
+        self.put_back();
+        self.saved_entries.clone_from(&self.entries);
+        self.home = home;
+        let none = matches!(self.home, Home::Recording { has, .. } if has == Has::Nothing);
+        Landed::Saved(Box::new(SavedNotes {
+            sidecar: (!none).then_some(sidecar),
+            placed,
+            view,
+            tables,
+            laid,
+        }))
+    }
+
     /// Every note of an agent's that the baseline has is there.
     fn put_back(&mut self) {
         self.standing = Arc::clone(&self.baseline);
@@ -799,36 +849,7 @@ impl Document {
         after: After,
     ) -> Option<Landed> {
         match outcome {
-            Ok(Ok(Outcome::Saved {
-                sidecar,
-                home,
-                said,
-                view,
-                tables,
-                laid,
-            })) => {
-                let sidecar = Arc::new(sidecar);
-                let (file, placed) = match &home {
-                    Home::Recording { at: Some(at), .. } => (at.as_path(), false),
-                    _ => (sidecar.path.as_path(), true),
-                };
-                self.done = Some(format!("Saved {}", filename(file)));
-                self.opens_so = said;
-                self.unwritten = None;
-                // With how the recording opens, where it went into that.
-                self.hand.clone_from(&sidecar.hand);
-                self.baseline = Arc::clone(&sidecar);
-                self.put_back();
-                self.home = home;
-                self.saved_entries.clone_from(&self.entries);
-                return Some(Landed::Saved {
-                    sidecar,
-                    placed,
-                    view,
-                    tables,
-                    laid,
-                });
-            }
+            Ok(Ok(Outcome::Saved(saved))) => return Some(self.landed_saved(*saved)),
             Ok(Ok(Outcome::Copied(path))) => {
                 self.notice = Some(format!("Saved {}", path.display()))
             }

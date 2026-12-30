@@ -1,14 +1,20 @@
 //! The captures the viewer makes itself, opened: one converted as it opens, one converted again to
-//! add a channel, a merge's preview, and the one a merge's Remove leaves alone. Each reads where
-//! its channels' data lies, so it belongs off the frame.
+//! add a channel, a recording with other channels worked out from its own, a merge's preview, and the
+//! one a merge's Remove leaves alone. Each reads where its channels' data lies, so it belongs off the
+//! frame.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use eframe::egui;
 use escapement_tickwave_egui::view::format::model::Ratio;
-use escapement_tickwave_format::header::Header;
+use escapement_tickwave_format::header::{ContentId, Header};
+use escapement_tickwave_import::merge::{
+    self as import,
+    worked::{Change, worked},
+};
 
 use super::Capture;
 use crate::capture_list::TableFields;
@@ -16,10 +22,11 @@ use crate::capture_words::{capture_name, failed, unread};
 use crate::convert::{self, First, Progress};
 use crate::explain::Failure;
 use crate::files::{CaptureFiles, beside_capture};
-use crate::merge::{self, Input};
+use crate::merge::{self, Input, stem_of};
 use crate::save::Carrying;
 use crate::sidecar::Sidecar;
-use crate::source::{Hand, Item, Source};
+use crate::source::{Converted, Hand, Item, Source};
+use crate::spool;
 
 /// The capture `chosen` names among `items`, converted into a spool file in `spools` and opened,
 /// with what it offered and what its conversion found; or why not, in the Open page's words.
@@ -95,6 +102,58 @@ pub fn reopened(
     let mut capture = Capture::open_source(ctx, source, hand)?;
     capture.start_shaping(first);
     Ok(capture)
+}
+
+/// The recording `source` holds, which is still the one of content id `id`, as import reads it.
+pub fn read(source: &Source, id: ContentId) -> Result<import::Input, String> {
+    let name = source.name();
+    let bytes = source.input().map_err(|e| format!("{name}: {e}"))?;
+    let input = import::Input::read(bytes, stem_of(&name));
+    let input = input.map_err(|e| e.to_string())?;
+    match input.content_id() == id {
+        true => Ok(input),
+        false => Err(format!("{name} changed on disk. Open it again first.")),
+    }
+}
+
+/// A recording to make anew.
+pub struct Remade {
+    pub source: Source,
+    pub id: ContentId,
+    pub change: Change,
+    /// What gives the files of its sidecar, None for none.
+    pub files: Box<dyn FnOnce() -> Files + Send>,
+}
+
+pub type Files = Result<Option<BTreeMap<String, String>>, String>;
+
+/// `remade` made into a spool file in `spools` and opened, under the name of what it was made from.
+pub fn reworked(
+    ctx: &egui::Context,
+    remade: Remade,
+    spools: &Path,
+    progress: &Progress,
+) -> Result<Capture, Failure> {
+    let other = |message: String| Failure::Other { message };
+    let Remade {
+        source,
+        id,
+        change,
+        files,
+    } = remade;
+    let name = source.name();
+    let mut input = read(&source, id).map_err(other)?;
+    input.bundled = files().map_err(other)?;
+    let mut spool = spool::create(spools).map_err(|e| other(e.to_string()))?;
+    let made = worked(input, &change, &name, progress, spool.as_file_mut());
+    made.map_err(|e| other(e.to_string()))?;
+    let beside = source.path().parent().map(Path::to_owned);
+    let converted = Converted {
+        spool,
+        name,
+        beside: beside.unwrap_or_default(),
+    };
+    Capture::open_source(ctx, Source::Converted(Arc::new(converted)), None)
 }
 
 /// What `adding` merges, merged into a spool file in `spools` and opened, its list with `fields` as

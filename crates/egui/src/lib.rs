@@ -19,6 +19,8 @@ mod cursors;
 #[cfg(feature = "decode")]
 mod decode;
 #[cfg(feature = "decode")]
+mod decoder_row;
+#[cfg(feature = "decode")]
 mod decoders;
 mod draw;
 mod graph;
@@ -67,9 +69,11 @@ pub use cursors::Cursors;
 #[cfg(feature = "decode")]
 pub use decode::{
     AHEAD_AT_MOST, Aliased, BindFailure, Bound, Chosen, Decode, DecodeOptions, DecodeState,
-    DecodedGraph, Expected, ItemMenu, Keeps, Look, Progress, Reached, RecordLine, SelectedItem,
-    Settings, WINDOW_ITEMS_AT_MOST,
+    DecodedGraph, Expected, ItemMenu, Keeps, Look, Progress, Reached, RecordLine, RowMenu,
+    SelectedItem, Settings, WINDOW_ITEMS_AT_MOST,
 };
+#[cfg(feature = "decode")]
+pub use decoder_row::DecoderRow;
 #[cfg(feature = "decode")]
 pub use decoders::{OtherRows, RowAsk};
 pub use draw::DecodedPaint;
