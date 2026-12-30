@@ -305,8 +305,9 @@ fn the_scale_stands_while_the_limit_is_in_hand() {
 }
 
 /// What was read before stands, and is said to be only that. One that fails at once says why too.
+/// Either goes on by itself once the file can be read again, each pair counted once.
 #[test]
-fn a_reading_that_fails_says_why() {
+fn a_reading_that_fails_says_why_and_goes_on() {
     let (mut h, gate) = timed(long());
     gate.0.close();
     h.get_by_label(TIMING).click();
@@ -322,7 +323,12 @@ fn a_reading_that_fails_says_why() {
     for name in ["Stop", "Read on"] {
         assert!(h.query_by_label(name).is_none(), "{name}");
     }
+    gate.0.fail(false);
+    let all = |h: &H| tally(h) == "the first 10,000 of 1,200,000";
+    waits(&mut h, "all of them", all);
+    assert_eq!(why(&h), None);
 
+    gate.0.fail(true);
     let takes = |h: &mut H, now: &str, then: &str| {
         h.get_by_label(&format!("To which of its edges: {now}"))
             .click();
@@ -334,12 +340,35 @@ fn a_reading_that_fails_says_why() {
     waits(&mut h, "why once more", |h| {
         why(h).is_some() && tally(h).is_empty()
     });
+    let tries = gate.0.failed();
+    steps_for(&mut h, Duration::from_millis(500));
+    assert_eq!(gate.0.failed(), tries, "not one after the other");
     gate.0.fail(false);
-    takes(&mut h, "falls", "rises");
+    waits(&mut h, "all of them", |h| {
+        tally(h) == "the first 10,000 of 1,200,001"
+    });
+    assert_eq!(why(&h), None);
+}
+
+/// The reader can stop one that fails too, and it stands stopped.
+#[test]
+fn a_reading_that_fails_can_be_stopped() {
+    let (mut h, gate) = timed(long());
+    gate.0.close();
+    h.get_by_label(TIMING).click();
+    some(&mut h, &gate.0);
+    gate.0.fail(true);
+    gate.0.open();
+    let why = |h: &H| heard(h).iter().any(|says| says == "unreadable");
+    waits(&mut h, "why", why);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Read on").is_some() && !why(&h));
+    gate.0.fail(false);
+    h.get_by_label("Read on").click();
     waits(&mut h, "all of them", |h| {
         tally(h) == "the first 10,000 of 1,200,000"
     });
-    assert_eq!(why(&h), None);
 }
 
 /// E pressed with B in hand is of the edge that B is let go on.
@@ -370,6 +399,24 @@ fn every_pair_waits_for_the_cursor_to_land() {
     ] {
         assert!(h.query_by_label(says).is_some(), "{says}: {:#?}", heard(&h));
     }
+}
+
+/// What is opened while the edges at the cursors are looked for stays open.
+#[test]
+fn what_is_opened_after_every_pair_stays() {
+    let (mut h, gate) = timed(clock([50, 50, 50, 50].into_iter()));
+    h.state_mut()
+        .cursors
+        .place_on([(100, Some(0)), (150, Some(0))]);
+    h.run_steps(5);
+    gate.0.close();
+    h.key_press(Key::E);
+    waits(&mut h, "the edges looked for", |_| gate.0.holding() > 0);
+    h.state_mut().shelf.open(Some(List::Find));
+    h.run_steps(2);
+    gate.0.open();
+    steps_for(&mut h, Duration::from_millis(200));
+    assert_eq!(h.state().shelf.opened(), Some(&List::Find));
 }
 
 /// Shut while it is read the list reads no further, and goes on where it stood once it's opened.

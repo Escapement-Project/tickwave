@@ -43,7 +43,7 @@ mod picture;
 mod small;
 
 #[cfg(feature = "decode")]
-pub(crate) use alone::Alone;
+pub(crate) use alone::{Alone, insist};
 #[cfg(feature = "decode")]
 pub(crate) use around::{Ask as AroundAsk, Did as ChannelDid, Read as AroundRead};
 #[cfg(feature = "decode")]
@@ -52,8 +52,8 @@ pub(crate) use edge::{Found, PendingSeek, Seek};
 use edge::{SeekJob, Seeks, seek_job};
 #[cfg(feature = "article")]
 pub(crate) use figures::{
-    Ask as FigureAsk, Channels as FigureChannels, Of as FigureOf, Read as FigureRead,
-    shown as shown_of, stretch_of,
+    Ask as FigureAsk, Channels as FigureChannels, Failed as FigureFailed, Of as FigureOf,
+    Read as FigureRead, shown as shown_of, stretch_of,
 };
 #[cfg(feature = "decode")]
 pub(crate) use fold::whole;
@@ -455,9 +455,31 @@ pub(crate) fn replaced_under(e: &Error) -> bool {
     matches!(e, Error::Io(e) if e.kind() == REPLACED)
 }
 
+/// Whether another try may answer a read that failed with `why`: what holds the recording gave
+/// nothing, and no other has taken its place.
+pub(crate) fn passes(why: &Error) -> bool {
+    matches!(why, Error::Io(_)) && !replaced_under(why)
+}
+
 type Answered = std::thread::Result<Result<(Answer, Query, Arc<[Mapping]>), Error>>;
 
 impl Slot {
+    /// How long until something is due to be read again; None where nothing is.
+    fn due_in(&self) -> Option<std::time::Duration> {
+        let due = [
+            self.fold.due_in(),
+            #[cfg(feature = "decode")]
+            self.smalls.due_in(),
+            #[cfg(feature = "decode")]
+            self.arounds.due_in(),
+            #[cfg(feature = "decode")]
+            self.pictures.due_in(),
+            #[cfg(feature = "article")]
+            self.figures.due_in(),
+        ];
+        due.into_iter().flatten().min()
+    }
+
     /// Asks the query thread to put `recording`, a finished file's, in place of the one the viewer
     /// reads; it supersedes a replacement asked for before and not yet put in. Cancels what runs
     /// and has the graph ask again. Returns its number, which `replaced` reaches once it is in
@@ -1443,7 +1465,7 @@ fn answer(shared: &Shared) {
                 {
                     slot.idle = true;
                 }
-                slot = match slot.fold.due_in() {
+                slot = match slot.due_in() {
                     None => unpoisoned(shared.wake.wait(slot)),
                     Some(wait) => {
                         let woken = shared.wake.wait_timeout(slot, wait);

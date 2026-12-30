@@ -1,9 +1,9 @@
 // How a recording opens, saved with it from the Open page: the window, the rows' order and what is
 // hidden, in its sidecar's [view] table. testdata/view/carry.json has the rule, for web/test.
 
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Download, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { about, entry, fromName, saveAlone, sendFile } from "./corner.ts";
@@ -259,6 +259,36 @@ test("a recording by its address with no sidecar: how it opens is a file to put 
   await page.keyboard.press("Escape");
   const sent = await saved(page, "sent-after.tickwave", () => sendFile(page));
   expect(storedIn(sent.path)).toEqual(MS);
+});
+
+test("a sidecar saved from a recording that has its notes inside comes with the files it includes, and stands beside it", async ({ page }) => {
+  const inside = "fixtures/identify-swd.bundle.tickwave";
+  const recording = join(dir, "renamed.tickwave");
+  copyFileSync(inside, recording);
+  /** What `act` downloads, checked beside the recording at `of`: the sidecar's text. */
+  const all = async (of: string, act: () => Promise<unknown>): Promise<string> => {
+    const got: Download[] = [];
+    const hear = (d: Download) => got.push(d);
+    page.on("download", hear);
+    await act();
+    await expect.poll(() => got.length).toBe(2);
+    page.off("download", hear);
+    for (const d of got) await d.saveAs(join(dir, d.suggestedFilename()));
+    const [hand, included] = got.map((d) => d.suggestedFilename());
+    expect(included).toBe("identify-swd.swd.jsonl");
+    // It fails where they don't go together.
+    execFileSync("../target/release/tickwave", ["annotations", "check", of, "--sidecar", join(dir, hand)], { stdio: "pipe" });
+    await expect(page.locator("#edit-state")).toHaveAttribute("title", `Downloaded ${hand}, ${included}`);
+    return readFileSync(join(dir, hand), "utf8");
+  };
+
+  await addNote(await open(page, recording), "Mine");
+  expect(await all(recording, () => saveAlone(page))).toContain('label = "Mine"');
+
+  await page.goto(`${PAGE}?src=../../${inside}`);
+  await settled(viewOf(page));
+  await addNote(viewOf(page), "By a link");
+  expect(await all(inside, () => page.locator("#save").click())).toContain('label = "By a link"');
 });
 
 test("a recording by its address with notes has one entry for a sidecar's file, which holds how it opens", async ({ page }) => {

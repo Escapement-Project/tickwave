@@ -291,6 +291,13 @@ export class WasmSource implements Source {
     return call<{ name: string; text: string } | null>({ op: "bundleHand", key: this.#key });
   }
 
+  /** The files of its bundled sidecar; none where it bundles none. */
+  async bundledFiles(): Promise<File[]> {
+    await this.#open();
+    const files = await call<Record<string, string> | null>({ op: "sidecarFiles", key: this.#key });
+    return Object.entries(files ?? {}).map(([name, text]) => new File([text], name));
+  }
+
   /** A local file's sidecar files when it came with them, else the recording's bundled sidecar,
    * whole. */
   async bundled(): Promise<Sidecar | null> {

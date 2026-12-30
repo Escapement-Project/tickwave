@@ -37,6 +37,8 @@ export type Request =
   | { id: number; op: "bundled"; key: string; span: readonly [number, number] | null }
   /** The bundled sidecar's hand-written file, `{ name, text }`, or null where it bundles none. */
   | { id: number; op: "bundleHand"; key: string }
+  /** All its files' texts whole, by their names. */
+  | { id: number; op: "sidecarFiles"; key: string }
   /** The annotations of a sidecar whose hand-written file is `hand` and whose includes are the
    * bundle's files with every part's lines; null where the recording bundles none. */
   | { id: number; op: "bundledText"; key: string; hand: string }

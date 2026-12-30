@@ -71,6 +71,28 @@ fn until(h: &mut Harness<'_, Listing>, what: &str, done: impl Fn(&Harness<'_, Li
     }
 }
 
+/// Figures that fail to read say why, and are read again, though not in every frame, once the file
+/// can be.
+#[test]
+fn figures_that_fail_come_once_the_file_can_be_read() {
+    let (mut h, gate) = listing(96_000);
+    until(&mut h, "the figures", |h| whole(h, "50"));
+    gate.0.fail(true);
+    h.state_mut().cursors.put_at(1, 192_000);
+    let why = |h: &Harness<'_, Listing>| rows(h).iter().any(|row| row.contains("unreadable"));
+    until(&mut h, "why", |h| why(h) && !h.state().shelf.reading().0);
+    let tries = gate.0.failed();
+    // Each a quarter of a second by egui's time.
+    for _ in 0..6 {
+        h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(why(&h) && !whole(&h, "150"));
+    assert_eq!(gate.0.failed(), tries);
+    gate.0.fail(false);
+    until(&mut h, "the figures", |h| whole(h, "150") && !why(h));
+}
+
 /// The channel's statistics are in, over `samples`.
 fn whole(h: &Harness<'_, Listing>, samples: &str) -> bool {
     let of = format!("of {samples} samples");

@@ -321,6 +321,11 @@ impl NoteForm {
         self.focus = true;
     }
 
+    /// As `resume`, where the reader is writing now: for a form that another takes the place of.
+    pub fn stays(&mut self, ctx: &egui::Context) {
+        self.focus |= self.field.is_some() && ctx.memory(|m| m.focused()) == self.field;
+    }
+
     /// The wire whose figures it shows, over which stretch, and what each is called: the host reads
     /// them (`Writing::figures`).
     pub fn figures(&self) -> Option<(&str, Range<i64>, Vec<&str>)> {

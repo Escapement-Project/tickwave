@@ -49,7 +49,7 @@ fn rows(name: &str, a: i64, b: Option<i64>) -> Vec<String> {
         let read = at_cursors(&recording, n, (a, b), false, &GO).unwrap();
         let of = b
             .filter(|_| !is_wire(c))
-            .map(|b| totals(&recording, n, &(a..b), &GO).unwrap());
+            .map(|b| totals(&recording, n, &(a..b), &GO).map_err(|e| e.to_string()));
         let row = (Some(&read), of.as_ref());
         let mut cells = cells(c, row, (b.is_some(), false), timebase);
         let mut also = note(c, Some(&read));
@@ -436,21 +436,21 @@ fn the_place_of_an_extreme_is_the_first_that_has_it() {
         .collect();
     for span in [0..960, 47_999..96_001, 48_000..480_000, 959_040..1_200_000] {
         for &c in &analog {
-            let at = |t: i64| totals(&recording, c, &(t..t + 1), &GO)?.ok();
+            let at = |t: i64| totals(&recording, c, &(t..t + 1), &GO).ok();
             let samples: Vec<(i64, Totals)> = (span.start..span.end)
                 .filter(|t| *t == span.start || t % 960 == 0)
                 .filter_map(|t| Some((t, at(t)?)))
                 .collect();
-            let all = totals(&recording, c, &span, &GO).unwrap().unwrap();
+            let all = totals(&recording, c, &span, &GO).unwrap();
             for goes in [Goes::Least, Goes::Greatest] {
                 let value = all.end(goes).unwrap();
                 let first = samples.iter().find(|(_, of)| of.end(goes) == Some(value));
-                let found = first_at(&recording, c, (&span, value, goes), &GO);
+                let found = first_at(&recording, c, (&span, value, goes), &GO).unwrap();
                 assert_eq!(found, first.map(|(t, _)| *t), "{c} {goes:?} {span:?}");
                 assert!(found.is_some());
             }
             assert_eq!(
-                first_at(&recording, c, (&span, -1e9, Goes::Least), &GO),
+                first_at(&recording, c, (&span, -1e9, Goes::Least), &GO).unwrap(),
                 None
             );
         }

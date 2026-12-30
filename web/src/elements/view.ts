@@ -1625,6 +1625,8 @@ export class TickwaveView extends TickwaveElement {
       this.#tools?.corner.noted();
     }
     this.#decoding.decodeFor(l);
+    // Told while no recording was here, the foot lacks the notes of one that is back.
+    this.#tools?.shelf.foots();
     if (fresh || annotated) this.#plot.overlays = overlaysIn(l.annotations.declared.overlays, (name) => channelIndex(l.info, name));
     this.#layout(fresh || annotated);
     this.#describeLane();
@@ -2947,7 +2949,11 @@ export class TickwaveView extends TickwaveElement {
         decoded: () => this.#decoding.recordLine,
         notes: () => shelf.notesSaid,
         agents: () => (this.#loaded ? agentsIn(this.#decoding.annotationsOf(this.#loaded)) : { count: 0, more: false }),
-        included: async (name, text) => (await includedBy({ name, text }, this.#sidecarFiles(this.#loaded!.src), new AbortController().signal)).files,
+        included: async (name, text) => {
+          const { src, source } = this.#loaded!;
+          const files = this.#sidecarFiles(src) ?? { kind: "local", files: source instanceof WasmSource ? await source.bundledFiles() : [] };
+          return (await includedBy({ name, text }, files, new AbortController().signal)).files;
+        },
         note: () => ({ may: writer.can, on: writer.on, can: this.#persistence.id === null }),
         pressNote: () => (writer.on ? writer.leave() : writer.write()),
         works: (ways) => this.#works(ways),
@@ -3536,10 +3542,11 @@ export class TickwaveView extends TickwaveElement {
       else shelf.shutList(tool);
       return;
     }
-    const of = this.#marked;
+    const [of, listed] = [this.#marked, shelf.listed];
     try {
       const ends = await this.#cursorEnds();
-      if (!ends || of !== this.#marked) return;
+      // Another list was asked for since.
+      if (!ends || of !== this.#marked || shelf.listed !== listed) return;
       pairs.take(ends, of);
       shelf.openList("pairs", tool);
     } catch (e) {

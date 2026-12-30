@@ -2,7 +2,7 @@
 // with nothing asked: its notes, decoders, overlays, persistence views and roles, each where its
 // recording lies by then. Taken out again, the other leaves it as it was.
 
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page, type Route } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import { addNote, asks, channel, label, noteButton, put } from "./note.ts";
 import { details, noted } from "./shelf.ts";
 
 const FIXTURES = new URL("../fixtures/", import.meta.url).pathname;
+const DATA = new URL("../../testdata/", import.meta.url).pathname;
 const OTHERS = "Of a recording you add, the notes a program wrote come along. Those written by hand don't, and nor do its decoders.";
 
 type View = HTMLElement & { settled(): Promise<void>; show(id: string): Promise<void>; selection: { start: number; end: number }; decoders: { id: string; hidden?: boolean }[]; hiddenDecoders?: readonly string[] };
@@ -61,6 +62,30 @@ async function noteUnsaved(view: Locator): Promise<void> {
 }
 
 const SWD = ["identify-swd.tickwave", "persistence.annotations.toml"];
+
+test("Save and Send wait while a capture is being added, and what isn't saved goes along", async ({ page }) => {
+  const { view, asked } = await opened(page, SWD);
+  await noteUnsaved(view);
+  let saved = 0;
+  page.on("download", () => saved++);
+  let arrived!: (r: Route) => void;
+  const held = new Promise<Route>((done) => (arrived = done));
+  // The first worker reads what the capture holds; Save would end it.
+  await page.route("**/tickwave-convert-worker.js", (r) => arrived(r), { times: 1 });
+  await page.locator("#add-files").setInputFiles(join(DATA, "import/marker.vcd"));
+  const script = await held;
+  for (const waits of [page.locator("#save"), page.locator("#send")]) {
+    await expect(waits).toHaveAttribute("aria-disabled", "true");
+    await waits.click({ force: true });
+  }
+  await expect(page.locator("#sending")).toBeHidden();
+  await script.continue();
+  await expect(page.locator(".take-head")).toHaveCount(2, { timeout: 30_000 });
+  expect(saved).toBe(0);
+  expect((await save(page)).hand).toContain('"Not saved yet"');
+  await expect(page.locator("#send")).not.toHaveAttribute("aria-disabled");
+  expect(asked).toEqual([]);
+});
 
 test("notes, decoders and persistence views go along, one not saved too, and lie where their recording is aligned", async ({ page }) => {
   const { view, asked } = await opened(page, SWD);

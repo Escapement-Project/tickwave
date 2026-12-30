@@ -18,14 +18,6 @@ pub(super) fn stretch((a, b): Cursors) -> Option<Range<i64>> {
     b.map(|b| a.min(b)..a.max(b))
 }
 
-/// What `read` gives, or why it gives none; None once it is cancelled.
-pub(super) fn unless_cancelled<T>(read: Result<T, Error>) -> Option<Result<T, String>> {
-    match read {
-        Err(Error::Cancelled) => None,
-        read => Some(read.map_err(|e| e.to_string())),
-    }
-}
-
 /// What `channel` reads at the cursors, or a wire between them, its periods from fall to fall where
 /// `falls`.
 pub(super) fn at_cursors(
@@ -34,19 +26,16 @@ pub(super) fn at_cursors(
     at: Cursors,
     falls: bool,
     cancel: &AtomicBool,
-) -> Option<Read> {
-    let read = || {
-        if !recording.channels().get(channel).is_some_and(is_wire) {
-            let ends = [Some(at.0), at.1].into_iter().flatten();
-            let values = ends.map(|tick| value_at(recording, channel, tick, cancel));
-            return Ok(Read::Values(values.collect::<Result<_, _>>()?));
-        }
-        Ok(match stretch(at) {
-            Some(span) => Read::Between(between(recording, channel, &span, falls, cancel)?),
-            None => Read::Pulse(pulse_at(recording, channel, at.0, cancel)?.map(Box::new)),
-        })
-    };
-    unless_cancelled(read()).map(|read| read.unwrap_or_else(Read::Failed))
+) -> Result<Read, Error> {
+    if !recording.channels().get(channel).is_some_and(is_wire) {
+        let ends = [Some(at.0), at.1].into_iter().flatten();
+        let values = ends.map(|tick| value_at(recording, channel, tick, cancel));
+        return Ok(Read::Values(values.collect::<Result<_, _>>()?));
+    }
+    Ok(match stretch(at) {
+        Some(span) => Read::Between(between(recording, channel, &span, falls, cancel)?),
+        None => Read::Pulse(pulse_at(recording, channel, at.0, cancel)?.map(Box::new)),
+    })
 }
 
 /// The statistics of analog `channel` over `span`.
@@ -55,9 +44,9 @@ pub(super) fn totals(
     channel: usize,
     span: &Range<i64>,
     cancel: &AtomicBool,
-) -> Option<Result<Totals, String>> {
+) -> Result<Totals, Error> {
     let read = recording.channel_statistics(channel, span.clone(), cancel);
-    unless_cancelled(read.map(|s| Totals::of(&s, recording.timebase())))
+    read.map(|s| Totals::of(&s, recording.timebase()))
 }
 
 /// The first tick of `span` at which analog `channel` reads `value`, which is what `goes` says of
@@ -67,10 +56,10 @@ pub(super) fn first_at(
     channel: usize,
     (span, value, goes): (&Range<i64>, f64, Goes),
     cancel: &AtomicBool,
-) -> Option<i64> {
+) -> Result<Option<i64>, Error> {
     let has = |span: Range<i64>| {
-        let of = totals(recording, channel, &span, cancel)?.ok()?;
-        Some(of.end(goes) == Some(value))
+        let of = totals(recording, channel, &span, cancel)?;
+        Ok::<_, Error>(of.end(goes) == Some(value))
     };
     let Range { mut start, mut end } = *span;
     while end - start > 1 {
@@ -80,5 +69,5 @@ pub(super) fn first_at(
             false => start = middle,
         }
     }
-    has(start..end)?.then_some(start)
+    Ok(has(start..end)?.then_some(start))
 }

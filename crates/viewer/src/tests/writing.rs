@@ -162,8 +162,11 @@ fn a_note_goes_on_being_written_as_the_recording_is_finished() {
     let ctx = w.ctx.clone();
     write_a_note(&mut w.app, &ctx);
     let ends = capture(&mut w.app).placed();
+    let field = ctx.memory(|m| m.focused());
+    assert!(field.is_some(), "the caret is in its words");
     w.finish();
     assert_eq!(written(&mut w.app, &ctx).as_deref(), Some("Mine"));
+    assert_eq!(ctx.memory(|m| m.focused()), field);
     assert_eq!(capture(&mut w.app).placed(), ends);
     press(&mut w.app, &ctx, "Add the note");
     until(&mut w.app, &ctx, "the note added", |app| {

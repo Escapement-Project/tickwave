@@ -23,6 +23,7 @@ import { WRITING, type WrittenNote } from "../web/src/elements/writing.ts";
 import type { Note, Opening } from "./carry.ts";
 import { timeText } from "./editor-fields.ts";
 import { LaidViews } from "./laid.ts";
+import { naming } from "./alone.ts";
 
 /** Where a recording's sidecar comes from, and where it goes. */
 export interface Sidecar {
@@ -46,6 +47,9 @@ export interface Sidecar {
   whole?: boolean;
   /** `file` was written here and is saved nowhere: the editor reads it at once. */
   written?: boolean;
+  /** For a sidecar that is in the recording alone: the files that its hand-written one, of this text,
+   * includes, which go with it when it goes into a file. */
+  inside?: (text: string) => Promise<readonly File[]>;
   /** What the reader had made of the file before, and the agents' notes they had taken out: the
    * editor has that at once. */
   again?: { readonly text: string; readonly gone: readonly string[] };
@@ -575,8 +579,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     await settled();
     if (text === null) return null;
     const now = { from: text, holds: holds() };
+    const own = sidecar.inside ? naming(text, sidecar.recording) : text;
     try {
-      return { ...now, body: so ? (await worker.run(text, { op: "view", ...so.view })).text : text };
+      return { ...now, body: so ? (await worker.run(own, { op: "view", ...so.view })).text : own };
     } catch (e) {
       tell.refused(`${ownName} wasn't saved: ${message(e)}`);
       return null;
@@ -598,12 +603,15 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   async function download(so: Opens | null): Promise<void> {
     const w = await writes(so);
     if (!w) return;
-    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([w.body], { type: "application/toml" })), download: ownName });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 0);
+    const beside = (await sidecar.inside?.(w.body)) ?? [];
+    for (const f of [new File([w.body], ownName, { type: "application/toml" }), ...beside]) {
+      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(f), download: f.name });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 0);
+    }
     // Where it has a place beside the recording, a copy elsewhere leaves that as it was. What went
     // from an agent's file isn't in this one.
-    if (!sidecar.save && !sidecar.held) kept(w.from, w.body, { ...w.holds, gone: savedHolds.gone }, `Downloaded ${ownName}`, so);
+    if (!sidecar.save && !sidecar.held) kept(w.from, w.body, { ...w.holds, gone: savedHolds.gone }, `Downloaded ${[ownName, ...beside.map((f) => f.name)].join(", ")}`, so);
   }
 
   /** One at a time: each goes over the version that the one before it wrote. */

@@ -130,6 +130,8 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
       return (await recording(m.key)).annotations(m.span, signal);
     case "bundleHand":
       return (await recording(m.key)).bundleHand(signal);
+    case "sidecarFiles":
+      return (await recording(m.key)).sidecarFiles(signal);
     case "bundledText":
       return (await recording(m.key)).textAnnotations(m.hand, signal);
   }

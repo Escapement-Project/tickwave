@@ -982,6 +982,13 @@ export class Opened implements Tenant {
     return JSON.parse(await this.#ask((rec) => rec.bundleFiles(), signal)) as Record<string, string>;
   }
 
+  /** The bundled sidecar's files whole, by name, every annotation part read for them; null for a
+   * recording that bundles none. */
+  async sidecarFiles(signal?: AbortSignal): Promise<Record<string, string> | null> {
+    if (!this.info.bundled) return null;
+    return JSON.parse(await this.#ask((rec) => rec.sidecarFiles(), signal)) as Record<string, string>;
+  }
+
   /** The bundled sidecar's hand-written file, by name; null for a recording that bundles none. */
   async bundleHand(signal?: AbortSignal): Promise<{ name: string; text: string } | null> {
     const files = await this.bundle(signal);

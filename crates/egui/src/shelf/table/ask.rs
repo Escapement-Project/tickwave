@@ -6,12 +6,12 @@ use std::sync::atomic::AtomicBool;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::spans::ChannelPlace;
-use escapement_tickwave_view::{Answer, Drawn, Query, Recording};
+use escapement_tickwave_view::{Answer, Drawn, Error, Query, Recording};
 
 use super::cells::{Read, Totals, is_wire};
-use super::read::{Cursors, at_cursors, stretch, totals, unless_cancelled};
+use super::read::{Cursors, at_cursors, stretch, totals};
 use super::slopes::{Swings, between};
-use crate::viewer::{Alone, Viewer};
+use crate::viewer::{Alone, Viewer, passes};
 
 /// The columns the whole recording is read in for the values an analog channel takes.
 const WHOLE: u32 = 256;
@@ -28,6 +28,8 @@ pub(super) struct Whole {
     pub gaps: bool,
     /// How many of the recording's ticks one of the channel's source's lasts.
     pub m: Ratio,
+    /// Some of it is to be read again.
+    pub unread: bool,
 }
 
 impl Default for Whole {
@@ -36,6 +38,7 @@ impl Default for Whole {
             range: None,
             gaps: false,
             m: Ratio::ONE,
+            unread: false,
         }
     }
 }
@@ -46,6 +49,14 @@ pub(super) enum Part {
     Trace(Option<Box<Answer>>),
     Totals(Result<Totals, String>),
     Swings(Result<Swings, String>),
+}
+
+/// What was read of a channel.
+pub(super) struct Given {
+    pub channel: usize,
+    pub part: Part,
+    /// The read failed, and another try may answer it.
+    pub unread: bool,
 }
 
 /// What to read, by the channels.
@@ -70,7 +81,7 @@ impl Ask {
             && self.swings.is_empty()
     }
 
-    pub fn start(&self, viewer: &Viewer) -> Alone<(usize, Part)> {
+    pub fn start(&self, viewer: &Viewer) -> Alone<Given> {
         let ask = self.clone();
         viewer.alone(move |recording, cancel, give| {
             _ = ask.read(recording, cancel, give);
@@ -78,39 +89,56 @@ impl Ask {
     }
 
     /// Gives each part as it is read; None once cancelled.
-    fn read(
-        &self,
-        recording: &Recording,
-        cancel: &AtomicBool,
-        give: &dyn Fn((usize, Part)),
-    ) -> Option<()> {
+    fn read(&self, recording: &Recording, cancel: &AtomicBool, give: &dyn Fn(Given)) -> Option<()> {
         let (at, falls) = self.of;
+        let give = |channel: usize, (part, unread): (Part, bool)| {
+            give(Given {
+                channel,
+                part,
+                unread,
+            });
+        };
         for &c in &self.wholes {
-            give((c, Part::Whole(whole(recording, c, cancel))));
+            let whole = whole(recording, c, cancel);
+            give(c, (Part::Whole(whole), whole.unread));
         }
         for &c in &self.reads {
-            give((c, Part::Read(at_cursors(recording, c, at, falls, cancel)?)));
+            let read = at_cursors(recording, c, at, falls, cancel);
+            let read = said(read, |is| Part::Read(is.unwrap_or_else(Read::Failed)))?;
+            give(c, read);
         }
         let (over, columns, channels) = &self.traces;
         for &c in channels {
             let mut query = Query::new(over.clone(), *columns);
             query.channels = vec![c];
-            give((
-                c,
-                Part::Trace(recording.query(&query, cancel).ok().map(Box::new)),
-            ));
+            let read = recording.query(&query, cancel).map(Box::new);
+            give(c, said(read, |is| Part::Trace(is.ok()))?);
         }
         if let Some(span) = stretch(at) {
             for &c in &self.totals {
-                give((c, Part::Totals(totals(recording, c, &span, cancel)?)));
+                let read = totals(recording, c, &span, cancel);
+                give(c, said(read, Part::Totals)?);
             }
             for &(c, values) in &self.swings {
                 let read = between(recording, c, values, &span, cancel);
-                give((c, Part::Swings(unless_cancelled(read)?)));
+                give(c, said(read, Part::Swings)?);
             }
         }
         Some(())
     }
+}
+
+/// The part that `of` makes of what `read` gives, or of why it gives none, and whether another try
+/// may answer it; None once it is cancelled.
+fn said<T>(
+    read: Result<T, Error>,
+    of: impl FnOnce(Result<T, String>) -> Part,
+) -> Option<(Part, bool)> {
+    if matches!(read, Err(Error::Cancelled)) {
+        return None;
+    }
+    let unread = read.as_ref().is_err_and(passes);
+    Some((of(read.map_err(|why| why.to_string())), unread))
 }
 
 fn whole(recording: &Recording, channel: usize, cancel: &AtomicBool) -> Whole {
@@ -122,12 +150,13 @@ fn whole(recording: &Recording, channel: usize, cancel: &AtomicBool) -> Whole {
             range: None,
             gaps,
             m,
+            unread: known.is_err_and(|why| passes(&why)),
         };
     }
     let mut query = Query::new(0..recording.length().max(1), WHOLE);
     query.channels = vec![channel];
-    let answer = recording.query(&query, cancel).ok();
-    let range = match answer.as_ref().and_then(|a| a.channels.first()) {
+    let answer = recording.query(&query, cancel);
+    let range = match answer.as_ref().ok().and_then(|a| a.channels.first()) {
         Some(Drawn::Analog { fit, .. }) => fit.map(|(lo, hi)| ValueRange { lo, hi }),
         _ => None,
     };
@@ -135,5 +164,6 @@ fn whole(recording: &Recording, channel: usize, cancel: &AtomicBool) -> Whole {
         range,
         gaps: false,
         m,
+        unread: answer.is_err_and(|why| passes(&why)),
     }
 }

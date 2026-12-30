@@ -645,6 +645,42 @@ fn a_few_edges_are_marked_where_they_are() {
     }
 }
 
+/// Set up while the file can't be read for a moment, a view has the window and the marks of one set up
+/// before, once it can be. Until then it asks for no more of it.
+#[test]
+fn a_view_set_up_while_nothing_reads_comes_right() {
+    let pulses = [1_234, 1_400, 25_000, 39_900];
+    let view = |fails: bool| {
+        let mut h = host(&[0, 1]);
+        let gate = Arc::new(Gate::default());
+        let _opens = Opens(Arc::clone(&gate));
+        let file = clocked(2_000, &pulses);
+        h.state_mut().viewer = Some(gated(&h.ctx, file, &gate, false));
+        h.run_steps(2);
+        gate.fail(fails);
+        let (channel, edge) = ("D".into(), Edge::Rise);
+        h.state_mut()
+            .lays
+            .lay(&Anchor::Edge { channel, edge }, None);
+        if fails {
+            until(&mut h, "a read that fails", |_| gate.failed() > 0);
+            for _ in 0..100 {
+                h.step();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(h.state().lays.marks().is_empty());
+            assert!(gate.failed() < 30, "{} reads", gate.failed());
+            gate.fail(false);
+        }
+        until(&mut h, "marked", |h| h.state().lays.marks() == pulses);
+        until(&mut h, "all of it", |h| {
+            folded(h).is_some_and(|f| f.complete)
+        });
+        h.state().lays.views().shown().unwrap().home()
+    };
+    assert_eq!(view(true), view(false));
+}
+
 /// While the lens is dragged the fold is asked for another part only once the last one asked for has
 /// something to show, so the picture and its count go on with the drag however long that takes.
 #[test]

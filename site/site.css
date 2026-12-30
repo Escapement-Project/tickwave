@@ -170,6 +170,7 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .name .dot { display: none; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--attention-fill); }
 .name.unsaved .dot { display: block; }
 .mark[hidden] { display: none; }
+.mark[aria-disabled="true"], .mark[aria-disabled="true"]:hover { opacity: .45; cursor: default; background: none; }
 /* Save and what became of it share a place, which is kept while there is neither. */
 .saving { flex: none; display: grid; align-items: center; justify-items: end; width: 74px; height: 28px; margin-left: auto; font-size: 13px; }
 .saving > * { grid-area: 1 / 1; }

@@ -8,7 +8,7 @@ use escapement_tickwave_view::probe::value_at;
 use escapement_tickwave_view::{Answer, ChannelKind, Error, Query, Recording};
 
 use super::Slot;
-use super::aside::{self, Aside, part};
+use super::aside::{self, Aside, Tries};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Ask {
@@ -34,22 +34,31 @@ pub(crate) struct Read {
     pub answer: Option<Answer>,
     /// None where nothing is known of a channel there.
     pub did: Vec<Option<Did>>,
+    /// Some of it is to be asked for again.
+    pub unread: bool,
 }
 
 impl aside::Ask for Ask {
     type Read = Read;
 
-    fn read(&self, recording: &Recording, cancel: &AtomicBool) -> Option<Read> {
+    fn read(&self, recording: &Recording, tries: &Tries<'_>) -> Option<Read> {
         let mut query = Query::new(self.stretch.clone(), self.columns);
         query.channels = self.channels.clone();
         // The sidecar's paint alone, and no note.
         (query.markers.paints, query.markers.limit) = (true, 0);
-        let answer = part(|| recording.query(&query, cancel))?;
+        let answer = tries.part(|| recording.query(&query, tries.cancel))?;
+        let mut unread = answer.is_err();
         let mut did = Vec::with_capacity(self.channels.len());
         for &c in &self.channels {
-            did.push(part(|| self.did(recording, c, cancel))?.flatten());
+            let read = tries.part(|| self.did(recording, c, tries.cancel))?;
+            unread |= read.is_err();
+            did.push(read.ok().flatten().flatten());
         }
-        Some(Read { answer, did })
+        Some(Read {
+            answer: answer.ok().flatten(),
+            did,
+            unread,
+        })
     }
 
     fn aside(slot: &mut Slot) -> &mut Aside<Self> {

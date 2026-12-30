@@ -17,7 +17,7 @@ use escapement_tickwave_view::persistence::{
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{ChannelKind, Error, Recording};
 
-use crate::viewer::{Alone, Viewer, whole};
+use crate::viewer::{Alone, Viewer, insist, passes, whole};
 
 /// The most occurrences in a picture of a digital channel, and in one of values.
 const TURNS: usize = 640;
@@ -73,11 +73,14 @@ impl Pictures {
         let (within, size) = (of.within.clone(), of.size);
         self.folding = Some(viewer.alone(move |rec, cancel, give| {
             let at = match &taken {
-                Taken::Edge(c, edge) => edges(rec, (*c, *edge), &within, cancel),
-                Taken::At(at) => spread(at.iter().copied().filter(|t| within.contains(t))),
+                Taken::Edge(c, edge) => {
+                    insist(cancel, &|_| {}, || edges(rec, (*c, *edge), &within, cancel))
+                }
+                Taken::At(at) => Ok(spread(at.iter().copied().filter(|t| within.contains(t)))),
             };
+            let Ok(at) = at else { return };
             for (k, table) in tables.iter().enumerate() {
-                match fold(rec, table, size, &at, cancel) {
+                match insist(cancel, &|_| {}, || fold(rec, table, size, &at, cancel)) {
                     Ok(Some(shades)) => give((k, shades)),
                     Err(Error::Cancelled) => return,
                     _ => {}
@@ -127,32 +130,51 @@ fn edges(
     (c, edge): (usize, Edge),
     within: &Range<i64>,
     cancel: &AtomicBool,
-) -> Vec<i64> {
+) -> Result<Vec<i64>, Error> {
     let (start, end) = (within.start.max(0), within.end.min(rec.length()));
     let part = |k: usize| start + (((end - start) as i128 * k as i128) / PARTS as i128) as i64;
     let mut all = Vec::new();
     for k in 0..PARTS {
-        let (from, mut to) = (part(k), part(k + 1));
-        // The part's first edges, where it has more than are read.
-        while let Ok(n) = rec.edge_count(c, from, to, cancel)
-            && n > READ
-        {
-            to = from + (((to - from) as i128 * i128::from(READ)) / i128::from(2 * n)) as i64;
+        match some_edges(rec, (c, edge), part(k)..part(k + 1), cancel) {
+            Ok(some) => all.extend(some),
+            Err(why) if passes(&why) || matches!(why, Error::Cancelled) => return Err(why),
+            // What can't be read has none.
+            Err(_) => {}
         }
-        let Ok((_, ticks)) = rec.edges(c, from, to, cancel) else {
-            continue;
-        };
-        // Each asked for by itself, as a gap may lie between two.
-        let ours = ticks.into_iter().filter(|&t| match edge {
-            Edge::Rise | Edge::Fall => {
-                let before = rec.edges(c, t, t + 1, cancel).map(|(high, _)| high);
-                before.is_ok_and(|high| high == (edge == Edge::Fall))
-            }
-            _ => true,
-        });
-        all.extend(ours.take(TURNS / PARTS));
     }
-    all
+    Ok(all)
+}
+
+/// The first edges of a channel in `part`.
+fn some_edges(
+    rec: &Recording,
+    (c, edge): (usize, Edge),
+    part: Range<i64>,
+    cancel: &AtomicBool,
+) -> Result<Vec<i64>, Error> {
+    let Range { start, mut end } = part;
+    loop {
+        let n = rec.edge_count(c, start, end, cancel)?;
+        if n <= READ {
+            break;
+        }
+        end = start + (((end - start) as i128 * i128::from(READ)) / i128::from(2 * n)) as i64;
+    }
+    let mut some = Vec::new();
+    for t in rec.edges(c, start, end, cancel)?.1 {
+        if some.len() == TURNS / PARTS {
+            break;
+        }
+        // Each asked for by itself, as a gap may lie between two.
+        let ours = match edge {
+            Edge::Rise | Edge::Fall => rec.edges(c, t, t + 1, cancel)?.0 == (edge == Edge::Fall),
+            _ => true,
+        };
+        if ours {
+            some.push(t);
+        }
+    }
+    Ok(some)
 }
 
 /// The shades of `table`'s channel around each of `at`; None where it can't be folded.
@@ -232,13 +254,14 @@ mod tests {
         let rec = recording();
         let never = AtomicBool::new(false);
         let all = 0..i64::MAX;
-        let rises = edges(&rec, (0, Edge::Rise), &all, &never);
+        let edges = |of, within: &Range<i64>| edges(&rec, of, within, &never).unwrap();
+        let rises = edges((0, Edge::Rise), &all);
         assert_eq!(rises.len(), TURNS);
         assert!(rises.is_sorted() && rises.iter().all(|t| t % 20 == 10));
         assert!((1_875_000..1_880_000).contains(rises.last().unwrap()));
-        let falls = edges(&rec, (0, Edge::Fall), &(500..700), &never);
+        let falls = edges((0, Edge::Fall), &(500..700));
         assert_eq!(falls, Vec::from_iter((515..700).step_by(20)));
-        assert_eq!(edges(&rec, (1, Edge::Rise), &all, &never), [1_999_000]);
-        assert!(edges(&rec, (1, Edge::Fall), &all, &never).is_empty());
+        assert_eq!(edges((1, Edge::Rise), &all), [1_999_000]);
+        assert!(edges((1, Edge::Fall), &all).is_empty());
     }
 }

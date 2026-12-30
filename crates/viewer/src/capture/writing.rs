@@ -72,7 +72,7 @@ enum Put {
 
 /// The note being written.
 pub(super) struct Writing {
-    form: NoteForm,
+    pub(super) form: NoteForm,
     /// The one it changes, as the file has it, and its place among those drawn.
     of: Option<Fields>,
     at: Option<u64>,

@@ -562,6 +562,33 @@ settings = {{ data = 7, parity = "even" }}
     }
 }
 
+/// What the channels did at an item's moment is said once it can be read, where it couldn't be for a
+/// while.
+#[test]
+fn a_moment_that_fails_to_read_comes_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("uart.tickwave");
+    let file = uart_sent([(300_000, "a"), (500_000, "ok")], 1_000_000);
+    std::fs::write(&path, &file).unwrap();
+    let options = DecodeOptions::default();
+    let mut h = configured_on(path, vec![0, 1], UARTS, 0..1_000_000, options);
+    stepped(&mut h, "decoded", finished);
+    let gate = Arc::new(super::super::Gate::default());
+    h.state_mut().viewer = super::super::gated(&h.ctx, file, &gate, false);
+    h.state_mut().shelf.set_height(Some(400.0));
+    h.run_steps(3);
+    gate.fail(true);
+    show(&mut h, 0, Id::new(uart::BYTE, 300_000));
+    let edges = |h: &H| {
+        let texts = super::super::texts_of(&super::super::flat(&h.output().shapes));
+        texts.iter().filter(|t| t.ends_with(" edges")).count()
+    };
+    until(&mut h, "reads that fail", |_| gate.failed() > 3);
+    assert_eq!(edges(&h), 0);
+    gate.fail(false);
+    until(&mut h, "what TX did", |h| edges(h) > 0);
+}
+
 /// The small trace of a wire is in the role of a note that paints it, as the wire is over the shelf: once
 /// the sidecar says so, and as long as it does.
 #[test]

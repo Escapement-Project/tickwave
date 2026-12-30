@@ -44,6 +44,8 @@ mod pick;
 mod pictures;
 mod probe;
 #[cfg(feature = "decode")]
+mod pulses;
+#[cfg(feature = "decode")]
 mod record;
 mod roles;
 mod rows;

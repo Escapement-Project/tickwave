@@ -19,7 +19,7 @@ use escapement_tickwave_view::persistence::{
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{ChannelKind, Drawn, Error, Oversample, Recording};
 
-use super::{RETRY, Shared, Slot, Viewer, finite_range, replaced_under};
+use super::{RETRY, Shared, Slot, Viewer, finite_range, passes};
 use crate::sync::cancel;
 
 /// Occurrences a slice folds at most, between the query thread's other jobs; it draws at most
@@ -565,9 +565,7 @@ impl Job {
     fn fail(&mut self, why: &Error) {
         self.state.error = Some(why.to_string());
         self.run = match why {
-            Error::Io(_) if !replaced_under(why) => {
-                Run::Unread(Instant::now() + Duration::from_secs_f64(RETRY))
-            }
+            why if passes(why) => Run::Unread(Instant::now() + Duration::from_secs_f64(RETRY)),
             _ => Run::Ended,
         };
     }

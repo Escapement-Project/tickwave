@@ -11,7 +11,7 @@ use super::read::first_at;
 use crate::graph::Shown;
 use crate::palette::Palette;
 use crate::shelf::{Did, Sees};
-use crate::viewer::Alone;
+use crate::viewer::{Alone, insist};
 
 /// The least width of what is lit on the plot.
 const LIT: f32 = 3.0;
@@ -83,8 +83,10 @@ impl Going {
             Some(Place::First(span, value)) => {
                 let (channel, goes) = figure;
                 let alone = on.viewer.alone(move |recording, cancel, give| {
-                    let found = first_at(recording, channel, (&span, value, goes), cancel);
-                    found.into_iter().for_each(give);
+                    let found = insist(cancel, &|_| {}, || {
+                        first_at(recording, channel, (&span, value, goes), cancel)
+                    });
+                    found.ok().flatten().into_iter().for_each(give);
                 });
                 self.sought = Some((figure, alone));
             }

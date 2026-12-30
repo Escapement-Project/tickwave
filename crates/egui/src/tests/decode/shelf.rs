@@ -1057,7 +1057,8 @@ fn rows_in_sight_keep_their_traces_as_others_are_let_go() {
 }
 
 /// Part of the recording that doesn't read, or whose read panics, costs the rows there their traces
-/// and the list its scale: the others have theirs, and the list asks for no more.
+/// and the list its scale: the others have theirs, and the list doesn't ask in every frame. What failed
+/// to read comes once it can be.
 #[test]
 fn a_block_that_doesnt_read_leaves_the_other_rows_their_traces() {
     for panics in [false, true] {
@@ -1103,6 +1104,12 @@ fn a_block_that_doesnt_read_leaves_the_other_rows_their_traces() {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert_eq!((valued(&h), noted.failed()), (before, tried));
+        fail(&[]);
+        if !panics {
+            until(&mut h, "every row has its trace", |h| {
+                valued(h).1.is_empty()
+            });
+        }
     }
 }
 

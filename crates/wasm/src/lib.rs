@@ -22,6 +22,8 @@ use escapement_tickwave_format::header::{
     ChannelKind, MAGIC, MAJOR, PREAMBLE_LEN, TRAILER_LEN, Trailer,
 };
 #[cfg(feature = "annotations")]
+use escapement_tickwave_format::record::MAX_BUNDLE;
+#[cfg(feature = "annotations")]
 use escapement_tickwave_present::persistence::{Anchor, Channel, Holds};
 use escapement_tickwave_view as view;
 #[cfg(feature = "annotations")]
@@ -281,6 +283,18 @@ impl Recording {
     pub fn bundle_files(&self) -> Result<Option<String>, JsError> {
         let files = self.files()?;
         Ok(files.map(|f| serde_json::to_string(f).expect("strings serialise")))
+    }
+
+    /// As `bundleFiles`, each generator's file with the lines of its annotation parts.
+    #[cfg(feature = "annotations")]
+    #[wasm_bindgen(js_name = sidecarFiles)]
+    pub fn sidecar_files(&self) -> Result<Option<String>, JsError> {
+        let sidecar = self.ask(|v| {
+            let fetch = |offset, len: u32| v.stored(offset, len as usize);
+            self.footer.read_sidecar_limited(fetch, MAX_BUNDLE)
+        })?;
+        let files = sidecar.map(|s| s.map(|s| s.files).unwrap_or_default());
+        Ok(files.map(|f| serde_json::to_string(&f).expect("strings serialise")))
     }
 }
 

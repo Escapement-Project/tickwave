@@ -176,7 +176,7 @@ impl Traces {
         if let Some(read) = self.pending.as_ref().and_then(Pending::poll) {
             self.pending = None;
             if let Some(read) = read {
-                self.whole.get_or_insert(read.whole);
+                self.whole = self.whole.or(read.whole);
                 let rows = read.rows.into_iter();
                 self.read
                     .extend(rows.map(|(at, small)| (at, Read::from(small))));
@@ -189,7 +189,8 @@ impl Traces {
             .filter(|at| !self.read.contains_key(at))
             .map(|&at| (at, stretch.around(at)))
             .collect();
-        if rows.is_empty() || self.pending.is_some() {
+        let whole = self.whole.is_none() && !self.sight.is_empty();
+        if rows.is_empty() && !whole || self.pending.is_some() {
             return self.pending.is_some();
         }
         if self.read.len() > KEPT {

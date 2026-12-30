@@ -29,6 +29,7 @@ import { takeSetup, type Setup } from "./setup.ts";
 import { converter } from "./converter.ts";
 import type { Bundle } from "./decoded.ts";
 import { operands, renamed } from "./derive.ts";
+import { leaving } from "./alone.ts";
 import { attachEditor, declaring, edited, opensWithout, type Editor, type Sidecar } from "./editor.ts";
 import { carriedLaid } from "./laid.ts";
 import { answerAt, told } from "./viewing.ts";
@@ -175,8 +176,9 @@ function openPage(): void {
   let replacing = false;
   /** How much else that ends in another recording is under way. */
   let stills = 0;
-  /** Keeps the view from the reader meanwhile: what they changed on it would be lost. */
-  const keepStill = () => void (here.inert = replacing || stills > 0);
+  /** Keeps the view from the reader meanwhile, as what they changed on it would be lost, and Save and
+   * Send, which would end the job. */
+  const keepStill = () => void (here.inert = corner.awaits = replacing || stills > 0);
   async function still<T>(over: Promise<T>): Promise<T> {
     stills++;
     keepStill();
@@ -343,7 +345,9 @@ function openPage(): void {
     });
     view.addEventListener("tickwave-persistence", relink);
     const recording = link ? fileNameOf(new URL(src, location.href)) || "recording.tickwave" : name;
-    editor = attachEditor(view, info, { src, recording, annotations, file: hand, save: link ? saveTo : null, whole: !link, ...extra }, {
+    // Beside the recording, or opened with it, the files a sidecar includes are the reader's already.
+    const inside = info.bundled && !annotations && !hand ? insideWith : undefined;
+    editor = attachEditor(view, info, { src, recording, annotations, file: hand, save: link ? saveTo : null, whole: !link, inside, ...extra }, {
       changed: showUnsaved,
       done: (says, whole) => corner.state(says, whole),
       refused: say,
@@ -1713,7 +1717,7 @@ function openPage(): void {
       shaped && matchMedia("(max-width: 640px)").matches ? { label: taking.taken.length < taking.rows.length ? "Take every channel" : "Take none of the channels", icon: "order", shows: taking.kept, run: () => taking.every() } : null,
       shaped && !merging ? { label: "Take names and decoders from a recording…", icon: "copy", run: () => setupFiles.click() } : null,
       result && (capture || merging) ? { label: "Shape again", icon: "cut", run: shapeAgain } : null,
-      otherwise ? { label: "Save how it opens", title: `The window, the rows' order and what is hidden, ${place()}`, icon: "save", run: keep } : null,
+      otherwise ? { label: "Save how it opens", title: `The window, the rows' order and what is hidden, ${place()}`, icon: "save", run: () => save.click() } : null,
       apart ? { ...onTheirOwn, icon: "save" } : null,
       noted ? { id: "edit", label: listed ? "Put the file's notes away" : "Order the notes in the file", icon: "notes", on: listed, run: () => void showList(!listed) } : null,
     ];
@@ -1738,6 +1742,14 @@ function openPage(): void {
     else return null;
     for (const f of beside) if (!/\.toml$/i.test(f.name)) files[f.name] = await f.text();
     return files;
+  }
+
+  /** The files that `hand`, the text of the sidecar in the recording shown, includes, without the
+   * notes that stay out. */
+  async function insideWith(hand: string): Promise<File[]> {
+    const gone = new Set(without());
+    const files = await corner.included(editor!.name, hand);
+    return Promise.all(files.map(async (f) => new File([leaving(await f.text(), gone)], f.name)));
   }
 
   /** The generators' notes that stay out of what Save and Send write. */
@@ -1811,7 +1823,7 @@ function openPage(): void {
     const token = opened;
     const now = result ? null : await stands();
     await editor?.settled();
-    if (token !== opened || save.ariaDisabled) return;
+    if (token !== opened || replacing) return;
     if (result) {
       const shown = result;
       const hand = editor?.text ?? null;

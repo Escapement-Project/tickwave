@@ -583,13 +583,14 @@ impl Pairs {
         let reading = self.reading();
         let time = ui.input(|i| i.time);
         let slow = self.now.as_ref().is_some_and(|now| time - now.since > SLOW);
-        let failed = self.now.as_ref().and_then(|now| now.failed.as_deref());
+        let failed = self.failed().map(str::to_owned);
         self.room.meter |= reading.is_some() && slow || failed.is_some();
         if self.room.meter {
             line(ui, LINE, "meter", |ui| {
                 if let Some(why) = failed {
                     let why = RichText::new(why).color(p.fault_ink);
                     ui.add(Label::new(why).truncate());
+                    return;
                 }
                 let Some(share) = reading else { return };
                 let (_, at) = ui.allocate_space(vec2(BAR, 6.0));

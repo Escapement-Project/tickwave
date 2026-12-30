@@ -686,6 +686,30 @@ fn a_note_made_meanwhile_is_in_it_and_cancel_leaves_all_as_it_was() {
     }
 }
 
+/// The reader types on in the note being written as what is made takes the recording's place.
+#[test]
+fn the_caret_stays_in_a_note_that_is_being_written() {
+    let mut s = Shown::new("energy.tickwave", "never.tickwave");
+    s.fill("Power", &[("Voltage", "V"), ("Current", "I")], "Drawn");
+    let gate = Gate::shut();
+    crate::testing::hold_passes(&s.ctx, Some(Arc::clone(&gate)));
+    s.press("Add the row");
+    run_until(&mut s.app, &s.ctx, SIZE, "it to be made", |_| {
+        gate.reached.load(std::sync::atomic::Ordering::Relaxed) > 0
+    });
+    s.press("Write a note");
+    typing(&mut s.app, &s.ctx, "What happens here", "The supply");
+    let field = s.ctx.memory(|m| m.focused());
+    assert!(field.is_some(), "the caret is in its words");
+    gate.open();
+    run_until(&mut s.app, &s.ctx, SIZE, "the row", |app| {
+        let capture = app.tab.capture.as_ref().unwrap();
+        capture.stage.reworked().is_some()
+    });
+    s.settled();
+    assert_eq!(s.ctx.memory(|m| m.focused()), field);
+}
+
 /// Once a Save has made a file of it, the next writes that again without asking where; and not where
 /// another program has written it since.
 #[test]

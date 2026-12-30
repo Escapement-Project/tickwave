@@ -553,7 +553,8 @@ doesn't ask about them when you leave.
 The ▾ beside it has Discard the changes, which puts back what you last saved. For a recording from
 this computer it can also save the notes and decoders on their own, for a page that keeps the two
 apart. Somebody you send a sidecar to has to open it together with its recording: both files at
-once. If agents wrote some of the notes, Save agents' notes too is there as well. Without its tick,
+once. Notes that programs wrote are in files of their own, which come with the sidecar and go wherever
+it does. If agents wrote some of the notes, Save agents' notes too is there as well. Without its tick,
 Save leaves them out of the file, and they stay on the page. With Save what was decoded too, the file
 also has [its decode record](converter.md#writing-the-decode-into-the-recording), and opens with the
 decoding done.

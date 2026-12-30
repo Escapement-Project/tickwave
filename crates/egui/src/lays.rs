@@ -23,7 +23,7 @@ use escapement_tickwave_view::persistence::Persistence;
 use escapement_tickwave_view::{ChannelInfo, ChannelKind, Recording};
 
 use crate::layout::shown_name;
-use crate::viewer::{Alone, Facts, Folding, Viewer};
+use crate::viewer::{Alone, Facts, Folding, Viewer, insist};
 use crate::{Cursors, ViewState, Window};
 use marks::Marks;
 use offer::Offer;
@@ -740,20 +740,26 @@ fn starts(viewer: &Viewer, c: usize, edge: Edge) -> Alone<(i64, i64)> {
     let end = PairEnd { channel: c, kind };
     viewer.alone(move |recording, cancel, give| {
         let every = i64::MIN..i64::MAX;
-        let Ok(mut reader) = PairReader::new(recording, [end; 2], every, cancel) else {
+        let reader = insist(cancel, &|_| {}, || {
+            let reader = PairReader::new(recording, [end; 2], every.clone(), cancel)?;
+            let cuts = reader.stretches(recording, STRETCH)?;
+            Ok((reader, cuts))
+        });
+        let Ok((mut reader, cuts)) = reader else {
             return;
         };
-        let cuts = reader.stretches(recording, STRETCH).unwrap_or_default();
         let mut found = 0;
         for to in cuts {
-            let read = reader.read_each(recording, to, cancel, &mut |pair| {
-                if found == 0 {
-                    give((pair.from, 0));
-                }
-                if found < USUAL_OF {
-                    give((pair.to, 0));
-                }
-                found += 1;
+            let read = insist(cancel, &|_| {}, || {
+                reader.read_each(recording, to, cancel, &mut |pair| {
+                    if found == 0 {
+                        give((pair.from, 0));
+                    }
+                    if found < USUAL_OF {
+                        give((pair.to, 0));
+                    }
+                    found += 1;
+                })
             });
             if read.is_err() || found >= USUAL_OF {
                 return;
