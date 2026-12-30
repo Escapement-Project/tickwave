@@ -68,8 +68,8 @@ export interface Listed {
   readonly blocks: readonly Block[];
 }
 
-/** `analysis`'s wires among the recording's channels, in its decoder's ports' order. */
-function wiresIn(a: AnalysisInfo, { decoders }: Analyses, channelAt: (name: string) => number): number[] {
+/** `a`'s wires among the recording's channels, in its decoder's ports' order. */
+export function wiresIn(a: AnalysisInfo, { decoders }: Analyses, channelAt: (name: string) => number): number[] {
   const ports = decoders.find((d) => d.name === a.decoder)?.ports.map((p) => p.name) ?? [];
   const wires = a.inputs.flatMap(([port, on]) => (typeof on === "string" ? [{ at: ports.indexOf(port), channel: channelAt(on) }] : []));
   return wires.sort((p, q) => p.at - q.at).flatMap(({ channel }) => (channel < 0 ? [] : [channel]));
