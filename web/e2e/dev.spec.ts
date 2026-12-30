@@ -849,10 +849,12 @@ test.describe("a reference", () => {
     await expect(view).toHaveAttribute("open", "");
     await expect(ref.locator(".pop")).toBeHidden();
     // ack/377103058 runs to 377106058; the view shows it with room either side.
-    const w = await view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
-    expect(w.start).toBeLessThan(377103058);
-    expect(w.end).toBeGreaterThan(377106058);
-    expect(w.end - w.start).toBeLessThan(10_000);
+    await expect(async () => {
+      const w = await view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
+      expect(w.start).toBeLessThan(377103058);
+      expect(w.end).toBeGreaterThan(377106058);
+      expect(w.end - w.start).toBeLessThan(10_000);
+    }).toPass({ timeout: 10_000 });
   });
 
   test("the sweep plays once per appearance, not on a quick reopen", async ({ page }) => {

@@ -2598,6 +2598,18 @@ fn step_until(s: &mut Session, done: impl Fn(&Session) -> bool) -> usize {
 const MEMBER: &str = "sessions/transfer/377278181";
 const AROUND_MEMBER: std::ops::Range<i64> = 377_270_000..377_330_000;
 
+/// A step whose time is up as it starts an alias's derive says it ran: the worker steps on for as
+/// long as one does, and the alias would stay pending.
+#[test]
+fn an_alias_resolves_however_short_the_steps_are() {
+    let bytes = recorded(&file("web/fixtures/identify-swd.tickwave"), SESSIONS);
+    let (_, held) = served(bytes);
+    let mut s = Session::bind(held, &tables(SESSIONS), vec![alias(0, MEMBER)]).unwrap();
+    while s.step(&mut || false).unwrap()["ran"] == true {}
+    let a = s.aliases()["annotations"][0].clone();
+    assert_eq!(a["look"], "current", "{a}");
+}
+
 /// An alias whose item the chain drawn for the window holds, derived from the record's
 /// checkpoint, is current from the record in the step that draws that chain, while its own derive,
 /// older, has yet to settle: an inset that found the item there has its label with it. It is the

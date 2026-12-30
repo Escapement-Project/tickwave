@@ -1,14 +1,14 @@
 [package]
 name = "escapement-tickwave-import"
-version = "0.3.0"
+version = "0.4.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-escapement-tickwave-files = { version = "0.3.0", path = "../files" }
-escapement-tickwave-format = { version = "0.3.0", path = "../format" }
+escapement-tickwave-files = { version = "0.4.0", path = "../files" }
+escapement-tickwave-format = { version = "0.4.0", path = "../format" }
 itoa = "1.0.19"
 memchr = "2.8.3"
 memmap2 = "0.9.12"
