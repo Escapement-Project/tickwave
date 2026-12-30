@@ -15,6 +15,7 @@ use std::sync::atomic::AtomicBool;
 use escapement_tickwave_format::header::Exact;
 use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::{Break, Grid, Ratio};
+use escapement_tickwave_format::units;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
@@ -67,7 +68,7 @@ impl PartialEq for Ticks {
 /// power; and the integral's unit.
 pub fn statistics_names(unit: &str) -> ([&'static str; 5], String) {
     let (integral, unit) = match (total_name(unit), unit) {
-        (Some((name, unit)), _) => (name, unit.to_owned()),
+        (Some(total), _) => total,
         (None, "") => ("integral", "s".to_owned()),
         (None, u) => ("integral", format!("{u}·s")),
     };
@@ -75,13 +76,15 @@ pub fn statistics_names(unit: &str) -> ([&'static str; 5], String) {
 }
 
 /// The integral over time of values in `unit`, and its unit, where it is a quantity of its own: the
-/// charge of a current and the energy of a power.
-pub fn total_name(unit: &str) -> Option<(&'static str, &'static str)> {
-    match unit {
-        "A" => Some(("charge", "C")),
-        "W" => Some(("energy", "J")),
-        _ => None,
-    }
+/// charge of a current and the energy of a power. Under a prefix it has the same one: `mA` give `mC`.
+pub fn total_name(unit: &str) -> Option<(&'static str, String)> {
+    let (_, base) = units::split(unit);
+    let (name, total) = match base {
+        "A" => ("charge", "C"),
+        "W" => ("energy", "J"),
+        _ => return None,
+    };
+    Some((name, format!("{}{total}", unit.strip_suffix(base)?)))
 }
 
 #[derive(Clone, Debug, PartialEq)]

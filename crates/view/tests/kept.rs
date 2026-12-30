@@ -87,6 +87,35 @@ fn a_digital_channel_with_a_kept_span_reaches_past_the_last_sample() {
     assert_eq!(open(&file).extent(), Some(0..1_000));
 }
 
+/// Logic 2's export of a capture whose analog buffer filled first, say: V has 400 ticks of samples and D
+/// goes on to 1,000. A view that follows it while it's written stays at the last sample.
+#[test]
+fn a_finished_recording_reaches_past_the_last_sample_to_its_digital_channels_end() {
+    let hz = Ratio::integer(1_000_000_000).unwrap();
+    let int = AnalogCoding::Int(IntCoding::new(8, false));
+    let v = DeclaredKind::analog("V".into(), Ratio::integer(10).unwrap(), int);
+    let d = Declaration::new(
+        hz,
+        vec![
+            DeclaredChannel::new("V".into(), v),
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false)),
+        ],
+        vec![SourceHeader::new(SourceFormat::Other("synth".into()), hz)],
+    );
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    w.run(0, 0, 0).unwrap();
+    for i in 0..40u64 {
+        w.sample(0, i).unwrap();
+    }
+    w.edge(1, 900).unwrap();
+    w.flush(1_000).unwrap();
+    let (snapshot, mut file) = (w.snapshot(), w.take_output());
+    let live = Recording::live(snapshot, Arc::new(file.clone()), Cache::new(1 << 20)).unwrap();
+    assert_eq!(live.extent(), Some(0..400));
+    file.extend(w.finish(1_000, &[1_000], Default::default()).unwrap().tail);
+    assert_eq!(open(&file).extent(), Some(0..1_000));
+}
+
 /// L's four lost, 3,000 to 3,040, are lost up to 3,015; E's one, from 3,000, lies past its 2,995.
 #[test]
 fn samples_lost_after_the_last_are_lost_to_the_kept_spans_end() {

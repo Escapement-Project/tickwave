@@ -2609,10 +2609,9 @@ impl Recording {
     /// From the first sample to the end of the last sample's time, over every analog channel,
     /// widened by the samples lost before the first and after the last, and by the markers. A
     /// finished file's markers' span comes from its parts table and its bundle, no part read,
-    /// until every marker is read. The digital channels' known spans count where no analog channel
-    /// has a sample, and in a finished recording merged, moved or cut, whose channels each end on
-    /// their own. A channel read trimmed is left out, and its queries say why. None before any data
-    /// and any marker.
+    /// until every marker is read. The digital channels' known spans count in a finished recording,
+    /// and in one still written where no analog channel has a sample. A channel read trimmed is left
+    /// out, and its queries say why. None before any data and any marker.
     pub fn extent(&self) -> Option<Range<i64>> {
         let mut extent = self.data_extent();
         if let Some(span) = self.markers_span() {
@@ -2668,10 +2667,9 @@ impl Recording {
                 widen(&mut extent, by(runs.start()..*end, *d));
             }
         }
-        // Unmerged and uncut, a digital channel is known for as long as its recorder ran, sampling
-        // or paused, and a view that follows one stays at the last sample.
-        let own_ends = self.finished().is_some() && self.shaping.iter().any(|s| s.kept.is_some());
-        if extent.is_none() || own_ends {
+        // While it is written, a digital channel is known for as long as its recorder has run, sampling
+        // or paused, and a view that follows it stays at the last sample.
+        if extent.is_none() || self.finished().is_some() {
             for (d, place) in (0..stored).filter(|c| !analog(c)).filter_map(moved) {
                 if let Place::Digital { start, end, .. } = &*place {
                     widen(&mut extent, by(*start..*end, d));

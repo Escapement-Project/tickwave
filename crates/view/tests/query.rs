@@ -357,10 +357,10 @@ fn the_strip_spans_the_extent() {
     };
     let a = rec.query(&q, &cancel).unwrap();
     let strip = a.strip.unwrap();
-    assert_eq!(strip.extent, 0..2_768_000);
+    assert_eq!(strip.extent, 0..2_880_000);
     assert_eq!(
         (strip.grid.x0, strip.grid.per, strip.grid.count),
-        (0.0, 27_680.0, 100)
+        (0.0, 28_800.0, 100)
     );
     let Drawn::Analog {
         columns,
@@ -373,11 +373,11 @@ fn the_strip_spans_the_extent() {
     };
     assert!(samples.is_none());
     assert_eq!((lost.len(), lost[0].clone()), (1, 960_000..1_008_000));
-    // Every column holds samples but those inside the loss and the pause.
+    // Every column holds samples but those inside the loss and the pauses, the second to the end.
     let empty: Vec<usize> = (0..100)
         .filter(|&k| columns.min[k] > columns.max[k])
         .collect();
-    assert_eq!(empty, [35, 65, 66, 67, 68, 69, 70, 71]);
+    assert_eq!(empty, [34, 62, 63, 64, 65, 66, 67, 68, 97, 98, 99]);
 }
 
 #[test]
@@ -457,16 +457,16 @@ fn columns_over_the_extent_a_recording_keeps_are_those_it_would_read() {
 fn a_strip_column_around_cuts_is_read_again_outside_it() {
     let rec = open(&fixture("energy.tickwave"));
     let cancel = AtomicBool::new(false);
-    // `around` from 600,000 to 1,500,000, inside the extent, 0 to 2,768,000; the strip's
-    // columns 27,680 ticks wide, so both its ends fall inside a column.
-    let mut q = query(900_000..1_200_000, 10, vec![]);
+    // `around` from 608,800 to 1,508,800, inside the extent, 0 to 2,880,000; the strip's
+    // columns 28,800 ticks wide, so both its ends fall inside a column.
+    let mut q = query(908_800..1_208_800, 10, vec![]);
     q.strip = Some((1, 100));
     let a = rec.query(&q, &cancel).unwrap();
-    assert_eq!(a.around, 600_000..1_500_000);
+    assert_eq!(a.around, 608_800..1_508_800);
     let strip = a.strip.unwrap();
     let spans: Vec<_> = strip.cut.iter().map(|c| c.span.clone()).collect();
-    // Column 21 is 581,280 to 608,960 and column 54 1,494,720 to 1,522,400, rounded up.
-    assert_eq!(spans, [581_280..600_000, 1_500_000..1_522_400]);
+    // Column 21 is 604,800 to 633,600 and column 52 1,497,600 to 1,526,400.
+    assert_eq!(spans, [604_800..608_800, 1_508_800..1_526_400]);
     for cut in &strip.cut {
         let Drawn::Analog { columns, .. } = &cut.channel else {
             panic!("analog")
@@ -560,7 +560,8 @@ fn a_recording_states_its_channels_sources_and_counts() {
     assert_eq!((rec.gaps(4), rec.gaps(0)), (1, 0));
     assert_eq!(rec.marker_count(), 5);
     assert_eq!(rec.sources()[0].extra["end_reason"], "stopped");
-    assert_eq!(rec.extent(), Some(0..2_768_000));
+    // The digital channels go on after the last sample, whose time ends at 2,768,000.
+    assert_eq!(rec.extent(), Some(0..2_880_000));
 }
 
 #[test]

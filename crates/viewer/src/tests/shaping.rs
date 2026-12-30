@@ -813,11 +813,9 @@ fn the_scissors_trim_every_channel_to_a_to_b() {
     let (ctx, mut app) = shaped();
     press_own(&mut app, &ctx, "analog_1");
     type_into(&mut app, &ctx, "Move analog_1 by", "-40");
-    app.tab
-        .capture
-        .as_mut()
-        .unwrap()
-        .place_cursors([20_000, 10_000]);
+    let capture = app.tab.capture.as_mut().unwrap();
+    capture.set_window(0..50_000);
+    capture.place_cursors([20_000, 10_000]);
     press(&mut app, &ctx, SCISSORS);
     let [a0, a1, d] = ["analog_0", "analog_1", "digital_4_0"].map(|c| channel(&app, c));
     assert_eq!(shape(&app).keep(a0), Some(10_000..20_000));

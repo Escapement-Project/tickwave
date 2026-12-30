@@ -243,16 +243,9 @@ fn a_pulse_is_as_long_as_its_sources_ticks_say() {
                 ticks.sort_unstable();
                 ticks.dedup();
                 for t in ticks {
-                    let whole_name = |f: Option<PulseFigures>| {
-                        // "the whole capture" is said by where the axis has the channel's start.
-                        f.map(|mut f| {
-                            f.width = f.width.replace("the whole capture", "all it records");
-                            f
-                        })
-                    };
-                    let want = whole_name(line.figures(&map, tb, t));
+                    let want = line.figures(&map, tb, t);
                     let got = probe::pulse_at(&rec, 0, t, &NEVER).unwrap();
-                    assert_eq!(whole_name(got), want, "{name}: pulse_at {t}");
+                    assert_eq!(got, want, "{name}: pulse_at {t}");
                     read[usize::from(want.is_some())] += 1;
                     // From the answer's edges, whose spans end where the channel's known ones do.
                     let Some(s) = spans.iter().find(|s| s.span.contains(&t)) else {
@@ -270,7 +263,7 @@ fn a_pulse_is_as_long_as_its_sources_ticks_say() {
                     let p = probe::pulse_from_edges(&e, s.source_ticks(map), a, b, known, t);
                     assert!(probe::complete(&p), "{name}: {t}");
                     let got = pulse_figures(&p, tb, known, m);
-                    assert_eq!(whole_name(Some(got)), want, "{name}: listed at {t}");
+                    assert_eq!(Some(got), want, "{name}: listed at {t}");
                     // And from no edge in hand, all found by the search.
                     let unread = Pulse {
                         start: EdgeAt::Unread,

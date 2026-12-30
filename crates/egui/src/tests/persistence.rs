@@ -228,7 +228,7 @@ fn a_table_needing_more_than_the_rows_take_grows_the_graph() {
 
 /// EN's two edges folded around each: around the rise EN is low before and high after, around the
 /// fall high before and low after. So each rail holds one of the two occurrences either side of
-/// the edge, shaded at the floor, 1 of 2: 0.2 × 255 = 51; the edge's column holds both, every
+/// the edge, shaded at the floor, 1 of 2: 255 / 3 = 85; the edge's column holds both, every
 /// pixel row of it at 255; and the rows between the rails are empty elsewhere.
 #[test]
 fn a_digital_tables_image_holds_its_occurrences_shades() {
@@ -242,8 +242,8 @@ fn a_digital_tables_image_holds_its_occurrences_shades() {
     );
     let alpha = &image.alphas[0];
     let at = |x: usize, y: usize| alpha[y * w + x];
-    assert_eq!((at(0, 0), at(0, rows - 1), at(0, rows / 2)), (51, 51, 0));
-    assert_eq!((at(w - 1, 0), at(w - 1, rows - 1)), (51, 51));
+    assert_eq!((at(0, 0), at(0, rows - 1), at(0, rows / 2)), (85, 85, 0));
+    assert_eq!((at(w - 1, 0), at(w - 1, rows - 1)), (85, 85));
     let edges: Vec<usize> = (0..w).filter(|&x| at(x, rows / 2) == 255).collect();
     assert_eq!(edges.len(), 1, "{edges:?}");
     // The edge at the anchor: a third of the way along -2 ms to 4 ms.

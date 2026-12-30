@@ -172,7 +172,8 @@ pub fn complete(p: &Pulse) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PulseFigures {
     pub level: &'static str,
-    /// The pulse's width; "at least ..." where it runs from the capture's start or to its end.
+    /// The pulse's width; "at least ..." where it runs from the start of what is known of the channel, or
+    /// to its end.
     pub width: String,
     /// The width's reciprocal as a rate, where both edges are known: one UART bit gives the baud
     /// rate.
@@ -192,19 +193,13 @@ pub fn pulse_figures(p: &Pulse, timebase: Ratio, known: Known, m: Ratio) -> Puls
     let interval = |ticks| format_source_interval(ticks, timebase, m);
     let width = match (s, e) {
         (Some(s), Some(e)) => interval(e - s),
-        // A channel known from the capture's start spans it; one moved or trimmed spans what it
-        // records.
-        (None, None) => format!(
-            "{}, {}",
-            if known.start.axis == 0 {
-                "the whole capture"
-            } else {
-                "all it records"
-            },
-            interval(known.end.source - known.start.source)
-        ),
-        (Some(s), None) => format!("at least {}", interval(known.end.source - s)),
-        (None, Some(e)) => format!("at least {}", interval(e - known.start.source)),
+        (s, e) => {
+            let (s, e) = (
+                s.unwrap_or(known.start.source),
+                e.unwrap_or(known.end.source),
+            );
+            format!("at least {}", interval(e - s))
+        }
     };
     let inverse_width = match (s, e) {
         (Some(s), Some(e)) => format_source_rate(1, e - s, timebase, 1, m),

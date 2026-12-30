@@ -2,6 +2,7 @@
 //! the format crate's live.rs sequence, and against its bytes repaired after a flush.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -233,7 +234,7 @@ fn a_live_recording_reads_as_the_same_file_finished_where_it_ends() {
                 "{at}"
             );
             if kept.len() == all.len() {
-                assert_eq!(finished.extent(), live.extent(), "{at}");
+                assert_eq!(finished.extent(), widened(&live, &finished), "{at}");
             }
             for (c, (x, y)) in live.channels().iter().zip(finished.channels()).enumerate() {
                 assert_eq!(x, y, "{at}, channel {c}");
@@ -790,18 +791,34 @@ fn repaired(file: &[u8]) -> Recording {
     Recording::open(Arc::new(whole), Cache::new(1 << 20)).unwrap()
 }
 
-/// `live` and its file repaired: the same length and extent, and the same answer to `q`.
+/// The extent of `live` widened by what `finished`, the same finished where it ends, knows of its digital
+/// channels.
+fn widened(live: &Recording, finished: &Recording) -> Option<Range<i64>> {
+    let known = (0..live.channels().len()).filter_map(|c| match finished.known(c) {
+        Ok(ChannelPlace::Digital { start, end, .. }) => Some(start..end),
+        _ => None,
+    });
+    (live.extent().into_iter().chain(known)).reduce(|a, b| a.start.min(b.start)..a.end.max(b.end))
+}
+
+/// `live` and its file repaired: the same length, and the same answer to `q`, over the extent where
+/// that is the same too.
 fn as_repaired(live: &Recording, file: &[u8], q: &Query, at: &str) {
     let fixed = repaired(file);
     let cancel = AtomicBool::new(false);
     assert_eq!(
-        (live.length(), live.extent()),
+        (live.length(), widened(live, &fixed)),
         (fixed.length(), fixed.extent()),
         "{at}"
     );
-    let want = fixed.query(q, &cancel).unwrap();
+    let mut want = fixed.query(q, &cancel).unwrap();
     let mut got = live.query(q, &cancel).unwrap();
     got.revision = want.revision;
+    if live.extent() != fixed.extent() {
+        for a in [&mut got, &mut want] {
+            (a.extent, a.strip, a.fallbacks) = (None, None, Vec::new());
+        }
+    }
     assert_eq!(got, want, "{at}");
 }
 
