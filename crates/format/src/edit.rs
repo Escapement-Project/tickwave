@@ -568,14 +568,19 @@ fn view(
     }
     let header =
         (was.and_then(Item::as_table)).and_then(|t| Some((header_start(t, text)?, t.span()?.end)));
+    let inline = was.and_then(Item::as_value).and_then(Value::span);
     let mut doc = parsed.into_mut();
     let Some((start, header_end)) = header else {
-        // Written inline or as dotted keys, it becomes a table of its own.
+        // Written as dotted keys, it becomes a table of its own.
         let table = doc.remove(key).expect("found above").into_table();
         let mut table = table.map_err(|_| Error("`view` is not a table".into()))?;
         table.set_dotted(false);
         table.set_implicit(false);
         set(&mut table, &KEYS, given, goes);
+        if let Some(at) = inline {
+            let table = Value::InlineTable(table.into_inline_table());
+            return Ok(text[..at.start].to_owned() + &table.to_string() + &text[at.end..]);
+        }
         if !table.is_empty() {
             table.decor_mut().set_prefix("\n");
             doc.insert(key, Item::Table(table));

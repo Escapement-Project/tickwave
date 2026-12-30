@@ -1354,11 +1354,21 @@ fn view_leaves_the_tables_under_it_alone() {
     assert_eq!(viewed(&with(""), five), with("\n[view]\nstart = 5\n"));
 }
 
-/// A view written inline or as dotted keys becomes a table where the edit changes it, and what
-/// isn't a table is refused.
+/// A view written inline stays so, every other byte as it was; one of dotted keys becomes a table
+/// where the edit changes it, and what isn't a table is refused.
 #[test]
-fn view_makes_a_table_of_one_written_otherwise() {
+fn view_takes_one_written_otherwise() {
     let header = header();
+    let with = |view: &str| {
+        format!("\u{feff}{HEAD}# How it opens.\nview = {view}   # as I left it\n{A}{B}{C}{TAIL}")
+    };
+    assert_eq!(
+        viewed(
+            &with("{ channels = ['SWDIO'], start = 5 }"),
+            r#"{"op": "view", "end": 9000}"#
+        ),
+        with("{ channels = ['SWDIO'], end = 9000 }")
+    );
     for written in [
         "view = { channels = [\"SWDIO\"], start = 5, colour = \"#d9480f\" }\n",
         "view.channels = [\"SWDIO\"]\nview.start = 5\nview.colour = \"#d9480f\"\n",
