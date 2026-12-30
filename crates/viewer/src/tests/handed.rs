@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::ViewportCommand;
 use escapement_tickwave_viewing::Places;
-use escapement_tickwave_viewing::open::{Request, hand_over_in};
+use escapement_tickwave_viewing::open::{Ask, Request, hand_over_in};
 
 use super::adding::showing;
 use super::carrying::capture;
@@ -65,7 +65,17 @@ fn shut_the_new_one(app: &mut App) {
 pub(super) fn took(app: &mut App, ctx: &Context, places: &Places, request: Request) -> Took {
     let had = app.behind.count();
     let places = places.clone();
-    let handing = std::thread::spawn(move || hand_over_in(&places, &request));
+    let handing = std::thread::spawn(move || {
+        loop {
+            let asked = Instant::now();
+            let taken = hand_over_in(&places, &request);
+            // Frames late under load leave it with no answer, which takes this long at least: a
+            // refusal comes sooner.
+            if taken || asked.elapsed() < Ask::Take.within() {
+                return taken;
+            }
+        }
+    });
     let began = Instant::now();
     let mut told = Vec::new();
     loop {

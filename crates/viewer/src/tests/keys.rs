@@ -77,9 +77,10 @@ impl Scene {
         scene
     }
 
-    /// The form of a new note, the first of its fields with the focus.
+    /// The form of a new note from A to B, the first of its fields with the focus.
     fn writing(&mut self) {
         annotations(&mut self.app, &self.ctx);
+        self.capture().place_cursors([600_000, 700_000]);
         self.click(Control(Some(Role::Button), "New…"));
         until(&mut self.app, &self.ctx, "the form", |app| {
             app.tab.capture.as_ref().unwrap().editing()

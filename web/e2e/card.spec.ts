@@ -9,6 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tickwaveCommand } from "../test/cli.ts";
+import { hold, holdable, letGo, letGoOne, waiting } from "./held-decode.ts";
 import { itemMenu } from "./menus.ts";
 import { traceMiddle } from "./rows.ts";
 import { count, details, entry, find, kept, list, openList, risen, rows, shelf } from "./shelf.ts";
@@ -682,6 +683,25 @@ test("a wrong parity among a hundred expected NAKs is one press of N away", asyn
   await expect(details(view).locator(".heading")).toHaveText("Parity wrong");
   await expect(details(view).locator(".named")).toHaveClass(/wrong/);
   await expect(details(view).locator(".place")).toHaveText("1 of 1");
+});
+
+test("N goes to a row of the list as it is now, though one of the list before still stands there", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await holdable(page);
+  const view = await open(page, `src=${NAKS}&window=0%20300000`, `${BUS}\n${FAULTY}`);
+  await expect.poll(() => foot(view), { timeout: 20_000 }).toBe("101 errors");
+  await openList(view, "errors");
+  await expect(rows(view).first()).toContainText("No answer");
+  await hold(page, "found");
+  await list(view).getByRole("button", { name: "Expect these: No answer from 0x48" }).click();
+  // How many there are now, and not yet what they say.
+  await expect.poll(() => waiting(page)).toBe(1);
+  await letGoOne(page, "found");
+  await expect(rows(view)).toHaveCount(1);
+  await expect(rows(view).first()).toContainText("No answer");
+  await view.locator(".plot").press("n");
+  await letGo(page);
+  await expect.poll(async () => (await item(view))?.citation ?? null).toMatch(/^tx\//);
 });
 
 test("what is expected stays so as a decoder is added and as its recording is opened again, and is of that recording alone", async ({ page }) => {

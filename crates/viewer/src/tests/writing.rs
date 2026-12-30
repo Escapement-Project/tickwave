@@ -160,6 +160,7 @@ fn save_waits_for_the_note() {
 fn a_note_goes_on_being_written_as_the_recording_is_finished() {
     let mut w = Window::new();
     let ctx = w.ctx.clone();
+    capture(&mut w.app).place_cursors([100_000, 700_000]);
     write_a_note(&mut w.app, &ctx);
     let ends = capture(&mut w.app).placed();
     let field = ctx.memory(|m| m.focused());
@@ -188,6 +189,7 @@ fn a_sidecar_another_window_saved_keeps_both_notes() {
     let head = format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n");
     std::fs::write(&beside, &head).unwrap();
     first.tab.capture = Some(Capture::open(&ctx, recording, None).unwrap());
+    capture(&mut first).place_cursors([377_000_000, 377_100_000]);
     write_a_note(&mut first, &ctx);
     let theirs = format!("{head}\n[[annotation]]\nid = \"theirs\"\nstart = 100\n");
     std::fs::write(&beside, &theirs).unwrap();

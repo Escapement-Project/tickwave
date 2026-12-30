@@ -285,7 +285,7 @@ fn a_press_or_its_key_is_the_hosts_to_do() {
 fn the_cross_takes_the_cursors_away_but_not_a_notes_ends() {
     let mut h = beside(&[5 * SECOND / 2, 7 * SECOND / 2]);
     h.state_mut().written = Some(WrittenNote {
-        annotation: escapement_tickwave_format::annotations::Annotation {
+        annotation: Some(escapement_tickwave_format::annotations::Annotation {
             id: String::new(),
             source: None,
             target: None,
@@ -298,7 +298,7 @@ fn the_cross_takes_the_cursors_away_but_not_a_notes_ends() {
             paint: None,
             measure: None,
             values: None,
-        },
+        }),
         instead: vec![],
         changes: None,
         role: None,

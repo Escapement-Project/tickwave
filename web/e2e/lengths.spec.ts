@@ -5,6 +5,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { fromName } from "./corner.ts";
 import { rowSheet } from "./menus.ts";
+import { ends, form, label, noteButton, UNPLACED } from "./note.ts";
 import { traceMiddle, unfold } from "./rows.ts";
 
 const RECORDING = "fixtures/decoding.record.tickwave";
@@ -91,6 +92,27 @@ test("a right click gives a channel its row, whose dots read their pulses and se
   await page.mouse.click(box.x + box.width - 40, box.y + edge - 38);
   await settled(view);
   expect(await cursors(view)).toEqual(was);
+});
+
+test("a press on it places a note that has no place: on a dot over its pulse, beside them at A alone", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1300 });
+  const view = await open(page);
+  await give(page, view);
+  await noteButton(view).click();
+  await label(view).fill("Unfinished");
+  await expect(ends(view)).toHaveText(UNPLACED);
+  const box = (await view.locator(".drawing").boundingBox())!;
+  const edge = parseFloat(await handle(view).evaluate((h) => h.style.top));
+  const beside = box.x + box.width - 40;
+  await page.mouse.click(beside, box.y + edge - 38);
+  await expect.poll(() => cursors(view)).toEqual({ a: await view.evaluate((v, x) => Math.round((v as View & { tickAt(x: number): number }).tickAt(x)), beside), b: null });
+  await view.locator(".plot").press("Escape");
+  await expect(ends(view)).toHaveText(UNPLACED);
+  await settled(view);
+  const [at] = await dots(view);
+  await page.mouse.click(at.x, at.y);
+  await expect(ends(view)).toHaveText(/ to /);
+  await expect(form(view)).toBeVisible();
 });
 
 test("its edge gives it a height, and its cross takes it away, as the channel's sheet does", async ({ page }) => {

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fromName } from "./corner.ts";
 import { notesBeside } from "./lists.ts";
 import { addingRow, fromPageMenu, fromRow, rowSheet } from "./menus.ts";
-import { addNote, channel, label, noteButton, press, put } from "./note.ts";
+import { addNote, channel, label, noteButton, press, put, spread } from "./note.ts";
 import { rowNames } from "./rows.ts";
 import { noted } from "./shelf.ts";
 import { tickwaveCommand } from "../test/cli.ts";
@@ -163,6 +163,7 @@ test("one that the notes name stays, and why is said", async ({ page }) => {
   const view = await open(page, ENERGY);
   const all = await rowNames(view);
   await noteButton(view).click();
+  await spread(view);
   await label(view).fill("The most it takes");
   await press(view, "more").click();
   await channel(view, "P").check();

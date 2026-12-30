@@ -146,7 +146,7 @@ impl Document {
         let words = |of: &Option<String>| of.clone().unwrap_or_default();
         let note = Written {
             id: words(&f.id),
-            start,
+            start: Some(start),
             end,
             channels: on.unwrap_or_else(|| f.channels.clone().unwrap_or_default()),
             label: words(&f.label),
@@ -187,7 +187,7 @@ impl Document {
         };
         Fields {
             id: Some(id),
-            start: own.then(|| time(now.start, &of.start)),
+            start: now.start.filter(|_| own).map(|t| time(t, &of.start)),
             end: now.end.filter(|_| own).map(|end| time(end, &of.end)),
             channels: said(now.channels.clone(), on, of.channels, |on| on).filter(|_| own || alike),
             label: said(now.label.clone(), was(|w| w.label), of.label, words),

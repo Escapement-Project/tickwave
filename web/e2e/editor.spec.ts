@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { facts, sendFile } from "./corner.ts";
 import { holdable } from "./held.ts";
 import { notesBeside } from "./lists.ts";
-import { asks, channel, editNote, ends, figureIs, figureName, figures, form, id, kind, label, looks, newRole, noteButton, press, put, text, typeEnd, wrong } from "./note.ts";
+import { asks, channel, editNote, ends, figureIs, figureName, figures, form, id, kind, label, looks, newRole, noteButton, press, put, spread, text, typeEnd, wrong } from "./note.ts";
 import { flag } from "./measures.ts";
 import { fromPageMenu } from "./menus.ts";
 import { watchKeys, wireKey } from "./rows.ts";
@@ -175,6 +175,7 @@ test("a note that goes in the second time takes back why it couldn't the first",
   await page.goto(IDENTIFY);
   const view = await viewReady(page);
   await noteButton(view).click();
+  await spread(view);
   await label(view).fill("Twice");
   await press(view, "add").click();
   await expect(page.locator("#problem")).toContainText("The sidecar can't be edited here");
@@ -200,6 +201,7 @@ for (const width of [1440, 700])
     await expect(noted(view)).toHaveText(/^[1-9]/);
     const notes = Number(await noted(view).textContent());
     await noteButton(view).click();
+    await spread(view);
     await label(view).fill("On its way");
     await hold();
     await press(view, "add").click();
@@ -362,6 +364,7 @@ test("on a recording with no sidecar, the lane a note adds takes a click as a ro
   const view = await viewReady(page);
   await noteButton(view).click();
   await expect(form(view)).toBeVisible();
+  await spread(view);
   await expect(page.locator("#save")).toBeHidden();
   // The lane under the axis, empty: a click there places cursor A.
   const box = (await view.locator(".plot").boundingBox())!;
@@ -623,6 +626,7 @@ test("the figures a note states are a line each under More, and one that breaks 
 test("a new note's figures go into the file with it, and are on its card", async ({ page }) => {
   const view = await openEvery(page, STATES, EVERY_GENERATED, 3);
   await noteButton(view).click();
+  await spread(view);
   await label(view).fill("The clock");
   await press(view, "more").click();
   // One line is empty, however often a name is begun.
