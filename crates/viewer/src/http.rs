@@ -1,16 +1,16 @@
 //! A recording read over HTTP with Range requests: the file's end first, which gives its size
 //! and holds the footer, then 64 KiB pages, a page another thread is fetching waited for rather
 //! than fetched again. A server that ignores Range sends the whole file, which goes to a spool
-//! file. Any answer the reader can't trust is refused, and no answer makes it hold more than it
-//! asked for.
+//! file, as does one that something needs whole. Any answer the reader can't trust is refused, and
+//! no answer makes it hold more than it asked for.
 
 use std::collections::HashMap;
 use std::fmt;
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::Duration;
 
 use escapement_tickwave_egui::view::Bytes;
@@ -76,9 +76,11 @@ pub struct Options {
     /// The file's end is kept up to this: the first request's, and the rest of a footer longer
     /// than it read after.
     pub end: u64,
-    /// The most a file a server sends whole may hold.
+    /// The most a file kept whole may hold.
     pub whole: u64,
-    /// Where a file sent whole is spooled.
+    /// How much of a file to be kept whole one request asks for.
+    pub piece: u64,
+    /// Where a file kept whole is spooled.
     pub spools: PathBuf,
     pub connect: Duration,
     /// To an answer's status and headers.
@@ -91,8 +93,8 @@ pub struct Options {
 
 impl Options {
     /// The reader's own: a 32 KiB tail, 64 KiB pages kept to 32 MiB, read-ahead of 4 pages
-    /// growing to 32, the end kept to 1 MiB, a file sent whole to 1 GiB as a zip's files are, and
-    /// the timeouts 10 s to connect, 30 s to an answer and 30 s for each read.
+    /// growing to 32, the end kept to 1 MiB, a whole file to 1 GiB as a zip's files are, by 2 MiB a
+    /// request, and the timeouts 10 s to connect, 30 s to an answer and 30 s for each read.
     pub fn new(spools: PathBuf) -> Self {
         Self {
             tail: 32 << 10,
@@ -101,6 +103,7 @@ impl Options {
             ahead: 4..=32,
             end: 1 << 20,
             whole: Limits::default().inflated,
+            piece: 2 << 20,
             spools,
             connect: Duration::from_secs(10),
             answer: Duration::from_secs(30),
@@ -125,7 +128,7 @@ pub enum HttpError {
     Refused { name: String, why: String },
     /// The file changed on the server between two reads.
     Changed { name: String },
-    /// Stopped while a file sent whole was read.
+    /// Stopped while the whole file was read.
     Stopped,
 }
 
@@ -172,10 +175,18 @@ pub struct Http {
     options: Options,
     size: u64,
     versions: Mutex<Versions>,
-    /// The whole file, where the server sent it so.
-    whole: Option<NamedTempFile>,
+    copy: OnceLock<Copied>,
+    /// Held by the one that adds to it.
+    copying: Mutex<()>,
     kept: Mutex<Kept>,
     landed: Condvar,
+}
+
+/// The file's bytes from its start on, in a spool file.
+struct Copied {
+    file: NamedTempFile,
+    /// How many there are: nothing reads it until that is all of them.
+    got: AtomicU64,
 }
 
 impl fmt::Debug for Http {
@@ -186,6 +197,9 @@ impl fmt::Debug for Http {
             .finish()
     }
 }
+
+/// How often one that waits for another to fetch the whole file looks how far that is.
+const LOOKS: Duration = Duration::from_millis(50);
 
 /// How many times a read asks for the file's end to settle one answer's version.
 const ROUNDS: usize = 12;
@@ -331,7 +345,8 @@ impl Http {
             options,
             size: 0,
             versions: Mutex::default(),
-            whole: None,
+            copy: OnceLock::new(),
+            copying: Mutex::default(),
             kept: Mutex::default(),
             landed: Condvar::new(),
         };
@@ -339,8 +354,9 @@ impl Http {
         let mut res = http.get(&format!("bytes=-{tail}"))?;
         match res.status().as_u16() {
             200 => {
-                let (file, size) = http.spool(&mut res, stop, progress)?;
-                http.whole = Some(file);
+                let (file, size) = http.sent_whole(&mut res, stop, progress)?;
+                let got = AtomicU64::new(size);
+                http.copy = Copied { file, got }.into();
                 http.size = size;
             }
             206 => {
@@ -394,9 +410,102 @@ impl Http {
         &self.name
     }
 
-    /// The spool file, where the server sent the file whole.
+    /// The spool file it keeps, of the whole file or of what has come of it.
+    pub fn spool(&self) -> Option<&Path> {
+        self.copy.get().map(|copy| copy.file.path())
+    }
+
+    /// The file on this computer, once all of it is.
     pub fn whole(&self) -> Option<&Path> {
-        self.whole.as_ref().map(|spool| spool.path())
+        self.copied().map(NamedTempFile::path)
+    }
+
+    fn copied(&self) -> Option<&NamedTempFile> {
+        let copy = self.copy.get()?;
+        (copy.got.load(Ordering::Acquire) == self.size).then_some(&copy.file)
+    }
+
+    /// Has all of the file on this computer, from where it was stopped before: every read comes from
+    /// there then. `progress` hears the bytes there are of how many, those that another call here is
+    /// fetching too, and `stop` stops it before the next request.
+    pub fn fetch_whole(
+        &self,
+        stop: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<(), HttpError> {
+        let _one = self.turn_to_copy(stop, progress)?;
+        if self.size > self.options.whole {
+            return Err(self.too_large("it"));
+        }
+        let copy = match self.copy.get() {
+            Some(copy) => copy,
+            None => {
+                let file = spool::create(&self.options.spools).map_err(|e| self.unkept(&e))?;
+                let got = AtomicU64::new(0);
+                self.copy.get_or_init(|| Copied { file, got })
+            }
+        };
+        let (end, end_from) = {
+            let kept = self.kept();
+            (kept.end.clone(), kept.end_from)
+        };
+        let mut got = copy.got.load(Ordering::Acquire);
+        while got < self.size {
+            if stop.load(Ordering::Relaxed) {
+                return Err(HttpError::Stopped);
+            }
+            progress(got, self.size);
+            let fetched;
+            let bytes = match got < end_from {
+                true => {
+                    fetched = self.fetch(got, (got + self.options.piece).min(end_from))?;
+                    &fetched[..]
+                }
+                false => &end[(got - end_from) as usize..],
+            };
+            let mut file = copy.file.as_file();
+            (file.seek(SeekFrom::Start(got)))
+                .and_then(|_| file.write_all(bytes))
+                .map_err(|e| self.unkept(&e))?;
+            got += bytes.len() as u64;
+            copy.got.store(got, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    fn turn_to_copy(
+        &self,
+        stop: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<MutexGuard<'_, ()>, HttpError> {
+        let mut heard = None;
+        loop {
+            match self.copying.try_lock() {
+                Ok(one) => return Ok(one),
+                Err(TryLockError::Poisoned(e)) => return Ok(e.into_inner()),
+                Err(TryLockError::WouldBlock) => {}
+            }
+            if stop.load(Ordering::Relaxed) {
+                return Err(HttpError::Stopped);
+            }
+            let got = self.copy.get().map(|copy| copy.got.load(Ordering::Acquire));
+            if got > heard {
+                progress(got.unwrap_or_default(), self.size);
+                heard = got;
+            }
+            std::thread::sleep(LOOKS);
+        }
+    }
+
+    fn unkept(&self, e: &io::Error) -> HttpError {
+        self.refused(&format!("couldn't keep the file it sent: {e}"))
+    }
+
+    fn too_large(&self, what: &str) -> HttpError {
+        self.refused(&format!(
+            "{what} takes more than the {} MiB the viewer keeps: download it and open it from there",
+            self.options.whole >> 20
+        ))
     }
 
     fn refused(&self, why: &str) -> HttpError {
@@ -581,25 +690,19 @@ impl Http {
 
     /// The whole file a 200 sends, into a spool file: refused past `options.whole`, before its
     /// body is read where it states its length.
-    fn spool(
+    fn sent_whole(
         &self,
         res: &mut Response<Body>,
         stop: &AtomicBool,
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<(NamedTempFile, u64), HttpError> {
         let limit = self.options.whole;
-        let too_large = || {
-            self.refused(&format!(
-                "the server sends the whole file, which takes more than the {} MiB the viewer \
-                 keeps: download it and open it from there",
-                limit >> 20
-            ))
-        };
+        let too_large = || self.too_large("the server sends the whole file, which");
         let stated = header_of(res, header::CONTENT_LENGTH).and_then(|l| l.parse::<u64>().ok());
         if stated.is_some_and(|stated| stated > limit) {
             return Err(too_large());
         }
-        let spool = |e: io::Error| self.refused(&format!("couldn't keep the file it sent: {e}"));
+        let spool = |e: io::Error| self.unkept(&e);
         let file = spool::create(&self.options.spools).map_err(spool)?;
         let mut out = BufWriter::new(file.as_file());
         let mut body = res.body_mut().as_reader().take(limit + 1);
@@ -733,7 +836,7 @@ impl Bytes for Http {
         if buf.is_empty() {
             return Ok(());
         }
-        if let Some(whole) = &self.whole {
+        if let Some(whole) = self.copied() {
             return Bytes::read_at(whole.as_file(), offset, buf);
         }
         let kept = self.kept();
@@ -1723,6 +1826,157 @@ pub(crate) mod tests {
         );
         assert!(matches!(stopped, Err(HttpError::Stopped)));
         assert_eq!(spooled(), 0);
+    }
+
+    /// All that the reader doesn't hold yet of a file is fetched once, a piece a request, and every
+    /// read comes from the copy then, which goes with the reader.
+    #[test]
+    fn a_file_needed_whole_is_fetched_once() {
+        let file = noise(300_000);
+        let server = honest(file.clone());
+        let spools = tempfile::tempdir().unwrap();
+        let spooled = || std::fs::read_dir(spools.path()).unwrap().count();
+        let http = open(&server.url("/f.tickwave"), pieces(spools.path())).unwrap();
+        read(&http, 0, 8).unwrap();
+        assert_eq!((http.whole(), spooled()), (None, 0));
+        let mut heard = vec![];
+        let go = AtomicBool::new(false);
+        let mut hears = |got, of| heard.push((got, of));
+        http.fetch_whole(&go, &mut hears).unwrap();
+        let size = 300_000;
+        assert_eq!(
+            heard,
+            [(0, size), (100_000, size), (200_000, size), (267_232, size)]
+        );
+        assert!(std::fs::read(http.whole().unwrap()).unwrap() == file);
+        let asked = [
+            "bytes=-32768",
+            "bytes=0-65535",
+            "bytes=0-99999",
+            "bytes=100000-199999",
+            "bytes=200000-267231",
+        ];
+        assert_eq!(ranges(&server), asked);
+        assert!(read(&http, 90_000, 200_000).unwrap() == file[90_000..290_000]);
+        http.fetch_whole(&go, &mut |_, _| panic!("it is here"))
+            .unwrap();
+        assert_eq!(ranges(&server), asked, "no more is asked for");
+        drop(http);
+        assert_eq!(spooled(), 0);
+    }
+
+    /// Stopped, it goes on from there the next time; and what has come goes with the reader too.
+    #[test]
+    fn a_file_stopped_partway_goes_on_from_there() {
+        let file = noise(300_000);
+        let server = honest(file.clone());
+        let spools = tempfile::tempdir().unwrap();
+        let url = server.url("/f.tickwave");
+        let stopped = || {
+            let http = open(&url, pieces(spools.path())).unwrap();
+            let stop = AtomicBool::new(false);
+            let at = |got, _| stop.store(got == 100_000, Ordering::Relaxed);
+            let came = http.fetch_whole(&stop, &mut { at });
+            assert!(matches!(came, Err(HttpError::Stopped)));
+            http
+        };
+        let http = stopped();
+        let part = http.spool().unwrap();
+        assert!(http.whole().is_none() && part.exists());
+        assert!(read(&http, 0, 8).unwrap() == file[..8], "by its address");
+        let before = ranges(&server).len();
+        let mut first = None;
+        http.fetch_whole(&AtomicBool::new(false), &mut |got, _| {
+            first.get_or_insert(got);
+        })
+        .unwrap();
+        assert_eq!(first, Some(200_000));
+        assert_eq!(ranges(&server)[before..], ["bytes=200000-267231"]);
+        assert!(std::fs::read(http.whole().unwrap()).unwrap() == file);
+        drop((http, stopped()));
+        assert_eq!(std::fs::read_dir(spools.path()).unwrap().count(), 0);
+    }
+
+    /// Two that need it at once share what comes: the one that waits hears how far it is, and can be
+    /// stopped without the other.
+    #[test]
+    fn a_file_needed_twice_at_once_is_fetched_once() {
+        let file = noise(300_000);
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let server = {
+            let (file, gate) = (file.clone(), Arc::clone(&gate));
+            serve(move |asked| {
+                if asked.range.as_deref() == Some("bytes=100000-199999") {
+                    let open = gate.0.lock().unwrap();
+                    drop(gate.1.wait_while(open, |open| !*open).unwrap());
+                }
+                ranged(&file, asked, TAG)
+            })
+        };
+        let spools = tempfile::tempdir().unwrap();
+        let options = Options {
+            answer: Duration::from_secs(20),
+            ..pieces(spools.path())
+        };
+        let http = open(&server.url("/f.tickwave"), options).unwrap();
+        let never = AtomicBool::new(false);
+        std::thread::scope(|on| {
+            let (began, begins) = std::sync::mpsc::channel();
+            let first = on.spawn(|| {
+                let began = began;
+                http.fetch_whole(&never, &mut |got, _| _ = began.send(got))
+            });
+            while begins.recv().unwrap() != 100_000 {}
+            let stop = AtomicBool::new(false);
+            let stops = http.fetch_whole(&stop, &mut |got, _| {
+                assert_eq!(got, 100_000);
+                stop.store(true, Ordering::Relaxed);
+            });
+            assert!(matches!(stops, Err(HttpError::Stopped)));
+            let second = on.spawn(|| http.fetch_whole(&never, &mut |_, _| {}));
+            *gate.0.lock().unwrap() = true;
+            gate.1.notify_all();
+            first.join().unwrap().unwrap();
+            second.join().unwrap().unwrap();
+        });
+        assert!(std::fs::read(http.whole().unwrap()).unwrap() == file);
+        assert_eq!(server.counts().0, 4);
+    }
+
+    /// One that has changed on the server since isn't mixed with what is there now, and one larger than
+    /// the viewer keeps isn't asked for.
+    #[test]
+    fn a_file_that_cannot_be_kept_whole_says_why() {
+        let (old, new) = (noise(300_000), noise(310_000));
+        let server = serve(move |asked| match is_tail(asked) {
+            true => ranged(&old, asked, TAG),
+            false => ranged(&new, asked, "\"v2\""),
+        });
+        let spools = tempfile::tempdir().unwrap();
+        let fetches = |options| {
+            let http = open(&server.url("/f.tickwave"), options).unwrap();
+            let why = http.fetch_whole(&AtomicBool::new(false), &mut |_, _| {});
+            assert!(http.whole().is_none());
+            why.unwrap_err().to_string()
+        };
+        assert_eq!(fetches(pieces(spools.path())), CHANGED);
+        let before = server.counts().0;
+        let small = Options {
+            whole: 299_999,
+            ..pieces(spools.path())
+        };
+        let words = "f.tickwave: it takes more than the 0 MiB the viewer keeps: download it and open it \
+                     from there";
+        assert_eq!(fetches(small), words);
+        assert_eq!(server.counts().0, before + 1, "its end alone");
+    }
+
+    /// `options`, a file needed whole by 100,000 bytes a request.
+    fn pieces(spools: &std::path::Path) -> Options {
+        Options {
+            piece: 100_000,
+            ..options(spools)
+        }
     }
 
     /// `file` served honestly but where `bend` changes the answer to the request it takes.

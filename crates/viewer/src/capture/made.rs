@@ -104,9 +104,14 @@ pub fn reopened(
     Ok(capture)
 }
 
-/// The recording `source` holds, which is still the one of content id `id`, as import reads it.
-pub fn read(source: &Source, id: ContentId) -> Result<import::Input, String> {
+/// The recording `source` holds, which is still the one of content id `id`, as import reads it: one at
+/// an address once all of it is here.
+pub fn read(source: &Source, id: ContentId, progress: &Progress) -> Result<import::Input, String> {
     let name = source.name();
+    if let Source::Url(http) = source {
+        let came = progress.download(http);
+        came.map_err(|e| Failure::of_http(&e).words())?;
+    }
     let bytes = source.input().map_err(|e| format!("{name}: {e}"))?;
     let input = import::Input::read(bytes, stem_of(&name));
     let input = input.map_err(|e| e.to_string())?;
@@ -142,7 +147,7 @@ pub fn reworked(
         files,
     } = remade;
     let name = source.name();
-    let mut input = read(&source, id).map_err(other)?;
+    let mut input = read(&source, id, progress).map_err(other)?;
     input.bundled = files().map_err(other)?;
     let mut spool = spool::create(spools).map_err(|e| other(e.to_string()))?;
     let made = worked(input, &change, &name, progress, spool.as_file_mut());

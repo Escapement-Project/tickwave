@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use eframe::egui;
+use escapement_tickwave_egui::view::readouts::format_bytes;
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::capture::{Capture as Captured, Described};
 use escapement_tickwave_import::convert::{self, Found, Pass, Settings, Step};
@@ -19,6 +20,7 @@ use tempfile::NamedTempFile;
 
 use crate::capture_words::{capture_name, failed, left_out, no_channels, pass_count, pass_label};
 use crate::files::{CaptureFiles, Kind};
+use crate::http::{Http, HttpError};
 use crate::source::{self, Item, Source};
 use crate::spool;
 
@@ -26,6 +28,8 @@ use crate::spool;
 pub struct Progress {
     ctx: egui::Context,
     stop: Arc<AtomicBool>,
+    /// What it reads is being fetched, before its first pass.
+    download: Mutex<Option<Download>>,
     /// The pass under way, in words, once one has started.
     pass: Mutex<Option<String>>,
     /// The passes are a merge's, whose Encode says "Merging".
@@ -34,11 +38,26 @@ pub struct Progress {
     total: AtomicU64,
 }
 
+/// How much of a recording at an address is on this computer, in bytes.
+#[derive(Clone)]
+pub struct Download {
+    pub name: String,
+    pub got: u64,
+    pub size: u64,
+}
+
+impl Download {
+    pub fn count(&self) -> String {
+        format!("{} of {}", format_bytes(self.got), format_bytes(self.size))
+    }
+}
+
 impl Progress {
     pub fn new(ctx: &egui::Context) -> Arc<Self> {
         Arc::new(Self {
             ctx: ctx.clone(),
             stop: Arc::new(AtomicBool::new(false)),
+            download: Mutex::new(None),
             pass: Mutex::new(None),
             merging: AtomicBool::new(false),
             taken: Arc::new(AtomicU64::new(0)),
@@ -51,6 +70,23 @@ impl Progress {
         self.merging.store(true, Ordering::Relaxed);
     }
 
+    /// Has all of the recording that `http` reads on this computer.
+    pub fn download(&self, http: &Http) -> Result<(), HttpError> {
+        let mut hears = |got, size| {
+            let name = http.name().to_owned();
+            let now = Download { name, got, size };
+            *self.download.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
+            self.ctx.request_repaint();
+        };
+        http.fetch_whole(&self.stop, &mut hears)?;
+        *self.download.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        Ok(())
+    }
+
+    pub fn downloads(&self) -> Option<Download> {
+        (self.download.lock().unwrap_or_else(|e| e.into_inner())).clone()
+    }
+
     /// Stops the conversion at the pass's next run of items.
     pub fn cancel(&self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -59,6 +95,9 @@ impl Progress {
     /// What is said of it: the pass under way and, once it has taken items, how many of
     /// how many; "Starting" before the first pass.
     pub fn line(&self) -> String {
+        if let Some(download) = self.downloads() {
+            return format!("Downloading {}: {}", download.name, download.count());
+        }
         let pass = self.pass.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let taken = self.taken.load(Ordering::Relaxed);
         match pass {

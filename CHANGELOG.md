@@ -243,7 +243,7 @@ at any time after.
 Work out a current, a power or a difference with the result drawn as you type, over the whole capture and
 with its smallest and largest value, before you add it. You can add one to a recording you've already
 saved, too, and take it out again. The view and your notes stay as they were, and Save writes the
-recording with the new channel in it.
+recording with the new channel in it. One at an address is downloaded for that, all of it.
 
 A second capture comes in under a line with its name. Drag the line to line it up, type the time in it,
 fold its rows away, or take it out there. Shape again keeps each capture's alignment, where all but the

@@ -407,8 +407,8 @@ result over the whole capture before you add it.
 A recording you've already saved can have one too, if there's a voltage or a current in it. No file has the
 new channel until you press Save, which asks for a name and leaves the recording you opened as it is. Your
 notes and decoders are in the new file as well, and Save writes that one from then on. To go back instead,
-press the arrow on Save and choose Discard the changes. A recording at an address has to be on your disk
-first.
+press the arrow on Save and choose Discard the changes. For a recording at an address, the app first
+downloads all of it, and the form shows how much has come. One over 1 GiB you have to download yourself.
 
 To get rid of one, press its name and choose Take it out. The channels it came from stay. This also makes a
 recording that Save asks a name for, and Discard the changes brings the channel back. A channel that one of

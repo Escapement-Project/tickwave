@@ -2,6 +2,8 @@
 //! all else as it stood, in no file until Save makes one; the file that was opened is never written
 //! to, and Discard shows that again.
 
+mod linked;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -801,8 +803,8 @@ fn one_saved_from_a_capture_can_be_shaped_again_after_discard() {
     assert!(s.capture().stage.shaping().is_some());
 }
 
-/// `+ Row` offers one where the recording has a channel with a unit, and says why not of one that is
-/// being written or is read by its address.
+/// `+ Row` offers one where the recording has a channel with a unit, wherever it is read from, and says
+/// why not of one that is being written.
 #[test]
 fn it_is_offered_of_a_finished_recording_with_units() {
     const ENTRY: &str = "A channel worked out from others…";
@@ -839,8 +841,7 @@ fn it_is_offered_of_a_finished_recording_with_units() {
         OpenAt::default(),
     );
     settled(&mut linked, &ctx, "the address");
-    let why = offered(&mut linked, &ctx).flatten().unwrap();
-    assert!(why.contains("read by its address"), "{why}");
+    assert_eq!(offered(&mut linked, &ctx), Some(None));
 }
 
 /// What takes a recording's file, or puts other notes in its place, waits until Save has made one.
