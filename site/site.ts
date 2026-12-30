@@ -144,6 +144,8 @@ function openPage(): void {
     /** The decoders hidden. */
     hidden: readonly string[];
     unsaved: Editor["unsaved"];
+    /** Whether the file is another than came with the recording, saved or not. */
+    altered: boolean;
     reworked: (() => void) | null;
   }
   /** A recording a merge takes: a capture's first conversion, or a recording from this computer. */
@@ -592,14 +594,14 @@ function openPage(): void {
       const w = (reader = converter("tickwave reader", message, on, (why) => done({ op: "failed", message: why })));
     });
 
-  function openOne(r: File, sidecar: File[], shown?: () => HTMLElement, at: ViewStands | null = null): void {
+  function openOne(r: File, sidecar: File[], shown?: () => HTMLElement, at: ViewStands | null = null, again?: Sidecar["again"]): void {
     // Another recording: what Save saved last is not this one.
     result = null;
     onStage = { name: r.name, file: r, sidecar, from: null };
     void open(registerFile(r, sidecar), null, r.name, false, (view) => {
       if (at) corner.stand(at);
       return shown?.() ?? view;
-    }, null, null, sidecar[0] ?? null);
+    }, null, null, sidecar[0] ?? null, { again });
   }
 
   /** Starts one job in a worker of its own. `unmade` runs if it ends with nothing made, whatever
@@ -959,17 +961,19 @@ function openPage(): void {
       }, () => done(null));
     });
 
-  /** What puts the recording shown back as it stands now, with the view as it is by then. */
+  /** What puts the recording shown back as it stands now, its sidecar as last saved, with the view as
+   * it is by then. */
   function comesBack(): () => void {
     const [of, stage, saved] = [linked, onStage, [result, resultHand] as const];
+    const again = editor?.kept ?? undefined;
     return () => {
       const at = corner.stands;
       if (of) {
         onStage = null;
-        void open(of.src, of.annotations ?? null, local ? fileNameOf(new URL(of.src, location.href)) : of.src, true).then(() => at && corner.stand(at));
+        void open(of.src, of.annotations ?? null, local ? fileNameOf(new URL(of.src, location.href)) : of.src, true, undefined, null, null, null, { again }).then(() => at && corner.stand(at));
         return;
       }
-      openOne(stage!.file, stage!.sidecar, undefined, at);
+      openOne(stage!.file, stage!.sidecar, undefined, at, again);
       [result, resultHand] = saved;
     };
   }
@@ -1156,7 +1160,7 @@ function openPage(): void {
     if (token !== opened) return undefined;
     if (onStage.from) captureNotes = e.holds ? new File([e.text!], `${stem}.annotations.toml`) : null;
     if (e.text === null || (!e.holds && e.agents.gone.length === 0)) return null;
-    return { ...holding(e), text: e.text, hidden: corner.hiddenDecoders, unsaved: e.unsaved, reworked };
+    return { ...holding(e), text: e.text, hidden: corner.hiddenDecoders, unsaved: e.unsaved, altered: e.altered, reworked };
   }
 
   /** Saves the recording `written` with the notes and decoders `from` in it, and shows it as a
@@ -1572,7 +1576,7 @@ function openPage(): void {
     } else {
       taking.put([]);
       onStage = { name: last.name, file: last.file, sidecar: last.sidecar, from: null };
-      const again = held?.unsaved ? { text: held.text, gone: held.gone } : undefined;
+      const again = held?.unsaved || held?.altered ? { text: held.text, gone: held.gone } : undefined;
       void open(last.src, null, last.name, false, (view) => (held && corner.hideDecoders(held.hidden), view), null, null, last.sidecar.find((f) => /\.toml$/i.test(f.name)) ?? null, { again });
       reworked = held?.reworked ?? null;
     }
@@ -1790,6 +1794,8 @@ function openPage(): void {
     download(whole);
     // `tickwave open` keeps it beside the recording it serves, which a copy elsewhere doesn't change.
     if (at?.name === hand && !(linked && saveTo)) at.bundled(from, files[hand], whole.name, otherwise);
+    // What joins another recording, or comes back, is as saved. One without the agents' notes is a copy.
+    if (onStage && !onStage.from && !linked && corner.agentsToo) onStage = { ...onStage, file: whole, sidecar: [] };
     return { whole, hand: files[hand] };
   }
 
@@ -1879,13 +1885,14 @@ function openPage(): void {
   /** Saves the recording on the stage: with its sidecar as it stands in it, or as it is where that is
    * nothing new. */
   async function saveOnStage(file: File): Promise<void> {
+    const token = opened;
     await editor?.settled();
     const asIs = reworked !== null && !editor?.altered && opens() === null && without().length === 0 && !corner.decoded.differs;
     if (asIs) {
       download(file);
       corner.state("Saved", `Downloaded ${file.name}`);
     } else if (!(await saveWithSidecar(file))) return;
-    if (onStage?.file !== file || !reworked) return;
+    if (token !== opened || !reworked) return;
     reworked = null;
     showUnsaved();
   }

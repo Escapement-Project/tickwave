@@ -11,6 +11,7 @@ import { notesBeside } from "./lists.ts";
 import { addingRow, fromPageMenu, fromRow, rowSheet } from "./menus.ts";
 import { addNote, channel, label, noteButton, press, put } from "./note.ts";
 import { rowNames } from "./rows.ts";
+import { noted } from "./shelf.ts";
 import { tickwaveCommand } from "../test/cli.ts";
 
 const PAGE = "/dist/site/open.html";
@@ -261,3 +262,22 @@ test("under tickwave open, a recording with a channel worked out is downloaded o
   await expect(page.locator("#edit-state")).toHaveText("Saved");
   await expect(save(page)).toBeHidden();
 });
+
+for (const by of ["a file", "its address"])
+  test(`Discard after a channel is worked out on a recording by ${by} leaves the note saved before`, async ({ page }) => {
+    page.on("dialog", (d) => void d.accept());
+    if (by === "a file") await open(page, ENERGY);
+    else await page.goto(`${PAGE}?src=../../${ENERGY}`);
+    const view = viewOf(page);
+    await settled(view);
+    const its = Number(await noted(view).textContent());
+    await view.locator(".plot").focus();
+    await page.keyboard.press("Enter");
+    await addNote(view, "Mine");
+    await Promise.all([page.waitForEvent("download"), save(page).click()]);
+    await expect(save(page)).toBeHidden();
+    await add(page, "Power", ["V", "I"], "Drawn");
+    await fromPageMenu(page, "stage", "Discard the changes");
+    await expect.poll(() => rowNames(view)).not.toContain("Drawn");
+    await expect(noted(view)).toHaveText(String(its + 1));
+  });

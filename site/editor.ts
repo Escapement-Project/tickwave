@@ -46,8 +46,8 @@ export interface Sidecar {
   whole?: boolean;
   /** `file` was written here and is saved nowhere: the editor reads it at once. */
   written?: boolean;
-  /** What the reader had made of the file before, and the agents' notes they had taken out, saved
-   * nowhere: the editor has that at once. */
+  /** What the reader had made of the file before, and the agents' notes they had taken out: the
+   * editor has that at once. */
   again?: { readonly text: string; readonly gone: readonly string[] };
 }
 
@@ -79,6 +79,9 @@ export interface Editor {
   readonly added: "notes" | "decoders" | "expected errors" | "joined rows" | "persistence views" | null;
   /** Whether it is another file than came: `added`, or saved to have the recording open otherwise. */
   readonly altered: boolean;
+  /** The file as it was last saved, and the agents' notes gone by then, where that is another than
+   * came: what is opened again from where it came hasn't got it. */
+  readonly kept: { readonly text: string; readonly gone: readonly string[] } | null;
   /** The hand-written file as edited; null until the editor has read it. */
   readonly text: string | null;
   /** The hand-written file's notes, each with its ticks as the file holds them. */
@@ -273,7 +276,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   const unwritten = (why: readonly string[]) => tell.refused(`The decoders' change can't go into the sidecar: ${why.join("; ")}`);
   const blank = () => hand.length + decodeTables.length + overlays.length + laid.length === 0 && opens.expected.length + opens.expected_kinds.length === 0;
   // A new file that holds nothing is nothing to save.
-  const written = () => text !== null && (sidecar.held ? !blank() : gone !== savedHolds.gone || (text !== saved && !(saved === null && blank())));
+  const written = () => text !== null && (sidecar.held ? !blank() : gone.join("\n") !== savedHolds.gone.join("\n") || (text !== saved && !(saved === null && blank())));
   const differs = () => views.unsaved || written();
   const unsaved = () => (writing.unfinished || taking.size > 0 || written() ? "annotations" : views.unsaved ? "persistence views" : null);
   const warnOnLeave = (e: BeforeUnloadEvent) => {
@@ -319,7 +322,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       if (again) {
         const made = await worker.run(again.text, null);
         has(made, await readSidecar(sidecar.src, made.text, sidecar.annotations));
-        without(again.gone);
+        // One saved without them has none to take out.
+        without(again.gone.filter((id) => resolved.some((a) => a.id === id)));
       }
     } catch (e) {
       unread = `The sidecar can't be edited here: ${message(e)}`;
@@ -677,6 +681,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     },
     get altered() {
       return views.unsaved || (text !== null && (gone.length > 0 || (text !== came.text && !(saved === null && blank()))));
+    },
+    get kept() {
+      return saved === null || (saved === came.text && savedHolds.gone.length === 0) ? null : { text: saved, gone: savedHolds.gone };
     },
     get text() {
       return text;
