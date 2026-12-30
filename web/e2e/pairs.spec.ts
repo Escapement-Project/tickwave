@@ -83,7 +83,7 @@ async function onFirst(page: Page, view: Locator): Promise<void> {
 const windowOf = (view: Locator) => view.evaluate((v) => ({ ...(v as View).window }));
 
 /** What the list is asked, as its sentence has it. */
-const sentence = (view: Locator) => list(view).locator(".ask select").evaluateAll((all) => all.map((s) => (s as HTMLSelectElement).selectedOptions[0].text));
+const sentence = (view: Locator) => list(view).locator(".pairing select").evaluateAll((all) => all.map((s) => (s as HTMLSelectElement).selectedOptions[0].text));
 const ask = (view: Locator, end: 0 | 1, to: { wire?: string; kind?: string }) => Promise.all([
   ...(to.wire ? [inHead(view, `wire ${end}`).selectOption({ label: to.wire })] : []),
   ...(to.kind ? [inHead(view, `kind ${end}`).selectOption(to.kind)] : []),
@@ -498,6 +498,34 @@ test("the limit moves without a new read, and its scale stands still while it is
   await page.mouse.up();
   const asked = await page.evaluate(() => (window as unknown as { asked: string[] }).asked);
   expect(new Set(asked)).toEqual(new Set(["pairsPast", "pairsUnder"]));
+});
+
+test("the sentence keeps to one line in the list's head beside a card, however long the wires' names", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1000, height: 800 });
+  const { view } = await open(page, info);
+  await view.evaluate((v) => void ((v as unknown as { names: Record<string, string> }).names = { REQ: "sensor-board/top.REQUEST", ACK: "sensor-board/top.HANDLER" }));
+  await openList(view, "pairs");
+  await ask(view, 0, { wire: "sensor-board/top.REQUEST" });
+  await ask(view, 1, { wire: "sensor-board/top.HANDLER" });
+  await expect.poll(() => says(view)).toBe("all 38");
+  /** Each part's middle, from the middle of the list's head, and how far the last goes past the head's buttons. */
+  const parts = () =>
+    list(view).locator(".l1").evaluate((head) => {
+      const box = (e: Element) => e.getBoundingClientRect();
+      const middle = (e: Element) => (box(e).top + box(e).bottom) / 2;
+      const all = [...head.querySelector(".pairing")!.children];
+      return { off: Math.max(...all.map((e) => Math.abs(middle(e) - middle(head)))), over: box(all.at(-1)!).right - box(head.querySelector(".sq")!).left };
+    });
+  const kept = async () => {
+    const { off, over } = await parts();
+    expect(off).toBeLessThan(2);
+    expect(over).toBeLessThanOrEqual(0);
+  };
+  await kept();
+  await rows(view).first().click();
+  await expect(details(view)).toBeVisible();
+  await expect(list(view)).toBeVisible();
+  await kept();
 });
 
 test("the edges in no pair and the wider question are each a press away, and pressed again all are listed", async ({ page }, info) => {
