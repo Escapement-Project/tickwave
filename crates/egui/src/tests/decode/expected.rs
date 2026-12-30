@@ -267,6 +267,9 @@ fn the_group_chosen_is_in_sight_among_more_than_fit() {
 #[test]
 fn groups_stand_while_errors_are_looked_for_again() {
     let (mut h, _dir) = misread_times(300);
+    // Room for both beside how far the search is.
+    h.set_size(egui::vec2(1400.0, 700.0));
+    h.run_steps(3);
     let stood = groups(&h);
     assert_eq!(stood.len(), 2, "{stood:?}");
     let mark = "Expect these: Framing error";

@@ -21,7 +21,7 @@ use crate::palette::Palette;
 use crate::pick::{self, Choice, Pick};
 use crate::shelf::act::Act;
 use crate::shelf::icons::{self, Mark};
-use crate::shelf::list::{Boxed, Columns, ROW, View};
+use crate::shelf::list::{Boxed, Columns, ROW, TRACED, View};
 use crate::shelf::rows::Rows;
 use crate::shelf::trace::Traces;
 use crate::shelf::{BOTH, Did, Export, LIST, List, SIDE, Scene, foot, placed, within};
@@ -31,6 +31,8 @@ const PAD: f32 = 4.0;
 /// How tall a chip is, and the line it stands in.
 const CHIP: f32 = 24.0;
 const LINE: f32 = 28.0;
+/// The line of what the figures beside the traces are.
+const FIGURED: f32 = 18.0;
 /// How wide the bar is that says how much of the recording is read.
 const BAR: f32 = 100.0;
 const KINDS: [EdgeKind; 3] = [EdgeKind::Rise, EdgeKind::Fall, EdgeKind::Edge];
@@ -81,9 +83,9 @@ impl Pairs {
         if let Some(at) = at {
             let ui = &mut within(ui, at, "list");
             view.waits(ui);
-            self.head(ui, on, did);
+            let line = self.head(ui, on, did);
             needs = ui.cursor().top() - at.top();
-            needs += self.rows(Some(ui), on, (view, step), did);
+            needs += self.rows(Some((ui, line)), on, (view, step), did);
         } else {
             self.rows(None, on, (view, step), did);
             self.traces.iter_mut().for_each(Traces::let_go);
@@ -122,10 +124,11 @@ impl Pairs {
         1 + usize::from(self.traces[1].of().is_some())
     }
 
-    /// Draws the rows in what `ui` has left, where it draws any. How tall they are.
+    /// Draws the rows in what `ui` has left, where it draws any, and in the line over them what the
+    /// figures beside their traces are. How tall they are.
     fn rows(
         &mut self,
-        ui: Option<&mut Ui>,
+        ui: Option<(&mut Ui, Rect)>,
         on: &On<'_>,
         (view, step): (&mut View, Option<bool>),
         did: &mut Did,
@@ -138,7 +141,7 @@ impl Pairs {
         };
         let rows = Rows::Pairs(&listing);
         let columns = match &ui {
-            Some(ui) => {
+            Some((ui, _)) => {
                 let wide = ui.available_width();
                 Columns::of_pairs(ui, wide, scene, (&self.traces[..traced], &listing))
             }
@@ -157,7 +160,8 @@ impl Pairs {
             boxed.step(view, scene, (next, false), did);
         }
         let mut needs = 2.0 * ROW;
-        if let Some(ui) = ui {
+        if let Some((ui, line)) = ui {
+            columns.heads(ui, scene.p, line);
             let traces = &mut self.traces[..traced];
             needs = needs.max(boxed.show(ui, view, scene, traces, did));
             if let Some(says) = empty.filter(|_| listing.rows.is_empty()) {
@@ -184,7 +188,8 @@ impl Pairs {
         })
     }
 
-    fn head(&mut self, ui: &mut Ui, on: &On<'_>, did: &mut Did) {
+    /// What stands over the rows, and where the line is that is left for them right over them.
+    fn head(&mut self, ui: &mut Ui, on: &On<'_>, did: &mut Did) -> Rect {
         // As it is with a card beside it, so that a row pressed stays where it was pressed.
         let wide = ui.available_width();
         let wide = match on.wide >= BOTH {
@@ -195,8 +200,17 @@ impl Pairs {
         self.spreads(ui, (on, wide), did);
         self.chips(ui, (on, wide), did);
         self.meter(ui, on.scene.p);
+        let tall = if ui.available_width() >= TRACED {
+            FIGURED
+        } else {
+            0.0
+        };
+        let (_, line) = ui.allocate_space(vec2(ui.available_width(), tall));
+        let hair = egui::Stroke::new(1.0, on.scene.p.hair);
+        (ui.painter()).hline(line.x_range(), line.bottom() - 0.5, hair);
         // Clear of the edge that the rows have with the focus.
         ui.add_space(PAD);
+        line
     }
 
     /// The question, and what there is to do with the list at its right: in two lines where all of
@@ -563,8 +577,7 @@ impl Pairs {
     }
 
     /// How much of the recording is read, with what stops it, once that takes a while: from then on
-    /// it has a line of its own, so that the rows stay when it is done. Where it failed, why. And
-    /// the line over the rows.
+    /// it has a line of its own, so that the rows stay when it is done. Where it failed, why.
     fn meter(&mut self, ui: &mut Ui, p: &Palette) {
         let reading = self.reading();
         let time = ui.input(|i| i.time);
@@ -596,9 +609,6 @@ impl Pairs {
                 }
             });
         }
-        let hair = egui::Stroke::new(1.0, p.hair);
-        let y = ui.cursor().top();
-        ui.painter().hline(ui.max_rect().x_range(), y - 0.5, hair);
     }
 
     /// The channel of the small traces, which the reader chooses: both wires' first, or the one

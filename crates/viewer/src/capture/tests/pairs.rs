@@ -892,6 +892,43 @@ fn places(scene: &mut Scene) -> [egui::Rect; 5] {
     [a, b, c, d, "Order: "].map(|name| at(name).expect(name).rect)
 }
 
+/// Over the figures beside the traces, right over the rows and clear of how long the pairs last, stands
+/// what they are. Both wires' traces have none, and the rows stay where they are.
+#[test]
+fn what_the_figures_beside_the_traces_are_stands_over_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    let list = |scene: &mut Scene| {
+        let nodes = scene.seen().0;
+        nodes.iter().find(|n| n.role == Role::ListBox).unwrap().rect
+    };
+    let rows = list(&mut scene);
+    let find = |texts: &[(String, egui::Rect)], says: &str| -> Vec<egui::Rect> {
+        let is = |(text, at): &&(String, egui::Rect)| {
+            text.replace('\u{a0}', " ") == says && at.top() > SIZE.y / 2.0
+        };
+        texts.iter().filter(is).map(|(_, at)| *at).collect()
+    };
+    let texts = scene.seen().1;
+    assert_eq!(find(&texts, "as it starts"), [], "both wires");
+    takes(&mut scene, "Channel: both wires", "ACK");
+    scene.quiet();
+    assert_eq!(list(&mut scene), rows, "the rows stay");
+    let texts = scene.seen().1;
+    let head = find(&texts, "as it starts");
+    let [head] = head[..] else { panic!("{head:?}") };
+    let (reads, mut lasts) = (find(&texts, "low"), find(&texts, "10 µs"));
+    // Not the spread's or the median's.
+    lasts.retain(|at| rows.contains(at.center()));
+    assert!(reads.len() > 3 && lasts.len() > 3, "{texts:#?}");
+    for at in reads {
+        assert!((at.right() - head.right()).abs() < 1.0, "{at:?}, {head:?}");
+    }
+    assert!(lasts.iter().all(|at| at.right() < head.left()), "{head:?}");
+    let over = rows.top() - head.bottom();
+    assert!((0.0..10.0).contains(&over), "{head:?}, {rows:?}");
+}
+
 /// Another wire in the sentence, or other edges of it, moves nothing: not on, and not to a second line.
 #[test]
 fn the_sentence_holds_its_places() {
