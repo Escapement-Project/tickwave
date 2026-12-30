@@ -263,6 +263,7 @@ fn undo_leaves_what_has_changed_since() {
     put(&mut scene, "V3", "V5");
     rows_are(&mut scene, &["V5 / V3", "V1", "I", "EN", "P"]);
     scene.annotations();
+    scene.cursors.place_a_at(1_000);
     scene.add_note("The load comes on");
     scene.press("Undo");
     let says = "That can't be undone: the sidecar has changed since.";

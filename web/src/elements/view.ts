@@ -326,8 +326,8 @@ export class TickwaveView extends TickwaveElement {
   #windowAttr: string | null = null;
   #pointers = new Map<number, { x: number; y: number }>();
   #drag: Drag | null = null;
-  /** The press that last selected an item on its box. */
-  #boxPressed: { readonly box: Box; readonly x: number; readonly y: number; readonly at: number } | null = null;
+  /** The press that last selected an item on its `box`, or with null gave a note its place. */
+  #firstPress: { readonly box: Box | null; readonly x: number; readonly y: number; readonly at: number } | null = null;
   /** Two fingers: beside each other they zoom the time, and one over the other on an analog row, its
    * `values`. */
   #pinch: { distance: number; mid: number; view: { start: number; end: number }; values: { row: number; to: ReturnType<typeof valuePinch> } | null } | null = null;
@@ -3207,9 +3207,9 @@ export class TickwaveView extends TickwaveElement {
         const look = typeof role === "string" ? this.#plot.lookOf(role) : roleLook(this.#plot.palette!, [role], role.name);
         return look && { look, line: this.#plot.palette!.lineWeight };
       },
-      window: () => [this.#plot.target.start, this.#plot.target.end],
       marks: () => ({ ...this.#plot.cursors }),
       setMarks: (m) => this.#setMarks(m),
+      takeMarksAway: () => this.#takeMarksAway(),
       see: (start, end) => {
         const w = this.#plot.target;
         if (end < w.start || start > w.end) this.#decoding.bringIntoView(start, end);
@@ -3222,6 +3222,8 @@ export class TickwaveView extends TickwaveElement {
         return many > WHILE_WRITING ? "" : ((await this.#figure({ channel, what: what as MeasureKind }, start, end))?.value ?? null);
       },
       draw: (note, instead, role) => {
+        // The lane would move the rows under a drag, whose ends go by the row it is on.
+        if (note && this.#drag?.stretch && !this.#plot.layout?.laneHeight) return;
         const lane = (note === null) !== (this.#plot.draft === null);
         this.#plot.draft = note && { note, instead, role };
         // The lane may come and go with it.
@@ -3760,8 +3762,10 @@ export class TickwaveView extends TickwaveElement {
         else if (d.area === "axis" || d.sets) {
           axisDragged = true;
           // One that came back to where it began sets nothing.
-          if (this.selection) this.#marks.rest(true);
-          else this.#putStretchBack(d);
+          if (this.selection) {
+            this.#marks.rest(true);
+            this.#tools?.writer.marked();
+          } else this.#putStretchBack(d);
         } else if (d.view.start === this.#plot.view.start && d.view.end === this.#plot.view.end && !d.values) {
           // A drag that couldn't pan, the whole capture shown, may have meant to set A and B.
           this.#say(dragSets());
@@ -3774,7 +3778,13 @@ export class TickwaveView extends TickwaveElement {
       const hit = this.#plot.hit(p.x, p.y);
       const l = this.#plot.layout!;
       const inPlot = p.x >= l.plotLeft && p.x <= l.plotRight;
-      if (hit.area === "lane" && hit.note) {
+      const first = { x: e.clientX, y: e.clientY, at: e.timeStamp };
+      if (this.#tools?.writer.waits) {
+        if (!inPlot) return;
+        this.#firstPress = { box: null, ...first };
+        void this.#placeNote(p, hit, e.pointerType === "touch");
+      }
+      else if (hit.area === "lane" && hit.note) {
         const { id } = hit.note;
         this.#leaving(() => this.#pressNote(id));
       }
@@ -3786,7 +3796,7 @@ export class TickwaveView extends TickwaveElement {
       else if (hit.area === "track" && hit.box) {
         const { box } = hit;
         this.#leaving(() => {
-          this.#boxPressed = { box, x: e.clientX, y: e.clientY, at: e.timeStamp };
+          this.#firstPress = { box, ...first };
           this.#decoding.selectItem(box);
         });
       }
@@ -3805,19 +3815,20 @@ export class TickwaveView extends TickwaveElement {
     }, { passive: false });
     // A double click on an item's box zooms to it. Its first click has selected it, and the shelf
     // that opened for it may stand under the pointer by the second, or the rows be scrolled for it.
-    let again: Box | null = null;
+    // One that gives a note its place does no more: the lane may have come and moved the rows.
+    let again: { readonly box: Box | null } | null = null;
     this.#viewer.addEventListener("pointerdown", (e) => {
-      const first = this.#boxPressed;
-      this.#boxPressed = null;
+      const first = this.#firstPress;
+      this.#firstPress = null;
       const near = first && e.timeStamp - first.at < DOUBLE_MS && Math.hypot(e.clientX - first.x, e.clientY - first.y) < DRAG_PX;
-      again = near && e.button === 0 ? first.box : null;
+      again = near && e.button === 0 ? first : null;
       if (again) e.stopPropagation();
     }, { capture: true });
     this.#viewer.addEventListener("click", (e) => {
       if (!again) return;
       e.preventDefault();
       e.stopPropagation();
-      this.#decoding.frame(again.start, again.end);
+      if (again.box) this.#decoding.frame(again.box.start, again.box.end);
       again = null;
     }, { capture: true });
     box.addEventListener("pointerleave", () => {
@@ -3867,8 +3878,7 @@ export class TickwaveView extends TickwaveElement {
           this.#fit();
           break;
         case "Enter":
-          if (e.shiftKey) this.#placeB();
-          else this.#leaving(() => void this.#decoding.enter());
+          this.#enter(e.shiftKey);
           break;
         case ".":
         case ">":
@@ -3984,7 +3994,8 @@ export class TickwaveView extends TickwaveElement {
     this.#hoverStop = said !== null && hit.area === "track" ? { analysis: hit.analysis, said } : null;
     const onDots = hit.area === "lengths" && x >= this.#plot.layout!.plotLeft && !cursor;
     this.#lengths.point(onDots ? { channel: hit.channel, x, y } : null);
-    this.#plotBox.style.cursor = cursor ? "ew-resize" : note || box || this.#lengths.found ? "pointer" : column ? "zoom-in" : hit.area === "axis" ? "col-resize" : "";
+    const taken = !this.#tools?.writer.waits;
+    this.#plotBox.style.cursor = cursor ? "ew-resize" : (taken && (note || box)) || this.#lengths.found ? "pointer" : taken && column ? "zoom-in" : hit.area === "axis" ? "col-resize" : "";
     const was = this.#decoding.hoverItem;
     const item = box && { analysis: box.analysis, key: box.key, start: box.start };
     const wasColumn = this.#hoverColumn;
@@ -4011,11 +4022,12 @@ export class TickwaveView extends TickwaveElement {
     this.#decoding.placeBoxWash();
   }
 
-  /** Shift+Enter on the plot: places cursor B at the view's middle, or A where none is placed. */
-  #placeB(): void {
-    const middle = Math.round((this.#plot.view.start + this.#plot.view.end) / 2);
-    if (this.#plot.cursors.a !== null) this.#nextCursor = "b";
-    this.#placeCursorAt(middle);
+  /** Enter on the plot: places a cursor at the view's middle, with Shift B where A is placed. Where
+   * something is decoded and no note waits for its place, it selects the item at A instead. */
+  #enter(shift: boolean): void {
+    if (!shift && this.#plot.layout?.decoded.length && !this.#tools?.writer.waits) return this.#leaving(() => void this.#decoding.enter());
+    if (shift && this.#plot.cursors.a !== null) this.#nextCursor = "b";
+    this.#placeCursorAt(Math.round((this.#plot.view.start + this.#plot.view.end) / 2));
   }
 
   /** A cursor snaps to the nearest edge of the clicked row within a few pixels, else to a tick. */
@@ -4023,6 +4035,15 @@ export class TickwaveView extends TickwaveElement {
     const track = this.#plot.trackOf(row);
     if (track?.channel.kind === "digital") this.#along = track.index;
     this.#placeCursorAt(this.#snapped(x, [track]).tick, tap);
+  }
+
+  /** Gives the note that waits its place at `p`, whatever the plot has there: as without a note on a
+   * row or on a pulse's dot, else at the tick. */
+  async #placeNote(p: { readonly x: number; readonly y: number }, hit: Hit, tap: boolean): Promise<void> {
+    if (hit.area === "row") return this.#placeCursor(p.x, hit.row, tap);
+    const tick = Math.round(this.#plot.tickAt(p.x));
+    if (hit.area === "lengths" && (await this.#pressPulse({ channel: hit.channel, ...p }, tap))) return;
+    if (this.#tools?.writer.waits) this.#placeCursorAt(tick, tap);
   }
 
   /** The nearest edge that `tracks` draw within a few pixels of `x`, and the channel it is `on`, or
@@ -4058,12 +4079,13 @@ export class TickwaveView extends TickwaveElement {
     return this.#snapped(this.#inside(x), on.area === "row" ? [this.#plot.trackOf(on.row ?? -1)] : this.#plot.drawn);
   }
 
-  /** Sets A and B on the edges of the pulse whose dot was pressed at `spot`. */
-  async #pressPulse(spot: RowSpot, finger: boolean): Promise<void> {
+  /** Sets A and B on the edges of the pulse whose dot was pressed at `spot`: whether there is one. */
+  async #pressPulse(spot: RowSpot, finger: boolean): Promise<boolean> {
     const pulse = await this.#lengths.pulseAt(spot, finger);
-    if (!pulse) return;
+    if (!pulse) return false;
     this.#along = spot.channel;
     this.#setStretch({ a: pulse.from, b: pulse.to, made: true });
+    return true;
   }
 
   /** Has A stand where drag `d` began, and B at `x`. */
@@ -4223,10 +4245,11 @@ export class TickwaveView extends TickwaveElement {
     if (!this.#editor.takeBack()) this.#takeMarksAway();
   }
 
-  /** Those of a note being written go with it. */
+  /** Those of a note being written go with it, unless it can do without. */
   #takeMarksAway(): void {
     const writer = this.#tools?.writer;
-    if (writer?.on) return writer.leave();
+    if (writer?.on && !writer.spares) return writer.leave();
+    this.#firstPress = null;
     this.#stepping.run++;
     this.#setMarks({ a: null, b: null });
   }

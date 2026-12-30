@@ -621,7 +621,7 @@ export class Card {
   /** The plot drew: the lines from the item's ends to the cells follow it. */
   follow(): void {
     if (this.#box && this.#names() !== this.#column) return this.#fit();
-    const ends = this.#form?.ends ?? (this.#noted ? null : (this.#cells.span ?? this.#ends));
+    const ends = this.#form ? this.#form.ends : this.#noted ? null : (this.#cells.span ?? this.#ends);
     const box = this.#box;
     const [spread, one] = ends && box ? this.#lines(ends, box) : ["", ""];
     const says = `${spread}|${one}`;

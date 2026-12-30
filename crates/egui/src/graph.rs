@@ -480,11 +480,17 @@ impl<'a> Graph<'a> {
     }
 
     /// Enter on the plot selects the decoded item under cursor A, or under the window's middle
-    /// with no cursors: the graph places A where none is, and `Shown` says where it read.
+    /// with no cursors: the graph places A where none is, and `Shown` says where it read. While the
+    /// note of `writing`, which comes first, has no place, Enter gives it one and selects nothing.
     #[cfg(feature = "decode")]
     pub(crate) fn items_on_enter(mut self) -> Self {
-        self.items_on_enter = true;
+        self.items_on_enter = !self.nowhere();
         self
+    }
+
+    /// Whether the note of `writing` has no place yet: every click on the plot gives it one.
+    fn nowhere(&self) -> bool {
+        self.written.is_some_and(|w| w.annotation.is_none())
     }
 
     /// Whether the host gave the graph cursors, for a widget that wraps it.
@@ -672,9 +678,10 @@ impl<'a> Graph<'a> {
     }
 
     /// Shows the note a reader is writing, in the first sub-lane of the lane of notes, which it
-    /// has to itself. Meanwhile a click on another note only reports it (`Shown::clicked_note`),
-    /// and Escape on the plot takes no cursor away: it says that the reader is done with the note
-    /// (`Shown::escaped`).
+    /// has to itself, or nothing of it before it has a place. Meanwhile a click on another note only
+    /// reports it (`Shown::clicked_note`), and Escape on the plot takes no cursor away: it says that
+    /// the reader is done with the note (`Shown::escaped`). Until it has a place, a click anywhere on
+    /// the plot and Enter place a cursor, and neither goes to a note or a decoded item.
     pub fn writing(mut self, note: Option<&'a WrittenNote>) -> Self {
         self.written = note;
         self
@@ -1348,6 +1355,24 @@ struct Memory {
     overview: self::overview::Kept,
     /// The time being typed at a cursor's flag.
     typing: Option<flags::Typing>,
+    /// `Graph::nowhere` as last drawn, and the click that `click` took meanwhile.
+    nowhere: bool,
+    clicked: Option<Pos2>,
+    /// Whether the last click gave the note being written its place.
+    placed: bool,
+}
+
+impl Memory {
+    /// Whether a click in this frame goes on a double click whose first gave the note being written
+    /// its place: it does nothing.
+    fn spent(&self, ctx: &egui::Context) -> bool {
+        // egui may count a double click's second as a third, after a click elsewhere just before.
+        let again = |p: &egui::PointerState| {
+            p.button_double_clicked(PointerButton::Primary)
+                || p.button_triple_clicked(PointerButton::Primary)
+        };
+        self.placed && ctx.input(|i| again(&i.pointer))
+    }
 }
 
 /// A pulse the pointer rests in, as the probe read it first, with the window the reader had then;
@@ -3202,24 +3227,47 @@ impl<'a> Graph<'a> {
     }
 }
 
-/// The note of `lane` that a click in this frame was on, by the primary button and by the
-/// secondary, and whether the pointer that presses is on one.
-fn pressed(
-    lane: Option<&notes::Laid<'_>>,
-    layout: &Layout,
-    response: &Response,
-) -> ([Option<ClickedNote>; 2], bool) {
-    let on = (lane.zip(response.interact_pointer_pos()))
-        .filter(|&(_, p)| layout.on_notes(p))
-        .and_then(|(lane, p)| Some((lane, lane.at(p)?)));
-    let by = [PointerButton::Primary, PointerButton::Secondary].map(|button| {
-        on.filter(|_| response.clicked_by(button))
-            .and_then(|(lane, i)| lane.clicked(i))
-    });
-    (by, on.is_some())
-}
-
 impl Graph<'_> {
+    /// The note of `lane` that a click in this frame was on, by the primary button and by the
+    /// secondary, and whether the pointer that presses is on one. The primary one's is on none while
+    /// the note being written waits for a place, nor where it is spent.
+    fn pressed(
+        &self,
+        lane: Option<&notes::Laid<'_>>,
+        &Frame {
+            layout, response, ..
+        }: &Frame,
+        memory: &Memory,
+    ) -> ([Option<ClickedNote>; 2], bool) {
+        let on = (lane.zip(response.interact_pointer_pos()))
+            .filter(|&(_, p)| layout.on_notes(p))
+            .and_then(|(lane, p)| Some((lane, lane.at(p)?)));
+        let of = |button| {
+            on.filter(|_| response.clicked_by(button))
+                .and_then(|(lane, i)| lane.clicked(i))
+        };
+        let own = !self.nowhere() && !memory.spent(&response.ctx);
+        let primary = own.then(|| of(PointerButton::Primary)).flatten();
+        ([primary, of(PointerButton::Secondary)], own && on.is_some())
+    }
+
+    /// Where a click in this frame places a cursor: on the plot, not on a note.
+    fn clicked(&self, frame: &Frame, on_note: bool, memory: &mut Memory) -> Option<Pos2> {
+        let own = || {
+            ([Some(frame.response), frame.under].into_iter().flatten())
+                .find(|r| r.clicked_by(PointerButton::Primary))
+                .and_then(Response::interact_pointer_pos)
+        };
+        memory.nowhere = self.nowhere();
+        let at = memory.clicked.take().or_else(own)?;
+        if memory.spent(&frame.response.ctx) {
+            return None;
+        }
+        let places = self.clicks && !on_note && on_plot(at, frame);
+        memory.placed = places && memory.nowhere;
+        places.then_some(at)
+    }
+
     /// Whether Escape on the plot lets go of the note being written, or is the shelf's.
     fn lets_go(&self, ui: &Ui, response: &Response) -> bool {
         #[cfg(feature = "decode")]
@@ -3339,7 +3387,7 @@ impl Widget for Graph<'_> {
             });
         let lane = (&names[..], lane_width, &moved_notes[..]);
         let notes = self.lay_notes(ui, (&layout, &view), held.as_ref(), lane);
-        let ([clicked_note, menu_note], on_note) = pressed(notes.as_ref(), &layout, &response);
+        let ([clicked_note, menu_note], on_note) = self.pressed(notes.as_ref(), &frame, &memory);
         if let Some(c) = clicked_note.as_ref().filter(|_| self.written.is_none()) {
             self.show_note(c, &view, extent.as_ref(), &mut memory, time);
         }
@@ -3551,7 +3599,7 @@ impl<'a> Graph<'a> {
             channels: names,
             empty: self.empty_notes,
             moved,
-            written: self.written,
+            written: self.written.filter(|w| w.annotation.is_some()),
         };
         Some(lane.lay_out(ui, self.palette, view))
     }
@@ -3798,6 +3846,7 @@ impl Graph<'_> {
         // Enter selecting a decoded item reads at cursor A, or the middle with no cursors.
         let mut entered = (enter == Some(false) && self.items_on_enter).then_some(middle);
         let rows = self.digital_rows(layout, facts);
+        let clicked = self.clicked(frame, on_note, memory);
         let Some(cursors) = self.cursors.as_deref_mut() else {
             return (entered, false);
         };
@@ -3824,12 +3873,7 @@ impl Graph<'_> {
                     self.state.window = Window::At(view.window.clone());
                 }
             }
-        } else if (self.clicks && !on_note)
-            && let Some(p) = ([Some(response), frame.under].into_iter().flatten())
-                .find(|r| r.clicked_by(PointerButton::Primary))
-                .and_then(Response::interact_pointer_pos)
-            && on_plot(p, frame)
-        {
+        } else if let Some(p) = clicked {
             let lane = (layout.lane_at(p.y))
                 .map(|k| self.lanes[k])
                 .filter(|c| rows.contains(c));
@@ -4245,6 +4289,26 @@ impl Graph<'_> {
 /// What the graph with id `id` drew last.
 pub(crate) fn shown(ctx: &egui::Context, id: egui::Id) -> Option<Shown> {
     ctx.data(|d| d.get_temp::<Memory>(id)).and_then(|m| m.shown)
+}
+
+/// Whether the graph with id `id` takes the click at `at`, on what lies over it, as one of its own: it
+/// does while the note being written has no place, and draws this frame again. The second click of a
+/// double click that placed it is taken too, and does nothing.
+#[cfg(feature = "decode")]
+pub(crate) fn click(ctx: &egui::Context, id: egui::Id, at: Pos2) -> bool {
+    let mut memory = ctx.data(|d| d.get_temp::<Memory>(id)).unwrap_or_default();
+    if memory.spent(ctx) {
+        return true;
+    }
+    let takes = memory.nowhere;
+    memory.clicked = takes.then_some(at);
+    memory.placed = false;
+    ctx.data_mut(|d| d.insert_temp(id, memory));
+    if takes {
+        ctx.request_discard("a click on a decoded row is the plot's");
+        ctx.request_repaint();
+    }
+    takes
 }
 
 /// The graph with id `id` says `text` over its rows for `secs`, from its next frame.

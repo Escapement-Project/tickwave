@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Both viewers
+
+- **A new note waits for its place.** Press Note with nothing selected and no cursor on the plot, and write
+  it. Then click the plot where it happens. For a stretch, click again where it ends, or drag along the
+  time axis.
+
+### On the web
+
+- N and P pass over an error you've just said to expect.
+
+### The Rust crates
+
+- **`egui`.** A note can begin with no place, so `Written::start` and `WrittenNote::annotation` are options.
+  `FormAsk` has `Unplace`, which asks you to take your cursors away.
+
 ## v0.4.0
 
 Both viewers have a new interface. The whole capture is a strip over the rows, each decoder is one row

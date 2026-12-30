@@ -1478,19 +1478,13 @@ export class Decoding {
   }
 
   /**
-   * Enter on the plot: with a decode, selects the decoded item under cursor A, highest first,
+   * Enter on the plot with a decode: selects the decoded item under cursor A, highest first,
    * placing A at the view's middle where none is, and opens its details, whose previous and next go
-   * on from it; where a track counts its items there, zooms in on them first (`zoomTo`). Without
-   * one, places cursor A, then B, at the view's middle.
+   * on from it; where a track counts its items there, zooms in on them first (`zoomTo`).
    */
   async enter(): Promise<void> {
-    const middle = Math.round((this.#plot.view.start + this.#plot.view.end) / 2);
     const tracks = this.#plot.layout?.decoded ?? [];
-    if (tracks.length === 0) {
-      this.#host.placeCursorAt(middle);
-      return;
-    }
-    if (this.#plot.cursors.a === null) this.#host.placeCursorAt(middle);
+    if (this.#plot.cursors.a === null) this.#host.placeCursorAt(Math.round((this.#plot.view.start + this.#plot.view.end) / 2));
     const a = this.#plot.cursors.a!;
     let box = this.#plot.boxOver(a);
     if (!box) {

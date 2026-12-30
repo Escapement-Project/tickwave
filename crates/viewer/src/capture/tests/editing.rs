@@ -304,6 +304,16 @@ fn a_lane_never_given_a_note_goes_with_the_form() {
     capture.catalogued();
     let bare = capture.first_row();
     capture.annotations();
+    capture.press("New…");
+    capture.begun();
+    for _ in 0..10 {
+        assert_eq!(
+            capture.first_row(),
+            bare,
+            "no lane for a note with no place"
+        );
+    }
+    capture.press("Cancel");
     capture.place_cursors([377_000_000, 377_100_000]);
     assert_eq!(capture.first_row(), bare, "no lane, no form");
     capture.press("New…");
@@ -316,6 +326,41 @@ fn a_lane_never_given_a_note_goes_with_the_form() {
     for _ in 0..10 {
         assert_eq!(capture.first_row(), bare, "no lane");
     }
+}
+
+/// The lane comes for a note that had no place once the drag that gives it one is over: rows moving
+/// under the pointer would have B go to another channel's edges.
+#[test]
+fn a_lane_waits_for_the_drag_that_places_the_note() {
+    let (_dir, recording) = identify_copy(false);
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
+    capture.catalogued();
+    capture.state.window = Window::At(377_100_000..377_110_000);
+    capture.annotations();
+    capture.quiet();
+    let bare = capture.first_row();
+    capture.press("New…");
+    capture.begun();
+    let nodes = capture.whole(vec![]);
+    let across = at(&nodes, "The whole capture").x_range();
+    let row = at(&nodes, "Move SWDIO").y_range();
+    let ends = [0.3, 0.6].map(|part| egui::pos2(across.min + across.span() * part, row.min + 4.0));
+    capture.sets_by_drag(ends, |s| assert_eq!(s.first_row(), bare));
+    assert!(capture.first_row().top() > bare.top(), "the lane");
+    let [Some(_), Some(_)] = capture.cursors.resolved_ticks() else {
+        panic!("a stretch")
+    };
+    let laned = capture.first_row();
+    let stays = |s: &mut Scene| assert_eq!(s.first_row(), laned, "it stays once it is there");
+    capture.sets_by_drag(ends, stays);
+    capture.press("Cancel");
+    // One that began at A lies there again with the cursors taken away.
+    capture.cursors.place_a_at(377_105_000);
+    capture.press("New…");
+    capture.begun();
+    capture.cursors.clear();
+    stays(&mut capture);
+    capture.sets_by_drag(ends, stays);
 }
 
 /// What went wrong is said before what is under way, and what a note is looked for by after both.

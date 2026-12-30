@@ -13,6 +13,7 @@ use egui::accesskit::Role;
 use egui::{Id, Key, Modifiers};
 use egui_kittest::kittest::{NodeT, by};
 use escapement_tickwave_decoders::swd;
+use escapement_tickwave_format::annotations::Annotation;
 
 type H = Harness<'static, Host>;
 
@@ -166,11 +167,11 @@ fn draw(ui: &mut egui::Ui, v: &mut Host) {
 fn so_far(form: &NoteForm) -> WrittenNote {
     let note = form.note();
     WrittenNote {
-        annotation: escapement_tickwave_format::annotations::Annotation {
+        annotation: note.start.map(|start| Annotation {
             id: String::new(),
             source: None,
             target: None,
-            start: note.start,
+            start,
             end: note.end,
             channels: note.channels,
             label: Some("so far".into()),
@@ -179,7 +180,7 @@ fn so_far(form: &NoteForm) -> WrittenNote {
             paint: None,
             measure: None,
             values: None,
-        },
+        }),
         instead: vec![],
         changes: None,
         role: None,
@@ -213,7 +214,7 @@ fn begin(h: &mut H) {
     let at = h.state().rows[2].at.clone().unwrap();
     let channels = h.state().viewer.recording(|r| r.channels().to_vec());
     let note = Written {
-        start: at.start,
+        start: Some(at.start),
         end: Some(at.end),
         ..Written::default()
     };
@@ -419,6 +420,7 @@ fn a_role_the_reader_adds_drives_the_wires() {
     let there = [role("probe", "Probe drives")];
     let channels = h.state().viewer.recording(|r| r.channels().to_vec());
     let note = Written {
+        start: Some(0),
         label: "It answers".into(),
         paint: Some("probe".into()),
         ..Written::default()

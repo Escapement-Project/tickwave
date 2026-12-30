@@ -2293,7 +2293,10 @@ fn decoder_rows(
     if t.clicked() {
         response.request_focus();
     }
-    pressed(ui, r, k, (&shown.window, &t), state);
+    let clicked = t.interact_pointer_pos().filter(|_| t.clicked());
+    if !clicked.is_some_and(|at| graphs::click(ui.ctx(), response.id, at)) {
+        pressed(ui, r, k, (&shown.window, &t), state);
+    }
     Track::found(&t)
 }
 
