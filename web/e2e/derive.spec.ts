@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromName } from "./corner.ts";
 import { notesBeside } from "./lists.ts";
-import { addingRow, fromRow, openTimes } from "./menus.ts";
+import { addFrom, addingRow, fromRow, openTimes } from "./menus.ts";
 import { addNote } from "./note.ts";
 import { tickwaveCommand } from "../test/cli.ts";
 
@@ -237,7 +237,7 @@ test("a press on what + Row drops down is heard though the decoders come while i
   await expect(form(page).getByRole("button", { name: "Power" })).toBeVisible();
 });
 
-test("the window, a trim, a note and a decoder stay as a channel is added", async ({ page }) => {
+test("the window, a trim and a note stay as a channel is added", async ({ page }) => {
   test.setTimeout(120_000);
   await open(page);
   const view = page.locator("tickwave-view");
@@ -259,6 +259,38 @@ test("the window, a trim, a note and a decoder stay as a channel is added", asyn
   await expect(page.locator("#notes")).toContainText("here");
   await expect(page.locator("#problem")).toBeHidden();
 });
+
+for (const hidden of [false, true]) {
+  test(`a decoder on a capture with no note stays as a channel is added${hidden ? ", hidden as it was" : ""}, and Save writes it`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await open(page);
+    const view = page.locator("tickwave-view");
+    const d = await addFrom(view, "clock", /^Clock$/);
+    await d.locator("select").first().selectOption({ index: 1 });
+    await d.getByRole("button", { name: "Put it on", exact: true }).click();
+    const its = view.locator('[part~="row-name"]').getByRole("button", { name: "Clock", exact: true });
+    await expect(its).toBeVisible({ timeout: 30_000 });
+    if (hidden) {
+      await its.click({ button: "right" });
+      await view.getByRole("menu").getByRole("menuitem", { name: "Hide it" }).click();
+      await expect(its).toHaveCount(0);
+    }
+    await amps(page);
+    await added(page, "I");
+    const decoders = () => view.evaluate((v) => (v as unknown as { decoders: { id: string }[] }).decoders.map((d) => d.id));
+    await expect.poll(decoders).toEqual(["clock"]);
+    await expect(its).toHaveCount(hidden ? 0 : 1);
+    const [download] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.locator("#save").click()]);
+    const bundled = (...name: string[]) => execFileSync(process.execPath, ["scripts/bundled.ts", ...name], { encoding: "utf8" });
+    const saved = await download.path();
+    const [sidecar] = JSON.parse(bundled(saved)) as string[];
+    expect(sidecar).toBeDefined();
+    const text = bundled(saved, sidecar);
+    expect(text).toContain('[[decode]]\nid = "clock"');
+    expect(text.includes('hidden_decoders = ["clock"]')).toBe(hidden);
+    await expect.poll(decoders).toEqual(["clock"]);
+  });
+}
 
 /** Add pressed, with the conversion it starts held at its worker's script: `go` answers that. */
 async function heldAdding(page: Page): Promise<(how: "continue" | "abort") => Promise<void>> {
