@@ -180,9 +180,17 @@ impl Capture {
         self.saving.is_some()
     }
 
+    /// Something waits to be written until the recording is decoded for it.
+    pub fn decodes_to_save(&self) -> bool {
+        (self.annotating.editing.document()).is_some_and(|d| d.decodes().is_some())
+    }
+
     /// Cancel: a Save under way stops.
     pub fn cancel_save(&mut self) {
         self.saving = None;
+        if let Some(document) = self.annotating.editing.document_mut() {
+            document.cancel_write();
+        }
     }
 
     /// Cancels a Save under way and waits, a few seconds at most, for its worker to stop, so its

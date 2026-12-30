@@ -279,6 +279,7 @@ impl Graph<'_> {
                 blocks: Vec::new(),
                 insets: Vec::new(),
             }),
+            keys: Vec::new(),
             stays: None,
         };
         Lain {

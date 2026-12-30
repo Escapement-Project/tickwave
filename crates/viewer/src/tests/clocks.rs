@@ -8,6 +8,8 @@ use super::converting::{Quiet, settled};
 use super::merging::{merging, typed};
 use super::shaping::{node, nodes};
 use super::*;
+use crate::testing::Node;
+use egui::accesskit::Role;
 
 /// The merge's second recording.
 const ENERGY: usize = 1;
@@ -212,6 +214,37 @@ fn what_is_changed_while_it_is_merged_stays() {
         .value
         .clone();
     assert_eq!(field, "+2.00000000 ms");
+}
+
+/// So does what is open of the decoders: the list of what can have a row stays where it is, with the
+/// words typed there, and takes the next.
+#[test]
+fn the_list_of_rows_stays_open_while_it_is_merged() {
+    let ctx = desktop_context();
+    let (_dir, mut app) = drifting(&ctx);
+    press(&mut app, &ctx, "+ Row");
+    quiet(&mut app, &ctx);
+    let types = |app: &mut App, text: &str| {
+        let text = vec![egui::Event::Text(text.into())];
+        frame(app, &ctx, text, false, None).drop_without_applying_deltas();
+    };
+    let field = |app: &mut App, holds: &str| {
+        let is = |n: &Node| n.role == Role::TextInput && n.value == holds;
+        nodes(app, &ctx).into_iter().find(is).map(|n| n.rect)
+    };
+    types(&mut app, "trst");
+    for _ in 0..30 {
+        quiet(&mut app, &ctx);
+    }
+    let at = field(&mut app, "trst").expect("the list, with what is typed");
+    let mut later = clock(&app).unwrap();
+    later.stretch = Ratio::new(101, 100).unwrap();
+    list_mut(&mut app).shape.set_clock(ENERGY, Some(later));
+    settled(&mut app, &ctx, "the merge made again");
+    assert_eq!(stretched(&app)[ENERGY], Ratio::new(101, 100).unwrap());
+    assert_eq!(field(&mut app, "trst"), Some(at));
+    types(&mut app, " t");
+    assert_eq!(field(&mut app, "trst t"), Some(at));
 }
 
 /// Save merges the recordings as `tickwave merge --align 2=<ticks> --stretch 2=<ratio>` does.

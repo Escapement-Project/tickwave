@@ -211,6 +211,7 @@ fn a_card_has_what_came_between_two_passes_of_a_frame() {
         r,
         recipe: &g.recipe,
         window: &window,
+        moment: true,
     };
     let mut chosen = crate::Chosen::default();
     chosen.selected = Some((0, t.id));
@@ -776,6 +777,20 @@ fn a_fast_wire_is_even_in_its_small_traces() {
     even(&mut h, &|h| {
         h.ctx.content_rect().with_min_y(edge(h).bottom())
     });
+}
+
+/// What shuts a card grows into it where the host's buttons are tall, not out of its corner.
+#[test]
+fn what_shuts_a_card_keeps_its_corner_with_a_hosts_tall_buttons() {
+    let mut h = waits(0..1_000_000, false);
+    show(&mut h, 0, Id::new(swd::TRANSFER, 227_510));
+    let at = |h: &H| h.get_by_label("Shut what's selected").rect();
+    let was = at(&h);
+    (h.ctx).all_styles_mut(|style| style.spacing.button_padding.y = 12.0);
+    h.run_steps(3);
+    let now = at(&h);
+    assert!(now.height() > 26.0, "taller than its corner: {now}");
+    assert!(now.right() <= was.left() + 26.0, "{was} {now}");
 }
 
 /// What went wrong is said by its words, not by its kind's name under them, which stays for who

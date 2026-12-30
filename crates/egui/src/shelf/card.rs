@@ -74,6 +74,8 @@ pub(super) struct View {
 pub(super) struct How {
     /// It is the one kept beside the next, which stands still.
     pub kept: bool,
+    /// It stands alone, read and not worked on: no way to the next one, and nothing to do with it.
+    pub alone: bool,
     /// What shuts the shelf's right side stands in its corner.
     pub shuts: bool,
     /// It has the place of a list, which it says the way back to.
@@ -174,10 +176,12 @@ impl Parts for One<'_> {
         let s = self.sheet;
         s.row(ui, room, &mut |ui| self.heading(ui, did));
         s.row(ui, room, &mut |ui| self.when(ui, did));
-        if !s.how.kept {
+        if !s.how.kept && !s.how.alone {
             s.row(ui, room, &mut |ui| self.steps(ui, view));
         }
-        s.row(ui, room, &mut |ui| self.acts(ui, did));
+        if !s.how.alone {
+            s.row(ui, room, &mut |ui| self.acts(ui, did));
+        }
         if self.kept.about.parent.is_some() {
             s.row(ui, room, &mut |ui| self.parent(ui, did));
         }

@@ -88,7 +88,8 @@ impl Pairs {
             self.rows(None, on, (view, step), did);
             self.traces.iter_mut().for_each(Traces::let_go);
         }
-        did.acts.extend(self.going.follow(&scene.window, view));
+        did.acts
+            .extend(self.going.follow(&on.from.shown.target, view));
         // One waits at a time: another ask would take its place.
         let [first, second] = &mut self.traces;
         if !first.ask(on.from.viewer) {

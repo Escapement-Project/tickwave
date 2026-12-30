@@ -124,7 +124,7 @@ impl Source {
                 Entry::Stored { .. } => None,
                 Entry::Spooled(spool) => Some(spool.path()),
             },
-            Source::Url(http) => http.whole(),
+            Source::Url(http) => http.spool(),
             Source::Converted(c) => Some(c.spool.path()),
         }
     }
@@ -147,7 +147,7 @@ impl Source {
     }
 
     /// Its bytes as import reads them: a file mapped, a zip's stored file as its part of the zip
-    /// mapped, or a spool file mapped. An address's aren't on this computer to map.
+    /// mapped, or a spool file mapped. An address's once they are all here (`Http::fetch_whole`).
     pub fn input(&self) -> io::Result<Arc<dyn Input>> {
         match self {
             Source::File(path) => input::map(path),
@@ -160,10 +160,13 @@ impl Source {
                 Entry::Spooled(spool) => input::map(spool.path()),
             },
             Source::Converted(c) => input::map(c.spool.path()),
-            Source::Url(http) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!("{} is read by its address", http.name()),
-            )),
+            Source::Url(http) => match http.whole() {
+                Some(file) => input::map(file),
+                None => Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    format!("{} is read by its address", http.name()),
+                )),
+            },
         }
     }
 }
@@ -764,13 +767,15 @@ mod tests {
         )]);
         let dir = tempfile::tempdir().unwrap();
         let from_file = dir.path().join("file.tickwave");
-        crate::annotation_bundle::write(&file, &from_file, id, Some(files.clone()), false).unwrap();
+        crate::annotation_bundle::write(&file, &from_file, id, Some(files.clone().into()), false)
+            .unwrap();
         let bundled = fs::read(&from_file).unwrap();
         for name in ["stored.zip", "deflated.zip"] {
             let items = unzip(&zip(name), dir.path()).unwrap();
             let out = dir.path().join(name).with_extension("tickwave");
             let source = items[0].source().unwrap();
-            crate::annotation_bundle::write(&source, &out, id, Some(files.clone()), false).unwrap();
+            crate::annotation_bundle::write(&source, &out, id, Some(files.clone().into()), false)
+                .unwrap();
             assert!(fs::read(&out).unwrap() == bundled, "{name}");
         }
     }

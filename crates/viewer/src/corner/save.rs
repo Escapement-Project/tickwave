@@ -6,6 +6,7 @@ use eframe::egui::{
 };
 use escapement_tickwave_egui::Palette;
 
+use super::decoded;
 use crate::annotation_edit::Elsewhere;
 use crate::capture::{Capture, Offer};
 use crate::command::Command;
@@ -157,7 +158,7 @@ fn ways(
     more.on_hover_text(WAYS);
 }
 
-/// What the menu holds, and the one chosen. The tick is for the two over it, and leaves the menu open.
+/// What the menu holds, and the one chosen. The ticks leave the menu open.
 fn way(ui: &mut Ui, capture: &mut Capture, asked: Option<&'static str>) -> Option<Command> {
     // What discards them and what saves them elsewhere need them read.
     capture.read_notes(ui.ctx());
@@ -186,15 +187,18 @@ fn way(ui: &mut Ui, capture: &mut Capture, asked: Option<&'static str>) -> Optio
             chosen = Some(Command::Save(Some(to)));
         }
     }
-    if let Some(mut too) = capture.agents_too() {
-        let tick = |ui: &mut Ui| {
+    let (agents, decoded) = (capture.agents_too(), capture.decoded_too());
+    if agents.is_some() || decoded.is_some() {
+        ui.scope(|ui| {
             // A menu's own takes the edges off, and with them the box while there is no tick in it.
             ui.visuals_mut().widgets = ui.ctx().global_style().visuals.widgets.clone();
-            ui.checkbox(&mut too, AGENTS_TOO).on_hover_text(KEPT)
-        };
-        if ui.scope(tick).inner.changed() {
-            capture.set_agents_too(too);
-        }
+            if let Some(mut too) = agents
+                && (ui.checkbox(&mut too, AGENTS_TOO).on_hover_text(KEPT)).changed()
+            {
+                capture.set_agents_too(too);
+            }
+            decoded::tick(ui, capture);
+        });
     }
     chosen
 }

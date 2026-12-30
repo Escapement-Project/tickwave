@@ -274,7 +274,7 @@ impl<'a> Graph<'a> {
     /// out: the wires folded into their decoder's row.
     pub(super) fn counted(&self) -> &'a [usize] {
         match (&self.overview, self.listing()) {
-            (Some(_), Some(listing)) => &listing.folded,
+            (Some(_), Some(listing)) if !self.bare => &listing.folded,
             _ => &[],
         }
     }
@@ -330,7 +330,7 @@ impl<'a> Graph<'a> {
         lies: Option<&Lies>,
         memory: &mut Memory,
     ) -> Option<Goes> {
-        if let Some(lies) = lies {
+        if let Some(lies) = lies.filter(|_| !self.bare) {
             self.strip_input(ui, id, frame, lies, memory);
         }
         let window = self.state.window.resolve(frame.extent, self.now);
@@ -599,6 +599,9 @@ impl<'a> Graph<'a> {
         let (Some(strip), Some(lane)) = (layout.overview, layout.strip) else {
             return;
         };
+        if self.bare {
+            return;
+        }
         let _span = tracing::debug_span!("overview").entered();
         let p = self.palette;
         let painter = ui.painter();

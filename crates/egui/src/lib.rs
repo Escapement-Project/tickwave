@@ -10,6 +10,8 @@
 //! thread's are `sketch job`, `query job`, `shape job`, `fold job` and `snapshot`, around the view
 //! core's own.
 
+#[cfg(feature = "article")]
+mod article;
 mod cells;
 #[cfg(feature = "decode")]
 mod channel_sheet;
@@ -65,6 +67,8 @@ mod viewer;
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "article")]
+pub use article::Article;
 pub use cells::RowSays;
 #[cfg(feature = "decode")]
 pub use channel_sheet::{ChannelRow, ChannelSheet, RowEntry, RowWay};

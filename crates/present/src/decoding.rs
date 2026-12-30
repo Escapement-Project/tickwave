@@ -19,6 +19,7 @@
 //! forward pass runs over it. A chain it doesn't give whole runs the pass, and a reader's change
 //! reads the record again for the analyses as changed.
 
+mod aside;
 pub mod cite;
 mod foot;
 pub mod given;
@@ -50,8 +51,8 @@ use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Regi
 use escapement_tickwave_decode::record::{HOST_VERSION, Reading};
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Decimal, Definition, Derived, FieldType, Host, HostOptions, Id, Item,
-    Keeping, KindId, Notation, PortDecl, ReadError, RunId, Schema, Setting, SettingDecl, SettingId,
-    SettingType, Span, StopReason, StoppedAt, Store, Tick, Time, WindowId, grouped,
+    Keeping, KindId, Notation, PortDecl, ReadError, RunId, RunView, Schema, Setting, SettingDecl,
+    SettingId, SettingType, Span, StopReason, StoppedAt, Store, Tick, Time, WindowId, grouped,
 };
 use escapement_tickwave_view::format::annotations::Pending;
 use escapement_tickwave_view::format::annotations::analyses::generator_named;
@@ -328,6 +329,8 @@ pub struct Running {
     through: Option<(usize, Search)>,
     /// The span a fold walks, where one does (`walk_span`).
     walk: Option<walk::Walk>,
+    /// The stretches decoded aside from the window shown (`read_aside`).
+    asides: Vec<aside::Aside>,
     /// What a reader typed finds (`find_matches`) and the capture's errors (`find_errors`), by `SearchFor`,
     /// where its host asked for them.
     searches: [Option<Search>; 2],
@@ -572,14 +575,8 @@ impl Running {
     ) -> Result<Self, BindFailure> {
         let recording = open()?;
         let head = Record::head(&recording)?;
-        let aliases = match aliases {
-            Some(given) => given,
-            None => sidecars(recording.decoded_aliases())?,
-        };
-        let generators = match generators {
-            Some(given) => given,
-            None => sidecars(recording.generators())?,
-        };
+        let aliases = aliases.map_or_else(|| sidecars(recording.decoded_aliases()), Ok)?;
+        let generators = generators.map_or_else(|| sidecars(recording.generators()), Ok)?;
         // A window from the record's checkpoints takes every step until it settles, rather than
         // sharing them with the forward pass of a chain the record doesn't give. Set wherever the
         // head reads, the record current or not: it changes how soon a window draws, nothing
@@ -614,6 +611,7 @@ impl Running {
             behind: None,
             through: None,
             walk: None,
+            asides: vec![],
             searches: [None, None],
             searched: 0,
             expected: vec![],
@@ -2777,7 +2775,6 @@ impl Running {
             return held.source();
         }
         let lane = &self.lanes[k];
-        let stopped = self.host.stopped(lane.id);
         let chain = self.chain_over(k, window).and_then(|c| {
             Some((
                 c,
@@ -2786,45 +2783,62 @@ impl Running {
             ))
         });
         match chain {
-            Some((c, run, density)) => {
-                // The chain can come to where its decoder stops before the pass does.
-                let stopped = stopped.or(run.stopped()).filter(|_| !c.provisional);
-                Source {
-                    items: run.store().items(),
-                    store: run.store(),
-                    density,
-                    // The chain has emitted every item starting before its frontier; one still open
-                    // there draws as open, not as input not decoded yet. Finished, it has decoded
-                    // everything, whatever its last frontier, and stopped, everything to there.
-                    settled: match (run.finished(), stopped) {
-                        (Some(_), _) => Tick::MAX,
-                        (None, Some(stop)) if run.over() => stop.at,
-                        _ => run.start_frontier(),
-                    },
-                    lost: run.lost(),
-                    stopped,
-                    provisional: c.provisional,
-                    to_counts: false,
-                }
-            }
-            None => Source {
-                items: self.summaries_of(k).map_or(&NOTHING, |s| s.items()),
-                store: self.summaries_of(k).unwrap_or(&self.empty),
-                density: lane.overview.as_ref().unwrap_or(&lane.tally),
-                // Nothing is left to decode where the record's overview draws, or once the
-                // pass is over, whatever its last frontier.
-                settled: match (lane.overview.is_some(), stopped) {
-                    (false, Some(stop)) => stop.at,
-                    (false, None) if !self.host.over(lane.id) => self.host.settled(lane.id),
-                    _ => Tick::MAX,
-                },
-                lost: self.host.lost(lane.id),
-                stopped,
-                provisional: false,
-                // Its items here are its summaries alone. Drawn as items, its other rows would be
-                // empty until a chain comes.
-                to_counts: !summaries_only(&lane.schema),
+            Some((c, run, density)) => self.source_run(k, run, density, c.provisional),
+            None => self.source_counts(k),
+        }
+    }
+
+    /// What lane `k` draws from its `run` of a window chain, with that run's `density`.
+    fn source_run<'a>(
+        &'a self,
+        k: usize,
+        run: RunView<'a>,
+        density: &'a Density,
+        provisional: bool,
+    ) -> Source<'a> {
+        // The chain can come to where its decoder stops before the pass does.
+        let stopped = self.host.stopped(self.lanes[k].id).or(run.stopped());
+        let stopped = stopped.filter(|_| !provisional);
+        Source {
+            items: run.store().items(),
+            store: run.store(),
+            density,
+            // The chain has emitted every item starting before its frontier; one still open
+            // there draws as open, not as input not decoded yet. Finished, it has decoded
+            // everything, whatever its last frontier, and stopped, everything to there.
+            settled: match (run.finished(), stopped) {
+                (Some(_), _) => Tick::MAX,
+                (None, Some(stop)) if run.over() => stop.at,
+                _ => run.start_frontier(),
             },
+            lost: run.lost(),
+            stopped,
+            provisional,
+            to_counts: false,
+        }
+    }
+
+    /// What lane `k` draws with no window chain: its summaries and its counts.
+    fn source_counts(&self, k: usize) -> Source<'_> {
+        let lane = &self.lanes[k];
+        let stopped = self.host.stopped(lane.id);
+        Source {
+            items: self.summaries_of(k).map_or(&NOTHING, |s| s.items()),
+            store: self.summaries_of(k).unwrap_or(&self.empty),
+            density: lane.overview.as_ref().unwrap_or(&lane.tally),
+            // Nothing is left to decode where the record's overview draws, or once the
+            // pass is over, whatever its last frontier.
+            settled: match (lane.overview.is_some(), stopped) {
+                (false, Some(stop)) => stop.at,
+                (false, None) if !self.host.over(lane.id) => self.host.settled(lane.id),
+                _ => Tick::MAX,
+            },
+            lost: self.host.lost(lane.id),
+            stopped,
+            provisional: false,
+            // Its items here are its summaries alone. Drawn as items, its other rows would be
+            // empty until a chain comes.
+            to_counts: !summaries_only(&lane.schema),
         }
     }
 

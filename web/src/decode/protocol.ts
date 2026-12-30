@@ -444,6 +444,8 @@ export interface AnalysisInfo {
   /** Its kinds that read as text, by their place in `kinds`, and what the Text tab calls each. */
   readonly texts: readonly (readonly [number, string])[];
   readonly inputs: readonly (readonly [string, string | { readonly analysis: string }])[];
+  /** The one of them that it reads its clock on, by its port. */
+  readonly clock: string | null;
   readonly settings: readonly SettingInfo[];
   /** Its line about the decode record, in the worker's words and in plain ones. */
   readonly record: string;

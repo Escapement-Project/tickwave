@@ -96,7 +96,8 @@ always draws so. The time axis and the lane of notes lie over the rows and stay 
 scroll. The names stand in a column 232 points wide, or two fifths of a graph too narrow for that.
 There each row reads what its channel does at the pointer, and the column's corner gives the time. A
 name gives way to its reading, and the pointer resting on a name that's cut shows it whole. The key
-of who drives a wire stands under the wire's name, where a decoder or the sidecar paints it.
+of who drives a wire stands under the wire's name, where a decoder or the sidecar paints it and
+they don't all look the same.
 
 In that column, a grip before a name moves its row among the others, by a drag or by the up and down
 arrows while the grip has the focus. The graph keeps no order: `Shown::rows_moved` says which
@@ -406,7 +407,8 @@ A `ViewState` holds the window, the value range, the rows' heights the reader se
 note. The
 window follows the recording's end, or stays where it was put. The value range fits what the window
 shows, or stays where it was moved. The graph and the strip change the state as the reader moves
-them, and you can change it too. A pan or a zoom gives the window a place of its own,
+them, and you can change it too: a window you set is drawn at once, and `ViewState::go` eases to one,
+as a zoom step does. A pan or a zoom gives the window a place of its own,
 and setting it to follow again resumes following. A zoom while following a recording being written
 keeps following, at the new span, about the end; with `Graph::follow_zoomed` off it stops there, as a
 pan does. A drag that sets cursors A and B stops following, so the stretch stays where it was drawn.
@@ -1127,8 +1129,9 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
   analysis's id and their kind, so they stay so while its decoders change, and `DecodeState::expect` sets
   those a host kept from before.
 - **A small trace** in each row shows what one channel did around the item, on the scale that the channel's
-  whole range has on the plot, and its value there. The channel is chosen over the list. Only the rows in
-  sight are read.
+  whole range has on the plot, and its value there. That's the first analog channel or, in a recording that
+  has none, the first wire the decoder reads that isn't its clock. The reader can choose another over the
+  list. Only the rows in sight are read.
 - **A list of any length** scrolls from its first row to its last. Where all the items of its chain, every
   analysis's with their parts, are more than 150,000 (`DecodeOptions::list_at_most`), only the rows around
   those in sight are decoded, and the counts give the list its length. A row that isn't decoded yet shows
@@ -1224,6 +1227,11 @@ items of analyses the recipe lacks, with where each stands. Taking a decoder sho
 a section for each decoder of a preset, with each port on the channel of its name, and the clock that no
 channel is named for on the channel with clearly the most edges. "Put it on", or Enter in a field, adds it,
 right under the one it reads, and shuts the sheet. One that is there already is refused, saying so.
+
+Where another decode takes the place of one, as for a capture you've converted again, start it with
+`Decode::recipe` of the one before, and give that and its state to the new one's `DecodeState::carry_sheet`.
+The sheet stays open, with what is typed in it, and nothing in it moves while the new decode is bound. What
+the reader presses meanwhile is done then.
 
 For a host that loads modules of decoders, `DecodeState::enable_modules` has the list offer one, and
 `DecodeState::take_module_asked` says when the reader asks for it. Give its decoders to `Decode::set_registry`

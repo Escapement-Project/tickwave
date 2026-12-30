@@ -1805,6 +1805,7 @@ mod carrying;
 mod clocks;
 mod converting;
 mod corner;
+mod decoded;
 mod deriving;
 mod entries;
 mod exporting;

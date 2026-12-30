@@ -8,8 +8,8 @@ use super::rows::Rows;
 
 impl Capture {
     /// Stands as `shown` does: its rows in the order `listed`, their heights and scales and which stay
-    /// at the top, the window and the cursors, what is open beside the plot, and the note being
-    /// written. A channel listed that `shown` hasn't shows.
+    /// at the top, the window and the cursors, what is open beside the plot, the decoders' sheet, and
+    /// the note being written. A channel listed that `shown` hasn't shows.
     pub(super) fn stand_as(&mut self, ctx: &egui::Context, shown: &mut Capture, listed: &[usize]) {
         let place = |of: &str| self.channels.iter().position(|c| c.name == of);
         let places: Vec<Option<usize>> = shown.channels.iter().map(|c| place(&c.name)).collect();
@@ -49,11 +49,29 @@ impl Capture {
         self.cursors = std::mem::take(&mut shown.cursors);
         self.trail = std::mem::take(&mut shown.trail);
         self.carry_view(shown);
+        self.carry_sheet(ctx, shown);
         self.carry_views(shown);
         if let Some(note) = shown.navigating.navigation.selected_id() {
             self.navigating.navigation.select_id(&note);
         }
         self.carry_note(ctx, shown);
+    }
+
+    /// Goes on with the decoders' sheet that is open in `shown`, where the decoders are the same.
+    fn carry_sheet(&mut self, ctx: &egui::Context, shown: &mut Capture) {
+        let recipe = self.decoding.running();
+        let same = (shown.decoding.decode)
+            .take_if(|(decode, state)| state.has_sheet() && decode.recipe() == recipe);
+        let Some((decode, was)) = same else {
+            return;
+        };
+        // One of none, begun for the list of what can have a row.
+        if self.decoding.decode.is_none() {
+            self.decode(ctx, recipe);
+        }
+        if let Some((_, state)) = &mut self.decoding.decode {
+            state.carry_sheet(decode, was);
+        }
     }
 
     /// Goes on with the note that `shown` was writing, or was about to, and what it asked of one.

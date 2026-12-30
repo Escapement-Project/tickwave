@@ -73,7 +73,7 @@ export class BesideRows {
   }
 
   /** Draws from `of` from here on: the channel chosen, else all of `wires`, which the rows are of,
-   * else the first analog one, else `wire`, which a decoder reads. Whether there is one to draw. */
+   * else the first analog one, else `wire`, one that a decoder reads. Whether there is one to draw. */
   take(of: Beside | null, wire: string | null, wires: readonly number[] = []): boolean {
     const channels = of?.info.channels ?? [];
     const find = (is: (c: (typeof channels)[number]) => boolean) => channels.findIndex((c) => c.kind !== "unavailable" && is(c));

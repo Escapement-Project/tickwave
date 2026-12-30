@@ -20,9 +20,6 @@ use crate::source::Source;
 use crate::spool;
 use crate::worked_out::{With, Work, WorkedOut};
 
-const NOT_OF_AN_ADDRESS: &str =
-    "Not of a recording read by its address: download it, then open the file";
-
 /// The sheet for one, and the folder for what it makes of the recording.
 pub struct Works {
     pub sheet: WorkedOut,
@@ -59,9 +56,8 @@ impl Capture {
     pub(super) fn works_while(&mut self, idle: bool) {
         // Or a capture converts again.
         let busy = if self.saving() { SAVING } else { OPENING };
-        self.works.off = match (&self.stage, &self.source) {
-            (Stage::Followed(_), _) => Some(UNFINISHED),
-            (_, Source::Url(_)) => Some(NOT_OF_AN_ADDRESS),
+        self.works.off = match &self.stage {
+            Stage::Followed(_) => Some(UNFINISHED),
             _ => (!idle || self.works.asked.is_some()).then_some(busy),
         };
     }
@@ -158,15 +154,11 @@ fn of_recording(
     };
     let (source, spools) = (source.clone(), spools.to_owned());
     Ok(Box::new(move |progress| {
+        // Which can take long: no file is there for it meanwhile.
+        let input = read(&source, id, progress)?;
         let mut spool = spool::create(&spools).map_err(|e| e.to_string())?;
-        worked(
-            read(&source, id)?,
-            &change,
-            "trial",
-            progress,
-            spool.as_file_mut(),
-        )
-        .map_err(|e| e.to_string())?;
+        worked(input, &change, "trial", progress, spool.as_file_mut())
+            .map_err(|e| e.to_string())?;
         Ok(spool)
     }))
 }

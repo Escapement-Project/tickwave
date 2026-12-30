@@ -6,12 +6,15 @@
 //! worker, in a chain of its own (`Running::list_span`).
 
 pub(crate) mod about;
+#[cfg(feature = "article")]
+pub(crate) mod aside;
 mod chosen;
 mod errors;
 mod expected;
 mod lays;
 mod menu;
 mod opened;
+pub(crate) mod reading;
 mod rows;
 mod seek;
 mod sheet;
@@ -784,6 +787,12 @@ impl Decode {
     }
 }
 
+impl std::fmt::Debug for Decode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Decode").finish_non_exhaustive()
+    }
+}
+
 impl Drop for Decode {
     fn drop(&mut self) {
         self.shared.pass_on();
@@ -981,7 +990,7 @@ fn work(
             refused = taken.err();
         }
         read_beside(shared, r, (shown.is_some(), *finds));
-        let drawn = r.after_step();
+        let drawn = r.after_step() | r.aside_step();
         let fed = feed(shared, r, *run);
         let now = Instant::now();
         failed.iter_mut().for_each(|f| f.needed = false);
@@ -1155,6 +1164,8 @@ pub struct DecodeState {
     pub chosen: Chosen,
     /// The decoders' sheet, and what else the reader asked of the decode.
     pub(crate) decoders: DecodersState,
+    /// The decode the sheet was carried over from, which it shows until the one in its place is bound.
+    before: Option<Decode>,
     /// What the graph drew last frame, where this frame's decoded paint comes from.
     pub(crate) shown: Option<Shown>,
     /// The window a step or the shelf asked for, to bring its item into view: set on the graph's view
@@ -1199,6 +1210,8 @@ pub struct DecodeState {
     expected: Vec<Expected>,
     /// The rows as last listed, which hold their places while the decoders are bound again.
     listed: Option<Listed>,
+    /// How an article has them.
+    pub(crate) reading: reading::Reading,
 }
 
 /// Zooming in on the items a crowded track counts in a column, for a click there: the window in
@@ -1294,9 +1307,19 @@ struct Stepping {
     seen: Range<i64>,
 }
 
-#[cfg(test)]
 impl DecodeState {
-    /// The windows a look past the window has shown, while one is under way.
+    /// Whether it looks past the window for the item after the selected one, or before it.
+    pub(crate) fn looks(&self) -> bool {
+        self.stepping.is_some()
+    }
+
+    /// Ends that look, the window left where it is. Whether one was under way.
+    pub(crate) fn stop_look(&mut self) -> bool {
+        self.stepping.take().is_some()
+    }
+
+    /// The windows such a look has shown, while one is under way.
+    #[cfg(test)]
     pub(crate) fn stepping(&self) -> Option<u32> {
         self.stepping.as_ref().map(|s| s.plan.moves())
     }
@@ -1375,6 +1398,12 @@ impl DecodeState {
         }
     }
 
+    /// Whether the sheet shows what the decode before has.
+    #[cfg(test)]
+    pub(crate) fn stands_in(&self) -> bool {
+        self.before.is_some()
+    }
+
     /// Whether a panel control's window waits to be set.
     #[cfg(test)]
     pub(crate) fn jumping(&self) -> bool {
@@ -1397,6 +1426,17 @@ pub(crate) fn wires(r: &Running, recipe: &Recipe, facts: &Facts, k: usize) -> Ve
         names: &[],
     };
     of.wires(k)
+}
+
+/// The first of those that isn't its clock, which looks the same wherever it runs; the first where it
+/// reads no other.
+pub(crate) fn data_wire(r: &Running, recipe: &Recipe, facts: &Facts, k: usize) -> Option<usize> {
+    let wires = wires(r, recipe, facts, k);
+    let clock = about::inputs((r, recipe), r.lanes[k].id).find_map(|(name, is)| is.then_some(name));
+    let data = wires
+        .iter()
+        .find(|&&c| Some(&*facts.channels[c].name) != clock);
+    data.or(wires.first()).copied()
 }
 
 impl Decode {
@@ -1539,6 +1579,7 @@ pub(crate) fn tracked(
     let (painting, at) = listing(decode, of, &shows, all, painted, state);
     let listed = state.listed.clone();
     let graph = graph.erring(&state.errors.all, state.errors.searched);
+    let graph = state.reading.places(graph);
     let response = add(ui, graph, &painting, listed.as_ref(), at);
     let Some(shown) = Graph::shown(&response).filter(|_| !persisting) else {
         return response;
@@ -1578,6 +1619,7 @@ pub(crate) fn tracked(
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
         let taken = g.shown.as_ref().is_some_and(|a| a.window == shown.window);
+        let taken = taken && !escaped(ui, &shown);
         let none = NO_ITEM[usize::from(cursors)];
         let said = go_on(r, state, &asked, taken, found, none);
         moved_on(ui.ctx(), response.id, state, said);
@@ -1676,13 +1718,13 @@ fn listing(
             if !g.rebinding {
                 let ids = r.lanes.iter().map(|lane| r.host.name(lane.id));
                 state.opened.bound(ids, &state.hidden, || {
-                    let shut = rows::listed(&of, shows, &state.hidden, Some(&[]));
+                    let shut = rows::listed(&of, shows, &state.reading, (&state.hidden, Some(&[])));
                     let first = present::rows::opens_first(&shut.rows)?;
                     Some(r.host.name(r.lanes[first].id).to_owned())
                 });
             }
             let open = (!all).then(|| state.opened.now());
-            let mut now = rows::listed(&of, shows, &state.hidden, open);
+            let mut now = rows::listed(&of, shows, &state.reading, (&state.hidden, open));
             (now.run, now.all) = (g.run, all);
             if !g.rebinding {
                 state.errors.take_in(r, g.run);
@@ -1883,6 +1925,16 @@ fn painting(
         });
     }
     painting
+}
+
+/// Escape is pressed in this frame: a look past the window is about to end (`DecodeState::stop_look`),
+/// and goes no further in it.
+fn escaped(ui: &Ui, shown: &Shown) -> bool {
+    let escaped = shown.escaped || ui.input(|i| i.key_pressed(egui::Key::Escape));
+    if escaped {
+        ui.ctx().request_repaint();
+    }
+    escaped
 }
 
 /// The seek Enter on the plot starts at `shown.entered`, which the reader moving the window, other

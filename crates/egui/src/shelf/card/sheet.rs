@@ -38,6 +38,8 @@ pub(super) const UNDER: f32 = 6.0;
 pub(super) const APART: f32 = 9.0;
 /// The room of a place among its like, which four figures fit in.
 const PLACE: f32 = 88.0;
+/// How far it stays from the arrows beside it, where it is in two lines.
+const CLEAR: f32 = 8.0;
 
 /// What a card draws with.
 pub(super) struct Inks<'s> {
@@ -488,7 +490,7 @@ impl<'s> Sheet<'s> {
     }
 
     /// Which it is and of how many, in `at` between the arrows: in two lines where the longest it
-    /// can come to is `wide`.
+    /// can come to is `wide`, as small as keeps the second off the arrows.
     fn place(&self, ui: &Ui, at: Rect, (k, n): (&str, &str), wide: bool) {
         let (p, painter) = (self.inks.p, ui.painter());
         let line = |parts: &[(&str, &FontId, Color32)]| {
@@ -499,11 +501,11 @@ impl<'s> Sheet<'s> {
             painter.layout_job(job)
         };
         let lines = if wide {
-            let small = &self.inks.small;
-            vec![
-                line(&[(k, small, p.ink)]),
-                line(&[(n.trim_start(), small, p.ink_2)]),
-            ]
+            let (n, small) = (n.trim_start(), &self.inks.small);
+            let whole = line(&[(n, small, p.ink_2)]).size().x;
+            let fits = ((at.width() - 2.0 * CLEAR) / whole).min(1.0);
+            let small = &FontId::new(small.size * fits, small.family.clone());
+            vec![line(&[(k, small, p.ink)]), line(&[(n, small, p.ink_2)])]
         } else {
             vec![line(&[(k, &p.figures, p.ink), (n, &p.figures, p.ink_2)])]
         };

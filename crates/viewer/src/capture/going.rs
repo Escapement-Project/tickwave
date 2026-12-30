@@ -45,7 +45,7 @@ impl Capture {
             Goes::Forward => self.trail.forward(),
         };
         if let Some(window) = window {
-            self.state.window = Window::At(window);
+            self.state.go(window);
             ctx.request_repaint();
         }
     }

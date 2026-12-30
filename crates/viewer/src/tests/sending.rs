@@ -16,10 +16,10 @@ use crate::testing::{COMMAND, Node, fixture, fixture_bytes};
 
 const AGENTS: &str = "Agents' notes too";
 const NOTE: &str = "Write a note";
-const SEND: &str = "Send it";
-const SAVE: &str = "Save the file";
-const SWD: &str = "identify-swd.tickwave";
-const DECODED: &str = "[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
+pub(super) const SEND: &str = "Send it";
+pub(super) const SAVE: &str = "Save the file";
+pub(super) const SWD: &str = "identify-swd.tickwave";
+pub(super) const DECODED: &str = "[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
                        inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
 
 fn is_send(n: &&Node) -> bool {
@@ -27,7 +27,7 @@ fn is_send(n: &&Node) -> bool {
 }
 
 /// Presses what is called `label` in a window `WIDE`; what shows then, and what it copied.
-fn pressed(app: &mut App, ctx: &Context, label: &str) -> (Vec<Node>, Vec<String>) {
+pub(super) fn pressed(app: &mut App, ctx: &Context, label: &str) -> (Vec<Node>, Vec<String>) {
     let nodes = after(app, ctx, WIDE, vec![]);
     let named = |n: &&Node| n.label == label && n.role == Role::Button;
     let at = nodes.iter().find(named);
@@ -45,7 +45,7 @@ fn pressed(app: &mut App, ctx: &Context, label: &str) -> (Vec<Node>, Vec<String>
 }
 
 /// Send's sheet over `app`, once the notes are read.
-fn sent(app: &mut App, ctx: &Context) -> Vec<Node> {
+pub(super) fn sent(app: &mut App, ctx: &Context) -> Vec<Node> {
     pressed(app, ctx, SEND);
     until(app, ctx, "the notes", |app| {
         let capture = capture_of(app);
@@ -54,17 +54,18 @@ fn sent(app: &mut App, ctx: &Context) -> Vec<Node> {
     after(app, ctx, WIDE, vec![])
 }
 
-/// The lines of the sheet, but for its buttons.
-fn lines(nodes: &[Node]) -> Vec<&str> {
+/// The lines of the sheet that say something, but for its buttons.
+pub(super) fn lines(nodes: &[Node]) -> Vec<&str> {
     let sheet = nodes.iter().find(|n| n.role == Role::Dialog).unwrap().rect;
     (nodes.iter())
         .filter(|n| n.role == Role::Label && sheet.contains_rect(n.rect))
         .map(|n| &*n.value)
+        .filter(|line| !line.is_empty())
         .collect()
 }
 
 /// A copy of identify-swd in `dir`, with `hand` in a sidecar beside it, less its head.
-fn with(dir: &Path, hand: &str) -> PathBuf {
+pub(super) fn with(dir: &Path, hand: &str) -> PathBuf {
     let recording = dir.join(SWD);
     std::fs::write(&recording, fixture_bytes(SWD)).unwrap();
     let all = String::from_utf8(fixture_bytes("identify-swd.annotations.toml")).unwrap();
@@ -256,7 +257,7 @@ fn agents(ids: &[&str]) -> String {
 }
 
 /// Clicks `on` in a window `WIDE`, and what shows then.
-fn click_at(app: &mut App, ctx: &Context, on: &Node) -> Vec<Node> {
+pub(super) fn click_at(app: &mut App, ctx: &Context, on: &Node) -> Vec<Node> {
     after(app, ctx, WIDE, crate::testing::click(on.rect.center()))
 }
 

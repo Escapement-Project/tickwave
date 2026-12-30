@@ -143,7 +143,13 @@ pub(super) fn read(
     let Some((r, recipe)) = held else { return };
     let at = chosen.selected.filter(|(k, _)| *k < analyses.len());
     let held = at.and_then(|(k, id)| r.item_in(k, window, &id));
-    chosen.keep(analyses, held, &Of { r, recipe, window });
+    let of = Of {
+        r,
+        recipe,
+        window,
+        moment: true,
+    };
+    chosen.keep(analyses, held, &of);
 }
 
 impl Asked {

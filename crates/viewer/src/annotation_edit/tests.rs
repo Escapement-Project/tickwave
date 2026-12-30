@@ -232,7 +232,14 @@ fn a_bundled_sidecar_saved_beside_the_capture_saves_again() {
     let folder = dir.path().join("bundled");
     fs::create_dir(&folder).unwrap();
     let capture = folder.join("capture.tickwave");
-    annotation_bundle::write(&plain.clone().into(), &capture, id, Some(files), false).unwrap();
+    annotation_bundle::write(
+        &plain.clone().into(),
+        &capture,
+        id,
+        Some(files.into()),
+        false,
+    )
+    .unwrap();
     let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
     let mut document =
         Document::open(capture.clone(), Arc::clone(&viewer), None, placed(true)).unwrap();
@@ -608,7 +615,14 @@ fn save_puts_the_notes_in_the_recording() {
         let hand = ("capture.annotations.toml".to_owned(), hand.to_owned());
         std::collections::BTreeMap::from([hand, ("more.jsonl".to_owned(), generated.clone())])
     };
-    annotation_bundle::write(&plain.into(), &capture, id, Some(files(&hand)), false).unwrap();
+    annotation_bundle::write(
+        &plain.into(),
+        &capture,
+        id,
+        Some(files(&hand).into()),
+        false,
+    )
+    .unwrap();
     let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
     let mut document =
         Document::open(capture.clone(), Arc::clone(&viewer), None, placed(true)).unwrap();
@@ -674,7 +688,14 @@ fn save_puts_the_notes_in_the_recording() {
     let other = fs::read(&capture).unwrap();
     let source = dir.path().join("other.tickwave");
     fs::write(&source, other).unwrap();
-    annotation_bundle::write(&source.into(), &capture, id, Some(files(&hand)), true).unwrap();
+    annotation_bundle::write(
+        &source.into(),
+        &capture,
+        id,
+        Some(files(&hand).into()),
+        true,
+    )
+    .unwrap();
     document.save(&ctx, None);
     assert!(settle(&mut document).is_none());
     let problem = document.problem.clone().unwrap_or_default();
@@ -1165,7 +1186,7 @@ fn settle(document: &mut Document) -> Option<Landed> {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let landed = document.poll(&ctx);
-        if document.pending.is_none() {
+        if !document.busy() {
             return landed;
         }
         assert!(Instant::now() < deadline);

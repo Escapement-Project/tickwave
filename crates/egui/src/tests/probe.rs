@@ -2468,6 +2468,7 @@ fn placing() -> crate::layout::Layout {
         overlaid: Vec::new(),
         heads: Vec::new(),
         column: None,
+        keys: Vec::new(),
         stays: None,
     }
 }
@@ -2650,6 +2651,7 @@ fn every_reading_stays_inside_what_shows_of_the_graph() {
         overlaid: Vec::new(),
         heads: Vec::new(),
         column: None,
+        keys: Vec::new(),
         stays: None,
     };
     let cut = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1000.0, 40.0));

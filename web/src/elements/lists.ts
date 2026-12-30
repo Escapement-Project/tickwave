@@ -60,9 +60,10 @@ const LINE = 160;
 /** How much more must have been decoded before the rows so far are read again. */
 const AGAIN = 1.5;
 
-/** The first wire `a` reads, or the one an analysis it reads does. */
+/** The first wire `a` reads, or the one an analysis it reads does, but for its clock where it reads
+ * another: that looks the same wherever it runs. */
 function firstWire(all: readonly AnalysisInfo[], a: AnalysisInfo | undefined): string | null {
-  const [, on] = a?.inputs[0] ?? [];
+  const [, on] = a?.inputs.find(([port]) => port !== a.clock) ?? a?.inputs[0] ?? [];
   if (on === undefined) return null;
   // An analysis reads only those that stand before it.
   return typeof on === "string" ? on : firstWire(all.slice(0, all.indexOf(a!)), all.find((b) => b.id === on.analysis));

@@ -385,9 +385,6 @@ pub(crate) struct Frame<'a> {
     pub pale: &'a [usize],
     /// The names the rows show channels under (`Graph::names`).
     pub names: &'a [(usize, &'a str)],
-    /// The channels the sidecar has been seen to paint, whose names have the key under them where
-    /// the layout has a column (`Graph::names_column`).
-    pub painted: &'a [usize],
     /// The span of the item selected, which the column reads at, washed as the stretch between the
     /// cursors is.
     pub item: Option<&'a Range<i64>>,

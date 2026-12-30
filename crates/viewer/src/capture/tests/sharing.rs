@@ -5,6 +5,7 @@ use super::*;
 use crate::annotation_edit::Sharing;
 use crate::capture::off::Saves;
 use crate::left::{From, Memory};
+use escapement_tickwave_egui::Progress;
 
 const NOTHING: Result<Saves, &str> = Err(annotation_edit::NOTHING_TO_SAVE);
 const ALL: [&str; 6] = ["V5", "V3", "V1", "I", "EN", "P"];
@@ -340,4 +341,19 @@ fn a_persistence_view_has_no_rows_to_share() {
     let foot = scene.foot_entry().rect.center();
     scene.click(foot);
     assert!(scene.folding.shown().is_some() && !scene.shares_rows());
+}
+
+/// Its grip is named for all of them, over a decode too, which the list under + Row begins.
+#[test]
+fn a_shared_rows_grip_is_named_for_the_row_with_a_decode_on() {
+    let (_dir, recording) = copy(RAILS);
+    let mut scene = open(&recording);
+    let before = rows(&mut scene);
+    assert_eq!(before[0], "V5 / V3 / V1");
+    scene.press("+ Row");
+    scene.until("a decode of none", |s| {
+        let decode = s.decoding.decode.as_ref();
+        decode.is_some_and(|(decode, _)| matches!(decode.progress(), Progress::Running(_)))
+    });
+    assert_eq!(rows(&mut scene), before);
 }

@@ -3,19 +3,24 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{Align, Context, FontId, Id, Label, Layout, Rect, RichText, Ui, UiBuilder};
+use eframe::egui::{
+    Align, Context, FontId, Id, Label, Layout, Rect, RichText, TextStyle, Ui, UiBuilder, vec2,
+};
 use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::{Palette, Pictures, Viewer};
 use escapement_tickwave_import::derive::Derive;
 use tempfile::NamedTempFile;
 
-use crate::convert::{Converting, Progress};
+use crate::convert::{Converting, Download, Progress};
 
 /// How long the fields stay as they are before they are tried, in seconds.
 const REST: f64 = 0.25;
 /// How strong the last one's picture is while the next is made.
 const STALE: f32 = 0.45;
 const FIGURE: f32 = 13.0;
+/// How long a recording is downloaded before that is said, in seconds.
+const MOMENT: f64 = 0.3;
+const INSIDE: f32 = 10.0;
 
 /// Makes the small recording into a spool file, until its progress is told to stop.
 pub type Work = Box<dyn FnOnce(&Progress) -> Result<NamedTempFile, String> + Send>;
@@ -27,6 +32,8 @@ pub struct Trial {
     /// When to begin, in input time.
     waits: Option<f64>,
     works: Option<(Pending<Result<Tried, String>>, Converting)>,
+    /// When that began, in input time.
+    began: f64,
     /// One that was made, whose trace isn't read yet.
     next: Option<Tried>,
     shown: Option<Tried>,
@@ -64,7 +71,7 @@ impl Trial {
             if now < at {
                 return ctx.request_repaint_after_secs((at - now) as f32);
             }
-            self.waits = None;
+            (self.waits, self.began) = (None, now);
             match tries(of).and_then(|work| start(ctx, work, of.name.clone())) {
                 Ok(works) => self.works = Some(works),
                 Err(why) => self.refuse(ctx, why),
@@ -103,13 +110,31 @@ impl Trial {
             self.shown = self.next.take();
             return;
         }
-        if self.waits.is_some() || self.works.is_some() || self.next.is_some() {
-            ui.multiply_opacity(STALE);
-        }
         if let Some(shown) = &mut self.shown {
+            if self.waits.is_some() || self.works.is_some() || self.next.is_some() {
+                ui.multiply_opacity(STALE);
+            }
             shown.draw(ui, p, (at, beside));
+        } else if let Some(download) = (self.works.as_ref()).and_then(|(_, of)| of.0.downloads()) {
+            let still = self.began + MOMENT - ui.input(|i| i.time);
+            match still > 0.0 {
+                true => ui.ctx().request_repaint_after_secs(still as f32),
+                false => downloads(ui, p, at, &download),
+            }
         }
     }
+}
+
+/// How much is here of the recording it is worked out from, in the room for its picture.
+fn downloads(ui: &mut Ui, p: &Palette, at: Rect, download: &Download) {
+    let words = format!("Downloading {}", download.name);
+    let count = RichText::new(download.count()).font(p.figures.clone());
+    let tall = ui.text_style_height(&TextStyle::Body) + p.figures.size;
+    let at = Rect::from_center_size(at.center(), vec2(at.width() - 2.0 * INSIDE, tall));
+    let ui = &mut ui.new_child(UiBuilder::new().max_rect(at));
+    ui.spacing_mut().item_spacing.y = 0.0;
+    ui.add(Label::new(RichText::new(words).color(p.ink_2)).truncate());
+    ui.add(Label::new(count.color(p.ink)).extend());
 }
 
 impl Tried {

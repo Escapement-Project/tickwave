@@ -243,7 +243,7 @@ at any time after.
 Work out a current, a power or a difference with the result drawn as you type, over the whole capture and
 with its smallest and largest value, before you add it. You can add one to a recording you've already
 saved, too, and take it out again. The view and your notes stay as they were, and Save writes the
-recording with the new channel in it.
+recording with the new channel in it. One at an address is downloaded for that, all of it.
 
 A second capture comes in under a line with its name. Drag the line to line it up, type the time in it,
 fold its rows away, or take it out there. Shape again keeps each capture's alignment, where all but the
@@ -379,6 +379,11 @@ decode record that `tickwave decode --record` writes, and opens with its decodin
 much that adds before you save. A recording that has a decode record keeps it as the page saves it, and
 gets a new one where you changed the decoders. It lost it before. For pages that embed a view,
 `RecordingInfo`'s `decodeRecorded` is how many bytes that record is, where it was `true`.
+
+In the native viewer, Save's menu and Send have a tick for what was decoded too. With it, the recording they
+write has the decode record that `tickwave decode --record` writes, and opens with its decoding done. The app
+says how much that adds before you save. Save keeps the record that a recording has, and writes a new one
+where you changed the decoders. It lost it before.
 
 `tickwave skill --install` puts three skills where a coding agent looks for them: one on putting a
 recording on a web page, one on getting a recording from a Saleae analyser, and a short one that has it
@@ -584,7 +589,8 @@ of channels beside the fields of a form.
 
 The dialog of a decoder is such a sheet for Rust hosts too. `DecodeState::add_row` opens it at a control of
 yours, where `add_decoder` did, and `Decode::sheet` adds rows of your own to its list. `Decode::menu` is gone:
-`Decode::switch_settings` puts the recording's settings back.
+`Decode::switch_settings` puts the recording's settings back. `DecodeState::carry_sheet` keeps it open, with
+what is typed in it, where you put another decode in the place of its own.
 
 The flags of cursors A and B have their times on them there. Press one and type another time, such as
 "5.2 ms". A cursor that's out of sight leaves its flag at that end, and a press on it brings the cursor

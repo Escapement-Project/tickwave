@@ -14,7 +14,7 @@ use egui::{Key, Rect};
 use egui_kittest::Node;
 use egui_kittest::kittest::{NodeT, by};
 
-const TURNAROUND: &str = "Turnaround cycles";
+pub(super) const TURNAROUND: &str = "Turnaround cycles";
 
 fn bound(d: &Decode) -> bool {
     matches!(d.progress(), Progress::Running(_))
@@ -47,7 +47,7 @@ fn says(h: &Harness<'_, Configuring>, words: &str) -> bool {
 }
 
 /// SWD's turnaround as bound.
-fn turnaround(d: &Decode) -> Option<i64> {
+pub(super) fn turnaround(d: &Decode) -> Option<i64> {
     match &d.lock().phase {
         Phase::Running(r) => r.host.settings(r.lanes[0].id).int(SettingId(0)).ok(),
         _ => None,

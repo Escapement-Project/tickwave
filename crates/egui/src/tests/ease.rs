@@ -131,6 +131,29 @@ fn a_window_the_host_sets_during_an_ease_is_drawn_at_once() {
     assert_eq!(drawn(&h).window, 2 * SECOND..3 * SECOND);
 }
 
+/// Once: a window the host sets after that is drawn at once again.
+#[test]
+fn a_window_the_host_goes_to_is_the_hosts_at_once_and_eased_to() {
+    let from = 8 * SECOND..12 * SECOND;
+    let to = 2 * SECOND..3 * SECOND;
+    let (mut h, _gate) = eased(from.clone());
+    h.state_mut().state.go(to.clone());
+    assert_eq!(target(&h), to);
+    h.step();
+    h.step();
+    let on_the_way = drawn(&h).window;
+    assert!(on_the_way != from && on_the_way != to, "{on_the_way:?}");
+    h.run_steps(20);
+    assert_eq!(drawn(&h).window, to);
+    h.state_mut().state.window = Window::At(from.clone());
+    h.step();
+    assert_eq!(drawn(&h).window, from);
+    h.state_mut().motion = false;
+    h.state_mut().state.go(to.clone());
+    h.step();
+    assert_eq!(drawn(&h).window, to);
+}
+
 #[test]
 fn a_pan_during_an_ease_moves_on_from_where_it_was_going_and_jumps() {
     let (mut h, _gate) = eased(8 * SECOND..12 * SECOND);

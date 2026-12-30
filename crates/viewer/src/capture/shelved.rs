@@ -8,7 +8,7 @@ use eframe::egui::{
 use escapement_tickwave_egui::controls::menu_item;
 use escapement_tickwave_egui::shelf::{Asks, NoteCard, Notes, Room, Shelf};
 use escapement_tickwave_egui::view::readouts::format_count;
-use escapement_tickwave_egui::{Palette, RowAt, Shown, Window};
+use escapement_tickwave_egui::{Palette, RowAt, Shown};
 
 use super::Capture;
 use super::right_click::On;
@@ -185,11 +185,11 @@ impl Capture {
             ctx.request_repaint();
         }
         if let Some(span) = asks.time {
-            self.state.window = Window::At(navigation::around(span, self.length));
+            self.state.go(navigation::around(span, self.length));
             ctx.request_repaint();
         }
         if let Some(window) = asks.window {
-            self.state.window = Window::At(window);
+            self.state.go(window);
             ctx.request_repaint();
         }
     }

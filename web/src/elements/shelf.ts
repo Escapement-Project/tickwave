@@ -52,6 +52,8 @@ export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "a
   /** Shows the item's or the note's neighbour in its row, whether it can, and the note's place. */
   step(which: "previous" | "next"): void;
   canStep(which: "previous" | "next"): boolean;
+  /** Ends the look for the item before or after. Whether there was one. */
+  stopLook(): boolean;
   notePlace(): readonly [number, number] | null;
   /** The name of the list of what each channel does at the cursors; null while none is set. */
   marksName(): string | null;
@@ -248,7 +250,7 @@ export class Shelf implements Under {
       one.addEventListener("keydown", (e) => {
         if (e.key !== "Escape" || e.defaultPrevented) return;
         e.preventDefault();
-        host.back();
+        if (!host.stopLook()) host.back();
       });
     }
     new ResizeObserver(() => host.sized()).observe(this.el);

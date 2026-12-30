@@ -230,7 +230,7 @@ pub(crate) fn step(channel: &ChannelInfo) -> Option<f64> {
 }
 
 /// The channel a list's traces are of until the reader chooses one: the first analog channel, else
-/// the first wire that analysis `lane` reads, else the first there is.
+/// the first wire that analysis `lane` reads but for its clock, else the first there is.
 pub(super) fn first(scene: &Scene<'_>, lane: Option<usize>) -> Option<usize> {
     let channels = &scene.facts.channels;
     let read = |c: &usize| channels[*c].unavailable.is_none();
@@ -238,8 +238,7 @@ pub(super) fn first(scene: &Scene<'_>, lane: Option<usize>) -> Option<usize> {
     let wire = || {
         let (r, recipe) = scene.r.zip(scene.recipe)?;
         let root = r.lanes.get(lane?)?.root;
-        let wires = crate::decode::wires(r, recipe, scene.facts, root);
-        wires.into_iter().next()
+        crate::decode::data_wire(r, recipe, scene.facts, root)
     };
     (0..channels.len())
         .filter(read)

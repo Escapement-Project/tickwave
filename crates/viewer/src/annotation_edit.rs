@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui;
-use escapement_tickwave_decode::recipe::Recipe;
+use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::Error;
 use escapement_tickwave_egui::{Expected, Palette, Viewer};
@@ -27,11 +27,14 @@ use crate::sidecar::Sidecar;
 use crate::source::Source;
 
 mod brought;
+mod decoded;
 mod list;
 mod note;
 mod saving;
 mod sharing;
 
+pub use decoded::Too;
+use decoded::{Decoded, Held, Waits};
 use list::List;
 pub use note::{id_from, role_name};
 pub use saving::{Elsewhere, Makes};
@@ -138,6 +141,10 @@ pub struct Document {
     gone: Vec<String>,
     /// What is written elsewhere than Save writes has the notes of agents too.
     agents_too: bool,
+    /// What was decoded, which goes along in a recording written.
+    decoded: Decoded,
+    /// What is written once that is.
+    waits: Option<Waits>,
     home: Home,
     /// The recording is in no file, until it's saved.
     makes: Option<Makes>,
@@ -257,8 +264,8 @@ impl Editing {
         }
     }
 
-    /// Takes in the document once read, and a change once it lands.
-    pub fn poll(&mut self, ctx: &egui::Context) -> Option<Landed> {
+    /// Takes in the document once read, and a change once it lands. Its decoders are `registry`'s.
+    pub fn poll(&mut self, ctx: &egui::Context, registry: &Arc<Registry>) -> Option<Landed> {
         if let Self::Loading { pending, .. } = self {
             let read = pending.poll()?;
             let Self::Loading { changes, .. } = std::mem::take(self) else {
@@ -266,6 +273,7 @@ impl Editing {
             };
             *self = match read {
                 Ok(Ok(mut doc)) => {
+                    doc.decoded.registry = Arc::clone(registry);
                     for change in changes {
                         doc.take(ctx, change);
                     }
@@ -276,7 +284,10 @@ impl Editing {
             };
         }
         match self {
-            Self::Ready(doc) => doc.poll(ctx),
+            Self::Ready(doc) => {
+                doc.decoded.registry = Arc::clone(registry);
+                doc.poll(ctx)
+            }
             _ => None,
         }
     }
@@ -358,7 +369,7 @@ impl Document {
         } = mode;
         let capture = capture.into();
         let bytes = capture.bytes().map_err(message)?;
-        let header = Arc::new(annotation_bundle::footer(&*bytes).map_err(message)?.header);
+        let footer = annotation_bundle::footer(&*bytes).map_err(message)?;
         let (baseline, home) = match sidecar {
             Some(sidecar) => (sidecar, Home::File { placed }),
             None => {
@@ -367,6 +378,8 @@ impl Document {
                 (Arc::new(sidecar), Home::Recording { at, has })
             }
         };
+        let held_in = Held::read(&footer, &baseline);
+        let header = Arc::new(footer.header);
         let hand = baseline.hand.clone();
         let entries = edit::fields(&hand).map_err(message)?;
         let included = baseline.included();
@@ -380,6 +393,8 @@ impl Document {
             baseline,
             gone: Vec::new(),
             agents_too: true,
+            decoded: Decoded::new(held_in),
+            waits: None,
             home,
             makes,
             held,
@@ -527,7 +542,12 @@ impl Document {
 
     /// No change is under way, nor a file dialog open.
     pub fn idle(&self) -> bool {
-        self.pending.is_none() && self.dialog.is_none()
+        !self.busy() && self.dialog.is_none()
+    }
+
+    /// A change is under way, or a write that waits for what is to go into it.
+    fn busy(&self) -> bool {
+        self.pending.is_some() || self.waits.is_some()
     }
 
     /// Where annotation `id` is among those written by hand, and how many there are.
@@ -559,7 +579,7 @@ impl Document {
     /// Moves annotation `id` before the one above it in the file, or after the one below, where
     /// there is one and no change is under way.
     pub fn reorder(&mut self, ctx: &egui::Context, id: &str, up: bool) {
-        let Some((from, of)) = self.place(id).filter(|_| self.pending.is_none()) else {
+        let Some((from, of)) = self.place(id).filter(|_| !self.busy()) else {
             return;
         };
         let to = match up {
@@ -686,7 +706,7 @@ impl Document {
     /// `change` into the file: at once, or once the change under way lands. Where it can't be written,
     /// the state line says why.
     fn take(&mut self, ctx: &egui::Context, change: Change) {
-        if self.pending.is_some() {
+        if self.busy() {
             return change.wait(&mut self.queued);
         }
         match change {
@@ -819,16 +839,21 @@ impl Document {
 
     fn poll(&mut self, ctx: &egui::Context) -> Option<Landed> {
         self.poll_dialog(ctx);
-        let (pending, after) = self.pending.as_ref()?;
-        let outcome = pending.poll()?;
-        let after = *after;
-        self.pending = None;
-        let landed = self.landed(outcome, after);
-        if self.pending.is_none() && !self.queued.is_empty() {
+        self.poll_decoded(ctx);
+        let landed = self.poll_change();
+        if !self.busy() && !self.queued.is_empty() {
             let next = self.queued.remove(0);
             self.take(ctx, next);
         }
         landed
+    }
+
+    fn poll_change(&mut self) -> Option<Landed> {
+        let (pending, after) = self.pending.as_ref()?;
+        let outcome = pending.poll()?;
+        let after = *after;
+        self.pending = None;
+        self.landed(outcome, after)
     }
 
     fn landed_saved(&mut self, saved: Saved) -> Landed {

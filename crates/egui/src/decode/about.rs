@@ -11,7 +11,7 @@ use escapement_tickwave_decode::{
     AnalysisId, Id, Item, Notation, Ref, Revision, Schema, Span, Store, Tick,
 };
 use escapement_tickwave_present::cells::{self, cells, read_as};
-use escapement_tickwave_present::decoding::{Common, Running, clock_port};
+use escapement_tickwave_present::decoding::{Common, Running, Source, clock_port};
 use escapement_tickwave_present::moment::{self, moment, reach};
 use escapement_tickwave_present::selected::{Panelled, part_elements};
 use escapement_tickwave_present::wrong::{Wrong, wrong};
@@ -34,6 +34,8 @@ pub(crate) struct Of<'a> {
     pub r: &'a Running,
     pub recipe: &'a Recipe,
     pub window: &'a Range<i64>,
+    /// Whether what else happened then is read too.
+    pub moment: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -217,7 +219,9 @@ impl About {
             parent: up.map(|up| (up.id, heading(an.schema, an.labels, an.items, up))),
             nth: None,
             faults: Fault::all(r, a, an.items, item),
-            moment: Moment::next(of, (analyses, a, item), was),
+            moment: (of.moment)
+                .then(|| Moment::next(of, (analyses, a, item), was))
+                .flatten(),
             stamp: next_stamp(),
             read,
         }
@@ -484,11 +488,11 @@ impl Held {
         stretch: &Range<i64>,
     ) -> Option<Self> {
         let k = found.analysis;
-        let held = Self::of(of, analyses, k, stretch);
+        let (an, src) = (&analyses[k], of.r.source(k, stretch));
+        let held = Self::of(of.r, k, &src, stretch);
         if found.lines.is_empty() {
             return held;
         }
-        let (an, src) = (&analyses[k], of.r.source(k, stretch));
         let axis = |t| an.map.axis_saturating(t);
         let line = |l: &moment::Line| {
             let mut line = Item::new(l.first, l.at.start);
@@ -553,9 +557,9 @@ impl Held {
         };
     }
 
-    fn of(of: &Of<'_>, analyses: &[Panelled<'_>], k: usize, stretch: &Range<i64>) -> Option<Self> {
-        let (r, an) = (of.r, &analyses[k]);
-        let src = r.source(k, stretch);
+    /// What `src` has of lane `k` over `stretch`; None where that is counts, or too many items.
+    pub fn of(r: &Running, k: usize, src: &Source<'_>, stretch: &Range<i64>) -> Option<Self> {
+        let an = &r.lanes[k];
         if src.to_counts {
             return None;
         }
@@ -580,7 +584,7 @@ impl Held {
         if items.len() > HELD {
             return None;
         }
-        let overlap = overlap(an.schema, items.values());
+        let overlap = overlap(&an.schema, items.values());
         // What their labels are read from beside them, and what an error happened to.
         let own = |to: &Ref| match to {
             Ref::Own(id) => Some(*id),
@@ -596,8 +600,8 @@ impl Held {
             .collect();
         let is_error = |i: &Item| faults.get(&i.id).is_some_and(|f| !f.expected);
         Some(Self {
-            density: Density::of(an.schema, &items, &an.map, condition),
-            wrong: wrong(an.schema, &items, an.schema.lead, is_error),
+            density: Density::of(&an.schema, &items, &an.map, condition),
+            wrong: wrong(&an.schema, &items, an.schema.lead, is_error),
             faults,
             spelt: None,
             settled: src.settled,
@@ -622,10 +626,13 @@ fn overlap<'a>(schema: &Schema, items: impl Iterator<Item = &'a Item>) -> bool {
 
 /// The channels that analysis `id` reads itself, by their names, each with whether that is its
 /// clock.
-fn inputs<'a>(of: &Of<'a>, id: AnalysisId) -> impl Iterator<Item = (&'a str, bool)> {
-    let host = &of.r.host;
+pub(super) fn inputs<'a>(
+    (r, recipe): (&'a Running, &'a Recipe),
+    id: AnalysisId,
+) -> impl Iterator<Item = (&'a str, bool)> {
+    let host = &r.host;
     let clock = clock_port(host.definition(id));
-    let table = (of.recipe.analyses.iter()).find(|t| t.id == host.name(id));
+    let table = (recipe.analyses.iter()).find(|t| t.id == host.name(id));
     let inputs = table.into_iter().flat_map(|t| &t.inputs);
     inputs.filter_map(move |(port, on)| match on {
         Input::Channel(name) => Some((name.as_str(), Some(port.as_str()) == clock)),
@@ -639,7 +646,7 @@ fn wires_of(of: &Of<'_>, a: usize, span: &Range<i64>, stretch: &Range<i64>) -> V
     let r = of.r;
     let under: Vec<usize> = std::iter::successors(Some(a), |&k| r.lanes[k].reads).collect();
     let painted = (r.painted().into_iter()).find(|(_, k)| under.contains(k));
-    let mut wires: Vec<Wire> = inputs(of, r.lanes[r.lanes[a].root].id)
+    let mut wires: Vec<Wire> = inputs((of.r, of.recipe), r.lanes[r.lanes[a].root].id)
         .filter_map(|(name, clock)| {
             let by = (painted.as_ref()).and_then(|(on, k)| (on == name).then_some(*k));
             let channel = r.recording.channel(name)?;
@@ -667,8 +674,8 @@ fn wires_named(
         .filter(|(_, info)| matches!(info.kind, ChannelKind::Digital))
         .map(|(channel, info)| {
             let is = |on: &str| on == info.name;
-            let clock =
-                (r.lanes.iter()).any(|lane| inputs(of, lane.id).any(|(on, clock)| clock && is(on)));
+            let clock = (r.lanes.iter())
+                .any(|lane| inputs((of.r, of.recipe), lane.id).any(|(on, clock)| clock && is(on)));
             let by = painted.iter().find(|(on, _)| is(on)).map(|(_, k)| *k);
             Wire::read(of, (channel, clock, by), span, stretch)
         })

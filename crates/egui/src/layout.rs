@@ -66,8 +66,19 @@ pub(crate) struct Layout {
     pub key: Option<Rect>,
     /// The names' column of `Graph::names_column`, where the graph has one.
     pub column: Option<Placed>,
+    /// The keys under the names there.
+    pub keys: Vec<Keyed>,
     /// The rows that stay in sight at the plot's top (`Graph::kept`), where any do.
     pub stays: Option<Stays>,
+}
+
+/// The key of who drives `channel` under its name: its roles' places among the frame's, and how many
+/// lines it takes.
+#[derive(Clone, Debug)]
+pub(crate) struct Keyed {
+    pub channel: usize,
+    pub roles: Vec<usize>,
+    pub lines: usize,
 }
 
 /// The rows that stay in sight at the plot's top while the others scroll: how many, from the first,

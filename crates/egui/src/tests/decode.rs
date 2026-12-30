@@ -4,6 +4,7 @@
 
 mod adding;
 mod card;
+mod carried;
 mod changed;
 mod expected;
 mod find;
@@ -2781,8 +2782,9 @@ fn a_step_that_finds_none_says_so_and_is_off_for_that_item() {
 }
 
 /// A look past the window under way ends where it is when the reader moves the window, here with
-/// →, when the host sets one, or when another item is selected: nothing more selected, nothing
-/// said, the window left where it went. A step while it looks does nothing.
+/// →, when the host sets one, when another item is selected, or with Escape on the plot or in the
+/// shelf, which leaves the cursors: nothing more selected, nothing said, the window left where it
+/// went. A step while it looks does nothing.
 #[test]
 fn moving_the_window_or_selecting_ends_a_look_past_it_where_it_is() {
     use crate::Step;
@@ -2791,6 +2793,7 @@ fn moving_the_window_or_selecting_ends_a_look_past_it_where_it_is() {
         Reader,
         Host,
         Selects,
+        Escape { shelf: bool },
     }
     let rec = open();
     // The last part before the longest pause: what is decoded round one selected ends in it.
@@ -2802,13 +2805,22 @@ fn moving_the_window_or_selecting_ends_a_look_past_it_where_it_is() {
     let window = from.1.start - 25_000..from.1.end + 25_000;
     let mut h = stepping(&rec, window.clone());
     let words = "No next item found past this one";
-    for end in [End::Reader, End::Host, End::Selects] {
+    h.state_mut().cursors.place_at(window.start + 100);
+    let placed = h.state().cursors.ticks();
+    let escapes = [false, true].map(|shelf| End::Escape { shelf });
+    for end in [End::Reader, End::Host, End::Selects]
+        .into_iter()
+        .chain(escapes)
+    {
         // The look's first window, drawn, the decode not yet settled on it. The worker may settle
         // before that frame or the next, and the look goes on or is over: it looks again.
         let looked = (0..200).find_map(|_| {
             h.state_mut().state.window = Window::At(window.clone());
             select(&mut h, from.0);
-            h.get_by_label_contains("Plot.").focus();
+            match end {
+                End::Escape { shelf: true } => h.get_by_label("Next item").focus(),
+                _ => h.get_by_label_contains("Plot.").focus(),
+            }
             h.run_steps(2);
             step(&mut h, Step::Next);
             h.step();
@@ -2837,12 +2849,16 @@ fn moving_the_window_or_selecting_ends_a_look_past_it_where_it_is() {
                 h.state_mut().decoded.chosen.selected = Some((0, parts[0].0));
                 parts[0].0
             }
+            End::Escape { .. } => {
+                h.key_press(egui::Key::Escape);
+                from.0
+            }
         };
         h.step();
         assert_eq!(h.state().decoded.stepping(), None, "{end:?} ended it");
         let moved = h.state().state.window.clone();
         match end {
-            End::Selects => assert_eq!(moved, Window::At(looked)),
+            End::Selects | End::Escape { .. } => assert_eq!(moved, Window::At(looked)),
             _ => assert_ne!(moved, Window::At(looked)),
         }
         for _ in 0..40 {
@@ -2852,6 +2868,7 @@ fn moving_the_window_or_selecting_ends_a_look_past_it_where_it_is() {
         }
         assert_eq!(h.state().decoded.chosen.selected, Some((0, selected)));
         assert_eq!(h.state().state.window, moved, "left where it went");
+        assert_eq!(h.state().cursors.ticks(), placed, "{end:?}");
     }
 }
 
@@ -5319,7 +5336,7 @@ const UART_END: i64 = 2_700_000;
 
 /// A UART's two lines at 115,200 baud, 8 data bits, no parity and 1 stop bit, on 1 ns ticks: TX's
 /// text, `tx`, from 100 µs on, and RX's from 1.5 ms; the recording ends at `end`.
-fn uart_lines(tx: &str, end: i64) -> Vec<u8> {
+pub(super) fn uart_lines(tx: &str, end: i64) -> Vec<u8> {
     uart_sent([(100_000, tx), (1_500_000, RX.0)], end)
 }
 

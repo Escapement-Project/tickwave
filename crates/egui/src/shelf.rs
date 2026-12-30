@@ -18,6 +18,8 @@
 //! What it draws only reads its state: what the reader does is an `Act`, done once all is drawn.
 
 mod act;
+#[cfg(feature = "article")]
+pub(crate) mod alone;
 mod card;
 mod foot;
 mod head;
@@ -39,7 +41,7 @@ use std::ops::Range;
 use egui::layers::ShapeIdx;
 use egui::{
     Align, CursorIcon, EventFilter, Id, Key, Layout, Popup, Pos2, Rect, Response, Sense, Shape,
-    Stroke, Ui, UiBuilder, pos2, vec2,
+    Stroke, Ui, UiBuilder, Vec2, pos2,
 };
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{KindId, Span};
@@ -58,6 +60,7 @@ use crate::icons;
 use crate::keyboard::{keyboard_last, letters};
 use crate::keys::{self, KEYS, Press};
 use crate::lays::Lays;
+use crate::modal::button_height;
 use crate::palette::Palette;
 use crate::rows::ROW_STEP;
 use crate::track::decoder_roles;
@@ -880,7 +883,8 @@ impl<'a> Shelf<'a> {
         let needed = self.state.needs;
         let beam = self.parts(ui, (room.shelf, &entries), held, step, &mut did);
         if let Some(beam) = &beam {
-            self.join(ui, room, (under, beam));
+            let room = (room.above, room.shelf.top());
+            join(ui, self.palette, (self.shown, room), (under, beam));
         }
         let joined = beam.is_some() && self.shown.column.held.is_some();
         self.light(ui, room.above, joined);
@@ -1294,17 +1298,6 @@ impl<'a> Shelf<'a> {
         grip::bar(p, painter, grip::EDGE, middle, false, shelf.width(), lit);
     }
 
-    /// Joins a card's item on the plot to its cells, `under` what else the shelf holds.
-    fn join(&self, ui: &Ui, room: Room, (under, beam): (ShapeIdx, &Beam)) {
-        let (p, top) = (self.palette, room.shelf.top());
-        let shapes = beam.shapes(self.shown, top + 1.0, p);
-        ui.painter().set(under, Shape::Vec(shapes));
-        let plot = ui
-            .painter()
-            .with_clip_rect(ui.clip_rect().intersect(room.above));
-        beam.wash(&plot, self.shown, top, p.wash);
-    }
-
     fn standing(&self) -> Standing<'a> {
         Standing {
             shown: self.shown,
@@ -1352,7 +1345,12 @@ impl<'a> Shelf<'a> {
             Some((_, state)) => {
                 if let Some(((r, recipe), note)) = held.zip(note) {
                     let window = &window;
-                    let of = Of { r, recipe, window };
+                    let of = Of {
+                        r,
+                        recipe,
+                        window,
+                        moment: true,
+                    };
                     state.chosen.note(note, (&analyses, &of));
                 }
                 if selected || matches!(self.state.open, Some(List::Decoder(_))) {
@@ -1401,14 +1399,18 @@ impl<'a> Shelf<'a> {
         let ours = self.state.focus_in && !popup && !under;
         let escaped = ours && KEYS.take(ui.ctx(), keys::SHELF, Key::Escape);
         // It stops what takes long first.
+        let anywhere = escaped || self.shown.escaped;
         let open = self.state.open.as_ref().filter(|_| !self.state.writing);
-        let stops = match open {
-            Some(List::Cursors) => escaped && self.state.table.stop(),
-            Some(List::Pairs) => (escaped || self.shown.escaped) && self.state.pairs.stop(),
-            _ => false,
-        };
+        let mut decoded = self.decoded.as_mut().map(|(_, state)| state);
+        let stops = (anywhere && decoded.as_mut().is_some_and(|state| state.stop_look()))
+            || match open {
+                Some(List::Cursors) => escaped && self.state.table.stop(),
+                Some(List::Pairs) => anywhere && self.state.pairs.stop(),
+                _ => false,
+            };
         let reads = self.state.open == Some(List::Pairs) && self.state.pairs.reads();
-        hold_escape(ui.ctx(), self.plot, reads);
+        let looks = decoded.is_some_and(|state| state.looks());
+        hold_escape(ui.ctx(), self.plot, reads || looks);
         if stops {
             // Escape has had the focus let go of.
             match escaped {
@@ -1447,14 +1449,29 @@ impl<'a> Shelf<'a> {
     }
 }
 
-/// Has the graph of `plot` leave the next Escape on it to the shelf, which stops what it reads by
-/// that before the cursors go.
+/// Has the graph of `plot` leave the next Escape on it to the shelf, which stops what it reads or the
+/// look for the next item by that before the cursors go.
 fn hold_escape(ctx: &egui::Context, plot: Id, reads: bool) {
     let id = keys::held_escape(plot);
     ctx.data_mut(|d| match reads {
         true => _ = d.insert_temp(id, ()),
         false => d.remove::<()>(id),
     });
+}
+
+/// Joins a card's item on the plot, over `top` in `above`, to its cells, `under` what else the shelf
+/// holds.
+fn join(
+    ui: &Ui,
+    p: &Palette,
+    (shown, (above, top)): (&Shown, (Rect, f32)),
+    (under, beam): (ShapeIdx, &Beam),
+) {
+    let shapes = beam.shapes(shown, top + 1.0, p);
+    ui.painter().set(under, Shape::Vec(shapes));
+    let clip = ui.clip_rect().intersect(above);
+    let plot = ui.painter().with_clip_rect(clip);
+    beam.wash(&plot, shown, top, p.wash);
 }
 
 /// The button that shuts what stands at the right, in `at`, and the line that parts it from a list
@@ -1626,6 +1643,7 @@ impl Standing<'_> {
         let selected = !item || scene.chosen.selected.is_some() || scene.chosen.gone;
         let how = How {
             kept: false,
+            alone: false,
             shuts: false,
             back: state.open.is_some() && !sides.0,
             pinned: (pinned.as_ref()).is_some_and(|p| Some(p.kept.at) == now.map(|now| now.at)),
@@ -1801,8 +1819,10 @@ fn takes_focus(ui: &Ui) -> bool {
 
 /// The ✕ at the top right of what is selected, in `at`; whether it was pressed.
 fn shut(ui: &mut Ui, p: &Palette, at: Rect) -> bool {
-    let corner = pos2(at.right() - SHUTS + 2.0, at.top());
-    let ui = &mut within(ui, Rect::from_min_size(corner, vec2(26.0, 26.0)), "shut");
+    // Its right edge stays where it is, however large the host's style has its buttons.
+    let side = button_height(ui).max(26.0);
+    let corner = pos2(at.right() - SHUTS + 28.0 - side, at.top());
+    let ui = &mut within(ui, Rect::from_min_size(corner, Vec2::splat(side)), "shut");
     icons::button(ui, p, icons::Mark::Shut, "Shut what's selected").clicked()
 }
 

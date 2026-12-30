@@ -67,6 +67,8 @@ pub struct ViewState {
     /// The focused note in the lane of notes, by annotation id: drawn in ink and its bounds ruled
     /// across the rows. A click on a note sets it; a host may too.
     pub note: Option<String>,
+    /// The window was gone to (`ViewState::go`), and not yet drawn.
+    pub(crate) goes: bool,
 }
 
 impl Default for ViewState {
@@ -80,6 +82,7 @@ impl Default for ViewState {
             overlay_right: BTreeMap::new(),
             length_heights: BTreeMap::new(),
             note: None,
+            goes: false,
         }
     }
 }
@@ -95,6 +98,12 @@ pub(crate) enum Kept {
 }
 
 impl ViewState {
+    /// Shows `window`, and has the graph ease there from what it shows as a zoom step does. One set in
+    /// `ViewState::window` is drawn at once.
+    pub fn go(&mut self, window: Range<i64>) {
+        (self.window, self.goes) = (Window::At(window), true);
+    }
+
     fn kept(&mut self, k: Kept) -> (&mut BTreeMap<usize, f32>, usize) {
         match k {
             Kept::Channel(c) => (&mut self.heights, c),

@@ -29,6 +29,22 @@ impl DecodeState {
         by.ctx.request_repaint();
     }
 
+    /// Whether the decoders' sheet is open, or has a change of the reader's still to make.
+    pub fn has_sheet(&self) -> bool {
+        self.decoders.shows()
+    }
+
+    /// Has the sheet that `was` has open over the decode `of`, with what is typed in it, and whatever
+    /// else the reader asked for there: for a host that puts another decode in that one's place, one
+    /// started with its `Decode::recipe`, as for a capture converted again. The sheet goes on with what
+    /// `of` has until the new decode is bound, so that nothing in it moves or loses the focus. What the
+    /// reader asks for meanwhile is made then.
+    pub fn carry_sheet(&mut self, of: Decode, was: Self) {
+        self.decoders = was.decoders;
+        // Of two in a row, the first alone may have been bound.
+        self.before = Some(was.before.unwrap_or(of));
+    }
+
     /// With `on`, the list of what can have a row offers a decoder from a module, for a host that loads
     /// them: it reads `take_module_asked`.
     pub fn enable_modules(&mut self, on: bool) {
@@ -66,18 +82,23 @@ impl Decode {
         state.decoders.back.give(ctx);
         let made = self.make_asked(state);
         if !state.decoders.shows() {
+            state.before = None;
             return None;
         }
         let window = state.shown.as_ref().map(|shown| shown.window.clone());
         let window = window.unwrap_or_else(|| 0..viewer.recording(|r| r.length()));
+        let before = state.before.take();
         let mut g = self.lock();
-        let settled = !g.rebinding && !made;
+        let binding = matches!(g.phase, Phase::Binding);
+        let mut was = before.as_ref().filter(|_| binding).map(Self::lock);
+        let stands_in = was.is_some();
+        let settled = !stands_in && !g.rebinding && !made;
         let registry = self.registry();
         let graph = state.shown.as_ref().filter(|_| others.places);
         let decoders = &mut state.decoders;
         let mut show =
             |of: &Decoders<'_>| decoders.show(ctx, palette, of, (viewer, window.clone()), others);
-        let asks = match &mut *g {
+        let asks = match &mut **was.as_mut().unwrap_or(&mut g) {
             Inner {
                 phase: Phase::Running(r),
                 recipe,
@@ -111,9 +132,12 @@ impl Decode {
             } => show(&Decoders::None(why)),
             _ => show(&Decoders::Waits),
         };
-        drop(g);
-        if let Some(change) = asks.change {
-            self.make(state, change);
+        drop((was, g));
+        state.before = before.filter(|_| stands_in);
+        match asks.change {
+            Some(change) if stands_in => state.decoders.change = Some(change),
+            Some(change) => self.make(state, change),
+            None => {}
         }
         if let Some((id, hides)) = asks.hides {
             state.hide_rows(&id, hides);

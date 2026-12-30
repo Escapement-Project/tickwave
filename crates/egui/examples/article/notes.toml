@@ -1,0 +1,32 @@
+format = "tickwave-annotations/1.1"
+recording = "identify-swd.tickwave"
+recording_id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697"
+
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+label = "SWD"
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[annotation]]
+id = "attach"
+start = "376.719436 ms"
+end = "377.140560 ms"
+channels = ["SWCLK", "SWDIO"]
+label = "Attaching, up to the first read"
+
+[[annotation]]
+id = "reset-clock"
+start = 376719436
+end = 376774080
+channels = ["SWCLK"]
+label = "The reset's clock, up to its last rising edge"
+text = "The probe holds SWDIO high for 51 clocks. The debug port asks for 50 or more."
+measure = { channel = "SWCLK", what = "duration" }
+
+[[annotation]]
+id = "dpidr-read"
+ref = "swd/transfer/377095057"
+label = "Reading the debug port's ID register"
+text = "The probe drives the request, the chip the acknowledge and the data, 0x6BA02477."

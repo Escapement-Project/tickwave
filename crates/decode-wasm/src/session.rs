@@ -16,8 +16,8 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, Common, DecodeOptions, Hit, LIST_ITEMS_AT_MOST, Lane,
-    NO_SUCH_ANALYSIS, Opens, Origin, Record, Running, Search, SearchFor, Wrongs, cite, foot, held,
-    named, on_channels, settings, tab_added,
+    NO_SUCH_ANALYSIS, Opens, Origin, Record, Running, Search, SearchFor, Wrongs, cite, clock_port,
+    foot, held, named, on_channels, settings, tab_added,
 };
 use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled};
@@ -542,16 +542,7 @@ impl Session {
             })
             .collect();
         let name = r.host.name(lane.id);
-        let inputs = (self.recipe.analyses.iter())
-            .find(|a| a.id == name)
-            .map_or_else(Vec::new, |a| {
-                (a.inputs.iter())
-                    .map(|(p, i)| match i {
-                        recipe::Input::Channel(c) => json!([p, c]),
-                        recipe::Input::Analysis(x) => json!([p, {"analysis": x}]),
-                    })
-                    .collect()
-            });
+        let inputs = inputs(&self.recipe, name);
         let kinds: Vec<&str> = lane.schema.kinds.iter().map(|k| k.name.as_ref()).collect();
         let texts: Vec<Json> = (named_texts(&lane.name, &lane.schema).into_iter())
             .map(|(kind, name)| json!([kind.0, name]))
@@ -577,6 +568,7 @@ impl Session {
             "roles": roles,
             "texts": texts,
             "inputs": inputs,
+            "clock": clock_port(def),
             "settings": settings,
             "record": r.recorded(k),
             "recordSaid": r.recorded_plainly(k),
@@ -1964,6 +1956,16 @@ fn bound(
     )?;
     running.write_values(with.values);
     Ok(running)
+}
+
+/// What each input of the analysis `name` of `recipe` reads.
+fn inputs(recipe: &Recipe, name: &str) -> Vec<Json> {
+    let own = recipe.analyses.iter().find(|a| a.id == name);
+    let read = |(port, input): &(String, recipe::Input)| match input {
+        recipe::Input::Channel(c) => json!([port, c]),
+        recipe::Input::Analysis(x) => json!([port, { "analysis": x }]),
+    };
+    own.map_or_else(Vec::new, |a| a.inputs.iter().map(read).collect())
 }
 
 /// Each row of `schema` as a view lists it: its first lane, its lanes, its name and the bits row

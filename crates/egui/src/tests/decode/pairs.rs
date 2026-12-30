@@ -75,6 +75,10 @@ fn long() -> Vec<u8> {
 
 /// The list open on the periods of `file`'s clock, its reads through the gate.
 fn timed(file: Vec<u8>) -> (H, Opens) {
+    timed_in(file, palette())
+}
+
+fn timed_in(file: Vec<u8>, palette: crate::Palette) -> (H, Opens) {
     let ctx = egui::Context::default();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("clock.tickwave");
@@ -92,8 +96,7 @@ fn timed(file: Vec<u8>) -> (H, Opens) {
         shelf: ShelfState::default(),
         cursors: Cursors::default(),
     };
-    let draw = |ui: &mut egui::Ui, v: &mut Timed| {
-        let palette = palette();
+    let draw = move |ui: &mut egui::Ui, v: &mut Timed| {
         let graph = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
             .lanes(&[0])
             .cursors(&mut v.cursors)
@@ -475,4 +478,33 @@ fn of_more_pairs_than_are_listed_each_can_be_gone_to() {
     h.run_steps(3);
     let first = rows(&h).remove(0);
     assert!(first.starts_with("105.100 ms  20 µs"), "{first}");
+}
+
+/// A card's count between its arrows stays clear of them, however many there are.
+#[test]
+fn a_long_count_keeps_off_the_arrows_beside_it() {
+    let mut large = palette();
+    large.figures.size *= 1.5;
+    let (mut h, _gate) = timed_in(long(), large);
+    h.get_by_label(TIMING).click();
+    waits(&mut h, "all of them", |h| {
+        tally(h) == "the first 10,000 of 1,200,000"
+    });
+    let list = h.get_by_role(Role::ListBox).rect();
+    click(&mut h, list.left_top() + egui::vec2(60.0, 40.0));
+    waits(&mut h, "its card", |h| {
+        h.query_by_label("Next pair").is_some()
+    });
+    let texts = super::super::flat(&h.output().shapes);
+    let counted = (texts.iter()).find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == "of 10,000" => Some(t.visual_bounding_rect()),
+        _ => None,
+    });
+    let counted = counted.expect("in two lines").x_range();
+    let arrow = |name| h.get_by_role_and_label(Role::Button, name).rect();
+    let clear = [
+        counted.min - arrow("Previous pair").right(),
+        arrow("Next pair").left() - counted.max,
+    ];
+    assert!(clear.iter().all(|&by| by > 7.0), "{clear:?}");
 }

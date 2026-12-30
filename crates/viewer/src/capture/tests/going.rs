@@ -39,7 +39,11 @@ fn back_and_forward_go_through_the_windows_rested_on() {
     rest(&mut scene, third.clone());
     scene.press(BACK);
     assert_eq!(at(&scene), second);
+    let on_the_way = scene.seen().1;
     scene.eased(vec![]);
+    let there = scene.seen().1;
+    assert_ne!(on_the_way, there, "it eases there");
+    assert_eq!(scene.seen().1, there);
     scene.press(BACK);
     assert_eq!(at(&scene), FIRST);
     assert_eq!(scene.trail.leads(), [false, true]);

@@ -3033,6 +3033,7 @@ export class TickwaveView extends TickwaveElement {
     const shelf: Shelf = new Shelf({
       ...this.#cardHost(),
       go: (at) => this.#decoding.select(at, true),
+      stopLook: () => this.#decoding.stopLook(),
       length,
       timebase,
       time,
@@ -3801,10 +3802,7 @@ export class TickwaveView extends TickwaveElement {
           } else if (this.#drag?.stretch) {
             this.#putStretchBack(this.#drag);
             this.#drag = null;
-          } else if (!this.#tools?.shelf.halt()) {
-            this.#clearMarks();
-            this.#decoding.stopLook();
-          }
+          } else if (!this.#decoding.stopLook() && !this.#tools?.shelf.halt()) this.#clearMarks();
           break;
         default:
           return;
