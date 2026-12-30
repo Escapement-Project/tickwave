@@ -1399,14 +1399,18 @@ impl<'a> Shelf<'a> {
         let ours = self.state.focus_in && !popup && !under;
         let escaped = ours && KEYS.take(ui.ctx(), keys::SHELF, Key::Escape);
         // It stops what takes long first.
+        let anywhere = escaped || self.shown.escaped;
         let open = self.state.open.as_ref().filter(|_| !self.state.writing);
-        let stops = match open {
-            Some(List::Cursors) => escaped && self.state.table.stop(),
-            Some(List::Pairs) => (escaped || self.shown.escaped) && self.state.pairs.stop(),
-            _ => false,
-        };
+        let mut decoded = self.decoded.as_mut().map(|(_, state)| state);
+        let stops = (anywhere && decoded.as_mut().is_some_and(|state| state.stop_look()))
+            || match open {
+                Some(List::Cursors) => escaped && self.state.table.stop(),
+                Some(List::Pairs) => anywhere && self.state.pairs.stop(),
+                _ => false,
+            };
         let reads = self.state.open == Some(List::Pairs) && self.state.pairs.reads();
-        hold_escape(ui.ctx(), self.plot, reads);
+        let looks = decoded.is_some_and(|state| state.looks());
+        hold_escape(ui.ctx(), self.plot, reads || looks);
         if stops {
             // Escape has had the focus let go of.
             match escaped {
@@ -1445,8 +1449,8 @@ impl<'a> Shelf<'a> {
     }
 }
 
-/// Has the graph of `plot` leave the next Escape on it to the shelf, which stops what it reads by
-/// that before the cursors go.
+/// Has the graph of `plot` leave the next Escape on it to the shelf, which stops what it reads or the
+/// look for the next item by that before the cursors go.
 fn hold_escape(ctx: &egui::Context, plot: Id, reads: bool) {
     let id = keys::held_escape(plot);
     ctx.data_mut(|d| match reads {

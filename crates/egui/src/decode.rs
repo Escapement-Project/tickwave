@@ -1299,9 +1299,19 @@ struct Stepping {
     seen: Range<i64>,
 }
 
-#[cfg(test)]
 impl DecodeState {
-    /// The windows a look past the window has shown, while one is under way.
+    /// Whether it looks past the window for the item after the selected one, or before it.
+    pub(crate) fn looks(&self) -> bool {
+        self.stepping.is_some()
+    }
+
+    /// Ends that look, the window left where it is. Whether one was under way.
+    pub(crate) fn stop_look(&mut self) -> bool {
+        self.stepping.take().is_some()
+    }
+
+    /// The windows such a look has shown, while one is under way.
+    #[cfg(test)]
     pub(crate) fn stepping(&self) -> Option<u32> {
         self.stepping.as_ref().map(|s| s.plan.moves())
     }
