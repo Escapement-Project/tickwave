@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.4.0
 
 Both viewers have a new interface. The whole capture is a strip over the rows, each decoder is one row
 among the channels, and the foot says what the recording holds: press the errors, a decoder or the notes

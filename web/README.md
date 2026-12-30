@@ -9,7 +9,7 @@ loader reads the dev page's in-memory fixtures.
 If you want to put a recording in a page, read [The elements](#the-elements), or [the same thing on
 tickwave's site](https://escapement-project.github.io/tickwave/docs/elements.html). In its examples,
 `vX.Y.Z` stands for a [release](https://github.com/Escapement-Project/tickwave/releases), such as
-v0.3.0, and the site fills that in.
+v0.4.0, and the site fills that in.
 
 ## Running it
 
