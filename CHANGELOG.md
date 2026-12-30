@@ -162,6 +162,7 @@ package.
   Elements work in shadow roots, and with React, Vue, Solid, LiveView, Turbo and htmx. Each release has
   `tickwave-web-vX.Y.Z.zip`, with the files to serve yourself.
 - **Merges:** a long capture merged with a simulator's dump in femtoseconds could leave the page blank.
+- **Notes on decoded items** could stay pending on a slow or busy computer.
 - **Recordings with their notes inside:** a sidecar saved from one comes with the files programs wrote,
   which it names. With `tickwave open`, a note on one couldn't be saved at all.
 - **Large recordings:** many channels, thousands of gaps, or a sidecar with thousands of problems don't hold
