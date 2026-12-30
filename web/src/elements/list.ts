@@ -1060,7 +1060,8 @@ export class List {
       if (b.textContent === count) return;
       b.textContent = count;
       if (c.figure === undefined) return;
-      const { style, dataset, offsetWidth: width } = chip as HTMLElement;
+      const { style, dataset } = chip as HTMLElement;
+      const { width } = chip.getBoundingClientRect();
       const widest = c.holds ? Math.max(Number(dataset.widest ?? 0), width) : width;
       // Room for a figure still to change lies beside the chip, which is as wide as what it says.
       style.marginRight = widest > width ? `${widest - width}px` : "";
