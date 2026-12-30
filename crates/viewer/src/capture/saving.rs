@@ -125,7 +125,8 @@ impl Capture {
                 Plan::Merge(MergePlan {
                     inputs: merging.inputs.clone(),
                     settings,
-                    decoders: self.decoders_by_saved_name(),
+                    first: self.on_first(),
+                    decoders: self.merge_decoders(),
                     opens: self.opens(),
                     destination,
                 })
@@ -317,7 +318,7 @@ impl Capture {
     }
 
     /// Each channel's name in what Save writes: the one typed for it, else its own.
-    fn saved_names(&self) -> Vec<String> {
+    pub(super) fn saved_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self.channels.iter().map(|c| c.name.clone()).collect();
         for (c, name) in (self.stage.shaping())
             .map(Shaping::names)
@@ -330,7 +331,7 @@ impl Capture {
 
     /// The decoders running, reading the channels Save writes by the names it gives them, and how
     /// many of them read one it leaves out.
-    fn decoders_by_saved_name(&self) -> Carried {
+    pub(super) fn decoders_by_saved_name(&self) -> Carried {
         let tables = self.decoding.recipe.to_tables();
         let names = self.saved_names();
         let named = |name: &str| {

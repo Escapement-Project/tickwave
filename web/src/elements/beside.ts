@@ -5,6 +5,7 @@ import type { TraceStretch } from "../decode/protocol.ts";
 import type { Palette } from "../palette.ts";
 import { readAt } from "../prober.ts";
 import { formatMarks, formatValue } from "../readouts.ts";
+import { unscoped } from "../render/fit.ts";
 import { SmallTraces, type Recorded, type SmallRow } from "../render/small.ts";
 import type { AnalogChannel } from "../source.ts";
 import { el } from "./dom.ts";
@@ -30,7 +31,7 @@ export const BESIDE_CSS = `
 .list .row > canvas { background: var(--surface, Canvas); }
 .list:not(.traced) .row > :is(.value, canvas) { display: none; }
 .list .row[aria-selected=true] > canvas { outline: 2px solid var(--ink, CanvasText); outline-offset: -2px; }
-.narrow .list .beside select { height: 36px; font-size: 16px; }
+.narrow .list .beside select { min-width: 0; height: 36px; font-size: 16px; text-overflow: ellipsis; }
 .narrow .list .beside .figures { display: none; }
 `;
 
@@ -86,10 +87,11 @@ export class BesideRows {
     const on = of !== null && index !== NOTHING;
     this.#traces.take(of, !on ? [] : index === ALL ? wires : [index]);
     const both = wires.length > 1;
-    const options = JSON.stringify([both, channels.map((c, i) => [c.kind, of!.name(i)])]);
+    const names = unscoped(channels.map((_, i) => of!.name(i)));
+    const options = JSON.stringify([both, channels.map((c, i) => [c.kind, names[i]])]);
     if (this.#select.dataset.says !== options) {
       this.#select.dataset.says = options;
-      const each = channels.flatMap((c, i) => (c.kind === "unavailable" ? [] : [new Option(of!.name(i), String(i))]));
+      const each = channels.flatMap((c, i) => (c.kind === "unavailable" ? [] : [new Option(names[i], String(i))]));
       this.#select.replaceChildren(...(both ? [new Option("both wires", String(ALL))] : []), ...each);
     }
     this.#select.value = String(index);

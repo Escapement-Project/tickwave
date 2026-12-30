@@ -21,7 +21,7 @@ use crate::palette::Palette;
 use crate::pick::{self, Choice, Pick};
 use crate::shelf::act::Act;
 use crate::shelf::icons::{self, Mark};
-use crate::shelf::list::{Boxed, Columns, ROW, View};
+use crate::shelf::list::{Boxed, Columns, ROW, TRACED, View};
 use crate::shelf::rows::Rows;
 use crate::shelf::trace::Traces;
 use crate::shelf::{BOTH, Did, Export, LIST, List, SIDE, Scene, foot, placed, within};
@@ -31,6 +31,8 @@ const PAD: f32 = 4.0;
 /// How tall a chip is, and the line it stands in.
 const CHIP: f32 = 24.0;
 const LINE: f32 = 28.0;
+/// The line of what the figures beside the traces are.
+const FIGURED: f32 = 18.0;
 /// How wide the bar is that says how much of the recording is read.
 const BAR: f32 = 100.0;
 const KINDS: [EdgeKind; 3] = [EdgeKind::Rise, EdgeKind::Fall, EdgeKind::Edge];
@@ -81,9 +83,9 @@ impl Pairs {
         if let Some(at) = at {
             let ui = &mut within(ui, at, "list");
             view.waits(ui);
-            self.head(ui, on, did);
+            let line = self.head(ui, on, did);
             needs = ui.cursor().top() - at.top();
-            needs += self.rows(Some(ui), on, (view, step), did);
+            needs += self.rows(Some((ui, line)), on, (view, step), did);
         } else {
             self.rows(None, on, (view, step), did);
             self.traces.iter_mut().for_each(Traces::let_go);
@@ -122,10 +124,11 @@ impl Pairs {
         1 + usize::from(self.traces[1].of().is_some())
     }
 
-    /// Draws the rows in what `ui` has left, where it draws any. How tall they are.
+    /// Draws the rows in what `ui` has left, where it draws any, and in the line over them what the
+    /// figures beside their traces are. How tall they are.
     fn rows(
         &mut self,
-        ui: Option<&mut Ui>,
+        ui: Option<(&mut Ui, Rect)>,
         on: &On<'_>,
         (view, step): (&mut View, Option<bool>),
         did: &mut Did,
@@ -138,7 +141,7 @@ impl Pairs {
         };
         let rows = Rows::Pairs(&listing);
         let columns = match &ui {
-            Some(ui) => {
+            Some((ui, _)) => {
                 let wide = ui.available_width();
                 Columns::of_pairs(ui, wide, scene, (&self.traces[..traced], &listing))
             }
@@ -157,7 +160,8 @@ impl Pairs {
             boxed.step(view, scene, (next, false), did);
         }
         let mut needs = 2.0 * ROW;
-        if let Some(ui) = ui {
+        if let Some((ui, line)) = ui {
+            columns.heads(ui, scene.p, line);
             let traces = &mut self.traces[..traced];
             needs = needs.max(boxed.show(ui, view, scene, traces, did));
             if let Some(says) = empty.filter(|_| listing.rows.is_empty()) {
@@ -184,7 +188,8 @@ impl Pairs {
         })
     }
 
-    fn head(&mut self, ui: &mut Ui, on: &On<'_>, did: &mut Did) {
+    /// What stands over the rows, and where the line is that is left for them right over them.
+    fn head(&mut self, ui: &mut Ui, on: &On<'_>, did: &mut Did) -> Rect {
         // As it is with a card beside it, so that a row pressed stays where it was pressed.
         let wide = ui.available_width();
         let wide = match on.wide >= BOTH {
@@ -195,12 +200,21 @@ impl Pairs {
         self.spreads(ui, (on, wide), did);
         self.chips(ui, (on, wide), did);
         self.meter(ui, on.scene.p);
+        let tall = if ui.available_width() >= TRACED {
+            FIGURED
+        } else {
+            0.0
+        };
+        let (_, line) = ui.allocate_space(vec2(ui.available_width(), tall));
+        let hair = egui::Stroke::new(1.0, on.scene.p.hair);
+        (ui.painter()).hline(line.x_range(), line.bottom() - 0.5, hair);
         // Clear of the edge that the rows have with the focus.
         ui.add_space(PAD);
+        line
     }
 
     /// The question, and what there is to do with the list at its right: in two lines where all of
-    /// it has no room in one of `wide`.
+    /// it has no room in one of `wide`, whichever wires and edges it names.
     fn sentence(&mut self, ui: &mut Ui, (on, wide): (&On<'_>, f32), did: &mut Did) {
         let Some(ends) = self.ends else { return };
         let (p, scene) = (on.scene.p, on.scene);
@@ -210,16 +224,19 @@ impl Pairs {
         let gap = ui.spacing().item_spacing.x;
         let marks = 3.0 + f32::from(u8::from(scene.exports));
         let marks = marks * (tall + gap);
-        let half = |ui: &Ui, words: &str, end: &PairEnd| {
-            let picks = [scene.channel(end.channel).to_owned(), kinded(ui, end.kind)];
-            let picks = picks.map(|says| pick::width(ui, &[says]) + 2.0 * gap);
-            let words = words.to_owned();
-            let words = (ui.painter()).layout_no_wrap(words, p.labels.clone(), p.ink_2);
-            words.size().x + picks.iter().sum::<f32>()
-        };
+        let wires = on.from.wires();
+        let listed = scene.listed();
+        let names: Vec<String> = wires.iter().map(|&c| listed(c).to_owned()).collect();
+        let (names, kinds) = (pick::width(ui, &names), KINDS.map(|kind| kinded(ui, kind)));
         let words = ["From", "to the next"];
-        let [first, second] = [0, 1].map(|k| half(ui, words[k], &ends[k]));
-        let one = first + second + marks <= wide;
+        let [first, second] = words.map(|words| {
+            let words = (ui.painter()).layout_no_wrap(words.into(), p.labels.clone(), p.ink_2);
+            words.size().x + pick::width(ui, &kinds) + 4.0 * gap
+        });
+        let one = first + second + 2.0 * names + marks <= wide;
+        // Each no wider than its line has room for.
+        let from = (words[0], &wires[..], names.min(wide - marks - first));
+        let next = (words[1], &wires[..], names.min(wide - second));
         let row = room.with_max_y(room.top() + tall);
         let mut to = ends;
         let left = |at: Rect, salt| {
@@ -229,16 +246,16 @@ impl Pairs {
         let at = row.with_max_x(row.right() - marks);
         let lay = left(at, "the first edge")(ui);
         ui.scope_builder(lay, |ui| {
-            self.end(ui, on, (0, words[0]), &mut to);
+            self.end(ui, on, (0, from), &mut to);
             if one {
-                self.end(ui, on, (1, words[1]), &mut to);
+                self.end(ui, on, (1, next), &mut to);
             }
         });
         if !one {
             let from = pos2(row.left(), row.bottom() + PAD);
             let at = Rect::from_min_size(from, vec2(row.right() - from.x, tall));
             let lay = left(at, "the second edge")(ui);
-            ui.scope_builder(lay, |ui| self.end(ui, on, (1, words[1]), &mut to));
+            ui.scope_builder(lay, |ui| self.end(ui, on, (1, next), &mut to));
         }
         let at = row.with_min_x(row.right() - marks + gap);
         let layout = Layout::left_to_right(Align::Center);
@@ -251,19 +268,25 @@ impl Pairs {
         }
     }
 
-    /// The wire of end `k` and which of its edges, after `words`.
-    fn end(&self, ui: &mut Ui, on: &On<'_>, (k, words): (usize, &str), to: &mut [PairEnd; 2]) {
+    /// The wire of end `k` and which of its edges, after `words`: one of `wires`, which holds the
+    /// width beside them, so that what comes after it stays.
+    fn end(
+        &self,
+        ui: &mut Ui,
+        on: &On<'_>,
+        (k, (words, wires, wide)): (usize, (&str, &[usize], f32)),
+        to: &mut [PairEnd; 2],
+    ) {
         let (p, scene) = (on.scene.p, on.scene);
         ui.label(RichText::new(words).color(p.ink_2));
-        let wires = on.from.wires();
-        let names: Vec<Choice<'_>> = (wires.iter())
-            .map(|&c| Choice::new(scene.channel(c)))
-            .collect();
+        let listed = scene.listed();
+        let names: Vec<Choice<'_>> = wires.iter().map(|&c| Choice::new(listed(c))).collect();
         let name = ["From wire", "To wire"][k];
         let now = scene.channel(to[k].channel);
         let id = ui.scope_id().with(("wire", k));
         let at = wires.iter().position(|&c| c == to[k].channel);
-        let choose = Pick::new(id, now, "Wire", &names).current(at);
+        let choose = Pick::new(id, listed(to[k].channel), "Wire", &names);
+        let choose = choose.width(wide).current(at);
         let (button, taken) = pick::pick(ui, p, &choose);
         icons::named(&button, &format!("{name}: {now}"));
         if let Some(n) = taken {
@@ -498,13 +521,13 @@ impl Pairs {
         on: &On<'_>,
         (ends, pairs): ([PairEnd; 2], &Counted),
     ) -> Vec<(Option<Alone>, String, String)> {
-        let scene = on.scene;
+        let (scene, listed) = (on.scene, on.scene.listed());
         let mut chips = Vec::new();
         for (k, left) in pairs.alone.iter().enumerate() {
             // Of one wire each edge between two pairs is of both.
             if left.count > 0 && ends[0].channel != ends[1].channel {
                 let end = ends[k];
-                let (name, kind) = (scene.channel(end.channel), edges(end.kind, left.count));
+                let (name, kind) = (listed(end.channel), edges(end.kind, left.count));
                 let says = format!("{name} {kind} in no pair");
                 chips.push((Some(Alone::End(k)), format_count(left.count as i64), says));
             }
@@ -518,7 +541,7 @@ impl Pairs {
         let cut = (self.limit.as_ref()).map(|l| pairs.unit.limit(&l.time, scene.timebase));
         let (n, says) = if let Some(wider) = &pairs.wider {
             let shortest = pairs.unit.format(wider.shortest.ticks, scene.timebase);
-            let name = scene.channel(ends[wider.end].channel);
+            let name = listed(ends[wider.end].channel);
             let under = match (&self.limit, cut.and_then(|cut| pairs.wider_past(cut))) {
                 (Some(limit), Some(past)) => {
                     format!(", {} under {}", format_count(past.under as i64), limit.says)
@@ -528,7 +551,7 @@ impl Pairs {
             let says = format!("with both edges of {name}, the shortest {shortest}{under}");
             (wider.count, says)
         } else if let Some((end, _)) = self.widened {
-            let name = scene.channel(ends[end].channel);
+            let name = listed(ends[end].channel);
             (pairs.count, format!("with both edges of {name}"))
         } else {
             return chips;
@@ -555,8 +578,7 @@ impl Pairs {
     }
 
     /// How much of the recording is read, with what stops it, once that takes a while: from then on
-    /// it has a line of its own, so that the rows stay when it is done. Where it failed, why. And
-    /// the line over the rows.
+    /// it has a line of its own, so that the rows stay when it is done. Where it failed, why.
     fn meter(&mut self, ui: &mut Ui, p: &Palette) {
         let reading = self.reading();
         let time = ui.input(|i| i.time);
@@ -588,9 +610,6 @@ impl Pairs {
                 }
             });
         }
-        let hair = egui::Stroke::new(1.0, p.hair);
-        let y = ui.cursor().top();
-        ui.painter().hline(ui.max_rect().x_range(), y - 0.5, hair);
     }
 
     /// The channel of the small traces, which the reader chooses: both wires' first, or the one
@@ -601,11 +620,12 @@ impl Pairs {
         let channels = &scene.facts.channels;
         let one = (a.channel == b.channel).then_some(a.channel);
         let other = |c: &usize| channels[*c].unavailable.is_none() && Some(*c) != one;
-        let own = one.map_or(BOTH_WIRES, |c| scene.channel(c));
+        let listed = scene.listed();
+        let own = one.map_or(BOTH_WIRES, &listed);
         let others: Vec<usize> = (0..channels.len()).filter(other).collect();
         let mut choices = vec![Choice::new(own)];
-        choices.extend(others.iter().map(|&c| Choice::new(scene.channel(c))));
-        let now = self.wire.map_or(own, |c| scene.channel(c));
+        choices.extend(others.iter().map(|&c| Choice::new(listed(c))));
+        let now = self.wire.map_or(own, &listed);
         let id = ui.scope_id().with("trace");
         // After both wires' own.
         let at = (self.wire).map_or(Some(0), |c| Some(1 + others.iter().position(|&o| o == c)?));

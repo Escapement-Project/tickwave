@@ -361,11 +361,15 @@ test("a wire decoder and a preset added through the sheet, its × and Escape shu
   await page.keyboard.press("Escape");
   await expect(d).toBeHidden();
   await expect(adds(view)).toBeFocused();
-  // JTAG's TMS and TDI match no channel by name: it waits for them. Another one is picked instead.
+  // JTAG's TMS and TDI match no channel by name: it waits for them. The arrow in its head goes back
+  // to the list, which has none itself, with nothing put on, and another one is picked.
   const jtag = await pickToAdd(view, "jtag", "JTAG");
   await expect(press(jtag, "Put it on")).toBeDisabled();
-  await press(jtag, "Another one").click();
+  await press(jtag, "Back to the list").click();
   await expect(d.locator("input.find")).toBeFocused();
+  await expect(d.locator(".top h2")).toHaveText("Add a row");
+  await expect(press(d, "Back to the list")).toHaveCount(0);
+  expect(await decoders(view)).toHaveLength(1);
   // The clock's port matches no channel by name: it starts on SWCLK, with clearly the most edges.
   const clock = await pickToAdd(view, "clock", "Clock");
   await expect(clock.getByRole("combobox", { name: "Clock: clock" })).toHaveValue("SWCLK");
@@ -380,6 +384,7 @@ test("a wire decoder and a preset added through the sheet, its × and Escape shu
   expect((await recipes(page)).at(-1)).toContain('clock = "SWDIO"');
   // A decimal with up to 2 places, typed; one with 3 is refused, by its label, with what it takes.
   await row(view, "Clock").click();
+  await expect(press(d, "Back to the list")).toHaveCount(0);
   const share = d.getByRole("textbox", { name: "Group share, %", exact: true });
   await share.fill("0.125");
   await share.press("Enter");

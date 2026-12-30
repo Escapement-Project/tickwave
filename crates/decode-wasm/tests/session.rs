@@ -6154,7 +6154,7 @@ fn a_card_comes_whole_with_the_item() {
     assert_eq!(write["error"], error(false));
     assert_eq!(write["parent"], Value::Null);
 
-    // The address that is part of it, and one bit of the seven it was read from.
+    // The address that is part of it, and one bit of the seven it was read from, the highest first.
     let part = &write["cells"][1]["part"];
     let address = s.select(0, serde_json::from_value(part["key"].clone()).unwrap());
     assert_eq!(address["parent"]["says"], "Write 0x2C, 0 bytes");
@@ -6162,7 +6162,7 @@ fn a_card_comes_whole_with_the_item() {
     let bits = address["cells"][0]["elements"].as_array().unwrap();
     assert_eq!(
         (bits.len(), &bits[2][0], &bits[2][1]),
-        (7, &json!("2"), &json!("0"))
+        (7, &json!("4"), &json!("0"))
     );
 
     // What follows the one after it in their row is a byte, not another address.

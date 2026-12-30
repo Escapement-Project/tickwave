@@ -64,7 +64,8 @@ impl<'s> PairOn<'s> {
         did: &mut Did,
     ) -> (f32, Option<Beam>) {
         view.of = None;
-        let names = self.ends.map(|end| self.scene.channel(end.channel));
+        let listed = self.scene.listed();
+        let names = self.ends.map(|end| listed(end.channel));
         let words = match self.one {
             Of::Pair(_) => heading(&self.ends, names),
             Of::Edge { end, sure, .. } => alone(names[end], self.ends[end].kind, sure),
@@ -78,8 +79,10 @@ impl<'s> PairOn<'s> {
         one.sheet.show(ui, (at, &words), &mut one, view, did)
     }
 
-    fn time(&self, at: i64) -> String {
-        format_interval(at, self.scene.timebase, self.scene.facts.step)
+    /// When the edge at `at` is, one of end `end`.
+    fn time(&self, end: usize, at: i64) -> String {
+        let step = self.scene.step(self.ends[end].channel);
+        format_interval(at, self.scene.timebase, step)
     }
 
     /// The first edge, how long it is to the second, and that.
@@ -91,8 +94,8 @@ impl<'s> PairOn<'s> {
         };
         let edge = |end: usize, at: i64| {
             let PairEnd { channel, kind: of } = self.ends[end];
-            let says = format!("{} {}", self.scene.channel(channel), kind(of));
-            cell(self.time(at), says, at..at)
+            let says = format!("{} {}", self.scene.listed()(channel), kind(of));
+            cell(self.time(end, at), says, at..at)
         };
         match self.one {
             Of::Edge { at, end, .. } => vec![edge(end, at)],
@@ -152,7 +155,11 @@ impl Parts for One<'_> {
                 Of::Pair(pair) => of.unit.format(pair.ticks, of.scene.timebase),
                 Of::Edge { .. } => String::new(),
             };
-            if s.when(ui, (&of.time(at.start), &long), ZOOM) {
+            let first = match of.one {
+                Of::Pair(_) => 0,
+                Of::Edge { end, .. } => end,
+            };
+            if s.when(ui, (&of.time(first, at.start), &long), ZOOM) {
                 did.acts.push(Act::Pairs(Does::Zoom));
             }
         });

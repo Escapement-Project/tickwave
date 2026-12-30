@@ -194,8 +194,8 @@ pub fn schema() -> Schema {
                 field("reserved", names(&RESERVED)),
             ])
             .with_sequences(vec![
-                seq("address", ElementType::Bit),
-                seq("low bits", ElementType::Bit),
+                seq("address", ElementType::Bit).with_names(crate::HIGHEST_FIRST[1..].to_vec()),
+                seq("low bits", ElementType::Bit).with_names(crate::HIGHEST_FIRST),
             ])
             .with_measure(Measure::Rate, "SCL")
             .with_labels(address.concat()),
@@ -207,7 +207,7 @@ pub fn schema() -> Schema {
                 field("ack", names(&ACKS)),
                 field("place", FieldType::Word { bits: 64 }).in_notation(Notation::Grouped),
             ])
-            .with_sequences(vec![seq("data", ElementType::Bit)])
+            .with_sequences(vec![seq("data", ElementType::Bit).with_names(crate::HIGHEST_FIRST)])
             .with_measure(Measure::Rate, "SCL")
             .with_labels(acked(label().field(DATA)).to_vec())
             .with_text(DATA),
@@ -415,7 +415,7 @@ impl WireDecoder for I2c {
 
     fn definition() -> Definition {
         Definition::new("i2c", 1, schema())
-            .with_versions(2, 2)
+            .with_versions(3, 2)
             .with_ports([
                 PortDecl::new("SCL").about("The clock. SDA is read at each of its rises."),
                 PortDecl::new("SDA")

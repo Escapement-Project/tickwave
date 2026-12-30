@@ -1,6 +1,6 @@
 # The expected output of decoder i2c on the committed fixtures, written by
 # TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
-decoder i2c major 1 output 2 state 2
+decoder i2c major 1 output 3 state 2
 
 case i2c analysis i2c
 fixture testdata/decoders/i2c.tickwave blake3:09c768213eeb52520d532fd90fed945bec7e5324d90cd545898141b34ffe02b9

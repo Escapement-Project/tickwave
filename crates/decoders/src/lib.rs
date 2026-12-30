@@ -25,6 +25,9 @@ pub mod uart;
 use escapement_tickwave_decode::Tick;
 use std::collections::BTreeMap;
 
+/// What the bits of a byte sent highest first are called.
+const HIGHEST_FIRST: [&str; 8] = ["7", "6", "5", "4", "3", "2", "1", "0"];
+
 /// Counts `n` at `key` in `map`. Where `full`, a key the map lacks counts at the nearest it holds
 /// instead, the lower of two as near, so a map that is full grows no more. Whether it added a key.
 fn tally(map: &mut BTreeMap<Tick, u64>, key: Tick, n: u64, full: bool) -> bool {

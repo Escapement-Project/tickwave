@@ -1,5 +1,6 @@
 mod add_row;
 mod annotating;
+mod begun;
 mod beside;
 pub mod body;
 mod channel;
@@ -26,6 +27,7 @@ mod sharing;
 mod shelved;
 mod showing;
 mod stage;
+mod tabbing;
 mod taken_over;
 mod taking;
 mod worked_out;
@@ -54,6 +56,7 @@ use escapement_tickwave_present::trail::Trail;
 use escapement_tickwave_render::{Ask, Unfold};
 
 use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
+use self::begun::Begun;
 use self::beside::Beside;
 use self::channel::AtNames;
 use self::decoding::Decoding;
@@ -134,6 +137,7 @@ pub struct Capture {
     shelf: ShelfState,
     /// Where the rows scroll to as they are next drawn, and the row that comes into sight.
     scroll: Option<f32>,
+    tabbing: tabbing::Tabbing,
     reveal: Option<Reveal>,
     revealed: Option<Revealed>,
     right_click: RightClick,
@@ -152,6 +156,8 @@ pub struct Capture {
     decoding: Decoding,
     navigating: Navigating,
     folding: Folding,
+    /// What a merge goes on with of what was shown before it.
+    begun: Begun,
     /// How it opens as it was saved.
     stored: Stored,
     /// Where the file of where the reader left off has it, as this window last read or wrote that.
@@ -430,10 +436,8 @@ impl Capture {
             let steps = (0..r.channels().len())
                 .map(|c| r.mapping(c).map_or(Ratio::ONE, |m| m.m()))
                 .collect();
-            let step = facts::finest(
-                timebase,
-                r.sources().iter().map(|s| (s.stretch, s.timebase)),
-            );
+            let sources = r.sources().iter().map(|s| (s.stretch, s.timebase));
+            let step = facts::finest(timebase, sources);
             (r.length(), timebase, step, steps)
         });
         let mut capture = Self {
@@ -457,6 +461,7 @@ impl Capture {
             lane_taken: 0.0,
             shelf: ShelfState::default(),
             scroll: None,
+            tabbing: tabbing::Tabbing::default(),
             reveal: None,
             revealed: None,
             right_click: RightClick::default(),
@@ -470,6 +475,7 @@ impl Capture {
             decoding: Decoding::new(tables, decode_problem, expected, stored.hidden.clone()),
             navigating: Navigating::default(),
             folding: Folding::default(),
+            begun: Begun::default(),
             lengths: Lengths::default(),
             stored,
             had: Some(Left::default()),
@@ -726,6 +732,9 @@ impl Capture {
     }
 
     fn notes_changed(&self) -> bool {
+        if self.stage.merging().is_some() {
+            return self.merge_changed();
+        }
         let document = match self.annotating.editing.document() {
             Some(d) if d.held() => d.notes() > 0 || !self.decoding.recipe.analyses.is_empty(),
             Some(d) => d.changed(),
@@ -1177,6 +1186,9 @@ impl Capture {
         if let Some(saved) = saved {
             saved.again.remove_spools();
         }
+        if let Some(first) = &self.begun.first {
+            first.capture.remove_spools();
+        }
     }
 
     /// The capture to convert again with the channels `adding`.
@@ -1495,6 +1507,7 @@ impl Capture {
         }
         let adds = if folded { 0.0 } else { self.under_rows };
         let height = (view + covered - adds).max(0.0);
+        let first = self.tabbing.begin(ui);
         let plot = area.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let (response, shown) = self.graph(ui, palette, height, press);
@@ -1519,12 +1532,9 @@ impl Capture {
             let foot = foot.min(plot.inner_rect.bottom());
             let at = shown.ground.with_max_y(foot);
             ui.painter().set(ground, look::sheet(palette, at));
-            self.covered(
-                ui,
-                palette,
-                shown,
-                (plot.inner_rect, plot.state.clamped_offset().y),
-            );
+            let view = (plot.inner_rect, plot.state.clamped_offset().y);
+            self.follow_tab(ui, first, shown, view);
+            self.covered(ui, palette, shown, view);
             drawn = shown.picture;
         }
         // As far as the window shows them.
@@ -1589,9 +1599,11 @@ impl Capture {
         if let Some(shaping) = self.stage.shaping_mut() {
             // Each channel's own row, whatever its recording lays over another.
             graph = graph.overlays(Some(&[]));
-            graph = graph.gutter(taking::NAMES + wider);
+            let gutter = taking::NAMES + wider;
+            let wide = ui.available_width() - gutter;
+            graph = graph.gutter(gutter);
             if let Some((taken, says)) = &table {
-                graph = graph.taking(shaping.taking(ui, palette, (taken, says)));
+                graph = graph.taking(shaping.taking(ui, palette, (taken, says), wide));
             }
             graph = graph.shaping(&mut shaping.shape).names(&names);
         } else {

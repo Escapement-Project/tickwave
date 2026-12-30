@@ -120,6 +120,21 @@ fn save_with_nothing_changed_writes_the_first_conversion() {
         Source::Converted(c) => std::fs::read(c.spool.path()).unwrap(),
         _ => panic!("not a converted capture"),
     };
+    // The size it came to is that of all its channels.
+    let said = |app: &mut App| {
+        let nodes = quiet(app, &ctx).into_iter();
+        let said: Vec<String> = nodes
+            .map(|(l, _)| l)
+            .filter(|l| l.contains(", converted in "))
+            .collect();
+        said.concat()
+    };
+    assert!(!said(&mut app).contains("with every channel"));
+    press(&mut app, &ctx, "Take digital_4_0");
+    assert!(said(&mut app).contains(" s, with every channel"));
+    press(&mut app, &ctx, "Take digital_4_0");
+    assert!(!said(&mut app).contains("with every channel"));
+
     let before = save(&mut app, &ctx);
     assert_eq!(before.says, "Save swd50-cut.tickwave");
     // A conversion would write the same bytes: a pass run would stop here.

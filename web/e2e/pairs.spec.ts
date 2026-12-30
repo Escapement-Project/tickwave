@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { holdCounts } from "./held.ts";
 import { fromMenu } from "./menus.ts";
-import { details, entry, inHead, list, openList, place, risen, rows, says, shelf, tool, traces } from "./shelf.ts";
+import { count, details, entry, inHead, list, openList, place, risen, rows, says, shelf, tool, traces } from "./shelf.ts";
 
 type View = HTMLElement & {
   settled(): Promise<void>;
@@ -83,7 +83,7 @@ async function onFirst(page: Page, view: Locator): Promise<void> {
 const windowOf = (view: Locator) => view.evaluate((v) => ({ ...(v as View).window }));
 
 /** What the list is asked, as its sentence has it. */
-const sentence = (view: Locator) => list(view).locator(".ask select").evaluateAll((all) => all.map((s) => (s as HTMLSelectElement).selectedOptions[0].text));
+const sentence = (view: Locator) => list(view).locator(".pairing select").evaluateAll((all) => all.map((s) => (s as HTMLSelectElement).selectedOptions[0].text));
 const ask = (view: Locator, end: 0 | 1, to: { wire?: string; kind?: string }) => Promise.all([
   ...(to.wire ? [inHead(view, `wire ${end}`).selectOption({ label: to.wire })] : []),
   ...(to.kind ? [inHead(view, `kind ${end}`).selectOption(to.kind)] : []),
@@ -145,6 +145,19 @@ test("Every pair beside the flags lists every pair like the cursors', the edges 
   await entry(view, "pairs").click();
   await expect(shelf(view)).toBeHidden();
   await expect(every).toHaveAttribute("aria-pressed", "false");
+});
+
+test("wires named by their paths through a simulator's scopes go by what tells them apart", async ({ page }, info) => {
+  const path = (name: string) => `testbench.board.i2c_master_core.${name}`;
+  const { view } = await openWith(page, info, { [path("scl_io")]: [1000, 1005, 2000, 2005, 2500, 2505, 3000, 3005], [path("sda_io")]: [1010, 1015, 2010, 2015, 3010, 3015] }, 5000);
+  await openList(view, "pairs");
+  await ask(view, 0, { wire: "scl_io" });
+  await ask(view, 1, { wire: "sda_io" });
+  await expect.poll(() => says(view)).toBe("all 3");
+  expect(await sentence(view)).toEqual(["scl_io", "\u2191 rises", "sda_io", "\u2191 rises"]);
+  expect((await apart(view))[0]).toBe("1 scl_io rise in no pair");
+  await rows(view).nth(1).click();
+  await expect.poll(async () => (await cellsOf(view))[0]).toBe("scl_io \u2191 2.000 ms");
 });
 
 test("the earlier cursor gives the first edge, and the channel each was put on is the one taken", async ({ page }, info) => {
@@ -500,6 +513,41 @@ test("the limit moves without a new read, and its scale stands still while it is
   expect(new Set(asked)).toEqual(new Set(["pairsPast", "pairsUnder"]));
 });
 
+test("the sentence keeps to one line in the list's head beside a card, however long the wires' names", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1000, height: 800 });
+  const { view } = await open(page, info);
+  await view.evaluate((v) => void ((v as unknown as { names: Record<string, string> }).names = { REQ: "sensor-board/top.REQUEST", ACK: "second-board/top.HANDLER" }));
+  await openList(view, "pairs");
+  await ask(view, 0, { wire: "sensor-board/top.REQUEST" });
+  await ask(view, 1, { wire: "second-board/top.HANDLER" });
+  await expect.poll(() => says(view)).toBe("all 38");
+  /** Each part's middle, from the middle of the list's head, and how far the last goes past the head's buttons. */
+  const parts = () =>
+    list(view).locator(".l1").evaluate((head) => {
+      const box = (e: Element) => e.getBoundingClientRect();
+      const middle = (e: Element) => (box(e).top + box(e).bottom) / 2;
+      const all = [...head.querySelector(".pairing")!.children];
+      return { off: Math.max(...all.map((e) => Math.abs(middle(e) - middle(head)))), over: box(all.at(-1)!).right - box(head.querySelector(".sq")!).left };
+    });
+  const kept = async () => {
+    const { off, over } = await parts();
+    expect(off).toBeLessThan(2);
+    expect(over).toBeLessThanOrEqual(0);
+  };
+  await kept();
+  await rows(view).first().click();
+  await expect(details(view)).toBeVisible();
+  await expect(list(view)).toBeVisible();
+  await kept();
+});
+
+test("a recording whose only wire has no pair says so as the list opens, and which edge is left", async ({ page }, info) => {
+  const { view } = await openWith(page, info, { WAKE: [1000] }, 2000, { window: [0, 2000] });
+  await openList(view, "pairs");
+  await expect(list(view).locator(".none")).toHaveText("No pairs of these edges.");
+  await expect.poll(() => apart(view)).toEqual(["1 edge whose partner may not be recorded"]);
+});
+
 test("the edges in no pair and the wider question are each a press away, and pressed again all are listed", async ({ page }, info) => {
   const { view } = await open(page, info);
   await openPairs(view);
@@ -664,12 +712,51 @@ for (const [size, width] of [["small phone", 320], ["phone", 390], ["article", 7
     expect(await at()).toEqual(was);
   });
 
+for (const width of [320, 390])
+  test(`at ${width} px the buttons beside the count keep their line and their place, whatever is said there`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    const often = Array.from({ length: 10_050 }, (_, i) => 10 * (i + 1));
+    const { view } = await openWith(page, info, { REQ: often.flatMap((t) => [t, t + 5]), ACK: often.flatMap((t, i) => [t + (i < 3 ? 1 : 3), t + 7]) }, 100_520);
+    await openList(view, "pairs");
+    await ask(view, 0, { wire: "REQ" });
+    await ask(view, 1, { wire: "ACK" });
+    await expect.poll(() => says(view)).toBe("the first 10,000 of 10,050");
+    /** The controls' places and the rows' in the list, as the page may scroll. */
+    const at = () => list(view).evaluate((l) => {
+      const from = l.getBoundingClientRect();
+      return [...l.querySelectorAll(".l2 :is(select, button.sq), [part~=list-rows]")].map((e) => { const { x, y, width } = e.getBoundingClientRect(); return [x - from.x, y - from.y, width].map(Math.round).join(); });
+    });
+    /** Whether all of `what` is seen: in the count's room, and left of the first control beside it. */
+    const whole = (what: string) => list(view).evaluate((l, what) => {
+      const [e, line, next] = [what, ".l2", ".l2 select"].map((s) => l.querySelector(s)!.getBoundingClientRect());
+      return e.width > 0 && e.left >= line.left && e.top >= line.top && e.bottom <= line.bottom && e.right <= next.left;
+    }, what);
+    const was = await at();
+    expect(new Set(was.slice(0, -1).map((b) => b.split(",")[1])).size, `one line: ${was.join(" ")}`).toBeLessThanOrEqual(2);
+    expect(await whole(".count b")).toBe(true);
+    await limit(view).fill("2");
+    await limit(view).press("Enter");
+    await under(view).click();
+    await expect.poll(() => says(view)).toBe("3 of 10,050 Show all");
+    expect(await at()).toEqual(was);
+    expect([await whole(".count b"), await whole(".count .link")]).toEqual([true, true]);
+    await inHead(view, "show-all").click();
+    await expect.poll(() => says(view)).toBe("the first 10,000 of 10,050");
+    const saved = page.waitForEvent("download");
+    await inHead(view, "save").click();
+    await saved;
+    await expect(list(view).locator(".said")).toHaveText(/^Saved /);
+    expect(await at()).toEqual(was);
+    expect(await whole(".said")).toBe(true);
+    await expect(count(view)).toBeHidden();
+  });
+
 // A long recording -------------------------------------------------------------------------------
 
 /** The list of how long one rise is from the next, of `file`'s first wire. A read takes a while of
  * `burst`, whose 10,000,179 pairs come in parts: what is `held` are those after the second. */
-async function clocks(page: Page, file: "burst" | "swd-long", held: boolean): Promise<{ view: Locator; letGo: () => Promise<void> }> {
-  await page.setViewportSize({ width: 1280, height: 900 });
+async function clocks(page: Page, file: "burst" | "swd-long", held: boolean, width = 1280): Promise<{ view: Locator; letGo: () => Promise<void> }> {
+  await page.setViewportSize({ width, height: 900 });
   await page.goto(`/e2e/pages/view.html?open&editor&src=fixtures/${file}.tickwave`);
   const view = page.locator("#v");
   await settled(view);
@@ -698,6 +785,18 @@ test("while a long recording is read its pairs are counted and listed so far; Es
   await inHead(view, "halt").click();
   await expect.poll(() => says(view), { timeout: 30_000 }).toBe("the first 10,000 of 10,000,179");
   await expect(inHead(view, "halt")).toBeHidden();
+});
+
+test("on a small phone a count still going up is whole beside how far the read is and what stops it", async ({ page }) => {
+  const { view, letGo } = await clocks(page, "burst", true, 320);
+  await expect(inHead(view, "halt")).toHaveText("Stop");
+  const { figure, room, stop, next } = await list(view).evaluate((l) => {
+    const box = (s: string) => l.querySelector(s)!.getBoundingClientRect();
+    return { figure: box(".count b").right, room: box(".count .tallied").right, stop: box(".count .link").right, next: box(".l2 select").left };
+  });
+  expect(figure).toBeLessThanOrEqual(room);
+  expect(stop).toBeLessThanOrEqual(next);
+  await letGo();
 });
 
 test("Escape on the plot too stops a read first, and takes the cursors once there is none to stop", async ({ page }) => {

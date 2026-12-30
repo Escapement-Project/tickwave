@@ -9,7 +9,7 @@ use escapement_tickwave_view::ChannelInfo;
 
 use crate::decoded::{Decode, Places};
 use crate::scene::{Item, Paint};
-use crate::text::{Face, Text, elide};
+use crate::text::{Face, Text, elide, elide_name};
 use crate::{Planned, Unfold, plot};
 
 /// The size of a row's name, and of what stands beside it, in CSS px.
@@ -339,12 +339,16 @@ pub(crate) fn names(
         let own = line.branch || matches!(line.is, Is::Planned(_));
         let ink = if own { "ink" } else { "ink-2" };
         let words = [
-            (&line.name, Face::Text600, NAME_PX, ink, 1),
-            (&line.beside, Face::Text400, BESIDE_PX, "ink-2", 2),
+            (true, Face::Text600, NAME_PX, ink),
+            (false, Face::Text400, BESIDE_PX, "ink-2"),
         ];
-        for (words, face, px, ink, least) in words {
-            let measure = |t: &str| text.width(face, px as f32, t);
-            let Some(shown) = elide(words, (end - x) as f32, least, measure) else {
+        for (name, face, px, ink) in words {
+            let (room, measure) = ((end - x) as f32, |t: &str| text.width(face, px as f32, t));
+            let shown = match name {
+                true => elide_name(&line.name, room, 1, measure),
+                false => elide(&line.beside, room, 2, measure),
+            };
+            let Some(shown) = shown else {
                 continue;
             };
             if shown.is_empty() {

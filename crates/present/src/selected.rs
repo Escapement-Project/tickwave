@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use escapement_tickwave_decode::{
-    ElementType, Field, FieldId, Id, Item, Ref, Schema, SeqId, Span, Status, Tick, Value, citation,
+    Element, ElementType, Field, FieldId, Id, Item, Ref, Schema, SeqId, Span, Status, Tick, Value,
+    citation,
 };
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -215,9 +216,24 @@ pub fn link_to(analyses: &[Panelled<'_>], a: usize, r: &Ref) -> (String, Option<
     }
 }
 
-/// A part's elements, where its field has a sequence of its name: what each is called, or its place
-/// where it has no name, its value, and its time from the part's start, at most `ELEMENTS_AT_MOST`;
-/// and how many more it holds.
+/// Whether the bits `all` of the word `value` came lowest first. None where it isn't a word of as many
+/// bits, or reads the same both ways.
+fn lowest_first(value: &Value, all: &[Element]) -> Option<bool> {
+    let &Value::Word { value, bits } = value else {
+        return None;
+    };
+    if all.len() != usize::from(bits) || all.len() > 64 || all.iter().any(|e| e.value > 1) {
+        return None;
+    }
+    let read = |v: u64, e: &Element| v << 1 | u64::from(e.value);
+    let (highest, lowest) = (all.iter().fold(0, read), all.iter().rev().fold(0, read));
+    (highest != lowest && (highest == value || lowest == value)).then_some(lowest == value)
+}
+
+/// A part's elements, where its field has a sequence of its name: what each is called, its value, and
+/// its time from the part's start, at most `ELEMENTS_AT_MOST`; and how many more it holds. One without
+/// a name is called by its place. Where that, or its name, is a number, a word's bits have those of
+/// their places in the word.
 pub fn part_elements(
     schema: &Schema,
     map: &Mapping,
@@ -237,6 +253,7 @@ pub fn part_elements(
         format!("{sign}{}", interval(map, timebase, from, to))
     };
     let all = item.seq(SeqId(k as u16));
+    let lowest_first = lowest_first(&f.value, all);
     let shown = (all.iter().enumerate().take(ELEMENTS_AT_MOST))
         .map(|(n, e)| {
             let value = match &decl.element {
@@ -250,8 +267,13 @@ pub fn part_elements(
                 Some(span) => offset(span.start, e.at),
                 None => time(map, timebase, e.at),
             };
-            let name = decl.names.get(n);
-            let name = name.map_or_else(|| n.to_string(), |name| name.to_string());
+            let name = match (decl.names.get(n), lowest_first) {
+                (Some(name), _) if name.parse::<usize>().is_err() => name.to_string(),
+                (_, Some(true)) => n.to_string(),
+                (_, Some(false)) => (all.len() - 1 - n).to_string(),
+                (Some(name), None) => name.to_string(),
+                (None, None) => n.to_string(),
+            };
             (name, value, at)
         })
         .collect();
@@ -282,7 +304,7 @@ impl Selected {
 mod tests {
     use super::*;
     use escapement_tickwave_decode::{
-        Element, FieldDecl, FieldType, KindDecl, KindId, LinkDecl, LinkId, LinkTo, SeqDecl, Value,
+        FieldDecl, FieldType, KindDecl, KindId, LinkDecl, LinkId, LinkTo, SeqDecl, Value,
     };
 
     fn item(kind: u16, anchor: Tick, values: Vec<Value>) -> Item {
@@ -360,6 +382,67 @@ mod tests {
         let (elements, _) = part_elements(&wide, &map, ns, &i, &i.fields[0]);
         let names: Vec<&str> = elements.iter().map(|e| e.0.as_str()).collect();
         assert_eq!(names, ["start", "1"], "its place where it has no name");
+    }
+
+    /// A bit has the number of its place in the word, whichever end was sent first. A word that reads the
+    /// same both ways goes by what its decoder calls them, and a name that is no number stands.
+    #[test]
+    fn a_words_bits_are_numbered_by_their_places_in_it() {
+        let schema = |names: &[&'static str]| {
+            let data = FieldDecl::new("data", FieldType::Word { bits: 4 });
+            let bits = SeqDecl::new("data", ElementType::Bit).with_names(names.iter().copied());
+            let word = KindDecl::new("word").with_fields(vec![data]);
+            Schema::new(vec![word.with_sequences(vec![bits])])
+        };
+        let (none, highest, words) = (
+            schema(&[]),
+            schema(&["3", "2", "1", "0"]),
+            schema(&["go", "RnW", "A2", "A3"]),
+        );
+        let called = |schema: &Schema, value, sent: [u8; 4]| {
+            let mut i = item(0, 0, vec![value]);
+            let cell = Span { start: 0, end: 0 };
+            i.seqs = vec![(
+                SeqId(0),
+                sent.map(|value| Element { at: 0, cell, value }).into(),
+            )];
+            let ns = Ratio::integer(1_000_000_000).unwrap();
+            let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+            let (elements, _) = part_elements(schema, &map, ns, &i, &i.fields[0]);
+            elements.into_iter().map(|e| e.0).collect::<Vec<_>>()
+        };
+        let word = |value| Value::Word { value, bits: 4 };
+        for schema in [&none, &highest] {
+            assert_eq!(
+                called(schema, word(0b0001), [0, 0, 0, 1]),
+                ["3", "2", "1", "0"]
+            );
+            assert_eq!(
+                called(schema, word(0b1000), [0, 0, 0, 1]),
+                ["0", "1", "2", "3"]
+            );
+        }
+        assert_eq!(
+            called(&none, word(0b0110), [0, 1, 1, 0]),
+            ["0", "1", "2", "3"]
+        );
+        assert_eq!(
+            called(&highest, word(0b0110), [0, 1, 1, 0]),
+            ["3", "2", "1", "0"]
+        );
+        assert_eq!(
+            called(&words, word(0b0001), [0, 0, 0, 1]),
+            ["go", "RnW", "A2", "A3"]
+        );
+        // A word its bits don't make, or none, says nothing of their order.
+        assert_eq!(
+            called(&none, word(0b0101), [0, 0, 0, 1]),
+            ["0", "1", "2", "3"]
+        );
+        assert_eq!(
+            called(&highest, Value::Phase, [1, 0, 0, 0]),
+            ["3", "2", "1", "0"]
+        );
     }
 
     /// An item is cited by its analysis's id and read as by its name; a link to the analysis it is

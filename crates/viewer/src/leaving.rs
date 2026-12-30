@@ -44,6 +44,10 @@ pub enum Leave {
 impl Leave {
     /// What the window asks, and the words of the answer that goes on, over the capture `shown`.
     pub fn asks(&self, shown: Option<&Capture>) -> (String, &'static str) {
+        if let Self::Open(Next::Remove(k)) = self {
+            let words = shown.and_then(|merge| merge.asks_without(*k));
+            return (words.unwrap_or_default(), "Take it out");
+        }
         // On a capture shaped, its annotations go with the list's settings, moves and trims.
         let capture = shown.is_some_and(|c| c.stage.shaping().is_some());
         let changed = shown.map_or(&["annotations"][..], Capture::changed);
@@ -64,8 +68,6 @@ impl Leave {
                 let words = format!("{name} {what}. Close it and lose them?");
                 return (words, "Close without saving");
             }
-            // The list's settings, moves and trims go into the merge; the notes don't.
-            (Self::Open(Next::Add { .. }), _) => (LOSE_ON_OPEN, "Add without saving"),
             (Self::Close, true) => (LOSE_CAPTURE_ON_CLOSE, "Close without saving"),
             (Self::Close, false) => (LOSE_ON_CLOSE, "Close without saving"),
             (_, true) => (LOSE_CAPTURE_ON_OPEN, "Open without saving"),
@@ -80,6 +82,15 @@ impl Leave {
             words.replacen("The annotations", &format!("The {changed}"), 1),
             go,
         )
+    }
+
+    /// It adds to what is shown, whose notes go along.
+    pub fn adds(&self) -> bool {
+        match self {
+            Self::Open(next) => matches!(next, Next::Add { .. }),
+            Self::Place { opened, .. } => opened.stage.merging().is_some(),
+            _ => false,
+        }
     }
 }
 

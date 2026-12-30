@@ -395,6 +395,32 @@ test("bursts on quiet lines stand apart in the strip, as they are, where the vie
   await expect.poll(async () => beside(await busy(view))).toEqual(beside(whole));
 });
 
+test("a channel of a few samples is a line in the strip, not a block of what each stretch of it holds, where the view opens whole and where it opens zoomed in", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const view = page.locator("#v");
+  /** How high the ink stands at each 5 ns of the capture's first half, where nothing else is: CSS px,
+   * without the strip's own outline. */
+  const inked = () =>
+    view.evaluate((v) => {
+      const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".strip canvas")!;
+      const strip = v.shadowRoot!.querySelector(".strip")!.getBoundingClientRect();
+      const s = c.width / strip.width;
+      const [top, h] = [Math.round(4 * s), Math.round((strip.height - 8) * s)];
+      return Array.from({ length: 36 }, (_, k) => {
+        const d = c.getContext("2d")!.getImageData(Math.round(((5 * k + 12.5) / 400) * c.width), top, 1, h).data;
+        const at = Array.from({ length: h }, (_, y) => y).filter((y) => [0, 1, 2, 3].some((i) => Math.abs(d[4 * y + i] - d[i]) > 20));
+        return at.length > 0 ? (at.at(-1)! - at[0] + 1) / s : 0;
+      });
+    });
+  for (const window of ["", `&window=${encodeURIComponent("300 ns 310 ns")}`]) {
+    await page.goto(`${VIEW}?open&editor&src=fixtures/phased.tickwave${window}`);
+    await settled(view);
+    // Its samples go from 100 ns to 162 ns, but for those lost from 125 to 138.
+    await expect.poll(async () => (await inked()).map((px, k) => (px > 0 ? 5 * k + 12.5 : 0)).filter((t) => t > 0)).toEqual([102.5, 107.5, 112.5, 117.5, 122.5, 142.5, 147.5, 152.5, 157.5]);
+    expect(Math.max(...(await inked()))).toBeLessThan(4);
+  }
+});
+
 test("a bus's activity stays in the strip when a decoder folds its wires away", async ({ page }) => {
   await page.goto(`${VIEW}?open&editor&src=fixtures/i2c.tickwave&wheel=zoom`);
   const view = page.locator("#v");

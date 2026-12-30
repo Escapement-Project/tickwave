@@ -2,6 +2,7 @@
 //! done. The same control shuts it, as do its cross, Escape, and a press or the focus going
 //! elsewhere.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use egui::{
@@ -32,6 +33,9 @@ const GAP: f32 = 9.0;
 /// How strong an entry is drawn that is off.
 const OFF: f32 = 0.45;
 
+/// How far the arrow back is into its button.
+const ARROW: f32 = 6.0;
+
 /// Where a sheet stands by what it drops down from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stands {
@@ -56,6 +60,8 @@ pub struct Sheet<'a> {
     but: &'a [Rect],
     undoes: bool,
     back: Option<Id>,
+    /// What the arrow left of its title is called, and what takes in that it was pressed.
+    leads: Option<(&'a str, &'a Cell<bool>)>,
 }
 
 /// What is kept of a sheet from its last frame.
@@ -129,6 +135,7 @@ impl<'a> Sheet<'a> {
             but: &[],
             undoes: false,
             back: None,
+            leads: None,
         }
     }
 
@@ -173,6 +180,17 @@ impl<'a> Sheet<'a> {
     /// What has the focus back as it shuts, where a key opened it from there: not its control.
     pub fn back(mut self, to: Option<Id>) -> Self {
         self.back = to;
+        self
+    }
+
+    /// Has an arrow left of its title, called `name`, that leads back to what it showed before, and
+    /// sets `pressed` in the frame it is.
+    #[cfg_attr(
+        not(feature = "decode"),
+        expect(dead_code, reason = "a decode's sheets do")
+    )]
+    pub(crate) fn leads(mut self, name: &'a str, pressed: &'a Cell<bool>) -> Self {
+        self.leads = Some((name, pressed));
         self
     }
 
@@ -312,6 +330,14 @@ impl<'a> Sheet<'a> {
         };
         let title = Frame::new().inner_margin(title).show(ui, |ui| {
             ui.horizontal(|ui| {
+                if let Some((name, pressed)) = self.leads {
+                    // The arrow, not its ground, stands at the edge of what's under it.
+                    let at = ui.max_rect().min - vec2(ARROW, 0.0);
+                    let at = Rect::from_min_size(at, egui::Vec2::splat(icons::SQUARE));
+                    let within = &mut ui.new_child(UiBuilder::new().max_rect(at));
+                    pressed.set(icons::plain(within, p, Mark::Back, name).clicked());
+                    ui.add_space(icons::SQUARE);
+                }
                 let wide = ui.available_width() - icons::SQUARE - BETWEEN;
                 let font = FontId::new(TITLE, words_font(ui).family);
                 let words = self.title.clone();

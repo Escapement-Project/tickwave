@@ -12,7 +12,7 @@ import { formatMarks, formatMarksLine, widestMark } from "../readouts.ts";
 import type { Ratio } from "../source.ts";
 import { timeAxis } from "./axis.ts";
 import { clear, onColours } from "./canvas.ts";
-import { elide, fitName } from "./fit.ts";
+import { elide, elideName, fitName } from "./fit.ts";
 import { NAME_PX, NAME_X } from "./listed.ts";
 import { AXIS_HEIGHT, drawMarks, flagsOf, washMarked } from "./marks.ts";
 import { swatchLength } from "./overlay.ts";
@@ -797,7 +797,7 @@ export class PersistencePlot {
         ctx.font = font;
         ctx.textAlign = "left";
         ctx.fillStyle = p.ink;
-        const name = elide(this.traces[k].name, room, (t) => this.measure(t, font), 1);
+        const name = elideName(this.traces[k].name, room, (t) => this.measure(t, font), 1);
         if (!name) return;
         // Over its row, the rule at the anchor makes room for it.
         if (this.over) {

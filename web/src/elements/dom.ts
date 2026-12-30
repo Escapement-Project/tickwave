@@ -2,11 +2,27 @@
 // forms, so it holds its place as it changes, a list drawn again under a press, a file saved as a download, the element that scrolls
 // one into view, and the element with the focus.
 
+import { isPath } from "../render/fit.ts";
+
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string | null, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
+}
+
+/** Has `on`, whose style cuts what is wider than it, say a channel's name: a path through a simulator's
+ * scopes is cut at its start, and keeps the end that says which it is. */
+export function sayName(on: HTMLElement, name: string): void {
+  if (!isPath(name)) {
+    on.append(name);
+    return;
+  }
+  Object.assign(on.style, { display: "block", direction: "rtl", textAlign: "left", overflow: "hidden", textOverflow: "ellipsis" });
+  // Its own letters go from left to right.
+  const own = el("bdi", null, name);
+  own.dir = "ltr";
+  on.append(own);
 }
 
 /** A word set as wide as the widest of `forms`, showing `shown`. */

@@ -120,7 +120,8 @@ export function readAt(track: Pick<Track, "channel" | "tile" | "layers">, tick: 
   if (tile.kind === "edges") {
     const { edges } = rebased(c, tile.start, tile.data, tick);
     const [lo, hi] = [t0, t1].map((t) => lowerBound(edges.ticks, t));
-    const over = lowerBound(edges.ticks, tick + 1);
+    // Between two ticks it reads the first of them.
+    const over = lowerBound(edges.ticks, Math.floor(tick) + 1);
     if (hi - lo <= 1) level = (over % 2 === 0 ? edges.level : 1 - edges.level) as 0 | 1;
   } else if (tile.kind === "digital-overview") {
     const k = Math.floor((tick - tile.data.start) / tile.data.bucket);

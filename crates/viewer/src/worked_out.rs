@@ -66,15 +66,15 @@ enum Field {
 }
 
 /// The fields for a current, by a shunt and by what the sensor's output stands for: the words over each
-/// and what it says while it is empty.
+/// and what it says while it is empty, which is what it counts as then, or an example of what to type.
 const SHUNT: [(Field, &str, &str); 3] = [
-    (Field::Shunt, "Shunt, Ω", "0.5"),
+    (Field::Shunt, "Shunt, Ω", "such as 0.5"),
     (Field::Gain, "Gain", "1"),
     (Field::Zero, "At no current, mV", "0"),
 ];
 const OUTPUT: [(Field, &str, &str); 3] = [
-    (Field::Output, "Its output", "100 mV"),
-    (Field::Reading, "is a reading of", "1 mA"),
+    (Field::Output, "Its output", "such as 100 mV"),
+    (Field::Reading, "is a reading of", "such as 1 mA"),
     (Field::AtZero, "Output at 0", "0 V"),
 ];
 
@@ -383,8 +383,10 @@ impl WorkedOut {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = FIELDS_APART;
                 for field in fields {
+                    // While it is empty it says so in the words' own face, not as if it were filled in.
                     let figures = FontId::new(13.0, p.figures.family.clone());
-                    entered |= self.field(ui, field, (wide, figures));
+                    let fonts = [figures, desktop::Role::Label.font()];
+                    entered |= self.field(ui, field, (wide, fonts));
                 }
             });
             let other = if self.by_output { BY_SHUNT } else { BY_OUTPUT };
@@ -397,18 +399,19 @@ impl WorkedOut {
         entered
     }
 
-    /// The field `of` under its words, `wide` and set in `font`. Whether Enter was pressed in it.
+    /// The field `of` under its words, `wide`, set in the first of `fonts` and while it is empty in the
+    /// second. Whether Enter was pressed in it.
     fn field(
         &mut self,
         ui: &mut Ui,
         (field, words, hint): (Field, &str, &str),
-        (wide, font): (f32, FontId),
+        (wide, [font, empty]): (f32, [FontId; 2]),
     ) -> bool {
         let edit = ui.vertical(|ui| {
             ui.set_width(wide);
             ui.spacing_mut().item_spacing.y = UNDER;
             ui.label(look::quiet(ui, words));
-            let hint = RichText::new(hint).font(font.clone());
+            let hint = RichText::new(hint).font(empty);
             let edit = TextEdit::singleline(&mut self.typed[field as usize]).hint_text(hint);
             let edit = edit.font(font).align(Align2::LEFT_CENTER);
             ui.add_sized(vec2(wide, INPUT), edit)
@@ -431,7 +434,11 @@ impl WorkedOut {
             ui.spacing_mut().item_spacing.x = APART;
             let font = TextStyle::Body.resolve(ui.style());
             let wide = ui.available_width() - APART - button;
-            let entered = self.field(ui, (Field::Name, "Name", free), (wide, font));
+            let entered = self.field(
+                ui,
+                (Field::Name, "Name", free),
+                (wide, [font.clone(), font]),
+            );
             let add = Button::new(ADD).min_size(vec2(button, INPUT));
             ui.add(add.with_class(PRIMARY)).clicked() || entered
         })

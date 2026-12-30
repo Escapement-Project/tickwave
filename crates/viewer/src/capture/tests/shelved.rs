@@ -222,3 +222,60 @@ fn the_foot_says_a_single_note_as_one() {
     assert_eq!([&*one.0, &*two.0], ["1 note", "2 notes"]);
     assert_eq!(one.1, two.1);
 }
+
+/// Merged from a probe at 96 MHz and an analyser at 100 MHz, a recording ticks at 2.4 GHz. A note's time
+/// reads to the analyser's 10 ns, as on its card, and so does a time typed.
+#[test]
+fn a_time_in_a_list_has_no_digit_finer_than_any_source() {
+    use escapement_tickwave_format::encode::{Options, encode};
+    use escapement_tickwave_format::model::{
+        Channel, ChannelData, Digital, Kept, Recording, Shaping, Source, SourceFormat,
+    };
+    let mhz = |f: u64| Ratio::integer(f * 1_000_000).unwrap();
+    let wire = |(source, m): (u32, i64)| Channel {
+        name: format!("D{source}"),
+        source_name: format!("D{source}"),
+        source,
+        data: ChannelData::Digital(Digital {
+            initial: false,
+            end: 12_000_000 / m,
+            count: 1,
+            edges: Box::new([1_000].into_iter()),
+            gaps: vec![],
+        }),
+        shaping: Shaping::default().with_kept(Some(Kept {
+            from: 0,
+            to: 12_000_000 / m,
+        })),
+    };
+    let source = |f| Source::new(SourceFormat::Other("test".into()), mhz(f));
+    let recording = Recording {
+        timebase: mhz(2_400),
+        length: 12_000_000,
+        channels: [(0, 25), (1, 24)].map(wire).into(),
+        derived: vec![],
+        sources: vec![source(96), source(100)],
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("two.tickwave");
+    std::fs::write(&path, encode(recording, &Options::default()).unwrap()).unwrap();
+    let id = Capture::open(&context(), path.clone(), None).unwrap();
+    let id = id.viewer.recording(|r| r.content_id().unwrap().to_string());
+    // The note is at 1.5565208 ms.
+    let note = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\
+         [[annotation]]\nid = \"n\"\nstart = 3735650\n"
+    );
+    let sidecar = dir.path().join("two.annotations.toml");
+    std::fs::write(&sidecar, note).unwrap();
+    let mut scene = Scene::open(path, Some(sidecar), vec2(1440.0, 900.0));
+    scene.annotations();
+    scene.quiet();
+    assert_eq!(scene.top_row()[0], "1.55652 ms");
+    scene.whole(vec![egui::Event::Text("/".into())]);
+    scene.whole(vec![]);
+    scene.whole(vec![egui::Event::Text("1.55652083 ms".into())]);
+    scene.until("found", |s| s.shelf.opened() == Some(&List::Find));
+    scene.quiet();
+    assert_eq!(scene.top_row()[0], "1.55652 ms");
+}

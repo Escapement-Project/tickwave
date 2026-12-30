@@ -25,7 +25,7 @@ use escapement_tickwave_import::sidecar;
 
 use crate::annotation_bundle;
 use crate::capture_words::{failed, merge_report, stored, took};
-use crate::carry::{self, Axis, Carried, Kept, Note, Opens, Saved};
+use crate::carry::{self, Axis, Carried, Kept, Merge, OnFirst, Opens, Saved};
 use crate::convert::{Origin, Progress};
 use crate::folders::filename;
 use crate::merge::Input;
@@ -261,13 +261,15 @@ fn refuse_read<'a>(
     }
 }
 
-/// What a merge's Save writes: `inputs` merged with `settings` at `destination`, with the decoders on
-/// it, to open as `opens` says.
+/// What a merge's Save writes: `inputs` merged with `settings` at `destination`, with what is on the
+/// `first` of them and the decoders on the merge, to open as `opens` says.
 pub struct MergePlan {
     pub inputs: Vec<Input>,
     pub settings: merge::Settings,
-    /// The decoders on the merge, by the names Save gives its channels.
-    pub decoders: Carried,
+    /// None where nothing was kept of the first of `inputs`, whose sidecar is then as any other's.
+    pub first: Option<OnFirst>,
+    /// The decoders on the merge, by the names Save gives its channels, and what they're said to be on.
+    pub decoders: (Carried, String),
     pub opens: Opens,
     pub destination: PathBuf,
 }
@@ -278,18 +280,11 @@ fn save_merge(
     progress: &Progress,
     cancelled: &AtomicBool,
 ) -> Result<Written, String> {
-    let MergePlan {
-        inputs,
-        settings,
-        decoders,
-        opens,
-        destination,
-    } = plan;
+    let destination = plan.destination.clone();
     let name = filename(&destination);
     let could_not = |why: &dyn std::fmt::Display| format!("Could not save {name}: {why}");
-    let sidecars = (inputs.iter().map(Input::sidecar))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|why| failed(&why, true))?;
+    let inputs = plan.inputs.clone();
+    let sidecars = plan.sidecars().map_err(|why| failed(&why, true))?;
     let captures = inputs.iter().filter_map(|i| i.capture.as_ref());
     let files = captures.flat_map(|c| c.origin.files.iter().map(Item::read_from));
     let recordings = inputs.iter().map(|i| i.source.read_from());
@@ -298,54 +293,130 @@ fn save_merge(
     let started = Instant::now();
     progress.merging();
     let open = || {
-        (inputs.iter().zip(&sidecars))
-            .map(|(input, sidecar)| input.carrying(sidecar.clone()))
-            .collect()
+        let read =
+            |(input, sidecar): (&Input, &Option<BTreeMap<_, _>>)| input.carrying(sidecar.clone());
+        let mut read = (inputs.iter().zip(&sidecars))
+            .map(read)
+            .collect::<Result<Vec<_>, _>>()?;
+        if let (Some(input), Some(first)) = (read.first_mut(), &plan.first) {
+            first.lay_over(input);
+        }
+        Ok(read)
     };
-    let merged = merge::merge(&open, &settings, progress, out.file()).map_err(|why| match why {
-        merge::Error::Stopped => why.to_string(),
-        why => failed(&why.to_string(), true),
-    })?;
+    let merged =
+        merge::merge(&open, &plan.settings, progress, out.file()).map_err(|why| match why {
+            merge::Error::Stopped => why.to_string(),
+            why => failed(&why.to_string(), true),
+        })?;
     if cancelled.load(Ordering::Relaxed) {
         return Err(merge::Error::Stopped.to_string());
     }
     let written = Source::File(out.path().to_owned());
-    let (header, files) = {
-        let bytes = written.bytes().map_err(|e| could_not(&e))?;
-        let footer = annotation_bundle::footer(&*bytes).map_err(|e| could_not(&e))?;
-        let files = annotation_bundle::files(&*bytes, &footer).map_err(|e| could_not(&e))?;
-        (footer.header, files)
-    };
-    let mut said: Vec<String> = Vec::new();
-    let mut ops = Vec::new();
-    if !decoders.decode.is_empty() {
-        ops.push(Op::Decode {
-            recipe: Some(annotations::recipe_text(&decoders.decode).map_err(|e| could_not(&e))?),
-            tables: None,
-        });
-    }
-    said.extend(carry::carried_text(&decoders, "merge"));
-    if let Some((op, words)) = opens.stored(&header) {
-        ops.push(op);
-        said.push(words);
-    }
-    if !ops.is_empty() || opens.laid.is_some() {
-        let sidecar = bundled_or_new(files, &destination, &header)?;
-        let hand = (ops.iter())
-            .try_fold(sidecar.hand.clone(), |hand, op| edit::edit(&hand, op))
-            .map_err(|e| could_not(&e))?;
-        let (hand, words) = opens.laid_or_said(hand, &sidecar.included(), &header);
-        said.extend(words);
-        let files = sidecar.bundle_files(hand);
+    let along = plan
+        .first
+        .as_ref()
+        .is_some_and(|first| first.sidecar.is_some());
+    let places = merged.places.first().and_then(Option::as_ref);
+    let (sidecar, said) = plan.along(&written, places).map_err(|e| could_not(&e))?;
+    if let Some((header, files)) = sidecar {
         out = with_files(&written, &destination, &header, files)?;
     }
     let size = placed(out).map_err(|e| could_not(&e))?;
-    let report: Vec<String> = merged.notes.iter().map(ToString::to_string).collect();
+    let report: Vec<String> = (merged.notes.iter())
+        .filter(|note| !(along && of_first(note)))
+        .map(ToString::to_string)
+        .collect();
     Ok(Written {
         took: took(size, started.elapsed().as_secs_f64(), true),
         stored: merge_report(&report),
         carried: (!said.is_empty()).then(|| said.join(" ")),
     })
+}
+
+/// `note` counts what the hand-written file of a merge's first recording holds as left out.
+fn of_first(note: &merge::Note) -> bool {
+    matches!(
+        note,
+        merge::Note::HandWrittenLeftOut { input: 1, .. }
+            | merge::Note::TablesLeftOut { input: 1, .. }
+    )
+}
+
+/// The header of a recording just written, and the sidecar's files to go into it.
+type Files = (Header, BTreeMap<String, String>);
+
+impl MergePlan {
+    /// Each recording's sidecar, but that of the first where what is on it was kept.
+    fn sidecars(&self) -> Result<Vec<Option<BTreeMap<String, String>>>, String> {
+        let skip = usize::from(self.first.is_some());
+        let own = self.inputs.iter().skip(skip).map(Input::sidecar);
+        (0..skip).map(|_| Ok(None)).chain(own).collect()
+    }
+
+    /// What goes into the merge `written`, whose first recording lies where `places` says, where
+    /// anything does, and what Save says of that.
+    fn along(
+        self,
+        written: &Source,
+        places: Option<&merge::Places>,
+    ) -> Result<(Option<Files>, Vec<String>), String> {
+        let (header, files) = {
+            let bytes = written.bytes().map_err(|e| e.to_string())?;
+            let footer = annotation_bundle::footer(&*bytes).map_err(|e| e.to_string())?;
+            let files = annotation_bundle::whole(&*bytes, &footer).map_err(|e| e.to_string())?;
+            (footer.header, files)
+        };
+        let mut sidecar = bundled_or_new(files, &self.destination, &header)?;
+        let was = sidecar.hand.clone();
+        let ((mut decoders, of), mut opens) = (self.decoders, self.opens);
+        let edit = |hand: &str, op: &Op| edit::edit(hand, op).map_err(|e| e.to_string());
+        if !decoders.decode.is_empty() {
+            let op = Op::Decode {
+                recipe: Some(annotations::recipe_text(&decoders.decode)?),
+                tables: None,
+            };
+            sidecar.hand = edit(&sidecar.hand, &op)?;
+        }
+        let mut said = Vec::new();
+        if let Some(first) = &self.first {
+            let merge = places.map(|places| Merge {
+                source: written,
+                header: &header,
+                sidecar: &sidecar,
+                places,
+                decode: &decoders.decode,
+            });
+            let merge = merge.ok_or("its clock can't be placed in the merge".to_owned());
+            match merge.and_then(|merge| first.land(&merge)) {
+                Ok(landed) => {
+                    sidecar.hand = landed.hand;
+                    let axis = Axis::of(header.timebase, &header.sources);
+                    opens.lay_before(landed.laid, (axis, header.length));
+                    decoders = Carried {
+                        decode: decoders.decode,
+                        decoders: decoders.decoders,
+                        ..landed.notes
+                    };
+                }
+                Err(why) => {
+                    let on = &first.name;
+                    said.push(format!("The notes on {on} couldn't be carried: {why}"));
+                }
+            }
+        }
+        said.extend(carry::carried_text(&decoders, &of));
+        if let Some((op, words)) = opens.stored(&header) {
+            sidecar.hand = edit(&sidecar.hand, &op)?;
+            said.push(words);
+        }
+        if sidecar.hand == was && opens.laid.is_none() {
+            return Ok((None, said));
+        }
+        let (hand, words) = opens.laid_or_said(sidecar.hand.clone(), &sidecar.included(), &header);
+        said.extend(words);
+        let files = sidecar.bundle_files(hand);
+        Ok((Some((header, files)), said))
+    }
 }
 
 /// The sidecar beside `recording`, which `header` describes: of the files bundled in it, or else
@@ -428,27 +499,7 @@ fn carried(
     recording: &str,
 ) -> Result<(Option<String>, Option<String>), String> {
     let Carrying { hand, header: from } = carrying;
-    let resolved = annotations::resolve_lenient(&hand, &[], &from, None);
-    let own = |id: &str| (resolved.annotations.iter()).find(|a| a.source.is_none() && a.id == id);
-    let notes: Vec<Note> = (edit::fields(&hand).map_err(|e| e.to_string())?.into_iter())
-        .filter_map(|fields| {
-            if fields.target.is_some() {
-                return Some(Note {
-                    fields,
-                    start: 0,
-                    end: None,
-                    channels: None,
-                });
-            }
-            let a = own(fields.id.as_deref()?)?;
-            Some(Note {
-                start: a.start,
-                end: a.end,
-                channels: Some(a.channels.clone()),
-                fields,
-            })
-        })
-        .collect();
+    let notes = carry::notes(&hand, &[], &from)?;
     let (tables, _) = annotations::analyses(&hand, &[], &from);
     let axis = |h: &Header| Axis::of(h.timebase, &h.sources);
     let saved = Saved {
@@ -456,9 +507,10 @@ fn carried(
         from: axis(&from),
         to: axis(header),
         length: header.length,
+        there: Vec::new(),
     };
     let c = carry::carry(&notes, &tables, &saved);
-    let said = carry::carried_text(&c, "capture");
+    let said = carry::carried_text(&c, "the capture");
     if c.fields.is_empty() && c.decode.is_empty() {
         return Ok((None, said));
     }

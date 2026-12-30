@@ -35,6 +35,9 @@ impl Capture {
     ) -> Body {
         let ctx = ui.ctx().clone();
         self.follow_document(&ctx);
+        if let Some(first) = &mut self.begun.first {
+            first.capture.follow_document(&ctx);
+        }
         self.stand_note();
         self.folding.take_notes(&self.navigating.navigation);
         self.shelf.set_height(*shelf);

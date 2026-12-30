@@ -142,6 +142,15 @@ for (const [how, src] of [["from the decode record", RECORD], ["behind the pass"
   });
 }
 
+test("nothing is said to have what is typed only once it has looked everywhere", async ({ page }) => {
+  const view = await finding(page, `src=${LONGER}&${SLOW}`);
+  const none = list(view).locator(".none");
+  await box(view).fill("no such thing");
+  await expect(none).toHaveText("None so far.");
+  await expect(none).toHaveText("Nothing has that on it.", { timeout: 60_000 });
+  await expect(count(view)).not.toContainText("%");
+});
+
 test("a find in pieces misses no match that two of them share", async ({ page }) => {
   const view = await finding(page, `src=${LONGER}&window=0%20100000`);
   await box(view).fill(`dp ${SOME}`);
@@ -255,6 +264,40 @@ test("the groups say how many of each kind there are; one pressed keeps to its r
   expect(lines[0]).toBe("time (ms)\tkind\tlabel\tmarked");
   expect(lines.slice(1).map((l) => l.split("\t")[2])).toEqual(written);
   await expect(list(view).locator(".l2 .said")).toHaveText("Copied 3 rows");
+});
+
+test("a group chosen stays chosen as other text is typed; where none of it is found all are shown, until some of it is again", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const view = await finding(page, `src=${RECORD}`);
+  await box(view).fill("ok");
+  await expect(count(view)).toHaveText(/^all [\d,]+$/);
+  const chips = list(view).locator(".chip");
+  const on = list(view).locator('.chip[aria-pressed="true"]');
+  const [name, n] = await chips.nth(1).evaluate((c) => [c.querySelector("span")!.textContent!, c.querySelector("b")!.textContent!]);
+  await chips.nth(1).click();
+  const narrowed = new RegExp(`^${n} of [\\d,]+ `);
+  await expect(count(view)).toHaveText(narrowed);
+  // Fewer letters find more, of that group too.
+  await box(view).press("Backspace");
+  await expect(on.locator("span")).toHaveText(name);
+  await expect(count(view)).toHaveText(/^[\d,]+ of [\d,]+ /);
+  await box(view).fill(ONCE);
+  await found(view, "1");
+  await expect(on).toHaveCount(0);
+  await expect(rows(view)).toHaveCount(1);
+  await box(view).fill("ok");
+  await expect(count(view)).toHaveText(narrowed);
+  await expect(on.locator("span")).toHaveText(name);
+  await box(view).press("Escape");
+  await expect(list(view).locator(".chip[aria-pressed]")).toHaveCount(0);
+  await expect(count(view)).toHaveText("");
+  await box(view).fill("ok");
+  await expect(count(view)).toHaveText(narrowed);
+  // Pressed again, it lets go of it for good.
+  await on.click();
+  await box(view).fill("write");
+  await found(view, "3");
+  await expect(on).toHaveCount(0);
 });
 
 test("a changed setting of the decoder finds the text again, and set back, finds it as it did", async ({ page }) => {

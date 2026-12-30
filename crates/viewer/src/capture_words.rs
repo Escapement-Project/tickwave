@@ -391,6 +391,31 @@ pub fn took(size: u64, seconds: f64, merged: bool) -> String {
     format!("{}, {what} in {seconds} s", format_bytes(size))
 }
 
+/// Of the notes on what is added.
+const OTHERS: &str = "Of a recording you add, the notes a program wrote come along. Those written by hand don't, and \
+                      nor do its decoders.";
+
+/// What is said under a merge's rows of what waits for its Save: the notes and the persistence views on
+/// the recording it began with, by its name.
+pub fn coming_along(on: Option<(&str, usize, usize)>) -> String {
+    let Some((name, notes, views)) = on.filter(|(_, notes, views)| notes + views > 0) else {
+        return OTHERS.to_owned();
+    };
+    let of = |(n, one): (usize, &str)| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {one}s")),
+    };
+    let kinds = [(notes, "note"), (views, "persistence view")];
+    let kinds: Vec<String> = kinds.into_iter().filter_map(of).collect();
+    let (all, comes) = match (notes, views) {
+        (1, 0) => ("note".to_owned(), "comes along, and shows"),
+        (0, 1) => ("persistence view".to_owned(), "comes along, and shows"),
+        _ => (kinds.join(" and "), "come along, and show"),
+    };
+    format!("The {all} on {name} {comes} again once you've saved. {OTHERS}")
+}
+
 /// What a merge carried, left out or renamed, after Save: its notes, which import writes as
 /// clauses, each a sentence.
 pub fn merge_report(notes: &[String]) -> String {
@@ -479,6 +504,29 @@ mod tests {
         (v.as_array().unwrap().iter())
             .map(|s| s.as_str().unwrap().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn what_comes_along_is_counted_by_its_kinds() {
+        let says = |notes, views| {
+            let all = coming_along(Some(("a.tickwave", notes, views)));
+            all.strip_suffix(OTHERS).unwrap().trim_end().to_owned()
+        };
+        assert_eq!(
+            says(1, 0),
+            "The note on a.tickwave comes along, and shows again once you've saved."
+        );
+        assert_eq!(
+            says(0, 1),
+            "The persistence view on a.tickwave comes along, and shows again once you've saved."
+        );
+        assert_eq!(
+            says(1, 2),
+            "The 1 note and 2 persistence views on a.tickwave come along, and show again once \
+             you've saved."
+        );
+        assert_eq!(says(0, 0), "");
+        assert_eq!(coming_along(None), OTHERS);
     }
 
     /// Every row of testdata/view/capture.json, which site/capture.ts is held to too, those the

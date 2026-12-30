@@ -351,13 +351,60 @@ fn a_row_is_added_under_the_others_and_taken_away() {
     assert!(!h.state().lays.unsaved(), "as it opened");
 }
 
+/// The list under "+ Row" has names that differ only at their end whole, on a second row where they're
+/// long, and the pictures start past the widest.
+#[test]
+fn the_list_of_rows_to_add_tells_long_names_apart() {
+    let long = ["scl_io", "sda_io"].map(|wire| format!("testbench.board.i2c_master_core.{wire}"));
+    let long = long.each_ref().map(String::as_str);
+    for names in [["digital_1", "digital_2"], long] {
+        let mut h = over(wired(&["C", names[0], names[1]], 20, &[]));
+        h.state_mut().lanes = vec![0];
+        h.run_steps(2);
+        press(&mut h, "persistence");
+        full(&mut h);
+        press(&mut h, "+ Row");
+        until(&mut h, "the pictures", |h| {
+            h.state().lays.pictured()[0] == 2
+        });
+        h.run_steps(3);
+        let shapes = flat(&h.output().shapes);
+        for name in names {
+            let row = h.get_by_role_and_label(Role::Button, name).rect();
+            let inside = |at: egui::Rect| row.contains_rect(at.shrink(0.5));
+            let words = shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => {
+                    let at = t.galley.rect.translate(t.pos.to_vec2());
+                    inside(at).then_some((at, t.galley.elided))
+                }
+                _ => None,
+            });
+            let (words, cut) = words.expect(name);
+            assert!(!cut, "{name}");
+            let picture = shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Mesh(m) => Some(m.calc_bounds()).filter(|at| inside(*at)),
+                _ => None,
+            });
+            let picture = picture.expect(name);
+            assert!(words.right() < picture.left(), "{words:?} {picture:?}");
+            assert!(picture.width() > 100.0, "{picture:?}");
+        }
+    }
+}
+
 /// A finished file of C, which rises at 10 and every 20 after and falls 5 after each, `rises` times,
 /// and of D, high for 50 from each of `pulses`.
 fn clocked(rises: i64, pulses: &[i64]) -> Vec<u8> {
+    wired(&["C", "D"], rises, pulses)
+}
+
+/// `clocked`, its wires called `names`, those after the second low throughout.
+fn wired(names: &[&str], rises: i64, pulses: &[i64]) -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000).unwrap();
     let wire = |name: &str| DeclaredChannel::new(name.into(), DeclaredKind::digital(false));
     let source = SourceHeader::new(SourceFormat::Other("t".into()), timebase);
-    let declared = Declaration::new(timebase, vec![wire("C"), wire("D")], vec![source]);
+    let wires = names.iter().map(|name| wire(name)).collect();
+    let declared = Declaration::new(timebase, wires, vec![source]);
     let mut w = Writer::new(declared, WriteOptions::default()).unwrap();
     for k in 0..rises {
         w.edge(0, 10 + 20 * k).unwrap();
@@ -369,7 +416,8 @@ fn clocked(rises: i64, pulses: &[i64]) -> Vec<u8> {
     }
     let mut file = w.take_output();
     let end = 20 * rises;
-    file.extend(w.finish(end, &[end; 2], Finish::default()).unwrap().tail);
+    let ends = vec![end; names.len()];
+    file.extend(w.finish(end, &ends, Finish::default()).unwrap().tail);
     file
 }
 

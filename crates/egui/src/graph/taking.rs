@@ -6,9 +6,9 @@ use egui::{Color32, Mesh, Rangef, Shape};
 
 use super::column::Named;
 use super::*;
-use crate::cells::{FIELD, ROOM_AT, RowSays};
+use crate::cells::{self, FIELD, ROOM_AT, RowSays};
 
-/// A group's head band, as tall as a host's fields with room above and below.
+/// A group's head band at its least, as tall as a host's fields with room above and below.
 const BAND: f32 = 32.0;
 /// The least height of a digital row there.
 pub(super) const TAKEN_LANE: f32 = 34.0;
@@ -36,6 +36,8 @@ pub struct Taking<'a> {
     /// (`ShapeState::hold`): at the edge it shares with another group's nearest the middle of the
     /// window, else at that middle.
     pub hold: Option<usize>,
+    /// How tall a group's head band is, where the host has more there than a line of fields.
+    pub band: f32,
     /// Whether the press under way began on what the host draws over a group's band. The band is dragged
     /// by it only once it is no click.
     pub pressed: bool,
@@ -55,6 +57,15 @@ pub struct Rooms {
     pub heads: Vec<HeadRoom>,
     /// Over the names, beside the time axis, as far as what says when they read.
     pub over: Rect,
+}
+
+impl Rooms {
+    /// The `rows` out of sight, by their places, that a host lays out too for Tab to go on to: the
+    /// first, the last, and the ones beside those that show.
+    pub fn beyond_sight(&self) -> Vec<usize> {
+        let shows = |&(_, room): &(usize, Rect)| self.shows.intersects(room);
+        cells::beyond_sight(self.rows.iter().map(shows).enumerate())
+    }
 }
 
 /// The head band of a group of channels, where a host stands the group's name.
@@ -91,7 +102,7 @@ impl<'a> Graph<'a> {
 
     /// How tall a group's head band is.
     pub(super) fn band(&self) -> f32 {
-        self.taking.map_or(HEAD, |_| BAND)
+        self.taking.map_or(HEAD, |t| t.band.max(BAND))
     }
 
     /// What is taken, where the rows are the table of it: a picture of them isn't (`Graph::grips`).

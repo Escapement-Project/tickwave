@@ -26,8 +26,6 @@ use crate::{controls, modal};
 /// What the reader asked for in the sheet.
 pub(super) enum Act {
     Keep,
-    /// The list again.
-    Back,
     /// The decoder taken off.
     Remove,
     /// Its rows elsewhere among the others.
@@ -139,6 +137,11 @@ impl Form {
             Of::There(id, _) => Some(id),
             Of::Adds(..) => None,
         }
+    }
+
+    /// Whether it is of something to add.
+    pub fn is_new(&self) -> bool {
+        self.id().is_none()
     }
 
     pub fn is_of(&self, id: &str) -> bool {
@@ -255,7 +258,13 @@ impl Form {
                 Some(RowWay::Hide) => Act::Hide(a.id.to_owned()),
                 _ => Act::Keep,
             },
-            None => self.puts(ui, p, (ready, did.entered)),
+            None => {
+                let put = modal::primary(ui, p, ready, "Put it on");
+                // With no wire and no setting, it asks for nothing.
+                self.focus_on(Some(&put), None);
+                self.takes |= put.clicked() || (did.entered && ready);
+                Act::Keep
+            }
         }
     }
 
@@ -501,22 +510,6 @@ impl Form {
             }
         });
         did
-    }
-
-    /// What puts it on, where it is `ready`, as `entered` does; and what goes back to the list.
-    fn puts(&mut self, ui: &mut Ui, p: &Palette, (ready, entered): (bool, bool)) -> Act {
-        ui.horizontal(|ui| {
-            let put = modal::primary(ui, p, ready, "Put it on");
-            let another = ui.button("Another one");
-            // With no wire and no setting, it asks for nothing.
-            self.focus_on(Some(if ready { &put } else { &another }), None);
-            self.takes |= put.clicked() || (entered && ready);
-            match another.clicked() {
-                true => Act::Back,
-                false => Act::Keep,
-            }
-        })
-        .inner
     }
 
     /// The next change that has the decode as it holds it, once it is drawn.

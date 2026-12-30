@@ -991,7 +991,8 @@ function openPage(): void {
   /** How it stores each analog channel, in words. */
   let storedSaid = "";
 
-  /** The first, or how much of it Save writes where a channel taken is trimmed. */
+  /** The first, with every channel though one is left out, or how much of it Save writes where a
+   * channel taken is trimmed. */
   function showTook(): void {
     const v = shapedView;
     const channels = (merged?.mergedInfo ?? captureInfo)?.channels ?? [];
@@ -999,7 +1000,8 @@ function openPage(): void {
       const c = r.derive ? undefined : channels.find((c) => c.name === r.key);
       return c ? [{ start: channelStart(c), end: c.end, moved: moveOf(c.name), keep: v?.shape[c.name]?.keep ?? null }] : [];
     });
-    tookLine.textContent = (v && recordingTimebase && trimmed(kept, recordingTimebase)) || tookSaid;
+    const whole = tookSaid && taking.taken.length < taking.rows.length ? `${tookSaid}, with every channel` : tookSaid;
+    tookLine.textContent = (v && recordingTimebase && trimmed(kept, recordingTimebase)) || whole;
   }
 
   /** What the conversion found, for the recording's details. */

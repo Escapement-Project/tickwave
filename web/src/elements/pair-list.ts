@@ -6,6 +6,7 @@
 import { isMergePreview } from "../merge-preview.ts";
 import { EDGE_KINDS, formatPair, pairLimit, ticksPast, type ChannelShape, type EdgeKind, type PairEnd, type PairOrder, type PairsAsk, type PairsPast, type PairsRead, type PairsReading, type Side } from "../pairs.ts";
 import { formatCount, plainFigure, TIME_UNITS } from "../readouts.ts";
+import { unscoped } from "../render/fit.ts";
 import { stretchOf } from "../render/small.ts";
 import { isAbort, type Ratio } from "../source.ts";
 import { Spread } from "../spread.ts";
@@ -26,23 +27,23 @@ const KINDS: Readonly<Record<EdgeKind, { readonly mark: string; readonly one: st
 };
 
 export const PAIRS_CSS = `
-.list .ask { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; }
-.list .ask select { min-width: 0; max-width: 11em; font-weight: 600; }
-.list .ask .kind { flex: none; font-weight: 400; }
-.list .ask span { flex: none; color: var(--ink-2, GrayText); }
+.list .pairing { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; }
+.list .pairing select { min-width: 0; max-width: 11em; font-weight: 600; text-overflow: ellipsis; }
+.list .pairing .kind { flex: none; font-weight: 400; }
+.list .pairing span { flex: none; color: var(--ink-2, GrayText); }
 .list .apart { display: flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 14px 4px; box-sizing: border-box; flex: none; overflow: auto hidden; scrollbar-width: none; font-size: 13px; }
 .list .apart .chip { flex: none; max-width: none; cursor: pointer; }
 .list .apart .chip b { order: -1; }
-.narrow .list .l1:has(.ask) { height: auto; align-items: flex-start; padding-top: 6px; }
-.narrow .list .what:has(.ask) { flex: 1; }
-.narrow .list .what:has(.ask) ~ .gap { display: none; }
-.narrow .list .ask { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 5px 6px; flex: 1; padding-bottom: 3px; }
-.narrow .list .ask select { width: 100%; max-width: none; }
+.narrow .list .l1:has(.pairing) { height: auto; align-items: flex-start; padding-top: 6px; }
+.narrow .list .what:has(.pairing) { flex: 1; }
+.narrow .list .what:has(.pairing) ~ .gap { display: none; }
+.narrow .list .pairing { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 5px 6px; flex: 1; padding-bottom: 13px; }
+.narrow .list .pairing select { width: 100%; max-width: none; }
 /* The three figures stand in boxes of a width, each under its name, and all three fit at 320 px. */
-.narrow .list .l1:has(.ask) ~ .l2 .chips { box-sizing: border-box; gap: min(5px, 1vw); padding-right: min(10px, 1.2vw); }
-.narrow .list .l1:has(.ask) ~ .l2 .chip { flex: 1 0 0; min-width: max-content; display: grid; justify-items: start; align-content: center; gap: 0; height: 42px; padding: 0 clamp(2px, 6vw - 17px, 8px); border-radius: 6px; line-height: 16px; }
-.narrow .list .l1:has(.ask) ~ .l2 .chip span { font-size: 11.5px; line-height: 13px; }
-.narrow .list .l1:has(.ask) ~ .l2 .chip b { font-size: min(12px, 3.4vw); }
+.narrow .list .l1:has(.pairing) ~ .l2 .chips { box-sizing: border-box; gap: min(5px, 1vw); padding-right: min(10px, 1.2vw); }
+.narrow .list .l1:has(.pairing) ~ .l2 .chip { flex: 1 0 0; min-width: max-content; display: grid; justify-items: start; align-content: center; gap: 0; height: 42px; padding: 0 clamp(2px, 6vw - 17px, 8px); border-radius: 6px; line-height: 16px; }
+.narrow .list .l1:has(.pairing) ~ .l2 .chip span { font-size: 11.5px; line-height: 13px; }
+.narrow .list .l1:has(.pairing) ~ .l2 .chip b { font-size: min(12px, 3.4vw); }
 `;
 
 /** A pair of edges, or an edge in none, as it is selected: on the plot, in the list and on the
@@ -130,7 +131,7 @@ export class PairsList extends Lists {
   readonly name = "time between two wires";
   readonly #pairs: PairsHost;
   readonly #shelf: PairsShelf;
-  readonly #ask = el("div", "ask");
+  readonly #ask = el("div", "pairing");
   readonly #wires: readonly [HTMLSelectElement, HTMLSelectElement];
   readonly #kinds: readonly [HTMLSelectElement, HTMLSelectElement];
   readonly #spread: SpreadView;
@@ -222,7 +223,8 @@ export class PairsList extends Lists {
     const l = this.#pairs.loaded();
     if (this.#ends || !l) return;
     const [pointed, all] = [this.#pairs.pointed(), this.#digital(l)];
-    this.#try(pointed !== null ? [pointed] : [...all, ...all.slice(0, 1)]);
+    // Of the only one there is, it is told once that it has none.
+    this.#try(pointed !== null ? [pointed] : all.length > 1 ? [...all, all[0]] : all);
   }
 
   #try([channel, ...next]: readonly number[]): void {
@@ -297,10 +299,16 @@ export class PairsList extends Lists {
     if (l.source.pairs) void this.#begin(l, ask);
   }
 
+  /** The name each channel has in the list, by its index: without the scopes that all of them share. */
+  #names(): string[] {
+    return unscoped((this.#pairs.loaded()?.info.channels ?? []).map((_, i) => this.#pairs.name(i)));
+  }
+
   /** What the sentence can be about: the channels drawn before those that aren't. Whether they have
    * other names now. */
   #sentence(l: Loaded): boolean {
-    const all = this.#digital(l).map((i) => [i, this.#pairs.name(i)] as const);
+    const names = this.#names();
+    const all = this.#digital(l).map((i) => [i, names[i]] as const);
     const says = JSON.stringify(all);
     const other = this.#wires[0].dataset.says !== says;
     this.#ends!.forEach((e, i) => {
@@ -715,7 +723,7 @@ export class PairsList extends Lists {
 
   async #row(start: number, end: number, ticks: number): Promise<Row> {
     const p = Number.isNaN(ticks) ? await this.#lone(start) : this.#shown(start, end, ticks);
-    const time = this.host.time(start);
+    const time = p.when[0];
     const past = p.ticks === null ? null : this.#pastBy(p.ticks);
     const long = p.ticks === null ? null : this.#time(p.ticks);
     const words = long ?? p.heading;
@@ -790,8 +798,10 @@ export class PairsList extends Lists {
     const lines = [edges ? "time (ms)\tedge" : [`${heads[0]} (ms)`, `${heads[1]} (ms)`, "length (ms)", ...(past ? [past] : [])].join("\t")];
     for (let i = from; i < to; i++) {
       const [a, b, t] = triple(this.#rows, i);
-      if (edges) lines.push(`${this.host.ms(a)}\t${(await this.#lone(a)).heading}`);
-      else lines.push([this.host.ms(a), this.host.ms(b), plainFigure(this.#time(t), TIME_UNITS, "ms"), ...(past ? [this.#pastBy(t) ? "yes" : ""] : [])].join("\t"));
+      if (edges) {
+        const { on, heading } = await this.#lone(a);
+        lines.push(`${this.host.ms(a, on[0])}\t${heading.replace(this.#names()[on[0]], () => this.#pairs.name(on[0]))}`);
+      } else lines.push([this.host.ms(a, this.#ends[0].channel), this.host.ms(b, this.#ends[1].channel), plainFigure(this.#time(t), TIME_UNITS, "ms"), ...(past ? [this.#pastBy(t) ? "yes" : ""] : [])].join("\t"));
     }
     const n = lines.length - 1;
     return { text: lines.join("\n") + "\n", says: `Copied ${formatCount(n)} ${n === 1 ? "row" : "rows"}` };
@@ -805,17 +815,19 @@ export class PairsList extends Lists {
     const [first, second] = [this.#edge(a), this.#edge(b)];
     const long = this.#time(ticks);
     const past = this.#pastBy(ticks);
+    const names = this.#names();
+    const [from, to] = [this.host.time(start, a.channel), this.host.time(end, b.channel)];
     return {
       start,
       end,
       ticks,
       room: end - start,
-      heading: a.channel !== b.channel ? `${this.#pairs.name(a.channel)} to ${this.#pairs.name(b.channel)}` : `${this.#pairs.name(a.channel)} ${a.kind === b.kind && a.kind !== "edge" ? "period" : "pulse"}`,
-      when: [this.host.time(start), long],
+      heading: a.channel !== b.channel ? `${names[a.channel]} to ${names[b.channel]}` : `${names[a.channel]} ${a.kind === b.kind && a.kind !== "edge" ? "period" : "pulse"}`,
+      when: [from, long],
       cells: [
-        cell(this.host.time(start), first, start, start),
+        cell(from, first, start, start),
         cell(past ?? "to the next", long, start, end, past !== null),
-        cell(this.host.time(end), second, end, end),
+        cell(to, second, end, end),
       ],
       span: { start, end, channels: this.#named([a, b]) },
       on: [a.channel, b.channel],
@@ -831,7 +843,7 @@ export class PairsList extends Lists {
   async #lone(tick: number): Promise<PairShown> {
     const [ends, a] = [this.#ends!, this.#alone];
     const of = a === 0 || a === 1 ? ends[a] : ((await this.#endAt(tick)) ?? ends[0]);
-    const time = this.host.time(tick);
+    const time = this.host.time(tick, of.channel);
     const edge = this.#edge(of);
     const { num, den } = this.#timebase;
     return {
@@ -839,7 +851,7 @@ export class PairsList extends Lists {
       end: tick,
       ticks: null,
       room: ((this.#read!.median ?? 0) * num) / den / this.#rate,
-      heading: `${this.#pairs.name(of.channel)} ${KINDS[of.kind].one}${a === "unsure" ? "" : ", in no pair"}`,
+      heading: `${this.#names()[of.channel]} ${KINDS[of.kind].one}${a === "unsure" ? "" : ", in no pair"}`,
       when: [time, null],
       cells: [cell(time, edge, tick, tick)],
       span: { start: tick, end: tick, channels: this.#named([of]) },
@@ -858,7 +870,7 @@ export class PairsList extends Lists {
   }
 
   #edge(e: PairEnd): string {
-    return `${this.#pairs.name(e.channel)} ${KINDS[e.kind].mark}`;
+    return `${this.#names()[e.channel]} ${KINDS[e.kind].mark}`;
   }
 
   #named(ends: readonly PairEnd[]): readonly string[] {
@@ -928,27 +940,27 @@ export class PairsList extends Lists {
   }
 
   #sayApart(): void {
-    const [r, ends] = [this.#read, this.#ends];
+    const [r, ends, names] = [this.#read, this.#ends, this.#names()];
     const chips: { readonly key: string; readonly n: number; readonly says: string; readonly on: boolean; press(): void }[] = [];
     if (r && ends) {
       const unpaired = (end: 0 | 1) => {
         const { count } = r.alone[end];
         const k = KINDS[ends[end].kind];
         // On one wire each edge has its next: none is left out but at a gap or an end.
-        if (count > 0 && ends[0].channel !== ends[1].channel) chips.push({ key: `lone ${end}`, n: count, says: `${this.#pairs.name(ends[end].channel)} ${count === 1 ? k.one : k.many} in no pair`, on: this.#alone === end, press: () => this.#narrow(end) });
+        if (count > 0 && ends[0].channel !== ends[1].channel) chips.push({ key: `lone ${end}`, n: count, says: `${names[ends[end].channel]} ${count === 1 ? k.one : k.many} in no pair`, on: this.#alone === end, press: () => this.#narrow(end) });
       };
       unpaired(0);
       unpaired(1);
       const n = r.unsure.count;
       if (n > 0) chips.push({ key: "unsure", n, says: `${n === 1 ? "edge" : "edges"} whose partner may not be recorded`, on: this.#alone === "unsure", press: () => this.#narrow("unsure") });
       const [w, was] = [r.wider, this.#widened];
-      if (was) chips.push({ key: "wider", n: r.count, says: `with both edges of ${this.#pairs.name(ends[was.end].channel)}`, on: true, press: () => this.#change(was.end, { kind: was.from }) });
+      if (was) chips.push({ key: "wider", n: r.count, says: `with both edges of ${names[ends[was.end].channel]}`, on: true, press: () => this.#change(was.end, { kind: was.from }) });
       else if (w) {
         const under = this.#past?.wider;
         chips.push({
           key: "wider",
           n: w.count,
-          says: `with both edges of ${this.#pairs.name(ends[w.end].channel)}, the shortest ${this.#time(w.shortest[2])}${under ? `, ${formatCount(under)} under ${this.#limit!.says}` : ""}`,
+          says: `with both edges of ${names[ends[w.end].channel]}, the shortest ${this.#time(w.shortest[2])}${under ? `, ${formatCount(under)} under ${this.#limit!.says}` : ""}`,
           on: false,
           press: () => this.#widen(w.end),
         });

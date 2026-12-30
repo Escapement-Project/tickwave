@@ -4,13 +4,11 @@
 use std::ops::Range;
 
 use escapement_tickwave_egui::shelf::{Named, Written};
-use escapement_tickwave_egui::view::format::annotations::{Colour, Role};
 use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_egui::{Aliased, Look};
 use escapement_tickwave_format::annotations::{Annotation, Citation, Time};
 use escapement_tickwave_format::edit::{Fields, MeasureField};
 use icu_normalizer::DecomposingNormalizerBorrowed;
-use serde_json::{Map, Value, json};
 
 use super::Document;
 use crate::carry;
@@ -74,28 +72,6 @@ pub fn role_name(label: &str, taken: impl Fn(&str) -> bool) -> String {
 /// The first `long` letters of `plain`, less a `by` they would end in.
 fn cut(plain: &str, long: usize, by: char) -> &str {
     plain[..plain.len().min(long)].trim_end_matches(by)
-}
-
-/// The fields of the `[[role]]` table that declares `role`.
-pub(super) fn declares(role: &Role) -> Map<String, Value> {
-    let mut fields = Map::new();
-    let mut set = |key: &str, to: Value| fields.insert(key.to_owned(), to);
-    set("name", json!(role.name));
-    if role.label != role.name {
-        set("label", json!(role.label));
-    }
-    if let Some(Colour { day, night }) = &role.colour {
-        set("colour", json!([day, night]));
-    }
-    if let Some(dash) = &role.dash {
-        // As the page writes them.
-        let plain = |&d: &f64| match d.fract() == 0.0 {
-            true => json!(d as i64),
-            false => json!(d),
-        };
-        set("dash", dash.iter().map(plain).collect());
-    }
-    fields
 }
 
 /// What `own` says, or where it says nothing, what `theirs` does: a field given as "" stays so.

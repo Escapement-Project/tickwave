@@ -9,7 +9,7 @@ import { SmallTraces } from "../render/small.ts";
 import type { Track } from "../render/track.ts";
 import { isAbort, readingStep, type AnalogChannel, type DigitalChannel, type Source, type SpanStatistics } from "../source.ts";
 import type { Loaded } from "./base.ts";
-import { el } from "./dom.ts";
+import { el, sayName } from "./dom.ts";
 import { fade } from "./fades.ts";
 import { icon } from "./icons.ts";
 import { analogCells, analogHeads, COLUMNS, copiedTable, digitalCells, digitalHeads, mayNote, noteOf, PULSE_HEADS, pulseCells, widestAnalog, widestDigital, widestPulse, type Cell, type Goes } from "./measure-rows.ts";
@@ -426,7 +426,8 @@ export class MeasureList {
     const row = el("tr", "of");
     const head = el("th", null);
     head.scope = "row";
-    const words = el("span", null, name);
+    const words = el("span", null);
+    sayName(words, name);
     // A worked-out channel has no samples of its own to time.
     const opens = both && c.kind === "analog" && !c.derived && l.source.swings ? el("button", "opens") : null;
     if (opens) {

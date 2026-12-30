@@ -137,8 +137,8 @@ fn the_list_heads_each_recordings_rows() {
         .map(|n| node(&all, &format!("Align {n} by")).rect)
         .to_vec();
     assert_eq!(aligns[0].x_range(), aligns[1].x_range());
-    let left = "annotations written by hand don't, as their times are the recording's own.";
-    assert!(all.iter().any(|n| n.value.ends_with(left)), "{left}");
+    let along = "Those written by hand don't, and nor do its decoders.";
+    assert!(all.iter().any(|n| n.value.ends_with(along)), "{along}");
     let save = node(&all, "Save");
     assert!(!save.off && save.says == "Save identify-swd+energy.tickwave");
     let groups: Vec<(String, Vec<usize>)> = shape(&app).groups().to_vec();
@@ -568,8 +568,7 @@ fn merged_case(name: &str) -> serde_json::Value {
 /// energy capture 1 ms later and its DIO0 1 µs earlier. Save offers the merge's name beside the
 /// first recording. The list gives the case's settings, each time at the ticks the case's reads
 /// as; the recording Save writes has the facts the CLI's has, bundling the generated annotations;
-/// "merged in" is said then, and what the merge left out. Shape again shows the merge's list as it
-/// was.
+/// "merged in" is said then, and what came along. Shape again shows the merge's list as it was.
 #[test]
 fn save_writes_the_merge_the_cli_writes() {
     use super::saving::{names as files, saved};
@@ -720,12 +719,15 @@ fn save_writes_the_merge_the_cli_writes() {
     let saved = shown.stage.saved().unwrap();
     let (took, report) = (saved.written.took.clone(), saved.written.stored.clone());
     assert!(took.contains(", merged in "), "{took}");
+    let programs = "Input 1 (identify-swd): 687 generated annotations carried. Input 2 (energy): ";
     assert!(
-        report.starts_with(
-            "Input 1 (identify-swd): 8 hand-written annotations left out, since their times are \
-             the input's. "
-        ),
-        "what the merge left out, each note a sentence: {report}"
+        report.starts_with(programs),
+        "what the merge carried, each note a sentence: {report}"
+    );
+    let along = saved.written.carried.clone().unwrap_or_default();
+    assert_eq!(
+        along,
+        "The recording holds 8 notes from identify-swd.tickwave."
     );
     quiet(&mut app, &ctx);
     let said = quiet(&mut app, &ctx);
@@ -921,7 +923,8 @@ fn save_takes_each_time_on_its_own_ticks() {
     let plan = crate::save::MergePlan {
         inputs: list.merged().unwrap().inputs.clone(),
         settings,
-        decoders: crate::carry::Carried::default(),
+        first: None,
+        decoders: Default::default(),
         opens: crate::carry::Opens::default(),
         destination: dir.path().join("moved.tickwave"),
     };
@@ -1094,7 +1097,8 @@ fn a_merges_save_cancelled_at_its_end_places_nothing() {
     let plan = crate::save::MergePlan {
         inputs: merging.inputs.clone(),
         settings,
-        decoders: crate::carry::Carried::default(),
+        first: None,
+        decoders: Default::default(),
         opens: crate::carry::Opens::default(),
         destination: to.clone(),
     };

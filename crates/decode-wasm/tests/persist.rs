@@ -297,9 +297,9 @@ fn traces_in_one_row_have_an_image_each_one_under_the_other() {
     // A's top pixel row: its 1 V both times, all of them; and its bottom one, never 0 V.
     assert_eq!(pixel(&image, 20, 5, 0), [255, 0, 0, 255]);
     assert_eq!(pixel(&image, 20, 5, 10)[3], 0);
-    // B's: 1 V once and 0 V once, the floor, 51 of 255, each.
-    assert_eq!(pixel(&image, 20, 5, 11), [0, 0, 255, 51]);
-    assert_eq!(pixel(&image, 20, 5, 21), [0, 0, 255, 51]);
+    // B's: 1 V once and 0 V once, the floor, a third of 255, each.
+    assert_eq!(pixel(&image, 20, 5, 11), [0, 0, 255, 85]);
+    assert_eq!(pixel(&image, 20, 5, 21), [0, 0, 255, 85]);
 }
 
 /// A session of `SWD` over `held`, with alias `read` of the transfer at 377,095,057.

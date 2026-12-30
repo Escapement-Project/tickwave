@@ -1,0 +1,14 @@
+{
+  "about": "Which of a channel's names are paths through a simulator's scopes. One that has no room keeps its end, where any other keeps its beginning. And what a list to choose from calls some.",
+  "paths": ["top.i2c.scl", "tb/uut/clk", "_top.clk", "\\esc.d0", "io.3", "Größe.x"],
+  "lists": [
+    [["top.i2c.scl", "top.i2c.sda"], ["scl", "sda"]],
+    [["top.i2c.scl", "top.i2s.scl", "top.clk"], ["i2c.scl", "i2s.scl", "clk"]],
+    [["a/top.x", "a/top.y"], ["x", "y"]],
+    [["top.x", "tap.x"], ["top.x", "tap.x"]],
+    [["top.x"], ["x"]],
+    [["top.i2c.scl", "SDA"], ["top.i2c.scl", "SDA"]],
+    [[], []]
+  ],
+  "names": ["SWCLK", "3.3V", "VDD 3.3", "SWD sessions", "end.", ".hidden", "scopes. of", "a b.c", "", "/"]
+}

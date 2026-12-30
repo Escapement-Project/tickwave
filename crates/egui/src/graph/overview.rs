@@ -956,16 +956,12 @@ pub(super) type Icon = Vec<Vec<Pos2>>;
 
 /// Back's arrow, or `forward`'s, its mirror.
 fn icon_back(forward: bool) -> Icon {
-    let turn = (0..=10).map(|k| {
-        let (sin, cos) = (std::f32::consts::PI * (k as f32 / 10.0 - 0.5)).sin_cos();
-        pos2(9.2 + 3.6 * cos, 10.1 + 3.6 * sin)
-    });
-    let shaft = ([pos2(3.0, 6.5)].into_iter().chain(turn)).chain([pos2(7.0, 13.7)]);
-    let head = vec![pos2(6.5, 3.0), pos2(3.0, 6.5), pos2(6.5, 10.0)];
-    let side = |at: Pos2| pos2(if forward { 16.0 - at.x } else { at.x }, at.y);
-    [head, shaft.collect()]
-        .map(|l| l.into_iter().map(side).collect())
-        .into()
+    let side = |x: f32| if forward { 16.0 - x } else { x };
+    let line = |points: &[(f32, f32)]| points.iter().map(|&(x, y)| pos2(side(x), y)).collect();
+    vec![
+        line(&[(13.0, 8.0), (3.0, 8.0)]),
+        line(&[(7.0, 4.0), (3.0, 8.0), (7.0, 12.0)]),
+    ]
 }
 
 /// The whole recording's: an arrow each way between two ends.

@@ -5,11 +5,11 @@
 
 import type { Palette } from "../palette.ts";
 import { gallop, lowerBound } from "../search.ts";
-import type { AnalogOverview } from "../source.ts";
+import { axisPeriod, knownSpans, sampleTicks, spanned, type AnalogChannel } from "../source.ts";
 import type { Window } from "../trail.ts";
-import { analogFromOverview, digitalFromLevels, type AnalogColumns, type Grid } from "./columns.ts";
+import { analogFromOverview, analogFromSamples, digitalFromLevels, lineRuns, lineSamples, type Grid } from "./columns.ts";
 import type { ValueRange } from "./scale.ts";
-import type { DigitalTile } from "./track.ts";
+import type { AnalogTile, DigitalTile } from "./track.ts";
 
 /** From one digital column to the next, and how wide each is drawn, CSS px. */
 const PITCH = 2;
@@ -46,9 +46,10 @@ export function heights(channels: readonly DigitalTile[], whole: Window, count: 
   return edges.map((n) => (most > 0 ? Math.log2(1 + n) / most : 0));
 }
 
-/** An analog channel over the whole strip, a column a CSS px, and the values it lies between. */
+/** An analog channel over the whole strip, and the values it lies between. */
 export interface Line {
-  readonly level: AnalogOverview;
+  readonly channel: AnalogChannel;
+  readonly tile: AnalogTile;
   readonly range: ValueRange;
 }
 
@@ -67,14 +68,33 @@ export function drawWhole(ctx: CanvasRenderingContext2D, p: Palette, whole: Wind
   const room = digital.length > 0 ? h * 0.46 : h - 2 * EDGE;
   const { lo, hi } = analog.range;
   const y = (v: number) => EDGE + (hi > lo ? 1 - (v - lo) / (hi - lo) : 0.5) * room;
-  const columns: AnalogColumns = analogFromOverview(gridOf(whole, Math.max(1, Math.round(w))), analog.level, whole.start, whole.end);
+  const { tile } = analog;
+  const grid = gridOf(whole, Math.max(1, Math.round(w)));
+  const c = spanned(analog.channel, tile.kind === "samples" ? tile.data.listed : undefined) as AnalogChannel;
   ctx.lineWidth = 1.2;
   ctx.beginPath();
-  columns.min.forEach((min, c) => {
-    if (min > columns.max[c]) return;
-    ctx.moveTo(c + 0.5, y(min) + 0.5);
-    ctx.lineTo(c + 0.5, y(columns.max[c]) - 0.5);
-  });
+  if (tile.kind === "samples" && grid.per < axisPeriod(c)) {
+    // Fewer samples than columns: from each to the next, but not across what was lost.
+    const { first, values } = tile.data;
+    const tickOf = sampleTicks(c);
+    for (const [from, to] of knownSpans(c, whole.start, whole.end)) {
+      for (const [a, b] of lineRuns(values, null, ...lineSamples(grid, tile.data, c, from, to, 0))) {
+        for (let k = a; k < b; k++) {
+          const x = (tickOf(first + k) - grid.x0) / grid.per;
+          // One alone shows too, a px wide.
+          if (k === a) ctx.moveTo(x - 0.5, y(values[k]));
+          ctx.lineTo(b - a === 1 ? x + 0.5 : x, y(values[k]));
+        }
+      }
+    }
+  } else {
+    const { min, max } = tile.kind === "samples" ? analogFromSamples(grid, tile.data, c, whole.start, whole.end) : analogFromOverview(grid, tile.data, whole.start, whole.end);
+    for (let k = 0; k < grid.count; k++) {
+      if (min[k] > max[k]) continue;
+      ctx.moveTo(k + 0.5, y(min[k]) + 0.5);
+      ctx.lineTo(k + 0.5, y(max[k]) - 0.5);
+    }
+  }
   ctx.stroke();
 }
 

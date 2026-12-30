@@ -2,7 +2,7 @@
 // and "+ Row" under them with the channels that have none, each as it looks laid over itself.
 
 import { CROSS, type PersistencePlot } from "../render/persistence.ts";
-import { el } from "./dom.ts";
+import { el, sayName } from "./dom.ts";
 import { FINGER_PX } from "./finger.ts";
 import { icon } from "./icons.ts";
 import type { LayPictures } from "./lay-pictures.ts";
@@ -143,7 +143,9 @@ export class LaysRows {
       b.dataset.channel = channel;
       const canvas = el("canvas", null);
       canvas.setAttribute("aria-hidden", "true");
-      b.append(el("b", null, this.#host.shownName(channel)), canvas);
+      const name = el("b", null);
+      sayName(name, this.#host.shownName(channel));
+      b.append(name, canvas);
       b.title = b.firstElementChild!.textContent!;
       b.addEventListener("click", () => {
         this.#sheet.shut(true);

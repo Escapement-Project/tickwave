@@ -382,3 +382,27 @@ fn the_small_traces_stand_on_their_channels_own_scale() {
         out.drop_without_applying_deltas();
     }
 }
+
+/// In a list whose head has the channel of the small traces, what the figure beside each is stands in
+/// that line, over the figures.
+#[test]
+fn what_the_figure_beside_a_trace_is_stands_by_its_channel() {
+    for size in [egui::vec2(1440.0, 900.0), egui::vec2(640.0, 900.0)] {
+        let notes = fixture("identify-swd.annotations.toml");
+        let mut scene = Scene::open(fixture("identify-swd.tickwave"), Some(notes), size);
+        scene.until("the view", |s| s.viewer_answered() && !s.viewer_busy());
+        scene.shelf.open(Some(List::Notes));
+        scene.row_that_says("  low");
+        let (nodes, texts) = scene.seen();
+        let chooser = nodes.iter().find(|n| n.label.starts_with("Channel: "));
+        let chooser = chooser.unwrap().rect;
+        let at = |says: &str| texts.iter().find(|(text, _)| text == says).unwrap().1;
+        let (head, reads) = (at("as it starts"), at("low"));
+        assert!(
+            (head.right() - reads.right()).abs() < 1.0,
+            "{head:?} {reads:?}"
+        );
+        assert!((head.center().y - chooser.center().y).abs() < 1.0);
+        assert!(head.right() < chooser.left() && chooser.bottom() < reads.top());
+    }
+}

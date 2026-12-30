@@ -246,6 +246,7 @@ export const LIST_CSS = `
 .list .count { display: flex; align-items: baseline; gap: 6px; color: var(--ink-2, GrayText); white-space: nowrap; }
 .list .count b, .list .chip b { font: 500 12.5px var(--font-figures, inherit); font-variant-numeric: tabular-nums; }
 .list .count b { color: var(--ink, CanvasText); }
+.list .tallied { display: contents; }
 .shelf .link { border: 0; padding: 0; min-height: 0; background: none; text-decoration: underline; text-underline-offset: .2em; color: var(--ink, CanvasText); }
 .list .meter { position: relative; display: inline-block; width: 72px; height: 5px; align-self: center; }
 .list .meter::after { left: 0; right: 0; }
@@ -258,6 +259,10 @@ export const LIST_CSS = `
   border-bottom: 1px solid var(--hair, GrayText); white-space: nowrap; cursor: pointer; }
 .list.traced .row { grid-template-columns: ${MARK}px var(--time-width, auto) var(--words) var(--value) minmax(0, 1fr); padding-right: 0; }
 .list.traced .l2 { grid-template-columns: minmax(var(--beside), auto) minmax(min-content, 1fr); gap: 0; }
+/* Its right edge is that of the figures under it. */
+.list .figured { flex: none; margin: 0 ${GAP}px 0 auto; color: var(--ink-2, GrayText); font-size: 12.5px; line-height: 18px; text-align: right; white-space: nowrap; }
+.list > .figured { width: calc(var(--beside) + ${LEFT - GAP}px); margin: 0; }
+.list:not(.traced) .figured { display: none; }
 @media (pointer: coarse) { .list .row { height: ${FINGER_PX}px; } .list .astext .row { height: ${ROW}px; } }
 .list .row:hover, .list .row.active { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .list .row .ic { width: 14px; height: 14px; color: var(--ink-2, GrayText); }
@@ -289,12 +294,22 @@ export const LIST_CSS = `
 .narrow .list .l1 .gap { margin-left: -6px; }
 .shelf.narrow .sq { width: 40px; height: 40px; }
 .narrow .list .field { flex: 1 1 auto; }
-/* What narrows the list has a line of its own there, which scrolls. */
-.narrow .list .l2 { display: flex; flex-wrap: wrap; gap: 0; padding: 0 4px 0 14px; }
+/* What narrows the list has a line of its own there, which scrolls. The buttons' line stays one,
+   whatever is said beside them: that takes two short ones, and drops the words that find no room. */
+.narrow .list .l2 { display: grid; grid-template-columns: minmax(min-content, 1fr) minmax(0, auto) repeat(4, auto); gap: 0; padding: 0 4px 0 14px; }
+.narrow .list .l2 > *, .narrow .list :is(.count, .left > .said) { grid-row: 2; }
 .narrow .list .left { display: contents; }
-.narrow .list .chips { flex: 0 0 100%; flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none; }
-.narrow .list .count { flex: 1 1 0; }
-/* The count grows without pushing the buttons beside it to a line of their own. */
+.narrow .list .chips { grid-area: 1 / 1 / 2 / -1; flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none; }
+.narrow .list .left > :is(.chips, .said) { contain: inline-size; }
+.narrow .list :is(.count, .left > .said) { grid-column: 1; line-height: 16px; }
+.narrow .list .count { row-gap: 0; }
+.narrow .list .count:not(:has(.meter)), .narrow .list .tallied { flex-wrap: wrap; }
+.narrow .list .tallied { display: flex; gap: 0 6px; min-width: min-content; max-height: 32px; overflow: hidden; }
+.narrow .list .tallied:has(~ .link) { max-height: 16px; }
+.narrow .list .left > .said { max-height: 32px; white-space: normal; overflow-wrap: anywhere; }
+/* Why some may be missing has no such bound: it is read whole. */
+.narrow .list .count > .said { flex: 1 0 100%; contain: inline-size; white-space: normal; }
+.narrow .list .count:has(~ .said:not(:empty)) { visibility: hidden; }
 .narrow .list .so-far { display: none; }
 .narrow .list .meter { flex: 0 1 72px; width: auto; min-width: 0; }
 .narrow .list .said { flex: none; }
@@ -309,6 +324,7 @@ export const LIST_CSS = `
 .narrow .list .row > .words { grid-area: words; font-size: 14px; }
 .narrow .list.traced .row { grid-template-columns: ${MARK}px minmax(0, 1fr) ${TALL_TRACE}px; padding-right: 10px; }
 .narrow .list .row > .value { grid-area: value; }
+.narrow .list > .figured { width: auto; margin-right: 10px; }
 .list .row > canvas { display: block; width: 100%; height: ${TRACE}px; }
 .narrow .list .row > canvas { grid-area: trace; height: ${TALL_ROW_TRACE}px; }
 ${BESIDE_CSS}`;
@@ -357,6 +373,8 @@ export class List {
   readonly #more = el("button", "link", "Show all");
   readonly #halt = el("button", "link");
   readonly #said = el("span", "said");
+  /** What the figure beside a row's trace is. */
+  readonly #figured = el("span", "figured", "as it starts");
   readonly #scroll = el("div", "rows");
   readonly #spacer = el("div", "spacer");
   readonly #instead = el("div", "stand");
@@ -464,7 +482,7 @@ export class List {
     asksForMenu(this.#scroll, (at, e) => this.#menuOf(at, e));
     for (const from of [this.#scroll, this.#field]) from.addEventListener("keydown", (e) => this.#key(e));
     this.#none.setAttribute("role", "status");
-    this.el.append(this.#l1, this.#over, this.#l2, this.#below, this.#none, this.#scroll, this.#instead);
+    this.el.append(this.#l1, this.#over, this.#l2, this.#below, this.#figured, this.#none, this.#scroll, this.#instead);
     this.el.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
@@ -570,7 +588,8 @@ export class List {
   /** What it takes to show what stands over its rows and a few of them, CSS pixels. */
   get least(): number {
     if (this.el.hidden || this.#scroll.hidden) return 0;
-    const over = [this.#l1, this.#over, this.#l2, this.#below].reduce((h, e) => h + e.offsetHeight, 0);
+    const own = this.#figured.parentElement === this.el ? [this.#figured] : [];
+    const over = [this.#l1, this.#over, this.#l2, this.#below, ...own].reduce((h, e) => h + e.offsetHeight, 0);
     return over + (this.#narrow ? 2 : 3) * this.#height;
   }
 
@@ -1045,6 +1064,9 @@ export class List {
       dataset.widest = String(widest);
     });
     this.#chips.hidden = chips.length === 0;
+    // Chips take the room beside the chooser, as a phone's buttons do.
+    const own = this.#narrow || chips.length > 0;
+    if ((this.#figured.parentElement === this.el) !== own) own ? this.#none.before(this.#figured) : this.#left.append(this.#figured);
     this.#chosenInSight(chips);
     this.#renderCount(s);
   }
@@ -1107,29 +1129,35 @@ export class List {
     const says = JSON.stringify([this.#windowed, narrowed, all, shown, long?.counts, done, s.done, s.says, s.stand === null, s.fixed.length > 0, this.#answered, tally, halt?.stopped]);
     if (this.#count.dataset.says === says) return;
     this.#count.dataset.says = says;
+    const words: (Node | string)[] = [];
     const parts: (Node | string)[] = [];
+    const inWindow = () => el("span", null, " in this window ");
     if (tally) {
       const { lead, n: count, tail } = tally;
-      parts.push(lead, el("b", null, n(count)), el("span", s.done === null ? null : "so-far", `${tail} `));
+      words.push(lead, el("b", null, n(count)), el("span", s.done === null ? null : "so-far", `${tail} `));
       if (narrowed) parts.push(this.#more);
     } else if (long) {
       // Of rows counted with others, or of a window's of them all, it says what is known.
       const count = [el("b", null, n(shown)), long.counts === "bytes" ? " bytes" : ""];
       const of = this.#windowed && long.counts === "rows" && all > shown ? ` of ${n(all)}` : "";
-      if (this.#windowed) parts.push(...(long.counts ? [...count, `${of} in this window `] : ["rows in this window "]), this.#more);
-      else if (long.counts) parts.push(...(long.counts === "rows" && s.done === null ? ["all "] : []), ...count, ...(s.done === null ? [] : [el("span", "so-far", " so far ")]));
+      if (this.#windowed) words.push(...(long.counts ? [...count, of] : ["rows"]), inWindow());
+      else if (long.counts) words.push(...(long.counts === "rows" && s.done === null ? ["all "] : []), ...count, ...(s.done === null ? [] : [el("span", "so-far", " so far ")]));
+      if (this.#windowed) parts.push(this.#more);
       // Where only a time or a channel was found, those rows say it all.
     } else if (s.stand === null && (this.#answered || (s.count !== null && !this.#windowed)) && !(all === 0 && s.fixed.length > 0)) {
       if (this.#windowed) {
         const b = el("b", null);
         b.append(held(n(shown), [n(all)]));
-        parts.push(b, ` of ${n(all)} in this window `);
-      } else if (narrowed) parts.push(el("b", null, n(shown)), ` of ${n(all)} `);
-      else if (s.done !== null) parts.push(el("b", null, n(all)), el("span", "so-far", " so far "));
-      else parts.push("all ", el("b", null, n(all)));
-      if (this.#windowed || narrowed) {
-        parts.push(this.#more);
-      }
+        words.push(b, ` of ${n(all)}`, inWindow());
+      } else if (narrowed) words.push(el("b", null, n(shown)), ` of ${n(all)} `);
+      else if (s.done !== null) words.push(el("b", null, n(all)), el("span", "so-far", " so far "));
+      else words.push("all ", el("b", null, n(all)));
+      if (this.#windowed || narrowed) parts.push(this.#more);
+    }
+    if (words.length > 0) {
+      const said = el("span", "tallied");
+      said.append(...words);
+      parts.unshift(said);
     }
     if (done !== null) {
       const meter = el("span", "meter");
@@ -1166,7 +1194,7 @@ export class List {
 
   #renderNone(s: ListSource): void {
     const n = Math.max(s.count ?? 0, this.#starts.length);
-    const says = this.#windowed && n > 0 ? `None in this window, ${n.toLocaleString("en-US")} in the whole recording.` : s.empty;
+    const says = this.#windowed && n > 0 && s.done === null ? `None in this window, ${n.toLocaleString("en-US")} in the whole recording.` : s.empty;
     if (this.#none.dataset.says === says) return;
     this.#none.dataset.says = says;
     this.#none.replaceChildren(says);
@@ -1270,6 +1298,7 @@ export class List {
     this.#palette = of?.palette ?? null;
     this.#beside.el.hidden = !on;
     if (this.el.classList.toggle("traced", on)) this.#widths();
+    this.#figured.style.visibility = this.#beside.widest.length > 0 ? "" : "hidden";
     if (!on || this.#stretch === null || this.#trace < 1) return;
     const rows: BesideRow[] = [];
     // Its number may come to be another item's in a long list, not that and its start.

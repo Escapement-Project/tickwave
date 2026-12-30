@@ -2,7 +2,7 @@
 // selected at its right, side by side where the view is wide enough and else one at a time. It
 // stands in the view's own column, so the rows give it their room and stay where they stood.
 
-import type { GroupKey, ItemAt, MomentAnswer, Selected } from "../decode/protocol.ts";
+import type { AnalysisInfo, GroupKey, ItemAt, MomentAnswer, Selected } from "../decode/protocol.ts";
 import type { ViewDecode } from "../decode/tracks.ts";
 import { sameKey } from "../render/decoded.ts";
 import { DRAG_PX } from "./base.ts";
@@ -15,6 +15,7 @@ import { FINGER_PX } from "./finger.ts";
 import { Foot, FOOT_CSS, type Entry } from "./foot.ts";
 import { decoderIcon } from "./icons.ts";
 import { List, LIST_CSS } from "./list.ts";
+import { wiresIn } from "./listing.ts";
 import type { NoteSpan } from "./note-moment.ts";
 import type { NoteForm } from "./note-form.ts";
 import { DecoderList, ErrorsList, FindList, Measures, NotesList, type AnyList, type ListsHost } from "./lists.ts";
@@ -664,10 +665,22 @@ export class Shelf implements Under {
         // One that reads text says what it holds in its lines, not how many bytes: but for none.
         const count = f.text && f.count?.says !== "0" ? null : f.count;
         const p = d.progress[f.analysis!];
-        return a ? [{ key: `decoder ${a.id}`, icon: decoderIcon(a.decoder, a.reads !== null), name: f.name, count, fault: false, done: p?.done ?? null, stopped: halted(p) }] : [];
+        const wire = foot.some((o) => o !== f && o.opens === "decoder" && o.name === f.name) ? this.#wireOf(a) : null;
+        return a ? [{ key: `decoder ${a.id}`, icon: decoderIcon(a.decoder, a.reads !== null), name: f.name, wire, count, fault: false, done: p?.done ?? null, stopped: halted(p) }] : [];
       }),
       ...pairs,
     ];
+  }
+
+  /** The first wire that `a` reads, or what it reads does, as the rows have them, by the name it shows
+   * under. */
+  #wireOf(a: AnalysisInfo | undefined): string | null {
+    const all = this.#host.decode()?.analyses;
+    const channels = this.#host.beside()?.info.channels ?? [];
+    let on = a;
+    while (all && on && on.reads !== null) on = all.analyses[on.reads];
+    const [first] = all && on ? wiresIn(on, all, (name) => channels.findIndex((c) => c.name === name)) : [];
+    return this.#host.channels()[first] ?? null;
   }
 
   /** The passes and the searches went on. */

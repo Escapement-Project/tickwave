@@ -3,11 +3,24 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fitName, leastRoom } from "../src/render/fit.ts";
+import { readFileSync } from "node:fs";
+import { elideName, fitName, isPath, leastRoom, unscoped } from "../src/render/fit.ts";
 import { timeAxis } from "../src/render/axis.ts";
 import { ratio, runTable } from "./tables.ts";
 
 const measure = (s: string) => s.length * 6;
+
+test("a path through a simulator's scopes keeps its end, and is known by its letters", () => {
+  const { paths, names, lists } = JSON.parse(readFileSync(new URL("../../testdata/view/names.json", import.meta.url), "utf8")) as { paths: string[]; names: string[]; lists: [string[], string[]][] };
+  for (const [all, listed] of lists) assert.deepEqual(unscoped(all), listed);
+  assert.deepEqual([...paths, ...names].filter(isPath), paths);
+  // Ten characters: nine and the ellipsis.
+  assert.equal(elideName("top.board.i2c.scl", 60, measure), "…d.i2c.scl");
+  assert.equal(elideName("SWD sessions", 60, measure), "SWD sessi…");
+  assert.equal(elideName("top.board.i2c.scl", 102, measure), "top.board.i2c.scl");
+  assert.equal(elideName("top.board.i2c.scl", 36, measure), null);
+  assert.equal(leastRoom("top.board.i2c.scl", measure), 7 * 6 * 0.55);
+});
 
 test("fitName: whole down to its share of its width, then cut, and nothing below six characters", () => {
   // "SWD sessions" is 72 px at 6 a character. 48 px squeezes it to 2/3: whole.

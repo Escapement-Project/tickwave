@@ -372,14 +372,15 @@ second one: the first card stays beside it.
 
 ### The lists
 
-The foot has an entry for each decoder, one for all their errors and one for the notes. Press one,
-and its list opens at the time you're looking at:
+The foot has an entry for each decoder, one for all their errors and one for the notes. Two decoders
+of one kind each have their first wire's name after it, unless you gave them names of your own. Press
+an entry, and its list opens at the time you're looking at:
 
 ![The list of what SWD found: 175 transfers, each with its time, such as 377.094557 ms, what it is, such as "Read DP 0x00: OK, 0x6BA02477", and what SWDIO did around it. Over them are the kind to list, all of them or this window's, Set up, Copy and Save](img/viewer/list-day.webp)
 
 Press a row, and the plot goes there. The arrow keys go from row to row, and N and P to the next one
 and the one before from anywhere in the view. Each row has a small trace of what one channel did
-just then. Choose the channel in the list's head.
+just then, and what that channel read as the row's item starts. Choose the channel in the list's head.
 
 **This window** keeps the list to what you see in the plot, and it follows as you move. A decoder's
 list has a dropdown with the kinds of items it finds. An ! marks an item that's outlined in orange.
@@ -776,7 +777,7 @@ takes effect as you press it, and your browser remembers it for the next recordi
 | Setting | What you can choose |
 |---|---|
 | The wheel | whether it zooms in time over the rows, or scrolls them. A phone doesn't have this one |
-| Decoded values | hex, decimal or binary. An error keeps the words its decoder has for it, and a count or a length is always decimal |
+| Decoded values | hex, decimal or binary. An error keeps the words its decoder has for it, the bytes at the end of a transfer's line stay hex, and a count or a length is always decimal |
 | Analog rows | whether each has its whole scale at first, or always fits what's in view |
 | Memory for decoded items | how much of a long list stays decoded, from 40 MB to 2.4 GB. A megabyte is about 1,000 items |
 
@@ -849,8 +850,9 @@ exact than it looks, or comes with a condition:
 - **An analog value** reads to one step of the instrument that measured it. If the capture doesn't
   say what a step is, it reads to four figures ([Analog channels](converter.md#analog-channels)).
 - **A merged recording.** Two instruments' clocks drift apart, so their channels only line up as
-  well as you lined them up ([Merging recordings](converter.md#merging-recordings)). A time between
-  the two reads to the coarser one's tick.
+  well as you lined them up ([Merging recordings](converter.md#merging-recordings)). In the list of
+  pairs, a time between the two reads to the coarser one's tick. A cursor belongs to no channel, so
+  its flag reads to the finer one's, and the last digits can be more than the coarser one knew.
 - **A Logic 2 export of version 0** doesn't say how fast its digital channels were sampled, so
   tickwave works it out from the edges. With few edges that can come out too slow. If you know the
   rate, type it under Sample rate when you open the export ([The sample

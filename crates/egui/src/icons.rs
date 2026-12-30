@@ -88,8 +88,10 @@ pub enum Mark {
     Worked,
     /// Moved along the time.
     Move,
-    /// To how it was.
+    /// To what came before.
     Back,
+    /// To how it was saved.
+    Reset,
     /// To put something there that isn't.
     Plus,
     /// The decoders that have a mark of their own, by what they read (`decoder`).
@@ -453,6 +455,11 @@ const MOVE: &[&[[f32; 2]]] = &[
 ];
 
 const BACK: &[&[[f32; 2]]] = &[
+    &[[13.0, 8.0], [3.0, 8.0]],
+    &[[7.0, 4.0], [3.0, 8.0], [7.0, 12.0]],
+];
+
+const RESET: &[&[[f32; 2]]] = &[
     &[[6.5, 3.0], [3.0, 6.5], [6.5, 10.0]],
     &[
         [3.0, 6.5],
@@ -618,6 +625,7 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
         Mark::Worked => WORKED,
         Mark::Move => MOVE,
         Mark::Back => BACK,
+        Mark::Reset => RESET,
         Mark::Plus => &[&[[8.0, 3.0], [8.0, 13.0]], &[[3.0, 8.0], [13.0, 8.0]]],
         Mark::I2c => I2C,
         Mark::Spi => SPI,

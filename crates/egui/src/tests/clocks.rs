@@ -161,7 +161,10 @@ fn a_drag_says_how_far_its_clock_is_off_and_whether_it_landed() {
     h.step();
     button(&mut h, from, true);
     for (dx, words) in [
-        (3.0, "Both clocks alike, on an edge"),
+        (
+            3.0,
+            "Both clocks alike, DIO3 \u{2191} on under_range \u{2191}",
+        ),
         (20.0, "4.00 % slow"),
         (-30.0, "6.00 % fast"),
         (-200.0, "10.00 % fast"),

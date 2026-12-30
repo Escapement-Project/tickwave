@@ -1,5 +1,6 @@
 //! The find: what is typed looked for among all there is.
 
+use super::shelf::until;
 use super::*;
 use egui::accesskit::Role;
 use egui::{Key, Rect};
@@ -336,6 +337,12 @@ fn a_kind_no_longer_found_leaves_all() {
     super::super::click(&mut h, at.center());
     h.run_steps(3);
     assert!(chosen(&h)[0].starts_with(of), "{:?}", chosen(&h));
+    // What a row's small trace reads comes after the row.
+    let read = |h: &Harness<'static, Configuring>| {
+        let ends = |says: &str| says.ends_with("  high") || says.ends_with("  low");
+        rows(h).iter().all(|(_, says)| ends(says))
+    };
+    until(&mut h, "the traces read", read);
     let transfers = rows(&h);
     typed(&mut h, "idr");
     found(&mut h);
@@ -346,6 +353,7 @@ fn a_kind_no_longer_found_leaves_all() {
     typed(&mut h, "read");
     found(&mut h);
     assert!(chosen(&h)[0].starts_with(of), "{:?}", chosen(&h));
+    until(&mut h, "the traces read again", read);
     assert_eq!(rows(&h), transfers);
 }
 

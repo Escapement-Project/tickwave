@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use escapement_tickwave_view::Cache;
+use escapement_tickwave_view::format::encode::{Options, encode};
+use escapement_tickwave_view::format::model;
 
 use super::*;
 
@@ -126,4 +128,50 @@ fn a_wire_stays_at_its_level_only_where_it_is_known() {
     let end = gap.length();
     assert_eq!(stays(1, end - 10..end), Some(false));
     assert_eq!(stays(1, end - 10..end + 1), None, "past its end");
+}
+
+/// A clock of 10 ticks whose last change is on the recording's last tick, as a capture converted from
+/// text ends: that edge is counted once, and ends no period of its own.
+#[test]
+fn an_edge_on_the_last_tick_is_counted_once() {
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    let edges: Vec<i64> = (1..=20).map(|k| 5 * k - 1).collect();
+    let digital = model::Digital {
+        initial: false,
+        end: 100,
+        count: edges.len() as u64,
+        edges: Box::new(edges.clone().into_iter()),
+        gaps: Vec::new(),
+    };
+    let wire = model::Channel {
+        name: "CLK".into(),
+        source_name: "CLK".into(),
+        source: 0,
+        data: model::ChannelData::Digital(digital),
+        shaping: model::Shaping::default(),
+    };
+    let recording = model::Recording {
+        timebase,
+        length: 100,
+        channels: vec![wire],
+        derived: Vec::new(),
+        sources: vec![model::Source::new(
+            model::SourceFormat::Other("test".into()),
+            timebase,
+        )],
+    };
+    let bytes = encode(recording, &Options::default()).unwrap();
+    let recording = Recording::open(Arc::new(bytes), Cache::new(1 << 20)).unwrap();
+    for (recording, by) in [(&recording, 0), (&recording.moved(&[(0, 7)]).unwrap(), 7)] {
+        for from in [0, 42] {
+            for to in [99, 100, 150] {
+                let within = edges.iter().filter(|&&t| from <= t && t < to).count() as u64;
+                let got = between(recording, 0, &(from + by..to + by), false, &GO).unwrap();
+                assert_eq!(got.edges, within, "{from}..{to}, moved {by}");
+                let periods = got.periods.unwrap();
+                let all = (periods.source_min, periods.source_max);
+                assert_eq!(all, (10, 10), "{from}..{to}, moved {by}");
+            }
+        }
+    }
 }

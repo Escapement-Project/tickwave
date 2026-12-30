@@ -37,8 +37,8 @@
 use escapement_tickwave_decode::{
     Bound, Cause, Cut, CutBy, Definition, Edge, Element, ElementType, Factory, FieldId, FieldType,
     Id, KindDecl, KindId, Label, LineSet, LinesDecl, LinesId, Measure, Notation, Out, PortDecl,
-    Reason, Refusal, Role, Schema, SeqId, SettingDecl, SettingId, Span, Status, Stop, Tick, Val,
-    Wire, WireDecoder, field, grouped, name, seq,
+    Reason, Refusal, Role, Schema, SeqDecl, SeqId, SettingDecl, SettingId, Span, Status, Stop,
+    Tick, Val, Wire, WireDecoder, field, grouped, name, seq,
 };
 use serde::{Deserialize, Serialize};
 
@@ -161,13 +161,19 @@ const EDGES_AT_MOST: u32 = 1 << 15;
 /// The votes without which the data is not said to fit a mode other than the one given.
 const TO_CONTRADICT: u32 = 4;
 
+/// The bits of a word, called as they come with the highest first. With the lowest first, by the
+/// setting, a word's value says so.
+fn bits() -> SeqDecl {
+    seq("data", ElementType::Bit).with_names(crate::HIGHEST_FIRST)
+}
+
 pub fn schema() -> Schema {
     let label = Label::default;
     let names = |of: &[&'static str]| FieldType::Name(of.iter().copied().map(name).collect());
     let sized = || FieldType::Bits {
         max: BITS_AT_MOST as u32,
     };
-    let word = |kind: &'static str, row, element| {
+    let word = |kind: &'static str, row, data: SeqDecl| {
         KindDecl::new(kind)
             .with_parents(["transaction"])
             .with_row(row)
@@ -177,12 +183,12 @@ pub fn schema() -> Schema {
                 field("place", FieldType::Word { bits: 64 }).in_notation(Notation::Grouped),
                 field("start", FieldType::Phase),
             ])
-            .with_sequences(vec![seq("data", element)])
+            .with_sequences(vec![data])
             .with_measure(Measure::Rate, "SCK")
             .with_labels(vec![label().field(DATA), label().text("0x").field(SIZED)])
             .with_text(DATA)
     };
-    let mut wide = word("wide", 1, ElementType::Lines(8));
+    let mut wide = word("wide", 1, seq("data", ElementType::Lines(8)));
     (wide.fields).push(field("lines", FieldType::Word { bits: 8 }).in_notation(Notation::Decimal));
     wide.labels = [label().field(DATA), label().text("0x").field(SIZED)]
         .into_iter()
@@ -216,8 +222,8 @@ pub fn schema() -> Schema {
                 label().field(FIRST),
                 label().text("0x").field(FIRST_SIZED),
             ]),
-        word("mosi", 1, ElementType::Bit),
-        word("miso", 2, ElementType::Bit),
+        word("mosi", 1, bits()),
+        word("miso", 2, bits()),
         wide,
         note(
             "left-over",
@@ -496,7 +502,7 @@ impl WireDecoder for Spi {
             .chain((2..8).map(io)),
         );
         Definition::new("spi", 1, schema())
-            .with_versions(1, 1)
+            .with_versions(2, 1)
             .with_ports([PortDecl::new("SCK").about("The clock.")])
             .with_optional_ports([PortDecl::new("CS").about(
                 "The select of one device. Without it, a pause of 8 clocks ends a run of words.",

@@ -36,7 +36,7 @@ const SHADES = { wide: 110, narrow: 26 } as const;
 export const FOLDS_CSS = `
 .folds { position: absolute; top: ${AXIS_HEIGHT}px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 ${GAP}px; box-sizing: border-box; padding: 0 ${TO}px 0 ${FROM}px; font-size: 13px; pointer-events: none; }
 .folds > * { flex: 0 1 auto; min-width: 0; height: ${LINE}px; display: flex; align-items: center; }
-.folds > .key { margin-left: auto; gap: 14px; overflow: hidden; white-space: nowrap; }
+.folds > .key { margin-left: auto; gap: ${GAP}px; overflow: hidden; white-space: nowrap; }
 .folds.low > * { height: ${LOW.line}px; }
 .folds.tall > .key { height: ${MORE}px; align-items: start; }
 /* On a phone the list of views stands at the left of the second line, however many parts the first has. */
@@ -143,7 +143,7 @@ export class Folds {
   }
 
   /** Shows the parts of the key its place holds whole, under what it is of where there isn't the room
-   * beside. Whether the line's height is another for it. */
+   * for all of them beside. Whether the line's height is another for it. */
   fit(): boolean {
     // Hidden, nothing in it has a width.
     if (!this.#left || this.#room <= 0 || this.el.clientWidth === 0) return false;
@@ -155,9 +155,10 @@ export class Folds {
       return Math.ceil(width);
     };
     const parts = [...this.key.children] as HTMLElement[];
-    const first = parts[0] ? wide(parts[0]) : 0;
+    for (const p of parts) p.hidden = false;
+    const key = parts.reduce((w, p) => w + GAP + wide(p), 0);
     const named = FROM + wide(this.#left) + TO;
-    this.#tall = this.#which === null && first > 0 && named + GAP + first > this.#room;
+    this.#tall = this.#which === null && key > 0 && named + key > this.#room;
     this.el.classList.toggle("tall", this.#tall);
     this.el.classList.toggle("long", !this.#low && named > this.#room);
     fitParts(this.key, this.key.children as HTMLCollectionOf<HTMLElement>);

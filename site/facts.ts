@@ -4,7 +4,7 @@
 
 import type { Channel, RecordingInfo } from "tickwave";
 import { formatBytes, formatInterval, formatSourceInterval, formatTick } from "../web/src/readouts.ts";
-import { axisTick, IDENTITY, readingStep, type Ratio } from "../web/src/source.ts";
+import { axisTick, firstAt, IDENTITY, mOf, readingStep, type Ratio } from "../web/src/source.ts";
 
 /** A channel as the details list it: its name, an analog one's unit, and how it was moved, and
  * where it holds the source's data, where it states them. Its header states both in its source's
@@ -65,8 +65,12 @@ export function recordingFacts(info: RecordingInfo, name: string): [string, stri
   if (info.bytes !== undefined) rows.push(["Size", formatBytes(info.bytes)]);
   for (const source of info.sources ?? []) {
     rows.push(["From", [source.title, source.format, ...source.files].filter(Boolean).join(", ")]);
-    // A capture trimmed at its start: its own time where the recording's 0 is.
-    if (source.origin < 0) rows.push(["Starts", `${formatInterval(-source.origin, info.timebase, readingStep(info))} into the capture`]);
+    // A capture trimmed at its start: its own time where the recording's 0 is, by its own clock.
+    if (source.origin < 0) {
+      const into = firstAt({ origin: source.origin, offset: 0, m: mOf(info.timebase, source) }, 0);
+      const [num, den] = source.timebase;
+      rows.push(["Starts", `${formatInterval(into, { num, den })} into the capture`]);
+    }
     // A merged recording's source keeps the metadata of the recording it came from.
     for (const [k, v] of Object.entries(source.meta ?? {})) rows.push([k, v]);
     if (source.rate === "inferred") rows.push(["Sample rate", "inferred from the edges"]);

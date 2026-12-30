@@ -1800,6 +1800,7 @@ fn file_mode(path: &Path) -> u32 {
 }
 
 mod adding;
+mod along;
 mod asked;
 mod browser;
 mod carrying;
@@ -1815,6 +1816,7 @@ mod handed;
 mod keys;
 mod left;
 mod merging;
+mod met;
 mod preferences;
 mod recent;
 mod reworking;
@@ -1825,6 +1827,7 @@ mod several;
 mod shaping;
 mod sizes;
 mod start;
+mod tabbing;
 mod tabs;
 mod told;
 mod unopened;

@@ -1,6 +1,6 @@
 # The expected output of decoder spi on the committed fixtures, written by
 # TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
-decoder spi major 1 output 1 state 1
+decoder spi major 1 output 2 state 1
 
 case spi analysis flash
 fixture testdata/decoders/spi.tickwave blake3:7182d95e60df784f3b6b93591112c32eed00b0c2ad826a654181a84364a15fbb

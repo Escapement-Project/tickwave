@@ -246,10 +246,10 @@ fn a_tick_leaves_agents_notes_out() {
     assert!(!nodes.iter().any(|n| n.label == AGENTS), "none of theirs");
 }
 
-const INCLUDE: &str = "include = [\"identify-swd.agent.jsonl\"]\n";
+pub(super) const INCLUDE: &str = "include = [\"identify-swd.agent.jsonl\"]\n";
 
 /// What an agent's file says with the notes `ids`, for identify-swd.
-fn agents(ids: &[&str]) -> String {
+pub(super) fn agents(ids: &[&str]) -> String {
     let line = |id: &&str| format!("{{\"id\":\"{id}\",\"start\":7}}");
     let id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
     let lines: Vec<String> = ids.iter().map(line).collect();

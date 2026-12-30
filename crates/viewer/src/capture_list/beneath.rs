@@ -10,13 +10,10 @@ use crate::lines::live;
 use crate::links::link;
 use crate::look;
 
-/// What a merge does with the recordings' notes.
-pub const MERGE_NOTE: &str = "A recording's generated annotations come with it; annotations written \
-                              by hand don't, as their times are the recording's own.";
-
 impl Shaping {
-    /// Lays it out, a line each. `idle` where what it offers to type can be.
-    pub fn beneath(&mut self, ui: &mut Ui, p: &Palette, idle: bool) {
+    /// Lays it out, a line each. `idle` where what it offers to type can be, and `along` what a merge
+    /// says of the notes on its recordings.
+    pub fn beneath(&mut self, ui: &mut Ui, p: &Palette, idle: bool, along: Option<String>) {
         ui.spacing_mut().item_spacing.y = 2.0;
         let merges = self.merged().is_some();
         let facts = match merges {
@@ -40,8 +37,8 @@ impl Shaping {
                 }
             });
         }
-        if merges {
-            say(ui, MERGE_NOTE);
+        if let Some(along) = along {
+            say(ui, &along);
         }
         let found = self.found().unwrap_or_default();
         for words in [&self.beside_facts, &self.taken, &found] {

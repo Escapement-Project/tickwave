@@ -6,12 +6,13 @@ use eframe::egui::{
     self, Align2, Checkbox, Id, Key, Rangef, Rect, Role, Sense, TextEdit, TextWrapMode, Ui,
     UiBuilder, WidgetInfo, WidgetText, pos2, vec2,
 };
+use escapement_tickwave_egui::controls::cut_name;
 use escapement_tickwave_egui::view::readouts::format_count;
 use escapement_tickwave_egui::{Palette, Rooms, RowSays, Taking};
 use escapement_tickwave_present::taking::{edges_said, in_less_room, kept_said, moved_said};
 
 use super::sheet::InView;
-use super::{AtRows, Row, Shaping, take_whole};
+use super::{AtRows, Row, Shaping, met, take_whole};
 use crate::keys::{APP, FIELDS};
 use crate::lines::{named, text_width};
 
@@ -73,18 +74,20 @@ impl Shaping {
     }
 
     /// What the graph's rows are to be the table of, `channels` those taken and `says` what
-    /// `Shaping::says` gave.
+    /// `Shaping::says` gave, in a plot `wide`.
     pub fn taking<'a>(
         &mut self,
         ui: &Ui,
         p: &Palette,
         (channels, says): (&'a [usize], &'a [RowSays]),
+        wide: f32,
     ) -> Taking<'a> {
         let mut taking = Taking::default();
         (taking.channels, taking.says) = (channels, says);
         taking.fields = TICK + BEFORE + self.own_width(ui, p) + AFTER + NAME;
         taking.cut = self.cut();
         taking.hold = self.holds.take();
+        taking.band = met::band(wide);
         taking.pressed = self.pressed(ui.ctx());
         taking
     }
@@ -124,13 +127,13 @@ impl Shaping {
     ) {
         let held = self.held.take();
         let own = self.own_width(ui, p);
-        let near = rooms.shows.expand2(vec2(0.0, rooms.shows.height()));
+        let beyond = rooms.beyond_sight();
         let naming = self.naming.take().filter(|_| ui.is_enabled());
         let open = self.opened.as_ref().map(|o| o.channel);
         let (mut goes, mut next) = (naming, None);
         for (i, &(channel, room)) in rooms.rows.iter().enumerate() {
             let there = [held, goes].contains(&Some(channel));
-            if !near.intersects(room) && !there {
+            if !(rooms.shows.intersects(room) || beyond.contains(&i) || there) {
                 continue;
             }
             // Beneath what stands in it.
@@ -156,7 +159,7 @@ impl Shaping {
             inside = inside.layout(egui::Layout::left_to_right(egui::Align::Center));
             let mut inside = ui.new_child(inside);
             inside.shrink_clip_rect(rooms.shows);
-            let did = row_ui(&mut inside, p, row, &place, rooms);
+            let did = row_ui(&mut inside, p, row, &place);
             if let Some(by) = did.own.filter(|_| did.opens || place.open) {
                 let view = InView::new(all, rooms, names);
                 self.sheet_at(channel, (by, room, view), did.opens);
@@ -223,7 +226,7 @@ impl Shaping {
 }
 
 /// A row's fields in `ui`, which is as large as its room.
-fn row_ui(ui: &mut Ui, p: &Palette, row: &mut Row, place: &Place, rooms: &Rooms) -> Did {
+fn row_ui(ui: &mut Ui, p: &Palette, row: &mut Row, place: &Place) -> Did {
     let mut did = Did::default();
     let room = place.room;
     let part = |left: f32, wide: f32| {
@@ -270,9 +273,6 @@ fn row_ui(ui: &mut Ui, p: &Palette, row: &mut Row, place: &Place, rooms: &Rooms)
         did.left |= APP.pressed(&field.ctx, FIELDS, Key::Escape);
     }
     did.held = all.iter().any(egui::Response::has_focus);
-    if all.iter().any(egui::Response::gained_focus) {
-        reveal(ui, rooms, room);
-    }
     did
 }
 
@@ -284,9 +284,7 @@ fn field<'t>(text: &'t mut String, hint: &str) -> TextEdit<'t> {
 /// The channel's own name: the button that drops its sheet down.
 fn own_name(ui: &Ui, p: &Palette, row: &Row, (at, open): (Rect, bool)) -> egui::Response {
     let ink = if row.take { p.ink } else { p.ink_2 };
-    let words = WidgetText::from(egui::RichText::new(&row.own).font(p.labels.clone()));
-    let wrap = Some(TextWrapMode::Truncate);
-    let words = words.into_galley(ui, wrap, at.width(), p.labels.clone());
+    let (words, _) = cut_name(ui.painter(), &row.own, &p.labels, ink, at.width());
     let middle = at.center().y;
     let tall = Rangef::point(middle).expand(words.size().y / 2.0 + 3.0);
     let at = Rect::from_x_y_ranges(at.x_range(), tall);

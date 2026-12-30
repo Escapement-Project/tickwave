@@ -2054,6 +2054,7 @@ dependencies = [
  "read-fonts 0.47.0",
  "resvg",
  "roxmltree",
+ "serde_json",
  "skera",
  "skrifa 0.50.0",
  "thiserror 2.0.21",

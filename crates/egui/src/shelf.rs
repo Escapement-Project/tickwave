@@ -52,6 +52,7 @@ use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::shape::ChannelShape;
 
+use crate::cells::scopes;
 use crate::decode::about::Of;
 use crate::decode::{Analysis, Around, Chosen, Decode, DecodeState, Expected, KeptItem};
 use crate::graph::{CursorTool, Shown};
@@ -706,6 +707,17 @@ impl Scene<'_> {
         (self.names.iter().find(|(of, _)| *of == c)).map_or_else(own, |(_, name)| name)
     }
 
+    /// The name of each channel in a list to choose from: without the scopes that all of them share.
+    fn listed<'s>(&'s self) -> impl Fn(usize) -> &'s str {
+        let from = scopes((0..self.facts.channels.len()).map(|c| self.channel(c)));
+        move |c| self.channel(c).get(from..).unwrap_or_default()
+    }
+
+    /// The tick of channel `c`'s source: what a time of that channel alone reads to.
+    fn step(&self, c: usize) -> Ratio {
+        self.facts.steps.get(c).copied().unwrap_or(self.facts.step)
+    }
+
     /// The place of the analysis of this `id`.
     fn lane(&self, id: &str) -> Option<usize> {
         self.analyses.iter().position(|a| a.id == id)
@@ -864,16 +876,16 @@ impl<'a> Shelf<'a> {
         let held = bound.as_ref().map(|(r, recipe)| (&**r, *recipe));
         let r = held.map(|(r, _)| r);
         let ids = foot::ids(&entries, r);
+        let firsts = foot::first_wires(&entries, held, (&self.viewer.facts(), self.names));
         let errors = entries.iter().find(|e| e.opens == Opens::Errors);
         self.state.unsearched |= errors.is_some_and(|e| e.count.is_none());
-        let lays = self.lays_entry();
         foot::show(
             ui,
             self.palette,
             room.foot,
-            &entries,
+            (&entries, &firsts),
             (&ids, r),
-            (self.state, wires, lays.as_ref()),
+            (self.state, wires, self.lays_entry().as_ref()),
             &mut did,
         );
         let shows = self.state.shows() && room.shelf.height() > 0.0;

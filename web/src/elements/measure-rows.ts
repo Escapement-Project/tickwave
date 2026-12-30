@@ -78,8 +78,9 @@ export function analogCells(c: AnalogChannel, { at, statistics: s }: AnalogRead,
     placed(value(s && s.min), "least"),
     placed(value(s && s.max), "greatest"),
     s ? { ...mean, title: `of ${formatCount(s.samples)} ${s.samples === 1 ? "sample" : "samples"}` } : mean,
-    // A code step is no integral's resolution: its significant figures alone.
-    totalled(c) ? value(s && s.integral, null, c.statistics.unit) : BLANK,
+    // A code step is no integral's resolution: its significant figures alone. None is worked out of no
+    // sample, whose total is stated as 0.
+    totalled(c) ? value(s && (s.samples > 0 ? s.integral : null), null, c.statistics.unit) : BLANK,
   ];
 }
 
@@ -98,7 +99,7 @@ export function digitalCells(c: DigitalChannel, read: Between | undefined, from:
     { says: interval(periods.sourceMin), goes: "shortest" },
     periods.sourceMedian === null ? { ...NONE, title: note } : { says: interval(periods.sourceMedian) },
     { says: interval(periods.sourceMax), goes: "longest" },
-    { says: formatClockRate(periods, timebase, m), title: note },
+    { says: formatClockRate(periods, timebase, m) ?? NONE.says, title: note },
   ];
 }
 

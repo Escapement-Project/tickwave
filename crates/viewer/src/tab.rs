@@ -285,7 +285,7 @@ impl Tab {
             capture.end(ui.ctx());
             capture.back(ui.ctx());
             pressed.extend(body.asked.map(|asked| match asked {
-                Asked::Remove(input) => Command::Remove(input),
+                Asked::Remove(input) => Command::Open(Next::Remove(input)),
                 Asked::Add(adding) => Command::Derive(adding),
             }));
             if self.opening.is_none() && !capture.saving() && capture.is_stale(ui.ctx()) {

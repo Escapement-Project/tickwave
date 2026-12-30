@@ -118,6 +118,44 @@ test("what is dropped opens: anywhere on the start, and on a recording opened by
   await expect(page.locator(".take-head")).toHaveCount(2, { timeout: 30_000 });
 });
 
+test("the start's examples are as high before what they hold is known as after", async ({ page }) => {
+  let go = () => {};
+  const held = new Promise<void>((r) => (go = r));
+  await page.route("**/fixtures/*.tickwave", async (route) => { await held; await route.continue(); });
+  await page.goto(PAGE);
+  await page.evaluate(() => document.fonts.ready);
+  const [examples, said] = [page.locator("#examples"), page.locator("#examples .try .quiet")];
+  const high = () => examples.evaluate((e) => e.getBoundingClientRect().height);
+  await expect(said).toHaveText(["", ""]);
+  const was = await high();
+  go();
+  await expect(said).toHaveText([/channels/, /channels/]);
+  expect(await high()).toBe(was);
+});
+
+for (const width of [1280, 1000, 390]) {
+  test(`at ${width}, files that are refused, once and again, move nothing on the start`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(PAGE);
+    const places = () =>
+      page.evaluate(() =>
+        ["#drop", "#drop .split", "#by-url", "#examples"].map((s) => {
+          const r = document.querySelector(s)!.getBoundingClientRect();
+          return [s, r.top + scrollY, r.left];
+        }),
+      );
+    await expect(page.locator("#blank")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const was = await places();
+    for (const names of [["notes.txt"], ["one.txt", "two.pdf"]]) {
+      await page.locator("#files").setInputFiles(names.map((n) => sized(n, Buffer.from("words"))));
+      await expect(page.locator("#refused-name")).toHaveText(names.length > 1 ? "2 files" : names[0]);
+      await expect(page.locator("#blank")).toBeHidden();
+      expect(await places()).toEqual(was);
+    }
+  });
+}
+
 test("Logic 2's own file: the clicks that export it are drawn, and the folder they write opens from there", async ({ page }) => {
   await page.goto(PAGE);
   await expect(page.locator("#folder-it-wrote")).toBeHidden();

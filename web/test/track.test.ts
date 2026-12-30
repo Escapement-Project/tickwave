@@ -664,21 +664,32 @@ test("a quiet channel whole is its edges: those the row read there, or once it h
   assert.equal(near.track.tile?.start, 999_000, "the row's own tile stays");
 });
 
-test("an analog channel whole is an overview, its finest where a column is finer, and never its samples", async () => {
+test("an analog channel whole is its samples where a column holds few, and else an overview, its finest where the samples are more than it may read", async () => {
   const levels = [4096, 65_536];
+  const reads: number[][] = [];
   const source = {
     overview: async (_c: number, start: number, _end: number, most: number) => {
       const bucket = levels.filter((b) => b <= most).at(-1);
       return bucket ? { kind: "analog", start, bucket, min: Float64Array.of(1), max: Float64Array.of(2) } : null;
     },
-    samples: () => assert.fail("it read samples"),
+    samples: async (_c: number, start: number, end: number) => {
+      reads.push([start, end]);
+      return { first: 0, values: new Float64Array(16_777) };
+    },
   } as unknown as Source;
   const trace: AnalogChannel = { ...TRACE, end: LENGTH, period: { num: 1000, den: 1 }, count: 16_777 };
-  const track = begun(new Track(source, 0, trace, () => {}, (e) => assert.fail(String(e))));
-  await arrive();
-  // 5 samples a column: a row of it reads those.
-  track.whole(5000, EDGES_AT_MOST);
-  for (let i = 0; i < 5; i++) await arrive();
-  const tile = track.whole(5000, EDGES_AT_MOST);
-  assert.equal(tile?.kind === "analog-overview" && tile.data.bucket, 4096);
+  const whole = async (per: number, most = EDGES_AT_MOST) => {
+    const track = begun(new Track(source, 0, trace, () => {}, (e) => assert.fail(String(e))));
+    await arrive();
+    track.whole(per, most);
+    for (let i = 0; i < 5; i++) await arrive();
+    const tile = track.whole(per, most);
+    return tile?.kind === "analog-overview" ? tile.data.bucket : tile?.kind;
+  };
+  // 32 samples a column, and as many as 16,000 at most: a row of it reads the levels there.
+  assert.equal(await whole(32_000), 4096);
+  assert.equal(await whole(5000, 16_000), 4096);
+  assert.deepEqual(reads, []);
+  assert.equal(await whole(31_000), "samples");
+  assert.deepEqual(reads, [[0, LENGTH]]);
 });

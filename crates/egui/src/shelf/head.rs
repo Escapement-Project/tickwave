@@ -601,17 +601,20 @@ impl Head<'_> {
     }
 
     /// The groups the rows come in, how many show and how far they have come; and over the traces,
-    /// what those are of, where a list has the `columns` for them.
+    /// what those are of and what the figure beside each is, where a list has the `columns` for them.
     fn under(&self, ui: &mut Ui, columns: Option<Columns>, traces: &Traces, did: &mut Did) {
         let p = self.scene.p;
         let (_, row) = ui.allocate_space(vec2(ui.available_width(), UNDER));
         let hair = Stroke::new(1.0, p.hair);
         ui.painter().hline(row.x_range(), row.bottom() - 0.5, hair);
         let mut left = row.shrink2(vec2(SIDE, 2.0));
-        if let Some((from, to)) = columns.and_then(|c| c.trace) {
+        if let Some(columns) = columns
+            && let Some((from, to)) = columns.trace
+        {
             let at = Rect::from_x_y_ranges(row.left() + from..=row.left() + to, left.y_range());
             traced(&mut row_in(ui, at, "traced"), self.scene, traces, did);
-            left.max.x = at.left() - SIDE;
+            let line = Rect::from_x_y_ranges(row.x_range(), left.y_range());
+            left.max.x = columns.heads(ui, p, line) - SIDE;
         }
         let groups = !self.body.groups.is_empty();
         if groups {
@@ -891,11 +894,10 @@ fn traced(ui: &mut Ui, scene: &Scene<'_>, traces: &Traces, did: &mut Did) {
     let read: Vec<usize> = (0..channels.len())
         .filter(|&c| channels[c].unavailable.is_none())
         .collect();
-    let choices: Vec<Choice<'_>> = (read.iter())
-        .map(|&c| Choice::new(scene.channel(c)))
-        .collect();
+    let listed = scene.listed();
+    let choices: Vec<Choice<'_>> = read.iter().map(|&c| Choice::new(listed(c))).collect();
     let id = ui.scope_id().with("trace");
-    let choose = Pick::new(id, scene.channel(now), "Channel", &choices)
+    let choose = Pick::new(id, listed(now), "Channel", &choices)
         .current(read.iter().position(|&c| c == now));
     let (button, taken) = pick::pick(ui, p, &choose);
     icons::named(&button, &format!("Channel: {}", scene.channel(now)));
