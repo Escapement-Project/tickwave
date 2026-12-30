@@ -1278,8 +1278,9 @@ export class TickwaveView extends TickwaveElement {
       const head = loadHead(src);
       this.opening(head);
       this.#loading = head.then(
-        async (head) => {
+        async ({ source, ...read }) => {
           if (this.#loadKey !== key) return null;
+          const head = { ...read, source: this.insisting(source, () => this.#loadKey === key) };
           this.#laneKept = text !== null || annotations !== null || head.info.bundled === true;
           this.#keepLane(null);
           const first = (l: Loaded) => {
@@ -2621,14 +2622,15 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** Resolves after the next frame drawn with every row's data and the annotations, once the card
-   * of what is selected has all it shows, and while a persistence view shows, once its fold can go
-   * no further. */
+   * of what is selected has all it shows, no read that failed is still to be made again, and while a
+   * persistence view shows, once its fold can go no further. */
   async settled(): Promise<void> {
     // What the page set in this task is taken up in a microtask queued before this one.
     await Promise.resolve();
     await this.#loading;
     await this.#annotationsIn();
     await this.#plot.whenSettled();
+    await this.landed();
     await this.#decoding.whole;
     await this.#persistence.settled();
     if (await this.#lengths.settled()) await this.#plot.whenSettled();

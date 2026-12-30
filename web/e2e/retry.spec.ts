@@ -1,7 +1,7 @@
-// The decode worker's reads failing for a while, against the test server (`by=decode&after=N&fail=503`,
-// then `/__up`): each is made again as a plot's row's is, three seconds after it failed, so the
-// decode goes on by itself; the element says why meanwhile, takes that back once it has read, and
-// `settled()` waits.
+// Reads failing for a while, against the test server (`after=N&fail=503`, the decode worker's alone with
+// `by=decode`, then `/__up`): each is made again three seconds after it failed, so the decode, a list,
+// a persistence view and a plot's row go on by themselves; the element says why meanwhile, takes that back
+// once it has read, and `settled()` waits.
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -10,6 +10,7 @@ import { relative, resolve } from "node:path";
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import type { Fetched } from "../src/decode/protocol.ts";
 import type { Hold } from "./decode-harness.ts";
+import { entry, rows } from "./shelf.ts";
 
 type View = HTMLElement & { settled(): Promise<void>; window: { start: number; end: number }; setWindow(a: number, b: number): void; recipe: string; readonly decoders: { id: string; from: string }[] };
 
@@ -19,9 +20,10 @@ const AGAIN = { timeout: 15_000 };
 
 const tagOf = (info: TestInfo) => `retry-${info.testId}-${info.repeatEachIndex}-${Date.now()}`;
 
-/** The decode worker's reads that failed. */
-const failures = async (tag: string) =>
-  ((await (await fetch(`${SERVER}/__log?tag=${tag}`)).json()) as { url: string; status: number }[]).filter((e) => e.url.includes(".tickwave") && e.status === 503).length;
+const reads = async (tag: string) =>
+  ((await (await fetch(`${SERVER}/__log?tag=${tag}`)).json()) as { url: string; status: number }[]).filter((e) => new URL(e.url, SERVER).pathname.endsWith(".tickwave"));
+/** The reads that failed. */
+const failures = async (tag: string) => (await reads(tag)).filter((e) => e.status === 503).length;
 
 /** Waits until a read that failed has been made again. */
 async function failing(tag: string): Promise<void> {
@@ -52,6 +54,40 @@ async function outage(tag: string, settled: () => Promise<boolean>): Promise<voi
   expect(await settled()).toBe(false);
   await up(tag);
 }
+
+/** The Open page on a recording of two wires, whose reads past those that show it do as `then` says. */
+async function pastShowing(page: Page, tag: string, then: string): Promise<Locator> {
+  const v = page.locator("#stage tickwave-view");
+  const open = async (tag: string, how = "") => {
+    await page.goto(`/dist/site/open.html?src=${encodeURIComponent(`/fixtures/swd-long.tickwave?tag=${tag}${how}`)}`);
+    await v.evaluate((v) => (v as View).settled());
+  };
+  await open(`${tag}-whole`);
+  const n = (await reads(`${tag}-whole`)).length;
+  await open(tag, `&after=${n}${then.replace("one", `&until=${n + 1}`)}`);
+  return v;
+}
+
+for (const key of ["pairs", "persistence"])
+test(`what the foot's ${key} reads goes on by itself once reads that fail are answered`, async ({ page }, info) => {
+  const tag = tagOf(info);
+  const v = await pastShowing(page, tag, "&fail=503");
+  await entry(v, key).click();
+  await expect(notice(v)).toContainText("swd-long.tickwave: HTTP 503");
+  await outage(tag, await settling(v));
+  await v.evaluate((v) => (v as View).settled());
+  if (key === "pairs") await expect(rows(v)).not.toHaveCount(0);
+  else await expect(entry(v, key)).toContainText(/[1-9][\d,]* ?SWCLK rises/);
+  await expect(notice(v)).toBeHidden();
+});
+
+test("an answer that stops part way is said to, and asked for again", async ({ page }, info) => {
+  const v = await pastShowing(page, tagOf(info), "one&half=cut");
+  await entry(v, "pairs").click();
+  await expect(notice(v)).toContainText("swd-long.tickwave: the answer stopped");
+  await expect(rows(v)).not.toHaveCount(0, AGAIN);
+  await expect(notice(v)).toBeHidden();
+});
 
 test("a pass goes on by itself once a read of it that fails is answered, the view saying why until then", async ({ page }, info) => {
   const tag = tagOf(info);

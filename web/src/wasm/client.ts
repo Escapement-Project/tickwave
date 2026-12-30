@@ -7,6 +7,7 @@ import type { Role } from "../roles.ts";
 import type { PairsAsk, PairsPast, PairsRead, PairsReading } from "../pairs.ts";
 import type { DotsAsk, LengthDots, Pulse, PulseAsk } from "../render/lengths.ts";
 import type { Cycles, CyclesAsk } from "../readouts.ts";
+import { insist, type Insisting } from "../insist.ts";
 import type { BundledRead, Loader } from "../registry.ts";
 import { aborted, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "../source.ts";
 import type { Version } from "./bytes.ts";
@@ -112,9 +113,11 @@ export class WasmSource implements Source {
   readonly #file: File | null;
   readonly #sidecar: readonly File[];
   #info: Promise<RecordingInfo> | null = null;
+  readonly #insists: { readonly on: WasmSource; readonly by: Insisting } | null;
 
-  constructor(key: string, target: { url: string } | { file: File; sidecar?: readonly File[] }) {
+  constructor(key: string, target: { url: string } | { file: File; sidecar?: readonly File[] }, insists: { readonly on: WasmSource; readonly by: Insisting } | null = null) {
     this.#key = key;
+    this.#insists = insists;
     this.#url = "url" in target ? target.url : null;
     this.#file = "file" in target ? target.file : null;
     this.#sidecar = "file" in target ? (target.sidecar ?? []) : [];
@@ -126,8 +129,21 @@ export class WasmSource implements Source {
     return fileNameOf(new URL(this.#url!)) || null;
   }
 
+  insisting(by: Insisting): WasmSource {
+    return new WasmSource(this.#key, this.#file ? { file: this.#file, sidecar: this.#sidecar } : { url: this.#url! }, { on: this.plain, by });
+  }
+
+  get plain(): WasmSource {
+    return this.#insists?.on ?? this;
+  }
+
+  #call<T>(body: Body, signal?: AbortSignal): Promise<T> {
+    return this.#insists ? insist(() => call<T>(body, signal), this.#insists.by, signal) : call<T>(body, signal);
+  }
+
   /** Opens the recording in the worker once; a failed open is tried again on the next call. */
   #open(): Promise<RecordingInfo> {
+    if (this.#insists) return this.#insists.on.#open();
     this.#info ??= call<RecordingInfo>({
       op: "open",
       key: this.#key,
@@ -159,64 +175,64 @@ export class WasmSource implements Source {
 
   async edges(channel: number, start: number, end: number, signal?: AbortSignal): Promise<Edges> {
     await this.#open();
-    return call<Edges>({ op: "edges", key: this.#key, channel, start, end }, signal);
+    return this.#call<Edges>({ op: "edges", key: this.#key, channel, start, end }, signal);
   }
 
   async edgeCount(channel: number, start: number, end: number, signal?: AbortSignal): Promise<number> {
     await this.#open();
-    return call<number>({ op: "edgeCount", key: this.#key, channel, start, end }, signal);
+    return this.#call<number>({ op: "edgeCount", key: this.#key, channel, start, end }, signal);
   }
 
   async cycles(channel: number, ask: CyclesAsk, signal?: AbortSignal): Promise<Cycles> {
     await this.#open();
-    return call<Cycles>({ op: "cycles", key: this.#key, channel, ask }, signal);
+    return this.#call<Cycles>({ op: "cycles", key: this.#key, channel, ask }, signal);
   }
 
   async pairs(ask: PairsAsk): Promise<PairsReading> {
     await this.#open();
     const key = this.#key;
-    const pairs = await call<number>({ op: "pairs", key, ask });
+    const pairs = await this.#call<number>({ op: "pairs", key, ask });
     return {
-      on: (signal) => call<PairsRead>({ op: "pairsOn", key, pairs }, signal),
-      past: (floor, ceil) => call<PairsPast | null>({ op: "pairsPast", key, pairs, floor, ceil }),
-      under: (times) => call<Float64Array | null>({ op: "pairsUnder", key, pairs, times }),
+      on: (signal) => this.#call<PairsRead>({ op: "pairsOn", key, pairs }, signal),
+      past: (floor, ceil) => this.#call<PairsPast | null>({ op: "pairsPast", key, pairs, floor, ceil }),
+      under: (times) => this.#call<Float64Array | null>({ op: "pairsUnder", key, pairs, times }),
       close: () => void call({ op: "pairsClose", key, pairs }).catch(() => {}),
     };
   }
 
   async lengthDots(channel: number, ask: DotsAsk, signal?: AbortSignal): Promise<LengthDots | null> {
     await this.#open();
-    return call<LengthDots | null>({ op: "lengthDots", key: this.#key, channel, ask }, signal);
+    return this.#call<LengthDots | null>({ op: "lengthDots", key: this.#key, channel, ask }, signal);
   }
 
   async pulseNear(channel: number, ask: PulseAsk): Promise<Pulse | null> {
     await this.#open();
-    return call<Pulse | null>({ op: "pulseNear", key: this.#key, channel, ask });
+    return this.#call<Pulse | null>({ op: "pulseNear", key: this.#key, channel, ask });
   }
 
   async statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
     await this.#open();
-    return call<SpanStatistics>({ op: "statistics", key: this.#key, channel, start, end, atMost }, signal);
+    return this.#call<SpanStatistics>({ op: "statistics", key: this.#key, channel, start, end, atMost }, signal);
   }
 
   async swings(channel: number, levels: readonly [string, string], start: number, end: number, atMost: number, signal?: AbortSignal): Promise<Swings> {
     await this.#open();
-    return call<Swings>({ op: "swings", key: this.#key, channel, levels, start, end, atMost }, signal);
+    return this.#call<Swings>({ op: "swings", key: this.#key, channel, levels, start, end, atMost }, signal);
   }
 
   async level(channel: number, text: string, shown: string): Promise<string | null> {
     await this.#open();
-    return call<string | null>({ op: "level", key: this.#key, channel, text, shown });
+    return this.#call<string | null>({ op: "level", key: this.#key, channel, text, shown });
   }
 
   async samples(channel: number, start: number, end: number, signal?: AbortSignal): Promise<Samples> {
     await this.#open();
-    return call<Samples>({ op: "samples", key: this.#key, channel, start, end }, signal);
+    return this.#call<Samples>({ op: "samples", key: this.#key, channel, start, end }, signal);
   }
 
   async overview(channel: number, start: number, end: number, maxBucket: number, signal?: AbortSignal): Promise<Overview | null> {
     await this.#open();
-    return call<Overview | null>({ op: "overview", key: this.#key, channel, start, end, maxBucket }, signal);
+    return this.#call<Overview | null>({ op: "overview", key: this.#key, channel, start, end, maxBucket }, signal);
   }
 
   /** A copy of the file's end as the worker's open read it, `[from, size)`, for the decode worker

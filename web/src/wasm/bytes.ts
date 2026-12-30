@@ -136,7 +136,7 @@ export const SILENT_MS = 30_000;
  * `ASK_AGAIN_MS` goes out a second time, past the browser's cache, and the first answer of the two is
  * taken. Chromium holds each request for a URL until the one before it has its answer, so without
  * that one lost request holds every read after it. A request with no answer after `SILENT_MS` fails,
- * and so does an answer that then brings nothing for as long.
+ * and so does an answer that then brings nothing for as long, or stops part way.
  */
 export function patient(fetchFn: Fetch): Fetch {
   return async (url, init) => {
@@ -176,6 +176,10 @@ export function patient(fetchFn: Fetch): Fetch {
         });
         try {
           return await Promise.race([chunk, late]);
+        } catch (e) {
+          if (init.signal?.aborted || isSilent(e)) throw e;
+          const why = `${fileNameOf(at)}: the answer stopped (${e instanceof Error ? e.message : e})`;
+          throw Object.assign(named("TickwaveNetworkError", why), { cut: true });
         } finally {
           clearTimeout(timer);
         }
@@ -188,6 +192,8 @@ export function patient(fetchFn: Fetch): Fetch {
 }
 
 const isSilent = (e: unknown) => (e as { silent?: boolean }).silent === true;
+/** Whether `e` is of an answer that stopped part way. */
+const isCut = (e: unknown) => (e as { cut?: boolean }).cut === true;
 
 type Chunk = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
 
@@ -239,7 +245,7 @@ export async function openFresh<T>(open: (fetchFn: Fetch) => Promise<T>, fetchFn
   try {
     return await open(fetchFn);
   } catch (e) {
-    if (["TickwaveNetworkError", "TickwaveHttpError", "AbortError"].includes((e as Error).name)) throw e;
+    if (!isCut(e) && ["TickwaveNetworkError", "TickwaveHttpError", "AbortError"].includes((e as Error).name)) throw e;
     let first = true;
     return open((u, i) => {
       const init: RequestInit = first ? { ...i, cache: "reload" } : i;

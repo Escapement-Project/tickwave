@@ -8,6 +8,7 @@
 // ticks of one digital channel is its source ticks' (FORMAT.md, "Sources"), which its `map` works
 // back from the axis, but for a channel that states them (`sourceTicks`).
 
+import type { Insisting } from "./insist.ts";
 import type { PairsAsk, PairsReading } from "./pairs.ts";
 import type { DotsAsk, LengthDots, Pulse, PulseAsk } from "./render/lengths.ts";
 import { cyclesOf, type Cycles, type CyclesAsk, type GapEnd, type SourceEdges } from "./readouts.ts";
@@ -1025,6 +1026,13 @@ export interface Source {
   /** An analog channel's samples whose ticks fall in [start, end). */
   samples(channel: number, start: number, end: number, signal?: AbortSignal): Promise<Samples>;
 
+  /** The same recording, whose reads that the server fails are each made again until they land,
+   * `by` hearing of it. A source without it has no server, or answers for its own. */
+  insisting?(by: Insisting): Source;
+
+  /** Of one that insists, the one it does so on, for who makes a failed read again itself. */
+  readonly plain?: Source;
+
   /** Fetch what `info` and the coarse overview need, ahead of a view. Never rejects. */
   prefetch(): Promise<void>;
 
@@ -1069,8 +1077,8 @@ export function sampleHolding(c: AnalogChannel, tick: number): number | null {
   return i !== null && tick < placeAfter(c, i) ? i : null;
 }
 
-/** A read that failed is made again no sooner than this after, ms: a plot's row's at its next
- * redraw, and the decode's by itself. */
+/** A read that failed is made again this long after, ms: a plot's row's at its first redraw from
+ * then on, the decode's by itself, and any other as `insist` has it. */
 export const RETRY_MS = 3000;
 
 /**

@@ -2296,15 +2296,16 @@ others.
 While a zoom's finer data loads, a row draws the coarser data it has, and where that data shows a
 change it can't place yet, the row draws it in the trace's colour, faded. A read still going after
 5 s puts "Still loading" in the element's notice until it lands. A read that fails puts "Data did
-not load" there, with the cause, and the stretch stays faded. The row asks again when the view next
-redraws, 3 s or more later, and the notice goes once the read lands. The notice says "Still loading"
-of a recording that takes as long to open, too.
+not load" there, with the cause, and the stretch stays faded. The row asks again 3 s later, and the
+notice goes once the read lands. The notice says "Still loading" of a recording that takes as long to
+open, too.
 
-A decode's read from a server that fails puts its cause in the notice too. It goes out again every 3
-s until it lands, and the decode goes on from where it was, so the tracks, the pass and a
-persistence view's fold need nothing of the reader. Other views of the recording don't wait for it,
-nor do decoders that read other channels, once each channel's block index has come. Where the reads
-that open the decode fail, the rows draw without their tracks, which join them once those land.
+A read that a decode, a list, a figure or a persistence view makes puts its cause in the notice too
+where the server fails it. It goes out again every 3 s until it lands or isn't wanted, and what made
+it goes on from where it was, so it needs nothing of the reader. Other views of the recording don't
+wait for it, nor do decoders that read other channels, once each channel's block index has come.
+Where the reads that open the decode fail, the rows draw without their tracks, which join them once
+those land.
 
 ### Nothing moves under the reader
 

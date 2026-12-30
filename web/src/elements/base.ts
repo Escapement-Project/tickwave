@@ -377,6 +377,35 @@ export abstract class TickwaveElement extends HTMLElement {
     if (this.#reportedErrors.delete(message)) this.#showNotice();
   }
 
+  /** How many reads that failed so are being made again, by why. */
+  readonly #failing = new Map<string, number>();
+  #landed: (() => void)[] = [];
+
+  /** `source` for all that the element reads but its rows: a read that the server fails is made again
+   * until it lands, the notice saying why meanwhile, as long as the element shows it, by `wanted`. */
+  protected insisting(source: Source, wanted: () => boolean): Source {
+    const by = {
+      failed: (e: Error) => {
+        this.#failing.set(e.message, (this.#failing.get(e.message) ?? 0) + 1);
+        this.fail(e);
+      },
+      over: (m: string) => {
+        const left = this.#failing.get(m)! - 1;
+        if (left > 0) return void this.#failing.set(m, left);
+        this.#failing.delete(m);
+        this.forgetProblem(m);
+        if (this.#failing.size === 0) for (const f of this.#landed.splice(0)) f();
+      },
+      wanted: () => this.isConnected && wanted(),
+    };
+    return source.insisting?.(by) ?? source;
+  }
+
+  /** Resolves once no read that failed is still being made again (`insisting`). */
+  protected landed(): Promise<void> {
+    return this.#failing.size === 0 ? Promise.resolve() : new Promise((resolve) => this.#landed.push(resolve));
+  }
+
   /** The problem said of each attribute's value, by the attribute's name. */
   readonly #attributeProblems = new Map<string, string>();
 

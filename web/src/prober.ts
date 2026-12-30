@@ -377,7 +377,7 @@ export class Prober {
       this.#abort = abort;
       this.#measuring = { source: loaded.source, index: track.index, tick, level: pulse.level };
       this.#timer = window.setTimeout(() => {
-        completePulse(loaded.source, track.index, c, asked, tick, span, abort.signal).then(
+        completePulse(loaded.source.plain ?? loaded.source, track.index, c, asked, tick, span, abort.signal).then(
           (done) => {
             if (abort.signal.aborted) return;
             this.#measuring = null;
