@@ -1094,6 +1094,9 @@ it, and says how far its clock is off. Save writes that into the recording, as `
 does. On your own pages, a view's `clocks` and `hold(name)` do the same for a group of channels. For Rust
 hosts, `ShapeState::hold` and `Taking::hold` do.
 
+On the Open page, a press on a capture's line could move the capture onto an edge near it, though you
+hadn't dragged it. It stays where it is now.
+
 `tickwave merge` and both viewers say how many decoders, overlays and persistence views of each
 recording a merge leaves out.
 

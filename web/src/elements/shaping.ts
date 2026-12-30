@@ -21,7 +21,7 @@ import type { Shape } from "../decode/protocol.ts";
 export const GRIP_PX = 14;
 /** How near another row's edge a grip, a trim or a cursor snaps onto it, in CSS pixels. */
 export const SNAP_PX = 6;
-/** How far the pointer goes from where it took hold of a row's grip before that says what it does. */
+/** How far the pointer goes from where it took hold of a grip before that's a drag of it. */
 const SETS_OFF_PX = 4;
 /** How near another recording's edge a recording let go of lands on it, in CSS pixels. */
 export const RELEASE_SNAP_PX = 24;
@@ -976,10 +976,10 @@ export class ShapingEditor {
     g.setAttribute("role", "group");
     g.setAttribute("aria-roledescription", "move grip");
     const plot = this.#host.plot;
-    /** The tick under the pointer where the drag took hold, and where the group lay then; where the
-     * pointer is now, and whether it has been in the plot; and the edge it is held at, -1 left,
-     * 1 right. */
-    let drag: { id: number; tick: number; from: Lie; x: number; y: number; been: boolean; alt: boolean; edge: number; frame: number; last: number } | null = null;
+    /** The tick under the pointer where it took hold, and where the group lay then; whether it has set
+     * off since; where the pointer is now, and whether it has been in the plot; and the edge it is held
+     * at, -1 left, 1 right. */
+    let drag: { id: number; tick: number; from: Lie; off: boolean; x: number; y: number; been: boolean; alt: boolean; edge: number; frame: number; last: number } | null = null;
     const says = this.#sayer();
     /** The alignment under the pointer, snapped unless Alt is held, on the group, and said. */
     const follow = () => {
@@ -1015,7 +1015,7 @@ export class ShapingEditor {
       e.stopPropagation();
       if (e.button !== 0 || !this.#shaped) return;
       const { x, y } = this.#host.local(e);
-      drag = { id: e.pointerId, tick: plot.tickAt(x), from: this.#lie(name), x, y, been: false, alt: e.altKey, edge: 0, frame: 0, last: 0 };
+      drag = { id: e.pointerId, tick: plot.tickAt(x), from: this.#lie(name), off: false, x, y, been: false, alt: e.altKey, edge: 0, frame: 0, last: 0 };
       g.setPointerCapture(e.pointerId);
       g.classList.add("dragging");
       this.#host.hideProbe();
@@ -1023,8 +1023,9 @@ export class ShapingEditor {
     g.addEventListener("pointermove", (e) => {
       e.stopPropagation();
       if (drag?.id !== e.pointerId) return;
-      ({ x: drag.x, y: drag.y } = this.#host.local(e));
-      drag.alt = e.altKey;
+      const { x, y } = this.#host.local(e);
+      if (!drag.off && Math.hypot(x - drag.x, y - drag.y) < SETS_OFF_PX) return;
+      Object.assign(drag, { off: true, x, y, alt: e.altKey });
       const l = plot.layout;
       drag.been ||= !!l && drag.x > l.plotLeft + EDGE_PX;
       const edge = !l || !drag.been ? 0 : drag.x <= l.plotLeft + EDGE_PX ? -1 : drag.x >= l.plotRight - EDGE_PX ? 1 : 0;
@@ -1036,26 +1037,29 @@ export class ShapingEditor {
       }
       follow();
     });
-    const end = (e: PointerEvent) => {
-      e.stopPropagation();
-      if (drag?.id !== e.pointerId) return;
-      cancelAnimationFrame(drag.frame);
-      // Let go short of an edge: within the wider reach, it lands on it.
+    /** Let go short of an edge: within the wider reach, it lands on it. */
+    const land = (free: boolean) => {
       const clock = this.#clocks.get(name);
-      if (clock && clock.pins.length > 1 && !e.altKey) {
+      if (clock && clock.pins.length > 1 && !free) {
         const near = this.#nearHeld(name, this.#lie(name), clock.pins[1], RELEASE_SNAP_PX);
         if (near) this.#stretchGroup(name, this.#lie(name), near.at, near.to, 0);
         this.place();
         this.#shapeChanged("align", name);
         this.#letGo(name, near && near.met);
       }
-      const { further, met } = e.altKey || clock ? FREE : this.#snap(this.#members(name), 0, RELEASE_SNAP_PX);
+      const { further, met } = free || clock ? FREE : this.#snap(this.#members(name), 0, RELEASE_SNAP_PX);
       if (further !== 0) {
         this.#moveGroup(name, (this.#aligns.get(name) ?? 0) + further);
         this.place();
         this.#shapeChanged("align", name);
       }
       this.#letGo(name, met);
+    };
+    const end = (e: PointerEvent) => {
+      e.stopPropagation();
+      if (drag?.id !== e.pointerId) return;
+      cancelAnimationFrame(drag.frame);
+      if (drag.off) land(e.altKey);
       drag = null;
       says.remove();
       g.classList.remove("dragging");

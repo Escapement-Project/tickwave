@@ -424,9 +424,17 @@ test("a recording's grip snaps it onto the other's edges when let go within 24 p
   expect(await aligned()).toBe(moving);
   // Within 6 px while it moves, it says so.
   await view.evaluate((v) => void ((v as unknown as Grouped).aligns = { "copy.tickwave": 0 }));
-  await drag(3, false, false);
+  await drag(5, false, false);
   await expect(said).toHaveText(/, copy\/DIO0 [↑↓] on DIO0 [↑↓]$/);
   await page.mouse.up();
+  // A press on the time, to type another, is no drag of it, though the hand shakes: it stays 15 px off.
+  await view.evaluate((v, by) => void ((v as unknown as Grouped).aligns = { "copy.tickwave": by }), moving);
+  const time = page.getByLabel("Align copy.tickwave by");
+  const t = (await time.boundingBox())!;
+  await drag(2, false, true, t.x + t.width / 2);
+  await expect(time).toBeFocused();
+  expect(await aligned()).toBe(moving);
+  await view.evaluate((v) => void ((v as unknown as Grouped).aligns = { "copy.tickwave": 0 }));
   // Let go 40 px on, more than 24 px from any edge: it stays where it was let go.
   await drag(40);
   const perPx = moving / 15;
