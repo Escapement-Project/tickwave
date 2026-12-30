@@ -3,8 +3,7 @@
 
 use egui::text::LayoutJob;
 use egui::{
-    Align, Button, Label, Layout, Popup, Rect, Response, RichText, Role, TextFormat, Ui,
-    WidgetInfo, pos2, vec2,
+    Align, Button, Label, Layout, Popup, Rect, Response, RichText, Role, Ui, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_present::pairs::{arrow, edges};
 use escapement_tickwave_present::stretch::Stretch;
@@ -17,7 +16,7 @@ use super::spread::{self, Asked, TALL, WIDE};
 use super::{Pairs, Source, on_axis};
 use crate::controls::menu_item;
 use crate::modal::button_height;
-use crate::palette::Palette;
+use crate::palette::{Palette, in_line};
 use crate::pick::{self, Choice, Pick};
 use crate::shelf::act::Act;
 use crate::shelf::icons::{self, Mark};
@@ -460,9 +459,9 @@ impl Pairs {
         let laid = |of, how| {
             let says = tally(of, how);
             let mut job = LayoutJob::default();
-            let quiet = TextFormat::simple(p.labels.clone(), p.ink_2);
+            let quiet = in_line(&p.labels, p.ink_2);
             job.append(says.0, 0.0, quiet.clone());
-            job.append(&says.1, 0.0, TextFormat::simple(p.figures.clone(), p.ink));
+            job.append(&says.1, 0.0, in_line(&p.figures, p.ink));
             job.append(&says.2, 0.0, quiet);
             ui.painter().layout_job(job)
         };
@@ -680,7 +679,7 @@ fn chip(
         let galley = (ui.painter()).layout_no_wrap(words.to_owned(), font.clone(), ink);
         least += galley.size().x.max(if k == figure { room } else { 0.0 });
         let gap = 6.0 * k as f32;
-        job.append(words, gap, TextFormat::simple(font.clone(), ink));
+        job.append(words, gap, in_line(font, ink));
     }
     let mut button = Button::selectable(on, job)
         .corner_radius(12.0)

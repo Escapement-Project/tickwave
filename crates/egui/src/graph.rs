@@ -65,7 +65,7 @@ pub use self::taking::{HeadRoom, Rooms, Taking};
 pub use self::tools::{CursorTool, CursorTools};
 
 #[cfg(test)]
-pub(crate) use persistence::{key_job, line_words};
+pub(crate) use persistence::line_words;
 
 /// The window's markers a graph with no lane of notes asks for.
 const MARKER_LIMIT: usize = 512;

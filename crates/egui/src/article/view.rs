@@ -208,7 +208,7 @@ impl Article {
             false => count.to_string(),
         };
         let painter = ui.painter().clone();
-        let says = painter.layout_no_wrap(says, p.labels.clone(), p.fault_ink);
+        let says = painter.layout_job(p.counted(&says, p.fault_ink));
         let wide = icons::ROOM + 4.0 + says.size().x + 12.0;
         let lane = corner.lane;
         let at = Rect::from_center_size(
