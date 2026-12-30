@@ -11,7 +11,7 @@ use escapement_tickwave_egui::view::format::annotations::persistence::Edge;
 use escapement_tickwave_egui::{Progress, ShapeState};
 
 use super::adding::{merged, named, showing, ticking};
-use super::carrying::{counted, laid, lay};
+use super::carrying::{counted, laid, lay, says_its_size};
 use super::converting::{Quiet, data, settled};
 use super::shaping::{decoded, focus, key, node, nodes, press_own, started};
 use super::*;
@@ -1026,7 +1026,8 @@ fn a_merges_save_keeps_the_persistence_views() {
 fn a_merges_save_keeps_the_decoders_on_it() {
     let ctx = desktop_context();
     let (dir, mut app) = merging(&ctx);
-    crate::testing::set_save_to(&ctx, dir.path().join("decoded.tickwave"));
+    let to = dir.path().join("decoded.tickwave");
+    crate::testing::set_save_to(&ctx, to.clone());
     typed(&mut app, &ctx, "Name for SWCLK", "clk");
     let clock = |channel: &str| {
         format!(
@@ -1053,6 +1054,7 @@ fn a_merges_save_keeps_the_decoders_on_it() {
         "The recording holds 1 decoder from the merge. Left out: 1 decoder on channels not kept.";
     let nodes = quiet(&mut app, &ctx);
     assert!(nodes.iter().any(|(l, _)| l.contains(said)), "{nodes:?}");
+    says_its_size(&mut app, &to);
 }
 
 /// A merge's Save over one of its recordings is refused in words, and they stay.

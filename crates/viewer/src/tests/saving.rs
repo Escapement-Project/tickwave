@@ -721,11 +721,7 @@ fn a_save_cancelled_at_its_end_places_nothing() {
             files: Vec::new(),
         }),
         chosen,
-        first: Some((
-            std::fs::File::open(&source).unwrap(),
-            String::new(),
-            String::new(),
-        )),
+        first: Some((std::fs::File::open(&source).unwrap(), 0.0, String::new())),
         carry: crate::save::Carry::default(),
         destination: to.clone(),
     });

@@ -936,8 +936,8 @@ impl Shaping {
         let Of::Capture { from, first: took } = &self.of else {
             return None;
         };
-        let first = (first.filter(|_| chosen == *took))
-            .map(|f| (f, self.took.clone(), self.stored.clone()));
+        let first =
+            (first.filter(|_| chosen == *took)).map(|f| (f, from.found.2, self.stored.clone()));
         Some(CapturePlan {
             origin: Arc::clone(&from.origin),
             chosen,
