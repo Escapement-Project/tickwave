@@ -13,13 +13,16 @@ pub(super) type Edges = Vec<(usize, Vec<i64>)>;
 type At = (usize, usize);
 
 impl Graph<'_> {
-    /// The edges drawn of those of the rows `channels` that `moves` names, and of the others.
+    /// The edges drawn of those of the rows `channels` that `moves` names, and of the others. A row
+    /// that the reader leaves out has none.
     pub(super) fn edges_of(
         &self,
         (held, channels): (&Held, &[usize]),
         moves: impl Fn(usize) -> bool,
     ) -> [Edges; 2] {
-        let (mine, others): (Vec<usize>, Vec<usize>) = channels.iter().partition(|&&c| moves(c));
+        let pale = self.left_out();
+        let kept = channels.iter().filter(|c| !pale.contains(c));
+        let (mine, others): (Vec<usize>, Vec<usize>) = kept.partition(|&&c| moves(c));
         [mine, others].map(|rows| {
             let drawn = |c| Some((c, self.drawn_edges(held, c)?));
             rows.into_iter().filter_map(drawn).collect()

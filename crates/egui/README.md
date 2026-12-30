@@ -912,16 +912,17 @@ it. `ShapeState::is_read` is whether the recording shown has every group as its 
 
 `Graph::taking` makes the rows the table of what a host takes of a recording that isn't saved yet, as
 the native viewer's Convert does. The channels in `Taking::channels` are the ones taken, and the rows
-of the others are drawn pale. The graph leaves the names' column to the host: `Shown::rooms` has
-where each channel's name was, with room for the host's fields, each group's whole band, and the
-room over the names, where a box can take all of them. `Rooms::beyond_sight` has the rows to lay out
-besides those that show, so that Tab goes from each to the next. A row says `Taking::says` of its channel, and
-in its place what the channel reads while the pointer is on the plot. A row has bars at its ends
-only where `Taking::cut` names its channel. The part of a group's band beside the plot is its grip,
-and `HeadRoom::grip` is that grip's id: a field of yours that lies there takes a click and leaves
-the drag to the band. `Taking::band` makes the bands taller, where you have a second line of your own
-for them. Set `Taking::pressed` while a press that began on such a field is down, so that the
-band moves only once it is a drag. A group none of whose channels the graph shows keeps its band.
+of the others are drawn pale, with no edge for a drag to catch on. The graph leaves the names' column
+to the host: `Shown::rooms` has where each channel's name was, with room for the host's fields, each
+group's whole band, and the room over the names, where a box can take all of them.
+`Rooms::beyond_sight` has the rows to lay out besides those that show, so that Tab goes from each to
+the next. A row says `Taking::says` of its channel, and in its place what the channel reads while the
+pointer is on the plot. A row has bars at its ends only where `Taking::cut` names its channel. The
+part of a group's band beside the plot is its grip, and `HeadRoom::grip` is that grip's id: a field of
+yours that lies there takes a click and leaves the drag to the band. `Taking::band` makes the bands
+taller, where you have a second line of your own for them. Set `Taking::pressed` while a press that
+began on such a field is down, so that the band moves only once it is a drag. A group none of whose
+channels the graph shows keeps its band.
 
 With `Graph::overview` too, the strip has a bar at each end of all that the channels taken keep, with
 its time in a field beside it, and what goes is hatched. Dragged in, an end cuts every channel there,

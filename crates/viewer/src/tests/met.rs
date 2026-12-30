@@ -238,6 +238,31 @@ fn only_a_recording_that_a_drag_caught_keeps_the_words() {
     assert_eq!(words(app, &ctx), "");
 }
 
+/// A drag catches on no edge of a row left out, though it's the nearest, nor does a row left out catch
+/// with its own: a recording let go of comes to the next ones, a row's own grip to none.
+#[test]
+fn a_row_left_out_has_no_edge_to_catch_on() {
+    let ctx = desktop_context();
+    let trigs = "supply/TRIG ↑ on TRIG ↑";
+    for (out, met, own) in [
+        (None, MET, Some(MET)),
+        (Some("nRESET"), trigs, None),
+        (Some("PGOOD"), trigs, None),
+    ] {
+        let (_dir, mut app) = board(&ctx, SIZE, "PGOOD");
+        let app = &mut app;
+        if let Some(out) = out {
+            press(app, &ctx, &format!("Take {out}"));
+        }
+        let said = drag(app, &ctx, SIZE, "Move PGOOD,", 1_895.0, Modifiers::NONE);
+        let caught = said.split_once(", ").map(|(_, met)| met);
+        assert_eq!(caught, own, "PGOOD alone, without {out:?}: {said}");
+        own_move(app, "PGOOD", 0);
+        drag(app, &ctx, SIZE, GRIP, 1_895.0, Modifiers::NONE);
+        assert_eq!(words(app, &ctx), met, "without {out:?}");
+    }
+}
+
 /// The words come with nothing moved for them, on the band and clear of the pill, both channels' arrows
 /// there, however long a name is, and whole for names as short as most.
 #[test]
