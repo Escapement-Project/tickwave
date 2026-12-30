@@ -956,6 +956,41 @@ test("a note on a capture keeps the figure it states and the role it paints with
   ]);
 });
 
+test("Save on a capture waits for the note being written, and until the recording has taken its place, the view does", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const view = page.locator("#stage tickwave-view");
+  await view.locator(".plot").focus();
+  await page.keyboard.press("Enter");
+  await noteButton(view).click();
+  await label(view).fill("Half written");
+  await page.locator("#save").click();
+  await expect(page.locator("#problem")).toContainText("Add the note you're writing first, or drop it.");
+  await expect(label(view)).toHaveValue("Half written");
+  await put(view);
+  // Under another name it's converted again, by a worker that comes once a note has been tried meanwhile.
+  await page.locator(".take-row input.name").first().fill("Clock");
+  let come = () => {};
+  const held = new Promise<void>((resolve) => (come = resolve));
+  await page.route("**/tickwave-convert-worker.js", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const note = (await noteButton(view).boundingBox())!;
+  const saved = page.waitForEvent("download", { timeout: 30_000 });
+  await page.locator("#save").click();
+  await expect(page.locator("#running")).toBeVisible();
+  await page.mouse.click(note.x + note.width / 2, note.y + note.height / 2);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(label(view)).toHaveCount(0);
+  come();
+  expect(await bundledIn(page, saved, LABEL)).toEqual(["Half written"]);
+  // The recording saved takes notes as any does.
+  await expect(view).not.toHaveAttribute("shaping");
+  await noteAtA(page, "Since");
+});
+
 test("Shape again asks before it puts away a note on the recording saved", async ({ page }) => {
   const answer = { yes: false };
   const said = asked(page, answer);

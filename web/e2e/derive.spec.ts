@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fromName } from "./corner.ts";
 import { notesBeside } from "./lists.ts";
 import { addFrom, addingRow, fromRow, openTimes } from "./menus.ts";
-import { addNote } from "./note.ts";
+import { addNote, label, noteButton, put } from "./note.ts";
 import { tickwaveCommand } from "../test/cli.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -399,6 +399,27 @@ for (const width of [1280, 390]) {
     for (const f of fields) expect(f.over, f.says).toBeLessThanOrEqual(0);
   });
 }
+
+test("a channel isn't added while a note is half written, on a capture or on a recording", async ({ page }) => {
+  await open(page);
+  const view = page.locator("tickwave-view");
+  for (const saved of [false, true]) {
+    if (saved) {
+      await Promise.all([page.waitForEvent("download"), page.locator("#save").click()]);
+      await expect(view).not.toHaveAttribute("shaping");
+    }
+    await view.locator(".plot").focus();
+    await page.keyboard.press("Enter");
+    await noteButton(view).click();
+    await label(view).fill("Half written");
+    await amps(page, saved ? "I2" : "I");
+    await form(page).getByRole("button", { name: "Add the row" }).click();
+    await expect(form(page)).toContainText("Add the note you're writing first, or drop it.");
+    await expect(label(view)).toHaveValue("Half written");
+    await page.keyboard.press("Escape");
+    await put(view);
+  }
+});
 
 test("a capture without voltages offers nothing to work out", async ({ page }) => {
   await page.goto("/dist/site/open.html");
