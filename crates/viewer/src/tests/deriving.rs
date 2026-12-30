@@ -485,6 +485,35 @@ fn a_note_made_while_it_converts_stays() {
     );
 }
 
+/// A setup leaves a channel worked out here as it is, with the channel it's from, though the recording
+/// has neither; the channels counted are the capture's own.
+#[test]
+fn a_setup_leaves_what_was_worked_out_here() {
+    let dir = tempfile::tempdir().unwrap();
+    let last = dir.path().join("last.tickwave");
+    let (ctx, mut app) = shaped(&last);
+    let own = |c: &str, name: &str| (c.to_owned(), name.to_owned());
+    list(&mut app).take_as(&[own("digital_4_0", "IRQ"), own("analog_0", "I")]);
+    press(&mut app, &ctx, "Save");
+    saved(&mut app, &ctx);
+
+    let (ctx, mut app) = shaped(&dir.path().join("next.tickwave"));
+    sensor(&mut app, &ctx, "I");
+    enter(&mut app, &ctx, "Name");
+    added(&mut app, &ctx);
+    super::setup::using(&mut app, &ctx, last);
+    let said = "2 of 3 channels set up as in last.tickwave, the other one left out.";
+    let nodes = quiet(&mut app, &ctx);
+    assert!(nodes.iter().any(|(l, _)| l.contains(said)), "{nodes:?}");
+    // Its name is taken here, so the channel that had it in the recording keeps its own.
+    assert_eq!(rows(&app), ["IRQ", "analog_0", "I"]);
+    let order = list(&mut app).order();
+    let viewer = app.tab.capture.as_ref().unwrap().viewer();
+    let own = |c: &usize| viewer.recording(|r| r.channels()[*c].name.clone());
+    let names: Vec<String> = order.iter().map(own).collect();
+    assert_eq!(names, ["digital_4_0", "analog_0", "analog_1", "I"]);
+}
+
 /// A recording added takes a channel worked out here along under the name typed for it, and leaves
 /// out one that isn't taken, in the view and in the recording Save writes. Remove brings the list
 /// back as it was.

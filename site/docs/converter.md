@@ -332,7 +332,8 @@ file, or a page that names its id, won't fit the new one. Your notes are inside 
 If you capture the same board again, you don't have to name everything a second time. Press the
 capture's name, choose Take names and decoders from a recording…, and pick one you saved before. The
 capture takes over its names, units, order and decoders. It matches channels by what the instrument
-calls them, such as `digital_3`, and a line under the rows says how many it knew.
+calls them, such as `digital_3`. Channels that the saved one doesn't have are left out, and a line under
+the rows says how many. Tick any that you'd like to keep after all.
 
 ### Notes and decoders on a capture
 

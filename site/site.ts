@@ -1253,7 +1253,7 @@ function openPage(): void {
   }
 
   /** The capture shaped takes the names, units, order, hidden channels and decoders of the recording
-   * among `files`: into its table, its view and its notes. */
+   * among `files`: into its table, its view and its notes. It leaves out what that one doesn't have. */
   async function useSetup(files: readonly File[]): Promise<void> {
     clear();
     const token = opened;
@@ -1279,6 +1279,7 @@ function openPage(): void {
       if (row.typedUnit && given?.unit) row.typedUnit.value = given.unit;
     }
     taking.order([...taking.rows.filter((r) => r.derive).map((r) => r.key), ...taken.rows.map((r) => r.source)]);
+    taking.only(new Set(taken.rows.flatMap((r) => (r.given ? [r.source] : []))));
     setupHides = new Set(taken.rows.flatMap((r) => (r.given?.hidden ? [r.source] : [])));
     showTaken();
     showNames();

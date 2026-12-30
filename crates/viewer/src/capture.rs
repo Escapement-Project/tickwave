@@ -1230,7 +1230,9 @@ impl Capture {
         };
         self.rows.put_first(rows.iter().map(|&(c, _)| c).collect());
         for (channel, shown) in rows {
-            self.rows.set(channel, shown);
+            if let Some(shown) = shown {
+                self.rows.set(channel, shown);
+            }
         }
         if decoders.is_empty() {
             return;

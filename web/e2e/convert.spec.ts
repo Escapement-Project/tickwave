@@ -731,7 +731,7 @@ test("a saved recording opens on the window its view showed, a capture's and the
   expect(stored(await sent())).toBeNull();
 });
 
-test("the next capture takes the last one's setup: its names, order, hidden channel and decoder, which Save writes too", async ({ page }) => {
+test("the next capture takes the last one's setup: its names, order, hidden channel and decoder, which Save writes too, without the channel that one left out", async ({ page }) => {
   const capture = join(DATA, "saleae/identify-swd");
   /** The names its channels get, in the capture's order. */
   const list = () => page.locator(".take-row").evaluateAll((es) => es.map((e) => e.querySelector<HTMLInputElement>("input.name")!.value || (e as HTMLElement).dataset.source!));
@@ -763,10 +763,16 @@ test("the next capture takes the last one's setup: its names, order, hidden chan
   await expect(page.locator("#problem")).toContainText("other.tickwave isn't a tickwave recording.");
   expect(await list()).toEqual(["digital_3_0", "digital_3_1", "digital_3_2"]);
 
+  // Those the reader left out and that recording has come back, and one it doesn't have is left out.
+  const taken = () => page.locator(".take-row input.take:checked").evaluateAll((es) => es.map((e) => e.closest<HTMLElement>(".take-row")!.dataset.source!));
+  for (const key of ["digital_3_0", "digital_3_1"]) await page.locator(`.take-row[data-source="${key}"] input.take`).uncheck();
+  await expect(page.locator(".take-all")).toHaveText("1 of 3 kept");
   await use(last);
-  await expect(page.locator("#setup-said")).toHaveText("2 of 3 channels set up as in last.tickwave, with 1 decoder, hidden. The file Save writes hides 1 of them.");
+  await expect(page.locator("#setup-said")).toHaveText("2 of 3 channels set up as in last.tickwave, with 1 decoder, hidden, and the other channel left out. The file Save writes hides 1 of the 2.");
   await expect(page.locator("#problem")).toBeHidden();
   expect(await list()).toEqual(["SWCLK", "SWDIO", "digital_3_2"]);
+  expect(await taken()).toEqual(["digital_3_0", "digital_3_1"]);
+  await expect(page.locator(".take-all")).toHaveText("2 of 3 kept");
   await expect(view).toHaveAttribute("channels", "digital_3_1 digital_3_0 digital_3_2");
   expect(await view.evaluate((v) => (v as unknown as { names: Record<string, string> }).names)).toEqual({ digital_3_1: "SWDIO", digital_3_0: "SWCLK" });
   await expect.poll(decoders, { timeout: 20_000 }).toEqual(["swd"]);
@@ -777,7 +783,7 @@ test("the next capture takes the last one's setup: its names, order, hidden chan
   writeFileSync(saved, await save(page));
   await expect(page.locator("#found")).toContainText("The recording holds 1 decoder from the capture. It opens with 1 channel and 1 decoder hidden.");
   const written = execFileSync(process.execPath, ["scripts/bundled.ts", saved, "identify-swd.annotations.toml"], { encoding: "utf8" });
-  expect(written).toContain('[view]\nchannels = ["SWDIO", "digital_3_2"]\nhidden_decoders = ["swd"]\n');
+  expect(written).toContain('[view]\nchannels = ["SWDIO"]\nhidden_decoders = ["swd"]\n');
   expect(written).toContain('inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }');
   // The recording saved is no capture being shaped, which takes none.
   await about(page);

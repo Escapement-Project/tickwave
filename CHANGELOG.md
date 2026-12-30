@@ -1498,7 +1498,8 @@ Where a recording opens with channels hidden, + Row under the rows brings one ba
 
 A capture can take the setup of a recording you've saved: its channels' names, units and order, the
 ones it hides, and its decoders. In both viewers, choose Take names and decoders from a recording… under
-the capture's name. It goes by the instrument's own name for each channel.
+the capture's name. It goes by the instrument's own name for each channel, and leaves out channels that
+the recording doesn't have.
 
 A drag that starts at the very end of a row no longer trims the channel, and a click there places a
 cursor. The bars that trim lie just outside the data, and Escape takes back the trim you just

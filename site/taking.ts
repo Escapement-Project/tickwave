@@ -187,6 +187,12 @@ export class Taking {
     this.#took();
   }
 
+  /** Takes the channels `keys` and leaves the others out. One worked out here stays as it is. */
+  only(keys: ReadonlySet<string>): void {
+    for (const r of this.#rows) if (!r.derive) r.take.checked = keys.has(r.key);
+    this.#count();
+  }
+
   #took(): void {
     this.#count();
     this.#host.taken();
