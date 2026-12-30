@@ -1278,7 +1278,7 @@ function openPage(): void {
       if (given) row.name.value = given.name === source ? "" : given.name;
       if (row.typedUnit && given?.unit) row.typedUnit.value = given.unit;
     }
-    taking.order([...taking.rows.filter((r) => r.derive).map((r) => r.key), ...taken.rows.map((r) => r.source)]);
+    taking.order(taken.rows.map((r) => r.source));
     taking.only(new Set(taken.rows.flatMap((r) => (r.given ? [r.source] : []))));
     setupHides = new Set(taken.rows.flatMap((r) => (r.given?.hidden ? [r.source] : [])));
     showTaken();

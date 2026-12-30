@@ -222,10 +222,11 @@ export class Taking {
     name?.select();
   }
 
-  /** In the order of `keys`, a merge's under their recordings. */
+  /** In the order of `keys`, a merge's under their recordings. One worked out here that they don't
+   * have goes with the channel it's from. */
   order(keys: readonly string[]): void {
     const at = new Map(keys.map((key, i) => [key, i]));
-    const place = (r: Row) => at.get(r.key) ?? keys.length;
+    const place = (r: Row | undefined): number => (r && (at.get(r.key) ?? (r.derive ? place(this.row(operands(r.derive)[0])) : undefined))) ?? keys.length;
     this.#rows = [...this.#rows].sort((a, b) => a.input - b.input || place(a) - place(b));
   }
 
