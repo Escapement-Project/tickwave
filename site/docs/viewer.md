@@ -414,6 +414,7 @@ press one to see only those. It stops at 10,000.
 | `0x1A 0x20` | one right after the other, on the same row of the track |
 | `"login"` | the bytes that spell it |
 | `Write 0x1A, 3 bytes` | items with that label. The start of a word is enough |
+| `command 0x20` | 0x20 only where it comes right after that word |
 | `260.3 ms` | that time. Press Enter to go there |
 
 ### Stepping through items

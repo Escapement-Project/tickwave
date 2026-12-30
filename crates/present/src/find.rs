@@ -4,6 +4,7 @@
 //! to are in testdata/view/find.json. `decoding::Running::find_matches` looks through a whole capture.
 
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 
 use escapement_tickwave_decode::{Id, Item, KindDecl, KindId, Schema, Store, Tick, Value};
 
@@ -95,11 +96,13 @@ impl Query {
     /// Whether `text` alone holds all of it, in order: a note's words, or a channel's name as the
     /// view shows it.
     pub fn matches(&self, text: &str) -> bool {
+        let words: Vec<String> = words(text).collect();
         let said = Said {
-            words: words(text).collect(),
+            headed: words.len(),
+            words,
             text: text.as_bytes().to_vec(),
         };
-        said.takes(&self.words) == self.words.len()
+        said.takes(&self.words, true) >> (self.words.len() - 1) & 1 == 1
     }
 }
 
@@ -144,14 +147,16 @@ fn begins(word: &str, part: &str) -> bool {
 
 /// What an item says, as a query reads it.
 struct Said {
-    /// Its label's words, then those of the values its label leaves out, lower case.
+    /// Its label's words, `headed` of them, then those of the values its label leaves out, lower case.
     words: Vec<String>,
+    headed: usize,
     /// The bytes of its text, where its kind declares a field as text.
     text: Vec<u8>,
 }
 
 fn said(schema: &Schema, item: &Item, label: &str) -> Said {
     let mut said: Vec<String> = words(label).collect();
+    let headed = said.len();
     let kind = item.id.kind;
     for f in &item.fields {
         let value: Vec<String> = words(&schema.value_text(kind, f.field, &f.value)).collect();
@@ -168,33 +173,56 @@ fn said(schema: &Schema, item: &Item, label: &str) -> Said {
         });
     Said {
         words: said,
+        headed,
         text: text.unwrap_or_default(),
     }
 }
 
 impl Said {
-    /// How many of `query` from its first it takes, in order.
-    fn takes(&self, query: &[Word]) -> usize {
-        let (mut words, mut text) = (self.words.iter(), &self.text[..]);
-        let mut in_text = false;
-        (query.iter().enumerate())
-            .take_while(|(n, q)| match q {
-                Word::Hex(d) => words.any(|w| hex(w) == Some(d)),
-                Word::Part(p) => words.any(|w| begins(w, p)),
+    /// How many words of `query`, from its first and in order, it may take: bit `n` for the first
+    /// `n + 1`. A match's `first` item is taken from anywhere in what it says. One after it is taken from
+    /// where that begins, up to its first value.
+    fn takes(&self, query: &[Word], first: bool) -> u32 {
+        let values = || self.words.iter().map(|w| hex(w));
+        let begun = values().position(|v| v.is_some()).filter(|_| !first);
+        let (mut at, mut text, mut in_text) = (0, &self.text[..], false);
+        let mut may = 0;
+        for (n, q) in query.iter().enumerate() {
+            let end = begun.filter(|_| n == 0).map_or(self.words.len(), |k| k + 1);
+            let (next, alone) = match q {
+                Word::Hex(d) => ((at..end).find(|&k| hex(&self.words[k]) == Some(d)), true),
+                Word::Part(p) => self.word(p, query.get(n + 1), at..end),
                 // The bytes of a text stand side by side, or begin where this one's end.
                 Word::Byte(b) => {
-                    let at = match in_text {
+                    let from = match in_text {
                         true => (text.first() == Some(b)).then_some(0),
-                        false => (0..text.len()).find(|&at| stands(&query[*n..], &text[at..])),
+                        false => (0..text.len()).find(|&at| stands(&query[n..], &text[at..])),
                     };
                     in_text = true;
-                    at.is_some_and(|at| {
-                        text = &text[at + 1..];
-                        true
-                    })
+                    text = from.map_or(&[], |from| &text[from + 1..]);
+                    (from.map(|_| at), true)
                 }
-            })
-            .count()
+            };
+            let Some(next) = next else { break };
+            if !matches!(q, Word::Byte(_)) {
+                at = next + 1;
+            }
+            may |= u32::from(alone) << n;
+        }
+        may
+    }
+
+    /// Which of its words `among` those the part `p` begins, with `then` typed after it; and whether a
+    /// match's next item may take that. A value right after a word of the label is that word's: another
+    /// typed there asks for something else.
+    fn word(&self, p: &str, then: Option<&Word>, among: Range<usize>) -> (Option<usize>, bool) {
+        let mut begun = among.filter(|&k| begins(&self.words[k], p));
+        let Some(Word::Hex(asked)) = then else {
+            return (begun.next(), true);
+        };
+        let own = |k: usize| self.words[..self.headed].get(k + 1).and_then(|w| hex(w));
+        let found = begun.find(|&k| own(k).is_none_or(|of| of == asked));
+        (found, found.is_some_and(|k| own(k).is_none()))
     }
 }
 
@@ -470,8 +498,7 @@ impl Finder {
         row.begun.retain_mut(|b| {
             let mut taken = 0u32;
             for n in (0..query.len()).filter(|n| b.taken >> n & 1 == 1) {
-                let takes = said.takes(&query[n..]);
-                taken |= ((1u32 << takes) - 1) << (n + 1);
+                taken |= said.takes(&query[n..], n == 0) << (n + 1);
             }
             taken &= !within;
             b.taken = taken;
@@ -667,8 +694,8 @@ mod tests {
         assert_eq!(starts(&rows, "Write 0x1A, ACK"), [300]);
         assert_eq!(starts(&rows, "write 0x1a: ack"), [300]);
         assert_eq!(starts(&rows, "Write 0x1A, ACK Write"), [] as [Tick; 0]);
-        // Without it, neighbours may share the words.
-        assert_eq!(starts(&rows, "Write 0x1A ACK"), [0, 100, 300]);
+        // Nor do they without it: the second's address comes before its ACK.
+        assert_eq!(starts(&rows, "Write 0x1A ACK"), [300]);
         assert_eq!(starts(&rows, "0x50, ACK 0x1A, ACK"), [100]);
     }
 
@@ -677,7 +704,76 @@ mod tests {
     #[test]
     fn an_item_leaves_a_word_to_the_next_where_the_rest_need_it() {
         let bus = bus(&[(false, 0x1a, &[0x1a, 0x20])]);
-        assert_eq!(starts(&bus, "write 0x1a 0x20"), [1]);
+        assert_eq!(starts(&bus, "write 1a 0x20"), [1]);
+        // What is typed right after "write" is what was written to: 0x20 isn't what came first.
+        assert_eq!(starts(&bus, "write 0x1a 0x20"), [] as [Tick; 0]);
+    }
+
+    /// Messages that say their values by name, as SMBus's do: a value typed after a word is that word's,
+    /// and the message after is no part of what this one says.
+    #[test]
+    fn a_value_is_found_by_the_word_before_it() {
+        let word = |name: &'static str| FieldDecl::new(name, FieldType::Word { bits: 8 });
+        let field = |n| FieldId(n);
+        let label = (Label::default().text("Write Byte ").field(field(0)))
+            .text(", command ")
+            .field(field(1))
+            .text(": ")
+            .field(field(2));
+        let kind = KindDecl::new("message")
+            .with_fields(vec![word("address"), word("command"), word("written")])
+            .with_labels(vec![label]);
+        let schema = Schema::new(vec![kind]);
+        let sent = [
+            [0x1a, 0x20, 0x03],
+            [0x1a, 0x22, 0x20],
+            [0x1a, 0x05, 0x7f],
+            [0x50, 0x20, 0x13],
+            [0x20, 0x07, 0x1a],
+            [0x1a, 0x20, 0x13],
+        ];
+        let items = sent.iter().enumerate().map(|(k, of)| {
+            let values = of.map(|value| Value::Word { value, bits: 8 });
+            item(KindId(0), k as Tick * 100, None, &values)
+        });
+        let items: Vec<Item> = items.collect();
+        let by: BTreeMap<Id, Item> = items.iter().map(|i| (i.id, i.clone())).collect();
+        let starts = |typed: &str| -> Vec<Tick> {
+            let mut finder = Finder::new(Question::Words(Query::parse(typed).unwrap()));
+            for item in &items {
+                finder.take(&schema, &Labels::default(), &by, item);
+            }
+            finder.found().iter().map(|m| m.start).collect()
+        };
+        assert_eq!(starts("Write Byte 0x1A, command 0x20"), [0, 500]);
+        assert_eq!(starts("0x1A, command 0x20"), [0, 500]);
+        assert_eq!(starts("command 0x20"), [0, 300, 500]);
+        assert_eq!(starts("command 0x20: 0x13"), [300, 500]);
+        // A word with another between it and the value, and a value by itself.
+        assert_eq!(starts("write 0x7f"), [200]);
+        assert_eq!(starts("0x20"), [0, 100, 300, 400, 500]);
+        // Two in a row, the second from its beginning.
+        assert_eq!(starts("command 0x05: 0x7F Write Byte 0x50"), [200]);
+        assert_eq!(starts("0x7F 0x50, command 0x20"), [200]);
+        assert_eq!(starts("0x7F command 0x20"), [] as [Tick; 0]);
+    }
+
+    /// A value the label leaves out is no word's: "held" comes last, and neither is its.
+    #[test]
+    fn a_value_left_out_of_the_label_is_found_after_any_of_its_words() {
+        let word = |name: &'static str| FieldDecl::new(name, FieldType::Word { bits: 8 });
+        let kind = KindDecl::new("held")
+            .with_fields(vec![word("by"), word("at")])
+            .with_labels(vec![Label::default().text("Clock held")]);
+        let schema = Schema::new(vec![kind]);
+        let values = [0x48, 0x20].map(|value| Value::Word { value, bits: 8 });
+        let item = item(KindId(0), 0, None, &values);
+        let by = BTreeMap::from([(item.id, item.clone())]);
+        for typed in ["held 0x48", "held 0x20"] {
+            let mut finder = Finder::new(Question::Words(Query::parse(typed).unwrap()));
+            finder.take(&schema, &Labels::default(), &by, &item);
+            assert_eq!(finder.found().len(), 1, "{typed}");
+        }
     }
 
     /// Of the runs one item completes, the shortest is the match: the write before a write to 0x50
