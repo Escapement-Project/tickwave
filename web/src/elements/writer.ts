@@ -6,7 +6,7 @@ import { kindsIn } from "../annotations.ts";
 import type { Expected, Selected } from "../decode/protocol.ts";
 import type { Look, Role } from "../roles.ts";
 import type { Loaded } from "./base.ts";
-import { NoteForm, type Named } from "./note-form.ts";
+import { NoteForm, type Named, type Written } from "./note-form.ts";
 import type { NoteSpan } from "./note-moment.ts";
 import type { Shelf } from "./shelf.ts";
 import type { NoteWriter, NoteWriting, WrittenNote } from "./writing.ts";
@@ -32,10 +32,10 @@ export interface WriterHost {
   time(tick: number): string;
   shownName(channel: string): string;
   look(role: string | Role): { readonly look: Look; readonly line: number } | null;
-  /** The stretch shown. */
-  window(): readonly [number, number];
   marks(): Marks;
   setMarks(m: Marks): void;
+  /** Takes the cursors away, or has the note let go where it can't do without them. */
+  takeMarksAway(): void;
   /** Brings [start, end) into sight where nothing of it is. */
   see(start: number, end: number): void;
   /** The ticks a note on `channels` is drawn moved by, while the view shapes. */
@@ -57,7 +57,8 @@ export interface WriterHost {
 
 /** What a note begins as. */
 interface Begun {
-  readonly note: WrittenNote;
+  /** With null for its start it has no place, until a cursor is put on one. */
+  readonly note: Written & { readonly start: number | null; readonly end: number | null };
   readonly fresh: boolean;
   readonly names: Named | null;
   /** The item stays on the card once the note is written. */
@@ -147,8 +148,18 @@ export class Writer implements NoteWriting {
     return this.#begun!.fresh ? "The note you're writing isn't in it: add it first" : "Your change to the note isn't in it: make it first";
   }
 
-  /** Begins a note from A to B, or at A alone, else about the item selected, else in the window's
-   * middle. */
+  /** Whether a note is being written that has no place yet. */
+  get waits(): boolean {
+    return this.#form?.ends === null;
+  }
+
+  /** Whether A and B can be taken from the note being written: one begun without them goes on with
+   * none, unless it is on its way into the file. */
+  get spares(): boolean {
+    return this.#begun?.note.start === null && !this.waits && !this.#sent;
+  }
+
+  /** Begins a note from A to B, or at A alone, else about the item selected, else with no place yet. */
   write(): void {
     this.#begin(() => {
       const { a, b } = this.#host.marks();
@@ -157,9 +168,7 @@ export class Writer implements NoteWriting {
       if (s && (a === null || on)) return this.#onItem(s);
       const p = this.#host.pair();
       if (p && a === null) return this.#onPair(p);
-      const [from, to] = this.#host.window();
-      const at = (part: number) => Math.round(from + (to - from) * part);
-      const [start, end] = a === null ? [at(0.42), at(0.58)] : b === null ? [a, null] : [Math.min(a, b), Math.max(a, b)];
+      const [start, end] = a === null || b === null ? [a, null] : [Math.min(a, b), Math.max(a, b)];
       return { note: { ...BLANK, start, end: end === start ? null : end, channels: [] }, fresh: true, names: null, onItem: false };
     });
   }
@@ -236,7 +245,7 @@ export class Writer implements NoteWriting {
   shaped(): void {
     const form = this.#form;
     if (!form) return;
-    const by = this.#host.movedBy(form.note.channels);
+    const by = this.#host.movedBy(form.channels);
     const d = by - this.#moved;
     this.#moved = by;
     const { a, b } = this.#host.marks();
@@ -288,7 +297,7 @@ export class Writer implements NoteWriting {
     this.#begun = begun;
     this.#before = this.#host.marks();
     this.#moved = this.#host.movedBy(note.channels);
-    this.#host.see(note.start, note.end ?? note.start);
+    if (note.start !== null) this.#host.see(note.start, note.end ?? note.start);
     this.#host.setMarks({ a: note.start, b: note.end });
     const notes = this.#host.notes();
     this.#form = new NoteForm(
@@ -301,13 +310,14 @@ export class Writer implements NoteWriting {
         taken: () => new Set([...(notes?.list ?? []), ...(l.annotations.unread ?? [])].flatMap((a) => (a.id === note.id ? [] : [a.id]))),
         ends: () => {
           const { a, b } = this.#host.marks();
-          if (a === null) return [note.start, note.end];
+          if (a === null) return note.start === null ? null : [note.start, note.end];
           return b === null || a === b ? [a, null] : [Math.min(a, b), Math.max(a, b)];
         },
         setEnds: (a, b) => this.#host.setMarks({ a, b }),
         figure: (m, start, end) => this.#host.figure(m, start, end),
         changed: () => this.#changed(),
-        put: () => void this.#put(),
+        put: (n) => void this.#put(n),
+        escape: () => this.#host.takeMarksAway(),
         drop: () => {
           this.#end();
           this.#host.back();
@@ -326,11 +336,12 @@ export class Writer implements NoteWriting {
   #changed(): void {
     const form = this.#form;
     if (!form || this.#drawing !== 0) return;
-    this.#moved = this.#host.movedBy(form.note.channels);
+    this.#moved = this.#host.movedBy(form.channels);
     this.#drawing = requestAnimationFrame(() => {
       this.#drawing = 0;
       if (this.#form !== form) return;
       const { note: n } = form;
+      if (!n) return this.#host.draw(null, [], null);
       const names = form.names ? this.#begun!.names : null;
       const word = (k: "label" | "kind" | "text") => n[k] || names?.[k] || null;
       const both = names?.measures && n.label && names.label ? `${n.label}: ${names.label}` : null;
@@ -351,10 +362,9 @@ export class Writer implements NoteWriting {
     });
   }
 
-  async #put(): Promise<void> {
+  async #put(note: WrittenNote): Promise<void> {
     const [form, page, begun] = [this.#form!, this.#page!, this.#begun!];
     form.busy = true;
-    const { note } = form;
     const sent = (this.#sent = this.#host.marks());
     const why = await page.put(note, form.was).catch((e: unknown) => [e instanceof Error ? e.message : String(e)]);
     if (this.#form !== form) return;

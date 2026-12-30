@@ -1869,11 +1869,15 @@ where it can't, which the card shows.
 The form stands on the card in place of what it showed. Cursors A and B are the note's ends for as
 long as it's written, so whatever moves a cursor moves the note, and the lane at the plot's top
 shows it in its first row. A note begins from A to B, or at A alone, or else on the item selected.
-Its button on the card always takes the card's item, with the wires its decoder reads. As it ends,
-the cursors are again where they were.
+With none of these it has no place until the reader puts a cursor on one. Until then it isn't drawn
+and can't be added, but it can be written, and a press anywhere on the plot places it, on an item or
+another note's label too. Its button on the card always takes the card's item, with the wires its
+decoder reads. As it ends, the cursors are again where they were.
 
 Whatever a reader does that would take the card from a note with something in it asks on the card
 first: a row, a click on an item, a pair of edges, another note, Escape, or the × beside the flags.
+In a note that began with no place, Escape and the × first take its cursors away, and what is written
+stays.
 Cancel doesn't ask, and N and P do nothing meanwhile. A `selectedItem` the page sets is on the card
 once the note is done. Another `src` drops the note, so a page asks before it sets one, as the Open
 page does.
