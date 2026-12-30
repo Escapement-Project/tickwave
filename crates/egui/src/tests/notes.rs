@@ -2,6 +2,7 @@
 
 use egui::{Shape, pos2};
 use egui_kittest::kittest::Queryable;
+use escapement_tickwave_format::annotations::Annotation;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_view::notes::{self as view_notes, NoteIn};
 
@@ -397,16 +398,17 @@ fn the_lane_says_nothing_before_an_answer_says_it_has_nothing() {
     stepped(&mut h, "the words", said);
 }
 
-/// A note being written has the lane's first row for itself, in place of those it stands for, and
-/// the others keep off it. Meanwhile Escape on the plot leaves the cursors and says so.
+/// A note being written has the lane's first row for itself once it has a place, in place of those
+/// it stands for, and the others keep off it. Meanwhile Escape on the plot leaves the cursors and
+/// says so.
 #[test]
 fn a_note_being_written_has_the_first_row() {
     let mut h = annotated(&fixture(), FOCUS, 4 * SECOND..6 * SECOND);
     h.state_mut().cursors = Some(Cursors::default());
     h.step();
     let was = label_at(&h, "a span");
-    let written = |start| crate::WrittenNote {
-        annotation: escapement_tickwave_format::annotations::Annotation {
+    let written = |start: Option<i64>| crate::WrittenNote {
+        annotation: start.map(|start| Annotation {
             id: String::new(),
             source: None,
             target: None,
@@ -419,12 +421,16 @@ fn a_note_being_written_has_the_first_row() {
             paint: None,
             measure: None,
             values: None,
-        },
+        }),
         instead: vec!["point".into()],
         changes: None,
         role: None,
     };
-    h.state_mut().written = Some(written(4_700_000));
+    h.state_mut().written = Some(written(None));
+    h.step();
+    assert_eq!(label_at(&h, "a span"), was, "nothing before it has a place");
+    assert!(texts(&h).iter().any(|(t, _)| t == "a point"));
+    h.state_mut().written = Some(written(Some(4_700_000)));
     h.step();
     assert_eq!(label_at(&h, "so far").top(), was.top());
     assert!(label_at(&h, "a span").top() > was.bottom());

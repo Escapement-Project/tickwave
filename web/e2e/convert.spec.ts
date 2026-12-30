@@ -6,7 +6,7 @@ import { test, expect, type Download, type Page } from "@playwright/test";
 import { about, another, entry, facts, factsSay, fromName, refused, saveAlone, sendFile, storing } from "./corner.ts";
 import { addFrom, menuButton, menuItems, openTimes } from "./menus.ts";
 import { notesBeside } from "./lists.ts";
-import { addNote, channel, editNote, ends, figureIs, figureName, figures, label, newRole, noteButton, press, put, typeEnd } from "./note.ts";
+import { addNote, channel, editNote, ends, figureIs, figureName, figures, label, newRole, noteButton, press, put, spread, typeEnd, UNPLACED } from "./note.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -451,13 +451,14 @@ test("a converted capture takes notes and decoders, and Save puts them in the re
   // A tick is 100 ns, the VCD's timescale.
   const t = (ticks: number) => String(timeText(ticks, { num: 10_000_000, den: 1 }));
   const cursors = () => view.evaluate((v) => (v as unknown as { cursors: { a: number | null; b: number | null } }).cursors);
-  // One begun with no cursor placed has both ends; one begun at A alone is a point.
+  // One begun at A alone is a point.
   const note = async (says: string, start: number, end: number | null, on: string | null) => {
     await view.locator(".plot").focus();
     if ((await cursors()).a !== null) await page.keyboard.press("Escape");
     await expect.poll(async () => (await cursors()).a).toBeNull();
     if (end === null) await page.keyboard.press("Enter");
     await noteButton(page.locator("tickwave-view")).click();
+    if (end !== null) await spread(view);
     await label(view).fill(says);
     await typeEnd(view, "A", t(start));
     if (end !== null) await typeEnd(view, "B", t(end));
@@ -631,6 +632,7 @@ test("Save without the channel that began first keeps the trim and the notes whe
   }
   const view = page.locator("#stage tickwave-view");
   await noteButton(page.locator("tickwave-view")).click();
+  await spread(view);
   await label(view).fill("Burst");
   await typeEnd(view, "A", "105 µs");
   await typeEnd(view, "B", "114.001 µs");
@@ -990,6 +992,20 @@ test("Save on a capture waits for the note being written, and until the recordin
   // The recording saved takes notes as any does.
   await expect(view).not.toHaveAttribute("shaping");
   await noteAtA(page, "Since");
+});
+
+test("Save on a capture waits for a note that has no place yet as for any half written, and keeps its words", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const view = page.locator("#stage tickwave-view");
+  await noteButton(view).click();
+  await label(view).fill("Half written");
+  await expect(ends(view)).toHaveText(UNPLACED);
+  await page.locator("#save").click();
+  await expect(page.locator("#problem")).toContainText("Add the note you're writing first, or drop it.");
+  await expect(label(view)).toHaveValue("Half written");
+  await expect(ends(view)).toHaveText(UNPLACED);
 });
 
 test("Shape again asks before it puts away a note on the recording saved", async ({ page }) => {

@@ -994,12 +994,12 @@ fn a_held_document_shows_its_notes_moved_and_keeps_them_unmoved() {
         (note.start, note.end)
     };
     shape(&mut document, 500);
-    assert_eq!(ends(&document, "clk"), (2500, Some(3500)));
+    assert_eq!(ends(&document, "clk"), (Some(2500), Some(3500)));
     shape(&mut document, 900);
-    assert_eq!(ends(&document, "clk"), (2900, Some(3900)));
+    assert_eq!(ends(&document, "clk"), (Some(2900), Some(3900)));
     assert_eq!(
         ends(&document, "all"),
-        (2000, Some(3000)),
+        (Some(2000), Some(3000)),
         "every channel's"
     );
     let text = change(&mut document, "clk", |note| note.label = "Clock".into());
@@ -1061,7 +1061,7 @@ fn a_name_given_or_let_go_changes_the_times_with_it() {
     assert_eq!(text, [&head, named, alias].concat());
     document.shaped(vec![("SWCLK".into(), 100), ("SWDIO".into(), 500)]);
     let (note, named_by) = document.written(document.entry("alias").unwrap(), None, 0..0);
-    assert_eq!((note.start, note.end), (5500, Some(6500)));
+    assert_eq!((note.start, note.end), (Some(5500), Some(6500)));
     assert_eq!(note.channels, ["SWDIO"]);
     assert_eq!(named_by.map(|n| (n.start, n.end)), Some((5500, Some(6500))));
     document.shaped(Vec::new());
@@ -1100,7 +1100,11 @@ fn a_notes_times_stay_in_any_form_the_file_takes() {
         let mut document =
             Document::open(capture.clone(), viewer, Some(sidecar.into()), placed(true)).unwrap();
         let (own, _) = document.written(document.entry("own").unwrap(), None, 0..7);
-        assert_eq!((own.start, own.end), (100_000, Some(250_000)), "{start}");
+        assert_eq!(
+            (own.start, own.end),
+            (Some(100_000), Some(250_000)),
+            "{start}"
+        );
         let text = change(&mut document, "own", |note| note.label = "Now".into());
         assert_eq!(text, [&*head, &note("Now")].concat());
     }
@@ -1135,7 +1139,7 @@ fn a_note_put_changes_only_what_the_reader_did() {
     assert_eq!(text, longer);
 
     let new = Written {
-        start: 7000,
+        start: Some(7000),
         label: "Another".into(),
         ..Written::default()
     };
@@ -1188,7 +1192,7 @@ fn a_role_goes_into_the_file_with_the_note_that_brings_it() {
     });
     let mut document = Document::open(capture, viewer, Some(sidecar), placed(true)).unwrap();
     let new = Written {
-        start: 7000,
+        start: Some(7000),
         end: Some(8000),
         paint: Some("loader".into()),
         values: [("asked".into(), "50 MHz".into())].into(),

@@ -94,7 +94,7 @@
   "crates/egui/src/decode.rs work": 109,
   "crates/egui/src/draw.rs lane": 124,
   "crates/egui/src/draw.rs lane_ink": 154,
-  "crates/egui/src/graph.rs Graph::cursor_input": 94,
+  "crates/egui/src/graph.rs Graph::cursor_input": 90,
   "crates/egui/src/graph.rs Graph::handles": 128,
   "crates/egui/src/graph.rs Graph::scale_gestures": 84,
   "crates/egui/src/graph.rs Widget for Graph::ui": 254,

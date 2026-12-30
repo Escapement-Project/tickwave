@@ -598,7 +598,9 @@ across the rows.
 
 `Graph::writing` draws a note that a reader is still writing, in the lane's first row, which it has to
 itself. Meanwhile a click on another note only says which, and Escape on the plot leaves the cursors
-alone and says so (`Shown::escaped`).
+alone and says so (`Shown::escaped`). One with no place yet (`WrittenNote::annotation`) isn't drawn. Until
+it has one, a click on the plot always places a cursor, on a note or a decoded item too. The second click
+of a double click that placed it does nothing.
 
 ## The probe
 
@@ -1256,7 +1258,9 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
 - **A note being written** has the card's place. Keep a `NoteForm` for as long as the reader writes, give it
   to `Shelf::writing`, and put your cursors on its ends. `Asks::form` says what they want: to have it added
   or changed, to drop it, or to leave it for something else. That last one is yours to ask about first. What
-  they went to comes once the form is gone, or never where you say `ShelfState::stay`. With
+  they went to comes once the form is gone, or never where you say `ShelfState::stay`. A note can begin with
+  no place (`Written::start`). The form then asks for a click on the plot, and Escape takes your cursors away
+  again (`FormAsk::Unplace`) before it leaves the note. With
   `NoteForm::adds_roles` they can name a role that isn't there yet. `Written::role` then has its label and its
   look. The name is yours to give it, and it goes into the file with the note. With `WrittenNote::role`,
   `Graph::writing` draws the note's wires in it at once.

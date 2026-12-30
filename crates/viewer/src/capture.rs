@@ -1568,6 +1568,7 @@ impl Capture {
         let names: Vec<(usize, &str)> = typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
         let has_trace = !self.rows.traces.is_empty();
         let written = self.annotating.writing.as_ref().map(Writing::plotted);
+        let lane = self.writes_in_lane();
         let (tools, cuts) = (self.tools(), std::mem::take(&mut self.right_click.cuts));
         let (order, kept) = self.rows.drawn();
         let shares = self.shares_rows();
@@ -1614,7 +1615,7 @@ impl Capture {
         // The lane stays while the annotations hold any: `Notes::Annotated` alone keeps its first
         // layout's decision, so a capture opened with none would lose the lane as its first note has
         // been written.
-        if written.is_some() || self.navigating.navigation.annotated() {
+        if lane || self.navigating.navigation.annotated() {
             graph = graph.notes(Notes::Always);
             // A picture says nothing of where a note could go.
             if !self.picture.next() {
