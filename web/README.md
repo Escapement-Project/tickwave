@@ -1211,10 +1211,10 @@ all its tools, and a view with `shaping` is the same. One in a page has these of
   shown.
 - **Cursors A and B**, with the time between them and the ×.
 - **The card** of the item or the note selected, with its cells, its figures and its text, and a ×
-  to put it away. The rows stay where they are as it comes and goes. Where a citation brought it up
-  and the window doesn't hold the rows and the card, as on a phone, the row that was cited stands over
-  the card, which lies over the rows under that one, with half the window at most. Scroll on, and the
-  rest of the card comes at the view's end.
+  to put it away. The rows stay where they are as it comes and goes. Where the window doesn't hold the
+  rows and the card, as on a phone, the row that was cited or pressed stands over the card, which lies
+  over the rows under that one, with half the window at most. Scroll on, and the rest of the card
+  comes at the view's end.
 
 It has no foot, lists, find, ⋯ or form, and no key for them. None of those is made and hidden, and
 nothing is counted or decoded for them.
@@ -1720,10 +1720,8 @@ label and its time. A click or a tap selects its item, outlined in ink, and the 
 full, and a list that's open shows it among its rows. Zoomed out, the pointer on a column where a
 row's items start washes the column under a zoom-in cursor, with a tip that says a click zooms in. A
 click or a tap there zooms in on it until the track draws those items as boxes. The wash follows the
-window as it moves under a still pointer, and goes where the track draws boxes. Where the shelf then
-lies under the screen's foot, as it can on a phone, the page stays where it is, and the plot says
-the item's card is below. A double click on a box zooms the plot to its item, as Zoom to it does
-(below).
+window as it moves under a still pointer, and goes where the track draws boxes. A double click on a box
+zooms the plot to its item, as Zoom to it does (below).
 
 ### The foot and the shelf
 

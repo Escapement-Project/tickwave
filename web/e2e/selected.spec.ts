@@ -113,34 +113,6 @@ test("a click on a box shows its item in the shelf, its row in sight over it; it
   expect(await canvasTop(view)).toBe(top);
 });
 
-test.describe("on a phone", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
-
-  test("a tap on a box keeps the page where it is and says the details are below", async ({ page }) => {
-    // The read's box at the screen's foot, in the one row there is: the shelf that opens is under
-    // it.
-    const view = await open(page, `src=${RECORD}&channels=SWCLK&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin: 900px 0")}`);
-    const scrolled = () => page.evaluate(() => window.scrollY);
-    await view.evaluate((v, y) => window.scrollBy(0, v.shadowRoot!.querySelector(".drawing")!.getBoundingClientRect().top + y + 6 - innerHeight), await traceMiddle(view, "SWD"));
-    const before = await scrolled();
-    // The read's box in SWD's row.
-    const at = await view.evaluate((v, [t, y]) => {
-      const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
-      const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
-      const [a, b] = [c.width * 0.4, c.width * 0.6];
-      const [ta, tb] = [tickAt(a), tickAt(b)];
-      return { x: c.x + a + ((t - ta) / (tb - ta)) * (b - a), y: c.y + y };
-    }, [377_120_000, await traceMiddle(view, "SWD")]);
-    await page.touchscreen.tap(at.x, at.y);
-    await expect.poll(async () => (await item(view))?.label).toBe(READ_LABEL);
-    await expect(view.locator(".hint")).toHaveText("The item's details are below");
-    await expect(view.locator(".hint")).toHaveClass(/shown/);
-    expect(await scrolled()).toBe(before);
-    await risen(view);
-    expect(await shelf(view).evaluate((p) => p.getBoundingClientRect().top)).toBeGreaterThan(844 - 90);
-  });
-});
-
 test("the card's arrows step through the row of the selected item, moving the plot to an item off screen; a click on a track never moves it", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
