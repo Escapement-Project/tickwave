@@ -53,7 +53,7 @@ export const ROWS_CSS = `.row-name { position: absolute; left: 0; width: 100%; h
 @media (pointer: coarse) {
   .row-name > .row-grip { display: none; }
   .row-name > button:is(.name, .fold, .row-out) { min-width: ${FINGER_PX}px; height: ${FINGER_PX}px; margin-top: ${-FINGER_PX / 2}px; }
-  .row-name > button.name { height: var(--high, ${FINGER_PX}px); margin-top: calc(var(--high, ${FINGER_PX}px) / -2); }
+  .row-name > button.name { height: var(--high, ${FINGER_PX}px); margin-top: calc(var(--high, ${FINGER_PX}px) / -2 + var(--lower, 0px)); }
 }
 @media print { .row-name { display: none; } }
 /* The row that one being dragged joins where it's let go. */
@@ -719,8 +719,13 @@ export class RowsList {
     const { plot } = this.#host;
     for (const { box, line, name } of this.#cells.values()) {
       if (line.row.kind === "lengths") this.#tell(name, line.row.of);
-      const top = `${(plot.drawnTop(line.id) ?? line.top) + nameMiddle(line, plot.list?.band ?? 0, plot.keyed.has(line.id))}px`;
+      const band = plot.list?.band ?? 0;
+      const [plain, middle] = [false, plot.keyed.has(line.id)].map((keyed) => nameMiddle(line, band, keyed));
+      const top = `${(plot.drawnTop(line.id) ?? line.top) + middle}px`;
       if (box.style.top !== top) box.style.top = top;
+      // By finger a name over its key is pressed about its row's middle, off the row above.
+      const lower = plain === middle ? "" : `${plain - middle}px`;
+      if (box.style.getPropertyValue("--lower") !== lower) box.style.setProperty("--lower", lower);
     }
   }
 
