@@ -499,6 +499,51 @@ test("the bin takes a view away, which Undo brings back whole, and discarding br
   await expect.poll(() => count(view)).toBeGreaterThan(was[1] as number);
 });
 
+test("views changed, set up and taken away, with the timeline back, stay so as a recording is added and taken out again", async ({ page }) => {
+  const zoomed = async (view: Locator) => {
+    await strip(view).focus();
+    for (let k = 0; k < 3; k++) await page.keyboard.press("+");
+    await settled(view);
+  };
+  const saved = async (between: () => Promise<void>) => {
+    const view = await laid(page, "fixtures/persistence.bundle.tickwave");
+    await zoomed(view);
+    await choice(view, "which").selectOption({ label: "SWDIO changes" });
+    await settled(view);
+    await view.getByRole("button", { name: "Take this view away" }).click();
+    const box = (await plot(view).boundingBox())!;
+    await page.mouse.click(box.x + box.width * 0.6, box.y + (await traceMiddle(view, "SWDIO")), { button: "right" });
+    await offer(view).click();
+    await settled(view);
+    await zoomed(view);
+    await foot(view).click();
+    await settled(view);
+    await between();
+    await expect(save(page)).toBeVisible();
+    return tablesIn(await sent(page, () => saveAlone(page)));
+  };
+  const kept = await saved(async () => {});
+  expect(kept).toHaveLength(3);
+  const again = await saved(async () => {
+    await page.locator("#add-files").setInputFiles("fixtures/energy.tickwave");
+    await expect(page.locator(".take-head")).toHaveCount(2);
+    // What sets views up has those of the file before the page has read what is to go on over them.
+    let come = () => {};
+    const held = new Promise<void>((resolve) => (come = resolve));
+    await page.route("**/tickwave-convert-worker.js", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.getByRole("button", { name: "Remove energy.tickwave" }).click();
+    await expect(page.locator(".take-head")).toHaveCount(0);
+    await settled(viewOf(page));
+    await foot(viewOf(page)).hover();
+    await page.waitForTimeout(300);
+    come();
+  });
+  expect(again).toEqual(kept);
+});
+
 test("what sets views up is fetched once the pointer is at the foot's entry, and a press that comes before it waits, the entry pressed", async ({ page }) => {
   let go = () => {};
   const held = new Promise<void>((r) => (go = r));

@@ -238,7 +238,6 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   function has(next: Edited, whole: Read): void {
     [text, hand, opens, resolved, decodeTables] = [next.text, next.hand, wholeView(next.view), whole.annotations, whole.analyses ?? []];
     [overlays, laid, roles] = [whole.overlays, whole.persistences, whole.roles];
-    views.saved(laid);
   }
   const views = new LaidViews(view, () => tell.changed());
   let starting: Promise<boolean> | null = null;
@@ -399,6 +398,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       return { checked: true, why: message(e).split("\n").filter(Boolean) };
     }
     has(next, whole);
+    // The view has them so itself. A file only read, it hasn't, and takes them from the text it's given.
+    views.saved(laid);
     // Changed back, the file is what was saved, which an edit there and back needn't give.
     if (saved !== null && JSON.stringify(holds()) === JSON.stringify(savedHolds)) text = saved;
     view.annotationsText = text;
@@ -641,6 +642,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (text === null) return views.discard();
     const next = await worker.run(saved ?? (await begun()), null);
     has(next, await readSidecar(sidecar.src, next.text, sidecar.annotations));
+    views.saved(laid);
     views.discard();
     view.annotationsText = text;
     without(savedHolds.gone);
