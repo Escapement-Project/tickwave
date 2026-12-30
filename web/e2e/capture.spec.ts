@@ -84,6 +84,17 @@ test("the strip's two ends cut every channel, dragged or by a time typed, and Sa
   expect((await save(page)).bytes.equals(cli(...flags)), `the recording is the CLI's with ${flags.join(" ")}`).toBe(true);
 });
 
+test("the size under the rows is said to be with every channel, once one is left out", async ({ page }) => {
+  await open(page);
+  const size = /^[\d.]+\sKiB, converted in [\d.]+ s$/;
+  await expect(page.locator("#took")).toHaveText(size);
+  const take = page.getByRole("checkbox", { name: "Take digital_3_1" });
+  await take.click();
+  await expect(page.locator("#took")).toHaveText(/^[\d.]+\sKiB, converted in [\d.]+ s, with every channel$/);
+  await take.click();
+  await expect(page.locator("#took")).toHaveText(size);
+});
+
 test("an end lands on an edge near it, with Alt it doesn't, and a channel that isn't taken has none to land on", async ({ page }) => {
   const view = await open(page);
   await dragTo(page, view, end(view, "Start"), FIRST_EDGE, -4);

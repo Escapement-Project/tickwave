@@ -1287,10 +1287,15 @@ impl Shaping {
         trimmed(&channels, self.timebase)
     }
 
-    /// What the conversion found: the recording's size and how long it took, or how much of the
-    /// capture Save writes once a channel is trimmed, and how each analog channel is stored.
+    /// What the conversion found: the recording's size and how long it took, with every channel though
+    /// one is left out, or how much of the capture Save writes once a channel is trimmed, and how each
+    /// analog channel is stored.
     pub fn found(&self) -> Option<String> {
-        let took = self.trimmed().unwrap_or_else(|| self.took.clone());
+        let whole = match self.rows.iter().all(|r| r.take) || self.took.is_empty() {
+            true => self.took.clone(),
+            false => format!("{}, with every channel", self.took),
+        };
+        let took = self.trimmed().unwrap_or(whole);
         said([&took, &self.stored, ""])
     }
 
