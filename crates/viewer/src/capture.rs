@@ -65,7 +65,7 @@ pub use self::off::{
     BY_ADDRESS, CAPTURE_SIDECAR, MERGE_UNEDITED, SAVING, UNFINISHED, UNFINISHED_SIDECAR, UNSAVED,
 };
 pub use self::off::{NO_SETUP, OPENING, Offer, Saves, UNREAD};
-pub use self::reworked::{Rework, Reworking};
+pub use self::reworked::{Refused, Rework, Reworking};
 use self::right_click::RightClick;
 use self::rows::Rows;
 use self::saving::Saving;
@@ -1452,8 +1452,9 @@ impl Capture {
     fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, covered: f32, idle: bool) -> Drawn {
         self.watch_busy(ui.ctx());
         self.shaping_sheets(ui.ctx(), palette, idle);
-        self.worked_out_sheet(ui.ctx(), palette, idle);
-        self.decoders_sheet(ui.ctx(), palette, idle);
+        self.works_while(idle);
+        self.worked_out_sheet(ui.ctx(), palette);
+        self.decoders_sheet(ui.ctx(), palette);
         self.channel_sheet(ui.ctx(), palette);
         if let Some(shaping) = self.stage.shaping() {
             self.decoding

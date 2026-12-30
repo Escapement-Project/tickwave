@@ -4,11 +4,11 @@
 use std::sync::Arc;
 
 use eframe::egui::Context;
+use escapement_tickwave_import::merge::worked::Change;
 
 use super::Tab;
 use crate::capture::{Capture, Rework, Reworking, made};
 use crate::convert::{Converting, Progress};
-use crate::explain::Failure;
 use crate::opening::Opens;
 use crate::shared::Shared;
 
@@ -79,13 +79,17 @@ impl Tab {
         self.capture = Some(opened);
     }
 
-    /// Says why the shown capture wasn't made anew: in the sheet of the channel that was to be added,
-    /// while that is open.
-    pub fn not_remade(&mut self, failure: &Failure) {
-        let words = failure.words();
+    /// Says why the shown capture wasn't made anew, with `change` where only that differs: in the sheet
+    /// of the channel that was to be added, while that is open.
+    pub fn not_remade(&mut self, change: Option<&Change>, why: String) {
+        let out = change.map_or(&[][..], |change| &change.remove);
+        if !out.is_empty() {
+            self.error = Some(format!("{} can't be taken out: {why}", out.join(" and ")));
+            return;
+        }
         let sheet = self.capture.as_mut().map(|c| &mut c.works.sheet);
-        if !sheet.is_some_and(|sheet| sheet.failed(&words)) {
-            self.error = Some(words);
+        if !sheet.is_some_and(|sheet| sheet.failed(&why)) {
+            self.error = Some(why);
         }
     }
 }

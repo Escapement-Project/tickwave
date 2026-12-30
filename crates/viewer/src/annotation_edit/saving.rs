@@ -18,7 +18,7 @@ use escapement_tickwave_import::sidecar;
 
 use super::{After, Document, Outcome, check, message};
 use crate::annotation_bundle::{self, Filed};
-use crate::carry::Opens;
+use crate::carry::{self, Opens};
 use crate::folders::filename;
 use crate::merge::stem_of;
 use crate::sidecar::Sidecar;
@@ -207,16 +207,18 @@ impl Document {
     }
 
     /// What makes the files of its sidecar as they stand, with the persistence views of `opens`, for a
-    /// recording written anew from this one: off the frame, as it checks them. They are None where
-    /// there is nothing of a sidecar.
+    /// recording written anew from this one without the channels `gone`: off the frame, as it checks
+    /// them. They are None where there is nothing of a sidecar.
     pub fn bundled(
         &self,
         opens: Opens,
+        gone: Vec<String>,
     ) -> impl FnOnce() -> Result<Option<BTreeMap<String, String>>, String> + Send + 'static {
         let (standing, header) = (Arc::clone(&self.standing), Arc::clone(&self.header));
         let (hand, home) = (self.hand.clone(), self.home.clone());
         move || {
             let (hand, _) = opens.laid_in(&hand, &standing.included(), &header)?;
+            let hand = carry::opening_without(hand, &gone, &header)?;
             if as_it_came(&home, &standing, &hand) {
                 return Ok(None);
             }

@@ -14,7 +14,7 @@ use std::time::SystemTime;
 use eframe::egui::{self, Context, Rect, Response, Ui};
 use escapement_tickwave_desktop::Pending;
 
-use crate::capture::{Capture, OPENING, STALL};
+use crate::capture::{Capture, OPENING, Refused, STALL};
 use crate::capture_list::Asked;
 use crate::command::{Command, Next};
 use crate::dialog::Dialog;
@@ -272,8 +272,10 @@ impl Tab {
                 pressed.push(Command::MergeAgain);
             }
             pressed.extend(body.joins.map(|folder| Command::Open(Next::Add { folder })));
-            if let Some(rework) = body.rework {
-                self.rework(shared, ui.ctx(), rework);
+            match body.rework {
+                Some(Ok(rework)) => self.rework(shared, ui.ctx(), rework),
+                Some(Err(Refused { change, why })) => self.not_remade(Some(&change), why),
+                None => {}
             }
             if body.resized {
                 shared.settings.shelf_height = shared.shelf.map(|h| h as u32);

@@ -217,6 +217,18 @@ fn a_channel_added_joins_the_capture_as_it_stands() {
     of(&mut app, "VI");
     typed(&mut app, &ctx, "Name for analog_1", "VSENSE");
     of(&mut app, "VSENSE");
+    let all = nodes(&mut app, &ctx);
+    let own = all
+        .iter()
+        .find(|n| n.role == Role::Button && n.label == "I");
+    for events in crate::testing::right_click(own.unwrap().rect.center()) {
+        frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
+    }
+    let menu = nodes(&mut app, &ctx);
+    node(&menu, "Hide it");
+    let goes = menu.iter().any(|n| n.label == "Take it out");
+    assert!(!goes, "Remove, at its name, does that");
+    frame(&mut app, &ctx, vec![key(egui::Key::Escape)], false, None).drop_without_applying_deltas();
 
     form(&mut app, &ctx);
     press(&mut app, &ctx, "Power");

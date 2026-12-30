@@ -408,13 +408,13 @@ impl Tab {
         if let Some(rework) = what.rework {
             return match result {
                 Ok(opened) => self.place_rework(shared, ctx, opened, rework),
-                Err(failure) => self.not_remade(&failure),
+                Err(failure) => self.not_remade(rework.change(), failure.words()),
             };
         }
         let mut opened = match (result, what.again) {
             (Ok(opened), Some(hand)) => return self.place_again(shared, ctx, opened, hand),
             (Ok(opened), None) => opened,
-            (Err(failure), Some(_)) => return self.not_remade(&failure),
+            (Err(failure), Some(_)) => return self.not_remade(None, failure.words()),
             (Err(failure), None) => {
                 if matches!(failure, Failure::Unfinished { .. }) {
                     self.repairable = what.file;

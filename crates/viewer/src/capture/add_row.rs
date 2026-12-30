@@ -7,20 +7,16 @@ use escapement_tickwave_egui::icons::Mark;
 use escapement_tickwave_egui::sheet::Entry;
 use escapement_tickwave_egui::{OtherRows, Palette, RowAsk};
 
-use super::off::{OPENING, SAVING, UNFINISHED};
 use super::shelved::Reveal;
-use super::{Capture, Offer, Stage};
+use super::{Capture, Offer};
 use crate::capture_list::Shaping;
 use crate::look;
-use crate::source::Source;
 
 /// Its least height under the rows.
 pub(super) const TALL: f32 = 28.0;
 /// Over the words beside it, so that the first line is level with its own.
 const BESIDE: f32 = 6.0;
 const WORKED_OUT: &str = "A current, a power or a difference";
-const NOT_OF_AN_ADDRESS: &str =
-    "Not of a recording read by its address: download it, then open the file";
 const JOINS: &str = "On one time axis. You can drop it on the recording too";
 const JOINS_EXPORT: &str = "Its folder, on one time axis. You can drop it on the recording too";
 
@@ -90,10 +86,10 @@ impl Capture {
     }
 
     /// The sheet that the button drops down, or a decoder's by its name, before the graph is drawn,
-    /// which would have its Escape. What is shaped takes changes while `idle`.
-    pub(super) fn decoders_sheet(&mut self, ctx: &Context, palette: &Palette, idle: bool) {
+    /// which would have its Escape.
+    pub(super) fn decoders_sheet(&mut self, ctx: &Context, palette: &Palette) {
         let hidden = self.hidden();
-        let own = self.own_ways(idle);
+        let own = self.own_ways();
         let entries: Vec<Entry<'_>> = own.iter().map(|(_, entry)| *entry).collect();
         let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
         let names: Vec<(usize, &str)> = typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
@@ -116,19 +112,12 @@ impl Capture {
     }
 
     /// The window's own ways to a row, as it stands.
-    fn own_ways(&self, idle: bool) -> Vec<(Way, Entry<'static>)> {
+    fn own_ways(&self) -> Vec<(Way, Entry<'static>)> {
         let mut ways = Vec::new();
         if self.choices().iter().any(|c| !c.added) {
             let words = "A channel worked out from others…";
             let entry = Entry::new(Mark::Worked, words).says(Some(WORKED_OUT));
-            // Or a capture converts again.
-            let busy = if self.saving() { SAVING } else { OPENING };
-            let off = match (&self.stage, &self.source) {
-                (Stage::Followed(_), _) => Some(UNFINISHED),
-                (_, Source::Url(_)) => Some(NOT_OF_AN_ADDRESS),
-                _ => (!idle).then_some(busy),
-            };
-            ways.push((Way::WorkedOut, entry.off(off)));
+            ways.push((Way::WorkedOut, entry.off(self.works.off)));
         }
         let off = self.off(Offer::Add).or(self.joins_off);
         for (words, says, folder) in [

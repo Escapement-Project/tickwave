@@ -19,12 +19,13 @@ use super::deriving::{choose, form, reach};
 use super::entries::{CTRL, after, tapped};
 use super::preferences::wheel;
 use super::saving::{names, save, saved};
-use super::shaping::{node, nodes, tick, typing};
+use super::shaping::{node, nodes, press_own, right_click, tick, typing};
 use super::*;
-use crate::capture::{UNFINISHED, UNSAVED};
-use crate::testing::Gate;
+use crate::capture::{OPENING, UNFINISHED, UNSAVED};
+use crate::testing::{Gate, Node};
 
 const LOSE: &str = "The channels have changes that aren't saved.";
+const TAKE_OUT: &str = "Take it out";
 
 /// A copy of the fixture `name`, with its sidecar where it has one, shown; Save writes to `to` beside
 /// it.
@@ -87,10 +88,10 @@ impl Shown {
 
     /// Fills in the sheet for what `make` makes of `from`, the words at its two inputs with their
     /// channels, called `name`.
-    fn fill(&mut self, make: &str, from: [(&str, &str); 2], name: &str) {
+    fn fill(&mut self, make: &str, from: &[(&str, &str)], name: &str) {
         form(&mut self.app, &self.ctx);
         self.press(make);
-        for (word, channel) in from {
+        for &(word, channel) in from {
             choose(&mut self.app, &self.ctx, word, channel);
         }
         typing(&mut self.app, &self.ctx, "Name", name);
@@ -109,9 +110,43 @@ impl Shown {
         assert!(!self.says("Worked out from others"), "the sheet shuts");
     }
 
+    /// The entries of the menu of the row called `name`, which it opens, with all else there is.
+    fn entries(&mut self, name: &str) -> Vec<Node> {
+        assert!(right_click(&mut self.app, &self.ctx, name), "{name}");
+        quiet(&mut self.app, &self.ctx);
+        nodes(&mut self.app, &self.ctx)
+    }
+
+    /// Presses `entry`, which takes a channel out.
+    fn goes(&mut self, entry: &str) {
+        let was = self.id();
+        self.press(entry);
+        run_until(&mut self.app, &self.ctx, SIZE, "it to go", |app| {
+            let capture = app.tab.capture.as_ref().unwrap();
+            let id = capture.viewer().recording(|r| r.content_id());
+            app.tab.error.is_some() || app.tab.opening.is_none() && id != was
+        });
+        assert_eq!(self.app.tab.error, None);
+        self.settled();
+    }
+
+    /// Why the window says that a channel stays.
+    fn stays(&mut self) -> String {
+        run_until(&mut self.app, &self.ctx, SIZE, "why not", |app| {
+            app.tab.error.is_some()
+        });
+        self.app.tab.error.clone().unwrap()
+    }
+
+    /// Takes the channel `name` out by the menu of its row.
+    fn take_out(&mut self, name: &str) {
+        self.entries(name);
+        self.goes(TAKE_OUT);
+    }
+
     /// Adds V × I as `name` to energy.
     fn power(&mut self, name: &str) {
-        self.fill("Power", [("Voltage", "V"), ("Current", "I")], name);
+        self.fill("Power", &[("Voltage", "V"), ("Current", "I")], name);
         self.add();
     }
 
@@ -184,7 +219,7 @@ fn one_added_shows_as_the_recording_stood_and_save_writes_it() {
     tick(&mut s.app, &s.ctx, &["range"]);
     edit(&mut s.app, &s.ctx, note(0, "here", (510_000, 520_000), &[]));
 
-    s.fill("Power", [("Voltage", "V"), ("Current", "I")], "P");
+    s.fill("Power", &[("Voltage", "V"), ("Current", "I")], "P");
     let [greatest, least] = reach(&mut s.app, &s.ctx);
     assert!(
         greatest.ends_with('W') && least.ends_with('W'),
@@ -268,7 +303,7 @@ fn the_notes_beside_it_go_into_the_recording() {
     let mut s = Shown::new("overlaid.tickwave", "drop.tickwave");
     let was = [&s.opened, &s.at("overlaid.annotations.toml")].map(|p| std::fs::read(p).unwrap());
     let all = s.rows();
-    s.fill("Difference", [("This", "V5"), ("less", "V3")], "Drop");
+    s.fill("Difference", &[("This", "V5"), ("less", "V3")], "Drop");
     s.add();
     let mut now = s.rows();
     let at = now.iter().position(|n| n == "Drop").unwrap();
@@ -307,7 +342,7 @@ fn discard_opens_the_sidecar_that_was_open() {
     s.settled();
     let kept = s.capture().sidecar_kept();
     assert_eq!(kept, Some(theirs.display().to_string()));
-    s.fill("Difference", [("This", "V5"), ("less", "V3")], "Drop");
+    s.fill("Difference", &[("This", "V5"), ("less", "V3")], "Drop");
     s.add();
     assert_eq!(
         s.capture().sidecar_kept(),
@@ -320,7 +355,7 @@ fn discard_opens_the_sidecar_that_was_open() {
 }
 
 /// Decoders that can't be written into the recording's notes would be in nothing that is made of it:
-/// it isn't made, and the sheet says why.
+/// it isn't made, and the sheet, or the window for one taken out, says why.
 #[test]
 fn decoders_that_no_notes_take_are_not_left_behind() {
     let mut s = Shown::new("overlaid.tickwave", "never.tickwave");
@@ -343,7 +378,7 @@ fn decoders_that_no_notes_take_are_not_left_behind() {
         .unwrap()
         .decode_with(&s.ctx, Recipe::parse(clock).unwrap());
     s.settled();
-    s.fill("Difference", [("This", "V5"), ("less", "V3")], "Drop");
+    s.fill("Difference", &[("This", "V5"), ("less", "V3")], "Drop");
     s.press("Add the row");
     run_until(&mut s.app, &s.ctx, SIZE, "why not", |app| {
         app.tab.opening.is_none() && app.tab.capture.as_ref().unwrap().works.asked.is_none()
@@ -351,7 +386,142 @@ fn decoders_that_no_notes_take_are_not_left_behind() {
     let nodes = nodes(&mut s.app, &s.ctx);
     let why = "The decoders' change can't go into the sidecar: ";
     assert!(nodes.iter().any(|n| n.value.starts_with(why)), "{nodes:?}");
+    s.entries("P");
+    s.press(TAKE_OUT);
+    let why = format!("P can't be taken out: {why}");
+    let said = s.stays();
+    assert!(said.starts_with(&why), "{said}");
     assert_eq!(s.id(), Some(id));
+}
+
+/// One taken out leaves the others as they stood, and comes back where it was with Discard; Save makes
+/// a new file without it. One that is recorded can't go.
+#[test]
+fn one_taken_out_comes_back_with_discard_and_is_not_in_what_save_writes() {
+    let mut s = Shown::new("energy.tickwave", "less.tickwave");
+    let was = std::fs::read(&s.opened).unwrap();
+    assert!(!s.entries("V").iter().any(|n| n.label == TAKE_OUT));
+    s.press("Hide it");
+    s.entries("P");
+    s.press("Move up");
+    let all = ["I", "range", "under_range", "P", "DIO0"];
+    assert_eq!(s.rows(), all);
+    s.capture().set_window(480_000..960_000);
+
+    s.take_out("P");
+    let rest = ["I", "range", "under_range", "DIO0"];
+    assert_eq!(s.rows(), rest);
+    assert_eq!(s.capture().window(), Some(480_000..960_000));
+    let says = save(&mut s.app, &s.ctx).says;
+    let offers = "Save energy-without-P.tickwave with its channels";
+    assert!(says.starts_with(offers), "{says}");
+    s.power("Drawn");
+    let with = ["I", "range", "under_range", "DIO0", "Drawn"];
+    assert_eq!(s.rows(), with, "what it's from has no row to be under");
+    s.discard("Discard changes");
+    assert_eq!(s.rows(), all);
+
+    press_own(&mut s.app, &s.ctx, "P");
+    let nodes = nodes(&mut s.app, &s.ctx);
+    let of = "It's worked out from other channels, which stay as they are";
+    assert_eq!(node(&nodes, TAKE_OUT).says, of);
+    s.goes(TAKE_OUT);
+    s.save();
+    let there = in_file(&s.at("less.tickwave"));
+    let names: Vec<&str> = there.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["V", "I", "range", "under_range", "DIO0"]);
+    assert_eq!(std::fs::read(&s.opened).unwrap(), was, "the one opened");
+}
+
+/// One that a note names stays, and the window says why, by its name.
+#[test]
+fn one_that_the_notes_name_stays() {
+    let mut s = Shown::new("energy.tickwave", "never.tickwave");
+    let (all, id) = (s.rows(), s.id());
+    let most = note(0, "most", (510_000, 520_000), &["P"]);
+    edit(&mut s.app, &s.ctx, most);
+    s.entries("P");
+    s.press(TAKE_OUT);
+    let why =
+        "P can't be taken out: the recording's notes still name P: annotation 1: no channel \"P\"";
+    assert_eq!(s.stays(), why);
+    assert_eq!((s.rows(), s.id()), (all, id));
+}
+
+/// Save keeps the order of the rows by the channels' names, which holds none of them there.
+#[test]
+fn one_in_the_order_that_save_kept_can_go() {
+    let mut s = Shown::new("energy.tickwave", "mine.tickwave");
+    s.power("Drawn");
+    s.save();
+    let mine = s.at("mine.tickwave");
+    s.app = showing(&s.ctx, &mine);
+    let kept = &bundled(&mut s.app)["energy.annotations.toml"];
+    assert!(kept.contains("\"V\", \"Drawn\", \"I\""), "{kept}");
+    s.take_out("Drawn");
+    assert_eq!(s.rows(), ["V", "I", "range", "under_range", "DIO0", "P"]);
+}
+
+/// One that shares its row has no such entry, and one that another is worked out from can go alone.
+#[test]
+fn one_goes_by_itself() {
+    let mut s = Shown::new("overlaid.tickwave", "never.tickwave");
+    let beside = s.at("overlaid.annotations.toml");
+    let text = std::fs::read_to_string(&beside).unwrap();
+    let of = "{ channel = \"I\", series = \"verge\" }, { channel = \"P\" }";
+    let turned = text.replace(of, "{ channel = \"P\" }, { channel = \"I\" }");
+    assert_ne!(turned, text);
+    std::fs::write(&beside, turned).unwrap();
+    let opened = s.opened.clone();
+    s.app = showing(&s.ctx, &opened);
+    assert!(!s.entries("P / I").iter().any(|n| n.label == TAKE_OUT));
+    let mut s = Shown::new("energy.tickwave", "never.tickwave");
+    s.fill("Current", &[("Sensor", "V")], "Drawn");
+    typing(&mut s.app, &s.ctx, "Shunt, Ω", "2");
+    s.add();
+    s.fill("Power", &[("Voltage", "V"), ("Current", "Drawn")], "Spent");
+    s.add();
+    s.take_out("Drawn");
+    let rows = s.rows();
+    assert!(rows.contains(&"Spent".to_owned()), "{rows:?}");
+}
+
+/// One that was over all the others comes back there.
+#[test]
+fn one_at_the_top_comes_back_there() {
+    let mut s = Shown::new("energy.tickwave", "never.tickwave");
+    for _ in 0..5 {
+        s.entries("P");
+        s.press("Move up");
+    }
+    let all = ["P", "V", "I", "range", "under_range", "DIO0"];
+    assert_eq!(s.rows(), all);
+    s.take_out("P");
+    s.discard("Discard changes");
+    assert_eq!(s.rows(), all);
+}
+
+/// While one is being made no other can go, and says so. After Cancel one can, and the sheet keeps what
+/// was typed for the one that wasn't added.
+#[test]
+fn one_can_go_after_another_was_cancelled() {
+    let mut s = Shown::new("energy.tickwave", "never.tickwave");
+    s.fill("Power", &[("Voltage", "V"), ("Current", "I")], "Drawn");
+    let gate = Gate::shut();
+    crate::testing::hold_passes(&s.ctx, Some(Arc::clone(&gate)));
+    s.press("Add the row");
+    comes(&mut s.app, &s.ctx, "Cancel");
+    s.press("+ Row");
+    let entries = s.entries("P");
+    assert!(node(&entries, TAKE_OUT).off);
+    assert_eq!(node(&entries, TAKE_OUT).says, OPENING);
+    s.press("Cancel");
+    gate.open();
+    quiet(&mut s.app, &s.ctx);
+    s.take_out("P");
+    form(&mut s.app, &s.ctx);
+    let sheet = nodes(&mut s.app, &s.ctx);
+    assert_eq!(node(&sheet, "Name").value, "Drawn");
 }
 
 /// Rows scrolled down stay there as Save makes the file they are read from another.
@@ -425,7 +595,7 @@ fn a_note_made_meanwhile_is_in_it_and_cancel_leaves_all_as_it_was() {
         });
         gate
     };
-    s.fill("Power", [("Voltage", "V"), ("Current", "I")], "Drawn");
+    s.fill("Power", &[("Voltage", "V"), ("Current", "I")], "Drawn");
     let gate = begin(&mut s);
     comes(&mut s.app, &s.ctx, "Cancel");
     s.press("Cancel");
@@ -519,7 +689,7 @@ fn decoders_and_views_not_saved_go_with_it() {
     s.settled();
     let had = s.capture().decoders();
     assert_eq!(had.len(), 1);
-    s.fill("Difference", [("This", "V5"), ("less", "V3")], "Drop");
+    s.fill("Difference", &[("This", "V5"), ("less", "V3")], "Drop");
     s.add();
     assert_eq!(s.capture().decoders(), had);
     assert_eq!(laid(&mut s.app).len(), 1);
@@ -534,7 +704,7 @@ fn decoders_and_views_not_saved_go_with_it() {
     assert_eq!(laid(&mut saved).len(), 1);
 
     let mut s = Shown::new("overlaid.tickwave", "never.tickwave");
-    s.fill("Difference", [("This", "V5"), ("less", "V3")], "Drop");
+    s.fill("Difference", &[("This", "V5"), ("less", "V3")], "Drop");
     s.add();
     let uart = "[[decode]]\nid = \"uart\"\ndecoder = \"uart\"\nversion = 1\n\
                 inputs = { line = \"EN\" }\nsettings = { baud = 600, parity = \"even\", inverted = true }\n";
@@ -571,7 +741,7 @@ fn the_file_that_was_opened_stays() {
 
     let mut s = Shown::new("energy.tickwave", "never.tickwave");
     let id = s.id();
-    s.fill("Power", [("Voltage", "V"), ("Current", "I")], "Drawn");
+    s.fill("Power", &[("Voltage", "V"), ("Current", "I")], "Drawn");
     // Another file in its place: what is shown still reads the one it opened.
     let other = crate::testing::fixture_bytes("overlaid.tickwave");
     escapement_tickwave_files::write(&s.opened, &other).unwrap();
@@ -611,7 +781,7 @@ fn one_saved_from_a_capture_can_be_shaped_again_after_discard() {
     assert!(offers(&mut s));
     s.fill(
         "Power",
-        [("Voltage", "analog_0"), ("Current", "analog_1")],
+        &[("Voltage", "analog_0"), ("Current", "analog_1")],
         "P",
     );
     s.add();

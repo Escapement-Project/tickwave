@@ -11,19 +11,24 @@ use escapement_tickwave_import::derive::Derive;
 use escapement_tickwave_import::merge::worked::{Change, worked};
 use escapement_tickwave_present::worked::Choice;
 
-use super::Capture;
 use super::made::read;
-use super::off::UNFINISHED;
+use super::off::{OPENING, SAVING, UNFINISHED};
 use super::reworked::Rework;
+use super::{Capture, Stage};
 use crate::capture_list::Shaping;
 use crate::source::Source;
 use crate::spool;
 use crate::worked_out::{With, Work, WorkedOut};
 
+const NOT_OF_AN_ADDRESS: &str =
+    "Not of a recording read by its address: download it, then open the file";
+
 /// The sheet for one, and the folder for what it makes of the recording.
 pub struct Works {
     pub sheet: WorkedOut,
     pub spools: PathBuf,
+    /// Why the channels worked out from others can't change now.
+    pub off: Option<&'static str>,
     /// What the reader asked of a recording's channels, until its notes have nothing under way.
     pub asked: Option<Rework>,
     /// A Save here made the recording's file, so the next writes that again without asking where.
@@ -39,6 +44,7 @@ impl Default for Works {
         Self {
             sheet: WorkedOut::default(),
             spools: spool::folder(),
+            off: None,
             asked: None,
             own: false,
             wrote: None,
@@ -48,10 +54,21 @@ impl Default for Works {
 }
 
 impl Capture {
-    /// The sheet, while it is open, before the graph is drawn, which would have its Escape. One can be
-    /// added while `idle`.
-    pub(super) fn worked_out_sheet(&mut self, ctx: &Context, palette: &Palette, idle: bool) {
-        let idle = idle && self.works.asked.is_none();
+    /// Whether the channels worked out from others can change, now that nothing else is under way where
+    /// `idle`.
+    pub(super) fn works_while(&mut self, idle: bool) {
+        // Or a capture converts again.
+        let busy = if self.saving() { SAVING } else { OPENING };
+        self.works.off = match (&self.stage, &self.source) {
+            (Stage::Followed(_), _) => Some(UNFINISHED),
+            (_, Source::Url(_)) => Some(NOT_OF_AN_ADDRESS),
+            _ => (!idle || self.works.asked.is_some()).then_some(busy),
+        };
+    }
+
+    /// The sheet, while it is open, before the graph is drawn, which would have its Escape.
+    pub(super) fn worked_out_sheet(&mut self, ctx: &Context, palette: &Palette) {
+        let idle = self.works.off.is_none();
         if idle {
             self.works.sheet.rests();
         }
@@ -88,11 +105,17 @@ impl Capture {
             return;
         }
         self.works.sheet.adds();
-        self.works.asked = Some(Rework::Change(Change {
+        let change = Change {
             add: vec![asked],
             ..Change::default()
-        }));
-        // Even where they couldn't be read before.
+        };
+        self.ask_rework(ctx, change);
+    }
+
+    /// Has the recording made anew with `change`, with its notes, which are read for that even where
+    /// they couldn't be before.
+    pub(super) fn ask_rework(&mut self, ctx: &Context, change: Change) {
+        self.works.asked = Some(Rework::Change(change));
         self.open_document(ctx);
     }
 

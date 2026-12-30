@@ -26,6 +26,12 @@ pub enum Rework {
     Back,
 }
 
+/// A change that can't be made, and why.
+pub struct Refused {
+    pub change: Change,
+    pub why: String,
+}
+
 /// What is opening in the place of the recording it was made from, or of the one made from it.
 pub enum Reworking {
     Change {
@@ -34,6 +40,15 @@ pub enum Reworking {
         standing: Standing,
     },
     Back,
+}
+
+impl Reworking {
+    pub fn change(&self) -> Option<&Change> {
+        match self {
+            Reworking::Change { change, .. } => Some(change),
+            Reworking::Back => None,
+        }
+    }
 }
 
 pub struct Reworked {
@@ -50,6 +65,8 @@ struct Before {
     sidecar: Option<String>,
     /// What Save wrote it from.
     saved: Option<Saved>,
+    /// Its channels in the order of the rows, by name, as the first change was made.
+    rows: Vec<String>,
 }
 
 /// What opens a recording again with the notes it was opened with.
@@ -124,25 +141,24 @@ fn offered(source: &Source, change: &Change) -> PathBuf {
 
 impl Capture {
     /// The change of the channels that the reader asked for, once the notes have nothing under way:
-    /// they go into what is made. Why it can't be is said where it was asked for.
-    pub(super) fn take_rework(&mut self, ctx: &egui::Context) -> Option<Rework> {
-        let asked = self.works.asked.take()?;
-        if let Rework::Back = asked {
-            return Some(asked);
-        }
+    /// they go into what is made.
+    pub(super) fn take_rework(&mut self, ctx: &egui::Context) -> Option<Result<Rework, Refused>> {
+        let change = match self.works.asked.take()? {
+            Rework::Back => return Some(Ok(Rework::Back)),
+            Rework::Change(change) => change,
+        };
         let refused = match &self.annotating.editing {
             Editing::Failed(why) => Some(why.clone()),
             Editing::Ready(document) => document.unwritten().map(str::to_owned),
             Editing::Idle | Editing::Loading { .. } => None,
         };
         if let Some(why) = refused {
-            self.works.sheet.failed(&why);
-            return None;
+            return Some(Err(Refused { change, why }));
         }
         if self.standing().is_some() {
-            return Some(asked);
+            return Some(Ok(Rework::Change(change)));
         }
-        self.works.asked = Some(asked);
+        self.works.asked = Some(Rework::Change(change));
         self.read_notes(ctx);
         None
     }
@@ -169,11 +185,13 @@ impl Capture {
 
     /// What makes this recording anew with `change`, with its notes as they stand.
     pub fn remade(&self, change: Change) -> Option<Remade> {
+        let document = self.annotating.editing.document()?;
+        let files = Box::new(document.bundled(self.opens(), change.remove.clone()));
         Some(Remade {
             source: self.source.clone(),
             id: self.viewer.recording(|r| r.content_id())?,
             change,
-            files: Box::new(self.annotating.editing.document()?.bundled(self.opens())),
+            files,
         })
     }
 
@@ -197,6 +215,7 @@ impl Capture {
                     opens: before,
                     sidecar,
                     saved,
+                    rows: shown.listed_names(),
                 };
                 (before, noted, over)
             }
@@ -207,31 +226,36 @@ impl Capture {
             makes: Makes { offers, over },
             noted,
         }));
-        let under = |name: &str| {
-            let added = change.add.iter().find(|d| d.name == name)?;
-            let from = added.operands().first().cloned()?;
-            shown.shows(&from).then_some(from)
+        // Each under the first it's worked out from, or last where that has no row.
+        let place = |name: &str, listed: &[String]| {
+            let added = change.add.iter().find(|d| d.name == name);
+            let from = added.and_then(|added| added.operands().first().cloned());
+            let from = from.filter(|from| shown.shows(from));
+            let over = from.and_then(|from| listed.iter().position(|n| *n == from));
+            over.map_or(listed.len(), |at| at + 1)
         };
-        let listed = self.listed(&shown, under);
+        let listed = self.listed(&shown, place);
         self.goes_on(ctx, &mut shown, &listed);
         self.open_document(ctx);
     }
 
     /// Takes the place of `shown`, which was made from this one.
     pub fn back_from(&mut self, ctx: &egui::Context, mut shown: Capture) {
+        let mut stood = Vec::new();
         if let Stage::Reworked(was) = std::mem::replace(&mut shown.stage, Stage::Recording) {
             self.works.own = was.makes.over.is_some();
+            stood = was.before.rows;
             if let Some(saved) = was.before.saved {
                 self.stage = Stage::Saved(saved);
             }
         }
-        let own: Vec<String> = self.channels.iter().map(|c| c.name.clone()).collect();
-        let under = |name: &str| {
-            let at = own.iter().position(|n| n == name)?;
-            let before = own[..at].iter().rev();
-            before.into_iter().find(|n| shown.shows(n)).cloned()
+        // Each under the nearest of those that stood over it.
+        let place = |name: &str, listed: &[String]| {
+            let over = stood.iter().take_while(|n| *n != name);
+            let at = |over: &String| listed.iter().position(|n| n == over);
+            over.filter_map(at).last().map_or(0, |at| at + 1)
         };
-        let listed = self.listed(&shown, under);
+        let listed = self.listed(&shown, place);
         self.goes_on(ctx, &mut shown, &listed);
         // What went with the notes isn't of the view.
         self.folding.stand(None);
@@ -250,20 +274,24 @@ impl Capture {
         channel.is_some_and(|c| self.rows.shows(c))
     }
 
-    /// The channels in the order `shown` has them, each that it hasn't after the one `under` gives for
-    /// it, or last.
-    fn listed(&self, shown: &Capture, under: impl Fn(&str) -> Option<String>) -> Vec<usize> {
-        let place = |name: &str| self.channels.iter().position(|c| c.name == name);
-        let named = |&c: &usize| place(&shown.channels[c].name);
-        let mut listed: Vec<usize> = shown.rows.order.iter().filter_map(named).collect();
-        for (c, channel) in self.channels.iter().enumerate() {
-            if !listed.contains(&c) {
-                let over = under(&channel.name).and_then(|name| place(&name));
-                let at = over.and_then(|over| listed.iter().position(|&l| l == over));
-                listed.insert(at.map_or(listed.len(), |at| at + 1), c);
+    /// The names of the channels in the order of the rows.
+    fn listed_names(&self) -> Vec<String> {
+        let name = |&c: &usize| self.channels[c].name.clone();
+        self.rows.order.iter().map(name).collect()
+    }
+
+    /// The channels in the order `shown` has them, each that it hasn't at the place `place` gives for
+    /// it among the names of the others.
+    fn listed(&self, shown: &Capture, place: impl Fn(&str, &[String]) -> usize) -> Vec<usize> {
+        let of = |name: &String| self.channels.iter().position(|c| c.name == *name);
+        let mut listed = shown.listed_names();
+        listed.retain(|name| of(name).is_some());
+        for channel in self.channels.iter() {
+            if !listed.contains(&channel.name) {
+                listed.insert(place(&channel.name, &listed), channel.name.clone());
             }
         }
-        listed
+        listed.iter().filter_map(of).collect()
     }
 
     /// What opens the recording shown again as it was opened.

@@ -8,6 +8,7 @@ use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
 use escapement_tickwave_egui::{
     ChannelRow, ChannelSheet, Graph, Palette, Placing, RowWay, ShapeChange, Shown, Y,
 };
+use escapement_tickwave_import::merge::worked::Change;
 
 use super::Capture;
 use super::right_click::heading;
@@ -43,7 +44,7 @@ impl Capture {
         let is = row.as_ref().map(|row| &row.is);
         let asked = (self.at_names.sheet).show(ctx, palette, &self.viewer, is);
         if let Some((way, row)) = asked.zip(row) {
-            self.do_to_row(&row, way);
+            self.do_to_row(ctx, &row, way);
         }
     }
 
@@ -77,10 +78,15 @@ impl Capture {
             is.lengths = Some(self.lengths.shows(channel));
             is.every = lays.offers(&edge).then(|| lays.every(&edge));
         }
+        // One of a capture being set up goes by Remove, and one that shares its row can't alone.
+        let derived = matches!(info.kind, ChannelKind::Derived { .. });
+        if derived && self.stage.shaping().is_none() && is.channels.len() == 1 {
+            is.out = Some(self.works.off.map_or(Ok(()), Err));
+        }
         Some(Row { is, edge })
     }
 
-    fn do_to_row(&mut self, row: &Row<'_>, way: RowWay) {
+    fn do_to_row(&mut self, ctx: &Context, row: &Row<'_>, way: RowWay) {
         let channels = row.channels();
         match way {
             RowWay::Fit(on) => {
@@ -93,7 +99,14 @@ impl Capture {
             RowWay::Lay => self.folding.lays.lay(&row.edge, self.stretch()),
             RowWay::Place(placing) => self.place_rows(placing),
             RowWay::Hide => channels.iter().for_each(|&c| self.rows.set(c, false)),
-            // None is worked out here from others.
+            RowWay::TakeOut => {
+                let names = channels.iter().map(|&c| self.channels[c].name.clone());
+                let change = Change {
+                    remove: names.collect(),
+                    ..Change::default()
+                };
+                self.ask_rework(ctx, change);
+            }
             _ => {}
         }
     }
@@ -137,7 +150,7 @@ impl Capture {
                 Some(RowWay::Lay) => self.lay_entry(ui, &row.edge),
                 _ => {
                     if let Some(way) = of_a_row(ui, &entry) {
-                        self.do_to_row(&row, way);
+                        self.do_to_row(ui.ctx(), &row, way);
                     }
                 }
             }
