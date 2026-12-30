@@ -826,6 +826,7 @@ test("Save gives one file with the notes in it, as tickwave bundle writes it, on
   expect(again.equals(cliBundle(recording, "demo-logic.tickwave", since)), "the page's bundle is the CLI's").toBe(true);
 
   // On the capture: one download, which opens with its note, nothing left to save.
+  page.once("dialog", (d) => void d.accept());
   await fromName(page, "Shape again");
   await expect(page.locator("#stage tickwave-view")).toHaveAttribute("shaping", "");
   await noteAtA(page, "Kept");
@@ -1013,6 +1014,14 @@ test("Shape again asks before it puts away a note on the recording saved", async
   await fromName(page, "Shape again");
   await expect(view).toHaveAttribute("shaping", "");
   expect(said).toHaveLength(2);
+  // What was saved on the recording since is in its file, and not on the capture.
+  await save(page);
+  await expect(view).not.toHaveAttribute("shaping");
+  await noteAtA(page, "Later");
+  await save(page);
+  await expect(page.locator("#edit-state")).toHaveText("Saved");
+  await fromName(page, "Shape again");
+  await expect.poll(() => said.slice(2)).toEqual(["The annotations saved since aren't on the capture. Shape again without them?"]);
 });
 
 test("a decoder alone on a capture is asked about before another is opened, and stays through Save and Shape again", async ({ page }) => {

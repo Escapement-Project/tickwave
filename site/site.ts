@@ -400,7 +400,9 @@ function openPage(): void {
     if (unsavedSettings() || reworked || heldNow().some((h) => h.unsaved || h.reworked)) e.preventDefault();
   });
   function shapeAgain(): void {
-    if (!leaveEdits("Shape again")) return;
+    // What was saved since is in the file, and not on the capture.
+    const since = editor?.unsaved === null && !reworked && editor.added !== null;
+    if (since ? !confirm("The annotations saved since aren't on the capture. Shape again without them?") : !leaveEdits("Shape again")) return;
     if (inputs.length >= 2) void showMerge();
     else shapeCapture();
   }
