@@ -4,8 +4,10 @@
 
 use egui::Shape;
 
+use super::meets::Edges;
 use super::shaping::first_heads;
 use super::*;
+use crate::met::Met;
 use crate::state::Clock;
 use crate::two_clocks::{Lie, drift_text};
 
@@ -19,28 +21,22 @@ const DOT: f32 = 4.5;
 /// That dot on the strip.
 const ON_STRIP: f32 = 4.0;
 
-/// Rows' edges, each row's ascending.
-type Edges = Vec<Vec<i64>>;
-
 /// A group held, as a drag or a key stretches it: where it lies now, and how it's held there.
 pub(super) struct Stretched {
     pub align: i64,
     pub clock: Clock,
-    /// An edge of it lies on another group's.
-    pub landed: bool,
+    /// The edge of it that lies on another group's, and that one.
+    pub met: Option<Met>,
 }
 
 impl Stretched {
-    /// What is said of it beside the pointer.
+    /// What is said of its clock beside the pointer.
     pub fn words(&self) -> String {
         let drift = drift_text(self.clock.stretch);
-        let says = if drift.is_empty() {
-            "Both clocks alike"
-        } else {
-            &drift
-        };
-        let landed = if self.landed { ", on an edge" } else { "" };
-        format!("{says}{landed}")
+        if drift.is_empty() {
+            return "Both clocks alike".to_owned();
+        }
+        drift
     }
 }
 
@@ -57,16 +53,10 @@ pub(super) fn held_label(name: &str, clock: &Clock) -> String {
 }
 
 impl Graph<'_> {
-    /// The edges drawn of group `group`'s rows among `channels`, and of the others.
-    pub(super) fn edges_of(&self, held: &Held, channels: &[usize], group: usize) -> (Edges, Edges) {
+    /// Whether channel `channel` is in group `group`.
+    pub(super) fn is_of(&self, channel: usize, group: usize) -> bool {
         let shape = self.shape.as_deref();
-        let of = |c: usize| shape.and_then(|s| s.group_of(c)) == Some(group);
-        let (mine, others): (Vec<usize>, Vec<usize>) = channels.iter().partition(|&&c| of(c));
-        let drawn = |rows: Vec<usize>| {
-            let edges = rows.into_iter().filter_map(|c| self.drawn_edges(held, c));
-            edges.collect()
-        };
-        (drawn(mine), drawn(others))
+        shape.and_then(|s| s.group_of(channel)) == Some(group)
     }
 
     /// Holds group `group` at the edge it shares with another group's nearest the middle of `view`, else
@@ -78,8 +68,8 @@ impl Graph<'_> {
         view: &View,
     ) -> Option<ShapeChange> {
         let shared = held.and_then(|h| {
-            let (mine, others) = self.edges_of(h, channels, group);
-            shared_edge(&mine, &others, &view.window)
+            let rows = self.edges_of((h, channels), |c| self.is_of(c, group));
+            shared_edge(&rows, &view.window)
         });
         let middle = i64::midpoint(view.window.start, view.window.end);
         let shape = self.shape.as_deref_mut()?;
@@ -105,9 +95,9 @@ impl Graph<'_> {
         let near = held
             .filter(|_| px > 0.0)
             .and_then(|h| self.near_held(group, (pin, at, lie), (h, channels), (view, px)));
-        let (at, lie) = match near {
-            Some((at, to)) => (at, from.stretched(pin, at, to, term)),
-            None => (at, lie),
+        let (at, lie, met) = match near {
+            Some((at, to, met)) => (at, from.stretched(pin, at, to, term), Some(met)),
+            None => (at, lie, None),
         };
         let pins = if at == pin { vec![pin] } else { vec![pin, at] };
         Some(Stretched {
@@ -116,7 +106,7 @@ impl Graph<'_> {
                 stretch: lie.stretch,
                 pins,
             },
-            landed: near.is_some(),
+            met,
         })
     }
 
@@ -145,21 +135,22 @@ impl Graph<'_> {
         let &[pin, at] = &shape.clock(group)?.pins[..] else {
             return None;
         };
-        let near = self.near_held(group, (pin, at, lie), drawn, (view, px))?;
-        self.stretched((group, lie), near, (None, &[]), (view, 0.0))
+        let (at, to, met) = self.near_held(group, (pin, at, lie), drawn, (view, px))?;
+        let let_go = self.stretched((group, lie), (at, to), (None, &[]), (view, 0.0))?;
+        let met = Some(met);
+        Some(Stretched { met, ..let_go })
     }
 
     /// The edge of group `group`, held at its tick `pin` and to lie at `lie`, that is nearest another
-    /// group's within `px` points, by its own tick, and the edge it is near.
+    /// group's within `px` points, by its own tick, the edge it is near, and the two as they meet.
     fn near_held(
         &self,
         group: usize,
         (pin, at, lie): (i64, i64, Lie),
-        (held, channels): (&Held, &[usize]),
+        drawn: (&Held, &[usize]),
         (view, px): (&View, f64),
-    ) -> Option<(i64, i64)> {
+    ) -> Option<(i64, i64, Met)> {
         let now = self.shape.as_deref()?.lie(group);
-        let (mine, others) = self.edges_of(held, channels, group);
         let window = Self::snap_window(view);
         let place = |t: i64| {
             let own = now.tick(t);
@@ -167,8 +158,9 @@ impl Graph<'_> {
             let to = lie.place(own);
             (way >= FAR && window.contains(&to)).then_some(to)
         };
-        let (edge, to) = nearest_edge(&mine, &others, place, px * view.per)?;
-        Some((now.tick(edge), to))
+        let mine = |c| self.is_of(c, group);
+        let (edge, to, met) = self.nearest_edge(drawn, mine, place, px * view.per)?;
+        Some((now.tick(edge), to, met))
     }
 
     /// Where the groups are held, and were stretched to, on the axis, with each one's group.
@@ -230,42 +222,11 @@ impl Graph<'_> {
     }
 }
 
-/// The edge of the rows `mine`, each put where `place` has it, that lies nearest an edge of the rows
-/// `others`, within `reach` ticks: where it is now, and the edge it's near. Of edges as near, the first
-/// wins.
-fn nearest_edge(
-    mine: &[Vec<i64>],
-    others: &[Vec<i64>],
-    place: impl Fn(i64) -> Option<i64>,
-    reach: f64,
-) -> Option<(i64, i64)> {
-    let mut best: Option<(u64, i64, i64)> = None;
-    for (&edge, theirs) in (mine.iter()).flat_map(|m| {
-        others
-            .iter()
-            .flat_map(move |o| m.iter().map(move |e| (e, o)))
-    }) {
-        let Some(at) = place(edge) else { continue };
-        let k = theirs.partition_point(|&t| t < at);
-        for &to in theirs[k.saturating_sub(1)..].iter().take(2) {
-            let d = to.abs_diff(at);
-            if d as f64 <= reach && best.is_none_or(|(least, ..)| d < least) {
-                best = Some((d, edge, to));
-            }
-        }
-    }
-    best.map(|(_, edge, to)| (edge, to))
-}
-
-/// Of the edges of the rows `mine` that lie on an edge of the rows `others`, the one in `window` nearest
+/// Of the edges of the first of `rows` that lie on an edge of the second, the one in `window` nearest
 /// its middle.
-fn shared_edge(mine: &[Vec<i64>], others: &[Vec<i64>], window: &Range<i64>) -> Option<i64> {
+fn shared_edge([mine, others]: &[Edges; 2], window: &Range<i64>) -> Option<i64> {
     let middle = i64::midpoint(window.start, window.end);
-    let shared = |t: &i64| others.iter().any(|o| o.binary_search(t).is_ok());
-    let within = mine
-        .iter()
-        .flatten()
-        .copied()
-        .filter(|t| window.contains(t));
+    let shared = |t: &i64| (others.iter()).any(|(_, o)| o.binary_search(t).is_ok());
+    let within = (mine.iter().flat_map(|(_, m)| m).copied()).filter(|t| window.contains(t));
     within.filter(shared).min_by_key(|t| t.abs_diff(middle))
 }

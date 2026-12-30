@@ -884,11 +884,17 @@ among its group's rows. Every channel of a group draws at the group's alignment 
 move (`align`, `set_align`). A grip on each group's first band aligns the group: a drag sideways
 moves it by the ticks the pointer crosses, an edge of it landing on another row's edge shown within
 6 points, and on its let-go within 24, unless Alt is held. Beside the pointer it says the alignment,
-and held at the plot's edge, or past it, it scrolls the window that way. With its focus, ← and →
+and which two edges met, such as "Aligned by 184.9123 ms, PGOOD ↑ on nRESET ↑", by the names the rows
+have. Held at the plot's edge, or past it, it scrolls the window that way. With its focus, ← and →
 move the group about a point's worth, ten with Shift. It comes before its rows' grips in the focus
 order, and reports `ShapeChange::Aligned`. `ShapeState::moves` gives every channel moved with its
 whole move, its own and its group's alignment, and `clear` puts every channel back where the
 recording has it, keeping the groups.
+
+`ShapeState::met` has the two edges of a group let go of, for as long as they lie on each other: once
+the channel or the group of either is moved they're gone, and a move of yours doesn't bring them.
+`Met::words` writes them with the names you give it. Put them back with `set_met` where you show
+another recording with the same groups.
 
 A recording whose clock doesn't run as the others' do can be held at one place and stretched about it.
 `ShapeState::hold` holds a group at a tick of the axis, or lets go of one that is held, and
@@ -912,7 +918,8 @@ room over the names, where a box can take all of them. A row says `Taking::says`
 in its place what the channel reads while the pointer is on the plot. A row has bars at its ends
 only where `Taking::cut` names its channel. The part of a group's band beside the plot is its grip,
 and `HeadRoom::grip` is that grip's id: a field of yours that lies there takes a click and leaves
-the drag to the band. Set `Taking::pressed` while a press that began on such a field is down, so that the
+the drag to the band. `Taking::band` makes the bands taller, where you have a second line of your own
+for them. Set `Taking::pressed` while a press that began on such a field is down, so that the
 band moves only once it is a drag. A group none of whose channels the graph shows keeps its band.
 
 With `Graph::overview` too, the strip has a bar at each end of all that the channels taken keep, with

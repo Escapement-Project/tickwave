@@ -116,7 +116,7 @@ fn a_groups_grip_dragged_aligns_every_channel_of_it_and_gives_the_moves_once_let
             "frame {k}"
         );
         let said = says(&h).unwrap_or_else(|| panic!("frame {k}: nothing said"));
-        assert!(!said.ends_with(", on an edge"), "frame {k}: {said}");
+        assert!(!said.contains(" on "), "frame {k}: {said}");
         assert_eq!(asked(&h), [], "frame {k} gave the moves");
     }
     assert_eq!(
@@ -144,9 +144,9 @@ fn a_groups_grip_dragged_aligns_every_channel_of_it_and_gives_the_moves_once_let
 #[test]
 fn a_groups_grip_lands_an_edge_on_another_groups_within_six_points_or_24_once_let_go() {
     // Dragged to 497 ms earlier, DIO3's rise lies 3 ms, 1.5 points, past under_range's: it lands
-    // on it, and says so, unless Alt is held. Dragged to 560 ms earlier, DIO3's fall lies 30 ms,
-    // 15 points, short of under_range's rise: past six points while it moves, within 24 once let
-    // go.
+    // on it, and says which two met, unless Alt is held. Dragged to 560 ms earlier, DIO3's fall
+    // lies 30 ms, 15 points, short of under_range's rise: past six points while it moves, within
+    // 24 once let go.
     for (to, alt, during, after) in [
         (-497, Modifiers::NONE, -500, -500),
         (-497, Modifiers::ALT, -497, -497),
@@ -166,7 +166,7 @@ fn a_groups_grip_lands_an_edge_on_another_groups_within_six_points_or_24_once_le
         );
         let last = said.last().cloned().flatten().unwrap_or_default();
         assert_eq!(
-            last.ends_with(", on an edge"),
+            last.ends_with(", DIO3 \u{2191} on under_range \u{2191}"),
             during != to,
             "{case}: {last}"
         );

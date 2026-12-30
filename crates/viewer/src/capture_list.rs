@@ -7,6 +7,7 @@
 
 mod beneath;
 mod heads;
+mod met;
 mod rows;
 mod sheet;
 mod storing;
@@ -217,6 +218,7 @@ pub struct AtRows {
 /// A channel of a merge that one of its recordings works out. It has nothing to type.
 struct DerivedIn {
     channel: usize,
+    name: String,
     /// Its name in its recording.
     own: String,
     operands: [usize; 2],
@@ -233,6 +235,7 @@ fn derived_in(merging: &Merging, channels: &[ChannelInfo]) -> Vec<DerivedIn> {
         let operands = [a, b];
         Some(DerivedIn {
             channel,
+            name: c.name.clone(),
             own,
             operands,
         })
@@ -317,13 +320,14 @@ pub struct TableFields {
     rest: Rest,
 }
 
-/// A merge's head's fields: its alignment, whether it is folded, and where its recording is held its
-/// stretch and its pins.
+/// A merge's head's fields: its alignment, whether it is folded, where its recording is held its
+/// stretch and its pins, and the edges that met as it was let go of.
 struct HeadFields {
     name: String,
     align: String,
     folded: bool,
     clock: Option<(Ratio, Vec<String>)>,
+    met: Option<met::MetFields>,
 }
 
 impl TableFields {
@@ -1198,6 +1202,7 @@ impl Shaping {
                         let pins = c.pins.iter().map(|&t| time_of(t, tb));
                         (c.stretch, pins.collect())
                     }),
+                    met: self.met_fields(g),
                 })
                 .collect(),
             save_as: (self.stem() != self.stem).then(|| self.save_as.clone()),
@@ -1244,6 +1249,11 @@ impl Shaping {
         let mut aligned = true;
         for g in 0..self.heads.len() {
             aligned &= self.read_align(g);
+        }
+        for g in 0..self.heads.len() {
+            let kept = fields.head(&self.heads[g].name);
+            let met = kept.and_then(|k| self.met_again(k.met.as_ref()?));
+            self.shape.set_met(g, met);
         }
         // Fields that read are written as the shape has them; one that doesn't stays as kept.
         if read {

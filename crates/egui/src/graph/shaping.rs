@@ -12,7 +12,7 @@ use egui::{
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
 use escapement_tickwave_view::shape::{held_keep, key_step, snap};
-use escapement_tickwave_view::{ChannelKind, Drawn};
+use escapement_tickwave_view::{ChannelKind, Drawn, SpanEdges};
 
 use super::clocks::{Stretched, held_label};
 use super::{Frame, Graph, Memory, ShapeChange, ShapeState};
@@ -20,6 +20,7 @@ use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
 use crate::layout::{Head, Layout, View, shown_name};
+use crate::met::Met;
 use crate::rows::Row;
 use crate::two_clocks::Lie;
 use crate::viewer::{Facts, Held};
@@ -211,6 +212,8 @@ impl<'f> ShapeFrame<'f> {
 struct Made {
     /// The changes to the host's shape, put in once every control has read it.
     edits: Vec<Edit>,
+    /// The group let go of, and the edges that met there.
+    met: Option<(usize, Met)>,
     reordered: Option<ShapeChange>,
     /// Whether a drag holds a grip or a bar.
     dragging: bool,
@@ -334,22 +337,26 @@ fn grip_label(name: &str, moved: i64, timebase: Ratio, step: Ratio, group: bool)
     }
 }
 
+/// What a drag has come to, and after a comma the edges that `met` there.
+fn come_to(says: String, met: Option<&str>) -> String {
+    match met {
+        Some(met) => format!("{says}, {met}"),
+        None => says,
+    }
+}
+
 /// What a recording's grip says beside the pointer as it drags: its alignment, in the Merging
-/// table's words, and where `snapped`, that it lies on an edge. testdata/view/shape.json's
-/// `aligned_by` holds it.
-fn aligned_by(aligned: i64, timebase: Ratio, step: Ratio, snapped: bool) -> String {
-    let on = if snapped { ", on an edge" } else { "" };
-    format!(
-        "Aligned by {}{on}",
-        format_interval(aligned, timebase, step)
-    )
+/// table's words, and the edges that `met`. testdata/view/shape.json's `aligned_by` holds it.
+fn aligned_by(aligned: i64, timebase: Ratio, step: Ratio, met: Option<&str>) -> String {
+    let by = format_interval(aligned, timebase, step);
+    come_to(format!("Aligned by {by}"), met)
 }
 
 /// What a channel's grip says beside the pointer as it drags, as `aligned_by` says it of a
 /// recording's. testdata/view/capture-rows.json's `moved_by` holds it.
-fn moved_by(moved: i64, timebase: Ratio, step: Ratio, snapped: bool) -> String {
-    let on = if snapped { ", on an edge" } else { "" };
-    format!("Moved by {}{on}", format_interval(moved, timebase, step))
+fn moved_by(moved: i64, timebase: Ratio, step: Ratio, met: Option<&str>) -> String {
+    let by = format_interval(moved, timebase, step);
+    come_to(format!("Moved by {by}"), met)
 }
 
 /// A grip over `rect`, named `label`. Drags only, so egui gives the drag at the press, as the web's
@@ -529,14 +536,11 @@ impl Graph<'_> {
 
     /// Channel `channel`'s edges in the answer `held` holds, at the moves it was read with,
     /// where its columns were read from the edges themselves: those a grip or a bar lands on.
-    fn held_edges(held: &Held, channel: usize) -> Option<Vec<i64>> {
-        let Drawn::Digital {
-            edges: Some(spans), ..
-        } = held.drawn(channel)?
-        else {
-            return None;
-        };
-        Some(spans.iter().flat_map(|s| s.ticks.iter().copied()).collect())
+    pub(super) fn held_spans(held: &Held, channel: usize) -> Option<&[SpanEdges]> {
+        match held.drawn(channel)? {
+            Drawn::Digital { edges, .. } => edges.as_deref(),
+            _ => None,
+        }
     }
 
     /// Where tick `t` of channel `channel`, as the answer `held` has it, lies as its row draws it.
@@ -545,32 +549,18 @@ impl Graph<'_> {
         self.onto(channel, t.saturating_sub(read.map_or(0, |m| m.1)))
     }
 
-    /// Channel `channel`'s edges as drawn: `held_edges` where the channel lies now.
+    /// Channel `channel`'s edges as drawn: those of `held_spans` where the channel lies now.
     pub(super) fn drawn_edges(&self, held: &Held, channel: usize) -> Option<Vec<i64>> {
-        let edges = Self::held_edges(held, channel)?.into_iter();
-        Some(edges.map(|t| self.drawn_at(held, channel, t)).collect())
+        let edges = Self::held_spans(held, channel)?
+            .iter()
+            .flat_map(|s| &s.ticks);
+        Some(edges.map(|&t| self.drawn_at(held, channel, t)).collect())
     }
 
     /// The view's whole ticks, its last, at the plot's right edge, among them, as the web's
     /// `[ceil(start), floor(end) + 1)`: where a snap looks for edges.
     pub(super) fn snap_window(view: &View) -> Range<i64> {
         view.window.start..view.window.end.saturating_add(1)
-    }
-
-    /// The further move that lands an edge of `channel`, its own move set to `to`, on an edge of
-    /// another of `rows` as drawn, within `SNAP` points across `view`: the web's `#snapMove`.
-    fn snap_move(&self, held: &Held, rows: &[usize], channel: usize, to: i64, view: &View) -> i64 {
-        let Some(mine) = self.drawn_edges(held, channel) else {
-            return 0;
-        };
-        let others: Vec<Vec<i64>> = (rows.iter())
-            .filter(|&&c| c != channel)
-            .filter_map(|&c| self.drawn_edges(held, c))
-            .collect();
-        let others: Vec<&[i64]> = others.iter().map(Vec::as_slice).collect();
-        let by = to.saturating_sub(self.offset(channel));
-        let window = Self::snap_window(view);
-        snap(&[&mine], &others, by, window, SNAP * view.per).unwrap_or(0)
     }
 
     /// Where a bar of `channel` dropped at axis tick `tick` sets its end, in the channel's own
@@ -695,6 +685,10 @@ impl Graph<'_> {
                     }
                 }
             }
+            if let Some((g, met)) = made.met {
+                shape.set_met(g, Some(met));
+            }
+            shape.part();
         }
         if memory.last_trim.is_some() && self.escaped(ui, left) {
             change = self.take_back(memory);
@@ -797,13 +791,15 @@ impl Graph<'_> {
         let Frame { facts, held, .. } = *f.frame;
         let c = row.channel;
         let free = (then as f64 + f64::from(p.x - x) * f.view.per).round() as i64;
-        let by = match (f.alt, held) {
-            (false, Some(h)) => self.snap_move(h, f.channels, c, free, f.view),
-            _ => 0,
-        };
-        let to = self.landed(c, free.saturating_add(by));
+        let lands = held.filter(|_| !f.alt).and_then(|h| {
+            let by = free.saturating_sub(self.offset(c));
+            self.lands((h, f.channels), |of| of == c, by, (f.view, SNAP))
+        });
+        let (by, met) = lands.unzip();
+        let to = self.landed(c, free.saturating_add(by.unwrap_or(0)));
         if to != then {
-            let words = moved_by(to, facts.timebase, Self::step(held, c), by != 0);
+            let met = met.map(|m| self.met_words(facts, &m));
+            let words = moved_by(to, facts.timebase, Self::step(held, c), met.as_deref());
             made.controls.says = Some(Says::by_pointer(p, words));
         }
         if to != self.offset(c) {
@@ -1033,33 +1029,6 @@ impl Graph<'_> {
             .unwrap_or(Ratio::ONE)
     }
 
-    /// The further move that lands an edge of group `group`'s rows, aligned at `to`, on an edge of
-    /// another of the rows `channels` shown, within `px` points across `view`: the web's
-    /// `#snapGroup`.
-    fn snap_group(
-        &self,
-        held: &Held,
-        channels: &[usize],
-        group: usize,
-        to: i64,
-        px: f64,
-        view: &View,
-    ) -> i64 {
-        let (mine, others) = self.edges_of(held, channels, group);
-        let mine: Vec<&[i64]> = mine.iter().map(Vec::as_slice).collect();
-        let others: Vec<&[i64]> = others.iter().map(Vec::as_slice).collect();
-        let now = self.shape.as_deref().map_or(0, |s| s.align(group));
-        let window = Self::snap_window(view);
-        snap(
-            &mine,
-            &others,
-            to.saturating_sub(now),
-            window,
-            px * view.per,
-        )
-        .unwrap_or(0)
-    }
-
     /// Group `head.group`'s grip, on its head band: a drag sideways moves every channel of the
     /// group in time, by the ticks the pointer has crossed, an edge of it landing on another row's
     /// edge shown within `SNAP` points, and on its let-go within `RELEASE_SNAP`, unless Alt is
@@ -1117,7 +1086,9 @@ impl Graph<'_> {
         let moved = matches!(memory.shape_drag,
             Some(ShapeDrag::Head { group, moved: true, .. }) if group == g);
         if r.drag_stopped() && moved && !f.alt {
-            edit = self.head_let_go(g, f).or(edit);
+            let (to, met) = self.head_let_go(g, f).unzip();
+            edit = to.or(edit);
+            made.met = met.map(|met| (g, met));
         }
         made.edits.extend(edit);
         let drawn = end_grip(ui, rect, &r, f.keyboard);
@@ -1144,16 +1115,18 @@ impl Graph<'_> {
         Some(Edit::Align(g, shape.align(g).saturating_add(by)))
     }
 
-    /// Let go short of an edge: within the wider reach, group `g` lands on it.
-    fn head_let_go(&self, g: usize, f: &ShapeFrame<'_>) -> Option<Edit> {
-        let (held, shape) = (f.frame.held?, self.shape.as_deref()?);
+    /// Let go on an edge, or short of one: within the wider reach, group `g` lands on it, and the two
+    /// have met.
+    fn head_let_go(&self, g: usize, f: &ShapeFrame<'_>) -> Option<(Edit, Met)> {
+        let (drawn, shape) = ((f.frame.held?, f.channels), self.shape.as_deref()?);
+        let within = (f.view, RELEASE_SNAP);
         if shape.clock(g).is_some() {
-            let landed = self.stretch_let_go(g, (held, f.channels), (f.view, RELEASE_SNAP));
-            return Some(Edit::Stretch(g, landed?));
+            let landed = self.stretch_let_go(g, drawn, within)?;
+            let met = landed.met?;
+            return Some((Edit::Stretch(g, landed), met));
         }
-        let now = shape.align(g);
-        let by = self.snap_group(held, f.channels, g, now, RELEASE_SNAP, f.view);
-        (by != 0).then(|| Edit::Align(g, now.saturating_add(by)))
+        let (by, met) = self.lands(drawn, |c| self.is_of(c, g), 0, within)?;
+        Some((Edit::Align(g, shape.align(g).saturating_add(by)), met))
     }
 
     /// Where the pointer has group `g`'s grip, whose words read by `step`, snapped unless Alt is held and
@@ -1210,18 +1183,20 @@ impl Graph<'_> {
             let snaps = (held.filter(|_| !f.alt), f.channels);
             let to = self.stretched((g, *lie), (own, to), snaps, (f.view, SNAP))?;
             *moved |= to.clock.stretch != lie.stretch;
-            let words = to.words();
+            let met = to.met.map(|m| self.met_words(facts, &m));
+            let words = come_to(to.words(), met.as_deref());
             (Edit::Stretch(g, to), words)
         } else {
             let free = (lie.align as f64 + f.view.tick(p.x) - *tick).round() as i64;
-            let landed = match (f.alt, held) {
-                (false, Some(h)) => {
-                    free.saturating_add(self.snap_group(h, f.channels, g, free, SNAP, f.view))
-                }
-                _ => free,
-            };
+            let lands = held.filter(|_| !f.alt).and_then(|h| {
+                let by = free.saturating_sub(shape.align(g));
+                self.lands((h, f.channels), |c| self.is_of(c, g), by, (f.view, SNAP))
+            });
+            let (by, met) = lands.unzip();
+            let landed = free.saturating_add(by.unwrap_or(0));
             *moved |= landed != lie.align;
-            let words = aligned_by(landed, facts.timebase, step, landed != free);
+            let met = met.map(|m| self.met_words(facts, &m));
+            let words = aligned_by(landed, facts.timebase, step, met.as_deref());
             (Edit::Align(g, landed), words)
         };
         made.controls.says = Some(Says::by_pointer(p, words));
@@ -1349,7 +1324,7 @@ mod tests {
                 }
                 let (timebase, step) = (ratio(&a["timebase"]), ratio(&a["step"]));
                 let ticks = |v: &Value| v.as_i64().unwrap();
-                let on = |a: &Value| a["snapped"].as_bool().unwrap();
+                let on = |a: &Value| a["snapped"].as_bool().unwrap().then_some("on an edge");
                 let got = match f {
                     "grip_label" => grip_label(
                         a["name"].as_str().unwrap(),

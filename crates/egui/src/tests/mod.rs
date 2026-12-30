@@ -30,6 +30,7 @@ mod lays;
 mod live;
 #[cfg(feature = "decode")]
 mod measure;
+mod met;
 mod notes;
 mod overview;
 mod persist_controls;
@@ -725,6 +726,7 @@ pub struct Taken {
     pub cut: Option<usize>,
     /// Asked for in the next frame alone.
     pub hold: Option<usize>,
+    pub band: f32,
     pub pressed: bool,
 }
 
@@ -966,6 +968,7 @@ pub fn harness_sized(
                     fields: taken.fields,
                     cut: taken.cut,
                     hold: taken.hold.take(),
+                    band: taken.band,
                     pressed: taken.pressed,
                 });
             }

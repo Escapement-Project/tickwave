@@ -9,9 +9,9 @@ use eframe::egui::{
 use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::icons::{self, Mark, SQUARE};
 use escapement_tickwave_egui::two_clocks::drift_text;
-use escapement_tickwave_egui::{Clock, HeadRoom, Palette, Rooms};
+use escapement_tickwave_egui::{Clock, Palette, Rooms};
 
-use super::{Asked, Head, Shaping, say_unreadable, take_whole};
+use super::{Asked, Head, Shaping, met, say_unreadable, take_whole};
 use crate::capture_words::{align_label, hold_label, remove_label};
 use crate::keys::{APP, FIELDS};
 use crate::lines::{named, text_width};
@@ -75,6 +75,11 @@ impl Shaping {
     pub(super) fn on_heads(&mut self, ui: &mut Ui, p: &Palette, rooms: &Rooms, names: f32) {
         for room in &rooms.heads {
             let g = room.group;
+            let met = self.shape.met(g).map(|&met| {
+                let called = |c| self.names_of(c).1.to_owned();
+                (met, [met.moved, met.onto].map(|e| called(e.channel)))
+            });
+            let line = room.rect.with_max_y(room.rect.top() + met::LINE);
             let Some(head) = self.heads.get_mut(g) else {
                 continue;
             };
@@ -83,8 +88,14 @@ impl Shaping {
             ui.shrink_clip_rect(rooms.shows);
             let mut did = Did::default();
             let clock = self.shape.clock(g);
-            who(&mut ui, p, head, room.rect.with_max_x(names), &mut did);
-            by(&mut ui, p, head, (room, names, clock), &mut did);
+            who(&mut ui, p, head, line.with_max_x(names), &mut did);
+            let line = line.with_min_x(names);
+            let pill = by(&mut ui, p, head, (line, room.grip, clock), &mut did);
+            if let Some((met, called)) = &met {
+                let called = called.each_ref().map(String::as_str);
+                let band = room.rect.with_min_x(names);
+                met::show(&mut ui, p, (*met, called), (band, pill));
+            }
             if did.aligns {
                 self.take_align(g);
             }
@@ -156,15 +167,16 @@ impl Pill {
     }
 }
 
-/// How far the recording is moved, amid the band right of `names`, and what holds it there: the words
-/// let the band under them be dragged, and are a field once they are pressed.
+/// How far the recording is moved, amid `band`, whose drag is `grip`'s, and what holds it there: the
+/// words let the band under them be dragged, and are a field once they are pressed. Gives the pill's
+/// place.
 fn by(
     ui: &mut Ui,
     p: &Palette,
     head: &mut Head,
-    (room, names, clock): (&HeadRoom, f32, Option<&Clock>),
+    (band, grip, clock): (Rect, Id, Option<&Clock>),
     did: &mut Did,
-) {
+) -> Rect {
     let id = ui.scope_id().with(ALIGN);
     let font = egui::FontId::new(FIGURES, p.figures.family.clone());
     let page = look::face(ui.style()).page;
@@ -175,19 +187,19 @@ fn by(
     let one = text_width(ui, "0", &font);
     let wide = one * shown.chars().count().clamp(LEAST, MOST) as f32;
     let drift = clock.map_or_else(String::new, |c| drift_text(c.stretch));
-    let holds = hold_width(ui, room.rect.right() - names >= ROOMY || !drift.is_empty());
+    let holds = hold_width(ui, band.width() >= ROOMY || !drift.is_empty());
     let Pill {
         pill,
         text,
         hold: at,
-    } = Pill::in_band(room.rect.with_min_x(names), wide.ceil(), holds);
+    } = Pill::in_band(band, wide.ceil(), holds);
     let fill = if head.unreadable { p.fault_ink } else { p.ink };
     let was = std::mem::replace(&mut head.typing, ui.memory(|m| m.has_focus(id)));
     if was && !head.typing {
         // Before this frame: by Escape, or to what another part of the window put it on.
         if ui.memory(|m| m.focused().is_none()) {
             head.align.clone_from(&head.written);
-            ui.memory_mut(|m| m.request_focus(room.grip));
+            ui.memory_mut(|m| m.request_focus(grip));
         }
         did.aligns = head.align != head.written;
     }
@@ -212,7 +224,7 @@ fn by(
             head.typing = false;
             did.aligns |= head.align != head.written;
             if APP.pressed(ui.ctx(), FIELDS, Key::Enter) {
-                ui.memory_mut(|m| m.request_focus(room.grip));
+                ui.memory_mut(|m| m.request_focus(grip));
             }
         }
         edit
@@ -231,6 +243,7 @@ fn by(
     say_unreadable(ui, &r, head.unreadable);
     r.on_hover_text("Drag the band, or type how far to move it");
     did.holds = hold(ui, (page, fill), &head.name, at, clock.map(|_| drift));
+    pill
 }
 
 fn hold_font() -> egui::FontId {

@@ -7,6 +7,7 @@ use std::ops::Range;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::shape::{ChannelShape, on_source_ticks};
 
+use crate::met::{EdgeOf, Met};
 use crate::two_clocks::Lie;
 
 /// The time on screen, in ticks.
@@ -171,6 +172,9 @@ pub struct ShapeState {
     read: Keyed<Ratio>,
     /// Each channel's step, by index: the axis ticks one tick of its source spans.
     steps: Vec<Ratio>,
+    /// The edges that met as each group was let go of, and how far apart its stretch's rounding left
+    /// them.
+    mets: Keyed<(Met, i64)>,
 }
 
 /// How a group is held whose clock doesn't run as the others' do (`ShapeState::hold`): dragged anywhere
@@ -281,6 +285,7 @@ impl ShapeState {
         self.aligns.0.retain(|&(g, _)| g < groups.len());
         self.clocks.0.retain(|&(g, _)| g < groups.len());
         self.read.0.retain(|&(g, _)| g < groups.len());
+        self.mets.0.retain(|&(g, _)| g < groups.len());
         self.groups = groups;
     }
 
@@ -336,6 +341,48 @@ impl ShapeState {
         Lie {
             align: self.align(group),
             stretch: self.clock(group).map_or(Ratio::ONE, |c| c.stretch),
+        }
+    }
+
+    /// The edges that met as a drag let go of group `group`, for as long as they lie on each other:
+    /// until either's channel or group is moved.
+    pub fn met(&self, group: usize) -> Option<&Met> {
+        let (met, apart) = self.mets.get(group)?;
+        (self.between(met) == *apart).then_some(met)
+    }
+
+    /// Group `group` lies where the edges of `met` do; None where a drag put none of its own on
+    /// another's. A group past the last takes none.
+    pub fn set_met(&mut self, group: usize, met: Option<Met>) {
+        match met {
+            Some(met) if group < self.groups.len() => {
+                self.mets.insert(group, (met, self.between(&met)));
+            }
+            _ => self.mets.remove(group),
+        }
+    }
+
+    /// Forgets the edges that met and lie on each other no more, so that they don't meet again where
+    /// they are put back.
+    pub(crate) fn part(&mut self) {
+        let parted = |g: &usize| self.met(*g).is_none();
+        for g in self.mets.keys().filter(parted).collect::<Vec<_>>() {
+            self.mets.remove(g);
+        }
+    }
+
+    /// How far apart the two edges of `met` lie.
+    fn between(&self, met: &Met) -> i64 {
+        let at = |e: EdgeOf| self.placing(e.channel).place(e.tick);
+        at(met.moved).saturating_sub(at(met.onto))
+    }
+
+    /// Where the ticks of channel `channel`, each as long as its own clock says, lie on the axis.
+    pub(crate) fn placing(&self, channel: usize) -> Lie {
+        let group = self.group_of(channel);
+        Lie {
+            align: self.moved(channel),
+            stretch: group.map_or(Ratio::ONE, |g| self.lie(g).stretch),
         }
     }
 
@@ -459,6 +506,7 @@ impl ShapeState {
         self.keeps.0.clear();
         self.aligns.0.clear();
         self.clocks.0.clear();
+        self.mets.0.clear();
     }
 
     /// The group channel `channel` is in: the first that lists it.

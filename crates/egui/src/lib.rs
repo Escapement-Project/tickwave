@@ -41,6 +41,7 @@ mod layout;
 mod lays;
 #[cfg(feature = "decode")]
 mod lengths;
+mod met;
 pub mod modal;
 mod notes;
 mod palette;
@@ -97,6 +98,7 @@ pub use graph::{
 pub use lays::{LaySaid, Lays};
 #[cfg(feature = "decode")]
 pub use lengths::Lengths;
+pub use met::{EdgeOf, Met};
 pub use notes::{ClickedNote, WrittenNote};
 pub use palette::Palette;
 #[cfg(feature = "decode")]

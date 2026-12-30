@@ -11,7 +11,7 @@ use escapement_tickwave_egui::{Palette, Rooms, RowSays, Taking};
 use escapement_tickwave_present::taking::{edges_said, in_less_room, kept_said, moved_said};
 
 use super::sheet::InView;
-use super::{AtRows, Row, Shaping, take_whole};
+use super::{AtRows, Row, Shaping, met, take_whole};
 use crate::keys::{APP, FIELDS};
 use crate::lines::{named, text_width};
 
@@ -73,18 +73,20 @@ impl Shaping {
     }
 
     /// What the graph's rows are to be the table of, `channels` those taken and `says` what
-    /// `Shaping::says` gave.
+    /// `Shaping::says` gave, in a plot `wide`.
     pub fn taking<'a>(
         &mut self,
         ui: &Ui,
         p: &Palette,
         (channels, says): (&'a [usize], &'a [RowSays]),
+        wide: f32,
     ) -> Taking<'a> {
         let mut taking = Taking::default();
         (taking.channels, taking.says) = (channels, says);
         taking.fields = TICK + BEFORE + self.own_width(ui, p) + AFTER + NAME;
         taking.cut = self.cut();
         taking.hold = self.holds.take();
+        taking.band = met::band(wide);
         taking.pressed = self.pressed(ui.ctx());
         taking
     }
