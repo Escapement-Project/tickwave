@@ -864,16 +864,16 @@ impl<'a> Shelf<'a> {
         let held = bound.as_ref().map(|(r, recipe)| (&**r, *recipe));
         let r = held.map(|(r, _)| r);
         let ids = foot::ids(&entries, r);
+        let firsts = foot::first_wires(&entries, held, (&self.viewer.facts(), self.names));
         let errors = entries.iter().find(|e| e.opens == Opens::Errors);
         self.state.unsearched |= errors.is_some_and(|e| e.count.is_none());
-        let lays = self.lays_entry();
         foot::show(
             ui,
             self.palette,
             room.foot,
-            &entries,
+            (&entries, &firsts),
             (&ids, r),
-            (self.state, wires, lays.as_ref()),
+            (self.state, wires, self.lays_entry().as_ref()),
             &mut did,
         );
         let shows = self.state.shows() && room.shelf.height() > 0.0;

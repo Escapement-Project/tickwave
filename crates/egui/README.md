@@ -1156,7 +1156,8 @@ names are plain text.
 The foot is one line under the rows that says what the recording holds: how many items each decoder found,
 of the kind its schema leads with, how many errors, how many notes, the way to find something, and the time
 between two wires. Press an entry and the shelf over the foot lists it. Press it again and the shelf shuts. A decoder whose list is
-lines of text says no count, only a 0 where nothing was sent. A count that still grows has the room of the
+lines of text says no count, only a 0 where nothing was sent. Decoders of one name each have their first
+wire after it, or the first of the decoder they read. A count that still grows has the room of the
 largest it can come to, and where the entries don't all fit, their names go before their figures do.
 
 `DecodedGraph::shelf` draws both from a `ShelfState` you keep. For notes, or a recording with nothing to
