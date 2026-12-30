@@ -1,17 +1,26 @@
 //! A note as a reader writes it on the card: what its fields hold, what it can name and what it
 //! takes of that, and whether anything would be lost with it. `card::form` draws it.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use egui::Id;
+use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::{ChannelInfo, ChannelKind};
+
+mod added;
+mod stated;
+
+pub use added::AddedRole;
+pub(super) use added::Adding;
+pub(super) use stated::{At, Line, Part, Stated};
 
 /// What a note can measure of a wire, as its file calls it.
 const MEASURES: [&str; 3] = ["duration", "rate", "period"];
 const FIRST: &str = "Write what happens here first";
 
 /// What a note says.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Written {
     /// As the reader typed it: empty where it is to follow from the words (`NoteForm::follows`).
     pub id: String,
@@ -25,8 +34,13 @@ pub struct Written {
     pub text: String,
     /// The role that drives its wires.
     pub paint: Option<String>,
+    /// One that the reader adds with the note, which drives them then (`NoteForm::adds_roles`).
+    pub role: Option<AddedRole>,
     /// A wire, and what of it is measured.
     pub measure: Option<(String, String)>,
+    /// The figures it states of its own, each by its name, as typed: the sidecar's check says whether
+    /// they are figures.
+    pub values: BTreeMap<String, String>,
     /// The note or the item it names.
     pub names: Option<String>,
 }
@@ -89,6 +103,15 @@ fn listed(channels: &[ChannelInfo], on: &[String]) -> Vec<Channel> {
     channels.iter().map(channel).collect()
 }
 
+/// A field where something is wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Spot {
+    /// One of a figure's.
+    Figure(At),
+    /// The name of the role that the reader adds.
+    Role,
+}
+
 /// The note being written. Its host has it for as long as the reader writes, and its cursors on the
 /// ends.
 pub struct NoteForm {
@@ -100,7 +123,10 @@ pub struct NoteForm {
     /// The recording's, in its order.
     channels: Vec<Channel>,
     paint: Option<String>,
+    /// None where the host takes no new role.
+    pub(super) adding: Option<Adding>,
     measure: Option<String>,
+    pub(super) stated: Stated,
     /// The wire measured, where the reader chose one: else it is the first the note is on.
     wire: Option<String>,
     ends: (i64, Option<i64>),
@@ -114,6 +140,8 @@ pub struct NoteForm {
     /// One of its fields takes the focus as it is next drawn, and which had it last.
     pub(super) focus: bool,
     pub(super) field: Option<Id>,
+    /// The field that takes the focus next, in place of `field`.
+    pub(super) spot: Option<Spot>,
 }
 
 impl NoteForm {
@@ -133,7 +161,10 @@ impl NoteForm {
         let mut form = Self {
             fresh,
             channels: listed(channels, &note.channels),
-            more: note.names.is_some() || note.paint.is_some() || measure.is_some(),
+            more: note.names.is_some()
+                || note.paint.is_some()
+                || measure.is_some()
+                || !note.values.is_empty(),
             names: named.is_some() && note.names.is_some(),
             named,
             ends: (note.start, note.end),
@@ -142,16 +173,26 @@ impl NoteForm {
             kind: note.kind,
             text: note.text,
             paint: note.paint,
+            adding: None,
             measure,
+            stated: Stated::new(note.values),
             wire,
             opened: Written::default(),
             wrong: None,
             busy: false,
             focus: true,
             field: None,
+            spot: None,
         };
         form.opened = form.note();
         form
+    }
+
+    /// The reader can add a role beside `roles`, those there are: the host puts it in the file with the
+    /// note (`Written::role`).
+    pub fn adds_roles(mut self, roles: &[Role]) -> Self {
+        self.adding = Some(Adding::beside(roles));
+        self
     }
 
     /// The note as it stands.
@@ -161,6 +202,7 @@ impl NoteForm {
         let measures = end.is_some() && !named.is_some_and(|n| n.measures);
         let measure = self.measure.clone().filter(|_| measures);
         let trimmed = |t: &String| t.trim().to_owned();
+        let role = self.adding.as_ref().and_then(Adding::role);
         Written {
             id: trimmed(&self.id),
             start,
@@ -169,8 +211,10 @@ impl NoteForm {
             label: trimmed(&self.label),
             kind: trimmed(&self.kind),
             text: trimmed(&self.text),
-            paint: self.paint.clone(),
+            paint: self.paint.clone().filter(|_| role.is_none()),
+            role,
             measure: measure.map(|what| (self.wire().to_owned(), what)),
+            values: self.stated.values(),
             names: named.map(|n| n.names.clone()),
         }
     }
@@ -252,10 +296,24 @@ impl NoteForm {
         self.busy
     }
 
-    /// `why` it can't be among the others.
+    /// `why` it can't be among the others, a line each. What is of a figure it states is said there.
     pub fn refused(&mut self, why: String) {
-        (self.busy, self.wrong) = (false, Some(why));
-        (self.focus, self.field) = (true, None);
+        let mut spot = None;
+        let mut rest = why.lines().filter(|line| {
+            let at = self.stated.refused(line).map(Spot::Figure);
+            spot = spot.or(at);
+            at.is_none()
+        });
+        let rest = Vec::from_iter(&mut rest).join("\n");
+        (self.busy, self.wrong) = (false, Some(rest).filter(|rest| !rest.is_empty()));
+        self.goes_to(spot);
+    }
+
+    /// The reader goes on at `spot`, or without one at the first field.
+    pub(super) fn goes_to(&mut self, spot: Option<Spot>) {
+        (self.focus, self.field, self.spot) = (true, None, spot);
+        // What is wrong has to be in sight.
+        self.more |= spot.is_some();
     }
 
     /// The reader goes on writing where they were.
@@ -284,8 +342,10 @@ impl NoteForm {
         self.wrong.as_deref()
     }
 
+    /// Which of the roles there are is to drive its wires.
     pub(super) fn paint(&self) -> Option<&str> {
-        self.paint.as_deref()
+        let adds = self.adding.as_ref().is_some_and(|adding| adding.on);
+        self.paint.as_deref().filter(|_| !adds)
     }
 
     pub(super) fn measure(&self) -> Option<&str> {
@@ -351,8 +411,21 @@ impl NoteForm {
     }
 
     pub(super) fn press_paint(&mut self, role: &str) {
-        let on = self.paint.as_deref() != Some(role);
+        let on = self.paint() != Some(role);
         self.paint = on.then(|| role.to_owned());
+        if let Some(adding) = &mut self.adding {
+            adding.on = false;
+        }
+    }
+
+    /// One that the reader adds drives them, in the place of the one there is, or no longer.
+    pub(super) fn press_role(&mut self) {
+        if let Some(adding) = &mut self.adding {
+            adding.on = !adding.on;
+            if adding.on {
+                self.goes_to(Some(Spot::Role));
+            }
+        }
     }
 
     /// Puts it on channel `c` too, or takes it off; with none, on every one.
@@ -374,6 +447,12 @@ impl NoteForm {
         }
     }
 
+    /// Takes out the figure of this key that it states.
+    pub(super) fn take_figure(&mut self, key: u64) {
+        let at = self.stated.take(key);
+        self.goes_to(Some(Spot::Figure(at)));
+    }
+
     /// The reader wrote: what was wrong may be so no longer.
     pub(super) fn wrote(&mut self) {
         self.wrong = None;
@@ -388,7 +467,15 @@ impl NoteForm {
             self.refused(FIRST.to_owned());
             return false;
         }
-        true
+        let role = self.adding.as_mut().is_some_and(Adding::unready);
+        let spot = match role {
+            true => Some(Spot::Role),
+            false => self.stated.twice().map(Spot::Figure),
+        };
+        if spot.is_some() {
+            self.goes_to(spot);
+        }
+        spot.is_none()
     }
 }
 

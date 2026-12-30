@@ -72,7 +72,7 @@ use table::{On, Table};
 
 pub use notes::{By, Note, NoteCard, Notes, Writes};
 pub(crate) use rows::Told;
-pub use writing::{FormAsk, Named, NoteForm, Writing, Written};
+pub use writing::{AddedRole, FormAsk, Named, NoteForm, Writing, Written};
 
 /// The foot's height.
 pub const FOOT: f32 = 40.0;

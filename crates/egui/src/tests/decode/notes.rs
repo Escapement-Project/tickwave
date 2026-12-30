@@ -181,6 +181,8 @@ fn so_far(form: &NoteForm) -> WrittenNote {
             values: None,
         },
         instead: vec![],
+        changes: None,
+        role: None,
     }
 }
 
@@ -330,6 +332,137 @@ fn the_wires_a_note_may_measure_open_on_its_own() {
         }
         assert!(of(&h, "SWDIO") && !of(&h, "SWCLK"), "{keys:?}");
     }
+}
+
+/// The fields of the form called `name`, down the form.
+fn fields(h: &H, name: &str) -> Vec<(egui::Rect, String, bool)> {
+    let field = |n: egui_kittest::Node<'_>| {
+        let node = n.accesskit_node();
+        (n.rect(), node.value().unwrap_or_default(), n.is_focused())
+    };
+    let mut fields: Vec<_> = h.get_all_by_label(name).map(field).collect();
+    fields.sort_by(|a, b| a.0.top().total_cmp(&b.0.top()));
+    fields
+}
+
+/// Types `words` in the field called `name` of the form's figure `k`, in place of what it holds.
+fn figure(h: &mut H, name: &str, k: usize, words: &str) {
+    let at = fields(h, name)[k].0.center();
+    super::super::click(h, at);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    types(h, words);
+}
+
+const FIGURE: &str = "The figure's name";
+const IS: &str = "What it is";
+
+/// A line for each figure of its own, and one that is empty for the next. What can't be is said at its
+/// field, which has the focus, though the reader had put it away: a name there twice as the note is
+/// added, and what the file refuses once it says so.
+#[test]
+fn a_notes_own_figures_are_a_line_each() {
+    let mut h = noted(egui::vec2(1000.0, 1300.0));
+    begin(&mut h);
+    types(&mut h, "It answers");
+    press(&mut h, "More");
+    let names = |h: &H| -> Vec<String> { fields(h, FIGURE).into_iter().map(|f| f.1).collect() };
+    let focus = |h: &H, name: &str| fields(h, name).iter().position(|f| f.2);
+    let says = |h: &H, words: &str| drawn(h).iter().any(|t| t == words);
+    assert_eq!(names(&h), [""]);
+    figure(&mut h, FIGURE, 0, "asked");
+    assert_eq!(names(&h), ["asked", ""]);
+    figure(&mut h, IS, 0, "50 MHz");
+    figure(&mut h, FIGURE, 1, "asked");
+    figure(&mut h, IS, 1, "17");
+    press(&mut h, "More");
+    press(&mut h, "Add the note");
+    assert_eq!(asked(&mut h), []);
+    assert_eq!(focus(&h, FIGURE), Some(1));
+    assert!(says(&h, "asked is there already"));
+    types(&mut h, "_2");
+    assert!(!says(&h, "asked is there already"));
+    key(&mut h, Key::Enter);
+    assert_eq!(asked(&mut h), [FormAsk::Put]);
+    let values = |h: &H| h.state().form.as_ref().unwrap().note().values;
+    let now = [("asked", "50 MHz"), ("asked_2", "17")].map(|(n, i)| (n.into(), i.into()));
+    assert_eq!(values(&h), now.into());
+
+    let why = "asked = \"50 MHz\" is not as this test has it";
+    let refused = format!("annotation 1: values: {why}\nThe id is taken");
+    h.state_mut().form.as_mut().unwrap().refused(refused);
+    h.run_steps(3);
+    assert_eq!(focus(&h, IS), Some(0));
+    assert!(says(&h, why) && says(&h, "The id is taken"));
+
+    // The next one's name has the focus once one is gone.
+    let out = h.get_all_by_label("Take the figure out").map(|n| n.rect());
+    let out = out.min_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
+    super::super::click(&mut h, out.center());
+    h.run_steps(3);
+    assert_eq!(names(&h), ["asked_2", ""]);
+    assert_eq!(focus(&h, FIGURE), Some(0));
+    assert_eq!(values(&h), [("asked_2".into(), "17".into())].into());
+}
+
+/// One that the reader adds takes the place of the role pressed before, by a name that none there has
+/// and a look, and goes again as its chip is pressed or another's is.
+#[test]
+fn a_role_the_reader_adds_drives_the_wires() {
+    let mut h = noted(egui::vec2(1000.0, 1300.0));
+    let role = |name: &str, label: &str| escapement_tickwave_format::annotations::Role {
+        name: name.into(),
+        label: label.into(),
+        colour: None,
+        weight: 0.0,
+        dash: None,
+    };
+    let there = [role("probe", "Probe drives")];
+    let channels = h.state().viewer.recording(|r| r.channels().to_vec());
+    let note = Written {
+        label: "It answers".into(),
+        paint: Some("probe".into()),
+        ..Written::default()
+    };
+    h.state_mut().form = Some(NoteForm::change(note, None, &channels).adds_roles(&there));
+    h.run_steps(3);
+    let now = |h: &H| h.state().form.as_ref().unwrap().note();
+    let says = |h: &H, words: &str| drawn(h).iter().any(|t| t == words);
+    let who = |h: &H| h.query_by_label("Who it is").is_some();
+    assert!(!who(&h));
+    press(&mut h, "name one");
+    assert_eq!(focused(&h), "Who it is");
+    assert_eq!(now(&h).paint, None);
+    for (typed, why) in [
+        ("", "Say who it is"),
+        ("probe DRIVES", "Probe drives is there already"),
+    ] {
+        types(&mut h, typed);
+        press(&mut h, "Change the note");
+        assert_eq!(asked(&mut h), [], "{why}");
+        assert!(says(&h, why), "{why}");
+        assert_eq!(focused(&h), "Who it is");
+    }
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    types(&mut h, " Bootloader ");
+    assert!(!says(&h, "Probe drives is there already"));
+    press(&mut h, "blue, dashed 6 3");
+    press(&mut h, "Change the note");
+    assert_eq!(asked(&mut h), [FormAsk::Put]);
+    let added = now(&h).role.expect("a role");
+    assert_eq!(added.label, "Bootloader");
+    assert_eq!(added.colour.day, "#2a78d6");
+    assert_eq!(added.dash, Some(vec![6.0, 3.0]));
+
+    press(&mut h, "name one");
+    assert!(!who(&h));
+    let had = now(&h);
+    assert_eq!((had.paint.as_deref(), had.role), (Some("probe"), None));
+    press(&mut h, "name one");
+    // The recording has no role of that name to say what it is called.
+    press(&mut h, "probe");
+    assert!(!who(&h));
+    let had = now(&h);
+    assert_eq!((had.paint.as_deref(), had.role), (Some("probe"), None));
 }
 
 /// Enter has it added, in a field of several lines with Ctrl. One with nothing in it isn't: that,

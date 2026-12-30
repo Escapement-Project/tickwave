@@ -92,6 +92,8 @@ struct Entry {
     text: Option<String>,
     /// A span's measure, and the span: an alias's comes with its item.
     measure: Option<(Measure, Range<i64>)>,
+    /// The figures it states of its own: an alias's item's come with that.
+    values: Option<BTreeMap<String, String>>,
 }
 
 enum EntryTarget {
@@ -143,6 +145,12 @@ impl Entry {
         (self.decoded())
             .and_then(|alias| alias.annotation.text.as_deref())
             .or(self.text.as_deref())
+    }
+
+    fn values(&self) -> Option<&BTreeMap<String, String>> {
+        (self.decoded())
+            .and_then(|alias| alias.annotation.values.as_ref())
+            .or(self.values.as_ref())
     }
 
     fn measure(&self) -> Option<(&Measure, Range<i64>)> {
@@ -328,6 +336,7 @@ impl Catalog {
                             .collect(),
                         text: a.text,
                         measure: a.measure.zip(a.end).map(|(m, end)| (m, a.start..end)),
+                        values: a.values,
                     });
                 }
                 after = page.next;
@@ -365,6 +374,7 @@ impl Catalog {
                     moved: 0,
                     text: alias.text,
                     measure: None,
+                    values: alias.values,
                 });
             }
             self.left_out.extend_from_slice(r.markers_left_out());
@@ -508,6 +518,14 @@ impl Navigation {
         (self.catalog()?.entries.iter())
             .find(|e| e.id == id)?
             .kind()
+    }
+
+    /// The place among the recording's own of annotation `id` (`MarkerCursor::arrival`), where one
+    /// recording is read and it isn't of a decoded item.
+    pub fn arrival(&self, id: &str) -> Option<u64> {
+        let mut entries = self.catalog()?.entries.iter();
+        let entry = entries.find(|e| e.id == id)?;
+        matches!(entry.target, EntryTarget::Marker(_)).then_some(entry.place)
     }
 
     /// Reads the annotations that the recordings of the viewers `from` have, on a worker.
@@ -691,6 +709,7 @@ impl Navigation {
             about: &entry.about,
             text: entry.text(),
             measure: entry.measure(),
+            values: entry.values(),
         })
     }
 
@@ -802,6 +821,7 @@ pub struct Selected<'a> {
     pub about: &'a [(&'static str, String)],
     pub text: Option<&'a str>,
     pub measure: Option<(&'a Measure, Range<i64>)>,
+    pub values: Option<&'a BTreeMap<String, String>>,
 }
 
 impl Selected<'_> {
@@ -836,6 +856,7 @@ mod tests {
                 about: Vec::new(),
                 text: None,
                 measure: None,
+                values: None,
             });
         }
         let citation = "wire/transfer/100";
@@ -854,6 +875,7 @@ mod tests {
             about: Vec::new(),
             text: None,
             measure: None,
+            values: None,
         });
         catalog.reindex();
         assert_eq!(catalog.order, [0, 1, 2]);
@@ -911,6 +933,7 @@ mod tests {
                 about: Vec::new(),
                 text: None,
                 measure: None,
+                values: None,
             });
         }
         catalog.reindex();

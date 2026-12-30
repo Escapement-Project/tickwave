@@ -1145,7 +1145,10 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
 - **A note being written** has the card's place. Keep a `NoteForm` for as long as the reader writes, give it
   to `Shelf::writing`, and put your cursors on its ends. `Asks::form` says what they want: to have it added
   or changed, to drop it, or to leave it for something else. That last one is yours to ask about first. What
-  they went to comes once the form is gone, or never where you say `ShelfState::stay`.
+  they went to comes once the form is gone, or never where you say `ShelfState::stay`. With
+  `NoteForm::adds_roles` they can name a role that isn't there yet. `Written::role` then has its label and its
+  look. The name is yours to give it, and it goes into the file with the note. With `WrittenNote::role`,
+  `Graph::writing` draws the note's wires in it at once.
 
 A right click on the card's heading asks for the same menu as one on the item's box
 (`DecodeState::take_menu`). For its entries, `DecodeState::item_text` gives the item as text, and

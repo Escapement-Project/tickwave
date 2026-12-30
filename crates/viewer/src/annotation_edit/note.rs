@@ -4,42 +4,98 @@
 use std::ops::Range;
 
 use escapement_tickwave_egui::shelf::{Named, Written};
+use escapement_tickwave_egui::view::format::annotations::{Colour, Role};
 use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_egui::{Aliased, Look};
 use escapement_tickwave_format::annotations::{Annotation, Citation, Time};
 use escapement_tickwave_format::edit::{Fields, MeasureField};
 use icu_normalizer::DecomposingNormalizerBorrowed;
+use serde_json::{Map, Value, json};
 
 use super::Document;
 use crate::carry;
 
-/// How long an id made from a note's words gets.
+/// How long an id made from a note's words gets, and how long a role's name can be.
 const LONG: usize = 40;
+const NAME: usize = 32;
 
-/// An id made from a note's `words`, unlike every one that is `taken`: the page's rule.
-pub fn id_from(words: &str, taken: impl Fn(&str) -> bool) -> String {
-    let words = words.to_lowercase();
-    let plain = DecomposingNormalizerBorrowed::new_nfkd().normalize(&words);
-    let mut id = String::new();
-    for c in plain
+/// The words of `text` in lower case, of letters and digits that every file and address takes, `by`
+/// between them.
+fn plain(text: &str, by: char) -> String {
+    let text = text.to_lowercase();
+    let text = DecomposingNormalizerBorrowed::new_nfkd().normalize(&text);
+    let mut plain = String::new();
+    for c in text
         .chars()
         .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
     {
         match c {
-            'a'..='z' | '0'..='9' => id.push(c),
-            _ if id.is_empty() || id.ends_with('-') => {}
-            _ => id.push('-'),
+            'a'..='z' | '0'..='9' => plain.push(c),
+            _ if plain.is_empty() || plain.ends_with(by) => {}
+            _ => plain.push(by),
         }
     }
-    id.truncate(LONG);
-    let id = match id.trim_end_matches('-') {
+    plain.truncate(plain.trim_end_matches(by).len());
+    plain
+}
+
+/// The first of `first`, and it as `numbered` from 2 on, that isn't `taken`.
+fn free(first: &str, numbered: impl Fn(u32) -> String, taken: impl Fn(&str) -> bool) -> String {
+    let mut all = std::iter::once(first.to_owned()).chain((2..).map(numbered));
+    all.find(|one| !taken(one)).expect("one of them is free")
+}
+
+/// An id made from a note's `words`, unlike every one that is `taken`: the page's rule.
+pub fn id_from(words: &str, taken: impl Fn(&str) -> bool) -> String {
+    let words = plain(words, '-');
+    let id = match cut(&words, LONG, '-') {
         "" => "annotation",
         id => id,
     };
-    let free = |id: &String| !taken(id);
-    let numbered = (2..).map(|n| format!("{id}-{n}"));
-    let mut ids = std::iter::once(id.to_owned()).chain(numbered);
-    ids.find(free).expect("one of them is free")
+    free(id, |n| format!("{id}-{n}"), taken)
+}
+
+/// The name of a role that is called `label`, unlike every one that is `taken`: the page's rule.
+pub fn role_name(label: &str, taken: impl Fn(&str) -> bool) -> String {
+    let said = plain(label, '_');
+    let named = match said.chars().next() {
+        Some('a'..='z') => said,
+        Some(_) => format!("role_{said}"),
+        None => "role".to_owned(),
+    };
+    let name = cut(&named, NAME, '_');
+    let numbered = |n: u32| {
+        let n = format!("_{n}");
+        format!("{}{n}", cut(name, NAME - n.len(), '_'))
+    };
+    free(name, numbered, taken)
+}
+
+/// The first `long` letters of `plain`, less a `by` they would end in.
+fn cut(plain: &str, long: usize, by: char) -> &str {
+    plain[..plain.len().min(long)].trim_end_matches(by)
+}
+
+/// The fields of the `[[role]]` table that declares `role`.
+pub(super) fn declares(role: &Role) -> Map<String, Value> {
+    let mut fields = Map::new();
+    let mut set = |key: &str, to: Value| fields.insert(key.to_owned(), to);
+    set("name", json!(role.name));
+    if role.label != role.name {
+        set("label", json!(role.label));
+    }
+    if let Some(Colour { day, night }) = &role.colour {
+        set("colour", json!([day, night]));
+    }
+    if let Some(dash) = &role.dash {
+        // As the page writes them.
+        let plain = |&d: &f64| match d.fract() == 0.0 {
+            true => json!(d as i64),
+            false => json!(d),
+        };
+        set("dash", dash.iter().map(plain).collect());
+    }
+    fields
 }
 
 /// What `own` says, or where it says nothing, what `theirs` does: a field given as "" stays so.
@@ -122,7 +178,9 @@ impl Document {
             text: words(&f.text),
             paint: f.paint.clone().filter(|p| !p.is_empty()),
             measure: (f.measure.clone()).map(|m| (m.channel, m.what)),
+            values: f.values.clone().unwrap_or_default(),
             names: f.target.clone(),
+            role: None,
         };
         (note, named)
     }
@@ -167,11 +225,11 @@ impl Document {
             ),
             measure: said(
                 now.measure.clone(),
-                had.map(|w| w.measure),
+                had.clone().map(|w| w.measure),
                 of.measure,
                 measure,
             ),
-            values: of.values,
+            values: said(now.values.clone(), had.map(|w| w.values), of.values, |v| v),
             target: now.names.clone(),
         }
     }
@@ -219,7 +277,9 @@ fn item_named(names: &str, f: &Fields, both: Option<&Aliased>, over: Range<i64>)
 
 #[cfg(test)]
 mod tests {
-    use super::id_from;
+    use serde_json::Value;
+
+    use super::{id_from, role_name};
 
     #[test]
     fn an_id_comes_from_the_words_as_on_the_page() {
@@ -235,5 +295,21 @@ mod tests {
         // Cut after a word, it doesn't end in the dash.
         let word = "x".repeat(39);
         assert_eq!(from(&format!("{word} y"), &[]), word);
+    }
+
+    #[test]
+    fn a_roles_name_is_the_shared_tables() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/view/new-role.json"
+        );
+        let table: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for row in table["names"].as_array().unwrap() {
+            let taken = row["taken"].as_array().unwrap();
+            let name = role_name(row["label"].as_str().unwrap(), |name| {
+                taken.iter().any(|t| t == name)
+            });
+            assert_eq!(name, row["expect"], "{}", row["label"]);
+        }
     }
 }

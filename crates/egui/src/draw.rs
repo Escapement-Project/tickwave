@@ -20,7 +20,7 @@ use escapement_tickwave_view::shade::{self, Look};
 use escapement_tickwave_view::{AnalogColumns, ChannelKind, Cut, Drawn, Paint, Point, StripAnswer};
 
 use crate::layout::{KEY_GAP, Layout, Overlaid, Part, Shift, Shifts, View, row_label, shown_name};
-use crate::notes::{CitedMarker, Drawing};
+use crate::notes::{CitedMarker, Drawing, WrittenNote};
 use crate::palette::{PROVISIONAL_DASH, Palette};
 use crate::rows::Row;
 use crate::viewer::{Facts, Held};
@@ -359,10 +359,12 @@ pub(crate) struct Frame<'a> {
     pub lit: Option<&'a Range<i64>>,
     /// The trace's colour: the palette's, else the recording's stored one, else ink.
     pub ink: Color32,
-    /// The paint roles the sidecar declares, in order, then the decoders' it does not, and the
-    /// sidecar's paints over the answer's span.
+    /// The paint roles the sidecar declares, in order, then the written note's and the decoders' it
+    /// does not, and the sidecar's paints over the answer's span.
     pub roles: &'a [Role],
     pub paints: &'a [Paint],
+    /// The note being written, which paints as the sidecar's do.
+    pub written: Option<&'a WrittenNote>,
     pub decoded: Decoded<'a>,
     pub pixels_per_point: f32,
     /// Where the Live toggle sits, which the axis's labels keep clear of.
@@ -1386,14 +1388,23 @@ fn stretches<'p>(
             Some((column(q.span.start), column(q.span.end), at + twin))
         }));
     }
+    let on = |channels: &[String]| channels.is_empty() || channels.iter().any(|n| n == name);
+    // The one being written lies where it is drawn already.
+    let written = f.written.and_then(|w| {
+        let note = &w.annotation;
+        let (end, role) = (note.end?, note.paint.as_deref()?);
+        on(&note.channels).then(|| (column(note.start), column(end), role))
+    });
+    let changes = f.written.and_then(|w| w.changes);
     // A paint on one channel moves with it, as `Recording::moved` moves it.
     let sidecar: Vec<(i64, i64, &str)> = (f.paints.iter())
-        .filter(|q| q.channels.is_empty() || q.channels.iter().any(|n| n == name))
+        .filter(|q| on(&q.channels) && changes != Some(q.arrival))
         .map(|q| {
             let d = f.shifts.of_named(&q.channels, f.facts);
             let at = |t: i64| column(d.on(t));
             (at(q.span.start), at(q.span.end), q.role.as_str())
         })
+        .chain(written)
         .collect();
     let w = (rect.width() * ppp).round() as i64;
     let cut = over(
@@ -1609,14 +1620,18 @@ pub(crate) type Swatch = (Pen, f32);
 
 /// A key's swatch: `length` points of `pen`'s line from `at`, its dash from its start.
 pub(crate) fn swatch(painter: &egui::Painter, at: Pos2, length: f32, pen: &Pen) {
-    let line = vec![at, pos2(at.x + length, at.y)];
+    along(painter, &[at, pos2(at.x + length, at.y)], pen);
+}
+
+/// `line` as `pen` draws it, its dash from its start.
+pub(crate) fn along(painter: &egui::Painter, line: &[Pos2], pen: &Pen) {
     let stroke = Stroke::new(pen.width, pen.colour);
     match &pen.dash {
         None => {
-            painter.add(PathShape::line(line, stroke));
+            painter.add(PathShape::line(line.to_vec(), stroke));
         }
         Some(pattern) => {
-            dashes(&line, pattern, 0.0, &mut Vec::new(), |d| {
+            dashes(line, pattern, 0.0, &mut Vec::new(), |d| {
                 painter.add(PathShape::line(d.clone(), stroke));
             });
         }

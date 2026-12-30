@@ -258,8 +258,8 @@ annotations.
 On the Open page, a short note's card shows what its wires, the analog channels and the decoders did at
 the same moment, as an item's does.
 
-In the web viewer, a note's card lists the figures the note states in its `values`, by name. On the Open
-page you write them with the note, under More: a name and what it is, such as the clock you asked for.
+A note's card lists the figures the note states in its `values`, by name. You write them with the note, under
+More: a name and what it is, such as the clock you asked for.
 
 If none of the sidecar's roles drives the wires where your note is, add one there. Press name one, say who
 it is, and choose how its line is drawn. The wire is drawn that way at once, and the role goes into the

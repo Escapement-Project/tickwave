@@ -11,7 +11,7 @@ use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::Error;
 use escapement_tickwave_egui::{Expected, Palette, Viewer};
 use escapement_tickwave_format::annotations::{
-    self, Analysis, Annotation, Checked, Included, Persistence, View, persistence::SpanOf,
+    self, Analysis, Annotation, Checked, Included, Persistence, Role, View, persistence::SpanOf,
 };
 use escapement_tickwave_format::edit::{self, Fields, Op};
 use escapement_tickwave_format::header::Header;
@@ -31,7 +31,7 @@ mod note;
 mod saving;
 
 use list::List;
-pub use note::id_from;
+pub use note::{id_from, role_name};
 pub use saving::{Elsewhere, Makes};
 use saving::{Has, Home, Output};
 
@@ -556,9 +556,15 @@ impl Document {
         }
     }
 
-    /// Has the file say `note`, in place of what it says as `was`, or after its others.
-    /// `take_wrote` says how it went. Not while the document is `occupied`.
-    pub fn put(&mut self, ctx: &egui::Context, was: Option<&Fields>, note: Fields) {
+    /// Has the file say `note`, in place of what it says as `was`, or after its others, and declare the
+    /// `role` that comes with it. `take_wrote` says how it went. Not while the document is `occupied`.
+    pub fn put(
+        &mut self,
+        ctx: &egui::Context,
+        was: Option<&Fields>,
+        note: Fields,
+        role: Option<&Role>,
+    ) {
         let op = match was {
             None => Op::Insert {
                 index: self.entries.len(),
@@ -577,7 +583,14 @@ impl Document {
                 }
             }
         };
-        self.edit(ctx, op, After::Note);
+        let role = role.map(|role| Op::Role {
+            fields: note::declares(role),
+        });
+        self.start(ctx, After::Note, move |hand, _, _| {
+            let with = role.map(|role| edit::edit(hand, &role)).transpose();
+            let with = with.map_err(message)?;
+            edit::edit(with.as_deref().unwrap_or(hand), &op).map_err(message)
+        });
     }
 
     /// Takes annotation `id` out of the file, as `put` puts one in, or an agent's out of the agent's.

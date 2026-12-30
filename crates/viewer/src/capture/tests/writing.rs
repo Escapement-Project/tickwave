@@ -600,6 +600,79 @@ fn the_figures_under_more_follow_the_notes_ends() {
     assert_eq!(s.file(), written);
 }
 
+/// A role the reader names is in the file with the note it paints, whose own figures are there and on its
+/// card. Opened again, the form has them as they are, and what is taken out goes.
+#[test]
+fn a_note_brings_a_role_and_figures_of_its_own() {
+    const WHO: &str = "Who it is";
+    const FIGURE: &str = "The figure's name";
+    let Some((_dir, mut s)) = on_item() else {
+        return;
+    };
+    s.tall = Some(700.0);
+    s.note();
+    s.types("The answer");
+    s.press("More");
+    s.press("name one");
+    s.whole(vec![]);
+    assert_eq!(s.focused(), WHO);
+    s.types("Boot loader");
+    s.whole(vec![]);
+    let mine = |s: &Scene| {
+        let role = s
+            .annotating
+            .writing
+            .as_ref()
+            .unwrap()
+            .plotted()
+            .role
+            .clone();
+        role.map(|role| (role.name, role.label))
+    };
+    let named = Some(("boot_loader".into(), "Boot loader".into()));
+    assert_eq!(
+        (mine(&s), s.so_far().paint.as_deref()),
+        (named, Some("boot_loader"))
+    );
+    s.write_in_field(FIGURE, "asked");
+    s.write_in_field("What it is", "50MHz");
+    // The file says it isn't one, at its line, and has nothing of the note.
+    s.press("Add the note");
+    s.landed();
+    s.whole(vec![]);
+    assert_eq!(s.focused(), "What it is");
+    let nodes = s.seen().0;
+    let why = "asked = \"50MHz\" is not a decimal";
+    assert!(nodes.iter().any(|n| n.value.starts_with(why)), "{nodes:?}");
+    assert_eq!(s.file(), SIDECAR);
+    s.write_in_field("What it is", "50 MHz");
+    s.press("Add the note");
+    s.put_away();
+    let file = s.file();
+    let role = "[[role]]\nname = \"boot_loader\"\nlabel = \"Boot loader\"\ncolour = [\"#0f8a6c\", \"#1aa384\"]\n";
+    let note = "label = \"The answer\"\npaint = \"boot_loader\"\nvalues = { asked = \"50 MHz\" }\n";
+    assert!(file.contains(role) && file.contains(note), "{file}");
+
+    s.annotations();
+    s.press_row("the-answer");
+    s.quiet();
+    let nodes = s.seen().0;
+    let figure = nodes.iter().any(|n| n.value == "asked50 MHz");
+    assert!(figure, "{nodes:?}");
+    s.press("Change the note");
+    s.begun();
+    s.whole(vec![]);
+    assert!(s.chip("Boot loader").on);
+    let writing = s.annotating.writing.as_ref().unwrap();
+    assert_eq!(writing.plotted().changes, Some(1), "the second of the file");
+    s.press("Boot loader");
+    s.press("Take the figure out");
+    s.press("Change the note");
+    s.put_away();
+    let without = "paint = \"boot_loader\"\nvalues = { asked = \"50 MHz\" }\n";
+    assert_eq!(s.file(), file.replace(without, ""));
+}
+
 /// The list of notes stands beside the one being written, and has it in its new place after.
 #[test]
 fn a_note_changed_is_in_its_place_in_the_list() {

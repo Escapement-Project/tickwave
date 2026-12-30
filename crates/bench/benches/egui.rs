@@ -733,6 +733,8 @@ fn so_far(form: &NoteForm) -> WrittenNote {
             values: None,
         },
         instead: Vec::new(),
+        changes: None,
+        role: None,
     }
 }
 

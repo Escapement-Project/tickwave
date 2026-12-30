@@ -2992,10 +2992,12 @@ impl<'a> Graph<'a> {
             .flatten()
     }
 
-    /// The paint roles the sidecar declares, then the decoders' it does not.
+    /// The paint roles the sidecar declares, then the one of the note being written, then the decoders'
+    /// that neither has.
     fn roles<'f>(&self, facts: &'f Facts) -> Cow<'f, [Role]> {
         let mut roles = Cow::Borrowed(&facts.roles[..]);
-        for r in self.decoded.paints.iter().flat_map(|p| p.roles) {
+        let written = self.written.iter().flat_map(|w| &w.role);
+        for r in written.chain(self.decoded.paints.iter().flat_map(|p| p.roles)) {
             if !roles.iter().any(|d| d.name == r.name) {
                 roles.to_mut().push(r.clone());
             }
@@ -3294,7 +3296,6 @@ impl Widget for Graph<'_> {
         let lit = (notes.as_ref().zip(hover))
             .filter(|&(_, p)| !drag.dragged() && layout.on_notes(p))
             .and_then(|(l, p)| l.at(p));
-        let paints = held.as_ref().map_or(&[][..], |h| &h.answer.markers.paints);
         let roles = self.roles(&facts);
         let fades = (self.shape.as_deref()).map_or_else(Vec::new, ShapeState::kept);
         let pale = self.left_out();
@@ -3316,7 +3317,8 @@ impl Widget for Graph<'_> {
             lit: self.lit.as_ref(),
             ink: self.palette.trace_colour(facts.stored.as_ref()),
             roles: &roles,
-            paints,
+            paints: (held.as_ref()).map_or(&[], |h| &h.answer.markers.paints),
+            written: self.written,
             decoded: self.decoded,
             pixels_per_point: ui.pixels_per_point(),
             live: live.filter(|_| layout.overview.is_none()),

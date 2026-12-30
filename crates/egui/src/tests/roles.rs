@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use egui::epaint::ColorMode;
 use egui::{Color32, Pos2, Rect, Shape};
+use escapement_tickwave_view::format::annotations::Colour;
 use escapement_tickwave_view::roles::{Dash, Host as RoleHost};
 
 use super::*;
@@ -446,6 +447,62 @@ fn every_paint_over_the_window_draws_however_many_markers_it_holds() {
         near((late[0].0, late.last().unwrap().1), span),
         "{late:?} against {span:?}"
     );
+}
+
+/// The note being written paints as the sidecar's do, in the place of the one it changes, though the role
+/// it names comes with it.
+#[test]
+fn a_note_being_written_paints_its_wires_in_place_of_the_one_it_changes() {
+    let both = paint("p", 2.0, 4.0, "DIO3", "probe") + &paint("q", 5.0, 6.0, "DIO3", "probe");
+    let mut h = shown(&format!("{ROLES}{both}"), |_| {});
+    let green = |h: &Harness<'_, Host>| runs(&shows(h, GREEN, drawn(h).layout.lanes[3]), 0.0);
+    assert_eq!(green(&h).len(), 2);
+    let orange = Color32::from_rgb(230, 120, 0);
+    let mine = escapement_tickwave_view::format::annotations::Role {
+        name: "mine".into(),
+        label: "Mine".into(),
+        colour: Some(Colour {
+            day: "#e67800".into(),
+            night: "#e67800".into(),
+        }),
+        weight: 0.0,
+        dash: None,
+    };
+    let written = |on: &str| crate::WrittenNote {
+        annotation: escapement_tickwave_view::format::annotations::Annotation {
+            id: String::new(),
+            source: None,
+            target: None,
+            start: 3 * SECOND,
+            end: Some(7 * SECOND / 2),
+            channels: vec![on.into()],
+            label: None,
+            kind: None,
+            text: None,
+            paint: Some("mine".into()),
+            measure: None,
+            values: None,
+        },
+        instead: vec!["p".into()],
+        changes: Some(0),
+        role: Some(mine.clone()),
+    };
+    h.state_mut().written = Some(written("DIO3"));
+    h.step();
+    let lanes = drawn(&h).layout.lanes.clone();
+    let along = runs(&shows(&h, orange, lanes[3]), 0.0);
+    let span = (x_of(&h, 3 * SECOND), x_of(&h, 7 * SECOND / 2));
+    assert_eq!(along.len(), 1, "{along:?}");
+    assert!(near(along[0], span), "{along:?} against {span:?}");
+    let other = (x_of(&h, 5 * SECOND), x_of(&h, 6 * SECOND));
+    let left = green(&h);
+    assert_eq!(left.len(), 1, "the one it changes paints nothing: {left:?}");
+    assert!(near(left[0], other), "{left:?} against {other:?}");
+    // On another wire it paints that one alone.
+    h.state_mut().written = Some(written("DIO2"));
+    h.step();
+    assert!(shows(&h, orange, lanes[3]).is_empty());
+    assert!(!shows(&h, orange, lanes[2]).is_empty());
 }
 
 #[test]
