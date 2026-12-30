@@ -718,7 +718,9 @@ test("a capture's views are on the recording Save writes, by the names it gives 
   await expect(foot(view)).toHaveText(/SWCLK changes$/);
 });
 
-test("a view refused as a channel is trimmed counts nothing at the foot and comes to rest, and what the notice says of it goes once it folds, or shows no more", async ({ page }) => {
+/** A capture of three channels with SWD on two of them: `trims` sets what's kept of the third, and a
+ * view is refused then, which `why` says. */
+async function trimmable(page: Page) {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(["digital_3_0.bin", "digital_3_1.bin", "digital_3_2.bin"].map((f) => join(REPO, "testdata/saleae/identify-swd", f)));
   const view = viewOf(page);
@@ -728,7 +730,24 @@ test("a view refused as a channel is trimmed counts nothing at the foot and come
   await expect(entry(view, "swd")).toBeVisible({ timeout: 20_000 });
   await settled(view);
   const trims = (keep: { from: number; to: number } | null) => view.evaluate((v, keep) => void ((v as View & { shape: object }).shape = { digital_3_2: { offset: 0, keep } }), keep);
-  const why = view.locator(".notice").filter({ hasText: "it folds the capture as converted" });
+  return { view, trims, why: view.locator(".notice").filter({ hasText: "it folds the capture as converted" }) };
+}
+
+test("a view refused once it's taken at something else says no count of what it was taken at before", async ({ page }) => {
+  const { view, trims, why } = await trimmable(page);
+  await foot(view).click();
+  await settled(view);
+  await expect(foot(view)).toHaveText(/^[\d,]+digital_3_0 rises$/);
+  await trims({ from: 1000, to: 100_000_000 });
+  await expect(why).toBeVisible();
+  await choice(view, "what").selectOption({ label: "every SWD transfer" });
+  await settled(view);
+  await expect(why).toBeVisible();
+  await expect(foot(view)).toHaveText("persistence");
+});
+
+test("a view refused as a channel is trimmed counts nothing at the foot and comes to rest, and what the notice says of it goes once it folds, or shows no more", async ({ page }) => {
+  const { view, trims, why } = await trimmable(page);
   await trims({ from: 1000, to: 100_000_000 });
   for (let again = 0; again < 2; again++) {
     await foot(view).click();
