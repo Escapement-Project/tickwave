@@ -1291,7 +1291,7 @@ rows, and the chevron opens the rest.
 
 The names column is 232 px wide where the view has 860 px or more, and 176 px down to 640. Under
 that, each name stands on a line of its own over its row. A name that doesn't fit is cut, and shows
-whole on hover.
+whole on hover. The path of a simulator's wire, as `top.i2c.scl`, is cut at its start.
 
 At the column's right, each row reads at the pointer, or where the selected item starts while the
 pointer is elsewhere: a channel its level or its value, or the greatest and the least where one pixel

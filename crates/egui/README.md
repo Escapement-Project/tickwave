@@ -166,8 +166,9 @@ shows, and the strip for the cursors' flags at the top. The rows scroll between 
 always draws so. The time axis and the lane of notes lie over the rows and stay in sight while those
 scroll. The names stand in a column 232 points wide, or two fifths of a graph too narrow for that.
 There each row reads what its channel does at the pointer, and the column's corner gives the time. A
-name gives way to its reading, and the pointer resting on a name that's cut shows it whole. The key
-of who drives a wire stands under the wire's name, where a decoder or the sidecar paints it and
+name gives way to its reading, and the pointer resting on a name that's cut shows it whole. A wire's
+path through a simulator's scopes, as `top.i2c.scl`, is cut at its start, and `controls::cut_name` does
+the same for a name of yours. The key of who drives a wire stands under the wire's name, where a decoder or the sidecar paints it and
 they don't all look the same.
 
 In that column, a grip before a name moves its row among the others, by a drag or by the up and down
