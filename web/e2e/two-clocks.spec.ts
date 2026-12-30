@@ -31,6 +31,9 @@ test.beforeAll(() => {
 });
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+/** Either edge of a pulse, as they are the same way off. */
+const MET = /^SYNC ([↑↓]) on TRIG \1$/;
+
 type Clocks = Record<string, { stretch: { num: number; den: number }; pins: number[] }>;
 type Merging = { aligns: Record<string, number>; clocks: Clocks; setWindow(a: number, b: number): void; settled(): Promise<void> };
 const at = (view: Locator) => view.evaluate((v) => ({ align: (v as unknown as Merging).aligns["panel.tickwave"], clock: (v as unknown as Merging).clocks["panel.tickwave"] ?? null }));
@@ -87,12 +90,14 @@ test("a recording held at one event and dragged at another is stretched between 
   await show(view, PULSES[4], 2_000_000);
   const says = view.locator(".align-says");
   const from = await drag(page, view, await px(view, 490_000, 2_000_000), 0.4);
-  await expect(says).toHaveText("250.0 ppm slow, on an edge");
+  await expect(says).toHaveText(/^250\.0 ppm slow, SYNC ([↑↓]) on TRIG \1$/);
   await page.mouse.move(from.x + (await px(view, 475_000, 2_000_000)), from.y);
   await expect(says).toHaveText(/^2[34]\d\.\d ppm slow$/);
   await page.mouse.up();
   await expect(hold).toHaveText("250.0 ppm slow");
   await expect(hold).toHaveAccessibleName("Hold panel.tickwave where it is, its clock 250.0 ppm slow");
+  const met = page.locator(".take-head").nth(1).locator(".met");
+  await expect(met).toHaveText(MET);
   const { align: moved, clock: now } = await at(view);
   expect(now!.pins[0]).toBe(clock!.pins[0]);
   expect(now!.pins).toHaveLength(2);
@@ -118,11 +123,12 @@ test("a recording held at one event and dragged at another is stretched between 
   expect(trig).toHaveLength(10);
   for (const t of trig) expect(Math.min(...sync.map((s) => Math.abs(s - t))), `the edge at ${t}`).toBeLessThanOrEqual(20);
 
-  // Shape again has it held and stretched as it was.
+  // Shape again has it held and stretched as it was, and says which edges met.
   await fromName(page, "Shape again");
   await expect(page.locator(".take-head")).toHaveCount(2);
   await expect(hold).toHaveText("250.0 ppm slow");
   expect(await at(page.locator("tickwave-view"))).toEqual({ align: moved, clock: now });
+  await expect(met).toHaveText(MET);
 });
 
 test("let go, its clock runs alike again from where it was held, and the arrow keys stretch it while it's held", async ({ page }) => {
@@ -158,8 +164,10 @@ test("a recording of a merge keeps its stretch as another is added", async ({ pa
   const { view, hold } = await lined(page);
   await hold.click();
   await show(view, PULSES[4], 2_000_000);
-  await view.locator(".grip.head").nth(1).focus();
-  for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+ArrowRight");
+  await drag(page, view, await px(view, 490_000, 2_000_000), 0.4);
+  await page.mouse.up();
+  const met = page.locator(".take-head").nth(1).locator(".met");
+  await expect(met).toHaveText(MET);
   const { align, clock } = await at(view);
   const says = (await hold.textContent())!;
   await page.locator("#add-files").setInputFiles(join(REPO, "web/fixtures/energy.tickwave"));
@@ -167,6 +175,11 @@ test("a recording of a merge keeps its stretch as another is added", async ({ pa
   // The three's axis ticks 12 times as fast as the two's.
   await expect.poll(() => at(page.locator("tickwave-view"))).toEqual({ align: 12 * align, clock: { stretch: clock!.stretch, pins: clock!.pins.map((t) => 12 * t) } });
   await expect(hold).toHaveText(says);
+  await expect(met).toHaveText(MET);
+  // The two edges go apart as it's stretched further.
+  await view.locator(".grip.head").nth(1).focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect(met).toHaveText("");
 });
 
 test("a view of one recording refuses to stretch a group", async ({ page }) => {

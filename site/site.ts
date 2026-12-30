@@ -1458,6 +1458,7 @@ function openPage(): void {
       const clocks = taking.clocks(saved, info.timebase);
       view.clocks = clocks;
       taking.fillClocks(clocks);
+      taking.fillMets(saved, info.timebase);
       giveRows();
       view.addEventListener("tickwave-shape", (e) => {
         const d = (e as CustomEvent<{ shape: Record<string, ChannelShape>; aligns: Record<string, number>; clocks: Record<string, GroupClock>; channels: string[] }>).detail;

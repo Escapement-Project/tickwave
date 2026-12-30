@@ -8,9 +8,10 @@ import { browserKey } from "../keys.ts";
 import { isMergePreview } from "../merge-preview.ts";
 import { formatInterval } from "../readouts.ts";
 import type { Plot } from "../render/plot.ts";
-import { alignedBy, endMoved, gripLabel, heldKeep, keyStep, movedBy, nearestEdge, onSourceTicks, sharedEdge, snap, type Span } from "../shape-rules.ts";
+import { lowerBound } from "../search.ts";
+import { alignedBy, endMoved, gripLabel, heldKeep, keyStep, landed, metSaid, movedBy, nearestEdge, onSourceTicks, sharedEdge, type EdgeOf, type Met, type Near, type Span } from "../shape-rules.ts";
 import { placing, ShapedSource } from "../shaped-source.ts";
-import { channelStart, mapOf, readingStep, type Ratio } from "../source.ts";
+import { channelStart, mapOf, readingStep, rebased, type Channel, type Edges, type Ratio } from "../source.ts";
 import { ALIKE, alike, driftText, placeOf, stretched, tickAt, type Lie } from "../two-clocks.ts";
 import { indexAnnotations, type Annotation, type Resolved } from "../annotations.ts";
 import type { Loaded } from "./base.ts";
@@ -26,6 +27,9 @@ const SETS_OFF_PX = 4;
 export const RELEASE_SNAP_PX = 24;
 /** How near the plot's edge a recording dragged scrolls the window that way, in CSS pixels. */
 const EDGE_PX = 8;
+
+/** Of a drag that catches on nothing. */
+const FREE = { further: 0, met: null } as const;
 
 /** A channel's shape in the convert flow: the ticks it is moved by, and the part of its own data kept. */
 export interface ChannelShape {
@@ -49,6 +53,16 @@ export interface GroupClock {
 }
 
 type Keep = Span;
+
+/** A row's edges in hand, from `start` on, where the plot draws them. */
+interface EdgesShown {
+  readonly index: number;
+  readonly channel: Channel;
+  readonly start: number;
+  readonly data: Edges;
+}
+
+const ticksOf = (rows: readonly EdgesShown[]) => rows.map((r) => r.data.ticks);
 
 /** How the channels stood as an end of all that is kept (trim-ends.ts) was taken hold of: where it was,
  * and what each one kept. */
@@ -87,6 +101,8 @@ export interface ShapingHost {
    * an alignment is set: what reads the recording shaped (`shaped`) may read it again. Never during
    * a drag. */
   shapeSettled(): void;
+  /** Group `group` was let go with an edge of its on another's, or those two lie on each other no more. */
+  met(group: string, met: Met | null): void;
   emit(name: string, detail: unknown): void;
   fail(e: unknown): void;
 }
@@ -120,6 +136,9 @@ export class ShapingEditor {
   /** Alignments asked for before the recording arrived, applied once it has. */
   #pendingAligns: Record<string, number> | null = null;
   #pendingClocks: Record<string, GroupClock | null> | null = null;
+  /** By group, the edges that met as it was let go, and how far apart its stretch's rounding left them. */
+  readonly #mets = new Map<string, { readonly met: Met; readonly apart: number }>();
+  #pendingMets: ReadonlyMap<string, Met> | null = null;
   /** One a group while the view shapes: a drag sideways moves the whole group. */
   #heads = new Map<string, HTMLElement>();
   /** A line down the rows at each place a group is held or was stretched to. */
@@ -344,6 +363,29 @@ export class ShapingEditor {
     this.#clocked();
   }
 
+  /** The edges that met in this recording as it was shaped before. */
+  set mets(v: ReadonlyMap<string, Met>) {
+    if (!this.#asLoaded || !this.#shaped || !this.#host.current()) {
+      this.#pendingMets = v;
+      return;
+    }
+    this.#mets.clear();
+    for (const [group, met] of v) this.#mets.set(group, { met, apart: this.#apart(met) });
+  }
+
+  /** How far apart the edges of `met` lie. */
+  #apart({ moved, onto }: Met): number {
+    const at = ({ channel, tick }: EdgeOf) => this.#placing(this.#asLoaded!.info.channels.findIndex((c) => c.name === channel)).place(tick);
+    return at(moved) - at(onto);
+  }
+
+  /** Group `group` is let go where `met`. */
+  #letGo(group: string, met: Met | null): void {
+    if (!met) return;
+    this.#mets.set(group, { met, apart: this.#apart(met) });
+    this.#host.met(group, met);
+  }
+
   /** The view's `hold`. */
   hold(name: string): void {
     this.#stretches(name);
@@ -354,7 +396,7 @@ export class ShapingEditor {
     else {
       const { start, end } = this.#host.plot.view;
       const [mine, others] = this.#edges(this.#members(name));
-      const at = sharedEdge(mine, others, { from: start, to: end }) ?? Math.round((start + end) / 2);
+      const at = sharedEdge(ticksOf(mine), ticksOf(others), { from: start, to: end }) ?? Math.round((start + end) / 2);
       this.#hold(name, [tickAt(lie, at)], lie);
     }
     this.#clocked();
@@ -450,6 +492,7 @@ export class ShapingEditor {
       this.#keep.clear();
       this.#aligns.clear();
       this.#clocks.clear();
+      this.#mets.clear();
       this.#host.plot.kept.clear();
     }
     this.#asLoaded = l;
@@ -507,6 +550,7 @@ export class ShapingEditor {
     this.#pendingShape = shape;
     this.#pendingAligns = aligns;
     this.#pendingClocks = clocks;
+    this.#pendingMets = null;
   }
 
   /** Alignments and shapes asked for before the recording was here to shape. */
@@ -514,13 +558,16 @@ export class ShapingEditor {
     const aligns = this.#pendingAligns;
     const clocks = this.#pendingClocks;
     const shape = this.#pendingShape;
+    const mets = this.#pendingMets;
     this.#pendingAligns = null;
     this.#pendingClocks = null;
     this.#pendingShape = null;
+    this.#pendingMets = null;
     try {
       if (aligns) this.aligns = aligns;
       if (clocks) this.clocks = clocks;
       if (shape) this.shape = shape;
+      if (mets) this.mets = mets;
     } catch (e) {
       this.#host.fail(e);
     }
@@ -567,8 +614,8 @@ export class ShapingEditor {
 
   /** Has group `name`, which lay at `from`, stretch about its pin so that its tick `at` comes to `to`:
    * or, where an edge of it then lies within `px` pixels of another group's, that edge onto that one.
-   * Whether it did. */
-  #stretchGroup(name: string, from: Lie, at: number, to: number, px: number): boolean {
+   * The two edges, where it did. */
+  #stretchGroup(name: string, from: Lie, at: number, to: number, px: number): Met | null {
     const [pin] = this.#clocks.get(name)!.pins;
     const channels = this.#asLoaded!.info.channels;
     const term = Math.max(...[...this.#members(name)].flatMap((i) => (channels[i].kind === "unavailable" ? [1] : Object.values(mapOf(channels[i]).m))));
@@ -576,13 +623,13 @@ export class ShapingEditor {
     const near = px > 0 ? this.#nearHeld(name, lie, at, px) : null;
     if (near) at = near.at;
     this.#hold(name, at === pin ? [pin] : [pin, at], near ? stretched(from, pin, near.at, near.to, term) : lie);
-    return near !== null;
+    return near && near.met;
   }
 
   /** The edge shown of group `name`, held and lying at `lie`, that is nearest another group's within
-   * `px` pixels, by its own tick, and the edge it's near. One nearer the pin than half of the way to
-   * its tick `at` says little of how far the clock is off, and doesn't count. */
-  #nearHeld(name: string, lie: Lie, at: number, px: number): { readonly at: number; readonly to: number } | null {
+   * `px` pixels, by its own tick, and the edge it's near: the two are `met`. One nearer the pin than
+   * half of the way to its tick `at` says little of how far the clock is off, and doesn't count. */
+  #nearHeld(name: string, lie: Lie, at: number, px: number): { readonly at: number; readonly to: number; readonly met: Met } | null {
     const [pin] = this.#clocks.get(name)!.pins;
     const [now, plot] = [this.#lie(name), this.#host.plot];
     const [moving, others] = this.#edges(this.#members(name));
@@ -590,8 +637,8 @@ export class ShapingEditor {
       const own = tickAt(now, t);
       return (own - pin) / (at - pin) >= 0.5 ? placeOf(lie, own) : -Infinity;
     };
-    const near = nearestEdge(moving, others, place, { from: Math.ceil(plot.view.start), to: Math.floor(plot.view.end) + 1 }, px * plot.perPx);
-    return near && { at: tickAt(now, near.edge), to: near.to };
+    const near = nearestEdge(ticksOf(moving), ticksOf(others), place, { from: Math.ceil(plot.view.start), to: Math.floor(plot.view.end) + 1 }, px * plot.perPx);
+    return near && { at: tickAt(now, near.edge), to: near.to, met: this.#met(near, moving, others) };
   }
 
   /** Keeps `keep` of channel `i`'s own data, within it and at least a tick long; null keeps all. */
@@ -635,38 +682,38 @@ export class ShapingEditor {
     this.#host.emit("tickwave-shape", { shape: this.shape, aligns: this.aligns, clocks: this.clocks, channels: order, change, ...what });
   }
 
-  /**
-   * Channel `i`'s offset `to`, or the one that puts the edge of it shown nearest another row's shown
-   * edge on that edge, where the two are within a few pixels. Rows read at a scale with no edges in
-   * hand have none to snap to.
-   */
-  #snapMove(i: number, to: number): number {
-    return to + (this.#snap(new Set([i]), to - this.#own(i)) ?? 0);
-  }
-
-  /** Group `name`'s alignment `to`, or the one that puts an edge of it shown nearest another
-   * group's shown edge, or an ungrouped row's, on that edge. */
-  #snapGroup(name: string, to: number, px = SNAP_PX): number {
-    const mine = this.#members(name);
-    return to + (this.#snap(mine, to - (this.#aligns.get(name) ?? 0), px) ?? 0);
-  }
-
   /** The least further move that lands an edge shown of the rows `moving`, moved `by` ticks more
-   * than now, on an edge shown of another row within `px` pixels; null where none is that near. A
-   * capture's channels that aren't taken have none to snap to, nor any that snap. */
-  #snap(moving: ReadonlySet<number>, by: number, px = SNAP_PX): number | null {
+   * than now, on an edge shown of another row within `px` pixels, and the two that then `met`. None
+   * further where no edge is that near: rows read at a scale with no edges in hand have none to snap
+   * to. A capture's channels that aren't taken have none either, nor any that snap. */
+  #snap(moving: ReadonlySet<number>, by: number, px = SNAP_PX): { readonly further: number; readonly met: Met | null } {
     const { start, end } = this.#host.plot.view;
     const [mine, others] = this.#edges(moving);
     // `by` and the edges are whole ticks, so an edge moved lies in the view from ceil(start) to
     // floor(end): a fractional `by` would need the view's own ends.
-    return snap(mine, others, by, { from: Math.ceil(start), to: Math.floor(end) + 1 }, px * this.#host.plot.perPx);
+    const near = nearestEdge(ticksOf(mine), ticksOf(others), (t) => t + by, { from: Math.ceil(start), to: Math.floor(end) + 1 }, px * this.#host.plot.perPx);
+    return near ? { further: near.to - near.edge - by, met: this.#met(near, mine, others) } : { further: 0, met: null };
+  }
+
+  /** The two edges that are `near`, as the recording has them. */
+  #met(near: Near, moving: readonly EdgesShown[], others: readonly EdgesShown[]): Met {
+    const edge = ({ index, channel, start, data }: EdgesShown, at: number): EdgeOf => {
+      const { level, ticks } = rebased(channel, start, data, at).edges;
+      return { channel: channel.name, tick: this.#placing(index).tick(at), rises: (level ^ (lowerBound(ticks, at) & 1)) === 0 };
+    };
+    return { moved: edge(moving[near.mine], near.edge), onto: edge(others[near.theirs], near.to) };
+  }
+
+  /** `met` in words, where two did. */
+  #metSaid(met: Met | null): string | null {
+    return met && metSaid(met, (name) => this.#host.plot.shownName({ name }));
   }
 
   /** The edges in hand of the rows `moving`, and of the others. */
-  #edges(moving: ReadonlySet<number>): [ArrayLike<number>[], ArrayLike<number>[]] {
+  #edges(moving: ReadonlySet<number>): [EdgesShown[], EdgesShown[]] {
     const { tracks, pale } = this.#host.plot;
-    const shown = tracks.flatMap((t) => (t.tile?.kind === "edges" && !pale.has(t.index) ? [{ index: t.index, ticks: t.tile.data.ticks }] : []));
-    const rows = (mine: boolean) => shown.filter((t) => moving.has(t.index) === mine).map((t) => t.ticks);
+    const shown = tracks.flatMap(({ index, channel, tile }) => (tile?.kind === "edges" && !pale.has(index) ? [{ index, channel, start: tile.start, data: tile.data }] : []));
+    const rows = (mine: boolean) => shown.filter((t) => moving.has(t.index) === mine);
     return [rows(true), rows(false)];
   }
 
@@ -692,6 +739,11 @@ export class ShapingEditor {
 
   /** Each shown row's grip and trim handles, and each group's head grip, where the rows lie. */
   place(): void {
+    for (const [group, { met, apart }] of this.#on ? this.#mets : []) {
+      if (this.#apart(met) === apart) continue;
+      this.#mets.delete(group);
+      this.#host.met(group, null);
+    }
     const l = this.#host.plot.layout;
     const rows = this.#on && l ? l.rows : [];
     const shown = new Set(rows.map((r) => r.track.index).filter((i) => !this.#derived(i)));
@@ -876,13 +928,13 @@ export class ShapingEditor {
       const offset = this.#shaped?.offsets[i];
       const to = Math.round(drag.offset + (e.clientX - drag.x) * this.#host.plot.perPx);
       // Alt moves it freely; else an edge of it lands on another row's edge within a few pixels.
-      const snapped = e.altKey ? to : this.#snapMove(i, to);
-      this.#moveChannel(i, snapped);
+      const { further, met } = e.altKey ? FREE : this.#snap(new Set([i]), to - this.#own(i));
+      this.#moveChannel(i, to + further);
       if (this.#shaped?.offsets[i] !== offset) this.#shapeChanged("move", i);
       this.place();
       if (says.isConnected || this.#own(i) !== drag.offset) {
         const { info } = this.#asLoaded!;
-        this.#say(says, movedBy(this.#own(i), info.timebase, readingStep(info, [i]), snapped !== to), x, y);
+        this.#say(says, movedBy(this.#own(i), info.timebase, readingStep(info, [i]), this.#metSaid(met)), x, y);
       }
     });
     const end = (e: PointerEvent) => {
@@ -933,22 +985,22 @@ export class ShapingEditor {
     const follow = () => {
       if (!drag) return;
       if (this.#clocks.has(name)) {
-        const landed = this.#stretchGroup(name, drag.from, tickAt(drag.from, Math.round(drag.tick)), Math.round(plot.tickAt(drag.x)), drag.alt ? 0 : SNAP_PX);
+        const met = this.#stretchGroup(name, drag.from, tickAt(drag.from, Math.round(drag.tick)), Math.round(plot.tickAt(drag.x)), drag.alt ? 0 : SNAP_PX);
         this.place();
         this.#shapeChanged("align", name);
-        this.#say(says, `${driftText(this.#lie(name).stretch) || "Both clocks alike"}${landed ? ", on an edge" : ""}`, drag.x, drag.y);
+        this.#say(says, landed(driftText(this.#lie(name).stretch) || "Both clocks alike", this.#metSaid(met)), drag.x, drag.y);
         return;
       }
       const was = this.#aligns.get(name) ?? 0;
       const to = Math.round(drag.from.align + plot.tickAt(drag.x) - drag.tick);
-      const snapped = drag.alt ? to : this.#snapGroup(name, to);
-      this.#moveGroup(name, snapped);
+      const { further, met } = drag.alt ? FREE : this.#snap(this.#members(name), to - was);
+      this.#moveGroup(name, to + further);
       if ((this.#aligns.get(name) ?? 0) !== was) {
         this.place();
         this.#shapeChanged("align", name);
       }
       const { info } = this.#asLoaded!;
-      this.#say(says, alignedBy(this.#aligns.get(name) ?? 0, info.timebase, readingStep(info, [...this.#members(name)]), snapped !== to), drag.x, drag.y);
+      this.#say(says, alignedBy(this.#aligns.get(name) ?? 0, info.timebase, readingStep(info, [...this.#members(name)]), this.#metSaid(met)), drag.x, drag.y);
     };
     /** While the pointer is held at the plot's edge, the window moves that way a frame at a time. */
     const scroll = (now: number) => {
@@ -995,14 +1047,15 @@ export class ShapingEditor {
         if (near) this.#stretchGroup(name, this.#lie(name), near.at, near.to, 0);
         this.place();
         this.#shapeChanged("align", name);
+        this.#letGo(name, near && near.met);
       }
-      const at = this.#aligns.get(name) ?? 0;
-      const landed = e.altKey || clock ? at : this.#snapGroup(name, at, RELEASE_SNAP_PX);
-      if (landed !== at) {
-        this.#moveGroup(name, landed);
+      const { further, met } = e.altKey || clock ? FREE : this.#snap(this.#members(name), 0, RELEASE_SNAP_PX);
+      if (further !== 0) {
+        this.#moveGroup(name, (this.#aligns.get(name) ?? 0) + further);
         this.place();
         this.#shapeChanged("align", name);
       }
+      this.#letGo(name, met);
       drag = null;
       says.remove();
       g.classList.remove("dragging");

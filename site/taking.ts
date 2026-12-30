@@ -8,6 +8,7 @@ import type { Derive } from "../web/src/convert/protocol.ts";
 import type { CaptureOwn } from "../web/src/elements/capture.ts";
 import { icon } from "../web/src/elements/icons.ts";
 import { closeButton } from "../web/src/elements/sheet.ts";
+import { wayOf, type EdgeOf, type Met } from "../web/src/shape-rules.ts";
 import type { Ratio } from "../web/src/source.ts";
 import { driftText } from "../web/src/two-clocks.ts";
 import { alignLabel, channelAbout, count, edgesSaid, foldLabel, holdLabel, keptSaid, movedSaid, removeLabel, ticksOf, timeOf } from "./capture.ts";
@@ -58,6 +59,8 @@ export interface Head {
   /** Holds it where it is, or lets it go; and beside its mark, how far its clock is off. */
   readonly hold: HTMLButtonElement;
   readonly held: HTMLElement;
+  /** Which of its edges lies on whose, since it was dragged there. */
+  readonly met: HTMLElement;
 }
 
 export interface TakingHost {
@@ -79,8 +82,9 @@ export interface TakingHost {
 export interface Fields {
   readonly rows: ReadonlyMap<string, { readonly take: boolean; readonly name: string; readonly unit: string; readonly times: readonly string[] }>;
   readonly aligns: ReadonlyMap<string, string>;
-  /** How the recordings that are held are stretched, in ticks of `timebase`. */
+  /** How the recordings that are held are stretched, and the edges that met, in ticks of `timebase`. */
   readonly clocks: Readonly<Record<string, GroupClock>>;
+  readonly mets: ReadonlyMap<string, Met>;
   readonly timebase: Ratio | null;
 }
 
@@ -114,6 +118,8 @@ export class Taking {
   readonly #moved = new Map<string, string>();
   readonly folded = new Set<string>();
   #clocks: Readonly<Record<string, GroupClock>> = {};
+  /** By a head's name. */
+  readonly #mets = new Map<string, Met>();
 
   /** `under` stands under the rows. */
   constructor(under: HTMLElement, host: TakingHost) {
@@ -150,6 +156,7 @@ export class Taking {
     for (const name of this.folded) if (!heads.includes(name)) this.folded.delete(name);
     this.#heads = heads.map((name, k) => this.#head(name, k));
     this.fillClocks({});
+    this.#mets.clear();
     this.#count();
   }
 
@@ -198,7 +205,7 @@ export class Taking {
     const longest = Math.ceil(Math.max(0, ...rows.map((r) => g.measureText(r.own).width)));
     const wide = Math.min(OWN.most, Math.max(OWN.least, longest));
     for (const r of rows) r.el.style.setProperty("--own", `${wide}px`);
-    return { rows: new Map(rows.map((r) => [r.key, r.el])), heads: new Map(this.#heads.map((h) => [h.name, h.el])), all: this.#all, under: this.#under, wider: wide - OWN.least, rename: (name) => this.#rename(name) };
+    return { rows: new Map(rows.map((r) => [r.key, r.el])), heads: new Map(this.#heads.map((h) => [h.name, h.el])), all: this.#all, under: this.#under, wider: wide - OWN.least, rename: (name) => this.#rename(name), mets: new Map(this.#mets), met: (group, met) => this.#meet(group, met) };
   }
 
   /** Has the reader type another name for channel `key`. */
@@ -264,6 +271,28 @@ export class Taking {
     return Object.fromEntries(here.map(([name, c]) => [name, { ...c, pins: c.pins.map((t) => rescale(t, timebase ?? tb, tb)) }]));
   }
 
+  /** The edges that met in `saved`, of recordings and channels still here, in ticks of `tb`. */
+  fillMets({ mets, timebase }: Fields, tb: Ratio): void {
+    const edge = (e: EdgeOf): EdgeOf => ({ ...e, tick: rescale(e.tick, timebase ?? tb, tb) });
+    for (const [name, { moved, onto }] of mets) {
+      if (this.#heads.some((h) => h.name === name) && this.row(moved.channel) && this.row(onto.channel)) this.#meet(name, { moved: edge(moved), onto: edge(onto) });
+    }
+  }
+
+  #meet(name: string, met: Met | null): void {
+    if (met) this.#mets.set(name, met);
+    else this.#mets.delete(name);
+    this.#sayMets();
+  }
+
+  #sayMets(): void {
+    for (const { name, met: el } of this.#heads) {
+      const met = this.#mets.get(name);
+      const called = (e: EdgeOf) => make("b", "", { textContent: this.nameOf(e.channel) });
+      el.replaceChildren(...(met ? [called(met.moved), ` ${wayOf(met.moved)} on `, called(met.onto), ` ${wayOf(met.onto)}`] : []));
+    }
+  }
+
   /** What `row`'s times say, or null where one reads as none: that one is marked. */
   shapeOf(times: Times, tb: Ratio): ChannelShape | null {
     const [offset, from, to] = timesOf(times).map((f) => read(f, tb));
@@ -281,6 +310,7 @@ export class Taking {
       rows: new Map(this.#rows.map((r) => [r.key, { take: r.take.checked, name: r.name.value, unit: r.typedUnit?.value ?? "", times: r.times ? timesOf(r.times).map(time) : [] }])),
       aligns: new Map(this.#heads.map((h) => [h.name, time(h.align)])),
       clocks: this.#clocks,
+      mets: new Map(this.#mets),
       timebase: tb,
     };
   }
@@ -359,6 +389,7 @@ export class Taking {
         take.checked = true;
         this.#took();
       }
+      this.#sayMets();
       this.#host.named();
     });
     for (const f of [name, typedUnit]) f?.addEventListener("keydown", (e) => {
@@ -410,8 +441,9 @@ export class Taking {
     hold.addEventListener("click", () => this.#host.hold(name));
     const pill = make("div", "pill");
     pill.append(by, hold);
-    el.append(who, pill);
-    const head: Head = { name, el, align, hold, held };
+    const met = make("div", "met");
+    el.append(who, pill, met);
+    const head: Head = { name, el, align, hold, held, met };
     align.addEventListener("change", () => this.#host.aligned(head));
     return head;
   }

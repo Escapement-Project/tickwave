@@ -15,5 +15,5 @@ runTable("shape", {
   key_step: (a) => keyStep(a.per_px, a.shift, a.step ? ratio(a.step) : undefined),
   on_source_ticks: (a) => onSourceTicks(a.ticks, ratio(a.step)),
   grip_label: (a) => gripLabel(a.name, a.moved, ratio(a.timebase), ratio(a.step), a.group),
-  aligned_by: (a) => alignedBy(a.aligned, ratio(a.timebase), ratio(a.step), a.snapped),
+  aligned_by: (a) => alignedBy(a.aligned, ratio(a.timebase), ratio(a.step), a.snapped ? "on an edge" : null),
 });

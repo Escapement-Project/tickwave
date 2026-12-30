@@ -23,6 +23,14 @@ export function snap(moving: readonly ArrayLike<number>[], others: readonly Arra
   return near && near.to - near.edge - by;
 }
 
+/** An edge of the rows moved, and the edge of another's that it's near, each with its row's place among them. */
+export interface Near {
+  readonly edge: number;
+  readonly to: number;
+  readonly mine: number;
+  readonly theirs: number;
+}
+
 /**
  * The edge of the rows `moving`, each edge of theirs put where `place` has it, that lies nearest an
  * edge of the rows `others`, within `reach` ticks: where it is now, and the edge it's near. Null
@@ -30,19 +38,19 @@ export function snap(moving: readonly ArrayLike<number>[], others: readonly Arra
  * drawn. An edge of `moving` counts only where it is put in `window`; another row's counts wherever
  * it lies. Of edges as near, the first found wins.
  */
-export function nearestEdge(moving: readonly ArrayLike<number>[], others: readonly ArrayLike<number>[], place: (tick: number) => number, window: Span, reach: number): { readonly edge: number; readonly to: number } | null {
-  let best: { edge: number; to: number } | null = null;
+export function nearestEdge(moving: readonly ArrayLike<number>[], others: readonly ArrayLike<number>[], place: (tick: number) => number, window: Span, reach: number): Near | null {
+  let best: Near | null = null;
   let least = Infinity;
-  for (const mine of moving) {
-    for (const theirs of others) {
-      for (let i = 0; i < mine.length; i++) {
-        const at = place(mine[i]);
+  for (const [mine, edges] of moving.entries()) {
+    for (const [theirs, ticks] of others.entries()) {
+      for (let i = 0; i < edges.length; i++) {
+        const at = place(edges[i]);
         if (at < window.from || at >= window.to) continue;
-        const k = lowerBound(theirs, at);
+        const k = lowerBound(ticks, at);
         for (const j of [k - 1, k]) {
-          if (j < 0 || j >= theirs.length) continue;
-          const d = Math.abs(theirs[j] - at);
-          if (d <= reach && d < least) [best, least] = [{ edge: mine[i], to: theirs[j] }, d];
+          if (j < 0 || j >= ticks.length) continue;
+          const d = Math.abs(ticks[j] - at);
+          if (d <= reach && d < least) [best, least] = [{ edge: edges[i], to: ticks[j], mine, theirs }, d];
         }
       }
     }
@@ -113,11 +121,31 @@ export function gripLabel(name: string, moved: number, timebase: Ratio, step: Ra
     : `Move ${name}, now ${where}. Left and right move it in time, with Shift further; up and down move its row.`;
 }
 
-const landed = (ticks: number, timebase: Ratio, step: Ratio, snapped: boolean) => `${formatInterval(ticks, timebase, step)}${snapped ? ", on an edge" : ""}`;
+/** An edge, by its channel's name in the recording and its tick there. */
+export interface EdgeOf {
+  readonly channel: string;
+  readonly tick: number;
+  readonly rises: boolean;
+}
+
+/** An edge that a drag put on another's. */
+export interface Met {
+  readonly moved: EdgeOf;
+  readonly onto: EdgeOf;
+}
+
+/** Which way an edge goes. */
+export const wayOf = (e: EdgeOf) => (e.rises ? "\u2191" : "\u2193");
+
+/** `PGOOD ↑ on nRESET ↑`, each channel as `name` has it. */
+export const metSaid = ({ moved, onto }: Met, name: (channel: string) => string) => `${name(moved.channel)} ${wayOf(moved)} on ${name(onto.channel)} ${wayOf(onto)}`;
+
+/** What a drag has come to, and after a comma the edges that `met` there. */
+export const landed = (to: string, met: string | null) => (met === null ? to : `${to}, ${met}`);
 
 /** What a recording's grip says beside the pointer as it drags: its alignment, in the words of its
- * field, and where `snapped`, that it lies on an edge. */
-export const alignedBy = (aligned: number, timebase: Ratio, step: Ratio, snapped: boolean) => `Aligned by ${landed(aligned, timebase, step, snapped)}`;
+ * field, and the edges that `met`. */
+export const alignedBy = (aligned: number, timebase: Ratio, step: Ratio, met: string | null) => landed(`Aligned by ${formatInterval(aligned, timebase, step)}`, met);
 
 /** The same of a channel's grip: its own move. */
-export const movedBy = (moved: number, timebase: Ratio, step: Ratio, snapped: boolean) => `Moved by ${landed(moved, timebase, step, snapped)}`;
+export const movedBy = (moved: number, timebase: Ratio, step: Ratio, met: string | null) => landed(`Moved by ${formatInterval(moved, timebase, step)}`, met);

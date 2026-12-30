@@ -349,9 +349,10 @@ folder has an entry of its own, Add a Logic 2 export to this one…. Both are th
 axis, each under a line with its name. + Row has both entries too.
 
 Drag that line sideways to line the capture up with the first. It moves all of its channels, and
-catches on edges as a single one does. You can also type the time in the line, such as +184.9123 ms.
-The chevron before the name folds the capture's rows away, and the × after it takes the capture out
-again.
+catches on edges as a single one does. The line then says which two edges met, such as PGOOD ↑ on
+nRESET ↑, so you can see if it caught on the wrong one. You can also type the time in the line, such as
++184.9123 ms. The chevron before the name folds the capture's rows away, and the × after it takes the
+capture out again.
 
 If the two line up at one event and are apart at a later one, their clocks don't run alike. Go back to
 the first event and press Hold it here in the capture's line. Then find an event as far from there as

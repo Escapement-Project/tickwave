@@ -256,8 +256,9 @@ saved, too, and take it out again. The view and your notes stay as they were, an
 recording with the new channel in it. One at an address is downloaded for that, all of it.
 
 A second capture comes in under a line with its name. Drag the line to line it up, type the time in it,
-fold its rows away, or take it out there. Shape again keeps each capture's alignment, where all but the
-first one's were lost.
+fold its rows away, or take it out there. When it catches on an edge, it says which two met, such as
+PGOOD ↑ on nRESET ↑. Shape again keeps each capture's alignment, where all but the first one's were
+lost.
 
 Keep a channel or a decoder at the top, and it stays in sight while the other rows scroll. Hide one you
 don't need. A decoder goes on decoding while it's hidden, and Save keeps it that way. Both are at the

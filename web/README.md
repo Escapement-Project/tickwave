@@ -2096,7 +2096,8 @@ channel has no grip or bars: it moves and trims with its first operand.
 
 A group's head is a band across the plot, which moves the whole group in time (see `groups`). An edge
 of it lands on another group's within 6 pixels as it moves and within 24 when it is let go, unless Alt
-is held. It says the group's alignment beside the pointer. Held at the plot's edge, or past it, it scrolls the
+is held. It says the group's alignment beside the pointer, and the two edges where one landed, such as
+"PGOOD ↑ on nRESET ↑". Held at the plot's edge, or past it, it scrolls the
 window that way at a plot's width a second.
 
 A group that is held (`hold`, `clocks`) stretches instead: the place it's held at stays, and what is under

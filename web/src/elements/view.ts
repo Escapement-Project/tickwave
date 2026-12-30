@@ -740,6 +740,7 @@ export class TickwaveView extends TickwaveElement {
         this.#tools?.shelf.pairsChanged();
         void this.#marks.render();
       },
+      met: (group, met) => this.#tools?.capture.own?.met(group, met),
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
     });
@@ -1957,6 +1958,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.list = this.#rows.list(this.#viewer.clientWidth);
     const narrow = (this.#plot.list?.band ?? 0) > 0;
     const tools = this.#tools;
+    tools?.capture.room(narrow);
     this.#over.room(this.#article, narrow);
     this.#viewer.classList.toggle("narrow", narrow);
     this.#viewer.classList.toggle("in-article", this.#article);

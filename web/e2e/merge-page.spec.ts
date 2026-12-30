@@ -409,7 +409,7 @@ test("a recording's grip snaps it onto the other's edges when let go within 24 p
     await page.mouse.up();
     if (alt) await page.keyboard.up("Alt");
   };
-  // 15 px on, short of the 6 px snap while it moves: said beside the pointer, not on an edge.
+  // 15 px on, short of the 6 px snap while it moves: said beside the pointer, on no edge.
   await drag(15, false, false);
   await expect(said).toBeVisible();
   await expect(said).toHaveText(/^Aligned by \d[\d.]*\u00a0.s$/);
@@ -425,7 +425,7 @@ test("a recording's grip snaps it onto the other's edges when let go within 24 p
   // Within 6 px while it moves, it says so.
   await view.evaluate((v) => void ((v as unknown as Grouped).aligns = { "copy.tickwave": 0 }));
   await drag(3, false, false);
-  await expect(said).toHaveText(/, on an edge$/);
+  await expect(said).toHaveText(/, copy\/DIO0 [↑↓] on DIO0 [↑↓]$/);
   await page.mouse.up();
   // Let go 40 px on, more than 24 px from any edge: it stays where it was let go.
   await drag(40);

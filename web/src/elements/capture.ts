@@ -7,6 +7,7 @@ import type { Plot } from "../render/plot.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
 import { SmallCapture, type CapturePictures } from "./capture-pictures.ts";
 import { el } from "./dom.ts";
+import type { Met } from "../shape-rules.ts";
 import type { ShapingEditor } from "./shaping.ts";
 
 /** `view[CAPTURE](own)` puts the page's own at the rows, and gives the page what it tells the view of
@@ -28,6 +29,10 @@ export interface CaptureOwn {
   readonly wider: number;
   /** Has the reader type another name for channel `name` in its row. */
   rename(name: string): void;
+  /** By a group's name, the edges that met as it was let go, in ticks of its recording, and `met` as
+   * two do or those lie on each other no more. */
+  readonly mets: ReadonlyMap<string, Met>;
+  met(group: string, met: Met | null): void;
 }
 
 export interface CaptureView {
@@ -42,8 +47,8 @@ export interface CaptureView {
   readonly pictures: CapturePictures;
 }
 
-/** The height of a group's head band with the page's fields in it, and without. */
-const HEAD_PX = 32;
+/** The height of a group's head band with the page's fields in it, on a phone in two lines, and without. */
+const HEAD_PX = { wide: 32, narrow: 48 } as const;
 const HEADS_PX = 22;
 
 export const CAPTURE_CSS = `.row-name > slot { display: block; left: 16px; }
@@ -198,7 +203,15 @@ export class Capture implements CaptureView {
     for (const e of [this.#foot, this.#past]) this.#sized.observe(e);
     this.#under = this.#foot.offsetHeight;
     this.take(this.#taken);
+    this.#host.editor.mets = own.mets;
     this.#host.layout();
+  }
+
+  /** Before the plot is laid out. */
+  room(narrow: boolean): void {
+    const { plot } = this.#host;
+    plot.headHeight = this.#own ? HEAD_PX[narrow ? "narrow" : "wide"] : HEADS_PX;
+    plot.headsGiven = this.#own !== null;
   }
 
   take(names: ReadonlySet<string>): void {
@@ -239,8 +252,6 @@ export class Capture implements CaptureView {
     const those = (is: (name: string) => boolean) => new Set(channels.flatMap(({ name }, i) => (this.#own && is(name) ? [i] : [])));
     plot.given = those((name) => this.#own!.rows.has(name));
     plot.pale = those((name) => !this.#taken.has(name));
-    plot.headHeight = this.#own ? HEAD_PX : HEADS_PX;
-    plot.headsGiven = this.#own !== null;
     plot.invalidate();
   }
 
