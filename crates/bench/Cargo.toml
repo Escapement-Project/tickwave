@@ -90,3 +90,7 @@ harness = false
 [[bench]]
 name = "persist"
 harness = false
+
+[[bench]]
+name = "thresholds"
+harness = false
