@@ -39,7 +39,7 @@ use std::ops::Range;
 use egui::layers::ShapeIdx;
 use egui::{
     Align, CursorIcon, EventFilter, Id, Key, Layout, Popup, Pos2, Rect, Response, Sense, Shape,
-    Stroke, Ui, UiBuilder, pos2, vec2,
+    Stroke, Ui, UiBuilder, Vec2, pos2,
 };
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{KindId, Span};
@@ -58,6 +58,7 @@ use crate::icons;
 use crate::keyboard::{keyboard_last, letters};
 use crate::keys::{self, KEYS, Press};
 use crate::lays::Lays;
+use crate::modal::button_height;
 use crate::palette::Palette;
 use crate::rows::ROW_STEP;
 use crate::track::decoder_roles;
@@ -1801,8 +1802,10 @@ fn takes_focus(ui: &Ui) -> bool {
 
 /// The ✕ at the top right of what is selected, in `at`; whether it was pressed.
 fn shut(ui: &mut Ui, p: &Palette, at: Rect) -> bool {
-    let corner = pos2(at.right() - SHUTS + 2.0, at.top());
-    let ui = &mut within(ui, Rect::from_min_size(corner, vec2(26.0, 26.0)), "shut");
+    // Its right edge stays where it is, however large the host's style has its buttons.
+    let side = button_height(ui).max(26.0);
+    let corner = pos2(at.right() - SHUTS + 28.0 - side, at.top());
+    let ui = &mut within(ui, Rect::from_min_size(corner, Vec2::splat(side)), "shut");
     icons::button(ui, p, icons::Mark::Shut, "Shut what's selected").clicked()
 }
 
