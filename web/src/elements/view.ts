@@ -36,7 +36,7 @@ import { Capture, CAPTURE, type CaptureOwn, type CaptureView } from "./capture.t
 import { CardShelf, type CardShelfHost, type Under } from "./card-shelf.ts";
 import { Corner, CORNER, type CornerEntries, type CornerOwn, type CornerView, type ViewStands, type Ways } from "./corner.ts";
 import { Decoding } from "./decoding.ts";
-import { deepActiveElement, download, el, scroller } from "./dom.ts";
+import { deepActiveElement, download, el, intoSight, scroller } from "./dom.ts";
 import { byFinger, FINGER_PX } from "./finger.ts";
 import { Ends } from "./trim-ends.ts";
 import { openExport } from "./export.ts";
@@ -2424,7 +2424,7 @@ export class TickwaveView extends TickwaveElement {
   async reveal(id: string, span?: { start: number; end: number } | null): Promise<void> {
     const focused = deepActiveElement();
     const shown = this.show(id, span);
-    this.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+    intoSight(this, { block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
     await this.#bringIntoSight(shown);
     if (deepActiveElement() === focused) this.#plotBox.focus({ preventScroll: true });
   }
@@ -2507,8 +2507,8 @@ export class TickwaveView extends TickwaveElement {
     // The view's own foot and not the card's, which may be rising yet.
     const foot = this.#under.shown ? view.bottom : this.#scroll.getBoundingClientRect().bottom;
     if (from >= top - 0.5 && foot <= bottom + 0.5) return;
-    if (view.height <= bottom - top) this.scrollIntoView({ block: "nearest", behavior });
-    else this.#viewer.scrollIntoView({ block: "start", behavior });
+    if (view.height <= bottom - top) intoSight(this, { block: "nearest", behavior });
+    else intoSight(this.#viewer, { block: "start", behavior });
   }
 
   /** The whole capture, and each analog row's whole range, unless `values="fit"` keeps it fitted. */

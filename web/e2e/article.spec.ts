@@ -207,6 +207,27 @@ test.describe("what a citation or an error brings up", () => {
     });
   }
 
+  test("the page's header counts once where the page keeps its own scrolling under it too", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    const view = await open(page, `src=${RECORD}&${FAR}`);
+    await page.addStyleTag({ content: "html { scroll-padding-top: 60px }" });
+    await reveal(view, TRANSFER);
+    await inSight(view);
+    const all = await stands(view);
+    // The window holds the header and the view, with less to spare than another header.
+    await page.setViewportSize({ width: 1280, height: Math.ceil(all.foot - all.view + 60 + 10) });
+    for (const reducedMotion of ["no-preference", "reduce"] as const) {
+      await page.emulateMedia({ reducedMotion });
+      for (const from of [0, 3000]) {
+        await view.evaluate((v) => void ((v as unknown as { open: boolean }).open = false));
+        await page.evaluate((y) => scrollTo(0, y), from);
+        await reveal(view, TRANSFER);
+        await inSight(view);
+      }
+    }
+    expect(await view.getAttribute("style")).not.toContain("scroll-margin");
+  });
+
   /** Ten rows, with a note on one of the last, whose card is as tall as `lines` has it. */
   const noted = async (page: Page, query: string, lines: number): Promise<Locator> => {
     const view = await open(page, `src=${OCTAL}&${query}`);
