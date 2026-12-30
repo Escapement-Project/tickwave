@@ -5,6 +5,7 @@
 // files.
 
 import init, { bundle, convert, derive, describe, editAnnotations, exportAs, merge, repair, trim, unzip, worked } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import { moduleAt } from "../module.ts";
 import { handJson } from "../wasm/hand.ts";
 import { DEFAULTS, request, type Exported, type FromWorker, type HandAnnotation, type Pass, type ToWorker, type Trimmed, type ViewTable } from "./protocol.ts";
 
@@ -62,9 +63,11 @@ const reader = new FileReaderSync();
 
 scope.onmessage = (e) => void answer(e.data);
 
+const module = moduleAt(new URL("./tickwave-convert.wasm", import.meta.url));
+
 async function answer(m: ToWorker): Promise<void> {
   try {
-    await init({ module_or_path: new URL("./tickwave-convert.wasm", import.meta.url) });
+    await init({ module_or_path: await module() });
     if (m.op === "edit") {
       const text = m.edit ? editAnnotations(m.text, JSON.stringify(m.edit)) : m.text;
       const { annotation: hand = [], view = {} } = JSON.parse(handJson(text, "the TOML file").json) as { annotation?: HandAnnotation[]; view?: ViewTable };

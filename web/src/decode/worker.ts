@@ -10,6 +10,7 @@
 
 import init, { DecodeFile, Decoders, DecodeSession, PersistSession, matches, rank, typedTime } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
 import { readFailed } from "../insist.ts";
+import { moduleAt } from "../module.ts";
 import { aborted, named, RETRY_MS } from "../source.ts";
 import "./external.ts";
 import { Posted } from "./posted.ts";
@@ -70,10 +71,10 @@ const MAGIC = 8;
 const ROUNDS = 8;
 
 let panic: string | null = null;
-let loaded: Promise<unknown> | null = null;
 // By import.meta.url, never self.location: a page on another origin runs this module from a blob
 // of its own, so self.location is that blob.
-const load = () => (loaded ??= init({ module_or_path: new URL("./tickwave-decode.wasm", import.meta.url) }));
+const module = moduleAt(new URL("./tickwave-decode.wasm", import.meta.url));
+const load = async () => init({ module_or_path: await module() });
 
 interface Counts {
   ahead: { requests: number; bytes: number };

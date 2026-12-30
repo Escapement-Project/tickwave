@@ -89,6 +89,18 @@ test("an answer that stops part way is said to, and asked for again", async ({ p
   await expect(notice(v)).toBeHidden();
 });
 
+for (const file of ["tickwave.wasm", "tickwave-decode.wasm"])
+test(`a view draws and decodes though ${file} doesn't come at first, nothing said of it`, async ({ page }) => {
+  let asked = 0;
+  await page.route(`**/${file}`, (r) => (++asked === 1 ? r.fulfill({ status: 503, body: "" }) : asked === 2 ? r.abort() : r.continue()));
+  await page.goto("/e2e/pages/view.html?open&src=fixtures/swd-long.bundle.tickwave");
+  const v = page.locator("#v");
+  await expect(v.locator(".track-name")).not.toHaveCount(0, AGAIN);
+  await v.evaluate((v) => (v as View).settled());
+  expect(asked).toBe(3);
+  await expect(notice(v)).toBeHidden();
+});
+
 test("a pass goes on by itself once a read of it that fails is answered, the view saying why until then", async ({ page }, info) => {
   const tag = tagOf(info);
   // Past the bind's reads and the window's, within the pass's.

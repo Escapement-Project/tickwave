@@ -6,6 +6,7 @@ import type { DeclaredPersistence, PersistenceAnchor } from "../annotations.ts";
 import type { Usual } from "../decode/protocol.ts";
 import type { Ask, Holds, Setup, Stand } from "../elements/laying.ts";
 import type { Ticks } from "../elements/showing.ts";
+import { moduleAt } from "../module.ts";
 import type { Ratio } from "../source.ts";
 import type { LaidTable } from "./protocol.ts";
 
@@ -62,13 +63,9 @@ export function renamed(tables: readonly DeclaredPersistence[], channels: Readon
   return JSON.parse(renamedPersistences(JSON.stringify(tables), JSON.stringify(Object.fromEntries(channels)), JSON.stringify(decoders)));
 }
 
-let loading: Promise<unknown> | null = null;
+const module = moduleAt(new URL("./tickwave-convert.wasm", import.meta.url));
 
-/** Loads the module, once: a load that failed is tried again. */
+/** Loads the module, once. */
 export async function loadLaid(): Promise<void> {
-  loading ??= init({ module_or_path: new URL("./tickwave-convert.wasm", import.meta.url) }).catch((e: unknown) => {
-    loading = null;
-    throw e;
-  });
-  await loading;
+  await init({ module_or_path: await module() });
 }
