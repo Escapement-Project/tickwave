@@ -325,7 +325,7 @@ fn a_time_is_written_to_its_sources_tick() {
 mod unix {
     use std::fs;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
-    use std::os::unix::net::UnixListener;
+    use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::PathBuf;
     use std::process::Command;
     use std::sync::Mutex;
@@ -344,6 +344,10 @@ mod unix {
         fs::create_dir_all(folder).unwrap();
         let path = folder.join(format!("{pid}-00000000.sock"));
         drop(UnixListener::bind(&path).unwrap());
+        // A process that another test starts meanwhile has a copy of the socket until it runs.
+        while UnixStream::connect(&path).is_ok() {
+            std::thread::yield_now();
+        }
         assert!(path.exists());
         path
     }
