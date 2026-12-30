@@ -22,7 +22,7 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_decoders::{
-    adiv5, can, cjtag, clock, i2c, jtag, jtagdp, sessions, smbus, spi, swd, uart,
+    adiv5, can, cjtag, clock, flash, i2c, jtag, jtagdp, sessions, smbus, spi, swd, uart,
 };
 use escapement_tickwave_format::decode_record;
 use escapement_tickwave_view::{Cache, Recording};
@@ -618,6 +618,29 @@ fn spis_windows_and_checkpoints_give_what_its_pass_does() {
         vec![layer(spi::factory(), settings, None)]
     });
     assert!(n[0] > 2_000, "{n:?}");
+}
+
+/// A flash's traffic, a third of it with edges dropped and added.
+fn flash_wire(r: &mut fastrand::Rng) -> Wires {
+    let w = sent::flash(r);
+    match r.u8(0..3) {
+        0 => perturb(r, w),
+        _ => w,
+    }
+}
+
+#[test]
+fn a_flashs_windows_and_checkpoints_give_what_its_pass_does() {
+    let n = holds("flash", 120, flash_wire, |r| {
+        let name = |of: &str| Setting::Name(of.to_owned().into());
+        let address = name(["by the commands", "3 bytes", "4 bytes"][r.usize(..3)]);
+        let together = vec![("together", name("flash commands"))];
+        vec![
+            layer(spi::factory(), together, None),
+            layer(flash::factory(), vec![("address", address)], Some(0)),
+        ]
+    });
+    assert!(n[1] > 800, "{n:?}");
 }
 
 /// SMBus messages, a third of them with edges dropped and added.

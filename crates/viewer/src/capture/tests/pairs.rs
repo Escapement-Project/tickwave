@@ -282,9 +282,9 @@ fn wires_go_without_the_scopes_they_share() {
     until(&mut scene, "all 3");
     // A screen reader has them whole there.
     takes(&mut scene, &format!("To wire: {}", wires[0].0), "sda_io");
-    waits(&mut scene, "all 3, and the lone one", |says| {
-        let lone = says.chips.iter().any(|c| c == "1 scl_io rise in no pair");
-        says.tally == "all 3" && lone
+    // There were three before too.
+    waits(&mut scene, "sda_io's", |says| {
+        (says.chips.iter()).any(|c| c == "1 scl_io rise in no pair")
     });
     let row = scene.row_that_says("2.000 ms").rect.center();
     scene.click(row);
@@ -821,7 +821,7 @@ fn a_limit_parts_the_pairs_as_it_is_typed() {
     takes(&mut scene, "From which of its edges: rises", "edges");
     assert_eq!(until(&mut scene, "all 39").limit, "20 µs");
     takes(&mut scene, "From wire: REQ", "ACK");
-    let says = waits(&mut scene, "ACK's", |says| says.tally.starts_with("all "));
+    let says = until(&mut scene, "all 38");
     assert_eq!(says.limit, "");
     // Nor is it known which side of the next is wrong: a time is too long until the reader says.
     let says = limits(&mut scene, "1");

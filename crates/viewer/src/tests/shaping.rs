@@ -1023,7 +1023,7 @@ fn an_items_time_leaves_room_for_how_many_are_kept() {
     decoded(&mut app, &ctx, "swd/transfer/377095057").unwrap();
     let nodes = comes(&mut app, &ctx, "3 of 3 kept");
     let kept = nodes.iter().find(|(l, _)| l == "3 of 3 kept").unwrap().1;
-    let started = std::time::Instant::now();
+    let t = std::time::Instant::now();
     let (line, time) = loop {
         let out = frame(&mut app, &ctx, vec![], false, None);
         let mut line = Vec::new();
@@ -1043,10 +1043,11 @@ fn an_items_time_leaves_room_for_how_many_are_kept() {
             }
         }
         out.drop_without_applying_deltas();
-        if let Some(&(_, time)) = line.iter().find(|(t, _)| t.starts_with("377.09")) {
-            break (line, time);
+        // It comes with the item, which is still being read.
+        if let Some(&(_, at)) = line.iter().find(|(t, _)| t.starts_with("377.09")) {
+            break (line, at);
         }
-        assert!(started.elapsed() < crate::testing::HANGS, "{line:?}");
+        assert!(t.elapsed() < std::time::Duration::from_secs(20), "{line:?}");
         std::thread::sleep(std::time::Duration::from_millis(2));
     };
     assert!(time.left() > kept.right(), "{line:?} {kept:?}");

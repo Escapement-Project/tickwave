@@ -12,10 +12,31 @@
 
 - N and P pass over an error you've just said to expect.
 
+### Decoders
+
+- **Serial flash,** on top of SPI, names each command and gives its address and its data. It measures how
+  long the flash is busy, and marks the commands that it ignored. No recording of a real flash has been read
+  with it yet.
+
+### The command line
+
+- **`--digital RX=V:0.8V..2V` makes a digital channel from an analog one,** high from 2 V until it's down
+  to 0.8 V. So you can decode a line that you recorded with an analog channel, list its edges and time
+  them. It takes a `--sensor`'s channel too, a `--power`'s or a `--difference`'s.
+
+### Recordings and sidecars
+
+- A recording with such a channel states format 1.2, and says which channel it was worked out from, and at
+  which levels. tickwave 0.4 or older opens it and shows the channel, but doesn't say where it's from, and
+  won't re-cut or bundle the recording.
+
 ### The Rust crates
 
 - **`egui`.** A note can begin with no place, so `Written::start` and `WrittenNote::annotation` are options.
   `FormAsk` has `Unplace`, which asks you to take your cursors away.
+- **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
+- **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
+  `derive::resolve` leaves those out, and `derive::levels` checks them.
 
 ## v0.4.0
 

@@ -989,7 +989,7 @@ fn a_sample_count_the_blocks_do_not_back_is_not_allocated_before_they_decode() {
         &mut tail,
         keep as u64,
         &new,
-        escapement_tickwave_format::header::Preamble::stating(&[]),
+        escapement_tickwave_format::header::Preamble::stating(&[], &[]),
     );
     file.extend(tail);
     let rec = open(&file);

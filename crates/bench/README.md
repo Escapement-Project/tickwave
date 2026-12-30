@@ -22,7 +22,8 @@ covers one pattern that has cost a round of measurement on full-size captures:
 - a UART over 4,000 bytes of text, some back to back and some spaced, at a given rate and with the
   rate measured, and over 2,000 single bytes far apart, read as a viewer reads;
 - SPI over 4,800 bytes at 10 MHz, with a select and without, with the mode measured and given, and
-  over 4,200 bytes of a flash's, most of them on four lines;
+  over 4,200 bytes of a flash's, most of them on four lines, alone and with the flash's commands
+  read from them;
 - I2C over 4,400 bytes at 400 kHz and 1 MHz, with short pulses passed over and with none, and with
   one to pass over at each clock;
 - a whole decode of a recording in memory, its blocks read and its edges merged: SWD, JTAG and a
@@ -60,6 +61,7 @@ covers one pattern that has cost a round of measurement on full-size captures:
   jittered clock and an analog channel ringing at its edges around 10,000 of its rises, cold and
   warm; each alone, the clock's level lines across many columns, the channel's line through its
   samples and its samples many to a column; and the decode worker's image of the fold;
+- the edges of an analog channel's 1 M noisy samples, at one level and between two;
 - what a recording holds, told in statements: over a short SWD session, over a jittered clock's
   million edges with a pass that only reads them beside it, and over a clock with an analog channel.
 

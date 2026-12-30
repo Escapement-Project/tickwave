@@ -1777,7 +1777,7 @@ fn expected_refuses_inputs_that_do_not_fit_the_header() {
     let rebuilt = expected(&moved, recordings()).unwrap();
     assert_eq!(
         verify(&out[..], rebuilt).unwrap_err().to_string(),
-        "channel probe/CLK: the offset or the kept span differs"
+        "channel probe/CLK: the offset, the kept span or the levels differ"
     );
 }
 
@@ -3288,10 +3288,12 @@ fn expected_refuses_a_header_naming_an_input_channel_twice_or_as_another_kind() 
         lost_after: 0,
         phase: None,
     };
-    let name = c.name.clone();
+    let (name, own) = (c.name.clone(), c.source_name.clone());
     assert_eq!(
         expected(&analog, recordings()).err().map(|e| e.to_string()),
-        Some(format!("a unit for {name}: it is digital"))
+        Some(format!(
+            "channel {name}: input 1 has no channel {own:?} of its source 0"
+        ))
     );
 }
 

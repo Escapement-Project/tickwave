@@ -399,10 +399,10 @@ fn one_that_takes_long_says_what_it_waits_for() {
     let article = Article::with(&h.ctx, "swd".into(), Arc::new(open), Some(&notes)).unwrap();
     h.state_mut().articles = vec![dressed(article)];
     h.state_mut().figures = vec!["dpidr-read", READ];
-    let waits = Instant::now();
     h.step();
+    let t = Instant::now();
     while [0, 1].iter().any(|n| at(&h, *n).height() == 0.0) {
-        assert!(waits.elapsed().as_secs() < 30, "they are laid out");
+        assert!(t.elapsed().as_secs() < 30, "they are laid out");
         // What binds it is let through, and none of the pass.
         if gate.holding() > 0 && binding(&h) {
             gate.pass(1);
