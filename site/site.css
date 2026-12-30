@@ -226,10 +226,12 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .worked [data-by] input { font-family: var(--font-figures); }
 .worked .link { border: 0; padding: 4px 0; background: none; color: var(--ink); font: inherit; font-size: 12.5px; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
 .worked .out { display: grid; grid-template-columns: minmax(0, 1fr) 6.5em; gap: 10px; padding-top: 12px; border-top: 1px solid var(--hair); }
-.worked .out > canvas { width: 100%; height: 62px; background: var(--wash); border-radius: 3px; }
-.worked .out.stale > * { opacity: .45; }
-.worked .reach { display: grid; align-content: space-between; text-align: right; font: 500 13px/18px var(--font-figures); font-variant-numeric: tabular-nums; }
-.worked .problem { margin: 0; overflow-wrap: anywhere; }
+.worked .out > canvas { grid-area: 1 / 1; width: 100%; height: 62px; background: var(--wash); border-radius: 3px; }
+.worked .out.stale > :not(.problem) { opacity: .45; }
+.worked .reach { grid-area: 1 / 2; display: grid; align-content: space-between; text-align: right; font: 500 13px/18px var(--font-figures); font-variant-numeric: tabular-nums; }
+/* Why there's nothing, in the place of the picture, so nothing under it moves. */
+.worked .problem:not([hidden]) { grid-area: 1 / 1 / 2 / -1; display: grid; align-content: center; min-height: 62px; margin: 0; padding: 4px 10px; box-sizing: border-box; background: var(--wash); overflow-wrap: anywhere; }
+.worked .out:has(> .problem:not([hidden])) > :not(.problem) { visibility: hidden; }
 .worked .end { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: end; }
 .worked .end input { font-size: 13.5px; }
 .worked .end .button { padding: 4px 14px; font-size: 13.5px; min-height: 30px; }

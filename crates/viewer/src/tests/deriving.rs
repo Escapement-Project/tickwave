@@ -311,21 +311,24 @@ fn save_writes_what_adding_converted() {
     assert_eq!(gate.reached.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
 
-/// What can't be worked out is said in the sheet, which keeps what was typed; one the capture has
-/// is taken off with Remove, once nothing is worked out from it.
+/// What can't be worked out is said in the sheet, which keeps what was typed and moves nothing; one the
+/// capture has is taken off with Remove, once nothing is worked out from it.
 #[test]
 fn the_sheet_says_why_and_remove_takes_one_off() {
     let dir = tempfile::tempdir().unwrap();
     let (ctx, mut app) = shaped(&dir.path().join("x.tickwave"));
     sensor(&mut app, &ctx, "VDD");
+    let foot = |app: &mut App| node(&nodes(app, &ctx), "Add the row").rect;
+    let before = foot(&mut app);
     press(&mut app, &ctx, "Add the row");
     let says = "VDD: there are two channels by this name";
     comes(&mut app, &ctx, says);
+    assert_eq!(foot(&mut app), before);
     assert!(app.tab.opening.is_none(), "nothing converted");
     // Nor can it be drawn, until its name alone is another.
     typed(&mut app, &ctx, "Output at 0", "4 mV");
-    let nodes = quiet(&mut app, &ctx);
-    assert!(!nodes.iter().any(|(l, _)| l == says), "{nodes:?}");
+    let said = quiet(&mut app, &ctx);
+    assert!(!said.iter().any(|(l, _)| l == says), "{said:?}");
     comes(&mut app, &ctx, says);
     typed(&mut app, &ctx, "Name", "I");
     reach(&mut app, &ctx);

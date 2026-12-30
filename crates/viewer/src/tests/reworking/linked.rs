@@ -266,7 +266,7 @@ fn one_that_does_not_come_is_said_and_tried_again() {
     let url = energy.server.url("/f/energy.tickwave");
     let why = format!("The server answered 503 for {url}.");
     comes(&mut s.app, &s.ctx, &why);
-    // Which has it tried again, and the sheet is taller where it says why.
+    // Which has it tried again.
     typing(&mut s.app, &s.ctx, "Name", "Drawn");
     comes(&mut s.app, &s.ctx, &why);
     down.store(false, Ordering::SeqCst);

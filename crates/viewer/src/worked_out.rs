@@ -227,8 +227,8 @@ impl WorkedOut {
             add |= self.circuit(ui, p);
         }
         let free = self.make.name(with.names.iter().copied());
-        let (result, reach) = result_room(ui, p);
-        self.problem_said(ui);
+        let why = self.problem.as_ref().or(self.trial.refused.as_ref());
+        let room = result_room(ui, p, why.map(String::as_str));
         add |= self.end(ui, &free);
 
         if self.stands() != was {
@@ -236,7 +236,9 @@ impl WorkedOut {
         }
         let asked = self.asked(with, free);
         self.trial.ask(ui.ctx(), asked.as_ref().ok(), tries);
-        self.trial.draw(ui, p, (result, reach));
+        if let Some(room) = room {
+            self.trial.draw(ui, p, room);
+        }
         if !add {
             return None;
         }
@@ -419,15 +421,6 @@ impl WorkedOut {
         entered
     }
 
-    fn problem_said(&self, ui: &mut Ui) {
-        let said = self.problem.as_ref().or(self.trial.refused.as_ref());
-        if let Some(why) = said {
-            let why = RichText::new(why).color(ui.visuals().error_fg_color);
-            let said = ui.add(Label::new(why).wrap());
-            live(ui, said.id);
-        }
-    }
-
     /// What it is to be called, `free` while nothing is typed, beside what adds it. Whether it is to
     /// be.
     fn end(&mut self, ui: &mut Ui, free: &str) -> bool {
@@ -557,14 +550,31 @@ fn chooser(ui: &mut Ui, (word, wide): (&str, f32), of: &[&Choice], key: &mut Str
     chooser.response
 }
 
-/// The room for what it comes to, under a line, and for its greatest value over its least.
-fn result_room(ui: &mut Ui, p: &Palette) -> (Rect, Rect) {
-    let size = vec2(ui.available_width(), APART + RESULT);
+/// The room for what it comes to, under a line, and for its greatest value over its least. Or `why`
+/// there is nothing, said in that room, so that nothing under it moves but for words too long for it.
+fn result_room(ui: &mut Ui, p: &Palette, why: Option<&str>) -> Option<(Rect, Rect)> {
+    let wide = ui.available_width();
+    let said = why.map(|why| {
+        let font = TextStyle::Body.resolve(ui.style());
+        let ink = ui.visuals().error_fg_color;
+        (ui.painter()).layout(why.to_owned(), font, ink, wide - 2.0 * ACROSS)
+    });
+    let tall = said.as_ref().map_or(0.0, |said| said.size().y + ACROSS);
+    let size = vec2(wide, APART + RESULT.max(tall));
     let (at, _) = ui.allocate_exact_size(size, Sense::hover());
     let line = Stroke::new(1.0, p.hair);
     ui.painter().hline(at.x_range(), at.top(), line);
     let at = at.with_min_y(at.top() + APART);
+    if let Some(said) = said {
+        ui.painter().rect_filled(at, UNDER, p.wash);
+        let up = (at.height() - said.size().y) / 2.0;
+        let words = Rect::from_min_size(at.min + vec2(ACROSS, up), said.size());
+        let mut inside = ui.new_child(UiBuilder::new().max_rect(words));
+        let said = inside.add(Label::new(said));
+        live(ui, said.id);
+        return None;
+    }
     let result = at.with_max_x(at.right() - REACH - ACROSS);
     ui.painter().rect_filled(result, UNDER, p.wash);
-    (result, at.with_min_x(at.right() - REACH))
+    Some((result, at.with_min_x(at.right() - REACH)))
 }

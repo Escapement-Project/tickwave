@@ -196,10 +196,10 @@ export class WorkedOut {
   #ask(): void {
     const d = this.#asked();
     const what = "why" in d ? "" : JSON.stringify({ ...d, name: "" });
+    this.#say(null);
     if (what !== "" && what === this.#tried) return;
     this.#stop();
     this.#tried = what;
-    this.#say(null);
     this.#get("out").classList.toggle("stale", what !== "");
     if ("why" in d) this.#blank();
     else this.#timer = setTimeout(() => void this.#try(d), TRY_MS);
@@ -249,11 +249,9 @@ export class WorkedOut {
 
   async #submit(): Promise<void> {
     const d = this.#asked();
-    const name = this.#field("name");
-    const missing = "why" in d ? d : name.value.trim() === "" ? { why: "Give it a name.", at: name } : null;
-    if (missing || "why" in d) {
-      this.#say(missing!.why);
-      missing!.at.focus();
+    if ("why" in d) {
+      this.#say(d.why);
+      d.at.focus();
       return;
     }
     this.#stop();
