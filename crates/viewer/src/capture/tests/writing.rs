@@ -30,6 +30,10 @@ const DROP: &str = "Drop the note you're writing?";
 
 /// The recording, a copy with its sidecar beside it. None where it isn't generated.
 fn uart() -> Option<(tempfile::TempDir, Scene)> {
+    uart_in(SIZE)
+}
+
+fn uart_in(size: egui::Vec2) -> Option<(tempfile::TempDir, Scene)> {
     if !generated("uart.tickwave") {
         return None;
     }
@@ -37,7 +41,7 @@ fn uart() -> Option<(tempfile::TempDir, Scene)> {
     let recording = dir.path().join("uart.tickwave");
     fs::copy(fixture("uart.tickwave"), &recording).unwrap();
     fs::write(sidecar::beside(&recording), SIDECAR).unwrap();
-    let mut scene = Scene::open(recording, None, SIZE);
+    let mut scene = Scene::open(recording, None, size);
     // Room for the form with all of its fields.
     scene.tall = Some(420.0);
     scene.catalogued();
@@ -433,6 +437,21 @@ fn what_takes_the_card_asks_first_and_goes_on_once_the_note_is_dropped() {
         assert!(went(&mut s), "{way}");
         assert_eq!(s.file(), SIDECAR, "{way}");
     }
+}
+
+/// Where only one of them has the room, a list opened comes in front of the card of a note.
+#[test]
+fn a_list_opens_over_the_card_of_a_note() {
+    let Some((_dir, mut s)) = uart_in(egui::vec2(700.0, 900.0)) else {
+        return;
+    };
+    s.annotations();
+    s.press_row("first");
+    s.quiet();
+    assert_eq!(s.heading(), "The first");
+    s.press("find");
+    s.quiet();
+    assert_eq!(s.focused(), "Find");
 }
 
 /// What the card says is wrong goes with the next word.
