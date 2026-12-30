@@ -385,13 +385,13 @@ pub fn schema() -> Schema {
             ]),
         noted(
             "not-enabled",
-            ["Ignored: no Write Enable before it", "Ignored"],
+            ["Ignored: no Write Enable before it", "No Write Enable"],
         ),
         noted(
             "wrong-end",
             [
                 "Ignored: its select doesn't end with its last byte",
-                "Ignored",
+                "Select ends wrong",
             ],
         ),
         noted(
