@@ -282,7 +282,6 @@ pub struct ShelfState {
     pinned: Option<Pinned>,
     /// How the card of the selected item was last drawn, and the one that stays beside it.
     cards: [card::View; 2],
-    stays: Stays,
     /// The place of what is selected in the open list, and how many rows that has.
     listed: Option<(usize, usize)>,
     /// It had a row there until the reader expected it: a step goes on in the list.
@@ -318,30 +317,6 @@ enum At {
     /// At the open list or the foot.
     List,
     Elsewhere,
-}
-
-/// What keeps the shelf as tall as it is while the reader steps from one to the next, so that they
-/// can press again without looking where the arrow went.
-#[derive(Default)]
-struct Stays {
-    /// The item or the note whose card stood last.
-    of: Option<RowKey>,
-    /// A step was the last the reader did.
-    stepped: bool,
-    /// That one came by a step.
-    by_step: bool,
-}
-
-impl Stays {
-    /// Takes in what the frame has: whether the reader `did` something, or stepped, and what the
-    /// card that stands is of.
-    fn take(&mut self, (did, stepped): (bool, bool), of: Option<RowKey>) {
-        self.stepped = stepped || self.stepped && !did;
-        if of.is_some() && of != self.of {
-            self.by_step = self.stepped && self.of.is_some();
-            self.of = of;
-        }
-    }
 }
 
 /// The groups of the errors, as last found. While all are looked for again, since the reader
@@ -409,7 +384,6 @@ impl ShelfState {
         }
         if !self.shows() {
             self.needs = 0.0;
-            self.stays = Stays::default();
         }
         if list == Some(List::Find) {
             self.find.focus = true;
@@ -517,7 +491,6 @@ impl ShelfState {
         if written && !self.writing {
             if !self.shows() {
                 self.needs = 0.0;
-                self.stays = Stays::default();
             }
             self.in_front = true;
         }
@@ -573,7 +546,6 @@ impl ShelfState {
     fn stand(&mut self, what: Stands) {
         if !self.shows() {
             self.needs = 0.0;
-            self.stays = Stays::default();
         }
         if what != Stands::Pair {
             self.pairs.lets_go();
@@ -1594,20 +1566,6 @@ impl Standing<'_> {
         (writing, did): (Option<&mut Writing<'_>>, &mut Did),
     ) -> Option<Beam> {
         let shows = state.shows() && room.height() > 0.0;
-        let did_other = ui.input(|i| i.pointer.any_pressed());
-        let stood = match state.stands {
-            Some(Stands::Note) => scene.notes.chosen.map(RowKey::Note),
-            Some(Stands::Pair) => state.pairs.selected.map(|one| one.key()),
-            _ => (scene.chosen.shown()).map(|kept| RowKey::Item(kept.at.0, kept.at.1)),
-        };
-        let steps = |act: &Act| {
-            matches!(
-                act,
-                Act::Step(_) | Act::NoteStep(_) | Act::Pairs(Does::Step(_))
-            )
-        };
-        let stepped = step.is_some() || did.acts.iter().any(steps);
-        (state.stays).take((did_other, stepped), stood);
         let (list, item) = match shows {
             true => split(state, room),
             false => (None, None),
@@ -1620,12 +1578,10 @@ impl Standing<'_> {
         let mut beam = None;
         if let Some(at) = item {
             let sides = (list.is_some(), room.width() >= BOTH);
-            let steps = state.stays.by_step && writing.is_none();
-            let (tall, joins) = self.show(ui, (at, sides), state, scene, (writing, did));
-            if !steps || state.cards[0].moment.whole() {
-                needs = needs.max(tall);
-            }
-            beam = joins;
+            beam = self.show(ui, (at, sides), state, scene, (writing, did));
+            // At once as tall as it gets, or its buttons would move as what it says is read, and its
+            // arrows from one item to the next.
+            needs = f32::MAX;
             ends(ui, scene.p, at, list.is_some(), did);
         }
         state.traces.ask(self.viewer);
@@ -1690,7 +1646,7 @@ impl Standing<'_> {
     }
 
     /// Draws what stands in `at`, which `sides` says whether a list is beside, and whether two
-    /// cards have room there. How tall what it holds is, and what joins it to the plot.
+    /// cards have room there. What joins it to the plot.
     fn show(
         &self,
         ui: &mut Ui,
@@ -1698,7 +1654,7 @@ impl Standing<'_> {
         state: &mut ShelfState,
         scene: &Scene<'_>,
         (writing, did): (Option<&mut Writing<'_>>, &mut Did),
-    ) -> (f32, Option<Beam>) {
+    ) -> Option<Beam> {
         let pinned = state.pinned.take();
         let item = state.stands == Some(Stands::Item) && writing.is_none();
         // While the decoders are bound again, or can't be, there are none to say anything of an
@@ -1730,7 +1686,7 @@ impl Standing<'_> {
         {
             std::mem::swap(first, second);
         }
-        let (mut needs, mut beam) = (0.0_f32, None);
+        let mut beam = None;
         if let Some((at, kept)) = right.zip(kept) {
             let how = How {
                 kept: true,
@@ -1744,7 +1700,7 @@ impl Standing<'_> {
                 kept,
                 how,
             };
-            (needs, _) = card.show(ui, at, second, did);
+            card.show(ui, at, second, did);
             if left.is_some() {
                 let line = Stroke::new(1.0, scene.p.rule);
                 ui.painter().vline(at.left() - 0.5, at.y_range(), line);
@@ -1753,11 +1709,10 @@ impl Standing<'_> {
         if let Some(at) = left {
             let shuts = right.is_none();
             let on = (at, How { shuts, ..how });
-            let (tall, joins) = self.first(ui, on, state, (scene, now), (writing, did));
-            (needs, beam) = (needs.max(tall), joins);
+            (_, beam) = self.first(ui, on, state, (scene, now), (writing, did));
         }
         state.pinned = pinned;
-        (needs, beam)
+        beam
     }
 
     /// Draws the first card in `at`: of the note being written, else of the item `now` selected,
