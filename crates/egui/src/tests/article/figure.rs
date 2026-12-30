@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 use egui::epaint::ClippedShape;
 use egui::{Color32, Key, Rangef, Rect, Role, Shape, pos2, vec2};
@@ -10,6 +11,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::view::{Page, WIDE, article, dressed, frames, go_to, page, read, rests, says};
 use super::{READ, TABLES, hand, swd};
+use crate::decode::Progress;
 use crate::tests::record::fixture;
 use crate::tests::{Gate, Opens, click, flat, gating, palette, texts_of};
 use crate::{Article, Palette};
@@ -370,6 +372,12 @@ label = \"The read\"
     assert_eq!(texts.len(), 2);
 }
 
+/// Whether the decode still reads what its analyses are bound by.
+fn binding(h: &Harness<'_, Page>) -> bool {
+    let (decode, _) = article(h).decoded.as_ref().unwrap();
+    decode.progress() == Progress::Binding
+}
+
 /// One whose item isn't decoded by then has its words and what it waits for, and its rows once it is.
 #[test]
 fn one_that_takes_long_says_what_it_waits_for() {
@@ -391,12 +399,16 @@ fn one_that_takes_long_says_what_it_waits_for() {
     let article = Article::with(&h.ctx, "swd".into(), Arc::new(open), Some(&notes)).unwrap();
     h.state_mut().articles = vec![dressed(article)];
     h.state_mut().figures = vec!["dpidr-read", READ];
-    let mut reads = 0..1000;
+    let waits = Instant::now();
     h.step();
     while [0, 1].iter().any(|n| at(&h, *n).height() == 0.0) {
-        reads.next().expect("they are laid out");
-        gate.pass(1);
+        assert!(waits.elapsed().as_secs() < 30, "they are laid out");
+        // What binds it is let through, and none of the pass.
+        if gate.holding() > 0 && binding(&h) {
+            gate.pass(1);
+        }
         h.step();
+        std::thread::sleep(Duration::from_millis(1));
     }
     h.step();
     let texts = |h: &Harness<'_, Page>| [0, 1].map(|n| texts_of(&inside(h, at(h, n))));
@@ -460,11 +472,12 @@ fn one_that_fails_to_read_comes_by_itself() {
     h.state_mut().articles = vec![dressed(article)];
     h.state_mut().figures = vec!["driven"];
     let until = |h: &mut Harness<'_, Page>, done: &dyn Fn(&Harness<'_, Page>) -> bool| {
-        let t = std::time::Instant::now();
+        let t = Instant::now();
         while !done(h) {
             assert!(t.elapsed().as_secs() < 20, "{} failed", gate.failed());
-            h.step();
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            // The harness's own frames are a quarter of a second each: what failed would be asked for
+            // again before anything else is read.
+            frames(h, 1);
         }
     };
     h.step();

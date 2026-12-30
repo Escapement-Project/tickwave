@@ -91,7 +91,7 @@
   "crates/decoders/src/swd.rs Swd::transfer": 140,
   "crates/decoders/src/swd.rs schema": 113,
   "crates/decoders/src/uart.rs Uart::byte": 92,
-  "crates/egui/src/decode.rs work": 109,
+  "crates/egui/src/decode.rs work": 106,
   "crates/egui/src/draw.rs lane": 124,
   "crates/egui/src/draw.rs lane_ink": 154,
   "crates/egui/src/graph.rs Graph::cursor_input": 90,
