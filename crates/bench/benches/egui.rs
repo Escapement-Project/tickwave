@@ -691,7 +691,7 @@ fn dragged(host: &mut Dragged, events: Vec<egui::Event>) -> Option<(Shown, f32)>
             return;
         };
         if let (Some(form), [Some(a), b]) = (form.as_mut(), cursors.ticks()) {
-            form.moved((a, b));
+            form.moved(Some((a, b)));
         }
         let writing = form.as_mut().map(|form| Writing {
             form,
@@ -718,11 +718,11 @@ fn dragged(host: &mut Dragged, events: Vec<egui::Event>) -> Option<(Shown, f32)>
 fn so_far(form: &NoteForm) -> WrittenNote {
     let note = form.note();
     WrittenNote {
-        annotation: Annotation {
+        annotation: note.start.map(|start| Annotation {
             id: String::new(),
             source: None,
             target: None,
-            start: note.start,
+            start,
             end: note.end,
             channels: note.channels,
             label: Some("Read".into()),
@@ -731,7 +731,7 @@ fn so_far(form: &NoteForm) -> WrittenNote {
             paint: None,
             measure: None,
             values: None,
-        },
+        }),
         instead: Vec::new(),
         changes: None,
         role: None,
@@ -773,7 +773,7 @@ fn dragged_by(writes: bool, over: Option<Option<CursorTools>>) -> Dragged {
     let form = writes.then(|| {
         let channels = d.host.viewer.recording(|r| r.channels().to_vec());
         let note = Written {
-            start: item.start,
+            start: Some(item.start),
             end: Some(end),
             channels: vec!["SWCLK".into(), "SWDIO".into()],
             ..Written::default()

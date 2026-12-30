@@ -197,6 +197,11 @@ impl Cursors {
         self.held.is_some()
     }
 
+    /// Whether they are being dragged, as `moving` says, by a drag that began with neither placed.
+    pub fn arriving(&self) -> bool {
+        (self.held.as_ref()).is_some_and(|h| h.was[0].is_none())
+    }
+
     /// The one that goes with the reader's pointer.
     pub(crate) fn dragged(&self) -> Option<usize> {
         (self.held.as_ref())

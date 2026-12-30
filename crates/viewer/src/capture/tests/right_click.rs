@@ -289,7 +289,7 @@ fn a_note_starts_from_a_decoded_item_or_from_a_to_b() {
     scene.begun();
     assert!(scene.says("377.120000 ms to 377.130000 ms"));
     let form = scene.annotating.writing.as_ref().unwrap();
-    assert_eq!(form.plotted().annotation.channels, [""; 0]);
+    assert_eq!(form.form.note().channels, [""; 0]);
 }
 
 /// Note this… over a form with something typed in it asks before it takes its place, and goes on to

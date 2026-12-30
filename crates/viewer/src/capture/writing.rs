@@ -22,14 +22,15 @@ use crate::annotation_edit::{Document, Editing, GONE, id_from, role_name};
 use crate::navigation;
 use crate::question;
 
-/// Where in the window a note begins that has nothing to be about, in percent of it.
+/// Where in the window the form has a note whose place its file doesn't give, in percent of it.
 const MIDDLE: [i64; 2] = [42, 58];
 const UNFINISHED_STAYS: &str = "The note you're writing isn't finished, so it can't come along. Add \
                                 another recording and lose it?";
 
 /// What the reader asked to have written.
 pub(super) enum About {
-    /// A note where the plot has marks for one, else about the item selected.
+    /// A note where the plot has marks for one, else about the item or the pair selected, else with
+    /// no place.
     New,
     Item(SelectedItem),
     /// A stretch, on these channels.
@@ -80,8 +81,8 @@ pub(super) struct Writing {
     roles: Vec<Role>,
     /// The item it is about is on the card once it is in the file.
     stays: bool,
-    /// Where it began.
-    began: (i64, Option<i64>),
+    /// Where it began, and where it is with no cursor placed.
+    began: Option<(i64, Option<i64>)>,
     /// The cursors as they stood.
     before: Cursors,
     /// Where they stood as it was sent to the file: its ends there.
@@ -134,7 +135,7 @@ fn added(note: &Written, roles: &[Role]) -> Option<Role> {
 }
 
 /// The note in `form` as the plot draws it so far, in place of the one it changes, what it names,
-/// and itself once the file has it. `roles` are those there are.
+/// and itself once the file has it: nothing while it has no place. `roles` are those there are.
 fn drawn(
     form: &NoteForm,
     (of, at): (Option<&Fields>, Option<u64>),
@@ -160,11 +161,11 @@ fn drawn(
     let was = of.and_then(|of| of.id.clone());
     let instead = [was, note.names.clone(), lands];
     WrittenNote {
-        annotation: Annotation {
+        annotation: note.start.map(|start| Annotation {
             id: String::new(),
             source: None,
             target: None,
-            start: note.start,
+            start,
             end: note.end,
             channels: note.channels,
             label: label.or_else(|| Some("…".to_owned())),
@@ -173,7 +174,7 @@ fn drawn(
             paint: role.as_ref().map(|role| role.name.clone()).or(note.paint),
             measure: None,
             values: None,
-        },
+        }),
         instead: instead.into_iter().flatten().collect(),
         changes: at,
         role,
@@ -426,10 +427,10 @@ impl Capture {
             FormAsk::Leave => self.leave_form(Then::Rest),
             FormAsk::Ends => {
                 if let Some(writing) = &self.annotating.writing {
-                    let note = writing.form.note();
-                    place(&mut self.cursors, (note.start, note.end));
+                    place(&mut self.cursors, ends_of(&writing.form.note()));
                 }
             }
+            FormAsk::Unplace => self.cursors.clear(),
             _ => {}
         }
     }
@@ -469,10 +470,10 @@ impl Capture {
     /// the note on the card is the one it is about. None where the file no longer has the note.
     fn beginning(&self, about: About) -> Option<(NoteForm, Option<Fields>, bool)> {
         let document = self.annotating.editing.document()?;
-        let fresh = |(start, end), named: Option<Named>, names: bool, on: Vec<String>| {
+        let fresh = |ends: Option<(i64, _)>, named: Option<Named>, names: bool, on: Vec<String>| {
             let note = Written {
-                start,
-                end,
+                start: ends.map(|(start, _)| start),
+                end: ends.and_then(|(_, end)| end),
                 channels: named.as_ref().map_or(on, |n| n.channels.clone()),
                 names: (named.as_ref().filter(|_| names)).map(|n| n.names.clone()),
                 ..Written::default()
@@ -484,26 +485,27 @@ impl Capture {
             let named = item_named(item, &self.decoding.running());
             let stays = selected.as_ref() == Some(&named.names);
             (
-                fresh((named.start, named.end), Some(named), false, vec![]),
+                fresh(Some((named.start, named.end)), Some(named), false, vec![]),
                 None,
                 stays,
             )
         };
         let stretch = |ends, on| (fresh(ends, None, false, on), None, false);
+        let about = match about {
+            About::New => self.new_about(),
+            about => about,
+        };
         Some(match about {
-            About::New => match self.new_about() {
-                Ok(about) => item(&about),
-                Err(ends) => stretch(ends, vec![]),
-            },
+            About::New => stretch(None, vec![]),
             About::Item(about) => item(&about),
             About::Stretch(span, on) => {
                 let on = on.iter().map(|&c| self.channels[c].name.clone()).collect();
-                stretch(ends(span.start, span.end), on)
+                stretch(Some(ends(span.start, span.end)), on)
             }
             About::Named(id) => {
                 let named = document.naming(document.generated(&id)?);
                 (
-                    fresh((named.start, named.end), Some(named), true, vec![]),
+                    fresh(Some((named.start, named.end)), Some(named), true, vec![]),
                     None,
                     false,
                 )
@@ -522,22 +524,22 @@ impl Capture {
         })
     }
 
-    /// The item a new note is about, or where else it lies: from A to B or at A, else about the
-    /// item selected, else in the window's middle.
-    fn new_about(&self) -> Result<SelectedItem, (i64, Option<i64>)> {
+    /// What a new note is about: from A to B or at A, else the item or the pair selected. `About::New`
+    /// where there is none of them: it is nowhere until the reader places it.
+    fn new_about(&self) -> About {
         let [a, b] = self.cursors.ticks();
-        let marks = a.map(|a| ends(a, b.unwrap_or(a)));
+        let marks = a.map(|a| a..b.unwrap_or(a));
         // Measured, an item has the cursors on its ends.
-        let on =
-            |i: &SelectedItem| marks.is_none_or(|m| m == ends(i.start, i.end.unwrap_or(i.start)));
-        match (self.selected_item().filter(on), marks) {
-            (Some(item), _) => Ok(item),
-            (None, Some(marks)) => Err(marks),
-            (None, None) => {
-                let middle = self.middle();
-                Err(ends(middle.start, middle.end))
-            }
+        let on = |i: &SelectedItem| {
+            let of = ends(i.start, i.end.unwrap_or(i.start));
+            (marks.as_ref()).is_none_or(|m| ends(m.start, m.end) == of)
+        };
+        if let Some(item) = self.selected_item().filter(on) {
+            return About::Item(item);
         }
+        let marks = marks.map(|at| (at, vec![]));
+        let lies = marks.or_else(|| self.shelf.pair());
+        lies.map_or(About::New, |(at, on)| About::Stretch(at, on))
     }
 
     /// The window in ticks.
@@ -560,11 +562,12 @@ impl Capture {
     /// Has the reader write in `form`: A and B are the note's ends until it is let go.
     fn write_in(&mut self, form: NoteForm, of: Option<Fields>, stays: bool) {
         let note = form.note();
-        let began = (note.start, note.end);
-        let span = note.start..note.end.unwrap_or(note.start);
-        let window = self.in_view();
-        if span.start > window.end || span.end < window.start {
-            self.state.go(navigation::around(span, self.length));
+        let began = ends_of(&note);
+        if let Some((start, end)) = began {
+            let (span, window) = (start..end.unwrap_or(start), self.in_view());
+            if span.start > window.end || span.end < window.start {
+                self.state.go(navigation::around(span, self.length));
+            }
         }
         let document = self.annotating.editing.document();
         let before = std::mem::take(&mut self.cursors);
@@ -592,6 +595,14 @@ impl Capture {
 
     // While it is written ------------------------------------------------------------------------
 
+    /// Whether the note being written has the lane of notes there. A drag that places it is over
+    /// first: rows moving under the pointer would have it go to another channel's edges.
+    pub(super) fn writes_in_lane(&self) -> bool {
+        let placed = |w: &Writing| w.began.is_some() || !self.cursors.arriving();
+        (self.annotating.writing.as_ref())
+            .is_some_and(|w| w.plotted().annotation.is_some() && placed(w))
+    }
+
     /// Takes in where the reader has put A and B.
     pub(super) fn follow_ends(&mut self, ctx: &egui::Context) {
         let Some(writing) = &mut self.annotating.writing else {
@@ -601,8 +612,8 @@ impl Capture {
         match (self.cursors.ticks(), self.cursors.resolved_ticks()) {
             _ if writing.busy() => {}
             ([None, _], _) => writing.form.moved(writing.began),
-            ([_, None], [Some(a), _]) => writing.form.moved((a, None)),
-            (_, [Some(a), Some(b)]) => writing.form.moved(ends(a, b)),
+            ([_, None], [Some(a), _]) => writing.form.moved(Some((a, None))),
+            (_, [Some(a), Some(b)]) => writing.form.moved(Some(ends(a, b))),
             _ => {}
         }
         writing.read_figures(&mut self.annotating.measures, &self.channels);
@@ -630,9 +641,9 @@ impl Capture {
         if others && by != 0 {
             let to = |tick: i64| tick.saturating_add(by);
             writing.form.shift(by);
-            writing.began = (to(writing.began.0), writing.began.1.map(to));
+            writing.began = (writing.began).map(|(start, end)| (to(start), end.map(to)));
             if let [Some(a), b] = self.cursors.ticks() {
-                place(&mut self.cursors, (to(a), b.map(to)));
+                place(&mut self.cursors, Some((to(a), b.map(to))));
             }
         }
     }
@@ -734,9 +745,17 @@ impl Capture {
     }
 }
 
-/// A and B on the ends of a note, or A alone on a point.
-fn place(cursors: &mut Cursors, (start, end): (i64, Option<i64>)) {
+/// The ends of `note`: none while it has no place.
+fn ends_of(note: &Written) -> Option<(i64, Option<i64>)> {
+    note.start.map(|start| (start, note.end))
+}
+
+/// A and B on the ends of a note, or A alone on a point, or neither.
+fn place(cursors: &mut Cursors, ends: Option<(i64, Option<i64>)>) {
     cursors.clear();
+    let Some((start, end)) = ends else {
+        return;
+    };
     cursors.place_a_at(start);
     if let Some(end) = end {
         cursors.place_b_at(end);

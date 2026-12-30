@@ -5,7 +5,7 @@
 use egui::accesskit::{Live, Role as Node};
 use egui::{
     Align2, Color32, FontId, Id, Key, Label, Rect, Response, RichText, Role as Is, Sense, Stroke,
-    StrokeKind, TextEdit, TextWrapMode, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    StrokeKind, TextEdit, TextWrapMode, Ui, UiBuilder, WidgetInfo, WidgetText, pos2, vec2,
 };
 use escapement_tickwave_view::readouts::format_interval;
 
@@ -44,6 +44,8 @@ const BLANK: &str = "\u{2013}";
 const HERE: &str = "What happens here";
 const MORE: &str = "More, if it needs more";
 const ENDS: &str = "Its ends are A and B: drag them, or type a time in their flags";
+/// In place of its time while it has no place.
+const NOWHERE: &str = "click where it happens";
 const HELD: &str = "Its id, what it names, who drives a wire, a figure it measures";
 const CITED: &str = "What a page cites it by: no spaces or /";
 
@@ -178,15 +180,16 @@ impl Parts for One<'_, '_> {
             let at = at.with_max_x(at.left() + rest);
             foot = foot.max(part(ui, at, &mut |ui| self.rest(ui, did)));
         }
-        let (start, end) = self.form.ends();
-        let item = start..end.unwrap_or(start);
-        let beam = Beam {
-            read: item.clone(),
-            item,
-            cells: Some(cells),
-            lit: None,
-        };
-        (foot - from + APART, Some(beam))
+        let beam = self.form.ends().map(|(start, end)| {
+            let item = start..end.unwrap_or(start);
+            Beam {
+                read: item.clone(),
+                item,
+                cells: Some(cells),
+                lit: None,
+            }
+        });
+        (foot - from + APART, beam)
     }
 }
 
@@ -214,11 +217,25 @@ impl One<'_, '_> {
         });
     }
 
-    /// The stretch it lies over, which the host's cursors have.
+    /// The stretch it lies over, which the host's cursors have, or how to give it one.
     fn ends(&self, ui: &mut Ui) {
         let (p, scene) = (self.sheet.inks.p, self.sheet.scene);
+        if self.form.floats() {
+            let line = ui.fonts_mut(|f| f.row_height(&p.figures));
+            let says = self.sheet.text(NOWHERE, &p.labels, p.ink);
+            let says = WidgetText::from(says.line_height(Some(line)));
+            let (wrap, wide) = (Some(TextWrapMode::Wrap), ui.available_width());
+            let says = says.into_galley(ui, wrap, wide, p.labels.clone());
+            // The time that comes in its place moves nothing under it.
+            ui.set_min_height(says.size().y);
+            if self.form.ends().is_none() {
+                ui.label(says);
+            }
+        }
+        let Some((start, end)) = self.form.ends() else {
+            return;
+        };
         let time = |t| format_interval(t, scene.timebase, scene.facts.step);
-        let (start, end) = self.form.ends();
         let says = match end {
             Some(end) => format!("{} to {}", time(start), time(end)),
             None => time(start),
@@ -237,7 +254,8 @@ impl One<'_, '_> {
         ui.horizontal_wrapped(|ui| {
             ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
             ui.spacing_mut().item_spacing.y = UNDER;
-            if modal::primary(ui, self.sheet.inks.p, can, words).clicked() {
+            let placed = self.form.ends().is_some();
+            if modal::primary(ui, self.sheet.inks.p, can && placed, words).clicked() {
                 self.done(did);
             }
             let cancel = ui.add_enabled(can, egui::Button::new("Cancel"));
@@ -558,8 +576,9 @@ impl One<'_, '_> {
                 self.form.choose_wire(wires[k].clone());
             }
             let measures: Vec<String> = self.form.measures().map(str::to_owned).collect();
+            let end = self.form.ends().and_then(|(_, end)| end);
             for (k, what) in measures.iter().enumerate() {
-                let figure = match (self.figures.get(k), self.form.ends().1) {
+                let figure = match (self.figures.get(k), end) {
                     (Some(Some(figure)), Some(_)) => figure,
                     (None, Some(_)) => "",
                     _ => BLANK,

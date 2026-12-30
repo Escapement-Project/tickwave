@@ -8,6 +8,7 @@ use escapement_tickwave_egui::view::format::model::{
     self, Channel, ChannelData, Digital, Ratio, Shaping, Source, SourceFormat,
 };
 
+use escapement_tickwave_egui::shelf::Writes;
 use escapement_tickwave_egui::view::shape::ChannelShape;
 use escapement_tickwave_present::spread::Spread;
 
@@ -671,6 +672,24 @@ fn n_and_p_walk_the_rows_and_measure_takes_the_pair() {
     assert_eq!(asked(&says), ["REQ", "rises", "ACK", "rises"]);
     scene.press("Measure");
     assert_eq!(scene.cursors.ticks(), [None, None]);
+}
+
+/// A new note lies on the pair selected, on its wires, as one written about it.
+#[test]
+fn a_new_note_begins_on_the_pair_selected() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    let row = scene.row_that_says("2.000 ms").rect.center();
+    scene.click(row);
+    let ctx = scene.ctx.clone();
+    for what in [Writes::AboutPair, Writes::New] {
+        scene.write(&ctx, what);
+        scene.begun();
+        let note = scene.annotating.writing.as_ref().unwrap().form.note();
+        assert_eq!((note.start, note.end), (Some(2000), Some(2010)));
+        assert_eq!(note.channels, ["REQ", "ACK"]);
+        scene.press("Cancel");
+    }
 }
 
 /// Where the spread stands, and how far along it a pair of so many µs lies, of 3 to 300.

@@ -124,9 +124,8 @@ impl Scene {
 
     /// The note as the plot draws it so far.
     fn so_far(&self) -> &escapement_tickwave_format::annotations::Annotation {
-        &(self.annotating.writing.as_ref().unwrap())
-            .plotted()
-            .annotation
+        let writing = self.annotating.writing.as_ref().unwrap();
+        writing.plotted().annotation.as_ref().expect("a place")
     }
 
     /// The channel or role `name` of the form.
@@ -282,7 +281,342 @@ fn the_note_being_written_is_washed_once() {
     assert_eq!(washed.len(), 1, "{washed:?}");
 }
 
-/// A new note lies from A to B or at A, else about the item selected, else in the window's middle.
+/// The first edge of RX.
+const FALLS: i64 = 1_500_000;
+/// What the form says for its time until it has one.
+const NOWHERE: &str = "click where it happens";
+const ADDS: &str = "Add the note";
+
+/// `uart` with the list of notes open, over 2 ms, and a new note begun with nothing selected and no
+/// cursor.
+fn nowhere() -> Option<(tempfile::TempDir, Scene)> {
+    let (dir, mut s) = uart()?;
+    s.annotations();
+    s.state.window = Window::At(0..2_000_000);
+    s.quiet();
+    s.press("New…");
+    s.begun();
+    s.quiet();
+    assert_eq!(s.ends(), [None, None], "it is nowhere");
+    Some((dir, s))
+}
+
+impl Scene {
+    /// Where `tick` is on the row of RX.
+    fn on_rx(&mut self, tick: i64) -> egui::Pos2 {
+        let nodes = self.whole(vec![]);
+        let across = at(&nodes, "The whole capture").x_range();
+        let window = self.in_view();
+        let part = (tick - window.start) as f32 / (window.end - window.start) as f32;
+        let y = at(&nodes, "Move RX").center().y;
+        egui::pos2(across.min + across.span() * part, y)
+    }
+
+    /// Frames until a click is no double click's second.
+    fn past_a_double_click(&mut self) {
+        let within = (self.ctx).options(|o| o.input_options.max_double_click_delay);
+        let from = self.ctx.input(|i| i.time);
+        while self.ctx.input(|i| i.time) < from + within {
+            self.whole(vec![]);
+        }
+    }
+
+    /// Where the app draws the form's buttons, in its own look.
+    fn buttons(&mut self) -> [egui::Rect; 2] {
+        let palette = Palette::from(&escapement_tickwave_desktop::DAY);
+        let out = self.whole_in(&palette, vec![]);
+        let nodes = labelled(&out);
+        out.drop_without_applying_deltas();
+        [ADDS, "Cancel"].map(|label| *at(&nodes, label))
+    }
+
+    fn button(&mut self, label: &str) -> Node {
+        let mut nodes = self.seen().0.into_iter();
+        nodes.find(|n| n.label == label).expect(label)
+    }
+
+    /// Drags from `from` to `to` with Shift, which sets A and B, and has `each` look at every frame
+    /// before the release.
+    pub(super) fn sets_by_drag(&mut self, [from, to]: [egui::Pos2; 2], each: impl Fn(&mut Scene)) {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::SHIFT,
+        };
+        self.whole(vec![
+            egui::Event::ModifiersChanged(egui::Modifiers::SHIFT),
+            egui::Event::PointerMoved(from),
+        ]);
+        self.whole(vec![button(from, true)]);
+        for k in 1..=6 {
+            let at = from + (to - from) * (k as f32 / 6.0);
+            self.whole(vec![egui::Event::PointerMoved(at)]);
+            each(self);
+        }
+        self.whole(vec![button(to, false)]);
+        self.whole(vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]);
+        self.quiet();
+    }
+
+    /// Whether the plot draws the note being written, which has no words yet.
+    fn draws_it(&mut self) -> bool {
+        self.seen().1.iter().any(|(t, _)| t == "…")
+    }
+}
+
+/// With nothing selected and no cursor it is nowhere until the reader places it: they can write,
+/// nothing is drawn of it or says it is wrong, and no row moves.
+#[test]
+fn a_note_begun_with_nothing_to_be_about_waits_for_a_place() {
+    let Some((_dir, mut s)) = uart() else {
+        return;
+    };
+    s.annotations();
+    let row = |s: &mut Scene| *at(&s.whole(vec![]), "Move RX");
+    let was = (row(&mut s), s.in_view());
+    s.press("New…");
+    s.begun();
+    s.quiet();
+    assert_eq!(s.ends(), [None, None]);
+    assert!(s.says(NOWHERE) && s.button(ADDS).off);
+    assert!(!s.draws_it());
+    assert_eq!((row(&mut s), s.in_view()), was);
+    assert_eq!(s.focused(), HERE);
+    s.types("Typed at once");
+    s.key(egui::Key::Enter);
+    s.press("More");
+    s.whole(vec![pressed_with(
+        egui::Key::Enter,
+        egui::Modifiers::COMMAND,
+    )]);
+    s.quiet();
+    assert!(!s.annotating.writing.as_ref().unwrap().busy());
+    assert!(s.unfinished(), "what would lose it asks first");
+    assert_eq!(s.written(HERE).value, "Typed at once");
+    let nodes = s.seen().0;
+    let wrong = nodes
+        .iter()
+        .find(|n| n.role == egui::accesskit::Role::Alert);
+    assert!(wrong.is_none(), "{wrong:?}");
+    assert!(s.says(NOWHERE));
+    assert!(s.chip("rate –").off, "no figure without a stretch");
+    assert_eq!(s.file(), SIDECAR);
+}
+
+/// A click places it as one places A with no note, on the edge within reach, and all is as with a
+/// note begun at a cursor. The form keeps its height.
+#[test]
+fn a_click_places_a_note_that_is_nowhere() {
+    let Some((_dir, mut s)) = nowhere() else {
+        return;
+    };
+    s.types("Placed");
+    assert!(s.button(ADDS).off);
+    let buttons = s.buttons();
+    let near = s.on_rx(FALLS) - egui::vec2(3.0, 0.0);
+    s.click(near);
+    s.quiet();
+    assert_eq!(s.ends(), [Some(FALLS), None]);
+    assert!(s.says("1.500000 ms") && !s.says(NOWHERE));
+    assert!(s.seen().1.iter().any(|(t, _)| t == "Placed"), "in the lane");
+    assert!(!s.button(ADDS).off);
+    assert_eq!(s.buttons(), buttons);
+    s.press(ADDS);
+    s.put_away();
+    let added = "id = \"placed\"\nstart = \"1.500000 ms\"\nlabel = \"Placed\"\n";
+    assert!(s.file().contains(added), "{}", s.file());
+}
+
+type Way = (&'static str, fn(&mut Scene) -> egui::Pos2);
+
+/// What a click on the plot selects, the item's decoder shut.
+const SELECTED: [Way; 2] = [
+    ("a decoded item", |s| {
+        let x = s.on_rx(140_000).x;
+        egui::pos2(x, s.on_track("UART").y)
+    }),
+    ("a note", |s| s.drawn("The first") + egui::vec2(8.0, 0.0)),
+];
+
+/// So does a click on a decoded item or on another note, which selects neither until it has a place.
+#[test]
+fn a_click_on_what_the_plot_has_places_a_note_that_is_nowhere() {
+    for ((way, on), words) in SELECTED.into_iter().flat_map(|w| [(w, ""), (w, "Kept")]) {
+        let Some((_dir, mut s)) = nowhere() else {
+            return;
+        };
+        s.types(words);
+        let (to, zero) = (on(&mut s), s.on_rx(0));
+        let per = 1_000_000.0 / (s.on_rx(1_000_000).x - zero.x);
+        let was = s.in_view();
+        s.click(to);
+        s.quiet();
+        assert!(!s.asks(), "{way}, {words}");
+        let [Some(a), None] = s.ends() else {
+            panic!("{way}, {words}: {:?}", s.ends())
+        };
+        let there = ((to.x - zero.x) * per) as i64;
+        assert!((a - there).abs() < 5_000, "{way}, {words}: {a}, {there}");
+        assert_eq!((s.citation(), s.in_view()), (None, was.clone()), "{way}");
+        assert!(!s.button(ADDS).off, "{way}, {words}");
+        assert_eq!(s.written(HERE).value, words, "{way}");
+        s.past_a_double_click();
+        let again = on(&mut s);
+        s.click(again);
+        s.quiet();
+        assert_eq!(s.asks(), !words.is_empty(), "{way}: selected, as ever");
+    }
+}
+
+/// The second click of a double click that places it does nothing: no B, nothing selected, no zoom,
+/// and the form stays. A later double click is as ever.
+#[test]
+fn a_double_click_places_a_note_that_is_nowhere_and_does_no_more() {
+    let more: [Way; 2] = [
+        ("a row", |s| s.on_rx(FALLS)),
+        // The new note takes the lane's first line, and moves the other one under the pointer.
+        ("a line below a note", |s| {
+            s.drawn("The first") + egui::vec2(8.0, 20.0)
+        }),
+    ];
+    let ways = SELECTED.into_iter().chain(more);
+    for ((way, on), words) in ways.flat_map(|w| [(w, ""), (w, "Kept")]) {
+        let Some((_dir, mut s)) = nowhere() else {
+            return;
+        };
+        s.types(words);
+        let to = on(&mut s);
+        let was = s.in_view();
+        s.click(to);
+        s.click(to);
+        s.quiet();
+        assert!(!s.asks(), "{way}, {words}");
+        assert!(s.annotating.writing.is_some(), "{way}, {words}: put away");
+        assert!(
+            matches!(s.ends(), [Some(_), None]),
+            "{way}, {words}: {:?}",
+            s.ends()
+        );
+        assert_eq!((s.citation(), s.in_view()), (None, was.clone()), "{way}");
+        if (way, words) == ("a decoded item", "") {
+            s.past_a_double_click();
+            s.click(to);
+            s.click(to);
+            s.quiet();
+            assert!(s.citation().is_some() && s.in_view() != was, "{way}");
+        }
+    }
+}
+
+/// A second click makes it a stretch, as a drag that sets A and B does at once.
+#[test]
+fn a_second_click_or_a_drag_makes_a_stretch_of_it() {
+    let clicks: fn(&mut Scene) = |s| {
+        for tick in [FALLS, 500_000] {
+            let to = s.on_rx(tick);
+            s.click(to);
+            s.quiet();
+        }
+    };
+    let drags: fn(&mut Scene) = |s| {
+        let [from, to] = [500_000, FALLS].map(|tick| s.on_rx(tick));
+        s.sets_by_drag([from, to], |_| {});
+    };
+    for (way, does) in [("clicks", clicks), ("a drag", drags)] {
+        let Some((_dir, mut s)) = nowhere() else {
+            return;
+        };
+        does(&mut s);
+        let note = s.annotating.writing.as_ref().unwrap().form.note();
+        let mut ends = s.ends();
+        ends.sort_unstable();
+        assert_eq!((note.start, note.end), (ends[0], ends[1]), "{way}");
+        let [Some(a), Some(b)] = ends else {
+            panic!("{way}: {ends:?}")
+        };
+        assert!(
+            (a - 500_000).abs() < 5_000 && (b - FALLS).abs() < 5_000,
+            "{way}: {a} {b}"
+        );
+        assert!(s.draws_it() && !s.button(ADDS).off, "{way}");
+    }
+}
+
+/// Escape on the plot or in the form, and the flags' cross, take its place away again and keep what is
+/// typed. With no place, Escape is the form's as ever: it asks where something is written.
+#[test]
+fn escape_takes_the_place_of_a_note_away_before_the_note() {
+    let on_plot: fn(&mut Scene) = |s| {
+        s.key(egui::Key::Escape);
+        assert_eq!(s.focused(), "", "as with no note");
+    };
+    let in_form: fn(&mut Scene) = |s| {
+        s.write_in_field(HERE, "Kept");
+        s.key(egui::Key::Escape);
+        assert_eq!(s.focused(), HERE);
+    };
+    let cross: fn(&mut Scene) = |s| s.press("Take A away");
+    for (way, unplaces) in [("plot", on_plot), ("form", in_form), ("cross", cross)] {
+        let Some((_dir, mut s)) = nowhere() else {
+            return;
+        };
+        s.types("Kept");
+        for _ in 0..2 {
+            let to = s.on_rx(FALLS);
+            s.click(to);
+            s.quiet();
+            assert_eq!(s.ends(), [Some(FALLS), None], "{way}");
+            unplaces(&mut s);
+            s.quiet();
+            assert!(!s.asks(), "{way}");
+            assert_eq!(s.ends(), [None, None], "{way}");
+            assert!(s.says(NOWHERE) && s.button(ADDS).off, "{way}");
+            assert_eq!(s.written(HERE).value, "Kept", "{way}");
+        }
+        s.key(egui::Key::Escape);
+        assert!(s.asks(), "{way}");
+        s.press("Keep writing");
+        assert!(s.says(NOWHERE), "{way}");
+        s.write_in_field(HERE, "");
+        s.key(egui::Key::Escape);
+        assert!(s.annotating.writing.is_none() && !s.asks(), "{way}");
+    }
+}
+
+/// The plot's keys place it too: Enter, which selects nothing then, and `.` and `>`.
+#[test]
+fn the_keys_place_a_note_that_is_nowhere() {
+    let Some((_dir, mut s)) = nowhere() else {
+        return;
+    };
+    s.types("By keys");
+    let to_plot = |s: &mut Scene| {
+        let plot = s.at_names.plot.as_ref().unwrap().id;
+        s.ctx.memory_mut(|m| m.request_focus(plot));
+        s.whole(vec![]);
+    };
+    to_plot(&mut s);
+    s.key(egui::Key::Enter);
+    s.quiet();
+    assert_eq!(s.ends(), [Some(1_000_000), None]);
+    assert!(!s.asks() && s.citation().is_none());
+    s.key(egui::Key::Escape);
+    assert_eq!(s.ends(), [None, None]);
+    to_plot(&mut s);
+    for (key, ends) in [
+        (".", [Some(FALLS), None]),
+        (">", [Some(FALLS), Some(1_508_681)]),
+    ] {
+        s.whole(vec![egui::Event::Text(key.into())]);
+        s.quiet();
+        assert_eq!(s.ends(), ends, "{key}");
+    }
+    assert!(s.says("1.500000 ms to 1.508681 ms"));
+}
+
+/// A new note lies from A to B or at A, else about the item selected, else nowhere: a note selected
+/// gives it no place.
 #[test]
 fn a_new_note_begins_where_the_reader_is() {
     let Some((_dir, mut s)) = uart() else {
@@ -298,11 +632,11 @@ fn a_new_note_begins_where_the_reader_is() {
         s.press("Cancel");
         ends
     };
-    s.state.window = Window::At(1_000_000..2_000_000);
-    let [Some(a), Some(b)] = begins(&mut s, false) else {
-        panic!("a stretch")
-    };
-    assert!(1_000_000 < a && a < b && b < 2_000_000, "{a} {b}");
+    assert_eq!(begins(&mut s, false), [None, None]);
+    s.press_row("first");
+    s.quiet();
+    assert_eq!(s.heading(), "The first");
+    assert_eq!(begins(&mut s, false), [None, None]);
     s.go_to_byte();
     assert_eq!(begins(&mut s, true), [Some(BYTE.1.start), Some(BYTE.1.end)]);
     s.cursors.place_a_at(300_000);
@@ -495,6 +829,7 @@ fn the_focus_stays_on_the_plot_as_the_note_lands() {
     let Some((_dir, mut s)) = uart() else {
         return;
     };
+    s.cursors.place_a_at(1_000_000);
     s.press("Write a note");
     s.begun();
     s.types("On its way");
