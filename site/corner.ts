@@ -141,6 +141,8 @@ export class RecordingCorner {
       if (e.key === "Enter" && !e.isComposing) this.#save.click();
     });
     sender.addEventListener("click", () => sending.toggle());
+    // One that is dimmed keeps the focus, and does nothing.
+    for (const el of [name, send]) el.addEventListener("click", (e) => (e.target as Element).closest('[aria-disabled="true"]') && e.stopPropagation(), true);
     eye.addEventListener("click", () => read.toggle());
     says(byId("copy-link"), "link", "Copy the link");
     says(byId("send-file"), "file", "Download the file");
@@ -320,8 +322,18 @@ export class RecordingCorner {
   /** Whether the name to save as can be typed: not while Save is at work. */
   set inert(is: boolean) {
     this.#as.inert = is;
-    if (is) this.#save.setAttribute("aria-disabled", "true");
-    else this.#save.removeAttribute("aria-disabled");
+  }
+
+  /** Whether another recording is on its way: saving or sending this one would end that. */
+  set awaits(is: boolean) {
+    if (is) {
+      this.#more.close(false);
+      this.#sending.shut(false);
+    }
+    for (const b of [this.#save, this.#more.button, byId("send")]) {
+      if (is) b.setAttribute("aria-disabled", "true");
+      else b.removeAttribute("aria-disabled");
+    }
   }
 
   /** What became of the last save, in Save's place, `whole` on hover. */

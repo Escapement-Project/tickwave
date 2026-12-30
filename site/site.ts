@@ -176,8 +176,9 @@ function openPage(): void {
   let replacing = false;
   /** How much else that ends in another recording is under way. */
   let stills = 0;
-  /** Keeps the view from the reader meanwhile: what they changed on it would be lost. */
-  const keepStill = () => void (here.inert = replacing || stills > 0);
+  /** Keeps the view from the reader meanwhile, as what they changed on it would be lost, and Save and
+   * Send, which would end the job. */
+  const keepStill = () => void (here.inert = corner.awaits = replacing || stills > 0);
   async function still<T>(over: Promise<T>): Promise<T> {
     stills++;
     keepStill();
@@ -1716,7 +1717,7 @@ function openPage(): void {
       shaped && matchMedia("(max-width: 640px)").matches ? { label: taking.taken.length < taking.rows.length ? "Take every channel" : "Take none of the channels", icon: "order", shows: taking.kept, run: () => taking.every() } : null,
       shaped && !merging ? { label: "Take names and decoders from a recording…", icon: "copy", run: () => setupFiles.click() } : null,
       result && (capture || merging) ? { label: "Shape again", icon: "cut", run: shapeAgain } : null,
-      otherwise ? { label: "Save how it opens", title: `The window, the rows' order and what is hidden, ${place()}`, icon: "save", run: keep } : null,
+      otherwise ? { label: "Save how it opens", title: `The window, the rows' order and what is hidden, ${place()}`, icon: "save", run: () => save.click() } : null,
       apart ? { ...onTheirOwn, icon: "save" } : null,
       noted ? { id: "edit", label: listed ? "Put the file's notes away" : "Order the notes in the file", icon: "notes", on: listed, run: () => void showList(!listed) } : null,
     ];
@@ -1822,7 +1823,7 @@ function openPage(): void {
     const token = opened;
     const now = result ? null : await stands();
     await editor?.settled();
-    if (token !== opened || save.ariaDisabled) return;
+    if (token !== opened || replacing) return;
     if (result) {
       const shown = result;
       const hand = editor?.text ?? null;
