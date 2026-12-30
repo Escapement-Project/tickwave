@@ -257,6 +257,40 @@ test("the groups say how many of each kind there are; one pressed keeps to its r
   await expect(list(view).locator(".l2 .said")).toHaveText("Copied 3 rows");
 });
 
+test("a group chosen stays chosen as other text is typed; where none of it is found all are shown, until some of it is again", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const view = await finding(page, `src=${RECORD}`);
+  await box(view).fill("ok");
+  await expect(count(view)).toHaveText(/^all [\d,]+$/);
+  const chips = list(view).locator(".chip");
+  const on = list(view).locator('.chip[aria-pressed="true"]');
+  const [name, n] = await chips.nth(1).evaluate((c) => [c.querySelector("span")!.textContent!, c.querySelector("b")!.textContent!]);
+  await chips.nth(1).click();
+  const narrowed = new RegExp(`^${n} of [\\d,]+ `);
+  await expect(count(view)).toHaveText(narrowed);
+  // Fewer letters find more, of that group too.
+  await box(view).press("Backspace");
+  await expect(on.locator("span")).toHaveText(name);
+  await expect(count(view)).toHaveText(/^[\d,]+ of [\d,]+ /);
+  await box(view).fill(ONCE);
+  await found(view, "1");
+  await expect(on).toHaveCount(0);
+  await expect(rows(view)).toHaveCount(1);
+  await box(view).fill("ok");
+  await expect(count(view)).toHaveText(narrowed);
+  await expect(on.locator("span")).toHaveText(name);
+  await box(view).press("Escape");
+  await expect(list(view).locator(".chip[aria-pressed]")).toHaveCount(0);
+  await expect(count(view)).toHaveText("");
+  await box(view).fill("ok");
+  await expect(count(view)).toHaveText(narrowed);
+  // Pressed again, it lets go of it for good.
+  await on.click();
+  await box(view).fill("write");
+  await found(view, "3");
+  await expect(on).toHaveCount(0);
+});
+
 test("a changed setting of the decoder finds the text again, and set back, finds it as it did", async ({ page }) => {
   const view = await finding(page, `src=${RECORD}&window=40000000%2040100000`);
   await box(view).fill("ok");

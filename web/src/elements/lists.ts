@@ -3,7 +3,7 @@
 
 import { noteText, type Annotation } from "../annotations.ts";
 import { typed } from "../decode/client.ts";
-import type { AnalysisInfo, FoundPage, FoundRow, GroupKey, ItemAt, Listed, ListNear, ListRow, RowsOf, Selected, TextPage, TraceStretch } from "../decode/protocol.ts";
+import type { AnalysisInfo, FoundPage, FoundRow, GroupKey, ItemAt, Listed, ListNear, ListRow, Selected, TextPage, TraceStretch } from "../decode/protocol.ts";
 import type { ViewDecode } from "../decode/tracks.ts";
 import { sameKey } from "../render/decoded.ts";
 import { stretchOf } from "../render/small.ts";
@@ -234,8 +234,10 @@ const same = (a: GroupKey | null, b: GroupKey | null) => JSON.stringify(a) === J
 /** The rows a search has found, errors or a find's: read alike. */
 abstract class Search extends Lists {
   abstract readonly errors: boolean;
-  /** What its rows are narrowed to. */
+  /** The group chosen of what it finds. */
   group: GroupKey | null = null;
+  /** The group its rows are narrowed to: the one chosen, until the search is over without any of it. */
+  protected narrowed: GroupKey | null = null;
   page: FoundPage | null = null;
   #seen = "";
 
@@ -257,6 +259,8 @@ abstract class Search extends Lists {
     // The group narrowed to stays in sight as others grow past it.
     const on = groups.find((g) => same(g.of, this.group));
     if (on && !shown.includes(on)) shown.push(on);
+    // So does it until the first of it is found.
+    if (this.narrowed && !all.some((g) => same(g.of, this.narrowed))) shown.push({ of: this.narrowed, count: 0, expected: false });
     return [...shown, ...all.filter((g) => g.expected)].map(({ of, count, expected }) => ({
       says: this.#groupSays(of),
       count,
@@ -288,21 +292,22 @@ abstract class Search extends Lists {
     return this.page?.says ?? "";
   }
 
-  #of(): RowsOf {
-    return { found: { errors: this.errors, narrowed: { group: this.group } } };
-  }
-
   async read(): Promise<Float64Array | null> {
     const d = this.host.decode();
     if (!d) return null;
     this.#seen = JSON.stringify(this.at(), ["n", "found", "at", "over"]);
-    const [spans, page] = await Promise.all([d.spans(this.#of()), d.found(this.errors, { group: this.group }, [0, 0], null)]);
-    if (!this.took(page)) return spans;
-    this.page = page;
-    // Errors that the reader expects now have no rows to narrow it to.
-    if (this.group === null || !page?.groups.some((g) => g.expected && same(g.of, this.group))) return spans;
-    this.group = null;
-    return this.read();
+    const read = (group: GroupKey | null) => Promise.all([d.spans({ found: { errors: this.errors, narrowed: { group } } }), d.found(this.errors, { group }, [0, 0], null)]);
+    let narrowed = this.group;
+    let [spans, page] = await read(narrowed);
+    if (narrowed !== null && page) {
+      const of = page.groups.find((g) => same(g.of, narrowed));
+      // Errors that the reader expects now have no rows to narrow it to.
+      if (of?.expected && same(this.group, narrowed)) this.group = null;
+      if (of ? of.expected : page.over) [spans, page] = await read((narrowed = null));
+    }
+    this.narrowed = narrowed;
+    if (this.took(page)) this.page = page;
+    return spans;
   }
 
   /** Whether what it says is of `page` from now on. */
@@ -315,7 +320,7 @@ abstract class Search extends Lists {
   }
 
   override async rows(from: number, to: number): ReturnType<ListSource["rows"]> {
-    const page = await this.host.decode()?.found(this.errors, { group: this.group }, [from, to], null);
+    const page = await this.host.decode()?.found(this.errors, { group: this.narrowed }, [from, to], null);
     if (!page) return null;
     const [all, notes] = [this.host.decode()?.analyses?.analyses ?? [], this.notes()];
     const mark = (r: { analysis: number }) => (this.errors ? "errors" : markOf(all[r.analysis]));
@@ -326,12 +331,12 @@ abstract class Search extends Lists {
   override async selected(): Promise<number | null> {
     const s = this.host.selected();
     if (!s) return null;
-    const page = await this.host.decode()?.found(this.errors, { group: this.group }, [0, 0], { ...s.key, analysis: s.analysis });
+    const page = await this.host.decode()?.found(this.errors, { group: this.narrowed }, [0, 0], { ...s.key, analysis: s.analysis });
     return page?.row ?? null;
   }
 
   override async copied(from: number, to: number): ReturnType<ListSource["copied"]> {
-    const page = await this.host.decode()?.found(this.errors, { group: this.group }, [from, to], null);
+    const page = await this.host.decode()?.found(this.errors, { group: this.narrowed }, [from, to], null);
     if (!page || page.header === null) return null;
     const notes = this.notes();
     return copiedRows([page.header, ...page.rows.map((r) => ("note" in r ? noteTabbed(this.host, notes[r.note]) : r.tabbed))]);
@@ -410,14 +415,12 @@ export class FindList extends Search {
     f.setAttribute("part", "list-find");
     f.addEventListener("input", () => {
       this.#again = false;
-      this.group = null;
       host.changed();
     });
     f.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || f.value === "") return;
       e.preventDefault();
       f.value = "";
-      this.group = null;
       host.changed();
     });
   }
@@ -439,7 +442,7 @@ export class FindList extends Search {
   }
 
   override get fixed(): readonly Row[] {
-    return this.windowed && this.group === null ? this.#fixed : [];
+    return this.windowed && this.narrowed === null ? this.#fixed : [];
   }
 
   /** How to write what is looked for in the items, unless it was a time, a channel or a note's
@@ -479,7 +482,11 @@ export class FindList extends Search {
   override async read(): Promise<Float64Array | null> {
     const text = this.field.value.trim();
     if (text !== this.#asked) await this.#ask(text);
-    if (text === "") return null;
+    if (text === "") {
+      // Nor does it say anything of the find that was still running.
+      [this.page, this.narrowed] = [null, null];
+      return null;
+    }
     if (this.host.decode()) return super.read();
     this.page = null;
     const n = this.#notes.length;
@@ -540,9 +547,9 @@ export class FindList extends Search {
   /** The notes changed, whose words it looks through too: it looks again, through items that are as
    * they were, and says what it came to until that is over. */
   renoted(): void {
-    const again = this.#again || this.page?.over === true;
+    const [again, { group }] = [this.#again || this.page?.over === true, this];
     this.stale();
-    this.#again = again;
+    [this.#again, this.group] = [again, group];
   }
 
   protected override took(page: FoundPage | null): boolean {
