@@ -147,6 +147,24 @@ test("Every pair beside the flags lists every pair like the cursors', the edges 
   await expect(every).toHaveAttribute("aria-pressed", "false");
 });
 
+test("what is pressed while Every pair still looks for its edges stays open", async ({ page }, info) => {
+  const { view, every } = await open(page, info);
+  await onFirst(page, view);
+  await expect(every).toBeVisible();
+  // In one task, so before any answer.
+  await view.evaluate((v) => {
+    const shown = (key: string) => [...v.shadowRoot!.querySelectorAll<HTMLElement>(`[data-key="${key}"]`)].filter((e) => e.getClientRects().length > 0);
+    shown("pairs").find((e) => !e.closest(".shelf"))!.click();
+    shown("find")[0].click();
+  });
+  await expect(entry(view, "find")).toHaveAttribute("aria-expanded", "true");
+  // What the first press asked is answered by now.
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  await page.waitForTimeout(300);
+  await expect(entry(view, "find")).toHaveAttribute("aria-expanded", "true");
+  await expect(every).toHaveAttribute("aria-pressed", "false");
+});
+
 test("wires named by their paths through a simulator's scopes go by what tells them apart", async ({ page }, info) => {
   const path = (name: string) => `testbench.board.i2c_master_core.${name}`;
   const { view } = await openWith(page, info, { [path("scl_io")]: [1000, 1005, 2000, 2005, 2500, 2505, 3000, 3005], [path("sda_io")]: [1010, 1015, 2010, 2015, 3010, 3015] }, 5000);

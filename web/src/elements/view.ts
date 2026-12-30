@@ -3540,10 +3540,11 @@ export class TickwaveView extends TickwaveElement {
       else shelf.shutList(tool);
       return;
     }
-    const of = this.#marked;
+    const [of, listed] = [this.#marked, shelf.listed];
     try {
       const ends = await this.#cursorEnds();
-      if (!ends || of !== this.#marked) return;
+      // Another list was asked for since.
+      if (!ends || of !== this.#marked || shelf.listed !== listed) return;
       pairs.take(ends, of);
       shelf.openList("pairs", tool);
     } catch (e) {
