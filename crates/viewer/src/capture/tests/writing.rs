@@ -454,6 +454,63 @@ fn a_list_opens_over_the_card_of_a_note() {
     assert_eq!(s.focused(), "Find");
 }
 
+/// What the reader goes on to while the note is on its way into the file stays as they have it: the
+/// find they type in, beside the card or in its place, and the cursors they place.
+#[test]
+fn what_the_reader_goes_on_to_stays_as_the_note_lands() {
+    for size in [SIZE, egui::vec2(700.0, 900.0)] {
+        let Some((_dir, mut s)) = uart_in(size) else {
+            return;
+        };
+        s.go_to_byte();
+        s.annotations();
+        s.press_row("first");
+        s.press("Write a note");
+        s.begun();
+        s.types("On its way");
+        s.key(egui::Key::Enter);
+        // Nothing comes of it until this is back.
+        let editing = std::mem::take(&mut s.annotating.editing);
+        s.press("find");
+        s.quiet();
+        s.types("0x");
+        s.place_cursors([200_000, 300_000]);
+        s.whole(vec![]);
+        // It has the ends it was sent with.
+        assert_eq!(s.so_far().start, BYTE.1.start, "{size}");
+        s.annotating.editing = editing;
+        s.put_away();
+        s.quiet();
+        assert_eq!(s.focused(), "Find", "{size}");
+        s.types("41");
+        assert_eq!(s.written("Find").value, "0x41", "{size}");
+        assert_eq!(s.ends(), [Some(200_000), Some(300_000)], "{size}");
+        assert!(s.file().contains("label = \"On its way\""), "{size}");
+    }
+}
+
+/// So does the focus, where they went to the plot; the note is on the card all the same.
+#[test]
+fn the_focus_stays_on_the_plot_as_the_note_lands() {
+    let Some((_dir, mut s)) = uart() else {
+        return;
+    };
+    s.press("Write a note");
+    s.begun();
+    s.types("On its way");
+    s.key(egui::Key::Enter);
+    let editing = std::mem::take(&mut s.annotating.editing);
+    s.click(egui::pos2(900.0, 250.0));
+    s.quiet();
+    let on = s.ctx.memory(|m| m.focused());
+    assert!(on.is_some());
+    s.annotating.editing = editing;
+    s.put_away();
+    s.quiet();
+    assert_eq!(s.ctx.memory(|m| m.focused()), on);
+    assert_eq!(s.heading(), "On its way");
+}
+
 /// What the card says is wrong goes with the next word.
 #[test]
 fn a_note_with_nothing_in_it_is_not_added() {

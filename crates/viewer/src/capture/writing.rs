@@ -84,6 +84,8 @@ pub(super) struct Writing {
     began: (i64, Option<i64>),
     /// The cursors as they stood.
     before: Cursors,
+    /// Where they stood as it was sent to the file: its ends there.
+    sent: [Option<i64>; 2],
     /// The ticks its channels are drawn moved by.
     moved: i64,
     put: Put,
@@ -580,6 +582,7 @@ impl Capture {
             stays,
             began,
             before,
+            sent: [None; 2],
             moved: document.map_or(0, |d| d.moved(&note.channels)),
             put: Put::Not,
             id: String::new(),
@@ -596,6 +599,7 @@ impl Capture {
         };
         // One on its way to an edge has its place once that is found.
         match (self.cursors.ticks(), self.cursors.resolved_ticks()) {
+            _ if writing.busy() => {}
             ([None, _], _) => writing.form.moved(writing.began),
             ([_, None], [Some(a), _]) => writing.form.moved((a, None)),
             (_, [Some(a), Some(b)]) => writing.form.moved(ends(a, b)),
@@ -654,6 +658,7 @@ impl Capture {
         };
         let was = writing.form.was().zip(writing.of.as_ref());
         writing.put = Put::Waits(Box::new((document.filed(&note, id, was), role)));
+        writing.sent = self.cursors.ticks();
         writing.form.put();
     }
 
@@ -674,10 +679,9 @@ impl Capture {
             }
             // One removed: what was on the card before it is there again.
             (Some(Ok(())), None) => {
-                if self.selected_item().is_some() {
+                if self.shelf.wrote() && self.selected_item().is_some() {
                     self.shelf.show_item();
                 }
-                self.shelf.focus_card();
             }
             (None, _) => {}
         }
@@ -705,9 +709,10 @@ impl Capture {
     }
 
     /// Puts the form away once the list has the note, which then stands on the card, or the item the
-    /// reader was at does.
+    /// reader was at does. What the reader went on to meanwhile stays: cursors they placed, and the
+    /// list they are at.
     fn land(&mut self) {
-        let Some(writing) = &self.annotating.writing else {
+        let Some(writing) = &mut self.annotating.writing else {
             return;
         };
         let Put::Landing(id) = &writing.put else {
@@ -717,14 +722,15 @@ impl Capture {
             return;
         }
         let (id, stays) = (id.clone(), writing.stays);
-        self.drop_form();
-        if stays {
-            self.shelf.show_item();
-        } else {
-            self.navigating
-                .show(&mut self.state, &id, None, self.length);
+        if writing.sent != self.cursors.ticks() {
+            writing.before = std::mem::take(&mut self.cursors);
         }
-        self.shelf.focus_card();
+        self.drop_form();
+        match self.shelf.wrote() {
+            true if stays => self.shelf.show_item(),
+            true => (self.navigating).show(&mut self.state, &id, None, self.length),
+            false => {}
+        }
     }
 }
 

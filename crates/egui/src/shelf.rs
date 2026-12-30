@@ -300,10 +300,24 @@ pub struct ShelfState {
     stood: Range<i64>,
     /// The focus was in the shelf as the last frame ended.
     focus_in: bool,
+    at: At,
+    /// It stays where it is as the form of a note goes.
+    rests: bool,
     exports: bool,
     export: Option<Export>,
     /// A persistence view shows in the rows' place, and nothing of the shelf until it goes.
     aside: bool,
+}
+
+/// Where the reader was as the last frame ended, by the focus.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum At {
+    /// At what stands at the right, or nowhere, as a press on a button leaves it.
+    #[default]
+    Card,
+    /// At the open list or the foot.
+    List,
+    Elsewhere,
 }
 
 /// What keeps the shelf as tall as it is while the reader steps from one to the next, so that they
@@ -458,6 +472,7 @@ impl ShelfState {
             expects: was.expects.clone(),
             turned: was.turned,
             focus_in: was.focus_in,
+            at: was.at,
             pairs: Pairs::carry(&was.pairs, now),
             exports: self.exports,
             ..Self::default()
@@ -475,9 +490,15 @@ impl ShelfState {
         self.then = None;
     }
 
-    /// The card takes the focus, as what stood in its place had it.
-    pub fn focus_card(&mut self) {
-        self.focus = Some(Focus::Heading);
+    /// The note being written is in its file, or one is out of it: the card takes the focus, where
+    /// the reader hasn't gone elsewhere meanwhile. Whether the host is to show what it is of now:
+    /// not to a reader at the list, whose place it can take.
+    pub fn wrote(&mut self) -> bool {
+        self.rests = self.at != At::Card;
+        if !self.rests {
+            self.focus = Some(Focus::Heading);
+        }
+        self.at != At::List
     }
 
     /// The focus goes back to what does away with the note on the card.
@@ -503,7 +524,8 @@ impl ShelfState {
         let ended = self.writing && !written;
         self.writing = written;
         let then = self.then.take_if(|_| !written);
-        let back = ended && then.is_none() && self.focus.is_none();
+        let rests = std::mem::take(&mut self.rests);
+        let back = ended && !rests && then.is_none() && self.focus.is_none();
         (then, back)
     }
 
@@ -924,7 +946,7 @@ impl<'a> Shelf<'a> {
             decode.wake();
             ui.ctx().request_repaint();
         }
-        self.leave(ui, room.shelf.union(room.foot), popup, &mut asks);
+        self.leave(ui, room, popup, &mut asks);
         self.state.in_front |= asks.form == Some(FormAsk::Leave);
         // With no card to take the focus, the plot does.
         if back || !self.state.shows() && self.state.focus.is_some() {
@@ -1415,10 +1437,10 @@ impl<'a> Shelf<'a> {
         stands.beside(ui, (room, step), self.state, &scene, (writing, did))
     }
 
-    /// Escape with the focus in the shelf or the foot, `at`, gives the plot the focus, but where a
+    /// Escape with the focus in the shelf or the foot, in `room`, gives the plot the focus, but where a
     /// `popup` took it. It lets go of a note being written, on the plot too and with the focus
     /// nowhere, as a press on a button leaves it.
-    fn leave(&mut self, ui: &Ui, at: Rect, popup: bool, asks: &mut Asks) {
+    fn leave(&mut self, ui: &Ui, room: Room, popup: bool, asks: &mut Asks) {
         let under = !ui.memory(|m| m.allows_interaction(ui.layer_id()));
         let ours = self.state.focus_in && !popup && !under;
         let escaped = ours && KEYS.take(ui.ctx(), keys::SHELF, Key::Escape);
@@ -1457,18 +1479,25 @@ impl<'a> Shelf<'a> {
         let press = ui.input(|i| {
             (i.pointer.any_pressed() || i.pointer.any_click()).then(|| i.pointer.interact_pos())
         });
-        self.state.focus_in = match press {
-            Some(on) => focus.is_some() && on.is_some_and(|p| at.contains(p)),
+        let place = match press {
+            Some(on) => focus.and(on).map(Rect::from_pos),
             // The plot goes on under the shelf.
             None => (focus.filter(|id| *id != self.plot))
                 .and_then(|id| ui.ctx().read_response(id))
-                .is_some_and(|r| r.layer_id == ui.layer_id() && at.intersects(r.rect)),
+                .filter(|r| r.layer_id == ui.layer_id())
+                .map(|r| r.rect),
         };
+        let place = place.filter(|r| room.shelf.union(room.foot).intersects(*r));
         // One of the form's that is scrolled out of sight.
         let field = self.writing.as_ref().and_then(|w| w.form.field);
-        self.state.focus_in |= match focus {
-            Some(_) => focus == field,
-            None => self.state.writing,
+        let form = focus.is_some() && focus == field;
+        let card = split(self.state, room.shelf).1;
+        self.state.focus_in = place.is_some() || form || focus.is_none() && self.state.writing;
+        self.state.at = match place {
+            _ if form || focus.is_none() => At::Card,
+            Some(r) if card.is_some_and(|card| card.intersects(r)) => At::Card,
+            Some(_) => At::List,
+            None => At::Elsewhere,
         };
     }
 }
