@@ -144,7 +144,7 @@ impl Chosen {
         let is = |n: &Noted| n.of.0 == *span && n.of.1 == channels;
         let was = self.noted.take().filter(is);
         let sees = of.window.start <= span.end && span.start <= of.window.end;
-        let read = sees.then(|| ReadAs::of(of, None, &[]));
+        let read = sees.then(|| ReadAs::of(of, None, &[], span));
         if was.as_ref().is_some_and(|was| !sees || was.read == read) {
             self.noted = was;
             return;
@@ -244,7 +244,10 @@ impl Chosen {
             }
             return;
         };
-        let read = ReadAs::of(of, Some(a), &self.seen);
+        let map = &of.r.lanes[a].map;
+        let [start, end] = [item.start, item.end.unwrap_or(item.start)];
+        let span = map.axis_saturating(start)..map.axis_saturating(end);
+        let read = ReadAs::of(of, Some(a), &self.seen, &span);
         let reading = self.behind(analyses);
         let stands = |k: &KeptItem| !reading && !k.sel.reading && *k.about.read_as() == read;
         if !self.kept.as_ref().is_some_and(stands) {

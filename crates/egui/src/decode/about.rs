@@ -148,15 +148,24 @@ pub(crate) struct ReadAs {
     /// As of what change each analysis's items were indexed, for the item's neighbours and
     /// readers.
     indexed: Vec<Revision>,
+    /// Of each analysis that the window only counts: how far over what the card may say of it those
+    /// counts have come.
+    counts: Vec<Option<i64>>,
     expected: Vec<Common>,
     values: Notation,
     provisional: bool,
 }
 
 impl ReadAs {
-    /// Of an item of analysis `a`, or of a note, which is of none.
-    pub fn of(of: &Of<'_>, a: Option<usize>, indexed: &[Revision]) -> Self {
+    /// Of an item of analysis `a`, or of a note, which is of none, over `span`.
+    pub fn of(of: &Of<'_>, a: Option<usize>, indexed: &[Revision], span: &Range<i64>) -> Self {
         let r = of.r;
+        let end = reach(span, &(0..r.recording.length())).end;
+        let counted = |k: usize| {
+            let src = r.source(k, of.window);
+            let to = r.lanes[k].map.axis_saturating(src.settled);
+            src.to_counts.then_some(to.min(end))
+        };
         let revisions = |k: usize| {
             let store = |s: Option<&Store>| s.map(Store::revision);
             [
@@ -168,6 +177,7 @@ impl ReadAs {
         Self {
             stores: (0..r.lanes.len()).map(revisions).collect(),
             indexed: indexed.to_vec(),
+            counts: (0..r.lanes.len()).map(counted).collect(),
             expected: r.expected().to_vec(),
             values: r.values(),
             provisional: (0..r.lanes.len())
