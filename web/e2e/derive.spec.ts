@@ -346,6 +346,28 @@ test("a recording added takes a channel's new name along, leaves out one not tak
   await expect(page.getByLabel("Take SPARE")).not.toBeChecked();
 });
 
+for (const width of [1280, 390]) {
+  test(`at ${width}, an empty field that has to be filled gives an example of what to type, all of it in sight`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/dist/site/open.html");
+    await page.locator("#folder").setInputFiles(EXPORT);
+    await expect(row(page, "analog_0")).toBeVisible({ timeout: 30_000 });
+    await adding(page);
+    await expect(form(page)).toBeVisible();
+    const fields = await form(page).locator("[data-by] input").evaluateAll(async (all) => {
+      await document.fonts.ready;
+      const g = document.createElement("canvas").getContext("2d")!;
+      return (all as HTMLInputElement[]).map((i) => {
+        const [has, own] = [getComputedStyle(i), getComputedStyle(i, "::placeholder")];
+        g.font = `${own.fontSize} ${own.fontFamily}`;
+        return { says: i.placeholder, over: g.measureText(i.placeholder).width - (i.clientWidth - parseFloat(has.paddingLeft) - parseFloat(has.paddingRight)) };
+      });
+    });
+    expect(fields.filter((f) => f.says.startsWith("such as "))).toHaveLength(3);
+    for (const f of fields) expect(f.over, f.says).toBeLessThanOrEqual(0);
+  });
+}
+
 test("a capture without voltages offers nothing to work out", async ({ page }) => {
   await page.goto("/dist/site/open.html");
   await page.locator("#files").setInputFiles(join(REPO, "testdata/import/demo-logic.vcd"));
