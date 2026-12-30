@@ -219,9 +219,11 @@ pub fn rows(d: &Described) -> Vec<(String, String)> {
             .filter(|part| !part.is_empty())
             .collect();
         rows.push(("From".into(), from.join(", ")));
-        // A capture trimmed at its start: its own time where the recording's 0 is.
-        if s.origin < 0 {
-            let into = format_interval(s.origin.saturating_neg(), d.timebase, step);
+        // A capture trimmed at its start: its own time where the recording's 0 is, by its own clock.
+        let m = (s.origin < 0).then(|| source_step(d.timebase, s.stretch, s.timebase));
+        if let Some(m) = m.flatten() {
+            let into = Mapping::new(s.origin, 0, m).first_at(0);
+            let into = format_interval(into, s.timebase, Ratio::ONE);
             rows.push(("Starts".into(), format!("{into} into the capture")));
         }
         // A merged recording's source keeps the metadata of the recording it came from.
