@@ -469,7 +469,7 @@ fn a_note_being_written_paints_its_wires_in_place_of_the_one_it_changes() {
         dash: None,
     };
     let written = |on: &str| crate::WrittenNote {
-        annotation: escapement_tickwave_view::format::annotations::Annotation {
+        annotation: Some(escapement_tickwave_view::format::annotations::Annotation {
             id: String::new(),
             source: None,
             target: None,
@@ -482,7 +482,7 @@ fn a_note_being_written_paints_its_wires_in_place_of_the_one_it_changes() {
             paint: Some("mine".into()),
             measure: None,
             values: None,
-        },
+        }),
         instead: vec!["p".into()],
         changes: Some(0),
         role: Some(mine.clone()),

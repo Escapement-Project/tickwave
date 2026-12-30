@@ -56,8 +56,9 @@ pub(crate) enum CitedLook {
 /// A note as the reader who writes it has it so far, for `Graph::writing`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WrittenNote {
-    /// Its id is nobody's to read: a note has one once it is in its file.
-    pub annotation: Annotation,
+    /// Its id is nobody's to read: a note has one once it is in its file. None while it has no
+    /// place, and nothing is drawn of it.
+    pub annotation: Option<Annotation>,
     /// The ids of the notes it is drawn in place of: its own as the file has it, and the one it
     /// names.
     pub instead: Vec<String>,
@@ -220,7 +221,7 @@ impl<'a> Lane<'a> {
             notes::by_time(a.annotation, b.annotation).then(a.arrival.cmp(&b.arrival))
         });
         let others = list.len();
-        let written = self.written.map(|w| &w.annotation);
+        let written = self.written.and_then(|w| w.annotation.as_ref());
         let meets =
             |a: &&Annotation| a.start < window.end && a.end.unwrap_or(a.start) >= window.start;
         list.extend(written.filter(meets).map(|annotation| Note {
