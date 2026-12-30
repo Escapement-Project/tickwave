@@ -85,6 +85,7 @@ impl Capture {
         (self.annotating.writing, self.annotating.wants) = (was.writing.take(), was.wants.take());
         if let Some(writing) = &mut self.annotating.writing {
             writing.channels(&self.channels);
+            writing.form.stays(ctx);
         }
         self.annotating.asking = was.asking.take();
         let writes = self.annotating.writing.is_some() || self.annotating.wants.is_some();
