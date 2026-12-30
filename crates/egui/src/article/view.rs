@@ -88,6 +88,7 @@ impl Article {
                     viewer: &self.viewer,
                     shown: &shown,
                     notes: self.notes.rows(),
+                    figures: &self.notes.figures,
                     over: rows,
                     most,
                 };
@@ -246,5 +247,6 @@ impl Article {
             self.state.window = Window::At(window);
         }
         self.framing = asked.frame.or(self.framing.take());
+        self.notes.on_item = asked.reads;
     }
 }

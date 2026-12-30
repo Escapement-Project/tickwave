@@ -111,7 +111,7 @@ impl Article {
     }
 
     /// What reads the view and what decodes each open it for themselves.
-    fn with(
+    pub(crate) fn with(
         ctx: &egui::Context,
         name: String,
         open: Opener,

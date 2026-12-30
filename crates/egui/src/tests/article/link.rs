@@ -270,6 +270,37 @@ fn the_page_scrolls_to_what_it_goes_to() {
     }
 }
 
+/// So it does from under the view, with as much of that in sight as there is room for.
+#[test]
+fn the_page_scrolls_back_up_to_it() {
+    for (tall, whole, tops) in [
+        (700.0, true, 200.0..220.0),
+        (370.0, false, 130.0..160.0),
+        (200.0, false, 0.0..20.0),
+    ] {
+        let mut h = linked(vec2(1000.0, tall), ONE, 0.0);
+        h.state_mut().below = true;
+        h.run_steps(2);
+        let down = words(&h, 0).top() - 20.0;
+        wheel(
+            &mut h,
+            pos2(990.0, 100.0),
+            vec2(0.0, -down),
+            Modifiers::NONE,
+        );
+        assert!(h.state().at[0].bottom() < 60.0);
+        let on = words(&h, 0).center();
+        click(&mut h, on);
+        frames(&mut h, 60);
+        rests(&mut h);
+        let (_, state) = article(&h).decoded.as_ref().unwrap();
+        let (at, row) = (h.state().at[0], state.chosen.row.unwrap().at);
+        assert_eq!(at.top() > 0.0, whole, "{at:?}");
+        assert!(tops.contains(&row.min), "{tall}: {row:?}");
+        assert!(at.bottom() < tall + 10.0, "its card too");
+    }
+}
+
 /// What is read late has the view grow, which is brought in again, but for a reader who has scrolled on.
 #[test]
 fn one_that_grows_is_brought_in_again() {
@@ -279,13 +310,20 @@ fn one_that_grows_is_brought_in_again() {
         h.run_steps(2);
         let on = words(&h, 0).center();
         click(&mut h, on);
-        frames(&mut h, 20);
+        frames(&mut h, 10);
         let was = h.state().scrolled;
         assert!(was > 0.0);
         if scrolls {
-            let on = pos2(990.0, 300.0);
-            wheel(&mut h, on, vec2(0.0, 90.0), Modifiers::NONE);
+            h.event(Event::PointerMoved(pos2(990.0, 300.0)));
+            h.event(Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, 90.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: Modifiers::NONE,
+            });
         }
+        frames(&mut h, 15);
         h.state_mut().articles[0].height(Some(680.0));
         frames(&mut h, 40);
         let (to, view) = (h.state().scrolled, h.state().at[0]);

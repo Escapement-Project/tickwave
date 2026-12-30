@@ -133,23 +133,28 @@ impl Article {
         self.going = None;
     }
 
-    /// Reads what the note on the card measures.
+    /// Reads what the note on the card measures, or those on an item's do.
     fn measure(&mut self, ctx: &Context) {
-        let Stands::Note(noted) = &mut self.stands else {
-            return;
-        };
-        if noted.card.reads.as_deref() != Some("") {
-            return;
-        }
         let decode = self.decoded.as_ref().map(|(decode, _)| decode);
-        let reads = (&self.viewer, decode);
-        // Its channels come with it, in as few columns as there are.
-        let Says::Is(figure) = self.reads.cite(ctx, reads, &noted.id, Some(1)) else {
-            return;
-        };
-        if let Some(read) = figure.channels {
+        let of = (&self.viewer, decode);
+        let mut read = |id: &str| {
+            // Its channels come with it, in as few columns as there are.
+            let Says::Is(figure) = self.reads.cite(ctx, of, id, Some(1)) else {
+                return None;
+            };
             let says = |(on, r): &(String, _)| said(on, r);
-            noted.card.reads = read.measure.as_ref().map(says);
+            Some(figure.channels?.measure.as_ref().map(says))
+        };
+        let on = std::mem::take(&mut self.notes.on_item);
+        let on = on
+            .into_iter()
+            .filter_map(|n| Some((n, read(self.notes.id(n)?)??)));
+        self.notes.figures = on.collect();
+        if let Stands::Note(noted) = &mut self.stands
+            && noted.card.reads.as_deref() == Some("")
+            && let Some(says) = read(&noted.id)
+        {
+            noted.card.reads = says;
         }
     }
 

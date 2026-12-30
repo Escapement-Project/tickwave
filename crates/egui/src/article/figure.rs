@@ -7,14 +7,16 @@ use std::sync::Arc;
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Align2, Color32, FontId, Galley, Id, Pos2, Rect, Shape, TextStyle, Ui, Vec2, pos2, vec2,
+    Align2, Color32, CursorIcon, FontId, Galley, Id, Pos2, Rect, Response, Role, Sense, Shape,
+    TextStyle, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_view::ChannelKind;
 use escapement_tickwave_view::scale::{Rounded, rounded};
 
-use super::Article;
 use super::reads::{Figure, Says};
-use crate::cells::cut;
+use super::stands::said;
+use super::{Article, Linked};
+use crate::cells::{cut, ring};
 use crate::decode::aside::row_of;
 use crate::decode::stretch::{Drawn as Of, Stretch, drove, noted};
 use crate::decode::{Decode, Phase, Running, decoder_tall, row_in};
@@ -213,6 +215,64 @@ impl Sized {
 }
 
 impl Article {
+    /// The stretch around the note or the decoded item that `citation` names, as wide as `ui` has room:
+    /// its words, the channels it is on, an item in the row of its decoder, and what it measures. It
+    /// keeps the height that it is first shown with. It stays where it is in the recording; a press goes
+    /// there in the view, as one on a link does.
+    pub fn figure(&mut self, ui: &mut Ui, citation: impl AsRef<str>) -> Linked {
+        let citation = citation.as_ref();
+        let p = self.face(ui);
+        let width = ui.available_width();
+        // Not by its place among the widgets, for those above it may come and go.
+        let mut id = ui.scope_id().with(("tickwave figure", citation));
+        while self.figures.drawn(id, ui.ctx().cumulative_pass_nr()) {
+            id = id.with("another");
+        }
+        let of = (id, citation);
+        let sized = self.figured(ui, of, width, &p);
+        let size = sized.as_ref().map_or(vec2(width, 0.0), |sized| sized.size);
+        let (at, _) = ui.allocate_exact_size(size, Sense::hover());
+        let sense = if sized.is_some() {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let response = ui
+            .interact(at, of.0, sense)
+            .on_hover_cursor(CursorIcon::PointingHand);
+        if sized.is_some() {
+            self.tells(ui, of, &response);
+        }
+        if let Some(sized) = sized.filter(|_| ui.is_rect_visible(at)) {
+            self.draw_figure(ui, of, at.min, (&sized, &p));
+            ring(ui, &p, &response);
+        }
+        let went = response.clicked();
+        self.goes(response, went, citation)
+    }
+
+    /// Has a screen reader say the words of the figure at place `id`, and what it measures.
+    fn tells(&mut self, ui: &Ui, (id, citation): (Id, &str), response: &Response) {
+        let Some(kept) = self.figures.kept.get(&id) else {
+            return;
+        };
+        let Laid { label, text, .. } = &kept.laid;
+        response.widget_info(|| WidgetInfo::labeled(Role::Link, ui.is_enabled(), label));
+        let decode = self.decoded.as_ref().map(|(decode, _)| decode);
+        let of = (&self.viewer, decode);
+        let says = self.reads.cite(ui.ctx(), of, citation, kept.columns);
+        ui.ctx().accesskit_node_builder(id, |node| {
+            let read = match &says {
+                Says::Is(figure) => figure.channels.and_then(|c| c.measure.as_ref()),
+                _ => None,
+            };
+            let read = read.map(|(on, reading)| said(on, reading));
+            let words = [Some(&**text), read.as_deref()].into_iter().flatten();
+            let words = words.filter(|words| !words.is_empty());
+            node.set_description(words.collect::<Vec<_>>().join(" "));
+        });
+    }
+
     /// How the figure at place `id` in the app's page, of what `citation` names, lies `width` wide. None
     /// until it is known what it shows, which another frame then has.
     pub(super) fn figured(
@@ -332,6 +392,11 @@ impl Article {
 }
 
 impl Figures {
+    /// Whether pass `pass` has the one at place `id` already.
+    fn drawn(&self, id: Id, pass: u64) -> bool {
+        self.kept.get(&id).is_some_and(|kept| kept.pass == pass)
+    }
+
     /// The first of a pass lets go of those that the pass before did without.
     fn begin(&mut self, pass: u64) {
         if self.pass != pass {

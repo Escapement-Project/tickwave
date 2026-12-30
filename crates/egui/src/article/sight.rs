@@ -121,7 +121,7 @@ impl Article {
             return;
         }
         let row = self.row(shown).min.clamp(over, all.bottom());
-        let tops = [all.top(), over, row];
+        let tops = [all.top(), over];
         let holds = |top: &f32| all.bottom() - top <= clip.height();
         let top = tops.into_iter().find(holds).unwrap_or(row);
         let down = Rangef::new(top, all.bottom().min(top + clip.height()));

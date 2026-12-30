@@ -73,8 +73,10 @@ impl Page {
                  and then asks the chip who it is. ",
             );
             self.article.link(ui, "All of that", "attach");
-            ui.label(" takes less than half a millisecond.");
+            ui.label(" takes less than half a millisecond. This is the question, and its answer:");
         });
+        ui.add_space(12.0);
+        self.article.figure(ui, "dpidr-read");
         ui.add_space(12.0);
         ui.label("Here is the recording that it is from, to look around in:");
         ui.add_space(12.0);

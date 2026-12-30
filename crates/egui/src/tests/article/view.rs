@@ -38,13 +38,18 @@ const READ: &str = super::READ;
 /// Under the last row.
 const UNDER: f32 = 6.0;
 
-/// An app's page: a line with links into its first article, a stretch of its own, its
+/// An app's page: a line with links into its first article and figures of it, a stretch of its own, its
 /// articles one under the other, and as much again.
 pub(super) struct Page {
     pub articles: Vec<Article>,
     /// The words of each and what it cites, and how far down their line is.
     pub links: (Vec<(&'static str, &'static str)>, f32),
+    /// That line is under the articles.
+    pub below: bool,
     pub linked: Vec<Linked>,
+    /// What each figure is of.
+    pub figures: Vec<&'static str>,
+    pub figured: Vec<Linked>,
     /// How often one said that the view is away.
     pub away: usize,
     pub above: f32,
@@ -55,6 +60,22 @@ pub(super) struct Page {
     pub scrolled: f32,
 }
 
+fn links(ui: &mut egui::Ui, page: &mut Page) {
+    let (links, down) = &page.links;
+    if links.is_empty() {
+        return;
+    }
+    ui.add_space(*down);
+    ui.horizontal_wrapped(|ui| {
+        for (words, citation) in links {
+            ui.label("See");
+            let linked = page.articles[0].link(ui, *words, citation);
+            page.away += usize::from(linked.away);
+            page.linked.push(linked);
+        }
+    });
+}
+
 pub(super) fn page(
     size: Vec2,
     open: impl Fn(&egui::Context) -> Vec<Article>,
@@ -62,24 +83,22 @@ pub(super) fn page(
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, page: &mut Page| {
             let all = egui::ScrollArea::vertical().show(ui, |ui| {
-                let (links, down) = &page.links;
                 page.linked.clear();
-                if !links.is_empty() {
-                    ui.add_space(*down);
-                    ui.horizontal_wrapped(|ui| {
-                        for (words, citation) in links {
-                            ui.label("See");
-                            let linked = page.articles[0].link(ui, *words, citation);
-                            page.away += usize::from(linked.away);
-                            page.linked.push(linked);
-                        }
-                    });
+                if !page.below {
+                    links(ui, page);
+                }
+                page.figured.clear();
+                for citation in &page.figures {
+                    page.figured.push(page.articles[0].figure(ui, citation));
                 }
                 ui.add_space(page.above);
                 page.at.clear();
                 let shown = page.articles.iter_mut().filter(|_| !page.hides);
                 for article in shown {
                     page.at.push(article.show(ui).rect);
+                }
+                if page.below {
+                    links(ui, page);
                 }
                 ui.add_space(900.0);
             });
@@ -88,7 +107,10 @@ pub(super) fn page(
         Page {
             articles: vec![],
             links: (vec![], 0.0),
+            below: false,
             linked: vec![],
+            figures: vec![],
+            figured: vec![],
             away: 0,
             above: 40.0,
             hides: false,
@@ -144,6 +166,8 @@ pub(super) fn frames(h: &mut Harness<'_, Page>, n: usize) {
         h.step();
         std::thread::sleep(Duration::from_millis(2));
     }
+    // Else the time stands still from here on.
+    h.input_mut().time = None;
 }
 
 pub(super) fn article<'a>(h: &'a Harness<'_, Page>) -> &'a Article {
@@ -285,7 +309,14 @@ fn a_citation_goes_to_the_item_with_its_card() {
             1,
         );
         assert_eq!(article(&h).window(), around, "{cited}");
-        for words in ["Read DP 0x00", "0x6BA02477", "Reading the ID register"] {
+        // A note on it with what that measures after its words, as the page has it.
+        let measured = "SWCLK 999.93\u{a0}kHz mean of 45 periods";
+        for words in [
+            "Read DP 0x00",
+            "0x6BA02477",
+            "Reading the ID register",
+            measured,
+        ] {
             assert!(says(&h, words), "{cited}: {words}");
         }
         // Its row stands with its wires, and a line has the rest.
