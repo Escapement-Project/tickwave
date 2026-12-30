@@ -200,7 +200,7 @@ impl Pairs {
     }
 
     /// The question, and what there is to do with the list at its right: in two lines where all of
-    /// it has no room in one of `wide`.
+    /// it has no room in one of `wide`, whichever wires and edges it names.
     fn sentence(&mut self, ui: &mut Ui, (on, wide): (&On<'_>, f32), did: &mut Did) {
         let Some(ends) = self.ends else { return };
         let (p, scene) = (on.scene.p, on.scene);
@@ -210,16 +210,18 @@ impl Pairs {
         let gap = ui.spacing().item_spacing.x;
         let marks = 3.0 + f32::from(u8::from(scene.exports));
         let marks = marks * (tall + gap);
-        let half = |ui: &Ui, words: &str, end: &PairEnd| {
-            let picks = [scene.channel(end.channel).to_owned(), kinded(ui, end.kind)];
-            let picks = picks.map(|says| pick::width(ui, &[says]) + 2.0 * gap);
-            let words = words.to_owned();
-            let words = (ui.painter()).layout_no_wrap(words, p.labels.clone(), p.ink_2);
-            words.size().x + picks.iter().sum::<f32>()
-        };
+        let wires = on.from.wires();
+        let names: Vec<String> = wires.iter().map(|&c| scene.channel(c).to_owned()).collect();
+        let (names, kinds) = (pick::width(ui, &names), KINDS.map(|kind| kinded(ui, kind)));
         let words = ["From", "to the next"];
-        let [first, second] = [0, 1].map(|k| half(ui, words[k], &ends[k]));
-        let one = first + second + marks <= wide;
+        let [first, second] = words.map(|words| {
+            let words = (ui.painter()).layout_no_wrap(words.into(), p.labels.clone(), p.ink_2);
+            words.size().x + pick::width(ui, &kinds) + 4.0 * gap
+        });
+        let one = first + second + 2.0 * names + marks <= wide;
+        // Each no wider than its line has room for.
+        let from = (words[0], &wires[..], names.min(wide - marks - first));
+        let next = (words[1], &wires[..], names.min(wide - second));
         let row = room.with_max_y(room.top() + tall);
         let mut to = ends;
         let left = |at: Rect, salt| {
@@ -229,16 +231,16 @@ impl Pairs {
         let at = row.with_max_x(row.right() - marks);
         let lay = left(at, "the first edge")(ui);
         ui.scope_builder(lay, |ui| {
-            self.end(ui, on, (0, words[0]), &mut to);
+            self.end(ui, on, (0, from), &mut to);
             if one {
-                self.end(ui, on, (1, words[1]), &mut to);
+                self.end(ui, on, (1, next), &mut to);
             }
         });
         if !one {
             let from = pos2(row.left(), row.bottom() + PAD);
             let at = Rect::from_min_size(from, vec2(row.right() - from.x, tall));
             let lay = left(at, "the second edge")(ui);
-            ui.scope_builder(lay, |ui| self.end(ui, on, (1, words[1]), &mut to));
+            ui.scope_builder(lay, |ui| self.end(ui, on, (1, next), &mut to));
         }
         let at = row.with_min_x(row.right() - marks + gap);
         let layout = Layout::left_to_right(Align::Center);
@@ -251,11 +253,17 @@ impl Pairs {
         }
     }
 
-    /// The wire of end `k` and which of its edges, after `words`.
-    fn end(&self, ui: &mut Ui, on: &On<'_>, (k, words): (usize, &str), to: &mut [PairEnd; 2]) {
+    /// The wire of end `k` and which of its edges, after `words`: one of `wires`, which holds the
+    /// width beside them, so that what comes after it stays.
+    fn end(
+        &self,
+        ui: &mut Ui,
+        on: &On<'_>,
+        (k, (words, wires, wide)): (usize, (&str, &[usize], f32)),
+        to: &mut [PairEnd; 2],
+    ) {
         let (p, scene) = (on.scene.p, on.scene);
         ui.label(RichText::new(words).color(p.ink_2));
-        let wires = on.from.wires();
         let names: Vec<Choice<'_>> = (wires.iter())
             .map(|&c| Choice::new(scene.channel(c)))
             .collect();
@@ -263,7 +271,7 @@ impl Pairs {
         let now = scene.channel(to[k].channel);
         let id = ui.scope_id().with(("wire", k));
         let at = wires.iter().position(|&c| c == to[k].channel);
-        let choose = Pick::new(id, now, "Wire", &names).current(at);
+        let choose = Pick::new(id, now, "Wire", &names).width(wide).current(at);
         let (button, taken) = pick::pick(ui, p, &choose);
         icons::named(&button, &format!("{name}: {now}"));
         if let Some(n) = taken {

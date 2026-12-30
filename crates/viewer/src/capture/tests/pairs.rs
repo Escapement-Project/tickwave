@@ -870,6 +870,64 @@ fn the_small_traces_are_of_both_wires_or_of_a_channel_chosen() {
     assert_eq!(choices(&mut scene, "ACK"), ["REQ", "ACK"]);
 }
 
+/// The list in a window `wide`, open on the pairs of three wires, the third named `third`.
+fn asked_of(dir: &tempfile::TempDir, wide: f32, third: &str) -> Scene {
+    let edges = |from: i64| (0..20).map(|k| k * 1000 + from).collect();
+    let wires = [("CS", edges(10)), ("MOSI", edges(20)), (third, edges(30))];
+    let path = recording(dir, &wires, 20_000);
+    let mut scene = Scene::open(path, None, egui::vec2(wide, 1000.0));
+    scene.tall = Some(420.0);
+    scene.until("the view", |s| s.viewer_answered() && !s.viewer_busy());
+    scene.press(FOOT_ENTRY);
+    until(&mut scene, "all 9");
+    scene
+}
+
+/// Where the sentence's four dropdowns are, and what there is to do with the list.
+fn places(scene: &mut Scene) -> [egui::Rect; 5] {
+    scene.quiet();
+    let nodes = scene.seen().0;
+    let at = |name| nodes.iter().find(|n| n.label.starts_with(name));
+    let [a, b, c, d] = ASKED;
+    [a, b, c, d, "Order: "].map(|name| at(name).expect(name).rect)
+}
+
+/// Another wire in the sentence, or other edges of it, moves nothing: not on, and not to a second line.
+#[test]
+fn the_sentence_holds_its_places() {
+    let dir = tempfile::tempdir().unwrap();
+    for (wide, third, lines) in [
+        (1440.0, "SCLK_2", 1),
+        (640.0, "SCLK_2", 2),
+        (480.0, "flash.write_protect", 2),
+    ] {
+        let mut scene = asked_of(&dir, wide, third);
+        let was = places(&mut scene);
+        let second = was[2].top() > was[0].bottom();
+        assert_eq!(1 + usize::from(second), lines, "{wide}: {was:?}");
+        for (now, then) in [
+            ("From wire: CS", third),
+            ("To wire: CS", "MOSI"),
+            ("To which of its edges: rises", "falls"),
+            ("To wire: MOSI", third),
+        ] {
+            takes(&mut scene, now, then);
+            assert_eq!(places(&mut scene), was, "{wide}: {then}");
+        }
+    }
+}
+
+/// The room held for a name that has none in its line leaves the rest of the line its own.
+#[test]
+fn a_wires_name_too_long_for_the_sentence_covers_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let long = "top.board.power.sequencer.flash_write_protect_released";
+    let mut scene = asked_of(&dir, 480.0, long);
+    let [from, its, to, of, order] = places(&mut scene);
+    assert!(from.right() < its.left() && its.right() < order.left());
+    assert!(to.right() < of.left() && of.right() < 480.0, "{of:?}");
+}
+
 /// The sentence, what there is to do with the list, the limit, the figures, and its rows last.
 #[test]
 fn tab_goes_through_the_list_as_it_reads() {
