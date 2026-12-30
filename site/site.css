@@ -52,6 +52,10 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .drop { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 14px; padding: 30px 24px; border: 2px dashed var(--rule); border-radius: 12px; background: var(--surface); text-align: center; }
 .drop.over { border-color: var(--ink); background: var(--raised); }
 .says { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 12px; padding: 0; border: 0; }
+/* What it starts with keeps its room under what the reader gets in its place, so what is under the box
+ * moves only for something taller. */
+:is(#blank, #refused, #pick) { grid-area: 1 / 1; align-self: center; }
+:root:not(.local) #blank[hidden]:has(~ :is(#refused, #pick):not([hidden])) { display: grid; visibility: hidden; }
 .says h1 { font-size: 28px; line-height: 1.25; overflow-wrap: anywhere; }
 .says h1.asks { font-size: 20px; }
 .says > p { max-width: 34em; overflow-wrap: anywhere; text-wrap: balance; }
