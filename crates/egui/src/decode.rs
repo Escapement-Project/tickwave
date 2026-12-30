@@ -1663,6 +1663,17 @@ fn rebound(g: &Inner, state: &mut DecodeState) {
     }
 }
 
+/// `rebound` for what a frame draws after the graph: decoders bound since then are other ones than the
+/// graph drew, so the frame is drawn again with them.
+pub(crate) fn rebound_since(ctx: &egui::Context, g: &Inner, state: &mut DecodeState) {
+    let waited = state.rebound.is_some();
+    rebound(g, state);
+    if waited && state.rebound.is_none() {
+        ctx.request_discard("the decoders were bound after the graph was drawn");
+        ctx.request_repaint();
+    }
+}
+
 /// Asks `decode` for what `shown` shows, and for what is around the item selected.
 fn asks(
     ctx: &egui::Context,

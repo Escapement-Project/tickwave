@@ -83,6 +83,22 @@ test("decoders a page gives a recording with none as it opens stay as its notes 
   expect(await decoders(view)).toHaveLength(1);
 });
 
+test("a recipe set just after a text of the sidecar's stands over the text's decoders", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}`);
+  const text = await recipe(view);
+  const sidecar = `format = "tickwave-annotations/1.1"\nrecording_id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697"\n\n`;
+  const set = (n: number, of: number) =>
+    view.evaluate((v, [text, recipe]) => void Object.assign(v, { annotationsText: text, recipe }), [sidecar + withTurnaround(text, n), withTurnaround(text, of)]);
+  await set(2, 3);
+  await expect.poll(() => recipe(view)).toContain("turnaround = 3");
+  await settled(view);
+  expect(await recipe(view)).toContain("turnaround = 3");
+  await set(4, 2);
+  await expect.poll(() => recipe(view)).toContain("turnaround = 2");
+  await settled(view);
+  expect(await recipe(view)).toContain("turnaround = 2");
+});
+
 test("show() finds an item of a decoder that the page gives, as it opens too", async ({ page }) => {
   await page.goto(`${VIEW}?src=fixtures/identify-swd.tickwave`);
   const view = page.locator("#v");

@@ -432,6 +432,8 @@ export class TickwaveView extends TickwaveElement {
   #textSeq = 0;
   /** The last read of the text's annotations (`#reannotate`). */
   #annotating: Promise<void> | null = null;
+  /** How many of them are being read. */
+  #reannotating = 0;
   /** The rows last drawn, by channel index: a change of order alone keeps the view's place. */
   #rowSet = "";
   /** The mismatches between the page's summary and the recording's, warned of once each. */
@@ -987,7 +989,7 @@ export class TickwaveView extends TickwaveElement {
     if (text === this.#annotationsText) return;
     this.#annotationsText = text;
     if (!this.#annotated) this.#keepLane(null);
-    this.#annotating = this.#reannotate();
+    this.#annotateAgain();
   }
 
   /**
@@ -1101,6 +1103,21 @@ export class TickwaveView extends TickwaveElement {
     } catch (e) {
       this.#pageSet.refused = e;
     }
+  }
+
+  #annotateAgain(): void {
+    this.#reannotating++;
+    this.#annotating = this.#reannotate().finally(() => this.#reannotating--);
+  }
+
+  /** Has recording `src`, the one shown, decode by `recipe`, once annotations asked for before it are
+   * in: it goes over their tables. */
+  async #giveRecipe(recipe: string, src: string | null): Promise<void> {
+    if (this.#reannotating > 0) {
+      await this.#annotationsIn();
+      if (this.#askedSrc !== src) return;
+    }
+    this.#decoding.recipe = recipe;
   }
 
   /** The annotations again, from the text or the file, over the recording already shown. */
@@ -1253,7 +1270,7 @@ export class TickwaveView extends TickwaveElement {
       this.#askedSrc = src;
     } else if (given.refused !== undefined) this.fail(given.refused);
     if (given.marks && !this.#loaded) this.#pendingMarks = given.marks;
-    if (given.recipe !== undefined) this.#decoding.recipe = given.recipe;
+    if (given.recipe !== undefined) void this.#giveRecipe(given.recipe, src);
     if (given.item !== undefined) this.#decoding.selectedItem = given.item;
     if (!open) {
       this.#fetchHead();
@@ -1278,8 +1295,9 @@ export class TickwaveView extends TickwaveElement {
       const head = loadHead(src);
       this.opening(head);
       this.#loading = head.then(
-        async (head) => {
+        async ({ source, ...read }) => {
           if (this.#loadKey !== key) return null;
+          const head = { ...read, source: this.insisting(source, () => this.#loadKey === key) };
           this.#laneKept = text !== null || annotations !== null || head.info.bundled === true;
           this.#keepLane(null);
           const first = (l: Loaded) => {
@@ -1324,7 +1342,7 @@ export class TickwaveView extends TickwaveElement {
             this.#apply();
           }
           this.reportSidecar(list);
-          if (this.#annotationsText !== text) this.#annotating = this.#reannotate();
+          if (this.#annotationsText !== text) this.#annotateAgain();
           // The view may have moved past the span read while it was read.
           else this.#readMore();
           return this.#loaded;
@@ -1340,6 +1358,8 @@ export class TickwaveView extends TickwaveElement {
       );
       return;
     }
+    // What was read while `src` was another for a moment, the view off its page, wasn't taken then.
+    if (this.#annotated && this.#loaded) this.#settleStored(this.#storedKey(this.#loaded.src), this.#loaded.annotations.declared.view);
     this.#apply();
   }
 
@@ -1553,7 +1573,8 @@ export class TickwaveView extends TickwaveElement {
     if (!l) return;
     this.#renderSummary();
     this.#labelPlot();
-    if (l.src.href !== this.#shownSrc) for (const of of [this.#hidden, this.#hiddenDecoders]) of.forget();
+    // What the page hid before the first was in is of that one.
+    if (this.#shownSrc !== "" && l.src.href !== this.#shownSrc) for (const of of [this.#hidden, this.#hiddenDecoders]) of.forget();
     const opened = channelIndices(l.info, this.#channelsOpened(l.annotations.declared.view));
     for (const m of opened.missing) this.fail(new Error(`no channel ${m}`));
     const added = channelIndices(l.info, this.#hidden.back).indices;
@@ -2620,14 +2641,15 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** Resolves after the next frame drawn with every row's data and the annotations, once the card
-   * of what is selected has all it shows, and while a persistence view shows, once its fold can go
-   * no further. */
+   * of what is selected has all it shows, no read that failed is still to be made again, and while a
+   * persistence view shows, once its fold can go no further. */
   async settled(): Promise<void> {
     // What the page set in this task is taken up in a microtask queued before this one.
     await Promise.resolve();
     await this.#loading;
     await this.#annotationsIn();
     await this.#plot.whenSettled();
+    await this.landed();
     await this.#decoding.whole;
     await this.#persistence.settled();
     if (await this.#lengths.settled()) await this.#plot.whenSettled();
@@ -3189,7 +3211,7 @@ export class TickwaveView extends TickwaveElement {
         else this.#plot.invalidate();
       },
       landed: () => this.#annotationsIn(),
-      again: () => void (this.#annotating = this.#reannotate()),
+      again: () => this.#annotateAgain(),
       open: async (id, go) => {
         if (go) {
           this.#openNote(id);

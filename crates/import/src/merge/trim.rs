@@ -123,6 +123,8 @@ pub fn trim<F: Output>(
 /// A recording's sidecar as the recording of a stretch of it has it, but for that one's id.
 pub(super) struct Sidecar {
     hand: DocumentMut,
+    /// The hand-written file's lines all end in CRLF, which a parsed document writes as LF.
+    crlf: bool,
     /// Each generator's name, its file's first line's keys, and the lines of its annotations.
     generators: Vec<(String, Map, String)>,
     kept: usize,
@@ -161,6 +163,7 @@ impl Sidecar {
         let (kept, outside) = hand.moved(&mut doc);
         Some(Self {
             hand: doc,
+            crlf: all_crlf(text),
             generators,
             kept,
             outside,
@@ -175,6 +178,7 @@ impl Sidecar {
         Ok(Some(Self {
             hand: (text.parse())
                 .map_err(|e: toml_edit::TomlError| Error::Sidecar(e.to_string()))?,
+            crlf: all_crlf(text),
             generators: generators(input, text, &generated, true),
             kept: 0,
             outside: 0,
@@ -208,9 +212,20 @@ impl Sidecar {
             true => _ = hand.remove("include"),
             false => put(hand, "include", include.into()),
         }
-        files.insert(format!("{stem}.annotations.toml"), self.hand.to_string());
+        let mut hand = self.hand.to_string();
+        if self.crlf {
+            // Those in a string over several lines are as they were.
+            hand = hand.replace("\r\n", "\n").replace('\n', "\r\n");
+        }
+        files.insert(format!("{stem}.annotations.toml"), hand);
         files
     }
+}
+
+/// Whether every line of `text` ends in CRLF, one at least.
+fn all_crlf(text: &str) -> bool {
+    let ends = text.matches("\r\n").count();
+    ends > 0 && text.matches('\n').count() == ends
 }
 
 /// A recording's sidecar as it came: its hand-written file's text, and its other files.

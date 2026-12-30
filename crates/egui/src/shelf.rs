@@ -54,7 +54,9 @@ use escapement_tickwave_view::shape::ChannelShape;
 
 use crate::cells::scopes;
 use crate::decode::about::Of;
-use crate::decode::{Analysis, Around, Chosen, Decode, DecodeState, Expected, KeptItem};
+use crate::decode::{
+    Analysis, Around, Chosen, Decode, DecodeState, Expected, InnerGuard, KeptItem, rebound_since,
+};
 use crate::graph::{CursorTool, Shown};
 use crate::grip;
 use crate::icons;
@@ -431,8 +433,9 @@ impl ShelfState {
     }
 
     /// Goes on as `was` was left, for a recording that takes another's place: its list as narrowed
-    /// and scrolled there, and a note of the host's at the right.
-    pub fn carry(&mut self, was: &ShelfState) {
+    /// and scrolled there, and a note of the host's at the right. `now` gives each of the other's
+    /// channels its number in this one, where it has it.
+    pub fn carry(&mut self, was: &ShelfState, now: impl Fn(usize) -> Option<usize>) {
         *self = Self {
             open: was.open.clone(),
             stands: was.stands.filter(|stands| *stands == Stands::Note),
@@ -442,7 +445,7 @@ impl ShelfState {
             narrow: was.narrow.clone(),
             group: was.group.clone(),
             over: was.over.clone(),
-            channel: was.channel,
+            channel: was.channel.and_then(&now),
             find: Finding {
                 typed: was.find.typed.clone(),
                 focused: was.find.focused,
@@ -454,7 +457,7 @@ impl ShelfState {
             expects: was.expects.clone(),
             turned: was.turned,
             focus_in: was.focus_in,
-            pairs: Pairs::carry(&was.pairs),
+            pairs: Pairs::carry(&was.pairs, now),
             exports: self.exports,
             ..Self::default()
         };
@@ -843,12 +846,20 @@ impl<'a> Shelf<'a> {
         self
     }
 
+    /// The decode, held while a frame draws the shelf, with the decoders that it has by now.
+    fn held(&mut self, ctx: &egui::Context) -> Option<InnerGuard<'a>> {
+        let (decode, state) = self.decoded.as_mut()?;
+        let decode: &'a Decode = decode;
+        let g = decode.lock();
+        rebound_since(ctx, &g, state);
+        Some(g)
+    }
+
     /// Draws it in `room`, which `ShelfState::room` gave before the graph was drawn.
     pub fn show(mut self, ui: &mut Ui, room: Room) -> Asks {
         // One open as the frame began takes this frame's Escape.
         let popup = Popup::is_any_open(ui.ctx());
-        let decode = self.decoded.as_ref().map(|(d, _)| *d);
-        let mut g = decode.map(Decode::lock);
+        let mut g = self.held(ui.ctx());
         let mut bound = g.as_mut().and_then(|g| g.bound());
         let mut asks = Asks::default();
         let mut did = Did::default();
@@ -908,7 +919,7 @@ impl<'a> Shelf<'a> {
         asks.see(did.sees.take().unwrap_or_default());
         self.act(ui, bound.map(|(r, _)| r), did, &mut asks);
         asks.item = self.brings(needed);
-        if works && let Some(decode) = decode {
+        if works && let Some((decode, _)) = &self.decoded {
             decode.wake();
             ui.ctx().request_repaint();
         }

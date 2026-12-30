@@ -500,7 +500,7 @@ export class TickwaveInset extends TickwaveElement {
         .then(
           (l) => {
             if (this.#loadKey !== key) return;
-            this.#loaded = l;
+            this.#loaded = { ...l, source: this.insisting(l.source, () => this.#loadKey === key) };
             this.reportSidecar(l.annotations);
             this.#show();
             this.tellPersistences(this.persistences);
@@ -597,6 +597,7 @@ export class TickwaveInset extends TickwaveElement {
     await Promise.resolve();
     await this.#loading;
     await this.#finding;
+    await this.landed();
     // A table shown in place of the timeline: its fold, and any refold a move asked for.
     if (this.#persistence.id !== null) return this.#persistence.settled();
     return this.#plot.whenSettled();

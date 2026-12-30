@@ -27,10 +27,17 @@ struct Hosted {
     tall: f32,
     /// The host's own control for the first decoder's settings is pressed.
     settings: bool,
+    /// Decoders being bound are there between the graph and the shelf.
+    between: bool,
 }
 
 /// SWCLK and SWDIO over the first three transfers, decoded, with a shelf where `shelf`.
 fn hosted(shelf: bool) -> Harness<'static, Hosted> {
+    hosted_by(SWD, shelf)
+}
+
+/// `hosted` with the decoders of `recipe`.
+fn hosted_by(recipe: &str, shelf: bool) -> Harness<'static, Hosted> {
     let rec = open();
     let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
     let window = transfers[0].1.start - 10_000..transfers[2].1.end + 10_000;
@@ -42,8 +49,8 @@ fn hosted(shelf: bool) -> Harness<'static, Hosted> {
             window: Window::At(window),
             ..ViewState::default()
         },
-        decode: decoding(&ctx, SWD),
-        decoded: opened(SWD),
+        decode: decoding(&ctx, recipe),
+        decoded: opened(recipe),
         shelf: ShelfState::default(),
         lanes,
         open: shelf,
@@ -51,6 +58,7 @@ fn hosted(shelf: bool) -> Harness<'static, Hosted> {
         brought: Vec::new(),
         tall: 0.0,
         settings: false,
+        between: false,
     };
     let mut h = Harness::builder()
         .with_size(egui::vec2(1000.0, 1100.0))
@@ -79,6 +87,9 @@ fn draw(ui: &mut egui::Ui, v: &mut Hosted) {
     v.drawn = shown.clone().map(first_row);
     if std::mem::take(&mut v.settings) {
         v.decoded.edit_decoder("swd", &r);
+    }
+    while v.between && v.decode.lock().rebinding {
+        std::thread::yield_now();
     }
     if let (true, Some(shown)) = (v.open, shown) {
         let asks = Shelf::new(&palette, &mut v.shelf, &v.viewer, &shown, r.id)
@@ -133,6 +144,29 @@ fn a_step_goes_on_while_no_shelf_shows() {
     h.step();
     assert!(h.state().shelf.shows(), "a step goes to an item");
     assert!(h.query_by_label("Next transfer").is_some());
+}
+
+/// A decoder taken off, whose words the card of the item selected has, can be gone by the time the
+/// shelf is drawn: that stands on the item all the same.
+#[test]
+fn the_decoders_can_change_between_the_graph_and_the_shelf() {
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let mut h = hosted_by(super::changed::THREE, true);
+    let v = h.state_mut();
+    v.decoded.chosen.selected = Some((1, transfers[0].0));
+    v.shelf.show_item();
+    let beside = |v: &Hosted| {
+        let about = v.decoded.chosen.shown().map(|kept| &kept.about);
+        about.and_then(|about| Some(about.moment.as_ref()?.beside.len()))
+    };
+    frames_until(&mut h, |v| beside(v) == Some(2));
+    h.run_steps(3);
+    let v = h.state_mut();
+    v.decoded.decoders.change = Some(crate::decode::Change::Remove(0));
+    v.between = true;
+    h.run_steps(3);
+    assert_eq!(h.state().decoded.chosen.selected, Some((0, transfers[0].0)));
+    frames_until(&mut h, |v| beside(v) == Some(1));
 }
 
 /// The host is asked for the row of an item gone to once the shelf is as tall as the item makes it,

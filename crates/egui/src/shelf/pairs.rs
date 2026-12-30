@@ -274,14 +274,21 @@ pub(super) struct Pairs {
 }
 
 impl Pairs {
-    /// Goes on as `was` was left, for a recording that takes another's place.
-    pub fn carry(was: &Self) -> Self {
+    /// Goes on as `was` was left, for a recording that takes another's place and has its channels by
+    /// the numbers that `now` gives. Without one of its two wires, only its order stays.
+    pub fn carry(was: &Self, now: impl Fn(usize) -> Option<usize>) -> Self {
+        let end = |of: PairEnd| now(of.channel).map(|channel| PairEnd { channel, ..of });
+        let ends = was.ends.and_then(|[a, b]| Some([end(a)?, end(b)?]));
+        let (limit, side) = match ends {
+            Some(_) => (was.limit.clone(), was.side),
+            None => (None, Side::default()),
+        };
         Self {
-            ends: was.ends,
-            limit: was.limit.clone(),
-            side: was.side,
+            ends,
+            limit,
+            side,
             order: was.order,
-            wire: was.wire,
+            wire: was.wire.and_then(now),
             ..Self::default()
         }
     }
@@ -364,7 +371,7 @@ impl Pairs {
         if self.of != Some(id) {
             *self = Self {
                 of: Some(id),
-                ..Self::carry(self)
+                ..Self::carry(self, Some)
             };
         }
         self.points(ui, from.shown);

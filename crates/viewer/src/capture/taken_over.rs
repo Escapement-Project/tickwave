@@ -6,13 +6,18 @@ use eframe::egui;
 use super::Capture;
 use super::rows::Rows;
 
+/// Where each of the channels `names` is in `among`.
+pub fn places(names: &[String], among: &[String]) -> Vec<Option<usize>> {
+    let place = |name| among.iter().position(|n| n == name);
+    names.iter().map(place).collect()
+}
+
 impl Capture {
     /// Stands as `shown` does: its rows in the order `listed`, their heights and scales and which stay
     /// at the top, the window and the cursors, what is open beside the plot, the decoders' sheet, and
     /// the note being written. A channel listed that `shown` hasn't shows.
     pub(super) fn stand_as(&mut self, ctx: &egui::Context, shown: &mut Capture, listed: &[usize]) {
-        let place = |of: &str| self.channels.iter().position(|c| c.name == of);
-        let places: Vec<Option<usize>> = shown.channels.iter().map(|c| place(&c.name)).collect();
+        let places = places(&shown.own_names(), &self.own_names());
         let now = |c: usize| places.get(c).copied().flatten();
         // One that the reader hid stays hidden.
         let hides = |c: &usize| !shown.rows.shows(*c);
@@ -48,7 +53,7 @@ impl Capture {
         }
         self.cursors = std::mem::take(&mut shown.cursors);
         self.trail = std::mem::take(&mut shown.trail);
-        self.carry_view(shown);
+        self.carry_view(shown, &places);
         self.carry_sheet(ctx, shown);
         self.carry_views(shown);
         if let Some(note) = shown.navigating.navigation.selected_id() {

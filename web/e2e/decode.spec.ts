@@ -336,6 +336,20 @@ test("the sessions of one recording share its bytes and blocks, and keep both wh
   expect((await log(tag)).slice(more).map((r) => r.range).sort()).toEqual(["bytes=-32768", "bytes=0-7"]);
 });
 
+test("what is still asked of a session that closes is let go of as wanted no more, not as a failure", async ({ page }) => {
+  await open(page);
+  const { tag, src } = tagged("/fixtures/swd-long.tickwave");
+  await bind(page, "a", `${src}&after=2&until=3&stall=5000`, WIRE);
+  await expect.poll(async () => (await log(tag)).length).toBeGreaterThan(2);
+  const outcome = await page.evaluate(() => {
+    const d = (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.get("a");
+    const asked = d.cite("wire/transfer/24000000").then(() => "answered", (e: Error) => e.name);
+    void d.close();
+    return asked;
+  });
+  expect(outcome).toBe("AbortError");
+});
+
 test("a newer window supersedes one still fetching, and an abort stops one", async ({ page }) => {
   await open(page);
   // How many range reads binding makes, then sessions whose next read waits 5 s.

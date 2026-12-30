@@ -499,6 +499,51 @@ test("the bin takes a view away, which Undo brings back whole, and discarding br
   await expect.poll(() => count(view)).toBeGreaterThan(was[1] as number);
 });
 
+test("views changed, set up and taken away, with the timeline back, stay so as a recording is added and taken out again", async ({ page }) => {
+  const zoomed = async (view: Locator) => {
+    await strip(view).focus();
+    for (let k = 0; k < 3; k++) await page.keyboard.press("+");
+    await settled(view);
+  };
+  const saved = async (between: () => Promise<void>) => {
+    const view = await laid(page, "fixtures/persistence.bundle.tickwave");
+    await zoomed(view);
+    await choice(view, "which").selectOption({ label: "SWDIO changes" });
+    await settled(view);
+    await view.getByRole("button", { name: "Take this view away" }).click();
+    const box = (await plot(view).boundingBox())!;
+    await page.mouse.click(box.x + box.width * 0.6, box.y + (await traceMiddle(view, "SWDIO")), { button: "right" });
+    await offer(view).click();
+    await settled(view);
+    await zoomed(view);
+    await foot(view).click();
+    await settled(view);
+    await between();
+    await expect(save(page)).toBeVisible();
+    return tablesIn(await sent(page, () => saveAlone(page)));
+  };
+  const kept = await saved(async () => {});
+  expect(kept).toHaveLength(3);
+  const again = await saved(async () => {
+    await page.locator("#add-files").setInputFiles("fixtures/energy.tickwave");
+    await expect(page.locator(".take-head")).toHaveCount(2);
+    // What sets views up has those of the file before the page has read what is to go on over them.
+    let come = () => {};
+    const held = new Promise<void>((resolve) => (come = resolve));
+    await page.route("**/tickwave-convert-worker.js", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.getByRole("button", { name: "Remove energy.tickwave" }).click();
+    await expect(page.locator(".take-head")).toHaveCount(0);
+    await settled(viewOf(page));
+    await foot(viewOf(page)).hover();
+    await page.waitForTimeout(300);
+    come();
+  });
+  expect(again).toEqual(kept);
+});
+
 test("what sets views up is fetched once the pointer is at the foot's entry, and a press that comes before it waits, the entry pressed", async ({ page }) => {
   let go = () => {};
   const held = new Promise<void>((r) => (go = r));
@@ -584,6 +629,48 @@ test("a view of a decoded kind fills as the decoding goes on, and the picture it
   await drag(page, await at(strip(view), 0.75, 20), await at(strip(view), 0.6, 20));
   const each = await inked;
   expect(Math.min(...each), String(each)).toBeGreaterThan(each[0] / 150);
+});
+
+test("a decoder set otherwise takes the count at the foot of what it decoded before with it, and the marks on the strip", async ({ page }) => {
+  const toml = join(dir, "uart.annotations.toml");
+  const recipe = (baud: number) => `[[decode]]\nid = "tx"\ndecoder = "uart"\nversion = 1\ninputs = { line = "TX" }\nsettings = { baud = ${baud} }\n`;
+  const file = "fixtures/uart.tickwave";
+  writeFileSync(toml, `format = "tickwave-annotations/1.1"\nrecording_id = "blake3:3c5eabd275573da6dcbef563a0bca6b27646466225b3f4127ee1a70193ae4c6c"\n\n${recipe(230_400)}`);
+  /** What of the strip's top has a mark, as its pixels say. */
+  const marks = () => strip(view).locator("canvas").first().evaluate((c) => {
+    const { width } = c as HTMLCanvasElement;
+    const { data } = (c as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, width, 6);
+    return data.reduce((h, v) => (Math.imul(h, 31) + v) | 0, 0);
+  });
+  const set = async (baud: number) => {
+    await view.evaluate((v, r) => Object.assign(v, { recipe: r }), recipe(baud));
+    await expect.poll(() => view.evaluate((v) => (v as unknown as { recipe: string }).recipe)).toContain(`baud = ${baud}`);
+    await settled(view);
+  };
+  const view = await open(page, file, toml);
+  await foot(view).click();
+  await choice(view, "what").selectOption({ label: "every UART byte" });
+  await settled(view);
+  await expect(foot(view)).toHaveText(/^\d+UART bytes$/);
+  const [slow, all] = [await count(view), await marks()];
+  await foot(view).click();
+  await settled(view);
+  await expect(foot(view)).toHaveText(`${slow}UART bytes`);
+  await set(460_800);
+  await expect(foot(view)).toHaveText("UART bytes");
+  await foot(view).click();
+  await settled(view);
+  const fast = await count(view);
+  expect(fast).not.toBe(slow);
+  const [some, kept] = [await marks(), await foot(view).textContent()];
+  expect(some).not.toBe(all);
+  // Set as it was while the view shows, it is as it was.
+  await set(230_400);
+  await expect.poll(() => count(view)).toBe(slow);
+  await expect.poll(marks).toBe(all);
+  await set(460_800);
+  await expect(foot(view)).toHaveText(kept!);
+  await expect.poll(marks).toBe(some);
 });
 
 test("a view in a page's text has its label or its sentence and the key, with nothing to change it by", async ({ page }) => {

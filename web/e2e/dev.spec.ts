@@ -233,7 +233,7 @@ test("a read that fails says the data did not load, and is not asked again at on
   expect((await served(tag)).length).toBe(n + 1);
 });
 
-test("a failed read's notice goes once the read is asked again and lands", async ({ page }, info) => {
+test("a row whose read fails reads again by itself, and its notice goes once that lands", async ({ page }, info) => {
   const tag = tagged(info, "recover");
   await recordReady(page);
   // Past the whole view's reads, the zoom's first, of the three channels' pages, fails once; the
@@ -245,11 +245,6 @@ test("a failed read's notice goes once the read is asked again and lands", async
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(465e6, 485e6));
   const notice = view.locator(".notice");
   await expect(notice).toContainText("Data did not load");
-  // After the wait before asking again, a redraw asks, and the read lands.
-  await page.waitForTimeout(3200);
-  const box = (await view.locator(".drawing").boundingBox())!;
-  await page.mouse.move(box.x + 300, box.y + box.height / 2);
-  await page.mouse.move(box.x + 340, box.y + box.height / 2);
   await expect(notice).toBeHidden({ timeout: 10_000 });
 });
 

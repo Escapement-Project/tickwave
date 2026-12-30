@@ -144,7 +144,8 @@ test("overlays and roles go along, and a channel left out leaves its overlay", a
   expect(notes.some((n) => n.startsWith("swd/reset/376719436:"))).toBe(true);
 });
 
-test("an agent's note taken out stays out of the merge", async ({ page }) => {
+/** identify-swd with two notes of an agent's, the odd one taken out. */
+async function oneTakenOut(page: Page): Promise<{ view: Locator; asked: string[] }> {
   const id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
   const line = (id: string, start: number) => JSON.stringify({ id, start, end: start + 200, label: `At ${start}` });
   const { view, asked } = await opened(page, [
@@ -156,6 +157,22 @@ test("an agent's note taken out stays out of the merge", async ({ page }) => {
   await details(view).getByRole("button", { name: "Remove the note" }).click();
   await details(view).getByRole("button", { name: "Remove it" }).click();
   await expect(noted(view)).toHaveText("1");
+  return { view, asked };
+}
+
+test("an agent's note taken out stays out of the merge, and once that is saved, out of its recording", async ({ page }) => {
+  const { view, asked } = await oneTakenOut(page);
+  await add(page, "energy.tickwave");
+  await page.getByRole("button", { name: "Remove energy.tickwave" }).click();
+  await expect(noted(view)).toHaveText("1");
+  await expect(page.locator("#save")).toBeVisible();
+  await save(page);
+  await expect(page.locator("#edit-state")).toHaveText("Saved");
+  await add(page, "energy.tickwave");
+  await page.getByRole("button", { name: "Remove energy.tickwave" }).click();
+  await expect(noted(view)).toHaveText("1");
+  await expect.poll(() => view.evaluate((v) => (v as View & { annotationsText: string | null }).annotationsText)).not.toBeNull();
+  await expect(page.locator("#save")).toBeHidden();
   await add(page, "energy.tickwave");
   const agents = (await save(page)).notes.filter((n) => n.startsWith("agent/"));
   expect(agents).toEqual(["agent/late: At 376900000"]);
@@ -165,18 +182,48 @@ test("an agent's note taken out stays out of the merge", async ({ page }) => {
 test("the recording added taken out again leaves what was on the other as it was, still to save, and Discard goes back to its file", async ({ page }) => {
   const { view, asked } = await opened(page, SWD);
   await noteUnsaved(view);
+  const its = view.locator('[part~="row-name"]').getByRole("button", { name: "SWD", exact: true });
+  await its.click({ button: "right" });
+  await view.getByRole("menu").getByRole("menuitem", { name: "Hide it" }).click();
+  await expect(its).toHaveCount(0);
   await add(page, "energy.tickwave");
   await page.getByRole("button", { name: "Remove energy.tickwave" }).click();
   await expect(view).not.toHaveAttribute("shaping");
   await settled(view);
   await expect(noted(view)).toHaveText("3");
   expect(await view.evaluate((v) => (v as View).decoders.map((d) => d.id))).toEqual(["swd"]);
+  await expect(its).toHaveCount(0);
   await expect(page.locator("#save")).toBeVisible();
   expect(asked).toEqual([]);
   await fromPageMenu(page, "stage", "Discard the changes");
   await expect(noted(view)).toHaveText("2");
   await expect(page.locator("#save")).toBeHidden();
 });
+
+for (const [what, files] of [
+  ["with nothing beside it", SWD.slice(0, 1)],
+  ["with a program's notes beside it", ["identify-swd.tickwave", "identify-swd.annotations.toml", "identify-swd.swd.jsonl"]],
+] as const)
+  test(`what was saved on a recording ${what} stays as another is added and taken out again`, async ({ page }) => {
+    const { view, asked } = await opened(page, files);
+    const its = Number(await noted(view).textContent());
+    await noteUnsaved(view);
+    await save(page);
+    await expect(page.locator("#edit-state")).toHaveText("Saved");
+    await add(page, "energy.tickwave");
+    await page.getByRole("button", { name: "Remove energy.tickwave" }).click();
+    await expect(view).not.toHaveAttribute("shaping");
+    await expect(noted(view)).toHaveText(String(its + 1));
+    // The editor has read it.
+    await expect.poll(() => view.evaluate((v) => (v as View & { annotationsText: string | null }).annotationsText)).toContain("Not saved yet");
+    await expect(page.locator("#save")).toBeHidden();
+    await view.evaluate((v) => void ((v as View).selection = { start: 378_300_000, end: 378_301_000 }));
+    await addNote(view, "Since");
+    const { hand, notes } = await save(page);
+    expect(hand.match(/^label = "(Not saved yet|Since)"$/gm)).toEqual(['label = "Not saved yet"', 'label = "Since"']);
+    expect(notes).toHaveLength(its + 2);
+    expect(asked).toEqual([]);
+  });
 
 test("a note being written can't come along: the page asks for that alone, and goes back to it", async ({ page }) => {
   const { view, asked } = await opened(page, SWD, false);

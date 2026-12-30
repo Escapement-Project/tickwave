@@ -4,10 +4,10 @@
 use std::ops::Range;
 
 use escapement_tickwave_egui::shelf::{Named, Written};
-use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_egui::{Aliased, Look};
 use escapement_tickwave_format::annotations::{Annotation, Citation, Time};
 use escapement_tickwave_format::edit::{Fields, MeasureField};
+use escapement_tickwave_format::parts;
 use icu_normalizer::DecomposingNormalizerBorrowed;
 
 use super::Document;
@@ -214,7 +214,11 @@ impl Document {
     fn tick(&self, time: &Time, on: &[String]) -> Option<i64> {
         let tick = match time {
             Time::Ticks(tick) => *tick,
-            Time::Text(text) => to_ticks(&parse_time(text)?, self.header.timebase)?,
+            // As the format reads it, which takes forms that one typed can't have, ".5 ms" for one.
+            Time::Text(text) => {
+                let line = serde_json::json!({ "start": text }).to_string();
+                parts::line_span(&line, self.header.timebase).ok()?.0
+            }
         };
         Some(tick.saturating_add(self.moved(on)))
     }

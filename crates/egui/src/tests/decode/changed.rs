@@ -11,7 +11,7 @@ use escapement_tickwave_decode::{Id, Setting};
 use std::collections::BTreeSet;
 
 /// SWD twice, and ADIv5 on the second.
-const THREE: &str = r#"
+pub(super) const THREE: &str = r#"
 [[decode]]
 id = "again"
 decoder = "swd"

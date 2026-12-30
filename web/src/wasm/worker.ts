@@ -4,15 +4,16 @@
 import { FileBytes, HttpBytes, openFresh, patient, type Bytes } from "./bytes.ts";
 import { beside, isFileName, unescaped } from "../names.ts";
 import { handJson } from "./hand.ts";
-import { load, type Module } from "./instances.ts";
+import { moduleAt } from "../module.ts";
+import { instances } from "./instances.ts";
 import type { DotsAsk, DotsDrawn, LengthDots } from "../render/lengths.ts";
 import { Opened, setCacheBytes } from "./opened.ts";
 import { FIRST_READ, type Request, type Reply } from "./protocol.ts";
 
-let module: Promise<Module> | null = null;
 // By import.meta.url, never self.location: a page on another origin runs this module from a blob
 // of its own (client.ts), so self.location is that blob.
-const loadModule = () => (module ??= load(new URL("./tickwave.wasm", import.meta.url)));
+const module = moduleAt(new URL("./tickwave.wasm", import.meta.url));
+const loadModule = async () => instances(await module());
 
 const opened = new Map<string, Promise<Opened>>();
 const running = new Map<number, AbortController>();

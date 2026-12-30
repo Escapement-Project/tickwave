@@ -227,6 +227,9 @@ To see how long a chip takes to answer, or how long a data line is steady before
 put cursor A on one edge and B on the other. Press Every pair between their flags, and a list opens
 with every such pair in the recording.
 
+If your capture comes from a simulator, the list leaves out the scopes that all its wires share, so
+`top.i2c.scl` can be just `scl` there.
+
 You don't need the cursors for it. "Time between two wires" at the foot opens the same list on the row
 you pressed last. It starts with the time from one rise to the next, which for a clock is its periods.
 

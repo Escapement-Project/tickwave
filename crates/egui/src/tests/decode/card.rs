@@ -4,7 +4,9 @@
 use super::shelf::{H, bus, cells, heading, items, selected, show, until, whole};
 use super::*;
 use crate::Expected;
-use crate::decode::SearchFor;
+use crate::decode::about::Of;
+use crate::decode::{Asked, Chosen, SearchFor};
+use crate::shelf::analyses;
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, by};
@@ -644,6 +646,46 @@ fn what_is_only_counted_beside_an_item_is_there_to_zoom_in_to() {
     });
     let (h, _dir) = beside_many(90_000_000);
     h.get_by_label("UART, nothing");
+}
+
+/// The card of a note read before the decoders had come to it, over a window that only counts what they
+/// find, says that there is something to read once they have.
+#[test]
+fn what_is_counted_beside_a_note_comes_as_it_is_found() {
+    let (dir, end) = (tempfile::tempdir().unwrap(), 100_000_000);
+    let path = dir.path().join("uart.tickwave");
+    let many = "x".repeat(800);
+    std::fs::write(&path, uart_sent([(100_000, &many), (100_000, "ok")], end)).unwrap();
+    let (recipe, options) = (Recipe::parse(UARTS).unwrap(), DecodeOptions::default());
+    let mut r = Running::bind(&opening(path), &registry(), &recipe, &options).unwrap();
+    let window = 0..end;
+    r.ask(&Asked {
+        window: window.clone(),
+        width: 900.0,
+        per_second: 1e9,
+    })
+    .unwrap();
+    let mut chosen = Chosen::default();
+    let mut counted = |r: &Running| {
+        let of = Of {
+            r,
+            recipe: &recipe,
+            window: &window,
+            moment: true,
+        };
+        let note = (&(20_000_000..20_050_000), &[0, 1][..]);
+        chosen.note(note, (&analyses(r, &window), &of));
+        let beside = &chosen.meanwhile().unwrap().beside;
+        beside.iter().map(|b| b.counted).collect::<Vec<_>>()
+    };
+    // Both a little further than the second's word.
+    let behind = |r: &Running| r.lanes.iter().any(|l| r.host.settled(l.id) < 1_000_000);
+    while behind(&r) {
+        assert!(r.host.step().unwrap() | r.after_step());
+    }
+    assert_eq!(counted(&r), [false, false]);
+    while r.host.step().unwrap() | r.after_step() {}
+    assert_eq!(counted(&r), [true, false]);
 }
 
 /// `testdata/decoders/i2c.tickwave`, and what went wrong in it: a transfer nobody answered, and

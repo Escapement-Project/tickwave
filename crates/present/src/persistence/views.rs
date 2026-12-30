@@ -285,11 +285,14 @@ impl Views {
         self.written() != self.filed
     }
 
-    /// The views that Save writes: the file's, and those the reader changed. One whose window is to
-    /// come is as the file has it.
+    /// The views that Save writes: the file's in its order, then others that the reader changed. One
+    /// whose window is to come is as the file has it.
     pub fn written(&self) -> Vec<Persistence> {
-        let kept = (self.list.iter())
-            .filter(|v| of(&self.filed, &v.table.id).is_some() || self.changed(v));
+        let filed = self.filed.iter().filter_map(|t| self.place(&t.id));
+        let filed = filed.map(|k| &self.list[k]);
+        let new = (self.list.iter())
+            .filter(|v| of(&self.filed, &v.table.id).is_none() && self.changed(v));
+        let kept = filed.chain(new);
         kept.filter_map(|v| match v.waits {
             true => of(&self.filed, &v.table.id).cloned(),
             false => Some(v.table.clone()),
@@ -397,6 +400,27 @@ mod tests {
         views.undo();
         assert_eq!(views.shown(), Some(&was));
         assert_eq!(ids(&views), ["C-rises", "D-rises", "E-rises"]);
+    }
+
+    /// A file has a view set up later after those it had, whatever the order they were set up in.
+    #[test]
+    fn views_saved_in_another_order_are_saved() {
+        let mut views = Views::default();
+        views.lay(&holds(), &at("C", Edge::Rise), None);
+        views.measured(Usual::Between(100));
+        views.lay(&holds(), &at("D", Edge::Rise), None);
+        views.measured(Usual::Between(100));
+        views.look((-3, 9));
+        let first = views.written();
+        views.saved(first.clone());
+        views.show(Some("C-rises"));
+        views.look((-5, 9));
+        let mut c = table("C");
+        c.around = (-5, 9);
+        assert_eq!(views.written(), [first[0].clone(), c]);
+        views.saved(views.written());
+        assert!(!views.unsaved());
+        assert_eq!(ids(&views), ["C-rises", "D-rises"], "offered as before");
     }
 
     /// What the reader left goes on over the file as it is now, one they set up as something to save

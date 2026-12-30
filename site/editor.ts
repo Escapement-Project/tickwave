@@ -46,8 +46,8 @@ export interface Sidecar {
   whole?: boolean;
   /** `file` was written here and is saved nowhere: the editor reads it at once. */
   written?: boolean;
-  /** What the reader had made of the file before, and the agents' notes they had taken out, saved
-   * nowhere: the editor has that at once. */
+  /** What the reader had made of the file before, and the agents' notes they had taken out: the
+   * editor has that at once. */
   again?: { readonly text: string; readonly gone: readonly string[] };
 }
 
@@ -79,6 +79,9 @@ export interface Editor {
   readonly added: "notes" | "decoders" | "expected errors" | "joined rows" | "persistence views" | null;
   /** Whether it is another file than came: `added`, or saved to have the recording open otherwise. */
   readonly altered: boolean;
+  /** The file as it was last saved, and the agents' notes gone by then, where that is another than
+   * came: what is opened again from where it came hasn't got it. */
+  readonly kept: { readonly text: string; readonly gone: readonly string[] } | null;
   /** The hand-written file as edited; null until the editor has read it. */
   readonly text: string | null;
   /** The hand-written file's notes, each with its ticks as the file holds them. */
@@ -113,7 +116,8 @@ export interface Editor {
    * `recording`, which with `opens` then opens so. */
   bundled(text: string, written: string, recording: string, opens: Opens | null): void;
   /** Resolves once every change the reader has made, of the notes, of the view's decoders or of the
-   * persistence views, is in the file or refused. The first waits for the file to be read, and for the worker that edits it. */
+   * persistence views, is in the file or refused, and a file being read is read. The first waits for
+   * the worker that edits it. */
   settled(): Promise<void>;
   /** Saves the hand-written file: back where `tickwave open` serves it, else as a download. With
    * `opens`, the recording opens so from then on. */
@@ -237,7 +241,6 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   function has(next: Edited, whole: Read): void {
     [text, hand, opens, resolved, decodeTables] = [next.text, next.hand, wholeView(next.view), whole.annotations, whole.analyses ?? []];
     [overlays, laid, roles] = [whole.overlays, whole.persistences, whole.roles];
-    views.saved(laid);
   }
   const views = new LaidViews(view, () => tell.changed());
   let starting: Promise<boolean> | null = null;
@@ -251,10 +254,15 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     taking.add(taken);
     return taken;
   }
-  const settled = async () => {
+  /** The changes on their way, in the file or refused, and the file read where that is under way. */
+  const arrived = async () => {
     // A change of the view's decoders comes here once the view has made it.
     await view[CHANGING]();
+    await starting;
     await Promise.all(taking);
+  };
+  const settled = async () => {
+    await arrived();
     if (views.unsaved && (await read())) await layIn();
   };
   /** Settles once the last edit asked for is made or refused. */
@@ -268,7 +276,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   const unwritten = (why: readonly string[]) => tell.refused(`The decoders' change can't go into the sidecar: ${why.join("; ")}`);
   const blank = () => hand.length + decodeTables.length + overlays.length + laid.length === 0 && opens.expected.length + opens.expected_kinds.length === 0;
   // A new file that holds nothing is nothing to save.
-  const written = () => text !== null && (sidecar.held ? !blank() : gone !== savedHolds.gone || (text !== saved && !(saved === null && blank())));
+  const written = () => text !== null && (sidecar.held ? !blank() : gone.join("\n") !== savedHolds.gone.join("\n") || (text !== saved && !(saved === null && blank())));
   const differs = () => views.unsaved || written();
   const unsaved = () => (writing.unfinished || taking.size > 0 || written() ? "annotations" : views.unsaved ? "persistence views" : null);
   const warnOnLeave = (e: BeforeUnloadEvent) => {
@@ -314,7 +322,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       if (again) {
         const made = await worker.run(again.text, null);
         has(made, await readSidecar(sidecar.src, made.text, sidecar.annotations));
-        without(again.gone);
+        // One saved without them has none to take out.
+        without(again.gone.filter((id) => resolved.some((a) => a.id === id)));
       }
     } catch (e) {
       unread = `The sidecar can't be edited here: ${message(e)}`;
@@ -393,6 +402,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       return { checked: true, why: message(e).split("\n").filter(Boolean) };
     }
     has(next, whole);
+    // The view has them so itself. A file only read, it hasn't, and takes them from the text it's given.
+    views.saved(laid);
     // Changed back, the file is what was saved, which an edit there and back needn't give.
     if (saved !== null && JSON.stringify(holds()) === JSON.stringify(savedHolds)) text = saved;
     view.annotationsText = text;
@@ -595,7 +606,11 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (!sidecar.save && !sidecar.held) kept(w.from, w.body, { ...w.holds, gone: savedHolds.gone }, `Downloaded ${ownName}`, so);
   }
 
-  async function save(so: Opens | null): Promise<void> {
+  /** One at a time: each goes over the version that the one before it wrote. */
+  let saves = Promise.resolve();
+  const save = (so: Opens | null) => (saves = saves.then(() => saveNow(so)));
+
+  async function saveNow(so: Opens | null): Promise<void> {
     if (!sidecar.save) return download(so);
     const w = await writes(so);
     if (!w) return;
@@ -631,11 +646,11 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** The file as last saved, or an empty one, and with it the decoders and persistence views that
    * the view has. */
   async function discard(): Promise<void> {
-    await view[CHANGING]();
-    await Promise.all(taking);
+    await arrived();
     if (text === null) return views.discard();
     const next = await worker.run(saved ?? (await begun()), null);
     has(next, await readSidecar(sidecar.src, next.text, sidecar.annotations));
+    views.saved(laid);
     views.discard();
     view.annotationsText = text;
     without(savedHolds.gone);
@@ -666,6 +681,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     },
     get altered() {
       return views.unsaved || (text !== null && (gone.length > 0 || (text !== came.text && !(saved === null && blank()))));
+    },
+    get kept() {
+      return saved === null || (saved === came.text && savedHolds.gone.length === 0) ? null : { text: saved, gone: savedHolds.gone };
     },
     get text() {
       return text;

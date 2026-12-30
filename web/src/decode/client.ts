@@ -69,7 +69,8 @@ function start(): Worker {
     if (!p) return;
     pending.delete(m.id);
     if (m.ok) p.resolve("lanes" in m ? lanes : m.value);
-    else p.reject(m.name === "AbortError" ? aborted() : Object.assign(new Error(m.message), { name: m.name }));
+    // What the view asked of a decode that it has since replaced is wanted no more.
+    else p.reject(m.name === "AbortError" || m.name === "TickwaveClosed" ? aborted() : Object.assign(new Error(m.message), { name: m.name }));
   };
   w.onerror = (e) => {
     const error = new Error(`tickwave's decoding failed to start: ${e.message || "see the console"}`);

@@ -357,7 +357,6 @@ impl Tab {
             capture,
             items,
         };
-        let fields = shown.table_fields();
-        self.merge(shared, ctx, adding, fields);
+        self.merge(shared, ctx, adding);
     }
 }

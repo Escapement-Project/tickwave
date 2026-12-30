@@ -287,6 +287,23 @@ fn sidecar(id: &str, more: &str) -> Files {
     ])
 }
 
+/// A file whose lines end in CRLF keeps those ends, in a text over several lines too.
+#[test]
+fn a_sidecars_line_ends_stay() {
+    let (file, header) = converted(Vec::new());
+    let more = "text = \"\"\"Two\nlines\"\"\"\n";
+    let mut files = sidecar(&header.content_id.to_string(), more);
+    let hand = files.get_mut("old.annotations.toml").unwrap();
+    *hand = hand.replace('\n', "\r\n");
+    let was = hand.matches("\r\n").count();
+    let change = adding(vec![sensor("I", "VSENSE")]);
+    let (new, _) = changed(&file, Some(&files), &change).unwrap();
+    let files = open(Arc::new(new)).unwrap().bundled.unwrap();
+    let hand = &files["new.annotations.toml"];
+    let all = hand.matches('\n').count();
+    assert_eq!((hand.matches("\r\n").count(), all), (was, was), "{hand:?}");
+}
+
 #[test]
 fn the_sidecar_comes_along_and_names_the_new_recording() {
     let (file, header) = converted(Vec::new());

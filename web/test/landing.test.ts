@@ -4,7 +4,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openTickwave } from "../scripts/node-wasm.ts";
@@ -46,6 +46,33 @@ for (const [name, own, ...args] of [
     assert.notDeepEqual(got.map(place), notes.map(place));
   });
 }
+
+test("notes on channels of several sources, or moved apart, lie where tickwave merge puts a program's", async () => {
+  const two = merge("two", fixture("identify-swd.tickwave"), fixture("energy.tickwave"), "--stretch", "1=+300ppm");
+  const own = await openTickwave(two);
+  const names = own.info.channels.map((c) => c.name);
+  const edges = own.info.channels.flatMap((c) => (c.kind === "digital" ? [c.name] : []));
+  let seed = 7;
+  const next = (n: number) => Math.floor(((seed = (seed * 48271) % (2 ** 31 - 1)) / 2 ** 31) * n);
+  const notes = Array.from({ length: 400 }, (_, i) => {
+    const start = next(own.info.length - 1000);
+    const on = names.filter(() => next(3) === 0);
+    const measure = { channel: edges[next(edges.length)], what: "duration" };
+    return { id: `n${i}`, start, ...(on.length > 0 && { channels: on }), ...(next(3) > 0 && { end: start + 1 + next(1000), ...(next(4) === 0 && { measure }) }) };
+  });
+  const recording_id = own.info.contentId;
+  writeFileSync(join(OUT, "p.jsonl"), [{ format: "tickwave-annotations/1", source: "p", recording_id }, ...notes].map((l) => `${JSON.stringify(l)}\n`).join(""));
+  writeFileSync(join(OUT, "two.annotations.toml"), `format = "tickwave-annotations/1"\nrecording_id = "${recording_id}"\ninclude = ["p.jsonl"]\n`);
+  execFileSync(...tickwaveCommand("bundle", two, "-o", join(OUT, "noted.tickwave")), { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
+  const now = await openTickwave(merge("further", join(OUT, "noted.tickwave"), fixture("middle-gap.tickwave"), "--stretch", "1=-900ppm", "--align", "1=1ms", "--offset", "SWDIO=3us", "--offset", "V=5us", "--offset", "I=5us"));
+  const there = new Map((await now.annotations(null))!.list.map((a) => [a.id, a]));
+  const got = landed({ notes: notes.map((n): Note => ({ fields: n, start: n.start, end: n.end ?? null, channels: n.channels ?? null })), laid: [] }, own.info, now.info, same(own.info)).notes;
+  const wrong = got.flatMap((n) => {
+    const { start, end } = there.get(`p/${n.fields.id}`)!;
+    return n.start === start && n.end === end ? [] : [{ ...n, core: [start, end] }];
+  });
+  assert.deepEqual(wrong, []);
+});
 
 test("a note between two of a slow clock's ticks stays between them, and past the earlier", async () => {
   // A merge with identify-swd ticks at 12 GHz, 125 for each of energy's.

@@ -76,6 +76,7 @@ use self::saving::Saving;
 use self::shelved::{Reveal, Revealed};
 pub use self::showing::Showing;
 pub use self::stage::{Saved, Stage};
+pub use self::taken_over::places;
 use self::worked_out::Works;
 use self::writing::{Then, Writing};
 use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed, SavedNotes};
@@ -1057,9 +1058,8 @@ impl Capture {
     }
 
     /// Shapes the merge this recording previews, as `merging` merged it: the graph has a band a
-    /// recording over its rows, and the list its `fields` as they were. Reads where each channel's
-    /// data lies, so it belongs off the frame.
-    pub fn start_merging(&mut self, merging: Merging, fields: Option<TableFields>) {
+    /// recording over its rows. Reads where each channel's data lies, so it belongs off the frame.
+    pub fn start_merging(&mut self, merging: Merging) {
         let index = |name: &str| self.channels.iter().position(|c| c.name == name);
         let groups: Vec<(String, Vec<usize>)> = (merging.inputs.iter().enumerate())
             .map(|(k, input)| {
@@ -1084,9 +1084,6 @@ impl Capture {
         shaping.shape.set_groups(groups);
         shaping.set_clocks(&self.channels, &self.steps);
         self.shape(shaping);
-        if let Some(fields) = fields {
-            self.restore_fields(fields);
-        }
     }
 
     /// Has the rows be `shaping`'s table.
@@ -1281,9 +1278,10 @@ impl Capture {
     }
 
     /// Has the shelf as `shown` was left with it, its decoders opened and hidden, and the errors
-    /// expected that were there, as it gives this capture its place.
-    pub fn carry_view(&mut self, shown: &Capture) {
-        self.shelf.carry(&shown.shelf);
+    /// expected that were there, as it gives this capture its place. `places` has the number that
+    /// each of its channels has here.
+    pub fn carry_view(&mut self, shown: &Capture, places: &[Option<usize>]) {
+        (self.shelf).carry(&shown.shelf, |c| places.get(c).copied().flatten());
         self.decoding.open(shown.decoding.open_still());
         self.decoding.expect(shown.decoding.expected().to_vec());
         (self.decoding).carry_hidden(&shown.stored.hidden, shown.decoding.hidden());

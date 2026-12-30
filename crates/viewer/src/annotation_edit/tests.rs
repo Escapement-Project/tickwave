@@ -1071,6 +1071,41 @@ fn a_name_given_or_let_go_changes_the_times_with_it() {
     assert_eq!(text, [&head, named, timed].concat());
 }
 
+/// A note's times stay where the file has them as its words change, in every form the file takes: more
+/// than a time typed may have.
+#[test]
+fn a_notes_times_stay_in_any_form_the_file_takes() {
+    let dir = tempfile::tempdir().unwrap();
+    let capture = dir.path().join("capture.tickwave");
+    let bytes = include_bytes!("../../../../web/fixtures/identify-swd.tickwave");
+    fs::write(&capture, bytes).unwrap();
+    let ctx = egui::Context::default();
+    let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+    let id = viewer.recording(|r| r.content_id()).unwrap();
+    let head = format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n");
+    let times = [
+        (".1ms", ".25 ms"),
+        ("+0.1 ms", "250.us"),
+        ("100.us", "+.25ms"),
+    ];
+    for (start, end) in times {
+        let note = |label: &str| {
+            format!(
+                "\n[[annotation]]\nid = \"own\"\nstart = \"{start}\"\nend = \"{end}\"\nlabel = \"{label}\"\n"
+            )
+        };
+        fs::write(sidecar::beside(&capture), [&*head, &note("Was")].concat()).unwrap();
+        let sidecar = Sidecar::load(sidecar::beside(&capture)).unwrap().0;
+        let viewer = Arc::clone(&viewer);
+        let mut document =
+            Document::open(capture.clone(), viewer, Some(sidecar.into()), placed(true)).unwrap();
+        let (own, _) = document.written(document.entry("own").unwrap(), None, 0..7);
+        assert_eq!((own.start, own.end), (100_000, Some(250_000)), "{start}");
+        let text = change(&mut document, "own", |note| note.label = "Now".into());
+        assert_eq!(text, [&*head, &note("Now")].concat());
+    }
+}
+
 /// Of a note as its form had it, only what the reader changed is changed in the file: its comments,
 /// a field given as nothing and one that the form has no place for stay. One that has gone from the
 /// file meanwhile isn't written elsewhere, and the file's own error is said.

@@ -317,9 +317,14 @@ impl Capture {
         axis
     }
 
+    /// Each channel's own name.
+    pub fn own_names(&self) -> Vec<String> {
+        self.channels.iter().map(|c| c.name.clone()).collect()
+    }
+
     /// Each channel's name in what Save writes: the one typed for it, else its own.
-    pub(super) fn saved_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.channels.iter().map(|c| c.name.clone()).collect();
+    pub fn saved_names(&self) -> Vec<String> {
+        let mut names = self.own_names();
         for (c, name) in (self.stage.shaping())
             .map(Shaping::names)
             .unwrap_or_default()

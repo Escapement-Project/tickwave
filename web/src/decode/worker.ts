@@ -9,6 +9,8 @@
 // view's decode session where it needs decoded items.
 
 import init, { DecodeFile, Decoders, DecodeSession, PersistSession, matches, rank, typedTime } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
+import { readFailed } from "../insist.ts";
+import { moduleAt } from "../module.ts";
 import { aborted, named, RETRY_MS } from "../source.ts";
 import "./external.ts";
 import { Posted } from "./posted.ts";
@@ -69,10 +71,10 @@ const MAGIC = 8;
 const ROUNDS = 8;
 
 let panic: string | null = null;
-let loaded: Promise<unknown> | null = null;
 // By import.meta.url, never self.location: a page on another origin runs this module from a blob
 // of its own, so self.location is that blob.
-const load = () => (loaded ??= init({ module_or_path: new URL("./tickwave-decode.wasm", import.meta.url) }));
+const module = moduleAt(new URL("./tickwave-decode.wasm", import.meta.url));
+const load = async () => init({ module_or_path: await module() });
 
 interface Counts {
   ahead: { requests: number; bytes: number };
@@ -410,12 +412,6 @@ async function readAhead(r: Reader, s: Store, ranges: Ranges, signal: AbortSigna
     }
   };
   await Promise.all(ranges.map(([o, l]) => (later ? once(o, l, later) : tried(r, () => when(o), () => read(o, l), wanted, why))));
-}
-
-/** Whether `e` is a read that another try may answer: no answer, or one without the bytes. Not a
- * file changed on the server, nor one that can't be read as a recording. */
-function readFailed(e: unknown): e is Error {
-  return e instanceof Error && (e.name === "TickwaveNetworkError" || e.name === "TickwaveHttpError");
 }
 
 /** The read of `s` at `o` failed, once for all who waited on it. */

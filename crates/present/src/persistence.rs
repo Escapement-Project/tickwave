@@ -6,6 +6,7 @@
 use escapement_tickwave_view::format::annotations::persistence::{
     Edge, PERSISTENCES_AT_MOST, Persistence, PersistenceTrace, SpanOf, TRACES_AT_MOST,
 };
+use escapement_tickwave_view::format::annotations::roles::Colour;
 use escapement_tickwave_view::format::annotations::{OverlayScale, overlays};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
@@ -573,6 +574,14 @@ fn fields(p: &Persistence, timebase: Ratio) -> Map<String, Value> {
     all.map(|(k, v)| (k.to_owned(), v)).into_iter().collect()
 }
 
+/// A colour as a file gives it: once where day and night have the same.
+pub(crate) fn colour_of(c: &Colour) -> Value {
+    match c.day == c.night {
+        true => json!(c.day),
+        false => json!([c.day, c.night]),
+    }
+}
+
 /// A trace as the file gives it: only what it has.
 fn trace_of(t: &PersistenceTrace) -> Value {
     let mut fields = json!(t);
@@ -581,6 +590,7 @@ fn trace_of(t: &PersistenceTrace) -> Value {
             "anchor".into(),
             json!(t.anchor.as_ref().map(Anchor::to_string)),
         );
+        fields.insert("colour".into(), json!(t.colour.as_ref().map(colour_of)));
         fields.retain(|_, v| !v.is_null());
     }
     fields

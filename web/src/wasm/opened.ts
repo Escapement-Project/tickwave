@@ -383,6 +383,16 @@ interface Awake {
 /** A read of recording `name` that a fault in the module ended, as `e`. */
 const fault = (name: string, e: unknown) => named("TickwaveFault", `${name}: the decoder stopped on it (${e instanceof Error ? e.message : e})`);
 
+/** Pairs of edges as they are read in the instance `rec`: `read` stretches of them, of which the page
+ * was `given` so many, and the bytes of the next on their way. */
+interface PairsHeld {
+  readonly rec: WasmRecording;
+  readonly pairs: Pairs;
+  read: number;
+  given: number;
+  next: Promise<boolean> | null;
+}
+
 export class Opened implements Tenant {
   readonly header: Header;
   readonly info: RecordingInfo;
@@ -838,8 +848,9 @@ export class Opened implements Tenant {
     });
   }
 
-  /** The pairs being read, by the number the page has for each. */
-  readonly #pairs = new Map<number, { readonly pairs: Pairs; read: number; next: Promise<boolean> | null }>();
+  /** The pairs being read, by the number the page has for each: what starts them, and as they are in
+   * the instance that has them. */
+  readonly #pairs = new Map<number, { readonly start: () => Promise<PairsHeld>; held: Promise<PairsHeld> }>();
   #pairsMade = 0;
 
   /** Starts reading the pairs `ask` wants, in stretches of `edges` edges or so, and gives the number
@@ -847,35 +858,52 @@ export class Opened implements Tenant {
   async pairs({ ends: [a, b], start, end, shape, lasting: [least, most] = [-Infinity, Infinity], by = "time" }: PairsAsk, edges = PIECE_EDGES): Promise<number> {
     for (const c of [a.channel, b.channel]) this.#digital(c);
     const shapes = Float64Array.from(shape.flatMap(({ channel, by, keep }) => [channel, by, ...(keep ?? [NaN, NaN])]));
-    const pairs = await this.#ask(() => this.#rec.pairs(a.channel, a.kind, b.channel, b.kind, start, end, shapes, edges, least, most, by));
-    this.#pairs.set(++this.#pairsMade, { pairs, read: 0, next: null });
+    const started = () =>
+      this.#ask((rec): PairsHeld | undefined => {
+        const pairs = rec.pairs(a.channel, a.kind, b.channel, b.kind, start, end, shapes, edges, least, most, by);
+        return pairs && { rec, pairs, read: 0, given: 0, next: null };
+      });
+    const held = await started();
+    this.#pairs.set(++this.#pairsMade, { start: started, held: Promise.resolve(held) });
     return this.#pairsMade;
   }
 
   /** Reads pairs `n` on, for `ms` or to their end, and gives what is read so far. The next stretch's
    * bytes are asked for while one is read. */
-  async pairsOn(n: number, signal?: AbortSignal, ms = 80): Promise<PairsRead> {
-    const p = this.#pairsOf(n);
-    const fetch = (k: number) => this.#ask(() => this.#rec.fetchPairs(p.pairs, k), signal);
-    const until = performance.now() + ms;
-    for (let done = false; !done; ) {
-      await (p.next ?? fetch(p.read));
-      p.next = fetch(p.read + 1);
-      // Awaited with its own stretch; a throw before then would leave it unhandled.
-      p.next.catch(() => (p.next = null));
-      done = await this.#ask(() => this.#rec.readPairs(p.pairs), signal);
-      p.read++;
-      if (performance.now() >= until) break;
-    }
-    return this.#rec.pairsSoFar(p.pairs);
+  pairsOn(n: number, signal?: AbortSignal, ms = 80): Promise<PairsRead> {
+    return this.#pairsIn(n, async (p) => {
+      const until = performance.now() + ms;
+      while (!(await this.#pairsFurther(p, signal)) && performance.now() < until);
+      return this.#pairsGiven(p);
+    });
   }
 
-  pairsPast(n: number, floor: number, ceil: number): PairsPast | null {
-    return this.#rec.pairsPast(this.#pairsOf(n).pairs, floor, ceil);
+  /** The pairs read so far, which a limit then parts. */
+  #pairsGiven(p: PairsHeld): PairsRead {
+    p.given = p.read;
+    return p.rec.pairsSoFar(p.pairs);
   }
 
-  pairsUnder(n: number, times: Float64Array): Float64Array | null {
-    return this.#rec.pairsUnder(this.#pairsOf(n).pairs, times);
+  pairsPast(n: number, floor: number, ceil: number): Promise<PairsPast | null> {
+    return this.#pairsIn(n, (p) => p.rec.pairsPast(p.pairs, floor, ceil));
+  }
+
+  pairsUnder(n: number, times: Float64Array): Promise<Float64Array | null> {
+    return this.#pairsIn(n, (p) => p.rec.pairsUnder(p.pairs, times));
+  }
+
+  /** Reads the next stretch of `p`, the bytes of the one after it asked for meanwhile. Whether it was
+   * the last. */
+  async #pairsFurther(p: PairsHeld, signal?: AbortSignal): Promise<boolean> {
+    const only = (f: () => boolean | undefined) => this.#ask(this.#only(p.rec, "while it paired edges", f), signal);
+    const fetch = (k: number) => only(() => p.rec.fetchPairs(p.pairs, k));
+    await (p.next ?? fetch(p.read));
+    p.next = fetch(p.read + 1);
+    // Awaited with its own stretch; a throw before then would leave it unhandled.
+    p.next.catch(() => (p.next = null));
+    const done = await only(() => p.rec.readPairs(p.pairs));
+    p.read++;
+    return done;
   }
 
   /** Lets pairs `n` go: with the collector, as a stretch may still be on its way to them. */
@@ -883,9 +911,26 @@ export class Opened implements Tenant {
     this.#pairs.delete(n);
   }
 
-  #pairsOf(n: number) {
-    const p = this.#pairs.get(n);
-    if (!p) throw new Error(`${this.#name}: no pairs ${n} are being read`);
+  /** What `f` gives of pairs `n` in the instance awake. Where the one they were read in is gone, they are
+   * read again first, as far as the page has them: what a limit parts is what it was last given. */
+  #pairsIn<T>(n: number, f: (p: PairsHeld) => T | Promise<T>): Promise<T> {
+    return this.#reading(async () => {
+      for (;;) {
+        const p = this.#pairs.get(n);
+        if (!p) throw new Error(`${this.#name}: no pairs ${n} are being read`);
+        const { held } = p;
+        const was = await held;
+        if (was.rec === this.#awake?.rec) return this.#in(() => f(was));
+        // Unless another request has begun to.
+        if (p.held === held) p.held = this.#pairsAgain(p.start, was).catch((e: unknown) => ((p.held = held), Promise.reject(e)));
+      }
+    });
+  }
+
+  async #pairsAgain(start: () => Promise<PairsHeld>, { given }: PairsHeld): Promise<PairsHeld> {
+    const p = await start();
+    while (p.read < given) await this.#pairsFurther(p);
+    if (given > 0) this.#pairsGiven(p);
     return p;
   }
 

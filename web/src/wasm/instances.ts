@@ -22,14 +22,6 @@ export const instances = (module: WebAssembly.Module): Module => () => {
   return { footerStart, cutOff, setCacheBytes, Recording, memory: () => memory.buffer.byteLength };
 };
 
-/** The module at `url`, compiled as it comes where the server gives it its type. */
-export async function load(url: URL): Promise<Module> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`tickwave's decoder didn't load: ${url.href}: HTTP ${res.status}`);
-  const typed = res.headers.get("content-type")?.split(";")[0].trim() === "application/wasm";
-  return instances(await (typed ? WebAssembly.compileStreaming(res) : res.arrayBuffer().then((b) => WebAssembly.compile(b))));
-}
-
 /** Whether `e` came of a fault inside the module, which leaves its instance in no state to be asked
  * again. What it refuses it throws as a plain Error. */
 export const faulted = (e: unknown): boolean => !(e instanceof Error) || Object.getPrototypeOf(e) !== Error.prototype;

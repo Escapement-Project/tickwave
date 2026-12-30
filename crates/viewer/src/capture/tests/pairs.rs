@@ -295,6 +295,33 @@ fn wires_go_without_the_scopes_they_share() {
     assert!(copied.starts_with(&head), "{copied}");
 }
 
+/// A name that its line has no room for is cut before the buttons beside it.
+#[test]
+fn a_long_wires_name_stays_clear_of_the_buttons_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let edges: Vec<i64> = (1..9).map(|k| k * 100).collect();
+    let long = ["first", "second"].map(|bench| {
+        let scopes = "a_board_of_many_words.with_a_module_of_more.in_which_another_one_is.";
+        format!("{bench}_testbench.{}scl", scopes.repeat(4))
+    });
+    let wires = [(&*long[0], edges.clone()), (&*long[1], edges)];
+    let mut scene = opened(recording(&dir, &wires, 1000));
+    scene.press(FOOT_ENTRY);
+    until(&mut scene, "all 3");
+    let nodes = scene.seen().0;
+    let at = |label: &str| {
+        nodes
+            .iter()
+            .find(|n| n.label.starts_with(label))
+            .expect(label)
+    };
+    let (wire, kind) = (at("From wire: "), at("From which of its edges: "));
+    assert!(wire.label.ends_with(&long[0]), "whole to a screen reader");
+    assert!(wire.rect.right() < kind.rect.left());
+    assert!(kind.rect.right() < at("Copy what it shows").rect.left());
+    assert!(at("To which of its edges: ").rect.right() < SIZE.x);
+}
+
 /// An edge's time has no digit finer than its own wire's instrument, in the row, on the card and in what is
 /// copied, though the other's is finer; and the time between the two none finer than the coarser one.
 #[test]

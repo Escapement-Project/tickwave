@@ -826,6 +826,7 @@ test("Save gives one file with the notes in it, as tickwave bundle writes it, on
   expect(again.equals(cliBundle(recording, "demo-logic.tickwave", since)), "the page's bundle is the CLI's").toBe(true);
 
   // On the capture: one download, which opens with its note, nothing left to save.
+  page.once("dialog", (d) => void d.accept());
   await fromName(page, "Shape again");
   await expect(page.locator("#stage tickwave-view")).toHaveAttribute("shaping", "");
   await noteAtA(page, "Kept");
@@ -906,6 +907,29 @@ test("a note taken while Save writes the file is in the next one", async ({ page
   expect(await bundledIn(page, second, LABEL)).toEqual(["First", "Second"]);
 });
 
+test("Save pressed just after Shape again, with the notes kept from the last Save still being read, has them", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  await noteAtA(page, "First");
+  const first = page.waitForEvent("download", { timeout: 30_000 });
+  await page.locator("#save").click();
+  expect(await bundledIn(page, first, LABEL)).toEqual(["First"]);
+  // The worker that reads the notes comes only once Save is pressed.
+  let come = () => {};
+  const held = new Promise<void>((resolve) => (come = resolve));
+  await page.route("**/tickwave-convert-worker.js", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await fromName(page, "Shape again");
+  await expect(page.locator("#stage tickwave-view")).toHaveAttribute("shaping", "");
+  const second = page.waitForEvent("download", { timeout: 30_000 });
+  await page.locator("#save").click();
+  come();
+  expect(await bundledIn(page, second, LABEL)).toEqual(["First"]);
+});
+
 test("a note on a capture keeps the figure it states and the role it paints with through Save", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
@@ -933,6 +957,41 @@ test("a note on a capture keeps the figure it states and the role it paints with
   ]);
 });
 
+test("Save on a capture waits for the note being written, and until the recording has taken its place, the view does", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const view = page.locator("#stage tickwave-view");
+  await view.locator(".plot").focus();
+  await page.keyboard.press("Enter");
+  await noteButton(view).click();
+  await label(view).fill("Half written");
+  await page.locator("#save").click();
+  await expect(page.locator("#problem")).toContainText("Add the note you're writing first, or drop it.");
+  await expect(label(view)).toHaveValue("Half written");
+  await put(view);
+  // Under another name it's converted again, by a worker that comes once a note has been tried meanwhile.
+  await page.locator(".take-row input.name").first().fill("Clock");
+  let come = () => {};
+  const held = new Promise<void>((resolve) => (come = resolve));
+  await page.route("**/tickwave-convert-worker.js", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const note = (await noteButton(view).boundingBox())!;
+  const saved = page.waitForEvent("download", { timeout: 30_000 });
+  await page.locator("#save").click();
+  await expect(page.locator("#running")).toBeVisible();
+  await page.mouse.click(note.x + note.width / 2, note.y + note.height / 2);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(label(view)).toHaveCount(0);
+  come();
+  expect(await bundledIn(page, saved, LABEL)).toEqual(["Half written"]);
+  // The recording saved takes notes as any does.
+  await expect(view).not.toHaveAttribute("shaping");
+  await noteAtA(page, "Since");
+});
+
 test("Shape again asks before it puts away a note on the recording saved", async ({ page }) => {
   const answer = { yes: false };
   const said = asked(page, answer);
@@ -955,6 +1014,14 @@ test("Shape again asks before it puts away a note on the recording saved", async
   await fromName(page, "Shape again");
   await expect(view).toHaveAttribute("shaping", "");
   expect(said).toHaveLength(2);
+  // What was saved on the recording since is in its file, and not on the capture.
+  await save(page);
+  await expect(view).not.toHaveAttribute("shaping");
+  await noteAtA(page, "Later");
+  await save(page);
+  await expect(page.locator("#edit-state")).toHaveText("Saved");
+  await fromName(page, "Shape again");
+  await expect.poll(() => said.slice(2)).toEqual(["The annotations saved since aren't on the capture. Shape again without them?"]);
 });
 
 test("a decoder alone on a capture is asked about before another is opened, and stays through Save and Shape again", async ({ page }) => {

@@ -777,6 +777,33 @@ test("served by tickwave open, the sidecar is saved in place, over the version r
   await expect(save).toBeVisible();
 });
 
+test("served by tickwave open, a second press of Save goes over what the first wrote, and a Save that works takes back what one before it said", async ({ page }) => {
+  let [version, busy] = [0, true];
+  const etag = () => `"v${version}"`;
+  await page.route("**/fixtures/identify-swd.annotations.toml", async (route) => {
+    const r = route.request();
+    if (r.method() === "GET") return route.fulfill({ body: SIDECAR, headers: { ETag: etag(), "Content-Type": "application/toml" } });
+    if (busy) return route.fulfill({ status: 500, body: "the disk is full" });
+    if (r.headers()["if-match"] !== etag()) return route.fulfill({ status: 412, body: "the file changed on disk" });
+    version++;
+    return route.fulfill({ status: 200, headers: { ETag: etag() } });
+  });
+  await page.goto(`${IDENTIFY}&local&save=fixtures/identify-swd.annotations.toml`);
+  const view = await viewReady(page);
+  await editNote(page, view, "attach");
+  await label(view).fill("Attaching");
+  await put(view);
+  const [save, problem] = [page.locator("#save"), page.locator("#problem")];
+  await save.click();
+  await expect(problem).toContainText("the disk is full");
+  busy = false;
+  await save.evaluate((b: HTMLButtonElement) => (b.click(), b.click(), b.click()));
+  await expect(page.locator("#edit-state")).toHaveText("Saved");
+  await expect.poll(() => version).toBe(3);
+  await expect(save).toBeHidden();
+  await expect(problem).toBeHidden();
+});
+
 test("served by tickwave open, a file sent has what isn't saved, which stays to save beside the recording", async ({ page }) => {
   await page.goto(`${IDENTIFY}&local&save=fixtures/identify-swd.annotations.toml`);
   const view = await viewReady(page);

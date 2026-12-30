@@ -158,8 +158,24 @@ test("rates whose multiple is past 2^53 merge at the fastest, a slower input's t
   assert.deepEqual([e.level, [...e.ticks]], [1, [123]]);
   // Its buckets are no whole number of merged ticks: none.
   assert.equal(await s.overview(1, 0, 246, 1_000), null);
-  // The real multiple still wins where it fits.
-  assert.deepEqual(mergeAxis([{ num: 500e6, den: 1 }, { num: 96e6, den: 1 }]), { num: 12e9, den: 1 });
+});
+
+test("a merge whose length passes 2^53 at the multiple of the rates merges at the fastest", async () => {
+  // 24 MHz and a tick of 1 fs, their multiple 3 PHz: 2^53 of its ticks are 3.002 s.
+  const wire = async (rate: number, end: number, stem: string, sources?: SourceHeader[]) => {
+    const source = new MemorySource({ title: stem, timebase: { num: rate, den: 1 }, length: end, channels: [{ kind: "digital" as const, name: stem, end, initial: 0 as const, ticks: Float64Array.from([24]) }] });
+    return { source, info: { ...(await source.info()), ...(sources && { sources }) }, stem };
+  };
+  const simulated = await wire(1e15, 5_000_000_000, "simulated");
+  const s = new MergedSource([await wire(24e6, 24e6 * 5, "capture"), simulated]);
+  assert.deepEqual(s.mergedInfo.timebase, { num: 1e15, den: 1 });
+  assert.equal(s.mergedInfo.length, 5e15);
+  // 24 ticks of 24 MHz are a microsecond.
+  assert.deepEqual([...(await s.edges(0, 0, 5e15)).ticks], [1e9]);
+  // 3 s of it fit, and an origin past 2^53 doesn't.
+  const [short, late] = [await wire(24e6, 24e6 * 3, "short"), await wire(24e6, 24, "late", [{ origin: 24e6 * 4 } as SourceHeader])];
+  assert.deepEqual(mergeAxis([short.info, simulated.info]), { num: 3e15, den: 1 });
+  assert.deepEqual(mergeAxis([late.info, simulated.info]), { num: 1e15, den: 1 });
 });
 
 test("a merge counts a span's edges from its input's count, and gives its periods, which are in its source's ticks", async () => {

@@ -40,6 +40,9 @@ pub struct Opens {
     pub again: Option<Option<String>>,
     /// The recording shown with other channels worked out from its own.
     pub rework: Option<Reworking>,
+    /// The one left of the merge shown, whose list it goes on with: the channels that were worked out
+    /// on it, as `Shaping::added_as` gave them.
+    pub left: Option<Vec<(String, Option<String>)>>,
 }
 
 impl Opens {

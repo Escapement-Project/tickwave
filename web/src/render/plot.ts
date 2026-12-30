@@ -15,6 +15,7 @@ import {
   knownSpans,
   named,
   rebased,
+  RETRY_MS,
   sampleTicks,
   spanned,
   type AnalogChannel,
@@ -44,6 +45,7 @@ import { grown, GROWS_TO } from "./heights.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { inOneLane, layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
 import { LENGTH_LETTERS, LENGTH_LINE, LENGTHS_PX, WIDEST_LENGTH, drawLengths, lengthsLine, type DotsAsk, type LengthRow } from "./lengths.ts";
+import { readFailed } from "../insist.ts";
 import type { Placing } from "../shaped-source.ts";
 import { NAME_PX, TRACE_PX, drawNames, keyWidth, linesIn, nameEnd, nameMiddle, NAME_X, placed, type KeyPart, type ListLine, type RowList, type Sized } from "./listed.ts";
 import { AXIS_HEIGHT, drawMarks, flagsOf, heldAt, washMarked, type Flag } from "./marks.ts";
@@ -465,7 +467,8 @@ export class Plot {
     const tracks: Track[] = channels.map(
       (i) =>
         new Track(
-          source,
+          // A row makes a read that failed again itself, as it is redrawn.
+          source.plain ?? source,
           i,
           info.channels[i],
           () => {
@@ -481,6 +484,8 @@ export class Plot {
             this.#host.onError(error);
             // A failed base is in, for a held layout.
             this.invalidate();
+            // Nothing else may move, and a redraw is what asks again.
+            if (readFailed(e)) setTimeout(() => this.tracks === tracks && this.invalidate(), RETRY_MS);
           },
         ),
     );

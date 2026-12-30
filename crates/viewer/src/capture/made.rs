@@ -9,7 +9,6 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use eframe::egui;
-use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_format::header::{ContentId, Header};
 use escapement_tickwave_import::merge::{
     self as import,
@@ -17,7 +16,6 @@ use escapement_tickwave_import::merge::{
 };
 
 use super::Capture;
-use crate::capture_list::TableFields;
 use crate::capture_words::{capture_name, failed, unread};
 use crate::convert::{self, First, Progress};
 use crate::explain::Failure;
@@ -161,42 +159,27 @@ pub fn reworked(
     Capture::open_source(ctx, Source::Converted(Arc::new(converted)), None)
 }
 
-/// What `adding` merges, merged into a spool file in `spools` and opened, its list with `fields` as
-/// they were, each recording stretched as those have it held; or why not, in the Open page's words.
-/// `cancelled` is the open's own flag, which Cancel sets too.
+/// What `adding` merges, merged into a spool file in `spools` and opened; or why not, in the Open
+/// page's words. `cancelled` is the open's own flag, which Cancel sets too.
 pub fn merged(
     ctx: &egui::Context,
-    mut adding: merge::Adding,
-    fields: Option<TableFields>,
+    adding: merge::Adding,
     spools: &Path,
     progress: &Progress,
     cancelled: &AtomicBool,
 ) -> Result<Capture, Failure> {
-    for input in &mut adding.inputs {
-        let stretch = fields.as_ref().map(|f| f.stretch(&input.name));
-        input.stretch = stretch.unwrap_or(Ratio::ONE);
-    }
     let (source, merging) = merge::add(adding, spools, progress, cancelled)
         .map_err(|message| Failure::Other { message })?;
     let mut capture = Capture::open_source(ctx, source, None)?;
-    capture.start_merging(merging, fields);
+    capture.start_merging(merging);
     Ok(capture)
 }
 
 /// The recording `input` alone, as Remove leaves it: a capture shaped again from its first
-/// conversion with the list's `fields`, or a recording opened with its sidecar; or why not.
-pub fn alone(
-    ctx: &egui::Context,
-    input: Input,
-    fields: Option<TableFields>,
-) -> Result<Capture, Failure> {
-    let Some(first) = input.capture else {
-        return Capture::open_source(ctx, input.source, input.hand);
-    };
-    let mut capture = shaped(ctx, input.source, first)?;
-    if let Some(mut fields) = fields {
-        fields.add(&input.added);
-        capture.restore_fields(fields);
+/// conversion, or a recording opened with its sidecar; or why not.
+pub fn alone(ctx: &egui::Context, input: Input) -> Result<Capture, Failure> {
+    match input.capture {
+        Some(first) => shaped(ctx, input.source, first),
+        None => Capture::open_source(ctx, input.source, input.hand),
     }
-    Ok(capture)
 }

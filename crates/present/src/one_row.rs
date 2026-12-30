@@ -6,6 +6,8 @@ use escapement_tickwave_view::format::annotations::{Overlay, OverlayScale, Overl
 use escapement_tickwave_view::overlay::NEUTRAL;
 use serde_json::{Map, Value, json};
 
+use crate::persistence::colour_of;
+
 /// The dashes of a fifth trace and those after it, in line widths: each unlike the others, and unlike
 /// those that a view gives the second to the fourth.
 pub(crate) const FURTHER: [&[f64]; 6] = [
@@ -153,7 +155,7 @@ fn written(t: &OverlayTrace) -> Map<String, Value> {
         out.insert("series".into(), json!(series));
     }
     if let Some(c) = &t.colour {
-        out.insert("colour".into(), json!([c.day, c.night]));
+        out.insert("colour".into(), colour_of(c));
     }
     if let Some(dash) = &t.dash {
         out.insert("dash".into(), dashed(dash));

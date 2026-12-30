@@ -8,7 +8,7 @@ use escapement_tickwave_desktop::{Pending, Stopped};
 
 use super::Tab;
 use crate::annotation_edit::{Elsewhere, NOTHING_TO_SAVE};
-use crate::capture::{Capture, Offer, Saved, Saves, Stage};
+use crate::capture::{Capture, Offer, Saved, Saves, Stage, places};
 use crate::dialog::{Contents, Picked, Wants};
 use crate::folders::filename;
 use crate::handed::Given;
@@ -171,7 +171,7 @@ impl Tab {
             return;
         };
         saved.heed(&shared.settings);
-        saved.carry_view(&shaped);
+        saved.carry_view(&shaped, &places(&shaped.saved_names(), &saved.own_names()));
         saved.carry_laid(&shaped);
         saved.stage = Stage::Saved(Saved {
             again: Box::new(shaped),
@@ -193,7 +193,7 @@ impl Tab {
         self.keep_left(shared);
         let mut again = *saved.again;
         if let Some(shown) = &self.capture {
-            again.carry_view(shown);
+            again.carry_view(shown, &places(&shown.own_names(), &again.saved_names()));
         }
         self.capture = Some(again);
     }

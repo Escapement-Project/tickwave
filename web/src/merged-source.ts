@@ -1,6 +1,6 @@
 // Several recordings on one time axis: the merge's preview, drawn from each input as converted.
 // The axis ticks at the least common multiple of the inputs' tick rates, or at the fastest of them
-// where the multiple has a term past 2^53, as `tickwave merge` chooses it. Each input's tick `t`
+// where the multiple puts a term past 2^53, as `tickwave merge` chooses it. Each input's tick `t`
 // lies at merged tick `floor(t × q)`, `q` the merged rate over the input's, a whole number at the
 // multiple. Every input starts at tick 0; a view shaping the preview moves each one by its
 // alignment. Nothing is resampled: every edge and sample keeps its tick, mapped.
@@ -43,17 +43,32 @@ export function mergedTimebase(rates: readonly Ratio[]): Ratio {
   return { num: Number(num), den: Number(den) };
 }
 
-/** The merge's axis for `rates`: their least common multiple, or the fastest of them where the
- * multiple has a term past 2^53. */
-export function mergeAxis(rates: readonly Ratio[]): Ratio {
+/** The fastest of `rates`, in lowest terms. */
+function fastestRate(rates: readonly Ratio[]): Ratio {
+  const faster = (a: Ratio, b: Ratio) => BigInt(a.num) * BigInt(b.den) > BigInt(b.num) * BigInt(a.den);
+  const fastest = rates.reduce((a, b) => (faster(b, a) ? b : a));
+  const g = gcd(BigInt(fastest.num), BigInt(fastest.den));
+  return { num: Number(BigInt(fastest.num) / g), den: Number(BigInt(fastest.den) / g) };
+}
+
+/** The axis of a merge of `infos`: the least common multiple of their rates, or the fastest of them
+ * where the multiple puts a term past 2^53 (FORMAT.md, "Times"). */
+export function mergeAxis(infos: readonly RecordingInfo[]): Ratio {
+  const rates = infos.map((i) => i.timebase);
   try {
-    return mergedTimebase(rates);
+    const multiple = mergedTimebase(rates);
+    const held = infos.every(({ timebase, channels, sources = [] }) => {
+      const q = quotient(multiple, timebase);
+      // Throws where an `m` has such a term.
+      for (const c of channels) if (c.kind !== "unavailable") product(mapOf(c).m, q);
+      const ticks = [...channels.map((c) => c.end), ...sources.flatMap((s) => [s.origin, s.align ?? 0])];
+      return ticks.every((t) => Number.isSafeInteger(scaled(t, q)));
+    });
+    if (held) return multiple;
   } catch {
-    const faster = (a: Ratio, b: Ratio) => BigInt(a.num) * BigInt(b.den) > BigInt(b.num) * BigInt(a.den);
-    const fastest = rates.reduce((a, b) => (faster(b, a) ? b : a));
-    const g = gcd(BigInt(fastest.num), BigInt(fastest.den));
-    return { num: Number(BigInt(fastest.num) / g), den: Number(BigInt(fastest.den) / g) };
+    // Nor does the multiple serve then.
   }
+  return fastestRate(rates);
 }
 
 /** `a / b` in lowest terms, exactly. */
@@ -118,7 +133,7 @@ export class MergedSource implements Source {
     this.#inputs = inputs;
     this.#origins = inputs.flatMap((input, i) => input.info.channels.map((_, c) => ({ input: i, channel: c })));
     this.#names = uniqueNames(inputs);
-    this.#timebase = mergeAxis(inputs.map((i) => i.info.timebase));
+    this.#timebase = mergeAxis(inputs.map((i) => i.info));
     this.#ratios = inputs.map((i) => quotient(this.#timebase, i.info.timebase));
     this.#info = this.#merged();
   }

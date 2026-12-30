@@ -226,7 +226,7 @@ fn a_capture_in_anothers_place_hides_the_same() {
         let state = &mut scene.decoding.decode.as_mut().unwrap().1;
         state.hide_rows("wire", view.is_empty());
         let mut next = open(&recording);
-        next.capture.carry_view(&scene.capture);
+        next.capture.carry_view(&scene.capture, &[]);
         assert_eq!(next.decoding.hidden(), hidden);
     }
 }

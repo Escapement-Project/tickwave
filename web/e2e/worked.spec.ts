@@ -11,6 +11,7 @@ import { notesBeside } from "./lists.ts";
 import { addingRow, fromPageMenu, fromRow, rowSheet } from "./menus.ts";
 import { addNote, channel, label, noteButton, press, put } from "./note.ts";
 import { rowNames } from "./rows.ts";
+import { noted } from "./shelf.ts";
 import { tickwaveCommand } from "../test/cli.ts";
 
 const PAGE = "/dist/site/open.html";
@@ -108,6 +109,19 @@ test("one added to a recording shows under what it's worked out from, all else a
   expect(notesIn(path)).toEqual([expect.stringContaining(": here"), ...[1, 2, 3, 4, 5].map((n) => expect.stringContaining(`: Marker ${n}`) as unknown)]);
   await expect(page.locator("#edit-state")).toHaveText("Saved");
   await expect(save(page)).toBeHidden();
+});
+
+test("one added to a recording whose file lists its rows has its row, and Save lists it", async ({ page, browserName }) => {
+  const view = await open(page, ENERGY);
+  await (await rowSheet(view, "range")).getByRole("button", { name: "Hide it" }).click();
+  await addNote(view, "here");
+  await saved(page, `listed-${browserName}.tickwave`);
+  await expect(page.locator("#edit-state")).toHaveText("Saved");
+  await add(page, "Power", ["V", "I"], "Drawn");
+  await shows(view, ["V", "Drawn", "I", "under_range", "DIO0", "P"]);
+  const { path } = await saved(page, `drawn-listed-${browserName}.tickwave`);
+  const [hand] = (JSON.parse(execFileSync(process.execPath, ["scripts/bundled.ts", path], { encoding: "utf8" })) as string[]).filter((n) => n.endsWith(".toml"));
+  expect(execFileSync(process.execPath, ["scripts/bundled.ts", path, hand], { encoding: "utf8" })).toContain('channels = ["V", "Drawn", "I", "under_range", "DIO0", "P"]');
 });
 
 test("one taken out comes back with Discard, and is out of the file once saved", async ({ page, browserName }) => {
@@ -233,3 +247,37 @@ test("typing finds the ways under + Row's list too, and Enter takes one where no
   await expect(form(page)).toBeVisible();
   await expect(rows).toBeHidden();
 });
+
+test("under tickwave open, a recording with a channel worked out is downloaded once and saved", async ({ page }) => {
+  await page.goto(`${PAGE}?src=../../${ENERGY}&save=../../fixtures/energy.annotations.toml&local`);
+  const view = viewOf(page);
+  await settled(view);
+  await add(page, "Power", ["V", "I"], "Drawn");
+  await settled(view);
+  await view.locator(".plot").focus();
+  await page.keyboard.press("Enter");
+  await addNote(view, "Mine");
+  const [saved] = await Promise.all([page.waitForEvent("download"), save(page).click()]);
+  expect(saved.suggestedFilename()).toBe("energy.tickwave");
+  await expect(page.locator("#edit-state")).toHaveText("Saved");
+  await expect(save(page)).toBeHidden();
+});
+
+for (const by of ["a file", "its address"])
+  test(`Discard after a channel is worked out on a recording by ${by} leaves the note saved before`, async ({ page }) => {
+    page.on("dialog", (d) => void d.accept());
+    if (by === "a file") await open(page, ENERGY);
+    else await page.goto(`${PAGE}?src=../../${ENERGY}`);
+    const view = viewOf(page);
+    await settled(view);
+    const its = Number(await noted(view).textContent());
+    await view.locator(".plot").focus();
+    await page.keyboard.press("Enter");
+    await addNote(view, "Mine");
+    await Promise.all([page.waitForEvent("download"), save(page).click()]);
+    await expect(save(page)).toBeHidden();
+    await add(page, "Power", ["V", "I"], "Drawn");
+    await fromPageMenu(page, "stage", "Discard the changes");
+    await expect.poll(() => rowNames(view)).not.toContain("Drawn");
+    await expect(noted(view)).toHaveText(String(its + 1));
+  });
