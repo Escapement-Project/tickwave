@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { filled, flag, measure, openMeasure } from "./measures.ts";
-import { list, openList, place, says } from "./shelf.ts";
+import { list, openList, place, rows, says } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
 const SIDECAR = "../../fixtures/identify-swd.annotations.toml";
@@ -91,6 +91,28 @@ test("with the notes listed and none selected, N goes to the first that starts i
   await expect(await at("379.066ms 400ms", "n")).toHaveText("3 of 17");
   await expect(await at("379.066ms 400ms", "p")).toHaveText("2 of 17");
   await expect(await at("390ms 400ms", "p")).toHaveText("17 of 17");
+});
+
+test("a kind of note that is chosen when the last of it goes leaves them all listed, and is chosen again as it's back", async ({ page }) => {
+  await page.goto(`${VIEW}?open&editor`);
+  const view = page.locator("#v");
+  await drawn(view);
+  const text = readFileSync("fixtures/identify-swd.annotations.toml", "utf8");
+  const note = (id: string, kind: string) => `\n[[annotation]]\nid = "${id}"\nstart = "379 ms"\nlabel = "${id}"\n${kind && `kind = "${kind}"\n`}`;
+  const own = text.slice(0, text.search(/^\[/m));
+  const has = (last: string) => view.evaluate((v, text) => void ((v as unknown as { annotationsText: string }).annotationsText = text), `${own}${note("one", "slow")}${note("two", "")}${note("three", "fast")}${note("four", last)}`);
+  await has("rare");
+  await openList(view, "notes");
+  const chip = list(view).locator(".chip", { hasText: "rare" });
+  await chip.click();
+  await expect(rows(view)).toHaveCount(1);
+  await has("fast");
+  await expect(chip).toHaveCount(0);
+  await expect(rows(view)).toHaveCount(4);
+  await expect(list(view).locator(".chip[aria-pressed=true]")).toHaveCount(0);
+  await has("rare");
+  await expect(chip).toHaveAttribute("aria-pressed", "true");
+  await expect(rows(view)).toHaveCount(1);
 });
 
 test("a new recording starts without the last one's cursors or their list", async ({ page }) => {

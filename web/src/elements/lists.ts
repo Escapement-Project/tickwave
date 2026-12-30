@@ -890,8 +890,9 @@ export class NotesList extends Lists {
     const counts = new Map<string, number>();
     for (const a of this.#all) if (a.kind !== null) counts.set(a.kind, (counts.get(a.kind) ?? 0) + 1);
     if (counts.size < 2) return [];
-    const by = [...counts].sort((a, b) => b[1] - a[1]).slice(0, CHIPS);
-    return by.map(([kind, count]) => ({ says: kind, count, on: kind === this.#kind, press: () => (this.#kind = kind === this.#kind ? null : kind) }));
+    const kinds = [...counts].sort((a, b) => b[1] - a[1]);
+    const shown = kinds.filter(([kind], i) => i < CHIPS || kind === this.#kind);
+    return shown.map(([kind, count]) => ({ says: kind, count, on: kind === this.#kind, press: () => (this.#kind = kind === this.#kind ? null : kind) }));
   }
 
   override get count(): number {
@@ -901,7 +902,8 @@ export class NotesList extends Lists {
   async read(): Promise<Float64Array> {
     await this.host.readNotes();
     this.#all = [...this.host.notes()].sort((a, b) => a.start - b.start);
-    const l = (this.#listed = this.#kind === null ? this.#all : this.#all.filter((a) => a.kind === this.#kind));
+    // A kind that has no chip now has none pressed: all are listed until it's back.
+    const l = (this.#listed = this.chips.some((c) => c.on) ? this.#all.filter((a) => a.kind === this.#kind) : this.#all);
     return Float64Array.from({ length: 2 * l.length }, (_, i) => (i < l.length ? l[i].start : (l[i - l.length].end ?? l[i - l.length].start)));
   }
 
