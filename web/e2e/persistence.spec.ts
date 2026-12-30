@@ -1286,6 +1286,21 @@ test("a view made narrower as a font comes puts the key under what it is of, its
   });
   expect([before.under, after.under]).toEqual([false, true]);
   expect(after.rows).toBeGreaterThan(before.rows + 10);
+  // With a shade for each of its anchors, there is a width that holds only the first beside its words.
+  const both = await view.evaluate(async (v) => {
+    const stood: { width: number; over: number; shades: number }[] = [];
+    const root = v.shadowRoot!;
+    for (let width = 1400; width >= 560; width -= 40) {
+      v.style.width = `${width}px`;
+      await (v as View).settled();
+      const key = root.querySelector(".folds .key")!;
+      const rows = root.querySelector<HTMLElement>(".persistence .none")!;
+      const from = rows.parentElement!.getBoundingClientRect().top + parseFloat(rows.style.top);
+      stood.push({ width, over: Math.max(0, key.getBoundingClientRect().bottom - from), shades: [...key.children].filter((c) => !(c as HTMLElement).hidden).length });
+    }
+    return stood;
+  });
+  expect(both.filter((s) => s.over > 0 || s.shades !== 2)).toEqual([]);
   expect(errors).toEqual([]);
 });
 
