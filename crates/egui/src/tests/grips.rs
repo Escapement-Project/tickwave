@@ -114,9 +114,9 @@ fn a_picture_leaves_out_the_grips_and_the_bars() {
     assert!(picture.right() < layout.rect.right(), "{layout:?}");
 }
 
-/// A grip dragged 40 points right, a point a frame: each frame moves the channel, from the first
-/// point, says so and draws its row under the pointer from the answer held, and none asks the
-/// viewer anything. The frame of the let-go gives it the move.
+/// A grip dragged 40 points right, a point a frame: from the fourth point on, which says that it goes
+/// sideways, each frame moves the channel by all of them, says so and draws its row under the pointer
+/// from the answer held, and none asks the viewer anything. The frame of the let-go gives it the move.
 #[test]
 fn a_grip_dragged_sideways_moves_its_channel_and_gives_the_move_once_let_go() {
     let (mut h, _gate) = shaped(pulsed().write(), true);
@@ -132,6 +132,10 @@ fn a_grip_dragged_sideways_moves_its_channel_and_gives_the_move_once_let_go() {
         let dx = k as f32;
         h.event(egui::Event::PointerMoved(from + vec2(dx, 0.0)));
         h.step();
+        if k < 4 {
+            assert_eq!((offset(&mut h, DIO3), changes(&mut h)), (0, vec![]));
+            continue;
+        }
         assert_eq!(offset(&mut h, DIO3), k * PER, "frame {k}");
         assert_eq!(
             changes(&mut h),
@@ -158,9 +162,9 @@ fn a_grip_dragged_sideways_moves_its_channel_and_gives_the_move_once_let_go() {
 }
 
 /// In a merge a channel's own move lands on whole ticks of its source, as Save writes it: DIO3's
-/// source given a tick of 3 points' worth, its grip dragged a point lands nowhere, 2 points on one
-/// of its ticks, 4 still on one, which changes nothing, and 5 on two, a half going later; the
-/// let-go gives the move landed, and the grip's arrow moves it by one of its ticks.
+/// source given a tick of 3 points' worth, its grip dragged 5 points lands on two of its ticks, a half
+/// going later, 4 on one, 2 still on one, which changes nothing, and a point nowhere; the let-go gives
+/// the move landed, and the grip's arrow moves it by one of its ticks.
 #[test]
 fn a_grip_lands_its_channels_move_on_whole_ticks_of_its_source() {
     let (mut h, _gate) = shaped(pulsed().write(), true);
@@ -175,9 +179,10 @@ fn a_grip_lands_its_channels_move_on_whole_ticks_of_its_source() {
     changes(&mut h);
     let moved = || vec![ShapeChange::Moved { channel: DIO3 }];
     for (dx, want, change) in [
-        (1.0, 0, vec![]),
-        (2.0, tick, moved()),
-        (4.0, tick, vec![]),
+        (5.0, 2 * tick, moved()),
+        (4.0, tick, moved()),
+        (2.0, tick, vec![]),
+        (1.0, 0, moved()),
         (5.0, 2 * tick, moved()),
     ] {
         h.event(egui::Event::PointerMoved(from + vec2(dx, 0.0)));
@@ -326,7 +331,7 @@ fn a_grip_dragged_over_another_row_moves_its_row_there_and_stays_under_the_point
     let from = grip(&h, 3);
     let over = drawn(&h).layout.lanes[1].center().y;
     let mut seen = Vec::new();
-    // Sideways too: a frame that both moves the channel and its row says it reordered it.
+    // Sideways too, by less.
     drag_held(
         &mut h,
         from,
@@ -360,7 +365,7 @@ fn a_grip_dragged_over_another_row_moves_its_row_there_and_stays_under_the_point
             before: Some(DIO1)
         })
     );
-    assert_ne!(offset(&mut h, DIO3), 0, "moved sideways too");
+    assert_eq!(offset(&mut h, DIO3), 0, "and not moved in time");
 }
 
 #[test]
@@ -825,4 +830,39 @@ fn a_press_and_its_first_move_in_one_frame_drag_the_grip_not_the_plot() {
     assert_eq!(drawn(&h).window, window, "the plot didn't pan");
     let wanted = (f64::from(40.0f32) * per(&h)).round() as i64;
     assert_eq!(offset(&mut h, DIO3), wanted);
+}
+
+/// A drag does one of the two that a grip does, by the way it set off, however far it goes the other way
+/// after: a row put elsewhere stays as it is in time, even where an edge of its own lies so near another
+/// row's that it would land on that, and one moved in time stays where it is.
+#[test]
+fn a_drag_moves_the_row_or_its_channel_in_time_and_never_both() {
+    let (mut h, _gate) = pulsed_under();
+    // Its rise a tick short of under_range's.
+    shape(&mut h).set_offset(DIO3, 500 * MS - 1);
+    landed_moved(&mut h);
+    let up = drawn(&h).layout.lanes[0].center().y - drawn(&h).layout.lanes[4].center().y;
+    let from = grip(&h, 4);
+    changes(&mut h);
+    let mut seen = drag_held(&mut h, from, vec2(60.0, up), 9, Modifiers::NONE, |_| {});
+    seen.dedup();
+    assert!(!seen.is_empty());
+    let reorders = |c: &ShapeChange| matches!(c, ShapeChange::Reordered { .. });
+    assert!(seen.iter().all(reorders), "{seen:?}");
+    assert_eq!(offset(&mut h, DIO3), 500 * MS - 1);
+
+    let (mut h, _gate) = pulsed_under();
+    let from = grip(&h, 4);
+    h.event(egui::Event::PointerMoved(from));
+    h.step();
+    button(&mut h, from, true);
+    changes(&mut h);
+    for by in [vec2(5.0, 1.0), vec2(40.0, up)] {
+        h.event(egui::Event::PointerMoved(from + by));
+        h.step();
+    }
+    button(&mut h, from + vec2(40.0, up), false);
+    assert_eq!(offset(&mut h, DIO3), 40 * PER);
+    let moved = ShapeChange::Moved { channel: DIO3 };
+    assert_eq!(changes(&mut h), [moved, moved]);
 }

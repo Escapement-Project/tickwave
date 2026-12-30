@@ -1491,6 +1491,10 @@ made.
 Dragging a recording's grip left, in a merge, moves it by the distance you drag. Both viewers
 scrolled the window for as long as you held the grip there, and the recording went with it.
 
+In a capture you haven't saved yet, a drag by a row's grip moves the row or moves its channel in time,
+whichever way it sets off. It did both at once: a row you put elsewhere could end up later or earlier by
+as far as your hand went sideways, or by a nanosecond to meet an edge nearby, and Save wrote it so.
+
 On the Open page, a row dragged by its grip goes as far as you drag it. It stopped after one place.
 
 In a view of a few rows, the label at the pointer goes over the time axis when its lines don't fit
