@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Open sigrok, VCD and Saleae captures in your browser – tickwave</title>
-<meta name="description" content="Open a logic or mixed-signal recording in your browser, or convert a Saleae Logic 2, sigrok or VCD capture and open it.">
+<title>Open sigrok, VCD, CSV and Saleae captures in your browser – tickwave</title>
+<meta name="description" content="Open a logic or mixed-signal recording in your browser, or convert a Saleae Logic 2, sigrok, VCD or CSV capture and open it.">
 <link rel="canonical" href="https://escapement-project.github.io/tickwave/open.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Escapement Project">
-<meta property="og:title" content="Open sigrok, VCD and Saleae captures in your browser – tickwave">
-<meta property="og:description" content="Open a logic or mixed-signal recording in your browser, or convert a Saleae Logic 2, sigrok or VCD capture and open it.">
+<meta property="og:title" content="Open sigrok, VCD, CSV and Saleae captures in your browser – tickwave">
+<meta property="og:description" content="Open a logic or mixed-signal recording in your browser, or convert a Saleae Logic 2, sigrok, VCD or CSV capture and open it.">
 <meta property="og:url" content="https://escapement-project.github.io/tickwave/open.html">
 <meta property="og:image" content="https://escapement-project.github.io/tickwave/card-tickwave.png">
 <meta property="og:image:width" content="1200">
@@ -47,118 +47,225 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
   </div>
 </header>
 <main id="main" class="wrap">
-<h1>Open a recording</h1>
-<p class="lede">The viewer shows a <code>.tickwave</code> recording from its address, or from files on this computer. A capture from Saleae Logic 2, sigrok or a VCD file converts here first.</p>
-<p>The converter runs in your browser, on the same code as <a href="docs/converter.html">the command-line converter</a>: the same capture and settings give the same file. <a href="docs/viewer.html">The viewer's doc</a> says how to move, zoom and measure in a recording.</p>
-
 <script>
-// Served by `tickwave open`: the recording it names, without the forms to open another or a link
-// to share, which last only as long as that command runs. Set before they are drawn.
-if (new URLSearchParams(location.search).has("local")) document.documentElement.classList.add("local");
+// Served by `tickwave open`: the recording it names, without the start that opens another or a link
+// to share, which last only as long as that command runs. A page whose address names a recording
+// starts as a viewer. Set before anything is drawn.
+{
+  const asked = new URLSearchParams(location.search);
+  if (asked.has("local")) document.documentElement.classList.add("local");
+  if (asked.has("src")) document.documentElement.classList.add("opened");
+}
 </script>
-<details id="opener" class="opener" open>
-<summary>Open another recording</summary>
-<div class="open">
-  <form id="by-url" class="by-url">
-    <label for="src">The recording's address</label>
-    <input id="src" name="src" type="text" inputmode="url" spellcheck="false" placeholder="https://example.org/capture.tickwave" required>
-    <label for="annotations">Its sidecar's address, if it has one</label>
-    <input id="annotations" name="annotations" type="text" inputmode="url" spellcheck="false" placeholder="https://example.org/capture.annotations.toml">
-    <button class="primary" type="submit">Open</button>
-  </form>
-  <div id="drop" class="drop">
-    <p>Or open files from this computer: a <code>.tickwave</code> recording, with its sidecar's <code>.toml</code> and <code>.jsonl</code> files if it has them. Or convert a capture: a Saleae export's folder, or a sigrok <code>.sr</code> or <code>.vcd</code> file. A <code>.zip</code> of any of these opens too.</p>
-    <p class="choose"><span class="split"><label class="button">Choose files<input id="files" type="file" multiple></label><span id="choose-more"></span></span><input id="folder" type="file" webkitdirectory hidden></p>
-    <p class="quiet">You can drop them here too. They stay in your browser. Nothing is uploaded.</p>
+<div id="paper"><h1 id="paper-name"></h1><p id="paper-stretch"></p></div>
+<div id="corner" hidden>
+  <div id="corner-name" class="corner-name">
+    <input id="save-as" type="text" aria-label="Save it as" title="Save it as" spellcheck="false" autocomplete="off" hidden>
+    <button id="name" type="button" class="name mark" aria-haspopup="dialog" aria-expanded="false" aria-controls="about"><span id="shown-name"></span><i class="dot"></i></button>
+    <button id="read-mark" type="button" class="read-mark mark" aria-haspopup="dialog" aria-expanded="false" aria-controls="read-by"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.5 8Q8 .5 14.5 8 8 15.5 1.5 8Z" fill="none" stroke="currentColor" stroke-width="1.25"/><circle cx="8" cy="8" r="1.75" fill="currentColor"/></svg></button>
+    <span class="saving"><span id="edit-state" aria-live="polite"></span><span class="split"><button id="save" type="button" class="button primary" hidden>Save</button><span id="stage-more"></span></span></span>
   </div>
+  <div id="corner-send" class="corner-send"><button id="send" type="button" class="mark" aria-label="Send it" title="Send it" aria-haspopup="dialog" aria-expanded="false" aria-controls="sending"></button></div>
 </div>
-<p class="quiet">To try it, open <a href="?src=fixtures/identify-swd.tickwave&amp;annotations=fixtures/identify-swd.annotations.toml">a debug probe starting an SWD session</a>, or <a href="?src=fixtures/session50-cut.tickwave">an SWD bus on a mixed-signal analyser's analog inputs</a>.</p>
-</details>
-
-<section id="attached" class="attached" aria-labelledby="attached-title" hidden>
-  <h2 id="attached-title">Open <span id="attached-name"></span></h2>
-  <p>It's attached on GitHub, and GitHub doesn't let other sites read attachments. So it opens in two steps:</p>
-  <ol>
-    <li><a id="attached-link" class="button">Download it from GitHub</a></li>
-    <li><label class="button">Choose the file you downloaded<input id="attached-file" type="file" multiple></label></li>
-  </ol>
-  <p class="quiet">It opens in your browser, and nothing is uploaded. If your browser unzipped it, choose the <code>.tickwave</code> file inside.</p>
-  <p id="attached-share" class="share"></p>
-</section>
-
-<fieldset id="pick" class="pick" hidden>
-  <legend id="pick-title"></legend>
-  <div id="pick-list"></div>
-</fieldset>
-
-<div id="problem" class="problem" role="alert" hidden></div>
-
-
-<section id="running" class="running" aria-live="polite" hidden>
-  <p><span id="pass"></span> <span id="count" class="quiet"></span></p>
-  <progress id="bar"></progress>
-  <p><button id="cancel" type="button" class="button">Cancel</button></p>
-</section>
-
-<section id="stage" class="stage" aria-label="The recording" hidden>
-  <p id="saving" class="saving" hidden><span class="controls"><span class="split"><button id="save" type="button" class="button primary"></button><span id="save-more"></span></span><span id="stage-more"></span></span> <span id="took" class="quiet"></span></p>
-  <p id="save-says" class="quiet" hidden></p>
-  <p id="found" class="quiet" hidden></p>
-  <p class="editing"><button id="edit" type="button" class="button" aria-controls="editor" aria-expanded="false"><span class="swap"><span>Edit annotations</span><span class="off">Stop editing</span></span></button> <span id="edit-state" class="quiet" aria-live="polite"></span></p>
-  <div id="view"></div>
-  <p id="tables" class="tables" hidden><label for="table">Persistence view</label> <select id="table"></select></p>
-  <p id="adding" class="adding" hidden><span class="split"><label class="button">Add a capture or recording<input id="add-files" type="file" multiple></label><span id="add-more"></span></span><input id="add-folder" type="file" webkitdirectory hidden> <span class="quiet">to merge with this one, on one time axis. You can drop them on the recording too.</span></p>
-  <form id="settings" class="settings" hidden>
-    <h2 id="source"></h2>
-    <p id="source-facts" class="quiet"></p>
-    <p><button id="take-all" type="button" class="button"><span class="swap"><span>Take none</span><span class="off">Take all</span></span></button></p>
-    <div class="table"><table class="channels">
-      <thead><tr><th scope="col">Take</th><th id="from-col" scope="col">In the capture</th><th scope="col">Name</th><th scope="col">Unit</th><th scope="col">Time</th></tr></thead>
-      <tbody id="channels"></tbody>
-    </table></div>
-    <p id="merge-note" class="quiet" hidden>Each recording heads its own rows. Drag its grip, by its name, sideways to move the whole recording in time and line it up with the others: an edge of it lands on another's edge when they come within a few pixels, and anywhere with Alt held. Its Aligned by field takes the time too. A channel's own grip moves only that channel, and keeps it among its recording's rows. Times here are each recording's own, such as <code>-40 ns</code>. A recording's generated annotations come with it; annotations written by hand don't, as their times are the recording's own.</p>
-    <p id="shape-note" class="quiet">Drag a row's grip in the view sideways to move the channel in time, or up and down to change its place; drag the bars at its data's ends to trim it. A row's Time gives the times exactly: the capture's, such as <code>-40 ns</code> or <code>1.2 ms</code>.</p>
-    <div id="skipped" class="quiet" hidden></div>
-    <div id="rate-row" hidden>
-      <p><label for="rate">Sample rate</label><br><input id="rate" name="rate" type="text" spellcheck="false" size="12" placeholder="from the edges" aria-describedby="rate-note"></p>
+<div id="about" class="pop" role="dialog" aria-labelledby="about-name" tabindex="-1" hidden>
+  <div class="top"><h2 id="about-name"></h2></div>
+  <dl id="brief" class="facts"></dl>
+  <p id="record-line" class="quiet" hidden></p>
+  <form id="storing" class="fields" aria-label="How it's stored" hidden>
+    <label>Title<input id="title" name="title" type="text" spellcheck="false"></label>
+    <div id="rate-row" class="fields" hidden>
+      <label>Sample rate<input id="rate" name="rate" type="text" spellcheck="false" placeholder="from the edges" aria-describedby="rate-note"></label>
       <p id="rate-note" class="quiet">This export doesn't record its digital channels' sample rate. Leave it empty to infer it from the edges, or give the rate the capture ran at, such as 50M.</p>
     </div>
-    <p><label for="title">Title</label><br><input id="title" name="title" type="text" spellcheck="false"></p>
     <details>
       <summary>Encoding</summary>
-      <p><label for="level">zstd level</label><br><input id="level" name="level" type="number" min="1" max="22" value="19" required></p>
-      <p><label for="block">Block size, in KiB</label><br><input id="block" name="block" type="number" min="1" max="2048" value="1024" required></p>
-      <p><label for="meta">Metadata, one <code>key = value</code> a line</label><br><textarea id="meta" name="meta" rows="3" spellcheck="false" placeholder="firmware = verge"></textarea></p>
+      <div class="fields">
+        <label>zstd level<input id="level" name="level" type="number" min="1" max="22" value="19" required></label>
+        <label>Block size, in KiB<input id="block" name="block" type="number" min="1" max="2048" value="1024" required></label>
+        <label for="meta">Metadata, one <code>key = value</code> a line</label>
+        <textarea id="meta" name="meta" rows="3" spellcheck="false" placeholder="firmware = verge"></textarea>
+      </div>
     </details>
   </form>
-  <section id="editor" class="editor" aria-labelledby="editor-title" hidden>
-    <h2 id="editor-title">Annotations</h2>
-    <p class="editor-save"><span class="split"><button id="sidecar-save" type="button" class="button" hidden></button><span id="sidecar-more"></span></span> <span id="sidecar-name" class="quiet"></span></p>
-    <p><button id="note-new" type="button" class="button">New annotation</button> <span class="quiet">over the selection, or at cursor A</span></p>
-    <div id="editor-problem" class="problem" role="alert" hidden></div>
-    <form id="note" class="note">
-      <h3 id="note-title"></h3>
-      <div class="fields">
-        <p><label for="note-label">Label</label><input id="note-label" type="text" spellcheck="true"></p>
-        <p><label for="note-id">Id</label><input id="note-id" type="text" spellcheck="false" autocomplete="off" aria-describedby="note-id-note"><span id="note-id-note" class="quiet">What a page cites it by: no spaces or <code>/</code>.</span></p>
-        <p><label for="note-kind">Kind</label><input id="note-kind" type="text" spellcheck="false" list="note-kinds" autocomplete="off"><datalist id="note-kinds"></datalist></p>
-        <p class="span-fields"><span><label for="note-start">Start</label><input id="note-start" type="text" spellcheck="false" autocomplete="off"></span> <span><label for="note-end">End</label><input id="note-end" type="text" spellcheck="false" autocomplete="off" placeholder="none: a point"></span></p>
-        <p id="note-channels-box"><span class="label" id="note-channels-label">Channels</span><span id="note-channels"></span> <span class="quiet">None chosen: every channel.</span></p>
-        <p><label for="note-text">Text</label><textarea id="note-text" rows="3" spellcheck="true"></textarea></p>
-        <p class="pair"><span><label for="note-paint">Paint</label><input id="note-paint" type="text" spellcheck="false" list="note-paints" autocomplete="off" placeholder="none"><datalist id="note-paints"></datalist></span>
-          <span><label for="note-measure">Measure</label><select id="note-measure"></select></span></p>
+  <details class="all"><summary>All details</summary><dl id="facts" class="facts"></dl></details>
+  <div id="entries" class="entries"></div>
+  <p class="links"><a href="docs/viewer.html" target="_blank" rel="noopener">Documentation</a> <a href="./" target="_blank" rel="noopener">About tickwave</a></p>
+</div>
+<div id="settings" class="pop settings" role="dialog" aria-labelledby="settings-title" tabindex="-1" hidden>
+  <div class="top"><h2 id="settings-title">Settings</h2></div>
+  <fieldset class="wheel">
+    <legend>The wheel</legend>
+    <div class="picks">
+      <label><input type="radio" name="wheel" value="zoom"><svg viewBox="0 0 96 44" class="drawn" aria-hidden="true"><path d="M4 32h10V14h8v18h8V14h8v18h8V14h8v18h8V14h8v18h8V14h8v18h6M34 6 26 10l8 4M26 10h16M62 6l8 4-8 4M70 10H54"/></svg><span>zooms in time</span></label>
+      <label><input type="radio" name="wheel" value="scroll"><svg viewBox="0 0 96 44" class="drawn" aria-hidden="true"><path d="M4 12h14V5h12v7h18V5h10v7h14M4 25h22v-7h16v7h10v-7h14v7h6M4 38h10v-7h22v7h8v-7h18v7h10M86 6v32M82 34l4 5 4-5M82 10l4-5 4 5"/></svg><span>scrolls the rows</span></label>
+    </div>
+    <div class="stacked quiet">
+      <p data-wheel="zoom">With <kbd>Shift</kbd> it moves along, and over the names it scrolls the rows</p>
+      <p data-wheel="scroll">With <kbd>Shift</kbd> it moves along, and with <kbd class="zoom-key">Ctrl</kbd> it zooms</p>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Decoded values</legend>
+    <div class="picks three">
+      <label><input type="radio" name="values" value="hex"><b aria-hidden="true">0x48</b><span>hex</span></label>
+      <label><input type="radio" name="values" value="decimal"><b aria-hidden="true">72</b><span>decimal</span></label>
+      <label><input type="radio" name="values" value="binary"><b aria-hidden="true">0b01001000</b><span>binary</span></label>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Analog rows</legend>
+    <div class="picks">
+      <label><input type="radio" name="fit" value="whole"><svg viewBox="0 0 96 34" class="drawn" aria-hidden="true"><path class="less" d="M2 3h92M2 31h92"/><path d="M4 20h20l4-3h14l4 3h20l4-3h20"/></svg><span>their whole scale</span></label>
+      <label><input type="radio" name="fit" value="window"><svg viewBox="0 0 96 34" class="drawn" aria-hidden="true"><path class="less" d="M2 3h92M2 31h92"/><path d="M4 29h20l4-24h14l4 24h20l4-24h20"/></svg><span>always fit to the window</span></label>
+    </div>
+  </fieldset>
+  <div class="memory">
+    <label for="memory">Memory for decoded items</label><span class="size" aria-hidden="true"></span>
+    <div class="keeps" aria-hidden="true"><svg viewBox="0 0 122 44" preserveAspectRatio="none"><path class="other-bars"/><path class="held-bars"/></svg><i></i></div>
+    <input id="memory" type="range" min="0" step="1" aria-describedby="keeps-said">
+    <div class="stacked quiet"><p id="keeps-said" class="said"></p><p class="longest off" aria-hidden="true"></p></div>
+  </div>
+</div>
+<div id="derive" class="pop worked" role="dialog" aria-labelledby="derive-title" tabindex="-1" hidden>
+  <div class="top"><h2 id="derive-title">Worked out from others</h2></div>
+  <div class="makes" role="group" aria-label="What to work out">
+    <button type="button" data-make="current" aria-pressed="true"><svg viewBox="0 0 84 40" class="drawn" aria-hidden="true"><path d="M2 24h20l3-7 6 14 6-14 6 14 3-7h30"/><path d="M27 17V8M41 17V8" class="less"/><path d="M58 24h20M72 18l7 6-7 6"/></svg>Current</button>
+    <button type="button" data-make="power" aria-pressed="false"><svg viewBox="0 0 84 40" class="drawn" aria-hidden="true"><path d="M4 12h12l4-5 5 9 5-6h10"/><path d="M4 32h14v-8h10v8h12"/><path d="M50 18l8 8M58 18l-8 8" class="less"/><path d="M66 32h4V14h8v18h4"/></svg>Power</button>
+    <button type="button" data-make="difference" aria-pressed="false"><svg viewBox="0 0 84 40" class="drawn" aria-hidden="true"><path d="M4 10h26l4 5h12l4-5h28"/><path d="M4 32h26l4-5h12l4 5h28"/><path d="M14 14v14M11 17l3-3 3 3M11 25l3 3 3-3M66 14v14M63 17l3-3 3 3M63 25l3 3 3-3" class="less"/></svg>Difference</button>
+  </div>
+  <div class="ins">
+    <div class="in"><label for="derive-a">Sensor</label><select id="derive-a"></select><canvas aria-hidden="true"></canvas></div>
+    <div class="in"><label for="derive-b">Current</label><select id="derive-b"></select><canvas aria-hidden="true"></canvas><button type="button" class="link" data-field="first" hidden>Work one out first</button></div>
+  </div>
+  <div class="circuit" data-field="circuit">
+    <div class="swap">
+      <div data-by="shunt">
+        <svg viewBox="0 0 320 52" class="drawn" aria-hidden="true"><path d="M4 38h52l5-10 10 20 10-20 10 20 10-20 5 10h34"/><path d="M58 38V12h96M104 38V24h50" class="less"/><path d="M154 2v32l42-16z"/><path d="M196 18h70M259 13l8 5-8 5" class="less"/></svg>
+        <label>Shunt, Ω<input data-field="shunt" type="text" inputmode="decimal" placeholder="such as 0.5" spellcheck="false" autocomplete="off"></label>
+        <label>Gain<input data-field="gain" type="text" inputmode="decimal" placeholder="1" spellcheck="false" autocomplete="off"></label>
+        <label>At no current, mV<input data-field="zero" type="text" inputmode="decimal" placeholder="0" spellcheck="false" autocomplete="off"></label>
       </div>
-      <p class="note-actions"><button id="note-apply" type="submit" class="button primary"><span class="swap"><span>Add</span><span class="off">Apply</span></span></button><span id="note-more"></span></p>
-      <p id="note-about" class="quiet about"><span data-about="none">Choose one below, or make a new one over the selection or at cursor A.</span><span data-about="generated" class="off">A decoder wrote this one, and rewrites its file on each run, so it isn't changed here. Name it to give it a name of your own for a page to cite, with a label and text of your own.</span><span data-about="alias" class="off">It takes the span and channels of the annotation it names, and any field left empty.</span><span data-about="own" class="off"></span></p>
-      <div id="note-problem" class="problem" role="alert" hidden></div>
-    </form>
+      <div data-by="output" class="off">
+        <svg viewBox="0 0 320 52" class="drawn" aria-hidden="true"><path d="M44 18h52M89 13l8 5-8 5" class="less"/><rect x="104" y="4" width="72" height="28" rx="4"/><path d="M118 24l12-6 10 3 20-11"/><path d="M176 18h70M239 13l8 5-8 5" class="less"/></svg>
+        <label>Its output<input data-field="output" type="text" placeholder="such as 100 mV" spellcheck="false" autocomplete="off"></label>
+        <label>is a reading of<input data-field="reading" type="text" placeholder="such as 1 mA" spellcheck="false" autocomplete="off"></label>
+        <label>Output at 0<input data-field="at-zero" type="text" placeholder="0 V" spellcheck="false" autocomplete="off"></label>
+      </div>
+    </div>
+    <button type="button" class="link" data-field="by">By what its output stands for</button>
+  </div>
+  <div class="out" data-field="out"><canvas data-field="result" aria-hidden="true"></canvas><div class="reach" data-field="reach"></div><p data-field="problem" class="problem" role="alert" hidden></p></div>
+  <div class="end"><label>Name<input data-field="name" type="text" spellcheck="false" autocomplete="off"></label><button data-field="add" type="button" class="button primary">Add the row</button></div>
+</div>
+<div id="channel" class="pop" role="dialog" aria-labelledby="channel-name" tabindex="-1" hidden>
+  <div class="top"><h2 id="channel-name"></h2></div>
+  <p class="quiet"></p>
+  <div class="fields"></div>
+</div>
+<div id="read-by" class="pop" role="dialog" aria-label="Read by a program" tabindex="-1" hidden><div class="top"><h2>Read by a program</h2></div><p id="read-said"></p></div>
+<div id="sending" class="pop send" role="dialog" aria-labelledby="sending-title" tabindex="-1" hidden>
+  <div class="top"><h2 id="sending-title">Send it</h2></div>
+  <div class="ways">
+    <div id="by-link">
+      <svg viewBox="0 0 120 44" class="pic" aria-hidden="true"><path d="M4 30h14v-9h8v9h12v-9h6v9h22v-9h9v9h12v-9h7v9h22"/><rect x="42" y="11" width="30" height="26" rx="2.5"/><path class="noted left gone" d="M48 8V4h18v4"/><path class="noted left" d="M52.5 1.5l9 9M61.5 1.5l-9 9"/><path class="noted none" d="M12 40 108 4"/></svg>
+      <b>A link to this window</b>
+      <a id="share"></a>
+      <span id="link-says" class="quiet"></span>
+      <button id="copy-link" type="button" class="button"></button>
+    </div>
+    <div>
+      <svg viewBox="0 0 120 44" class="pic" aria-hidden="true"><path class="paper" d="M22 2h62l14 11v29H22z"/><path d="M30 34h10v-8h7v8h10v-8h6v8h15v-8h8v8h5"/><path class="noted along" d="M34 19v-4h16v4M58 19v-4h22v4"/></svg>
+      <b id="file-name"></b>
+      <span id="file-says" class="quiet"></span>
+      <label id="agents-go" class="check quiet" hidden><input id="agents-too" type="checkbox" checked> Agents' notes too</label>
+      <label id="decoded-go" class="check quiet" title="It then opens with its decoding done" hidden><input id="decoded-too" type="checkbox"> What was decoded too</label>
+      <span id="decoded-says" class="quiet" role="status" hidden></span>
+      <button id="send-file" type="button" class="button primary"></button>
+    </div>
+  </div>
+  <div id="send-more" class="entries"></div>
+</div>
+<input id="add-files" type="file" multiple hidden aria-label="Add a recording to this one"><input id="add-folder" type="file" webkitdirectory hidden aria-label="Add a Logic 2 export to this one"><input id="notes-files" type="file" multiple accept=".toml,.jsonl" hidden aria-label="Open annotations from a file"><input id="setup-files" type="file" multiple accept=".tickwave,.toml,.jsonl" hidden aria-label="Take names and decoders from a recording">
+
+<section id="start" class="start" tabindex="-1" aria-label="Open a recording">
+<div class="column">
+<div id="drop" class="drop">
+  <div id="blank" class="says">
+    <svg viewBox="0 0 420 60" class="sketched" aria-hidden="true"><path d="M0 48h58V14h30v34h22V14h14v34h66V14h52v34h18V14h18v34h40V14h26v34h76"/></svg>
+    <h1>Drop a capture here</h1>
+    <p class="quiet">A Logic 2 export's folder, a sigrok <code>.sr</code>, <code>.vcd</code> or <code>.csv</code> file, or a <code>.tickwave</code> recording with its sidecar. A <code>.zip</code> of these opens too. Nothing is uploaded.</p>
+  </div>
+  <div id="refused" class="says" role="group" tabindex="-1" aria-labelledby="refused-name" aria-describedby="why" hidden>
+    <h1 id="refused-name"></h1>
+    <div id="left" class="torn" hidden><i class="small"></i><i class="lost"></i><svg viewBox="0 0 12 132" aria-hidden="true"><path d="M12 0 0 11 12 22 0 33 12 44 0 55 12 66 0 77 12 88 0 99 12 110 0 121 12 132"/></svg></div>
+    <p id="why"></p>
+    <p id="left-to" hidden>What there is goes up to <b></b>.</p>
+    <div id="why-lines"></div>
+    <ol id="steps" class="steps3" hidden>
+      <li><svg viewBox="0 0 120 64" aria-hidden="true"><path d="M3 3h114v58H3z"/><path d="M3 12h114M12 24h70M12 34h70M12 44h70" class="q"/><rect x="88" y="47" width="25" height="10" rx="3" class="on"/></svg><span>Options, at the lower right</span></li>
+      <li><svg viewBox="0 0 120 64" aria-hidden="true"><path d="M26 4h68v56H26z"/><path d="M34 14h40M34 24h46M34 50h32" class="q"/><rect x="29" y="31" width="62" height="12" rx="2" class="on"/></svg><span>Export Raw Data</span></li>
+      <li><svg viewBox="0 0 120 64" aria-hidden="true"><circle cx="26" cy="20" r="6.5"/><circle cx="26" cy="20" r="3" class="on"/><path d="M40 20h36"/><circle cx="26" cy="44" r="6.5"/><path d="M40 44h24" class="q"/></svg><span>Binary, not CSV</span></li>
+    </ol>
+  </div>
+  <div id="pick" class="says" hidden>
+    <h1 id="pick-title" class="asks"></h1>
+    <ul id="pick-list" class="ones"></ul>
+  </div>
+  <section id="attached" class="says" aria-labelledby="attached-title" hidden>
+    <h1 id="attached-title">Open <span id="attached-name"></span></h1>
+    <p>It's attached on GitHub, and GitHub doesn't let other sites read attachments. So it opens in two steps:</p>
+    <ol>
+      <li><a id="attached-link" class="button">Download it from GitHub</a></li>
+      <li><label class="button">Choose the file you downloaded<input id="attached-file" type="file" multiple></label></li>
+    </ol>
+    <p class="quiet">It opens in your browser, and nothing is uploaded. If your browser unzipped it, choose the <code>.tickwave</code> file inside.</p>
+    <p id="attached-share" class="share"></p>
+  </section>
+  <p class="choose"><button id="folder-it-wrote" type="button" class="button way" hidden>Choose the folder it wrote</button><button id="repair" type="button" class="button way" hidden>Repair a copy</button><span class="split"><label class="button">Choose files<input id="files" type="file" multiple></label><span id="choose-more"></span></span><input id="folder" type="file" webkitdirectory hidden></p>
+  <p id="stays" class="quiet" hidden>This file stays as it is.</p>
+  <section id="running" class="running" aria-live="polite" hidden>
+    <p><span id="pass"></span> <span id="count" class="quiet"></span></p>
+    <progress id="bar"></progress>
+    <p><button id="cancel" type="button" class="button">Cancel</button></p>
+  </section>
+</div>
+<button id="back" type="button" class="back" hidden></button>
+<form id="by-url" class="by-url">
+  <label for="src">From an address</label>
+  <input id="src" name="src" type="text" inputmode="url" spellcheck="false" placeholder="https://example.org/capture.tickwave" required>
+  <button class="button" type="submit">Open</button>
+  <details id="with-sidecar"><summary>Its sidecar's address, if it has one</summary>
+    <input id="annotations" name="annotations" type="text" inputmode="url" spellcheck="false" aria-label="Its sidecar's address, if it has one" placeholder="https://example.org/capture.annotations.toml">
+  </details>
+</form>
+<section id="recent" class="recent" aria-labelledby="recent-title" hidden>
+  <p><span id="recent-title">Opened before</span> <button id="forget" type="button" class="link">Clear the list</button></p>
+  <ul id="recent-list" class="ones"></ul>
+</section>
+<div id="examples" class="tries" role="group" aria-label="To try it">
+  <a class="try" href="?src=fixtures/identify-swd.tickwave&amp;annotations=fixtures/identify-swd.annotations.toml" data-src="fixtures/identify-swd.tickwave"><i class="small"></i><b>A debug probe starting an SWD session</b><span class="quiet"></span></a>
+  <a class="try" href="?src=fixtures/session50-cut.tickwave" data-src="fixtures/session50-cut.tickwave"><i class="small"></i><b>An SWD bus on a mixed-signal analyser's analog inputs</b><span class="quiet"></span></a>
+</div>
+</div>
+</section>
+
+<div hidden>
+  <div id="beneath" class="beneath quiet"><p id="source-facts"></p><p id="rate-missing" hidden>This export doesn't record its digital channels' sample rate. <button type="button" class="link">Give it…</button></p><p id="merge-note" hidden></p><p id="skipped" hidden></p><p id="setup-said" aria-live="polite" hidden></p><p id="took"></p></div>
+</div>
+
+<div id="told" class="told">
+<div id="problem" class="problem" role="alert" hidden></div>
+<div id="found" class="found" role="status" hidden></div>
+</div>
+
+<section id="stage" class="stage" aria-label="The recording" hidden>
+  <div id="view"></div>
+  <div class="side">
+  <section id="editor" class="editor" aria-labelledby="editor-title" hidden>
+    <h2 id="editor-title">The notes in the file, in its order</h2>
     <ol id="notes" class="notes" aria-label="The sidecar's annotations, in its order"></ol>
   </section>
-  <details class="details">
-    <summary>Recording details</summary>
-    <dl id="facts" class="facts"></dl>
-  </details>
-  <p id="share" class="share"></p>
+  </div>
 </section>
 
 </main>

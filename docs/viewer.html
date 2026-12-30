@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Viewer – tickwave – Escapement Project</title>
-<meta name="description" content="Opening and sharing a recording, moving and zooming, reading its channels, channels in one row, cursors and spans, annotations and decoded items, persistence views, the keys, and what to do when a recording won't open.">
+<meta name="description" content="Finding your way around a recording: moving, measuring, reading a bus and leaving notes. Then the keys, and what to do when a file won't open.">
 <link rel="canonical" href="https://escapement-project.github.io/tickwave/docs/viewer.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Escapement Project">
 <meta property="og:title" content="Viewer – tickwave – Escapement Project">
-<meta property="og:description" content="Opening and sharing a recording, moving and zooming, reading its channels, channels in one row, cursors and spans, annotations and decoded items, persistence views, the keys, and what to do when a recording won't open.">
+<meta property="og:description" content="Finding your way around a recording: moving, measuring, reading a bus and leaving notes. Then the keys, and what to do when a file won't open.">
 <meta property="og:url" content="https://escapement-project.github.io/tickwave/docs/viewer.html">
 <meta property="og:image" content="https://escapement-project.github.io/tickwave/card-tickwave.png">
 <meta property="og:image:width" content="1200">
@@ -59,10 +59,12 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 <div class="doc-list"><nav class="doc-nav" aria-label="tickwave's docs">
 <details class="group" open><summary>Using it</summary><ul>
 <li><a href="getting-started.html">Getting started</a></li>
-<li><a href="viewer.html" aria-current="page">Viewer</a><ul class="toc"><li><a href="#opening-a-recording">Opening a recording</a><ul><li><a href="#the-open-pages-address">The Open page's address</a></li><li><a href="#a-zip">A zip</a></li><li><a href="#how-a-view-starts">How a view starts</a></li><li><a href="#download">Download</a></li></ul></li><li><a href="#sharing-a-capture-on-github">Sharing a capture on GitHub</a><ul><li><a href="#why-it-takes-two-steps">Why it takes two steps</a></li></ul></li><li><a href="#moving-and-zooming">Moving and zooming</a><ul><li><a href="#how-the-view-moves">How the view moves</a></li></ul></li><li><a href="#reading-a-channel">Reading a channel</a><ul><li><a href="#where-the-label-sits">Where the label sits</a></li></ul></li><li><a href="#where-edges-crowd">Where edges crowd</a><ul><li><a href="#how-the-shade-is-set">How the shade is set</a></li></ul></li><li><a href="#row-heights">Row heights</a></li><li><a href="#an-analog-channels-scale">An analog channel's scale</a><ul><li><a href="#how-the-scale-starts">How the scale starts</a></li></ul></li><li><a href="#channels-in-one-row">Channels in one row</a></li><li><a href="#cursors-and-spans">Cursors and spans</a><ul><li><a href="#what-the-readout-keeps">What the readout keeps</a></li></ul></li><li><a href="#annotations">Annotations</a><ul><li><a href="#how-the-stepper-steps">How the stepper steps</a></li></ul></li><li><a href="#decoding">Decoding</a><ul><li><a href="#adding-a-decoder">Adding a decoder</a></li><li><a href="#reading-the-tracks">Reading the tracks</a></li><li><a href="#selecting-an-item">Selecting an item</a></li><li><a href="#the-panel">The panel</a></li><li><a href="#stepping-through-items">Stepping through items</a></li><li><a href="#changing-a-decoders-settings">Changing a decoder's settings</a></li><li><a href="#moving-and-removing-a-track">Moving and removing a track</a></li><li><a href="#citing-a-decoded-item">Citing a decoded item</a></li><li><a href="#how-a-view-decodes">How a view decodes</a></li></ul></li><li><a href="#persistence-views">Persistence views</a><ul><li><a href="#opening-one">Opening one</a></li><li><a href="#reading-one">Reading one</a></li><li><a href="#moving-and-measuring">Moving and measuring</a></li></ul></li><li><a href="#editing-annotations">Editing annotations</a></li><li><a href="#keys">Keys</a></li><li><a href="#what-a-reading-can-be-trusted-to">What a reading can be trusted to</a></li><li><a href="#when-a-recording-wont-open-or-convert">When a recording won't open or convert</a></li><li><a href="#where-next">Where next</a></li></ul></li>
+<li><a href="viewer.html" aria-current="page">Viewer</a><ul class="toc"><li><a href="#whats-on-the-screen">What's on the screen</a><ul><li><a href="#on-a-phone">On a phone</a></li><li><a href="#in-an-article">In an article</a></li></ul></li><li><a href="#moving-and-zooming">Moving and zooming</a></li><li><a href="#reading-a-channel">Reading a channel</a><ul><li><a href="#where-edges-crowd">Where edges crowd</a></li><li><a href="#the-one-pulse-thats-wrong">The one pulse that's wrong</a></li></ul></li><li><a href="#measuring">Measuring</a><ul><li><a href="#between-two-points">Between two points</a></li><li><a href="#over-a-stretch">Over a stretch</a></li><li><a href="#from-one-channels-edge-to-anothers">From one channel's edge to another's</a></li><li><a href="#saving-a-picture">Saving a picture</a></li><li><a href="#sending-only-a-part-of-it">Sending only a part of it</a></li><li><a href="#taking-it-into-another-program">Taking it into another program</a></li></ul></li><li><a href="#reading-a-bus">Reading a bus</a><ul><li><a href="#adding-a-decoder">Adding a decoder</a></li><li><a href="#reading-the-tracks">Reading the tracks</a></li><li><a href="#what-an-item-was">What an item was</a></li><li><a href="#the-lists">The lists</a></li><li><a href="#finding-something">Finding something</a></li><li><a href="#stepping-through-items">Stepping through items</a></li><li><a href="#changing-a-decoders-settings">Changing a decoder's settings</a></li><li><a href="#citing-a-decoded-item">Citing a decoded item</a></li></ul></li><li><a href="#notes">Notes</a><ul><li><a href="#reading-them">Reading them</a></li><li><a href="#editing-annotations">Editing annotations</a></li><li><a href="#keeping-your-notes">Keeping your notes</a></li></ul></li><li><a href="#opening-a-recording">Opening a recording</a></li><li><a href="#sending-a-recording-to-somebody">Sending a recording to somebody</a><ul><li><a href="#sharing-a-capture-on-github">Sharing a capture on GitHub</a></li><li><a href="#the-open-pages-address">The Open page's address</a></li></ul></li><li><a href="#asking-an-agent-about-what-you-see">Asking an agent about what you see</a></li><li><a href="#persistence-views">Persistence views</a><ul><li><a href="#setting-one-up">Setting one up</a></li><li><a href="#writing-one-by-hand">Writing one by hand</a></li><li><a href="#reading-one">Reading one</a></li></ul></li><li><a href="#rows-and-their-scales">Rows and their scales</a><ul><li><a href="#row-heights">Row heights</a></li><li><a href="#an-analog-channels-scale">An analog channel's scale</a></li><li><a href="#channels-in-one-row">Channels in one row</a></li></ul></li><li><a href="#settings">Settings</a></li><li><a href="#keys">Keys</a></li><li><a href="#how-exact-a-reading-is">How exact a reading is</a></li><li><a href="#when-a-recording-wont-open-or-convert">When a recording won't open or convert</a></li><li><a href="#how-it-works-inside">How it works inside</a></li><li><a href="#where-next">Where next</a></li></ul></li>
+<li><a href="decoders.html">Decoders</a></li>
 <li><a href="native-viewer.html">Native viewer</a></li>
 <li><a href="converter.html">Converter</a></li>
 <li><a href="render.html">Render</a></li>
+<li><a href="python.html">Python</a></li>
 <li><a href="worked-example.html">Worked example</a></li>
 </ul></details>
 <details class="group"><summary>In your page</summary><ul>
@@ -70,11 +72,14 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 <li><a href="charts.html">Charts</a></li>
 </ul></details>
 <details class="group"><summary>The files</summary><ul>
+<li><a href="how-it-works.html">How it works</a></li>
 <li><a href="format.html">Format</a></li>
+<li><a href="decode-record.html">Decode record</a></li>
 <li><a href="annotations.html">Sidecar</a></li>
 </ul></details>
 <details class="group"><summary>For program and decoder authors</summary><ul>
-<li><a href="decoding.html">Decoding</a></li>
+<li><a href="decoding.html">Writing a decoder</a></li>
+<li><a href="answers.html">JSON answers</a></li>
 <li><a href="egui.html">egui crate</a></li>
 </ul></details>
 <details class="group"><summary>Building it yourself</summary><ul>
@@ -84,491 +89,712 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 </nav>
 <div class="found" id="found" role="listbox" aria-label="Sections found" hidden></div></div></div>
 <article class="doc"><h1 id="the-viewer" tabindex="-1">The viewer</h1>
-<p>The viewer shows a tickwave recording, with a row for each channel and every row on one time axis. A
-digital channel is drawn from its edges and an analog channel from its samples. Decoders show what
-the channels carried, such as SWD transfers, as tracks under them. You get the same view on <a href="../open.html">the
-Open page</a> and wherever a page cites a
-recording, as <a href="../index.html#page">tickwave's main page</a>
-does. <a href="getting-started.html">Getting started</a> takes you from a recording to a decoded item.</p>
-<h2 id="opening-a-recording" tabindex="-1">Opening a recording<a class="anchor" href="#opening-a-recording" aria-label="Link to this section">#</a></h2>
-<p><a href="../open.html">The Open page</a> takes a recording in four
-ways:</p>
+<p>Somebody sent you a link to a capture, or you've opened one of your own. A capture is what a logic
+analyser saved from the wires it was on. In the viewer you can look around in it, measure it, and
+read what the bus was saying. Nothing you do here changes the file you were sent.</p>
+<p>This page is about the viewer on <a href="../open.html">the Open
+page</a>. A recording in an article has <a href="#in-an-article">a
+part of it</a>, and a link to the rest. What the viewer shows is a recording,
+tickwave's own copy of a capture, in a file that ends in <code><span class="word">.tickwave</span></code>. If you only want a key,
+they're <a href="#keys">all in one table</a>. If a file won't open, <a href="#when-a-recording-wont-open-or-convert">see
+why</a>.</p>
+<h2 id="whats-on-the-screen" tabindex="-1">What's on the screen<a class="anchor" href="#whats-on-the-screen" aria-label="Link to this section">#</a></h2>
+<p>This is a debug probe connecting to a chip:</p>
 <figure class="shot">
-<img class="face-day" src="img/viewer/open-day.webp" alt="The Open page's two ways in: on the left, fields for the recording's address and its sidecar's, and the Open button; on the right, the Choose files button with a ▾ menu beside it" width="883" height="281" loading="lazy">
-<img class="face-night" src="img/viewer/open-night.webp" alt="The Open page's two ways in: on the left, fields for the recording's address and its sidecar's, and the Open button; on the right, the Choose files button with a ▾ menu beside it" width="883" height="281" loading="lazy">
+<img class="face-day" src="img/viewer/annotations-day.webp" alt="identify-swd.tickwave with its sidecar, zoomed in on the probe attaching. Over SWCLK and SWDIO are two lines of notes, &quot;Attaching: line reset, select, line reset, then the first read&quot; across all of it and under that one for each step. Beside SWDIO's name is its key, probe drives and target drives" width="900" height="323" loading="lazy">
+<img class="face-night" src="img/viewer/annotations-night.webp" alt="identify-swd.tickwave with its sidecar, zoomed in on the probe attaching. Over SWCLK and SWDIO are two lines of notes, &quot;Attaching: line reset, select, line reset, then the first read&quot; across all of it and under that one for each step. Beside SWDIO's name is its key, probe drives and target drives" width="900" height="323" loading="lazy">
 </figure>
 <ul>
-<li><strong>By its address.</strong> Give the recording's address, and its sidecar's if it has one, then press
-Open. The page's own address then names both, so a link to it opens the same recording.</li>
-<li><strong>From this computer.</strong> Press Choose files, or drop the files on the page: a <code><span class="word">.tickwave</span></code>
-recording, with its sidecar's <code><span class="word">.toml</span></code> and <code><span class="word">.jsonl</span></code> files if it has them. They stay in your
-browser and nothing is uploaded, so a link can't share them.</li>
-<li><strong>A capture.</strong> A Saleae export's folder, which you choose from the menu beside Choose files, or a
-sigrok <code><span class="word">.sr</span></code> or a <code><span class="word">.vcd</span></code> file is converted first, and opens once it's converted. You can move
-and trim its channels there, as <a href="converter.html#converting-in-a-browser">Converting in a browser</a>
-shows.</li>
-<li><strong>A zip.</strong> A <code><span class="word">.zip</span></code> of any of these opens just as the files would.</li>
+<li><strong>The strip</strong> at the top is the whole capture, always. The raised piece of it is what you see
+under it. <a href="#moving-and-zooming">Drag it</a> to look elsewhere.</li>
+<li><strong>The rows</strong> are the channels, one for each wire, with their names at the left. They share one
+time axis, over them, which stays in sight while they scroll.</li>
+<li><strong>The notes</strong> are over the rows, each with a bracket over the stretch it's about. tickwave calls
+them annotations. Click a note's label to go to its stretch.</li>
+<li><strong>The corner</strong> at the upper left, beside the strip, takes you back to what you saw before, and out
+to the whole capture.</li>
+<li><strong>Tracks</strong> are the rows of a decoder, if there is one. They have <a href="#reading-the-tracks">what the bus
+carried</a>, in boxes, and the decoder's wires are in with them.</li>
+<li><strong>The foot</strong> is the line at the bottom. It says what the recording holds: how many errors, what
+each decoder found, and how many notes. <a href="#the-lists">Press one</a> and its list opens over it. Press
+it again and the list shuts.</li>
 </ul>
-<p>Recording details, under the view, gives the recording's title, its length and channels, the time
-one tick stands for, its size, what it was converted from and its content id.</p>
-<p>On the Open page you can also add another capture or recording to the one shown, so that both are
-merged on one time axis. You line the recordings up with each other by hand
-(<a href="converter.html#converting-in-a-browser">Converting in a browser</a>).</p>
-<p>If a recording won't open, the page says why, and
-<a href="#when-a-recording-wont-open-or-convert">When a recording won't open or convert</a> goes through each
-case.</p>
-<h3 id="the-open-pages-address" tabindex="-1">The Open page's address<a class="anchor" href="#the-open-pages-address" aria-label="Link to this section">#</a></h3>
-<p>The page's address names the recording as <code><span class="word">?src=</span></code> and its sidecar as <code><span class="word">?annotations=</span></code>. Add
-<code><span class="word">?annotation=</span></code> too, and it opens at that annotation, or at the decoded item a citation names
-(<a href="#citing-a-decoded-item">Citing a decoded item</a>). <code><span class="word">?window=</span></code> gives a span to show as two tick
-counts, such as <code>?window=377113809+377124212</code>, and that's how a zoomed-in figure links to the span
-it shows. <code><span class="word">?persistence=</span></code> names one of the sidecar's persistence views to show in place of the
-timeline (<a href="#persistence-views">Persistence views</a>).</p>
-<p>A recording on another site only opens if that site lets other sites read its files, so its server
-has to answer with an <code>Access-Control-Allow-Origin</code> header (CORS).</p>
-<h3 id="a-zip" tabindex="-1">A zip<a class="anchor" href="#a-zip" aria-label="Link to this section">#</a></h3>
-<p>The folders inside a zip don't matter, but two files with the same name do: the page refuses
-those, since either could be the one you meant. If the zip holds several recordings, the page lists
-them for you to open one at a time, each with the sidecar named after it. The page reads files that
-a zip stores as they are or deflated, which is how common zip tools write them.</p>
-<h3 id="how-a-view-starts" tabindex="-1">How a view starts<a class="anchor" href="#how-a-view-starts" aria-label="Link to this section">#</a></h3>
-<p>A recording's sidecar can store how a view of it starts: which channels it shows and in what order,
-the span it opens at, and the trace's colour. Wherever the page says nothing else, the view starts
-that way. A sidecar bundled into the recording goes wherever the recording goes, so a recording
-downloaded from a page opens here just as the page showed it.</p>
-<h3 id="download" tabindex="-1">Download<a class="anchor" href="#download" aria-label="Link to this section">#</a></h3>
-<p>A view on a page may offer Download beside Open, which saves the recording as the page serves it,
-with its bundled sidecar. If the page names a sidecar of its own, Download opens a list instead:
-the recording, then the sidecar's files, with the hand-written file first and then each file it
-includes. Each link saves one file under its own name.</p>
-<h2 id="sharing-a-capture-on-github" tabindex="-1">Sharing a capture on GitHub<a class="anchor" href="#sharing-a-capture-on-github" aria-label="Link to this section">#</a></h2>
-<p>A capture attached to a GitHub issue or discussion opens in any browser, a phone's included, with
-nothing to install.</p>
-<ol>
-<li>Zip the recording, with its sidecar's files if it has them. You can put a capture to convert in
-the zip instead: a Saleae export's folder, or a <code><span class="word">.sr</span></code> or <code><span class="word">.vcd</span></code> file.</li>
-<li>Attach the zip to the issue or discussion.</li>
-<li>Give the attachment's address to <a href="../open.html">the Open
-page</a> as a recording's address. The page
-then shows two steps: download the zip, then choose it.</li>
-<li>Post the page's address beside the attachment. That's the Open page with <code><span class="word">?src=</span></code> and the
-attachment's address, such as
-<code>open.html?src=https://github.com/user-attachments/files/123/capture.zip</code>.</li>
-</ol>
-<p>A reader who follows the link sees the same two steps:</p>
-<figure class="shot">
-<img class="face-day" src="img/viewer/github-day.webp" alt="The Open page on a GitHub attachment's address: &quot;Open capture.zip&quot;, why it opens in two steps, then 1. Download it from GitHub and 2. Choose the file you downloaded" width="782" height="272" loading="lazy">
-<img class="face-night" src="img/viewer/github-night.webp" alt="The Open page on a GitHub attachment's address: &quot;Open capture.zip&quot;, why it opens in two steps, then 1. Download it from GitHub and 2. Choose the file you downloaded" width="782" height="272" loading="lazy">
-</figure>
-<p>They download the zip and choose it on the page, or on a phone, from its downloads. If the browser
-unzips the download itself, they choose the <code><span class="word">.tickwave</span></code> file inside.</p>
-<h3 id="why-it-takes-two-steps" tabindex="-1">Why it takes two steps<a class="anchor" href="#why-it-takes-two-steps" aria-label="Link to this section">#</a></h3>
-<p>GitHub takes attachments of up to 25 MB, in a list of formats that leaves out <code><span class="word">.tickwave</span></code>, so a
-recording has to go in a zip. And GitHub doesn't let other sites read its attachments, so the Open
-page can't fetch one, and the reader downloads it instead. The page only does this for GitHub's own
-attachment addresses. An attachment in a private repository needs a GitHub sign-in to download, so
-share captures in a public one.</p>
+<p>On the Open page, the corner has the recording's name as well. Press it to see how long the
+recording is, what it was converted from and how finely it tells time apart, and for everything else
+you can do with it: open another, save a picture, print it, see the keys, or change <a href="#settings">how the page
+works</a>. Under the name, Note
+<a href="#editing-annotations">writes a note</a>, and Send it, the arrow out of a box beside it, <a href="#sending-a-recording-to-somebody">sends the
+recording</a>.</p>
+<p>A recording takes the whole window. If its rows don't fit, they scroll, and everything else stays
+where it is.</p>
+<h3 id="on-a-phone" tabindex="-1">On a phone<a class="anchor" href="#on-a-phone" aria-label="Link to this section">#</a></h3>
+<p>There's no room beside the rows on a phone, so each name stands over its row, with what the row reads
+and an analog row's scale at the end of the same line.</p>
+<p>A list or a card opens as a sheet over the lower half, one at a time. If you came to a card from a
+list, the arrow before its title takes you back there. Drag the sheet by the bar at its top: up, and
+it takes the whole window, down, and it's gone. The rows are where you left them. With the phone on
+its side, the sheet stands beside the rows instead.</p>
+<p>A finger moves the rows, two zoom, and one that rests on the rows <a href="#reading-a-channel">reads them</a>.
+Leave it there without moving it, and you get the menu that a right click opens.</p>
+<h3 id="in-an-article" tabindex="-1">In an article<a class="anchor" href="#in-an-article" aria-label="Link to this section">#</a></h3>
+<p>An article shows you a recording to read. Press Open, and you get its rows on a time axis. You can
+<a href="#moving-and-zooming">move along and zoom</a>, <a href="#reading-a-channel">point at a row</a>, and <a href="#between-two-points">set A and
+B</a> for the time between two points. Press a box or a note, and a card says what
+it was. If the article links to something in the recording, the link opens its card too.</p>
+<p>If a decoder found errors, the axis has how many at its left. Press that to go to the first one.</p>
+<p>For everything else, press <strong>Open in tickwave</strong>, beside the recording's name. The same stretch opens
+in a new tab on the Open page, with A and B where you put them and the same item selected, and there
+you have the lists, the find, Measure, notes and the rest of this page. If the link isn't there, the
+recording is somewhere the Open page can't read it from. Look for Download instead, and open the file.</p>
 <h2 id="moving-and-zooming" tabindex="-1">Moving and zooming<a class="anchor" href="#moving-and-zooming" aria-label="Link to this section">#</a></h2>
-<ul>
-<li><strong>Zoom.</strong> Hold Ctrl (Cmd on a Mac) and turn the wheel to zoom about the pointer, or pinch on a
-trackpad or a touch screen. Once you've clicked in the plot, the plain wheel zooms too, until the
-pointer leaves it. Before that, the plain wheel scrolls the page.</li>
-<li><strong>Move.</strong> Drag, swipe sideways, or hold Shift and turn the wheel to move along the capture.</li>
-<li><strong>Keys.</strong> With the view focused, the left and right arrows move it by an eighth of the span shown,
-or by half with Shift. The up and down arrows, or plus and minus, zoom in and out. Home shows the
-whole capture, and every analog channel's whole range.</li>
-<li><strong>The menu.</strong> The ⋯ menu beside the Panel button does these too, with Fit the whole capture, Zoom
-in and Zoom out, each with its key beside it.</li>
-</ul>
-<p>Tab to the view and it shows its keys for a few seconds. <a href="#keys">Keys</a> lists every key the view
-takes.</p>
-<h3 id="how-the-view-moves" tabindex="-1">How the view moves<a class="anchor" href="#how-the-view-moves" aria-label="Link to this section">#</a></h3>
-<p>A zoom step eases into place over about 150 ms. An arrow key's move glides into place the same way,
-and a key held down keeps it gliding. If the system is set to reduce motion, each step jumps there
-instead, and so it does where the view takes longer to draw than a frame at 60 Hz. A drag, a swipe
-and the wheel move the view at once.</p>
-<p>A key held with Alt, Ctrl or Cmd is left to the browser, so Alt with an arrow still goes back or
-forward.</p>
-<p>The toolbar, with the Panel button, its ⋯ menu and the stepper, stays at the top of the window,
-under the page's header, as long as any of the plot is on screen. Where the header scrolls away with
-the page, as it does on a phone, the toolbar stays in its place in the page.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Mouse or trackpad</th>
+<th>Touch screen</th>
+<th>Keys</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Zoom</td>
+<td>turn the wheel, or pinch</td>
+<td>pinch</td>
+<td>↑ ↓</td>
+</tr>
+<tr>
+<td>Move along</td>
+<td>drag, swipe sideways, or hold Shift and turn the wheel</td>
+<td>swipe sideways</td>
+<td>← →, with Shift for bigger steps</td>
+</tr>
+<tr>
+<td>Go somewhere else</td>
+<td>drag the raised piece of the strip, or press beside it</td>
+<td>the same</td>
+<td></td>
+</tr>
+<tr>
+<td>Go back to what you saw before</td>
+<td>the arrow back, beside the strip</td>
+<td>the same</td>
+<td>Backspace</td>
+</tr>
+<tr>
+<td>See the whole capture</td>
+<td>the last button beside the strip</td>
+<td>the same</td>
+<td>Home</td>
+</tr>
+</tbody>
+</table>
+<p>In an article the wheel scrolls the page, so that you don't get stuck in a capture on your way past.
+Click in the plot first, or hold Ctrl (Cmd on a Mac), and it zooms.</p>
+<p>The strip shows where things happen: its columns are taller the more goes on in the digital channels,
+and the line over them is the first analog channel. Drag an end of the raised piece to see more or
+less of the capture. If you went too far, the arrow beside the strip takes you back, a place at a time,
+and the one after it forward again.</p>
+<p>To scroll the rows on the Open page, turn the wheel over a digital channel's name. If you'd rather
+have it scroll them wherever the pointer is, say so in the <a href="#settings">settings</a>, and hold Ctrl (Cmd on
+a Mac) to zoom. On a touch screen, move a finger up or down.</p>
+<p>To put a row somewhere else, drag it by the dots before its name. On a touch screen, press the name and
+choose Move up or Move down.</p>
+<p>A row's name opens what you can do with it. Keep it at the top holds it there while the others scroll,
+so you can keep a chip select or a clock in sight. Hide it takes a channel or a decoder out of the way.
+A right click on the name, or on an empty part of the row, has all of that too. On a touch screen, hold
+your finger there.</p>
+<p>A decoder you hide goes on decoding. You still have its list, its errors and your notes on what it found,
+and its lines keep their rows.</p>
+<p>A recording can open on one stretch, or with some of its rows hidden, because <a href="annotations.html#the-stored-view">whoever made it set it up
+that way</a>. Home shows the rest of the time. For the rest of the
+rows, press + Row, under the last row's name. Those that are hidden are at the top of its list, and with
+several channels hidden, there's an entry that brings back all of them.</p>
 <h2 id="reading-a-channel" tabindex="-1">Reading a channel<a class="anchor" href="#reading-a-channel" aria-label="Link to this section">#</a></h2>
-<p>Point at a row to read it there. Here the pointer is on a pulse of SWCLK:</p>
+<p>Point at a row to read it. On a touch screen, rest a finger on it for a moment, and once the figures
+come, move it to wherever you want to read. They stand by the rows' names, where your finger doesn't
+cover them. Here the pointer is on a pulse of SWCLK:</p>
 <figure class="shot">
-<img class="face-day" src="img/viewer/pulse-day.webp" alt="12 µs of identify-swd.tickwave with the pointer on a high pulse of SWCLK: two spans mark the pulse's width and its period, and the label under the row reads &quot;high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz&quot;" width="884" height="219" loading="lazy">
-<img class="face-night" src="img/viewer/pulse-night.webp" alt="12 µs of identify-swd.tickwave with the pointer on a high pulse of SWCLK: two spans mark the pulse's width and its period, and the label under the row reads &quot;high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz&quot;" width="884" height="219" loading="lazy">
+<img class="face-day" src="img/viewer/pulse-day.webp" alt="The pointer on a high pulse of SWCLK. Two spans mark the pulse's width and its period, and the box at the pointer reads &quot;high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz&quot;. Beside their names, SWCLK and SWDIO read &quot;high&quot;" width="900" height="283" loading="lazy">
+<img class="face-night" src="img/viewer/pulse-night.webp" alt="The pointer on a high pulse of SWCLK. Two spans mark the pulse's width and its period, and the box at the pointer reads &quot;high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz&quot;. Beside their names, SWCLK and SWDIO read &quot;high&quot;" width="900" height="283" loading="lazy">
 </figure>
 <ul>
-<li><strong>A digital channel</strong> marks the pulse under the pointer with two spans: its width, between its
-edges, and its period, to the next edge the same way. A label gives the pulse's duty, its
-frequency and 1/width, which is the width as a rate, so one UART bit's 1/width is the baud rate.
-Once the row is tall enough, the width and the period sit on their spans; until then the label
-gives them too.</li>
-<li><strong>An analog channel</strong> gives the sample's value, or, where one pixel covers several samples, the
-smallest and the largest value. If those two read the same to the channel's digits, it gives the
-one value. The point read is marked on the trace, with a dot on the sample or a bar from the
-smallest value to the largest.</li>
-<li><strong>Several edges in one pixel</strong> read as how many there are in the time the pixel covers, and how
-much of that time the channel was high, and the label asks you to zoom in. Zoomed far out, these
-are estimates, so the label gives their range
-(<a href="#what-a-reading-can-be-trusted-to">What a reading can be trusted to</a>).</li>
-<li><strong>A long pulse</strong> can end far past what the view has read, as on a quiet line seen close up. The
-label then says it's measuring. Keep the pointer within the pulse and it carries on, and once the
-pulse is measured, it reads at once anywhere along it. If the measurement fails, the label gives
-the level alone. Move off the pulse and back to try again.</li>
+<li><strong>A digital channel</strong> gives the pulse's width, its period, its duty and its frequency. 1/width is
+the width as a rate. On a UART's line, point at a single bit, and that's the baud rate.</li>
+<li><strong>An analog channel</strong> gives the sample's value. Where a pixel covers several samples, you get the
+smallest and the largest.</li>
+<li><strong>Zoomed out</strong>, a pixel can cover several edges. You then get how many there are, and how much of
+the time the channel was high. Far out those are a range, such as &quot;1,024 to 1,217 edges&quot;. Zoom in
+for the exact figure.</li>
 </ul>
 <figure class="shot">
-<img class="face-day" src="img/viewer/analog-day.webp" alt="session50-cut.tickwave zoomed in to 4 µs of its analog SWCLK and SWDIO: the pointer on one of SWCLK's edges, a bar on the trace there from the smallest value under the pointer to the largest, and the label giving both, from millivolts below zero to over 4 V" width="884" height="343" loading="lazy">
-<img class="face-night" src="img/viewer/analog-night.webp" alt="session50-cut.tickwave zoomed in to 4 µs of its analog SWCLK and SWDIO: the pointer on one of SWCLK's edges, a bar on the trace there from the smallest value under the pointer to the largest, and the label giving both, from millivolts below zero to over 4 V" width="884" height="343" loading="lazy">
+<img class="face-day" src="img/viewer/analog-day.webp" alt="session50-cut.tickwave zoomed in to 4 µs of its analog SWCLK and SWDIO. The pointer is on one of SWCLK's edges, with a bar on the trace from the least value in that pixel to the greatest. The box at the pointer gives both, from below zero to over 4 V, and so does SWCLK's row beside its name" width="900" height="419" loading="lazy">
+<img class="face-night" src="img/viewer/analog-night.webp" alt="session50-cut.tickwave zoomed in to 4 µs of its analog SWCLK and SWDIO. The pointer is on one of SWCLK's edges, with a bar on the trace from the least value in that pixel to the greatest. The box at the pointer gives both, from below zero to over 4 V, and so does SWCLK's row beside its name" width="900" height="419" loading="lazy">
 </figure>
-<p>Where the instrument lost data, the row is shaded and the trace breaks. That's where a digital
-channel's level wasn't known, and where an analog channel lost samples: between two runs of
-samples, before its first or after its last. Where the instrument only paused, the trace breaks
-and nothing is shaded. Over lost samples the label says &quot;unmeasured&quot;, and where a digital channel's
-edges were lost it says &quot;edges lost&quot;. A pulse that runs into such a gap reads &quot;at least&quot; its width,
-and the label adds &quot;edges lost before&quot; or &quot;edges lost after&quot;.</p>
-<h3 id="where-the-label-sits" tabindex="-1">Where the label sits<a class="anchor" href="#where-the-label-sits" aria-label="Link to this section">#</a></h3>
-<p>The label sits next to the row you point at, on the side towards the middle of the rows. A
-measured pulse's label is centred under the pulse. Any other label sits beside the pointer, to its
-left where there's room, so the row next to it stays in view where you point. It never covers the
-row you point at, though it can cover the one next to it. The row you point at is shaded, and its
-name is drawn darker.</p>
-<p>A row at least three times as tall as the longest label it can show isn't shaded. That label has
-six lines for a digital channel and a single line for an analog one. In such a row the label sits
-inside, beside the pointer, clear of the trace and the pulse's marks. If the trace leaves no room
-inside the row on either side of the pointer, the label sits next to the row, as it does for a
-short one.</p>
-<p>When there's no room for its lines, the label goes on one line, or over the time axis. It always
-stays on the part of the view you can see. It hides when the page scrolls, or a box the view sits
-in, until you move the pointer again.</p>
-<h2 id="where-edges-crowd" tabindex="-1">Where edges crowd<a class="anchor" href="#where-edges-crowd" aria-label="Link to this section">#</a></h2>
-<p>Zoomed out, a digital channel's edges come closer together than a pixel, so the row shades the band
-between its two levels instead of drawing each edge. The darker the shade, the faster the channel
-switches. An edge, a short pulse or a short burst that stands apart stays a line across the band,
-so a flag raised once in an hour shows at every zoom.</p>
-<h3 id="how-the-shade-is-set" tabindex="-1">How the shade is set<a class="anchor" href="#how-the-shade-is-set" aria-label="Link to this section">#</a></h3>
-<p>The shade gives the rate in edges a second, on a scale that's the same at every zoom and in every
-recording. It's faint at one edge a second or fewer, 60 % of the line's ink at 100 million and
-above, and darker by the same step for every tenfold rise in between. So two captures of the same
-activity look alike side by side. Even the busiest band stays lighter than the line, so a crowded
-stretch reads as a fill.</p>
-<p>Each level's line shades with the band, by the share of the time the channel spent at that level
-over the few pixels around it. The level it spent most time at takes the band's shade, and the
-other takes a part of it, in proportion. So an even clock's two lines both take the band's shade,
-and a line high three quarters of the time has its high line at the band's shade and its low line
-at a third of it. Wherever the stretch holds an edge, the fainter line shows at least a fifth of
-the band's shade, so a rare excursion stays visible. Outside a busy stretch a held level's line is
-solid, so it steps from solid to the band's shade where a stretch begins. A short pause between
-two busy stretches keeps its gap, and its line takes the band's shade.</p>
-<p>An edge that stands apart is a line across the band, and so is a short pulse or burst that stands
-apart. Its edges, too close together to show apart and spanning too little to fill a stretch, draw
-as one line at their middle, whatever pixel they fall in. So a flag raised for a few microseconds
-in an hour reads as a solid line at every zoom, and so does each of several flags raised close
-together. Where other edges come near each other without crowding into one pixel, each line fades
-towards the shade a stretch of them would take, so neighbouring edges and a crowded stretch read
-alike.</p>
-<p>Zoomed in on a burst far busier than the rest of a long capture, the row goes on shading it until
-the view is narrow enough to hold its edges.</p>
-<h2 id="row-heights" tabindex="-1">Row heights<a class="anchor" href="#row-heights" aria-label="Link to this section">#</a></h2>
-<p>Drag a row's lower edge in the names column to make the row taller or shorter. With that edge
-focused, the up and down arrows do it too, with Shift for bigger steps. Home and End give the row
-its least and greatest height, and Enter or a double click gives it its default.</p>
-<h2 id="an-analog-channels-scale" tabindex="-1">An analog channel's scale<a class="anchor" href="#an-analog-channels-scale" aria-label="Link to this section">#</a></h2>
-<p>An analog row's scale, the values at its left, zooms and moves on its own.</p>
+<p>A pulse can end far off the screen, as on a line that's quiet for seconds. The label then says it's
+measuring. Keep the pointer on the pulse until it's done.</p>
+<p>If the instrument lost data, the row is shaded there and the label says &quot;edges lost&quot; or
+&quot;unmeasured&quot;. A pulse that runs into such a gap reads &quot;at least&quot; its width. Where the instrument
+only paused, the trace breaks with no shade.</p>
+<h3 id="where-edges-crowd" tabindex="-1">Where edges crowd<a class="anchor" href="#where-edges-crowd" aria-label="Link to this section">#</a></h3>
+<p>Zoomed out, the edges come closer together than the screen can show, so the row is shaded there
+instead. The darker it is, the faster the channel switches. The same shade means the same rate at
+every zoom and in every recording, so you can compare two captures by eye.</p>
+<p>A pulse that stands alone stays a line, however short it is. So a flag raised once in an hour shows
+even with the whole hour on the screen.</p>
+<h3 id="the-one-pulse-thats-wrong" tabindex="-1">The one pulse that's wrong<a class="anchor" href="#the-one-pulse-thats-wrong" aria-label="Link to this section">#</a></h3>
+<p>One short pulse among millions is hard to find by zooming. Press a digital channel's name, or right-click
+its row, and choose A row of how long each pulse lasts. You get <a href="render.html#how-long-the-pulses-last">a dot for each
+pulse</a>, the longer ones higher up, and those unlike the rest are orange,
+with how long they are beside them. Point at a dot to read its pulse, and click it to put cursors A and B on
+the pulse's two ends. The × before the row's name takes the row away.</p>
+<h2 id="measuring" tabindex="-1">Measuring<a class="anchor" href="#measuring" aria-label="Link to this section">#</a></h2>
+<h3 id="between-two-points" tabindex="-1">Between two points<a class="anchor" href="#between-two-points" aria-label="Link to this section">#</a></h3>
+<p>Click where you want to measure from, and again where you want to measure to. The first click places
+cursor A and the second cursor B, each on an edge if there's one near. A third click starts again.
+Each has a flag over the plot with its time. Between the flags stands the time from one to the other,
+and what you can do with it:</p>
 <ul>
-<li><strong>Zoom.</strong> Hold Ctrl (Cmd on a Mac) and turn the wheel over the scale to zoom its values about the
-pointer, or pinch it with two fingers on a touch screen.</li>
-<li><strong>Move.</strong> Drag the scale up or down. Once the values are zoomed in, a drag over the row's traces
-with a mouse or a pen moves them up and down as well as along the capture. On a touch screen, a
-finger moving up or down there scrolls the page, so move the values with a finger on the scale.</li>
-<li><strong>Fit.</strong> A double click fits the scale to the values in view.</li>
-<li><strong>Keys.</strong> With the scale focused, the up and down arrows move it, with Shift for bigger steps,
-and plus and minus zoom it. Enter fits it to the values in view, and Home shows its whole range.</li>
+<li><strong>Measure</strong> opens a list of what every channel does from A to B.</li>
+<li><strong>Every pair</strong> lists all the pairs of edges like the two you're on, and how long each one lasts.</li>
+<li><strong>The scissors</strong> save what's from A to B <a href="#sending-only-a-part-of-it">as a recording of its own</a>. On
+a capture you haven't saved yet, they trim every channel to it instead.</li>
+<li><strong>The ×</strong> takes both cursors away.</li>
 </ul>
-<p>A page can keep its values fitted instead. Then each scale fits the values in view and follows them
-as you move along the capture, and none of the above moves it. A drag over the traces moves along
-the capture only, and Fit shows the whole capture with the values still fitted.</p>
-<h3 id="how-the-scale-starts" tabindex="-1">How the scale starts<a class="anchor" href="#how-the-scale-starts" aria-label="Link to this section">#</a></h3>
-<p>A scale zooms in no further than four steps of the instrument's resolution.</p>
-<p>Its marks never carry a digit the channel doesn't. At the channel's whole range, they sit at its
-two ends: its least and greatest values, rounded out to a step no finer than one code step. So a
-channel that holds 100 mV all through, at a 1 mV step, reads 100 mV to 101 mV. Zoomed in or fitted,
-the marks sit at round values inside the range, on a step no finer than a code step either. Where
-only one such value falls inside the range, the scale marks it once, and where none does, it has no
-marks.</p>
-<p>The view waits for every analog channel's overall range before it draws, so the scales, and the
-channel names beside them, are in place from the first frame. A recording gives the range with the
-first data the view loads. But in a merge preview at the fastest recording's rate, a channel whose
-ticks don't fall on whole ticks of that rate has no range at first. Its row shows the channel's
-name alone until the view has shown all of the channel, and then its scale.</p>
-<h2 id="channels-in-one-row" tabindex="-1">Channels in one row<a class="anchor" href="#channels-in-one-row" aria-label="Link to this section">#</a></h2>
-<p>A recording's sidecar can draw several analog channels in one row, as a scope overlays its traces
-(<a href="annotations.html#overlays">Overlays</a> in the sidecar's doc). Here three supply rails share a
-row and one scale, and a load's current and power share another, each on a scale of its own:</p>
+<p>Where the flags are close together, you get the marks without their names, or a ⋯ that has them all.
+Press Measure or Every pair again, and its list goes. Press the scissors on a capture again, and
+every channel has back what it kept.</p>
+<p>Measure's list has a row for each channel, with its trace from A to B at the end:</p>
+<ul>
+<li>an analog channel has its value at A and at B, the least, greatest and mean between them, and the
+charge of a current or the energy of a power;</li>
+<li>a digital channel has its edges, how many of those are rises, its shortest, median and longest
+period, and the clock they make. The clock leaves out the pauses, so a bus that stops between
+transfers still reads as fast as it ran. A line that doesn't change says &quot;stays high&quot; or &quot;stays
+low&quot;.</li>
+</ul>
+<p>You can do more with the list:</p>
+<ul>
+<li><strong>Go to a figure.</strong> Press the least, the greatest, the shortest or the longest, and the plot shows
+where that is. Press it again to go back.</li>
+<li><strong>Time the slopes.</strong> Press an analog channel's name to see how fast it rises and falls: how often,
+and the shortest, median and longest time. They're taken from 10 % to 90 % of its range there.
+Type other levels in the two fields, such as <code><span class="word">20</span> <span class="word">%</span></code> or <code><span class="word">0.8</span> <span class="word">V</span></code>, and press Enter. The dashed lines
+on its trace are those levels. Press a time to see the slope it's of, and the name again to put it
+all away.</li>
+<li><strong>Count from fall to fall.</strong> Periods run from one rise to the next. Press &quot;rises&quot; over them for a
+signal whose falls are the ones to time.</li>
+<li><strong>Take it with you.</strong> Copy puts the table on the clipboard, with its units in the heads, so a
+spreadsheet takes the numbers as they are. Download saves the same as a <code><span class="word">.tsv</span></code> file.</li>
+</ul>
+<p>With only cursor A placed, Measure gives every channel's value there, and the pulse it's in.</p>
+<p>If the instrument lost edges in there, the list says so, as in &quot;1 gap in span&quot;, because the counts
+leave them out. A capture from Logic 2 with more than 4,000,000 analog samples from A to B asks you to
+select fewer, and so do the slopes of a channel with more, whatever it's from.</p>
+<p>You don't have to hit the right place at once:</p>
+<ul>
+<li><strong>Move one.</strong> Drag its line or its flag. On a touch screen, drag the flag. If it's out of sight, its
+flag waits at that edge, and a press on it takes you there.</li>
+<li><strong>Go from edge to edge.</strong> Full stop takes A to the next edge and comma to the one before, however
+far away that is. <code><span class="word">&gt;</span></code> and <code><span class="word">&lt;</span></code> do the same for B. They follow the channel you last put a cursor on,
+and the plot says which. For another channel, press Tab until you reach the lower edge of its row,
+then press them there.</li>
+<li><strong>Type a time.</strong> Click a cursor's flag, type another time such as <code><span class="word">12.4</span> <span class="word">ms</span></code>, and press Enter. A
+number alone is in the unit you see there.</li>
+</ul>
+<p>Escape takes them away, as the × does.</p>
+<h3 id="over-a-stretch" tabindex="-1">Over a stretch<a class="anchor" href="#over-a-stretch" aria-label="Link to this section">#</a></h3>
+<p>To set both at once, drag along the time axis, or hold Shift and drag anywhere in the plot. A stands
+where you began and B goes with the pointer, each on an edge if there's one near:</p>
 <figure class="shot">
-<img class="face-day" src="img/viewer/overlaid-day.webp" alt="overlaid.tickwave on the Open page with its sidecar: the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the I / P row, its key I and P, and each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a row of its own; and the pointer on the rails while the load is on, the label reading V5, V3 and V1, each on a line of its own after its key" width="884" height="399" loading="lazy">
-<img class="face-night" src="img/viewer/overlaid-night.webp" alt="overlaid.tickwave on the Open page with its sidecar: the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the I / P row, its key I and P, and each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a row of its own; and the pointer on the rails while the load is on, the label reading V5, V3 and V1, each on a line of its own after its key" width="884" height="399" loading="lazy">
+<video class="face-day" controls muted loop playsinline preload="none" poster="img/viewer/span-day.webp" width="900" height="283" aria-label="The pointer coming onto the time axis, the plot saying &quot;Drag along the time axis, or Shift-drag on the plot, to set A and B&quot;, and a drag along the axis with A where it began and B at the pointer, 30 µs apart. Between their flags stand the time from one to the other, Measure, Every pair, the scissors and the ×"><source src="img/viewer/span-day.mp4" type="video/mp4"></video>
+<video class="face-night" controls muted loop playsinline preload="none" poster="img/viewer/span-night.webp" width="900" height="283" aria-label="The pointer coming onto the time axis, the plot saying &quot;Drag along the time axis, or Shift-drag on the plot, to set A and B&quot;, and a drag along the axis with A where it began and B at the pointer, 30 µs apart. Between their flags stand the time from one to the other, Measure, Every pair, the scissors and the ×"><source src="img/viewer/span-night.mp4" type="video/mp4"></video>
 </figure>
+<p>If you didn't mean to, press Escape before you let go, and the cursors are back where they were.</p>
+<p>Right-click between the flags for more: zoom to the stretch, write a note on it if the page takes
+notes, or copy a line for a page that shows just that part of your recording.</p>
+<h3 id="from-one-channels-edge-to-anothers" tabindex="-1">From one channel's edge to another's<a class="anchor" href="#from-one-channels-edge-to-anothers" aria-label="Link to this section">#</a></h3>
+<p>To see how long a chip takes to answer, or how long a data line is steady before each clock edge,
+put cursor A on one edge and B on the other. Press Every pair between their flags, and a list opens
+with every such pair in the recording.</p>
+<p>If your capture comes from a simulator, the list leaves out the scopes that all its wires share, so
+<code><span class="word">top.i2c.scl</span></code> can be just <code><span class="word">scl</span></code> there.</p>
+<p>You don't need the cursors for it. &quot;Time between two wires&quot; at the foot opens the same list on the row
+you pressed last. It starts with the time from one rise to the next, which for a clock is its periods.</p>
+<p>The sentence at the top says which edges it times, such as &quot;From REQ ↑ rises to the next ACK ↑
+rises&quot;. Change any part of it there. A data line can change either way before a clock edge, so choose
+&quot;↕ edges&quot; for that one. For the width of a pulse, choose the same wire twice, from its rises to its
+falls.</p>
+<p>Under it, bars show how the times spread, from the shortest at the left to the longest at the right.
+The taller a bar, the more pairs are in it. One pair on its own still has a bar you can see beside
+thousands, so the odd one out is easy to spot.</p>
 <ul>
-<li><strong>The key.</strong> The names column gives the row's name, then its key: a short stretch of each
-trace's line, and its channel's name. The first trace draws solid in the trace's colour, and each
-one after it in the second ink, dashed in a pattern of its place in the list, unless the sidecar
-or the page gives it a colour or a dash of its own. A trace draws over the ones before it.</li>
-<li><strong>The scale.</strong> Traces on one scale share one set of marks. Traces on scales of their own each
-mark the two ends of their range, stacked in the names column beside the trace's line.</li>
-<li><strong>Reading it.</strong> Point at the row and the label reads every trace there, each on a line of its own
-after its key, and marks the point read on each trace.</li>
-<li><strong>Moving the values.</strong> A scale the traces share zooms and moves as one channel's does. Scales of
-their own move together: one gesture moves each trace by the same share of its own range. A double
-click fits each trace to the values in view, and Home shows each one's whole range. On a page
-that keeps its values fitted, each trace fits its own.</li>
-<li><strong>Which channels.</strong> The row stands where the first of its channels the view shows would stand. A
-channel the view doesn't show is left out of it, and an overlay with one channel left draws it in
-a row of its own. The row keeps its height and its range when the page shows another set of its
-channels, and it's never shorter than its names column needs.</li>
+<li><strong>Go to one.</strong> Press the shortest, the median, the longest, a bar or a row, and the plot shows that
+pair. The first four go back when you press them again. N and P go through the rows.</li>
+<li><strong>Set a limit.</strong> Drag the line at the right end over the bars, or type a time on it, such as <code><span class="word">10</span> <span class="word">us</span></code>.
+Pairs that last longer turn red. Beside the line stands how many are under it and how many over it.
+Press one of the two to list only those, and that's the red side from then on. So for a setup time,
+which must not be too short, press &quot;3 under&quot;. Press it again to list them all. To take the limit
+away, drag it off the right end, or empty it.</li>
+<li><strong>Put the longest first.</strong> The list is in order of time. The mark beside Copy sorts it by length.</li>
+<li><strong>Take them with you.</strong> Copy and Download give the pairs listed as a table, with the units in its
+heads.</li>
 </ul>
-<p>The readout under the view gives each channel of the row as its own, as it does any channel.</p>
-<h2 id="cursors-and-spans" tabindex="-1">Cursors and spans<a class="anchor" href="#cursors-and-spans" aria-label="Link to this section">#</a></h2>
-<ul>
-<li><strong>Cursors.</strong> A click places cursor A, and the next click cursor B. A tap does the same, and after
-the first, the readout under the view says so. A cursor snaps to an edge within a few pixels on
-the row you clicked. A click on the annotation lane at the top, between its notes, places one
-too. With the view focused, Enter places them at the middle of the view, and Shift+Enter places
-cursor B there, or A if none is placed. On a view with decoded tracks, Enter selects a decoded
-item instead (<a href="#selecting-an-item">Selecting an item</a>).</li>
-<li><strong>A span.</strong> Drag along the time axis to select a span, or hold Shift and drag anywhere on the
-plot. The plot tells you so as the pointer comes onto the axis, until you've done it once.</li>
-<li><strong>Clear.</strong> Clear, at the end of the readout's first line, removes the cursors and the selection,
-and so does Escape.</li>
-</ul>
-<figure class="shot">
-<video class="face-day" controls muted loop playsinline preload="none" poster="img/viewer/span-day.webp" width="883" height="313" aria-label="The pointer coming onto the time axis, the plot saying &quot;Drag along the time axis, or Shift-drag on the plot, to select a span&quot;, and a drag along the axis selecting 30 µs. The readout under the view gives the selection and its length, SWCLK's 60 edges and SWDIO's 14, then SWCLK's periods: count 29, min, median and max, and its clock, 999.97 kHz, the mean of 29 periods"><source src="img/viewer/span-day.mp4" type="video/mp4"></video>
-<video class="face-night" controls muted loop playsinline preload="none" poster="img/viewer/span-night.webp" width="883" height="313" aria-label="The pointer coming onto the time axis, the plot saying &quot;Drag along the time axis, or Shift-drag on the plot, to select a span&quot;, and a drag along the axis selecting 30 µs. The readout under the view gives the selection and its length, SWCLK's 60 edges and SWDIO's 14, then SWCLK's periods: count 29, min, median and max, and its clock, 999.97 kHz, the mean of 29 periods"><source src="img/viewer/span-night.mp4" type="video/mp4"></video>
-</figure>
-<p>The readout under the view gives both cursors' times and the interval between them. It gives each
-analog channel's value at each cursor, with &quot;no unit&quot; where the recording gives it none, and each
-digital channel's pulse at cursor A. With both cursors placed, it gives each digital channel's
-periods between them, the way a selection gives them for one channel.</p>
-<p>For a span, the readout gives its length and counts each channel's edges in it. For one channel it
-measures the clock: how many periods there are, their least, median and greatest, and the running
-clock, which is the clock's rate and period with the pauses left out.</p>
-<p>The panel's List can list a decoder's items in the selection, or between cursors A and B
-(<a href="#the-panel">The panel</a>).</p>
-<h3 id="what-the-readout-keeps" tabindex="-1">What the readout keeps<a class="anchor" href="#what-the-readout-keeps" aria-label="Link to this section">#</a></h3>
-<p>The readout keeps the room it has taken, so once a selection has shown its lines, a new one, Clear
-or a cursor moves nothing on the page.</p>
-<p>A span with more than 2,097,152 different periods, far more than a clock has, gets no median, and
-its running clock is the mean of every period, pauses included. The readout says so.</p>
-<p>A span can hold a gap, where the instrument lost edges. The readout then says so beside the
-channel's edge count and its periods, such as &quot;1 gap in span&quot;, since neither counts the edges it
-lost. No period runs across a gap.</p>
-<h2 id="annotations" tabindex="-1">Annotations<a class="anchor" href="#annotations" aria-label="Link to this section">#</a></h2>
-<p>A recording can come with annotations from its sidecar: named spans and points, shown above the
-channels.</p>
-<figure class="shot">
-<img class="face-day" src="img/viewer/annotations-day.webp" alt="identify-swd.tickwave with its sidecar, zoomed in on the probe attaching: the annotations' labels and spans above SWCLK and SWDIO, from &quot;Attaching: line reset, select, line reset, then the first read&quot; down to &quot;request 0xA5&quot; and &quot;data&quot;, and on the toolbar the key, &quot;probe drives&quot; and &quot;target drives&quot;, and the stepper on wait, &quot;of 16&quot;" width="884" height="276" loading="lazy">
-<img class="face-night" src="img/viewer/annotations-night.webp" alt="identify-swd.tickwave with its sidecar, zoomed in on the probe attaching: the annotations' labels and spans above SWCLK and SWDIO, from &quot;Attaching: line reset, select, line reset, then the first read&quot; down to &quot;request 0xA5&quot; and &quot;data&quot;, and on the toolbar the key, &quot;probe drives&quot; and &quot;target drives&quot;, and the stepper on wait, &quot;of 16&quot;" width="884" height="276" loading="lazy">
-</figure>
-<ul>
-<li><strong>Show one.</strong> Click an annotation's label to show its span.</li>
-<li><strong>Step through them.</strong> The stepper at the toolbar's end steps through one kind of annotation,
-such as every WAIT a target answered. › goes to the next and ‹ to the one before, and its
-dropdown chooses the kind.</li>
-<li><strong>Read who drives a line.</strong> An annotation can paint its channels in a role, such as who drives a
-line: the probe, the target, or neither. Over the annotation's span, the line takes the role's
-colour, weight and dash, and a key on the toolbar lists every role, drawn as its lines are.</li>
-</ul>
-<h3 id="how-the-stepper-steps" tabindex="-1">How the stepper steps<a class="anchor" href="#how-the-stepper-steps" aria-label="Link to this section">#</a></h3>
-<p>The stepper starts at the kind of the annotation the view opened at, or else the kind of the
-sidecar's first one. From the whole recording, › goes to the first and ‹ to the last. Zoomed in, ›
-goes to the first that starts in view or after it, and ‹ to the last that starts in view or before
-it. If you've selected a decoded item that one of them names, such as a session, the steps go on
-from it. If you've selected one that none names, the stepper steps through decoded items instead
-(<a href="#stepping-through-items">Stepping through items</a>).</p>
-<p>The sidecar declares its roles, each with a label and a look of its own, which a page can restyle.</p>
-<h2 id="decoding" tabindex="-1">Decoding<a class="anchor" href="#decoding" aria-label="Link to this section">#</a></h2>
-<p>A view decodes the protocols on a recording's channels, such as SWD, JTAG and cJTAG, and draws what
-they carried as tracks under the channels. Each decoder the view runs is an analysis. One that
-reads the wire, such as SWD, reads channels, and one stacked on another, such as ADIv5 on SWD,
-reads what that one decodes. If the recording's sidecar has <code><span class="word">[[decode]]</span></code> tables
-(<a href="annotations.html#decoding">Decoding</a> in the sidecar's doc), the view decodes as they say from
-the start. Otherwise it decodes nothing until you add a decoder, and nothing of decoding loads
-before then. Selected, in the panel, then tells you to add one with Add decoder… in the ⋯ menu
-beside Panel.</p>
+<p>A pair is an edge of the first kind and the next one of the second, with no other of either in
+between. A request that nobody answers before the next request is in no pair, and neither is a
+second answer. A line under the figures counts those, and the edges whose partner may be lost in a
+gap. Press one of them, and the list has only those edges.</p>
+<p>In a long capture, the list has the first 10,000 pairs, or the 1,000 longest or shortest, and says so.
+The bars, the figures and the limit count all of them.</p>
+<p>Press Every pair again to close the list. If you're merging captures, save the merge first.</p>
+<h3 id="saving-a-picture" tabindex="-1">Saving a picture<a class="anchor" href="#saving-a-picture" aria-label="Link to this section">#</a></h3>
+<p>To show somebody what you see, for example in a forum post, press the recording's name and choose
+Save a picture of this window. You get a PNG of the plot with your cursors, the notes and every
+track. A <a href="#persistence-views">persistence view</a> has over it what it's of, how many occurrences it counts
+and what its shades stand for. For a picture of another width, use <a href="render.html"><code><span class="word">tickwave</span> <span class="word">render</span></code></a>.</p>
+<p>To have the window on paper, choose Print there. The sheet has the recording's name, the stretch you see
+and the plot, dark on white. With a persistence view open, the stretch is the part of the recording it
+looks at, and over the plot you get what it's of, how many occurrences it counts and what its shades
+stand for.</p>
+<p>In the native viewer, it's under the recording's name too. If the name you give ends in <code><span class="word">.svg</span></code>, you get an
+SVG, which stays sharp at any size. It has all your rows, those you'd have to scroll to as well, folded,
+ordered and scaled as you have them. On the page, <code><span class="word">tickwave</span> <span class="word">render</span></code> is the way to one.</p>
+<h3 id="sending-only-a-part-of-it" tabindex="-1">Sending only a part of it<a class="anchor" href="#sending-only-a-part-of-it" aria-label="Link to this section">#</a></h3>
+<p>If one bit of a long recording matters, put cursors A and B on its ends and press the scissors between
+their flags. Or right-click between the cursors and choose Save A to B as a recording…. Type a name if
+you want another, and Save.</p>
+<p>You get a recording of its own, from A to B, with the notes and decoders you have on the screen, even
+the ones you haven't saved. A note you're still writing stays out until you add it. When it's done, the
+form says how many notes came along and how many lie outside. The recording you have open stays as it
+is, and so do the cursors.</p>
+<p><a href="converter.html#cutting-a-part-out-of-a-recording">Cutting a part out of a recording</a> says what the new
+one keeps of the old, and how to do it from the command line.</p>
+<h3 id="taking-it-into-another-program" tabindex="-1">Taking it into another program<a class="anchor" href="#taking-it-into-another-program" aria-label="Link to this section">#</a></h3>
+<p>If you want the capture in another waveform viewer, a simulator or PulseView, choose Export… from the
+same menu. It writes a VCD file or a sigrok session, of the whole recording, of what's on screen, or
+of what's from A to B. Channels you've hidden stay out, so hide what you don't need first.</p>
+<p>Neither format holds all that a recording does. When it's done, the form lists what was left out, and
+<a href="converter.html#exporting-a-recording">Exporting a recording</a> says why.</p>
+<p>If the entry is grey, save your capture as a recording first.</p>
+<h2 id="reading-a-bus" tabindex="-1">Reading a bus<a class="anchor" href="#reading-a-bus" aria-label="Link to this section">#</a></h2>
+<p>tickwave reads SWD, JTAG, cJTAG, UART, I2C, SMBus, SPI and CAN. <a href="decoders.html">The decoders</a> says
+what each one needs and what it shows. If whoever made the recording added a decoder, its track is
+there from the start.</p>
 <h3 id="adding-a-decoder" tabindex="-1">Adding a decoder<a class="anchor" href="#adding-a-decoder" aria-label="Link to this section">#</a></h3>
 <ol>
-<li>Press ⋯ beside Panel and choose Add decoder… from its menu. A dialog opens on a list of what you
-can add: a decoder that reads the recording's channels, a decoder that reads an analysis already
-in the view, and a preset stack, such as SWD, ADIv5, MEM-AP.</li>
-<li>Type part of a name. The list narrows as you type, and marks the letters that matched. With
-nothing typed, the ones you picked before on the page come first. Choose one with a click, or
-with the arrow keys and Enter.</li>
-<li>The form has a dropdown for each input, listing the recording's channels, each with how many
-edges it has. Each input starts on the channel of its name. A decoder's clock with no channel
-of its name starts on the channel with clearly the most edges, at least twice any other's. Each
-setting is named in words, with its default and what it does beside it, and hovering over a
-setting's name shows the key a recipe gives it. A stack's form has a section for each decoder.</li>
-<li>Press Save, or Enter in a field. Save waits until every input that needs a channel has one.</li>
+<li>Press + Row, under the last row's name, and type part of your bus's name. The list has decoders,
+and stacks of several that build on each other, such as &quot;SWD, ADIv5, MEM-AP&quot;. Those that fit your
+channels come first.</li>
+<li>Choose one, and check that each input is on the right channel. The form starts on the channels
+with matching names. It draws a small trace of each, and its list says how many edges they have.</li>
+<li>If you have several of the same kind, give it a Name of its own at the top of the form, such as
+Debug console.</li>
+<li>Press Put it on.</li>
 </ol>
-<p>The new track goes right under the one it reads. Its analysis takes an id, such as <code><span class="word">swd</span></code>, which its
-items' citations begin with. If the view already has an analysis with that id, or the sidecar has a
-<a href="annotations.html#a-generators-file">generator</a> of that name, it takes <code><span class="word">swd-2</span></code>, or the next
-number that's free. A decoder the view already runs on the same inputs is refused, and the form says
-so. If some of a stack's analyses are in the view already, the rest of the stack reads those. Under
-the list, the dialog names the sidecar's aliases of items that no analysis in the view decodes, and
-where each stands.</p>
-<p>If a decoder finds nothing, its dialog says why, where the channels tell: two of its inputs are on
-one channel, or an input's channel has no edges in the recording.</p>
+<p><a href="getting-started.html#read-the-bus">Getting started</a> has pictures of each step.</p>
+<p>To put another decoder on top of one that's there, do the same again. The list then has the ones
+that fit, such as &quot;ADIv5 on SWD&quot;. If nothing shows, see <a href="decoders.html#my-decoder-shows-nothing">My decoder shows
+nothing</a>.</p>
+<p>If your bus isn't in the list, you can <a href="decoders.html#a-decoder-somebody-else-built">load a decoder somebody else
+built</a>.</p>
 <h3 id="reading-the-tracks" tabindex="-1">Reading the tracks<a class="anchor" href="#reading-the-tracks" aria-label="Link to this section">#</a></h3>
-<p>A track has its decoder's name and its rows' names in the names column. Each row holds one or more
-kinds of item, and a track that reads the wire has a last row, bits, which holds its items' parts. A
-row whose items can overlap lays them out in lanes, with a bracket down its lanes beside the plot.
-An item keeps its lane while it stays in view, and one coming into view takes the first lane free.</p>
-<p>Even a track with few items can show counts if it would need to read too much of the recording.
-Zoom in to see the items.</p>
-<p>Zoomed out, a row shades each column where its items start, as a crowded channel shades its edges:
-the faster they start, the darker. A mark along the row's top shows where any of them is marked
-(below). Point at a shaded column and its tip says a click zooms in, so click or tap it, and the
-view zooms in until the track draws those items as boxes. A row of summaries, such as SWD's
-sessions and groups, keeps its boxes at every zoom, wherever few enough of them meet the view to
-stand apart.</p>
-<p>Zoomed in, each item is a box with the fullest label that fits. The bits row shows each part in the
-colour of the role that drives it, with its value, or with its bits once each of them has room. A
-channel that drivers take turns on, such as SWD's SWDIO, is drawn in the look of whoever drives
-each part. The key on the toolbar names the roles the sidecar declares:</p>
+<p>Each decoder has a track among the channels, where its wires would be. It starts as one row, which
+shows the items that sum up the rest. Press the chevron before its name to open its other rows and
+its wires, and press it again to shut them. If your decoders read every channel, the first one is
+open from the start, so you still see its wires. This is SWD's open, on the same recording:</p>
 <figure class="shot">
-<img class="face-day" src="img/viewer/tracks-day.webp" alt="The SWD track under SWCLK and SWDIO, zoomed in on the debug port's first read. The transfers row holds &quot;Read DP 0x00: OK, 0x6BA02477&quot;, the parts row Request, OK and &quot;Data and parity&quot;, and the bits row the request as 0xA5, then the data's bits. SWDIO is drawn thin where the probe drives it and heavier where the target does, as the key on the toolbar shows" width="884" height="445" loading="lazy">
-<img class="face-night" src="img/viewer/tracks-night.webp" alt="The SWD track under SWCLK and SWDIO, zoomed in on the debug port's first read. The transfers row holds &quot;Read DP 0x00: OK, 0x6BA02477&quot;, the parts row Request, OK and &quot;Data and parity&quot;, and the bits row the request as 0xA5, then the data's bits. SWDIO is drawn thin where the probe drives it and heavier where the target does, as the key on the toolbar shows" width="884" height="445" loading="lazy">
+<img class="face-day" src="img/viewer/tracks-day.webp" alt="SWD open, zoomed in on the debug port's first read. Its row says &quot;Read DP 0x00: OK, 0x6BA02477&quot;. Under it are its wires SWCLK and SWDIO, then the parts, Request, OK and &quot;Data and parity&quot;, and the bits, the request as 0xA5 and then the data's. SWDIO is drawn thin where the probe drives it and heavier where the target does, as the key by its name shows" width="900" height="493" loading="lazy">
+<img class="face-night" src="img/viewer/tracks-night.webp" alt="SWD open, zoomed in on the debug port's first read. Its row says &quot;Read DP 0x00: OK, 0x6BA02477&quot;. Under it are its wires SWCLK and SWDIO, then the parts, Request, OK and &quot;Data and parity&quot;, and the bits, the request as 0xA5 and then the data's. SWDIO is drawn thin where the probe drives it and heavier where the target does, as the key by its name shows" width="900" height="493" loading="lazy">
 </figure>
-<p>A track outlines an item in the attention ink where decoding cut it short, or where it holds a
-value the decoder couldn't know. Input that isn't decoded yet is hatched, and input the instrument
-lost is shaded, as it is on the channels.</p>
-<h3 id="selecting-an-item" tabindex="-1">Selecting an item<a class="anchor" href="#selecting-an-item" aria-label="Link to this section">#</a></h3>
-<p>Point at a box to see its label and its time. Click or tap it to select its item: the box is
-outlined in ink, and the panel opens on the tab it was on. If the panel lies under the foot of the
-screen, as it can on a phone, the plot says the item's details are below. Double-click the box, or
-choose Zoom to it from the ⋯ menu in the panel, to zoom in until the item fills most of the view
-and its label shows.</p>
-<p>With the view focused, Enter selects the item under cursor A, the highest track's first, and opens
-the panel. If A isn't placed, Enter places it at the middle of the view first. Where a track counts
-its items there, Enter zooms in on them first, as a click on the column does.</p>
-<h3 id="the-panel" tabindex="-1">The panel<a class="anchor" href="#the-panel" aria-label="Link to this section">#</a></h3>
-<p>The panel holds the decode's results on three tabs: Selected, List and Text. The Panel button opens
-it at any time and puts it away again, keeping the selection. It opens under the plot, or beside it
-in a view at least 1200 px wide. Beside it, the plot keeps its scale, and its right end comes in.
-Each tab's own actions are in its ⋯ menu.</p>
-<p>Selected shows the selected item in full: its heading, its time and length, its status and its
-citation. Then come its fields, and its parts, each of which opens to its bits. After those come
-the values it couldn't know and why, its links to other items, each named by its analysis, kind and
-label, and the items that read it, such as ADIv5's register access for an SWD transfer. A link
-selects its item. For an item its track marks, Selected says why, in the ink the track marks it
-with. Its ⋯ menu has Copy the citation, Copy as text, which copies the whole tab, and Zoom to it.</p>
-<p>List shows an analysis's items as rows in time order: each item's start, its kind and its label,
-with ! where its track marks it. Where the view runs more than one analysis, the first dropdown
-chooses the analysis. The next chooses what it lists:</p>
-<ul>
-<li>the window: the items the decode holds where the view is;</li>
-<li>the selection, or the span from cursor A to cursor B, while one is placed;</li>
-<li>the selected session, or another item of a summary kind, while one is selected.</li>
-</ul>
+<p>The rows go from the whole to its parts. A transfer is at the top, what it's made of is under it,
+and the bits come last. Each box is an item, with as much of its label as fits.</p>
+<p>From far out there's no room for boxes, so a row is shaded where its items are. The darker it is,
+the more there are. Click the shading, and the view goes in until you see the boxes.</p>
+<p>A box or a stretch can look different from the rest:</p>
+<table>
+<thead>
+<tr>
+<th>It looks</th>
+<th>It means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>red along its foot, on tickwave's own pages</td>
+<td>something went wrong there, and its words say what, such as &quot;No answer from 0x48&quot;</td>
+</tr>
+<tr>
+<td>outlined in orange, on tickwave's own pages</td>
+<td>the item was cut short, or holds something the decoder couldn't know. Select it to see which</td>
+</tr>
+<tr>
+<td>pale and dashed</td>
+<td>the decoder hasn't come this far yet, so the item may still change</td>
+</tr>
+<tr>
+<td>hatched</td>
+<td>nothing is decoded here yet</td>
+</tr>
+<tr>
+<td>shaded, as the channels are</td>
+<td>the recording lost data here</td>
+</tr>
+<tr>
+<td>shaded from here to the end</td>
+<td>the decoder stopped. Point at it to see why</td>
+</tr>
+</tbody>
+</table>
+<p>A line can also be thinner or heavier along the way, by who's driving it. The key by the wire's name
+says which is which. That comes from <a href="annotations.html#roles">the sidecar</a>, the text file of
+notes and decoders beside a recording.</p>
+<h3 id="what-an-item-was" tabindex="-1">What an item was<a class="anchor" href="#what-an-item-was" aria-label="Link to this section">#</a></h3>
+<p>Click a box to select its item, and a card with what it was opens under the rows. Double-click, and
+the view zooms to it as well. The item's parts are laid out along the card, each with its value and
+its name, and a click on one goes there. Under them are the item's figures, and the items of other
+decoders that read it. For an SWD transfer that's ADIv5's register access.</p>
+<p><strong>At the same moment</strong> shows what else went on just then: what each wire did, the analog channels'
+values, and what your other decoders found. That's often where the cause of an error is.</p>
+<p>Measure puts the cursors on the item's ends. To compare two items, press the pin and select the
+second one: the first card stays beside it.</p>
+<h3 id="the-lists" tabindex="-1">The lists<a class="anchor" href="#the-lists" aria-label="Link to this section">#</a></h3>
+<p>The foot has an entry for each decoder, one for all their errors and one for the notes. Two decoders
+of one kind each have their first wire's name after it, unless you gave them names of your own. Press
+an entry, and its list opens at the time you're looking at:</p>
 <figure class="shot">
-<img class="face-day" src="img/viewer/list-day.webp" alt="The panel's List tab on a view decoding SWD and ADIv5: the dropdowns SWD and &quot;the window&quot;, the button &quot;Kinds: all 12&quot;, and the first transfer's rows, each with its start, kind and label, from &quot;377.094557 ms transfer Read DP 0x00: OK, 0x6BA02477&quot; on" width="858" height="175" loading="lazy">
-<img class="face-night" src="img/viewer/list-night.webp" alt="The panel's List tab on a view decoding SWD and ADIv5: the dropdowns SWD and &quot;the window&quot;, the button &quot;Kinds: all 12&quot;, and the first transfer's rows, each with its start, kind and label, from &quot;377.094557 ms transfer Read DP 0x00: OK, 0x6BA02477&quot; on" width="858" height="175" loading="lazy">
+<img class="face-day" src="img/viewer/list-day.webp" alt="The list of what SWD found: 175 transfers, each with its time, such as 377.094557 ms, what it is, such as &quot;Read DP 0x00: OK, 0x6BA02477&quot;, and what SWDIO did around it. Over them are the kind to list, all of them or this window's, Set up, Copy and Save" width="900" height="246" loading="lazy">
+<img class="face-night" src="img/viewer/list-night.webp" alt="The list of what SWD found: 175 transfers, each with its time, such as 377.094557 ms, what it is, such as &quot;Read DP 0x00: OK, 0x6BA02477&quot;, and what SWDIO did around it. Over them are the kind to list, all of them or this window's, Set up, Copy and Save" width="900" height="246" loading="lazy">
 </figure>
-<p>For a span, the decoder decodes that span for the List alone, exactly, wherever the view is, and
-the List says how far it has got. It decodes at most 150,000 items, counting those of every
-analysis in the chain, and for a span that holds more it says about how many. Going back to the
-window, choosing another span or putting the panel away stops the span's decode. Zoomed out, where
-the tracks count their items rather than keep them, the List of the window tells you to zoom in.</p>
-<p>Kinds opens a list of the analysis's kinds, each ticked while the List shows it, and you can type to
-filter it. Its first entry, marked only, shows only the items their tracks mark. The button says how
-many kinds show, as &quot;Kinds: 3 of 12&quot;. A protocol's own errors, such as SWD's WAIT, are kinds of
-their own.</p>
-<p>Click a row, or move to it with the arrow keys and press Enter, to select its item, and if the view
-doesn't show the item whole, it moves to it. The List's ⋯ menu has Copy the rows, and Download as
-<code><span class="word">swd.tsv</span></code>, named after the analysis. Both give the rows the List shows as text: a line naming each
-column, then a row a line, tab-separated, with the item's start in milliseconds as a plain number,
-its kind, its label, and ! where its track marks it.</p>
-<p>Text shows the bytes of an analysis that gives text, joined into lines. MEM-AP gives each read's
-bytes in memory order, so a string or a log read from the target reads as it is. A line longer than
-the panel goes on in the rows under it. Text's ⋯ menu copies the text, each line with its start's
-time and then its text, tab-separated, or downloads the same as <code><span class="word">mem.txt</span></code>.</p>
+<p>Press a row, and the plot goes there. The arrow keys go from row to row, and N and P to the next one
+and the one before from anywhere in the view. Each row has a small trace of what one channel did
+just then, and what that channel read as the row's item starts. Choose the channel in the list's head.</p>
+<p><strong>This window</strong> keeps the list to what you see in the plot, and it follows as you move. A decoder's
+list has a dropdown with the kinds of items it finds. An ! marks an item that's outlined in orange.
+The errors stand in groups, by what went wrong. Press a group to see only its own.</p>
+<p>Some errors aren't: many buses end a read with a NAK, and a probe may ask for chips that aren't
+there. Press the crossed-out cross at such a group's end, and you won't be shown those as errors
+again until you press it once more. What's left is what you want to look at. Save writes which errors
+you expect along with your notes, and the recording opens with them.</p>
+<p>The two sheets in the head copy the rows. The arrow into a tray downloads them as tab-separated
+text, for a spreadsheet or a script.</p>
+<p>A list goes from the first item to the last, even where there are millions. tickwave decodes the ones
+around those you see, so if you jump somewhere else, a row may only say about when it is for a moment.
+How many stay decoded is one of the <a href="#settings">settings</a>. Copying or downloading a long list takes
+longer, and you can press the button again to stop it.</p>
+<p><strong>As text</strong>, in the list of a decoder that reads bytes, joins them into lines. You can read a UART's
+console there, or a string that a debugger read from the chip's memory. A byte that doesn't print
+shows as in <code><span class="word">\x1b</span></code>, and one you shouldn't trust is underlined.</p>
+<p>Drag the shelf's upper edge to make it taller or shorter. Double-click the edge for its usual
+height.</p>
+<h3 id="finding-something" tabindex="-1">Finding something<a class="anchor" href="#finding-something" aria-label="Link to this section">#</a></h3>
+<p>Press / and type. It looks through everything in the capture at once: what each decoder found, the
+notes' words and the channels' names. Under the box you see how many of each it found, and you can
+press one to see only those. It stops at 10,000.</p>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>To find</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">0x1A</span></code></td>
+<td>that value. If you have values in decimal or binary, type it as you see it</td>
+</tr>
+<tr>
+<td><code><span class="word">0x1A</span> <span class="word">0x20</span></code></td>
+<td>one right after the other, on the same row of the track</td>
+</tr>
+<tr>
+<td><code><span class="word">&quot;login&quot;</span></code></td>
+<td>the bytes that spell it</td>
+</tr>
+<tr>
+<td><code><span class="word">Write</span> <span class="word">0x1A,</span> <span class="word">3</span> <span class="word">bytes</span></code></td>
+<td>items with that label. The start of a word is enough</td>
+</tr>
+<tr>
+<td><code><span class="word">dp</span> <span class="word">0x2BA01477</span></code></td>
+<td>an item that says one and then the other</td>
+</tr>
+<tr>
+<td><code><span class="word">command</span> <span class="word">0x20:</span></code></td>
+<td>0x20 only right after that word. A comma or a colon anywhere in what you type does this</td>
+</tr>
+<tr>
+<td><code><span class="word">260.3</span> <span class="word">ms</span></code></td>
+<td>that time. Press Enter to go there</td>
+</tr>
+</tbody>
+</table>
 <h3 id="stepping-through-items" tabindex="-1">Stepping through items<a class="anchor" href="#stepping-through-items" aria-label="Link to this section">#</a></h3>
-<p>While an item is selected, the stepper at the toolbar's end shows its kind, last among the kinds. ›
-selects the next item of that kind and ‹ the one before. If the window holds no other, they look
-past it: the view jumps to the nearest stretch where items of that kind start, and selects the one
-it finds there. If the decode's counts say there's none that way, the step is disabled, and if a
-step finds none, the plot says so and the view goes back. The stepper counts annotations but not
-decoded items, so for a decoded kind it shows a dash in place of the count.</p>
+<p>Select an item, and ‹ and › on its card go to the one before and the next one of the same kind,
+however far away it is. That's how you get from one error to the next. While it looks, Escape stops
+it.</p>
 <h3 id="changing-a-decoders-settings" tabindex="-1">Changing a decoder's settings<a class="anchor" href="#changing-a-decoders-settings" aria-label="Link to this section">#</a></h3>
-<p>A track's name opens its analysis's dialog, on its form. The form says which decoder it is and what
-it reads, what the analysis takes from the recording's decode record, and what it has decoded. Then
-come its inputs and its settings. Where a setting differs from the recording's <code><span class="word">[[decode]]</span></code> tables,
-their value shows beside it.</p>
+<p>Click the decoder's name, at the left of its track, to open its form:</p>
 <figure class="shot">
-<img class="face-day" src="img/viewer/dialog-day.webp" alt="The SWD track's dialog: &quot;swd decoder, version 1&quot;, &quot;From the pass, as the recording has no decode record.&quot;, the items decoded, the inputs SWCLK and SWDIO each on its channel with its edges, and two settings, Turnaround cycles and Overrun detection, each with its default and what it does, over Reset, Cancel and Save" width="442" height="344" loading="lazy">
-<img class="face-night" src="img/viewer/dialog-night.webp" alt="The SWD track's dialog: &quot;swd decoder, version 1&quot;, &quot;From the pass, as the recording has no decode record.&quot;, the items decoded, the inputs SWCLK and SWDIO each on its channel with its edges, and two settings, Turnaround cycles and Overrun detection, each with its default and what it does, over Reset, Cancel and Save" width="442" height="344" loading="lazy">
+<img class="face-day" src="img/viewer/dialog-day.webp" alt="SWD's sheet: a field for a name of your own, 191 items decoded, SWCLK and SWDIO each on its channel with a small trace, and its settings with their defaults. Under them are Move up, Move down, Keep it at the top, Hide it and Take it off" width="340" height="579" loading="lazy">
+<img class="face-night" src="img/viewer/dialog-night.webp" alt="SWD's sheet: a field for a name of your own, 191 items decoded, SWCLK and SWDIO each on its channel with a small trace, and its settings with their defaults. Under them are Move up, Move down, Keep it at the top, Hide it and Take it off" width="340" height="579" loading="lazy">
 </figure>
-<p>Change what you need and press Save, which makes the changes as one. With nothing changed, Save
-closes the dialog and decodes nothing again. A value the decoder doesn't take is refused: the
-setting is marked with what it takes, and the dialog stays open. Reset puts every setting back at
-its default, and Cancel or Escape closes the dialog unchanged.</p>
-<p>A change decodes the analysis's chain again from the start. The window on screen decodes at once,
-ahead of that pass, and draws pale and dashed until the pass reaches it. Some settings only change
-who the decoder says drives a line, such as cJTAG's Least TDO element. Where the recording has a
-decode record, a change to those alone keeps the record's checkpoints, the places a view decodes
-any stretch from, so the window draws its final items at once. The selection stays, and it's read
-again once the change has decoded over it.</p>
-<p>The ⋯ beside Panel has Use the recording's settings, which puts the decoders back as the
-recording's sidecar has them, in its order. It then reads Use my settings, which puts yours back,
-and any other change lets yours go. An analysis set back to what the decode record holds takes the
-record again, with no pass. A recording without <code><span class="word">[[decode]]</span></code> tables has no settings of its own, so
-the menu offers the entry disabled, and the form marks a setting changed from its default as one
-that differs.</p>
-<p>Changes stay until the page reloads. On the Open page, a change goes into the sidecar's
-<code><span class="word">[[decode]]</span></code> tables too, in the tracks' order, so saving the sidecar keeps it.</p>
-<h3 id="moving-and-removing-a-track" tabindex="-1">Moving and removing a track<a class="anchor" href="#moving-and-removing-a-track" aria-label="Link to this section">#</a></h3>
-<p>Point at a track's name, or tab to it, and a grip (⠿) and a ⋯ show after it. Drag the grip up or
-down to move the track among its siblings: the tracks reading the same analysis, or the wire
-analyses among themselves. While you drag, the track shows faded where it will land, and the
-tracks around it slide aside. Let go and it lands there. Press Escape before you let go and it goes
-back. If the system is set to reduce motion, the tracks move without sliding. With the grip
-focused, the up and down arrows move it too. A track with no siblings has nothing to move among, so
-its grip is dimmed. The ⋯ menu has Move up, Move down, and Remove, which removes the track with
-every analysis that reads it. A track moves with every track stacked on it, and a move decodes
-nothing again. On a touch screen, tap a name once to show its grip and ⋯, and again to open its
-dialog.</p>
+<p>Each setting has its default under it. What they do is under More, with where the decoder's items come
+from. A change counts as soon as you make it, and for one you type, once you press Enter or leave the
+field. The capture is then decoded again. If the decoder can't take what you typed, the form says why.</p>
+<p>The Name at the top is what its row, its count at the foot and its lists call it. Type another at any
+time, or empty the field to go back to the decoder's own. The citations of its items stay as they are.</p>
+<p>Take it off, in the same form, takes the decoder away, with any that read it.</p>
+<p>Your changes last until you reload the page. To keep them, <a href="#keeping-your-notes">save the recording or its
+sidecar</a>. If the decoder came with the recording, press &quot;the recording's&quot; at the
+top of its form to see what it finds with the settings it came with, and &quot;yours&quot; to go back to your
+own. Use the recording's settings, under the recording's name, does that for all of them at once, and
+Use my settings brings yours back after that.</p>
 <h3 id="citing-a-decoded-item" tabindex="-1">Citing a decoded item<a class="anchor" href="#citing-a-decoded-item" aria-label="Link to this section">#</a></h3>
-<p>Each decoded item has a citation, <code>&lt;analysis&gt;/&lt;kind&gt;/&lt;anchor&gt;</code>, such as <code><span class="word">swd/transfer/377095057</span></code>.
-The anchor is the tick of the clock edge the decoder read the item's first bit on. Decode the
-recording again and the same item gets the same citation. Selected shows an item's citation, and
-Copy the citation, in its ⋯ menu, copies it.</p>
-<p>A page cites the item by its citation, as it cites an annotation by its id: in a view's <code><span class="word">window</span></code>,
-an inset's <code><span class="word">annotation</span></code> or a reference's (<a href="elements.html">Elements</a>). For that,
-the recording's sidecar has to hold the <code><span class="word">[[decode]]</span></code> tables that decode it. The inset shows the item
-under its own label, decoded with the sidecar's settings, whatever a reader has changed in a view.</p>
-<p>To give an item a label of your own, add an alias to the sidecar's hand-written file: an annotation
-whose <code><span class="word">ref</span></code> is the citation (<a href="annotations.html#decoded-items">Decoded items</a>). The alias takes
-the item's span, channels and values. It joins the annotation lane and the stepper, and a page can
-cite it by its id. Its note shows where it stands: solid while it's current, pale and dashed while
-the pass hasn't reached it, and dashed in the attention ink where the decode holds no item at its
-anchor.</p>
-<p><code><span class="word">tickwave</span> <span class="word">annotations</span> <span class="word">check</span> <span class="word">--cite</span></code> checks a page's citations from the command line
-(<a href="converter.html#checking-what-a-sidecar-decodes">Checking what a sidecar decodes</a>).</p>
-<h3 id="how-a-view-decodes" tabindex="-1">How a view decodes<a class="anchor" href="#how-a-view-decodes" aria-label="Link to this section">#</a></h3>
-<p>A view decodes in a worker beside the page. Where the recording holds a current decode record, it
-decodes from that. Otherwise it decodes from the recording's start, and decodes the window on
-screen ahead of that pass. A line over the plot says where the record doesn't give an analysis, and
-<a href="decoding.html#checkpoints-and-windows">how decoding works</a> says the rest.</p>
+<p>Each item has a citation, such as <code><span class="word">swd/transfer/377095057</span></code>: the decoder, the kind of item, and the
+tick its first bit was read at. A tick is the recording's own unit of time, here 1 ns. To copy
+it, right-click the item, on its track, in a list or on its card. The same capture always gives the
+same one, so you can use it in a page or a script:</p>
+<ul>
+<li><strong>In a page</strong>, write it where you'd write a note's id
+(<a href="elements.html">Elements</a>), or take Copy for a page from the same menu. The recording has to come with the decoder in it,
+which it does if you save it with one added.</li>
+<li><strong>In a link</strong> to the Open page, give it as <a href="#the-open-pages-address"><code><span class="word">annotation</span></code></a>.</li>
+<li><strong>For a name of your own</strong>, <a href="#editing-annotations">write a note on it</a> and press what it names, under
+More. In a sidecar that's an alias (<a href="annotations.html#decoded-items">Decoded items</a>). It shows with
+the notes, and follows the item.</li>
+</ul>
+<p><a href="converter.html#checking-what-a-sidecar-decodes"><code><span class="word">tickwave</span> <span class="word">annotations</span> <span class="word">check</span> <span class="word">--cite</span></code></a> says whether a
+page's citations still hold.</p>
+<p>A second decoder of the same sort has a number in its citations, as in <code><span class="word">swd-2/transfer/…</span></code>.</p>
+<h2 id="notes" tabindex="-1">Notes<a class="anchor" href="#notes" aria-label="Link to this section">#</a></h2>
+<h3 id="reading-them" tabindex="-1">Reading them<a class="anchor" href="#reading-them" aria-label="Link to this section">#</a></h3>
+<p>Point at a note for its time and its text, or click its label to go to it and open its card. A short
+one also has what its wires and the decoders did at the same moment. For all the notes, press notes
+at the foot.</p>
+<p>A note can state figures of its own, such as the clock you asked for and the one you got. Its card has
+them by name, and you <a href="#editing-annotations">write them</a> with the note.</p>
+<p>‹ and › on a note's card go through the notes of its kind, such as every time the chip said WAIT.</p>
+<h3 id="editing-annotations" tabindex="-1">Editing annotations<a class="anchor" href="#editing-annotations" aria-label="Link to this section">#</a></h3>
+<p>On the Open page, you write a note right under the plot, on the card that shows what you select.</p>
+<ol>
+<li>Select what the note is about: one of the boxes on a decoder's row, and press Note on its card.
+For a stretch of your own, drag along the time axis over it, or click to put cursor A on a single
+point. Then press Note, in the corner. On a phone it's under the recording's name, as Write a
+note.</li>
+<li>Say what happens there.</li>
+<li>Press Add the note.</li>
+</ol>
+<figure class="shot">
+<img class="face-day" src="img/viewer/editor-day.webp" alt="The Open page while a note is written: cursors A and B are on the two ends of the stretch, &quot;The first read&quot; stands over the plot between them, and on the card under it are the same words, a field for more, the channels it's on, its kind, More, Add the note and Cancel" width="900" height="710" loading="lazy">
+<img class="face-night" src="img/viewer/editor-night.webp" alt="The Open page while a note is written: cursors A and B are on the two ends of the stretch, &quot;The first read&quot; stands over the plot between them, and on the card under it are the same words, a field for more, the channels it's on, its kind, More, Add the note and Cancel" width="900" height="710" loading="lazy">
+</figure>
+<p>Cursors A and B are the note's two ends while you write it. Drag them, or type a time on their flags,
+and the note goes with them. With B on A it's a single point.</p>
+<p>The other fields are optional. You can say more about it, choose the channels it's on, and give it a
+kind, such as fault, so that ‹ and › go from it to the next of its kind. More has the rest:</p>
+<ul>
+<li><strong>its id</strong> is what a page calls the note by. It follows your words, unless you type one;</li>
+<li><strong>what it names</strong> is there if you started from a decoder's item. Press it, and the note is a name for
+that item: it has the item's stretch and wires, and its words where you leave yours out;</li>
+<li><strong>who drives the wires</strong> draws them there in that one's look, from the
+<a href="annotations.html#roles">roles</a> the sidecar has. If the one you mean isn't there, press name one,
+say who it is, and choose how its line is drawn. It goes into the sidecar with the note, and your next
+note has it to choose. To give it another look later, change its <code><span class="word">[[role]]</span></code> in the sidecar;</li>
+<li><strong>a figure it measures</strong>, such as a clock's rate, stands under the note where a page shows it;</li>
+<li><strong>figures of its own</strong> are ones you know, a line each: a name, such as <code><span class="word">asked</span></code> or <code><span class="word">read_data</span></code>, and
+what it is, such as 50 MHz. The <a href="annotations.html#values">sidecar's rules</a> say how both are
+written, and a page can draw them in a chart.</li>
+</ul>
+<p>Cancel leaves everything as it was. So does Escape, but if you've written something, it asks first.</p>
+<p>To change a note, click it in the plot, or find it in the notes at the foot, and press the pencil on
+its card. The bin beside that takes the note out. A right click on a note has Edit… too, and copies its
+id or a phrase that shows it in a page. To change the order they have in the file, choose
+Order the notes in the file under the recording's name, and press the arrows beside a note.</p>
+<p>Notes that a program wrote can't be changed here, because it would write over them the next time it
+runs. Press Note on the card of one, and you write your own beside it.</p>
+<p>An agent writes <a href="converter.html#letting-an-agent-write-notes">its notes</a> once, so the bin on the card
+takes one of those out too, from the next recording you save. In a recording you opened from a link, or
+with <code><span class="word">tickwave</span> <span class="word">open</span></code>, it has no bin, because Save writes only your own file there. <code><span class="word">tickwave</span> <span class="word">annotations</span> <span class="word">remove</span></code> takes it out of the files.</p>
+<p>If a note would break a rule of the sidecar's, the card says which and doesn't take it. The rest of the
+file stays as it was, comments and all.</p>
+<h3 id="keeping-your-notes" tabindex="-1">Keeping your notes<a class="anchor" href="#keeping-your-notes" aria-label="Link to this section">#</a></h3>
+<p>Nothing is kept until you save it, and a reload loses it. While something isn't saved, Save stands
+beside the recording's name. What it gives you depends on where the recording came from:</p>
+<table>
+<thead>
+<tr>
+<th>You opened</th>
+<th>Save gives you</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>a capture, or a recording from this computer</td>
+<td>one <code><span class="word">.tickwave</span></code> file with everything in it</td>
+</tr>
+<tr>
+<td>a link</td>
+<td>your notes and decoders in a sidecar, a file of their own</td>
+</tr>
+<tr>
+<td><a href="converter.html#opening-a-recording"><code><span class="word">tickwave</span> <span class="word">open</span></code></a></td>
+<td>the sidecar, written beside the recording</td>
+</tr>
+</tbody>
+</table>
+<p>Save also keeps the stretch you have on the screen, the order of the rows and which of them are
+hidden, and the recording opens that way for whoever you send it to. For the whole of it, press Home
+before you save. To save only those, choose Save how it opens under the recording's name. The page
+doesn't ask about them when you leave.</p>
+<p>The ▾ beside it has Discard the changes, which puts back what you last saved. For a recording from
+this computer it can also save the notes and decoders on their own, for a page that keeps the two
+apart. Somebody you send a sidecar to has to open it together with its recording: both files at
+once. Notes that programs wrote are in files of their own, which come with the sidecar and go wherever
+it does. If agents wrote some of the notes, Save agents' notes too is there as well. Without its tick,
+Save leaves them out of the file, and they stay on the page. With Save what was decoded too, the file
+also has <a href="converter.html#writing-the-decode-into-the-recording">its decode record</a>, and opens with the
+decoding done.</p>
+<p>To have one file from a link too, press Send it and Download the file.</p>
+<h2 id="opening-a-recording" tabindex="-1">Opening a recording<a class="anchor" href="#opening-a-recording" aria-label="Link to this section">#</a></h2>
+<p><a href="../open.html">The Open page</a> takes an address, or files
+from your computer. Those stay in your browser, and nothing is uploaded.</p>
+<figure class="shot">
+<img class="face-day" src="img/viewer/open-day.webp" alt="The Open page with nothing open. One box, &quot;Drop a capture here&quot;, says what it takes, with Choose files and a ▾ beside it. Under it is a field for an address, with one for its sidecar's folded away" width="640" height="405" loading="lazy">
+<img class="face-night" src="img/viewer/open-night.webp" alt="The Open page with nothing open. One box, &quot;Drop a capture here&quot;, says what it takes, with Choose files and a ▾ beside it. Under it is a field for an address, with one for its sidecar's folded away" width="640" height="405" loading="lazy">
+</figure>
+<ul>
+<li><strong>A recording</strong> is tickwave's own file, which ends in <code><span class="word">.tickwave</span></code>. If it has a sidecar, choose the
+sidecar's <code><span class="word">.toml</span></code> and <code><span class="word">.jsonl</span></code> files with it.</li>
+<li><strong>A capture</strong> is converted into one first: the folder of a Logic 2 export, a sigrok <code><span class="word">.sr</span></code>, a
+<code><span class="word">.vcd</span></code> or a <code><span class="word">.csv</span></code> file. For a folder, use the menu beside Choose files, or drop it on the page.
+You can name its channels, move them and trim them in their rows before you save (<a href="converter.html#converting-in-a-browser">Converting in a
+browser</a>).</li>
+<li><strong>A zip</strong> of any of these opens as the files would. The folders in it don't matter, but no two
+files can have the same name. If it holds several recordings, you get a list of them to choose
+from, each with its length and how many channels it has.</li>
+<li><strong>An address</strong> has to be on a site that lets other sites read its files. GitHub Pages does. The last
+few you opened are under Opened before, which only your browser keeps. Clear the list there forgets
+them.</li>
+</ul>
+<p>To open another, press the recording's name and choose Open another…. The one you have stays until
+the next one opens. If it came from a list, you get the list again.</p>
+<p>To put a second capture on the same time axis as one from your computer, drop it on the view, or
+choose Add a recording to this one… at the name. Then line them up by hand. If you opened a recording
+without its sidecar, choose Open annotations from a file… there.</p>
+<h2 id="sending-a-recording-to-somebody" tabindex="-1">Sending a recording to somebody<a class="anchor" href="#sending-a-recording-to-somebody" aria-label="Link to this section">#</a></h2>
+<p>Press Send it in the corner, the arrow out of a box. There are two ways:</p>
+<ul>
+<li><strong>A link to this window</strong> opens the recording at the stretch you have on screen, with A and B where
+you put them. It only works for a recording you opened from an address. Your own notes aren't at
+that address, so they don't go along.</li>
+<li><strong>The file</strong> has your notes and decoders in it. Whoever you send it to drops it on the Open page.
+It says how many notes go along. To send it without those that agents wrote, take the tick off
+Agents' notes too. Tick What was decoded too for a long capture, and it opens with <a href="converter.html#writing-the-decode-into-the-recording">the decoding
+done</a>. The page decodes all of it first, and then
+says how much that adds to the file.</li>
+</ul>
+<p>If you found it in an article, press Open in tickwave there first, or look for Download beside it.</p>
+<h3 id="sharing-a-capture-on-github" tabindex="-1">Sharing a capture on GitHub<a class="anchor" href="#sharing-a-capture-on-github" aria-label="Link to this section">#</a></h3>
+<p>GitHub doesn't take <code><span class="word">.tickwave</span></code> files in an issue or a discussion, but it does take zips of up to 25
+MB.</p>
+<ol>
+<li>Zip the recording, or the capture itself.</li>
+<li>Attach the zip to the issue.</li>
+<li>Copy the attachment's address, and post a link to the Open page with that address in it, such as
+<code>https://escapement-project.github.io/tickwave/open.html?src=https://github.com/user-attachments/files/123/capture.zip</code>.</li>
+</ol>
+<p>Whoever follows the link sees two steps, because GitHub doesn't let another site fetch the file:</p>
+<figure class="shot">
+<img class="face-day" src="img/viewer/github-day.webp" alt="The Open page on a GitHub attachment's address: &quot;Open capture.zip&quot;, why it opens in two steps, and the two buttons, Download it from GitHub and Choose the file you downloaded" width="508" height="245" loading="lazy">
+<img class="face-night" src="img/viewer/github-night.webp" alt="The Open page on a GitHub attachment's address: &quot;Open capture.zip&quot;, why it opens in two steps, and the two buttons, Download it from GitHub and Choose the file you downloaded" width="508" height="245" loading="lazy">
+</figure>
+<p>They download the zip and choose it on the page, on a phone too. If the repository is private, they
+have to be signed in to GitHub to download it.</p>
+<h3 id="the-open-pages-address" tabindex="-1">The Open page's address<a class="anchor" href="#the-open-pages-address" aria-label="Link to this section">#</a></h3>
+<p>You can write a link to the Open page by hand. Each part after the first is optional:</p>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>What it gives</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">?src=</span></code></td>
+<td>the recording's address</td>
+</tr>
+<tr>
+<td><code><span class="word">&amp;annotations=</span></code></td>
+<td>its sidecar's address, if that's a file of its own</td>
+</tr>
+<tr>
+<td><code><span class="word">&amp;annotation=</span></code></td>
+<td>the note to open at, by its id, or a decoded item by its <a href="#citing-a-decoded-item">citation</a></td>
+</tr>
+<tr>
+<td><code><span class="word">&amp;window=</span></code></td>
+<td>the stretch to open at, as two times: <code><span class="word">377.09ms+377.15ms</span></code>. Whole numbers without a unit are ticks</td>
+</tr>
+<tr>
+<td><code><span class="word">&amp;cursors=</span></code></td>
+<td>where to put <a href="#between-two-points">A, or A and B</a>, as one or two such times: <code><span class="word">377.1ms+377.13ms</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">&amp;persistence=</span></code></td>
+<td>a <a href="#persistence-views">persistence view</a> to show, by its id</td>
+</tr>
+</tbody>
+</table>
+<p>If an address in it has an <code><span class="word">&amp;</span></code>, a <code><span class="word">+</span></code> or a <code><span class="word">#</span></code> of its own, encode it (<code><span class="word">%26</span></code>, <code><span class="word">%2B</span></code>, <code><span class="word">%23</span></code>).</p>
+<h2 id="asking-an-agent-about-what-you-see" tabindex="-1">Asking an agent about what you see<a class="anchor" href="#asking-an-agent-about-what-you-see" aria-label="Link to this section">#</a></h2>
+<p>Open the recording with <a href="converter.html#opening-a-recording"><code><span class="word">tickwave</span> <span class="word">open</span></code></a>, or in <a href="native-viewer.html">the native
+viewer</a>. Then an agent on your computer can run <code><span class="word">tickwave</span> <span class="word">viewing</span></code> to see which
+recording you have open, the stretch you selected and what your decoders are set to. So you can
+select something and ask &quot;what's happening here?&quot;.</p>
+<p>It can only look. From the first time a program asks, an eye stays beside the recording's name until
+you close the page. Press it, and it says when it was last read. A page on a website tells no
+program anything. <a href="converter.html#reading-what-a-viewer-shows">Reading what a viewer shows</a> has the
+command.</p>
+<p>It can answer with <a href="converter.html#letting-an-agent-write-notes">a note in the recording</a>, at the place
+it's about. Reload the page to see it.</p>
 <h2 id="persistence-views" tabindex="-1">Persistence views<a class="anchor" href="#persistence-views" aria-label="Link to this section">#</a></h2>
-<p>A scope's persistence display draws each sweep over the ones before it. Where most sweeps pass, the
-trace is dark, and where few pass, it's faint. A persistence view does the same with a recording. It
-takes a window around each occurrence of an anchor, such as each rise of SWCLK, and lays every
-window over the others. So a clock's jitter, a level that sags now and then, or a rare glitch shows
-at a glance.</p>
-<p>A recording's sidecar declares each persistence view in a <code><span class="word">[[persistence]]</span></code> table
-(<a href="annotations.html#persistence">Persistence</a> in the sidecar's doc). This one lays both lines of
-the SWD example over each other at every rise of SWCLK:</p>
+<p>An oscilloscope's persistence display draws each sweep over the ones before it, so what happens
+often is dark and what happens rarely is faint. A persistence view does that with a recording. It
+takes every rise of a clock, say, or every transfer, and lays them all over each other. Jitter, a
+level that sags now and then, or one late edge in thousands shows at a glance.</p>
+<h3 id="setting-one-up" tabindex="-1">Setting one up<a class="anchor" href="#setting-one-up" aria-label="Link to this section">#</a></h3>
+<p>On the Open page, press persistence at the foot, and you have one of the clock's rises. If no channel
+looks like a clock, it takes the one with the most edges. The persistence view stands in the plot's
+place. Press the same entry again, and the plot is back as you left it.</p>
+<figure class="shot">
+<video class="face-day" controls muted loop playsinline preload="none" poster="img/viewer/persistence-open-day.webp" width="900" height="317" aria-label="The Open page on the SWD example. A press on persistence at the foot, and SWCLK lies over itself at each of its 7,643 rises, from −0.4 µs to 1.6 µs around them. + Row lays SWDIO under it. Ctrl and the wheel then zoom in about the rise at 0, and SWDIO's changes just after it stand apart. Last, the end of the strip's window comes in to between the two bursts, and the count falls to 3,031"><source src="img/viewer/persistence-open-day.mp4" type="video/mp4"></video>
+<video class="face-night" controls muted loop playsinline preload="none" poster="img/viewer/persistence-open-night.webp" width="900" height="317" aria-label="The Open page on the SWD example. A press on persistence at the foot, and SWCLK lies over itself at each of its 7,643 rises, from −0.4 µs to 1.6 µs around them. + Row lays SWDIO under it. Ctrl and the wheel then zoom in about the rise at 0, and SWDIO's changes just after it stand apart. Last, the end of the strip's window comes in to between the two bursts, and the count falls to 3,031"><source src="img/viewer/persistence-open-night.mp4" type="video/mp4"></video>
+</figure>
+<p>You choose the rest over the plot:</p>
+<ul>
+<li><strong>What's laid over the others</strong> is in the sentence at the top left: At every rise of SWCLK. Choose
+its falls or every change, or take another channel, something decoded or a kind of note. The bin
+beside it takes the view away, and Undo brings it back.</li>
+<li><strong>The rows are the view's own.</strong> + Row under them adds one, and the × beside a name takes that row
+out. Each channel in the list has a small picture of how it looks laid over itself.</li>
+<li><strong>How much shows around each one</strong> is up to you. Zoom and drag as in the plot, and Home goes back to
+what the view opened with.</li>
+<li><strong>Where in the recording to look</strong> is the window in the strip. The strip has a mark at each place
+that's laid over the others. Drag an end of the window, and only those inside it count. If A and B are
+set when you open the view, it looks from A to B.</li>
+</ul>
+<p>You can also right-click a trace, and choose Lay every rise of SCL over the others. It takes the edge
+nearest the pointer, so point at a fall for the falls. On something decoded or on a note, it takes every
+one of that kind. On a touch screen, a channel's own menu has the same.</p>
+<p>That's how you have a second view beside the first, too. A dropdown before the sentence then chooses which
+one shows.</p>
+<p>Save puts the views you've changed in the sidecar, with your notes. A view you've only looked at isn't
+kept.</p>
+<h3 id="writing-one-by-hand" tabindex="-1">Writing one by hand<a class="anchor" href="#writing-one-by-hand" aria-label="Link to this section">#</a></h3>
+<p>A saved persistence view is a table in the recording's <a href="annotations.html#persistence">sidecar</a>. You can
+write it yourself, and that's the way to have one on a page of your own. This one lays both lines of the
+SWD example over each other at every rise of SWCLK:</p>
 <pre><code class="language-toml"><span style="color:var(--ink-2)">[[</span>persistence<span style="color:var(--ink-2)">]]</span>
 id <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"rises"</span>
 label <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"SWCLK and SWDIO at each SWCLK rise"</span>
@@ -576,112 +802,113 @@ anchor <span style="color:var(--code-operator)">=</span> <span style="color:var(
 around <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"-500ns..1.5us"</span>
 traces <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">[{</span> channel <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"SWCLK"</span> <span style="color:var(--ink-2)">},</span> <span style="color:var(--ink-2)">{</span> channel <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"SWDIO"</span> <span style="color:var(--ink-2)">}]</span>
 </code></pre>
-<p>An anchor can also be the start of each decoded item of a kind, such as <code><span class="word">swd/transfer</span></code>, or of each
-annotation of a kind. <code><span class="word">span</span></code> takes the occurrences from one stretch of the recording, and <code><span class="word">paint</span></code>
-keeps only those where a channel is painted a role, such as the bits the target drives.</p>
-<h3 id="opening-one" tabindex="-1">Opening one<a class="anchor" href="#opening-one" aria-label="Link to this section">#</a></h3>
-<p>On the Open page, a recording whose sidecar declares persistence views gets a Persistence view
-dropdown under the view. Choose one, and it takes the timeline's place, at the timeline's height,
-so nothing under the view moves. Where a persistence view needs more room than that, the view grows
-to fit it and keeps that height. Choose None to go back to the timeline as you left it.</p>
-<figure class="shot">
-<video class="face-day" controls muted loop playsinline preload="none" poster="img/viewer/persistence-open-day.webp" width="883" height="325" aria-label="The Open page on the SWD example, its sidecar declaring the table above. The Persistence view dropdown under the view goes from None to &quot;SWCLK and SWDIO at each SWCLK rise&quot;, and the timeline gives way to the persistence view at the same height: SWCLK and SWDIO from −0.5 µs to 1.5 µs around each rise, a row each, and the key &quot;share of 7,643 occurrences&quot;. Ctrl and the wheel then zoom in about the rise at 0, and SWDIO's changes just after it stand apart"><source src="img/viewer/persistence-open-day.mp4" type="video/mp4"></video>
-<video class="face-night" controls muted loop playsinline preload="none" poster="img/viewer/persistence-open-night.webp" width="883" height="325" aria-label="The Open page on the SWD example, its sidecar declaring the table above. The Persistence view dropdown under the view goes from None to &quot;SWCLK and SWDIO at each SWCLK rise&quot;, and the timeline gives way to the persistence view at the same height: SWCLK and SWDIO from −0.5 µs to 1.5 µs around each rise, a row each, and the key &quot;share of 7,643 occurrences&quot;. Ctrl and the wheel then zoom in about the rise at 0, and SWDIO's changes just after it stand apart"><source src="img/viewer/persistence-open-night.mp4" type="video/mp4"></video>
-</figure>
-<p>The page's address, and its link to share, name the view you chose, as <code><span class="word">?persistence=rises</span></code>, so the
-link opens on it. A page shows one with the view's <code><span class="word">persistence</span></code> attribute
-(<a href="elements.html">Elements</a>). The native viewer, <code><span class="word">tickwave-viewer</span></code>, shows them
-too, from a Persistence dropdown on its toolbar or <code><span class="word">--persistence</span> <span class="word">&lt;id&gt;</span></code> on its command line (<a href="native-viewer.html#persistence-views">The
-native viewer</a>).</p>
+<p><code><span class="word">anchor</span></code> is what to line up by, and <code><span class="word">around</span></code> how much to show before and after it. The anchor can
+also be a kind of decoded item, such as <code><span class="word">swd/transfer</span></code>, or a kind of note. <a href="annotations.html#persistence">The sidecar's
+doc</a> has the rest, such as leaving some of them out. Some of that has no
+control on the Open page. The sentence then says what else the table does, and it stays as it is while you
+change the rest.</p>
+<p>A link opens on it with <code><span class="word">?persistence=rises</span></code>, and a page shows it with the view's
+<a href="elements.html"><code><span class="word">persistence</span></code></a> attribute. In an article there's nothing to set up: over the
+plot are the view's label and its key, and if the sidecar has several, a dropdown to choose which.</p>
 <h3 id="reading-one" tabindex="-1">Reading one<a class="anchor" href="#reading-one" aria-label="Link to this section">#</a></h3>
-<ul>
-<li><strong>The rows.</strong> The time axis gives the time from the anchor, and a rule across the rows marks 0,
-where each occurrence lies. Each digital trace has a row of its own. The analog and derived
-traces share one row, with a key and a scale, as <a href="#channels-in-one-row">channels in one row</a> do.
-A trace on a channel the viewer can't read takes no row, and the key says it's unavailable.</li>
-<li><strong>The shade.</strong> A pixel's shade is the share of the occurrences whose trace passes through it. One
-occurrence gives the faintest shade and all of them the trace's full colour, on a log scale in
-between. An occurrence counts once in a pixel, however often it crosses it.</li>
-<li><strong>The key.</strong> On the toolbar, where the roles' key sits, each trace's swatch shades from one
-occurrence to all of them, and the words say how many occurrences are in. The view folds them in
-from the recording's start, each over the ones before, and grows denser as the key counts up, from
-&quot;share of 1,024 so far, of 7,643&quot; to &quot;share of 7,643 occurrences&quot;. A view with none says so.</li>
-<li><strong>The pointer.</strong> Point at a trace, and the label gives the time from the anchor and how many of
-the occurrences passed through that pixel, with their share.</li>
-</ul>
 <figure class="shot">
-<img class="face-day" src="img/viewer/persistence-day.webp" alt="The persistence view of every SWCLK rise in the SWD example, from −0.5 µs to 1.5 µs. SWCLK is low before 0 and high from 0 in every occurrence, and most fall at 0.5 µs. Past that its strokes spread out to 1.4 µs, with a darker one at 1.0 µs, where most rise again. SWDIO holds its two levels, with bands of strokes where it changes, just after 0, 0.5 µs and 1.0 µs. The key on the toolbar reads &quot;share of 7,643 occurrences&quot;, and the pointer on SWCLK's high level just past 0.5 µs reads &quot;+553 ns from the anchor · 296 of 7,643 occurrences, 3.9 %&quot;" width="884" height="275" loading="lazy">
-<img class="face-night" src="img/viewer/persistence-night.webp" alt="The persistence view of every SWCLK rise in the SWD example, from −0.5 µs to 1.5 µs. SWCLK is low before 0 and high from 0 in every occurrence, and most fall at 0.5 µs. Past that its strokes spread out to 1.4 µs, with a darker one at 1.0 µs, where most rise again. SWDIO holds its two levels, with bands of strokes where it changes, just after 0, 0.5 µs and 1.0 µs. The key on the toolbar reads &quot;share of 7,643 occurrences&quot;, and the pointer on SWCLK's high level just past 0.5 µs reads &quot;+553 ns from the anchor · 296 of 7,643 occurrences, 3.9 %&quot;" width="884" height="275" loading="lazy">
+<img class="face-day" src="img/viewer/persistence-day.webp" alt="The persistence view of every SWCLK rise in the SWD example, from −0.5 µs to 1.5 µs. SWCLK is low before 0 and high from 0 in every occurrence, and most fall at 0.5 µs. Past that its strokes spread out to 1.4 µs, with a darker one at 1.0 µs, where most rise again. SWDIO holds its two levels, with bands of strokes where it changes, just after 0, 0.5 µs and 1.0 µs. The key over it goes from 1 to 7,643, and the pointer on SWCLK's high level just past 0.5 µs reads &quot;+509 ns from the anchor · 296 of 7,643 occurrences, 3.9 %&quot;" width="900" height="277" loading="lazy">
+<img class="face-night" src="img/viewer/persistence-night.webp" alt="The persistence view of every SWCLK rise in the SWD example, from −0.5 µs to 1.5 µs. SWCLK is low before 0 and high from 0 in every occurrence, and most fall at 0.5 µs. Past that its strokes spread out to 1.4 µs, with a darker one at 1.0 µs, where most rise again. SWDIO holds its two levels, with bands of strokes where it changes, just after 0, 0.5 µs and 1.0 µs. The key over it goes from 1 to 7,643, and the pointer on SWCLK's high level just past 0.5 µs reads &quot;+509 ns from the anchor · 296 of 7,643 occurrences, 3.9 %&quot;" width="900" height="277" loading="lazy">
 </figure>
-<p>A view whose anchor, <code><span class="word">paint</span></code> or <code><span class="word">span</span></code> needs decoded items waits for the decode, and its key says
-so.</p>
-<h3 id="moving-and-measuring" tabindex="-1">Moving and measuring<a class="anchor" href="#moving-and-measuring" aria-label="Link to this section">#</a></h3>
-<p>A persistence view takes the timeline's gestures and keys, inside the window around each
-occurrence.</p>
+<p>Each thing that's laid over the others is an occurrence, here one of 7,643 rises. Time counts from
+the anchor, at 0. The darker a trace is, the more of the occurrences pass there. Point at it for how
+many: here 296 of them were still high 509 ns after the rise. The shade is on a log scale, so a
+single one still shows.</p>
+<p>It fills in from the start of the recording, and the key over the plot counts up as it goes. If it
+lines up by decoded items, it waits for the decoder first. If a trace shares a row with others, the
+key says which is which.</p>
+<p>You move, zoom and measure as in the plot, with times from the anchor. Drag along the axis, or hold Shift
+and drag over the rows, and A and B are its two ends. Cursors stay where you put them and don't go to an
+edge.</p>
+<h2 id="rows-and-their-scales" tabindex="-1">Rows and their scales<a class="anchor" href="#rows-and-their-scales" aria-label="Link to this section">#</a></h2>
+<h3 id="row-heights" tabindex="-1">Row heights<a class="anchor" href="#row-heights" aria-label="Link to this section">#</a></h3>
+<p>Drag a row's lower edge, at the names, to make it taller or shorter. Double-click the edge for its
+usual height. On a touch screen, press the row's name and choose Taller or Shorter. The rows share the
+height there is until you do, a digital row up to 84 pixels.</p>
+<h3 id="an-analog-channels-scale" tabindex="-1">An analog channel's scale<a class="anchor" href="#an-analog-channels-scale" aria-label="Link to this section">#</a></h3>
+<p>You can zoom and move an analog row's values by the scale at its left:</p>
 <ul>
-<li><strong>Zoom and move</strong> as on the timeline. The view stretches what it shows at once, then folds again
-at the new zoom once you stop.</li>
-<li><strong>Home</strong>, or Fit the window around each occurrence in the ⋯ menu, shows the whole window again,
-and each analog trace's whole range.</li>
-<li><strong>Cursors and spans</strong> are placed as on the timeline, but a cursor doesn't snap to an edge. They
-measure time from the anchor: the readout gives cursors A and B from the anchor and B − A, and a
-span's start and end from the anchor and its duration.</li>
-<li><strong>The analog row's scale</strong> zooms and moves as an overlaid row's does. Enter or a double click
-fits it to the values the fold has met in the window.</li>
+<li><strong>Zoom the values.</strong> Turn the wheel over the scale. In an article, hold Ctrl (Cmd on a Mac) as
+well. On a touch screen, put two fingers on the row, one above the other, and spread them.</li>
+<li><strong>Move them.</strong> Drag the scale up or down. Once you've zoomed in, dragging the trace moves them
+too. On a touch screen, move two fingers up or down the row.</li>
+<li><strong>Fit them.</strong> Double-click the scale to fit it to what's in view. On a phone, tap the figures at the
+end of the name's line, and tap them again to go back.</li>
 </ul>
-<p>The stepper and the Panel button hide while a persistence view shows. Back on the timeline, its
-window, cursors and selection are as you left them.</p>
-<h2 id="editing-annotations" tabindex="-1">Editing annotations<a class="anchor" href="#editing-annotations" aria-label="Link to this section">#</a></h2>
-<p>On the Open page, Edit annotations opens the sidecar's hand-written file for editing: the file
-beside the recording, or the one the recording carries in it. A recording without a sidecar starts
-one. On a capture you've just converted, the notes go into the sidecar of the recording that Save
-writes (<a href="converter.html#converting-in-a-browser">Converting in a browser</a>).</p>
-<p>To add an annotation, drag along the time axis to select a span, or click to place cursor A, and
-press New annotation. It covers the selection, or it's a point at cursor A. Give it a label, and
-its id follows the label until you type one of your own. A page cites it by its id.</p>
+<p>You can have them always fitted to what's in view, in the <a href="#settings">settings</a>, and so can a page that
+shows a recording. Then you can't move them.</p>
+<h3 id="channels-in-one-row" tabindex="-1">Channels in one row<a class="anchor" href="#channels-in-one-row" aria-label="Link to this section">#</a></h3>
+<p>Several analog channels can share a row, as on an oscilloscope. On the Open page and in the <a href="native-viewer.html">native
+viewer</a>, take a row by the grip before its name and let it go over the middle of
+another. Channels in the same unit share a scale, and others keep their own. Press × after a name to give
+that channel its row back. A right click on a row does both too, and so does the sheet that its name
+opens. On a touch screen, that sheet is the way to do it.</p>
+<p>Here three supply rails share a scale, and a load's current and power share a row, each with a scale
+of its own:</p>
 <figure class="shot">
-<img class="face-day" src="img/viewer/editor-day.webp" alt="The editor's head, Download the sidecar and New annotation, over the form of a new annotation: the label &quot;The first read&quot; and the id &quot;the-first-read&quot; that follows it, the start and end of the span selected, Channels, Text, Paint and Measure, and Add" width="907" height="896" loading="lazy">
-<img class="face-night" src="img/viewer/editor-night.webp" alt="The editor's head, Download the sidecar and New annotation, over the form of a new annotation: the label &quot;The first read&quot; and the id &quot;the-first-read&quot; that follows it, the start and end of the span selected, Channels, Text, Paint and Measure, and Add" width="907" height="896" loading="lazy">
+<img class="face-day" src="img/viewer/overlaid-day.webp" alt="overlaid.tickwave on the Open page with its sidecar. The Rails row has V5 solid, V3 and V1 dashed, on one scale from 1 V to 6 V, and beside it each one's name after its line. The row under it has I, whose scale to 150 mA is at its left, and P, whose scale to 400 mW is at its right. EN has a row of its own. The pointer is on the rails while the load is on, and the box there gives V5, V3 and V1, a line each" width="900" height="471" loading="lazy">
+<img class="face-night" src="img/viewer/overlaid-night.webp" alt="overlaid.tickwave on the Open page with its sidecar. The Rails row has V5 solid, V3 and V1 dashed, on one scale from 1 V to 6 V, and beside it each one's name after its line. The row under it has I, whose scale to 150 mA is at its left, and P, whose scale to 400 mW is at its right. EN has a row of its own. The pointer is on the rails while the load is on, and the box there gives V5, V3 and V1, a line each" width="900" height="471" loading="lazy">
 </figure>
-<p>To change an annotation, choose it from the list under the form, or click its label in the view.
-The form's ⋯ menu deletes it, or takes the selection for its span, and the arrows beside it move it
-up or down the list. Order matters, because the view steps through the kind of the first
-annotation. Channels opens a list of the recording's channels, which you filter by typing: choose
-the ones the note is on, or none for every channel. Measure has one choice for each digital
-channel's rate, period and duration.</p>
-<p>A program can write annotations of its own into a generator's file beside the sidecar
-(<a href="annotations.html#a-generators-file">A generator's file</a>). It writes the file again each time
-it runs, so you can read its annotations here but not change them. Name it, in the form's ⋯ menu,
-adds a hand-written annotation that refers to a generated one, so a page can cite it by a name of
-your own. It takes the generated annotation's span and channels, and any field you leave empty. A
-decoded item takes a name of your own the same way, in the sidecar's file (<a href="#citing-a-decoded-item">Citing a decoded
-item</a>).</p>
-<p>Paint offers the roles the sidecar declares. A paint has to name one of them, so declare a new role
-in the sidecar's file first.</p>
-<p>A change that would break one of the sidecar's checks is refused, and the form says why. The
-editor changes only what you change, so the file keeps its comments, its order and its layout.</p>
-<p>On this site, Download the sidecar saves the file to your downloads. When
-<a href="converter.html#opening-a-recording"><code><span class="word">tickwave</span> <span class="word">open</span></code></a> shows the recording, Save the sidecar writes
-it back beside the recording instead. Either one says it's done beside Edit annotations, as &quot;Saved&quot;
-and the file's name, until the next change. For a recording you opened from this computer, the menu
-beside Download the sidecar has Save with its sidecar, which saves one file holding the recording
-and its sidecar. For a capture you converted here, both are in Save's menu.</p>
-<h2 id="keys" tabindex="-1">Keys<a class="anchor" href="#keys" aria-label="Link to this section">#</a></h2>
-<p>A key held with Alt, Ctrl or Cmd is left to the browser. Tab to the view and it shows the plot's
-keys for a few seconds.</p>
+<p>The names at the left say which line is which. Point at the row, and you get every channel's value
+there. If each has a scale of its own, the first one's is beside the row and the second one's at its
+right end. In a row of three or more, press a name to see that one's scale there. One gesture on the
+scale moves them all, and a double click fits each to what's in view.</p>
+<p>Save keeps your rows in the sidecar. <a href="annotations.html#overlays">Overlays</a> says how to write one
+by hand, with a name for the row and a look for each line.</p>
+<h2 id="settings" tabindex="-1">Settings<a class="anchor" href="#settings" aria-label="Link to this section">#</a></h2>
+<p>On the Open page, press Ctrl+, or choose Settings… under the recording's name. What you change there
+takes effect as you press it, and your browser remembers it for the next recording you open.</p>
 <table>
 <thead>
 <tr>
-<th>Where the focus is</th>
+<th>Setting</th>
+<th>What you can choose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The wheel</td>
+<td>whether it zooms in time over the rows, or scrolls them. A phone doesn't have this one</td>
+</tr>
+<tr>
+<td>Decoded values</td>
+<td>hex, decimal or binary. An error keeps the words its decoder has for it, the bytes at the end of a transfer's line stay hex, and a count or a length is always decimal</td>
+</tr>
+<tr>
+<td>Analog rows</td>
+<td>whether each has its whole scale at first, or always fits what's in view</td>
+</tr>
+<tr>
+<td>Memory for decoded items</td>
+<td>how much of a long list stays decoded, from 40 MB to 2.4 GB. A megabyte is about 1,000 items</td>
+</tr>
+</tbody>
+</table>
+<p>A list with more in it than the memory holds keeps what's around the part on the screen. If you go far
+from there, you wait a moment while the rest is decoded. The drawing over the slider shows which part of
+the list stays decoded, and the line under it says how much of it.</p>
+<h2 id="keys" tabindex="-1">Keys<a class="anchor" href="#keys" aria-label="Link to this section">#</a></h2>
+<p>For the plot's keys, click in the plot first, or press Tab until you get to it. With Tab, it shows
+the main ones for a few seconds. The browser keeps any key you press with Alt, Ctrl or Cmd, except
+Ctrl+, on the Open page.</p>
+<table>
+<thead>
+<tr>
+<th>In</th>
 <th>Key</th>
-<th>Does</th>
+<th>What it does</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>The plot</td>
 <td>← →</td>
-<td>move along the capture an eighth of the span shown; with Shift, half</td>
+<td>move by an eighth of what's shown, or by half with Shift</td>
 </tr>
 <tr>
 <td>The plot</td>
@@ -691,209 +918,308 @@ keys for a few seconds.</p>
 <tr>
 <td>The plot</td>
 <td>Home</td>
-<td>show the whole capture, and every analog channel's whole range</td>
+<td>show the whole capture, and all of every scale</td>
+</tr>
+<tr>
+<td>The plot</td>
+<td>Backspace</td>
+<td>go back to what you saw before, or forward again with Shift</td>
 </tr>
 <tr>
 <td>The plot</td>
 <td>Enter</td>
-<td>place cursors A and B at the middle of the view; on a view with decoded tracks, select the item under cursor A</td>
+<td>place cursors A and B in the middle. If there's a decoder, select the item at cursor A</td>
 </tr>
 <tr>
 <td>The plot</td>
 <td>Shift+Enter</td>
-<td>place cursor B at the middle of the view, or A where none is placed</td>
+<td>place cursor B in the middle, or A if there's none</td>
+</tr>
+<tr>
+<td>The plot</td>
+<td>. ,</td>
+<td>take cursor A to the next edge, or the one before</td>
+</tr>
+<tr>
+<td>The plot</td>
+<td>&gt; &lt;</td>
+<td>take cursor B to the next edge, or the one before</td>
 </tr>
 <tr>
 <td>The plot</td>
 <td>Escape</td>
-<td>clear the cursors and the selection</td>
+<td>take the cursors away</td>
+</tr>
+<tr>
+<td>The strip</td>
+<td>← →</td>
+<td>move by a tenth of what's shown, or by all of it with Shift</td>
+</tr>
+<tr>
+<td>The strip</td>
+<td>Home, End</td>
+<td>go to the start of the capture, the end</td>
+</tr>
+<tr>
+<td>The strip</td>
+<td>+ −</td>
+<td>zoom in, zoom out</td>
+</tr>
+<tr>
+<td>An end of what's kept of a capture</td>
+<td>← →</td>
+<td>cut more off, or less, faster with Shift</td>
+</tr>
+<tr>
+<td>An end of what's kept of a capture</td>
+<td>Home, End</td>
+<td>cut nothing off at that end</td>
+</tr>
+<tr>
+<td>An end of what's kept of a capture</td>
+<td>Escape</td>
+<td>take back the last trim</td>
+</tr>
+<tr>
+<td>A cursor's flag</td>
+<td>Enter, Escape</td>
+<td>go to the time typed; put the old one back</td>
 </tr>
 <tr>
 <td>A row's lower edge</td>
 <td>↑ ↓</td>
-<td>make the row shorter or taller; with Shift, by bigger steps</td>
+<td>make the row shorter or taller, faster with Shift</td>
 </tr>
 <tr>
 <td>A row's lower edge</td>
 <td>Home, End</td>
-<td>give the row its least or its greatest height</td>
+<td>the least height, the greatest</td>
 </tr>
 <tr>
 <td>A row's lower edge</td>
 <td>Enter</td>
-<td>give the row its default height</td>
+<td>the usual height</td>
+</tr>
+<tr>
+<td>A row's lower edge</td>
+<td>. , &gt; &lt;</td>
+<td>take a cursor along that row's edges</td>
 </tr>
 <tr>
 <td>An analog scale</td>
-<td>↑ ↓</td>
-<td>move the values; with Shift, by bigger steps</td>
+<td>↑ ↓, + −</td>
+<td>move the values, faster with Shift; zoom them</td>
 </tr>
 <tr>
 <td>An analog scale</td>
-<td>+ −</td>
-<td>zoom the values in or out</td>
+<td>Enter, Home</td>
+<td>fit what's in view; show the whole range</td>
 </tr>
 <tr>
-<td>An analog scale</td>
+<td>A decoder's name</td>
 <td>Enter</td>
-<td>fit the values in view</td>
+<td>open its settings</td>
 </tr>
 <tr>
-<td>An analog scale</td>
-<td>Home</td>
-<td>show the channel's whole range</td>
-</tr>
-<tr>
-<td>A decoded track's name</td>
-<td>Enter</td>
-<td>open its decoder's dialog</td>
-</tr>
-<tr>
-<td>A decoded track's grip</td>
+<td>The dots before a row's name</td>
 <td>↑ ↓</td>
-<td>move the track up or down among its siblings</td>
+<td>move the row</td>
 </tr>
 <tr>
-<td>The panel's tabs</td>
-<td>← →</td>
-<td>go to the tab before or after</td>
+<td>Anywhere in the view</td>
+<td>M</td>
+<td>show what each channel does from A to B, or reads at A alone, or put the list away</td>
 </tr>
 <tr>
-<td>The List's rows</td>
-<td>↑ ↓, Enter</td>
-<td>move along the rows; select the row's item</td>
+<td>Anywhere in the view</td>
+<td>E</td>
+<td>show every pair of edges like A and B's, or put them away</td>
 </tr>
 <tr>
-<td>A ⋯ menu's button</td>
-<td>Enter, ↓ ↑</td>
-<td>open the menu, at its first or its last item</td>
+<td>Anywhere in the view</td>
+<td>/</td>
+<td>open the find</td>
 </tr>
 <tr>
-<td>An open menu</td>
-<td>↑ ↓, Home, End, Enter</td>
-<td>move along it; take the item lit</td>
+<td>Anywhere on the Open page</td>
+<td>Ctrl+,</td>
+<td>open the <a href="#settings">settings</a>, or shut them</td>
 </tr>
 <tr>
-<td>A filtered list</td>
-<td>typing, ↑ ↓, Enter</td>
-<td>filter it; move along it; take the choice lit</td>
+<td>Anywhere in the view</td>
+<td>N, P</td>
+<td>go to the next row of the open list, or the one before. Without a list, to the item, note or pair after the one selected</td>
 </tr>
 <tr>
-<td>A menu, a list or the panel</td>
+<td>A list</td>
+<td>↑ ↓, Page Up, Page Down, Home, End</td>
+<td>go through the rows</td>
+</tr>
+<tr>
+<td>A list</td>
+<td>Enter</td>
+<td>go to the row in the plot</td>
+</tr>
+<tr>
+<td>An item's card</td>
+<td>← →, Home, End</td>
+<td>go through its parts</td>
+</tr>
+<tr>
+<td>The find's box</td>
 <td>Escape</td>
-<td>close the menu or the list, or give the focus back to the plot</td>
+<td>empty it, then go back to the plot</td>
 </tr>
 <tr>
-<td>The decoder dialog</td>
+<td>The limit</td>
+<td>↑ ↓</td>
+<td>make it a little longer or shorter</td>
+</tr>
+<tr>
+<td>The limit</td>
+<td>Enter, Escape</td>
+<td>take the time typed; put the old one back</td>
+</tr>
+<tr>
+<td>The shelf's upper edge</td>
+<td>↑ ↓, Enter</td>
+<td>make it taller or shorter; its usual height</td>
+</tr>
+<tr>
+<td>A menu</td>
+<td>↑ ↓, Home, End, Enter</td>
+<td>go through it; choose</td>
+</tr>
+<tr>
+<td>A menu, a list or an item's details</td>
+<td>Escape</td>
+<td>close it, or go back to the plot</td>
+</tr>
+<tr>
+<td>A decoder's form</td>
 <td>Enter in a field</td>
 <td>save</td>
 </tr>
 <tr>
-<td>The decoder dialog</td>
+<td>A decoder's form</td>
 <td>Escape</td>
-<td>close an open dropdown, else the dialog, as Cancel does</td>
+<td>cancel</td>
 </tr>
 </tbody>
 </table>
-<p>Tab reaches the panel's tabs after the plot, with the readout between them where the panel is
-beside the plot. It reaches each decoded track's name after the rows' lower edges, then its grip,
-then its ⋯.</p>
-<p>A persistence view's plot takes the same keys, inside the window around each occurrence. There,
-Home shows that whole window, with each analog trace's whole range, and Enter only places cursors.</p>
-<h2 id="what-a-reading-can-be-trusted-to" tabindex="-1">What a reading can be trusted to<a class="anchor" href="#what-a-reading-can-be-trusted-to" aria-label="Link to this section">#</a></h2>
+<p>A persistence view takes the plot's keys too, but no key takes its cursors along edges.</p>
+<h2 id="how-exact-a-reading-is" tabindex="-1">How exact a reading is<a class="anchor" href="#how-exact-a-reading-is" aria-label="Link to this section">#</a></h2>
+<p>tickwave shows no more digits than the recording has. These are the cases where a figure is less
+exact than it looks, or comes with a condition:</p>
 <ul>
-<li><strong>A time</strong> is never finer than the recording's tick, the time its source resolved, and a readout
-shows no more digits than the tick carries.</li>
-<li><strong>An analog value</strong> stored as the instrument's integer codes reads to the digit one code step
-carries, and so do a scale's marks (<a href="#how-the-scale-starts">How the scale starts</a>). One stored as
-a 32-bit float has no step, and reads to four significant figures
-(<a href="converter.html#analog-channels">Analog channels</a>).</li>
-<li><strong>Several edges in one pixel, zoomed far out,</strong> read from the recording's overview, which keeps
-each stretch's edge count to within about 19 %, and its time high to the nearest fourteenth.
-There the label gives the range those allow, such as &quot;1,024 to 1,217 edges&quot; and &quot;high 32.1 to
-39.3 %&quot;. A stretch with edges and almost no time high reads &quot;high under 3.6 %&quot;, because the edges
-show the channel did go high. Closer in, the view reads the edges themselves, and the figures are
-exact.</li>
-<li><strong>A clock measure</strong> over a span, the running clock, is the mean of the periods with the pauses
-left out. Past 2,097,152 different periods it takes every period, pauses included, and the
-readout says so.</li>
-<li><strong>A pulse at a gap,</strong> where the instrument lost edges, reads &quot;at least&quot; its width.</li>
-<li><strong>A merged recording's reading</strong> keeps to the tick of the recording its channel came from, and a
-span between two recordings' channels to the coarser of their ticks. Instruments' clocks drift
-apart, so channels from two instruments only line up as well as the merge's alignment and stretch
-make them (<a href="converter.html#merging-recordings">Merging recordings</a>).</li>
-<li><strong>A rate the converter inferred</strong> for a Saleae export of version 0 can come out lower than the
-capture's. The recording then claims coarser timing than the capture had, never finer, and it
-says whether its rate was inferred or given
-(<a href="converter.html#from-a-saleae-export">From a Saleae export</a>).</li>
-<li><strong>A decoded item</strong> from a window the decoder's pass hasn't reached is provisional: it says what it
-couldn't know, and draws pale and dashed until the pass makes it exact. A decoded item's or an
-annotation's measure keeps to the digits the recording supports.</li>
-<li><strong>A persistence view's count</strong> is exact while each occurrence's window holds at most 64 edges or
-samples a pixel column. Zoomed out past that, an occurrence draws from the recording's overview,
-whose stretches lie where the recording puts them, not where the occurrence does. A pixel there
-counts the occurrences whose overview reaches it.</li>
+<li><strong>Several edges in a pixel, zoomed far out.</strong> The count and the time high come as a range, because
+they come from a summary of the recording. That has the count to within about 19%, and the time
+high to a fourteenth. Zoom in, and both are exact.</li>
+<li><strong>A clock's rate over a stretch</strong> is the mean of its periods, with the pauses left out. If a
+stretch has more than 2,097,152 different periods, the pauses count too, and the clock's tip says
+so.</li>
+<li><strong>An analog value</strong> reads to one step of the instrument that measured it. If the capture doesn't
+say what a step is, it reads to four figures (<a href="converter.html#analog-channels">Analog channels</a>).</li>
+<li><strong>A merged recording.</strong> Two instruments' clocks drift apart, so their channels only line up as
+well as you lined them up (<a href="converter.html#merging-recordings">Merging recordings</a>). In the list of
+pairs, a time between the two reads to the coarser one's tick. A cursor belongs to no channel, so
+its flag reads to the finer one's, and the last digits can be more than the coarser one knew.</li>
+<li><strong>A Logic 2 export of version 0</strong> doesn't say how fast its digital channels were sampled, so
+tickwave works it out from the edges. With few edges that can come out too slow. If you know the
+rate, type it under Sample rate when you open the export (<a href="converter.html#the-sample-rate">The sample
+rate</a>).</li>
+<li><strong>A decoded item that's pale and dashed</strong> isn't final. The decoder started in the middle to show
+you something, and hasn't come this far from the start.</li>
+<li><strong>A persistence view, zoomed out.</strong> Once an occurrence has more than 64 edges or samples in a
+pixel's width, it's drawn from the summary too, and the count at a pixel is approximate.</li>
 </ul>
 <h2 id="when-a-recording-wont-open-or-convert" tabindex="-1">When a recording won't open or convert<a class="anchor" href="#when-a-recording-wont-open-or-convert" aria-label="Link to this section">#</a></h2>
-<p>Each case gives what you see, why it happens, and what to do.</p>
+<p>If it opened, but a decoder has nothing to show, see <a href="decoders.html#my-decoder-shows-nothing">My decoder shows
+nothing</a>.</p>
+<p>From an address:</p>
 <ul>
-<li><strong>&quot;… didn't send the recording. Its server may not let other sites read its files&quot;</strong> The
-recording is on another site, whose server doesn't let other sites read its files (CORS), or is
-out of reach. Ask the site to send <code>Access-Control-Allow-Origin</code>, or download the file and open
-it from this computer (<a href="#the-open-pages-address">The Open page's address</a>).</li>
-<li><strong>&quot;There's no file at …: the server answered 404.&quot;</strong> Nothing is at that address, so check it.</li>
-<li><strong>&quot;… doesn't end in .tickwave.&quot;</strong> The address names another file, such as a sidecar. Give the
-recording's own address, with the sidecar's beside it.</li>
-<li><strong>Two steps: download it, then choose it.</strong> The address is a GitHub attachment, and GitHub
-doesn't let other sites read those (<a href="#sharing-a-capture-on-github">Sharing a capture on GitHub</a>).</li>
-<li><strong>&quot;… isn't a tickwave recording.&quot;</strong> The file isn't a recording, so convert the capture first.</li>
-<li><strong>&quot;… is a tickwave recording cut off before its end, or still being written.&quot;</strong> A crash, a power
-cut or a full disk stopped its writer before the index at its end.
-<a href="converter.html#repairing-a-recording"><code><span class="word">tickwave</span> <span class="word">repair</span></code></a> finishes it, and <code><span class="word">tickwave</span> <span class="word">info</span></code> names
-<code><span class="word">repair</span></code> for it. A recording still being written opens once its writer has finished it.</li>
-<li><strong>&quot;There's nothing here to open or convert.&quot;</strong> The files are neither a recording nor a capture
-the page reads. Logic 2's own <code><span class="word">.sal</span></code> files are one of these, so export the capture from Logic 2
-as binary raw data first (<a href="converter.html#converting-a-capture">Converting a capture</a>).</li>
-<li><strong>&quot;… couldn't be unzipped&quot;</strong> The zip holds two files with the same name, a file that's encrypted,
-or one compressed some other way than stored or deflated, and the page says which. Zip the files
-again with no password and no two files of one name, as common zip tools write them.</li>
-<li><strong>&quot;… holds nothing to open or convert&quot;</strong> The zip holds no recording and no capture.</li>
-<li><strong>&quot;The sidecar has problems, so the recording shows without its annotations:&quot;</strong> and a list. Mend
-each problem the list names. <a href="converter.html#checking-a-sidecar"><code><span class="word">tickwave</span> <span class="word">annotations</span> <span class="word">check</span></code></a>
-lists the same problems.</li>
-<li><strong>A row that says it's unavailable.</strong> The recording holds a channel this viewer can't read, such
-as one a newer tool wrote in a way this version doesn't know. Its row keeps its place, but
-nothing of it is drawn. Annotations that name it are left out, and a note under the view says
-which. Open it in a newer tickwave.</li>
-<li><strong>A Saleae export with an unexpected sample rate.</strong> Version 0 exports don't record their digital
-channels' rate, so the converter infers it from the edges, and with few edges it can come out
-low. Give the rate the capture ran at, under Sample rate on the Open page, or with <code><span class="word">--rate</span></code>
-(<a href="converter.html#from-a-saleae-export">From a Saleae export</a>).</li>
-<li><strong>A decoder's track with nothing in it.</strong> Its dialog says why, where the channels tell: two of its
-inputs on one channel, or an input's channel with no edges. Choose the right channels in its
-form.</li>
-<li><strong>&quot;The decoders' change can't go into the sidecar: …&quot;</strong> This shows on the Open page, beside Edit
-annotations. The view decodes as you changed it, but the sidecar's file can't take the tables,
-and the rest of the line says why, such as where the file writes its <code><span class="word">decode</span></code> tables as an inline
-array, or where a persistence view's anchor needs an analysis the change removes. Edit the file's
-<code><span class="word">[[decode]]</span></code> tables by hand (<a href="annotations.html#decoding">Decoding</a>).</li>
-<li><strong>&quot;persistence &quot;…&quot;: the sidecar has no [[persistence]] table &quot;…&quot;&quot;</strong> The page's address, or the
-link you followed, names a persistence view the sidecar doesn't declare. The view shows the
-timeline instead, and the Persistence view dropdown lists the views the sidecar has
-(<a href="#persistence-views">Persistence views</a>).</li>
+<li><strong>&quot;… didn't send the recording. Its server may not let other sites read its files&quot;</strong> Download the
+file and open it from your computer. If the site is yours, have it send the header
+<code>Access-Control-Allow-Origin</code>, as GitHub Pages does.</li>
+<li><strong>&quot;There's no file at …: the server answered 404.&quot;</strong> Check the address.</li>
+<li><strong>&quot;… doesn't end in .tickwave.&quot;</strong> Give the recording's own address, not its sidecar's or a page's.
+A capture has to be on your computer to be converted.</li>
+<li><strong>&quot;… changed on the server while it was read: reload the page&quot;</strong> Somebody put another recording in
+its place. Reload the page.</li>
 </ul>
+<p>From your computer:</p>
+<ul>
+<li><strong>&quot;tickwave doesn't read Logic 2's own .sal files.&quot;</strong> Export the raw data from Logic 2, in the
+binary format, and open the folder it writes. The page shows where to click.</li>
+<li><strong>&quot;tickwave doesn't read DSView's own .dsl files.&quot;</strong> Open it in DSView, choose File, then Export,
+and open the CSV or VCD file it writes.</li>
+<li><strong>&quot;There's nothing here to open or convert.&quot;</strong> It isn't a kind of file tickwave reads. <a href="#opening-a-recording">Opening a
+recording</a> has the list.</li>
+<li><strong>&quot;… isn't a tickwave recording.&quot;</strong> The name ends in <code><span class="word">.tickwave</span></code>, but the file is something else.
+If it came from a link, you may have saved the web page in place of the file.</li>
+<li><strong>&quot;… is a tickwave recording cut off before its end, or still being written.&quot;</strong> If it's still
+being written, wait, or open it in the <a href="native-viewer.html#a-recording-thats-still-being-written">native
+viewer</a>, which shows it as it grows. Otherwise
+the program that wrote it stopped early. Press Repair a copy, and you download a finished recording
+of what there is, such as <code>capture-repaired.tickwave</code>, which also opens. Yours stays as it is. The
+command <a href="converter.html#repairing-a-recording"><code><span class="word">tickwave</span> <span class="word">repair</span></code></a> makes the same copy.</li>
+<li><strong>&quot;… It can't be repaired: …&quot;</strong> The page then says why. Often the file stops before the first of
+its data was written, so there's nothing to save. If the recording was cut, moved or merged, make
+it again from its captures.</li>
+<li><strong>&quot;… couldn't be unzipped&quot;</strong> Two files in the zip have the same name, or it has a password, or
+it's compressed in an unusual way. The page says which. Zip the files again.</li>
+</ul>
+<p>When some of it is missing:</p>
+<ul>
+<li><strong>&quot;Left out: …: its samples do not lie evenly in time&quot;</strong> A column of the CSV file only has a row
+where its value changed, or has rows missing. Export it with every sample.</li>
+<li><strong>&quot;Left out: …&quot;</strong> or <strong>&quot;… couldn't be read&quot;</strong>, with a row and a column. The CSV file has something
+there that isn't a time, a level or a number. <a href="converter.html#from-a-csv-file">From a CSV file</a> says
+how a table has to look.</li>
+<li><strong>&quot;Left out: …: a sidecar opens only with the recording it names&quot;</strong> You chose a sidecar with a
+capture. Open it with the recording it was made for.</li>
+<li><strong>&quot;In …-repaired.tickwave: left out what the bundled hand-written file holds: …&quot;</strong> The recording you
+repaired had notes of yours saved in it, and the copy doesn't have them. The line lists them, so you
+can write them again.</li>
+<li><strong>&quot;The sidecar has problems, so the recording shows without what breaks a rule:&quot;</strong> The list under
+it says what to mend. If it says the sidecar is for another recording, you have the wrong one of
+the two. If you're writing the sidecar yourself, its <code><span class="word">recording_id</span></code> is the Content id, which the
+recording's name has under All details.</li>
+<li><strong>&quot;decode … does not bind: …&quot;</strong> The sidecar asks for a decoder that this tickwave doesn't have, or
+gives it a setting it doesn't take. A newer tickwave may have it. The other decoders carry on.</li>
+<li><strong>A row says &quot;unavailable to this version&quot;.</strong> A newer tool wrote that channel. Open it in a newer
+tickwave.</li>
+<li><strong>&quot;persistence &quot;…&quot;: the sidecar has no [[persistence]] table &quot;…&quot;&quot;</strong> The link names a persistence
+view that the sidecar doesn't have. The entry at the foot goes to those it does.</li>
+<li><strong>&quot;The decoders' change can't go into the sidecar: …&quot;</strong> You see the change, but it won't be saved.
+The rest of the line says why. Change the sidecar's <code><span class="word">[[decode]]</span></code> tables by hand
+(<a href="annotations.html#decoding">Decoding</a>).</li>
+</ul>
+<h2 id="how-it-works-inside" tabindex="-1">How it works inside<a class="anchor" href="#how-it-works-inside" aria-label="Link to this section">#</a></h2>
+<p>You don't need any of this to use the viewer.</p>
+<p><strong>The shade of a crowded row</strong> gives the rate in edges a second. It's faintest at one a second or
+fewer, darkest at 100 million, and goes up by the same step for every tenfold in between. The lines
+at the top and the bottom of the shade say where the channel spent its time: the darker of the two
+is the level it was at for longer.</p>
+<p><strong>How a scale starts.</strong> An analog row starts with its channel's least value at the bottom and its
+greatest at the top, rounded out to the instrument's steps. You can zoom in as far as four of those
+steps.</p>
+<p><strong>How a view decodes.</strong> A decoder has to start at the beginning, because what a bit means can depend
+on one long before it. So a view decodes the whole recording from its start, and draws the part on
+your screen ahead of that, pale and dashed. If the recording has a decode record, a copy of what the
+decoders found, there's nothing to wait for. A decoder's name says when it hasn't, as you point at
+it, and how far the decoder has come. For a long capture, write one <a href="converter.html#writing-the-decode-into-the-recording">with the
+command</a>, or tick What was decoded too in <a href="#sending-a-recording-to-somebody">Send
+it</a>.</p>
 <h2 id="where-next" tabindex="-1">Where next<a class="anchor" href="#where-next" aria-label="Link to this section">#</a></h2>
 <ul>
-<li><a href="getting-started.html">Getting started</a>: a recording, decoded, read and cited.</li>
-<li><a href="worked-example.html">A worked example</a>: a long capture's citations, checked from the command
-line and in the viewer.</li>
-<li><a href="native-viewer.html">The native viewer</a>: the same view in a desktop app.</li>
-<li><a href="converter.html">The converter</a>: converting captures, and every command of <code><span class="word">tickwave</span></code>.</li>
-<li><a href="render.html">Rendering a figure</a>: a window of a recording drawn as an SVG or a PNG, as the viewer
-draws it.</li>
-<li><a href="elements.html">Elements</a>: putting a view, an inset or a reference in your own
-page.</li>
-<li><a href="annotations.html">Sidecar</a>: annotations, roles and decoders beside a recording.</li>
+<li><a href="decoders.html">The decoders</a>: what each one needs, and what it shows.</li>
+<li><a href="native-viewer.html">The native viewer</a>: the same viewer as a program of its own.</li>
+<li><a href="converter.html">The converter</a>: converting captures, and everything the command does.</li>
+<li><a href="render.html">Rendering a figure</a>: a part of a recording as an SVG or a PNG.</li>
+<li><a href="elements.html">Elements</a>: a recording in your own page.</li>
+<li><a href="worked-example.html">A worked example</a>: a measurement from a published recording, put in a page's
+text.</li>
 </ul>
 <p class="doc-source">From <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/site/docs/viewer.md">tickwave</a>, where changes to this page go.</p></article>
 </div>

@@ -1,0 +1,2495 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JSON answers – tickwave – Escapement Project</title>
+<meta name="description" content="Every key that tickwave look, edges and measure write with --json: its type, what it says, and when it's null or missing.">
+<link rel="canonical" href="https://escapement-project.github.io/tickwave/docs/answers.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Escapement Project">
+<meta property="og:title" content="JSON answers – tickwave – Escapement Project">
+<meta property="og:description" content="Every key that tickwave look, edges and measure write with --json: its type, what it says, and when it's null or missing.">
+<meta property="og:url" content="https://escapement-project.github.io/tickwave/docs/answers.html">
+<meta property="og:image" content="https://escapement-project.github.io/tickwave/card-tickwave.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Escapement Project. tickwave. A web viewer for mixed-signal captures, built to sit inside a page.">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+// .js, as on the project's other pages, for a shared rule that needs a script to run; and a face
+// chosen on an earlier visit, applied before the first paint. The project's sites share the key.
+document.documentElement.classList.add("js"); try { const f = localStorage.getItem("face"); if (f === "day" || f === "night") document.documentElement.dataset.face = f; } catch {}
+</script>
+<link rel="preload" href="../fonts/saira-expanded.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="../favicon-tickwave.ico">
+<link rel="stylesheet" href="../tokens.css">
+<script>
+// Firefox never starts a fallback face while its web font loads, so until Martian Mono arrives code
+// would set in plain monospace and its paragraphs would re-wrap. The code face's fallback fits it
+// exactly. Hanken's and Saira's fit only on average, so starting them can re-wrap other lines.
+for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.stretch === "100%") f.load();
+</script>
+<link rel="stylesheet" href="../base.css">
+<link rel="stylesheet" href="../tickwave.css">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../doc.css">
+<script type="module" src="../site.js"></script>
+</head>
+<body class="doc-page">
+<a class="skip" href="#main">Skip to the content</a>
+<header data-published="https://escapement-project.github.io">
+  <div class="wrap">
+    <a class="brand" href="https://escapement-project.github.io/" data-page="landing"><svg aria-hidden="true" fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill-rule="evenodd" d="M32,3 A29,29 0 1,0 32.01,3 Z M32,9 A23,23 0 1,0 32.01,9 Z"/><path d="M9.796,38 H29 V20 H51.621 A23,23 0 0,1 54.204,26 H35 V44 H12.379 A23,23 0 0,1 9.796,38 Z"/></svg><span class="name">Escapement Project</span></a>
+    <nav id="places" aria-label="Escapement Project"><a href="https://escapement-project.github.io/verge/" data-page="verge">Verge</a><span class="product"><a href="../index.html" data-page="tickwave" aria-current="true">tickwave</a><a href="../open.html" data-page="tickwave/open">Open</a><a href="../docs/index.html" data-page="tickwave/docs" aria-label="tickwave docs" aria-current="true">Docs</a></span><a href="https://escapement-project.github.io/#source">Source</a></nav>
+    <button class="switch" id="faces" type="button" role="switch" aria-checked="false" aria-label="Night face"><span class="track"><span class="thumb"><svg class="wheel" viewBox="0 0 40 40" aria-hidden="true"><g transform="translate(14 3) scale(.75)"><circle cx="8" cy="8" r="3.2" fill="currentColor"/><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></g><g transform="rotate(180 20 20) translate(14 3) scale(.75)"><path d="M10.8 1.8a6.3 6.3 0 1 0 3.4 10.6A5.2 5.2 0 0 1 10.8 1.8z" fill="currentColor"/></g></svg></span></span></button>
+  </div>
+</header>
+<main id="main" class="wrap">
+<div class="doc-wrap">
+<button class="doc-bar" type="button" aria-expanded="false" aria-controls="doc-rail"><span class="label">Contents</span><span class="where">JSON answers</span></button>
+<div class="doc-rail" id="doc-rail">
+<search class="find" data-index="search.json">
+<input id="find" type="search" role="combobox" aria-label="Search tickwave's docs" aria-autocomplete="list" aria-expanded="false" aria-controls="found" placeholder="Search the docs" autocomplete="off" spellcheck="false" enterkeyhint="search">
+<kbd class="key" aria-hidden="true">/</kbd>
+<button class="clear" type="button" aria-label="Clear the search" hidden></button>
+<p class="count" role="status"></p>
+</search>
+<div class="doc-list"><nav class="doc-nav" aria-label="tickwave's docs">
+<details class="group"><summary>Using it</summary><ul>
+<li><a href="getting-started.html">Getting started</a></li>
+<li><a href="viewer.html">Viewer</a></li>
+<li><a href="decoders.html">Decoders</a></li>
+<li><a href="native-viewer.html">Native viewer</a></li>
+<li><a href="converter.html">Converter</a></li>
+<li><a href="render.html">Render</a></li>
+<li><a href="python.html">Python</a></li>
+<li><a href="worked-example.html">Worked example</a></li>
+</ul></details>
+<details class="group"><summary>In your page</summary><ul>
+<li><a href="elements.html">Elements</a></li>
+<li><a href="charts.html">Charts</a></li>
+</ul></details>
+<details class="group"><summary>The files</summary><ul>
+<li><a href="how-it-works.html">How it works</a></li>
+<li><a href="format.html">Format</a></li>
+<li><a href="decode-record.html">Decode record</a></li>
+<li><a href="annotations.html">Sidecar</a></li>
+</ul></details>
+<details class="group" open><summary>For program and decoder authors</summary><ul>
+<li><a href="decoding.html">Writing a decoder</a></li>
+<li><a href="answers.html" aria-current="page">JSON answers</a><ul class="toc"><li><a href="#before-you-write-a-script">Before you write a script</a></li><li><a href="#how-to-read-the-tables">How to read the tables</a></li><li><a href="#what-every-answer-has">What every answer has</a><ul><li><a href="#what-you-can-rely-on">What you can rely on</a></li></ul></li><li><a href="#what-look-writes">What <code><span class="word">look</span></code> writes</a><ul><li><a href="#a-channel">A channel</a></li><li><a href="#a-follower">A follower</a></li><li><a href="#unlike-the-rest">Unlike the rest</a></li><li><a href="#a-protocol">A protocol</a></li><li><a href="#a-reading">A reading</a></li><li><a href="#what-look-left-out">What <code><span class="word">look</span></code> left out</a></li></ul></li><li><a href="#what-look---against-writes">What <code><span class="word">look</span> <span class="word">--against</span></code> writes</a><ul><li><a href="#a-shared-edge">A shared edge</a></li><li><a href="#a-difference">A difference</a></li><li><a href="#an-edge-list">An edge list</a></li><li><a href="#a-level">A level</a></li><li><a href="#what-wasnt-compared">What wasn't compared</a></li></ul></li><li><a href="#what-edges-writes">What <code><span class="word">edges</span></code> writes</a></li><li><a href="#what-measure-writes">What <code><span class="word">measure</span></code> writes</a></li><li><a href="#what-they-share">What they share</a><ul><li><a href="#length-groups">Length groups</a></li><li><a href="#gaps">Gaps</a></li></ul></li></ul></li>
+<li><a href="egui.html">egui crate</a></li>
+</ul></details>
+<details class="group"><summary>Building it yourself</summary><ul>
+<li><a href="architecture.html">Architecture</a></li>
+<li><a href="building.html">Building</a></li>
+</ul></details>
+</nav>
+<div class="found" id="found" role="listbox" aria-label="Sections found" hidden></div></div></div>
+<article class="doc"><h1 id="json-answers" tabindex="-1">JSON answers</h1>
+<p><code><span class="word">tickwave</span> <span class="word">look</span></code>, <code><span class="word">edges</span></code> and <code><span class="word">measure</span></code> write what they find as JSON if you give them <code><span class="word">--json</span></code>. This
+is what each key says, for when you write a script that reads one. What the commands are for, and
+what you can ask of them, is in <a href="converter.html#looking-at-a-capture-you-dont-know">the converter's
+page</a>.</p>
+<h2 id="before-you-write-a-script" tabindex="-1">Before you write a script<a class="anchor" href="#before-you-write-a-script" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><strong>Check that the answer is whole.</strong> <code><span class="word">edges</span></code> and <code><span class="word">measure</span></code> write several lines, each a JSON object:
+first what you asked, then the rows, and last an object whose one key is <code><span class="word">closing</span></code>. If that line
+isn't there, the answer was cut off, and you can't go by the rows you got. <code><span class="word">look</span></code> writes one
+object on one line, so if it was cut off, it doesn't parse.</li>
+<li><strong><code><span class="word">edges</span></code> has rows that aren't edges.</strong> There's one where a channel stops being known, because
+samples were lost or the channel ended, and another where it's known again. These rows have
+<code><span class="word">&quot;edge&quot;:</span> <span class="word">false</span></code>, and they come even if you only asked for rises. The row of an edge has no <code><span class="word">edge</span></code>
+key. In jq, <code><span class="word">select(.tick</span> <span class="word">and</span> <span class="word">.edge</span> <span class="word">!=</span> <span class="word">false)</span></code> leaves the edges and nothing else.</li>
+<li><strong>Times are in ticks</strong>, the recording's own unit of time, counted from its start. For seconds,
+multiply by the second number of <code>recording.ticks_per_second</code> and divide by the first.</li>
+<li><strong>A length can be a fraction of a tick.</strong> In a merge, one instrument's time may have been
+stretched to line it up with the other's. Its edges are then rounded to a whole tick, and the
+lengths between them aren't: two edges can be at 1002 and 2004, and 1002.001 ticks apart. An
+average, such as <code><span class="word">mean</span></code> or a <code><span class="word">pulse_unit</span></code>, can be a fraction in any recording.</li>
+<li><strong><code><span class="word">null</span></code> doesn't mean no.</strong> A <code><span class="word">level</span></code> of <code><span class="word">null</span></code> isn't low: the channel wasn't recorded there. The
+tables say what <code><span class="word">null</span></code> means for each key that can have it. To jq, <code><span class="word">null</span></code> and <code><span class="word">false</span></code> are both
+false, so write <code><span class="word">.level</span> <span class="word">==</span> <span class="word">false</span></code>, not <code><span class="word">.level</span> <span class="word">|</span> <span class="word">not</span></code>.</li>
+<li><strong><code><span class="word">asked.window</span></code> is only there if your window was cut.</strong> It's the window you gave, where that goes
+past the recording, and <code><span class="word">asked.span</span></code> is the part the recording has. Otherwise there's only
+<code><span class="word">asked.span</span></code>.</li>
+</ul>
+<h2 id="how-to-read-the-tables" tabindex="-1">How to read the tables<a class="anchor" href="#how-to-read-the-tables" aria-label="Link to this section">#</a></h2>
+<p>A dot goes into an object, and <code><span class="word">[]</span></code> into each entry of a list, as in jq. So <code><span class="word">first_edges[].at</span></code> is
+the <code><span class="word">at</span></code> of each entry in <code><span class="word">first_edges</span></code>.</p>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>integer</td>
+<td>a whole number: how many there are, or a time in whole ticks</td>
+</tr>
+<tr>
+<td>number</td>
+<td>a value in the channel's unit, a rate, or a share, where 1 is all of it</td>
+</tr>
+<tr>
+<td>tick</td>
+<td>a place in the recording, always a whole number</td>
+</tr>
+<tr>
+<td>length</td>
+<td>how long something lasts, in ticks: a whole number, or a fraction</td>
+</tr>
+<tr>
+<td>reading</td>
+<td>what a channel has at one time: a digital one its level, <code><span class="word">true</span></code> for high, an analog one its value in its unit</td>
+</tr>
+<tr>
+<td>span</td>
+<td><code><span class="word">[from,</span> <span class="word">to]</span></code>, two ticks. They go into <code><span class="word">--window</span></code> as <code><span class="word">from..to</span></code></td>
+</tr>
+<tr>
+<td>pair</td>
+<td>an object with two keys: <code><span class="word">recording</span></code> for the first recording you gave, and <code><span class="word">against</span></code> for the other. Only <code><span class="word">look</span> <span class="word">--against</span></code> has these</td>
+</tr>
+<tr>
+<td>or null</td>
+<td>the key is always there, and its value may be <code><span class="word">null</span></code></td>
+</tr>
+<tr>
+<td>or missing</td>
+<td>the key may not be there</td>
+</tr>
+</tbody>
+</table>
+<p>A string, a boolean, a list and an object are what JSON calls them. A type that is a link has a
+table of its own, with the keys of that object.</p>
+<h2 id="what-every-answer-has" tabindex="-1">What every answer has<a class="anchor" href="#what-every-answer-has" aria-label="Link to this section">#</a></h2>
+<p>For <code><span class="word">look</span></code> it's the start of the only object, and for <code><span class="word">edges</span></code> and <code><span class="word">measure</span></code> it's the first line.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">format</span></code></td>
+<td>string</td>
+<td><code><span class="word">&quot;tickwave-answer/1&quot;</span></code>, the version of these keys. <a href="#what-you-can-rely-on">What you can rely on</a> says what it promises</td>
+</tr>
+<tr>
+<td><code><span class="word">tickwave</span></code></td>
+<td>string</td>
+<td>the version of tickwave that wrote it</td>
+</tr>
+<tr>
+<td><code><span class="word">command</span></code></td>
+<td><code><span class="word">&quot;look&quot;</span></code>, <code><span class="word">&quot;edges&quot;</span></code> or <code><span class="word">&quot;measure&quot;</span></code></td>
+<td>the command. <code><span class="word">look</span> <span class="word">--against</span></code> says <code><span class="word">&quot;look&quot;</span></code> too, and only its answer has the key <code><span class="word">against</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">recording</span></code></td>
+<td>object</td>
+<td>the recording you asked about</td>
+</tr>
+<tr>
+<td><code><span class="word">recording.name</span></code></td>
+<td>string</td>
+<td>its file's name. <code><span class="word">look</span> <span class="word">--against</span></code> puts folders in front if both files have the same name</td>
+</tr>
+<tr>
+<td><code><span class="word">recording.content_id</span></code></td>
+<td>string</td>
+<td>what identifies its data. If you gave a capture, such as a VCD file, it's that of the recording <code><span class="word">tickwave</span> <span class="word">convert</span></code> makes of it</td>
+</tr>
+<tr>
+<td><code>recording.ticks_per_second</code></td>
+<td>list of 2 integers</td>
+<td>ticks per second as a fraction, the first number over the second. <code><span class="word">[1000000000,</span> <span class="word">1]</span></code> is a tick of 1 ns</td>
+</tr>
+<tr>
+<td><code><span class="word">recording.length</span></code></td>
+<td>integer</td>
+<td>how long it is, in ticks</td>
+</tr>
+<tr>
+<td><code><span class="word">asked</span></code></td>
+<td>object</td>
+<td>what you asked. Each command adds keys of its own to it</td>
+</tr>
+<tr>
+<td><code><span class="word">asked.span</span></code></td>
+<td>span</td>
+<td>the part it looked at: your window, or the whole recording</td>
+</tr>
+<tr>
+<td><code><span class="word">asked.window</span></code></td>
+<td>span or missing</td>
+<td>the window you gave, only where it goes past the recording</td>
+</tr>
+</tbody>
+</table>
+<h3 id="what-you-can-rely-on" tabindex="-1">What you can rely on<a class="anchor" href="#what-you-can-rely-on" aria-label="Link to this section">#</a></h3>
+<p>While <code><span class="word">format</span></code> says <code><span class="word">tickwave-answer/1</span></code>, no key is renamed, and none changes its meaning. A later
+version may add keys, or a new value where a key has a few to choose from, such as <code><span class="word">what</span></code>. So let your
+script pass over what it doesn't know.</p>
+<p>What <code><span class="word">look</span></code> finds isn't part of that. Another version may see something this one misses, or say it
+another way, and <code><span class="word">tickwave</span></code> says which version you have.</p>
+<h2 id="what-look-writes" tabindex="-1">What <code><span class="word">look</span></code> writes<a class="anchor" href="#what-look-writes" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">look</span> <span style="color:var(--code-string)">testdata/look/relay.tickwave</span> <span style="color:var(--code-string)">--json</span>
+</code></pre>
+<p>It's all on one line. Here it's laid out, and a line with <code><span class="word">…</span></code> says what was cut:</p>
+<pre><code class="language-json"><span style="color:var(--ink-2)">{</span>
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">format</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"tickwave-answer/1"</span><span style="color:var(--ink-2)">,</span>
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">tickwave</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"0.4.0"</span><span style="color:var(--ink-2)">,</span>
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">command</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"look"</span><span style="color:var(--ink-2)">,</span>
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">recording</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">{</span>
+    <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">name</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"relay.tickwave"</span><span style="color:var(--ink-2)">,</span>
+    <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">content_id</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6"</span><span style="color:var(--ink-2)">,</span>
+    <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">ticks_per_second</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">1000000000</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">1</span><span style="color:var(--ink-2)">],</span>
+    <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">length</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">142894399</span>
+  <span style="color:var(--ink-2)">},</span>
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">asked</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channels</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[],</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">span</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">142894399</span><span style="color:var(--ink-2)">]},</span>
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channels</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span>
+    <span style="color:var(--ink-2)">{</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">name</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"LOG"</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">known</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">142894399</span><span style="color:var(--ink-2)">],</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">unknown</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">count</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">ticks</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">samples</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">first</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[]},</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">kind</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"digital"</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">step</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">1</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">starts</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">true</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">edges</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">6576</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">first_edges</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span>
+        <span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">at</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">1000000</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">rises</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">false</span><span style="color:var(--ink-2)">},</span>
+        … the rest of LOG<span style="color:var(--ink-2)">,</span> then RELAY and FAN
+  <span style="color:var(--ink-2)">],</span>
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">follows</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[],</span>
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">unlike</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span>
+    <span style="color:var(--ink-2)">{</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channel</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"LOG"</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">what</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"pulses"</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">pulse_unit_ticks</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">8681</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">pulses</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">24</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">places</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">8</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">at</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">10715161</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">28715161</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">46715161</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">64715161</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">83053720</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">101053720</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">119053720</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">137053720</span><span style="color:var(--ink-2)">],</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">beside</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channel</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"RELAY"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">near</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">8</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">of</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">8</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">within</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">700</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">median</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">700</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">edges</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">8</span><span style="color:var(--ink-2)">}],</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">no_nearer</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-string)">"FAN"</span><span style="color:var(--ink-2)">]</span>
+    <span style="color:var(--ink-2)">}</span>
+  <span style="color:var(--ink-2)">],</span>
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">reads_as</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span>
+    <span style="color:var(--ink-2)">{</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">decoder</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"uart"</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channels</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">port</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"line"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channel</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"LOG"</span><span style="color:var(--ink-2)">}],</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">read</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">span</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">80000000</span><span style="color:var(--ink-2)">],</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">bytes</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">612</span><span style="color:var(--ink-2)">}],</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">not_so</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[],</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">measured_rate</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">115200.0</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">recipe</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"uart:line=LOG,baud=115200"</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">or_recipes</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[]</span>
+    <span style="color:var(--ink-2)">}</span>
+  <span style="color:var(--ink-2)">],</span>
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">not_looked_at</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">why</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"only_protocols"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">tried</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-string)">"uart"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"swd"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"i2c"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"can"</span><span style="color:var(--ink-2)">]}]</span>
+<span style="color:var(--ink-2)">}</span>
+</code></pre>
+<p>These come after <a href="#what-every-answer-has">what every answer has</a>:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">asked.channels</span></code></td>
+<td>list of strings</td>
+<td>the channels you named. It's empty if you named none, and then the answer has them all</td>
+</tr>
+<tr>
+<td><code><span class="word">channels</span></code></td>
+<td>list of <a href="#a-channel">channels</a></td>
+<td>what each channel does</td>
+</tr>
+<tr>
+<td><code><span class="word">follows</span></code></td>
+<td>list of <a href="#a-follower">followers</a></td>
+<td>the channels whose edges come right after another's</td>
+</tr>
+<tr>
+<td><code><span class="word">unlike</span></code></td>
+<td>list of <a href="#unlike-the-rest">odd things</a></td>
+<td>what doesn't fit in with the rest of its channel</td>
+</tr>
+<tr>
+<td><code><span class="word">reads_as</span></code></td>
+<td>list of <a href="#a-protocol">protocols</a></td>
+<td>what a decoder read with no errors, or with few</td>
+</tr>
+<tr>
+<td><code><span class="word">not_looked_at</span></code></td>
+<td>list of <a href="#what-look-left-out">things left out</a></td>
+<td>what <code><span class="word">look</span></code> can't say anything about</td>
+</tr>
+</tbody>
+</table>
+<p>An empty list says that nothing was found, and there can still be a fault.</p>
+<h3 id="a-channel" tabindex="-1">A channel<a class="anchor" href="#a-channel" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">name</span></code></td>
+<td>string</td>
+<td>its name</td>
+</tr>
+<tr>
+<td><code><span class="word">known</span></code></td>
+<td>span or null</td>
+<td>where it was recorded, from its first place to its last in <code><span class="word">asked.span</span></code>. The gaps in between are in <code><span class="word">unknown</span></code>. It's <code><span class="word">null</span></code> if there's nothing of it in that span, or if the channel has no data of its own</td>
+</tr>
+<tr>
+<td><code><span class="word">unknown</span></code></td>
+<td><a href="#gaps">gaps</a></td>
+<td>where it wasn't recorded. A channel with no data of its own has zeros here</td>
+</tr>
+<tr>
+<td><code><span class="word">kind</span></code></td>
+<td><code><span class="word">&quot;digital&quot;</span></code>, <code><span class="word">&quot;analog&quot;</span></code>, <code><span class="word">&quot;derived&quot;</span></code> or <code><span class="word">&quot;unavailable&quot;</span></code></td>
+<td>which of the tables below has the rest of its keys. An <code><span class="word">&quot;unavailable&quot;</span></code> one is of a kind this version can't read, and has no more</td>
+</tr>
+</tbody>
+</table>
+<p>A digital channel also has these. A pulse is the time between one edge and the next, so what a gap
+or an end of the span cuts off isn't one.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">kind</span></code></td>
+<td><code><span class="word">&quot;digital&quot;</span></code></td>
+<td>it has edges</td>
+</tr>
+<tr>
+<td><code><span class="word">step</span></code></td>
+<td>length</td>
+<td>one tick of the instrument that recorded it. No length of the channel is known more finely</td>
+</tr>
+<tr>
+<td><code><span class="word">starts</span></code></td>
+<td>boolean or null</td>
+<td>the level at the start of the span, <code><span class="word">true</span></code> for high. It's <code><span class="word">null</span></code> if the channel isn't known there</td>
+</tr>
+<tr>
+<td><code><span class="word">edges</span></code></td>
+<td>integer</td>
+<td>how many edges it has</td>
+</tr>
+<tr>
+<td><code><span class="word">first_edges</span></code></td>
+<td>list of objects</td>
+<td>the first twelve of them</td>
+</tr>
+<tr>
+<td><code><span class="word">first_edges[].at</span></code></td>
+<td>tick</td>
+<td>where the edge is</td>
+</tr>
+<tr>
+<td><code><span class="word">first_edges[].rises</span></code></td>
+<td>boolean</td>
+<td><code><span class="word">true</span></code> for a rise, <code><span class="word">false</span></code> for a fall</td>
+</tr>
+<tr>
+<td><code><span class="word">last_edge</span></code></td>
+<td>tick or null</td>
+<td>where the last edge is, or <code><span class="word">null</span></code> if there's none</td>
+</tr>
+<tr>
+<td><code><span class="word">high_share</span></code></td>
+<td>number or null</td>
+<td>how much of the time it's high, from 0 to 1. Time in gaps doesn't count. It's <code><span class="word">null</span></code> if the channel isn't known anywhere in the span</td>
+</tr>
+<tr>
+<td><code><span class="word">lengths</span></code></td>
+<td>object</td>
+<td>how long its pulses last, the shortest first</td>
+</tr>
+<tr>
+<td><code><span class="word">lengths.all</span></code></td>
+<td>list of <a href="#length-groups">length groups</a></td>
+<td>all of them</td>
+</tr>
+<tr>
+<td><code><span class="word">lengths.high</span></code></td>
+<td>list of <a href="#length-groups">length groups</a></td>
+<td>the high ones</td>
+</tr>
+<tr>
+<td><code><span class="word">lengths.low</span></code></td>
+<td>list of <a href="#length-groups">length groups</a></td>
+<td>the low ones</td>
+</tr>
+<tr>
+<td><code><span class="word">pulse_unit</span></code></td>
+<td>object or null</td>
+<td>the time that nearly all pulses are whole multiples of, such as a UART's bit. It's <code><span class="word">null</span></code> if <code><span class="word">look</span></code> found none</td>
+</tr>
+<tr>
+<td><code><span class="word">pulse_unit.ticks</span></code></td>
+<td>length</td>
+<td>how long it is, on average</td>
+</tr>
+<tr>
+<td><code><span class="word">pulse_unit.pulses</span></code></td>
+<td>integer</td>
+<td>how many pulses are shorter than twelve units. Longer ones are taken for idle time</td>
+</tr>
+<tr>
+<td><code><span class="word">pulse_unit.odd</span></code></td>
+<td>integer</td>
+<td>how many of those are no whole multiple</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts</span></code></td>
+<td>object or null</td>
+<td>its bursts of edges, with pauses between them. It's <code><span class="word">null</span></code> if no pause stands out from the other lengths</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.count</span></code></td>
+<td>integer</td>
+<td>how many there are</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.pauses</span></code></td>
+<td>list of 2 lengths</td>
+<td>the shortest pause and the longest</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.kinds</span></code></td>
+<td>list of objects</td>
+<td>the bursts in groups of about the same length and number of edges, in the order they first come, 32 at most</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.kinds[].count</span></code></td>
+<td>integer</td>
+<td>how many bursts are of this kind</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.kinds[].first</span></code></td>
+<td>span</td>
+<td>the first of them, from its first edge to its last</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.kinds[].edges</span></code></td>
+<td>integer</td>
+<td>how many edges that one has</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.kinds[].length</span></code></td>
+<td>length</td>
+<td>how long that one is</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.kinds[].whole</span></code></td>
+<td>boolean</td>
+<td><code><span class="word">true</span></code> if there's a pause on both sides of each. If not, they may be parts of longer bursts, cut off by a gap or an end</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.kinds[].lengths</span></code></td>
+<td>list of <a href="#length-groups">length groups</a></td>
+<td>the pulses in all of them. Those that take up the most time come first, 12 at most</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.others</span></code></td>
+<td>integer</td>
+<td>how many bursts are of none of these kinds</td>
+</tr>
+</tbody>
+</table>
+<p>An analog one has these:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">kind</span></code></td>
+<td><code><span class="word">&quot;analog&quot;</span></code></td>
+<td>it has samples</td>
+</tr>
+<tr>
+<td><code><span class="word">unit</span></code></td>
+<td>string</td>
+<td>its unit, such as <code><span class="word">&quot;V&quot;</span></code>, or empty if it has none</td>
+</tr>
+<tr>
+<td><code><span class="word">samples</span></code></td>
+<td>integer</td>
+<td>how many samples it has. One that starts before the span and lasts into it counts</td>
+</tr>
+<tr>
+<td><code><span class="word">least</span></code></td>
+<td>number or null</td>
+<td>the lowest value, or <code><span class="word">null</span></code> if there are no samples</td>
+</tr>
+<tr>
+<td><code><span class="word">most</span></code></td>
+<td>number or null</td>
+<td>the highest, or <code><span class="word">null</span></code> as well</td>
+</tr>
+<tr>
+<td><code><span class="word">mean</span></code></td>
+<td>number or null</td>
+<td>the average over time, or <code><span class="word">null</span></code> as well</td>
+</tr>
+<tr>
+<td><code><span class="word">levels</span></code></td>
+<td>list of objects</td>
+<td>the values it keeps to, the lowest first. It's empty if it keeps to none</td>
+</tr>
+<tr>
+<td><code><span class="word">levels[].median</span></code></td>
+<td>number</td>
+<td>the value in the middle of those at this level, to about one part in 64</td>
+</tr>
+<tr>
+<td><code><span class="word">levels[].least</span></code></td>
+<td>number</td>
+<td>the lowest of them. It's worked out again, so it can differ from the channel's <code><span class="word">least</span></code> in the last digits</td>
+</tr>
+<tr>
+<td><code><span class="word">levels[].most</span></code></td>
+<td>number</td>
+<td>the highest of them, in the same way</td>
+</tr>
+<tr>
+<td><code><span class="word">levels[].share</span></code></td>
+<td>number</td>
+<td>how many of the samples are at this level, from 0 to 1</td>
+</tr>
+<tr>
+<td><code><span class="word">levels[].of_sum</span></code></td>
+<td>number or null</td>
+<td>how much of the sum of all samples they make up, from 0 to 1. For a current, that's the share of the charge. It's <code><span class="word">null</span></code> if a sample is below zero, or if all are zero</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts</span></code></td>
+<td>object or null</td>
+<td>the times it goes over the widest step between its values. It's <code><span class="word">null</span></code> if no step is wide enough, or if it goes over it less than twice</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.over</span></code></td>
+<td>number</td>
+<td>the value it goes over</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.count</span></code></td>
+<td>integer</td>
+<td>how many bursts there are</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.kinds</span></code></td>
+<td>list of objects</td>
+<td>the bursts in groups of about the same length and average, in the order they first come, 32 at most</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.kinds[].count</span></code></td>
+<td>integer</td>
+<td>how many bursts are of this kind</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.kinds[].first</span></code></td>
+<td>span</td>
+<td>the first of them, from its first sample to the one that ends it</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.kinds[].samples</span></code></td>
+<td>integer</td>
+<td>how many samples that one has</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.kinds[].mean</span></code></td>
+<td>number</td>
+<td>their average</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.kinds[].whole</span></code></td>
+<td>boolean</td>
+<td><code><span class="word">true</span></code> if both ends of each were seen</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.others</span></code></td>
+<td>integer</td>
+<td>how many bursts are of none of these kinds</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.between</span></code></td>
+<td>list of objects</td>
+<td>the level between the bursts, with a new entry each time it changes by a tenth or more. It's empty if that happens more than 32 times</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.between[].level</span></code></td>
+<td>number</td>
+<td>the level</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.between[].from</span></code></td>
+<td>tick</td>
+<td>from where on it's at that level</td>
+</tr>
+<tr>
+<td><code><span class="word">bursts.between[].count</span></code></td>
+<td>integer</td>
+<td>how many times in a row it comes back to it</td>
+</tr>
+</tbody>
+</table>
+<p>And one that's worked out from others has these. <code><span class="word">look</span></code> doesn't read its values.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">kind</span></code></td>
+<td><code><span class="word">&quot;derived&quot;</span></code></td>
+<td>it's worked out from other channels</td>
+</tr>
+<tr>
+<td><code><span class="word">from</span></code></td>
+<td>list of strings</td>
+<td>the one or two channels it's worked out from</td>
+</tr>
+</tbody>
+</table>
+<h3 id="a-follower" tabindex="-1">A follower<a class="anchor" href="#a-follower" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel that follows</td>
+</tr>
+<tr>
+<td><code><span class="word">leader</span></code></td>
+<td>string</td>
+<td>the channel it follows</td>
+</tr>
+<tr>
+<td><code><span class="word">after</span></code></td>
+<td>list of objects</td>
+<td>when its edges come. There are one or two entries, the commonest first</td>
+</tr>
+<tr>
+<td><code><span class="word">after[].rises</span></code></td>
+<td>boolean</td>
+<td><code><span class="word">true</span></code> if they come after the leader's rises, <code><span class="word">false</span></code> for its falls</td>
+</tr>
+<tr>
+<td><code><span class="word">after[].share</span></code></td>
+<td>number</td>
+<td>how many of the channel's edges do, from 0 to 1. With <code><span class="word">picks_up</span></code>, how many of the edges that begin a pulse. On a busy channel it's worked out from some of its edges</td>
+</tr>
+<tr>
+<td><code><span class="word">after[].lag</span></code></td>
+<td>list of 2 integers</td>
+<td>the fewest ticks they come after it, and the most</td>
+</tr>
+<tr>
+<td><code><span class="word">picks_up</span></code></td>
+<td>object or null</td>
+<td>what it looks like if nothing drives the channel and it only picks up the leader. It's <code><span class="word">null</span></code> if something seems to drive it</td>
+</tr>
+<tr>
+<td><code><span class="word">picks_up.rests</span></code></td>
+<td>boolean</td>
+<td>the level it's at between its pulses</td>
+</tr>
+<tr>
+<td><code><span class="word">picks_up.pulses</span></code></td>
+<td>list of 2 lengths</td>
+<td>the shortest and the longest of its pulses, leaving out a hundredth of them at each end</td>
+</tr>
+</tbody>
+</table>
+<h3 id="unlike-the-rest" tabindex="-1">Unlike the rest<a class="anchor" href="#unlike-the-rest" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel it's on</td>
+</tr>
+<tr>
+<td><code><span class="word">what</span></code></td>
+<td><code><span class="word">&quot;pulses&quot;</span></code>, <code><span class="word">&quot;extra_edge&quot;</span></code> or <code><span class="word">&quot;bursts&quot;</span></code></td>
+<td>which of the tables below has the rest of its keys</td>
+</tr>
+<tr>
+<td><code><span class="word">beside</span></code></td>
+<td>list of objects</td>
+<td>the channels whose edges are nearer to it than chance would put them</td>
+</tr>
+<tr>
+<td><code><span class="word">beside[].channel</span></code></td>
+<td>string</td>
+<td>such a channel</td>
+</tr>
+<tr>
+<td><code><span class="word">beside[].near</span></code></td>
+<td>integer</td>
+<td>how many of the places are near one of its edges</td>
+</tr>
+<tr>
+<td><code><span class="word">beside[].of</span></code></td>
+<td>integer</td>
+<td>how many places were looked at</td>
+</tr>
+<tr>
+<td><code><span class="word">beside[].within</span></code></td>
+<td>integer</td>
+<td>how near, in ticks: all of <code><span class="word">near</span></code> are this close or closer</td>
+</tr>
+<tr>
+<td><code><span class="word">beside[].median</span></code></td>
+<td>integer</td>
+<td>how many ticks after the edge they are, in the middle. It's negative if they come before</td>
+</tr>
+<tr>
+<td><code><span class="word">beside[].edges</span></code></td>
+<td>integer</td>
+<td>how many edges that channel has in all</td>
+</tr>
+<tr>
+<td><code><span class="word">no_nearer</span></code></td>
+<td>list of strings</td>
+<td>the channels whose edges come no nearer than chance would put them</td>
+</tr>
+</tbody>
+</table>
+<p>A digital channel in neither list couldn't be told, or it follows this one, or this one follows it.</p>
+<p>Pulses that are no whole multiple of the channel's <code><span class="word">pulse_unit</span></code>:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">what</span></code></td>
+<td><code><span class="word">&quot;pulses&quot;</span></code></td>
+<td>which pulses they are is in <code><span class="word">at</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">pulse_unit_ticks</span></code></td>
+<td>length</td>
+<td>the channel's <code><span class="word">pulse_unit.ticks</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">pulses</span></code></td>
+<td>integer</td>
+<td>how many such pulses there are</td>
+</tr>
+<tr>
+<td><code><span class="word">places</span></code></td>
+<td>integer</td>
+<td>how many places they're in. Pulses less than ten units apart are in one place</td>
+</tr>
+<tr>
+<td><code><span class="word">at</span></code></td>
+<td>list of ticks</td>
+<td>where each place begins, for the first 1,024</td>
+</tr>
+</tbody>
+</table>
+<p>Edges on a clock that probably weren't on the wire. This is a guess:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">what</span></code></td>
+<td><code><span class="word">&quot;extra_edge&quot;</span></code></td>
+<td>there's one edge too many, and one too few later</td>
+</tr>
+<tr>
+<td><code><span class="word">count</span></code></td>
+<td>integer</td>
+<td>how many there are, 256 at most</td>
+</tr>
+<tr>
+<td><code><span class="word">edges</span></code></td>
+<td>list of objects</td>
+<td>each of them</td>
+</tr>
+<tr>
+<td><code><span class="word">edges[].at</span></code></td>
+<td>tick</td>
+<td>where the edge is</td>
+</tr>
+<tr>
+<td><code><span class="word">edges[].short</span></code></td>
+<td>length</td>
+<td>the shorter part of the half-period it splits</td>
+</tr>
+<tr>
+<td><code><span class="word">edges[].until</span></code></td>
+<td>tick</td>
+<td>where the clock is the right way up again. It's upside down from <code><span class="word">at</span></code> to here</td>
+</tr>
+</tbody>
+</table>
+<p>Bursts unlike the kind that nearly all are of:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">what</span></code></td>
+<td><code><span class="word">&quot;bursts&quot;</span></code></td>
+<td>which bursts they are is in <code><span class="word">at</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">of</span></code></td>
+<td>integer</td>
+<td>how many bursts were seen whole</td>
+</tr>
+<tr>
+<td><code><span class="word">alike</span></code></td>
+<td>integer</td>
+<td>how many of those are alike</td>
+</tr>
+<tr>
+<td><code><span class="word">at</span></code></td>
+<td>list of spans</td>
+<td>the first burst of each other kind</td>
+</tr>
+</tbody>
+</table>
+<h3 id="a-protocol" tabindex="-1">A protocol<a class="anchor" href="#a-protocol" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">decoder</span></code></td>
+<td>string</td>
+<td>the decoder that read it, such as <code><span class="word">&quot;uart&quot;</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">channels</span></code></td>
+<td>list of objects</td>
+<td>what it read it from</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].port</span></code></td>
+<td>string</td>
+<td>what the decoder calls the line, such as <code><span class="word">&quot;scl&quot;</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].channel</span></code></td>
+<td>string</td>
+<td>the channel</td>
+</tr>
+<tr>
+<td><code><span class="word">read</span></code></td>
+<td>list of <a href="#a-reading">readings</a></td>
+<td>what it read, a stretch at a time. The first is the one that shows the protocol. The others fit it, and hold too little to show it by themselves</td>
+</tr>
+<tr>
+<td><code><span class="word">not_so</span></code></td>
+<td>list of spans</td>
+<td>the stretches where it was tried, and that don't read as this</td>
+</tr>
+<tr>
+<td><code><span class="word">measured_rate</span></code></td>
+<td>number or null</td>
+<td>the line's rate going by its pulses, in bits a second, to four figures. Only a UART has it, and it's <code><span class="word">null</span></code> for the rest</td>
+</tr>
+<tr>
+<td><code><span class="word">recipe</span></code></td>
+<td>string</td>
+<td>what <code><span class="word">tickwave</span> <span class="word">decode</span> <span class="word">-d</span></code> takes to read it</td>
+</tr>
+<tr>
+<td><code><span class="word">or_recipes</span></code></td>
+<td>list of strings</td>
+<td>others that read it just as well, or with a few errors more, such as 7 bits and a parity bit for 8 bits</td>
+</tr>
+</tbody>
+</table>
+<h3 id="a-reading" tabindex="-1">A reading<a class="anchor" href="#a-reading" aria-label="Link to this section">#</a></h3>
+<p>A count that the protocol doesn't have is missing.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">span</span></code></td>
+<td>span or missing</td>
+<td>the stretch it was tried on. It's missing in <code><span class="word">look</span> <span class="word">--against</span></code>, where the counts are of all the stretches together</td>
+</tr>
+<tr>
+<td><code><span class="word">frames</span></code></td>
+<td>integer or missing</td>
+<td>CAN's frames</td>
+</tr>
+<tr>
+<td><code><span class="word">transfers</span></code></td>
+<td>integer or missing</td>
+<td>SWD's or I2C's transfers</td>
+</tr>
+<tr>
+<td><code><span class="word">bytes</span></code></td>
+<td>integer or missing</td>
+<td>a UART's bytes, or I2C's without the addresses</td>
+</tr>
+<tr>
+<td><code><span class="word">unanswered</span></code></td>
+<td>integer or missing</td>
+<td>how many of SWD's transfers, or of I2C's addresses, nobody answered</td>
+</tr>
+<tr>
+<td><code><span class="word">waits</span></code></td>
+<td>integer or missing</td>
+<td>how many of SWD's transfers were answered with WAIT. It's missing if none were</td>
+</tr>
+<tr>
+<td><code><span class="word">faults</span></code></td>
+<td>integer or missing</td>
+<td>how many were answered with FAULT. It's missing if none were</td>
+</tr>
+<tr>
+<td><code><span class="word">joined</span></code></td>
+<td>integer or missing</td>
+<td>how many of I2C's transfers end with a repeated START instead of a STOP</td>
+</tr>
+<tr>
+<td><code><span class="word">errors</span></code></td>
+<td>integer or missing</td>
+<td>how many errors the decoder found, such as a UART's framing errors. It's missing if there are none</td>
+</tr>
+</tbody>
+</table>
+<h3 id="what-look-left-out" tabindex="-1">What <code><span class="word">look</span></code> left out<a class="anchor" href="#what-look-left-out" aria-label="Link to this section">#</a></h3>
+<p>Gaps aren't here, though the text has them in the same place. They're in each channel's <code><span class="word">unknown</span></code>.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">why</span></code></td>
+<td><code><span class="word">&quot;cannot_read&quot;</span></code>, <code><span class="word">&quot;worked_out&quot;</span></code>, <code><span class="word">&quot;clock_never_pauses&quot;</span></code>, <code><span class="word">&quot;too_many&quot;</span></code> or <code><span class="word">&quot;only_protocols&quot;</span></code></td>
+<td>which of the tables below has the rest of its keys</td>
+</tr>
+</tbody>
+</table>
+<p>A channel this version can't read:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">why</span></code></td>
+<td><code><span class="word">&quot;cannot_read&quot;</span></code></td>
+<td>the channel is <code><span class="word">&quot;unavailable&quot;</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>which one</td>
+</tr>
+<tr>
+<td><code><span class="word">reason</span></code></td>
+<td>string</td>
+<td>why it can't be read, in words</td>
+</tr>
+</tbody>
+</table>
+<p>A channel that's worked out from others:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">why</span></code></td>
+<td><code><span class="word">&quot;worked_out&quot;</span></code></td>
+<td>the channel is <code><span class="word">&quot;derived&quot;</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>which one</td>
+</tr>
+</tbody>
+</table>
+<p>A clock that runs all the time. What follows a clock shows after a pause, so it can't be told here:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">why</span></code></td>
+<td><code><span class="word">&quot;clock_never_pauses&quot;</span></code></td>
+<td>the channel may have followers that aren't in <code><span class="word">follows</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">clock</span></code></td>
+<td>string</td>
+<td>which one</td>
+</tr>
+<tr>
+<td><code><span class="word">channels</span></code></td>
+<td>list of strings</td>
+<td>the channels that may follow it</td>
+</tr>
+<tr>
+<td><code><span class="word">see</span></code></td>
+<td>span</td>
+<td>a stretch where you can look at them</td>
+</tr>
+</tbody>
+</table>
+<p>More busy channels than were tried:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">why</span></code></td>
+<td><code><span class="word">&quot;too_many&quot;</span></code></td>
+<td>16 channels are tried for a protocol at most: those you named, and then the busiest</td>
+</tr>
+<tr>
+<td><code><span class="word">channels</span></code></td>
+<td>list of strings</td>
+<td>those that weren't</td>
+</tr>
+</tbody>
+</table>
+<p>The protocols that were tried, which is there if any channel was busy enough to try one:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">why</span></code></td>
+<td><code><span class="word">&quot;only_protocols&quot;</span></code></td>
+<td><code><span class="word">tickwave</span> <span class="word">decoders</span></code> lists more</td>
+</tr>
+<tr>
+<td><code><span class="word">tried</span></code></td>
+<td>list of strings</td>
+<td>the decoders that were tried</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-look---against-writes" tabindex="-1">What <code><span class="word">look</span> <span class="word">--against</span></code> writes<a class="anchor" href="#what-look---against-writes" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">look</span> <span style="color:var(--code-string)">web/fixtures/middle-gap.tickwave</span> <span style="color:var(--code-string)">--against</span> <span style="color:var(--code-string)">web/fixtures/paged-gaps.tickwave</span> <span style="color:var(--code-string)">--json</span>
+</code></pre>
+<p>This is one object on one line too. Laid out, with what was cut on the lines with <code><span class="word">…</span></code>:</p>
+<pre><code class="language-json"><span style="color:var(--ink-2)">{</span>
+  … format, tickwave, command and recording, as in any answer
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">against</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">{</span>
+    <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">name</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"paged-gaps.tickwave"</span><span style="color:var(--ink-2)">,</span>
+    <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">content_id</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"blake3:fca2f28b8ca8e93fbc10d6d4b05137ee6d381d985fbabc374da82ae8973471f1"</span><span style="color:var(--ink-2)">,</span>
+    <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">ticks_per_second</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">1000000000</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">1</span><span style="color:var(--ink-2)">],</span>
+    <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">length</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">1000000</span>
+  <span style="color:var(--ink-2)">},</span>
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">asked</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channels</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[],</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">span</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">1000000</span><span style="color:var(--ink-2)">]},</span>
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">in_both</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-string)">"A"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"B"</span><span style="color:var(--ink-2)">],</span>
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">lined_up</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">{</span>
+    <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channel</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"B"</span><span style="color:var(--ink-2)">,</span>
+    <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">edge</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">1</span><span style="color:var(--ink-2)">,</span>
+    <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">edges</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">recording</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">2</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">against</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">2</span><span style="color:var(--ink-2)">},</span>
+    <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">rises</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">true</span><span style="color:var(--ink-2)">,</span>
+    <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">at</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">recording</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">100000</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">against</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">100000</span><span style="color:var(--ink-2)">}</span>
+  <span style="color:var(--ink-2)">},</span>
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">compared</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">recording</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">1000000</span><span style="color:var(--ink-2)">],</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">against</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">1000000</span><span style="color:var(--ink-2)">]},</span>
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">differ</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span>
+    … the time from B's fall to A's first rise
+    <span style="color:var(--ink-2)">{</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">what</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"length"</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channel</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"A"</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">of</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"pulses"</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">lasts</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">recording</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">5000</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">against</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">2000</span><span style="color:var(--ink-2)">},</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">by</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">0.6</span><span style="color:var(--ink-2)">,</span>
+      <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">see</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">recording</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">300000</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">500000</span><span style="color:var(--ink-2)">],</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">against</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">300000</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">500000</span><span style="color:var(--ink-2)">]}</span>
+    <span style="color:var(--ink-2)">}</span>
+  <span style="color:var(--ink-2)">],</span>
+  … alike, with one entry
+  <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">not_compared</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span>
+    … the gaps of A in each
+    <span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">why</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"data"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channel</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"A"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">edges</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">recording</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">99</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">against</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-number)">498</span><span style="color:var(--ink-2)">}},</span>
+    <span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">why</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"only_protocols"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">tried</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-string)">"uart"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"swd"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"i2c"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"can"</span><span style="color:var(--ink-2)">]}</span>
+  <span style="color:var(--ink-2)">]</span>
+<span style="color:var(--ink-2)">}</span>
+</code></pre>
+<p>Its keys aren't those of <code><span class="word">look</span></code> alone. The ticks in a pair are each recording's own, so the same
+moment can be at another tick in each. If the two have different <code><span class="word">ticks_per_second</span></code>, turn a pair of
+times into seconds before you compare them. <code><span class="word">by</span></code> has done that already.</p>
+<p>These come after <a href="#what-every-answer-has">what every answer has</a>, where <code><span class="word">asked.span</span></code> is about the
+first recording:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">against</span></code></td>
+<td>object</td>
+<td>the other recording, with the same keys as <code><span class="word">recording</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">against.name</span></code></td>
+<td>string</td>
+<td>its file's name</td>
+</tr>
+<tr>
+<td><code><span class="word">against.content_id</span></code></td>
+<td>string</td>
+<td>what identifies its data</td>
+</tr>
+<tr>
+<td><code>against.ticks_per_second</code></td>
+<td>list of 2 integers</td>
+<td>its ticks per second, as a fraction</td>
+</tr>
+<tr>
+<td><code><span class="word">against.length</span></code></td>
+<td>integer</td>
+<td>how long it is, in its own ticks</td>
+</tr>
+<tr>
+<td><code><span class="word">asked.channels</span></code></td>
+<td>list of strings</td>
+<td>the channels you named. It's empty if you named none</td>
+</tr>
+<tr>
+<td><code><span class="word">in_both</span></code></td>
+<td>list of strings</td>
+<td>the channels both have, of those you asked for. These were compared</td>
+</tr>
+<tr>
+<td><code><span class="word">lined_up</span></code></td>
+<td><a href="#a-shared-edge">shared edge</a> or null</td>
+<td>the edge that lines the two up. It's <code><span class="word">null</span></code> if there's none that would do. Then no times are compared, nor how many bursts there are, nor how many edges a busy channel has</td>
+</tr>
+<tr>
+<td><code><span class="word">compared</span></code></td>
+<td>pair of spans</td>
+<td>the stretch of each that was compared</td>
+</tr>
+<tr>
+<td><code><span class="word">differ</span></code></td>
+<td>list of <a href="#a-difference">differences</a></td>
+<td>what differs, the most telling first</td>
+</tr>
+<tr>
+<td><code><span class="word">alike</span></code></td>
+<td>list of <a href="#a-difference">differences</a></td>
+<td>what was measured in both and is too close to be a difference, the furthest apart first</td>
+</tr>
+<tr>
+<td><code><span class="word">not_compared</span></code></td>
+<td>list of <a href="#what-wasnt-compared">things left out</a></td>
+<td>what <code><span class="word">look</span></code> can't hold against each other</td>
+</tr>
+</tbody>
+</table>
+<h3 id="a-shared-edge" tabindex="-1">A shared edge<a class="anchor" href="#a-shared-edge" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel it's on</td>
+</tr>
+<tr>
+<td><code><span class="word">edge</span></code></td>
+<td>integer</td>
+<td>which of the channel's edges it is, counted from 1</td>
+</tr>
+<tr>
+<td><code><span class="word">edges</span></code></td>
+<td>pair of integers</td>
+<td>how many edges the channel has</td>
+</tr>
+<tr>
+<td><code><span class="word">rises</span></code></td>
+<td>boolean</td>
+<td><code><span class="word">true</span></code> for a rise, <code><span class="word">false</span></code> for a fall</td>
+</tr>
+<tr>
+<td><code><span class="word">at</span></code></td>
+<td>pair of ticks</td>
+<td>where it is</td>
+</tr>
+</tbody>
+</table>
+<h3 id="a-difference" tabindex="-1">A difference<a class="anchor" href="#a-difference" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">what</span></code></td>
+<td><code><span class="word">&quot;interval&quot;</span></code>, <code><span class="word">&quot;edges&quot;</span></code>, <code><span class="word">&quot;reading&quot;</span></code>, <code><span class="word">&quot;length&quot;</span></code>, <code><span class="word">&quot;bursts&quot;</span></code>, <code><span class="word">&quot;level&quot;</span></code>, <code><span class="word">&quot;analog_bursts&quot;</span></code>, <code><span class="word">&quot;lag&quot;</span></code>, <code><span class="word">&quot;picks_up&quot;</span></code> or <code><span class="word">&quot;unlike&quot;</span></code></td>
+<td>which of the tables below has the rest of its keys. In <code><span class="word">alike</span></code> it's <code><span class="word">&quot;interval&quot;</span></code>, <code><span class="word">&quot;length&quot;</span></code>, <code><span class="word">&quot;level&quot;</span></code> or <code><span class="word">&quot;lag&quot;</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">by</span></code></td>
+<td>number or null</td>
+<td>how far apart the two are, as a share of the larger: 0.1 is a tenth. It's over 1 if they have opposite signs. A level's is a share of how far the channel goes in all. It's <code><span class="word">null</span></code> if what differs isn't one number</td>
+</tr>
+<tr>
+<td><code><span class="word">see</span></code></td>
+<td>pair of spans or null</td>
+<td>a stretch of each where you can look at it. It's <code><span class="word">null</span></code> in <code><span class="word">alike</span></code>, if the two aren't lined up, and for <code><span class="word">&quot;level&quot;</span></code>, <code><span class="word">&quot;lag&quot;</span></code> and <code><span class="word">&quot;picks_up&quot;</span></code></td>
+</tr>
+</tbody>
+</table>
+<p>How long it is from one edge to another:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">what</span></code></td>
+<td><code><span class="word">&quot;interval&quot;</span></code></td>
+<td>the time between two edges that both have</td>
+</tr>
+<tr>
+<td><code><span class="word">from</span></code></td>
+<td><a href="#a-shared-edge">shared edge</a></td>
+<td>the edge it's counted from</td>
+</tr>
+<tr>
+<td><code><span class="word">to</span></code></td>
+<td><a href="#a-shared-edge">shared edge</a></td>
+<td>the edge it's counted to</td>
+</tr>
+<tr>
+<td><code><span class="word">lasts</span></code></td>
+<td>pair of integers</td>
+<td>the ticks between them. It's negative if <code><span class="word">to</span></code> comes first</td>
+</tr>
+<tr>
+<td><code><span class="word">or_from</span></code></td>
+<td>object or null</td>
+<td>an earlier edge that <code><span class="word">to</span></code> keeps its distance from, so it may be what <code><span class="word">to</span></code> waits for. It's <code><span class="word">null</span></code> if there's none</td>
+</tr>
+<tr>
+<td><code><span class="word">or_from.from</span></code></td>
+<td><a href="#a-shared-edge">shared edge</a></td>
+<td>that edge</td>
+</tr>
+<tr>
+<td><code><span class="word">or_from.lasts</span></code></td>
+<td>pair of integers</td>
+<td>the ticks from there to <code><span class="word">to</span></code></td>
+</tr>
+</tbody>
+</table>
+<p>A channel that does something else, or does it more often:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">what</span></code></td>
+<td><code><span class="word">&quot;edges&quot;</span></code></td>
+<td>its level at the start differs, or how many edges it has</td>
+</tr>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel</td>
+</tr>
+<tr>
+<td><code><span class="word">edges</span></code></td>
+<td>pair of <a href="#an-edge-list">edge lists</a></td>
+<td>what it does in each</td>
+</tr>
+</tbody>
+</table>
+<p>A protocol that only one of them reads as, that isn't answered or has errors in one, or whose transfers
+end otherwise:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">what</span></code></td>
+<td><code><span class="word">&quot;reading&quot;</span></code></td>
+<td>the same decoder on the same channels</td>
+</tr>
+<tr>
+<td><code><span class="word">decoder</span></code></td>
+<td>string</td>
+<td>the decoder</td>
+</tr>
+<tr>
+<td><code><span class="word">channels</span></code></td>
+<td>list of objects</td>
+<td>what it reads</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].port</span></code></td>
+<td>string</td>
+<td>what the decoder calls the line</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].channel</span></code></td>
+<td>string</td>
+<td>the channel</td>
+</tr>
+<tr>
+<td><code><span class="word">read</span></code></td>
+<td>pair of (<a href="#a-reading">readings</a> or null)</td>
+<td>what it read in each, or <code><span class="word">null</span></code> in one that doesn't read as this</td>
+</tr>
+</tbody>
+</table>
+<p>How long a channel's pulses last:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">what</span></code></td>
+<td><code><span class="word">&quot;length&quot;</span></code></td>
+<td>one length that stands for many pulses</td>
+</tr>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel</td>
+</tr>
+<tr>
+<td><code><span class="word">of</span></code></td>
+<td><code><span class="word">&quot;pulses&quot;</span></code>, <code><span class="word">&quot;high_pulses&quot;</span></code>, <code><span class="word">&quot;low_pulses&quot;</span></code>, <code><span class="word">&quot;pulse_unit&quot;</span></code>, <code><span class="word">&quot;other_pulses&quot;</span></code>, <code><span class="word">&quot;other_high_pulses&quot;</span></code> or <code><span class="word">&quot;other_low_pulses&quot;</span></code></td>
+<td>which length it is: the one most pulses have, most high ones or most low ones, or the time that all are whole multiples of. The others are the most common length after those, as where a clock waits between two bytes</td>
+</tr>
+<tr>
+<td><code><span class="word">lasts</span></code></td>
+<td>pair of lengths</td>
+<td>how long it is</td>
+</tr>
+</tbody>
+</table>
+<p>A digital channel's bursts. What doesn't differ is <code><span class="word">null</span></code>:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">what</span></code></td>
+<td><code><span class="word">&quot;bursts&quot;</span></code></td>
+<td>how many there are, how large they are, or how far apart</td>
+</tr>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel</td>
+</tr>
+<tr>
+<td><code><span class="word">count</span></code></td>
+<td>pair of integers or null</td>
+<td>how many bursts there are</td>
+</tr>
+<tr>
+<td><code><span class="word">edges</span></code></td>
+<td>pair of integers or null</td>
+<td>how many edges most of them have</td>
+</tr>
+<tr>
+<td><code><span class="word">apart</span></code></td>
+<td>pair of (list of 2 lengths) or null</td>
+<td>the shortest pause between two and the longest</td>
+</tr>
+</tbody>
+</table>
+<p>A level that only one of them keeps to. In <code><span class="word">alike</span></code>, it's the one the first recording is at the
+longest:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">what</span></code></td>
+<td><code><span class="word">&quot;level&quot;</span></code></td>
+<td>an analog channel's level</td>
+</tr>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel</td>
+</tr>
+<tr>
+<td><code><span class="word">level</span></code></td>
+<td>pair of <a href="#a-level">levels</a></td>
+<td>what it keeps to in each</td>
+</tr>
+</tbody>
+</table>
+<p>An analog channel's bursts. A <code><span class="word">count</span></code> or <code><span class="word">mean</span></code> that doesn't differ is <code><span class="word">null</span></code>:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">what</span></code></td>
+<td><code><span class="word">&quot;analog_bursts&quot;</span></code></td>
+<td>how many there are, or how high</td>
+</tr>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel</td>
+</tr>
+<tr>
+<td><code><span class="word">over</span></code></td>
+<td>pair of (number or null)</td>
+<td>the value the bursts go over, or <code><span class="word">null</span></code> in one that never goes that high</td>
+</tr>
+<tr>
+<td><code><span class="word">count</span></code></td>
+<td>pair of integers or null</td>
+<td>how many bursts there are</td>
+</tr>
+<tr>
+<td><code><span class="word">mean</span></code></td>
+<td>pair of numbers or null</td>
+<td>the average of the samples in most of them</td>
+</tr>
+</tbody>
+</table>
+<p>How long after its leader a channel's edges come:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">what</span></code></td>
+<td><code><span class="word">&quot;lag&quot;</span></code></td>
+<td>the channel follows the same one in both</td>
+</tr>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel that follows</td>
+</tr>
+<tr>
+<td><code><span class="word">leader</span></code></td>
+<td>string</td>
+<td>the channel it follows</td>
+</tr>
+<tr>
+<td><code><span class="word">rises</span></code></td>
+<td>boolean</td>
+<td><code><span class="word">true</span></code> if it's after the leader's rises, <code><span class="word">false</span></code> for its falls</td>
+</tr>
+<tr>
+<td><code><span class="word">lag</span></code></td>
+<td>pair of (list of 2 integers)</td>
+<td>the fewest ticks it comes after, and the most</td>
+</tr>
+</tbody>
+</table>
+<p>A channel that nothing drives in one of them:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">what</span></code></td>
+<td><code><span class="word">&quot;picks_up&quot;</span></code></td>
+<td>the channel only picks up another in one of them</td>
+</tr>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel</td>
+</tr>
+<tr>
+<td><code><span class="word">leader</span></code></td>
+<td>string</td>
+<td>the one it picks up</td>
+</tr>
+<tr>
+<td><code><span class="word">picks_up</span></code></td>
+<td>pair of booleans</td>
+<td><code><span class="word">true</span></code> for the recording where nothing drives it</td>
+</tr>
+</tbody>
+</table>
+<p>Something that doesn't fit in with the rest of its channel, in one of them only:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">what</span></code></td>
+<td><code><span class="word">&quot;unlike&quot;</span></code></td>
+<td>the other recording has nothing of the kind on that channel</td>
+</tr>
+<tr>
+<td><code><span class="word">unlike</span></code></td>
+<td>pair of (<a href="#unlike-the-rest">odd things</a> or null)</td>
+<td>what it is, and <code><span class="word">null</span></code> for the recording without it</td>
+</tr>
+</tbody>
+</table>
+<h3 id="an-edge-list" tabindex="-1">An edge list<a class="anchor" href="#an-edge-list" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">starts</span></code></td>
+<td>boolean or null</td>
+<td>the level at the start, <code><span class="word">true</span></code> for high. It's <code><span class="word">null</span></code> if the channel isn't known there</td>
+</tr>
+<tr>
+<td><code><span class="word">count</span></code></td>
+<td>integer</td>
+<td>how many edges there are</td>
+</tr>
+<tr>
+<td><code><span class="word">first</span></code></td>
+<td>list of objects</td>
+<td>the first twelve of them</td>
+</tr>
+<tr>
+<td><code><span class="word">first[].at</span></code></td>
+<td>tick</td>
+<td>where the edge is</td>
+</tr>
+<tr>
+<td><code><span class="word">first[].rises</span></code></td>
+<td>boolean</td>
+<td><code><span class="word">true</span></code> for a rise, <code><span class="word">false</span></code> for a fall</td>
+</tr>
+</tbody>
+</table>
+<h3 id="a-level" tabindex="-1">A level<a class="anchor" href="#a-level" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">kept</span></code></td>
+<td>object or null</td>
+<td>the level it keeps to. It's <code><span class="word">null</span></code> if it keeps to none near the other's</td>
+</tr>
+<tr>
+<td><code><span class="word">kept.median</span></code></td>
+<td>number</td>
+<td>the value in the middle of those at this level</td>
+</tr>
+<tr>
+<td><code><span class="word">kept.share</span></code></td>
+<td>number</td>
+<td>how many of the samples are at it, from 0 to 1</td>
+</tr>
+<tr>
+<td><code><span class="word">least</span></code></td>
+<td>number</td>
+<td>the lowest value at that level, or the channel's lowest if <code><span class="word">kept</span></code> is <code><span class="word">null</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">most</span></code></td>
+<td>number</td>
+<td>the highest one, in the same way</td>
+</tr>
+</tbody>
+</table>
+<h3 id="what-wasnt-compared" tabindex="-1">What wasn't compared<a class="anchor" href="#what-wasnt-compared" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">why</span></code></td>
+<td><code><span class="word">&quot;only_in_one&quot;</span></code>, <code><span class="word">&quot;other_kind&quot;</span></code>, <code><span class="word">&quot;data&quot;</span></code>, <code><span class="word">&quot;samples&quot;</span></code>, <code><span class="word">&quot;said&quot;</span></code>, <code><span class="word">&quot;not_recorded&quot;</span></code>, <code><span class="word">&quot;not_looked_at&quot;</span></code> or <code><span class="word">&quot;only_protocols&quot;</span></code></td>
+<td>which of the tables below has the rest of its keys</td>
+</tr>
+</tbody>
+</table>
+<p>Channels that only one recording has:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">why</span></code></td>
+<td><code><span class="word">&quot;only_in_one&quot;</span></code></td>
+<td>there's nothing to hold them against</td>
+</tr>
+<tr>
+<td><code><span class="word">channels</span></code></td>
+<td>pair of (list of strings)</td>
+<td>those that only this one has. One of the two lists can be empty</td>
+</tr>
+</tbody>
+</table>
+<p>A channel of another kind or unit in each:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">why</span></code></td>
+<td><code><span class="word">&quot;other_kind&quot;</span></code></td>
+<td>the two can't be compared</td>
+</tr>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel</td>
+</tr>
+<tr>
+<td><code><span class="word">kind</span></code></td>
+<td>pair of strings</td>
+<td>what it is, in words: <code><span class="word">&quot;digital&quot;</span></code>, <code><span class="word">&quot;analog&quot;</span></code>, or <code><span class="word">&quot;analog</span> <span class="word">(V)&quot;</span></code> with its unit</td>
+</tr>
+</tbody>
+</table>
+<p>A digital channel whose edges come at other times, as they would with other data on it:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">why</span></code></td>
+<td><code><span class="word">&quot;data&quot;</span></code></td>
+<td>nothing else was said of it</td>
+</tr>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel</td>
+</tr>
+<tr>
+<td><code><span class="word">edges</span></code></td>
+<td>pair of integers</td>
+<td>how many edges it has</td>
+</tr>
+</tbody>
+</table>
+<p>An analog channel that keeps to no level and has no bursts to compare:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">why</span></code></td>
+<td><code><span class="word">&quot;samples&quot;</span></code></td>
+<td>there's nothing to go by</td>
+</tr>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel</td>
+</tr>
+</tbody>
+</table>
+<p>What a protocol says that both read as:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">why</span></code></td>
+<td><code><span class="word">&quot;said&quot;</span></code></td>
+<td>the bytes, words or messages aren't compared</td>
+</tr>
+<tr>
+<td><code><span class="word">decoder</span></code></td>
+<td>string</td>
+<td>the decoder</td>
+</tr>
+<tr>
+<td><code><span class="word">channels</span></code></td>
+<td>list of objects</td>
+<td>what it reads</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].port</span></code></td>
+<td>string</td>
+<td>what the decoder calls the line</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].channel</span></code></td>
+<td>string</td>
+<td>the channel</td>
+</tr>
+<tr>
+<td><code><span class="word">recipe</span></code></td>
+<td>pair of strings</td>
+<td>what <code><span class="word">tickwave</span> <span class="word">decode</span> <span class="word">-d</span></code> takes to read it in each</td>
+</tr>
+</tbody>
+</table>
+<p>A channel with gaps. The rest of it is still compared:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">why</span></code></td>
+<td><code><span class="word">&quot;not_recorded&quot;</span></code></td>
+<td>it has a gap in one of them or in both</td>
+</tr>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel</td>
+</tr>
+<tr>
+<td><code><span class="word">unknown</span></code></td>
+<td>pair of <a href="#gaps">gaps</a></td>
+<td>where</td>
+</tr>
+</tbody>
+</table>
+<p>A channel that <code><span class="word">look</span></code> doesn't read, because it's worked out from others or this version can't read
+it:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">why</span></code></td>
+<td><code><span class="word">&quot;not_looked_at&quot;</span></code></td>
+<td>there's nothing to compare</td>
+</tr>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel</td>
+</tr>
+</tbody>
+</table>
+<p>The protocols that were tried, which is there if any channel was busy enough to try one:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">why</span></code></td>
+<td><code><span class="word">&quot;only_protocols&quot;</span></code></td>
+<td><code><span class="word">tickwave</span> <span class="word">decoders</span></code> lists more</td>
+</tr>
+<tr>
+<td><code><span class="word">tried</span></code></td>
+<td>list of strings</td>
+<td>the decoders that were tried</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-edges-writes" tabindex="-1">What <code><span class="word">edges</span></code> writes<a class="anchor" href="#what-edges-writes" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">edges</span> <span style="color:var(--code-string)">web/fixtures/middle-gap.tickwave</span> <span style="color:var(--code-string)">A:rise</span> <span style="color:var(--code-string)">--window</span> <span style="color:var(--code-string)">580us..720us</span> <span style="color:var(--code-string)">--json</span>
+</code></pre>
+<pre><code class="language-json"><span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">format</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"tickwave-answer/1"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">tickwave</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"0.4.0"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">command</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"edges"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">recording</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">name</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"middle-gap.tickwave"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">content_id</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"blake3:c043f9a31f4718829df1ad844fb546ca4a5a365edc136bd80b4aa1f5e10ec3b8"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">ticks_per_second</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[</span><span style="color:var(--code-number)">1000000000</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-number)">1</span><span style="color:var(--ink-2)">],</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">length</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">1000000</span><span style="color:var(--ink-2)">},</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">asked</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channels</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[</span><span style="color:var(--code-string)">"A"</span><span style="color:var(--ink-2)">],</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">edges</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[</span><span style="color:var(--code-string)">"rise"</span><span style="color:var(--ink-2)">],</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">span</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[</span><span style="color:var(--code-number)">580000</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-number)">720000</span><span style="color:var(--ink-2)">],</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">level_of</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[]}}</span>
+<span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channel</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"A"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">tick</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">580000</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">level</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">true</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">since</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">5000</span><span style="color:var(--ink-2)">}</span>
+<span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channel</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"A"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">tick</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">590000</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">level</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">true</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">since</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">5000</span><span style="color:var(--ink-2)">}</span>
+<span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channel</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"A"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">tick</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">600000</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">level</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">null</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">since</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">5000</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">edge</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">false</span><span style="color:var(--ink-2)">}</span>
+<span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channel</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"A"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">tick</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">700000</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">level</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">true</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">since</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">null</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">edge</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">false</span><span style="color:var(--ink-2)">}</span>
+<span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channel</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"A"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">tick</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">710000</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">level</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">true</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">since</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">5000</span><span style="color:var(--ink-2)">}</span>
+<span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">closing</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">rows</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">5</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">of</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">5</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channels</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">name</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"A"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">starts</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">false</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">edges</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">3</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">known</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[</span><span style="color:var(--code-number)">580000</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-number)">720000</span><span style="color:var(--ink-2)">],</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">unknown</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">count</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">1</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">ticks</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">100000</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">samples</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">first</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[[</span><span style="color:var(--code-number)">600000</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-number)">700000</span><span style="color:var(--ink-2)">]]}}]}}</span>
+</code></pre>
+<p>There are five rows and three rises. The other two rows are where samples were lost, at 600,000, and
+where the channel is known again.</p>
+<p>The first line, after <a href="#what-every-answer-has">what every answer has</a>:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">asked.channels</span></code></td>
+<td>list of strings</td>
+<td>the channels you asked for, each once</td>
+</tr>
+<tr>
+<td><code><span class="word">asked.edges</span></code></td>
+<td>list of (<code><span class="word">&quot;rise&quot;</span></code>, <code><span class="word">&quot;fall&quot;</span></code> or <code><span class="word">&quot;edge&quot;</span></code>)</td>
+<td>which edges of each, in the same order. <code><span class="word">&quot;edge&quot;</span></code> is both ways</td>
+</tr>
+<tr>
+<td><code><span class="word">asked.level_of</span></code></td>
+<td>list of strings</td>
+<td>the channels you gave with <code><span class="word">--level-of</span></code></td>
+</tr>
+</tbody>
+</table>
+<p>The rows, in the order of their ticks. Those at one tick are in the order you named the channels:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">channel</span></code></td>
+<td>string</td>
+<td>the channel</td>
+</tr>
+<tr>
+<td><code><span class="word">tick</span></code></td>
+<td>tick</td>
+<td>where the edge is, or where the channel stops being known or is known again</td>
+</tr>
+<tr>
+<td><code><span class="word">level</span></code></td>
+<td>boolean or null</td>
+<td>the level from there on, <code><span class="word">true</span></code> for high. It's <code><span class="word">null</span></code> where the channel stops being known</td>
+</tr>
+<tr>
+<td><code><span class="word">since</span></code></td>
+<td>length or null</td>
+<td>how long after the channel's last edge this is, whichever way that one went and even if it's before the window. It's <code><span class="word">null</span></code> if there's no edge before, or if there's a gap in between</td>
+</tr>
+<tr>
+<td><code><span class="word">edge</span></code></td>
+<td><code><span class="word">false</span></code> or missing</td>
+<td>only there on a row that isn't an edge</td>
+</tr>
+<tr>
+<td><code><span class="word">level_of</span></code></td>
+<td>object or missing</td>
+<td>the levels and values just before <code><span class="word">tick</span></code>. It's only there with <code><span class="word">--level-of</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">level_of.&lt;name&gt;</span></code></td>
+<td>reading or null</td>
+<td>what the channel of that name has just before <code><span class="word">tick</span></code>: for an analog one, its last sample before it. It's <code><span class="word">null</span></code> where the channel isn't known</td>
+</tr>
+</tbody>
+</table>
+<p>The last line has one key, <code><span class="word">closing</span></code>. Its value is an object with these:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">rows</span></code></td>
+<td>integer</td>
+<td>how many rows were written</td>
+</tr>
+<tr>
+<td><code><span class="word">of</span></code></td>
+<td>integer</td>
+<td>how many there are, with those that aren't edges. It's more than <code><span class="word">rows</span></code> only if <code><span class="word">--limit</span></code> left some out</td>
+</tr>
+<tr>
+<td><code><span class="word">channels</span></code></td>
+<td>list of objects</td>
+<td>the channels you asked for, then those that only <code><span class="word">--level-of</span></code> names</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].name</span></code></td>
+<td>string</td>
+<td>its name</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].starts</span></code></td>
+<td>reading or null</td>
+<td>what it has at the start of the span, before an edge that lies right there. It's <code><span class="word">null</span></code> if the channel isn't known there</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].edges</span></code></td>
+<td>integer or missing</td>
+<td>how many edges it has of those you asked for: for <code><span class="word">A:rise</span></code>, only the rises. <code><span class="word">--limit</span></code> doesn't change it. A channel that only <code><span class="word">--level-of</span></code> names doesn't have the key</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].known</span></code></td>
+<td>span or null</td>
+<td>where it was recorded, from its first place to its last in the span, or <code><span class="word">null</span></code> if it wasn't</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].unknown</span></code></td>
+<td><a href="#gaps">gaps</a></td>
+<td>where it wasn't recorded</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-measure-writes" tabindex="-1">What <code><span class="word">measure</span></code> writes<a class="anchor" href="#what-measure-writes" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">measure</span> <span style="color:var(--code-string)">testdata/look/relay.tickwave</span> <span style="color:var(--code-string)">LOG</span> <span style="color:var(--code-string)">--after</span> <span style="color:var(--code-string)">RELAY:edge</span> <span style="color:var(--code-string)">--json</span>
+</code></pre>
+<pre><code class="language-json"><span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">format</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"tickwave-answer/1"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">tickwave</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"0.4.0"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">command</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"measure"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">recording</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">name</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"relay.tickwave"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">content_id</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">ticks_per_second</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[</span><span style="color:var(--code-number)">1000000000</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-number)">1</span><span style="color:var(--ink-2)">],</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">length</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">142894399</span><span style="color:var(--ink-2)">},</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">asked</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channel</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"LOG"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">edge</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"edge"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">after</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channel</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"RELAY"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">edge</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"edge"</span><span style="color:var(--ink-2)">},</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">between</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">null</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">level_of</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">null</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">span</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-number)">142894399</span><span style="color:var(--ink-2)">]}}</span>
+<span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">count</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">8</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">least</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">700</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">p5</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">700</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">median</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">700</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">p95</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">700</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">most</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">700</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">mean</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">700</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">mixed</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">false</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">exact</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">true</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">lengths</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">count</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">8</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">least</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">700</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">most</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">700</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">median</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">700</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">total</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">5600</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">first</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">10714461</span><span style="color:var(--ink-2)">}]}</span>
+<span style="color:var(--ink-2)">{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">closing</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">rows</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">1</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">of</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">1</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">left_out</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">no_partner</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">6567</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">not_followed</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">cut_off</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">1</span><span style="color:var(--ink-2)">},</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">two_sources</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">false</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">channels</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">name</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"LOG"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">edge</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"edge"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">edges</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">6576</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">known</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-number)">142894399</span><span style="color:var(--ink-2)">],</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">unknown</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">count</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">ticks</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">samples</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">first</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[]}},{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">name</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"RELAY"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">edge</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-string)">"edge"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">edges</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">8</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">known</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-number)">142894399</span><span style="color:var(--ink-2)">],</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">unknown</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:{</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">count</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">ticks</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">samples</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span><span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">first</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:[]}}]}}</span>
+</code></pre>
+<p>The first line, after <a href="#what-every-answer-has">what every answer has</a>:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">asked.channel</span></code></td>
+<td>string</td>
+<td>the channel you asked for</td>
+</tr>
+<tr>
+<td><code><span class="word">asked.edge</span></code></td>
+<td><code><span class="word">&quot;rise&quot;</span></code>, <code><span class="word">&quot;fall&quot;</span></code> or <code><span class="word">&quot;edge&quot;</span></code>, or null</td>
+<td>which of its edges. <code><span class="word">&quot;edge&quot;</span></code> is both ways. It's <code><span class="word">null</span></code> with <code><span class="word">--between</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">asked.after</span></code></td>
+<td>object or null</td>
+<td>the edges you gave with <code><span class="word">--after</span></code>. It's <code><span class="word">null</span></code> without that, and if they're the very edges it measures, which gives the same as no <code><span class="word">--after</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">asked.after.channel</span></code></td>
+<td>string</td>
+<td>their channel</td>
+</tr>
+<tr>
+<td><code><span class="word">asked.after.edge</span></code></td>
+<td><code><span class="word">&quot;rise&quot;</span></code>, <code><span class="word">&quot;fall&quot;</span></code> or <code><span class="word">&quot;edge&quot;</span></code></td>
+<td>which of its edges</td>
+</tr>
+<tr>
+<td><code><span class="word">asked.between</span></code></td>
+<td>object or null</td>
+<td>the values you gave with <code><span class="word">--between</span></code>, or <code><span class="word">null</span></code> without it</td>
+</tr>
+<tr>
+<td><code><span class="word">asked.between.low</span></code></td>
+<td>number</td>
+<td>the lower one</td>
+</tr>
+<tr>
+<td><code><span class="word">asked.between.high</span></code></td>
+<td>number</td>
+<td>the higher one</td>
+</tr>
+<tr>
+<td><code><span class="word">asked.between.unit</span></code></td>
+<td>string</td>
+<td>the channel's unit, which both are in</td>
+</tr>
+<tr>
+<td><code><span class="word">asked.level_of</span></code></td>
+<td>string or null</td>
+<td>the channel you gave with <code><span class="word">--level-of</span></code>, or <code><span class="word">null</span></code> without it</td>
+</tr>
+</tbody>
+</table>
+<p>There's one row, or four with <code><span class="word">--between</span></code>, which come in the order of the values of <code><span class="word">goes</span></code>. With
+<code><span class="word">--level-of</span></code> there's one for low and one for high, and then one for those where the level isn't known, if
+there are any:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">goes</span></code></td>
+<td><code><span class="word">&quot;rise&quot;</span></code>, <code><span class="word">&quot;fall&quot;</span></code>, <code><span class="word">&quot;low_and_back&quot;</span></code> or <code><span class="word">&quot;high_and_back&quot;</span></code>, or missing</td>
+<td>which way the channel goes. The last two are those that left one value and came back without reaching the other. It's only there with <code><span class="word">--between</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">level</span></code></td>
+<td>boolean, null or missing</td>
+<td>the level of the <code><span class="word">--level-of</span></code> channel where each of them begins, just before the edge it's timed from: <code><span class="word">true</span></code> for high, <code><span class="word">null</span></code> where it isn't known. It's only there with <code><span class="word">--level-of</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">count</span></code></td>
+<td>integer</td>
+<td>how many times it was measured. It can be 0</td>
+</tr>
+<tr>
+<td><code><span class="word">least</span></code></td>
+<td>length or null</td>
+<td>the shortest. This and the five after it are <code><span class="word">null</span></code> if <code><span class="word">count</span></code> is 0</td>
+</tr>
+<tr>
+<td><code><span class="word">p5</span></code></td>
+<td>length or null</td>
+<td>nine tenths of them or more lie from here to <code><span class="word">p95</span></code>. A twentieth is left out at each end</td>
+</tr>
+<tr>
+<td><code><span class="word">median</span></code></td>
+<td>length or null</td>
+<td>the one in the middle, and of the middle two the shorter</td>
+</tr>
+<tr>
+<td><code><span class="word">p95</span></code></td>
+<td>length or null</td>
+<td>the other end of those nine tenths</td>
+</tr>
+<tr>
+<td><code><span class="word">most</span></code></td>
+<td>length or null</td>
+<td>the longest</td>
+</tr>
+<tr>
+<td><code><span class="word">mean</span></code></td>
+<td>length or null</td>
+<td>the average</td>
+</tr>
+<tr>
+<td><code><span class="word">mixed</span></code></td>
+<td>boolean</td>
+<td><code><span class="word">true</span></code> if they're spread too far for one figure to stand for them all</td>
+</tr>
+<tr>
+<td><code><span class="word">exact</span></code></td>
+<td>boolean</td>
+<td><code><span class="word">false</span></code> if more than 65,536 lengths differ. Then <code><span class="word">p5</span></code>, <code><span class="word">median</span></code> and <code><span class="word">p95</span></code> are to within 1/64</td>
+</tr>
+<tr>
+<td><code><span class="word">farthest</span></code></td>
+<td>object or missing</td>
+<td>how far they got before they turned back. It's only on <code><span class="word">&quot;low_and_back&quot;</span></code> and <code><span class="word">&quot;high_and_back&quot;</span></code>, and only if there are any</td>
+</tr>
+<tr>
+<td><code><span class="word">farthest.value</span></code></td>
+<td>number</td>
+<td>the value</td>
+</tr>
+<tr>
+<td><code><span class="word">farthest.tick</span></code></td>
+<td>tick</td>
+<td>where it first got there</td>
+</tr>
+<tr>
+<td><code><span class="word">lengths</span></code></td>
+<td>list of <a href="#length-groups">length groups</a></td>
+<td>all of them, the shortest first</td>
+</tr>
+</tbody>
+</table>
+<p>The last line has one key, <code><span class="word">closing</span></code>. Its value is an object with these:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">rows</span></code></td>
+<td>integer</td>
+<td>how many rows were written</td>
+</tr>
+<tr>
+<td><code><span class="word">of</span></code></td>
+<td>integer</td>
+<td>how many there are. <code><span class="word">measure</span></code> writes them all, so it's the same</td>
+</tr>
+<tr>
+<td><code><span class="word">left_out</span></code></td>
+<td>object</td>
+<td>how many edges, or changes from one value to the other, weren't measured</td>
+</tr>
+<tr>
+<td><code><span class="word">left_out.no_partner</span></code></td>
+<td>integer</td>
+<td>edges with nothing to count from: the first in the span, or with <code><span class="word">--after</span></code>, those with none of its edges since the channel's edge before. With <code><span class="word">--between</span></code>, those under way at the start of the span or its end</td>
+</tr>
+<tr>
+<td><code><span class="word">left_out.not_followed</span></code></td>
+<td>integer or missing</td>
+<td>edges of the <code><span class="word">--after</span></code> channel that have another of them before the next of the channel's. It's only there with <code><span class="word">--after</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">left_out.cut_off</span></code></td>
+<td>integer</td>
+<td>edges whose partner may lie in a gap, or, with <code><span class="word">--after</span></code>, outside the span. With <code><span class="word">--between</span></code>, those with a gap on the way</td>
+</tr>
+<tr>
+<td><code><span class="word">two_sources</span></code></td>
+<td>boolean</td>
+<td><code><span class="word">true</span></code> if two instruments recorded the channels and a merge lined them up. The lengths are then only as good as that, and always whole ticks but for <code><span class="word">mean</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">channels</span></code></td>
+<td>list of objects</td>
+<td>the channel you asked for, then the one you gave with <code><span class="word">--after</span></code>, then the one with <code><span class="word">--level-of</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].name</span></code></td>
+<td>string</td>
+<td>its name</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].edge</span></code></td>
+<td><code><span class="word">&quot;rise&quot;</span></code>, <code><span class="word">&quot;fall&quot;</span></code> or <code><span class="word">&quot;edge&quot;</span></code>, or missing</td>
+<td>which of its edges were measured. It's missing with <code><span class="word">--between</span></code>, and for the <code><span class="word">--level-of</span></code> channel</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].edges</span></code></td>
+<td>integer or missing</td>
+<td>how many of those it has in the span. It's missing where <code><span class="word">edge</span></code> is</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].starts</span></code></td>
+<td>boolean, null or missing</td>
+<td>the level at the start of the span, <code><span class="word">true</span></code> for high, or <code><span class="word">null</span></code> if it isn't known there. It's only there for the <code><span class="word">--level-of</span></code> channel</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].samples</span></code></td>
+<td>integer or missing</td>
+<td>how many samples start in the span. This and the three after it are only there with <code><span class="word">--between</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].every</span></code></td>
+<td>length or missing</td>
+<td>how long it is from one sample to the next</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].least</span></code></td>
+<td>number, null or missing</td>
+<td>the lowest value, or <code><span class="word">null</span></code> if there are no samples</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].most</span></code></td>
+<td>number, null or missing</td>
+<td>the highest, in the same way</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].known</span></code></td>
+<td>span or null</td>
+<td>where it was recorded, from its first place to its last in the span, or <code><span class="word">null</span></code> if it wasn't</td>
+</tr>
+<tr>
+<td><code><span class="word">channels[].unknown</span></code></td>
+<td><a href="#gaps">gaps</a></td>
+<td>where it wasn't recorded</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-they-share" tabindex="-1">What they share<a class="anchor" href="#what-they-share" aria-label="Link to this section">#</a></h2>
+<h3 id="length-groups" tabindex="-1">Length groups<a class="anchor" href="#length-groups" aria-label="Link to this section">#</a></h3>
+<p>Lengths of about one size are counted as one group. In a group, each length is at most 4 % and a
+tick longer than the next shorter one.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">count</span></code></td>
+<td>integer</td>
+<td>how many lengths are in the group</td>
+</tr>
+<tr>
+<td><code><span class="word">least</span></code></td>
+<td>length</td>
+<td>the shortest</td>
+</tr>
+<tr>
+<td><code><span class="word">most</span></code></td>
+<td>length</td>
+<td>the longest</td>
+</tr>
+<tr>
+<td><code><span class="word">median</span></code></td>
+<td>length</td>
+<td>the one in the middle, and of the middle two the shorter. It's to within 1/64 if more than 65,536 lengths differ</td>
+</tr>
+<tr>
+<td><code><span class="word">total</span></code></td>
+<td>length</td>
+<td>how long they last together</td>
+</tr>
+<tr>
+<td><code><span class="word">first</span></code></td>
+<td>tick</td>
+<td>where the first of them begins. With <code><span class="word">measure</span> <span class="word">--after</span></code>, that's the edge it's counted from</td>
+</tr>
+</tbody>
+</table>
+<h3 id="gaps" tabindex="-1">Gaps<a class="anchor" href="#gaps" aria-label="Link to this section">#</a></h3>
+<p>A gap is where a channel wasn't recorded: samples were lost, or the channel begins after the span
+does or ends before it.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">count</span></code></td>
+<td>integer</td>
+<td>how many gaps there are</td>
+</tr>
+<tr>
+<td><code><span class="word">ticks</span></code></td>
+<td>integer</td>
+<td>how long they last together</td>
+</tr>
+<tr>
+<td><code><span class="word">samples</span></code></td>
+<td>integer</td>
+<td>how many samples the capture says were lost. It's 0 if the capture doesn't say, as for any digital channel</td>
+</tr>
+<tr>
+<td><code><span class="word">first</span></code></td>
+<td>list of spans</td>
+<td>the first twelve gaps. An analog channel's go from the last sample before to the first one after, so one at its end begins a sample before its <code><span class="word">known</span></code> ends</td>
+</tr>
+</tbody>
+</table>
+<p class="doc-source">From <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/ANSWERS.md">tickwave</a>, where changes to this page go.</p></article>
+</div>
+</main>
+<footer><div class="wrap"><span>Escapement Project</span><span>The Escapement Project is not affiliated with NXP or any other probe vendor. MCU-Link and LinkServer are NXP's names for its products.</span><span class="licence">tickwave is free software under the MIT or Apache-2.0 licence.</span></div></footer>
+<script src="../face.js" defer></script>
+<script src="../header.js" defer></script>
+<script src="../copy.js" defer></script>
+<script src="../doc.js" defer></script>
+<script src="../search.js" defer></script>
+<script src="../mark.js" defer></script>
+</body>
+</html>

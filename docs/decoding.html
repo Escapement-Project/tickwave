@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Decoding – tickwave – Escapement Project</title>
+<title>Writing a decoder – tickwave – Escapement Project</title>
 <meta name="description" content="How protocol decoding works: the host, a decoder's turns, what the host checks, checkpoints and windows, and writing a decoder.">
 <link rel="canonical" href="https://escapement-project.github.io/tickwave/docs/decoding.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Escapement Project">
-<meta property="og:title" content="Decoding – tickwave – Escapement Project">
+<meta property="og:title" content="Writing a decoder – tickwave – Escapement Project">
 <meta property="og:description" content="How protocol decoding works: the host, a decoder's turns, what the host checks, checkpoints and windows, and writing a decoder.">
 <meta property="og:url" content="https://escapement-project.github.io/tickwave/docs/decoding.html">
 <meta property="og:image" content="https://escapement-project.github.io/tickwave/card-tickwave.png">
@@ -60,9 +60,11 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 <details class="group"><summary>Using it</summary><ul>
 <li><a href="getting-started.html">Getting started</a></li>
 <li><a href="viewer.html">Viewer</a></li>
+<li><a href="decoders.html">Decoders</a></li>
 <li><a href="native-viewer.html">Native viewer</a></li>
 <li><a href="converter.html">Converter</a></li>
 <li><a href="render.html">Render</a></li>
+<li><a href="python.html">Python</a></li>
 <li><a href="worked-example.html">Worked example</a></li>
 </ul></details>
 <details class="group"><summary>In your page</summary><ul>
@@ -70,11 +72,14 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 <li><a href="charts.html">Charts</a></li>
 </ul></details>
 <details class="group"><summary>The files</summary><ul>
+<li><a href="how-it-works.html">How it works</a></li>
 <li><a href="format.html">Format</a></li>
+<li><a href="decode-record.html">Decode record</a></li>
 <li><a href="annotations.html">Sidecar</a></li>
 </ul></details>
 <details class="group" open><summary>For program and decoder authors</summary><ul>
-<li><a href="decoding.html" aria-current="page">Decoding</a><ul class="toc"><li><a href="#the-parts">The parts</a></li><li><a href="#a-turn">A turn</a></li><li><a href="#what-the-host-checks">What the host checks</a></li><li><a href="#items">Items</a></li><li><a href="#settings">Settings</a></li><li><a href="#measures">Measures</a></li><li><a href="#stacking">Stacking</a></li><li><a href="#stores-keeping-and-tallies">Stores, keeping and tallies</a></li><li><a href="#checkpoints-and-windows">Checkpoints and windows</a></li><li><a href="#summaries">Summaries</a></li><li><a href="#versions-and-state-as-data">Versions and state as data</a></li><li><a href="#in-the-native-renderer">In the native renderer</a></li><li><a href="#in-the-browser">In the browser</a></li><li><a href="#from-the-command-line">From the command line</a></li><li><a href="#writing-a-decoder">Writing a decoder</a></li></ul></li>
+<li><a href="decoding.html" aria-current="page">Writing a decoder</a><ul class="toc"><li><a href="#the-parts">The parts</a></li><li><a href="#how-a-decoder-runs">How a decoder runs</a></li><li><a href="#what-the-host-checks">What the host checks</a></li><li><a href="#items">Items</a></li><li><a href="#a-bus-of-several-widths">A bus of several widths</a></li><li><a href="#settings">Settings</a><ul><li><a href="#short-pulses">Short pulses</a></li></ul></li><li><a href="#measures">Measures</a></li><li><a href="#stacking">Stacking</a></li><li><a href="#stores-keeping-and-tallies">Stores, keeping and tallies</a></li><li><a href="#checkpoints-and-windows">Checkpoints and windows</a></li><li><a href="#errors">Errors</a></li><li><a href="#summaries">Summaries</a></li><li><a href="#versions-and-state-as-data">Versions and state as data</a></li><li><a href="#in-the-native-renderer">In the native renderer</a></li><li><a href="#in-the-browser">In the browser</a></li><li><a href="#from-the-command-line">From the command line</a></li><li><a href="#decoders-from-wasm-modules">Decoders from WASM modules</a></li><li><a href="#writing-a-decoder">Writing a decoder</a><ul><li><a href="#a-decoder-as-one-function">A decoder as one function</a></li><li><a href="#a-decoder-of-tickwaves-own">A decoder of tickwave's own</a></li></ul></li></ul></li>
+<li><a href="answers.html">JSON answers</a></li>
 <li><a href="egui.html">egui crate</a></li>
 </ul></details>
 <details class="group"><summary>Building it yourself</summary><ul>
@@ -84,10 +89,10 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 </nav>
 <div class="found" id="found" role="listbox" aria-label="Sections found" hidden></div></div></div>
 <article class="doc"><h1 id="protocol-decoding" tabindex="-1">Protocol decoding</h1>
-<p>tickwave decodes the protocols in a recording, such as SWD, JTAG and cJTAG, and draws what they
-carried under the graph. This document is for you if you're writing a decoder, or a program that
-runs them. The API itself is documented in the crates: <code><span class="word">crates/decode</span></code> holds the contract and the
-host, and <code><span class="word">crates/decoders</span></code> the reference decoders.</p>
+<p>tickwave decodes the protocols in a recording, such as SWD, JTAG, cJTAG, UART, I2C and SPI, and draws
+what they carried under the graph. This document is for you if you're writing a decoder, or a
+program that runs them. The API itself is documented in the crates: <code><span class="word">crates/decode</span></code> holds the
+contract and the host, and <code><span class="word">crates/decoders</span></code> the reference decoders.</p>
 <h2 id="the-parts" tabindex="-1">The parts<a class="anchor" href="#the-parts" aria-label="Link to this section">#</a></h2>
 <p>A decoder turns input into items: a transfer, a scan, a register access. Each item has a start and
 an end in time, fields with values, and links to other items. A decoder declares up front, in its
@@ -97,7 +102,7 @@ analysis, checks everything each one emits, and keeps what the views ask for. An
 of two kinds of input:</p>
 <ul>
 <li>A wire analysis reads channels of a recording, bound to the decoder's ports. SWD reads SWCLK and
-SWDIO.</li>
+SWDIO, and a UART reads one line.</li>
 <li>A stacked analysis reads the items another analysis emits. ADIv5 reads SWD's transfers, and MEM-AP
 reads ADIv5's accesses.</li>
 </ul>
@@ -108,45 +113,93 @@ store, and the views read it from there.</p>
 own tick and its place among the channel's edges, and merge several channels by exact time. So a
 decoder sees edges in the order the instrument recorded them, even where two of them land on the
 same tick of the time axis.</p>
-<h2 id="a-turn" tabindex="-1">A turn<a class="anchor" href="#a-turn" aria-label="Link to this section">#</a></h2>
-<p>The host runs a decoder a turn at a time. A decoder never reads a file and never blocks: it asks for
-input, and the host answers between turns. That's what lets the same decoder run on a worker thread,
-on the UI thread or in a browser, and lets the host schedule, cancel and checkpoint it without its
-help.</p>
-<p>In a turn, a decoder:</p>
-<ul>
-<li>takes the input that's ready: the reply to its request for a window of observations, or the
-deliveries from the analysis it's stacked on;</li>
-<li>emits operations on its items: open one, set a field, extend a sequence, link it to another item,
-close it;</li>
-<li>moves its start frontier, a promise that nothing it emits from then on starts earlier;</li>
-<li>declares input it lost, where the recording has a gap;</li>
-<li>asks for its next window, if it reads the wire;</li>
-<li>returns whether it waits for input, has more to do with what it holds, or has finished.</li>
-</ul>
+<h2 id="how-a-decoder-runs" tabindex="-1">How a decoder runs<a class="anchor" href="#how-a-decoder-runs" aria-label="Link to this section">#</a></h2>
+<p>A decoder never reads a file and never blocks. The host reads its input, gives it that a little at a
+time, and takes what it emits. That's what lets the same decoder run on a worker thread, on the UI
+thread or in a browser, and lets the host schedule and checkpoint it without its help.</p>
+<p>There are three kinds of decoder, by what each is given:</p>
+<table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>Given</th>
+<th>For</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">WireDecoder</span></code></td>
+<td>its lines, from which it reads a frame at a time</td>
+<td>a protocol whose frames each mean something on their own, such as a UART's bytes</td>
+</tr>
+<tr>
+<td><code><span class="word">EdgeDecoder</span></code></td>
+<td>every edge of its lines, one at a time</td>
+<td>a protocol where what an edge means shows only long after it, such as SWD</td>
+</tr>
+<tr>
+<td><code><span class="word">StackedDecoder</span></code></td>
+<td>the items of the analysis it's stacked on, one at a time</td>
+<td>a protocol carried in another's items, such as ADIv5 in SWD's transfers</td>
+</tr>
+</tbody>
+</table>
+<p>With each frame, edge or item, the host hands the decoder its state and a place to put items. The
+decoder opens items, sets their fields, adds elements to their sequences, links them to others and
+closes them. An item can stay open over many frames. What a decoder emits starts no earlier than the
+frame, edge or item it comes of, or than what the decoder says it's holding back.</p>
 <p class="diagram"><a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/DECODING.md">The diagram here is drawn on GitHub, in DECODING.md.</a></p>
-<p>On each step, the host first completes the reads waiting for it, then runs one turn. It prefers
-analyses further down a chain, so their input drains before the analyses feeding them produce more.
-And an analysis whose stacked analyses hold too much undelivered input waits until they catch up.</p>
+<p>The host works in steps. A step reads the lines of one chain on, about 256 edges of them, and runs
+the chain's decoders until they've taken all they can. A frame that goes on past what was read is
+read again from its start once there's more. A stretch in which no line changes takes one step,
+however long it is.</p>
+<p>A decoder can't tell where one read ended and the next began, and it doesn't need to. A recording
+has one answer. The forward pass gives it, and so do a window decoded from a checkpoint and a
+recording still being written.</p>
+<p>Its input comes in stretches in which every line is known. A stretch begins at the recording's start
+or where a gap ends, and the decoder hears of that (<code><span class="word">begin</span></code>). It ends at a gap or at the recording's
+end, and the decoder hears of that too (<code><span class="word">cut</span></code>). There it closes what it has open and forgets what a
+gap makes doubtful. A decoder stacked on it hears of both.</p>
 <h2 id="what-the-host-checks" tabindex="-1">What the host checks<a class="anchor" href="#what-the-host-checks" aria-label="Link to this section">#</a></h2>
 <p>A decoder may be loaded at run time, so the host treats every decoder as untrusted input, the way a
-reader treats a file. Every rule a decoder can break comes back as a refusal, never a panic.</p>
-<p>When an analysis is added, the host checks its definition: the schema's names and bounds, its inputs
-and settings, each kind's measure, and the contract version it targets. A binding to the wire that
-leaves a measured port without a channel is refused. Then, each turn, the host checks every
-operation:</p>
+reader treats a file. Breaking a rule is never a panic.</p>
+<p>When an analysis is added, the host checks its definition: the version of the contract it was built
+for, the schema's names and bounds, its inputs and settings, and each kind's measure. A binding to
+the wire that leaves a measured port without a channel is refused. Then it checks each frame, edge
+or item the decoder is given, and each item it gives:</p>
 <ul>
-<li>each field, sequence and link is one the schema declares, and each value fits its type;</li>
-<li>an item opens once, before anything touches it; each field is set once, a sequence's elements come
-in order, and everything an item holds lies within its time;</li>
-<li>nothing starts before the start frontier, and the frontier never moves back or past the input
-taken;</li>
-<li>a loss the decoder received is declared again, in the same place;</li>
-<li>the turn makes at most one request, and finishes with nothing still open;</li>
-<li>nothing passes the host's bounds: items open at once, operations in a batch, closed ids held.</li>
+<li>Each field, sequence and link is one the schema declares, and each value fits its type.</li>
+<li>An item opens once, and each of its fields is set once. All it holds lies within its time, and it
+closes after its parts.</li>
+<li>Nothing starts before the frame, edge or item it comes of, or before what the decoder holds back.
+What it says it holds back never moves back in time.</li>
+<li>A read asks for no level from before its own frame, and waits for nothing once it has ended. It
+waits for no line to change that its decoder doesn't declare.</li>
+<li>No more than 16 frames in a row take no input.</li>
+<li>Nothing passes the host's bounds: items open at once, what one frame gives, and the closed ids and
+the losses the host holds until the decoder can emit nothing before them.</li>
 </ul>
-<p>A turn's output is admitted whole or refused whole. So a refused turn leaves nothing in the store
-and delivers nothing downstream.</p>
+<p>A decoder that breaks a rule is stopped at the frame, edge or item where it did. What it gave before
+then stands, and so does what those stacked on it made of that. Neither it nor what's stacked on it
+runs any more, and the rest of the chain goes on. <code><span class="word">Host::stopped</span></code> says why it stopped, and where: the
+tick at which the frame or edge that broke the rule begins. For a stacked decoder, that's the frame
+or edge that gave it the item. A decoder that's stopped never finishes, so a program that waits for a
+pass to end asks <code><span class="word">Host::over</span></code>, which is true of both.</p>
+<p>Both viewers show where a decoder stopped (&quot;Checkpoints and windows&quot;), and <code><span class="word">tickwave</span> <span class="word">decode</span></code> says so
+and fails (&quot;From the command line&quot;).</p>
+<p>A decoder can also stop itself. Its <code><span class="word">bind</span></code> may refuse the input as it's bound, as the UART's does at
+a rate too fast to read. It then stops where the input begins, with the decoder's own sentence as the
+reason, figures and all: &quot;at 3,000,000 baud a bit is 1.33 ticks long, and reading one takes 2, so
+capture faster&quot;. It stops there too where its <code><span class="word">bind</span></code> reads a setting as another type than it declares,
+or asks for a run of lines that it doesn't declare.</p>
+<p>Two things break no rule:</p>
+<ul>
+<li><strong>A frame of more than 65,536 edges.</strong> The host ends the read there, as a gap would, and says that
+the frame was too dense (<code><span class="word">CutBy::TooDense</span></code>). The next one begins at that tick, so a decoder loses
+the frame and no more.</li>
+<li><strong>An item left open where the input ends.</strong> The host closes it there, and <code><span class="word">Host::left_open</span></code> names
+it. A decoder should close it itself, with what it knows.</li>
+</ul>
 <h2 id="items" tabindex="-1">Items<a class="anchor" href="#items" aria-label="Link to this section">#</a></h2>
 <p>An item's id is the tick it's anchored at, its kind, and a number that tells apart items of one kind
 with the same anchor. It carries nothing of the order the decoder ran in. So decoding a recording
@@ -154,14 +207,31 @@ again gives every item the same id, and an id names the same item in a citation,
 rerun.</p>
 <p>A field can be spanned, covering part of its item's time, as a transfer's acknowledge and data do. A
 spanned field may name the role that drives the line through it. A sequence holds the elements an
-item is made of, such as the bits of a scan, each with the observation it came from. A part that a
-citation names, such as an SWD transfer's request, is an item of its own kind, inside its parent.</p>
+item is made of, such as the bits of a scan, each with the tick it was sampled at. An element is a
+bit, a name from a list, or what up to 8 lines held at one clock, which a view writes in hex
+(<code><span class="word">ElementType::Lines</span></code>). On a wider bus each clock is a word, so give each an item. A part that a
+citation names, such as an SWD transfer's request, is an item of its own kind, inside its parent. A
+sequence may name its elements by their place (<code><span class="word">SeqDecl::with_names</span></code>), as an SWD request's eight
+bits are <code><span class="word">start</span></code>, <code><span class="word">APnDP</span></code> and so on, so a view can say what each one is. Bits without a name are
+numbered from 0, by their places in the word they make. Where the highest comes first, as in I2C,
+name them <code><span class="word">7</span></code> to <code><span class="word">0</span></code>: a word that reads the same both ways doesn't say which end came first.</p>
+<p>A view reads an item by its own spanned fields and by those of its parts that lie apart from them. A
+part that holds neither is read by its parent's sequence of its own name, as an SWD request is by its
+bits. Where another item says more, the kind names that one's kind (<code><span class="word">KindDecl::with_read_as</span></code>): its
+parent, or else the item at its anchor. So a FAULT reads as its transfer, a cJTAG frame as its
+packet, and a UART's framing error as its byte. Overlap in time wouldn't find them: a frame runs from
+rise to rise and its packet from fall to fall, so the next packet begins inside it.</p>
 <p>A kind names the row of its analysis's track that its items draw in, and how many of them may
 overlap there, each in a lane of its own. An item takes the first lane of its row that holds no item
 it overlaps, and keeps that lane while it stays in the window. So as the view moves, only the items
 new to the window take a lane, fitting around those that stay. Where the window's answer turns from
 provisional to exact, or back, its items are laid out afresh, as the track redraws them pale or
 solid. A track stacks its rows in order, and a part's kind goes in a row under its parent's.</p>
+<p>Where a view has room for one row of an analysis, it shows the one its schema says stands for it
+(<code><span class="word">Schema::with_lead</span></code>), else the first: a UART's bytes rather than its rate, and cJTAG's frames.</p>
+<p>Under a wire analysis's rows, its track draws the spanned fields and sequences of its items in a bits
+row. A schema whose items lie on several lines at once names a bits row for each line and the rows
+it draws for, so that one line's bits don't cover another's.</p>
 <p>A decoder says what it can't know. A field whose value depends on input the decoder hasn't seen is
 unknown, with a reason from the schema, such as SELECT not having been written yet. An incomplete
 item names the cause. Whether the recording shows its end is a separate question. A TAP
@@ -170,18 +240,47 @@ read before it gets its data.</p>
 <p>A link may name an item that's still open. Each SWD WAIT names the run of WAITs it's in, for
 example, and the transfer that ends the run closes it.</p>
 <p>A kind lists its labels fullest first, and a view heads an item with the first one that applies to
-it. A label writes text and the item's fields, each in its field's notation: hex, decimal, binary,
-or a count with its thousands marked, as in 33,690. A label may also name a field of the item that
-one of its links points to, in the same analysis. That's how an SWD transfer's label gives its
-group's count: &quot;one of 900 whose data periods are mostly 27 ns&quot;. Such a label applies once the item
-it reads has closed, so the transfer is headed without the count until its group closes.</p>
+it. A label writes text and the item's fields, each in its field's notation: hex (with its <code><span class="word">0x</span></code>),
+decimal, binary, or a count with its thousands marked, as in 33,690. A label may also name a field
+of the item that one of its links points to, in the same analysis. That's how an SWD transfer's
+label gives its group's count: &quot;one of 900 whose data periods are mostly 27 ns&quot;. Such a label
+applies once the item it reads has closed, so the transfer is headed without the count until its
+group closes.</p>
+<h2 id="a-bus-of-several-widths" tabindex="-1">A bus of several widths<a class="anchor" href="#a-bus-of-several-widths" aria-label="Link to this section">#</a></h2>
+<p>Some buses come in several widths: SPI on 2, 4 or 8 data lines, SD on 1 or 4, a display's on 8 or 16.
+A decoder declares such lines as a run, with the counts it takes (<code><span class="word">Definition::with_lines</span></code>):</p>
+<pre><code class="language-rust"><span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">with_lines</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-type)">LinesDecl</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-function)">new</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"data"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span><span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">2</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span><span style="color:var(--code-number)">4</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span><span style="color:var(--code-number)">8</span><span style="color:var(--ink-2)">],</span><span style="color:var(--code-function)"> </span><span style="color:var(--ink-2)">[</span>
+<span style="color:var(--code-function)">    </span><span style="color:var(--code-type)">PortDecl</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-function)">new</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"MOSI"</span><span style="color:var(--ink-2)">)</span><span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">also</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"IO0"</span><span style="color:var(--ink-2)">)</span><span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">optional</span><span style="color:var(--ink-2)">(),</span>
+<span style="color:var(--code-function)">    </span><span style="color:var(--code-type)">PortDecl</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-function)">new</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"MISO"</span><span style="color:var(--ink-2)">)</span><span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">also</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"IO1"</span><span style="color:var(--ink-2)">)</span><span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">optional</span><span style="color:var(--ink-2)">(),</span>
+<span style="color:var(--code-function)">    </span><span style="color:var(--code-type)">PortDecl</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-function)">new</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"IO2"</span><span style="color:var(--ink-2)">),</span>
+<span style="color:var(--code-function)">    </span><span style="color:var(--ink-2)">// … IO7</span>
+<span style="color:var(--ink-2)">]))</span>
+<span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">with_lines</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-type)">LinesDecl</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-function)">numbered</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"DAT"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span><span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span><span style="color:var(--code-number)">1</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span><span style="color:var(--code-number)">4</span><span style="color:var(--ink-2)">]))</span> <span style="color:var(--ink-2)">// DAT0 to DAT3</span>
+</code></pre>
+<p>Each is a port, and a recipe gives each a channel by its name. A port's second name
+(<code><span class="word">PortDecl::also</span></code>) fills it from a channel of that name in a form, where none has its first, and a
+recipe never holds it. The count is the least that takes in every line given, and no setting says
+it. A count above the least needs all its lines. The least needs those not declared optional, and at
+least one, unless 0 is a count too. The host refuses any other binding, and says what it lacks:
+&quot;data takes 2, 4 or 8 lines: for 4, IO3 needs a channel&quot;.</p>
+<p>A form shows the ports of the count its reader chose. <code><span class="word">LinesDecl::covering</span></code> gives the one to start on
+from the channels a recording has, and <code><span class="word">LinesDecl::check</span></code> says what a count still lacks, in the host's
+words. <code><span class="word">PortDecl::called</span></code> is a port's two names together, &quot;MOSI, IO0&quot;.</p>
+<p><code><span class="word">Bound::lines</span></code> gives the decoder its lines as a <code><span class="word">LineSet</span></code>, and <code><span class="word">Edge::all_before</span></code> reads them as one
+number, the first line in the lowest bit. <code><span class="word">LineSet::first</span></code> narrows them, for a word that comes on one
+line of four. The count is how many lines are bound. How many of them a word uses is the protocol's
+to say. A line left out of the least count still counts, and reads 0: <code><span class="word">LineSet::line</span></code> gives None for
+it.</p>
 <h2 id="settings" tabindex="-1">Settings<a class="anchor" href="#settings" aria-label="Link to this section">#</a></h2>
 <p>A decoder's settings are each a flag, a whole number in a range, a choice of names, a list of whole
 numbers, a time, or a decimal.</p>
 <p>A recipe gives a time with its unit, as &quot;20 ms&quot;, &quot;5 us&quot; or &quot;50 ns&quot;. Binding converts it to the
-nearest whole number of the analysis's ticks, and that's what the decoder reads. The wire source
-says how long a tick is, and a stacked analysis takes its chain's. Where the source doesn't say, a
-time of zero binds and any other is refused.</p>
+analysis's ticks, which the decoder reads (<code><span class="word">Bound::time</span></code>): the nearest whole number of them. A
+setting declared <code><span class="word">SettingDecl::at_least</span></code> binds to the fewest that last as long, for a decoder that
+asks whether something lasted the setting: anything of fewer ticks is shorter. At 24 MHz, 50 ns is
+1.2 ticks, so the one gives 1 and the other 2. The wire source says how long a tick is, and a
+stacked analysis takes its chain's. Where the source doesn't say, a time of zero binds and any other
+is refused.</p>
 <p>A decimal (<code><span class="word">SettingDecl::decimal</span></code>) declares its places, at most 18, and gives its range and default
 in units of its last place. The clock's <code><span class="word">share</span></code>, for example, has 2 places, a range of 0 to 10,000
 hundredths and a default of 200. A recipe gives a decimal as a whole number, or as a number with no
@@ -193,7 +292,33 @@ whose values it may change, besides who drives each spanned field. Whatever its 
 keeps the same state and emits the same items at the same ticks, but for those fields and drivers.
 cJTAG's <code><span class="word">tdo_at_least</span></code>, <code><span class="word">pad</span></code> and <code><span class="word">assume_qualified</span></code> are such settings. Each changes who drives, and
 <code><span class="word">tdo_at_least</span></code> and <code><span class="word">assume_qualified</span></code> also change a Scan Packet's <code><span class="word">driver</span></code> field. Such a setting can
-change while a decode record's checkpoints still apply (FORMAT.md, &quot;Using a record&quot;).</p>
+change while a decode record's checkpoints still apply (DECODE-RECORD.md, &quot;Using a record&quot;).</p>
+<h3 id="short-pulses" tabindex="-1">Short pulses<a class="anchor" href="#short-pulses" aria-label="Link to this section">#</a></h3>
+<p>The host adds a setting of its own to a decoder of the wire, after the decoder's:
+<code><span class="word">pulse_at_least</span></code>, a time, 0 where a recipe leaves it out. A pulse shorter than that on one of the
+analysis's lines never reaches the decoder, so a decoder has nothing to do for it, and what's
+stacked on it reads what it decoded. The setting belongs to the analysis, so another analysis may
+read the same channels with another, and the recording and its traces stay as they are.</p>
+<p>A decoder can judge short pulses itself, as I2C does to note those it passes over. Its definition
+says so (<code>Definition::judging_pulses</code>), and it's then given every pulse and has no such setting.</p>
+<p>A line changes level where it then holds the new one at least so long. So:</p>
+<ul>
+<li>The decoder is given a change at the tick the line made it, not once it has held.</li>
+<li>A line that goes to and fro, each time for less, keeps the level it had until it holds one. A
+contact that bounces changes where it settles.</li>
+<li>A pulse that a gap or the recording's end cuts is given, since the recording doesn't show how long
+it lasted.</li>
+<li>A glitch that touches an edge of its line only moves that edge. It's no pulse, and no length tells
+it from the edge.</li>
+</ul>
+<p>The time is held as the fewest ticks that last as long, so &quot;40 ns&quot; at 32 MHz ignores a pulse of one
+sample, 31.25 ns, though the nearest number of ticks would be one. A time of no more than a tick
+ignores nothing. One longer than half a clock's period ignores the clock.</p>
+<p>A window decodes as the pass does here too. Whether a change is given depends only on the level the
+line was given at and on the recording from the change on. A checkpoint holds the level, and is
+taken no later than the first change still to be judged. The pass is therefore up to that long
+behind what a live recording has settled.</p>
+<p>A kind's measure reads the recording as it is, short pulses included.</p>
 <h2 id="measures" tabindex="-1">Measures<a class="anchor" href="#measures" aria-label="Link to this section">#</a></h2>
 <p>A kind may declare a measure on one of its definition's wire ports: the rate or the period of the
 clock there, or the time from the first edge to the last. The decoder computes no figure. Whatever
@@ -201,46 +326,41 @@ reads the recording takes the measure over each item's span, on the channel boun
 same way an inset takes an annotation's <code><span class="word">measure</span></code> (<a href="annotations.html#measures">ANNOTATIONS.md,
 &quot;Measures&quot;</a>). The same fences leave out a stretched period, and the figure
 keeps to the digits the recording supports, so an item and an annotation over the same span read the
-same figure.</p>
+same figure. An item's span is in the ticks of the source its analysis reads, and its edges are
+those in that span. On a source shortened by a stretch, two of those ticks can share one of the
+recording's, and an annotation, whose span is in the recording's ticks, can hold an edge more or
+less.</p>
 <p>A kind of a stacked analysis measures a port of the wire analysis at its chain's root, as SWD's
 sessions measure SWCLK. Binding it is refused where that analysis has no such port, or leaves it
 without a channel.</p>
-<p>Measures are part of version 1.1 of the contract, and so are time and decimal settings, counts with
-their thousands marked, and labels that name a linked item's field. A decoder that declares any of
-them targets 1.1, and a host of 1.0 refuses it when it's added.</p>
 <h2 id="stacking" tabindex="-1">Stacking<a class="anchor" href="#stacking" aria-label="Link to this section">#</a></h2>
 <p>A stacked analysis declares which definitions it accepts as its upstream, which of their kinds it
-reads, and how:</p>
+reads, and how (<code><span class="word">Mode</span></code>):</p>
 <ul>
-<li><strong>Pieces</strong>: every operation on those items, as the upstream's batch commits. ADIv5 reads SWD's
-transfers this way, field by field.</li>
-<li><strong>Completed</strong>: each item once it closes, with its fields and links. MEM-AP reads ADIv5's accesses
-this way.</li>
+<li><strong>Whole</strong>: each item once it closes, with its fields and links. ADIv5 reads SWD's transfers this
+way.</li>
+<li><strong>In parts</strong>: an item that's still open too, a part at a time as each frame of its decoder adds to
+it. JTAG reads cJTAG's output this way, bit by bit. An input that names the sequences it reads is
+read in parts, since the host holds no elements of an open item.</li>
 </ul>
-<p>The host delivers each in order with the rest of the upstream's output: its start frontier as it
-moves, its losses at their place among its items, and its end. A stacked decoder declares each loss
-it receives again, so a gap shows on every track of the chain.</p>
-<p>An input may name the fields it reads of each kind (<code>UpstreamDecl::with_fields</code>), and the host
-delivers only those. Where it names none for a kind, it gets every field. JTAG on cJTAG reads a
-Scan Packet's TMS, TDI, TDO and advance. Who drives a field is no input to a decoder of contract 1.2:
-the host delivers its upstream's items to it without drivers.</p>
-<p>The fields an input reads, output-only settings and items delivered without drivers are part of
-version 1.2 of the contract. A decoder that declares fields or an output-only setting targets 1.2,
-and a host of 1.1 refuses it. A decoder that targets 1.1 or earlier receives drivers.</p>
-<p>A decoder targeting 1.2 calls <code><span class="word">Out::close</span></code> for an end the recording shows. If a gap or
-the recording's end cuts the item short, it calls <code><span class="word">Out::cut</span></code> with <code><span class="word">Gap</span></code> or <code><span class="word">RecordingEnd</span></code>.
-The tick still says how far to draw the item. <code><span class="word">Item::recorded_end</span></code> gives <code><span class="word">None</span></code> for a cut
-or an open item. A stacked decoder carries the cut through when it uses that item's end.
-Earlier targets can only close items. A view warns that those ends can be recording
-boundaries, including when a decoder in the chain targets an earlier contract.</p>
-<p><code><span class="word">Delivery::Lost</span></code> and <code><span class="word">Delivery::End</span></code> can carry the start of input still unfinished at
-the boundary. SWD supplies the earliest request it could still have framed, including
-a partial header. SWD sessions count a pause from the last transfer's end to that start,
-or to the start of the gap or end of contiguous input if sooner. A clock session counts
-from the last rise. Only a pause longer than the setting proves the session ended. A proven
-pause closes the session complete, with no cut, at its last transfer's end (a clock session just
-after its last rise), at a gap as at the recording's end.
-SWD skips writing a checkpoint while it holds a partial request's start across a gap.</p>
+<p>A stacked decoder gets items in the order their decoder gives them. It hears where its upstream's
+input begins and where it's cut, at their place among the items. So a gap shows on every track of
+the chain, and the host marks the input lost there on each.</p>
+<p>An input may name the fields it reads of each kind (<code>UpstreamDecl::with_fields</code>), and gets only
+those. Where it names none for a kind, it gets every field. JTAG on cJTAG reads a Scan Packet's TMS,
+TDI, TDO and advance. Who drives a field is no input to a decoder: an upstream's items come without
+their drivers.</p>
+<p>An item closes complete or incomplete where the recording shows its end (<code><span class="word">Draft::close</span></code>,
+<code><span class="word">Draft::incomplete</span></code>). Where a gap, the recording's end or a frame's bound cuts its input off
+instead, it's cut (<code><span class="word">Draft::cut</span></code>), with what cut it (<code><span class="word">CutBy</span></code>). Its tick then says only how far to
+draw it. <code><span class="word">Item::recorded_end</span></code> gives <code><span class="word">None</span></code> for an item cut or still open. A stacked decoder carries
+the cut through where it uses that item's end.</p>
+<p>A decoder stacked on another also hears where the input that its upstream couldn't finish began. SWD
+says where the earliest request it could still have framed starts, a header in part included. SWD
+sessions count a pause from the last transfer's end to there. A clock session counts from the last
+rise. Only a pause longer than the setting proves that a session ended. A session so proven closes
+complete, uncut, at its last transfer's end, or just after its last rise for a clock. That's so at a
+gap as at the recording's end.</p>
 <h2 id="stores-keeping-and-tallies" tabindex="-1">Stores, keeping and tallies<a class="anchor" href="#stores-keeping-and-tallies" aria-label="Link to this section">#</a></h2>
 <p>A store holds the items still open, and whole items only where they meet a span a view asked to
 keep. So the forward pass over a long recording, the decode from its start to its end, holds a few
@@ -248,12 +368,12 @@ items at any moment, however many it decodes. A store can also tally each item a
 a view zoomed out can count items without keeping them. Or it can hand each item over whole as it
 closes, so that a program reads every item of a long recording without the store keeping any.</p>
 <p>A store logs which items each change touched. So a view that keeps its own reading of a store, such
-as the side panel's list, takes in only what changed.</p>
+as the shelf's list, takes in only what changed.</p>
 <h2 id="checkpoints-and-windows" tabindex="-1">Checkpoints and windows<a class="anchor" href="#checkpoints-and-windows" aria-label="Link to this section">#</a></h2>
-<p>The forward pass decodes each chain from the recording's start to its end. As it goes, the host
-keeps checkpoints of the chain: each decoder's state, each store's open items, and what's waiting to
-be delivered. It takes them between turns, spaced by time or by observations, within a byte budget.
-A decoder that can't copy its state is replayed from the start instead.</p>
+<p>The forward pass decodes each chain from the recording's start to its end. The chains take turns,
+the one that has come least far first, so all of them are decoded as far at any moment. As it goes,
+the host keeps checkpoints of the chain: each decoder's state and each store's open items. It takes
+them between steps, spaced by time or by the edges taken, within a byte budget.</p>
 <p>A view that needs the items of a window asks the host to derive it. The host starts a window chain
 beside the forward pass, from the latest checkpoint before the window, and runs it until nothing
 more will start in the window. The window chain's stores keep the window's items, and the view reads
@@ -264,14 +384,26 @@ draws what it drew before, so the tracks fill in and nothing goes blank while a 
 outside an inset, a question mark where it fits. The forward pass can close a summary in the same
 window. For other items, such as a TAP state or a WAIT run, the end stays unknown until a new window
 reads far enough to find it.</p>
-<p>A slash in place of the question mark means the recording doesn't show the end.
-The tip and Selected say “end not recorded (gap)” or “end not recorded (recording ended)”.
-Neither an open item nor a cut one shows a duration. Both have a null selection end
-in the browser and <code><span class="word">None</span></code> in egui.</p>
+<p>A slash in place of the question mark means the decoder didn't see the end. The tip and Selected say
+“end not recorded (gap)”, “end not recorded (recording ended)” or “end not decoded (too many
+edges)”. Neither an open item nor a cut one shows a duration. Both have a null selection end in the
+browser and <code><span class="word">None</span></code> in egui.</p>
 <p>A window the forward pass hasn't reached yet starts at its own start instead, without context. Its
 items are provisional: they say what they can't know, and the view marks them. Once the pass is past
 the window, or has finished short of its end, as it does for a window reaching past the recording's
 end, deriving it again gives the exact items.</p>
+<p>Where a decoder breaks a rule, the pass stops there, and an exact window that reaches past there
+stops at the same place. It holds what the pass gave up to the stop, and nothing after. A window
+derived ahead of the pass gives way to that one if the pass stops short of it. Such a window can also
+come to a stop of its own. Nothing says so, since the pass has context that window lacks and may not
+stop there.</p>
+<p>From the stop on, both views shade the decoder's track as they shade lost input, because nothing more
+will come. The tracks of what's stacked on it are shaded from there too, and the rest of the chain
+draws as usual. The pointer over the shading says when it stopped and why: &quot;SWD stopped at
+60.000 ms&quot;, then &quot;an end before its start (swd/transfer/60000)&quot;. The List says the same where it has
+no items to list. The line above the plot and the decoder dialog say it wherever the window is. An
+item open at the stop is drawn as far as the stop. An alias of an item that the decoder stopped
+before is missing, and says why.</p>
 <p>Both views, egui's and the browser's, draw what a provisional window gives, its items and its paint
 on the wire, at an opacity of 0.35 and dashed 3 on, 2 off, in CSS pixels or egui points. An alias
 (an annotation in the sidecar that names a decoded item, below) takes the same look for its note
@@ -283,33 +415,44 @@ analysis's window decoded ahead of its pass draws pale while another's draws as 
 and settings, reading the same input. A stacked analysis takes its upstream's output only as it
 comes, so changing an analysis's settings (<code><span class="word">rebind</span></code>) decodes its whole chain again from the start.
 A decode record's checkpoints (below) still restore a chain whose settings changed only in
-output-only ones, where every analysis downstream targets contract 1.2 and none reads a field they
-change.</p>
-<p>A recording can carry checkpoints of its own, in its decode record (<a href="format.html#decode-record">FORMAT.md,
-&quot;Decode record&quot;</a>). The record also holds the summaries (below), and a
+output-only ones, where no analysis downstream reads a field they change.</p>
+<p>A recording can carry checkpoints of its own, in its decode record
+(<a href="decode-record.html">DECODE-RECORD.md</a>). The record also holds the summaries (below), and a
 density overview of each row: how many of its items start where. Zoomed out, a track draws that
 overview in the row as it would draw a forward pass's tally. <code><span class="word">tickwave</span> <span class="word">decode</span> <span class="word">--record</span></code> takes all of
 these in a forward pass before the recording is published. Where the record's recipe and versions
 are the ones a host runs, the host restores a chain from one of the record's checkpoints as it would
 from one of its own. So a view derives any window exactly at once, with no forward pass. Each of the
 record's checkpoints is taken between steps, where everything stacked on the wire analysis has taken
-what was delivered to it. It holds the items open there without their elements, as a forward pass
+all that it gave. It holds the items open there without their elements, as a forward pass
 that keeps no items holds them.</p>
+<h2 id="errors" tabindex="-1">Errors<a class="anchor" href="#errors" aria-label="Link to this section">#</a></h2>
+<p>A kind may be an error kind. Each of its items is one thing that went wrong on the lines: a wrong
+parity, an address nobody answered, a frame without its stop bit. A view counts these items and
+lists them, so somebody who opens a capture sees where to look first.</p>
+<p>Nothing that a healthy bus does is an error. An SWD target answers WAIT while it is busy, and an I2C
+device may hold the clock low, so neither <code><span class="word">wait</span></code> nor <code><span class="word">held</span></code> is an error kind. An item cut short by
+the end of the recording isn't an error either, nor is a value the decoder couldn't know: those say
+something of the recording (&quot;Items&quot;).</p>
+<p>Each error is one item. CAN's <code><span class="word">error-flag</span></code> isn't an error kind, since it follows a <code><span class="word">fault</span></code>. Nor are
+the kinds of SWD sessions that say which of a session's errors one is, since SWD has given the error
+itself.</p>
 <h2 id="summaries" tabindex="-1">Summaries<a class="anchor" href="#summaries" aria-label="Link to this section">#</a></h2>
 <p>A kind may be a summary kind. Its items are what the whole forward pass gives, there are few of
 them, and a view wants them before it decodes any window. SWD sessions' <code><span class="word">session</span></code> and <code><span class="word">group</span></code> are
-summary kinds, and so are a clock's <code><span class="word">session</span></code> and <code><span class="word">clock</span></code>. A recording's decode record holds every
-item of every summary kind, whole: its fields and links, without elements. So a label that reads a
-summary item through a link, as a transfer's label reads its group's count, reads it at once in any
-window, rather than once the group has closed there.</p>
+summary kinds, and so are a clock's <code><span class="word">session</span></code> and <code><span class="word">clock</span></code> and a UART's <code><span class="word">rate</span></code>. A recording's decode
+record holds every item of every summary kind, whole: its fields and links, without elements. So a
+label that reads a summary item through a link, as a transfer's label reads its group's count, reads
+it at once in any window, rather than once the group has closed there.</p>
 <p>A decoder keeps its summary kinds' items few: one for each session or group, never one for each
 transfer. A count that a session holds, such as how many WAITs it saw, is one of its fields. That
 way an error item reads its count from its session, and the error items stay out of the summaries. A
-decode record holds at most 2^20 summary items, fields and links in all (FORMAT.md, &quot;The head&quot;).
+decode record holds at most 2^20 summary items, fields and links in all (DECODE-RECORD.md, &quot;The head&quot;).
 <code><span class="word">tickwave</span> <span class="word">decode</span> <span class="word">--record</span></code> refuses a recording whose pass closes more, and a view decodes such a
 recording without a record.</p>
 <h2 id="versions-and-state-as-data" tabindex="-1">Versions and state as data<a class="anchor" href="#versions-and-state-as-data" aria-label="Link to this section">#</a></h2>
-<p>A definition gives three versions of the decoder, besides the contract version it targets:</p>
+<p>A definition gives three versions of the decoder, besides the version of the contract it was built
+for:</p>
 <ul>
 <li><strong>Major</strong>: what its kinds and fields mean. A recipe names it, and a citation keeps its meaning
 within it.</li>
@@ -317,8 +460,8 @@ within it.</li>
 schema's kinds, fields, sequences, links, roles, reasons, needs or causes do. A label's wording, a
 row's name, a setting's label or a sentence about it, or a port's saying that drivers share it
 changes no output.</li>
-<li><strong>State</strong>: raised each time the bytes it writes for its state change, for some input, or what it
-makes of them changes. 0 where it writes no state.</li>
+<li><strong>State</strong>: raised each time the bytes of its state change, for some input, or what it makes of
+them does. A decoder whose state version is 0 has no checkpoints in a decode record.</li>
 </ul>
 <p>A recording's decode record is keyed to these versions. A reader uses the record's summaries where
 its own decoders have the output versions the record states, and its checkpoints where they have its
@@ -328,34 +471,24 @@ of them raises a version, and <code><span class="word">tickwave</span> <span cla
 tickwave's gate holds each reference decoder's items on its test recordings, and its state at their
 checkpoints, to what the repository stores. So if either changes without its version, the gate
 fails.</p>
-<p>A decoder whose state version isn't 0 writes its state as bytes, between turns. Its restorer is
-given beside its factory, and makes a decoder from those bytes and the binding it's restored with. A
-registry's entry holds the restorer, made for a window size as the factory is. So a checkpoint can
-be kept in a file and restored by another program, as a decode record's checkpoints are. The state
-keeps these rules:</p>
+<p>A decoder keeps its state as data, a type that serde writes and reads back. The host writes it for
+each checkpoint and makes a decoder of it again, in memory or from a decode record, in this program
+or another. The state keeps these rules:</p>
 <ul>
-<li>The bytes hold what the decoder's input so far left it, and not what it was bound with. Its
-settings come from the binding that restores it, and the window size from the restorer's.</li>
-<li>A state has one spelling. Writing a state, making a decoder from the bytes and writing that
-decoder's state gives the same bytes. A map goes in key order, never in a hash map's, and nothing
-depends on an address, a buffer's capacity or the time.</li>
-<li>A decoder made from the bytes emits from then on what the one that wrote them would have
-emitted, for the same input.</li>
-<li>Its first turn comes with no reply and no delivery, whatever it was waiting for: one that had
-asked for a window asks again. A checkpoint the host keeps in memory restores the same way.</li>
-<li>The bytes are untrusted, as a file is. Bytes that make no state come back as an error, never a
-panic, and nothing is allocated past what the bytes can hold.</li>
+<li>It holds all that the decoder's input so far left it, and nothing of what it was bound with. A
+decoder keeps nothing outside its state. Its settings come from the binding that restores it.</li>
+<li>It has one spelling. The same state gives the same bytes each time. A <code><span class="word">BTreeMap</span></code> does that, and a
+<code><span class="word">HashMap</span></code> doesn't. Nothing in it depends on an address, a buffer's capacity or the time.</li>
+<li>From a state read back, the decoder emits what the one that wrote it would have, for the same
+input.</li>
+<li>Its bytes are untrusted, as a file is. Where they spell a state the decoder can't go on from, its
+<code><span class="word">restore</span></code> refuses it.</li>
 </ul>
-<p>A decoder that writes no state still copies it for the host's checkpoints in memory (<code><span class="word">save</span></code>), but
-its chain has no checkpoints in a decode record.</p>
-<p>The output and state versions, a state written as bytes, and summary kinds are part of version 1.1
-of the contract, along with measures and the rest of what &quot;Measures&quot; names. A decoder that targets
-1.0 has an output and a state version of 0, writes no state and marks no summary kind.</p>
 <h2 id="in-the-native-renderer" tabindex="-1">In the native renderer<a class="anchor" href="#in-the-native-renderer" aria-label="Link to this section">#</a></h2>
 <p><code><span class="word">crates/egui</span></code>'s <code><span class="word">Decode</span></code> runs a chain's forward pass on a worker thread. The pass keeps no items. It
 tallies them instead, each in its kind's row, and a track draws that tally zoomed out, the way a
-crowded channel draws its edges: each row where its own items start, and the parts row where they
-start together. The items with no parent, every row's together, decide where a track is crowded and
+crowded channel draws its edges: each row where its own items start, and each bits row where
+the items start whose bits it draws. The items with no parent, every row's together, decide where a track is crowded and
 draws so. Parts don't count there because a part lies within its item, so counting them would turn a
 decoder that emits parts to density sooner.</p>
 <p>The track groups starts into equal spans of time called buckets. It uses the widest buckets
@@ -364,7 +497,7 @@ bucket it touches in full. A bucket that crosses the boundary between two column
 both. This holds at every zoom, whether the counts come from a decode record or a forward pass.
 Adding the columns can count the same item twice.</p>
 <p>Zoomed in, the decode derives the window on screen and a width either side, and the tracks and the
-side panel read the window chain's items. A new window can cost too much to read even where
+shelf read the window chain's items. A new window can cost too much to read even where
 it holds few items. Each chain gets 768 KiB from its checkpoint or starting point through the widened
 window and two more host windows. Count each stored frame once, including the checkpoint, at its
 stored size or 8 KiB, whichever is larger. A wire block costs at least one byte per four edges,
@@ -424,7 +557,7 @@ renderer's <code><span class="word">Decode</span></code> does, through <code><sp
 items and a reader's changes. A session takes the sidecar's <code><span class="word">[[decode]]</span></code> tables and aliases as the
 viewer reads them. Each answer is ready for a page to draw as it is. For a window, that's how many
 of each row's items start in each column where they'd crowd, and otherwise each item on its lane,
-with its labels fullest first, its parts, and who drives the wire. For the side panel, it's the
+with its labels fullest first, its parts, and who drives the wire. For the shelf, it's the
 selected item in full, the List's rows and the Text's lines. The page fits text to its widths and
 paints, and decodes nothing itself.</p>
 <p>The worker reads a recording by byte range, and opening one takes two rounds of requests. The first
@@ -443,10 +576,15 @@ the derive reads from them. The aliases' derives from the record's checkpoints a
 way once the session binds, and fetched before its first step starts them.</p>
 <p>A read nothing fetched goes out as a synchronous range request, or a local file's synchronous read.
 That's a forward pass's read, or the read of an alias's derive the session didn't list: after a
-change, or again over a longer span for an item still open past the first. Each request has a
+change, or again over a longer span for an item still open past the first. On the page's own site it
+skips the browser's cache, as the reads ahead do. From another site it can't, and there Chromium can
+download the whole recording once after it's published again while a pass runs. Each request has a
 timeout, 20 s unless the page sets another. A read that fails or times out comes back to the page as
-an error, and is made again at the page's next request. Where a server answers a range with the
-whole file, the file is kept, and every read is served from it.</p>
+an error, and the worker makes it again three seconds later, until it lands. It keeps what it
+decoded before, and an analysis that doesn't need those bytes decodes on. Where a server answers a
+range with the whole file, and does so again when asked again, the file is kept, and every read is
+served from it. Where the recording has been replaced on its server since the worker's first read,
+or since the viewer's read of the end, a read comes back as an error too.</p>
 <p>The worker keeps what it fetched up to a bound, 64 MiB unless the page sets another, letting the
 least recently read go first. It keeps the decode record's bytes, the head and the frames read
 from it, whatever the bound.</p>
@@ -460,7 +598,7 @@ which the view won't draw, is laid out without them and leaves them as they were
 there, even while another is still out. The worker drops the one it supersedes (below), so a run of
 pans decodes where the view went, not each window it passed. Until an answer comes, the tracks draw
 the last one where it lies on the time axis.</p>
-<p>The view's side panel asks the worker for the selected item in full, a page of an analysis's List or
+<p>The view's shelf asks the worker for the selected item in full, a page of an analysis's List or
 lines of its Text, and the item a citation names, each with its span on the axis. The words come
 from <code><span class="word">crates/present</span></code>: the item's, the rows', and the line the List or the Text shows in place of
 rows, saying how far the List's span has decoded or why there are none. So do the view's line on the
@@ -544,8 +682,8 @@ refusal names the setting as its form does, by its label where it has one, and s
 &quot;Turnaround cycles: A whole number from 1 to 4.&quot; Each setting's answer carries its value as the
 dialog shows it, in its notation, and that sentence.</p>
 <p>A &quot;use the recording's settings&quot; control keeps the reader's recipe while it shows the recording's. A
-reference's line has one for the analyses its alias's item is decoded from (<code><span class="word">use_recording</span></code>). The
-view's toolbar ⋯ menu has one for every analysis (<code><span class="word">use_recording_all</span></code>), which binds the sidecar's
+reference's line has one for the analyses its alias's item is decoded from (<code><span class="word">use_recording</span></code>). The sheet
+under the recording's name has one for every analysis (<code><span class="word">use_recording_all</span></code>), which binds the sidecar's
 tables again whole, in their order. So if the reader changed only the order, it goes back as moves,
 decoding nothing again. The two controls keep one recipe, and either's &quot;use my settings&quot; puts it
 back. Any other change lets it go, so that button undoes only its own control's change. The session
@@ -555,12 +693,14 @@ setting set back to its default, written out or not, doesn't count.</p>
 <p>The view's decoder dialog shows what the session's <code><span class="word">analyses</span></code> answer gives. That's each analysis
 with its settings, their values in their notation and the bounds a whole number's value is set as
 wide as. It's also what can be added (<code><span class="word">add</span></code>): each wire decoder and each preset's tables on the
-recording's channels, as its form starts, and each decoder that reads an analysis here. A preset,
-and a decoder on an analysis, can be added only while not all of it is there already
-(<code><span class="word">Running::fits</span></code>). The analyses' <code><span class="word">order</span></code> is the one their tracks show them in: each right under the
-one it reads, and those on one analysis in their tables' order (<code><span class="word">Running::stack_order</span></code>), which an
-analysis added joins last and a move changes. The dialog's words for a decoder are the session's,
-and its own words are only its controls'.</p>
+recording's channels, as its form starts, and each decoder that reads an analysis here. A preset
+comes with a <code><span class="word">hint</span></code>, which the list shows beside its name (<code><span class="word">decoding::preset_says</span></code>): &quot;a stack&quot; where
+one of its analyses reads another, and otherwise how many decoders it adds, such as &quot;2 decoders&quot; for
+a UART's two directions. A preset, and a decoder on an analysis, can be added only while not all of
+it is there already (<code><span class="word">Running::fits</span></code>). The analyses' <code><span class="word">order</span></code> is the one their tracks show them in:
+each right under the one it reads, and those on one analysis in their tables' order
+(<code><span class="word">Running::stack_order</span></code>), which an analysis added joins last and a move changes. The dialog's words
+for a decoder are the session's, and its own words are only its controls'.</p>
 <p>A change goes to the session as <code><span class="word">change</span></code>, and a refusal comes back in <code><span class="word">refused</span></code>, which the dialog
 shows on a line of its own. A change of settings to those an analysis is bound with is no change:
 nothing decodes again, and the reader's own analyses that Use the recording's settings put aside
@@ -587,10 +727,11 @@ the analyses they need run. <code><span class="word">--from</span></code> and <c
 recording's axis, and the pass stops once every item that starts before <code><span class="word">--to</span></code> has closed. The
 stores keep no items. Each item is handed over as it closes, so a pass over a long recording holds
 little.</p>
-<p>With <code><span class="word">--json</span></code> it writes a line for each item, a JSON object, in the order the items close. Where a
-label it writes names a field of an item it links to, as a transfer's label names its group's count,
-the recording is decoded twice. The first pass writes nothing and keeps only the closed items of the
-kinds such labels read. Then the second writes each line, with its label read through them.</p>
+<p>With <code><span class="word">--json</span></code> it writes a line for each item, a JSON object. Each analysis's items come in the order
+they close, and those of several analyses interleave in no set order. Where a label it writes names
+a field of an item it links to, as a transfer's label names its group's count, the recording is
+decoded twice. The first pass writes nothing and keeps only the closed items of the kinds such
+labels read. Then the second writes each line, with its label read through them.</p>
 <table>
 <thead>
 <tr>
@@ -609,11 +750,11 @@ kinds such labels read. Then the second writes each line, with its label read th
 </tr>
 <tr>
 <td><code><span class="word">start</span></code>, <code><span class="word">end</span></code></td>
-<td>the item's extent in axis ticks. On a cut item, <code><span class="word">end</span></code> is how far the view draws it</td>
+<td>the item's extent in axis ticks. <code><span class="word">start</span></code> can come before the item's first edge: an SWD transfer starts half a clock before the rise its citation names. On a cut item, <code><span class="word">end</span></code> is how far the view draws it</td>
 </tr>
 <tr>
 <td><code><span class="word">cut</span></code></td>
-<td><code><span class="word">gap</span></code> or <code><span class="word">recording-end</span></code> if the recording doesn't show the end. Otherwise absent</td>
+<td>what kept the decoder from seeing the end: <code><span class="word">gap</span></code>, <code><span class="word">recording-end</span></code>, or <code><span class="word">too-dense</span></code> where the item's frame needed more edges than a decoder may hold. Otherwise absent</td>
 </tr>
 <tr>
 <td><code><span class="word">incomplete</span></code></td>
@@ -647,6 +788,35 @@ kinds such labels read. Then the second writes each line, with its label read th
 </table>
 <p>The anchor in a citation is on the analysis's timeline: its source's ticks, moved by the channel's
 offset. That's the axis tick where the recording has one source starting at the axis's tick 0.</p>
+<p>Where a decoder breaks a rule and is stopped, <code><span class="word">tickwave</span> <span class="word">decode</span></code> writes what came before. Then it says
+on stderr where the decoder stopped, why, and what stopped with it, and exits with status 1:</p>
+<pre><code class="language-text">rec.tickwave: swd stopped at tick 60000, 60.000 ms: an end before its start (swd/transfer/60000). adi, which reads it, stopped there too
+Error: 1 decoder stopped
+</code></pre>
+<p>A stop doesn't matter to a decode with <code><span class="word">--to</span></code> if each analysis asked for had given every item that
+starts before that time. Near the stop it can be said all the same, as the decoder promises that only
+once for each read of its input. Items that a decoder left open where its input ended are a warning,
+and don't change the status.</p>
+<p><code><span class="word">--json</span></code> writes a line for each of these after the items. Neither has an item's keys, only one of its
+own that holds the rest:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">stopped</span></code></td>
+<td>a decoder that broke a rule: its <code><span class="word">analysis</span></code>, <code><span class="word">at</span></code> which axis tick, <code><span class="word">why</span></code>, the <code><span class="word">item</span></code> refused by its citation or null, and the analyses stopped <code><span class="word">with</span></code> it</td>
+</tr>
+<tr>
+<td><code><span class="word">left_open</span></code></td>
+<td>a decoder that left items open: its <code><span class="word">analysis</span></code>, their <code><span class="word">count</span></code>, and the first of them as <code><span class="word">items</span></code>, each its <code><span class="word">citation</span></code> and the axis tick it was closed <code><span class="word">at</span></code></td>
+</tr>
+</tbody>
+</table>
 <p><code><span class="word">--record</span></code> decodes the whole recording and writes its decode record into it, as <a href="format.html#decode-record">FORMAT.md's
 &quot;Decode record&quot;</a> says, in place or into a copy with <code><span class="word">-o</span></code>. Where the record
 it already holds gives the same result, the file is left as it is, byte for byte.</p>
@@ -656,27 +826,167 @@ missing, ignored or stale, its stamps differing from what the tables bind, and n
 It exits with 4 where the stamps match but a part of the record doesn't read: a summary or a density
 count its schema refuses, or a checkpoint that doesn't restore. The record's own check passed, so
 only a fault in tickwave writes a record like that. With <code><span class="word">--full</span></code> it also decodes the recording
-again, and exits with 4 where the results differ. Any other problem exits with 1. These take no
-<code><span class="word">--kinds</span></code>, <code><span class="word">--from</span></code>, <code><span class="word">--to</span></code> or <code><span class="word">--json</span></code>. <code><span class="word">annotations</span> <span class="word">check</span> <span class="word">--full</span></code> compares each cited item from
-the record with a pass's in the same way (<a href="annotations.html#checks">ANNOTATIONS.md, &quot;Checks&quot;</a>).</p>
+again, and exits with 4 where the results differ, as they do where a decoder now stops. Any other
+problem exits with 1. These take no <code><span class="word">--kinds</span></code>, <code><span class="word">--from</span></code>, <code><span class="word">--to</span></code> or <code><span class="word">--json</span></code>. <code><span class="word">annotations</span> <span class="word">check</span> <span class="word">--full</span></code> compares each cited item from the record with a pass's in the same way (<a href="annotations.html#checks">ANNOTATIONS.md,
+&quot;Checks&quot;</a>).</p>
+<p><code><span class="word">--record</span></code> writes no record where a decoder stops, and exits with 1, because the record would hold
+only what came before. So <code><span class="word">--check</span></code> alone finds no record there, and exits with 3.</p>
+<p><code><span class="word">--module</span> <span class="word">FILE</span></code> lets the tables name the decoders of a WASM module too (&quot;Decoders from WASM
+modules&quot;). Give it again for another. A record they made needs the same modules to be checked.</p>
+<h2 id="decoders-from-wasm-modules" tabindex="-1">Decoders from WASM modules<a class="anchor" href="#decoders-from-wasm-modules" aria-label="Link to this section">#</a></h2>
+<p>A program can load decoders it wasn't built with, from a WASM module (<code><span class="word">crates/external</span></code>). They're
+written against the same traits as those built in, and checked as they are, in a pass, in a window
+and in a decode record. <code><span class="word">tickwave</span> <span class="word">decode</span></code> takes a module with <code><span class="word">--module</span></code>. In both viewers, Load a
+module… in the list of decoders to add takes one, and a page can call <code><span class="word">loadDecoders</span></code>. A viewer keeps
+the decoders for every recording it shows until it closes, and saves none of them. A module built
+again and loaded again takes the place of the one before.</p>
+<p>A module is a crate of its own, a <code><span class="word">cdylib</span></code> that depends on <code>escapement-tickwave-kit</code> with its <code><span class="word">module</span></code>
+feature (&quot;A decoder as one function&quot;), or on <code>escapement-tickwave-decode</code> with its <code><span class="word">guest</span></code> feature
+alone. It names the decoders it holds:</p>
+<pre><code class="language-rust"><span style="color:var(--code-function)">export_decoders!</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-function)">factory</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-type)">&lt;OneWire&gt;</span><span style="color:var(--ink-2)">());</span>
+</code></pre>
+<pre><code class="language-sh"><span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">build</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">--target</span> <span style="color:var(--code-string)">wasm32-unknown-unknown</span>
+<span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">decode</span> <span style="color:var(--code-string)">capture.tickwave</span> <span style="color:var(--code-string)">--recipe</span> <span style="color:var(--code-string)">one-wire.toml</span> <span style="color:var(--code-string)">--module</span> <span style="color:var(--code-string)">one_wire.wasm</span>
+</code></pre>
+<p><code>crates/external/decoders/one-wire</code> and <code><span class="word">i2c</span></code> are two whole ones: copy one to begin your own. A
+module's decoder is named <code><span class="word">&lt;whose&gt;/&lt;decoder&gt;</span></code>, as <code><span class="word">example/one-wire</span></code> is, so it's never taken for one
+built in, and a recipe names it so. It may stack on any decoder whose name it gives. The reference
+decoders read only each other.</p>
+<p><strong>What a module can do.</strong> It's given the edges or items a run would be, in batches of up to a few
+hundred edges, and answers with items. It imports nothing, so its code reaches no file, no clock, no
+network and no memory but its own, which is 64 MiB at most. Each run has an instance of its own.
+Before a runtime compiles a module, it's rewritten to count what each call spends, and a call that
+spends too much traps, mostly within a second. The count is the module's own code's, so a decoder that
+never comes back stops at the same place in a browser and natively. One that stops, for this or for
+a panic, stops as any that breaks a rule does. What it said last goes to the console, or to stderr.
+The items of the call it failed in are lost with it.</p>
+<p><strong>What names it in a record.</strong> Nothing holds somebody else's decoder to its versions, as the gate
+holds the reference decoders to theirs. So a decode record names the build too: <code><span class="word">example/one-wire@</span></code>
+and 16 digits of the module's BLAKE3 digest. A record that another build made is stale.</p>
+<p><strong>What a runtime sees.</strong> <code>escapement_tickwave_decode::external</code> documents the exports, the calls and
+their version, which goes apart from the contract's. A module built for another version of either is
+refused. Natively the runtime is Wasmtime. In a page it's the browser's.</p>
 <h2 id="writing-a-decoder" tabindex="-1">Writing a decoder<a class="anchor" href="#writing-a-decoder" aria-label="Link to this section">#</a></h2>
-<p>A decoder implements <code><span class="word">Decoder</span></code>, and comes with a <code><span class="word">Definition</span></code> and a factory that makes it from the
-settings it was bound with. The reference decoders in <code><span class="word">crates/decoders</span></code> are worked examples, and
-SWD's is the shortest. A decoder should:</p>
+<p>A decoder is a type that implements one of three traits of <code>escapement_tickwave_decode</code>:
+<code><span class="word">WireDecoder</span></code>, <code><span class="word">EdgeDecoder</span></code> or <code><span class="word">StackedDecoder</span></code> (&quot;How a decoder runs&quot;). Begin with the first where
+the protocol has frames. An <code><span class="word">EdgeDecoder</span></code> has to say what it holds back, and a <code><span class="word">WireDecoder</span></code>
+doesn't.</p>
+<p>The traits share most of what they ask:</p>
 <ul>
-<li>declare everything it emits in its schema, with a sentence for each port, setting and input;</li>
-<li>ask for windows of the size its factory is given, and take the reply it asked for before it waits
-for input again;</li>
-<li>keep its start frontier moving, so the items before it settle and views can draw them as final;</li>
-<li>say what it cannot know, with the schema's reasons, rather than guess;</li>
-<li>declare a measure on a kind whose figure a reader wants, rather than compute it;</li>
-<li>give the same items whatever size its windows are, which the reference decoders' tests check;</li>
-<li>copy its state for checkpoints (<code><span class="word">save</span></code>), and say about how many bytes it holds (<code><span class="word">heap_bytes</span></code>), so
-the host can seek without replaying from the start;</li>
-<li>write its state as bytes, and raise its output and state versions when either changes, so a
-recording's decode record can carry its checkpoints;</li>
-<li>mark as summary kinds those whose items the whole pass gives, few, that a view wants at once.</li>
+<li><code><span class="word">definition</span></code> gives the <code><span class="word">Definition</span></code>: the name, the versions, the ports or inputs, the runs of lines
+(&quot;A bus of several widths&quot;), the settings and the schema.</li>
+<li><code><span class="word">bind</span></code> makes the decoder of its settings (<code><span class="word">Bound</span></code>), which the host has checked, with <code><span class="word">?</span></code> on each.
+The decoder never changes after that. Or it refuses (<code><span class="word">Refusal</span></code>): a decoder that can't read its
+input as it's bound, such as at a rate that leaves too few ticks a bit, says so in a sentence.</li>
+<li><code><span class="word">start</span></code> gives the <code><span class="word">State</span></code> a run begins in: at the recording's start, or in the middle of it
+without what came before.</li>
+<li><code><span class="word">begin</span></code> and <code><span class="word">cut</span></code> tell it where known input begins and where it ends, and why.</li>
+<li><code><span class="word">restore</span></code> works out what a state's bytes leave out, or refuses them.</li>
 </ul>
+<p>Between those, a <code><span class="word">WireDecoder</span></code> has two calls. <code><span class="word">read</span></code> waits for the lines to change (<code><span class="word">Wire</span></code>) and
+gives the next frame. It can change nothing, because the host may drop a read and make it again once
+it has more input. <code><span class="word">take</span></code> says what the frame means: it changes the state and emits items (<code><span class="word">Out</span></code>).
+An <code><span class="word">EdgeDecoder</span></code> has <code><span class="word">edge</span></code> for both, and a <code><span class="word">StackedDecoder</span></code> has <code><span class="word">take</span></code>, given an item (<code><span class="word">Got</span></code>).
+Those two also have <code><span class="word">holds</span></code>: where the earliest item still to come may start, if that's before the
+next edge or item. Views draw what's before it as final, so it should move on.</p>
+<p>The host refuses most mistakes. These it can't see, and they're yours to keep:</p>
+<ul>
+<li><code><span class="word">read</span></code> and <code><span class="word">take</span></code> return. A loop that never ends hangs the decode.</li>
+<li>The state is all the decoder keeps. A <code><span class="word">Mutex</span></code> in the decoder itself, a static or a clock gives a
+window another answer than the forward pass.</li>
+<li>The state keeps the rules of &quot;Versions and state as data&quot;.</li>
+</ul>
+<p>The checks in <code>escapement_tickwave_decode::testing</code> find most ways of breaking those, and need no
+expected answers, because each compares the decoder with itself. The feature <code><span class="word">testing</span></code> turns them
+on, for a dev-dependency. A test writes lines in memory (<code><span class="word">Wires</span></code>), and <code><span class="word">Checks</span></code> runs the decoder on
+them, alone or as a stack. <code><span class="word">Checks::without</span></code> leaves ports without a channel, as a binding may an
+optional one: check a decoder that has one with it and without.</p>
+<p><code><span class="word">Checks::all</span></code> asks that the decoder gives the same when it's put back from a checkpoint, over a
+window, and with changes on lines it doesn't declare; that it gives nothing as whole where the input
+ends early that the whole input doesn't; and that it gives after a gap what it would were the input
+to begin there. The last two aren't every decoder's to keep. cJTAG keeps over a gap what a scan told
+it of the controller, and JTAG gives a scan as whole as far as the input went. Call the others one
+by one then.</p>
+<p>A decoder that views read well also does this:</p>
+<ul>
+<li>It declares everything it emits, with a sentence for each port, setting and input.</li>
+<li>It says what it can't know, with the schema's reasons, rather than guess.</li>
+<li>It declares a measure on a kind whose figure a reader wants, rather than compute it.</li>
+<li>It anchors an item at the clock edge that reads its first bit (<code><span class="word">Out::anchored</span></code>), which is what a
+citation names (<a href="annotations.html#decoded-items">ANNOTATIONS.md, &quot;Decoded items&quot;</a>).</li>
+<li>It closes what it has open at a cut (<code><span class="word">Draft::cut</span></code>), with what cut it.</li>
+<li>It marks as summary kinds those whose items are few, come of the whole pass, and are wanted at
+once.</li>
+<li>It gives each thing that goes wrong on the lines an item of its own, of an error kind (&quot;Errors&quot;).</li>
+<li>It has a state version, so that a decode record can hold its checkpoints. It raises its output and
+state versions when either changes.</li>
+</ul>
+<h3 id="a-decoder-as-one-function" tabindex="-1">A decoder as one function<a class="anchor" href="#a-decoder-as-one-function" aria-label="Link to this section">#</a></h3>
+<p><code><span class="word">crates/kit</span></code> is a shorter way to write a decoder that reads the wire. Its <code><span class="word">Protocol</span></code> has one function
+for a frame, which waits for the lines and says what they mean as it goes:</p>
+<pre><code class="language-rust"><span style="color:var(--code-keyword)">fn</span> <span style="color:var(--code-function)">frame</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-operator)">&amp;</span><span style="color:var(--code-builtin)">self</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-parameter)">_</span><span style="color:var(--code-operator)">:</span> <span style="color:var(--code-operator)">&amp;</span><span style="color:var(--code-keyword)">mut</span> <span style="color:var(--ink-2)">(),</span> <span style="color:var(--code-parameter)">wire</span><span style="color:var(--code-operator)">:</span> <span style="color:var(--code-operator)">&amp;</span><span style="color:var(--code-keyword)">mut</span> <span style="color:var(--code-type)">Reader&lt;</span><span style="color:var(--ink-2)">'</span><span style="color:var(--code-function)">_</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--ink-2)">'</span><span style="color:var(--code-function)">_</span><span style="color:var(--code-type)">&gt;</span><span style="color:var(--ink-2)">)</span> <span style="color:var(--code-operator)">-&gt;</span> <span style="color:var(--code-type)">Result&lt;</span><span style="color:var(--ink-2)">(),</span> <span style="color:var(--code-type)">Stop&gt;</span> <span style="color:var(--ink-2)">{</span>
+    <span style="color:var(--code-keyword)">let</span> start <span style="color:var(--code-operator)">=</span> wire<span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">rise</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">)</span><span style="color:var(--code-operator)">?.</span>at<span style="color:var(--ink-2)">;</span>
+    <span style="color:var(--code-keyword)">let</span> pulse <span style="color:var(--code-operator)">=</span> wire<span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">item</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"pulse"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span>start<span style="color:var(--ink-2)">);</span>
+    <span style="color:var(--code-keyword)">let</span> end <span style="color:var(--code-operator)">=</span> wire<span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">fall</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">)</span><span style="color:var(--code-operator)">?.</span>at<span style="color:var(--ink-2)">;</span>
+    wire<span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">set</span><span style="color:var(--ink-2)">(</span>pulse<span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span><span style="color:var(--code-string)">"ticks"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span><span style="color:var(--ink-2)">(</span>end<span style="color:var(--code-function)"> </span><span style="color:var(--code-operator)">-</span><span style="color:var(--code-function)"> </span>start<span style="color:var(--ink-2)">)</span> <span style="color:var(--code-keyword)">as</span> <span style="color:var(--code-keyword)">u64</span><span style="color:var(--ink-2)">);</span>
+    wire<span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">close</span><span style="color:var(--ink-2)">(</span>pulse<span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span>end<span style="color:var(--ink-2)">);</span>
+    <span style="color:var(--code-type)">Ok</span><span style="color:var(--ink-2)">(())</span>
+<span style="color:var(--ink-2)">}</span>
+</code></pre>
+<p>It's a layer on <code><span class="word">WireDecoder</span></code> and changes none of the rules here. The kit holds what a frame said and
+changed until the frame is whole, so <code><span class="word">read</span></code> and <code><span class="word">take</span></code> are one. Kinds, fields and settings go by
+name, so there are no ids to keep in step. An item that the input's end cuts is closed there, with
+what <code><span class="word">if_short</span></code> said of it. A bus of several widths is <code><span class="word">About::port_run</span></code>. The kit has no sequences,
+links, parents or stacked decoders. For those, write the trait, as the reference decoders do. A
+module can hold decoders of both kinds.</p>
+<h3 id="a-decoder-of-tickwaves-own" tabindex="-1">A decoder of tickwave's own<a class="anchor" href="#a-decoder-of-tickwaves-own" aria-label="Link to this section">#</a></h3>
+<p>A decoder added to <code><span class="word">crates/decoders</span></code> also goes in these places:</p>
+<table>
+<thead>
+<tr>
+<th>Where</th>
+<th>What</th>
+<th>Left out</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">src/lib.rs</span></code></td>
+<td>its module, and its factory in the test that asks each port, setting and input for a sentence</td>
+<td>the test fails</td>
+</tr>
+<tr>
+<td><code><span class="word">src/recipe.rs</span></code></td>
+<td>an <code><span class="word">Entry</span></code> in the registry, which recipes and both viewers offer</td>
+<td>no recipe finds it</td>
+</tr>
+<tr>
+<td><code><span class="word">tests/expected.rs</span></code></td>
+<td>a case, with a fixture of its own in <code><span class="word">testdata/decoders</span></code> where none fits</td>
+<td>the test fails</td>
+</tr>
+<tr>
+<td><code><span class="word">tests/recipe.rs</span></code></td>
+<td>its versions, in the test that lists them, and its summary kinds</td>
+<td>the test fails</td>
+</tr>
+<tr>
+<td><code><span class="word">tests/contract/main.rs</span></code></td>
+<td>a random wire, for windows and checkpoints</td>
+<td>nothing fails</td>
+</tr>
+<tr>
+<td><code><span class="word">README.md</span></code>, and <code>testdata/decoders/README.md</code> for a fixture</td>
+<td>what it reads and gives</td>
+<td>nothing fails</td>
+</tr>
+</tbody>
+</table>
+<p>A <code><span class="word">Factory</span></code> makes the decoder's runs in a host: <code>Factory::frames::&lt;Uart&gt;()</code>, <code><span class="word">Factory::edges</span></code> or
+<code><span class="word">Factory::items</span></code>. <code><span class="word">Host::add</span></code> takes one, and so does a registry's <code><span class="word">Entry</span></code>, which a recipe binds. The
+documentation of <code><span class="word">crates/decode</span></code> says what each call may do, and its tests hold small decoders of
+each kind. The reference decoders in <code><span class="word">crates/decoders</span></code> are larger ones. JTAG-DP's is the shortest,
+and the clock's is the shortest that reads the wire.</p>
 <p>The reference decoders' expected output holds them to their versions.
 <code>crates/decoders/tests/expected/</code> holds a file for each decoder, named by its major, output version
 and state version. Each file holds what the decoder gives on the committed fixtures: every item in a
@@ -695,8 +1005,8 @@ version raise. <code>TICKWAVE_EXPECTED=overwrite</code> writes over it, for a ch
 or state: a fixture written again, or a case added. A new decoder needs a case in the test, which
 fails for a decoder no case runs. The clock's state isn't held, because its kinds are all summary
 kinds and the record takes no checkpoints of a chain whose kinds all are.</p>
-<p>The contract is versioned apart from the host. <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/crates/decode/README.md"><code>crates/decode/README.md</code></a>
-describes the versions, and the recipe files that name which decoders to run over a recording.</p>
+<p><a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/crates/decode/README.md"><code>crates/decode/README.md</code></a> describes the recipe files that name which
+decoders to run over a recording, and the version of the contract, which goes apart from the host's.</p>
 <p class="doc-source">From <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/DECODING.md">tickwave</a>, where changes to this page go.</p></article>
 </div>
 </main>

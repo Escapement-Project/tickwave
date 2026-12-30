@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Python – tickwave – Escapement Project</title>
+<meta name="description" content="A recording as numpy arrays: edges, samples, notes and decoded items by name, straight from a capture file or from Saleae's automation API.">
+<link rel="canonical" href="https://escapement-project.github.io/tickwave/docs/python.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Escapement Project">
+<meta property="og:title" content="Python – tickwave – Escapement Project">
+<meta property="og:description" content="A recording as numpy arrays: edges, samples, notes and decoded items by name, straight from a capture file or from Saleae's automation API.">
+<meta property="og:url" content="https://escapement-project.github.io/tickwave/docs/python.html">
+<meta property="og:image" content="https://escapement-project.github.io/tickwave/card-tickwave.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Escapement Project. tickwave. A web viewer for mixed-signal captures, built to sit inside a page.">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+// .js, as on the project's other pages, for a shared rule that needs a script to run; and a face
+// chosen on an earlier visit, applied before the first paint. The project's sites share the key.
+document.documentElement.classList.add("js"); try { const f = localStorage.getItem("face"); if (f === "day" || f === "night") document.documentElement.dataset.face = f; } catch {}
+</script>
+<link rel="preload" href="../fonts/saira-expanded.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="../favicon-tickwave.ico">
+<link rel="stylesheet" href="../tokens.css">
+<script>
+// Firefox never starts a fallback face while its web font loads, so until Martian Mono arrives code
+// would set in plain monospace and its paragraphs would re-wrap. The code face's fallback fits it
+// exactly. Hanken's and Saira's fit only on average, so starting them can re-wrap other lines.
+for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.stretch === "100%") f.load();
+</script>
+<link rel="stylesheet" href="../base.css">
+<link rel="stylesheet" href="../tickwave.css">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../doc.css">
+<script type="module" src="../site.js"></script>
+</head>
+<body class="doc-page">
+<a class="skip" href="#main">Skip to the content</a>
+<header data-published="https://escapement-project.github.io">
+  <div class="wrap">
+    <a class="brand" href="https://escapement-project.github.io/" data-page="landing"><svg aria-hidden="true" fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill-rule="evenodd" d="M32,3 A29,29 0 1,0 32.01,3 Z M32,9 A23,23 0 1,0 32.01,9 Z"/><path d="M9.796,38 H29 V20 H51.621 A23,23 0 0,1 54.204,26 H35 V44 H12.379 A23,23 0 0,1 9.796,38 Z"/></svg><span class="name">Escapement Project</span></a>
+    <nav id="places" aria-label="Escapement Project"><a href="https://escapement-project.github.io/verge/" data-page="verge">Verge</a><span class="product"><a href="../index.html" data-page="tickwave" aria-current="true">tickwave</a><a href="../open.html" data-page="tickwave/open">Open</a><a href="../docs/index.html" data-page="tickwave/docs" aria-label="tickwave docs" aria-current="true">Docs</a></span><a href="https://escapement-project.github.io/#source">Source</a></nav>
+    <button class="switch" id="faces" type="button" role="switch" aria-checked="false" aria-label="Night face"><span class="track"><span class="thumb"><svg class="wheel" viewBox="0 0 40 40" aria-hidden="true"><g transform="translate(14 3) scale(.75)"><circle cx="8" cy="8" r="3.2" fill="currentColor"/><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></g><g transform="rotate(180 20 20) translate(14 3) scale(.75)"><path d="M10.8 1.8a6.3 6.3 0 1 0 3.4 10.6A5.2 5.2 0 0 1 10.8 1.8z" fill="currentColor"/></g></svg></span></span></button>
+  </div>
+</header>
+<main id="main" class="wrap">
+<div class="doc-wrap">
+<button class="doc-bar" type="button" aria-expanded="false" aria-controls="doc-rail"><span class="label">Contents</span><span class="where">Python</span></button>
+<div class="doc-rail" id="doc-rail">
+<search class="find" data-index="search.json">
+<input id="find" type="search" role="combobox" aria-label="Search tickwave's docs" aria-autocomplete="list" aria-expanded="false" aria-controls="found" placeholder="Search the docs" autocomplete="off" spellcheck="false" enterkeyhint="search">
+<kbd class="key" aria-hidden="true">/</kbd>
+<button class="clear" type="button" aria-label="Clear the search" hidden></button>
+<p class="count" role="status"></p>
+</search>
+<div class="doc-list"><nav class="doc-nav" aria-label="tickwave's docs">
+<details class="group" open><summary>Using it</summary><ul>
+<li><a href="getting-started.html">Getting started</a></li>
+<li><a href="viewer.html">Viewer</a></li>
+<li><a href="decoders.html">Decoders</a></li>
+<li><a href="native-viewer.html">Native viewer</a></li>
+<li><a href="converter.html">Converter</a></li>
+<li><a href="render.html">Render</a></li>
+<li><a href="python.html" aria-current="page">Python</a><ul class="toc"><li><a href="#getting-it">Getting it</a></li><li><a href="#from-a-capture">From a capture</a><ul><li><a href="#straight-from-saleaes-automation-api">Straight from Saleae's automation API</a></li></ul></li><li><a href="#times">Times</a></li><li><a href="#what-you-can-ask-for">What you can ask for</a></li><li><a href="#where-nothing-was-recorded">Where nothing was recorded</a></li><li><a href="#decoded-items">Decoded items</a></li><li><a href="#leaving-a-note">Leaving a note</a></li><li><a href="#when-somethings-wrong">When something's wrong</a></li></ul></li>
+<li><a href="worked-example.html">Worked example</a></li>
+</ul></details>
+<details class="group"><summary>In your page</summary><ul>
+<li><a href="elements.html">Elements</a></li>
+<li><a href="charts.html">Charts</a></li>
+</ul></details>
+<details class="group"><summary>The files</summary><ul>
+<li><a href="how-it-works.html">How it works</a></li>
+<li><a href="format.html">Format</a></li>
+<li><a href="decode-record.html">Decode record</a></li>
+<li><a href="annotations.html">Sidecar</a></li>
+</ul></details>
+<details class="group"><summary>For program and decoder authors</summary><ul>
+<li><a href="decoding.html">Writing a decoder</a></li>
+<li><a href="answers.html">JSON answers</a></li>
+<li><a href="egui.html">egui crate</a></li>
+</ul></details>
+<details class="group"><summary>Building it yourself</summary><ul>
+<li><a href="architecture.html">Architecture</a></li>
+<li><a href="building.html">Building</a></li>
+</ul></details>
+</nav>
+<div class="found" id="found" role="listbox" aria-label="Sections found" hidden></div></div></div>
+<article class="doc"><h1 id="python" tabindex="-1">Python</h1>
+<p>The <code><span class="word">tickwave</span></code> package opens a recording as <a href="https://numpy.org">numpy</a> arrays. They come with the
+channels' names and exact times, and they say where nothing was recorded. Anything a decoder reads on
+the wires is an array too.</p>
+<pre><code class="language-python"><span style="color:var(--code-keyword)">import</span> tickwave
+
+rec <span style="color:var(--code-operator)">=</span> tickwave<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">open</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"identify-swd.tickwave"</span><span style="color:var(--ink-2)">)</span>
+clk<span style="color:var(--ink-2)">,</span> dio <span style="color:var(--code-operator)">=</span> rec<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">edges</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"SWCLK"</span><span style="color:var(--ink-2)">),</span> rec<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">edges</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"SWDIO"</span><span style="color:var(--ink-2)">)</span>
+
+<span style="color:var(--ink-2)"># SWDIO as each rise of SWCLK samples it</span>
+bits <span style="color:var(--code-operator)">=</span> dio<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">level_before</span><span style="color:var(--ink-2)">(</span>clk<span style="color:var(--ink-2)">.</span>rises<span style="color:var(--ink-2)">)</span>
+<span style="color:var(--code-number)">print</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-number)">len</span><span style="color:var(--ink-2)">(</span>bits<span style="color:var(--ink-2)">),</span> <span style="color:var(--code-string)">"bits, the first at"</span><span style="color:var(--ink-2)">,</span> rec<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">seconds</span><span style="color:var(--ink-2)">(</span>clk<span style="color:var(--ink-2)">.</span><span style="color:var(--code-parameter)">rises</span><span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">]),</span> <span style="color:var(--code-string)">"s"</span><span style="color:var(--ink-2)">)</span>
+
+reads <span style="color:var(--code-operator)">=</span> rec<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">items</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"swd/transfer"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-parameter)">recipe</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"swd"</span><span style="color:var(--ink-2)">)</span>
+<span style="color:var(--code-keyword)">for</span> start<span style="color:var(--ink-2)">,</span> label <span style="color:var(--code-keyword)">in</span> <span style="color:var(--code-number)">zip</span><span style="color:var(--ink-2)">(</span>reads<span style="color:var(--ink-2)">.</span><span style="color:var(--code-parameter)">start</span><span style="color:var(--ink-2)">[:</span><span style="color:var(--code-number)">3</span><span style="color:var(--ink-2)">],</span> reads<span style="color:var(--ink-2)">.</span><span style="color:var(--code-parameter)">label</span><span style="color:var(--ink-2)">[:</span><span style="color:var(--code-number)">3</span><span style="color:var(--ink-2)">]):</span>
+    <span style="color:var(--code-number)">print</span><span style="color:var(--ink-2)">(</span>start<span style="color:var(--ink-2)">,</span> label<span style="color:var(--ink-2)">)</span>
+</code></pre>
+<pre><code class="language-text">7643 bits, the first at 0.376720063 s
+377094557 Read DP 0x00: OK, 0x6BA02477
+377230478 Write DP 0x00: OK, 0x0000001E
+377277681 Read DP 0x0C: OK, 0x00000000
+</code></pre>
+<p>A recording is tickwave's own file, which holds a capture from your logic analyser or scope. <a href="#from-a-capture">Make
+one</a> of a capture first. When you've found something, the same file opens in <a href="viewer.html">the
+viewer</a>, so you can look at it or send it to somebody.</p>
+<h2 id="getting-it" tabindex="-1">Getting it<a class="anchor" href="#getting-it" aria-label="Link to this section">#</a></h2>
+<p>It needs Python 3.11 or later. The <a href="https://github.com/Escapement-Project/tickwave/releases">release</a>
+has a wheel for each system, beside the other downloads. Get the one for yours and install the file:</p>
+<table>
+<thead>
+<tr>
+<th>System</th>
+<th>The wheel ends in</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Linux on x86-64, with glibc 2.28 or later</td>
+<td><code>manylinux_2_28_x86_64.whl</code></td>
+</tr>
+<tr>
+<td>macOS on Apple silicon</td>
+<td><code><span class="word">arm64.whl</span></code></td>
+</tr>
+<tr>
+<td>Windows on x86-64</td>
+<td><code><span class="word">win_amd64.whl</span></code></td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-sh"><span style="color:var(--code-function)">pip</span> <span style="color:var(--code-string)">install</span> <span style="color:var(--code-string)">tickwave-X.Y.Z-cp311-abi3-manylinux_2_28_x86_64.whl</span>
+</code></pre>
+<p>It isn't on PyPI, so <code><span class="word">pip</span> <span class="word">install</span> <span class="word">tickwave</span></code> won't find it.</p>
+<h2 id="from-a-capture" tabindex="-1">From a capture<a class="anchor" href="#from-a-capture" aria-label="Link to this section">#</a></h2>
+<p><code><span class="word">convert</span></code> takes what <a href="converter.html"><code><span class="word">tickwave</span> <span class="word">convert</span></code></a> does: a sigrok session, a VCD file, a CSV
+table, or the folder of a raw binary export from Logic 2. It writes a recording and opens it:</p>
+<pre><code class="language-python">rec <span style="color:var(--code-operator)">=</span> tickwave<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">convert</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"bench.sr"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"bench.tickwave"</span><span style="color:var(--ink-2)">)</span>
+rec <span style="color:var(--code-operator)">=</span> tickwave<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">convert</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"export/"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"boot.tickwave"</span><span style="color:var(--ink-2)">,</span>
+                       <span style="color:var(--ink-2)">{</span><span style="color:var(--code-string)">"digital_3_0"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"SWCLK"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"digital_3_1"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"SWDIO"</span><span style="color:var(--ink-2)">})</span>
+</code></pre>
+<p>Name channels and you get only those, under the names you gave. If there's a file at that path
+already, you get a <code><span class="word">FileExistsError</span></code> and the file stays as it was.</p>
+<h3 id="straight-from-saleaes-automation-api" tabindex="-1">Straight from Saleae's automation API<a class="anchor" href="#straight-from-saleaes-automation-api" aria-label="Link to this section">#</a></h3>
+<p>If a script of yours records with Saleae's <a href="https://saleae.github.io/logic2-automation/">automation
+API</a>, hand the capture over:</p>
+<pre><code class="language-python"><span style="color:var(--code-keyword)">import</span> tickwave<span style="color:var(--ink-2)">.</span>saleae
+
+<span style="color:var(--code-keyword)">with</span> manager<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">start_capture</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-parameter)">device_id</span><span style="color:var(--code-operator)">=</span>mso<span style="color:var(--ink-2)">,</span> <span style="color:var(--code-parameter)">device_configuration</span><span style="color:var(--code-operator)">=</span>device<span style="color:var(--ink-2)">,</span>
+                           <span style="color:var(--code-parameter)">capture_configuration</span><span style="color:var(--code-operator)">=</span>trigger<span style="color:var(--ink-2)">)</span> <span style="color:var(--code-keyword)">as</span> capture<span style="color:var(--ink-2)">:</span>
+    capture<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">wait</span><span style="color:var(--ink-2)">()</span>
+    capture<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">save_capture</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"boot.sal"</span><span style="color:var(--ink-2)">)</span>
+    rec <span style="color:var(--code-operator)">=</span> tickwave<span style="color:var(--ink-2)">.</span>saleae<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">record</span><span style="color:var(--ink-2)">(</span>capture<span style="color:var(--ink-2)">,</span> device<span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"boot.tickwave"</span><span style="color:var(--ink-2)">)</span>
+</code></pre>
+<p>The channels keep the names your configuration gives them. One that you record as analog and digital has
+a single name there, so its digital half gets <code><span class="word">_digital</span></code> after it: <code><span class="word">VDD</span></code> and <code><span class="word">VDD_digital</span></code>.</p>
+<p>Save the <code><span class="word">.sal</span></code> first, as above: if anything fails inside the <code><span class="word">with</span></code>, the capture is gone once it ends.</p>
+<p>If all you have is the <code><span class="word">.sal</span></code>, convert that. Saleae's software has to read it, so give the <code><span class="word">Manager</span></code>
+too:</p>
+<pre><code class="language-python">rec <span style="color:var(--code-operator)">=</span> tickwave<span style="color:var(--ink-2)">.</span>saleae<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">convert</span><span style="color:var(--ink-2)">(</span>manager<span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"boot.sal"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"boot.tickwave"</span><span style="color:var(--ink-2)">)</span>
+</code></pre>
+<p>You get every channel in it, under the names they have in Logic 2. To see what's there before you wait
+for an export, <code>tickwave.saleae.channels(&quot;boot.sal&quot;)</code> lists them, without Saleae's software:</p>
+<pre><code class="language-python"><span style="color:var(--ink-2)">{</span><span style="color:var(--code-string)">'analog_0'</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">'VDD'</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">'digital_3_0'</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">'digital_3_0'</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">'digital_3_1'</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">'digital_3_1'</span><span style="color:var(--ink-2)">}</span>
+</code></pre>
+<p>Nobody named the last two, so they're called what an export calls their files: port 3, channels 0 and</p>
+<ol>
+<li>Give <code><span class="word">convert</span></code> the ones you want and what to call them, and you get only those:</li>
+</ol>
+<pre><code class="language-python">rec <span style="color:var(--code-operator)">=</span> tickwave<span style="color:var(--ink-2)">.</span>saleae<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">convert</span><span style="color:var(--ink-2)">(</span>manager<span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"boot.sal"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"boot.tickwave"</span><span style="color:var(--ink-2)">,</span>
+                              <span style="color:var(--ink-2)">{</span><span style="color:var(--code-string)">"digital_3_0"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"SWCLK"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"digital_3_1"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"SWDIO"</span><span style="color:var(--ink-2)">})</span>
+</code></pre>
+<p>An MSO's two digital ports start a little apart. Each channel has all that its port recorded, and
+<a href="#where-nothing-was-recorded"><code><span class="word">unknown</span></code></a> covers the time before the later one began.</p>
+<p>While it works, the raw export lies in a folder beside the recording, so the disk needs room for that.
+Saleae's server has to run on the same machine.</p>
+<h2 id="times" tabindex="-1">Times<a class="anchor" href="#times" aria-label="Link to this section">#</a></h2>
+<p>Times are ticks: whole numbers, counted from the start of the recording. How long one is depends on
+the instrument, and <code><span class="word">rec.seconds(ticks)</span></code> turns one or an array of them into seconds. Do your
+arithmetic on the ticks, which are exact, and convert the result.</p>
+<p>Where a call takes <code><span class="word">start</span></code> and <code><span class="word">stop</span></code>, give ticks or a time with its unit. <code><span class="word">stop</span></code> isn't included:</p>
+<pre><code class="language-python">rec<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">edges</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"SWCLK"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"377 ms"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"378 ms"</span><span style="color:var(--ink-2)">)</span>
+</code></pre>
+<h2 id="what-you-can-ask-for" tabindex="-1">What you can ask for<a class="anchor" href="#what-you-can-ask-for" aria-label="Link to this section">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>Call</th>
+<th>What it gives</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">rec.channels</span></code></td>
+<td>each channel's <code><span class="word">name</span></code>, <code><span class="word">kind</span></code>, <code><span class="word">unit</span></code> and <code><span class="word">known</span></code>, the span it was recorded over</td>
+</tr>
+<tr>
+<td><code><span class="word">rec.edges(&quot;SWCLK&quot;)</span></code></td>
+<td><code><span class="word">ticks</span></code>, or only the <code><span class="word">rises</span></code> or <code><span class="word">falls</span></code>. <code><span class="word">first</span></code> is the level at the start</td>
+</tr>
+<tr>
+<td><code>dio.level_before(ticks)</code>, where <code><span class="word">dio</span></code> is some <code><span class="word">rec.edges</span></code></td>
+<td>the level just before each of those ticks, or -1 where it isn't known. <code><span class="word">level_at</span></code> is the level from the tick on</td>
+</tr>
+<tr>
+<td><code><span class="word">rec.edges(&quot;VBUS&quot;,</span> <span class="word">low=0.8,</span> <span class="word">high=2.0)</span></code></td>
+<td>the edges of an analog channel, which rises where it reaches <code><span class="word">high</span></code> and falls where it reaches <code><span class="word">low</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">rec.samples(&quot;I&quot;)</span></code></td>
+<td><code><span class="word">values</span></code>, in the channel's unit. If they're evenly spaced, <code><span class="word">first</span></code> and <code><span class="word">step</span></code> say where they are, and <code><span class="word">ticks</span></code> has each one's place either way</td>
+</tr>
+<tr>
+<td><code><span class="word">rec.periods(&quot;SWCLK&quot;)</span></code></td>
+<td>how many periods there are, the <code><span class="word">mean</span></code>, <code><span class="word">least</span></code> and <code><span class="word">most</span></code>, and how long the clock is <code><span class="word">high</span></code> in one. <code><span class="word">mixed</span></code> is true where no one figure stands for them, as where the clock changes speed</td>
+</tr>
+<tr>
+<td><code>rec.items(&quot;swd/transfer&quot;, <span class="word">recipe=&quot;swd&quot;)</span></code></td>
+<td><a href="#decoded-items">what a decoder read</a></td>
+</tr>
+<tr>
+<td><code><span class="word">rec.annotations</span></code></td>
+<td>the notes, by place or by id: each has its <code><span class="word">id</span></code>, <code><span class="word">label</span></code>, <code><span class="word">start</span></code>, <code><span class="word">end</span></code> and <code><span class="word">channels</span></code></td>
+</tr>
+</tbody>
+</table>
+<p>The notes and the decoders' settings come from the sidecar beside the recording, the text file that a
+viewer saves, such as <code><span class="word">boot.annotations.toml</span></code> for <code><span class="word">boot.tickwave</span></code>. Without one, they come from inside
+the recording.</p>
+<p><code>help(tickwave.Recording)</code> has the rest, and an editor shows it as you type.</p>
+<h2 id="where-nothing-was-recorded" tabindex="-1">Where nothing was recorded<a class="anchor" href="#where-nothing-was-recorded" aria-label="Link to this section">#</a></h2>
+<p>An instrument can lose samples, and one channel can start later or end sooner than another. <code><span class="word">unknown</span></code>
+has the spans where that's so, in what you asked for:</p>
+<pre><code class="language-python"><span style="color:var(--code-number)">print</span><span style="color:var(--ink-2)">(</span>rec<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">samples</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"I"</span><span style="color:var(--ink-2)">).</span>unknown<span style="color:var(--ink-2)">)</span>
+</code></pre>
+<pre><code class="language-text">[[ 960000 1008000]
+ [1776000 2000000]
+ [2768000 2880000]]
+</code></pre>
+<p>Nothing is made up to fill them. <code><span class="word">level_at</span></code> and <code><span class="word">level_before</span></code> give -1 there. Samples that were lost
+aren't in <code><span class="word">values</span></code> at all, so two values next to each other can lie on either side of a gap. <code><span class="word">ticks</span></code> says
+where each one belongs.</p>
+<h2 id="decoded-items" tabindex="-1">Decoded items<a class="anchor" href="#decoded-items" aria-label="Link to this section">#</a></h2>
+<p>Ask for a kind of item, and say how to decode it. <code><span class="word">recipe</span></code> is what <a href="converter.html#decoding-a-recording"><code><span class="word">tickwave</span> <span class="word">decode</span> <span class="word">-d</span></code></a> takes, and <code><span class="word">tickwave</span> <span class="word">decoders</span></code> lists the decoders:</p>
+<pre><code class="language-python">bytes_ <span style="color:var(--code-operator)">=</span> rec<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">items</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"byte"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-parameter)">recipe</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"uart:line=TX,baud=115200"</span><span style="color:var(--ink-2)">)</span>
+reads <span style="color:var(--code-operator)">=</span> rec<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">items</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"mem-ap/mem-read"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-parameter)">recipe</span><span style="color:var(--code-operator)">=</span><span style="color:var(--ink-2)">[</span><span style="color:var(--code-string)">"swd"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"adiv5"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"mem-ap"</span><span style="color:var(--ink-2)">])</span>
+</code></pre>
+<p>Each item has a <code><span class="word">start</span></code>, an <code><span class="word">end</span></code>, a <code><span class="word">label</span></code> as the viewer writes it, and an <code><span class="word">item</span></code>, the name by which
+<a href="viewer.html#citing-a-decoded-item">a note or a page can point at it</a>. Its fields are columns too:</p>
+<pre><code class="language-python">transfers <span style="color:var(--code-operator)">=</span> rec<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">items</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"swd/transfer"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-parameter)">recipe</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"swd"</span><span style="color:var(--ink-2)">)</span>
+waits <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-parameter)">transfers</span><span style="color:var(--ink-2)">[</span><span style="color:var(--code-string)">"ack"</span><span style="color:var(--ink-2)">]</span> <span style="color:var(--code-operator)">==</span> <span style="color:var(--code-string)">"WAIT"</span>
+<span style="color:var(--code-number)">print</span><span style="color:var(--ink-2)">(</span>waits<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">sum</span><span style="color:var(--ink-2)">(),</span> <span style="color:var(--code-string)">"transfers were told to wait"</span><span style="color:var(--ink-2)">)</span>
+</code></pre>
+<p>Some items lack a field, as a transfer that was told to wait has no data and no parity. The column is
+then a masked array, and numpy leaves those items out of whatever you do with it. In a condition on two
+columns that drops an item the other one is true of, so fill the column first:</p>
+<pre><code class="language-python"><span style="color:var(--code-keyword)">import</span> numpy <span style="color:var(--code-keyword)">as</span> np
+
+bad_parity <span style="color:var(--code-operator)">=</span> np<span style="color:var(--ink-2)">.</span>ma<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">filled</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-parameter)">transfers</span><span style="color:var(--ink-2)">[</span><span style="color:var(--code-string)">"parity"</span><span style="color:var(--ink-2)">],</span> <span style="color:var(--code-string)">""</span><span style="color:var(--ink-2)">)</span> <span style="color:var(--code-operator)">==</span> <span style="color:var(--code-string)">"bad"</span>
+failed <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">(</span><span style="color:var(--code-parameter)">transfers</span><span style="color:var(--ink-2)">[</span><span style="color:var(--code-string)">"ack"</span><span style="color:var(--ink-2)">]</span> <span style="color:var(--code-operator)">!=</span> <span style="color:var(--code-string)">"OK"</span><span style="color:var(--ink-2)">)</span> <span style="color:var(--code-operator)">|</span> bad_parity
+</code></pre>
+<p>An item can start before its first edge. An SWD transfer starts half a clock before the first rise of
+its clock, so that the whole bit is in it. To time something from that rise, look it up:</p>
+<pre><code class="language-python">rises <span style="color:var(--code-operator)">=</span> rec<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">edges</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"SWCLK"</span><span style="color:var(--ink-2)">).</span>rises
+first <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-parameter)">rises</span><span style="color:var(--ink-2)">[</span><span style="color:var(--code-parameter)">np</span><span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">searchsorted</span><span style="color:var(--ink-2)">(</span>rises<span style="color:var(--ink-2)">,</span> transfers<span style="color:var(--ink-2)">.</span>start<span style="color:var(--ink-2)">)]</span>
+</code></pre>
+<p>If the recording already says how it's decoded, leave <code><span class="word">recipe</span></code> out. It can also be the path of a file of
+<code><span class="word">[[decode]]</span></code> tables, as the viewers write them.</p>
+<h2 id="leaving-a-note" tabindex="-1">Leaving a note<a class="anchor" href="#leaving-a-note" aria-label="Link to this section">#</a></h2>
+<p>The package only reads notes. To mark what a script found, have it run <a href="converter.html#letting-an-agent-write-notes"><code><span class="word">tickwave</span> <span class="word">annotations</span> <span class="word">add</span></code></a>, from the <a href="converter.html#getting-it">command line tool</a>.
+The note then shows in the viewer:</p>
+<pre><code class="language-python"><span style="color:var(--code-keyword)">import</span> subprocess
+
+<span style="color:var(--code-keyword)">for</span> start <span style="color:var(--code-keyword)">in</span> transfers<span style="color:var(--ink-2)">.</span><span style="color:var(--code-parameter)">start</span><span style="color:var(--ink-2)">[</span><span style="color:var(--code-parameter)">waits</span><span style="color:var(--ink-2)">]:</span>
+    subprocess<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">run</span><span style="color:var(--ink-2)">([</span><span style="color:var(--code-string)">"tickwave"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"annotations"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"add"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"identify-swd.tickwave"</span><span style="color:var(--ink-2)">,</span>
+                    <span style="color:var(--code-string)">"--at"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-keyword)">str</span><span style="color:var(--ink-2)">(</span>start<span style="color:var(--ink-2)">),</span> <span style="color:var(--code-string)">"--kind"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"wait"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"--label"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"Told to wait"</span><span style="color:var(--ink-2)">],</span> <span style="color:var(--code-parameter)">check</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-number)">True</span><span style="color:var(--ink-2)">)</span>
+</code></pre>
+<p><code><span class="word">rec</span></code> keeps the notes that were there when you opened it. Open the recording again to read the new ones.</p>
+<h2 id="when-somethings-wrong" tabindex="-1">When something's wrong<a class="anchor" href="#when-somethings-wrong" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><strong><code><span class="word">tickwave.NotFound</span></code></strong>: there's no channel, note, item or field by that name. The message lists the
+ones there are.</li>
+<li><strong><code><span class="word">ValueError</span></code></strong>: a file can't be read, or an argument makes no sense. The message says which.</li>
+<li><strong>A warning</strong> says what a call left out and went on without, such as a note that breaks a rule, or a
+decoder that found nothing on its channel.</li>
+</ul>
+<p>Channels that <code><span class="word">recipe</span></code> didn't name are chosen for you. To see which, turn on the log:
+<code>logging.basicConfig(level=&quot;INFO&quot;)</code>.</p>
+<p class="doc-source">From <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/site/docs/python.md">tickwave</a>, where changes to this page go.</p></article>
+</div>
+</main>
+<footer><div class="wrap"><span>Escapement Project</span><span>The Escapement Project is not affiliated with NXP or any other probe vendor. MCU-Link and LinkServer are NXP's names for its products.</span><span class="licence">tickwave is free software under the MIT or Apache-2.0 licence.</span></div></footer>
+<script src="../face.js" defer></script>
+<script src="../header.js" defer></script>
+<script src="../copy.js" defer></script>
+<script src="../doc.js" defer></script>
+<script src="../search.js" defer></script>
+<script src="../mark.js" defer></script>
+</body>
+</html>

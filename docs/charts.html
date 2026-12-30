@@ -60,9 +60,11 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 <details class="group"><summary>Using it</summary><ul>
 <li><a href="getting-started.html">Getting started</a></li>
 <li><a href="viewer.html">Viewer</a></li>
+<li><a href="decoders.html">Decoders</a></li>
 <li><a href="native-viewer.html">Native viewer</a></li>
 <li><a href="converter.html">Converter</a></li>
 <li><a href="render.html">Render</a></li>
+<li><a href="python.html">Python</a></li>
 <li><a href="worked-example.html">Worked example</a></li>
 </ul></details>
 <details class="group" open><summary>In your page</summary><ul>
@@ -70,11 +72,14 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 <li><a href="charts.html" aria-current="page">Charts</a><ul class="toc"><li><a href="#what-a-chart-is">What a chart is</a></li><li><a href="#loading">Loading</a></li><li><a href="#drawing">Drawing</a></li><li><a href="#the-data-tickwave-chart1">The data: <code><span class="word">tickwave-chart/1</span></code></a><ul><li><a href="#the-axes">The axes</a></li><li><a href="#a-series">A series</a></li><li><a href="#a-point">A point</a></li><li><a href="#a-limit">A limit</a></li></ul></li><li><a href="#the-element">The element</a><ul><li><a href="#attributes">Attributes</a></li><li><a href="#properties-methods-and-events">Properties, methods and events</a></li><li><a href="#reading-a-chart">Reading a chart</a></li><li><a href="#the-table">The table</a></li><li><a href="#evidence">Evidence</a></li><li><a href="#references-to-points">References to points</a></li><li><a href="#motion">Motion</a></li><li><a href="#accessibility">Accessibility</a></li><li><a href="#styling">Styling</a></li></ul></li><li><a href="#charts-from-recordings">Charts from recordings</a><ul><li><a href="#points-from-annotations">Points from annotations</a></li><li><a href="#figures">Figures</a></li><li><a href="#series-in-a-recipe">Series in a recipe</a></li></ul></li></ul></li>
 </ul></details>
 <details class="group"><summary>The files</summary><ul>
+<li><a href="how-it-works.html">How it works</a></li>
 <li><a href="format.html">Format</a></li>
+<li><a href="decode-record.html">Decode record</a></li>
 <li><a href="annotations.html">Sidecar</a></li>
 </ul></details>
 <details class="group"><summary>For program and decoder authors</summary><ul>
-<li><a href="decoding.html">Decoding</a></li>
+<li><a href="decoding.html">Writing a decoder</a></li>
+<li><a href="answers.html">JSON answers</a></li>
 <li><a href="egui.html">egui crate</a></li>
 </ul></details>
 <details class="group"><summary>Building it yourself</summary><ul>
@@ -230,7 +235,7 @@ whole part's thousands with commas: <code><span class="word">&quot;1238.6&quot;<
 </tr>
 <tr>
 <td><code><span class="word">colour</span></code></td>
-<td>a series token: <code><span class="word">verge</span></code> draws in <code><span class="word">--series-verge</span></code></td>
+<td>a series token: <code><span class="word">verge</span></code> draws in <code><span class="word">--series-verge</span></code>. Lower-case letters, digits, <code><span class="word">_</span></code> and <code><span class="word">-</span></code>, starting with a letter</td>
 </tr>
 <tr>
 <td><code><span class="word">pattern</span></code></td>
@@ -519,8 +524,8 @@ chart, nor a floating readout, because the picked x's rule joins it to the point
 names the series, and the inset draws the probe's lines in the series' colour. A failure's mark
 opens its point's recording the same way.</p>
 <figure class="shot">
-<img class="face-day" src="img/charts/evidence-day.webp" alt="A made-up chart whose first and last points name annotations of identify-swd.tickwave, the pointer resting on the last: the tooltip readout &quot;3&quot;, &quot;A 200.0 kHz&quot;, and below the chart the popover, its first line naming Series A, then an inset of the annotation &quot;Reading the debug port's ID register&quot; with the probe's lines in the series' colour" width="932" height="577" loading="lazy">
-<img class="face-night" src="img/charts/evidence-night.webp" alt="A made-up chart whose first and last points name annotations of identify-swd.tickwave, the pointer resting on the last: the tooltip readout &quot;3&quot;, &quot;A 200.0 kHz&quot;, and below the chart the popover, its first line naming Series A, then an inset of the annotation &quot;Reading the debug port's ID register&quot; with the probe's lines in the series' colour" width="932" height="577" loading="lazy">
+<img class="face-day" src="img/charts/evidence-day.webp" alt="A made-up chart whose first and last points name annotations of identify-swd.tickwave, the pointer resting on the last: the tooltip readout &quot;3&quot;, &quot;A 200.0 kHz&quot;, and below the chart the popover, its first line naming Series A, then an inset of the annotation &quot;Reading the debug port's ID register&quot; with the probe's lines in the series' colour" width="872" height="577" loading="lazy">
+<img class="face-night" src="img/charts/evidence-night.webp" alt="A made-up chart whose first and last points name annotations of identify-swd.tickwave, the pointer resting on the last: the tooltip readout &quot;3&quot;, &quot;A 200.0 kHz&quot;, and below the chart the popover, its first line naming Series A, then an inset of the annotation &quot;Reading the debug port's ID register&quot; with the probe's lines in the series' colour" width="872" height="577" loading="lazy">
 </figure>
 <p>A mouse only passing over the plot opens nothing, so it loads nothing. Where points lie on one
 another, the picked series' point opens, or else the first series' in the data. The keys open the
@@ -620,7 +625,8 @@ their recordings, and a reader who downloads them can write the same charts agai
 <p>The first writes each chart file the recipe names, beside the recipe. With <code><span class="word">--check</span></code> it writes
 nothing. It compares each file with what the recipe writes, byte for byte, lists each one that's
 stale or missing, and exits with status 3 if there's any. A problem with the recipe, a sidecar or a
-figure writes nothing, lists every problem found, and exits with status 1. Where the only problems
+figure writes nothing, lists every problem found, and exits with status 1. So does a chart that the
+element would refuse, such as one with a colour that's no series token. Where the only problems
 are broken decode records (Points from annotations), the status is 4, as <code><span class="word">tickwave</span> <span class="word">annotations</span> <span class="word">check</span> <span class="word">--decode</span></code> gives. The same recipe and recordings always write the same bytes.</p>
 <p>The measurements page's wire-clock recipe, cut to one chart and one series:</p>
 <pre><code class="language-toml">format <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"tickwave-chart-recipe/1"</span>
@@ -696,7 +702,9 @@ points<span style="color:var(--ink-2)">.</span>"25" <span style="color:var(--cod
 <p>A series' points are annotations in its recording's sidecar. <code><span class="word">recording</span></code> is the recording's path,
 relative to the recipe. <code><span class="word">annotations</span></code> is the sidecar's, where it isn't the one beside the recording
 by the usual name, <code>&lt;name&gt;.annotations.toml</code>. The sidecar is resolved as <code><span class="word">tickwave</span> <span class="word">annotations</span> <span class="word">check</span> <span class="word">--decode</span></code> resolves it, so an alias of a decoded item takes the item's span, measure and values
-(ANNOTATIONS.md, &quot;Decoded items&quot;). A sidecar that doesn't check is an error. Where the recording's
+(ANNOTATIONS.md, &quot;Decoded items&quot;). A sidecar that doesn't check is an error. A <code><span class="word">[[decode]]</span></code> table
+whose decoder the command lacks, or can't run, is left out with a line, and so is each annotation
+that names an item of it, and neither is an error. Where the recording's
 decode record is missing or stale, the command decodes the recording instead and says so in a line,
 and that isn't an error. A broken record, whose stamps match the sidecar's tables but a part of
 which doesn't read, is an error, as it is for <code><span class="word">annotations</span> <span class="word">check</span> <span class="word">--decode</span></code>.</p>

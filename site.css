@@ -27,48 +27,358 @@ footer .licence { flex-basis: 100%; }
 .quiet { color: var(--ink-2); font-size: 15px; }
 
 /* The viewer. */
-.open { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 18px; margin: 18px 0 10px; }
-.by-url, .drop { background: var(--surface); border-radius: 10px; padding: 16px; }
-.by-url { display: grid; gap: 6px; align-content: start; }
-.by-url label { font-size: 14px; color: var(--ink-2); }
-.by-url input { font: inherit; font-size: 15px; color: var(--ink); background: var(--raised); border: 1px solid var(--rule); border-radius: 6px; padding: 6px 9px; margin-bottom: 6px; width: 100%; }
 button.primary, .button { font: inherit; font-size: 15px; color: var(--ink); background: transparent; border: 1.5px solid var(--rule); border-radius: 6px; padding: 5px 14px; cursor: pointer; justify-self: start; display: inline-block; }
 .button[hidden] { display: none; }
 button.primary:hover, .button:hover { background: var(--wash); }
+:is(.saving, .pop, .start) .button.primary, :is(.saving, .pop, .start) .button.primary:hover { background: var(--ink); border-color: var(--ink); color: var(--page); }
 .button:focus-within { outline: var(--focus-width) solid var(--ink); outline-offset: 3px; }
 .button input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 /* A split control: its action, and its ▾ with the others, as one button of two parts. Its menu
    overlays the page (the viewer's menu styles, which the page adds). */
 .split { display: inline-flex; vertical-align: baseline; }
-.split > .button:first-child, .split > label.button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.split:has(.menu-button:not([hidden])) > .button:first-child, .split:has(.menu-button) > label.button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .split .menu-button { border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 5px 9px; min-width: 0; letter-spacing: 0; }
 .menu-button.button { letter-spacing: 1px; }
-.drop p { margin: 0 0 10px; }
-.drop.over, .attached.over { outline: 2px dashed var(--ink); outline-offset: -6px; background: var(--wash); }
-/* A GitHub attachment's two steps, on a surface as the forms are. */
-.attached { background: var(--surface); border-radius: 10px; padding: 16px; margin: 18px 0; max-width: 46em; }
-.attached h2 { margin: 0 0 10px; overflow-wrap: anywhere; }
-.attached p { margin: 0 0 10px; }
-.attached ol { margin: 0 0 10px; padding-left: 22px; }
-.attached li { margin: 10px 0; }
-/* The recordings a zip or a folder holds, to open one at a time. */
-.pick { border: 0; padding: 0; margin: 18px 0; min-width: 0; }
-.pick legend { padding: 0; margin-bottom: 6px; }
-.pick label { display: block; margin: 4px 0; overflow-wrap: anywhere; }
-.pick input { accent-color: var(--ink); }
+/* Where a capture or a recording is opened (start.ts): the page until something is open, then over
+   what is open, which stays as it is under it. Its place's top is fixed, so what it says changes
+   without moving it. */
+.start { --above: clamp(0px, 14vh - 78px, 48px); border-top: 0; padding: var(--above) 0 0; }
+/* They take the focus to be read from; nothing in them is pressed by it. */
+:is(.start, .says)[tabindex]:focus-visible { outline: none; }
+.opened:not(.choosing) .start { display: none; }
+.start .column { box-sizing: border-box; max-width: 640px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+.start :is(h1, p, ul, ol) { margin: 0; max-width: none; }
+.start [hidden] { display: none; }
+.drop { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 14px; padding: 30px 24px; border: 2px dashed var(--rule); border-radius: 12px; background: var(--surface); text-align: center; }
+.drop.over { border-color: var(--ink); background: var(--raised); }
+.says { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 12px; padding: 0; border: 0; }
+/* What it starts with keeps its room under what the reader gets in its place, so what is under the box
+ * moves only for something taller. */
+:is(#blank, #refused, #pick) { grid-area: 1 / 1; align-self: center; }
+:root:not(.local) #blank[hidden]:has(~ :is(#refused, #pick):not([hidden])) { display: grid; visibility: hidden; }
+.says h1 { font-size: 28px; line-height: 1.25; overflow-wrap: anywhere; }
+.says h1.asks { font-size: 20px; }
+.says > p { max-width: 34em; overflow-wrap: anywhere; text-wrap: balance; }
+.start .sketched { width: 100%; max-width: 420px; height: 60px; }
+:is(.sketched, .steps3 svg) { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.drop .choose { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.start .button { padding: 8px 18px; font-size: 16px; }
+.start .split .menu-button { padding: 8px 10px; }
+.start .split .button { background: var(--ink); border-color: var(--ink); color: var(--page); }
+.start .split .menu-button.button { border-left: 1px solid var(--page); }
+/* What was refused can have a way on of its own, so choosing other files steps back. */
+.way:not([hidden]) { background: var(--ink); border-color: var(--ink); color: var(--page); }
+.way:not([hidden]) ~ .split .button { background: transparent; border-color: var(--rule); color: var(--ink); }
+.way:not([hidden]) ~ .split .menu-button.button { border-left: 0; }
+#why-lines { font-size: 15px; text-align: left; }
+#why-lines:empty { display: none; }
+#why-lines ul { padding-left: 20px; }
+/* The clicks in Logic 2 that write its capture out. */
+.steps3 { width: 100%; padding: 0; list-style: none; counter-reset: step; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; font-size: 14px; }
+.steps3 li { counter-increment: step; margin: 0; display: grid; justify-items: center; align-content: start; gap: 6px; }
+.steps3 svg { width: 100%; max-width: 140px; stroke-width: 1.5; }
+.steps3 .q { stroke: var(--rule); }
+.steps3 .on { fill: currentColor; }
+.steps3 span::before { content: counter(step) "\2002"; font-weight: 600; }
+.drop:has(> #attached:not([hidden])) > .choose { display: none; }
+#attached ol { padding: 0; list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+#attached li { margin: 0; }
+#attached :is(.quiet, .share) { font-size: 14px; }
+/* A recording in small: its traces are a mask, so they take the page's ink by day and by night. */
+.small { position: relative; display: block; overflow: hidden; background: var(--surface); }
+.small.drawn::before { content: ""; position: absolute; inset: 0; background: var(--ink); mask: var(--drawn) center / 100% 100% no-repeat; }
+/* What is left of a recording cut off, up to a torn edge: how much is lost, nobody knows. */
+.torn { position: relative; width: 100%; height: 132px; --tear: 72%; }
+.torn .small { width: var(--tear); height: 100%; }
+.torn .lost { position: absolute; inset: 0 0 0 calc(var(--tear) - 12px); background: repeating-linear-gradient(-45deg, var(--rule) 0 1px, transparent 1px 7px), var(--page); clip-path: polygon(12px 0, 0 11px, 12px 22px, 0 33px, 12px 44px, 0 55px, 12px 66px, 0 77px, 12px 88px, 0 99px, 12px 110px, 0 121px, 12px 132px, 100% 100%, 100% 0); }
+.torn svg { position: absolute; top: 0; left: calc(var(--tear) - 12px); width: 12px; height: 132px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+#left-to b { font-family: var(--font-figures); font-variant-numeric: tabular-nums; font-weight: 600; }
+/* Recordings to open one at a time: those a zip or a folder holds, and those opened before. */
+.ones { list-style: none; padding: 0; display: grid; gap: 4px; text-align: left; }
+#pick-list { box-sizing: border-box; width: 100%; max-height: 50dvh; overflow: auto; padding: 3px; }
+.recent { border: 0; padding: 0; }
+.recent > p { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; color: var(--ink-2); font-size: 14px; }
+/* Its pictures line up with what is over them, and what a press covers reaches past. */
+.recent .ones { margin: 0 -9px; }
+.ones li { margin: 0; }
+.ones button { box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 148px minmax(0, 1fr); align-content: center; align-items: center; column-gap: 14px; padding: 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.ones button:hover { background: var(--wash); }
+.ones button[aria-current="true"] { border-color: var(--ink); }
+.ones button:focus-visible { outline-offset: 0; }
+.ones .small { grid-row: 1 / 3; height: 44px; border-radius: 4px; }
+.ones b { align-self: end; overflow-wrap: anywhere; font-weight: 600; line-height: 1.3; }
+.ones .quiet { align-self: start; font-size: 14px; }
+.back { justify-self: center; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 32px; padding: 4px 12px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 15px; overflow-wrap: anywhere; cursor: pointer; }
+.back:hover { background: var(--wash); }
+.by-url { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; font-size: 14px; }
+.by-url > :is(label, details) { grid-column: 1 / -1; color: var(--ink-2); }
+.by-url summary { cursor: pointer; }
+.by-url input { box-sizing: border-box; width: 100%; height: 38px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--ink); font: inherit; font-size: 15px; }
+.by-url details input { margin-top: 6px; }
+.start .by-url .button { height: 38px; padding: 0 16px; font-size: 15px; }
+.tries { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; }
+.try { display: grid; grid-template-rows: auto 1fr; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; color: var(--ink); text-decoration: none; }
+.try:hover { background: var(--wash); }
+.try .small { height: 104px; border-bottom: 1px solid var(--hair); }
+.try b { padding: 10px 12px 0; font-size: 15px; font-weight: 600; line-height: 1.35; }
+.try .quiet { box-sizing: content-box; min-height: 1lh; padding: 2px 12px 10px; font-size: 14px; }
+/* What is being read or converted stands in the place, whose size what it covers holds. */
+.drop > .running:not([hidden]) { position: absolute; inset: 0; z-index: 1; display: grid; align-content: center; justify-items: center; gap: 12px; padding: 14px 24px; }
+.drop:has(> .running:not([hidden])) > :not(.running) { visibility: hidden; }
+.choosing { overflow: hidden; }
+.choosing .start { position: fixed; z-index: 20; inset: 0; box-sizing: border-box; overflow: auto; padding: calc(32px + var(--above)) 16px 24px; background: var(--page); }
+.choosing .told { display: none; }
+/* `tickwave open` serves one recording, so all it has to say here is why that one doesn't open. */
+.local :is(#by-url, #recent, #examples, .choose) { display: none; }
+.local:not(:has(#refused:not([hidden]))) .start { display: none; }
+@media (max-width: 640px) {
+  .start { padding: 0; }
+  .choosing .start { padding-top: 16px; }
+  .drop { padding: 20px 14px; }
+  .start .button, .start .by-url :is(.button, input), .back, .recent .link { min-height: 42px; }
+  .steps3 { grid-template-columns: minmax(0, 1fr); }
+  .steps3 li { grid-template-columns: 116px minmax(0, 1fr); align-items: center; justify-items: start; gap: 14px; text-align: left; font-size: 15px; }
+  #pick-list { max-height: none; }
+  .ones button { grid-template-columns: 92px minmax(0, 1fr); }
+}
+@media print { .choosing .start { display: none; } }
 .problem { border-left: 3px solid var(--attention-ink); padding: 6px 14px; margin: 18px 0; max-width: 46em; }
 .problem p { margin: 0 0 6px; }
 .problem ul { margin: 4px 0 0; padding-left: 20px; font-size: 15px; }
-/* The forms that open a recording fold away once one is shown; until then they are simply there. */
-.opener:not(.folds) > summary { display: none; }
-.opener > summary, .details > summary { cursor: pointer; font-size: 15px; color: var(--ink-2); margin: 14px 0 6px; }
-.opener > summary:hover, .details > summary:hover { color: var(--ink); }
-.local .opener, .local .share { display: none; }
-/* A recording's provenance, closed under its view. */
-.details { margin: 10px 0 0; }
-.details .facts { margin-top: 8px; }
 /* The opened recording is a region of the page, not one of the project's ruled sections. */
-.stage { margin-top: 22px; border-top: 0; padding: 0; }
+.stage { border-top: 0; padding: 0; margin: 0; }
+.stage[hidden] { display: none; }
+
+/* Once a recording is opened (start.ts sets .opened on the root) the page is a viewer, and the
+   recording has the window. */
+
+/* The recording's name, Save and Send in the view's corner, which gives them their places
+   (web/src/elements/corner.ts): the name's line level with its strip, Send at the end of the next. */
+.corner-name { display: flex; align-items: center; gap: 4px; flex: 1 1 0; min-width: 0; font-size: 14px; }
+:is(.corner-name, .corner-send) button { font: inherit; color: var(--ink); cursor: pointer; }
+.mark { display: flex; align-items: center; justify-content: center; flex: none; min-width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; }
+.mark:is(:hover, [aria-expanded="true"]) { background: var(--wash); }
+.mark:focus-visible { outline-offset: 0; }
+.corner-name .name { flex: 0 1 auto; min-width: 0; gap: 5px; padding: 0 4px 0 6px; font-weight: 600; }
+.name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name .ic { width: 13px; height: 13px; }
+/* A capture's: the name to save it as is typed, and its arrow keeps the sheet. */
+#save-as { flex: 1 1 0; width: 0; min-width: 0; height: 28px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--ink); font: inherit; font-weight: 600; }
+#save-as[hidden] { display: none; }
+.name.making { padding: 0 6px; }
+.name.making > span { display: none; }
+.name .dot { display: none; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--attention-fill); }
+.name.unsaved .dot { display: block; }
+.mark[hidden] { display: none; }
+.mark[aria-disabled="true"], .mark[aria-disabled="true"]:hover { opacity: .45; cursor: default; background: none; }
+/* Save and what became of it share a place, which is kept while there is neither. */
+.saving { flex: none; display: grid; align-items: center; justify-items: end; width: 74px; height: 28px; margin-left: auto; font-size: 13px; }
+.saving > * { grid-area: 1 / 1; }
+.saving .button { height: 28px; padding: 0 9px; font-size: 13px; line-height: 1; }
+.saving .menu-button { padding: 0 5px; }
+.saving .button[hidden] { display: none; }
+.saving .menu-button.button { background: var(--ink); border-color: var(--ink); color: var(--page); border-left: 1px solid var(--page); }
+/* Where a finger's buttons leave the name little, only what is there has a place, over the name's end. */
+@media (max-width: 859px), (pointer: coarse) { .saving { width: auto; } }
+#edit-state { color: var(--ink-2); padding-right: 6px; }
+/* Served by `tickwave open`: that a program read the page. Its room is kept, so nothing moves as it
+   comes. */
+.read-mark { visibility: hidden; }
+.read-mark.on { visibility: visible; }
+:root:not(.local) .read-mark { display: none; }
+
+/* What drops down from them (web/src/elements/sheet.ts). */
+.pop .quiet { font-size: 13.5px; }
+.pop .facts { gap: 6px 14px; margin: 0; font-size: inherit; }
+#brief dd:first-of-type { font-family: var(--font-figures); }
+#brief .id { font: 11px/16px var(--font-figures); color: var(--ink-2); padding-top: 2px; }
+.all summary { cursor: pointer; }
+.all .facts { margin-top: 8px; }
+.links { display: flex; gap: 16px; border-top: 1px solid var(--hair); padding-top: 12px; }
+.pop.send { width: 452px; }
+.pop.send .ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pop.send .ways > div { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; }
+.pop.send .check { display: flex; align-items: center; gap: 7px; min-height: 24px; }
+.pop.send .check input { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); }
+.pop.send .check[hidden] { display: none; }
+/* Its line is there before it says anything, so that the button under it stays. */
+#decoded-says { min-height: 1lh; }
+#decoded-says[hidden] { display: none; }
+.pop.send b { font-weight: 600; overflow-wrap: anywhere; }
+.pop.send .button { display: inline-flex; align-items: center; gap: 7px; margin-top: auto; padding: 5px 12px; font-size: 14px; }
+.pop.send .button[hidden], #share[hidden], #link-says:empty { display: none; }
+/* A channel worked out from others. Its two ways to give a sensor are one over the other, so nothing
+   under them moves. */
+.pop.worked { width: 400px; }
+.drawn { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.drawn .less { stroke: var(--ink-2); }
+.makes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.makes button { display: grid; justify-items: center; gap: 2px; padding: 6px 4px 5px; border: 1px solid var(--rule); border-radius: 6px; background: none; color: var(--ink); font: inherit; cursor: pointer; }
+.makes button:hover { background: var(--wash); }
+.makes button[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); font-weight: 600; background: var(--wash); }
+.makes svg { width: 84px; height: 40px; max-width: 100%; }
+.worked .ins { display: grid; gap: 8px; }
+.worked .in { display: grid; grid-template-columns: 4.6em minmax(0, 1fr) 150px; gap: 10px; align-items: center; }
+.worked .in > label { font-weight: 600; }
+.worked .in > canvas { width: 150px; height: 28px; background: var(--wash); border-radius: 3px; }
+.worked .in > .link { grid-column: 2 / -1; justify-self: start; height: 30px; }
+.worked [hidden] { display: none; }
+.worked .swap { display: grid; }
+.worked [data-by] { grid-area: 1 / 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; }
+.worked [data-by].off { visibility: hidden; }
+.worked [data-by] svg { grid-column: 1 / -1; width: 100%; height: 52px; }
+.worked :is([data-by], .end) label { display: grid; gap: 3px; min-width: 0; font-size: 12.5px; color: var(--ink-2); }
+.worked [data-by=output] { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.05fr) minmax(0, .85fr); }
+.worked [data-by] input { font-family: var(--font-figures); }
+.worked [data-by] input::placeholder { font: 12.5px var(--font-text); color: var(--ink-2); opacity: 1; }
+.worked .link { border: 0; padding: 4px 0; background: none; color: var(--ink); font: inherit; font-size: 12.5px; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
+.worked .out { display: grid; grid-template-columns: minmax(0, 1fr) 6.5em; gap: 10px; padding-top: 12px; border-top: 1px solid var(--hair); }
+.worked .out > canvas { grid-area: 1 / 1; width: 100%; height: 62px; background: var(--wash); border-radius: 3px; }
+.worked .out.stale > :not(.problem) { opacity: .45; }
+.worked .reach { grid-area: 1 / 2; display: grid; align-content: space-between; text-align: right; font: 500 13px/18px var(--font-figures); font-variant-numeric: tabular-nums; }
+/* Why there's nothing, in the place of the picture, so nothing under it moves. */
+.worked .problem:not([hidden]) { grid-area: 1 / 1 / 2 / -1; display: grid; align-content: center; min-height: 62px; margin: 0; padding: 4px 10px; box-sizing: border-box; background: var(--wash); overflow-wrap: anywhere; }
+.worked .out:has(> .problem:not([hidden])) > :not(.problem) { visibility: hidden; }
+.worked .end { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: end; }
+.worked .end input { font-size: 13.5px; }
+.worked .end .button { padding: 4px 14px; font-size: 13.5px; min-height: 30px; }
+/* How the page works. What is said under a choice keeps the room of the longest it says, so nothing
+   under it moves. */
+.pop.settings { width: 368px; gap: 18px; }
+.settings fieldset, .settings .memory { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.settings legend, .settings .memory > label { padding: 0; font-size: 13px; line-height: 17px; color: var(--ink-2); }
+.settings legend { margin-bottom: 8px; }
+.settings .picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.settings .picks.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.settings .picks label { display: grid; justify-items: center; align-content: start; gap: 5px; padding: 9px 4px 7px; border-radius: 6px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink-2); font-weight: 500; font-size: 13px; line-height: 17px; text-align: center; cursor: pointer; }
+.settings .picks label:hover { background: linear-gradient(var(--wash), var(--wash)), var(--surface); }
+.settings .picks label:has(:checked) { background: var(--raised); box-shadow: inset 0 0 0 2px var(--ink); color: var(--ink); }
+.settings .picks label:has(:focus-visible) { outline: var(--focus-width) solid var(--ink); outline-offset: 2px; }
+.settings .picks input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.settings .picks svg { width: 96px; max-width: 100%; }
+.settings .picks .less { stroke: var(--rule); stroke-dasharray: 2 3; }
+.settings .picks b { height: 24px; font: 500 12.5px/24px var(--font-code); font-stretch: var(--code-stretch); }
+.settings .stacked { display: grid; font-size: 13px; line-height: 17px; color: var(--ink-2); }
+.settings .stacked > p { grid-area: 1 / 1; }
+.settings .off { visibility: hidden; }
+.settings kbd { padding: 1px 5px; border: 1px solid var(--rule); border-radius: 4px; font: 500 11px/14px var(--font-figures); }
+.settings .memory { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; }
+.settings .memory > :not(label, .size) { grid-column: 1 / -1; }
+.settings .size { font: 500 13px/17px var(--font-figures); font-variant-numeric: tabular-nums; }
+.keeps { position: relative; height: 44px; }
+.keeps svg { display: block; width: 100%; height: 100%; fill: var(--ink); }
+.keeps .other-bars { opacity: .22; }
+.keeps .held-bars { opacity: .85; }
+/* Round what stays decoded, in the middle of that where it is too little to draw. */
+.keeps i { --at-least: max(6px, var(--wide)); position: absolute; top: 0; bottom: 0; left: clamp(0px, calc(var(--middle) - var(--at-least) / 2), calc(100% - var(--at-least))); width: var(--at-least); box-sizing: border-box; border: 1.5px solid var(--ink); }
+.keeps i[hidden] { display: none; }
+#memory { width: 100%; height: 20px; margin: 0; accent-color: var(--ink); cursor: pointer; }
+#share { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--ink-2); }
+.pic { box-sizing: border-box; width: 100%; height: 74px; padding: 8px; border-radius: 5px; background: var(--surface); fill: none; stroke: var(--ink-2); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.pic rect, .pic .noted { stroke: var(--ink); stroke-width: 1.8; }
+.pic rect { fill: var(--wash); }
+.pic .paper { fill: var(--raised); stroke: var(--rule); }
+.pic .gone { stroke: var(--rule); }
+.pic .noted { display: none; }
+.left .pic .left, .none .pic .none, .along .pic .along { display: inline; }
+
+/* What the page has to say: over the recording by its name once one shows, else in the page. */
+.told > * { position: relative; }
+.told .close { position: absolute; right: 4px; top: 4px; }
+.told:not(:has(> :not([hidden]))) { display: none; }
+main:has(> .stage:not([hidden])) .told:has(> :not([hidden])) { position: fixed; z-index: 12; box-sizing: border-box; width: 420px; max-width: calc(100vw - 16px); overflow: auto; display: grid; align-content: start; gap: 8px; padding: 1px; font-size: 14px; }
+main:has(> .stage:not([hidden])) .told > * { margin: 0; padding: 10px 14px; background: var(--raised); border-radius: 8px; box-shadow: inset 0 0 0 1px var(--rule); overflow-wrap: anywhere; }
+main:has(> .stage:not([hidden])) .told > [hidden] { display: none; }
+main .told > :not(.running):not([hidden]) { padding-right: 40px; }
+main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px var(--rule), inset 4px 0 var(--attention-ink); border-left: 0; }
+.told p { margin: 0 0 6px; }
+.told p:last-child { margin: 0; }
+/* On a phone it comes up from the foot, and all of it is a finger's size. */
+@media (max-width: 640px) {
+  .corner-name { height: 100%; }
+  .corner-name .name { height: 42px; padding: 0 6px 0 4px; font-size: 15px; }
+  .corner-send .mark, .read-mark { width: 42px; height: 42px; }
+  .saving, .saving .button { height: 36px; }
+  .pop:is(.send, .worked, .settings) { width: auto; }
+  .settings .wheel { display: none; }
+  #memory { height: 42px; }
+  .settings .picks b { font-size: min(12.5px, 3.4vw); }
+  .worked .in { grid-template-columns: 4.6em minmax(0, 1fr) 110px; }
+  .worked .in > canvas { width: 110px; }
+  .worked .link, .worked .in > .link { min-height: 42px; }
+  .worked .end .button { min-height: 42px; }
+  .pop .quiet { font-size: 14px; }
+  .pop.send .button { min-height: 42px; }
+  #save-as { height: 38px; font-size: 15px; }
+  main:has(> .stage:not([hidden])) .told { left: 0; right: 0; bottom: 56px; width: auto; max-height: 60dvh; margin: 0 8px; }
+}
+
+/* Whatever each control's size is for a mouse, as the view does with its own. */
+@media (pointer: coarse) {
+  main :is(button, select, .button, input:not([type="checkbox"], [type="radio"], [type="range"])) { min-height: 40px !important; }
+  main :is(.mark, .move, .close, .menu-button) { min-width: 40px !important; }
+  main summary { padding-block: 10px; }
+  .links { padding-top: 2px; }
+  .links a { padding-block: 11px; }
+  .pop.send .check { min-height: 40px; }
+  #share { margin-block: -6px; padding-block: 11px; }
+  .saving { height: auto; }
+  .tick-box.tick-box { display: grid; align-items: center; box-sizing: border-box; width: 40px; height: 40px; margin: -12px -14px -12px -10px; padding-left: 10px; }
+  @media (min-width: 640px) { .tick-box.tick-box { margin-left: -16px; padding-left: 16px; } }
+  /* Its line is higher than the room the view gives it. */
+  .take-row { align-content: center; }
+  .take-all { position: relative; }
+  .take-all::after { content: ""; position: absolute; inset: -8px 0; }
+}
+
+.opened main.wrap { max-width: none; padding: 0; display: flex; flex-direction: column; }
+.opened tickwave-view { margin: 0; scroll-margin: 0; }
+/* The corner says what the view's summary would. */
+.opened tickwave-view::part(summary) { display: none; }
+.opened tickwave-view::part(viewer) { border: 0; border-radius: 0; }
+/* The notes' list. */
+.side { container: side / inline-size; box-sizing: border-box; max-height: 50svh; overflow: auto; padding: 14px 16px; background: var(--surface); border: solid var(--hair); border-width: 1px 0 0; }
+.side:not(:has(> .editor:not([hidden]))) { display: none; }
+.side > .editor { border-top: 0; padding: 0; margin: 0; }
+.side h2 { margin-top: 0; }
+.side > * > .close { float: right; }
+/* The recording takes the window: rows that don't fit scroll between the view's axis and its foot,
+   and the page doesn't scroll. The height is the least the window has, so that a phone's address bar
+   moves nothing as it comes and goes. */
+.opened { overscroll-behavior: none; }
+.opened main.wrap { flex: none; height: calc(100svh - var(--header)); }
+.opened footer { display: none; }
+.opened .stage.over { outline-offset: -6px; }
+.opened .stage { flex: 1 1 auto; min-height: 0; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+.opened .stage[hidden] { display: none; }
+.opened #view { min-width: 0; min-height: 0; overflow: auto; display: grid; grid-template-rows: minmax(0, 1fr); }
+.opened tickwave-view { --tickwave-toolbar-top: 0px; min-width: 0; }
+/* With the room for it, the notes' list stands beside the view. */
+@media (min-width: 901px) {
+  .choosing .start { top: var(--header); }
+  .opened .stage { grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; }
+  .side { width: clamp(360px, 32vw, 520px); max-height: none; border-width: 0 0 0 1px; }
+}
+/* On a phone the header keeps one line then: the places, and where they leave it room, the switch. */
+@media (max-width: 520px) {
+  .opened header .wrap { grid-template: minmax(40px, auto) / minmax(0, 1fr) auto; grid-template-areas: "nav face"; gap: 0 8px; padding-block: 2px; }
+  .opened .brand { display: none; }
+  .opened header :is(nav a, .switch) { padding-block: 9px; }
+  .opened header nav .product::after { top: calc(100% - 3px); }
+  .opened header nav .product > a[aria-current]::after { top: calc(100% - 4px); }
+}
+@media (max-width: 359px) { .opened .switch { display: none; } }
+/* On paper, an opened recording is its name, the stretch and the plot (web/src/elements/view.ts). */
+#paper { display: none; }
+@media print {
+  :root.opened { --page: #fff; }
+  .opened :is(header, footer, .side, .told) { display: none !important; }
+  .opened #paper { display: block; margin: 0 0 14px; color: #000; }
+  #paper h1 { margin: 0; font-size: 20px; line-height: 26px; }
+  #paper p { margin: 2px 0 0; font: 500 13px/18px var(--font-figures); }
+  .opened main.wrap { display: block; height: auto; max-width: none; padding: 0; }
+  .opened #view { overflow: visible; border: 0; }
+}
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 18px; max-width: none; font-size: 15px; margin: 0 0 16px; }
 .facts dt { color: var(--ink-2); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
@@ -98,74 +408,92 @@ button.primary:hover, .button:hover { background: var(--wash); }
 html:not(.js) .needs-script { display: none; }
 tickwave-view { margin: 12px 0; }
 /* An open view the page holds the room of, so nothing below it moves as it loads: its summary from
-   the slotted title and facts, and under it, 256 px for the toolbar, the rows, the readout's line
-   and the viewer's padding, as SWCLK and SWDIO lay out. Before tickwave.js defines it, a margin
-   holds that room; once it is defined, a floor under its viewer does, until it has first drawn
-   (site.ts adds .laid), as a floor left in place would stretch a row the reader shortens. */
-.js tickwave-view.held:not(:defined) { margin-bottom: calc(12px + 256px); }
-.js tickwave-view.held:not(.laid)::part(viewer) { min-height: 256px; }
+   the slotted title and facts, and under it, room for the axis and the rows, as SWCLK and SWDIO lay
+   out, their names beside them or, in a view under 640 px wide, over them. Before tickwave.js
+   defines it, a margin holds that room; once it is defined, a floor under its viewer does, until it
+   has first drawn (site.ts adds .laid), as a floor left in place would stretch a row the reader
+   shortens. */
+.held { --held: 178px; }
+@media (max-width: 697px) { .held { --held: 222px; } }
+.js tickwave-view.held:not(:defined) { margin-bottom: calc(12px + var(--held)); }
+.js tickwave-view.held:not(.laid)::part(viewer) { min-height: var(--held); }
 /* The overview cites a capture whose probe it does not name: probe-driven lines in secondary ink,
    the target's in ink, and no series hue. */
 .overview { --tickwave-role-probe: var(--ink-2); }
 /* How the overview's section does what it shows: a step down from the section's heading. */
 #page .how { font-size: 17px; font-weight: 600; margin: 32px 0 12px; }
+#page pre { margin: 0 0 20px; }
+.console + .console { margin-top: 12px; }
 
 /* The converter. */
-.drop .choose { display: flex; flex-wrap: wrap; gap: 10px; }
-/* Save's line: Save and its ▾, the stage's ⋯, and what the conversion took. The three controls
-   keep together, Save's words wrapping in it where a long name leaves them no room. */
-.saving { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 10px; }
-.saving .controls { display: inline-flex; gap: 8px; align-items: stretch; min-width: 0; }
-.saving .split { min-width: 0; }
-.saving[hidden] { display: none; }
-#save-says { margin-top: 0; }
-.settings h2 { margin-top: 28px; }
-.settings input[type="text"], .settings input[type="number"], .settings textarea { font: inherit; font-size: 15px; color: var(--ink); background: var(--raised); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 8px; max-width: 100%; box-sizing: border-box; }
-.settings #title, .settings textarea { width: min(100%, 32em); }
-.settings input[type="number"] { width: 7em; }
-.settings label { font-size: 15px; }
-.settings details { margin: 0 0 14px; }
-.settings summary { cursor: pointer; font-size: 15px; }
-.channels td { vertical-align: middle; }
-/* A channel's exact times, in a row of their own under it while its Time is open. */
-.channels .time { font-size: 14px; padding: 2px 10px; }
-.channels tr.times[hidden] { display: none; }
-.channels tr.times td { padding: 0 0 8px; }
-.channels tr.times td > div { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px 12px; }
-.channels tr.times label { display: grid; gap: 2px; font-size: 13px; color: var(--ink-2); }
-.channels td:nth-child(3) input { width: 14em; }
-.channels td:nth-child(4) input { width: 4.5em; }
-/* On a phone each channel's row stacks: its take box and where it comes from on a line, then its
-   fields, each under its column's name, wrapping as the width allows. The table is never wider
-   than the page. */
-@media (max-width: 520px) {
-  .channels thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .channels tr[data-source] { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
-  .channels td { padding: 0; }
-  .channels td:empty { display: none; }
-  .channels td:nth-child(2) { flex: 1 1 70%; min-width: 0; overflow-wrap: anywhere; }
-  /* The name as wide as there is room, its unit and its Time on its line. */
-  .channels td:nth-child(3) { flex: 1 1 0; min-width: 8em; }
-  .channels td:nth-child(3) input { width: 100%; min-width: 5em; }
-  .channels td:last-child { align-self: end; }
-  .channels td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; color: var(--ink-2); }
+/* The fields of a sheet: each beside its name. */
+.fields { display: grid; gap: 8px; }
+.fields[hidden], .fields [hidden] { display: none; }
+.fields :is(details, .fields) { margin: 0; }
+.fields summary { cursor: pointer; }
+.fields summary + .fields { margin-top: 8px; }
+.fields label { display: grid; grid-template-columns: 8.5em minmax(0, 1fr); align-items: center; gap: 10px; }
+.fields label[for="meta"] { display: block; }
+:is(.fields, .worked) :is(input, select, textarea) { box-sizing: border-box; width: 100%; min-width: 0; height: 30px; padding: 2px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--ink); font: inherit; }
+.fields textarea { height: auto; padding: 6px 8px; }
+.fields .problem { margin: 0; }
+.fields .button { justify-self: start; padding: 5px 12px; font-size: inherit; }
+.times { display: grid; gap: 8px; }
+.times input { font-family: var(--font-figures); }
+/* A capture's channels, each in its row of the view (web/src/elements/capture.ts). */
+.take-row { display: grid; grid-template-columns: 16px calc(var(--own, 28px) + 12px) minmax(0, 76px) minmax(0, 1fr); align-items: center; height: 100%; font-size: 13.5px; line-height: 1.2; color: var(--ink); }
+.tick-box { display: contents; }
+:is(.take-row, .take-all) input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); }
+.take-row .own { margin: 0 4px 0 8px; padding: 3px 0; border: 0; border-radius: 4px; background: none; color: inherit; font: 600 13px/18px var(--font-figures); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.take-row .own:is(:hover, [aria-expanded="true"]) { background: var(--wash); }
+.take-row :is(.name, input.unit) { box-sizing: border-box; min-width: 0; width: 100%; height: 100%; padding: 0 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--ink); font: inherit; }
+.take-row .unit.unit { justify-self: end; width: 52px; }
+.take-row .says { justify-self: end; font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
+.take-row .says.moved { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); }
+.take-row.analog { position: relative; }
+.take-row.analog .says { position: absolute; left: calc(var(--own, 28px) + 28px); bottom: 100%; }
+.take-row.off .own { color: var(--ink-2); }
+.take-all { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+/* A recording's head, over the band that drags it: what isn't pressed itself lets a press through. */
+.take-head { display: grid; grid-template-columns: var(--column) minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; height: 100%; font-size: 13px; pointer-events: none; }
+.take-head .who { box-sizing: border-box; min-width: 0; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 2px; }
+.take-head :is(button, input:focus) { pointer-events: auto; }
+.take-head .fold { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; height: 26px; margin-right: auto; padding: 0 6px 0 0; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; cursor: pointer; }
+.take-head .fold:hover { background: var(--wash); }
+.take-head .fold[aria-expanded="true"] .ic { transform: rotate(90deg); }
+.take-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.take-head .pill { grid-column: 3; display: flex; align-items: center; height: 24px; border-radius: 12px; background: var(--ink); color: var(--page); }
+.take-head .by { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; }
+.take-head .pill:has(.by :focus-visible) { outline: var(--focus-width) solid var(--ink); outline-offset: 2px; }
+.take-head .pill:has([aria-invalid="true"]) { background: var(--fault-ink); }
+/* Beside the pill, whose place it leaves, and on a phone under it. */
+.take-head .met { justify-self: start; box-sizing: border-box; min-width: 0; max-width: 100%; display: flex; margin-left: 8px; padding: 0 6px; border-radius: 4px; background: var(--surface); color: var(--ink-2); font: 12px/16px var(--font-figures); white-space: pre; }
+.take-head .met:empty { display: none; }
+.take-head .met b { font-weight: inherit; }
+/* As wide as the widest that it says. */
+.take-head .hold { position: relative; display: flex; align-items: center; gap: 5px; box-sizing: border-box; width: 154px; height: 20px; margin: 0 2px 0 0; padding: 0 8px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 12.5px; font-weight: 500; line-height: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.take-head .hold:hover, .take-head .hold[aria-pressed="true"] { background: color-mix(in srgb, currentColor 24%, transparent); }
+.take-head .hold:focus-visible { outline: var(--focus-width) solid var(--ink); outline-offset: 3px; }
+.take-head .align { pointer-events: none; text-align: center; box-sizing: content-box; max-width: 24ch; height: 20px; padding: 0 6px 0 0; border: 0; outline: none; background: none; color: inherit; font: 500 12.5px/20px var(--font-figures); font-variant-numeric: tabular-nums; }
+.take-head .align::placeholder { color: inherit; opacity: 1; }
+@media (max-width: 640px) {
+  :is(.fields, .worked) :is(input, select), .fields .button { height: 42px; }
+  .take-row { grid-template-columns: 22px calc(var(--own, 28px) + 12px) minmax(0, 1fr) 88px; font-size: 15px; }
+  :is(.take-row, .take-all) input[type="checkbox"] { width: 22px; height: 22px; }
+  .take-row .unit.unit { width: 60px; }
+  .take-head { grid-template: 32px 16px / minmax(0, 1fr) auto; }
+  .take-head .who { padding: 0; }
+  .take-head :is(.fold, .close) { height: 30px; background: var(--page); }
+  .take-head .pill { grid-column: 2; margin-left: 4px; }
+  .take-head .met { grid-column: 1 / 3; justify-self: end; margin-left: 0; padding: 0 10px; }
+  .take-head .hold { width: auto; }
+  .take-head .hold:not(.off) span { display: none; }
+  .take-head .hold::after { content: ""; position: absolute; inset: -5px 0; }
 }
-.channels td:first-child, .channels th:first-child { text-align: center; }
-/* A merge's recording heads its rows: its name, its alignment and Remove, across the table. */
-.channels tr.input th { text-align: left; padding-top: 14px; overflow-wrap: anywhere; }
-.channels tr.input .quiet, .channels tr.input label { font-weight: 400; }
-.channels tr.input label { margin-left: 10px; white-space: nowrap; }
-.channels tr.input .align { width: 9em; margin-left: 4px; }
-.channels tr.input .button { margin-left: 10px; font-size: 14px; padding: 2px 10px; }
-/* Its alignment and Remove keep together, the field narrower on a phone so they fit. */
-.channels tr.input .controls { white-space: nowrap; overflow-wrap: normal; }
-@media (max-width: 520px) { .channels tr.input .align { width: 6em; } }
-/* Under the view, so it moves nothing as the sidecar's tables come in. */
-.tables { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin: 12px 0 0; }
-.tables[hidden] { display: none; }
-.tables select { font: inherit; font-size: 15px; color: var(--ink); background: var(--raised); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 8px; max-width: 100%; }
-.adding { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 0; }
-.adding[hidden] { display: none; }
+.beneath { font-size: 13px; line-height: 1.45; }
+.beneath p { margin: 0 0 2px; max-width: 70em; }
+:is(.beneath, .recent) .link { border: 0; padding: 0; background: none; color: var(--ink); font: inherit; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
+:is(.fields, .take-row) [aria-invalid=true] { border-color: var(--fault-ink); }
 .stage.over { outline: 2px dashed var(--ink); outline-offset: 4px; }
 .running progress { width: min(100%, 32em); height: 10px; accent-color: var(--ink); }
 .result { margin-top: 22px; }
@@ -173,43 +501,20 @@ tickwave-view { margin: 12px 0; }
 /* The annotation editor. A button whose word changes is as wide as its widest word. */
 .swap { display: inline-grid; }
 .swap > span { grid-area: 1 / 1; }
-.swap > .off, .about > .off { visibility: hidden; }
-/* The form's note is as tall as its longest, so the list under it stays put. */
-.about { display: grid; }
-.about > span { grid-area: 1 / 1; }
-.editing { margin: 14px 0 0; }
-.editor { margin: 18px 0 0; }
-.editor h2 { margin-top: 0; }
-.editor h3 { margin-top: 0; }
-.editor-save { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
-.note { background: var(--surface); border-radius: 10px; padding: 14px 16px; margin: 12px 0 16px; max-width: 46em; }
-.note .fields { display: grid; gap: 10px; }
-.note .fields p { margin: 0; }
-.note label { display: block; font-size: 14px; color: var(--ink-2); margin-bottom: 3px; }
-.note input[type="text"], .note textarea, .note select { font: inherit; font-size: 15px; color: var(--ink); background: var(--raised); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 8px; max-width: 100%; box-sizing: border-box; }
-.note #note-label, .note textarea { width: min(100%, 36em); }
-.note #note-id, .note #note-kind { width: min(100%, 20em); }
-.note #note-id-note { display: block; font-size: 14px; margin-top: 3px; }
-.note .span-fields, .note .pair { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 14px; }
-.note .span-fields input { width: 11em; font-family: var(--font-figures); font-variant-numeric: tabular-nums; }
-.note #note-channels-box .label { display: block; font-size: 14px; color: var(--ink-2); margin-bottom: 3px; }
-.note #note-channels-box > .quiet { font-size: 14px; }
-.note .problem { margin: 12px 0 0; }
-.note-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0; }
-.note-actions .menu-button, .note .picker-button { font-size: 15px; }
+.swap > .off { visibility: hidden; }
 /* A decoder can write hundreds: the list scrolls in a box of its own, and the details under it stay near. */
 .notes { list-style: none; padding: 2px; margin: 0; max-width: 46em; display: grid; gap: 2px; max-height: min(60vh, 32em); overflow-y: auto; }
 .notes li { display: flex; align-items: center; gap: 6px; }
-.notes .pick { flex: 1 1 auto; min-width: 0; text-align: left; font: inherit; font-size: 15px; color: var(--ink); background: transparent; border: 0; border-radius: 6px; padding: 4px 8px; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
-.notes .pick:hover, .notes .pick[aria-current="true"] { background: var(--wash); }
-.notes .pick .what { overflow-wrap: anywhere; }
+.notes .pick { flex: 1 1 0; min-width: 0; margin: 0; text-align: left; font: inherit; font-size: 15px; color: var(--ink); background: transparent; border: 0; border-radius: 6px; padding: 4px 8px; cursor: pointer; display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.notes .pick:hover { background: var(--wash); }
+/* The name keeps room for a few words, and the times go under it where there isn't as much beside them. */
+.notes .pick .what { flex: 1 1 9em; min-width: 0; overflow-wrap: anywhere; }
 .notes .pick .when { font-family: var(--font-figures); font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: 14px; }
-.notes .pick .from { grid-column: 1 / -1; color: var(--ink-2); font-size: 14px; }
-.notes .move { font: inherit; font-size: 14px; color: var(--ink); background: transparent; border: 1px solid var(--rule); border-radius: 6px; width: 2em; padding: 2px 0; cursor: pointer; }
+.notes .pick .from { flex: 1 0 100%; color: var(--ink-2); font-size: 14px; }
+.notes .move { flex: none; font: inherit; font-size: 14px; color: var(--ink); background: transparent; border: 1px solid var(--rule); border-radius: 6px; width: 2em; padding: 2px 0; cursor: pointer; }
 .notes .move:hover { background: var(--wash); }
 .notes .move:disabled { visibility: hidden; }
-.button:disabled, .button:disabled:hover { opacity: .45; cursor: default; background: transparent; }
-#note-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.button:disabled, .button:disabled:hover, .button[aria-disabled="true"], .button[aria-disabled="true"]:hover { opacity: .45; cursor: default; background: transparent; }
 
 /* A doc's figure: a screenshot or a clip of the viewer, taken in both faces, shown in the page's. */
 article.doc figure.shot { margin: 0 0 18px; max-width: 720px; }

@@ -20,7 +20,7 @@
   const load = () => loading ||= fetch(indexUrl, { cache: "no-cache" })
     .then((r) => { if (!r.ok) throw new Error(`${r.status}`); return r.json(); })
     .then(({ docs, sections }) => {
-      const d = docs.map(([title, path]) => ({ title, low: title.toLowerCase(), url: new URL(path, indexUrl) }));
+      const d = docs.map(([title, path, later = ""]) => ({ title, later, low: title.toLowerCase(), url: new URL(path, indexUrl) }));
       index = sections.map(([doc, id, heading, text], n) => ({ n, doc: d[doc], id, heading, text, hl: heading.toLowerCase(), tl: text.toLowerCase() }));
       return index;
     })
@@ -59,8 +59,8 @@
       out.push({ s, score });
     }
     // By doc: a doc whose title holds more of the words first, so a search for a topic leads with
-    // the doc about it, then the doc with the best section. Within a doc, its best sections in page
-    // order.
+    // the doc about it, then the doc with the best section. A doc the index sets apart comes after
+    // all the others, however well it matches. Within a doc, its best sections in page order.
     const docs = new Map();
     for (const r of out) {
       const g = docs.get(r.s.doc) || { doc: r.s.doc, best: 0, all: [], named: res.filter((re) => hits(re, r.s.doc.low)).length };
@@ -68,7 +68,7 @@
       g.all.push(r);
       docs.set(r.s.doc, g);
     }
-    const groups = [...docs.values()].sort((a, b) => b.named - a.named || b.best - a.best);
+    const groups = [...docs.values()].sort((a, b) => Boolean(a.doc.later) - Boolean(b.doc.later) || b.named - a.named || b.best - a.best);
     for (const g of groups) {
       g.top = new Set([...g.all].sort((a, b) => b.score - a.score).slice(0, SHOWN).map((r) => r.s));
       g.all.sort((a, b) => a.s.n - b.s.n);
@@ -120,7 +120,7 @@
   const render = (q, r) => {
     const re = marker(r.ws);
     const id = decodeURIComponent(location.hash.slice(1));
-    const groups = r.groups.map((g, gi) => {
+    const parts = r.groups.flatMap((g, gi) => {
       const box = document.createElement("div");
       box.setAttribute("role", "group");
       box.setAttribute("aria-labelledby", `found-doc-${gi}`);
@@ -162,9 +162,13 @@
         more.addEventListener("click", () => { open.add(g.doc); show(); });
         box.append(more);
       }
-      return box;
+      if (!g.doc.later || g.doc.later === r.groups[gi - 1]?.doc.later) return [box];
+      const later = document.createElement("p");
+      later.className = "later";
+      later.textContent = g.doc.later;
+      return [later, box];
     });
-    found.replaceChildren(...groups, pulse);
+    found.replaceChildren(...parts, pulse);
     const n = r.sections, d = r.groups.length;
     count.textContent = n
       ? `${n} section${n === 1 ? "" : "s"} in ${d} doc${d === 1 ? "" : "s"}`

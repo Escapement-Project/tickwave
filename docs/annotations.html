@@ -60,9 +60,11 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 <details class="group"><summary>Using it</summary><ul>
 <li><a href="getting-started.html">Getting started</a></li>
 <li><a href="viewer.html">Viewer</a></li>
+<li><a href="decoders.html">Decoders</a></li>
 <li><a href="native-viewer.html">Native viewer</a></li>
 <li><a href="converter.html">Converter</a></li>
 <li><a href="render.html">Render</a></li>
+<li><a href="python.html">Python</a></li>
 <li><a href="worked-example.html">Worked example</a></li>
 </ul></details>
 <details class="group"><summary>In your page</summary><ul>
@@ -70,11 +72,14 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 <li><a href="charts.html">Charts</a></li>
 </ul></details>
 <details class="group" open><summary>The files</summary><ul>
+<li><a href="how-it-works.html">How it works</a></li>
 <li><a href="format.html">Format</a></li>
-<li><a href="annotations.html" aria-current="page">Sidecar</a><ul class="toc"><li><a href="#files">Files</a></li><li><a href="#the-hand-written-file">The hand-written file</a></li><li><a href="#a-generators-file">A generator's file</a></li><li><a href="#fields">Fields</a></li><li><a href="#roles">Roles</a></li><li><a href="#the-stored-view">The stored view</a></li><li><a href="#overlays">Overlays</a></li><li><a href="#decoding">Decoding</a></li><li><a href="#decoded-items">Decoded items</a></li><li><a href="#persistence">Persistence</a></li><li><a href="#measures">Measures</a></li><li><a href="#values">Values</a></li><li><a href="#times">Times</a></li><li><a href="#ids-stay-stable">Ids stay stable</a></li><li><a href="#order">Order</a></li><li><a href="#resolved-annotations">Resolved annotations</a></li><li><a href="#checks">Checks</a></li><li><a href="#versions">Versions</a></li><li><a href="#bundling">Bundling</a></li><li><a href="#merging">Merging</a></li></ul></li>
+<li><a href="decode-record.html">Decode record</a></li>
+<li><a href="annotations.html" aria-current="page">Sidecar</a><ul class="toc"><li><a href="#files">Files</a></li><li><a href="#the-hand-written-file">The hand-written file</a></li><li><a href="#a-generators-file">A generator's file</a></li><li><a href="#fields">Fields</a></li><li><a href="#roles">Roles</a></li><li><a href="#the-stored-view">The stored view</a></li><li><a href="#overlays">Overlays</a></li><li><a href="#decoding">Decoding</a></li><li><a href="#decoded-items">Decoded items</a></li><li><a href="#persistence">Persistence</a></li><li><a href="#measures">Measures</a></li><li><a href="#values">Values</a></li><li><a href="#times">Times</a></li><li><a href="#ids-stay-stable">Ids stay stable</a></li><li><a href="#order">Order</a></li><li><a href="#resolved-annotations">Resolved annotations</a></li><li><a href="#checks">Checks</a></li><li><a href="#what-a-reader-leaves-out">What a reader leaves out</a></li><li><a href="#versions">Versions</a></li><li><a href="#bundling">Bundling</a></li><li><a href="#merging">Merging</a></li></ul></li>
 </ul></details>
 <details class="group"><summary>For program and decoder authors</summary><ul>
-<li><a href="decoding.html">Decoding</a></li>
+<li><a href="decoding.html">Writing a decoder</a></li>
+<li><a href="answers.html">JSON answers</a></li>
 <li><a href="egui.html">egui crate</a></li>
 </ul></details>
 <details class="group"><summary>Building it yourself</summary><ul>
@@ -93,10 +98,15 @@ and regenerate them without touching the recording. A page's text cites an annot
 generates annotations, such as a protocol decoder, writes its own JSON Lines file,
 <code><span class="word">rec.wire_swd.jsonl</span></code>, and the TOML file includes it. An included file sits beside the hand-written
 one and is named on its own, without a directory.</p>
-<p>A generator rewrites its file whole on each run. It may start the hand-written file when there is
-none, but it never writes it after that. From then on only tickwave's editor edits it, and the
-editor keeps the file's comments, order and layout, so a rerun can't touch a hand edit. A script
-that re-pins a sidecar to a reconverted recording may rewrite <code><span class="word">recording_id</span></code>, and nothing else.</p>
+<p>A generator's file is its own: it rewrites it whole on each run, or adds, changes and removes its notes
+one at a time. It may start the hand-written file when there is none. After that it may add its own
+file's name there, last in <code><span class="word">include</span></code>, or an <code><span class="word">include</span></code> line below <code><span class="word">recording_id</span></code> if there is none, and
+every other byte stays as it was. Only tickwave's editor edits the rest, and it keeps the file's
+comments, order and layout, so a rerun can't touch a hand edit.</p>
+<p>A script that re-pins a sidecar to a reconverted recording may rewrite <code><span class="word">recording_id</span></code> there and in the
+first line of each file it includes, and nothing else.</p>
+<p>A sidecar includes one file of each generator: a bundle's annotation parts name a line's generator,
+not its file (FORMAT.md, &quot;Annotations&quot;).</p>
 <p>A generator runs after the recording is converted, and reads the recording's id from
 <code><span class="word">tickwave</span> <span class="word">info</span> <span class="word">--json</span></code> (<code><span class="word">header.content_id</span></code>).</p>
 <h2 id="the-hand-written-file" tabindex="-1">The hand-written file<a class="anchor" href="#the-hand-written-file" aria-label="Link to this section">#</a></h2>
@@ -119,10 +129,13 @@ id <span style="color:var(--code-operator)">=</span> <span style="color:var(--co
 ref <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"wire_swd/misread/412093311"</span>
 label <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"NXP's firmware misreads at 25 MHz"</span>
 </code></pre>
+<p>A <code><span class="word">text</span></code> may go over several lines, as TOML's <code><span class="word">&quot;&quot;&quot;</span></code> strings do. Each line end in it reads as a line
+feed, whether the file ends its lines in LF or CRLF.</p>
 <p>A file that uses what version 1.1 adds says so, with <code><span class="word">format</span> <span class="word">=</span> &quot;tickwave-annotations/1.1&quot;</code>. Its
 <code><span class="word">[[decode]]</span></code> tables and its refs to decoded items are described below. A file that overlays
 channels names version 1.2, <code><span class="word">format</span> <span class="word">=</span> &quot;tickwave-annotations/1.2&quot;</code>, for its <code><span class="word">[[overlay]]</span></code> tables, and
-a file that holds persistence views names version 1.3, for its <code><span class="word">[[persistence]]</span></code> tables.</p>
+a file that holds persistence views names version 1.3, for its <code><span class="word">[[persistence]]</span></code> tables. One whose
+<code><span class="word">[view]</span></code> lists errors that are expected or decoders that are hidden names version 1.4.</p>
 <h2 id="a-generators-file" tabindex="-1">A generator's file<a class="anchor" href="#a-generators-file" aria-label="Link to this section">#</a></h2>
 <p>The first line names the generator, and each later line is one annotation. Blank lines are skipped.</p>
 <pre><code>{&quot;format&quot;: &quot;tickwave-annotations/1&quot;, &quot;source&quot;: &quot;wire_swd&quot;, &quot;version&quot;: &quot;9f3c2e1&quot;, &quot;recording_id&quot;: &quot;blake3:4f2a…&quot;}
@@ -150,11 +163,11 @@ roles the generator's lines paint with, each a table as the hand-written file's 
 </tr>
 <tr>
 <td><code><span class="word">start</span></code>, <code><span class="word">end</span></code></td>
-<td>Times. <code><span class="word">end</span></code> is absent for a point.</td>
+<td>Times. <code><span class="word">end</span></code> is absent for a point, never null.</td>
 </tr>
 <tr>
 <td><code><span class="word">channels</span></code></td>
-<td>Channel names. Absent or empty means every channel.</td>
+<td>Names of the recording's channels, derived ones included. Absent or empty means every channel.</td>
 </tr>
 <tr>
 <td><code><span class="word">label</span></code></td>
@@ -245,16 +258,16 @@ run, a role the sidecar declares wins by name, with its label, colour and dash, 
 problem. A decoder's role that the sidecar doesn't declare takes what a declaration of its name
 alone would give: its name as its label, its colour by its place, and a solid line. The sidecar's
 roles come first, in their order, then the decoders' others, in the order of the <code><span class="word">[[decode]]</span></code> tables
-and each decoder's own. The first role takes the trace's colour, so a page that declares its roles
-keeps it.</p>
+and each decoder's own. The first role without a colour of its own takes the trace's colour, so a page
+that declares its roles keeps it.</p>
 <p>Each field of a role's look comes from the first of these that gives it:</p>
 <ol>
 <li>The host: the page's <code><span class="word">--tickwave-role-&lt;name&gt;</span></code>, <code><span class="word">-weight</span></code> and <code><span class="word">-dash</span></code> (web/README.md, &quot;Styling&quot;),
 or an egui host's <code><span class="word">Palette::roles</span></code>. A host's weight or dash outside the bounds a declaration's
 is held to is left to the declaration, and a host can make a dashed role solid.</li>
 <li>The role's declaration.</li>
-<li>For the colour alone, the role's place in the order of declarations: the first role takes the
-trace's colour, and the rest ink. A role that neither gives a dash is solid.</li>
+<li>For the colour alone, the role's place in the order of declarations: the first one that declares no
+colour takes the trace's, and the rest ink. A role that neither gives a dash is solid.</li>
 </ol>
 <p>A declared colour takes the host's face: its day colour by day, and its night colour by night.</p>
 <p>Where several annotations paint a channel at a tick, the latest in sidecar order draws it. A dash
@@ -294,10 +307,33 @@ colour <span style="color:var(--code-operator)">=</span> <span style="color:var(
 <td><code><span class="word">colour</span></code></td>
 <td>The trace's colour, <code><span class="word">&quot;#rrggbb&quot;</span></code> or a <code><span class="word">[day,</span> <span class="word">night]</span></code> pair, under the page's <code><span class="word">series</span></code> colour. Ink where it is left out.</td>
 </tr>
+<tr>
+<td><code><span class="word">expected</span></code></td>
+<td>Errors that are no news in this recording, each by what it says, such as <code><span class="word">&quot;No</span> <span class="word">answer</span> <span class="word">from</span> <span class="word">0x50&quot;</span></code>. In a file of version 1.4 or later.</td>
+</tr>
+<tr>
+<td><code><span class="word">expected_kinds</span></code></td>
+<td>Kinds of which every error is no news, each <code><span class="word">&quot;&lt;analysis&gt;/&lt;kind&gt;&quot;</span></code>, such as <code><span class="word">&quot;i2c/no-answer&quot;</span></code>. In a file of version 1.4 or later.</td>
+</tr>
+<tr>
+<td><code><span class="word">hidden_decoders</span></code></td>
+<td>The decoders that have no row, each by its analysis's id. In a file of version 1.4 or later.</td>
+</tr>
 </tbody>
 </table>
 <p>Each channel is the recording's, a derived channel included, and named once, and <code><span class="word">channels</span></code> lists
 at least one. The span lies in the capture and ends after it starts. The table takes no other field.</p>
+<p>A memory on I2C doesn't answer while it writes, and software asks until it does. A decoder reports
+each of those as an error, because it can't know that they were meant. A view doesn't mark an error
+that is expected, and leaves it out of the errors it counts and lists. It says how many it left out,
+and the item itself still says what happened. An error's words are those a viewer shows for it, of
+whichever analysis, compared as they are written. They are the decoder's, and a later version of one
+may say it otherwise: the error is then marked again. So an entry that fits no error isn't a problem,
+and neither is a kind of an analysis the file doesn't have. Each list holds at most 64.</p>
+<p>A decoder that is hidden still decodes: its items are listed and searched, its errors count, and a
+decoder that reads it goes on. A view gives it no row until the reader asks for that, and the lines it
+reads keep theirs. <code><span class="word">hidden_decoders</span></code> holds at most 64, and an id of an analysis the file
+doesn't have isn't a problem, since a page can show the recording with decoders of its own.</p>
 <h2 id="overlays" tabindex="-1">Overlays<a class="anchor" href="#overlays" aria-label="Link to this section">#</a></h2>
 <p>A hand-written file of version 1.2 or later may hold <code><span class="word">[[overlay]]</span></code> tables, at most 64. Each one
 draws two or more analog or derived channels in one row of a view, on one value range or each on
@@ -332,7 +368,7 @@ traces <span style="color:var(--code-operator)">=</span> <span style="color:var(
 </tr>
 <tr>
 <td><code><span class="word">traces[].series</span></code></td>
-<td>Optional: a series name, such as <code><span class="word">verge</span></code>, which a page's <code><span class="word">--series-&lt;name&gt;</span></code> colours. Lower-case letters, digits and <code><span class="word">_</span></code>, starting with a letter, at most 32 bytes.</td>
+<td>Optional: a series name, such as <code><span class="word">verge</span></code>, which a page's <code><span class="word">--series-&lt;name&gt;</span></code> colours. Lower-case letters, digits, <code><span class="word">_</span></code> and <code><span class="word">-</span></code>, starting with a letter, at most 32 bytes.</td>
 </tr>
 <tr>
 <td><code><span class="word">traces[].colour</span></code></td>
@@ -434,14 +470,19 @@ tracks. A table that doesn't change keeps its text, and one that does keeps the 
 and how each field that doesn't change is written. A new table is laid out as above, with the
 others, before the first annotation where the file had none. A file of format 1.0 that's given a
 table names 1.1, and one left with none keeps its format.</p>
+<p>The view's tables include each one it left out because it can't run it, so a change keeps that
+table as the file has it. Where a change would leave the table reading an analysis that's gone, or
+the file holds a table that breaks a rule, the editor refuses the change and names the table.</p>
 <h2 id="decoded-items" tabindex="-1">Decoded items<a class="anchor" href="#decoded-items" aria-label="Link to this section">#</a></h2>
 <p>A decoded item is cited as <code>&lt;analysis&gt;/&lt;kind&gt;/&lt;anchor&gt;</code>, with <code><span class="word">.&lt;discriminator&gt;</span></code> after it where the
 decoder gives one: <code><span class="word">swd/transfer/412093311</span></code>. The anchor is a tick on the analysis's timeline, its
 source's ticks. Those are the axis's ticks where the recording has one source starting at the axis's
 tick 0, and the anchor doesn't move when a merge moves the source on the axis. The anchor is the
 clock edge the decoder reads the item's first bit on, such as the rise that samples an SWD
-transfer's start bit. An item with no bits of its own, such as one clock period, is anchored at the
-edge it starts at. A span's padding never moves an anchor.</p>
+transfer's start bit. A UART has no clock, so its byte is anchored at the edge its start bit begins
+at. An item with no bits of its own, such as one clock period, is anchored at the edge it starts at:
+an I2C transfer's bits are its bytes', so it's anchored at its START.
+A span's padding never moves an anchor.</p>
 <p>A decoder gives a discriminator only where two items of one kind can share an anchor, and takes it
 from the wire too, such as a TAP's place in the chain. A decoder keeps both across its versions, so
 a citation stays put. An item's parts are items too, of their own kinds, and cited the same way:
@@ -531,7 +572,7 @@ traces <span style="color:var(--code-operator)">=</span> <span style="color:var(
 </tr>
 <tr>
 <td><code><span class="word">paint</span></code></td>
-<td>Optional: <code><span class="word">{</span> <span class="word">channel,</span> <span class="word">role</span> <span class="word">}</span></code>. Only the occurrences at whose tick that channel is painted that role count, below. The channel is any of the recording's but a derived one, which nothing paints.</td>
+<td>Optional: <code><span class="word">{</span> <span class="word">channel,</span> <span class="word">role</span> <span class="word">}</span></code>. Only the occurrences at whose tick that channel is painted that role count, below. The channel is any of the recording's but a derived one.</td>
 </tr>
 <tr>
 <td><code><span class="word">scale</span></code></td>
@@ -592,18 +633,19 @@ puts them, not where the occurrence does, so a pixel there counts the occurrence
 reaches it.</p>
 <h2 id="measures" tabindex="-1">Measures<a class="anchor" href="#measures" aria-label="Link to this section">#</a></h2>
 <p><code><span class="word">measure</span></code> takes the channel's edges at ticks in <code><span class="word">[start,</span> <span class="word">end)</span></code>, so an edge at <code><span class="word">end</span></code> is outside. It
-shows no more digits than its ticks carry. A span meant to measure from one edge to another starts
-at the first edge's tick and ends one tick past the last.</p>
+counts the time between them in the ticks of the channel's source (FORMAT.md, &quot;Sources&quot;), and shows
+no more digits than those carry. A span meant to measure from one edge to another starts at the
+first edge's tick and ends one tick past the last.</p>
 <ul>
 <li><code><span class="word">rate</span></code> and <code><span class="word">period</span></code>: the running clock. Its periods run from one rising edge to the next, so a
 span needs at least two rising edges. A period that runs across a gap, where the level wasn't
 known, isn't counted. Sort the span's n periods as p[0..n). Take
-Q1 = p[⌊(n − 1)/4⌋], Q3 = p[⌈3(n − 1)/4⌉], and IQR = Q3 − Q1, but at least one tick. Keep the
-periods within [Q1 − 1.5 IQR, Q3 + 1.5 IQR]: Tukey's fences. The measure is the mean of the
-kept periods, as a rate or a period, and the inset says how many it kept (&quot;mean of 31 of 32
-periods&quot;). The fences keep a clock's edge jitter and its quantisation, such as 26 and 27 ns for
-a 26.67 ns clock. They drop pauses, and a long period that occurs in fewer than a quarter of
-the periods, such as a slow acknowledge check or a stretched cycle.</li>
+Q1 = p[⌊(n − 1)/4⌋], Q3 = p[⌈3(n − 1)/4⌉], and IQR = Q3 − Q1, but at least one tick of the
+channel's source. Keep the periods within [Q1 − 1.5 IQR, Q3 + 1.5 IQR]: Tukey's fences. The
+measure is the mean of the kept periods, as a rate or a period, and the inset says how many it
+kept (&quot;mean of 31 of 32 periods&quot;). The fences keep a clock's edge jitter and its quantisation,
+such as 26 and 27 ns for a 26.67 ns clock. They drop pauses, and a long period that occurs in
+fewer than a quarter of the periods, such as a slow acknowledge check or a stretched cycle.</li>
 <li><code><span class="word">duration</span></code>: the time from the channel's first edge in the span to its last, of either
 polarity. A span needs at least two edges.</li>
 </ul>
@@ -659,22 +701,23 @@ loads the decoders, and draws it in the annotation lane, current, pending or mis
 current, pending or missing (DECODING.md, &quot;In the native renderer&quot;). A reader that leaves out an
 analysis leaves out each alias of its items too, and says so.</p>
 <h2 id="checks" tabindex="-1">Checks<a class="anchor" href="#checks" aria-label="Link to this section">#</a></h2>
-<p><code><span class="word">tickwave</span> <span class="word">annotations</span> <span class="word">check</span> <span class="word">rec.tickwave</span> <span class="word">rec.annotations.toml</span></code> reports every problem it finds, then
-exits non-zero if there was any. A page's build runs it, so a decoder rerun that drops an annotation
-the prose cites breaks the build instead of the page. It checks that:</p>
+<p><code><span class="word">tickwave</span> <span class="word">annotations</span> <span class="word">check</span> <span class="word">rec.tickwave</span></code> checks <code><span class="word">rec.annotations.toml</span></code> beside the recording, or the
+sidecar <code><span class="word">--sidecar</span></code> names. It reports every problem it finds, then exits non-zero if there was any.
+A page's build runs it, so a decoder rerun that drops an annotation the prose cites breaks the build
+instead of the page. It checks that:</p>
 <ul>
 <li>both files declare format <code><span class="word">tickwave-annotations/1</span></code>, or a later minor version of it (see
 Versions), and their <code><span class="word">recording_id</span></code> matches the recording;</li>
 <li><code><span class="word">recording</span></code>, if given, names the recording's file;</li>
 <li>every included file is named without a directory, is provided, and every provided file is
 included;</li>
-<li>each generator's name is one the rule above allows;</li>
+<li>each generator's name is one the rule above allows, and no two files are of one generator;</li>
 <li>ids are unique, hand-written ids hold no <code><span class="word">/</span></code>, and every <code><span class="word">ref</span></code> names a generated annotation, or,
 in a file of version 1.1 or later, has a decoded item's shape and names a declared analysis;</li>
 <li>an alias of a decoded item gives no span, channels or measure, and names no value the item has
 (with <code><span class="word">--decode</span></code>, where the item's values are known);</li>
-<li>every channel exists, a point and a span's <code><span class="word">start</span></code> lie in <code><span class="word">0..length</span></code>, and a span's <code><span class="word">end</span></code> is
-not before its <code><span class="word">start</span></code> and not past <code><span class="word">length</span></code>;</li>
+<li>every channel is one the recording stores or derives, a point and a span's <code><span class="word">start</span></code> lie in
+<code><span class="word">0..length</span></code>, and a span's <code><span class="word">end</span></code> is not before its <code><span class="word">start</span></code> and not past <code><span class="word">length</span></code>;</li>
 <li>every <code><span class="word">measure</span></code> names a digital channel, or one of a kind this version doesn't know, which may
 have edges; a known measure; and sits on a span;</li>
 <li>every value is a decimal, with one space and a unit where it has one, under a name of lower-case
@@ -693,13 +736,14 @@ most 64, and a file of minor version 0 or 1 holds none;</li>
 <li>each <code><span class="word">[[persistence]]</span></code> table holds to the rules above: its fields, its <code><span class="word">paint</span></code>'s and its traces',
 a unique id, an anchor the grammar takes on a digital channel or a <code><span class="word">[[decode]]</span></code> table the file
 keeps, a window around the occurrence, a span in the capture or naming an annotation the sidecar
-holds, a <code><span class="word">paint</span></code> on a channel annotations can paint with a role the sidecar declares or leaves to
+holds, a <code><span class="word">paint</span></code> on a channel that isn't derived with a role the sidecar declares or leaves to
 its analyses, 1 to 16 traces on the recording's channels with a channel once under each anchor, a
 scale where two or more traces are analog or derived and none where fewer, a dash for a fifth of
 those and later, and for a shared scale one unit; a file holds at most 64, and a file of minor
 version 0 to 2 holds none;</li>
 <li>with <code><span class="word">--decode</span></code>: each analysis binds (its decoder is known, its major available, its inputs and
-settings fit), each decoded item a <code><span class="word">ref</span></code> names exists and is of its kind, each persistence view's
+settings fit), no decoder that the items named need breaks a rule and is stopped
+(<a href="decoding.html#what-the-host-checks">DECODING.md</a>), each decoded item a <code><span class="word">ref</span></code> names exists and is of its kind, each persistence view's
 <code><span class="word">&lt;analysis&gt;/&lt;kind&gt;</span></code> anchor names a kind its decoder declares, each <code><span class="word">paint</span></code> role the sidecar
 doesn't declare is one a decoder declares, and the recording's decode record is present and up
 to date. Anything else exits non-zero.</li>
@@ -720,6 +764,17 @@ wrote, not by its text, which two values can share. An item's parts are the item
 is, not their parts in turn. Where the two differ, it names the citation and the first difference.
 Where differences and a broken record are the only problems, it exits with status 4, as for a broken
 record alone. Without a current record there's nothing to compare, and it exits as <code><span class="word">--decode</span></code> does.</p>
+<h2 id="what-a-reader-leaves-out" tabindex="-1">What a reader leaves out<a class="anchor" href="#what-a-reader-leaves-out" aria-label="Link to this section">#</a></h2>
+<p>A viewer shows what it can of a sidecar, beside the recording or bundled in it. It leaves out what
+breaks a rule above, names it, and shows the rest. That can be one annotation, one table, the
+<code><span class="word">[view]</span></code>, or a generator's lines where its first line breaks a rule.</p>
+<p>Beside a recording, an included file that isn't there, or a second file of one generator, costs its
+own lines alone. A sidecar shows nothing where its hand-written file doesn't parse as TOML, names a
+format the viewer can't read, or is for another recording, and the viewer says which.</p>
+<p>A command that reads a sidecar given to it, such as <code><span class="word">bundle</span></code>, <code><span class="word">render</span> <span class="word">--sidecar</span></code> or <code><span class="word">chart</span></code>, checks
+it first and stops at any problem. A <code><span class="word">[[decode]]</span></code> table whose decoder it lacks isn't one, as the
+check without <code><span class="word">--decode</span></code> knows no decoder: <code><span class="word">render</span></code>, <code><span class="word">decode</span></code>, <code><span class="word">chart</span></code> and a merge's <code><span class="word">--anchor</span></code> name
+the table and go on without it.</p>
 <h2 id="versions" tabindex="-1">Versions<a class="anchor" href="#versions" aria-label="Link to this section">#</a></h2>
 <p>A file's <code><span class="word">format</span></code> names its version: <code><span class="word">tickwave-annotations/1</span></code> is version 1, minor version 0, and
 <code>tickwave-annotations/1.&lt;n&gt;</code> is minor version <code><span class="word">n</span></code>. A minor version adds what a reader of an earlier
@@ -742,6 +797,10 @@ a 1.2 file, with a note, and draws each channel in a row of its own.</p>
 <p>Version 1.3 adds <code><span class="word">[[persistence]]</span></code> tables. A file that names minor version 0, 1 or 2 and holds
 <code><span class="word">[[persistence]]</span></code> tables is a problem, and its tables aren't read. A 1.2 reader leaves out
 <code><span class="word">persistence</span></code> in a 1.3 file, with a note, and reads everything else.</p>
+<p>Version 1.4 adds <code><span class="word">expected</span></code>, <code><span class="word">expected_kinds</span></code> and <code><span class="word">hidden_decoders</span></code> to <code><span class="word">[view]</span></code>. In a file that names
+an earlier minor version, each is a problem, as a field the table doesn't take is, and the view isn't
+read. A 1.3 reader leaves them out of a 1.4 file, with a note, marks every error and shows every
+decoder.</p>
 <p>A tool that writes these files again carries what it doesn't know rather than leaving it out. A
 re-cut and repair carry an annotation's keys and <code><span class="word">measure</span></code>s they don't know, whatever its file's
 version, and name them. They do so because a generator's first line, which says its version, may
@@ -751,43 +810,71 @@ counts the keys it carried as errors. A merge reads each generator's first line 
 and carries what it doesn't know only from a file of a later minor version than its own. Each of
 them still leaves out, and names, a line that breaks a rule on a key it knows.</p>
 <h2 id="bundling" tabindex="-1">Bundling<a class="anchor" href="#bundling" aria-label="Link to this section">#</a></h2>
-<p><code><span class="word">tickwave</span> <span class="word">bundle</span> <span class="word">rec.tickwave</span> <span class="word">rec.annotations.toml</span> <span class="word">-o</span> <span class="word">shared.tickwave</span></code> checks the sidecar, then
-writes a copy of the recording with the sidecar's files in it, so you can share a single file. The
-hand-written file and each generator file's first line go in its annotation bundle, and each
-generator file's other lines in annotation parts (FORMAT.md, &quot;Annotations&quot;). The content id stays
-the same. The roles, the stored view and the <code><span class="word">[[decode]]</span></code>, <code><span class="word">[[overlay]]</span></code> and <code><span class="word">[[persistence]]</span></code>
-tables are in the bundle, so a reader has them before it reads any part.</p>
+<p><code><span class="word">tickwave</span> <span class="word">bundle</span> <span class="word">rec.tickwave</span> <span class="word">-o</span> <span class="word">shared.tickwave</span></code> checks the sidecar beside the recording, or the
+one <code><span class="word">--sidecar</span></code> names, then writes a copy of the recording with the sidecar's files in it, so you
+can share a single file. The hand-written file and each generator file's first line go in its
+annotation bundle, and each generator file's other lines in annotation parts (FORMAT.md,
+&quot;Annotations&quot;). The content id stays the same. The roles, the stored view and the <code><span class="word">[[decode]]</span></code>,
+<code><span class="word">[[overlay]]</span></code> and <code><span class="word">[[persistence]]</span></code> tables are in the bundle, so a reader has them before it reads
+any part.</p>
 <h2 id="merging" tabindex="-1">Merging<a class="anchor" href="#merging" aria-label="Link to this section">#</a></h2>
 <p><code><span class="word">tickwave</span> <span class="word">merge</span></code> carries each input's generated annotations into the merged recording. It takes the
 generator files the input holds, joined from its annotation bundle and annotation parts, or, where
 it has none, those its sidecar beside it includes. They're bundled again under the merged
-recording's id. Each time moves with its input as its input's sources do (FORMAT.md, &quot;Sources&quot;): a
-time <code><span class="word">x</span></code> of the input's lies at the input's move plus <code><span class="word">floor(x</span> <span class="word">×</span> <span class="word">s</span> <span class="word">×</span> <span class="word">R</span> <span class="word">/</span> <span class="word">R_input)</span></code> on the merged
-recording's axis, with <code><span class="word">s</span></code> the input's stretch and <code><span class="word">R</span> <span class="word">/</span> <span class="word">R_input</span></code> the merged rate over the input's,
-and is written in its ticks.</p>
-<p>Inputs go in the order given. A generator whose name an earlier input's generator took is renamed
-<code><span class="word">&lt;stem&gt;-&lt;name&gt;</span></code>, where <code><span class="word">&lt;stem&gt;</span></code> is the input's file name without its extension, with any whitespace
-written as <code><span class="word">_</span></code>. A second clash takes <code><span class="word">&lt;stem&gt;-2-&lt;name&gt;</span></code>, and so on. The full ids of its annotations
-change with it, and so does the <code><span class="word">source</span></code> its file's first line names. So a tool that looks for its
-own generator's file by name finds only the first input's.</p>
+recording's id, each time in the merged recording's ticks.</p>
+<p>A sidecar goes only with the recording it was made for. A merge leaves out one whose hand-written
+file gives another <code><span class="word">recording_id</span></code> than the input's, and a generator's file whose first line does. It
+names each with both ids, and merges the recordings all the same.</p>
+<p>An annotation keeps the edges it marks: a time where a source tick lies in the input goes where that
+tick lies in the merged recording (FORMAT.md, &quot;Times&quot;). With a <code><span class="word">measure</span></code>, the source ticks are those
+of the channel it measures, as the merge moves that channel. Otherwise they're those of its
+channels' source, moved where the merge moves all its channels alike. Where it moves them apart, the
+annotation goes with none of the moves, and where they have several sources, it goes by each of
+those, unmoved: a span runs from the earliest start they give to the latest end, and a point goes to
+the earliest. An annotation on no channel is on every one the merge takes from the input, and a
+channel the merge leaves out doesn't count.</p>
+<p>Where two source ticks share a tick of the input, a time there goes with the first. A time <code><span class="word">d</span></code> ticks
+past a source tick, and before the next, goes <code><span class="word">floor(d</span> <span class="word">×</span> <span class="word">s</span> <span class="word">×</span> <span class="word">R</span> <span class="word">/</span> <span class="word">R_input)</span></code> ticks past it, but at
+least one, and no further than the next. Here <code><span class="word">s</span></code> is the input's stretch and <code><span class="word">R</span> <span class="word">/</span> <span class="word">R_input</span></code> the
+merged rate over the input's. A span's end lies at least one tick past the last source tick the span
+held.</p>
+<p>So a span holds every edge it held of the channels it goes by. An edge just outside can come in
+where two source ticks share a merged one, or where the span goes by several sources, each with
+floors of its own. A span's other channels, and a channel the merge moves by itself beside others,
+can gain or lose edges in it.</p>
+<p>Inputs go in the order given, and an input's generators in the order its hand-written file includes
+them. A generator whose name an earlier input's generator took is renamed <code><span class="word">&lt;stem&gt;-&lt;name&gt;</span></code>, where
+<code><span class="word">&lt;stem&gt;</span></code> is the input's file name without its extension, with any whitespace, <code><span class="word">/</span></code> or <code><span class="word">\</span></code> written as
+<code><span class="word">_</span></code>. A second clash takes <code><span class="word">&lt;stem&gt;-2-&lt;name&gt;</span></code>, and so on. The full ids of its annotations change with
+it, and so does the <code><span class="word">source</span></code> its file's first line names. So a tool that looks for its own
+generator's file by name finds only the first input's.</p>
 <p>An annotation whose times move outside the merged recording is left out: a span that ends at or
-before its start, or anything that starts at or past its end. A span that reaches over either end
-is cut there. A line that doesn't read is left out too, and so is one that breaks a rule above for a
-generator's line. The merge counts each of these.</p>
+before its start, or anything that starts at or past its end. A span that reaches over either end is
+cut there. The merge counts these.</p>
+<p>Each line is held to the rules above in its own input, as that recording's readers hold it, before
+anything about it changes. One that doesn't read, breaks a rule, starts at or past its recording's
+end or gives an id again is left out, and a span that runs past that end is cut there. So a merge
+takes the same from a sidecar beside a recording as from one bundled in it. It counts the lines it
+leaves out and names the first few, each with why.</p>
 <p>Channel names in <code><span class="word">channels</span></code> and <code><span class="word">measure</span></code> follow the names the merge gives. A channel the merge
 leaves out is dropped from <code><span class="word">channels</span></code>, and an annotation left with none is left out. A <code><span class="word">measure</span></code> on
 a channel left out is dropped. An annotation without <code><span class="word">channels</span></code>, or with an empty list, meant every
-channel of its recording, so it names that input's channels.</p>
+channel of its recording, so it names that input's channels, derived ones included.</p>
 <p>Each carried generator's file keeps its first line as it was: its version, <code><span class="word">version</span></code>, the roles it
 declares and any other key, except <code><span class="word">source</span></code>, renamed as above, and <code><span class="word">recording_id</span></code>, which becomes the
-merged recording's. Two inputs whose generators declare one name differently, or a declaration that
-breaks a rule above, stop the merge, because the merged sidecar would fail its check.</p>
+merged recording's.</p>
+<p>A role that a carried line paints with comes along from whichever file of its sidecar declares it,
+the hand-written one included. Where the carried files don't declare them all, or not in the
+sidecar's order, the first of that input's files declares every role that comes along, in that
+order. Its first line then names the later minor version where a role comes from a file of one. Two
+inputs that declare a role differently, or a declaration that breaks a rule above, stop the merge,
+because the merged sidecar would fail its check.</p>
 <p>A hand-written file's annotations aren't carried, since their times are the input's. The merge says
-how many it left out. Its roles, its stored view and its <code><span class="word">[[decode]]</span></code>, <code><span class="word">[[overlay]]</span></code> and
-<code><span class="word">[[persistence]]</span></code> tables aren't carried either. <code><span class="word">tickwave</span> <span class="word">merge</span> <span class="word">--overlay</span></code> puts the merged
-recording's sidecar beside it, not in a bundle: a new hand-written file of version 1.2, with an
-<code><span class="word">[[overlay]]</span></code> table for each name two or more inputs give an analog or derived channel, and the
-carried generator files it includes.</p>
+how many it left out. Its stored view and its <code><span class="word">[[decode]]</span></code>, <code><span class="word">[[overlay]]</span></code> and <code><span class="word">[[persistence]]</span></code>
+tables aren't carried either.</p>
+<p><code><span class="word">tickwave</span> <span class="word">merge</span> <span class="word">--overlay</span></code> puts the merged recording's sidecar beside it, not in a bundle: a new
+hand-written file of version 1.2, with an <code><span class="word">[[overlay]]</span></code> table for each name two or more inputs give
+an analog or derived channel, and the carried generator files it includes.</p>
 <p class="doc-source">From <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/ANNOTATIONS.md">tickwave</a>, where changes to this page go.</p></article>
 </div>
 </main>

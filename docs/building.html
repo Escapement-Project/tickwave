@@ -60,9 +60,11 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 <details class="group"><summary>Using it</summary><ul>
 <li><a href="getting-started.html">Getting started</a></li>
 <li><a href="viewer.html">Viewer</a></li>
+<li><a href="decoders.html">Decoders</a></li>
 <li><a href="native-viewer.html">Native viewer</a></li>
 <li><a href="converter.html">Converter</a></li>
 <li><a href="render.html">Render</a></li>
+<li><a href="python.html">Python</a></li>
 <li><a href="worked-example.html">Worked example</a></li>
 </ul></details>
 <details class="group"><summary>In your page</summary><ul>
@@ -70,39 +72,48 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 <li><a href="charts.html">Charts</a></li>
 </ul></details>
 <details class="group"><summary>The files</summary><ul>
+<li><a href="how-it-works.html">How it works</a></li>
 <li><a href="format.html">Format</a></li>
+<li><a href="decode-record.html">Decode record</a></li>
 <li><a href="annotations.html">Sidecar</a></li>
 </ul></details>
 <details class="group"><summary>For program and decoder authors</summary><ul>
-<li><a href="decoding.html">Decoding</a></li>
+<li><a href="decoding.html">Writing a decoder</a></li>
+<li><a href="answers.html">JSON answers</a></li>
 <li><a href="egui.html">egui crate</a></li>
 </ul></details>
 <details class="group" open><summary>Building it yourself</summary><ul>
 <li><a href="architecture.html">Architecture</a></li>
-<li><a href="building.html" aria-current="page">Building</a><ul class="toc"><li><a href="#native-viewer">Native viewer</a></li><li><a href="#renderer-demo-and-web-build">Renderer demo and web build</a></li><li><a href="#fuzz-targets">Fuzz targets</a></li><li><a href="#checks-for-a-change">Checks for a change</a></li></ul></li>
+<li><a href="building.html" aria-current="page">Building</a><ul class="toc"><li><a href="#native-viewer">Native viewer</a></li><li><a href="#python-package">Python package</a></li><li><a href="#renderer-demo-and-web-build">Renderer demo and web build</a></li><li><a href="#fuzz-targets">Fuzz targets</a></li><li><a href="#checks-for-a-change">Checks for a change</a></li></ul></li>
 </ul></details>
 </nav>
 <div class="found" id="found" role="listbox" aria-label="Sections found" hidden></div></div></div>
 <article class="doc"><h1 id="building-and-testing" tabindex="-1">Building and testing</h1>
-<p>The Rust crates need a current Rust toolchain, and a C compiler for libzstd. The wasm32 builds take
-clang with the wasm32 target. This builds the converter, at <code>target/release/tickwave</code>:</p>
+<p>You need a current Rust toolchain and a C compiler, which builds libzstd. The WebAssembly builds need
+clang with the wasm32 target. This builds the command, at <code>target/release/tickwave</code>:</p>
 <pre><code class="language-sh"><span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">build</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-cli</span>
 </code></pre>
 <h2 id="native-viewer" tabindex="-1">Native viewer<a class="anchor" href="#native-viewer" aria-label="Link to this section">#</a></h2>
-<p><code><span class="word">tickwave-viewer</span></code> is tickwave's desktop app, which opens recordings and captures without a browser.
-Build it from the repository's root, and give it a recording to open:</p>
+<p>This builds the app from the repository's root, and opens a recording in it:</p>
 <pre><code class="language-sh"><span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">build</span> <span style="color:var(--code-string)">--locked</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-viewer</span>
 <span style="color:var(--code-function)">target/release/tickwave-viewer</span> <span style="color:var(--code-string)">web/fixtures/energy.tickwave</span>
 </code></pre>
-<p><a href="native-viewer.html">The native viewer</a> is its guide, the Linux launcher's installation
-included.</p>
+<p><a href="native-viewer.html">Its guide</a> says how to install the launcher on Linux.</p>
+<h2 id="python-package" tabindex="-1">Python package<a class="anchor" href="#python-package" aria-label="Link to this section">#</a></h2>
+<p>The package is built by <a href="https://www.maturin.rs">maturin</a>, which <a href="https://docs.astral.sh/uv/">uv</a> gets
+by itself. This builds it and runs its tests, which compare it with the command:</p>
+<pre><code class="language-sh"><span style="color:var(--code-builtin)">cd</span> <span style="color:var(--code-string)">crates/python</span>
+<span style="color:var(--code-function)">uv</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">--locked</span> <span style="color:var(--code-string)">pytest</span> <span style="color:var(--code-string)">tests</span>
+</code></pre>
+<p><code>.github/scripts/wheel.sh <span class="word">&lt;folder&gt;</span></code> makes the wheel that a release has.</p>
 <h2 id="renderer-demo-and-web-build" tabindex="-1">Renderer demo and web build<a class="anchor" href="#renderer-demo-and-web-build" aria-label="Link to this section">#</a></h2>
-<p>The native renderer's demo opens a recording, or records a synthetic one live:</p>
+<p>The native renderer has a demo, which opens a recording or makes one up as it goes:</p>
 <pre><code class="language-sh"><span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-egui</span> <span style="color:var(--code-string)">--features</span> <span style="color:var(--code-string)">decode,face</span> <span style="color:var(--code-string)">--example</span> <span style="color:var(--code-string)">demo</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-string)">web/fixtures/energy.tickwave</span>
 <span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-egui</span> <span style="color:var(--code-string)">--features</span> <span style="color:var(--code-string)">decode,face</span> <span style="color:var(--code-string)">--example</span> <span style="color:var(--code-string)">demo</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-string)">--live</span> <span style="color:var(--code-number)">100000</span>
 </code></pre>
-<p>The browser's decoder, converter and protocol decoders also need <code><span class="word">wasm-bindgen</span></code> and <code><span class="word">wasm-opt</span></code>:</p>
-<pre><code class="language-sh"><span style="color:var(--code-function)">crates/wasm/build.sh</span>                      <span style="color:var(--ink-2)"># the decoder, into crates/wasm/pkg</span>
+<p>The browser's side starts with three WebAssembly crates, which also need <code><span class="word">wasm-bindgen</span></code> and
+<code><span class="word">wasm-opt</span></code>:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">crates/wasm/build.sh</span>                      <span style="color:var(--ink-2)"># what reads a recording, into crates/wasm/pkg</span>
 <span style="color:var(--code-function)">crates/convert-wasm/build.sh</span>              <span style="color:var(--ink-2)"># the converter, into crates/convert-wasm/pkg</span>
 <span style="color:var(--code-function)">crates/decode-wasm/build.sh</span>               <span style="color:var(--ink-2)"># the protocol decoders, into crates/decode-wasm/pkg</span>
 </code></pre>
@@ -111,22 +122,20 @@ included.</p>
 <span style="color:var(--code-function)">npx</span> <span style="color:var(--code-string)">playwright</span> <span style="color:var(--code-string)">install</span> <span style="color:var(--code-string)">chromium</span> <span style="color:var(--code-string)">firefox</span>   <span style="color:var(--ink-2)"># once, for the browser tests</span>
 <span style="color:var(--code-function)">npm</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">check</span>                             <span style="color:var(--ink-2)"># typecheck, lint, unit tests, build and browser tests</span>
 </code></pre>
-<p>The converter carries the viewer for <code><span class="word">tickwave</span> <span class="word">open</span></code> when it's built after the web build, with the
-<code><span class="word">viewer</span></code> feature:</p>
+<p>To open a recording in the browser, <code><span class="word">tickwave</span> <span class="word">open</span></code> needs the viewer inside the command. Build it
+after the web build, with the <code><span class="word">viewer</span></code> feature:</p>
 <pre><code class="language-sh"><span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">build</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-cli</span> <span style="color:var(--code-string)">--features</span> <span style="color:var(--code-string)">viewer</span>
 </code></pre>
-<p>The docs' screenshots and clips in <code><span class="word">site/docs/img/</span></code> come from the viewer itself. After a change
-to what the viewer or the Open page shows, <code><span class="word">npm</span> <span class="word">run</span> <span class="word">build</span></code> and then <code><span class="word">npm</span> <span class="word">run</span> <span class="word">figures</span></code> takes them
-again, in both faces. It also checks what the docs quote about those screens, such as a
-transfer's heading and citation, and stops where one no longer holds. It needs ffmpeg. Name pages
-after it, as <code><span class="word">npm</span> <span class="word">run</span> <span class="word">figures</span> <span class="word">--</span> <span class="word">viewer</span></code>, to take only theirs. The worked example's figures need
-its published recording, as <code>--worked-example=&lt;file&gt;</code>, and are skipped without it. The render
-page's figures are <code><span class="word">tickwave</span> <span class="word">render</span></code>'s own PNGs, so they need the converter built first, at
-<code>target/release/tickwave</code>, and are skipped without it.</p>
+<p>The pictures and clips in <code><span class="word">site/docs/img/</span></code> are taken from the viewer itself. If you change what the
+viewer or the Open page shows, take them again with <code><span class="word">npm</span> <span class="word">run</span> <span class="word">build</span></code> and then <code><span class="word">npm</span> <span class="word">run</span> <span class="word">figures</span></code>,
+which needs ffmpeg. It takes each by day and by night, and stops where the docs quote something the
+screen doesn't say. To take only one page's, name it: <code><span class="word">npm</span> <span class="word">run</span> <span class="word">figures</span> <span class="word">--</span> <span class="word">viewer</span></code>. Two pages are
+skipped unless you have what they need: the worked example its published recording, given as
+<code>--worked-example=&lt;file&gt;</code>, and the render page the command, at <code>target/release/tickwave</code>.</p>
 <h2 id="fuzz-targets" tabindex="-1">Fuzz targets<a class="anchor" href="#fuzz-targets" aria-label="Link to this section">#</a></h2>
-<p>The fuzz targets build with cargo-fuzz on nightly, from <code><span class="word">fuzz/</span></code>, and <code><span class="word">seeds</span></code> writes each target's
-seed corpus from the fixtures and testdata. A reader target takes a structured input that it builds
-into a file with its checks right, so mutations get past the checksums:</p>
+<p>The fuzz targets build with cargo-fuzz on nightly, from <code><span class="word">fuzz/</span></code>. <code><span class="word">seeds</span></code> makes each target a corpus
+to start from, out of the fixtures and test data. A target for a reader builds its input into a file
+whose checksums are right, so a mutation gets past them:</p>
 <pre><code class="language-sh"><span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">install</span> <span style="color:var(--code-string)">cargo-fuzz</span>
 <span style="color:var(--code-builtin)">cd</span> <span style="color:var(--code-string)">fuzz</span>
 <span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">--no-default-features</span> <span style="color:var(--code-string)">--bin</span> <span style="color:var(--code-string)">seeds</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-string)">..</span> <span style="color:var(--code-string)">seeds</span>
@@ -137,10 +146,10 @@ into a file with its checks right, so mutations get past the checksums:</p>
 </code></pre>
 <p>Each file in <code><span class="word">fuzz/fuzz_targets/</span></code> says what its target reads and what must hold.</p>
 <h2 id="checks-for-a-change" tabindex="-1">Checks for a change<a class="anchor" href="#checks-for-a-change" aria-label="Link to this section">#</a></h2>
-<p>CI runs these on every push to main and every pull request, in
-<a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/.github/workflows/ci.yml"><code>.github/workflows/ci.yml</code></a>, and a release runs them again before it
-publishes. Each commit's checks on GitHub show the results. Run them in this order, as some use what
-earlier ones build. First the Rust workspace, from the repository's root:</p>
+<p>CI runs these on every pull request and every push to main
+(<a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/.github/workflows/ci.yml"><code><span class="word">ci.yml</span></code></a>), and a release runs them again before it publishes. Run them
+in this order, because some use what earlier ones build. First the Rust workspace, from the
+repository's root:</p>
 <pre><code class="language-sh"><span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">fmt</span> <span style="color:var(--code-string)">--check</span>
 <span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">clippy</span> <span style="color:var(--code-string)">--workspace</span> <span style="color:var(--code-string)">--all-targets</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-string)">-D</span> <span style="color:var(--code-string)">warnings</span>
 <span style="color:var(--code-function)">.github/scripts/webpki-check.sh</span>
@@ -162,12 +171,12 @@ RUSTDOCFLAGS<span style="color:var(--code-operator)">=</span><span style="color:
 <span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">build</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-decode</span> <span style="color:var(--code-string)">--target</span> <span style="color:var(--code-string)">wasm32-unknown-unknown</span> <span style="color:var(--code-string)">--no-default-features</span>
 <span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">build</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-present</span> <span style="color:var(--code-string)">--target</span> <span style="color:var(--code-string)">wasm32-unknown-unknown</span>
 </code></pre>
-<p>The clippy runs on one crate build it without features that the whole workspace turns on.
-<code><span class="word">webpki-check.sh</span></code> fails if the native viewer takes in a list of root certificates, as it trusts the
-system's. <code><span class="word">cargo</span> <span class="word">about</span></code>, from <code><span class="word">cargo</span> <span class="word">install</span> <span class="word">cargo-about</span></code>, fails on a dependency of the converter or
-the native viewer whose licence its <code><span class="word">about.toml</span></code> doesn't accept. The renderer's tests need a GPU, or
-a software Vulkan driver such as Mesa's lavapipe.</p>
-<p>Then the web, whose tests use a converter that carries the viewer:</p>
+<p>The clippy runs on a single crate build it without the features that the whole workspace turns on.
+<code><span class="word">webpki-check.sh</span></code> fails if the app takes in a list of root certificates, because it trusts the
+system's. <code><span class="word">cargo</span> <span class="word">about</span></code> (<code><span class="word">cargo</span> <span class="word">install</span> <span class="word">cargo-about</span></code>) fails on a dependency whose licence isn't in
+the <code><span class="word">about.toml</span></code> of what ships it. The renderer's tests need a GPU, or a software Vulkan driver such
+as Mesa's lavapipe.</p>
+<p>Then the web, whose tests use a command with the viewer inside:</p>
 <pre><code class="language-sh"><span style="color:var(--code-function)">crates/wasm/build.sh</span>
 <span style="color:var(--code-function)">crates/convert-wasm/build.sh</span>
 <span style="color:var(--code-function)">crates/decode-wasm/build.sh</span>
@@ -187,15 +196,15 @@ a software Vulkan driver such as Mesa's lavapipe.</p>
       <span style="color:var(--code-string)">-runs=0</span> <span style="color:var(--code-string)">-rss_limit_mb=2048</span> <span style="color:var(--code-string)">-malloc_limit_mb=1024</span> <span style="color:var(--code-string)">-timeout=60</span> <span style="color:var(--code-operator)">||</span> <span style="color:var(--code-keyword)">break</span>
 <span style="color:var(--code-keyword)">done</span>
 </code></pre>
-<p>Last, the copies of the project's design system, against its site's repository:
-<a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/web/README.md#the-site"><code><span class="word">web/README.md</span></code></a> has the command for those in <code><span class="word">site/</span></code>, and
-<a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/crates/desktop/README.md#taking-a-new-build"><code>crates/desktop/README.md</code></a> the one for the native
-viewer's. In CI, the tests that need the ignored <code><span class="word">web/fixtures-local/</span></code> or <code><span class="word">web/dev/vendor/</span></code> skip.</p>
-<p>CI can't check two more rules:</p>
+<p>Last, <code><span class="word">site/</span></code> and <code><span class="word">crates/desktop</span></code> have copies of the project's design system, which are checked
+against the repository they come from. <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/web/README.md#the-site"><code><span class="word">web/README.md</span></code></a> and
+<a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/crates/desktop/README.md#taking-a-new-build"><code>crates/desktop/README.md</code></a> have the commands. In CI,
+the unit test that needs <code><span class="word">web/fixtures-local/</span></code>, which isn't committed, is skipped.</p>
+<p>CI can't check two more things:</p>
 <ul>
-<li>A change to drawing or querying comes with its frame times and its latency, before and after, in
-the pull request.</li>
-<li>A change to the format that breaks published recordings comes with a reader for the old version.</li>
+<li>If you change how something is drawn or read, give the frame times and the latency from before and
+after in the pull request.</li>
+<li>If you change the format so that published recordings don't open, add a reader for the old version.</li>
 </ul>
 <p class="doc-source">From <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/README.md#building-and-testing">tickwave</a>, where changes to this page go.</p></article>
 </div>

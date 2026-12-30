@@ -1,0 +1,670 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decoders – tickwave – Escapement Project</title>
+<meta name="description" content="Which buses tickwave reads, what to connect and set for each one, what its notes mean, and what to do when a decoder shows nothing.">
+<link rel="canonical" href="https://escapement-project.github.io/tickwave/docs/decoders.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Escapement Project">
+<meta property="og:title" content="Decoders – tickwave – Escapement Project">
+<meta property="og:description" content="Which buses tickwave reads, what to connect and set for each one, what its notes mean, and what to do when a decoder shows nothing.">
+<meta property="og:url" content="https://escapement-project.github.io/tickwave/docs/decoders.html">
+<meta property="og:image" content="https://escapement-project.github.io/tickwave/card-tickwave.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Escapement Project. tickwave. A web viewer for mixed-signal captures, built to sit inside a page.">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+// .js, as on the project's other pages, for a shared rule that needs a script to run; and a face
+// chosen on an earlier visit, applied before the first paint. The project's sites share the key.
+document.documentElement.classList.add("js"); try { const f = localStorage.getItem("face"); if (f === "day" || f === "night") document.documentElement.dataset.face = f; } catch {}
+</script>
+<link rel="preload" href="../fonts/saira-expanded.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="../favicon-tickwave.ico">
+<link rel="stylesheet" href="../tokens.css">
+<script>
+// Firefox never starts a fallback face while its web font loads, so until Martian Mono arrives code
+// would set in plain monospace and its paragraphs would re-wrap. The code face's fallback fits it
+// exactly. Hanken's and Saira's fit only on average, so starting them can re-wrap other lines.
+for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.stretch === "100%") f.load();
+</script>
+<link rel="stylesheet" href="../base.css">
+<link rel="stylesheet" href="../tickwave.css">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../doc.css">
+<script type="module" src="../site.js"></script>
+</head>
+<body class="doc-page">
+<a class="skip" href="#main">Skip to the content</a>
+<header data-published="https://escapement-project.github.io">
+  <div class="wrap">
+    <a class="brand" href="https://escapement-project.github.io/" data-page="landing"><svg aria-hidden="true" fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill-rule="evenodd" d="M32,3 A29,29 0 1,0 32.01,3 Z M32,9 A23,23 0 1,0 32.01,9 Z"/><path d="M9.796,38 H29 V20 H51.621 A23,23 0 0,1 54.204,26 H35 V44 H12.379 A23,23 0 0,1 9.796,38 Z"/></svg><span class="name">Escapement Project</span></a>
+    <nav id="places" aria-label="Escapement Project"><a href="https://escapement-project.github.io/verge/" data-page="verge">Verge</a><span class="product"><a href="../index.html" data-page="tickwave" aria-current="true">tickwave</a><a href="../open.html" data-page="tickwave/open">Open</a><a href="../docs/index.html" data-page="tickwave/docs" aria-label="tickwave docs" aria-current="true">Docs</a></span><a href="https://escapement-project.github.io/#source">Source</a></nav>
+    <button class="switch" id="faces" type="button" role="switch" aria-checked="false" aria-label="Night face"><span class="track"><span class="thumb"><svg class="wheel" viewBox="0 0 40 40" aria-hidden="true"><g transform="translate(14 3) scale(.75)"><circle cx="8" cy="8" r="3.2" fill="currentColor"/><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></g><g transform="rotate(180 20 20) translate(14 3) scale(.75)"><path d="M10.8 1.8a6.3 6.3 0 1 0 3.4 10.6A5.2 5.2 0 0 1 10.8 1.8z" fill="currentColor"/></g></svg></span></span></button>
+  </div>
+</header>
+<main id="main" class="wrap">
+<div class="doc-wrap">
+<button class="doc-bar" type="button" aria-expanded="false" aria-controls="doc-rail"><span class="label">Contents</span><span class="where">The decoders</span></button>
+<div class="doc-rail" id="doc-rail">
+<search class="find" data-index="search.json">
+<input id="find" type="search" role="combobox" aria-label="Search tickwave's docs" aria-autocomplete="list" aria-expanded="false" aria-controls="found" placeholder="Search the docs" autocomplete="off" spellcheck="false" enterkeyhint="search">
+<kbd class="key" aria-hidden="true">/</kbd>
+<button class="clear" type="button" aria-label="Clear the search" hidden></button>
+<p class="count" role="status"></p>
+</search>
+<div class="doc-list"><nav class="doc-nav" aria-label="tickwave's docs">
+<details class="group" open><summary>Using it</summary><ul>
+<li><a href="getting-started.html">Getting started</a></li>
+<li><a href="viewer.html">Viewer</a></li>
+<li><a href="decoders.html" aria-current="page">Decoders</a><ul class="toc"><li><a href="#my-decoder-shows-nothing">My decoder shows nothing</a></li><li><a href="#swd">SWD</a><ul><li><a href="#registers-and-memory">Registers and memory</a></li><li><a href="#a-summary-of-each-session">A summary of each session</a></li></ul></li><li><a href="#jtag">JTAG</a><ul><li><a href="#cjtag">cJTAG</a></li></ul></li><li><a href="#uart">UART</a><ul><li><a href="#measuring-the-baud-rate">Measuring the baud rate</a></li><li><a href="#reading-the-text">Reading the text</a></li><li><a href="#the-first-bytes-are-outlined">The first bytes are outlined</a></li></ul></li><li><a href="#i2c">I2C</a><ul><li><a href="#what-the-i2c-notes-mean">What the I2C notes mean</a></li><li><a href="#short-pulses-on-an-i2c-bus">Short pulses on an I2C bus</a></li></ul></li><li><a href="#smbus">SMBus</a><ul><li><a href="#when-a-message-could-be-two-things">When a message could be two things</a></li><li><a href="#what-the-smbus-notes-mean">What the SMBus notes mean</a></li></ul></li><li><a href="#spi">SPI</a><ul><li><a href="#flash-on-4-or-8-lines">Flash on 4 or 8 lines</a></li></ul></li><li><a href="#can">CAN</a></li><li><a href="#a-clock">A clock</a></li><li><a href="#a-decoder-somebody-else-built">A decoder somebody else built</a></li><li><a href="#where-next">Where next</a></li></ul></li>
+<li><a href="native-viewer.html">Native viewer</a></li>
+<li><a href="converter.html">Converter</a></li>
+<li><a href="render.html">Render</a></li>
+<li><a href="python.html">Python</a></li>
+<li><a href="worked-example.html">Worked example</a></li>
+</ul></details>
+<details class="group"><summary>In your page</summary><ul>
+<li><a href="elements.html">Elements</a></li>
+<li><a href="charts.html">Charts</a></li>
+</ul></details>
+<details class="group"><summary>The files</summary><ul>
+<li><a href="how-it-works.html">How it works</a></li>
+<li><a href="format.html">Format</a></li>
+<li><a href="decode-record.html">Decode record</a></li>
+<li><a href="annotations.html">Sidecar</a></li>
+</ul></details>
+<details class="group"><summary>For program and decoder authors</summary><ul>
+<li><a href="decoding.html">Writing a decoder</a></li>
+<li><a href="answers.html">JSON answers</a></li>
+<li><a href="egui.html">egui crate</a></li>
+</ul></details>
+<details class="group"><summary>Building it yourself</summary><ul>
+<li><a href="architecture.html">Architecture</a></li>
+<li><a href="building.html">Building</a></li>
+</ul></details>
+</nav>
+<div class="found" id="found" role="listbox" aria-label="Sections found" hidden></div></div></div>
+<article class="doc"><h1 id="the-decoders" tabindex="-1">The decoders</h1>
+<p>A decoder reads a bus from a capture, the file your logic analyser saved, and writes what the bus
+carried under the signal. These are the ones tickwave has:</p>
+<table>
+<thead>
+<tr>
+<th>Decoder</th>
+<th>What it reads</th>
+<th>What you have to tell it</th>
+<th>What goes on top</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#swd">SWD</a></td>
+<td>SWCLK and SWDIO</td>
+<td>nothing</td>
+<td>ADIv5, SWD sessions</td>
+</tr>
+<tr>
+<td><a href="#registers-and-memory">ADIv5</a></td>
+<td>SWD's or JTAG-DP's transfers</td>
+<td>nothing</td>
+<td>MEM-AP</td>
+</tr>
+<tr>
+<td><a href="#registers-and-memory">MEM-AP</a></td>
+<td>ADIv5's register accesses</td>
+<td>nothing</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="#a-summary-of-each-session">SWD sessions</a></td>
+<td>SWD's transfers</td>
+<td>nothing</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="#jtag">JTAG</a></td>
+<td>TCK, TMS, TDI, and TDO if you have it</td>
+<td>how long each TAP's instruction register is, for what goes on top</td>
+<td>JTAG-DP</td>
+</tr>
+<tr>
+<td><a href="#jtag">JTAG-DP</a></td>
+<td>JTAG's scans</td>
+<td>which TAP is the debug port, if there are several</td>
+<td>ADIv5</td>
+</tr>
+<tr>
+<td><a href="#cjtag">cJTAG</a></td>
+<td>TCKC and TMSC</td>
+<td>nothing</td>
+<td>JTAG</td>
+</tr>
+<tr>
+<td><a href="#uart">UART</a></td>
+<td>one line, so add one for each direction</td>
+<td>the baud rate, or to measure it, and the format</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="#i2c">I2C</a></td>
+<td>SCL and SDA</td>
+<td>nothing</td>
+<td>SMBus</td>
+</tr>
+<tr>
+<td><a href="#smbus">SMBus</a></td>
+<td>I2C's transfers</td>
+<td>nothing, until a message could be two things</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="#spi">SPI</a></td>
+<td>SCK, the data lines, and CS if you have it</td>
+<td>nothing, unless CS is high when it's on</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="#can">CAN</a></td>
+<td>the line from the transceiver to its controller</td>
+<td>the bit rate, and for CAN FD the data rate</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="#a-clock">Clock</a></td>
+<td>any digital channel</td>
+<td>nothing</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>To add one, press + Row under the last row's name in the viewer, and type its name. In <a href="native-viewer.html#where-things-are">the
+app</a>, it's under Decoders. <a href="viewer.html#adding-a-decoder">Adding a decoder</a>
+goes through the form. If your channels have the names in the table, the form starts on them. Each
+decoder gets a track with a few rows, and a row called bits takes the others apart.</p>
+<p>I2C, SMBus, SPI and CAN are written from their specifications, and haven't been tried on a real bus
+yet. If one reads yours wrong, please <a href="https://github.com/Escapement-Project/tickwave/issues">send the
+capture</a>.</p>
+<p><code><span class="word">tickwave</span> <span class="word">decoders</span></code> prints the list, and <code><span class="word">tickwave</span> <span class="word">decoders</span> <span class="word">uart</span></code> every setting the UART one takes.
+<a href="converter.html#decoding-a-recording">Decoding a recording</a> says how to run them from a script.</p>
+<h2 id="my-decoder-shows-nothing" tabindex="-1">My decoder shows nothing<a class="anchor" href="#my-decoder-shows-nothing" aria-label="Link to this section">#</a></h2>
+<p>First press Home and look at the whole capture. A track shades the places where it found something,
+and a click on the shading zooms in there. If the track is empty all the way along:</p>
+<ol>
+<li><strong>Click the track's name.</strong> The form that opens says so if two inputs are on one channel, or if a
+channel has no edges. It lists every digital channel with its number of edges, and a clock should
+have the most. Decoders can't read analog channels, so those aren't in the list.</li>
+<li><strong>Look for a shaded stretch at the end of the track.</strong> The decoder stopped there. Point at the
+shading, and it says why. If that isn't something you can set right, please <a href="https://github.com/Escapement-Project/tickwave/issues">report
+it</a> with the recording.</li>
+<li><strong>Check the one thing that decoder needs:</strong></li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>Decoder</th>
+<th>If it shows nothing, or nonsense</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SWD</td>
+<td>SWCLK and SWDIO may be the wrong way round</td>
+</tr>
+<tr>
+<td>ADIv5, MEM-AP</td>
+<td>the capture may start after the debugger connected. See <a href="#registers-and-memory">Registers and memory</a></td>
+</tr>
+<tr>
+<td>JTAG-DP</td>
+<td><a href="#jtag">the IR lengths</a> don't fit the chain, or TDO wasn't captured</td>
+</tr>
+<tr>
+<td>cJTAG</td>
+<td>the capture has to hold <a href="#cjtag">the start of the session</a></td>
+</tr>
+<tr>
+<td>UART</td>
+<td><a href="#measuring-the-baud-rate">the baud rate</a>, the format, or a line that idles low</td>
+</tr>
+<tr>
+<td>I2C</td>
+<td>SCL and SDA may be the wrong way round. Nothing shows before the first START</td>
+</tr>
+<tr>
+<td>SPI</td>
+<td>the select. If CS is high while the device is selected, tick Select is active high</td>
+</tr>
+<tr>
+<td>CAN</td>
+<td>the bit rate, or the wrong line of the bus. See <a href="#can">CAN</a></td>
+</tr>
+</tbody>
+</table>
+<p>If the capture has glitches, set &quot;Ignore pulses under&quot;. Make it longer than they last, and shorter
+than half a clock period or half a bit: <code><span class="word">50</span> <span class="word">ns</span></code> drops a glitch of one sample from a capture at 32
+MHz. The trace still shows them. I2C has <a href="#short-pulses-on-an-i2c-bus">a setting of its own</a> for it.</p>
+<h2 id="swd" tabindex="-1">SWD<a class="anchor" href="#swd" aria-label="Link to this section">#</a></h2>
+<p>Choose &quot;SWD, ADIv5, MEM-AP&quot; to go all the way from the wire to the memory accesses, or SWD for the
+transfers alone. Leave the settings as they are.</p>
+<ul>
+<li><strong>transfers</strong> gives each request with its answer, such as &quot;Read DP 0x00: OK, 0x6BA02477&quot;. DP is
+the debug port, AP an access port behind it, and the number the register's address.</li>
+<li><strong>parts</strong> and <strong>after ack</strong> take a transfer apart, so you can see how long each piece took.</li>
+<li><strong>errors</strong> says when an answer wasn't OK.</li>
+<li><strong>WAIT runs</strong> joins the retries of one request: &quot;Read AP 0x0C: 3 WAIT in 45 µs, then OK&quot;.</li>
+</ul>
+<p>What the errors mean:</p>
+<ul>
+<li><strong>&quot;WAIT&quot;</strong> The chip wasn't ready, so the debugger has to ask again. A few are normal. A lot of
+them cost time.</li>
+<li><strong>&quot;FAULT&quot;</strong> An earlier access failed, and the debug port refuses more until the debugger clears
+the error. Look at what came before the first one.</li>
+<li><strong>&quot;No acknowledge&quot;</strong> SWDIO stayed high where the answer should be, so nobody answered. Check that
+the chip has power and isn't held in reset.</li>
+<li><strong>&quot;Invalid acknowledge&quot;</strong> and <strong>&quot;Read data parity wrong&quot;</strong> The bits don't make sense. If they come
+in the middle of a session, look at the signal, or slow the clock.</li>
+</ul>
+<p>The bits alone don't always say where a transfer starts. If the capture begins inside one, the first
+transfer or two can be wrong, so don't trust an error there. A transfer that a gap or the end of the
+recording cuts isn't shown.</p>
+<p>The settings are for a capture that starts after the debugger changed how the link works. Turnaround
+cycles is 1 unless the debugger set more, and Overrun detection is off unless it turned it on. If
+the capture has a line reset, or the write that changes them, the decoder follows it by itself.</p>
+<h3 id="registers-and-memory" tabindex="-1">Registers and memory<a class="anchor" href="#registers-and-memory" aria-label="Link to this section">#</a></h3>
+<p>ADIv5 gives each access its register's name: &quot;DP read DPIDR 0x6BA02477&quot;. Over SWD, what an AP read
+returns comes with the next read, and ADIv5 puts the two together.</p>
+<p>MEM-AP goes on to the memory behind it: &quot;read 0xE000EDF0 DHCSR = 02040000&quot;. It has names for the
+main debug registers of a Cortex-M. Press MEM-AP at the foot of the view and choose lines in its
+list's dropdown for the bytes that were read, joined up: a string or a log in the chip's memory
+reads as text.</p>
+<p>Both need the start of the session. The debugger says once which access port and which registers it
+means, by writing SELECT, and may not say it again for a long time. If your capture starts after
+that, ADIv5 can't name the AP's registers, and MEM-AP shows nothing before the next SELECT write. So
+start the capture first, then connect the debugger.</p>
+<p>An AP's registers get names once the debugger has read its ID register, the IDR. If that was before
+the capture, they show by address, as in &quot;AP write 0x00 0x00190008&quot;. You can type the ID into the
+setting &quot;APs' IDRs&quot;, starting with AP 0's.</p>
+<h3 id="a-summary-of-each-session" tabindex="-1">A summary of each session<a class="anchor" href="#a-summary-of-each-session" aria-label="Link to this section">#</a></h3>
+<p>Once SWD is in the view, add &quot;SWD sessions on SWD&quot; to see how a whole session went: &quot;175 transfers,
+159 OK, 16 WAIT; read data 1.0 MHz, write data 1.0 MHz&quot;. A session ends at a pause of more than 20
+ms.</p>
+<ul>
+<li><strong>groups</strong> sorts the transfers by how fast their data ran: &quot;127 reads whose data periods are
+mostly 1000 ns&quot;.</li>
+<li><strong>transfers</strong> gives each transfer with its group, and numbers the errors: &quot;WAIT to a read DP 0x0C
+(1 of 16)&quot;.</li>
+<li><strong>data</strong> marks each bit of data that took longer than its group's usual, as when a probe pauses in
+the middle of a word. Data stretch is how much longer counts, 4 ns by default.</li>
+</ul>
+<h2 id="jtag" tabindex="-1">JTAG<a class="anchor" href="#jtag" aria-label="Link to this section">#</a></h2>
+<p>Choose &quot;JTAG, JTAG-DP, ADIv5, MEM-AP&quot; for an Arm chip's debug port, or JTAG for the scans alone.</p>
+<ul>
+<li><strong>scans</strong> has a box for each IR or DR scan. Select one for its length and its bits on TDI and TDO.</li>
+<li><strong>states</strong> follows the TAP controller, from TMS.</li>
+<li><strong>TAPs</strong> gives each TAP its part of a scan, such as &quot;TAP 0 IR 0A&quot;.</li>
+</ul>
+<figure class="shot">
+<img class="face-day" src="img/decoders/jtag-day.webp" alt="JTAG and JTAG-DP, both open, under TCK, TMS, TDI and TDO. JTAG's row goes IR, DR, IR, DR, and the states row names Shift-IR and Shift-DR under them. In the TAPs row each IR scan is cut into two parts, the second &quot;IR 3F&quot;, and each DR scan is &quot;TAP 0 DR 0000000007&quot;. Under them JTAG-DP says &quot;Read AP 0x0C: OK, 0x24770011&quot;, over both DR scans" width="900" height="731" loading="lazy">
+<img class="face-night" src="img/decoders/jtag-night.webp" alt="JTAG and JTAG-DP, both open, under TCK, TMS, TDI and TDO. JTAG's row goes IR, DR, IR, DR, and the states row names Shift-IR and Shift-DR under them. In the TAPs row each IR scan is cut into two parts, the second &quot;IR 3F&quot;, and each DR scan is &quot;TAP 0 DR 0000000007&quot;. Under them JTAG-DP says &quot;Read AP 0x0C: OK, 0x24770011&quot;, over both DR scans" width="900" height="731" loading="lazy">
+</figure>
+<p>That's two devices on one chain, a debug port and one that's kept out of the way with an instruction
+of all ones. The debug port's answer comes in the scan after the one that asked for it, so the box in
+JTAG-DP goes over both.</p>
+<p>A TAP is one device on the chain. JTAG sends a scan through all of them, so to cut it up the decoder
+has to know how long each one's instruction register is. You give it those under IR lengths,
+starting from the TAP nearest TDO. The form starts with a single TAP of 4 bits, which is an Arm
+debug port alone. If JTAG-DP is empty, and an IR scan you select says that &quot;its length differs from
+the chain's&quot;, your chain has more on it:</p>
+<ol>
+<li>It gives the scan's length too, which is all the TAPs' together. If it's 10 and the debug
+port has 4, the others have 6 between them.</li>
+<li>Find each one's length in the chip's reference manual or its BSDL file, and type them in. You
+have the order right when the debug port's instructions make sense: 0A or 0B for an access, 0E
+for its ID.</li>
+<li>In JTAG-DP's settings, &quot;DP's TAP&quot; is the debug port's place in that list, counting from 0.</li>
+</ol>
+<p>JTAG-DP then shows transfers as SWD has them, and <a href="#registers-and-memory">ADIv5 and MEM-AP</a> read
+them the same way.</p>
+<p>If you didn't capture TDO, choose none for it. You still get the scans and the instructions, but the
+chip's answers are on TDO, so ADIv5 shows next to nothing.</p>
+<p>If the capture starts in the middle, the state shows as &quot;?&quot; until TMS makes it certain. The TAPs'
+parts start after the next IR scan.</p>
+<p>The decoder works out which edge of TCK to read TDO at from the IR scans. If TDO's bits look shifted
+by one, set &quot;TDO read at&quot; yourself.</p>
+<h3 id="cjtag" tabindex="-1">cJTAG<a class="anchor" href="#cjtag" aria-label="Link to this section">#</a></h3>
+<p>cJTAG puts JTAG on two wires, TCKC and TMSC. Choose &quot;cJTAG, JTAG, JTAG-DP, ADIv5, MEM-AP&quot; to go all
+the way up. Its <a href="#jtag">IR lengths</a> work as JTAG's do.</p>
+<ul>
+<li><strong>format</strong> says how the bits are packed, such as &quot;OScan1, sampled at TCKC rise&quot;.</li>
+<li><strong>control</strong> and <strong>commands</strong> show how the probe set that up.</li>
+<li><strong>packets</strong> has what went over the wire, <strong>frames</strong> the packets that make up one JTAG bit, and
+<strong>TDO packets</strong> the one of those with the chip's answer.</li>
+</ul>
+<p>The wires don't say how the bits are packed after the start, so the capture has to include the
+beginning of the session, where the probe activates the link. Without it you get nothing until the
+next reset.</p>
+<p>It reads the formats OScan1, 2, 5 and 6. Any other cuts the item short, which gives the reason once
+you select it, and the decoder carries on after the next reset. If your chip takes the link offline
+at a reset, set &quot;After a reset&quot; to offline. The other settings only change who it says drives TMSC.</p>
+<h2 id="uart" tabindex="-1">UART<a class="anchor" href="#uart" aria-label="Link to this section">#</a></h2>
+<p>A UART's line has no clock beside it, so you have to say how fast it runs, or have that measured.
+One decoder reads one line. For both directions you add two, each with its own track and settings.</p>
+<ol>
+<li>Press + Row and type <code><span class="word">uart</span></code>. &quot;UART, both directions&quot; adds the two, on the channels named
+TX and RX. If yours have other names, choose them in the form.</li>
+<li>Type the line's Baud rate, which starts at 115,200, or tick Measure the baud rate.</li>
+<li>The format starts at 8 data bits, no parity and 1 stop bit. Change what your line does
+differently. If it idles low, as it does at an RS-232 connector, tick Inverted line.</li>
+<li>Press Put it on.</li>
+</ol>
+<p>Here TX is partway through a line of text, and RX answers &quot;ok?&quot;, then &quot;go on&quot;:</p>
+<figure class="shot">
+<img class="face-day" src="img/decoders/uart-day.webp" alt="Two UARTs, on TX and RX, both open. Each one's row has its bytes, and under it are the wire, the rate, &quot;115,200 baud, given&quot;, the errors and the bits. TX's bytes spell &quot;and a tab&quot;, from 0x61 'a' to 0x62 'b'. RX's are 0x6F 'o' and 0x6B 'k', then one whose stop bit is low, which says &quot;Framing&quot; in red. The line idles after it, and then says &quot;go on&quot;" width="900" height="555" loading="lazy">
+<img class="face-night" src="img/decoders/uart-night.webp" alt="Two UARTs, on TX and RX, both open. Each one's row has its bytes, and under it are the wire, the rate, &quot;115,200 baud, given&quot;, the errors and the bits. TX's bytes spell &quot;and a tab&quot;, from 0x61 'a' to 0x62 'b'. RX's are 0x6F 'o' and 0x6B 'k', then one whose stop bit is low, which says &quot;Framing&quot; in red. The line idles after it, and then says &quot;go on&quot;" width="900" height="555" loading="lazy">
+</figure>
+<ul>
+<li><strong>rate</strong> says what the bytes are read at. Its box covers the first 32 bytes, so look for it where
+the line starts talking, and again after a gap.</li>
+<li><strong>bytes</strong> gives each byte in hex, with its character.</li>
+<li><strong>errors</strong> has what went wrong, below.</li>
+</ul>
+<p>If the rate is a little off, the bytes still read, and the rate row says what the line runs at:
+&quot;112,500 baud, given; line runs at 115,200&quot;. If it's more than a few percent off, they don't, and
+you get errors in place of text.</p>
+<ul>
+<li><strong>&quot;Framing error&quot;</strong> The stop bit is low. If there are many, the rate or the format is likely
+wrong.</li>
+<li><strong>&quot;Parity wrong&quot;</strong> The parity bit doesn't fit the data.</li>
+<li><strong>&quot;Break&quot;</strong> The line was held low through a whole byte, stop bit and all. Its box says for how
+long. Where a break starts inside a byte, you get both.</li>
+<li><strong>&quot;Glitch&quot;</strong> The line went low for less than half a bit, too short to start a byte.</li>
+</ul>
+<h3 id="measuring-the-baud-rate" tabindex="-1">Measuring the baud rate<a class="anchor" href="#measuring-the-baud-rate" aria-label="Link to this section">#</a></h3>
+<p>Tick Measure the baud rate, and the decoder works it out from the line's first bytes. The rate row
+then says &quot;115,200 baud, measured&quot;, and the rate you typed isn't used.</p>
+<p>Set the format first, because the rate has to fit it. It takes at least eight good bytes in a row,
+and ordinary text will do. The same byte over and over can fit several rates, so type the rate for a
+line like that.</p>
+<p>It's measured once, at the start. If the line changes its rate later, the bytes after that are read
+at the old one. In a long recording, a stretch far in shows no bytes until the decoder has got
+there.</p>
+<p>If it can't be measured, the rate row says &quot;No usable baud rate: bytes not decoded&quot;. Select that
+box, and it says why:</p>
+<ul>
+<li><strong>&quot;too little of the line comes before a gap or the recording's end to measure it&quot;</strong> Type the
+rate.</li>
+<li><strong>&quot;no one rate fits the line in this format&quot;</strong> Check the data bits, the parity and the stop bits,
+or type the rate.</li>
+<li><strong>&quot;the line has fewer than 4 ticks a bit&quot;</strong> A tick is the smallest step of time the recording can
+tell apart, and here it's too coarse for a line this fast. Capture it at a higher sample rate, or
+type the baud rate, which works down to 2 ticks a bit.</li>
+</ul>
+<p>You can also find the rate by hand. Point at the shortest pulse on the line. If that's a single bit,
+its 1/width is the baud rate.</p>
+<h3 id="reading-the-text" tabindex="-1">Reading the text<a class="anchor" href="#reading-the-text" aria-label="Link to this section">#</a></h3>
+<p>Press UART at the foot of the view, and its list has the text in lines, each with the time it starts
+at. Each direction has an entry of its own there. Press As text in the list's head, and you can
+click a character to select its byte. A byte you shouldn't trust is underlined.</p>
+<h3 id="the-first-bytes-are-outlined" tabindex="-1">The first bytes are outlined<a class="anchor" href="#the-first-bytes-are-outlined" aria-label="Link to this section">#</a></h3>
+<figure class="shot">
+<img class="face-day" src="img/decoders/uart-marked-day.webp" alt="A UART open at the start of a capture. In its row the first seven bytes and the eight after them, &quot;sending&quot; and a space, are outlined in orange, and the seventh is underlined in red for its error, which the errors row calls &quot;Framing error&quot;. The line then idles, and the bytes after that, &quot;boot&quot;, have a plain outline" width="900" height="339" loading="lazy">
+<img class="face-night" src="img/decoders/uart-marked-night.webp" alt="A UART open at the start of a capture. In its row the first seven bytes and the eight after them, &quot;sending&quot; and a space, are outlined in orange, and the seventh is underlined in red for its error, which the errors row calls &quot;Framing error&quot;. The line then idles, and the bytes after that, &quot;boot&quot;, have a plain outline" width="900" height="339" loading="lazy">
+</figure>
+<p>This capture started while the line was already talking. The decoder takes the first fall it sees
+for a start bit, but that one was in the middle of a byte. So seven bytes came out wrong before it
+fell into step.</p>
+<p>&quot;sending&quot; is right. But nothing on the wire shows where the wrong ones end, so every byte is
+outlined until the line has been idle for the best part of a byte. After that, the next fall can
+only be a start bit. Select an outlined byte, and it says that its start &quot;may be a data bit&quot;.</p>
+<p>The same happens after a gap in the recording, a break or a framing error. A line that never pauses
+can stay outlined all along, though its text may well be right. To avoid it, start the capture
+before the line starts talking.</p>
+<h2 id="i2c" tabindex="-1">I2C<a class="anchor" href="#i2c" aria-label="Link to this section">#</a></h2>
+<p>One decoder reads the whole bus. SCL is its clock, so there's no rate to set. Choose I2C, check that
+SCL and SDA are on the right channels, and press Put it on.</p>
+<p>Here, on a made-up bus, a controller reads two bytes from a sensor's register, and the sensor keeps
+it waiting for the first:</p>
+<figure class="shot">
+<img class="face-day" src="img/decoders/i2c-day.webp" alt="I2C open over its wires. Its row holds &quot;Write 0x48, 1 byte: 0x00&quot; and, right after it, &quot;Read 0x48, 2 bytes: 0x19 0x80&quot;. In the bytes row the first has the address and 0x00, and the second the address, then &quot;0x19, ACK&quot; and 0x80. SCL stays low through most of the 0x19, and the notes row says &quot;SCL held low&quot; there" width="900" height="387" loading="lazy">
+<img class="face-night" src="img/decoders/i2c-night.webp" alt="I2C open over its wires. Its row holds &quot;Write 0x48, 1 byte: 0x00&quot; and, right after it, &quot;Read 0x48, 2 bytes: 0x19 0x80&quot;. In the bytes row the first has the address and 0x00, and the second the address, then &quot;0x19, ACK&quot; and 0x80. SCL stays low through most of the 0x19, and the notes row says &quot;SCL held low&quot; there" width="900" height="387" loading="lazy">
+</figure>
+<ul>
+<li><strong>transfers</strong> has a box from each START to its STOP or the next START, so reading a register takes
+two. The controller writes the register's number, here 0x00, then sends another START and reads.
+Select the first box, and the last cell on its card says &quot;repeated START&quot;.</li>
+<li><strong>bytes</strong> gives the address, then each data byte with its acknowledge, ACK or NACK.</li>
+<li><strong>notes</strong> says where something went wrong, or may have.</li>
+</ul>
+<p>Two things look wrong and aren't:</p>
+<ul>
+<li><strong>The address may be half of what your datasheet says.</strong> This sensor answers to 0x48. A datasheet
+that counts the direction bit in gives it as 0x90 to write and 0x91 to read.</li>
+<li><strong>The last byte of a read says NACK</strong>, as 0x80 does here. That's how the controller tells the
+device to stop sending (UM10204, the I2C specification, section 3.1.6).</li>
+</ul>
+<p>If the transfers row fills with short boxes that say &quot;?&quot;, SCL and SDA are the wrong way round. If
+the capture starts partway through a transfer, nothing shows until the next START.</p>
+<p>For the text, press I2C at the foot of the view and choose lines in its list's dropdown. The bytes
+written and the bytes read are together there, in the order they went by. So text read from a memory
+comes after the place it was read from: <code><span class="word">\x00hello</span> <span class="word">from</span> <span class="word">0x50\n</span></code>.</p>
+<p>The lines don't show who pulls SDA low. If the sidecar, the text file of notes and decoders beside a
+recording, gives the roles <code><span class="word">controller</span></code> and <code><span class="word">device</span></code> a <a href="annotations.html#roles">look</a>, SDA is
+drawn in the look of whoever should be driving it.</p>
+<h3 id="what-the-i2c-notes-mean" tabindex="-1">What the I2C notes mean<a class="anchor" href="#what-the-i2c-notes-mean" aria-label="Link to this section">#</a></h3>
+<p>A little later on the same bus, one address gets no answer, and then a device turns down a byte:</p>
+<figure class="shot">
+<img class="face-day" src="img/decoders/i2c-notes-day.webp" alt="I2C over two writes that went wrong, both in red: &quot;No answer from 0x2C&quot;, and &quot;Write 0x50, 2 bytes: 0x10 0xEE: Byte refused&quot;, whose last byte is &quot;0xEE, NACK&quot;. The notes row marks where each went wrong. Over the second mark, a thin line stands under a pulse on SCL too short to have a width here" width="900" height="387" loading="lazy">
+<img class="face-night" src="img/decoders/i2c-notes-night.webp" alt="I2C over two writes that went wrong, both in red: &quot;No answer from 0x2C&quot;, and &quot;Write 0x50, 2 bytes: 0x10 0xEE: Byte refused&quot;, whose last byte is &quot;0xEE, NACK&quot;. The notes row marks where each went wrong. Over the second mark, a thin line stands under a pulse on SCL too short to have a width here" width="900" height="387" loading="lazy">
+</figure>
+<ul>
+<li><strong>&quot;No answer from 0x2C&quot;</strong> Nobody acknowledged the address. Check it against the datasheet, then
+check that the device has power and is out of reset. If it answers elsewhere in the capture, it
+may just have been busy. A controller that scans the bus gets this at every address nobody has.</li>
+<li><strong>&quot;Byte refused&quot;</strong> The device answered to its address, then didn't acknowledge a byte written to
+it. The first byte is often a register's number, so the device may have no such register. If it's
+a later one, count how many the device takes in one write.</li>
+<li><strong>&quot;SCL held low&quot;</strong> The clock stayed low inside a transfer for 50 µs or longer. A device can do
+that while it gets its answer ready (clock stretching: UM10204, section 3.1.9), but a controller
+that pauses looks the same. If the datasheet doesn't mention stretching, look at the controller
+first. If the note runs to the recording's end, the bus may have hung.</li>
+<li><strong>&quot;Short pulses ignored&quot;</strong> A line changed and changed back too fast to count, so the decoder read
+the bus as if it hadn't. Double-click the note to go to the pulses, then zoom out to see what's
+around them. If they're right at an edge, the line rises too slowly, so look at its pull-up
+(UM10204, section 7.1). If they're anywhere else, look for another channel that switches at the
+same moment.</li>
+</ul>
+<p>To go through a long capture, select a note and <a href="viewer.html#stepping-through-items">step to the next of its
+kind</a>.</p>
+<p>If your devices are meant to stretch the clock, set &quot;Clock held for&quot; to the longest they should
+take, and only a longer wait gets a note.</p>
+<h3 id="short-pulses-on-an-i2c-bus" tabindex="-1">Short pulses on an I2C bus<a class="anchor" href="#short-pulses-on-an-i2c-bus" aria-label="Link to this section">#</a></h3>
+<p>A level has to last 50 ns to count, because Fast-mode devices filter out anything shorter (UM10204,
+section 6.1). The pulse in the figure lasts 20 ns. If it counted, it would be a clock too many, and
+the byte the device refused, 0xEE, would read as 0xF7, acknowledged.</p>
+<p>The setting &quot;Ignore pulses shorter than&quot; is that time. If a line chatters for longer as it changes,
+raise it, but keep it under the bus's shortest clock pulse. A Standard-mode device needn't have the
+filter, so it may see pulses that the decoder passes over. Type <code><span class="word">0</span> <span class="word">ns</span></code> to have every edge count.</p>
+<h2 id="smbus" tabindex="-1">SMBus<a class="anchor" href="#smbus" aria-label="Link to this section">#</a></h2>
+<p>SMBus is I2C with rules on top, and batteries, power supplies and board sensors often speak it. The
+decoder reads I2C's transfers, so a register read shows as one message in place of two transfers.</p>
+<p>Choose &quot;I2C, SMBus&quot;, or if I2C is in the view already, &quot;SMBus on I2C&quot;. Leave the settings as they
+are to begin with.</p>
+<ul>
+<li><strong>messages</strong> names each message's protocol, its device and its command, then what it moves: &quot;Read
+Word 0x0B, command 0x0D: 0x005F&quot;.</li>
+<li><strong>parts</strong> takes the message apart: the command, a block's count, the data and the packet error
+code (PEC).</li>
+<li><strong>notes</strong> says where a code is wrong and where the clock is low for too long.</li>
+</ul>
+<p>A message that says &quot;Not SMBus&quot; fits no protocol. If most of them do, the bus is likely plain I2C,
+so read the transfers.</p>
+<h3 id="when-a-message-could-be-two-things" tabindex="-1">When a message could be two things<a class="anchor" href="#when-a-message-could-be-two-things" aria-label="Link to this section">#</a></h3>
+<p>Nothing on the wire names a protocol. A device's address, a command and two more bytes can be a
+Write Word, or a Write Byte with a PEC, so the message says both: &quot;0x48, command 0x04: 0x10 0x27, as
+Write Word or Write Byte with PEC&quot;. Two settings tell the decoder which it is:</p>
+<ul>
+<li><strong>Packet error codes</strong> says whose messages end in a PEC: none, all, or those of the devices you
+list. Look for &quot;PEC&quot; or &quot;packet error checking&quot; in the device's datasheet. Or select a message,
+and it says whether its last byte would be right as a PEC. If it's right in message after
+message, that device sends them.</li>
+<li><strong>Block commands</strong> says which commands move a block, whose first byte is its count. List each as
+the device's address and the command: <code><span class="word">0x0B20</span></code> is command 0x20 of device 0x0B.</li>
+</ul>
+<p>They only choose where a message could be either, so they can't hide what the wire does show.</p>
+<p>Some messages stay open whatever you set. If a device refuses a byte, the controller stops there,
+and what it meant to send doesn't show: &quot;0x48, command 0x99: Send Byte or a longer message cut
+short&quot;. If the capture starts with a read, that may be the end of a message that began before it.</p>
+<h3 id="what-the-smbus-notes-mean" tabindex="-1">What the SMBus notes mean<a class="anchor" href="#what-the-smbus-notes-mean" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>&quot;Wrong PEC&quot;</strong> The code doesn't match the bytes before it. Select the code, and it gives
+what it should be. If every message of a device has the note, it may send no codes at all, so
+check the setting. If a few do, look for a glitch in those messages.</li>
+<li><strong>&quot;Clock low past the time-out&quot;</strong> SCL stayed low for over 25 ms, after which devices may let go of
+the bus and wait for a new START (SMBus 3.3.1, section 4.2.2).</li>
+<li><strong>&quot;Clock stretched by …&quot;</strong> The clock's long lows add up to over 10 ms in one byte, the most a
+controller may add, or over 25 ms in one message, the most a device may (sections 4.2.3 and
+4.2.4). The lines don't show who holds the clock, so the note names the limit and nobody.</li>
+</ul>
+<p>The last two are worked out from the I2C decoder's &quot;SCL held low&quot; notes. If you raise its &quot;Clock
+held for&quot;, the shorter lows no longer count.</p>
+<h2 id="spi" tabindex="-1">SPI<a class="anchor" href="#spi" aria-label="Link to this section">#</a></h2>
+<p>One decoder reads the whole bus, both directions at once, and flash on 4 or 8 data lines too.</p>
+<ol>
+<li>Press + Row and type <code><span class="word">spi</span></code>.</li>
+<li>Check that SCK, CS, MOSI and MISO are on the right channels. If you captured one direction only,
+leave the other at none. A three-wire bus's one data line goes on MOSI.</li>
+<li>Data lines starts at 2, 4 or 8, as many as the recording has channels for. MOSI is IO0, and MISO
+is IO1.</li>
+<li>Press Put it on. Leave the settings as they are to begin with.</li>
+</ol>
+<figure class="shot">
+<img class="face-day" src="img/decoders/spi-form-day.webp" alt="SPI's form. SCK and CS are on their channels, Data lines is at 4, and &quot;MOSI, IO0&quot;, &quot;MISO, IO1&quot;, IO2 and IO3 are on IO0 to IO3. Under them are the settings Mode, Lines used together, Bits in a word, Least significant bit first and Select is active high, each at its default" width="340" height="624" loading="lazy">
+<img class="face-night" src="img/decoders/spi-form-night.webp" alt="SPI's form. SCK and CS are on their channels, Data lines is at 4, and &quot;MOSI, IO0&quot;, &quot;MISO, IO1&quot;, IO2 and IO3 are on IO0 to IO3. Under them are the settings Mode, Lines used together, Bits in a word, Least significant bit first and Select is active high, each at its default" width="340" height="624" loading="lazy">
+</figure>
+<p>Here, on a made-up bus, a controller reads a flash's ID, then text from it:</p>
+<figure class="shot">
+<img class="face-day" src="img/decoders/spi-day.webp" alt="SPI open over its wires, SCK, CS and four data lines. Its row holds &quot;0x9F, 4 bytes&quot; and the start of &quot;0x03, 22 bytes&quot;. Under the first, the MOSI row has 0x9F and three times 0x00, and the MISO row 0x00, 0xEF, 0x40 and 0x18. The mode row says &quot;Mode 0, measured&quot;, and the bits of MOSI and MISO have a row each at the bottom" width="900" height="651" loading="lazy">
+<img class="face-night" src="img/decoders/spi-night.webp" alt="SPI open over its wires, SCK, CS and four data lines. Its row holds &quot;0x9F, 4 bytes&quot; and the start of &quot;0x03, 22 bytes&quot;. Under the first, the MOSI row has 0x9F and three times 0x00, and the MISO row 0x00, 0xEF, 0x40 and 0x18. The mode row says &quot;Mode 0, measured&quot;, and the bits of MOSI and MISO have a row each at the bottom" width="900" height="651" loading="lazy">
+</figure>
+<ul>
+<li><strong>transactions</strong> has a box for each time the select is on. It gives the first byte sent, which on
+most devices is the command or the register, and how many bytes went by.</li>
+<li><strong>MOSI</strong> and <strong>MISO</strong> give each line's bytes. SPI always sends on both, so while the controller
+sends its command, MISO's byte means nothing, and while the device answers, MOSI's doesn't.</li>
+<li><strong>notes</strong> says &quot;3 bits left over&quot; where the select ends inside a byte, and &quot;Short clock&quot; or &quot;Clock
+paused&quot; at a clock that's too short or late.</li>
+<li><strong>mode</strong> says which clock mode the bus is read in.</li>
+<li><strong>MOSI bits</strong> and <strong>MISO bits</strong> take each byte apart.</li>
+</ul>
+<p>For the text, press SPI at the foot of the view. MOSI's bytes and MISO's are apart: choose one in
+its list's dropdown, such as &quot;lines of miso&quot;. If your words have another size than 8 bits, there's
+no text.</p>
+<p><strong>Without CS</strong>, leave it at none. A pause of 8 clocks then ends one run of bytes and begins the
+next. If the capture starts partway through a run, its bytes are outlined up to the first pause, as
+they may begin in the middle of one.</p>
+<p><strong>The clock mode</strong> is something you needn't know. The decoder sees where the data changes, and reads
+it at the other edge of the clock. The row says &quot;Mode 0, measured&quot;, or &quot;assumed&quot; where the data
+changed too little to tell. If you choose a mode yourself and the data fits another, it says so:
+&quot;Mode 1, given; the data fits mode 0&quot;.</p>
+<h3 id="flash-on-4-or-8-lines" tabindex="-1">Flash on 4 or 8 lines<a class="anchor" href="#flash-on-4-or-8-lines" aria-label="Link to this section">#</a></h3>
+<p>A flash that uses 4 or 8 lines still takes its command on one, and nothing on the bus says where it
+changes over. The decoder goes by IO2 and the lines after it, because a controller holds them still
+until it uses them. From the byte in which one moves, bytes are read on all the lines:</p>
+<figure class="shot">
+<img class="face-day" src="img/decoders/spi-wide-day.webp" alt="SPI over a read on four lines. Its row says &quot;0xEB, 23 bytes&quot;. The MOSI row has 0xEB alone over eight clocks, then bytes a quarter as long, each on 4 lines. In the bits row, those show one hex digit a clock, and the MISO row is empty under them" width="900" height="651" loading="lazy">
+<img class="face-night" src="img/decoders/spi-wide-night.webp" alt="SPI over a read on four lines. Its row says &quot;0xEB, 23 bytes&quot;. The MOSI row has 0xEB alone over eight clocks, then bytes a quarter as long, each on 4 lines. In the bits row, those show one hex digit a clock, and the MISO row is empty under them" width="900" height="651" loading="lazy">
+</figure>
+<p>If that gets it wrong, change Lines used together:</p>
+<ul>
+<li><strong>flash commands</strong> goes by the first byte as well. Choose it for a dual read, which uses MOSI and
+MISO alone and so looks like ordinary SPI, or if the lines are pulled up, because then blank data
+(0xFF) moves none of them. It knows the usual commands of serial flash. Another kind of device's
+first byte may happen to be one of them, so choose it for flash only.</li>
+<li><strong>always</strong> reads every byte on all the lines, for a device that never sends on one.</li>
+</ul>
+<p>A command's dummy clocks show as bytes, because the lines don't say which clocks those are. The
+bytes that came on several lines have a text of their own, &quot;lines of wide&quot;.</p>
+<h2 id="can" tabindex="-1">CAN<a class="anchor" href="#can" aria-label="Link to this section">#</a></h2>
+<p>The decoder reads the line between a CAN transceiver and its controller, on the transceiver's RXD
+pin. That line is high while the bus is idle. If you captured CANH alone, it's low then, so tick
+Inverted line.</p>
+<p>Set the bus's Bit rate, which starts at 500,000. A wrong one gives no data, and often nothing but
+faults. For CAN FD, set CAN FD data rate too, which starts at 2,000,000.</p>
+<ul>
+<li><strong>frames</strong> gives each frame's identifier, its length and its data: &quot;0x123 [5] 68 65 6C 6C 6F&quot;.
+Select one for its CRC and whether anybody acknowledged it.</li>
+<li><strong>data</strong> has the data bytes. Choose lines in CAN's list, and they're joined up as text.</li>
+<li><strong>faults</strong> says what is wrong with a frame.</li>
+<li><strong>flags</strong> has the error flag a node sends after a fault, and overload flags.</li>
+<li><strong>bits</strong> has the frame's bits, with the stuffed ones marked.</li>
+</ul>
+<figure class="shot">
+<img class="face-day" src="img/decoders/can-day.webp" alt="CAN's row over its wire and its other rows. On the left a frame breaks off: it's outlined in orange and says &quot;0x123 data: stuff error&quot; in red. Its faults row says &quot;stuff error&quot;, and its flags row &quot;Error flag&quot;. After a pause the frame comes again, and says &quot;0x123 [5] 68 65 6C 6C 6F&quot;" width="900" height="363" loading="lazy">
+<img class="face-night" src="img/decoders/can-night.webp" alt="CAN's row over its wire and its other rows. On the left a frame breaks off: it's outlined in orange and says &quot;0x123 data: stuff error&quot; in red. Its faults row says &quot;stuff error&quot;, and its flags row &quot;Error flag&quot;. After a pause the frame comes again, and says &quot;0x123 [5] 68 65 6C 6C 6F&quot;" width="900" height="363" loading="lazy">
+</figure>
+<p>Here a node found a fault and broke the frame off, so the sender sent it again.</p>
+<p>What the faults mean:</p>
+<ul>
+<li><strong>&quot;no acknowledge&quot;</strong> No other node took the frame. There may be no other on the bus, or none at
+this bit rate.</li>
+<li><strong>&quot;stuff error&quot;</strong> Six bits in a row were the same, where the sender should have changed the level
+after five. A node that finds a fault breaks the frame off that way, and the flags row then has
+its error flag.</li>
+<li><strong>&quot;form error&quot;</strong> and <strong>&quot;CRC wrong&quot;</strong> The frame doesn't hold together. If they're everywhere, check
+the bit rates.</li>
+<li><strong>&quot;a later format than CAN FD&quot;</strong> The decoder reads classic CAN and CAN FD, and this is neither.</li>
+</ul>
+<p>The two sample points start at 75% of a bit, and needn't be exact. If frames you know are good show
+faults, set them to what the bus's nodes use.</p>
+<p>A capture that starts inside a frame shows nothing until the bus has been idle, or a whole frame has
+come through right. The decoder can't say which node sent a frame, because the line doesn't.</p>
+<h2 id="a-clock" tabindex="-1">A clock<a class="anchor" href="#a-clock" aria-label="Link to this section">#</a></h2>
+<p>This one reads no protocol. Put it on any clock to see how fast it ran, and how evenly.</p>
+<ul>
+<li><strong>sessions</strong> gives the periods it ran at, and the share of each: &quot;Bursts at 1000 ns 98%, 1073 ns
+2% of the periods&quot;.</li>
+<li><strong>examples</strong> has a typical run of each, to zoom in on.</li>
+</ul>
+<p>A burst ends at a gap of 5 µs. If your clock is slower than 200 kHz, each of its periods counts as a
+gap, and all you get is &quot;Clock session&quot;. Raise Gap between bursts to a few of its periods.</p>
+<h2 id="a-decoder-somebody-else-built" tabindex="-1">A decoder somebody else built<a class="anchor" href="#a-decoder-somebody-else-built" aria-label="Link to this section">#</a></h2>
+<p>If your bus isn't in the table, somebody may have written a decoder for it. It comes as a WASM
+module, a file that ends in <code><span class="word">.wasm</span></code>:</p>
+<ol>
+<li>Press + Row, and then A decoder from a module… under the list.</li>
+<li>Choose the file. Its decoders are now at the top of the list, each with the name of whoever made
+it in front, such as <code><span class="word">example/one-wire</span></code>.</li>
+<li>Add one as you'd add any other.</li>
+</ol>
+<p>They're there for every recording you open, until you close the app or reload the page. Then you
+load the file again. If a recording names a decoder you don't have, the others still decode, and a
+line under the plot says which one is missing. Load its module, and that one decodes too.</p>
+<p>A module is somebody else's program, so it only gets the signals or items it reads. It can't open
+files or use the network, and if it never comes back, tickwave stops it and the other decoders go
+on.</p>
+<p>On the command line, <code><span class="word">tickwave</span> <span class="word">decode</span> <span class="word">--module</span> <span class="word">one_wire.wasm</span></code> takes one. So do <code><span class="word">render</span></code>, <code><span class="word">chart</span></code>,
+<code><span class="word">annotations</span> <span class="word">check</span></code> and <code><span class="word">merge</span></code>. <code><span class="word">tickwave</span> <span class="word">decoders</span> <span class="word">--module</span> <span class="word">one_wire.wasm</span></code> lists the decoders in it.
+<a href="decoding.html#decoders-from-wasm-modules">Decoders from WASM modules</a> says how to write your own.</p>
+<h2 id="where-next" tabindex="-1">Where next<a class="anchor" href="#where-next" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><a href="viewer.html#reading-a-bus">Reading a bus</a>: the tracks, the lists, and finding a value.</li>
+<li><a href="converter.html#decoding-a-recording">Decoding a recording</a>: the same decoders from the command
+line.</li>
+<li><a href="decoding.html">Decoding</a>: how a decoder works, and how to write one.</li>
+</ul>
+<p class="doc-source">From <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/site/docs/decoders.md">tickwave</a>, where changes to this page go.</p></article>
+</div>
+</main>
+<footer><div class="wrap"><span>Escapement Project</span><span>The Escapement Project is not affiliated with NXP or any other probe vendor. MCU-Link and LinkServer are NXP's names for its products.</span><span class="licence">tickwave is free software under the MIT or Apache-2.0 licence.</span></div></footer>
+<script src="../face.js" defer></script>
+<script src="../header.js" defer></script>
+<script src="../copy.js" defer></script>
+<script src="../doc.js" defer></script>
+<script src="../search.js" defer></script>
+<script src="../mark.js" defer></script>
+</body>
+</html>
