@@ -196,6 +196,7 @@ export function carry(notes: readonly Note[], tables: readonly Analysis[], saved
     if (end !== null) out.end = timeText(end, to.timebase);
     if (kept) out.channels = kept.map((k) => k.name);
     for (const k of ["label", "kind", "text", "paint"] as const) if (n.fields[k] !== undefined) out[k] = n.fields[k];
+    if (n.fields.values !== undefined) out.values = n.fields.values;
     const measured = n.fields.measure && saved.channels.get(n.fields.measure.channel);
     if (n.fields.measure && measured) out.measure = { channel: measured.name, what: n.fields.measure.what };
     fields.push(out);

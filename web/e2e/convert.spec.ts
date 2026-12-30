@@ -6,7 +6,7 @@ import { test, expect, type Download, type Locator, type Page } from "@playwrigh
 import { about, another, entry, facts, factsSay, fromName, refused, saveAlone, sendFile, storing } from "./corner.ts";
 import { menuButton, menuItems, openTimes } from "./menus.ts";
 import { notesBeside } from "./lists.ts";
-import { addNote, channel, editNote, ends, label, noteButton, press, put, typeEnd } from "./note.ts";
+import { addNote, channel, editNote, ends, figureIs, figureName, figures, label, newRole, noteButton, press, put, typeEnd } from "./note.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -906,6 +906,33 @@ test("a note taken while Save writes the file is in the next one", async ({ page
   const second = page.waitForEvent("download", { timeout: 30_000 });
   await page.locator("#save").click();
   expect(await bundledIn(page, second, LABEL)).toEqual(["First", "Second"]);
+});
+
+test("a note on a capture keeps the figure it states and the role it paints with through Save", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const view = page.locator("#stage tickwave-view");
+  await view.locator(".plot").focus();
+  await page.keyboard.press("Enter");
+  await noteButton(view).click();
+  await label(view).fill("The clock");
+  await press(view, "more").click();
+  await figureName(figures(view).first()).fill("asked");
+  await figureIs(figures(view).first()).fill("50 MHz");
+  await press(view, "new-role").click();
+  await newRole(view).fill("The bootloader");
+  await put(view);
+  const saved = page.waitForEvent("download", { timeout: 30_000 });
+  await page.locator("#save").click();
+  expect(await bundledIn(page, saved, /^(\[\[role\]\]|name = .*|label = .*|paint = .*|values = .*)$/gm)).toEqual([
+    "[[role]]",
+    'name = "the_bootloader"',
+    'label = "The bootloader"',
+    'label = "The clock"',
+    'paint = "the_bootloader"',
+    'values = { asked = "50 MHz" }',
+  ]);
 });
 
 test("Shape again asks before it puts away a note on the recording saved", async ({ page }) => {

@@ -28,13 +28,14 @@ import { takeSetup, type Setup } from "./setup.ts";
 import { converter } from "./converter.ts";
 import type { Bundle } from "./decoded.ts";
 import { operands, renamed } from "./derive.ts";
-import { attachEditor, edited, newSidecar, opensWithout, type Editor, type Sidecar } from "./editor.ts";
+import { attachEditor, declaring, edited, opensWithout, type Editor, type Sidecar } from "./editor.ts";
 import { carriedLaid } from "./laid.ts";
 import { answerAt, told } from "./viewing.ts";
 import { WorkedOut, alone, captureChoices, recordingChoices } from "./worked-out.ts";
 import { RecordingCorner, problems } from "./corner.ts";
 import { closeButton, type Entry } from "../web/src/elements/sheet.ts";
-import { DEFAULTS, type ChannelInfo, type Derive, type Described, type FromWorker, type MergeInput, type MergeSettings, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
+import type { Role } from "../web/src/roles.ts";
+import { DEFAULTS, type ChannelInfo, type Derive, type Described, type Edit, type FromWorker, type MergeInput, type MergeSettings, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -1027,6 +1028,7 @@ function openPage(): void {
     notes: Note[];
     tables: readonly Analysis[];
     laid: readonly DeclaredPersistence[];
+    roles: readonly Role[];
     expected: Editor["expected"];
     channels: Map<string, Kept>;
     info: RecordingInfo;
@@ -1077,7 +1079,7 @@ function openPage(): void {
       const on = channels.get(stored(key));
       if (on) channels.set(key, { ...on, name: taking.nameOf(key) });
     }
-    return { notes, tables, laid, expected: editor.expected, channels, info };
+    return { notes, tables, laid, roles: editor.roles(), expected: editor.expected, channels, info };
   }
 
   /** Saves the recording `written` with the capture's notes and decoders `from` in it, and shows it as
@@ -1138,8 +1140,13 @@ function openPage(): void {
     if (!noted && !opens.view && !expects && views.length === 0) return { hand: null, said, laid: [] };
     // A merge bundles its recordings' generated notes already, which its own file includes.
     const own = !noted && info.bundled === true ? await bundledSidecar(src) : null;
-    const { name, text } = own ?? { name: `${made.name.replace(/\.tickwave$/i, "")}.annotations.toml`, text: await newSidecar(made.name, id, c?.fields ?? [], c?.decode ?? []) };
-    const hand = opens.view || expects ? await edited(text, { op: "view", ...opens.view, ...(expects && from.expected) }) : text;
+    const name = own?.name ?? `${made.name.replace(/\.tickwave$/i, "")}.annotations.toml`;
+    const edits: Edit[] = own ? [] : [{ op: "start", recording: made.name, recording_id: id }];
+    if (from) edits.push(...from.roles.map(declaring));
+    if (c) edits.push(...c.fields.map((fields, index): Edit => ({ op: "insert", index, fields })));
+    if (c && c.decode.length > 0) edits.push({ op: "decode", tables: c.decode });
+    if (opens.view || expects) edits.push({ op: "view", ...opens.view, ...(expects && from.expected) });
+    const hand = await edited(own?.text ?? "", ...edits);
     if (!from || views.length === 0) return { hand: { name, text: hand }, said, laid: [] };
     const kept = await laidInto(src, hand, views, { channels: new Map([...from.channels].map(([was, { name }]) => [was, name])), decoders: c!.decode.map((d) => d.id), from: axisOf(from.info), to });
     const holds = noted || opens.view !== null || expects || kept.laid.length > 0;
