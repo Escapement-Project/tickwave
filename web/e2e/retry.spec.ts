@@ -89,7 +89,7 @@ test("an answer that stops part way is said to, and asked for again", async ({ p
   await expect(notice(v)).toBeHidden();
 });
 
-for (const file of ["tickwave.wasm", "tickwave-decode.wasm"])
+for (const file of ["tickwave.wasm", "tickwave-decode.wasm", "tickwave-worker.js", "tickwave-decode-worker.js"])
 test(`a view draws and decodes though ${file} doesn't come at first, nothing said of it`, async ({ page }) => {
   let asked = 0;
   await page.route(`**/${file}`, (r) => (++asked === 1 ? r.fulfill({ status: 503, body: "" }) : asked === 2 ? r.abort() : r.continue()));

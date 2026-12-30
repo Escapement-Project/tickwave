@@ -365,6 +365,9 @@ fn the_sheet_waits_for_the_row() {
     let file = dir.path().join("no folder");
     std::fs::write(&file, "").unwrap();
     let spools = std::mem::replace(&mut app.shared.spools, file.join("spools"));
+    // Each system has words of its own for it.
+    let refusal = std::fs::create_dir_all(file.join("spools")).unwrap_err();
+    let refusal = refusal.to_string();
     let sheet = |app: &mut App| {
         let nodes = nodes(app, &ctx);
         let open = nodes.iter().any(|n| n.role == Role::Dialog);
@@ -379,7 +382,7 @@ fn the_sheet_waits_for_the_row() {
     assert_eq!(app.tab.error, None);
     let said = |app: &mut App| {
         let nodes = quiet(app, &ctx);
-        nodes.iter().any(|(l, _)| l.contains("Not a directory"))
+        nodes.iter().any(|(l, _)| l.contains(&refusal))
     };
     assert!(said(&mut app), "{:?}", quiet(&mut app, &ctx));
     assert_eq!(sheet(&mut app), Some(false), "to try again");
@@ -399,8 +402,7 @@ fn the_sheet_waits_for_the_row() {
     ended(&mut app);
     let why = app.tab.error.take();
     assert!(
-        why.as_ref()
-            .is_some_and(|why| why.contains("Not a directory")),
+        why.as_ref().is_some_and(|why| why.contains(&refusal)),
         "{why:?}"
     );
     assert_eq!(sheet(&mut app), None);

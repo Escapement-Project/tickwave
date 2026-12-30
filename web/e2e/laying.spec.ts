@@ -718,6 +718,57 @@ test("a capture's views are on the recording Save writes, by the names it gives 
   await expect(foot(view)).toHaveText(/SWCLK changes$/);
 });
 
+/** A capture of three channels with SWD on two of them: `trims` sets what's kept of the third, and a
+ * view is refused then, which `why` says. */
+async function trimmable(page: Page) {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(["digital_3_0.bin", "digital_3_1.bin", "digital_3_2.bin"].map((f) => join(REPO, "testdata/saleae/identify-swd", f)));
+  const view = viewOf(page);
+  await expect(save(page)).toBeVisible({ timeout: 30_000 });
+  const inputs = "{ SWCLK = \"digital_3_0\", SWDIO = \"digital_3_1\" }";
+  await view.evaluate((v, inputs) => void ((v as View & { recipe: string }).recipe = `[[decode]]\nid = "swd"\ndecoder = "swd"\nversion = 1\ninputs = ${inputs}\n`), inputs);
+  await expect(entry(view, "swd")).toBeVisible({ timeout: 20_000 });
+  await settled(view);
+  const trims = (keep: { from: number; to: number } | null) => view.evaluate((v, keep) => void ((v as View & { shape: object }).shape = { digital_3_2: { offset: 0, keep } }), keep);
+  return { view, trims, why: view.locator(".notice").filter({ hasText: "it folds the capture as converted" }) };
+}
+
+test("a view refused once it's taken at something else says no count of what it was taken at before", async ({ page }) => {
+  const { view, trims, why } = await trimmable(page);
+  await foot(view).click();
+  await settled(view);
+  await expect(foot(view)).toHaveText(/^[\d,]+digital_3_0 rises$/);
+  await trims({ from: 1000, to: 100_000_000 });
+  await expect(why).toBeVisible();
+  await choice(view, "what").selectOption({ label: "every SWD transfer" });
+  await settled(view);
+  await expect(why).toBeVisible();
+  await expect(foot(view)).toHaveText("persistence");
+});
+
+test("a view refused as a channel is trimmed counts nothing at the foot and comes to rest, and what the notice says of it goes once it folds, or shows no more", async ({ page }) => {
+  const { view, trims, why } = await trimmable(page);
+  await trims({ from: 1000, to: 100_000_000 });
+  for (let again = 0; again < 2; again++) {
+    await foot(view).click();
+    await expect(why).toBeVisible();
+    await settled(view);
+    await expect(foot(view)).toHaveText("persistence");
+    await plot(view).press("Escape");
+    await expect(why).toBeHidden();
+  }
+  await foot(view).click();
+  await expect(why).toBeVisible();
+  // Its window is found by the first items it lays, of which it has none.
+  await choice(view, "what").selectOption({ label: "every SWD transfer" });
+  await settled(view);
+  await expect(why).toBeVisible();
+  await trims(null);
+  await expect(why).toBeHidden();
+  await settled(view);
+  await expect(foot(view)).toHaveText(/^[1-9]\d*SWD transfers$/);
+});
+
 test.describe("a phone", () => {
   test.use({ viewport: { width: 390, height: 760 }, hasTouch: true });
 

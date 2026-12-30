@@ -10,7 +10,7 @@ import type { Beside } from "./beside.ts";
 import type { ActsHost } from "./card-acts.ts";
 import { analysisOf, type Under } from "./card-shelf.ts";
 import { Card, CARD_TOOLS_CSS, type CardHost, type NoteShown } from "./card.ts";
-import { el } from "./dom.ts";
+import { deepActiveElement, el } from "./dom.ts";
 import { FINGER_PX } from "./finger.ts";
 import { Foot, FOOT_CSS, type Entry } from "./foot.ts";
 import { decoderIcon } from "./icons.ts";
@@ -481,7 +481,8 @@ export class Shelf implements Under {
   /** Has the form of a note stand in place of what is selected, or with null, puts it away: what
    * stood there does again. */
   setForm(form: NoteForm | null): void {
-    const front = form ? "details" : (this.#form?.front ?? this.#front);
+    // A list opened over the form stays in front once that goes.
+    const front = form ? "details" : this.#front === "list" ? "list" : (this.#form?.front ?? this.#front);
     this.#form = form && { form, front: this.#form?.front ?? this.#front };
     this.#front = front;
     this.#stand(null, () => (this.#card.form = form));
@@ -497,6 +498,12 @@ export class Shelf implements Under {
   /** Whether the focus is in it. */
   get focused(): boolean {
     return this.el.contains((this.el.getRootNode() as ShadowRoot).activeElement);
+  }
+
+  /** Whether the focus is on something else than the card. */
+  get left(): boolean {
+    const at = deepActiveElement();
+    return at !== null && at !== document.body && !this.#card.el.contains(at);
   }
 
   /** The focus goes to what is selected, or where nothing is, to the list or the plot. */

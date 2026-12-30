@@ -57,8 +57,8 @@ pub struct Lays {
     /// The channels of a recording still being written, with nothing on them.
     #[cfg(feature = "live")]
     over: Option<Recording>,
-    /// How many each view took as it was last folded, by its id, and what `held` was then.
-    counted: BTreeMap<String, (u64, u64)>,
+    /// How many each view took as it was last folded, by its id.
+    counted: BTreeMap<String, Counted>,
     said: Option<LaySaid>,
     grown: Grown,
     pictures: Pictures,
@@ -70,6 +70,13 @@ pub struct Lays {
     pub(crate) plot: ViewState,
     pub(crate) strip: ViewState,
     pub(crate) cursors: Cursors,
+}
+
+/// How many a view took, what `Lays::held` was then, and what it was taken at, over which part.
+struct Counted {
+    n: u64,
+    held: u64,
+    of: (Anchor, Option<SpanOf>),
 }
 
 /// What a host is to tell the reader (`Lays::take_said`).
@@ -285,8 +292,11 @@ impl Lays {
     pub fn named(&self) -> Option<(String, Option<u64>)> {
         let table = &self.views.latest()?.table;
         let counted = self.counted.get(&table.id);
-        let stands = |of| self.shown().is_some() || of == self.held(&table.anchor, self.length);
-        let count = counted.filter(|c| stands(c.1)).map(|c| c.0);
+        let stands = |c: &&Counted| {
+            let held = self.shown().is_some() || c.held == self.held(&table.anchor, self.length);
+            held && c.of.0 == table.anchor && c.of.1 == table.span
+        };
+        let count = counted.filter(stands).map(|c| c.n);
         let name = match (&table.label, count) {
             (None, Some(n)) => self.holds.many(&table.anchor, n),
             _ => self.holds.named(table),
@@ -645,10 +655,14 @@ impl Lays {
     /// Takes in how many the view that shows took, as `folding` has them.
     pub(crate) fn count(&mut self, n: Option<u64>) {
         if let (Some(id), Some(n)) = (&self.of, n) {
-            let view = self.views.list().iter().find(|v| v.table.id == *id);
+            let Some(view) = self.views.list().iter().find(|v| v.table.id == *id) else {
+                return;
+            };
+            let table = &view.table;
             // One still being written has grown since the fold took it.
-            let held = view.map_or(0, |v| self.held(&v.table.anchor, self.grown.stood.0));
-            self.counted.insert(id.clone(), (n, held));
+            let held = self.held(&table.anchor, self.grown.stood.0);
+            let of = (table.anchor.clone(), table.span.clone());
+            self.counted.insert(id.clone(), Counted { n, held, of });
         }
     }
 }

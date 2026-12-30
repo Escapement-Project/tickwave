@@ -6,6 +6,7 @@ import type { Derive, FromWorker, Settings, ToWorker } from "../web/src/convert/
 import type { CapturePictures } from "../web/src/elements/capture-pictures.ts";
 import { Sheet } from "../web/src/elements/sheet.ts";
 import type { RecordingInfo } from "../web/src/source.ts";
+import type { StartedWorker } from "../web/src/wasm/start.ts";
 import { converter } from "./converter.ts";
 import { inputsOf, operands, product, renamed, type Choice, type Make } from "./derive.ts";
 import type { Row, Taking } from "./taking.ts";
@@ -73,7 +74,7 @@ export class WorkedOut {
   /** The sensor goes by what its output stands for, not by a shunt and its amplifier. */
   #byOutput = false;
   #named = false;
-  #trial: Worker | null = null;
+  #trial: StartedWorker | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** What the picture is of, or is about to be. */
   #tried = "";

@@ -36,7 +36,7 @@ import { Capture, CAPTURE, type CaptureOwn, type CaptureView } from "./capture.t
 import { CardShelf, type CardShelfHost, type Under } from "./card-shelf.ts";
 import { Corner, CORNER, type CornerEntries, type CornerOwn, type CornerView, type ViewStands, type Ways } from "./corner.ts";
 import { Decoding } from "./decoding.ts";
-import { deepActiveElement, download, el, scroller } from "./dom.ts";
+import { deepActiveElement, download, el, intoSight, scroller } from "./dom.ts";
 import { byFinger, FINGER_PX } from "./finger.ts";
 import { Ends } from "./trim-ends.ts";
 import { openExport } from "./export.ts";
@@ -2424,7 +2424,7 @@ export class TickwaveView extends TickwaveElement {
   async reveal(id: string, span?: { start: number; end: number } | null): Promise<void> {
     const focused = deepActiveElement();
     const shown = this.show(id, span);
-    this.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+    intoSight(this, { block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
     await this.#bringIntoSight(shown);
     if (deepActiveElement() === focused) this.#plotBox.focus({ preventScroll: true });
   }
@@ -2440,8 +2440,9 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** Once `shown` has drawn, brings what it shows into sight, and follows it for a second as what
-   * comes later has the view grow: the card's cells, or on a phone the line over the axis. Not where
-   * the reader has scrolled meanwhile. Of what was `pressed`, the card alone. */
+   * comes later has the view grow, as the card's cells do or on a phone the line over the axis, or
+   * as the page's header comes or goes. Not where the reader has scrolled meanwhile. Of what was
+   * `pressed`, the card alone. */
   async #bringIntoSight(shown: Promise<void>, pressed: "row" | "lane" | null = null): Promise<void> {
     this.#sight?.abort();
     const sight = (this.#sight = new AbortController());
@@ -2467,6 +2468,16 @@ export class TickwaveView extends TickwaveElement {
     if (signal.aborted) return;
     this.#toSight(pressed);
     grows.observe(this);
+    // A page's header may go or come back as the page scrolls, and its room with it. Not where the
+    // page has gone elsewhere since.
+    let stop = this.#over.stop;
+    const atRest = () => {
+      const { top, bottom } = this.getBoundingClientRect();
+      if (this.#over.stop === stop || bottom <= 0 || top >= innerHeight) return;
+      stop = this.#over.stop;
+      this.#toSight(pressed);
+    };
+    addEventListener("scrollend", atRest, { capture: true, passive: true, signal });
     setTimeout(() => sight.abort(), 1000);
   }
 
@@ -2507,8 +2518,8 @@ export class TickwaveView extends TickwaveElement {
     // The view's own foot and not the card's, which may be rising yet.
     const foot = this.#under.shown ? view.bottom : this.#scroll.getBoundingClientRect().bottom;
     if (from >= top - 0.5 && foot <= bottom + 0.5) return;
-    if (view.height <= bottom - top) this.scrollIntoView({ block: "nearest", behavior });
-    else this.#viewer.scrollIntoView({ block: "start", behavior });
+    if (view.height <= bottom - top) intoSight(this, { block: "nearest", behavior });
+    else intoSight(this.#viewer, { block: "start", behavior });
   }
 
   /** The whole capture, and each analog row's whole range, unless `values="fit"` keeps it fitted. */
@@ -3173,6 +3184,7 @@ export class TickwaveView extends TickwaveElement {
       sized: () => this.#sized(),
       marked: () => this.#tools?.strip.follow(),
       listed: (key) => {
+        this.#pairsPress = null;
         if (key === "marks") void this.#marks.render();
         this.#flags.follow();
       },
@@ -3531,6 +3543,10 @@ export class TickwaveView extends TickwaveElement {
     return !!shelf && shelf.inSight("pairs") && shelf.pairs.isFor(this.#marked);
   }
 
+  /** The press on every pair whose edges are looked for: none any more once a list opens or shuts, or a
+   * cursor moves. */
+  #pairsPress: object | null = null;
+
   /** Lists every pair of edges like those the cursors stand on; pressed again, what was listed
    * before, or nothing. */
   async #pressPairs(): Promise<void> {
@@ -3542,11 +3558,10 @@ export class TickwaveView extends TickwaveElement {
       else shelf.shutList(tool);
       return;
     }
-    const [of, listed] = [this.#marked, shelf.listed];
+    const [of, press] = [this.#marked, (this.#pairsPress = {})];
     try {
       const ends = await this.#cursorEnds();
-      // Another list was asked for since.
-      if (!ends || of !== this.#marked || shelf.listed !== listed) return;
+      if (!ends || of !== this.#marked || press !== this.#pairsPress) return;
       pairs.take(ends, of);
       shelf.openList("pairs", tool);
     } catch (e) {
@@ -4254,6 +4269,7 @@ export class TickwaveView extends TickwaveElement {
     const was = this.#plot.cursors;
     this.#plot.cursors = { a, b };
     if (was.a === a && was.b === b) return;
+    this.#pairsPress = null;
     this.#on = { a: was.a === a ? this.#on.a : this.#along, b: was.b === b ? this.#on.b : this.#along };
     this.#editor.forgetTrim();
     this.#tools?.shelf.marksChanged();

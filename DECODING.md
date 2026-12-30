@@ -151,7 +151,9 @@ bit, a name from a list, or what up to 8 lines held at one clock, which a view w
 (`ElementType::Lines`). On a wider bus each clock is a word, so give each an item. A part that a
 citation names, such as an SWD transfer's request, is an item of its own kind, inside its parent. A
 sequence may name its elements by their place (`SeqDecl::with_names`), as an SWD request's eight
-bits are `start`, `APnDP` and so on, so a view can say what each one is.
+bits are `start`, `APnDP` and so on, so a view can say what each one is. Bits without a name are
+numbered from 0, by their places in the word they make. Where the highest comes first, as in I2C,
+name them `7` to `0`: a word that reads the same both ways doesn't say which end came first.
 
 A view reads an item by its own spanned fields and by those of its parts that lie apart from them. A
 part that holds neither is read by its parent's sequence of its own name, as an SWD request is by its

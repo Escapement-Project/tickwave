@@ -921,10 +921,10 @@ impl Session {
     }
 
     /// Steps the host while `more` says to and it has work, taking in what each step closed; then
-    /// the panel's indexes read on. `ran` while the host had work; `changed` where a window chain
-    /// was drawn in place of another or a cited marker changed. One that fails on a read can be
-    /// called again, and goes on from there. One whose reads aren't here yet (`Fetch`) doesn't fail:
-    /// it has done what needs none of them.
+    /// the panel's indexes read on. `ran` false where nothing is left to do until something else is
+    /// asked or a read lands; `changed` where a window chain was drawn in place of another or a
+    /// cited marker changed. One that fails on a read can be called again, and goes on from there.
+    /// One whose reads aren't here yet (`Fetch`) doesn't fail: it has done what needs none of them.
     pub fn step(&mut self, more: &mut dyn FnMut() -> bool) -> Result<Json, String> {
         self.ask_owed()?;
         let mut ran = false;
@@ -947,11 +947,12 @@ impl Session {
             failed = false;
             let moved = self.running.after_step();
             self.changed |= moved;
-            ran |= did;
+            ran |= did || moved;
             // A step with no work may have started some: the aliases' derives, which the bind
-            // leaves to the first step, or a find's next piece, which waited for a window's.
+            // leaves to the first step, or a find's next piece, which waited for a window's. The
+            // next one looks for it, however long this one took.
             let rested = std::mem::replace(&mut idle, !(did || moved));
-            if rested && idle || !more() {
+            if idle && rested || !idle && !more() {
                 break;
             }
         }

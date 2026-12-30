@@ -18,6 +18,7 @@ import { fileNameOf } from "../web/src/names.ts";
 import { formatInterval } from "../web/src/readouts.ts";
 import type { Role } from "../web/src/roles.ts";
 import { readingStep } from "../web/src/source.ts";
+import { startWorker, type StartedWorker } from "../web/src/wasm/start.ts";
 import { CHANGING } from "../web/src/elements/changing.ts";
 import { WRITING, type WrittenNote } from "../web/src/elements/writing.ts";
 import type { Note, Opening } from "./carry.ts";
@@ -63,6 +64,8 @@ export interface EditorTells {
   done(says: string, whole: string): void;
   /** Why something couldn't be done, and a line for each part of it. */
   refused(lead: string, items?: readonly string[]): void;
+  /** The file has been read that couldn't be: what `refused` said of it holds no more. */
+  reads(): void;
 }
 
 /** How a recording is to open in place of how its sidecar has it, and what Save says of that. */
@@ -147,14 +150,14 @@ const wholeView = (view: ViewTable) => ({ channels: view.channels ?? [], start: 
 
 /** The worker that edits: the converter's, kept for edits only. One request at a time. */
 class EditWorker {
-  #worker: Worker | null = null;
+  #worker: StartedWorker | null = null;
   #queue: Promise<unknown> = Promise.resolve();
 
   run(text: string, edit: Edit | null): Promise<Edited> {
     const next = this.#queue.then(
       () =>
         new Promise<Edited>((resolve, reject) => {
-          this.#worker ??= new Worker(new URL("./tickwave-convert-worker.js", import.meta.url), { type: "module", name: "tickwave editor" });
+          this.#worker ??= startWorker("tickwave-convert-worker.js", "tickwave editor");
           const w = this.#worker;
           w.onmessage = (e: MessageEvent<FromWorker>) => {
             const m = e.data;
@@ -335,6 +338,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       starting = null;
       return false;
     }
+    if (unread) tell.reads();
+    unread = "";
     const tables = recipe;
     recipe = null;
     const unwrittenWhy = await takeRecipe(tables);

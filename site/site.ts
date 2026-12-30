@@ -37,6 +37,7 @@ import { WorkedOut, alone, captureChoices, recordingChoices } from "./worked-out
 import { RecordingCorner, problems } from "./corner.ts";
 import { closeButton, type Entry } from "../web/src/elements/sheet.ts";
 import type { Role } from "../web/src/roles.ts";
+import type { StartedWorker } from "../web/src/wasm/start.ts";
 import { DEFAULTS, type ChannelInfo, type Derive, type Described, type Edit, type FromWorker, type MergeInput, type MergeSettings, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -94,7 +95,7 @@ function openPage(): void {
    * of that. */
   let shapedView: TickwaveView | null = null;
   let shapedRows: CaptureView | null = null;
-  let worker: Worker | null = null;
+  let worker: StartedWorker | null = null;
   /** The capture converted whole, every channel under its own name: what the view shapes, and
    * what Save keeps when nothing is changed. */
   let capture: Conversion | null = null;
@@ -351,6 +352,7 @@ function openPage(): void {
       changed: showUnsaved,
       done: (says, whole) => corner.state(says, whole),
       refused: say,
+      reads: clear,
     });
     const spec = parseWindow(span);
     const ticks = spec?.kind === "span" ? { start: toTicks(spec.start, info.timebase), end: toTicks(spec.end, info.timebase) } : null;
@@ -555,7 +557,7 @@ function openPage(): void {
   const failure = (m: FromWorker) => (m.op === "failed" ? m.message : "the converter gave no answer");
 
   /** The worker reading what was chosen last, beside any job under way, which goes on. */
-  let reader: Worker | null = null;
+  let reader: StartedWorker | null = null;
   /** Lets go of what was chosen before and is still being read. */
   const letGo = () => {
     asked++;
@@ -885,7 +887,7 @@ function openPage(): void {
   /** The capture converted again with a channel added, shown as it was. */
   async function convertedAgain(made: Conversion): Promise<void> {
     await editor?.settled();
-    const { window, persistence } = shapedView!;
+    const { window, cursors, persistence } = shapedView!;
     const hidden = corner.hiddenDecoders;
     const notes = editor?.holds ? editor.text : null;
     const was = captureInfo?.contentId;
@@ -897,6 +899,7 @@ function openPage(): void {
     captureNotes = notes === null ? null : new File([was && info.contentId ? notes.replaceAll(was, info.contentId) : notes], `${stem}.annotations.toml`);
     shapeCapture((view) => {
       view.setWindow(window.start, window.end);
+      view.cursors = cursors;
       corner.hideDecoders(hidden);
       view.persistence = persistence;
     });

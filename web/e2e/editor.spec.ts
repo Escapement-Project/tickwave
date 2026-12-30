@@ -8,12 +8,13 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { facts, sendFile } from "./corner.ts";
+import { holdable } from "./held.ts";
 import { notesBeside } from "./lists.ts";
 import { asks, channel, editNote, ends, figureIs, figureName, figures, form, id, kind, label, looks, newRole, noteButton, press, put, text, typeEnd, wrong } from "./note.ts";
 import { flag } from "./measures.ts";
 import { fromPageMenu } from "./menus.ts";
 import { watchKeys, wireKey } from "./rows.ts";
-import { details } from "./shelf.ts";
+import { details, entry, noted } from "./shelf.ts";
 
 const SITE = "/dist/site/";
 const IDENTIFY = `${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`;
@@ -169,26 +170,56 @@ test("a new annotation from A to B goes at the end of the sidecar, which keeps e
   await expect(page.locator("#edit-state")).toHaveText("");
 });
 
-test("a note the page takes after the reader has moved on leaves the focus where they went; one taken while they stay on the card focuses that", async ({ page }) => {
-  // Each message to a worker waits while the page holds them, so the change lands only when the
-  // test lets it.
-  await page.addInitScript(() => {
-    const w = window as unknown as { hold: Promise<void> | null; release: () => void };
-    w.hold = null;
-    const send = Worker.prototype.postMessage;
-    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
-      const held = w.hold;
-      const post = () => (send as (...a: unknown[]) => void).apply(this, args);
-      if (held) void held.then(post);
-      else post();
-    } as Worker["postMessage"];
+test("a note that goes in the second time takes back why it couldn't the first", async ({ page }) => {
+  await page.route("**/tickwave-convert.wasm", (route) => route.fulfill({ status: 404 }), { times: 1 });
+  await page.goto(IDENTIFY);
+  const view = await viewReady(page);
+  await noteButton(view).click();
+  await label(view).fill("Twice");
+  await press(view, "add").click();
+  await expect(page.locator("#problem")).toContainText("The sidecar can't be edited here");
+  await put(view);
+  await expect(page.locator("#problem")).toBeHidden();
+});
+
+for (const width of [1440, 700])
+  test(`at ${width} px, what the reader goes on to while a note is on its way into the file stays as they have it: the find they type in, and cursors they place`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const { hold, release } = await holdable(page);
+    await page.goto(IDENTIFY);
+    const view = await viewReady(page);
+    const cursors = (to?: { a: number; b: number }) =>
+      view.evaluate((v, to) => {
+        const at = v as unknown as { cursors: { a: number | null; b: number | null } };
+        if (to) at.cursors = to;
+        return at.cursors;
+      }, to);
+    const field = view.locator('[part~="list-find"]');
+    await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("attach"));
+    await expect(details(view)).toBeVisible();
+    await expect(noted(view)).toHaveText(/^[1-9]/);
+    const notes = Number(await noted(view).textContent());
+    await noteButton(view).click();
+    await label(view).fill("On its way");
+    await hold();
+    await press(view, "add").click();
+    await entry(view, "find").click();
+    await field.pressSequentially("0x");
+    const its = (await ends(view).textContent())!;
+    await cursors({ a: 377_000_000, b: 377_100_000 });
+    // It has the ends it was sent with.
+    await expect(ends(view)).toHaveText(its);
+    await release();
+    await expect(noted(view)).toHaveText(`${notes + 1}`);
+    await expect(form(view)).toHaveCount(0);
+    await expect(field).toBeFocused();
+    await page.keyboard.type("1A");
+    await expect(field).toHaveValue("0x1A");
+    expect(await cursors()).toEqual({ a: 377_000_000, b: 377_100_000 });
   });
-  const hold = () =>
-    page.evaluate(() => {
-      const w = window as unknown as { hold: Promise<void> | null; release: () => void };
-      w.hold = new Promise<void>((r) => (w.release = () => ((w.hold = null), r())));
-    });
-  const release = () => page.evaluate(() => (window as unknown as { release: () => void }).release());
+
+test("a note the page takes after the reader has moved on leaves the focus where they went; one taken while they stay on the card focuses that", async ({ page }) => {
+  const { hold, release } = await holdable(page);
   const focused = () => view.evaluate((v) => (document.activeElement === v ? (v.shadowRoot!.activeElement as HTMLElement).className : null));
   await page.goto(IDENTIFY);
   const view = await viewReady(page);

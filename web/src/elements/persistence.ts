@@ -242,7 +242,7 @@ export class PersistenceView {
   #nextCursor: Which = "a";
   #pointer: { x: number; y: number } | null = null;
   #askSeq = 0;
-  /** Problems said once a table: a refusal, a failed walk. */
+  /** The problems said of the table, a refusal or a failed walk, until it folds or shows no more. */
   #said = new Set<string>();
   /** What the key says before the table's first fold has sent anything: what it waits for. */
   #before: string | null = null;
@@ -429,7 +429,8 @@ export class PersistenceView {
   /** Resolves once the fold shown, and any refold a move has asked for, can go no further; at once
    * with none. */
   settled(): Promise<void> {
-    if (this.#id === null || (this.#settle === 0 && !this.#waits && (this.#fold?.ended ?? true))) return Promise.resolve();
+    // With no fold yet, one comes once the host has found the table's window.
+    if (this.#id === null || (this.#settle === 0 && (this.#fold?.ended ?? !this.#waits))) return Promise.resolve();
     return new Promise((resolve) => this.#waiters.push(resolve));
   }
 
@@ -598,6 +599,7 @@ export class PersistenceView {
     }
     this.#id = id;
     this.#stopFold();
+    this.#takesBack();
     this.#shown = null;
     this.#plot.image?.bitmap.close();
     this.#plot.image = null;
@@ -624,7 +626,6 @@ export class PersistenceView {
     // Said while its window was looked for, it stands until there is something to show.
     if (this.#before !== READING) this.#before = null;
     this.#named = null;
-    this.#said.clear();
     this.#anchors = anchorsOf(table);
     const at = JSON.stringify(this.#anchors.anchors);
     if (at !== this.#plot.at) {
@@ -651,6 +652,7 @@ export class PersistenceView {
     this.#stopFold();
     clearTimeout(this.#settle);
     this.#settle = 0;
+    this.#takesBack();
     this.#id = null;
     this.#table = null;
     this.#laid = null;
@@ -903,6 +905,7 @@ export class PersistenceView {
     } catch (e) {
       if (stale()) return;
       fold.ended = true;
+      this.#said.add(e instanceof Error ? e.message : String(e));
       this.#host.fail(e);
       this.#release();
     }
@@ -1000,10 +1003,12 @@ export class PersistenceView {
       const at = this.#pointer;
       if (at && !this.#drag) void this.#readAt(at.x, at.y);
     } else bitmap?.close();
+    if (folded > 0 || state.complete) this.#takesBack();
     for (const why of [state.refused, state.failed && `the decode failed: ${state.failed}`]) {
-      if (!why || this.#said.has(why)) continue;
-      this.#said.add(why);
-      this.#host.fail(new Error(`persistence ${JSON.stringify(this.#id)}: ${why}`));
+      const said = `persistence ${JSON.stringify(this.#id)}: ${why}`;
+      if (!why || this.#said.has(said)) continue;
+      this.#said.add(said);
+      this.#host.fail(new Error(said));
     }
     if (this.#due && (fold.shows || ends)) {
       void this.#start(true);
@@ -1023,6 +1028,11 @@ export class PersistenceView {
   #recovered(fold: Fold): void {
     for (const m of fold.failing) this.#host.recovered(m);
     fold.failing.clear();
+  }
+
+  #takesBack(): void {
+    for (const m of this.#said) this.#host.recovered(m);
+    this.#said.clear();
   }
 
   /** Lets `settled` go, unless a refold is waiting to start. */

@@ -131,6 +131,8 @@ export interface ListSource {
   /** Rows that stand first whatever the window: their time or place isn't an item's. */
   readonly fixed: readonly Row[];
   readonly chips: readonly Chip[];
+  /** Whether chips may come after its first rows have. */
+  readonly grouped: boolean;
   /** How many rows it lists in all, where that is known before they are read or `read` gives only the
    * window's; and how much of the recording it has looked at, null once that is all of it. */
   readonly count: number | null;
@@ -634,7 +636,8 @@ export class List {
       const near = this.#near(seq >= this.#afresh);
       spans = await source.read(this.#windowed ? this.#host.window() : null, near, Math.ceil(this.#reel.shown) || FEW);
     } catch (e) {
-      if (!isAbort(e)) this.#host.fail(e);
+      // What was read of a decoder that is gone, or decodes otherwise by now, nobody waits for.
+      if (source === this.#source && seq === this.#seq && !isAbort(e)) this.#host.fail(e);
       return;
     }
     if (source !== this.#source || seq !== this.#seq) return;
@@ -1057,15 +1060,17 @@ export class List {
       if (b.textContent === count) return;
       b.textContent = count;
       if (c.figure === undefined) return;
-      const { style, dataset, offsetWidth: width } = chip as HTMLElement;
+      const { style, dataset } = chip as HTMLElement;
+      const { width } = chip.getBoundingClientRect();
       const widest = c.holds ? Math.max(Number(dataset.widest ?? 0), width) : width;
       // Room for a figure still to change lies beside the chip, which is as wide as what it says.
       style.marginRight = widest > width ? `${widest - width}px` : "";
       dataset.widest = String(widest);
     });
     this.#chips.hidden = chips.length === 0;
-    // Chips take the room beside the chooser, as a phone's buttons do.
-    const own = this.#narrow || chips.length > 0;
+    // Chips take the room beside the chooser, as a phone's buttons do, and none that comes late moves
+    // the rows.
+    const own = this.#narrow || s.grouped || chips.length > 0;
     if ((this.#figured.parentElement === this.el) !== own) own ? this.#none.before(this.#figured) : this.#left.append(this.#figured);
     this.#chosenInSight(chips);
     this.#renderCount(s);
@@ -1269,6 +1274,8 @@ export class List {
       if (p0 < end && p1 > base) this.#ask(Math.max(p0, base), Math.min(p1, end));
       if (this.#answered && this.#scroll.clientHeight > 0) this.#want();
     } else if (p1 > fixed.length) this.#ask(this.#index(Math.max(p0, fixed.length)), this.#index(p1));
+    // The line over the rows comes with them: a frame later it would move them under a press.
+    if (!this.el.classList.contains("traced")) this.#besides();
     this.#later();
   }
 
@@ -1290,8 +1297,9 @@ export class List {
 
   #palette: Beside["palette"] | null = null;
 
-  /** Whether a trace stands beside each row, and the room each part of a row takes for it. */
-  #drawBeside(): void {
+  /** Whether a trace stands beside each row: the line over the rows that says which, and the room each
+   * part of a row takes for it. */
+  #besides(): boolean {
     const s = this.#source;
     const of = this.#host.beside();
     const on = s !== null && s.stand === null && !this.#scroll.hidden && !s.asText?.on && this.#beside.take(of, s.wire, s.wires);
@@ -1299,7 +1307,11 @@ export class List {
     this.#beside.el.hidden = !on;
     if (this.el.classList.toggle("traced", on)) this.#widths();
     this.#figured.style.visibility = this.#beside.widest.length > 0 ? "" : "hidden";
-    if (!on || this.#stretch === null || this.#trace < 1) return;
+    return on;
+  }
+
+  #drawBeside(): void {
+    if (!this.#besides() || this.#stretch === null || this.#trace < 1) return;
     const rows: BesideRow[] = [];
     // Its number may come to be another item's in a long list, not that and its start.
     for (const [key, d] of this.#drawn) if (d.beside) rows.push({ key: `${key} ${d.row.start}`, start: d.row.start, end: d.row.end, ...d.beside });
@@ -1413,7 +1425,8 @@ export class List {
           if ((got?.rows.length ?? 0) < end - start) this.#asked.delete(page);
         },
         (e: unknown) => {
-          if (gen === this.#gen) this.#asked.delete(page);
+          if (source !== this.#source || gen !== this.#gen) return;
+          this.#asked.delete(page);
           if (!isAbort(e)) this.#host.fail(e);
         },
       );

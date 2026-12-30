@@ -1,13 +1,13 @@
 [package]
 name = "escapement-tickwave-look"
-version = "0.3.0"
+version = "0.4.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-escapement-tickwave-view = { version = "0.3.0", path = "../view", default-features = false }
+escapement-tickwave-view = { version = "0.4.0", path = "../view", default-features = false }
 
 [dev-dependencies]
 escapement-tickwave-format = { path = "../format" }

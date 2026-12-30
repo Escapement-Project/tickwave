@@ -20,8 +20,9 @@ impl Capture {
             Some(Went::Item) => self.shelf.show_item(),
             None => {}
         }
-        let chosen = self.navigating.navigation.chosen();
-        self.shelf.show_note(chosen && self.shelf.notes_stand());
+        if !self.navigating.navigation.chosen() {
+            self.shelf.show_note(false);
+        }
     }
 
     /// Shuts the note at the right of the shelf.

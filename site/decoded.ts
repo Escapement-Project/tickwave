@@ -4,6 +4,7 @@
 
 import type { FromWorker, ToWorker } from "../web/src/convert/protocol.ts";
 import { formatBytes } from "../web/src/readouts.ts";
+import type { StartedWorker } from "../web/src/wasm/start.ts";
 import { converter } from "./converter.ts";
 
 export type Bundle = Extract<ToWorker, { op: "bundle" }>;
@@ -23,7 +24,7 @@ export class DecodedToo {
   #held: number | null = null;
   /** The record written last. The next file takes it again where its decoders are the same. */
   #record: Uint8Array | null = null;
-  #worker: Worker | null = null;
+  #worker: StartedWorker | null = null;
   #making: Promise<void> | null = null;
   /** Which tick that is of: one taken back and set again starts anew. */
   #run: object | null = null;

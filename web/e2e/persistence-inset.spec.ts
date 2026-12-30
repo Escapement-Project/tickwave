@@ -93,6 +93,8 @@ async function timeAt(page: Page, inset: Locator, fromRight: number): Promise<nu
   const box = (await overlay(inset).locator("canvas").boundingBox())!;
   await page.mouse.move(box.x + box.width - fromRight, box.y + 14);
   const reading = overlay(inset).locator(".reading");
+  // Once it's drawn for where the pointer is now.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   await expect(reading).toBeVisible();
   return timeIn((await reading.textContent())!);
 }

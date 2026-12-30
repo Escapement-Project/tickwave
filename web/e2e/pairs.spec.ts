@@ -566,6 +566,44 @@ test("a recording whose only wire has no pair says so as the list opens, and whi
   await expect.poll(() => apart(view)).toEqual(["1 edge whose partner may not be recorded"]);
 });
 
+test("Every pair, slow to find the cursors' edges, opens nothing once the reader has gone on, even if back to where they were", async ({ page }, info) => {
+  const { view, every } = await open(page, info);
+  await onFirst(page, view);
+  const { a, b } = await cursors(view);
+  const set = (b: number) => view.evaluate((v, c) => void ((v as View).cursors = c), { a, b });
+  const gone = [
+    async () => (await tool(view, "measure").click(), await tool(view, "measure").click()),
+    async () => (await set(b! + 7), await set(b!)),
+  ];
+  for (const on of gone) {
+    const letGo = await holdCounts(page, ["edges"]);
+    await every.click();
+    await on();
+    await letGo();
+    await settled(view);
+    await expect(shelf(view)).toBeHidden();
+    expect(await cursors(view)).toEqual({ a, b });
+  }
+  await every.click();
+  await expect.poll(() => says(view)).toBe("all 38");
+});
+
+test("a limit taken away while the pairs past it are counted leaves none of its figures", async ({ page }, info) => {
+  const { view } = await open(page, info);
+  await openPairs(view);
+  await expect(lone(view, "wider")).toBeVisible();
+  const letGo = await holdCounts(page, ["pairsPast"]);
+  await limit(view).fill("10");
+  await limit(view).press("Enter");
+  await limit(view).fill("");
+  await limit(view).press("Enter");
+  await letGo();
+  await settled(view);
+  await expect(view.locator("[part=notice]")).toBeHidden();
+  expect((await apart(view)).at(-1)).toBe(`39 with both edges of REQ, the shortest ${nbsp("3 µs")}`);
+  await expect(over(view)).toBeHidden();
+});
+
 test("the edges in no pair and the wider question are each a press away, and pressed again all are listed", async ({ page }, info) => {
   const { view } = await open(page, info);
   await openPairs(view);
@@ -922,14 +960,31 @@ test("of a long recording the first 10,000 pairs are listed, and the 1,000 longe
   await expect.poll(() => says(view)).toBe("the first 10,000 of 192,159");
 });
 
-test("a pair past the 10,000 listed is gone to by its bar, and all those over a limit are listed alone", async ({ page }, info) => {
-  // 10,500 periods of 10 µs, then 1,500 of 20, one of 45 and another of 10.
+/** The list of CLK's 12,002 periods: 10,500 of 10 µs, then 1,500 of 20, one of 45 and another of 10.
+ * `longest` is a point on the bar of the 45. */
+async function many(page: Page, info: TestInfo): Promise<{ view: Locator; longest: readonly [number, number] }> {
   const periods = [...Array<number>(10_500).fill(10), ...Array<number>(1500).fill(20), 45, 10];
   const { view } = await openWith(page, info, { CLK: periods.reduce((at, p) => [...at, at.at(-2)! + p, at.at(-2)! + p + 5], [100, 105]) }, 150_000, { window: [100, 300] });
   await openList(view, "pairs");
   await expect.poll(() => says(view)).toBe("the first 10,000 of 12,002");
-  const last = await list(view).locator(".spread .some").evaluate((p) => { const b = p.getBoundingClientRect(); return [b.right - 1, b.bottom - 1] as const; });
-  await page.mouse.click(...last);
+  const longest = await list(view).locator(".spread .some").evaluate((p) => { const b = p.getBoundingClientRect(); return [b.right - 1, b.bottom - 1] as const; });
+  return { view, longest };
+}
+
+test("a pair looked for past the 10,000 listed isn't gone to once other edges are chosen", async ({ page }, info) => {
+  const { view, longest } = await many(page, info);
+  const letGo = await holdCounts(page, ["pairsOn"]);
+  await page.mouse.click(...longest);
+  await ask(view, 1, { kind: "fall" });
+  await letGo();
+  await expect.poll(() => figures(view)).toEqual(["5 µs", "5 µs", "5 µs"].map(nbsp));
+  await expect(view.locator("[part=notice]")).toBeHidden();
+  await expect(details(view)).toBeHidden();
+});
+
+test("a pair past the 10,000 listed is gone to by its bar, and all those over a limit are listed alone", async ({ page }, info) => {
+  const { view, longest } = await many(page, info);
+  await page.mouse.click(...longest);
   await expect.poll(() => cellsOf(view)).toEqual(["CLK \u2191 135.100 ms", "45 µs to the next", "CLK \u2191 135.145 ms"]);
   // It lies in none of the rows.
   await expect(place(view)).toHaveText("");
@@ -953,6 +1008,19 @@ test("a pair past the 10,000 listed is gone to by its bar, and all those over a 
   await expect.poll(() => says(view)).toMatch(/^the shortest 1,000 of 10,501/);
   await order.selectOption({ label: "Longest first" });
   await expect.poll(() => says(view)).toMatch(/^the longest 1,000 of 10,501/);
+});
+
+test("the figures keep their places while pairs of other edges are looked for", async ({ page }, info) => {
+  const { view } = await open(page, info);
+  await openPairs(view);
+  const lefts = () => list(view).locator(".chips .chip").evaluateAll((all) => all.map((c) => Math.round(c.getBoundingClientRect().left)));
+  const were = await lefts();
+  const letGo = await holdCounts(page, ["pairsOn"]);
+  await ask(view, 1, { kind: "fall" });
+  await expect.poll(() => figures(view)).toEqual(["\u2013", "\u2013", "\u2013"]);
+  expect(await lefts()).toEqual(were);
+  await letGo();
+  await expect.poll(() => figures(view)).not.toContain("\u2013");
 });
 
 test("the keyboard goes through the sentence, the limit, the figures and the rows, and Escape back to the plot", async ({ page }, info) => {
