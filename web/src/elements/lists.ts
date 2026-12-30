@@ -243,9 +243,15 @@ abstract class Search extends Lists {
 
   /** Where it stands, as the decode last said. */
   abstract at(): { readonly found: number; readonly at: number; readonly over: boolean } | null;
+  /** What it says where the search found nothing. */
+  protected abstract readonly none: string;
   /** The notes among its rows. */
   notes(): readonly Annotation[] {
     return [];
+  }
+
+  override get empty(): string {
+    return this.done === null ? this.none : "None so far.";
   }
 
   get groups(): FoundPage["groups"] {
@@ -347,7 +353,7 @@ export class ErrorsList extends Search {
   readonly icon = "errors";
   readonly name = "errors";
   readonly errors = true;
-  override get empty(): string {
+  protected get none(): string {
     const expected = this.at()?.expected ?? 0;
     return expected === 0 ? "No errors." : `None but the ${expected.toLocaleString("en-US")} you expect.`;
   }
@@ -394,9 +400,7 @@ export class FindList extends Search {
   readonly name = "find";
   readonly errors = false;
   override readonly field = el("input", "find");
-  override get empty(): string {
-    return "Nothing has that on it.";
-  }
+  protected readonly none = "Nothing has that on it.";
   readonly #tries = el("div", "none");
   /** What the decode was last asked for, and the answers to what was typed: later ones win. */
   #asked: string | null = null;
@@ -682,7 +686,8 @@ export class DecoderList extends Lists {
   }
 
   override get empty(): string {
-    return this.#listed?.state === "too many" ? "What it decodes there is too much to list." : "Nothing here.";
+    if (this.#listed?.state === "too many") return "What it decodes there is too much to list.";
+    return this.done === null ? "Nothing here." : "None so far.";
   }
 
   override get wire(): string | null {

@@ -1194,7 +1194,7 @@ export class List {
 
   #renderNone(s: ListSource): void {
     const n = Math.max(s.count ?? 0, this.#starts.length);
-    const says = this.#windowed && n > 0 ? `None in this window, ${n.toLocaleString("en-US")} in the whole recording.` : s.empty;
+    const says = this.#windowed && n > 0 && s.done === null ? `None in this window, ${n.toLocaleString("en-US")} in the whole recording.` : s.empty;
     if (this.#none.dataset.says === says) return;
     this.#none.dataset.says = says;
     this.#none.replaceChildren(says);

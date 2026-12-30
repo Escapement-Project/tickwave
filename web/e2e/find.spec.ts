@@ -142,6 +142,15 @@ for (const [how, src] of [["from the decode record", RECORD], ["behind the pass"
   });
 }
 
+test("nothing is said to have what is typed only once it has looked everywhere", async ({ page }) => {
+  const view = await finding(page, `src=${LONGER}&${SLOW}`);
+  const none = list(view).locator(".none");
+  await box(view).fill("no such thing");
+  await expect(none).toHaveText("None so far.");
+  await expect(none).toHaveText("Nothing has that on it.", { timeout: 60_000 });
+  await expect(count(view)).not.toContainText("%");
+});
+
 test("a find in pieces misses no match that two of them share", async ({ page }) => {
   const view = await finding(page, `src=${LONGER}&window=0%20100000`);
   await box(view).fill(`dp ${SOME}`);
