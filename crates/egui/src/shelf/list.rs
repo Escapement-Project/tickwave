@@ -149,9 +149,7 @@ impl Columns {
                 .size()
                 .x
         };
-        let step = (scene.analyses.iter().map(|a| a.map.m())).next();
-        let step = step.unwrap_or(escapement_tickwave_view::format::mapping::Mapping::IDENTITY.m());
-        let longest = format_interval(scene.length, scene.timebase, step);
+        let longest = format_interval(scene.length, scene.timebase, scene.facts.step);
         let time = SIDE + icons::ROOM + AFTER;
         let after = time + width(&longest, &p.figures) + GAP;
         let widest =

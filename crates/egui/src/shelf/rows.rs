@@ -8,7 +8,7 @@ use escapement_tickwave_decode::{Id, Item, Store, Tick};
 use escapement_tickwave_present::decoding::Common;
 use escapement_tickwave_present::find::Match;
 use escapement_tickwave_present::{self as present, Line, Row, Shown};
-use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{format_interval, plain_interval};
 
 use super::pairs::Listing;
@@ -335,7 +335,7 @@ impl Scene<'_> {
             row: Row {
                 label: line.text.clone(),
                 marked: !line.doubted.is_empty(),
-                ..self.timed(at, &an.map)
+                ..self.timed(at, an.map.m())
             },
             span: an.on_axis(line.start, Some(last.max(line.start))),
             lights: Some((line.start, last.max(line.start))),
@@ -395,7 +395,7 @@ impl Scene<'_> {
                 let row = Row {
                     label: "Go to this time".to_owned(),
                     kind: kind("time"),
-                    ..self.timed(*at, &Mapping::IDENTITY)
+                    ..self.timed(*at, self.facts.step)
                 };
                 self.other(Key::Time(*at), Mark::Time, Some(*at..*at), row)
             }
@@ -427,15 +427,15 @@ impl Scene<'_> {
 
     fn note_timed(&self, note: &Note) -> Row {
         match &note.at {
-            Some(at) => self.timed(at.start, &Mapping::IDENTITY),
+            Some(at) => self.timed(at.start, self.facts.step),
             None => untimed(),
         }
     }
 
-    /// A row at tick `at` of the axis, to the resolution of what `map` places there, that says
-    /// nothing yet.
-    fn timed(&self, at: i64, map: &Mapping) -> Row {
-        let (tb, step) = (self.timebase, map.m());
+    /// A row at tick `at` of the axis, by a source each of whose ticks is `step` of the axis's, that says
+    /// nothing yet. A time tied to no channel is by the finest source.
+    fn timed(&self, at: i64, step: Ratio) -> Row {
+        let tb = self.timebase;
         Row {
             time: format_interval(at, tb, step),
             ms: plain_interval(at, tb, step, "ms").unwrap_or_default(),
