@@ -112,6 +112,22 @@ test("a stretch at a time gives what the span read whole gives, and says how far
   assert.deepEqual([under + at + over, at > 0], [first.count, true]);
 });
 
+test("the longest and the shortest of those that last so long are listed, a tie by its time", async () => {
+  const r = await open();
+  const ends = [end(SWDIO, "edge"), end(SWCLK, "rise")] as const;
+  const { read } = await readAll(r, ends);
+  const told = (await byTheRule(r, ends, 0, LENGTH, [])).pairs.map(([a, b]) => [a, b, b - a]);
+  const [least, most] = [read.shortest[2] + 1, read.longest[2]];
+  const within = told.filter(([, , t]) => t >= least && t < most);
+  assert.ok(within.length > 1000, `${within.length} pairs`);
+  for (const [by, way] of [["longest", -1], ["shortest", 1]] as const) {
+    const n = await r.pairs({ ends, start: 0, end: LENGTH, shape: [], lasting: [least, most], by }, 700);
+    let some = await r.pairsOn(n, undefined, 0);
+    while (!some.done) some = await r.pairsOn(n, undefined, 0);
+    assert.deepEqual([...some.first], within.toSorted((a, b) => way * (a[2] - b[2]) || a[0] - b[0]).slice(0, 1000).flat(), by);
+  }
+});
+
 test("the first pairs are in order of time, and those asked for by how long they last alone", async () => {
   const r = await open();
   const ends = [end(SWDIO, "edge"), end(SWCLK, "rise")] as const;

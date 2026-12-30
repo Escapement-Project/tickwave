@@ -4,7 +4,7 @@
 // of them in time and the shortest and the longest.
 
 import { isMergePreview } from "../merge-preview.ts";
-import { EDGE_KINDS, formatPair, pairLimit, ticksPast, type ChannelShape, type EdgeKind, type PairEnd, type PairsAsk, type PairsPast, type PairsRead, type PairsReading, type Side } from "../pairs.ts";
+import { EDGE_KINDS, formatPair, pairLimit, ticksPast, type ChannelShape, type EdgeKind, type PairEnd, type PairOrder, type PairsAsk, type PairsPast, type PairsRead, type PairsReading, type Side } from "../pairs.ts";
 import { formatCount, plainFigure, TIME_UNITS } from "../readouts.ts";
 import { stretchOf } from "../render/small.ts";
 import { isAbort, type Ratio } from "../source.ts";
@@ -107,7 +107,6 @@ export interface PairsShelf {
  * end, or whose partner may lie where nothing was recorded. */
 type Lone = 0 | 1 | "unsure";
 type Alone = Side | Lone;
-type Order = "time" | "longest" | "shortest";
 
 interface Limit {
   readonly time: TimeSpec;
@@ -165,7 +164,7 @@ export class PairsList extends Lists {
   #held = false;
   #counting: Promise<void> | null = null;
   #countAgain = false;
-  #order: Order = "time";
+  #order: PairOrder = "time";
   #alone: Alone | null = null;
   /** The end that takes both edges since its chip was pressed, and which it took before. */
   #widened: { readonly end: 0 | 1; readonly from: EdgeKind } | null = null;
@@ -173,11 +172,9 @@ export class PairsList extends Lists {
   #gone: { readonly by: string; readonly to: PairShown; readonly back: () => void } | null = null;
   /** The rows listed: each pair's edges and its length, NaN for an edge in no pair. */
   #rows: Float64Array = NONE;
-  /** The first pairs on one side of the limit, by the ticks they last, where neither the first of all nor
-   * the shortest and the longest hold them. */
-  #sought: { readonly ticks: string; readonly rows: Promise<Float64Array | null> } | null = null;
-  /** The rows are from there: the first in time, whatever their order. */
-  #early = false;
+  /** The pairs listed on one side of the limit, by the ticks they last and their order, where neither the
+   * first of all nor the shortest and the longest hold them. */
+  #sought: { readonly of: string; readonly rows: Promise<Float64Array | null> } | null = null;
   #stretch: ReturnType<typeof stretchOf> | null = null;
 
   constructor(host: ListsHost, pairs: PairsHost, shelf: PairsShelf) {
@@ -596,7 +593,7 @@ export class PairsList extends Lists {
       value: this.#order,
       usual: "time",
       take: (v) => {
-        this.#order = v as Order;
+        this.#order = v as PairOrder;
         this.#shelf.restart();
       },
     };
@@ -615,7 +612,7 @@ export class PairsList extends Lists {
     const a = this.#alone;
     const count = a === null ? r.count : a === "unsure" ? r.unsure.count : lone(a) ? r.alone[a].count : (this.#past?.[a] ?? held);
     const narrowed = a === null ? null : () => this.#narrow(a);
-    if (held > 0 && held < count && r.done) return { lead: this.inTime || this.#early ? "the first " : `the ${this.#order} `, n: held, tail: ` of ${formatCount(count)}`, narrowed };
+    if (held > 0 && held < count && r.done) return { lead: this.inTime ? "the first " : `the ${this.#order} `, n: held, tail: ` of ${formatCount(count)}`, narrowed };
     if (a !== null && !lone(a)) return { lead: "", n: count, tail: ` of ${formatCount(r.count)}`, narrowed };
     return { lead: a === null && r.done ? "all " : "", n: count, tail: r.done ? "" : " so far", narrowed };
   }
@@ -658,15 +655,13 @@ export class PairsList extends Lists {
     this.#go();
     if (!this.#read) return null;
     let rows = this.#listed(this.#read);
-    let early = false;
     while (rows === null) {
       const sought = this.#sought!;
       const all = await sought.rows;
       if (!this.#read || !all) return null;
-      early = sought === this.#sought;
-      rows = early ? ordered(all, this.#order) : this.#listed(this.#read);
+      rows = sought === this.#sought ? all : this.#listed(this.#read);
     }
-    [this.#rows, this.#early] = [rows, early];
+    this.#rows = rows;
     const n = rows.length / 3;
     return Float64Array.from({ length: 2 * n }, (_, i) => rows[3 * (i % n) + (i < n ? 0 : 1)]);
   }
@@ -688,22 +683,23 @@ export class PairsList extends Lists {
     // Fewer than are listed: those are all there are.
     if (held.length < r[furthest].length) return ordered(held, this.#order);
     if (this.#order === furthest) return held;
-    const ticks = `${least} ${end}`;
-    if (this.#sought?.ticks !== ticks) {
+    const of = `${least} ${end} ${this.#order}`;
+    if (this.#sought?.of !== of) {
       if (this.#held || !r.done) return past(this.#order === "time" ? r.first : r[this.#order]);
-      this.#sought = { ticks, rows: this.#within(least, end, Infinity) };
+      this.#sought = { of, rows: this.#within([least, end], Infinity, this.#order) };
     }
     return null;
   }
 
-  /** The first `most` pairs that last from `least` ticks to less than `end`, read on their own. */
-  async #within(least: number, end: number, most: number): Promise<Float64Array | null> {
+  /** The pairs that last from the one to less than the other of `lasting`, in ticks, read on their own: the
+   * first `most` in time, or as many as are listed `by` another order. */
+  async #within(lasting: readonly [number, number], most: number, by: PairOrder): Promise<Float64Array | null> {
     const l = this.#pairs.loaded();
     if (!l?.source.pairs) return null;
-    const own = await l.source.pairs({ ...(JSON.parse(this.#asked) as PairsAsk), lasting: [least, end] });
+    const own = await l.source.pairs({ ...(JSON.parse(this.#asked) as PairsAsk), lasting, by });
     try {
       let read = await own.on();
-      while (!read.done && read.first.length < 3 * Math.min(most, FIRST)) read = await own.on();
+      while (!read.done && (by !== "time" || read.first.length < 3 * Math.min(most, FIRST))) read = await own.on();
       return read.first;
     } finally {
       own.close();
@@ -907,7 +903,7 @@ export class PairsList extends Lists {
     };
     const held = at(r.first);
     if (held || this.#whole) return held;
-    const found = await this.#within(least, end, 1);
+    const found = await this.#within([least, end], 1, "time");
     return found && at(found);
   }
 
@@ -996,7 +992,7 @@ function kept(of: Float64Array, wanted: (ticks: number) => boolean): Float64Arra
 }
 
 /** The pairs `of`, any order, in order `by`: of equal lengths the earliest first. */
-function ordered(of: Float64Array, by: Order): Float64Array {
+function ordered(of: Float64Array, by: PairOrder): Float64Array {
   const at = Array.from({ length: of.length / 3 }, (_, i) => i);
   const long = (i: number) => of[3 * i + 2];
   const start = (a: number, b: number) => of[3 * a] - of[3 * b];
