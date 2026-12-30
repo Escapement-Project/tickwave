@@ -432,6 +432,8 @@ export class TickwaveView extends TickwaveElement {
   #textSeq = 0;
   /** The last read of the text's annotations (`#reannotate`). */
   #annotating: Promise<void> | null = null;
+  /** How many of them are being read. */
+  #reannotating = 0;
   /** The rows last drawn, by channel index: a change of order alone keeps the view's place. */
   #rowSet = "";
   /** The mismatches between the page's summary and the recording's, warned of once each. */
@@ -987,7 +989,7 @@ export class TickwaveView extends TickwaveElement {
     if (text === this.#annotationsText) return;
     this.#annotationsText = text;
     if (!this.#annotated) this.#keepLane(null);
-    this.#annotating = this.#reannotate();
+    this.#annotateAgain();
   }
 
   /**
@@ -1101,6 +1103,21 @@ export class TickwaveView extends TickwaveElement {
     } catch (e) {
       this.#pageSet.refused = e;
     }
+  }
+
+  #annotateAgain(): void {
+    this.#reannotating++;
+    this.#annotating = this.#reannotate().finally(() => this.#reannotating--);
+  }
+
+  /** Has recording `src`, the one shown, decode by `recipe`, once annotations asked for before it are
+   * in: it goes over their tables. */
+  async #giveRecipe(recipe: string, src: string | null): Promise<void> {
+    if (this.#reannotating > 0) {
+      await this.#annotationsIn();
+      if (this.#askedSrc !== src) return;
+    }
+    this.#decoding.recipe = recipe;
   }
 
   /** The annotations again, from the text or the file, over the recording already shown. */
@@ -1253,7 +1270,7 @@ export class TickwaveView extends TickwaveElement {
       this.#askedSrc = src;
     } else if (given.refused !== undefined) this.fail(given.refused);
     if (given.marks && !this.#loaded) this.#pendingMarks = given.marks;
-    if (given.recipe !== undefined) this.#decoding.recipe = given.recipe;
+    if (given.recipe !== undefined) void this.#giveRecipe(given.recipe, src);
     if (given.item !== undefined) this.#decoding.selectedItem = given.item;
     if (!open) {
       this.#fetchHead();
@@ -1325,7 +1342,7 @@ export class TickwaveView extends TickwaveElement {
             this.#apply();
           }
           this.reportSidecar(list);
-          if (this.#annotationsText !== text) this.#annotating = this.#reannotate();
+          if (this.#annotationsText !== text) this.#annotateAgain();
           // The view may have moved past the span read while it was read.
           else this.#readMore();
           return this.#loaded;
@@ -3192,7 +3209,7 @@ export class TickwaveView extends TickwaveElement {
         else this.#plot.invalidate();
       },
       landed: () => this.#annotationsIn(),
-      again: () => void (this.#annotating = this.#reannotate()),
+      again: () => this.#annotateAgain(),
       open: async (id, go) => {
         if (go) {
           this.#openNote(id);
