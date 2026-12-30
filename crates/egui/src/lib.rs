@@ -68,7 +68,7 @@ mod viewer;
 mod tests;
 
 #[cfg(feature = "article")]
-pub use article::Article;
+pub use article::{Article, Linked};
 pub use cells::RowSays;
 #[cfg(feature = "decode")]
 pub use channel_sheet::{ChannelRow, ChannelSheet, RowEntry, RowWay};

@@ -1,6 +1,7 @@
 //! What an article's links and figures read (`article::Reads`): notes and decoded items by their
 //! citations, each over a stretch of its own while the view's window is elsewhere.
 
+mod link;
 mod view;
 
 use std::sync::Arc;
@@ -139,8 +140,8 @@ fn text(
             for (name, columns) in &t.cites {
                 t.said
                     .push(match t.reads.cite(ui.ctx(), of, name, *columns) {
-                        Says::Waits(_) => Said::Waits,
-                        Says::No(why) => Said::No(why.to_owned()),
+                        Says::Waits(..) => Said::Waits,
+                        Says::No(_, why) => Said::No(why.to_owned()),
                         Says::Is(figure) => Said::Is(Box::new(Shown {
                             note: figure.note.clone(),
                             item: figure.item,

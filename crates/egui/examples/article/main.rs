@@ -63,11 +63,20 @@ impl Page {
 
     fn text(&mut self, ui: &mut egui::Ui) {
         ui.heading("How a probe says hello");
-        ui.label(
-            "Before anything else a debug probe has to find out what it is wired to. It holds the data \
-             wire high for long enough to reset the chip's debug port, says that it wants to talk SWD, \
-             and then asks who it is.",
-        );
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.label("Before anything else a debug probe has to find out what it is wired to. It ");
+            self.article
+                .link(ui, "holds the data wire high", "reset-clock");
+            ui.label(
+                " for long enough to reset the chip's debug port, says that it wants to talk SWD, \
+                 and then asks the chip who it is. ",
+            );
+            self.article.link(ui, "All of that", "attach");
+            ui.label(" takes less than half a millisecond.");
+        });
+        ui.add_space(12.0);
+        ui.label("Here is the recording that it is from, to look around in:");
         ui.add_space(12.0);
         self.article.show(ui);
         ui.add_space(12.0);

@@ -14,7 +14,7 @@ use crate::graph::Shown;
 use crate::tests::decode::uart_lines;
 use crate::tests::record::{fixture, open};
 use crate::tests::{click, drag, palette, right_click, wheel};
-use crate::{Article, Window};
+use crate::{Article, Linked, Window};
 
 /// `super::NOTES`, with a point that says more, on the clock.
 const NOTES: &str = r#"
@@ -38,10 +38,18 @@ const READ: &str = super::READ;
 /// Under the last row.
 const UNDER: f32 = 6.0;
 
-/// An app's page: a stretch of its own, its articles one under the other, and as much again.
+/// An app's page: a line with links into its first article, a stretch of its own, its
+/// articles one under the other, and as much again.
 pub(super) struct Page {
     pub articles: Vec<Article>,
+    /// The words of each and what it cites, and how far down their line is.
+    pub links: (Vec<(&'static str, &'static str)>, f32),
+    pub linked: Vec<Linked>,
+    /// How often one said that the view is away.
+    pub away: usize,
     pub above: f32,
+    /// It has its articles put away.
+    pub hides: bool,
     /// Where each lay in the last frame, and how far the page has scrolled.
     pub at: Vec<Rect>,
     pub scrolled: f32,
@@ -54,9 +62,23 @@ pub(super) fn page(
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, page: &mut Page| {
             let all = egui::ScrollArea::vertical().show(ui, |ui| {
+                let (links, down) = &page.links;
+                page.linked.clear();
+                if !links.is_empty() {
+                    ui.add_space(*down);
+                    ui.horizontal_wrapped(|ui| {
+                        for (words, citation) in links {
+                            ui.label("See");
+                            let linked = page.articles[0].link(ui, *words, citation);
+                            page.away += usize::from(linked.away);
+                            page.linked.push(linked);
+                        }
+                    });
+                }
                 ui.add_space(page.above);
                 page.at.clear();
-                for article in &mut page.articles {
+                let shown = page.articles.iter_mut().filter(|_| !page.hides);
+                for article in shown {
                     page.at.push(article.show(ui).rect);
                 }
                 ui.add_space(900.0);
@@ -65,7 +87,11 @@ pub(super) fn page(
         },
         Page {
             articles: vec![],
+            links: (vec![], 0.0),
+            linked: vec![],
+            away: 0,
             above: 40.0,
+            hides: false,
             at: vec![],
             scrolled: 0.0,
         },
@@ -84,12 +110,12 @@ pub(super) fn read(size: Vec2) -> Harness<'static, Page> {
     })
 }
 
-fn dressed(mut article: Article) -> Article {
+pub(super) fn dressed(mut article: Article) -> Article {
     article.palette(palette());
     article
 }
 
-const WIDE: Vec2 = vec2(1000.0, 700.0);
+pub(super) const WIDE: Vec2 = vec2(1000.0, 700.0);
 
 /// Steps until nothing is still read or decoded, and nothing goes on moving.
 pub(super) fn rests(h: &mut Harness<'_, Page>) {
@@ -107,6 +133,17 @@ pub(super) fn rests(h: &mut Harness<'_, Page>) {
         std::thread::sleep(Duration::from_millis(1));
     }
     h.run_steps(10);
+}
+
+/// `n` frames of a display's, where the harness's own take a quarter of a second, with some time for what
+/// is read meanwhile.
+pub(super) fn frames(h: &mut Harness<'_, Page>, n: usize) {
+    for _ in 0..n {
+        let now = h.ctx.input(|i| i.time);
+        h.input_mut().time = Some(now + 1.0 / 60.0);
+        h.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 pub(super) fn article<'a>(h: &'a Harness<'_, Page>) -> &'a Article {
@@ -234,7 +271,7 @@ fn a_drag_moves_the_plot_and_one_on_the_axis_sets_the_cursors() {
 }
 
 /// A decoded item's citation and the alias of it go to the same item: its surroundings, its card with
-/// its fields and the notes on it, and its row.
+/// its fields and the notes on it with their measures, and its row.
 #[test]
 fn a_citation_goes_to_the_item_with_its_card() {
     for cited in [READ, "dpidr-read"] {
@@ -493,8 +530,12 @@ fn the_notes_take_the_lines_they_need() {
 fn a_height_given_is_kept_and_the_rows_scroll_in_it() {
     let mut h = read(WIDE);
     h.state_mut().articles[0].height(Some(240.0));
-    rests(&mut h);
-    assert_eq!(height(&h), 240.0);
+    // However little of the page is left on the screen under its top.
+    for above in [600.0, 40.0] {
+        h.state_mut().above = above;
+        rests(&mut h);
+        assert_eq!(height(&h), 240.0);
+    }
     go_to(&mut h, READ);
     assert_eq!(height(&h), 240.0);
     // The page stays, and the rows go under their axis.

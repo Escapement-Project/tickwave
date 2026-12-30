@@ -16,14 +16,22 @@ use crate::decode::{Decode, DecodeOptions, DecodeState, Expected};
 use crate::shelf::alone::Alone;
 use crate::{Cursors, Palette, TraceState, ViewState, Viewer, ViewerOptions, Window, Y};
 
+mod figure;
+mod link;
 mod menu;
 mod notes;
 pub(crate) mod reads;
+mod sight;
 mod stands;
 mod view;
 
+pub use link::Linked;
+
+use figure::Figures;
+use link::Links;
 use notes::Notes;
 use reads::Reads;
+use sight::Sight;
 use stands::{Going, Stands};
 
 /// What the recording's own thread and the decode's keep read of it, each.
@@ -52,10 +60,16 @@ pub struct Article {
     palette: Option<Arc<Palette>>,
     height: Option<f32>,
     pub(crate) reads: Reads,
+    figures: Figures,
+    links: Links,
     notes: Notes,
     stands: Stands,
     /// What it is on its way to.
     pub(crate) going: Option<Going>,
+    /// What it came to is being brought into sight.
+    sight: Option<Sight>,
+    /// The last pass that `show` drew it in.
+    shown: Option<u64>,
     /// What the graph is to frame next.
     framing: Option<Range<i64>>,
     pub(crate) trail: escapement_tickwave_present::trail::Trail,
@@ -96,6 +110,7 @@ impl Article {
         Self::with(ctx, name.into(), Arc::new(open), sidecar)
     }
 
+    /// What reads the view and what decodes each open it for themselves.
     fn with(
         ctx: &egui::Context,
         name: String,
@@ -146,9 +161,13 @@ impl Article {
             palette: None,
             height: None,
             reads: Reads::default(),
+            figures: Figures::default(),
+            links: Links::default(),
             notes: Notes::default(),
             stands: Stands::default(),
             going: None,
+            sight: None,
+            shown: None,
             framing: None,
             trail: Default::default(),
             card: Alone::default(),
@@ -220,6 +239,12 @@ impl Article {
     /// The window, the rows' heights and the note in focus, as the graph has them.
     pub fn state_mut(&mut self) -> &mut ViewState {
         &mut self.state
+    }
+
+    /// What it is drawn with in `ui`.
+    fn face(&self, ui: &egui::Ui) -> Arc<Palette> {
+        let own = self.palette.clone();
+        own.unwrap_or_else(|| Palette::from_visuals(ui.visuals()).into())
     }
 
     /// What it is of, on one line: how long, the channels it shows, and how many notes it has.

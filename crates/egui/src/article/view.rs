@@ -20,6 +20,7 @@ const UNDER: f32 = 6.0;
 /// The most that the card takes of a height given, and the least that is left to the rows.
 const CARD: f32 = 0.46;
 const LEAST: f32 = 60.0;
+
 /// From how wide the column of names is the count of errors has its word.
 const WORDED: f32 = 200.0;
 
@@ -27,10 +28,11 @@ impl Article {
     /// Shows it in `ui`, as wide as that has room. The wheel scrolls the app's own page until the plot
     /// has been pressed; with Ctrl, or a pinch, it zooms at once.
     pub fn show(&mut self, ui: &mut Ui) -> Response {
-        let own = self.palette.clone();
-        let palette = own.unwrap_or_else(|| Palette::from_visuals(ui.visuals()).into());
+        let palette = self.face(ui);
+        self.shown = Some(ui.ctx().cumulative_pass_nr());
         let decode = self.decoded.as_ref().map(|(decode, _)| decode);
         self.notes.read(&self.viewer, decode);
+        self.lets_go(ui);
         self.arrive(ui.ctx());
         let id = ("tickwave article", self.viewer.id());
         let shown = ui.push_id(id, |ui| {
@@ -55,13 +57,18 @@ impl Article {
                     false => UNDER,
                 };
                 let room = (height - (over - from.y) - card).max(LEAST);
+                // The app's page may have less left than that on the screen, and scrolls.
                 let rows = ScrollArea::vertical().id_salt("rows").max_height(room);
-                let rows = rows.auto_shrink([false; 2]);
+                let mut rows = rows.min_scrolled_height(room).auto_shrink([false; 2]);
+                if let Some(to) = self.rows_to() {
+                    rows = rows.vertical_scroll_offset(to);
+                }
                 let rows = rows.show(ui, |ui| {
                     let response = self.graph(ui, p);
                     self.stay(ui);
                     response
                 });
+                self.rows_in_sight(ui, &rows);
                 rows.inner
             }
         };
@@ -94,6 +101,7 @@ impl Article {
         self.stay(ui);
         self.ask_menu(ui.ctx(), &shown, menu);
         let all = Rect::from_min_max(from, pos2(rows.right(), ui.cursor().top()));
+        self.view_in_sight(ui, &shown, all, over);
         let under = if carded { 0 } else { ROUND };
         let round = CornerRadius {
             sw: under,
@@ -192,7 +200,7 @@ impl Article {
         );
         painter.galley(text, says, p.fault_ink);
         if r.clicked() {
-            self.going = decode.first_error().map(Going::to);
+            self.going = decode.first_error().map(Going::there);
             ui.ctx().request_repaint();
         }
         r.on_hover_text("Go to the first");

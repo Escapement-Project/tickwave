@@ -9,6 +9,7 @@ use escapement_tickwave_view::readouts::format_interval;
 use super::Article;
 use super::notes::noted;
 use super::reads::Says;
+use super::sight::Sight;
 use crate::Window;
 use crate::shelf::alone;
 use crate::shelf::{Note, NoteCard};
@@ -35,6 +36,8 @@ pub(crate) struct Going {
     citation: String,
     /// An alias's own words are asked for, not the item it names.
     words: bool,
+    /// The app's page scrolls there too.
+    page: bool,
 }
 
 impl Going {
@@ -42,13 +45,22 @@ impl Going {
         Self {
             citation,
             words: false,
+            page: false,
+        }
+    }
+
+    /// `to`, for a press elsewhere in the app's page.
+    pub fn there(citation: String) -> Self {
+        Self {
+            page: true,
+            ..Self::to(citation)
         }
     }
 
     pub fn words(citation: String) -> Self {
         Self {
             words: true,
-            citation,
+            ..Self::to(citation)
         }
     }
 }
@@ -82,15 +94,17 @@ impl Article {
         let reads = (&self.viewer, decode);
         let figure = match self.reads.cite(ctx, reads, &going.citation, None) {
             Says::Is(figure) => figure,
-            Says::No(why) => {
+            Says::No(_, why) => {
                 self.stands = Stands::Nowhere(why.to_owned());
+                self.sight = Some(Sight::new(going.page));
                 self.going = None;
                 return;
             }
             // What is there stays, as in a page.
-            Says::Waits(_) => return,
+            Says::Waits(..) => return,
         };
         let note = figure.note;
+        self.sight = Some(Sight::new(going.page));
         // Where the graph is easing to already, of a note pressed on it.
         let length = self.viewer.facts().length;
         self.state.window = Window::At(around(note.start, note.end, length, 1));
