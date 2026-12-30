@@ -348,8 +348,9 @@ impl<'a> Graph<'a> {
                 continue;
             }
             let (name, mut all) = match listing.zip(of) {
-                Some((l, b)) => l.blocks[b].clone(),
-                None => (self.row_name(layout, facts, r), Vec::new()),
+                // The listing knows a row of several by its first alone.
+                Some((l, b)) if channels.len() < 2 => l.blocks[b].clone(),
+                _ => (self.row_name(layout, facts, r), Vec::new()),
             };
             all.extend(channels);
             let at = |c: &usize| self.order.iter().position(|o| o == c);
