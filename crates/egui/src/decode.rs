@@ -1594,6 +1594,7 @@ pub(crate) fn tracked(
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
         let taken = g.shown.as_ref().is_some_and(|a| a.window == shown.window);
+        let taken = taken && !escaped(ui, &shown);
         let none = NO_ITEM[usize::from(cursors)];
         let said = go_on(r, state, &asked, taken, found, none);
         moved_on(ui.ctx(), response.id, state, said);
@@ -1899,6 +1900,16 @@ fn painting(
         });
     }
     painting
+}
+
+/// Escape is pressed in this frame: a look past the window is about to end (`DecodeState::stop_look`),
+/// and goes no further in it.
+fn escaped(ui: &Ui, shown: &Shown) -> bool {
+    let escaped = shown.escaped || ui.input(|i| i.key_pressed(egui::Key::Escape));
+    if escaped {
+        ui.ctx().request_repaint();
+    }
+    escaped
 }
 
 /// The seek Enter on the plot starts at `shown.entered`, which the reader moving the window, other

@@ -122,7 +122,7 @@ impl Shelf<'_> {
             }
             Does::Zoom => {
                 if let Some(one) = self.state.pairs.selected {
-                    asks.window = Some(around(&one.span(), &self.shown.window));
+                    asks.window = Some(around(&one.span(), &self.shown.target));
                 }
             }
         }
@@ -161,7 +161,7 @@ impl Shelf<'_> {
         if let Some(seen) = (self.state.pairs.going.seen).take_if(|seen| seen.by == by) {
             let (window, offset) = seen.from;
             if let Some((to, stood)) = seen.to {
-                asks.window = (to == self.shown.window).then_some(window);
+                asks.window = (to == self.shown.target).then_some(window);
                 // Where the reader has scrolled it since, it stays.
                 view.back = (stood == view.offset).then_some(offset);
             }
@@ -175,7 +175,7 @@ impl Shelf<'_> {
     }
 
     fn pair_found(&mut self, by: By, pair: Pair, asks: &mut Asks) {
-        let stands = (self.shown.window.clone(), self.state.view.offset);
+        let stands = (self.shown.target.clone(), self.state.view.offset);
         // From one straight to the next, the way back is that of both.
         let from = match self.state.pairs.going.seen.take() {
             Some(seen) if seen.to.as_ref() == Some(&stands) => seen.from,
@@ -194,7 +194,7 @@ impl Shelf<'_> {
         self.state.stand(Stands::Pair);
         let pairs = &mut self.state.pairs;
         (pairs.selected, pairs.going) = (Some(one), Going::default());
-        let (at, window) = (one.span(), &self.shown.window);
+        let (at, window) = (one.span(), &self.shown.target);
         let share = (at.end - at.start) as f64 / (window.end - window.start).max(1) as f64;
         let width = f64::from(self.shown.plot.end - self.shown.plot.start);
         let seen = at.is_empty() || share <= MOST && share * width >= LEAST;

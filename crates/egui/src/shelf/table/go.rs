@@ -70,7 +70,7 @@ impl Going {
             return;
         }
         if let Some(seen) = self.seen.take_if(|seen| seen.figure == figure) {
-            let stands = seen.to.as_ref() == Some(&on.shown.window);
+            let stands = seen.to.as_ref() == Some(&on.shown.target);
             did.sees = Some(Sees {
                 window: stands.then_some(seen.from),
                 back: true,
@@ -93,7 +93,7 @@ impl Going {
     }
 
     fn see(&mut self, figure: Figure, at: Range<i64>, on: &On<'_>, did: &mut Did) {
-        let from = on.shown.window.clone();
+        let from = on.shown.target.clone();
         did.sees = Some(Sees {
             channel: Some(figure.0),
             window: Some(around(&at, &from)),
@@ -119,7 +119,7 @@ impl Going {
             && !std::mem::take(&mut seen.asked)
             && seen.to.is_none()
         {
-            seen.to = Some(on.shown.window.clone());
+            seen.to = Some(on.shown.target.clone());
         }
         let Some((figure, (found, ended))) = (self.sought.as_ref()).map(|(f, a)| (*f, a.take()))
         else {

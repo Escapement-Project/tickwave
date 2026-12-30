@@ -407,7 +407,8 @@ A `ViewState` holds the window, the value range, the rows' heights the reader se
 note. The
 window follows the recording's end, or stays where it was put. The value range fits what the window
 shows, or stays where it was moved. The graph and the strip change the state as the reader moves
-them, and you can change it too. A pan or a zoom gives the window a place of its own,
+them, and you can change it too: a window you set is drawn at once, and `ViewState::go` eases to one,
+as a zoom step does. A pan or a zoom gives the window a place of its own,
 and setting it to follow again resumes following. A zoom while following a recording being written
 keeps following, at the new span, about the end; with `Graph::follow_zoomed` off it stops there, as a
 pan does. A drag that sets cursors A and B stops following, so the stretch stays where it was drawn.

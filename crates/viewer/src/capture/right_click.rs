@@ -12,9 +12,7 @@ use escapement_tickwave_decode::recipe::{Analysis, Input, Recipe};
 use escapement_tickwave_egui::controls::menu_item;
 use escapement_tickwave_egui::view::format::annotations::Citation;
 use escapement_tickwave_egui::view::format::annotations::persistence::Anchor;
-use escapement_tickwave_egui::{
-    Expected, Graph, RowMenu, SelectedItem, ShapeChange, Shown, Window,
-};
+use escapement_tickwave_egui::{Expected, Graph, RowMenu, SelectedItem, ShapeChange, Shown};
 use escapement_tickwave_viewing::page::{At, link};
 
 use super::off::UNSAVED;
@@ -479,7 +477,7 @@ impl Capture {
         let length = self.time(span.end - span.start);
         heading(ui, &format!("A to B, {length}"));
         if entry(ui, "Zoom to it", None, None, None) {
-            self.state.window = Window::At(navigation::around(span.clone(), self.length));
+            self.state.go(navigation::around(span.clone(), self.length));
         }
         self.note_entry(ui, || About::Stretch(span.clone(), vec![]));
         self.read_notes(ui.ctx());

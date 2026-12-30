@@ -191,7 +191,7 @@ impl Shelf<'_> {
                 }
             }
             Act::Bring(at) => {
-                let to = bring(&self.shown.window, at);
+                let to = bring(&self.shown.target, at);
                 match (to, &mut self.decoded) {
                     (Some(to), Some((_, state))) => state.jump_to(to),
                     (to, _) => asks.window = to.or(asks.window.take()),
@@ -237,7 +237,7 @@ impl Shelf<'_> {
             }
             RowKey::Channel(c) => asks.channels = vec![c],
             RowKey::Time(t) => {
-                let long = self.shown.window.end - self.shown.window.start;
+                let long = self.shown.target.end - self.shown.target.start;
                 let from = t.saturating_sub(long / 2);
                 asks.time = Some(from..from.saturating_add(long));
             }

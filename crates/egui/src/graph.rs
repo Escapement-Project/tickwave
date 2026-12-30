@@ -2157,6 +2157,14 @@ impl<'a> Graph<'a> {
         })
     }
 
+    /// Has the view ease from the view `shown` last where its host had it go to a window
+    /// (`ViewState::go`).
+    fn goes(&mut self, shown: Option<&View>, memory: &mut Memory, now: f64) {
+        if std::mem::take(&mut self.state.goes) {
+            memory.ease = shown.and_then(|view| self.ease(view, now));
+        }
+    }
+
     /// The window drawn: the ease's at time `now`, or the target where none is under way. An ease
     /// that has run its time ends, and so does one while the graph's frames are slow (`slow`), or
     /// to a window that is no longer the one set: the host's jumps.
@@ -3250,6 +3258,7 @@ impl Widget for Graph<'_> {
             toggle: live,
             under: under.as_ref(),
         };
+        self.goes(last.as_ref(), &mut memory, time);
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
         // After the handles, a row's grip then its bars, the order Tab takes them in; before the
         // moves are given, so a drag let go of gives them this frame.

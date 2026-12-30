@@ -11,7 +11,7 @@ use escapement_tickwave_egui::shelf::{
 use escapement_tickwave_egui::view::format::annotations::{Annotation, Citation, Role};
 use escapement_tickwave_egui::view::readouts::Measure;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
-use escapement_tickwave_egui::{Cursors, Palette, SelectedItem, Window, WrittenNote};
+use escapement_tickwave_egui::{Cursors, Palette, SelectedItem, WrittenNote};
 use escapement_tickwave_format::edit::Fields;
 
 use super::Capture;
@@ -550,7 +550,7 @@ impl Capture {
         let span = note.start..note.end.unwrap_or(note.start);
         let window = self.in_view();
         if span.start > window.end || span.end < window.start {
-            self.state.window = Window::At(navigation::around(span, self.length));
+            self.state.go(navigation::around(span, self.length));
         }
         let document = self.annotating.editing.document();
         let before = std::mem::take(&mut self.cursors);
