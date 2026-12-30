@@ -75,6 +75,18 @@ export function scroller(from: Element): Element | null {
   return document.scrollingElement;
 }
 
+/** Scrolls `el` into sight under the page's header, once: a page that has its own scrolling stop there
+ * as well says so by its scroll padding, and the browser would add that to `el`'s scroll margin. */
+export function intoSight(el: HTMLElement, options: ScrollIntoViewOptions): void {
+  const page = scroller(el);
+  const said = page ? getComputedStyle(page).scrollPaddingTop : "auto";
+  const padding = said.endsWith("%") ? (parseFloat(said) / 100) * page!.clientHeight : parseFloat(said) || 0;
+  const own = el.style.scrollMarginTop;
+  if (padding > 0) el.style.scrollMarginTop = `${Math.max(0, parseFloat(getComputedStyle(el).scrollMarginTop) - padding)}px`;
+  el.scrollIntoView(options);
+  el.style.scrollMarginTop = own;
+}
+
 /** The element with the focus, inside whatever shadow roots hold it. */
 export function deepActiveElement(): Element | null {
   let a = document.activeElement;

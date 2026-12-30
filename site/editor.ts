@@ -18,6 +18,7 @@ import { fileNameOf } from "../web/src/names.ts";
 import { formatInterval } from "../web/src/readouts.ts";
 import type { Role } from "../web/src/roles.ts";
 import { readingStep } from "../web/src/source.ts";
+import { startWorker, type StartedWorker } from "../web/src/wasm/start.ts";
 import { CHANGING } from "../web/src/elements/changing.ts";
 import { WRITING, type WrittenNote } from "../web/src/elements/writing.ts";
 import type { Note, Opening } from "./carry.ts";
@@ -149,14 +150,14 @@ const wholeView = (view: ViewTable) => ({ channels: view.channels ?? [], start: 
 
 /** The worker that edits: the converter's, kept for edits only. One request at a time. */
 class EditWorker {
-  #worker: Worker | null = null;
+  #worker: StartedWorker | null = null;
   #queue: Promise<unknown> = Promise.resolve();
 
   run(text: string, edit: Edit | null): Promise<Edited> {
     const next = this.#queue.then(
       () =>
         new Promise<Edited>((resolve, reject) => {
-          this.#worker ??= new Worker(new URL("./tickwave-convert-worker.js", import.meta.url), { type: "module", name: "tickwave editor" });
+          this.#worker ??= startWorker("tickwave-convert-worker.js", "tickwave editor");
           const w = this.#worker;
           w.onmessage = (e: MessageEvent<FromWorker>) => {
             const m = e.data;

@@ -13,7 +13,7 @@ import { aborted, type Edges, type Overview, type RecordingInfo, type Samples, t
 import type { Version } from "./bytes.ts";
 import type { AnnotationsRead } from "./opened.ts";
 import { FIRST_READ, MAX_DECODED, type Reply, type Request } from "./protocol.ts";
-import { startWorker } from "./start.ts";
+import { startWorker, type StartedWorker } from "./start.ts";
 
 const settings = { firstRead: FIRST_READ, maxDecodedBytes: MAX_DECODED, cacheBytes: 192 << 20 };
 
@@ -23,11 +23,11 @@ export function configure(options: { firstRead?: number; maxDecodedBytes?: numbe
   Object.assign(settings, options);
 }
 
-let worker: Worker | null = null;
+let worker: StartedWorker | null = null;
 let nextId = 1;
 const pending = new Map<number, { resolve(v: unknown): void; reject(e: unknown): void }>();
 
-function start(): Worker {
+function start(): StartedWorker {
   if (worker) return worker;
   const w = startWorker("tickwave-worker.js", "tickwave");
   w.onmessage = (e: MessageEvent<Reply>) => {
@@ -57,7 +57,7 @@ type Body = Request extends infer R ? (R extends { id: number } ? Omit<R, "id"> 
  */
 let batch: Request[] | null = null;
 
-function post(w: Worker, m: Request): void {
+function post(w: StartedWorker, m: Request): void {
   if (!batch) {
     const b: Request[] = (batch = []);
     queueMicrotask(() => {

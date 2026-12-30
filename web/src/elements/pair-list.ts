@@ -8,7 +8,7 @@ import { EDGE_KINDS, formatPair, pairLimit, ticksPast, type ChannelShape, type E
 import { formatCount, plainFigure, TIME_UNITS } from "../readouts.ts";
 import { unscoped } from "../render/fit.ts";
 import { stretchOf } from "../render/small.ts";
-import { isAbort, type Ratio } from "../source.ts";
+import { aborted, isAbort, type Ratio } from "../source.ts";
 import { Spread } from "../spread.ts";
 import { parseTime, typedTime, type TimeSpec } from "../time.ts";
 import type { Loaded } from "./base.ts";
@@ -457,7 +457,8 @@ export class PairsList extends Lists {
         if (reading !== this.#reading) return;
         // While it reads, too many different times are counted once it is done.
         if (under || read.done || !this.#under) [this.#under, this.#bounds] = [under, bounds];
-        this.#past = past;
+        // The limit may have gone meanwhile.
+        this.#past = this.#limit && past;
         this.#draw();
       } while (this.#countAgain);
     };
@@ -644,10 +645,10 @@ export class PairsList extends Lists {
     const figure = (says: "shortest" | "median" | "longest", ticks: number | null, find: () => Promise<PairShown | null>): Chip => ({
       says,
       figure: ticks === null || r?.count === 0 ? "\u2013" : this.#time(ticks),
-      holds: r?.done === false,
+      holds: !r?.done,
       count: 0,
       on: this.#isAt(says),
-      press: () => void this.#goTo(says, find),
+      press: () => this.#goTo(says, find),
     });
     const listed = (of: "shortest" | "longest") => () => Promise.resolve(r && r.count > 0 ? this.#shown(r[of][0], r[of][1], r[of][2]) : null);
     return [
@@ -843,6 +844,8 @@ export class PairsList extends Lists {
   async #lone(tick: number): Promise<PairShown> {
     const [ends, a] = [this.#ends!, this.#alone];
     const of = a === 0 || a === 1 ? ends[a] : ((await this.#endAt(tick)) ?? ends[0]);
+    // Other edges may be asked for by now.
+    if (!this.#read) throw aborted();
     const time = this.host.time(tick, of.channel);
     const edge = this.#edge(of);
     const { num, den } = this.#timebase;
@@ -850,7 +853,7 @@ export class PairsList extends Lists {
       start: tick,
       end: tick,
       ticks: null,
-      room: ((this.#read!.median ?? 0) * num) / den / this.#rate,
+      room: ((this.#read.median ?? 0) * num) / den / this.#rate,
       heading: `${this.#names()[of.channel]} ${KINDS[of.kind].one}${a === "unsure" ? "" : ", in no pair"}`,
       when: [time, null],
       cells: [cell(time, edge, tick, tick)],
@@ -886,7 +889,11 @@ export class PairsList extends Lists {
   }
 
   /** Goes to the pair `find` finds for the chip or the bar `by`, or back where it is there. */
-  async #goTo(by: string, find: () => Promise<PairShown | null>): Promise<void> {
+  #goTo(by: string, find: () => Promise<PairShown | null>): void {
+    void this.#going(by, find).catch((e: unknown) => !isAbort(e) && this.host.fail(e));
+  }
+
+  async #going(by: string, find: () => Promise<PairShown | null>): Promise<void> {
     if (this.#isAt(by)) {
       const { back } = this.#gone!;
       return this.#shelf.leaving(() => {
@@ -915,13 +922,14 @@ export class PairsList extends Lists {
     };
     const held = at(r.first);
     if (held || this.#whole) return held;
+    const reading = this.#reading;
     const found = await this.#within([least, end], 1, "time");
-    return found && at(found);
+    return found && reading === this.#reading ? at(found) : null;
   }
 
   #goToBar(i: number): void {
     const [least, end] = [this.#bounds[i], this.#bounds[i + 1]];
-    void this.#goTo(`bar ${least}`, () => this.#firstOf(least, end)).catch((e: unknown) => !isAbort(e) && this.host.fail(e));
+    this.#goTo(`bar ${least}`, () => this.#firstOf(least, end));
   }
 
   #barSays(i: number): string {

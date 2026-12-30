@@ -4,7 +4,7 @@
 import type { Analysis, DeclaredPersistence, Waiting } from "../annotations.ts";
 import { aborted } from "../source.ts";
 import type { FileTail } from "../wasm/client.ts";
-import { startWorker } from "../wasm/start.ts";
+import { startWorker, type StartedWorker } from "../wasm/start.ts";
 import { Posted } from "./posted.ts";
 import type {
   AliasState,
@@ -47,14 +47,14 @@ import type {
   Values,
 } from "./protocol.ts";
 
-let worker: Worker | null = null;
+let worker: StartedWorker | null = null;
 let nextId = 1;
 let nextKey = 1;
 const pending = new Map<number, { resolve(v: unknown): void; reject(e: unknown): void }>();
 const listeners = new Map<string, (p: DecodePush) => void>();
 const posted = new Posted();
 
-function start(): Worker {
+function start(): StartedWorker {
   if (worker) return worker;
   const w = startWorker("tickwave-decode-worker.js", "tickwave decode");
   w.onmessage = (e: MessageEvent<FromDecodeWorker>) => {

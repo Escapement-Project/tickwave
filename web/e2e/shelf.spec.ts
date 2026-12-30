@@ -552,6 +552,38 @@ test("a small trace stands beside each row on one scale, and what the channel re
   await expect.poll(() => traces(view)).toBe(5);
 });
 
+test("the first row of a find stands where it stays from the moment it's there, the line over the rows with it", async ({ page }) => {
+  const view = await open(page, "src=fixtures/uart.tickwave", FAULTY);
+  await openList(view, "find");
+  const at = await view.evaluate((v) => new Promise<number[]>((done) => {
+    const tops: number[] = [];
+    const row = () => v.shadowRoot!.querySelector(".shelf .row")!.getBoundingClientRect().top;
+    // Before the frame after it comes.
+    const comes = new MutationObserver(() => {
+      if (!v.shadowRoot!.querySelector(".shelf .row")) return;
+      comes.disconnect();
+      tops.push(row());
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        tops.push(row());
+        done(tops);
+      }));
+    });
+    comes.observe(v.shadowRoot!.querySelector(".shelf")!, { subtree: true, childList: true });
+    const field = v.shadowRoot!.querySelector<HTMLInputElement>('[part~="list-find"]')!;
+    field.value = "parity";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }));
+  expect(at[0]).toBe(at[1]);
+  // A line of its own, whether or not what is found has chips yet: a channel's name never has one.
+  const line = () => list(view).evaluate((l) => l.querySelector(".figured")!.getBoundingClientRect().top - l.querySelector(".l2")!.getBoundingClientRect().bottom);
+  await expect(list(view).locator(".chips .chip")).toHaveCount(1);
+  const with_ = await line();
+  await find(view, "TX");
+  await expect(list(view).locator(".chips .chip")).toHaveCount(0);
+  await expect(rows(view).first()).toContainText("TX");
+  expect(await line()).toBe(with_);
+});
+
 test("decoders of one name have their first wire after it in the foot, by the name it shows under, but not one the reader named", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const names = async (view: Locator) => (await entries(view)).filter((e) => /I2C|SWD|ADIv5|Sensors/.test(e)).map((e) => e.replace(/^[\d,]+ /, ""));

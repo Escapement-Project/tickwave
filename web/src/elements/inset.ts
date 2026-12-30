@@ -34,7 +34,7 @@ import { browserKey } from "../keys.ts";
 import { tableLabel, windowAtScale } from "../persistence.ts";
 import { DRAG_PX, printCss, readingCss, SCALE_CSS, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { PERSISTENCE_CSS, PersistenceView } from "./persistence.ts";
-import { deepActiveElement } from "./dom.ts";
+import { deepActiveElement, intoSight } from "./dom.ts";
 import type { TickwaveView } from "./view.ts";
 
 const CSS = `
@@ -1564,7 +1564,7 @@ export class TickwaveInset extends TickwaveElement {
     // `reveal` has it: from the frame, from Open, or from nothing where a click focuses no link.
     const from = deepActiveElement();
     view.open = true;
-    view.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+    intoSight(view, { block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
     void view.settled().then(() => {
       if (deepActiveElement() === from) view.focus({ preventScroll: true });
     });

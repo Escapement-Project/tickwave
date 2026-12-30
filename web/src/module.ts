@@ -1,9 +1,9 @@
 // tickwave's own WASM modules, each fetched and compiled once.
 
-/** How often a module is asked for before it is said not to load, and how long after one try the next
- * is, ms: it is the longest of the files a page takes, and the one most likely to be cut short. */
-const TRIES = 3;
-const AFTER_MS = 1000;
+/** How often a part of tickwave is asked for before it is said not to load, and how long after one
+ * try the next is, ms. */
+export const TRIES = 3;
+export const AFTER_MS = 1000;
 
 /** Of an answer that another try won't change. */
 class Refused extends Error {}
