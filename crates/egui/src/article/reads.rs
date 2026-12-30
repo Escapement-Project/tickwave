@@ -128,7 +128,13 @@ impl Reads {
     /// Nothing asked for is still to be read, or decoded.
     #[cfg(test)]
     pub fn idle(&self) -> bool {
-        self.pending.is_none() && !self.aside
+        // One whose decoder was refused waits for nothing.
+        let decodes = |c: &Cited| match &c.stands {
+            Stands::Decodes(known, why) => known.is_some() || why.is_empty(),
+            _ => false,
+        };
+        let mut drawn = self.cited.values().filter(|c| c.pass == self.pass);
+        self.pending.is_none() && !self.aside && !drawn.any(decodes)
     }
 
     /// The first of a pass takes in what was read, and asks for what the pass before lacked.
