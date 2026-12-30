@@ -1428,6 +1428,17 @@ pub(crate) fn wires(r: &Running, recipe: &Recipe, facts: &Facts, k: usize) -> Ve
     of.wires(k)
 }
 
+/// The first of those that isn't its clock, which looks the same wherever it runs; the first where it
+/// reads no other.
+pub(crate) fn data_wire(r: &Running, recipe: &Recipe, facts: &Facts, k: usize) -> Option<usize> {
+    let wires = wires(r, recipe, facts, k);
+    let clock = about::inputs((r, recipe), r.lanes[k].id).find_map(|(name, is)| is.then_some(name));
+    let data = wires
+        .iter()
+        .find(|&&c| Some(&*facts.channels[c].name) != clock);
+    data.or(wires.first()).copied()
+}
+
 impl Decode {
     /// Readies `graph` to be drawn with the decode's rows: what the reader asked of the decoders, where the
     /// view is to go, and what its persistence views need. `ended` once it is drawn.

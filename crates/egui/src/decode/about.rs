@@ -626,10 +626,13 @@ fn overlap<'a>(schema: &Schema, items: impl Iterator<Item = &'a Item>) -> bool {
 
 /// The channels that analysis `id` reads itself, by their names, each with whether that is its
 /// clock.
-fn inputs<'a>(of: &Of<'a>, id: AnalysisId) -> impl Iterator<Item = (&'a str, bool)> {
-    let host = &of.r.host;
+pub(super) fn inputs<'a>(
+    (r, recipe): (&'a Running, &'a Recipe),
+    id: AnalysisId,
+) -> impl Iterator<Item = (&'a str, bool)> {
+    let host = &r.host;
     let clock = clock_port(host.definition(id));
-    let table = (of.recipe.analyses.iter()).find(|t| t.id == host.name(id));
+    let table = (recipe.analyses.iter()).find(|t| t.id == host.name(id));
     let inputs = table.into_iter().flat_map(|t| &t.inputs);
     inputs.filter_map(move |(port, on)| match on {
         Input::Channel(name) => Some((name.as_str(), Some(port.as_str()) == clock)),
@@ -643,7 +646,7 @@ fn wires_of(of: &Of<'_>, a: usize, span: &Range<i64>, stretch: &Range<i64>) -> V
     let r = of.r;
     let under: Vec<usize> = std::iter::successors(Some(a), |&k| r.lanes[k].reads).collect();
     let painted = (r.painted().into_iter()).find(|(_, k)| under.contains(k));
-    let mut wires: Vec<Wire> = inputs(of, r.lanes[r.lanes[a].root].id)
+    let mut wires: Vec<Wire> = inputs((of.r, of.recipe), r.lanes[r.lanes[a].root].id)
         .filter_map(|(name, clock)| {
             let by = (painted.as_ref()).and_then(|(on, k)| (on == name).then_some(*k));
             let channel = r.recording.channel(name)?;
@@ -671,8 +674,8 @@ fn wires_named(
         .filter(|(_, info)| matches!(info.kind, ChannelKind::Digital))
         .map(|(channel, info)| {
             let is = |on: &str| on == info.name;
-            let clock =
-                (r.lanes.iter()).any(|lane| inputs(of, lane.id).any(|(on, clock)| clock && is(on)));
+            let clock = (r.lanes.iter())
+                .any(|lane| inputs((of.r, of.recipe), lane.id).any(|(on, clock)| clock && is(on)));
             let by = painted.iter().find(|(on, _)| is(on)).map(|(_, k)| *k);
             Wire::read(of, (channel, clock, by), span, stretch)
         })

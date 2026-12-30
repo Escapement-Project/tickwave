@@ -550,6 +550,14 @@ test("a small trace stands beside each row on one scale, and what the channel re
   await expect.poll(() => traces(view)).toBe(5);
 });
 
+test("with no analog channel the small trace is of a wire the decoder reads, but not of its clock", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const view = await open(page, "src=fixtures/i2c.tickwave", I2C);
+  await openList(view, "bus");
+  await expect.poll(() => traces(view)).toBeGreaterThan(0);
+  await expect(inHead(view, "beside").locator("option:checked")).toHaveText("SDA");
+});
+
 test("the rows on screen alone are drawn and read, however long the list", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const view = await open(page, "src=fixtures/swd-long.record.tickwave");

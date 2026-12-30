@@ -791,19 +791,24 @@ fn an_item_takes_the_lists_place_in_a_narrow_shelf() {
     assert!(h.query_by_label("Back to the list").is_none());
 }
 
-/// Each row says what the channel of its small trace was as its item began, the first wire the
-/// decoder reads to begin with, and the list's head changes it for all of them.
+/// Chooses SWCLK for the rows' small traces, which are of SWDIO.
+fn of_the_clock(h: &mut H) {
+    h.get_by_label("Channel: SWDIO").click();
+    h.run_steps(2);
+    (h.get_all_by_label("SWCLK").last()).unwrap().click();
+    h.run_steps(3);
+}
+
+/// Each row says what the channel of its small trace was as its item began, to begin with the first
+/// wire the decoder reads that isn't its clock, and the list's head changes it for all of them.
 #[test]
 fn a_row_has_what_its_small_traces_channel_was_there() {
     let rec = open();
     let mut h = whole(920.0);
     kinds_of(&mut h);
-    for name in ["SWCLK", "SWDIO"] {
-        if name != "SWCLK" {
-            h.get_by_label("Channel: SWCLK").click();
-            h.run_steps(2);
-            (h.get_all_by_label(name).last()).unwrap().click();
-            h.run_steps(3);
+    for name in ["SWDIO", "SWCLK"] {
+        if name != "SWDIO" {
+            of_the_clock(&mut h);
         }
         h.get_by_label(&format!("Channel: {name}"));
         let c = rec.channel(name).unwrap();
@@ -983,6 +988,8 @@ fn a_block_that_doesnt_read_leaves_the_other_rows_their_traces() {
         };
         h.state_mut().viewer = Viewer::open_bytes(&h.ctx.clone(), open, options, None).unwrap();
         list(&mut h, "swd");
+        // SWDIO has the two transfers in one block.
+        of_the_clock(&mut h);
         until(&mut h, "the rows that read have their traces", |h| {
             valued(h).0.len() > 5
         });

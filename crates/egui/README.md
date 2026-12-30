@@ -1129,8 +1129,9 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
   analysis's id and their kind, so they stay so while its decoders change, and `DecodeState::expect` sets
   those a host kept from before.
 - **A small trace** in each row shows what one channel did around the item, on the scale that the channel's
-  whole range has on the plot, and its value there. The channel is chosen over the list. Only the rows in
-  sight are read.
+  whole range has on the plot, and its value there. That's the first analog channel or, in a recording that
+  has none, the first wire the decoder reads that isn't its clock. The reader can choose another over the
+  list. Only the rows in sight are read.
 - **A list of any length** scrolls from its first row to its last. Where all the items of its chain, every
   analysis's with their parts, are more than 150,000 (`DecodeOptions::list_at_most`), only the rows around
   those in sight are decoded, and the counts give the list its length. A row that isn't decoded yet shows

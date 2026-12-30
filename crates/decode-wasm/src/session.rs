@@ -16,8 +16,8 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, Common, DecodeOptions, Hit, LIST_ITEMS_AT_MOST, Lane,
-    NO_SUCH_ANALYSIS, Opens, Origin, Record, Running, Search, SearchFor, Wrongs, cite, foot, held,
-    named, on_channels, settings, tab_added,
+    NO_SUCH_ANALYSIS, Opens, Origin, Record, Running, Search, SearchFor, Wrongs, cite, clock_port,
+    foot, held, named, on_channels, settings, tab_added,
 };
 use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled};
@@ -577,6 +577,7 @@ impl Session {
             "roles": roles,
             "texts": texts,
             "inputs": inputs,
+            "clock": clock_port(def),
             "settings": settings,
             "record": r.recorded(k),
             "recordSaid": r.recorded_plainly(k),
