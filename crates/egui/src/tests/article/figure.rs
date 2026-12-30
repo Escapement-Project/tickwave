@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 use egui::epaint::ClippedShape;
 use egui::{Color32, Key, Rangef, Rect, Role, Shape, pos2, vec2};
@@ -391,11 +392,15 @@ fn one_that_takes_long_says_what_it_waits_for() {
     let article = Article::with(&h.ctx, "swd".into(), Arc::new(open), Some(&notes)).unwrap();
     h.state_mut().articles = vec![dressed(article)];
     h.state_mut().figures = vec!["dpidr-read", READ];
-    let mut reads = 0..1000;
     h.step();
+    let t = Instant::now();
     while [0, 1].iter().any(|n| at(&h, *n).height() == 0.0) {
-        reads.next().expect("they are laid out");
-        gate.pass(1);
+        assert!(t.elapsed() < Duration::from_secs(30), "they are laid out");
+        // What opens the decode, and no read more: the figures may come later than the items would.
+        let decode = h.state().articles[0].decoded.as_ref();
+        let opened = decode.is_some_and(|(decode, _)| decode.lock().bound().is_some());
+        gate.pass(u64::from(!opened));
+        std::thread::sleep(Duration::from_millis(1));
         h.step();
     }
     h.step();
