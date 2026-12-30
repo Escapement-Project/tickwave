@@ -2036,7 +2036,7 @@ the reader's computer. Each digital trace takes a row of its own, and every othe
 the place of the first, laid out as an overlaid row: each trace's line and name, and its scale's
 marks. Each trace's colour and dash are an overlaid trace's (above). The time axis
 runs from the anchor, and a rule across the rows marks 0. A pixel's shade runs on a log scale, from
-a fifth of the trace's colour for one occurrence to the whole of it for all of them. A change of the
+a third of the trace's colour for one occurrence to the whole of it for all of them. A change of the
 page's face shades the fold again in its colours, with nothing folded again, and a change of the
 plot's width folds again at the new width.
 

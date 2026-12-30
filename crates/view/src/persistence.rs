@@ -28,7 +28,7 @@ mod fold;
 pub use fold::{Budget, Fold, annotation_given, named_span};
 
 /// The opacity of a pixel one occurrence of many passed through, so it still shows.
-const FLOOR: f64 = 0.2;
+const FLOOR: f64 = 1.0 / 3.0;
 
 /// What an occurrence is, its channel by index.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -671,19 +671,19 @@ mod tests {
         assert_eq!(lost.text(&channels), "?:rise");
     }
 
-    /// Two rows of four columns of 4 occurrences: 1 of 4 is the floor, 0.2 × 255 = 51; 2 of 4
-    /// half the log scale, (0.2 + 0.8 / 2) × 255 = 153; all 4, 255. A dash of one pixel and a gap
+    /// Two rows of four columns of 4 occurrences: 1 of 4 is the floor, 255 / 3 = 85; 2 of
+    /// 4 half the log scale, (1 + 1) / 3 × 255 = 170; all 4, 255. A dash of one pixel and a gap
     /// of one keeps the columns whose middles, 0.5 and 2.5, fall in a dash.
     #[test]
     fn a_traces_shades_are_its_counts_shaded_and_cut_by_its_dash() {
         let counts = [1, 2, 4, 4, 0, 1, 2, 4];
         let mut out = vec![9; 3];
         shades(&counts, 4, 4, &[], &mut out);
-        assert_eq!(out, [51, 153, 255, 255, 0, 51, 153, 255]);
+        assert_eq!(out, [85, 170, 255, 255, 0, 85, 170, 255]);
         shades(&counts, 4, 4, &[1.0, 1.0], &mut out);
-        assert_eq!(out, [51, 0, 255, 0, 0, 0, 153, 0]);
+        assert_eq!(out, [85, 0, 255, 0, 0, 0, 170, 0]);
         shades(&counts, 4, 4, &[0.0, 0.0], &mut out);
-        assert_eq!(out, [51, 153, 255, 255, 0, 51, 153, 255], "not a dash");
+        assert_eq!(out, [85, 170, 255, 255, 0, 85, 170, 255], "not a dash");
     }
 
     #[test]
