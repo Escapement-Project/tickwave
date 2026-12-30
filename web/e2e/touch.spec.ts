@@ -57,7 +57,8 @@ test.describe("a finger that rests", () => {
     await settled(view);
     const [was, at] = [await span(view), await onRow(view, "EN")];
     await f.down(at);
-    await expect.poll(() => readingOf(view, "EN")).toBe("high");
+    // Looked at often: a quarter of a second later the menu opens.
+    await expect.poll(() => readingOf(view, "EN"), { intervals: [20] }).toBe("high");
     // Past the edge at 25 ms, and off the row.
     await slide(f, at, 150, -40);
     await expect.poll(() => readingOf(view, "EN")).toBe("low");
