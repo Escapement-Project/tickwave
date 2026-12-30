@@ -253,6 +253,24 @@ fn a_window_holds_what_came_before_a_stop_and_ends_there() {
     }
 }
 
+/// A stretch decoded aside comes to its end too, and says where the stop was.
+#[test]
+fn a_stretch_aside_holds_what_came_before_a_stop_and_ends_there() {
+    let axes = [WRONG - 1_000..WRONG + 1_000, 100_000..102_000];
+    for (wire, notes) in STOPPING {
+        let mut r = bound(&chain("a", wire, notes));
+        r.read_aside(&axes.clone().map(|axis| (1, axis)));
+        while r.after_step() | r.aside_step() | r.host.step().unwrap() {}
+        for (axis, given) in axes.iter().zip([beats(WRONG - 1_000, WRONG), vec![]]) {
+            let s = r.aside(1, axis).unwrap().expect("a stretch decoded");
+            let within = s.items.values().map(|i| i.id.anchor);
+            let within: Vec<Tick> = within.filter(|t| axis.contains(t)).collect();
+            assert_eq!(within, given, "{wire}, {axis:?}");
+            assert_eq!(s.stopped.map(|s| s.at), Some(STOP), "{wire}, {axis:?}");
+        }
+    }
+}
+
 #[test]
 fn a_window_ahead_of_the_pass_gives_way_where_the_pass_stops_before_it() {
     let window = 100_000..102_000;

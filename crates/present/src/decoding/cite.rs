@@ -180,6 +180,12 @@ impl Running {
         if self.cites.iter().any(|c| c.alias.citation == citation) {
             return Ok(false);
         }
+        self.request_item(citation)
+    }
+
+    /// As `request_citation`, for a page or an app that shows the item by its own words: asked for
+    /// beside any alias of the sidecar's that cites it.
+    pub fn request_item(&mut self, citation: &str) -> Result<bool, String> {
         self.find(citation)?;
         let new = self.watch(citation);
         if new && let Some(cite) = self.cites.last_mut() {
@@ -694,6 +700,20 @@ impl Running {
     pub fn aliased_at(&self, i: usize) -> Option<Aliased> {
         let c = self.cites.get(i).filter(|c| !c.watched)?;
         Some(self.aliased_of(c))
+    }
+
+    /// The sidecar's alias of id `name`, its label and text its own whatever the item says, else the
+    /// item of citation `name` once `request_item` has asked for it: as it stands now, with the
+    /// item's id where its analysis is bound. None for neither.
+    pub fn cited(&self, name: &str) -> Option<(Aliased, Option<Id>)> {
+        let c = self.cites.iter().find(|c| c.alias.id == name)?;
+        let mut cited = self.aliased_of(c);
+        if !c.watched {
+            let label = c.alias.label.clone().filter(|l| !l.is_empty());
+            cited.annotation.label = label.or_else(|| Some(c.alias.id.clone()));
+            cited.annotation.text.clone_from(&c.alias.text);
+        }
+        Some((cited, c.at.as_ref().ok().map(|at| at.1)))
     }
 
     /// The aliases of the sidecar's that may have changed in `cited_markers`, `cited_lines` or
