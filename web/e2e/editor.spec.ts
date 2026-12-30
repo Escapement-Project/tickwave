@@ -645,8 +645,17 @@ test("a recording with no sidecar starts one, and its annotation lane is there b
   const start = (await ends(view).textContent())!;
   expect(start).toMatch(/^\d+(\.\d+)?\s(s|ms|µs|ns)$/);
   await label(view).fill("A write");
+  // Where the rows lie in each frame until the note is in.
+  const moved = view.evaluateHandle((v) => {
+    const [seen, scale] = [new Set<number>(), v.shadowRoot!.querySelector(".plot > .scale")!];
+    const look = () => (seen.add(Math.round(scale.getBoundingClientRect().y)), requestAnimationFrame(look));
+    look();
+    return seen;
+  });
+  const seen = await moved;
   await put(view);
   await expect(page.locator("#notes li")).toHaveCount(1);
+  expect(await seen.evaluate((s) => [...s])).toEqual([Math.round(withLane)]);
   // Firefox's box can be off by 2^-15 px from one measure to the next; a lane is whole pixels.
   expect(await rows()).toBeCloseTo(withLane, 2);
 
