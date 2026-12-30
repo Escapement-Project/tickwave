@@ -101,7 +101,7 @@ impl Pairs {
         }
         let ask = now.ask.clone();
         let thread = from.viewer.alone(move |recording, cancel, give| {
-            let found = ask.within((least, end), (Order::Time, 1), recording, cancel);
+            let found = ask.within(&(least..end), (Order::Time, 1), recording, cancel);
             give(found.ok().and_then(|found| found.first().copied()));
         });
         self.going.sought = Some((by, thread));
@@ -195,12 +195,18 @@ impl Shelf<'_> {
         let pairs = &mut self.state.pairs;
         (pairs.selected, pairs.going) = (Some(one), Going::default());
         let (at, window) = (one.span(), &self.shown.target);
-        let share = (at.end - at.start) as f64 / (window.end - window.start).max(1) as f64;
+        let edge = matches!(one, One::Edge { .. });
+        // An edge in no pair needs the room of a pair, or it is a line among all the others.
+        let room = match edge.then(|| pairs.usual()).flatten() {
+            Some(long) => at.start..at.start.saturating_add(long),
+            None => at.clone(),
+        };
+        let share = (room.end - room.start) as f64 / (window.end - window.start).max(1) as f64;
         let width = f64::from(self.shown.plot.end - self.shown.plot.start);
-        let seen = at.is_empty() || share <= MOST && share * width >= LEAST;
+        let seen = room.is_empty() || (edge || share <= MOST) && share * width >= LEAST;
         asks.window = match seen {
             true => bring(window, at),
-            false => Some(around(&at, window)),
+            false => Some(around(&room, window)),
         };
         asks.channels = self.state.pairs.channels(&one);
     }

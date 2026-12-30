@@ -78,23 +78,45 @@ fn lanes_in(schema: &Schema, row: usize, rect: Rect) -> impl Iterator<Item = (us
     })
 }
 
-/// A track's places where all it shows is its schema's first row, in `rect`: a lane under another
-/// where some of what it shows `overlap`.
-pub(crate) fn lead_in(schema: &Schema, rect: Rect, overlap: bool) -> Places {
+/// A track's places where all it shows is row `row` of `schema`, in `rect`.
+pub(crate) fn row_in(schema: &Schema, row: usize, rect: Rect) -> Places {
     let mut places = Places {
         shown: vec![rect],
         lanes: vec![Rect::NOTHING; schema.layout().0],
         parts: vec![Rect::NOTHING; schema.bits_rows().len()],
     };
-    if overlap {
-        for (lane, at) in lanes_in(schema, schema.lead, rect) {
-            places.lanes[lane] = at;
-        }
-    } else if let Some(first) = places.lanes.get_mut(lanes_of(schema, schema.lead).start) {
-        let spare = ((rect.height() - LANE) / 2.0).max(0.0);
-        *first = rect.shrink2(egui::vec2(0.0, spare));
+    for (lane, at) in lanes_in(schema, row, rect) {
+        places.lanes[lane] = at;
     }
     places
+}
+
+/// `row_in` of the schema's first row: with a lane under another only where some of what it shows
+/// `overlap`.
+pub(crate) fn lead_in(schema: &Schema, rect: Rect, overlap: bool) -> Places {
+    let mut places = row_in(schema, schema.lead, rect);
+    if !overlap {
+        let lanes = lanes_of(schema, schema.lead);
+        if let Some((first, others)) = places.lanes[lanes].split_first_mut() {
+            let spare = ((rect.height() - LANE) / 2.0).max(0.0);
+            *first = rect.shrink2(vec2(0.0, spare));
+            others.fill(Rect::NOTHING);
+        }
+    }
+    places
+}
+
+/// How tall row `row` of `schema` is where it stands for its decoder.
+pub(crate) fn decoder_tall(schema: &Schema, row: usize) -> f32 {
+    tall(schema, row, DECODER)
+}
+
+/// How tall row `row` of `schema` is: `one` where its items never lie over one another.
+fn tall(schema: &Schema, row: usize, one: f32) -> f32 {
+    match lanes_of(schema, row).len() {
+        0 | 1 => one,
+        n => n as f32 * PITCH + ABOUT,
+    }
 }
 
 /// The decode whose rows they are, and the graph's channels with the names it shows them under.
@@ -281,18 +303,14 @@ fn plain<'a>(shows: &'a Shows<'_>) -> impl Iterator<Item = usize> + 'a {
 
 /// `row`, one of a decoder's, as a graph holds room for it.
 fn held(r: &Running, row: &Row) -> ListedRow {
-    let tall = |lanes: usize, one: f32| match lanes {
-        0 | 1 => one,
-        n => n as f32 * PITCH + ABOUT,
-    };
     let (analysis, part, height) = match *row {
         Row::Decoder { analysis, row, .. } => {
-            let lanes = lanes_of(&r.lanes[analysis].schema, row).len();
-            (analysis, (0, 0), tall(lanes, DECODER))
+            let height = decoder_tall(&r.lanes[analysis].schema, row);
+            (analysis, (0, 0), height)
         }
         Row::Track { analysis, row } => {
-            let lanes = lanes_of(&r.lanes[analysis].schema, row).len();
-            (analysis, (1, row), tall(lanes, OTHER))
+            let height = tall(&r.lanes[analysis].schema, row, OTHER);
+            (analysis, (1, row), height)
         }
         Row::Bits { analysis, bits } => (analysis, (2, bits), OTHER),
         Row::More { .. } => (0, (4, 0), OTHER),

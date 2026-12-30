@@ -370,7 +370,9 @@ fn every_decoder_gives_its_versions_and_marks_its_summary_kinds() {
         let versions = match d.name.as_ref() {
             "swd" => (6, 6),
             "clock" => (3, 3),
-            "can" | "uart" | "i2c" | "smbus" | "spi" => (1, 1),
+            "can" | "uart" | "spi" => (1, 1),
+            "i2c" => (2, 2),
+            "smbus" => (2, 1),
             "mem-ap" => (2, 2),
             "jtag-dp" => (3, 2),
             _ => (3, 2),

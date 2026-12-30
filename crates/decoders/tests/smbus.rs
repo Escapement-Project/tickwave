@@ -342,11 +342,12 @@ fn unsure_of(w: Option<&[u8]>, r: Option<&[u8]>, settings: &[(&str, Setting)]) -
 #[test]
 fn only_a_setting_says_whether_a_last_byte_is_a_pec() {
     let right = crc(&[0x16, 0x10]);
-    let either = "0x0B, command 0x10: Write Byte or Send Byte with PEC";
     for (last, as_pec) in [(right, 0), (right ^ 1, 1)] {
         let w = [0x10, last];
+        let either =
+            format!("0x0B, command 0x10: 0x{last:02X}, as Write Byte or Send Byte with PEC");
         let got = unsure_of(Some(&w), None, &[]);
-        assert_eq!(got, (either.into(), Some(PEC_UNSAID), Some(as_pec)));
+        assert_eq!(got, (either, Some(PEC_UNSAID), Some(as_pec)));
         let write = format!("Write Byte 0x0B, command 0x10: 0x{last:02X}");
         let send = "Send Byte 0x0B, command 0x10".to_owned();
         let listed =
@@ -369,7 +370,7 @@ fn only_a_setting_says_whether_a_last_byte_is_a_pec() {
 fn only_a_setting_says_whether_a_byte_is_a_count() {
     let none = pecs("none");
     let w: &[u8] = &[0x20, 1, 0x41];
-    let either = "0x0B, command 0x20: Write Word or Block Write";
+    let either = "0x0B, command 0x20: 0x01 0x41, as Write Word or Block Write";
     let got = unsure_of(Some(w), None, &none);
     assert_eq!(got, (either.into(), Some(COUNT_UNSAID), None));
     let word = "Write Word 0x0B, command 0x20: 0x4101";
@@ -384,14 +385,15 @@ fn only_a_setting_says_whether_a_byte_is_a_count() {
         assert_eq!(got, (want.into(), None, None), "{settings:?}");
     }
     let got = unsure_of(Some(&[0x20]), Some(&[1, 0x41]), &none);
-    let either = "0x0B, command 0x20: Read Word or Block Read";
+    let either = "0x0B, command 0x20: 0x01 0x41, as Read Word or Block Read";
     assert_eq!(got, (either.into(), Some(COUNT_UNSAID), None));
     let got = unsure_of(Some(&[0x20, 1, 7]), Some(&[1, 8]), &none);
-    let either = "0x0B, command 0x20: Process Call or Block Write-Block Read Process Call";
+    let either = "0x0B, command 0x20: 0x01 0x07 0x01 0x08, as Process Call or Block Write-Block Read \
+                  Process Call";
     assert_eq!(got, (either.into(), Some(COUNT_UNSAID), None));
     // Neither setting, where both matter.
     let got = unsure_of(Some(&[0x20, 1, 0x41]), None, &[]);
-    let any = "0x0B, command 0x20: Write Word, Block Write or Write Byte with PEC";
+    let any = "0x0B, command 0x20: 0x01 0x41, as Write Word, Block Write or Write Byte with PEC";
     assert_eq!(got, (any.into(), Some(PEC_UNSAID), Some(1)));
 }
 
@@ -571,7 +573,7 @@ fn a_message_refused_isnt_named_as_if_it_were_whole() {
         ),
         (
             &[&[(0x16, YES), (0x10, YES), (0x5A, NO)]],
-            "0x0B, command 0x10: Write Byte or a longer message cut short",
+            "0x0B, command 0x10: 0x5A, as Write Byte or a longer message cut short",
             DATA_REFUSED,
         ),
         // The controller goes on, which shows nothing more.
@@ -603,8 +605,10 @@ fn a_message_refused_isnt_named_as_if_it_were_whole() {
     for (last, as_pec) in [(sum, 0), (sum ^ 1, 1)] {
         let message: &[(u8, bool)] = &[(0x16, YES), (0x10, YES), (0x5A, YES), (last, NO)];
         let (_, got) = raw_of(&[message], &no_blocks("all"));
-        let head = "0x0B, command 0x10: Write Byte with PEC or a longer message cut short";
-        assert_eq!(got, (head.into(), Some(CUT_SHORT), Some(as_pec)));
+        let head = format!(
+            "0x0B, command 0x10: 0x5A 0x{last:02X}, as Write Byte with PEC or a longer message cut short"
+        );
+        assert_eq!(got, (head, Some(CUT_SHORT), Some(as_pec)));
     }
     // A host refuses what a device sends it, a device has no command there, and three bytes are all.
     let (_, got) = raw_of(&[&[(0x10, YES), (0x16, NO)]], &[]);
@@ -745,7 +749,7 @@ fn a_read_that_input_begins_with_may_be_the_end_of_a_message() {
     assert_eq!(
         cut[0],
         (
-            "0x0B: the end of an earlier message".into(),
+            "0x0B: 0x34 0x12, the end of an earlier message".into(),
             Some(BEGUN_BEFORE),
             None
         )
@@ -759,7 +763,7 @@ fn a_read_that_input_begins_with_may_be_the_end_of_a_message() {
         send(&mut b, address, w, r, None);
         said_of(b.wires(20 * US)).remove(0)
     };
-    let head = "0x0B: Receive Byte or the end of an earlier message";
+    let head = "0x0B: 0x34, as Receive Byte or the end of an earlier message";
     let got = first(0x0B, None, Some(&[0x34]));
     assert_eq!(got, (head.into(), Some(BEGUN_BEFORE), None));
     assert_eq!(first(0x0B, Some(&[0x34]), None).1, None);
@@ -845,7 +849,7 @@ fn a_message_that_input_cuts_has_no_protocol() {
         assert_eq!(
             unsure(got[0]),
             (
-                "0x0B, command 0x10: a message cut short".into(),
+                "0x0B, command 0x10: 0x5A, a message cut short".into(),
                 Some(INPUT_ENDS),
                 None
             )
@@ -951,7 +955,7 @@ fn a_time_out_is_a_low_past_25_ms() {
             let m = messages(&items)[0];
             let (head, reason) = match noted && place >= 2 {
                 true => (
-                    "0x0B, command 0x10: Write Byte or a longer message cut short",
+                    "0x0B, command 0x10: 0x5A, as Write Byte or a longer message cut short",
                     Some(TIMED_OUT),
                 ),
                 false => ("Write Byte 0x0B, command 0x10: 0x5A", None),
@@ -1174,6 +1178,7 @@ fn what_a_bus_sends_is_named_or_among_what_its_said_it_could_be() {
                 continue;
             };
             unsure += 1;
+            let could_be = could_be.rsplit(", as ").next().unwrap();
             assert!(
                 could_be
                     .split(", ")

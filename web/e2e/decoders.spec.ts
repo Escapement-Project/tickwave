@@ -1448,7 +1448,7 @@ test("I2C is added on the channels named SCL and SDA, and its transfer shows wha
   for (const c of ["SCL", "SDA"]) await expect(form.getByRole("combobox", { name: `I2C: ${c}`, exact: true })).toHaveValue(c);
   await press(form, "Put it on").click();
   await settled(view);
-  await expect(await headingOf(view, `i2c/transfer/${I2C_START}`)).toHaveText("Write 0x50, 1 byte");
+  await expect(await headingOf(view, `i2c/transfer/${I2C_START}`)).toHaveText("Write 0x50, 1 byte: 0x00");
 });
 
 for (const lines of [4, 8] as const) {

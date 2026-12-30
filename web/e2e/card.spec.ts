@@ -546,6 +546,30 @@ test("errors marked as expected on their chip are none any more, at the foot, in
   await expect.poll(async () => (await inked(view, RED)).every((n) => n > 0), "the errors are marked again").toBe(true);
 });
 
+test("on a phone, whose chips scroll, the one chosen stays in sight as it goes to another place among them", async ({ page }) => {
+  await page.setViewportSize({ width: 240, height: 844 });
+  const view = await open(page, "src=fixtures/uart.tickwave", FAULTY);
+  await openList(view, "errors");
+  const chips = list(view).locator(".chip");
+  await expect(chips).toHaveText(["Framing error17", "Parity wrong3"], { timeout: 20_000 });
+  const parity = chips.filter({ hasText: "Parity wrong" });
+  await parity.locator(".narrows").click();
+  await expect(rows(view)).toHaveCount(3);
+  const inSight = () =>
+    parity.evaluate((c) => {
+      const [chip, box] = [c.getBoundingClientRect(), c.parentElement!.getBoundingClientRect()];
+      return chip.left >= box.left - 1 && chip.right <= box.right + 1;
+    });
+  await expect.poll(inSight).toBe(true);
+  await chips.filter({ hasText: "Framing error" }).locator(".expects").evaluate((b) => (b as HTMLElement).click());
+  await expect(chips).toHaveText(["Parity wrong3", "Framing error17"]);
+  await expect.poll(inSight).toBe(true);
+  // The reader scrolls past it, and it stays there.
+  await parity.evaluate((c) => (c.parentElement!.scrollLeft = 999));
+  await settled(view);
+  expect(await inSight()).toBe(false);
+});
+
 /** Every state the list's chips take from here on: what each says, and which has the focus. */
 async function chipsSeen(view: Locator): Promise<() => Promise<string[]>> {
   await view.evaluate((v) => {

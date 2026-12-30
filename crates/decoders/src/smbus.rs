@@ -61,7 +61,8 @@ pub const BYTE_EXTENDED: KindId = KindId(10);
 /// `MESSAGE`'s fields: the address it's sent to, and its protocol, as `PROTOCOLS` names it.
 pub const TO: FieldId = FieldId(0);
 pub const PROTOCOL: FieldId = FieldId(1);
-/// The protocols it may follow, where that isn't known, as its labels write them.
+/// The protocols it may follow, where that isn't known, as its labels write them, after the first of
+/// its bytes that aren't its command.
 pub const COULD_BE: FieldId = FieldId(2);
 pub const SENT_COMMAND: FieldId = FieldId(3);
 /// The value written and the value read, the lowest byte first, and what the message moves as its
@@ -448,7 +449,7 @@ impl StackedDecoder for Smbus {
 
     fn definition() -> Definition {
         Definition::new("smbus", 1, schema())
-            .with_versions(1, 1)
+            .with_versions(2, 1)
             .with_inputs([UpstreamDecl::new("transfers", Mode::Parts)
                 .from(["i2c"])
                 .with_kinds(["transfer", "address", "byte", "held"])
@@ -676,6 +677,12 @@ impl Message {
             (*last, m.pec) = (rest, Some(sent));
         }
         Some(m)
+    }
+
+    /// The values of its bytes as they went, without the first where that is its `command`.
+    fn after(&self, command: bool) -> Vec<u8> {
+        let bytes = self.halves.iter().flat_map(|h| &h.bytes);
+        bytes.skip(command.into()).map(|b| b.value).collect()
     }
 
     /// What its last byte should be to be right as a PEC.
@@ -934,7 +941,13 @@ impl Smbus {
             Known::Unsaid(why, fits) => {
                 item.set(PROTOCOL, why);
                 if let Some(text) = could_be(why, &fits) {
-                    item.set(COULD_BE, &*text);
+                    let after = m.after(command.is_some());
+                    let joined = if fits.is_empty() { ", " } else { ", as " };
+                    let bytes = match after.len() {
+                        0 => String::new(),
+                        of => i2c::shown(after, of as u64) + joined,
+                    };
+                    item.set(COULD_BE, &*(bytes + &text));
                 }
                 if fits.iter().any(|f| f.pec) {
                     let right = m.last().is_some_and(|b| b.value == m.right());

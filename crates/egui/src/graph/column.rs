@@ -416,9 +416,10 @@ impl<'a> Graph<'a> {
     }
 
     /// Slides the rows of `layout` from where the last frame drew them to where they lie now, where
-    /// their order is another, unless the graph's motion is off.
+    /// their order is another, unless the graph's motion is off. In a picture they are there at
+    /// once, and in the frame after it back.
     fn slide(&self, ui: &Ui, layout: &mut Layout, memory: &mut Memory, time: f64) {
-        if layout.column.is_none() {
+        if layout.column.is_none() || !self.grips {
             return;
         }
         let top = layout.rect.top();
@@ -652,7 +653,11 @@ impl<'a> Graph<'a> {
         did: &Gripped,
     ) -> Named {
         let layout = f.layout;
-        let moment = self.moment(f, hover);
+        let mut moment = self.moment(f, hover);
+        // Of what a host takes, how many are kept stands beside the time (`Rooms::over`).
+        if let Some(moment) = moment.as_mut().filter(|_| self.taking.is_some()) {
+            moment.long = None;
+        }
         let rows = layout.order.iter();
         let mut lines: Vec<f32> = rows.map(|&r| layout.row(r).center().y).collect();
         let mut parts = Vec::new();

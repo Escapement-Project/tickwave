@@ -68,7 +68,7 @@ mod viewer;
 mod tests;
 
 #[cfg(feature = "article")]
-pub use article::Article;
+pub use article::{Article, Linked};
 pub use cells::RowSays;
 #[cfg(feature = "decode")]
 pub use channel_sheet::{ChannelRow, ChannelSheet, RowEntry, RowWay};
@@ -123,6 +123,7 @@ pub use viewer::{Viewer, ViewerOptions};
 #[cfg(doctest)]
 pub struct NonExhaustive;
 
-#[cfg(doctest)]
+// One of its programs is of an article.
+#[cfg(all(doctest, feature = "article"))]
 #[doc = include_str!("../README.md")]
 pub struct Readme;

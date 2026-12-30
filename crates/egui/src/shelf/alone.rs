@@ -44,8 +44,10 @@ pub(crate) struct Drawn<'a> {
     pub palette: &'a Palette,
     pub viewer: &'a Viewer,
     pub shown: &'a Shown,
-    /// The recording's, of which an item's card has those that lie in it.
+    /// The recording's, of which an item's card has those that lie in it, and what those measure, by
+    /// their places (`Asked::reads`).
     pub notes: &'a [Note],
+    pub figures: &'a [(usize, String)],
     /// The rows over it, which it is joined to.
     pub over: Rect,
     /// The most it is tall, and scrolls in.
@@ -64,6 +66,8 @@ pub(crate) struct Asked {
     pub note: Option<usize>,
     /// The menu of the note.
     pub menu: Option<Pos2>,
+    /// The notes that an item's card has, by their places, whose measures it is to have next.
+    pub reads: Vec<usize>,
 }
 
 impl Alone {
@@ -107,6 +111,7 @@ impl Alone {
         if let Some(state) = &mut state {
             state.chosen.lit = did.lit;
         }
+        asked.reads = std::mem::take(&mut did.reads);
         if !did.acts.is_empty() {
             let r = bound.as_mut().map(|(r, _)| &mut **r);
             let notes = matches!(stands, Stands::Note(..));
@@ -175,6 +180,7 @@ impl Alone {
                 rows,
                 chosen: card.map(|_| 0),
                 card,
+                figures: of.figures,
                 ..Notes::default()
             },
             cursors: None,
@@ -300,7 +306,7 @@ fn act(
                     state.frame_selected(r, &shown.window);
                 }
             }
-            Act::Bring(at) => asked.window = bring(&shown.window, at).or(asked.window.take()),
+            Act::Bring(at) => asked.window = bring(&shown.target, at).or(asked.window.take()),
             Act::Menu(at, Key::Item(k, id), Some(told)) => {
                 if let Some((state, r)) = state.as_deref_mut().zip(r) {
                     state.ask_menu(r, at, (k, id), told);

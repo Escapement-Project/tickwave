@@ -113,9 +113,13 @@ test("a power takes the current just added, which can't go before it", async ({ 
 test("figures that don't make a channel are refused beside them, and nothing converts", async ({ page }) => {
   await open(page);
   await amps(page);
+  await expect(reach(page)).toHaveCount(2, { timeout: 30_000 });
+  const add = form(page).getByRole("button", { name: "Add the row" });
+  const before = await add.boundingBox();
   await form(page).getByLabel("Its output").fill("100 mA");
   await form(page).getByLabel("Name").press("Enter");
   await expect(form(page).getByRole("alert")).toHaveText(`I: "100 mA" isn't in V, as VSENSE is`);
+  expect(await add.boundingBox()).toEqual(before);
   await expect(page.locator("#running")).toBeHidden();
   await expect(row(page, "I")).toHaveCount(0);
   // Shut and opened again, it still has what was typed.
@@ -123,6 +127,17 @@ test("figures that don't make a channel are refused beside them, and nothing con
   await expect(form(page)).toBeHidden();
   await adding(page);
   await expect(form(page).getByLabel("Its output")).toHaveValue("100 mA");
+  // A name that's taken is said in the picture's place too, which has the picture again with another name.
+  await form(page).getByLabel("Its output").fill("100 mV");
+  await expect(reach(page)).toHaveCount(2, { timeout: 30_000 });
+  await form(page).getByLabel("Name").fill("VDD");
+  await add.click();
+  await expect(form(page).getByRole("alert")).toHaveText("VDD: there are two channels by this name");
+  await expect(reach(page).first()).toBeHidden();
+  expect(await add.boundingBox()).toEqual(before);
+  await form(page).getByLabel("Name").fill("I");
+  await expect(form(page).getByRole("alert")).toBeHidden();
+  await expect(reach(page).first()).toBeVisible();
 });
 
 /** Whether the picture of what the figures come to has anything drawn on it. */

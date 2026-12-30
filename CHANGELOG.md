@@ -29,6 +29,11 @@ whole card, clear of a header of the page's own that `--tickwave-toolbar-top` le
 that a page gives a recording with none as it opens the view stay when the notes are read again. They
 were lost then.
 
+For Rust hosts, an egui app can put a recording into its own text, as a web page does. With the
+`article` feature of `escapement-tickwave-egui`, `Article::open` takes a finished recording, `Article::show`
+draws the view for reading, `Article::link` has a phrase of the text lead to a note or a decoded item, with
+a small figure of it when you point at it, and `Article::figure` puts that figure in the text.
+
 A citation opens its preview when you point at it, and not when the page scrolls it under a mouse at
 rest, as it does when another citation has just opened a view.
 
@@ -172,10 +177,11 @@ as the scissors between the flags do it, and put it back when pressed again.
 
 In the web viewer, Every pair lists the pairs of edges like A and B's, each with how long it lasts and
 a small trace of both wires, and bars over them show how those times spread. Drag a line over the bars
-to set a limit, and the pairs over it are red, a press away from a list of their own. A press on a
-bar, a row, or the shortest, the median or the longest goes to that pair, and the cursors stay where
-they are. "Time between two wires" at the foot opens the same list without cursors, on any two wires
-or on one, for a clock's periods. Copy and Download take the table.
+to set a limit: how many are under it and how many over it stand beside the line. Press either to list
+those, and they turn red. A press on a bar, a row, or the shortest, the median or the longest goes to
+that pair, and the cursors stay where they are. "Time between two wires" at the foot opens the same
+list without cursors, on any two wires or on one, for a clock's periods. Copy and Download take the
+table.
 
 An open view has no toolbar. The corner at its upper left has the way back and the whole recording, and
 on the Open page Note. What the decode record gives of a decoder shows as you point at the decoder's
@@ -623,9 +629,10 @@ For Rust hosts, a `Shelf` opens and shuts that list itself when Measure is press
 
 In the native viewer, Every pair, or E, opens a list of the pairs of edges like A and B's, where a panel beside
 the plot had their figures. It has what the web viewer's list has: how long each pair lasts, a small trace of
-both wires, and bars that show how those times spread, with a line you drag over them for a limit. Press a pair
-and it's lit on the plot and has a card, which can start a note on it or put A and B there. "Time between two
-wires" at the foot opens the list without cursors, on any two wires or on one, for a clock's periods.
+both wires, and bars that show how those times spread, with a line you drag over them for a limit. How many
+are under the limit and how many over it stand beside the line. Press either to list those, and they turn red.
+Press a pair and it's lit on the plot and has a card, which can start a note on it or put A and B there. "Time
+between two wires" at the foot opens the list without cursors, on any two wires or on one, for a clock's periods.
 
 For Rust hosts, the shelf has that list as `List::Pairs` and opens it itself. `ShelfState::every_pair` is for
 `CursorTools::pairs`, `ShelfState::pair` says which pair is on the card, and `Shelf::shaped` takes the moves and
@@ -1490,6 +1497,10 @@ made.
 
 Dragging a recording's grip left, in a merge, moves it by the distance you drag. Both viewers
 scrolled the window for as long as you held the grip there, and the recording went with it.
+
+In a capture you haven't saved yet, a drag by a row's grip moves the row or moves its channel in time,
+whichever way it sets off. It did both at once: a row you put elsewhere could end up later or earlier by
+as far as your hand went sideways, or by a nanosecond to meet an edge nearby, and Save wrote it so.
 
 On the Open page, a row dragged by its grip goes as far as you drag it. It stopped after one place.
 

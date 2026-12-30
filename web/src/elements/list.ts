@@ -351,6 +351,8 @@ export class List {
   readonly #l2 = el("div", "l2");
   readonly #left = el("div", "left");
   readonly #chips = el("div", "chips");
+  /** The chip chosen, and where it is among the others. */
+  #chosen = "";
   readonly #count = el("div", "count");
   readonly #more = el("button", "link", "Show all");
   readonly #halt = el("button", "link");
@@ -1043,7 +1045,22 @@ export class List {
       dataset.widest = String(widest);
     });
     this.#chips.hidden = chips.length === 0;
+    this.#chosenInSight(chips);
     this.#renderCount(s);
+  }
+
+  /** Brings the chip chosen in where the chips scroll, as it's chosen and as others put it somewhere else. */
+  #chosenInSight(chips: readonly Chip[]): void {
+    const at = chips.findIndex((c) => c.on && c.figure === undefined);
+    const chip = this.#chips.children[at] as HTMLElement | undefined;
+    const left = chip?.offsetLeft ?? 0;
+    const is = chip ? `${chips[at].says} ${left}` : "";
+    if (is === this.#chosen) return;
+    this.#chosen = is;
+    if (!chip) return;
+    const box = this.#chips;
+    const from = left - box.offsetLeft;
+    box.scrollLeft = Math.min(from, Math.max(box.scrollLeft, from + chip.offsetWidth - box.clientWidth));
   }
 
   #chip(c: Chip, i: number): HTMLElement {

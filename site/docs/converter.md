@@ -314,7 +314,8 @@ file, or a page that names its id, won't fit the new one. Your notes are inside 
 - **Move a channel in time** by dragging the grip beside its name sideways. If you're zoomed in far
   enough to see edges, it catches on another row's edge as it gets near. Hold Alt to stop it doing
   that.
-- **Put it on another row** by dragging the grip up or down.
+- **Put it on another row** by dragging the grip up or down. A drag does the one or the other,
+  whichever way it sets off.
 - **Trim the capture** by dragging the thick bar at either end of the strip. It catches on edges, and
   Alt stops that too. What goes is hatched on the strip, and nothing is gone until you save. Escape
   takes back the last trim.

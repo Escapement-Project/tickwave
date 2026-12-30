@@ -17,6 +17,8 @@ use crate::graph::{says_wrong, select_all};
 use crate::keys::{self, KEYS};
 use crate::palette::Palette;
 
+use super::rows::Side;
+
 /// How wide it is at most, and how tall: as wide with a card beside its list as without, so that
 /// what is pressed on it stays there.
 pub(super) const WIDE: f32 = 560.0;
@@ -31,10 +33,11 @@ const OVER: f32 = 3.0;
 const REACH: f32 = 4.0;
 /// Where the limit's line stands from the right end while there is none.
 const END: f32 = 8.0;
-/// The limit's field, and the room between that and what is over the limit.
+/// The limit's field, and the room between that and how many are on either side of the limit.
 const FIELD: f32 = 84.0;
 const CONTROL: f32 = 22.0;
 const GAP: f32 = 8.0;
+const LEAST: f32 = 2.0;
 const HINT: &str = "a limit";
 const TIP: &str = "Drag it over the bars, or type a time";
 const MANY: &str = "Too many different times to draw";
@@ -47,8 +50,9 @@ pub(super) struct Of<'s> {
     /// Another number for each answer.
     pub stamp: u64,
     pub limit: Option<&'s Limit>,
-    /// Only the pairs over the limit are listed.
-    pub alone: bool,
+    /// The side of it that is wrong, and the one whose pairs alone are listed.
+    pub side: Side,
+    pub alone: Option<Side>,
     /// How long the pair is that is selected.
     pub selected: Option<i64>,
 }
@@ -67,8 +71,8 @@ pub(super) enum Asked {
     Bar(Range<i64>),
     /// Set the limit, or took it away; it may be in their hand still.
     Limit(Option<Limit>, bool),
-    /// Pressed how many are over it.
-    Over,
+    /// Pressed how many are on this side of it.
+    Side(Side),
 }
 
 #[derive(Default)]
@@ -172,7 +176,7 @@ impl View {
         }
     }
 
-    /// The line of the limit, its field, and what is over it.
+    /// The line of the limit, its field, and how many are on either side of it.
     fn limit(
         &mut self,
         ui: &mut Ui,
@@ -187,7 +191,6 @@ impl View {
             Some(_) => at.left() + now as f32 * at.width(),
             None => at.right() - END,
         };
-        let over = cut.and_then(|cut| Some(of.pairs.past(cut)?.over));
         let foot = at.bottom() - UNDER + OVER;
         match cut {
             Some(_) => {
@@ -207,17 +210,31 @@ impl View {
             galley.size().x.ceil()
         };
         let field = (wide(ui, self.typed.as_deref().unwrap_or(says)) + 16.0).max(FIELD);
-        let chip = over.zip(of.limit).map(|(n, l)| match n {
-            0 if !of.alone => "none over it".to_owned(),
-            n => format!("{} over {}", format_count(n as i64), l.says),
-        });
-        let beside = (chip.as_ref()).map_or(0.0, |says| wide(ui, says) + 20.0 + GAP);
-        let (field, chipped) = sides((at, x), (field, beside));
+        let past = cut.and_then(|cut| of.pairs.past(cut)).zip(of.limit);
+        let count = |side: Side| past.map(|(past, l)| (side, side.count(past), l));
+        let pad = 2.0 * ui.spacing().button_padding.x + 1.0;
+        let chips = Side::BOTH.map(count);
+        let worded = |side: Side, n: u64| format!("{} {}", format_count(n as i64), side.word());
+        let alone = |_: Side, n: u64| format_count(n as i64);
+        let room = |says: &dyn Fn(Side, u64) -> String| {
+            let of = |c: Option<(Side, u64, &Limit)>| {
+                c.map(|(side, n, _)| wide(ui, &says(side, n)) + pad)
+            };
+            chips.map(|c| of(c).unwrap_or(0.0))
+        };
+        let (says, room): (&dyn Fn(Side, u64) -> String, _) = match room(&worded) {
+            wide if at.width() >= needs(field, wide) => (&worded, wide),
+            _ => (&alone, room(&alone)),
+        };
+        let (field, stands) = places((at, x), field, room);
         let mut asked = None;
-        if let Some((says, l)) = chip.zip(of.limit) {
-            let pressed = over > Some(0) || of.alone;
-            if overs(ui, chipped, (&says, pressed), (of, l)) {
-                asked = Some(Asked::Over);
+        for ((side, n, limit), at) in chips
+            .into_iter()
+            .zip(stands)
+            .filter_map(|(c, at)| Some((c?, at)))
+        {
+            if past_it(ui, at, (side, n, &says(side, n)), (of, limit)) {
+                asked = Some(Asked::Side(side));
             }
         }
         let line = Rect::from_x_y_ranges(x - 7.0..=x + 7.0, at.top()..=foot);
@@ -395,39 +412,59 @@ impl View {
     }
 }
 
-/// Where the field stands beside the line at `x`, and what is over the limit, which takes `beside`
-/// with its gap: both at its right, else both at its left, else one on either side.
-fn sides((at, x): (Rect, f32), (field, beside): (f32, f32)) -> (Rect, Rect) {
-    let (left, right) = (x - at.left(), at.right() - x);
-    let both = left.max(right) >= field + beside;
-    let west = match both {
-        true => right < field + beside,
-        false => (beside > field) == (right > left),
-    };
-    let top = at.top();
-    let rect = |from: f32, wide: f32| Rect::from_min_size(pos2(from, top), vec2(wide, CONTROL));
-    let chip = (beside - GAP).max(0.0);
-    let own = if west {
-        rect(x - field, field)
-    } else {
-        rect(x, field)
-    };
-    let chip = match (both, west) {
-        (true, false) | (false, true) => {
-            let from = if both { x + field + GAP } else { x + GAP };
-            rect(from, chip)
-        }
-        (true, true) => rect(x - field - GAP - chip, chip),
-        (false, false) => rect(x - GAP - chip, chip),
-    };
-    (own, chip)
+/// How wide the drawing has to be for the field and both counts to stand by the line wherever that is.
+fn needs(field: f32, [under, over]: [f32; 2]) -> f32 {
+    field + under + over + under.max(over) + 4.0 * LEAST
 }
 
-/// How many are over the limit `l`, `says` in `at`, a chip that lists only those where there are
-/// some. Whether it was pressed.
-fn overs(ui: &mut Ui, at: Rect, (says, pressed): (&str, bool), (of, l): (&Of<'_>, &Limit)) -> bool {
+/// Where the `field` stands beside the line at `x`, and how many are `under` the limit and `over` it, as
+/// wide as they are: the ones under it left of the others, each at its own side of the line where there is
+/// room for that. What parts them is `GAP`, or less where that is what there is.
+fn places((at, x): (Rect, f32), field: f32, [under, over]: [f32; 2]) -> (Rect, [Rect; 2]) {
+    let rect =
+        |from: f32, wide: f32| Rect::from_min_size(pos2(from, at.top()), vec2(wide, CONTROL));
+    let gap = |spare: f32| spare.clamp(LEAST, GAP);
+    let around = |from: f32| {
+        let west = gap(from - at.left() - under);
+        let east = gap(at.right() - from - field - over);
+        let stand = [
+            rect(from - west - under, under),
+            rect(from + field + east, over),
+        ];
+        (rect(from, field), stand)
+    };
+    // As far left and as far right as the field goes with one of them at each side of it.
+    let ends = [at.left() + under + LEAST, at.right() - over - LEAST - field];
+    let fits = |from: f32| (ends[0]..=ends[1]).contains(&from);
+    if let Some(from) = [x, x - field].into_iter().find(|from| fits(*from)) {
+        return around(from);
+    }
+    let spare = |room: f32| (room - field - under - over) / 2.0;
+    let [west, east] = [spare(x - at.left()), spare(at.right() - x)];
+    if east >= LEAST {
+        let from = x + field + gap(east);
+        let stand = [rect(from, under), rect(from + under + gap(east), over)];
+        return (rect(x, field), stand);
+    }
+    if west >= LEAST {
+        let from = x - field - gap(west) - over;
+        let stand = [rect(from - gap(west) - under, under), rect(from, over)];
+        return (rect(x - field, field), stand);
+    }
+    around(x.min(ends[1]).max(ends[0]))
+}
+
+/// How many are on this `side` of the limit `l`, `says` in `at`, a chip that lists only those where there
+/// are some. Whether it was pressed.
+fn past_it(
+    ui: &mut Ui,
+    at: Rect,
+    (side, n, says): (Side, u64, &str),
+    (of, l): (&Of<'_>, &Limit),
+) -> bool {
     let p = of.p;
-    if !pressed {
+    let alone = of.alone == Some(side);
+    if n == 0 && !alone {
         let ground = ui.visuals().panel_fill;
         ui.painter().rect_filled(at, 0.0, ground);
         let font = p.labels.clone();
@@ -435,20 +472,24 @@ fn overs(ui: &mut Ui, at: Rect, (says, pressed): (&str, bool), (of, l): (&Of<'_>
             .text(at.center(), Align2::CENTER_CENTER, says, font, p.ink_2);
         return false;
     }
-    let ink = if of.alone {
-        ui.visuals().panel_fill
-    } else {
-        p.fault_ink
+    let ink = match alone {
+        true => ui.visuals().panel_fill,
+        false if side == of.side => p.fault_ink,
+        false => p.ink,
     };
     let words = egui::RichText::new(says).font(p.figures.clone()).color(ink);
-    let mut chip = Button::selectable(of.alone, words)
+    let mut chip = Button::selectable(alone, words)
         .corner_radius(12.0)
+        .wrap_mode(egui::TextWrapMode::Extend)
         .frame_when_inactive(true);
-    if of.alone {
+    if alone {
         chip = chip.fill(p.ink);
     }
     let r = ui.put(at, chip);
-    r.on_hover_text(format!("List only the pairs over {}", l.says))
+    let side = side.word();
+    let named = format!("{} {side} {}", format_count(n as i64), l.says);
+    r.widget_info(|| WidgetInfo::selected(Role::Button, true, alone, &named));
+    r.on_hover_text(format!("List only the pairs {side} {}", l.says))
         .clicked()
 }
 
@@ -470,8 +511,8 @@ fn press(ui: &mut Ui, id: Id, at: Rect, (bars, of): (&Bars, &Of<'_>)) -> Option<
     pressed.then(|| Asked::Bar(span.clone()))
 }
 
-/// Draws the bars in `at`, those past the limit in the look of a fault and the selected pair's in
-/// ink, and the times along them.
+/// Draws the bars in `at`, those on the wrong side of the limit in the look of a fault and the selected
+/// pair's in ink, and the times along them.
 fn draw(painter: &Painter, at: Rect, bars: &Bars, of: &Of<'_>) {
     let p = of.p;
     let base = (at.bottom() - UNDER).round();
@@ -494,14 +535,16 @@ fn draw(painter: &Painter, at: Rect, bars: &Bars, of: &Of<'_>) {
             let top = base - height(*n, most) as f32 * room;
             let ink = if lit == Some(i) { p.ink } else { p.ink_2 };
             // Where the limit parts a bar: before it or after it, where all of it is of one side.
-            let part = match (cut, split) {
-                (Some(cut), _) if bar.start > cut.floor => x.start,
-                (Some(cut), Some(to)) if bar.end - 1 > cut.floor => to.clamp(x.start, x.end),
+            let of_side = |ticks: i64| cut.is_some_and(|c| of.side.ticks(c).contains(&ticks));
+            let (first, last) = (of_side(bar.start), of_side(bar.end - 1));
+            let part = match split {
+                Some(to) if first != last => to.clamp(x.start, x.end),
                 _ => x.end,
             };
-            fill(x.start, part, top, ink);
-            fill(part, x.end, top, p.fault_fill);
-            if lit == Some(i) && part < x.end {
+            let inks = [first, last].map(|past| if past { p.fault_fill } else { ink });
+            fill(x.start, part, top, inks[0]);
+            fill(part, x.end, top, inks[1]);
+            if lit == Some(i) && (first || last) {
                 let to = x.end.max(x.start + 3.0);
                 let foot = Rect::from_min_max(pos2(x.start, base), pos2(to, base + 3.0));
                 painter.rect_filled(foot, 0.0, p.ink);
@@ -524,6 +567,36 @@ fn draw(painter: &Painter, at: Rect, bars: &Bars, of: &Of<'_>) {
         if x - half >= end + 6.0 {
             painter.galley(pos2(x - half, base + 4.0), words, p.ink_2);
             end = x + half;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Wherever the limit is, its field holds on to its line, and neither that nor the two counts lie over
+    /// one another or outside, the count under it first.
+    #[test]
+    fn the_field_and_both_counts_find_their_places() {
+        let counts = [64.0, 110.0];
+        for wide in [needs(FIELD, counts), WIDE] {
+            let at = Rect::from_min_size(pos2(40.0, 10.0), vec2(wide, TALL));
+            for x in 0..=wide as i32 {
+                let x = at.left() + x as f32;
+                let (field, [under, over]) = places((at, x), FIELD, counts);
+                let all = [field, under, over];
+                assert!(field.left() <= x && x <= field.right(), "{x} {all:?}");
+                assert!(
+                    all.iter().all(|r| at.expand(0.1).contains_rect(*r)),
+                    "{x} {all:?}"
+                );
+                assert!(under.right() + LEAST <= over.left(), "{x} {all:?}");
+                let clear = |r: &Rect| {
+                    r.right() + LEAST <= field.left() || r.left() >= field.right() + LEAST
+                };
+                assert!(clear(&under) && clear(&over), "{x} {all:?}");
+            }
         }
     }
 }

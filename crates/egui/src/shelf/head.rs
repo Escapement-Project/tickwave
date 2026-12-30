@@ -641,6 +641,10 @@ impl Head<'_> {
             return;
         }
         type Chip<'c> = (&'c str, usize);
+        let (chosen, from) = (ui.scope_id().with("chosen"), ui.min_rect().left());
+        if self.state.group.is_none() {
+            ui.data_mut(|d| d.remove_temp::<Option<(Common, f32)>>(chosen));
+        }
         let chip = |ui: &mut Ui,
                     (words, count): Chip<'_>,
                     to: Option<&Common>,
@@ -668,6 +672,14 @@ impl Head<'_> {
             }
             let response = ui.add(button);
             in_sight(ui, &response);
+            if let Some(of) = to.filter(|_| on) {
+                // Brought in as it's chosen elsewhere than here, and as others put it somewhere else.
+                let is = Some((of.clone(), response.rect.left() - from));
+                if ui.data(|d| d.get_temp(chosen)) != Some(is.clone()) {
+                    response.scroll_to_me(None);
+                    ui.data_mut(|d| d.insert_temp(chosen, is));
+                }
+            }
             if response.clicked() {
                 // The one chosen pressed again goes back to all.
                 let to = if on { None } else { to.cloned() };

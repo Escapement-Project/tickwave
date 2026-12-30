@@ -154,10 +154,10 @@ fn a_transfer_says_where_each_part_and_bit_lies_and_who_drives_it() {
     b.stop();
     let items = run(b.wires(2_000));
     let headings = [
-        "Write 0x50, 1 byte",
+        "Write 0x50, 1 byte: 0xA5",
         "Write 0x50, ACK",
         "0xA5, ACK",
-        "Read 0x50, 1 byte",
+        "Read 0x50, 1 byte: 0x3C",
         "Read 0x50, ACK",
         "0x3C, NACK",
     ];
@@ -259,8 +259,9 @@ fn traffic(r: &mut fastrand::Rng, b: &mut Bus, held_for: Tick) -> Vec<String> {
                     vec![format!("{way} 0x{a:02X}, {}", ack(acked))],
                 )
             };
-            let n = r.usize(0..5);
-            for _ in 0..n {
+            let n = r.usize(0..5) * if r.u8(..) < 20 { 4 } else { 1 };
+            let mut data = String::new();
+            for k in 0..n {
                 let (v, acked) = (r.u8(..), r.u8(..) > 40);
                 if r.u8(..) < 30 {
                     b.hold = held_for;
@@ -268,6 +269,12 @@ fn traffic(r: &mut fastrand::Rng, b: &mut Bus, held_for: Tick) -> Vec<String> {
                 }
                 b.byte(v, acked);
                 bytes.push(format!("0x{v:02X}, {}", ack(acked)));
+                data += &match k {
+                    0 => format!(": 0x{v:02X}"),
+                    1..8 => format!(" 0x{v:02X}"),
+                    8 => " …".to_owned(),
+                    _ => String::new(),
+                };
                 if !acked && !read {
                     notes.push("Byte refused".into());
                 }
@@ -279,7 +286,7 @@ fn traffic(r: &mut fastrand::Rng, b: &mut Bus, held_for: Tick) -> Vec<String> {
                 format!("{n} bytes")
             };
             want.push(match to {
-                Some(to) => format!("{way} {to}, {count}"),
+                Some(to) => format!("{way} {to}, {count}{data}"),
                 None => "transfer".into(),
             });
             want.append(&mut bytes);
@@ -416,11 +423,11 @@ fn a_10_bit_read_has_the_address_written_just_before_it() {
     read(&mut b, 2);
     b.stop();
     let want = [
-        "Write 0x2A5, 1 byte",
+        "Write 0x2A5, 1 byte: 0x11",
         "10-bit address, ACK",
         "low bits 0xA5, ACK",
         "0x11, ACK",
-        "Read 0x2A5, 2 bytes",
+        "Read 0x2A5, 2 bytes: 0x22 0x33",
         "10-bit address, ACK",
         "0x22, ACK",
         "0x33, ACK",
@@ -779,7 +786,7 @@ fn a_gap_in_one_line_cuts_what_is_under_way() {
         let mut w = b.wires(500);
         w.lines[line].gaps.push(gap);
         let want = [
-            "Write 0x50, 1 byte; Gap",
+            "Write 0x50, 1 byte: 0x01; Gap",
             "Write 0x50, ACK",
             "0x01, ACK",
             "byte; a recording gap interrupts it; Gap",

@@ -3522,7 +3522,8 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** Selects a pair of edges in place of an item or a note, and brings it into sight: as the window
-   * is where that shows how long it is, else about it. What it gives goes back from there. */
+   * is where that shows how long it is, or would show it of an edge's pair, else about it. What it gives
+   * goes back from there. */
   #selectPair(p: PairShown): () => void {
     this.#tools?.shelf.setPair(p);
     this.#decoding.selectItem(null);
@@ -3530,11 +3531,11 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.focus = null;
     this.#plot.invalidate();
     const { start, end } = this.#plot.target;
-    const share = (p.end - p.start) / (end - start);
-    const seen = share <= 0.8 && share * (this.#plot.layout?.width ?? 0) >= PAIR_PX;
+    const share = p.room / (end - start);
+    const seen = p.room === 0 || ((p.ticks === null || share <= 0.8) && share * (this.#plot.layout?.width ?? 0) >= PAIR_PX);
     return this.#goThere(() => {
-      if (p.end === p.start || seen) this.#decoding.bringIntoView(p.start, p.end);
-      else this.#go(this.#around(p.start, p.end, this.#loaded!.info.length), true);
+      if (seen) this.#decoding.bringIntoView(p.start, p.end);
+      else this.#go(this.#around(p.start, p.start + p.room, this.#loaded!.info.length), true);
     }, [...p.on].reverse());
   }
 

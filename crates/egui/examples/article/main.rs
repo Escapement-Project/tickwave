@@ -33,6 +33,9 @@ struct Args {
     /// The note or decoded item to go to as it opens.
     #[arg(long)]
     cite: Option<String>,
+    /// Where the recording is on the web, for its Open in tickwave.
+    #[arg(long)]
+    address: Option<String>,
 }
 
 struct Page {
@@ -52,6 +55,9 @@ impl Page {
         let face = if args.night { NIGHT } else { DAY };
         article.palette(Palette::from(&face));
         article.height(args.height);
+        if let Some(address) = &args.address {
+            article.address(address, None);
+        }
         if let Some(citation) = &args.cite {
             article.go_to(citation);
         }
@@ -63,11 +69,22 @@ impl Page {
 
     fn text(&mut self, ui: &mut egui::Ui) {
         ui.heading("How a probe says hello");
-        ui.label(
-            "Before anything else a debug probe has to find out what it is wired to. It holds the data \
-             wire high for long enough to reset the chip's debug port, says that it wants to talk SWD, \
-             and then asks who it is.",
-        );
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.label("Before anything else a debug probe has to find out what it is wired to. It ");
+            self.article
+                .link(ui, "holds the data wire high", "reset-clock");
+            ui.label(
+                " for long enough to reset the chip's debug port, says that it wants to talk SWD, \
+                 and then asks the chip who it is. ",
+            );
+            self.article.link(ui, "All of that", "attach");
+            ui.label(" takes less than half a millisecond. This is the question, and its answer:");
+        });
+        ui.add_space(12.0);
+        self.article.figure(ui, "dpidr-read");
+        ui.add_space(12.0);
+        ui.label("Here is the recording that it is from, to look around in:");
         ui.add_space(12.0);
         self.article.show(ui);
         ui.add_space(12.0);

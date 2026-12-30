@@ -233,6 +233,30 @@ fn a_group_that_the_list_shows_alone_can_be_expected() {
     assert!(h.get_by_label(mark).is_focused());
 }
 
+/// Where there is no room for all the groups they scroll, and the one chosen is brought in: as it is
+/// chosen, and as it goes to another place among them. Scrolled past, it stays there.
+#[test]
+fn the_group_chosen_is_in_sight_among_more_than_fit() {
+    let (mut h, _dir) = misread();
+    let wide = 220.0;
+    h.set_size(egui::vec2(wide, 600.0));
+    h.run_steps(20);
+    let parity = |h: &H| h.get_by_label("Parity wrong3").rect();
+    assert!(parity(&h).right() > wide, "{:?}", parity(&h));
+    h.get_by_label("Parity wrong3").click_accesskit();
+    h.run_steps(20);
+    let there = parity(&h);
+    assert!(there.left() > 0.0 && there.right() < wide, "{there:?}");
+    super::super::wheel(
+        &mut h,
+        there.center(),
+        egui::vec2(300.0, 0.0),
+        egui::Modifiers::NONE,
+    );
+    h.run_steps(20);
+    assert!(parity(&h).right() > wide);
+}
+
 /// Once errors that were expected count again, all are looked for from the start. Meanwhile the
 /// groups stand where they come to, and the focus stays on the mark that was pressed, which takes
 /// it back at once.

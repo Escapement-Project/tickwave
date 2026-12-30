@@ -2,7 +2,9 @@
 // has pairs, the times along them, and the limit, a line the reader drags, types or moves by keys.
 // What it draws comes from the list (pair-list.ts); only where things stand is worked out here.
 
-import type { Spread } from "../spread.ts";
+import { SIDES, type PairsPast, type Side } from "../pairs.ts";
+import { formatCount } from "../readouts.ts";
+import { needs, places, type Spread } from "../spread.ts";
 import { el } from "./dom.ts";
 
 /** A bar's width with the gap after it, and the room between the marks along them, CSS pixels. */
@@ -37,11 +39,12 @@ export interface LimitShown {
   /** In ticks, for its place. */
   readonly at: number;
   readonly says: string;
-  /** How many are over it, null until that is counted, and what a press on them says. */
-  readonly over: number | null;
+  /** How many are on either side of it, null until that is counted. */
+  readonly past: Pick<PairsPast, Side> | null;
   readonly title: string;
-  /** The list has those alone. */
-  readonly alone: boolean;
+  /** The side of it that is wrong, and the one whose pairs alone the list has. */
+  readonly wrong: Side;
+  readonly alone: Side | null;
 }
 
 export interface SpreadHost {
@@ -56,8 +59,8 @@ export interface SpreadHost {
   type(text: string): string | null;
   /** Moves the limit by the least a drag does. */
   step(by: 1 | -1): void;
-  /** The list is to have the pairs over the limit alone, or all again. */
-  narrow(): void;
+  /** The pairs on `side` of the limit are wrong, and the list is to have them alone, or all again. */
+  narrow(side: Side): void;
   /** It is as wide as another number of bars takes. */
   sized(): void;
 }
@@ -67,7 +70,7 @@ export const SPREAD_CSS = `
 .spread { position: relative; flex: none; box-sizing: border-box; width: min(560px, var(--panel) - 28px); max-width: calc(100% - 28px); height: 66px; margin: 2px 14px; font-size: 12.5px; }
 .spread svg.bars { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .spread .bars .some { fill: var(--ink-2, GrayText); }
-.spread .bars .late { fill: var(--fault-fill, var(--attention-fill, CanvasText)); }
+.spread .bars .wrong { fill: var(--fault-fill, var(--attention-fill, CanvasText)); }
 .spread .bars .lit { fill: var(--ink, CanvasText); }
 .spread .bars .base { stroke: var(--rule, GrayText); fill: none; }
 .spread .bars text { font: 500 10.5px var(--font-figures, monospace); fill: var(--ink-2, GrayText); text-anchor: middle; }
@@ -75,28 +78,23 @@ export const SPREAD_CSS = `
 .spread .limit { position: absolute; top: 0; bottom: ${UNDER - 3}px; left: 0; width: 0; border-left: 1.5px dashed var(--rule, GrayText); cursor: ew-resize; touch-action: none; }
 .spread .limit::after { content: ""; position: absolute; inset: 0 -7px; }
 .spread .limit.set { border-left: 2px solid var(--fault-fill, var(--attention-fill, CanvasText)); }
-.spread .limit input { position: absolute; z-index: 1; top: -1px; left: 0; box-sizing: border-box; width: max(84px, calc(var(--chars, 0) * 1ch + 16px)); height: 22px; min-height: 0; padding: 0 6px; text-align: center; cursor: ew-resize;
+.spread .limit input { position: absolute; z-index: 1; top: -1px; box-sizing: border-box; width: max(84px, calc(var(--chars, 0) * 1ch + 16px)); height: 22px; min-height: 0; padding: 0 6px; text-align: center; cursor: ew-resize;
   font: 500 12px var(--font-figures, inherit); color: inherit; border: 1px solid var(--rule, GrayText); border-radius: 0 4px 4px 0; background: var(--surface, Canvas); }
 .spread .limit input::placeholder { color: var(--ink-2, GrayText); opacity: 1; }
 .spread .limit.set input { border-color: var(--fault-fill, var(--attention-fill, CanvasText)); }
+.spread .limit.west input { border-radius: 4px 0 0 4px; }
 .spread .limit input:focus { cursor: text; }
 .spread .limit input:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: -1px; }
 .spread .limit input[aria-invalid] { text-decoration: underline wavy; }
-.spread .overs { position: absolute; top: -1px; left: calc(var(--field) + 8px); z-index: 1; white-space: nowrap; display: flex; }
-.spread .limit.west input { left: auto; right: 0; border-radius: 4px 0 0 4px; }
-.spread .limit.west .overs { left: auto; right: calc(var(--field) + 8px); }
-.spread .overs .chip { height: 22px; min-width: 0; cursor: pointer; }
-.spread .overs .chip[aria-pressed=false] { color: var(--fault-ink, var(--attention-ink, CanvasText)); }
-.spread .overs .none { padding: 2px 6px; background: var(--page, Canvas); color: var(--ink-2, GrayText); }
+.spread .limit .chip { position: absolute; top: -1px; z-index: 1; height: 22px; min-width: 0; white-space: nowrap; cursor: pointer; }
+.spread .limit .chip[hidden], .spread .limit.few .chip span { display: none; }
+.spread .limit .chip.wrong[aria-pressed=false] { color: var(--fault-ink, var(--attention-ink, CanvasText)); }
+.spread .limit .chip:disabled { opacity: 1; border-color: transparent; background: var(--page, Canvas); color: var(--ink-2, GrayText); cursor: inherit; }
 .spread .why { position: absolute; z-index: 2; top: 24px; right: 0; padding: 2px 8px; border-radius: 4px; background: var(--ink, CanvasText); color: var(--page, Canvas); }
 .spread .why:empty { display: none; }
 .narrow .spread { width: auto; max-width: none; height: 72px; }
 .narrow .spread .limit input { width: max(92px, calc(var(--chars, 0) * 1ch + 16px)); height: 32px; font-size: 16px; }
-/* The field and what is over the limit stand on either side of its line. */
-.spread .limit.sides .overs { left: auto; right: 8px; }
-.spread .limit.sides.west .overs { left: 8px; right: auto; }
-.narrow .spread .overs .chip { height: 32px; }
-.narrow .spread .overs .none { padding-top: 7px; }
+.narrow .spread .limit .chip { height: 32px; }
 .narrow .spread .why { top: 34px; }
 `;
 
@@ -111,20 +109,21 @@ export class SpreadView {
   readonly #host: SpreadHost;
   readonly #svg = shape("svg", "bars");
   readonly #some = shape("path", "some");
-  readonly #late = shape("path", "late");
+  readonly #wrong = shape("path", "wrong");
   readonly #lit = shape("path", "lit");
   readonly #base = shape("path", "base");
   readonly #marks = shape("g", "marks");
   readonly #many = el("div", "many", "Too many different times to draw");
   readonly #line = el("div", "limit");
   readonly #field = el("input", null);
-  readonly #overs = el("div", "overs");
+  /** How many are under the limit and over it, each a press that lists them alone. */
+  readonly #sides: Readonly<Record<Side, HTMLButtonElement>>;
   readonly #why = el("div", "why");
   #width = 0;
   #height = 0;
-  /** How wide the limit's field is and what stands beside it, with the gap before that. */
+  /** How wide the limit's field is, and what is under it and over it. */
   #fieldWidth = 0;
-  #oversWidth = 0;
+  #sidesWidth: readonly [number, number] = [0, 0];
   #bars: Bars | null = null;
   #limit: LimitShown | null = null;
   /** The ticks of the pair selected. */
@@ -135,14 +134,15 @@ export class SpreadView {
     this.#host = host;
     this.el.setAttribute("part", "spread");
     this.#svg.setAttribute("aria-hidden", "true");
-    this.#svg.append(this.#base, this.#some, this.#late, this.#lit, this.#marks);
+    this.#svg.append(this.#base, this.#some, this.#wrong, this.#lit, this.#marks);
     Object.assign(this.#field, { type: "text", placeholder: "a limit", autocomplete: "off", spellcheck: false });
     this.#field.dataset.key = "limit";
     this.#field.setAttribute("aria-label", "Limit");
     this.#field.setAttribute("part", "limit");
     this.#why.setAttribute("role", "alert");
     this.#many.hidden = true;
-    this.#line.append(this.#field, this.#overs);
+    this.#sides = { under: this.#chip("under"), over: this.#chip("over") };
+    this.#line.append(this.#sides.under, this.#field, this.#sides.over);
     this.el.append(this.#svg, this.#many, this.#line, this.#why);
     this.#listenBars();
     this.#listenLimit();
@@ -189,7 +189,7 @@ export class SpreadView {
   }
 
   /** Bar `i`'s sides. */
-  #sides(i: number): readonly [number, number] {
+  #across(i: number): readonly [number, number] {
     const { scale, bounds } = this.#bars!;
     const [x0, x1] = [scale.at(bounds[i]) * this.#width, scale.at(bounds[i + 1]) * this.#width];
     return [x0, Math.max(x0 + 1, x1 - 1)];
@@ -211,7 +211,7 @@ export class SpreadView {
   #draw(): void {
     const b = this.#bars;
     this.#many.hidden = b === null || b.under !== null;
-    const paths = { some: "", late: "", lit: "" };
+    const paths = { some: "", wrong: "", lit: "" };
     const base = this.#height - UNDER;
     if (b?.under && this.#width > 0) {
       const n = b.bounds.length - 1;
@@ -219,22 +219,25 @@ export class SpreadView {
       const most = Math.max(...counts);
       const lit = this.#selected === null ? -1 : this.#barOf(this.#selected);
       const limit = this.#limit;
-      // As many as aren't over the limit: they are the first of all, by their lengths.
-      const within = limit?.over == null ? Infinity : b.under[n] - limit.over;
+      const over = limit?.wrong === "over";
+      // How many come before those on the wrong side, or are they: all go by their lengths.
+      const first = !limit?.past ? (over ? Infinity : 0) : over ? b.under[n] - limit.past.over : limit.past.under;
       counts.forEach((count, i) => {
         if (count === 0) return;
-        const [x0, x1] = this.#sides(i);
+        const [x0, x1] = this.#across(i);
         const top = base - this.#tall(count, most);
         const bar = (from: number, to: number) => `M${from.toFixed(1)} ${base}V${top.toFixed(1)}H${to.toFixed(1)}V${base}Z`;
-        const late = Math.min(count, b.under![i + 1] - within);
-        const at = late <= 0 ? x1 : late === count ? x0 : Math.max(x0, Math.min(x1, b.scale.at(limit!.at) * this.#width));
-        if (at > x0) paths[i === lit ? "lit" : "some"] += bar(x0, at);
-        if (at < x1) paths.late += bar(at, x1);
-        // Over the limit too the bar lit is told from the others: by a foot in ink.
-        if (i === lit && at < x1) paths.lit += `M${x0.toFixed(1)} ${base}h${Math.max(3, x1 - x0).toFixed(1)}v3h${-Math.max(3, x1 - x0).toFixed(1)}z`;
+        const before = first - b.under![i];
+        const at = before <= 0 ? x0 : before >= count ? x1 : Math.max(x0, Math.min(x1, b.scale.at(limit!.at) * this.#width));
+        const [right, wrong] = over ? [[x0, at], [at, x1]] : [[at, x1], [x0, at]];
+        if (right[0] < right[1]) paths[i === lit ? "lit" : "some"] += bar(right[0], right[1]);
+        if (wrong[0] === wrong[1]) return;
+        paths.wrong += bar(wrong[0], wrong[1]);
+        // On the wrong side too the bar lit is told from the others: by a foot in ink.
+        if (i === lit) paths.lit += `M${x0.toFixed(1)} ${base}h${Math.max(3, x1 - x0).toFixed(1)}v3h${-Math.max(3, x1 - x0).toFixed(1)}z`;
       });
     }
-    for (const [path, d] of [[this.#some, paths.some], [this.#late, paths.late], [this.#lit, paths.lit]] as const) if (path.getAttribute("d") !== d) path.setAttribute("d", d);
+    for (const [path, d] of [[this.#some, paths.some], [this.#wrong, paths.wrong], [this.#lit, paths.lit]] as const) if (path.getAttribute("d") !== d) path.setAttribute("d", d);
     this.#axis();
   }
 
@@ -270,20 +273,20 @@ export class SpreadView {
     if (this.#width === 0) return;
     const x = this.#x;
     this.#line.style.transform = `translateX(${x.toFixed(1)}px)`;
-    const [field, overs, east] = [this.#fieldWidth, this.#oversWidth, this.#width - x];
-    // Both at its right, else both at its left, else the wider of the two where there is more room.
-    const both = Math.max(east, x) >= field + overs;
-    const west = both ? east < field + overs : overs > field === east > x;
-    this.#line.classList.toggle("west", west);
-    this.#line.classList.toggle("sides", !both);
-    this.#overs.style.maxWidth = both ? "" : `${Math.floor((west ? east : x) - 8)}px`;
+    const at = places(this.#width, x, this.#fieldWidth, this.#sidesWidth);
+    this.#line.classList.toggle("west", at.field < x);
+    this.#field.style.left = `${(at.field - x).toFixed(1)}px`;
+    SIDES.forEach((side, i) => (this.#sides[side].style.left = `${(at.past[i] - x).toFixed(1)}px`));
   }
 
   #measure(): void {
-    this.#overs.style.maxWidth = "";
-    this.#fieldWidth = this.#field.offsetWidth;
-    this.#oversWidth = this.#overs.offsetWidth + 8;
-    this.#line.style.setProperty("--field", `${this.#fieldWidth}px`);
+    const wide = () => [this.#sides.under.offsetWidth, this.#sides.over.offsetWidth] as const;
+    this.#line.classList.remove("few");
+    [this.#fieldWidth, this.#sidesWidth] = [this.#field.offsetWidth, wide()];
+    // The counts stand alone where their words have no room.
+    if (needs(this.#fieldWidth, this.#sidesWidth) <= this.#width) return;
+    this.#line.classList.add("few");
+    this.#sidesWidth = wide();
   }
 
   /** What stands beside the limit's line. */
@@ -292,29 +295,34 @@ export class SpreadView {
     this.#line.classList.toggle("set", l !== null);
     if (!this.#typed) this.#field.value = l?.says ?? "";
     this.#field.title = l ? l.title : "Drag it over the bars, or type a time";
-    const says = JSON.stringify([l?.says, l?.over]);
-    if (this.#overs.dataset.says !== says) {
-      this.#overs.dataset.says = says;
-      const had = this.#overs.querySelector("button");
-      if (!l || l.over === null || l.over === 0) this.#overs.replaceChildren(...(l?.over === 0 ? [el("span", "none", "none over it")] : []));
-      else {
-        const b = had ?? this.#chip();
-        b.replaceChildren(el("b", null, l.over.toLocaleString("en-US")), el("span", null, `over ${l.says}`));
-        if (!had) this.#overs.replaceChildren(b);
+    const says = JSON.stringify([l?.says, l?.past]);
+    const other = this.#line.dataset.says !== says;
+    this.#line.dataset.says = says;
+    for (const side of SIDES) {
+      const [b, n] = [this.#sides[side], l?.past?.[side]];
+      const alone = l?.alone === side;
+      b.hidden = n === undefined;
+      if (!l || n === undefined) continue;
+      if (other) {
+        b.replaceChildren(el("b", null, formatCount(n)), el("span", null, side));
+        b.setAttribute("aria-label", `${formatCount(n)} ${side} ${l.says}`);
+        b.title = `List only the pairs ${side} ${l.says}`;
       }
-      this.#line.style.setProperty("--chars", String(Math.min(LONG, l?.says.length ?? 0)));
-      this.#measure();
+      b.disabled = n === 0 && !alone;
+      b.setAttribute("aria-pressed", String(alone));
+      b.classList.toggle("wrong", l.wrong === side);
     }
-    const b = this.#overs.querySelector("button");
-    b?.setAttribute("aria-pressed", String(l?.alone === true));
-    if (b && l) b.title = l.title;
+    if (!other) return;
+    this.#line.style.setProperty("--chars", String(Math.min(LONG, l?.says.length ?? 0)));
+    this.#measure();
   }
 
-  #chip(): HTMLButtonElement {
+  #chip(side: Side): HTMLButtonElement {
     const b = el("button", "chip");
     b.type = "button";
-    b.dataset.key = "over";
-    b.addEventListener("click", () => this.#host.narrow());
+    b.hidden = true;
+    b.dataset.key = side;
+    b.addEventListener("click", () => this.#host.narrow(side));
     // The line it stands beside is dragged by all else that is on it.
     for (const kind of ["pointerdown", "mousedown"] as const) b.addEventListener(kind, (e) => e.stopPropagation());
     return b;
@@ -328,7 +336,7 @@ export class SpreadView {
     let [near, far] = [-1, "pointerType" in e && e.pointerType === "touch" ? TOUCH_REACH : REACH];
     for (let i = 0; i < b.bounds.length - 1; i++) {
       if (this.#count(i) === 0) continue;
-      const [x0, x1] = this.#sides(i);
+      const [x0, x1] = this.#across(i);
       const off = Math.max(0, x0 - x, x - x1);
       if (off < far) [near, far] = [i, off];
     }

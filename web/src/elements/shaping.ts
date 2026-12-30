@@ -20,6 +20,8 @@ import type { Shape } from "../decode/protocol.ts";
 export const GRIP_PX = 14;
 /** How near another row's edge a grip, a trim or a cursor snaps onto it, in CSS pixels. */
 export const SNAP_PX = 6;
+/** How far the pointer goes from where it took hold of a row's grip before that says what it does. */
+const SETS_OFF_PX = 4;
 /** How near another recording's edge a recording let go of lands on it, in CSS pixels. */
 export const RELEASE_SNAP_PX = 24;
 /** How near the plot's edge a recording dragged scrolls the window that way, in CSS pixels. */
@@ -841,19 +843,20 @@ export class ShapingEditor {
     }
   }
 
-  /** Channel `i`'s grip: a drag sideways moves the channel in time, and says by how much beside the
-   * pointer; up or down moves its row. */
+  /** Channel `i`'s grip: a drag that sets off sideways moves the channel in time, and says by how much
+   * beside the pointer; one that sets off up or down moves its row. It does the one or the other to its
+   * end, so that no row that is put elsewhere moves in time with it. */
   #grip(i: number): HTMLElement {
     const g = Object.assign(document.createElement("div"), { className: "grip", tabIndex: 0 });
     g.setAttribute("part", "grip");
     g.setAttribute("role", "group");
     g.setAttribute("aria-roledescription", "move grip");
-    let drag: { id: number; x: number; offset: number } | null = null;
+    let drag: { id: number; x: number; y: number; offset: number; does: "time" | "row" | null } | null = null;
     const says = this.#sayer();
     g.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       if (e.button !== 0 || !this.#shaped) return;
-      drag = { id: e.pointerId, x: e.clientX, offset: this.#own(i) };
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, offset: this.#own(i), does: null };
       g.setPointerCapture(e.pointerId);
       g.classList.add("dragging");
       this.#host.hideProbe();
@@ -861,14 +864,21 @@ export class ShapingEditor {
     g.addEventListener("pointermove", (e) => {
       e.stopPropagation();
       if (drag?.id !== e.pointerId) return;
+      const [dx, dy] = [Math.abs(e.clientX - drag.x), Math.abs(e.clientY - drag.y)];
+      if (Math.max(dx, dy) >= SETS_OFF_PX) drag.does ??= dx > dy ? "time" : "row";
+      if (drag.does === null) return;
+      const { x, y } = this.#host.local(e);
+      if (drag.does === "row") {
+        this.#host.reorder(i, { y });
+        this.place();
+        return;
+      }
       const offset = this.#shaped?.offsets[i];
       const to = Math.round(drag.offset + (e.clientX - drag.x) * this.#host.plot.perPx);
       // Alt moves it freely; else an edge of it lands on another row's edge within a few pixels.
       const snapped = e.altKey ? to : this.#snapMove(i, to);
       this.#moveChannel(i, snapped);
       if (this.#shaped?.offsets[i] !== offset) this.#shapeChanged("move", i);
-      const { x, y } = this.#host.local(e);
-      this.#host.reorder(i, { y });
       this.place();
       if (says.isConnected || this.#own(i) !== drag.offset) {
         const { info } = this.#asLoaded!;

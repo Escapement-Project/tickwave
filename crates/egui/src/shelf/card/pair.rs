@@ -27,8 +27,8 @@ pub(in crate::shelf) struct PairOn<'s> {
     pub one: Of,
     pub ends: [PairEnd; 2],
     pub unit: PairUnit,
-    /// What it is over, where it lasts longer than the reader allows.
-    pub late: Option<String>,
+    /// What it is under or over, where it lasts as the reader's limit doesn't allow.
+    pub past: Option<String>,
     /// Whether there is one before it and a next.
     pub steps: [bool; 2],
     pub how: How,
@@ -39,8 +39,8 @@ impl<'s> PairOn<'s> {
     pub fn of(pairs: &Pairs, (scene, shown): (&'s Scene<'s>, &'s Shown), how: How) -> Option<Self> {
         let one = pairs.selected?;
         let (ends, unit) = pairs.read()?;
-        let late = match &one {
-            Of::Pair(pair) => pairs.late(pair, scene.timebase),
+        let past = match &one {
+            Of::Pair(pair) => pairs.past(pair, scene.timebase),
             Of::Edge { .. } => None,
         };
         Some(Self {
@@ -49,7 +49,7 @@ impl<'s> PairOn<'s> {
             one,
             ends,
             unit,
-            late: late.map(|limit| format!("over {}", limit.says)),
+            past,
             steps: [false, true].map(|next| pairs.beside(next).is_some()),
             how,
         })
@@ -98,9 +98,9 @@ impl<'s> PairOn<'s> {
             Of::Edge { at, end, .. } => vec![edge(end, at)],
             Of::Pair(pair) => {
                 let long = self.unit.format(pair.ticks, self.scene.timebase);
-                let name = self.late.clone().unwrap_or_else(|| "to the next".into());
+                let name = self.past.clone().unwrap_or_else(|| "to the next".into());
                 let long = Cell {
-                    late: self.late.is_some(),
+                    past: self.past.is_some(),
                     ..cell(name, long, pair.from..pair.to)
                 };
                 vec![edge(0, pair.from), long, edge(1, pair.to)]
@@ -123,7 +123,7 @@ fn cell(name: String, says: String, at: Range<i64>) -> Cell {
         at,
         driver: None,
         fault: None,
-        late: false,
+        past: false,
         elements: Vec::new(),
         rest: 0,
     }

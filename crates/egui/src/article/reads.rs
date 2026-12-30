@@ -12,7 +12,7 @@ use escapement_tickwave_view::format::annotations::Annotation;
 
 use crate::Decode;
 use crate::decode::Phase;
-use crate::decode::aside::{self, Row, stands};
+use crate::decode::aside::{self, Known, Row, stands};
 use crate::viewer::{FigureAsk, FigureChannels, FigureOf, FigureRead, Pending, Viewer, stretch_of};
 
 /// The recording and the moves that something was read with (`Viewer::read_as`).
@@ -41,6 +41,8 @@ struct Cited {
     row: Option<Result<Row, String>>,
     /// Its channels, for each width it is drawn at.
     drawn: Vec<Drawn>,
+    /// How often any of this changed.
+    stamp: u64,
     /// The last pass that asked for it.
     pass: u64,
 }
@@ -57,30 +59,31 @@ enum Stands {
     #[default]
     Unread,
     /// In no sidecar: the decode is asked for it, which waits for what this says.
-    Decodes(String),
+    Decodes(Option<Known>, String),
     /// There is none, and why.
-    No(String),
-    /// With the lane of its analysis and its id, where it's decoded.
-    Is(Box<Annotation>, Option<(usize, Id)>),
+    No(Option<Known>, String),
+    Is(Known),
 }
 
-/// What a citation names, as far as it's known.
+/// What a citation names, as far as it's known: an item with its own words before it's decoded, and
+/// where it won't be.
 pub(crate) enum Says<'a> {
     /// And what it waits for, where that takes longer than a read.
-    Waits(#[expect(dead_code, reason = "a figure says it")] &'a str),
-    No(&'a str),
+    Waits(Option<Figure<'a>>, &'a str),
+    No(Option<Figure<'a>>, &'a str),
     Is(Figure<'a>),
 }
 
 pub(crate) struct Figure<'a> {
     pub note: &'a Annotation,
-    /// The lane of its analysis and its id, where it's decoded.
+    /// The lane of its analysis and its id, where the decode has it.
     pub item: Option<(usize, Id)>,
     /// None until they are read; of another width while those of a new one are.
     pub channels: Option<&'a FigureChannels>,
     /// None of a note, and until it is decoded; else why it isn't.
-    #[cfg_attr(not(test), expect(dead_code, reason = "a figure draws it"))]
     pub row: Option<Result<&'a Row, &'a str>>,
+    /// Another number for each time that more was read of it.
+    pub stamp: u64,
 }
 
 impl Reads {
@@ -167,24 +170,25 @@ impl Reads {
             let read = match read {
                 Ok(Some(read)) => read,
                 Ok(None) if decodes => {
-                    cited.stands = Stands::Decodes(String::new());
+                    cited.stands = Stands::Decodes(None, String::new());
                     continue;
                 }
                 Ok(None) => {
-                    cited.stands = Stands::No(absent(&name));
+                    cited.stands = Stands::No(None, absent(&name));
                     continue;
                 }
                 Err(why) => {
-                    cited.stands = Stands::No(why);
+                    cited.stands = Stands::No(None, why);
                     continue;
                 }
             };
             if matches!(cited.stands, Stands::Unread) {
-                cited.stands = Stands::Is(Box::new(read.note), None);
+                cited.stands = Stands::Is((Box::new(read.note), None));
             }
             cited.drawn.retain(|d| d.pass >= last);
             if let Some(drawn) = (cited.drawn.iter_mut()).find(|d| Some(d.columns) == columns) {
                 drawn.read = read.channels;
+                cited.stamp += 1;
             }
         }
     }
@@ -193,7 +197,7 @@ impl Reads {
     /// recording of `length`.
     fn decoded(&mut self, length: i64, decode: &Decode, last: u64) {
         let mut cited: Vec<(&String, &mut Cited)> = (self.cited.iter_mut())
-            .filter(|(_, c)| matches!(c.stands, Stands::Decodes(_) | Stands::Is(_, Some(_))))
+            .filter(|(_, c)| c.of_decode())
             .collect();
         if !self.aside && !cited.iter().any(|(_, c)| c.pass == last) {
             return;
@@ -203,12 +207,12 @@ impl Reads {
             self.run = g.run;
             for (_, cited) in &mut cited {
                 cited.forget();
-                cited.stands = Stands::Decodes(String::new());
+                cited.stands = Stands::Decodes(None, String::new());
             }
         }
         if let Phase::Refused(why) = &g.phase {
             for (_, cited) in &mut cited {
-                cited.stands = Stands::Decodes(why.clone());
+                cited.stands = Stands::Decodes(None, why.clone());
             }
         }
         let Some((r, recipe)) = g.bound() else {
@@ -217,26 +221,27 @@ impl Reads {
         cited.retain(|(_, c)| c.pass == last);
         let mut asked = false;
         for (name, cited) in &mut cited {
-            if !matches!(cited.stands, Stands::Decodes(_)) {
+            if !matches!(cited.stands, Stands::Decodes(..)) {
                 continue;
             }
             cited.stands = match stands(r, recipe, name, &mut asked) {
-                None => Stands::No(absent(name)),
-                Some(aside::Stands::Waits(why)) => Stands::Decodes(why),
-                Some(aside::Stands::Missing(why)) => Stands::No(why),
-                Some(aside::Stands::Item(note, k, id)) => Stands::Is(note, Some((k, id))),
+                None => Stands::No(None, absent(name)),
+                Some(aside::Stands::Waits(known, why)) => Stands::Decodes(Some(known), why),
+                Some(aside::Stands::Missing(known, why)) => Stands::No(known, why),
+                Some(aside::Stands::Is(known)) => Stands::Is(known),
             };
         }
         for (_, cited) in &mut cited {
             if cited.row.is_none()
-                && let Some((k, stretch)) = cited.wants_row(length, last)
+                && let Some((item, stretch)) = cited.wants_row(length, last)
             {
-                cited.row = Row::read(r, k, &stretch).transpose();
+                cited.row = Row::read(r, item, &stretch).transpose();
+                cited.stamp += u64::from(cited.row.is_some());
             }
         }
         // Those copied by now are let go of.
         let wants = cited.iter().filter_map(|(_, c)| c.wants_row(length, last));
-        let wants: Vec<_> = wants.collect();
+        let wants: Vec<_> = wants.map(|((k, _), stretch)| (k, stretch)).collect();
         asked |= r.read_aside(&wants);
         self.aside = !wants.is_empty();
         drop(g);
@@ -251,6 +256,12 @@ impl Cited {
     fn forget(&mut self) {
         (self.stands, self.row) = (Stands::Unread, None);
         self.drawn.iter_mut().for_each(|d| d.read = None);
+        self.stamp += 1;
+    }
+
+    /// The decode says where it stands, not the sidecar.
+    fn of_decode(&self) -> bool {
+        matches!(self.stands, Stands::Decodes(..) | Stands::Is((_, Some(_))))
     }
 
     /// How wide what the viewer still has to read for pass `last` is, None for the note alone.
@@ -266,16 +277,16 @@ impl Cited {
 
     fn ask(&self, name: &str) -> FigureOf {
         match &self.stands {
-            Stands::Is(note, _) => FigureOf::Note(note.clone()),
+            Stands::Is((note, _)) => FigureOf::Note(note.clone()),
             _ => FigureOf::Named(name.to_owned()),
         }
     }
 
-    /// The lane and the stretch of its row that the decode still has to give, of a recording of
+    /// The item, and the stretch of its row that the decode still has to give, of a recording of
     /// `length`, where a figure drew it in pass `last`. One with too many items to keep goes on being
     /// drawn from there.
-    fn wants_row(&self, length: i64, last: u64) -> Option<(usize, Range<i64>)> {
-        let Stands::Is(note, Some((k, _))) = &self.stands else {
+    fn wants_row(&self, length: i64, last: u64) -> Option<((usize, Id), Range<i64>)> {
+        let Stands::Is((note, Some(item))) = &self.stands else {
             return None;
         };
         let lacks = match &self.row {
@@ -284,27 +295,32 @@ impl Cited {
             Some(Err(_)) => false,
         };
         let drawn = self.drawn.iter().any(|d| d.pass == last);
-        (lacks && drawn).then(|| (*k, stretch_of(note, length)))
+        (lacks && drawn).then(|| (*item, stretch_of(note, length)))
     }
 
     fn says(&self, columns: Option<u32>) -> Says<'_> {
-        let (note, item) = match &self.stands {
-            Stands::Unread => return Says::Waits(""),
-            Stands::Decodes(why) => return Says::Waits(why),
-            Stands::No(why) => return Says::No(why),
-            Stands::Is(note, item) => (note, *item),
-        };
+        let of = |known| self.figure(known, columns);
+        match &self.stands {
+            Stands::Unread => Says::Waits(None, ""),
+            Stands::Decodes(known, why) => Says::Waits(known.as_ref().map(of), why),
+            Stands::No(known, why) => Says::No(known.as_ref().map(of), why),
+            Stands::Is(known) => Says::Is(of(known)),
+        }
+    }
+
+    fn figure<'a>(&'a self, (note, item): &'a Known, columns: Option<u32>) -> Figure<'a> {
         let read = |d: &Drawn| Some(d.columns) == columns && d.read.is_some();
         let own = self.drawn.iter().find(|d| read(d));
         let any = || self.drawn.iter().find(|d| d.read.is_some());
         let drawn = columns.and_then(|_| own.or_else(any));
         let row = self.row.as_ref();
-        Says::Is(Figure {
+        Figure {
             note,
-            item,
+            item: *item,
             channels: drawn.and_then(|d| d.read.as_ref()),
             row: row.map(|row| row.as_ref().map_err(String::as_str)),
-        })
+            stamp: self.stamp,
+        }
     }
 }
 

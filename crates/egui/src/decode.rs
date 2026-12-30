@@ -18,6 +18,7 @@ pub(crate) mod reading;
 mod rows;
 mod seek;
 mod sheet;
+pub(crate) mod stretch;
 
 use crate::column::Moment;
 use crate::decoders::{DecodersState, OtherRows};
@@ -73,6 +74,8 @@ pub use expected::Expected;
 pub(crate) use expected::Fault;
 pub use menu::RowMenu;
 pub(crate) use rows::lead_in;
+#[cfg(feature = "article")]
+pub(crate) use rows::{decoder_tall, row_in};
 pub use sheet::Settings;
 
 /// Where decoding stands.

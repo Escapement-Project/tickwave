@@ -1791,7 +1791,7 @@ fn split(state: &ShelfState, room: Rect) -> (Option<Rect>, Option<Rect>) {
 
 /// The roles a graph draws the decoded `facts` in: the recording's, then those of the decoders
 /// that paint its wires (`Graph::roles`).
-fn roles(facts: &Facts, r: Option<&Running>) -> Vec<Role> {
+pub(crate) fn roles(facts: &Facts, r: Option<&Running>) -> Vec<Role> {
     let mut roles = facts.roles.to_vec();
     let painted = r.into_iter().flat_map(|r| {
         let lanes = r.painted().into_iter().map(|(_, k)| k);

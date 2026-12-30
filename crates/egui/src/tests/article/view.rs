@@ -1,5 +1,6 @@
 //! An article as it is shown (`Article::show`), in a page of an app's that scrolls.
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, Pos2, Rect, Role, Vec2, pos2, vec2};
@@ -14,7 +15,7 @@ use crate::graph::Shown;
 use crate::tests::decode::uart_lines;
 use crate::tests::record::{fixture, open};
 use crate::tests::{click, drag, palette, right_click, wheel};
-use crate::{Article, Window};
+use crate::{Article, Linked, Window};
 
 /// `super::NOTES`, with a point that says more, on the clock.
 const NOTES: &str = r#"
@@ -38,13 +39,42 @@ const READ: &str = super::READ;
 /// Under the last row.
 const UNDER: f32 = 6.0;
 
-/// An app's page: a stretch of its own, its articles one under the other, and as much again.
+/// An app's page: a line with links into its first article and figures of it, a stretch of its own, its
+/// articles one under the other, and as much again.
 pub(super) struct Page {
     pub articles: Vec<Article>,
+    /// The words of each and what it cites, and how far down their line is.
+    pub links: (Vec<(&'static str, &'static str)>, f32),
+    /// That line is under the articles.
+    pub below: bool,
+    pub linked: Vec<Linked>,
+    /// What each figure is of.
+    pub figures: Vec<&'static str>,
+    pub figured: Vec<Linked>,
+    /// How often one said that the view is away.
+    pub away: usize,
     pub above: f32,
+    /// It has its articles put away.
+    pub hides: bool,
     /// Where each lay in the last frame, and how far the page has scrolled.
     pub at: Vec<Rect>,
     pub scrolled: f32,
+}
+
+fn links(ui: &mut egui::Ui, page: &mut Page) {
+    let (links, down) = &page.links;
+    if links.is_empty() {
+        return;
+    }
+    ui.add_space(*down);
+    ui.horizontal_wrapped(|ui| {
+        for (words, citation) in links {
+            ui.label("See");
+            let linked = page.articles[0].link(ui, *words, citation);
+            page.away += usize::from(linked.away);
+            page.linked.push(linked);
+        }
+    });
 }
 
 pub(super) fn page(
@@ -54,10 +84,22 @@ pub(super) fn page(
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, page: &mut Page| {
             let all = egui::ScrollArea::vertical().show(ui, |ui| {
+                page.linked.clear();
+                if !page.below {
+                    links(ui, page);
+                }
+                page.figured.clear();
+                for citation in &page.figures {
+                    page.figured.push(page.articles[0].figure(ui, citation));
+                }
                 ui.add_space(page.above);
                 page.at.clear();
-                for article in &mut page.articles {
+                let shown = page.articles.iter_mut().filter(|_| !page.hides);
+                for article in shown {
                     page.at.push(article.show(ui).rect);
+                }
+                if page.below {
+                    links(ui, page);
                 }
                 ui.add_space(900.0);
             });
@@ -65,7 +107,14 @@ pub(super) fn page(
         },
         Page {
             articles: vec![],
+            links: (vec![], 0.0),
+            below: false,
+            linked: vec![],
+            figures: vec![],
+            figured: vec![],
+            away: 0,
             above: 40.0,
+            hides: false,
             at: vec![],
             scrolled: 0.0,
         },
@@ -84,12 +133,12 @@ pub(super) fn read(size: Vec2) -> Harness<'static, Page> {
     })
 }
 
-fn dressed(mut article: Article) -> Article {
+pub(super) fn dressed(mut article: Article) -> Article {
     article.palette(palette());
     article
 }
 
-const WIDE: Vec2 = vec2(1000.0, 700.0);
+pub(super) const WIDE: Vec2 = vec2(1000.0, 700.0);
 
 /// Steps until nothing is still read or decoded, and nothing goes on moving.
 pub(super) fn rests(h: &mut Harness<'_, Page>) {
@@ -107,6 +156,19 @@ pub(super) fn rests(h: &mut Harness<'_, Page>) {
         std::thread::sleep(Duration::from_millis(1));
     }
     h.run_steps(10);
+}
+
+/// `n` frames of a display's, where the harness's own take a quarter of a second, with some time for what
+/// is read meanwhile.
+pub(super) fn frames(h: &mut Harness<'_, Page>, n: usize) {
+    for _ in 0..n {
+        let now = h.ctx.input(|i| i.time);
+        h.input_mut().time = Some(now + 1.0 / 60.0);
+        h.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // Else the time stands still from here on.
+    h.input_mut().time = None;
 }
 
 pub(super) fn article<'a>(h: &'a Harness<'_, Page>) -> &'a Article {
@@ -234,7 +296,7 @@ fn a_drag_moves_the_plot_and_one_on_the_axis_sets_the_cursors() {
 }
 
 /// A decoded item's citation and the alias of it go to the same item: its surroundings, its card with
-/// its fields and the notes on it, and its row.
+/// its fields and the notes on it with their measures, and its row.
 #[test]
 fn a_citation_goes_to_the_item_with_its_card() {
     for cited in [READ, "dpidr-read"] {
@@ -248,7 +310,14 @@ fn a_citation_goes_to_the_item_with_its_card() {
             1,
         );
         assert_eq!(article(&h).window(), around, "{cited}");
-        for words in ["Read DP 0x00", "0x6BA02477", "Reading the ID register"] {
+        // A note on it with what that measures after its words, as the page has it.
+        let measured = "SWCLK 999.93\u{a0}kHz mean of 45 periods";
+        for words in [
+            "Read DP 0x00",
+            "0x6BA02477",
+            "Reading the ID register",
+            measured,
+        ] {
             assert!(says(&h, words), "{cited}: {words}");
         }
         // Its row stands with its wires, and a line has the rest.
@@ -357,7 +426,7 @@ fn the_card_keeps_its_room_while_another_is_read() {
     assert!(least >= was.min(height(&h)) - 1.0, "{was} {least}");
 }
 
-/// Back and forward go through where it was, and stand at none before it has moved.
+/// Back and forward ease through where it was, and stand at none before it has moved.
 #[test]
 fn back_and_forward_go_through_where_it_was() {
     let mut h = read(WIDE);
@@ -367,6 +436,9 @@ fn back_and_forward_go_through_where_it_was() {
     let near = article(&h).window();
     h.get_by_label_contains("Back to what was shown before")
         .click();
+    frames(&mut h, 4);
+    let on_the_way = shown(&h, 0).window;
+    assert!(on_the_way != near && on_the_way != whole, "{on_the_way:?}");
     rests(&mut h);
     assert_eq!(article(&h).window(), whole);
     h.get_by_label_contains("Forward again").click();
@@ -493,8 +565,12 @@ fn the_notes_take_the_lines_they_need() {
 fn a_height_given_is_kept_and_the_rows_scroll_in_it() {
     let mut h = read(WIDE);
     h.state_mut().articles[0].height(Some(240.0));
-    rests(&mut h);
-    assert_eq!(height(&h), 240.0);
+    // However little of the page is left on the screen under its top.
+    for above in [600.0, 40.0] {
+        h.state_mut().above = above;
+        rests(&mut h);
+        assert_eq!(height(&h), 240.0);
+    }
     go_to(&mut h, READ);
     assert_eq!(height(&h), 240.0);
     // The page stays, and the rows go under their axis.
@@ -598,16 +674,22 @@ fn one_that_was_cut_off_is_an_error_with_words() {
     ));
 }
 
+/// `read`'s recording as a file in `dir`, its notes bundled.
+pub(super) fn filed(dir: &Path) -> PathBuf {
+    let path = dir.join("swd.tickwave");
+    let notes = hand(&swd(), &format!("{TABLES}{NOTES}"));
+    let footer = Footer::parse_file(&swd()).unwrap();
+    let files = [("swd.annotations.toml".to_owned(), notes)].into();
+    std::fs::write(&path, bundle(&swd(), &footer, files, 3).unwrap()).unwrap();
+    path
+}
+
 /// Dropped, it lets go of its file at once, though it is still decoding.
 #[cfg(target_os = "linux")]
 #[test]
 fn dropped_it_lets_go_of_its_file() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("swd.tickwave");
-    let notes = hand(&swd(), &format!("{TABLES}{NOTES}"));
-    let footer = Footer::parse_file(&swd()).unwrap();
-    let files = [("swd.annotations.toml".to_owned(), notes)].into();
-    std::fs::write(&path, bundle(&swd(), &footer, files, 3).unwrap()).unwrap();
+    let path = filed(dir.path());
     let held = || {
         let open = std::fs::read_dir("/proc/self/fd").unwrap();
         let on = |e: std::io::Result<std::fs::DirEntry>| std::fs::read_link(e.unwrap().path()).ok();

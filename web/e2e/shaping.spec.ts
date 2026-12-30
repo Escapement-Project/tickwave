@@ -448,7 +448,7 @@ test("a group aligned moves a channel derived inside it once, with its operand",
   expect(await view.evaluate((v) => (v as unknown as { aligns: Record<string, number> }).aligns)).toEqual({ probe: 1000 });
 });
 
-test("a grip dragged over the row above trades places with it, and the view keeps its place", async ({ page }) => {
+test("a grip dragged over the row above trades places with it, whose data stays where it is, and the view keeps its place", async ({ page }) => {
   const view = await ready(page);
   await show(view, 376_840_000, 376_860_000);
   const before = await view.evaluate((v) => (v as unknown as { window: unknown }).window);
@@ -457,7 +457,9 @@ test("a grip dragged over the row above trades places with it, and the view keep
     w.orders = [];
     v.addEventListener("tickwave-shape", (e) => w.orders.push((e as CustomEvent<{ channels: string[] }>).detail.channels));
   });
-  await drag(page, view.locator(".grip").nth(1), 0, -30);
+  // Sideways too, by less, over edges that a channel moved in time would land on.
+  await drag(page, view.locator(".grip").nth(1), 12, -30);
+  expect((await shape(view)).SWDIO.offset).toBe(0);
   // The drag reports as it goes; the last report has the rows' new order.
   expect(await page.evaluate(() => (window as unknown as { orders: string[][] }).orders.at(-1))).toEqual(["SWDIO", "SWCLK"]);
   await expect(view).toHaveAttribute("channels", "SWDIO SWCLK");
@@ -472,6 +474,10 @@ test("a grip dragged over the row above trades places with it, and the view keep
   // The grip keeps the focus as its row moves, and the keys go from grip to grip in the rows' order.
   await expect(swdio).toBeFocused();
   await expect(view.locator(".grip").first()).toHaveAttribute("aria-label", /^Move SWCLK/);
+  // One that sets off sideways moves its channel in time, and its row stays.
+  await drag(page, swdio, 40, -30);
+  expect((await shape(view)).SWDIO.offset).toBeGreaterThan(0);
+  await expect(view).toHaveAttribute("channels", "SWCLK SWDIO");
 });
 
 test("a channel whose gaps are in pages takes them with it as it moves", async ({ page }) => {

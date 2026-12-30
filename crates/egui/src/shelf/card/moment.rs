@@ -10,14 +10,13 @@ use egui::{
     Ui, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::grouped;
-use escapement_tickwave_present::Reach;
 use escapement_tickwave_present::moment::wire_did;
-use escapement_tickwave_view::roles::{Driven, stretches_by_place};
 use escapement_tickwave_view::{Answer, ChannelKind};
 
 use super::{Did, Inks, link};
 use crate::cells::cut;
 use crate::decode::about::{Beside, Moment, Wire};
+use crate::decode::stretch::{Drawn, Stretch, drove, noted};
 use crate::decode::{Analysis, lead_in};
 use crate::draw::{Pen, driven_trace, small_trace, swatch};
 use crate::graph::Shown;
@@ -26,7 +25,6 @@ use crate::shelf::act::Act;
 use crate::shelf::rows::Key as RowKey;
 use crate::shelf::trace::step;
 use crate::shelf::{Scene, icons};
-use crate::track::Track;
 use crate::viewer::{AroundAsk, AroundRead, ChannelDid, Pending, Viewer, valued};
 
 /// How tall a row is, by the room there is, and how few of them it has at least.
@@ -399,7 +397,9 @@ impl Drawing<'_> {
                 let Some(answer) = answer else { return };
                 let own = (self.shown.traces.iter()).find(|(of, _)| of == c);
                 let scale = own.map(|(_, scale)| *scale);
-                let trace = small_trace(ui, lane, (answer, *n), (scale, timebase), self.inks.p);
+                let p = self.inks.p;
+                let ink = Pen::plain(p.ink, p.line_weight);
+                let trace = small_trace(ui, lane, (answer, *n), (scale, timebase), (&ink, p));
                 shapes.extend(trace.into_iter().map(|s| (rect, s)));
             }
             Row::Beside(b) => {
@@ -413,96 +413,36 @@ impl Drawing<'_> {
     /// that by the sidecar's notes in `answer`.
     fn cut(&self, ui: &Ui, (wire, answer): (&Wire, &Answer), rect: Rect) -> Vec<(Rect, Pen)> {
         let plain = self.inks.plain();
-        let own = self.scene.facts.channels.get(wire.channel);
-        let on = |c: &String| own.is_some_and(|own| own.name == *c);
-        let noted = (answer.markers.paints.iter())
-            .filter(|p| p.channels.is_empty() || p.channels.iter().any(on))
-            .map(|p| (&p.span, &*p.role));
-        let decoded = wire.paint.iter().flat_map(|(k, paint)| {
-            let roles = &self.scene.analyses[*k].schema.roles;
-            let role = |d: &Driven| roles.get(usize::from(d.role)).map(|role| &**role);
-            paint.iter().filter_map(move |d| Some((&d.span, role(d)?)))
-        });
-        let mut pens: Vec<(&str, Pen)> = Vec::new();
-        let ppp = ui.ctx().pixels_per_point();
-        let w = &self.m.stretch;
-        let per = f64::from(rect.width() * ppp) / (w.end - w.start).max(1) as f64;
-        let column = |t: i64| ((t.saturating_sub(w.start)) as f64 * per).round() as i64;
-        let mut spans: Vec<(i64, i64, usize)> = Vec::new();
-        for (span, role) in decoded.chain(noted) {
-            let at = pens.iter().position(|(name, _)| *name == role).or_else(|| {
-                pens.push((role, self.inks.pen(role)?));
-                Some(pens.len() - 1)
-            });
-            spans.extend(at.map(|at| (column(span.start), column(span.end), at)));
+        let own = (self.scene.facts.channels.get(wire.channel)).map_or("", |c| &c.name);
+        let decoded =
+            (wire.paint.iter()).flat_map(|(k, paint)| drove(self.scene.analyses[*k].schema, paint));
+        let pen = |role: &str| self.inks.pen(role);
+        (self.stretch()).cut(ui, rect, (&plain, pen), decoded.chain(noted(answer, own)))
+    }
+
+    fn stretch(&self) -> Stretch<'_> {
+        Stretch {
+            at: &self.m.stretch,
+            timebase: self.scene.timebase,
+            p: self.inks.p,
         }
-        let all = (rect.width() * ppp).round() as i64;
-        let mut cut: Vec<(Rect, Pen)> = Vec::new();
-        for s in stretches_by_place(&spans, 0, all) {
-            let pen = s.role.map_or(&plain, |r| &pens[r].1).clone();
-            let x = |px: i64| rect.left() + px as f32 / ppp;
-            match cut.last_mut() {
-                // Neighbours in one pen are one, so no edge shows where nothing changes.
-                Some((last, was)) if *was == pen => last.max.x = x(s.px1),
-                _ => cut.push((
-                    Rect::from_x_y_ranges(x(s.px0)..=x(s.px1), rect.y_range()),
-                    pen,
-                )),
-            }
-        }
-        if cut.is_empty() {
-            cut.push((rect, plain));
-        }
-        cut
     }
 
     /// The first row of what a decoder found over the stretch, as its own row on the plot draws
     /// it.
     fn found(&self, ui: &Ui, b: &Beside, rect: Rect) -> Vec<Shape> {
-        let an = &self.scene.analyses[b.found.analysis];
-        let stretch = &self.m.stretch;
-        let shown = Shown::new(stretch.clone(), rect.left()..rect.right());
-        // Nothing of it answers to the pointer: its row does.
-        let nowhere = ui.unique_id().with("no part of a moment");
-        let nowhere = ui.interact(Rect::NOTHING, nowhere, Sense::hover());
+        let k = b.found.analysis;
+        let an = &self.scene.analyses[k];
         let overlap = b.held.as_ref().is_none_or(|h| h.overlap);
         let places = lead_in(an.schema, rect, overlap);
-        let draw = |track: Track<'_>| {
-            let track = track.timebase(self.scene.timebase);
-            track.draw(ui, rect, &places, &nowhere).0
+        let drawn = match (&b.held, self.scene.r) {
+            (Some(held), _) => Drawn::Held(held),
+            // Counts over all of the window say nothing of so short a stretch.
+            (None, Some(r)) if !b.counted => Drawn::Decoded(r, k, r.source(k, &self.m.stretch)),
+            (None, _) => return Vec::new(),
         };
-        let p = self.inks.p;
-        let of = |items, density, map| {
-            Track::new(
-                &shown, an.name, an.schema, items, density, an.labels, p, map,
-            )
-        };
-        if let Some(held) = &b.held {
-            // Where all of them are summaries, no width is crowded by less.
-            let summaries = Some((&held.items, Reach::of(held.items.values())));
-            let track = of(&held.items, &held.density, held.map);
-            let track = track.settled(held.settled).lost(&held.lost);
-            let track = track.summaries(summaries).said(&held.lines);
-            return draw(track.wrong(Some(&held.wrong)).errs(&|i| held.is_error(i)));
-        }
-        let Some(r) = self.scene.r else {
-            return Vec::new();
-        };
-        // Counts over all of the window say nothing of so short a stretch.
-        if b.counted {
-            return Vec::new();
-        }
-        let k = b.found.analysis;
-        let src = r.source(k, stretch);
-        let summaries = r.summaries_drawn(k).map(|(s, reach)| (s.items(), reach));
-        draw(
-            of(src.items, src.density, an.map)
-                .settled(src.settled)
-                .lost(src.lost)
-                .provisional(src.provisional)
-                .summaries(summaries)
-                .to_counts(src.to_counts),
-        )
+        let of = (an.name, an.schema, an.labels);
+        self.stretch().row(ui, (rect, &places), of, &drawn, None)
     }
 
     /// What `row` says after its trace, the first of its texts that fits in `width`.

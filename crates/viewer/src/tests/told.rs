@@ -191,7 +191,8 @@ fn a_picture_leaves_it_out() {
     let mut app = showing(&ctx, &crate::testing::fixture("energy.tickwave"));
     app.tab.error = Some("broken".into());
     assert!(said(&after(&mut app, &ctx, WIDE, vec![]), "broken").is_some());
-    app.tab.capture.as_mut().unwrap().picture = crate::picture::Picture::Next;
+    app.tab.capture.as_mut().unwrap().picture.ask(&ctx);
+    sent(&mut app, &ctx, WIDE, vec![]);
     let nodes = sent(&mut app, &ctx, WIDE, vec![]);
     assert!(said(&nodes, "broken").is_none());
 }

@@ -704,7 +704,8 @@ impl Running {
 
     /// The sidecar's alias of id `name`, its label and text its own whatever the item says, else the
     /// item of citation `name` once `request_item` has asked for it: as it stands now, with the
-    /// item's id where its analysis is bound. None for neither.
+    /// item's id where its analysis is bound, and on the channels its chain reads, resolved or not.
+    /// None for neither.
     pub fn cited(&self, name: &str) -> Option<(Aliased, Option<Id>)> {
         let c = self.cites.iter().find(|c| c.alias.id == name)?;
         let mut cited = self.aliased_of(c);
@@ -712,6 +713,10 @@ impl Running {
             let label = c.alias.label.clone().filter(|l| !l.is_empty());
             cited.annotation.label = label.or_else(|| Some(c.alias.id.clone()));
             cited.annotation.text.clone_from(&c.alias.text);
+        }
+        if let (Some(k), true) = (cited.analysis, cited.look != Look::Current) {
+            let id = self.host.name(self.lanes[k].id);
+            cited.annotation.channels = self.recipe.chain_channels(&self.registry, id);
         }
         Some((cited, c.at.as_ref().ok().map(|at| at.1)))
     }

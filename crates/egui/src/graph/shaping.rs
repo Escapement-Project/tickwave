@@ -29,6 +29,9 @@ pub(super) const GRIP: f32 = grip::DOTS;
 /// How near another row's edge a grip, or its own row's edge a bar, lands on it, in points, as
 /// the web view's `SNAP_PX`.
 const SNAP: f64 = 6.0;
+/// How far the pointer goes from where it took hold of a row's grip before that says what it does, in
+/// points, as the web view's `SETS_OFF_PX`.
+const SETS_OFF: f32 = 4.0;
 /// How near another group's edge a group's grip let go of lands it, in points, as the web view's
 /// `RELEASE_SNAP_PX`.
 const RELEASE_SNAP: f64 = 24.0;
@@ -52,11 +55,13 @@ const SAYS_PAD: egui::Vec2 = vec2(6.0, 2.0);
 /// A drag under way on a grip or a bar.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum ShapeDrag {
-    /// A grip's: its channel, the pointer's x where it took hold, and the channel's move then.
+    /// A grip's: its channel, where the pointer took hold, the channel's move then, and which of the
+    /// two it does, once the pointer has set off.
     Grip {
         channel: usize,
-        from: f32,
+        from: Pos2,
         offset: i64,
+        does: Option<Grips>,
     },
     /// A bar's: its channel, the end of the kept span it sets, and what the channel kept when it
     /// took hold.
@@ -75,6 +80,27 @@ pub(super) enum ShapeDrag {
         moved: bool,
         been: bool,
     },
+}
+
+/// What a drag of a row's grip does: one of them from its start to its end, so that no row that is put
+/// elsewhere moves in time with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Grips {
+    /// Sideways, it moves the channel in time.
+    Time,
+    /// Up or down, it moves the row among the others.
+    Row,
+}
+
+impl Grips {
+    /// By the way the pointer set off, `by` from where it took hold; None before it has.
+    fn of(by: egui::Vec2) -> Option<Self> {
+        let far = by.x.abs().max(by.y.abs()) >= SETS_OFF;
+        far.then_some(match by.x.abs() > by.y.abs() {
+            true => Self::Time,
+            false => Self::Row,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -692,9 +718,9 @@ impl Graph<'_> {
         Some(change)
     }
 
-    /// Row `row`'s grip. Its drag sideways moves its channel, an edge of it landing on another
-    /// row's edge shown within `SNAP` points unless Alt is held; up or down over another row moves
-    /// its row there. With its focus, ← → move the channel a point's worth of ticks (`key_step`),
+    /// Row `row`'s grip. A drag that sets off sideways moves its channel, an edge of it landing on
+    /// another row's edge shown within `SNAP` points unless Alt is held; one that sets off up or down
+    /// moves its row to the one it is over (`Grips`). With its focus, ← → move the channel a point's worth of ticks (`key_step`),
     /// ten with Shift, and ↑ ↓ its row.
     fn row_grip(
         &self,
@@ -726,8 +752,9 @@ impl Graph<'_> {
         {
             memory.shape_drag = Some(ShapeDrag::Grip {
                 channel: c,
-                from: o.x,
+                from: o,
                 offset,
+                does: None,
             });
             memory.holding = true;
         }
@@ -736,34 +763,52 @@ impl Graph<'_> {
                 channel,
                 from,
                 offset: then,
-            }) = memory.shape_drag
-            && channel == c
+                does,
+            }) = &mut memory.shape_drag
+            && *channel == c
             && let Some(p) = f.pointer
         {
             made.dragging = true;
-            let free = (then as f64 + f64::from(p.x - from) * f.view.per).round() as i64;
-            let by = match (f.alt, held) {
-                (false, Some(h)) => self.snap_move(h, f.channels, c, free, f.view),
-                _ => 0,
-            };
-            let to = self.landed(c, free.saturating_add(by));
-            if to != then {
-                let words = moved_by(to, facts.timebase, Self::step(held, c), by != 0);
-                made.controls.says = Some(Says::by_pointer(p, words));
-            }
-            if to != offset {
-                made.edits.push(Edit::Offset(c, to));
-            }
-            let over = Self::own_rows(layout).position(|(_, r)| {
-                let rect = layout.row(r);
-                p.y >= rect.top() && p.y < rect.bottom()
-            });
-            if let Some(over) = over {
-                let reordered = self.reordered(f.channels, row.nth, over);
-                made.reordered = reordered.or(made.reordered.take());
+            *does = does.or_else(|| Grips::of(p - *from));
+            match does {
+                Some(Grips::Time) => self.grip_moves(row, (p, from.x, *then), f, made),
+                Some(Grips::Row) => {
+                    let over = Self::own_rows(layout).position(|(_, r)| {
+                        let rect = layout.row(r);
+                        p.y >= rect.top() && p.y < rect.bottom()
+                    });
+                    let reordered = over.and_then(|to| self.reordered(f.channels, row.nth, to));
+                    made.reordered = reordered.or(made.reordered.take());
+                }
+                None => {}
             }
         }
         made.controls.grips.push(end_grip(ui, rect, &g, f.keyboard));
+    }
+
+    /// Moves the channel of `row` in time, its grip held at `p`: from `x`, where it had moved by `then`.
+    fn grip_moves(
+        &self,
+        row: &Shaped,
+        (p, x, then): (Pos2, f32, i64),
+        f: &ShapeFrame<'_>,
+        made: &mut Made,
+    ) {
+        let Frame { facts, held, .. } = *f.frame;
+        let c = row.channel;
+        let free = (then as f64 + f64::from(p.x - x) * f.view.per).round() as i64;
+        let by = match (f.alt, held) {
+            (false, Some(h)) => self.snap_move(h, f.channels, c, free, f.view),
+            _ => 0,
+        };
+        let to = self.landed(c, free.saturating_add(by));
+        if to != then {
+            let words = moved_by(to, facts.timebase, Self::step(held, c), by != 0);
+            made.controls.says = Some(Says::by_pointer(p, words));
+        }
+        if to != self.offset(c) {
+            made.edits.push(Edit::Offset(c, to));
+        }
     }
 
     /// The keys of row `row`'s grip, which has the focus.

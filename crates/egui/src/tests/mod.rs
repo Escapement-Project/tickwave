@@ -510,6 +510,13 @@ impl Bytes for Gated {
     }
 }
 
+/// `bytes`, whose reads go through `gate`.
+#[cfg(feature = "article")]
+fn gating(bytes: Arc<dyn Bytes>, gate: &Arc<Gate>) -> Arc<dyn Bytes> {
+    let gate = Arc::clone(gate);
+    Arc::new(Gated { bytes, gate })
+}
+
 /// A viewer of `file` whose reads go through `gate`, keeping no decoded data when `keep` is
 /// false, so every query reads.
 pub fn gated(ctx: &egui::Context, file: Vec<u8>, gate: &Arc<Gate>, keep: bool) -> Viewer {

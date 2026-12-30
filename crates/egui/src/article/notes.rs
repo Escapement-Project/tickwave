@@ -20,6 +20,9 @@ pub(super) struct Notes {
     aliases: BTreeMap<usize, (String, Note)>,
     ids: Vec<String>,
     rows: Vec<Note>,
+    /// Those on the card of an item, by their places, and what they measure, in words.
+    pub on_item: Vec<usize>,
+    pub figures: Vec<(usize, String)>,
 }
 
 impl Notes {

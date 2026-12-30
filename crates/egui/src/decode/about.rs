@@ -67,8 +67,8 @@ pub(crate) struct Cell {
     pub at: Range<i64>,
     pub driver: Option<String>,
     pub fault: Option<Fault>,
-    /// It lasts longer than the reader allows.
-    pub late: bool,
+    /// It lasts as the reader's limit doesn't allow.
+    pub past: bool,
     /// Its sequence's elements, each by its name or number, its value and its time; and how many more it
     /// has.
     pub elements: Vec<(String, String, String)>,
@@ -134,7 +134,9 @@ pub(crate) struct Held {
     /// The items that `lines` are of.
     spelt: Option<Box<Held>>,
     pub lost: Vec<Span>,
-    /// Some that its first row has lie over others of them.
+    /// The row of its decoder that shows them.
+    row: usize,
+    /// Some that this row has lie over others of them.
     pub overlap: bool,
 }
 
@@ -301,7 +303,7 @@ impl Cell {
             at: an.map.axis_saturating(cell.span.start)..an.map.axis_saturating(cell.span.end),
             driver: (cell.driver).map(|d| an.schema.roles[usize::from(d.0)].to_string()),
             fault: part.and_then(|i| Fault::of(r, a, an.items, i)),
-            late: false,
+            past: false,
             elements,
             rest,
             cell,
@@ -489,7 +491,7 @@ impl Held {
     ) -> Option<Self> {
         let k = found.analysis;
         let (an, src) = (&analyses[k], of.r.source(k, stretch));
-        let held = Self::of(of.r, k, &src, stretch);
+        let held = Self::of(of.r, (k, an.schema.lead), &src, stretch);
         if found.lines.is_empty() {
             return held;
         }
@@ -512,7 +514,8 @@ impl Held {
                     end: axis(s.end),
                 })
                 .collect(),
-            overlap: overlap(an.schema, items.values()),
+            row: an.schema.lead,
+            overlap: overlap(an.schema, an.schema.lead, items.values()),
             lines: (found.lines.iter().map(|l| (l.first, l.text.clone()))).collect(),
             map: Mapping::IDENTITY,
             items,
@@ -553,12 +556,18 @@ impl Held {
                 spelt.mark(r, k);
                 spelt.on_lines(&self.items, schema)
             }
-            None => wrong(schema, &self.items, schema.lead, |i| self.is_error(i)),
+            None => wrong(schema, &self.items, self.row, |i| self.is_error(i)),
         };
     }
 
-    /// What `src` has of lane `k` over `stretch`; None where that is counts, or too many items.
-    pub fn of(r: &Running, k: usize, src: &Source<'_>, stretch: &Range<i64>) -> Option<Self> {
+    /// What `src` has of lane `k` over `stretch`, for its row `row`; None where that is counts, or too
+    /// many items.
+    pub fn of(
+        r: &Running,
+        (k, row): (usize, usize),
+        src: &Source<'_>,
+        stretch: &Range<i64>,
+    ) -> Option<Self> {
         let an = &r.lanes[k];
         if src.to_counts {
             return None;
@@ -584,7 +593,7 @@ impl Held {
         if items.len() > HELD {
             return None;
         }
-        let overlap = overlap(&an.schema, items.values());
+        let overlap = overlap(&an.schema, row, items.values());
         // What their labels are read from beside them, and what an error happened to.
         let own = |to: &Ref| match to {
             Ref::Own(id) => Some(*id),
@@ -601,11 +610,12 @@ impl Held {
         let is_error = |i: &Item| faults.get(&i.id).is_some_and(|f| !f.expected);
         Some(Self {
             density: Density::of(&an.schema, &items, &an.map, condition),
-            wrong: wrong(&an.schema, &items, an.schema.lead, is_error),
+            wrong: wrong(&an.schema, &items, row, is_error),
             faults,
             spelt: None,
             settled: src.settled,
             lost: src.lost.to_vec(),
+            row,
             overlap,
             lines: BTreeMap::new(),
             map: an.map,
@@ -614,10 +624,10 @@ impl Held {
     }
 }
 
-/// Whether one of `items` that the row standing for the decoder has begins before another ends.
-fn overlap<'a>(schema: &Schema, items: impl Iterator<Item = &'a Item>) -> bool {
-    let lead = |i: &&Item| (schema.kind(i.id.kind)).is_some_and(|k| k.row == schema.lead);
-    let mut spans: Vec<(Tick, Tick)> = (items.filter(lead))
+/// Whether one of `items` that row `row` has begins before another ends.
+fn overlap<'a>(schema: &Schema, row: usize, items: impl Iterator<Item = &'a Item>) -> bool {
+    let on_row = |i: &&Item| (schema.kind(i.id.kind)).is_some_and(|k| k.row == row);
+    let mut spans: Vec<(Tick, Tick)> = (items.filter(on_row))
         .map(|i| (i.start, i.end.unwrap_or(Tick::MAX)))
         .collect();
     spans.sort_unstable();

@@ -52,7 +52,8 @@ pub(crate) use edge::{Found, PendingSeek, Seek};
 use edge::{SeekJob, Seeks, seek_job};
 #[cfg(feature = "article")]
 pub(crate) use figures::{
-    Ask as FigureAsk, Channels as FigureChannels, Of as FigureOf, Read as FigureRead, stretch_of,
+    Ask as FigureAsk, Channels as FigureChannels, Of as FigureOf, Read as FigureRead,
+    shown as shown_of, stretch_of,
 };
 #[cfg(feature = "decode")]
 pub(crate) use fold::whole;

@@ -1,6 +1,7 @@
 // How the times between pairs of edges spread: the scale they are drawn on, the bars that count
 // them, the marks along it, and the round time a limit dragged along it takes. crates/present's
-// spread.rs has the rule too, and testdata/view/spread.json what both keep to.
+// spread.rs has the rule too, and testdata/view/spread.json what both keep to. And where a limit's
+// field and what it parts stand beside its line.
 
 import { formatInterval, ONE } from "./readouts.ts";
 
@@ -95,6 +96,38 @@ export class Spread {
     const e = Math.floor(Math.log10((time * Math.log(this.to / this.from)) / STEPS));
     return round(Math.max(1, Math.round(time / 10 ** e) + by), e);
   }
+}
+
+/** What parts the limit's field and the two counts beside it, and the least that does, CSS pixels. */
+const GAP = 8;
+const LEAST = 2;
+
+/** How wide the drawing has to be for the field and both counts to stand by the line wherever that is. */
+export function needs(field: number, [under, over]: readonly [number, number]): number {
+  return field + under + over + Math.max(under, over) + 4 * LEAST;
+}
+
+/** Where the field and the two counts begin beside the line at `x` of `width`, each as wide as given: the
+ * count under the limit left of the other, and each at its own side of the line where there is room for
+ * that. */
+export function places(width: number, x: number, field: number, [under, over]: readonly [number, number]): { readonly field: number; readonly past: readonly [under: number, over: number] } {
+  const gap = (spare: number) => Math.max(LEAST, Math.min(GAP, spare));
+  const around = (from: number) => ({ field: from, past: [from - gap(from - under) - under, from + field + gap(width - from - field - over)] as const });
+  // As far left and as far right as the field goes with one of them at each side of it.
+  const [first, last] = [under + LEAST, width - over - LEAST - field];
+  const beside = [x, x - field].find((from) => from >= first && from <= last);
+  if (beside !== undefined) return around(beside);
+  const spare = (room: number) => (room - field - under - over) / 2;
+  const [west, east] = [spare(x), spare(width - x)];
+  if (east >= LEAST) {
+    const from = x + field + gap(east);
+    return { field: x, past: [from, from + under + gap(east)] };
+  }
+  if (west >= LEAST) {
+    const from = x - field - gap(west) - over;
+    return { field: x - field, past: [from - gap(west) - under, from] };
+  }
+  return around(Math.max(first, Math.min(last, x)));
 }
 
 /** `n` times ten to the power of `e` seconds, as readouts say it, without the zeros a round time

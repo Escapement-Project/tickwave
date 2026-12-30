@@ -772,8 +772,8 @@ async function i2c(page: Page, f: (name: string) => string): Promise<void> {
   await decoded(view);
 
   // What the doc says of the figures: the read's two transfers and its last byte, then the notes.
-  await says(view, "i2c/transfer/577500", "Write 0x48, 1 byte", "repeated START");
-  await says(view, "i2c/transfer/626250", "Read 0x48, 2 bytes");
+  await says(view, "i2c/transfer/577500", "Write 0x48, 1 byte: 0x00", "repeated START");
+  await says(view, "i2c/transfer/626250", "Read 0x48, 2 bytes: 0x19 0x80");
   const last = await selected(view, "i2c/byte/753750");
   if (!last.includes("0x80, NACK")) fail(`the read's last byte says "${last}", without "0x80, NACK"`);
   await says(view, "i2c/held/650000", "SCL held low");

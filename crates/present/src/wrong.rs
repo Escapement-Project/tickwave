@@ -90,7 +90,7 @@ mod tests {
                 0,
                 &[
                     "Write 0x2C, 0 bytes: No answer from 0x2C",
-                    "Write 0x50, 2 bytes: Byte refused",
+                    "Write 0x50, 2 bytes: 0x10 0xEE: Byte refused",
                 ],
                 &[],
             ),

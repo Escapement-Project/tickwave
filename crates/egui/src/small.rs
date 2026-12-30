@@ -5,7 +5,7 @@ use escapement_tickwave_view::Answer;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::scale::Rounded;
 
-use crate::draw::small_trace;
+use crate::draw::{Pen, small_trace};
 use crate::palette::Palette;
 use crate::viewer::Small;
 
@@ -84,7 +84,9 @@ impl Read {
             }
             drawn => {
                 let of = (look.scale.map(|s| (s.lo, s.hi)), timebase);
-                let shapes = small_trace(ui, rect, (answer, 0), of, &look.palette);
+                let p = &look.palette;
+                let pen = Pen::plain(p.ink, p.line_weight);
+                let shapes = small_trace(ui, rect, (answer, 0), of, (&pen, p));
                 drawn.insert((rect.min, shapes)).1.clone()
             }
         }

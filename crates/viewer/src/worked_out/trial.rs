@@ -96,7 +96,7 @@ impl Trial {
         }
     }
 
-    /// The sheet says why over where it draws this, in its next frame.
+    /// The sheet says why where it draws this, in its next frame.
     fn refuse(&mut self, ctx: &Context, why: String) {
         (self.shown, self.refused) = (None, Some(why));
         ctx.request_repaint();

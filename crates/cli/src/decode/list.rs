@@ -156,8 +156,12 @@ impl<'a> Listed<'a> {
         self.bytes.remove(&item.id).unwrap_or_default()
     }
 
-    /// `line`, with the `bytes` of its item's parts after its label, unless that says them.
+    /// `line`, with the `bytes` of its item's parts after its label, unless that says them. The first
+    /// of them that end the label are left out.
     fn with_bytes(&self, mut line: Line, bytes: &[Bytes]) -> Line {
+        for b in bytes {
+            line.says.truncate(b.before(&line.says));
+        }
         let each = self.parts.iter().zip(bytes).filter(|(_, b)| {
             !b.first.is_empty() && !format!("{} ", line.says).contains(&format!(" {} ", b.first))
         });
@@ -195,6 +199,17 @@ struct Bytes {
 }
 
 impl Bytes {
+    /// How much of `label` comes before the first of these, where it ends with those: ": 0x20 0x03 …".
+    fn before(&self, label: &str) -> usize {
+        let Some((head, said)) = label.rsplit_once(": ") else {
+            return label.len();
+        };
+        let mut each = self.first.split(' ');
+        let mut said = said.strip_suffix(" …").unwrap_or(said).split(' ');
+        let same = said.all(|b| b.strip_prefix("0x").is_some_and(|b| Some(b) == each.next()));
+        if same { head.len() } else { label.len() }
+    }
+
     /// Adds those of the next part.
     fn add(&mut self, bytes: &[Option<u8>]) {
         let (first, more) = bytes.split_at(bytes.len().min(BYTES_AT_MOST - self.count));

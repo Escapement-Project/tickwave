@@ -19,7 +19,7 @@ use wasm_bindgen::prelude::*;
 
 mod copy;
 mod persistences;
-use copy::Copy;
+use copy::{Copy, Own};
 
 // The worker defines these on `globalThis.tickwaveConvert` before it calls in. Free functions,
 // rather than a JS object handed in, keep the readers' iterators `Send`, as the model needs.
@@ -902,7 +902,10 @@ pub fn bundle(request: &str, had: Option<Vec<u8>>) -> Result<Bundled, JsError> {
     let (copy, record) = match decoded {
         true => {
             let own = auxiliary::placed(&footer, fetch).map_err(js)?;
-            let own = own.and_then(Result::ok).map(|(_, bytes)| bytes);
+            let own = Own {
+                files: held().map_err(|e| JsError::new(&e))?,
+                record: own.and_then(Result::ok).map(|(_, bytes)| bytes),
+            };
             let mut done = None;
             let mut reached = |at: i64, length: i64| {
                 let was = *done.get_or_insert_with(|| {
@@ -912,8 +915,7 @@ pub fn bundle(request: &str, had: Option<Vec<u8>>) -> Result<Bundled, JsError> {
                 step((at - was).max(0) as f64);
                 done = Some(at.max(was));
             };
-            let had = own.into_iter().chain(had);
-            let copy = copy.decoded(&files, had, &mut reached);
+            let copy = copy.decoded(&files, (own, had), &mut reached);
             copy.map_err(|e| JsError::new(&e))?
         }
         false => (copy, None),

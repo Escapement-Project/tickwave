@@ -12,15 +12,18 @@ use escapement_tickwave_view::roles::Driven;
 use super::about::Held;
 use super::{Look, Running};
 
-/// Where what a citation names stands in the decode.
+/// What a citation names: its own words and the channels it is on, with the lane of its analysis and its
+/// id where the decode has it.
+pub(crate) type Known = (Box<Annotation>, Option<(usize, Id)>);
+
+/// Where that stands in the decode.
 #[derive(Clone, Debug)]
 pub(crate) enum Stands {
     /// It isn't known yet, and why.
-    Waits(String),
+    Waits(Known, String),
     /// There is no such item, and why.
-    Missing(String),
-    /// Resolved, with the lane of its analysis.
-    Item(Box<Annotation>, usize, Id),
+    Missing(Option<Known>, String),
+    Is(Known),
 }
 
 /// Where the item or the alias `name` stands in `r`, which decodes by `recipe`. An item cited for the
@@ -38,14 +41,15 @@ pub(crate) fn stands(
         }
         match r.request_item(name) {
             Ok(new) => *asked |= new,
-            Err(why) => return Some(Stands::Missing(why)),
+            Err(why) => return Some(Stands::Missing(None, why)),
         }
     }
     let (cited, id) = r.cited(name)?;
-    Some(match (cited.look, cited.analysis, id) {
-        (Look::Current, Some(k), Some(id)) => Stands::Item(Box::new(cited.annotation), k, id),
-        (Look::Missing, ..) => Stands::Missing(cited.state),
-        _ => Stands::Waits(cited.state),
+    let known = (Box::new(cited.annotation), cited.analysis.zip(id));
+    Some(match cited.look {
+        Look::Current => Stands::Is(known),
+        Look::Pending => Stands::Waits(known, cited.state),
+        Look::Missing => Stands::Missing(Some(known), cited.state),
     })
 }
 
@@ -56,12 +60,8 @@ fn cites_item(recipe: &Recipe, name: &str) -> bool {
     parts.count() == 2 && recipe.analyses.iter().any(|a| Some(&*a.id) == analysis)
 }
 
-/// The row of one analysis over a figure's stretch.
+/// The row of a decoder that a figure's item is on, over the figure's stretch.
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "an article's figure, which comes next, draws it")
-)]
 pub(crate) struct Row {
     /// None where it has too many items to keep: it is drawn from `Running::aside`, its counts too.
     pub held: Option<Held>,
@@ -69,10 +69,20 @@ pub(crate) struct Row {
     pub paints: Vec<(usize, usize, Vec<Driven>)>,
 }
 
+/// The row of lane `k` that item `id` is on.
+pub(crate) fn row_of(r: &Running, k: usize, id: Id) -> usize {
+    let schema = &r.lanes[k].schema;
+    schema.kind(id.kind).map_or(schema.lead, |kind| kind.row)
+}
+
 impl Row {
-    /// Lane `k` over `stretch`, which `Running::read_aside` asked for: None until it is decoded, and
-    /// else why it won't be.
-    pub fn read(r: &Running, k: usize, stretch: &Range<i64>) -> Result<Option<Self>, String> {
+    /// That of item `id`, of lane `k`, over `stretch`, which `Running::read_aside` asked for: None until
+    /// it is decoded, and else why it won't be.
+    pub fn read(
+        r: &Running,
+        (k, id): (usize, Id),
+        stretch: &Range<i64>,
+    ) -> Result<Option<Self>, String> {
         let Some(src) = r.aside(k, stretch)? else {
             return Ok(None);
         };
@@ -91,7 +101,7 @@ impl Row {
             paints.push((c, by, paint));
         }
         Ok(Some(Self {
-            held: Held::of(r, k, &src, stretch),
+            held: Held::of(r, (k, row_of(r, k, id)), &src, stretch),
             paints,
         }))
     }

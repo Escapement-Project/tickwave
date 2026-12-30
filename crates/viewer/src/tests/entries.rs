@@ -36,12 +36,13 @@ pub(super) fn drawn(
     size: egui::Vec2,
     events: Vec<Event>,
 ) -> egui::FullOutput {
-    let input = egui::RawInput {
+    let mut input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
         events,
         ..Default::default()
     };
     let mut eframe = eframe::Frame::_new_kittest();
+    eframe::App::raw_input_hook(app, ctx, &mut input);
     crate::testing::as_frame(|| {
         ctx.run_ui(input, |ui| {
             eframe::App::logic(app, ui.ctx(), &mut eframe);

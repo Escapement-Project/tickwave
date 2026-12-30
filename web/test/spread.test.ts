@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Spread } from "../src/spread.ts";
+import { needs, places, Spread } from "../src/spread.ts";
 
 interface Row {
   readonly args: { shortest: number; longest: number; limit?: number; rate: number; bars: number; marks: number; drags: number[] };
@@ -47,4 +47,25 @@ test("a key moves a limit by the least that a drag does, to round times, and nev
   const at = s.at(250);
   assert.deepEqual([-1, 0, 1].map((by) => s.limit(at, 1e6, by)), ["240\u00a0\u00b5s", "250\u00a0\u00b5s", "260\u00a0\u00b5s"]);
   assert.equal(new Spread(1, 1, null).limit(0, 1e6, -1e6), "1\u00a0ns");
+});
+
+test("a limit's field and both counts find their places beside its line, wherever it stands", () => {
+  const field = 84;
+  for (const past of [[58, 88], [20, 20], [24, 61], [120, 30]] as const) {
+    for (const width of [Math.ceil(needs(field, past)), 560]) {
+      for (let x = 0; x <= width; x += 0.5) {
+        const at = places(width, x, field, past);
+        const all = [[at.field, field], ...at.past.map((from, i) => [from, past[i]])].map(([from, wide]) => [from, from + wide] as const);
+        const [input, under, over] = all;
+        const says = `${x} of ${width}: ${all.join(" | ")}`;
+        assert.ok(input[0] <= x && x <= input[1], says);
+        assert.ok(all.every(([from, to]) => from >= 0 && to <= width), says);
+        assert.ok(under[1] < over[0], says);
+        assert.ok([under, over].every(([from, to]) => to < input[0] || from > input[1]), says);
+      }
+    }
+  }
+  // With room for it on both sides, one count is left of the line and the other right of it.
+  const { field: from, past } = places(560, 280, field, [58, 88]);
+  assert.ok(past[0] + 58 < 280 && past[1] > from + field);
 });

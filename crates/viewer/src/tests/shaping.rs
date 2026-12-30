@@ -11,7 +11,8 @@ use escapement_tickwave_egui::Progress;
 use super::converting::{data, settled};
 use super::*;
 use crate::capture_words::ticks_of;
-use crate::picture::Picture;
+use crate::picture::Taken;
+use crate::testing::asks_for_picture;
 
 /// The scissors beside the cursors, in a capture being shaped.
 const SCISSORS: &str = "Keep only A to B of every channel";
@@ -468,24 +469,88 @@ fn a_name_typed_shows_in_the_view() {
     assert!(top(&quiet(&mut app, &ctx), "Move analog_0").is_some());
 }
 
+/// The frame that the window gives where a picture of what shows is asked for, and the picture.
+fn pictured(app: &mut App, ctx: &Context) -> (egui::FullOutput, Taken) {
+    app.tab.capture.as_mut().unwrap().picture.ask(ctx);
+    let out = frame(app, ctx, vec![], false, None);
+    let window = asks_for_picture(&out).expect("a picture asked for");
+    out.drop_without_applying_deltas();
+    let out = frame(app, ctx, vec![], false, None);
+    window.complete(Arc::new(egui::ColorImage::default()));
+    // As the next frame begins, before the app asks where it goes.
+    let picture = &mut app.tab.capture.as_mut().unwrap().picture;
+    picture.before(ctx, &mut egui::RawInput::default());
+    (out, picture.take().expect("a picture"))
+}
+
 /// The SVG saved of what shows.
 pub(super) fn svg(app: &mut App, ctx: &Context) -> String {
-    app.tab.capture.as_mut().unwrap().picture = Picture::Next;
-    let asked = (0..5).find_map(|_| {
-        let out = frame(app, ctx, vec![], false, None);
-        let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
-        let asked = commands.iter().find_map(|c| match c {
-            egui::ViewportCommand::Screenshot(callback) => Some(callback.clone()),
+    let (out, taken) = pictured(app, ctx);
+    out.drop_without_applying_deltas();
+    taken.figure.unwrap().svg().unwrap()
+}
+
+/// The rows under a channel left out lie under each other in a picture, which hasn't it, and in the
+/// window they are where they were.
+#[test]
+fn a_picture_slides_no_row() {
+    let (ctx, mut app) = shaped();
+    press(&mut app, &ctx, "Take analog_0");
+    let rows = |out: egui::FullOutput| -> Vec<(String, i32)> {
+        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => {
+                let y = t.visual_bounding_rect().center().y;
+                Some((t.galley.text().to_owned(), y.round() as i32))
+            }
             _ => None,
         });
+        let row = |n: &str| ["analog_0", "analog_1", "digital_4_0"].contains(&n);
+        let rows = texts.filter(|(n, _)| row(n)).collect();
         out.drop_without_applying_deltas();
-        asked
+        rows
+    };
+    for _ in 0..30 {
+        quiet(&mut app, &ctx);
+    }
+    let window = rows(frame(&mut app, &ctx, vec![], false, None));
+    let [_, above, under] = &window[..] else {
+        panic!("{window:?}");
+    };
+    let (out, _) = pictured(&mut app, &ctx);
+    let picture = rows(out);
+    let [of_above, of_under] = &picture[..] else {
+        panic!("{picture:?}");
+    };
+    assert_eq!((&of_above.0, &of_under.0), (&above.0, &under.0));
+    assert!(of_above.1 < above.1, "in the place of the one left out");
+    assert_eq!(rows(frame(&mut app, &ctx, vec![], false, None)), window);
+}
+
+/// A persistence view's rows are drawn a texel to a pixel, in a picture of a capture being set up as
+/// in its window: over any other width a line one texel wide can fall between two pixels.
+#[test]
+fn a_picture_has_every_line_of_a_persistence_view() {
+    let (ctx, mut app) = shaped();
+    press(&mut app, &ctx, "persistence");
+    until(&mut app, &ctx, "the fold", |app| {
+        (app.tab.capture.as_ref().unwrap().folded()).is_some_and(|f| f.complete)
     });
-    asked
-        .expect("a picture asked for")
-        .complete(Arc::new(egui::ColorImage::default()));
-    let taken = app.tab.capture.as_mut().unwrap().picture.take().unwrap();
-    taken.figure.unwrap().svg().unwrap()
+    let drawn = |out: egui::FullOutput| -> Vec<(egui::TextureId, egui::Rect)> {
+        // What isn't in the fonts' own is a trace.
+        let traces = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
+                Some((m.texture_id, m.calc_bounds()))
+            }
+            _ => None,
+        });
+        let drawn = traces.collect();
+        out.drop_without_applying_deltas();
+        drawn
+    };
+    let window = drawn(frame(&mut app, &ctx, vec![], false, None));
+    assert!(!window.is_empty());
+    let (out, _) = pictured(&mut app, &ctx);
+    assert_eq!(drawn(out), window);
 }
 
 /// An SVG of a capture not yet saved has the rows that Save writes: the names typed, and no row for a
@@ -858,6 +923,40 @@ pub(super) fn started(app: &mut App, ctx: &Context, n: usize) {
     until(app, ctx, "the decode started again", |app| {
         app.tab.capture.as_ref().unwrap().starts() == n
     });
+}
+
+/// The time of what is selected and how many channels are kept share a line, and neither is written over
+/// the other.
+#[test]
+fn an_items_time_leaves_room_for_how_many_are_kept() {
+    let ctx = desktop_context();
+    let mut app = decoding_swd(&ctx);
+    decoded(&mut app, &ctx, "swd/transfer/377095057").unwrap();
+    let nodes = comes(&mut app, &ctx, "3 of 3 kept");
+    let kept = nodes.iter().find(|(l, _)| l == "3 of 3 kept").unwrap().1;
+    let out = frame(&mut app, &ctx, vec![], false, None);
+    let mut line = Vec::new();
+    for shape in &out.shapes {
+        let mut each = |s: &egui::Shape| {
+            let at = s.visual_bounding_rect();
+            if let egui::Shape::Text(t) = s
+                && at.y_range().contains(kept.center().y)
+                && at.right() < 300.0
+            {
+                line.push((t.galley.text().to_owned(), at));
+            }
+        };
+        match &shape.shape {
+            egui::Shape::Vec(all) => all.iter().for_each(&mut each),
+            one => each(one),
+        }
+    }
+    out.drop_without_applying_deltas();
+    let time = line.iter().find(|(t, _)| t.starts_with("377.09"));
+    let time = time.unwrap_or_else(|| panic!("{line:?}")).1;
+    assert!(time.left() > kept.right(), "{line:?} {kept:?}");
+    let over = |(t, at): &&(String, egui::Rect)| t != "3 of 3 kept" && at.left() < kept.right();
+    assert_eq!(line.iter().find(over), None);
 }
 
 /// Decoders on a shaped capture read it as the plot does, the moves testdata/view/decode-moved.json

@@ -16,10 +16,11 @@ escapement-tickwave-egui = { git = "https://github.com/Escapement-Project/tickwa
 ```
 
 It draws with egui 0.37, so you build against that egui too. The `decode` feature adds protocol
-decoders' rows, and the shelf that lists what a recording holds ([Decoding](#decoding)). The `live` feature, on by default,
-follows a recording a writer in the same process is still writing ([A recording being
-written](#a-recording-being-written)). If you only open finished files, leave it out with
-`default-features = false`. The `face` feature adds a palette in the Escapement Project's desktop
+decoders' rows, and the shelf that lists what a recording holds ([Decoding](#decoding)). The `article`
+feature adds a view to put in your app's own text ([A view for reading](#a-view-for-reading)). The
+`live` feature, on by default, follows a recording a writer in the same process is still writing ([A
+recording being written](#a-recording-being-written)). If you only open finished files, leave it out
+with `default-features = false`. The `face` feature adds a palette in the Escapement Project's desktop
 face ([The palette](#the-palette)); without it the crate depends on none of the project's tokens
 or fonts.
 
@@ -55,6 +56,76 @@ fn open(ctx: &egui::Context, path: &Path) -> (Viewer, Vec<TraceState>, Vec<usize
     let traces = traces.into_iter().map(TraceState::new).collect();
     (viewer, traces, lanes)
 }
+```
+
+## A view for reading
+
+If your app explains something, the recording can stand in its text, as it does in a web page with
+`<tickwave-view>`. Turn on the `article` feature and keep an `Article` for as long as you show the
+recording:
+
+```rust no_run
+use eframe::egui;
+use escapement_tickwave_egui::Article;
+
+fn main() -> eframe::Result {
+    let mut opened = None;
+    let options = eframe::NativeOptions::default();
+    eframe::run_ui_native("A probe's first words", options, move |ui, _| {
+        let article = opened.get_or_insert_with(|| {
+            Article::open(ui.ctx(), "attach.tickwave").expect("a finished recording")
+        });
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("The probe starts by asking the chip");
+                article.link(ui, "who it is", "dpidr-read");
+            });
+            article.figure(ui, "dpidr-read");
+            article.show(ui);
+        });
+    })
+}
+```
+
+`"dpidr-read"` is a citation: the id of a note in the recording's sidecar, or that of a decoded item, such as
+`swd/transfer/377095057`. To get an item's, right-click it in the view and choose Copy its citation. If a
+citation names nothing, the page says so in its place.
+
+`link` underlines a phrase of your text. Point at it, or reach it with Tab, and a small figure of what it
+cites drops beside the words. A press goes there in the view and scrolls your page until it's in sight.
+Where you don't show the view at that moment, `Linked::away` says that it was pressed, so you can.
+
+`figure` puts such a figure in the text itself: the note's words, its channels, a decoded item in its
+decoder's row, and what the note measures. It's laid out once it has been read, and keeps its height
+from then on, so your text moves down for it once.
+
+`show` draws the recording with the rows and the stretch that its stored view opens it with, and a card
+under them that says what is selected. It's as tall as what it shows; with `Article::height`, its rows
+scroll in the height you give. The wheel scrolls your page, and only moves the plot once the reader has
+pressed it. `go_to` takes a citation from your own code, and `set_window` and `set_cursors` place the
+rest.
+
+A figure and a link can come without the view, and a page can hold several articles. Each opens its
+file twice, once to draw and once to decode, and lets go of both when you drop it. `Article::open`
+gives an error for a recording that is cut off or still being written, whose `Display` says so in words
+for a reader. `Article::of_bytes` takes a recording you hold in memory, and a sidecar in place of its own.
+
+The view has an Open in tickwave button where something can open the recording: the app, if it's beside
+your program or on `PATH`, or else tickwave's Open page, if you give `Article::address` where the
+recording is on the web. `open_in_tickwave(false)` leaves the button out.
+
+It draws in your egui theme's colours unless you give it a [`Palette`](#the-palette). The reference decoders
+come with the feature, and `Article::decoders` puts others in their place. If the sidecar asks for one that
+isn't among them, the view goes without its rows, and what cites its items says why. `Article::problems`
+has what else of the sidecar couldn't be used.
+
+The feature adds about 8.5 MB to a stripped release build. On x86-64 Linux the program above comes to
+33.4 MB, and the one before it, with only a graph, to 25.0 MB. The reference decoders are 1.2 MB of that.
+
+`examples/article` is a page of text around a recording:
+
+```sh
+cargo run --release -p escapement-tickwave-egui --features article,face --example article
 ```
 
 ## Rows

@@ -11,7 +11,6 @@ use crate::command::{Command, Next};
 use crate::help::Page;
 use crate::keys;
 use crate::links::links;
-use crate::picture::Picture;
 
 const ANNOTATIONS: &str = "In place of the notes and decoders shown";
 const SETUP: &str =
@@ -139,7 +138,7 @@ fn settings(ui: &mut Ui, p: &Palette, capture: &mut Capture) {
 fn out(ui: &mut Ui, p: &Palette, by: Id, capture: &mut Capture, pressed: &mut Vec<Command>) {
     let picture = Entry::new(Mark::Channel, "Save a picture of this window…");
     if picture.off(capture.off(Offer::Picture)).show(ui, p) {
-        capture.picture = Picture::Asked;
+        capture.picture.ask(ui.ctx());
     }
     let export = Entry::new(Mark::Copy, "Export as VCD or sigrok…");
     if export.off(capture.off(Offer::Export)).show(ui, p) {

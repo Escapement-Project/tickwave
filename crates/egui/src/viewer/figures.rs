@@ -38,10 +38,6 @@ pub(crate) struct Read {
 
 /// The channels that a note is on, over its stretch.
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "an article's figure, which comes next, draws it")
-)]
 pub(crate) struct Channels {
     pub stretch: Range<i64>,
     pub columns: u32,
@@ -165,7 +161,7 @@ impl Channels {
 
 /// The channels that `note` is on, those of the stored view first and in its order: all of that view's
 /// where it names none.
-fn shown(of: &Recording, note: &Annotation) -> Vec<usize> {
+pub(crate) fn shown(of: &Recording, note: &Annotation) -> Vec<usize> {
     let stored = of.stored_view().ok().flatten().and_then(|v| v.channels);
     let every = || of.channels().iter().map(|c| c.name.clone()).collect();
     let mut names: Vec<String> = stored.unwrap_or_else(every);

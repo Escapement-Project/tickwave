@@ -1911,6 +1911,7 @@ dependencies = [
  "escapement-tickwave-look",
  "escapement-tickwave-present",
  "escapement-tickwave-view",
+ "escapement-tickwave-viewing",
  "serde_json",
  "tempfile",
  "tracing",

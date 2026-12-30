@@ -158,6 +158,11 @@ fn each_transfer_s_row_has_its_bytes() {
                 format!("{kind}{}{more}", first.join(" "))
             });
             let said = said.collect::<Vec<_>>().join(", ");
+            // An I2C transfer's label ends with the first of them, which its row has once.
+            let label = match label.split_once(": 0x") {
+                Some((before, _)) if of == "transfer" => before.to_owned(),
+                _ => label,
+            };
             let mut want =
                 match said.is_empty() || label.ends_with(&format!(" {}", each[0].join(" "))) {
                     true => label,
