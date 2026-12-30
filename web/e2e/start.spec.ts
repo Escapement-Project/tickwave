@@ -118,6 +118,21 @@ test("what is dropped opens: anywhere on the start, and on a recording opened by
   await expect(page.locator(".take-head")).toHaveCount(2, { timeout: 30_000 });
 });
 
+test("the start's examples are as high before what they hold is known as after", async ({ page }) => {
+  let go = () => {};
+  const held = new Promise<void>((r) => (go = r));
+  await page.route("**/fixtures/*.tickwave", async (route) => { await held; await route.continue(); });
+  await page.goto(PAGE);
+  await page.evaluate(() => document.fonts.ready);
+  const [examples, said] = [page.locator("#examples"), page.locator("#examples .try .quiet")];
+  const high = () => examples.evaluate((e) => e.getBoundingClientRect().height);
+  await expect(said).toHaveText(["", ""]);
+  const was = await high();
+  go();
+  await expect(said).toHaveText([/channels/, /channels/]);
+  expect(await high()).toBe(was);
+});
+
 for (const width of [1280, 1000, 390]) {
   test(`at ${width}, files that are refused, once and again, move nothing on the start`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
