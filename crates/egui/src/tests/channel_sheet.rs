@@ -93,9 +93,11 @@ fn is_open(h: &Harness<'_, Host>, of: &str) -> bool {
     h.query_by_role_and_label(Role::Dialog, of).is_some()
 }
 
-/// Presses the entry of these words.
+/// Presses the entry of these words: as wide as its sheet, unlike a control under that.
 fn choose(h: &mut Harness<'_, Host>, words: &str) {
-    let at = h.get_by_role_and_label(Role::Button, words).rect().center();
+    let all = h.query_all_by_role_and_label(Role::Button, words);
+    let entry = all.max_by(|a, b| a.rect().width().total_cmp(&b.rect().width()));
+    let at = entry.expect("an entry").rect().center();
     click(h, at);
     h.run_steps(2);
 }
@@ -294,4 +296,52 @@ fn a_rows_entries_are_what_it_can_do_in_one_order() {
     assert_eq!(asked(&h), ways);
     let place = drawn(&h).place_of(EN).map(Place::ways).unwrap();
     assert_eq!(place[1], ("Move down", None));
+}
+
+/// The sheet of an analog row offers the nearest analog row over it and under it to share one with,
+/// and each channel but the first of those it shares a row of its own; that of a digital row offers
+/// neither.
+#[test]
+fn an_analog_rows_entries_have_it_share_a_row_and_take_channels_out() {
+    use crate::Share::{Join, Split};
+    let mut h = sheeted(Some(&overlaid_sidecar(RAILS)));
+    h.state_mut().traces.push(TraceState::new(POWER));
+    // The load and its power, whose row the file names, stand under the enable.
+    h.state_mut().order = vec![V5, V3, V1, EN, LOAD, POWER];
+    h.run_steps(2);
+    let shares = |h: &Harness<'_, Host>, of: &str| -> Vec<String> {
+        let all = words(h, of).into_iter();
+        all.filter(|w| w.contains(" row ")).collect()
+    };
+    press(&mut h, "Rails");
+    assert_eq!(shares(&h, "Rails"), Vec::<String>::new());
+    h.state_mut().shares = true;
+    h.run_steps(2);
+    let rails = [
+        "Put it in one row with Load / P",
+        "Give V3 a row of its own",
+        "Give V1 a row of its own",
+    ];
+    assert_eq!(shares(&h, "Rails"), rails);
+    choose(&mut h, rails[0]);
+    assert!(!is_open(&h, "Rails"));
+    press(&mut h, "Rails");
+    choose(&mut h, rails[2]);
+    press(&mut h, "EN");
+    assert_eq!(shares(&h, "EN"), Vec::<String>::new());
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    // Any of the names opens the sheet of the row.
+    press(&mut h, "P");
+    let load = ["Put it in one row with Rails", "Give P a row of its own"];
+    assert_eq!(shares(&h, "Load / P"), load);
+    choose(&mut h, load[0]);
+    let (rails, load) = (V5, LOAD);
+    let joins = |from, onto| RowWay::Share(Join { from, onto });
+    let asked = [
+        joins(rails, load),
+        RowWay::Share(Split(V1)),
+        joins(load, rails),
+    ];
+    assert_eq!(self::asked(&h), asked);
 }

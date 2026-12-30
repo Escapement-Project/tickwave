@@ -25,6 +25,8 @@ use crate::palette::{PROVISIONAL_DASH, Palette};
 use crate::rows::Row;
 use crate::viewer::{Facts, Held};
 
+mod right_scale;
+
 /// A lane's high level sits this far under its top, and its low level this far over its foot.
 const LANE_PAD: f32 = 3.0;
 const LANE_FOOT: f32 = 7.0;
@@ -1606,6 +1608,7 @@ fn overlaid(ui: &Ui, f: &Frame, pens: &Pens, o: &Overlaid, px: f32) {
         );
         trace_row(ui, f, pens, &pen, &f.traces[t], px, false);
     }
+    right_scale::paint(f, ui.painter(), o);
 }
 
 /// The pen trace `place` of overlay `o` draws in where no role paints it: its colour and dash
@@ -1854,7 +1857,7 @@ fn scale_labels(f: &Frame, painter: &egui::Painter, i: usize, labels: &mut Vec<L
     let read = (f.read.as_ref()).is_some_and(|r| r.row == Row::Trace(i));
     let ink = if read { p.ink } else { p.ink_2 };
     let mut name = None;
-    let figures = scale_font(f);
+    let figure_font = scale_font(f);
     if let Some(o) = l.overlaid_of(i) {
         if l.column.is_none() {
             overlay_key(
@@ -1868,7 +1871,7 @@ fn scale_labels(f: &Frame, painter: &egui::Painter, i: usize, labels: &mut Vec<L
                 labels,
             );
         }
-        if !o.shared {
+        if !o.shared && l.column.is_none() {
             let marked = (o.traces.iter()).filter_map(|&(t, place)| {
                 let (row, unit) = (&f.traces[t], f.facts.unit(f.traces[t].channel));
                 let m = row.marks?;
@@ -1890,35 +1893,83 @@ fn scale_labels(f: &Frame, painter: &egui::Painter, i: usize, labels: &mut Vec<L
             ink,
         ));
     }
-    let Some(m) = row.marks else { return };
-    let texts = format_marks(m.top, m.bottom, m.place, f.facts.unit(row.channel));
-    let range = ValueRange {
-        lo: row.y.0,
-        hi: row.y.1,
-    };
-    // The top one's label under its rule, the bottom one's over it; one where they meet, on
-    // the side that keeps it in the row.
-    for (value, under) in mark_places(range, &m) {
-        let y = row.y_at(value);
-        painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], hair);
-        let text = texts.as_ref().map(|t| if under { &t.0 } else { &t.1 });
-        let height = painter.fonts_mut(|f| f.row_height(&figures));
-        let mut top = if under { y + 1.0 } else { y - 1.0 - height };
-        if l.column.is_some() {
-            // Clear of the focus ring round the handle on either edge.
-            let edges = rect.y_range().shrink(HANDLE_CLEAR);
-            top = top.min(edges.max - height).max(edges.min);
-        }
-        if let (Some(text), Some(top)) = (text, clear_of(name, top, height, rect.y_range())) {
+    let texts = words_of(f, row);
+    let height = painter.fonts_mut(|f| f.row_height(&figure_font));
+    for figure in figures(l, row, height) {
+        painter.line_segment(
+            [pos2(rect.left(), figure.y), pos2(rect.right(), figure.y)],
+            hair,
+        );
+        let text = texts.as_ref().map(|t| figure.of(t));
+        let top = clear_of(name, figure.top, height, rect.y_range());
+        if let (Some(text), Some(top)) = (text, top) {
             labels.push((
                 text.clone(),
                 pos2(right, top),
                 Align2::RIGHT_TOP,
-                figures.clone(),
+                figure_font.clone(),
                 p.ink_2,
             ));
         }
     }
+}
+
+/// One of the figures of a trace's scale: how far down its value's rule is, whether it is the top one,
+/// and its own top.
+struct Figure {
+    y: f32,
+    upper: bool,
+    top: f32,
+}
+
+impl Figure {
+    /// Its words, of the upper and the lower one's.
+    fn of<'t>(&self, (upper, lower): &'t (String, String)) -> &'t String {
+        if self.upper { upper } else { lower }
+    }
+}
+
+/// The figures of `row`'s scale, each `height` tall: the upper one under its rule, the lower one over
+/// it; one where they meet, on the side that keeps it in the row.
+fn figures(l: &Layout, row: &TraceRow<'_>, height: f32) -> impl Iterator<Item = Figure> {
+    let range = ValueRange {
+        lo: row.y.0,
+        hi: row.y.1,
+    };
+    let marks = row.marks.into_iter();
+    marks
+        .flat_map(move |m| mark_places(range, &m))
+        .map(move |(value, upper)| {
+            let y = row.y_at(value);
+            let mut top = if upper { y + 1.0 } else { y - 1.0 - height };
+            if l.column.is_some() {
+                // Clear of the focus ring round the handle on either edge.
+                let edges = row.rect.y_range().shrink(HANDLE_CLEAR);
+                top = top.min(edges.max - height).max(edges.min);
+            }
+            Figure { y, upper, top }
+        })
+}
+
+/// What the figures of `row`'s scale say, the upper one first.
+fn words_of(f: &Frame, row: &TraceRow<'_>) -> Option<(String, String)> {
+    let m = row.marks?;
+    format_marks(m.top, m.bottom, m.place, f.facts.unit(row.channel))
+}
+
+/// What the figures of trace `i`'s scale take beside its row, in a names' column.
+pub(crate) fn figures_beside(painter: &egui::Painter, f: &Frame, i: usize) -> Vec<Rect> {
+    let (row, font) = (&f.traces[i], scale_font(f));
+    let Some(words) = words_of(f, row) else {
+        return Vec::new();
+    };
+    let height = painter.fonts_mut(|f| f.row_height(&font));
+    let right = f.layout.gutter.right() - FIGURES_OFF;
+    let at = |figure: Figure| {
+        let wide = text_width(painter, f.palette, figure.of(&words), &font);
+        Rect::from_min_size(pos2(right - wide, figure.top), egui::vec2(wide, height))
+    };
+    figures(f.layout, row, height).map(at).collect()
 }
 
 /// The font of a scale's figures.
@@ -1932,9 +1983,7 @@ fn scale_font(f: &Frame) -> FontId {
 
 /// Where the lower figure of trace `i`'s scale starts, whose row has no other trace.
 pub(crate) fn lower_figure(painter: &egui::Painter, f: &Frame, i: usize) -> Option<f32> {
-    let row = &f.traces[i];
-    let m = row.marks?;
-    let (_, lower) = format_marks(m.top, m.bottom, m.place, f.facts.unit(row.channel))?;
+    let (_, lower) = words_of(f, &f.traces[i])?;
     let wide = text_width(painter, f.palette, &lower, &scale_font(f));
     Some(f.layout.gutter.right() - FIGURES_OFF - wide)
 }

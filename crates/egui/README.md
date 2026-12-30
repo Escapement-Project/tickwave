@@ -176,6 +176,17 @@ moves as the values change. The row is never shorter than its names column needs
 in `ViewState::overlay_heights`, by the first channel in the overlay's list, so it holds whichever
 of the overlay's traces show.
 
+With `Graph::names_column`, each trace has a line of the column instead: its swatch, its name and what
+it reads, under the row's label where the file gives one. The first trace's scale stands beside the
+row. Under scales of their own, the second one's stands at the row's right, and of more than two, that
+of the name pressed last (`ViewState::overlay_right`).
+
+`Graph::shares` lets the reader choose which analog channels share a row, in a graph with
+`names_column`. A row let go by its grip over the middle of another joins it, a × at each name but the
+first gives that channel its row back, and `ChannelRow` offers both. `Shown::share` says what was
+asked, or `RowWay::Share` where it was an entry. The graph changes nothing itself: `present::one_row`
+turns it into the edits of the sidecar's tables, and the rows follow once the recording has them.
+
 The probe reads every trace the row shows, each on a line of its own in the list's order: its
 swatch, its name, and its value or range as a channel's row reads it, or "–" where it holds none.
 A spot in `ink` marks the point read on each trace. `Reading::traces` names the channels read, a

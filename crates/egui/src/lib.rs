@@ -81,8 +81,8 @@ pub use escapement_tickwave_view as view;
 pub use escapement_tickwave_view::roles::Driven;
 pub use graph::{
     Corner, CursorTool, CursorTools, Extras, Folded, FoldedAnchor, Goes, Graph, HeadRoom, Notes,
-    Overview, Place, Placing, Rooms, RowAt, RowsMoved, ShapeChange, Shown, Taking, TraceState,
-    Wheel, typed_tick,
+    Overview, Place, Placing, Rooms, RowAt, RowsMoved, ShapeChange, Share, Shown, Taking,
+    TraceState, Wheel, typed_tick,
 };
 #[cfg(feature = "decode")]
 pub use lays::{LaySaid, Lays};

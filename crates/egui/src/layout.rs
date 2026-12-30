@@ -284,12 +284,14 @@ pub(crate) struct Head {
 
 /// An overlay's row: the overlay, by its index in those the graph draws, whether its traces share
 /// one scale, and its traces shown, in its list's order, each by its index among the graph's traces
-/// and its place in the list. The first stands for the row: the rows' order names it.
+/// and its place in the list. The first stands for the row: the rows' order names it. With
+/// `Graph::names_column` and a scale each, which of `traces` has its own at the row's right.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Overlaid {
     pub overlay: usize,
     pub shared: bool,
     pub traces: Vec<(usize, usize)>,
+    pub right: Option<usize>,
 }
 
 /// An overlaid row's name: the overlay's label, else its traces' channel names, `names`, joined.

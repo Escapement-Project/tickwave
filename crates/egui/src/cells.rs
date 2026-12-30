@@ -15,6 +15,9 @@ use crate::palette::Palette;
 use crate::probe;
 use crate::rows::Row;
 
+mod overlaid;
+pub(crate) use overlaid::need as names_need;
+
 /// From a row's left, where its name starts, without a chevron and after one.
 pub(crate) const NAME_AT: f32 = 25.0;
 const NAME_AFTER: f32 = 45.0;
@@ -194,13 +197,15 @@ impl Given<'_> {
 }
 
 /// What the names of a graph's own rows are drawn by: the column; what a host with names of its own
-/// there says of the channels; where the names are buttons, the channel whose sheet is open; and
-/// whether what is there for the pointer is drawn (`Graph::grips`).
+/// there says of the channels; where the names are buttons, the channel whose sheet is open; whether
+/// what is there for the pointer is drawn (`Graph::grips`); and whether a channel can be taken out of
+/// the row it shares (`Graph::shares`).
 pub(crate) struct Names<'n> {
     pub column: &'n Column<'n>,
     pub says: Option<&'n [RowSays]>,
     pub buttons: Option<Option<usize>>,
     pub grips: bool,
+    pub shares: bool,
 }
 
 /// What the names took of a frame's clicks.
@@ -210,6 +215,11 @@ pub(crate) struct Presses {
     pub name: Option<(usize, Response)>,
     /// The channels of the row whose name was clicked with the secondary button.
     pub menu: Option<Vec<usize>>,
+    /// The channel to stand its scale at the right of the row it shares, after the first of the
+    /// row's overlay.
+    pub right: Option<(usize, usize)>,
+    /// The channel to take out of the row it shares.
+    pub out: Option<usize>,
 }
 
 impl Names<'_> {
@@ -218,14 +228,14 @@ impl Names<'_> {
         &self,
         ui: &Ui,
         p: &Palette,
-        at: Rect,
+        (at, id): (Rect, (&str, usize)),
         (name, channels): (&str, &[usize]),
         presses: &mut Presses,
     ) {
         let (Some(open), Some(&first)) = (self.buttons, channels.first()) else {
             return;
         };
-        let id = ui.make_persistent_id(("tickwave row name", first));
+        let id = ui.make_persistent_id(id);
         let says = format!("{name}: its scale and place");
         let is_open = open.is_some_and(|c| channels.contains(&c));
         let r = name_button(ui, p, (at, id), (name, &says), is_open, self.grips);
@@ -249,17 +259,26 @@ pub(crate) fn name_button(
     is_open: bool,
     lit: bool,
 ) -> Response {
-    let r = ui.interact(at.expand2(vec2(2.0, 1.0)), id, Sense::click());
+    let r = presses_at(ui, at, id);
     r.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
-    // Hue-free: the ink's wash under the pointer, an ink ring for the focus.
-    if lit && r.hovered() {
-        ui.painter().rect_filled(r.rect, 4.0, p.wash);
-    }
     if lit {
-        ring(ui, p, &r);
+        wash(ui, p, &r, false);
     }
     (ui.ctx()).accesskit_node_builder(id, |node| node.set_expanded(is_open));
     r.on_hover_text(says)
+}
+
+/// What takes the presses of a name at `at`.
+fn presses_at(ui: &Ui, at: Rect, id: Id) -> Response {
+    ui.interact(at.expand2(vec2(2.0, 1.0)), id, Sense::click())
+}
+
+/// What shows the pointer and the focus on a control in the column, hue-free, and that it is `on`.
+fn wash(ui: &Ui, p: &Palette, response: &Response, on: bool) {
+    if on || response.hovered() {
+        ui.painter().rect_filled(response.rect, 4.0, p.wash);
+    }
+    ring(ui, p, response);
 }
 
 /// The ring round what has the focus.
@@ -294,11 +313,13 @@ pub(crate) fn rows(
         let inset = placed.insets[place];
         let (channel, right) = match r {
             Row::Held(_) | Row::Under(_) => continue,
-            Row::Trace(i) if l.overlaid_of(i).is_some() => {
-                overlaid(ui, f, (rect, i, ink), moment, (names, presses));
-                continue;
-            }
-            Row::Trace(i) => (f.traces[i].channel, placed.marks - 4.0),
+            Row::Trace(i) => match l.overlaid_of(i) {
+                Some(o) => {
+                    overlaid::paint(ui, f, (o, rect, ink), moment, (placed, names), presses);
+                    continue;
+                }
+                None => (f.traces[i].channel, placed.marks - 4.0),
+            },
             Row::Lane(k) => (f.lanes[k], reads_to(gutter)),
         };
         let line = l.label_row;
@@ -343,7 +364,8 @@ pub(crate) fn rows(
         if was_cut && names.buttons.is_none() {
             whole_name(ui, at, ("tickwave name", channel), cell.name);
         }
-        names.press(ui, p, at, (cell.name, &[channel]), presses);
+        let id = ("tickwave row name", channel);
+        names.press(ui, p, (at, id), (cell.name, &[channel]), presses);
         key.paint(painter, p, pos2(from, y + line), line);
     }
 }
@@ -452,49 +474,6 @@ fn on_a_line(ends: &[String]) -> String {
         false => least,
     };
     format!("{least} to {greatest}")
-}
-
-/// An overlaid row's cell, led by trace `i`: its label, then a line a trace, its swatch, its name
-/// and what it reads, between its scales' figures at the row's top and foot.
-fn overlaid(
-    ui: &Ui,
-    f: &Frame,
-    (rect, i, ink): (Rect, usize, Color32),
-    moment: Option<&Moment>,
-    (names, presses): (&Names<'_>, &mut Presses),
-) {
-    let (l, p, painter) = (f.layout, f.palette, ui.painter());
-    let Some(o) = l.overlaid_of(i) else { return };
-    let line = l.label_row;
-    let top = rect.center().y - (o.traces.len() + 1) as f32 * line / 2.0;
-    let left = rect.left() + NAME_AT;
-    let right = reads_to(rect.x_range());
-    let label = draw::overlaid_label(f, o);
-    let (galley, _) = cut(painter, &label, &p.labels, ink, right - left);
-    let at = Rect::from_min_size(pos2(left, top), galley.size());
-    painter.galley(at.min, galley, ink);
-    let channels: Vec<usize> = o.traces.iter().map(|&(t, _)| f.traces[t].channel).collect();
-    names.press(ui, p, at, (&label, &channels), presses);
-    for (k, &(t, place)) in o.traces.iter().enumerate() {
-        let y = top + (k as f32 + 1.5) * line;
-        let (pen, length) = draw::overlay_swatch(f, o, place);
-        draw::swatch(painter, pos2(left, y), length, &pen);
-        let channel = f.traces[t].channel;
-        let reading = moment.and_then(|m| probe::said_at(f, channel, m.tick));
-        let reading: Vec<String> = reading.iter().map(|ends| on_a_line(ends)).collect();
-        let cell = Cell {
-            rect: rect.with_min_x(left + length + draw::SWATCH_GAP - NAME_AT),
-            y,
-            inset: 0.0,
-            folds: false,
-            right,
-            name: f.name(channel),
-            ink: p.ink_2,
-            quiet: "",
-            reading: &reading,
-        };
-        cell.paint(painter, p);
-    }
 }
 
 /// What the corner says: when the readings under it are for, a cross before it where a condition

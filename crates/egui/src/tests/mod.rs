@@ -45,6 +45,7 @@ mod record;
 mod roles;
 mod rows;
 mod shape;
+mod sharing;
 mod sheet;
 #[cfg(feature = "decode")]
 mod stops;
@@ -687,6 +688,10 @@ pub struct Host {
     pub frame: Option<std::ops::Range<i64>>,
     /// The shape the rows draw at, where a test shapes them (`Graph::shaping`).
     pub shape: Option<crate::ShapeState>,
+    /// Whether the reader has analog channels share a row (`Graph::shares`).
+    pub shares: bool,
+    /// What each frame said was asked of that, in order.
+    pub shared: Vec<crate::Share>,
     /// The names the rows show channels under (`Graph::names`).
     pub names: Vec<(usize, &'static str)>,
     /// What is taken of a recording that isn't saved, where a test asks for it (`Graph::taking`).
@@ -807,6 +812,8 @@ pub fn harness_sized(
         overlays: None,
         frame: None,
         shape: None,
+        shares: false,
+        shared: Vec::new(),
         names: Vec::new(),
         taking: None,
         shape_changes: Vec::new(),
@@ -864,6 +871,9 @@ pub fn harness_sized(
             }
             if let Some(kept) = host.kept {
                 graph = graph.kept(kept);
+            }
+            if host.shares {
+                graph = graph.shares(true);
             }
             #[cfg(feature = "decode")]
             if let Some(open) = sheeted {
@@ -981,6 +991,8 @@ pub fn harness_sized(
                     .fixed_pos(over.min)
                     .show(ui.ctx(), |ui| ui.allocate_space(over.size()));
             }
+            host.shared
+                .extend(host.shown.as_ref().and_then(|s| s.share));
             host.shape_changes
                 .extend(host.shown.as_ref().and_then(|s| s.shape_change));
             if host.strip {

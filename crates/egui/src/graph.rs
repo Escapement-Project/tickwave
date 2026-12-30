@@ -44,6 +44,7 @@ pub(crate) mod overview;
 mod persistence;
 mod place;
 mod shaping;
+mod sharing;
 mod taking;
 mod tools;
 
@@ -56,6 +57,7 @@ pub use self::flags::typed_tick;
 pub(crate) use self::flags::{says_wrong, select_all};
 pub use self::overview::{Corner, Goes, Overview};
 pub use self::place::{Place, Placing};
+pub use self::sharing::Share;
 pub use self::taking::{HeadRoom, Rooms, Taking};
 pub use self::tools::{CursorTool, CursorTools};
 
@@ -255,6 +257,8 @@ pub struct Graph<'a> {
     column: Option<Column<'a>>,
     /// Its names are buttons, and the channel whose sheet shows (`name_buttons`).
     name_buttons: Option<Option<usize>>,
+    /// The reader has analog channels share a row (`shares`).
+    shares: bool,
     /// The whole recording small over the rows (`overview`).
     overview: Option<Overview<'a>>,
 }
@@ -342,6 +346,7 @@ impl<'a> Graph<'a> {
             fed: false,
             column: None,
             name_buttons: None,
+            shares: false,
             overview: None,
         }
     }
@@ -978,6 +983,10 @@ pub struct Shown {
     pub menu_row: Option<Vec<usize>>,
     /// The rows a grip or its keys moved in that frame, with `Graph::names_column`.
     pub rows_moved: Option<RowsMoved>,
+    /// What the reader asked in that frame of the analog channels that share a row, with
+    /// `Graph::shares`, by a grip or by a × at a name. Where rows moved in it too, they went back to
+    /// where their drag began.
+    pub share: Option<Share>,
     /// Where the reader asked to go in that frame, with `Graph::overview`: the host moves the window
     /// there.
     pub goes: Option<Goes>,
@@ -1081,6 +1090,7 @@ impl Shown {
         self.menu_note = None;
         self.menu_row = None;
         self.rows_moved = None;
+        self.share = None;
         self.goes = None;
         self.shape_change = None;
         self.last_trim = None;
@@ -1116,6 +1126,7 @@ impl Shown {
             menu_note: None,
             menu_row: None,
             rows_moved: None,
+            share: None,
             goes: None,
             shape_change: None,
             last_trim: None,
@@ -1466,7 +1477,7 @@ pub(crate) fn clipped<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R
 /// What trace row `row`'s scale labels over its range: at its whole range `whole`, that range's
 /// ends to the place it was rounded to, as the web view marks it; else its marks (`range_marks`)
 /// by its channel's resolution, a shared overlaid row's by the finest of its traces', and under an
-/// overlaid row's own scale the range's ends at `edge_place`.
+/// overlaid row's own scale, but with `Graph::names_column`, the range's ends at `edge_place`.
 fn marks_of(
     row: usize,
     traces: &[draw::TraceRow<'_>],
@@ -1487,12 +1498,14 @@ fn marks_of(
         });
     }
     match layout.overlaid_of(row) {
-        Some(o) if !o.shared => edge_place(r, resolution(facts, t.channel)).map(|place| Marks {
-            top: r.hi,
-            bottom: r.lo,
-            place,
-        }),
-        Some(o) => {
+        Some(o) if !o.shared && layout.column.is_none() => {
+            edge_place(r, resolution(facts, t.channel)).map(|place| Marks {
+                top: r.hi,
+                bottom: r.lo,
+                place,
+            })
+        }
+        Some(o) if o.shared => {
             let own: Vec<Option<f64>> = (o.traces.iter())
                 .map(|&(k, _)| resolution(facts, traces[k].channel))
                 .collect();
@@ -1501,7 +1514,7 @@ fn marks_of(
                 .copied();
             range_marks(r, finest.flatten())
         }
-        None => range_marks(r, resolution(facts, t.channel)),
+        _ => range_marks(r, resolution(facts, t.channel)),
     }
 }
 
@@ -1723,7 +1736,7 @@ impl<'a> Graph<'a> {
                         traces: places,
                     } => {
                         let o = &overlays[overlay];
-                        let traces = (places.into_iter())
+                        let traces: Vec<_> = (places.into_iter())
                             .filter_map(|place| {
                                 let c = o.traces()[place].channel();
                                 Some((traces.iter().position(|&t| t == c)?, place))
@@ -1733,6 +1746,7 @@ impl<'a> Graph<'a> {
                         Some(Overlaid {
                             overlay,
                             shared,
+                            right: (!shared).then(|| self.at_right(o, &traces)).flatten(),
                             traces,
                         })
                     }
@@ -1762,6 +1776,16 @@ impl<'a> Graph<'a> {
             })
             .collect();
         (order, overlaid)
+    }
+
+    /// Which of overlay `o`'s `traces` shown has its scale at the row's right
+    /// (`ViewState::overlay_right`).
+    fn at_right(&self, o: &Overlay, traces: &[(usize, usize)]) -> Option<usize> {
+        self.column.as_ref()?;
+        let chosen = self.state.overlay_right.get(&o.traces()[0].channel());
+        let of =
+            |&(_, place): &(usize, usize)| Some(o.traces()[place].channel()) == chosen.copied();
+        Some(traces.iter().position(of).unwrap_or(1).max(1))
     }
 
     /// Whether the lane of notes shows, as `Notes` asks, `Annotated` by whether the recording has
@@ -1807,18 +1831,21 @@ impl<'a> Graph<'a> {
             .map_or(0.0, |_| overview::OVER + overview::STRIP)
     }
 
-    /// What the names of an overlaid row take, `label_row` and `figure_row` being a line's height: the
-    /// label and the key, a line a trace, beside the marks, two under a shared scale, two a trace
-    /// each its own. In a column, each trace's reading is where the marks would be: they stand over
-    /// and under it.
-    fn needs(&self, o: &Overlaid, (label_row, figure_row): (f32, f32)) -> f32 {
-        let n = o.traces.len() as f32;
-        let marks = if o.shared { 2.0 } else { 2.0 * n };
-        let (key, marks) = ((n + 1.0) * label_row, marks * figure_row);
-        let need = match &self.column {
-            Some(_) => key + marks,
-            None => key.max(marks),
-        };
+    /// What the names of overlaid row `o` of `overlays` take, `label_row` and `figure_row` being a
+    /// line's height: in a column a line each; without one the label and the key, a line a trace,
+    /// beside the marks, two under a shared scale, two a trace each its own.
+    fn needs(
+        &self,
+        (o, overlays): (&Overlaid, &[Overlay]),
+        (label_row, figure_row): (f32, f32),
+    ) -> f32 {
+        let n = o.traces.len();
+        if self.column.is_some() {
+            let label = overlays[o.overlay].label().is_some();
+            return crate::cells::names_need(n + usize::from(label), label_row);
+        }
+        let marks = if o.shared { 2 } else { 2 * n };
+        let need = ((n + 1) as f32 * label_row).max(marks as f32 * figure_row);
         (need + 12.0).ceil()
     }
 
@@ -1852,7 +1879,8 @@ impl<'a> Graph<'a> {
                     && let Some(o) = overlaid.iter().find(|o| o.traces[0].0 == i)
                 {
                     let set = self.state.height(Kept::of(overlays, o));
-                    return Sized::needing(set, least, self.needs(o, (label_row, figure_row)));
+                    let need = self.needs((o, overlays), (label_row, figure_row));
+                    return Sized::needing(set, least, need);
                 }
                 let set = |c: usize| self.state.heights.get(&c).copied();
                 match r {
@@ -3190,8 +3218,7 @@ impl Widget for Graph<'_> {
         let whole = ui.clip_rect();
         let rows = whole.intersect(layout.rows());
         let (mut response, drag, under) = self.interact(ui, id, &layout);
-        let (rows_moved, grips) =
-            clipped(ui, rows, |ui| self.row_grips(ui, id, &layout, &mut memory));
+        let gripped = self.row_grips(ui, (id, rows), (&layout, &facts), &mut memory);
         let scales = clipped(ui, rows, |ui| self.scale_widgets(ui, id, &layout));
         // After the scales, so a handle takes the press over a scale's edge.
         let handles = self.handles(ui, id, (&layout, &heights), &facts, &mut memory);
@@ -3354,7 +3381,7 @@ impl Widget for Graph<'_> {
         // The reading laid out before the frame, which washes the row it reads where it is short.
         let laid = (probed.as_ref()).map(|r| probe::LaidOut::of(ui, r, self.flags, self.palette));
         drawn.read = (probed.as_ref().zip(laid.as_ref())).map(|(r, laid)| r.on_row(!laid.tall));
-        let mut named = self.paint_rows(ui, rows, &mut drawn, hover, &grips);
+        let mut named = self.paint_rows(ui, rows, &mut drawn, hover, &gripped);
         #[cfg(feature = "decode")]
         let pulse = lengths.and_then(|l| {
             clipped(ui, rows, |ui| {
@@ -3403,7 +3430,8 @@ impl Widget for Graph<'_> {
             tool: beside.tool,
             menu_note,
             menu_row: menu_row.or_else(|| named.presses.menu.take()),
-            rows_moved,
+            rows_moved: gripped.moved,
+            share: (gripped.share).or_else(|| named.presses.out.map(Share::Split)),
             goes,
             shape_change: shape_change.or(beside.trimmed).or(trimmed),
             column: self.in_column(&layout, &facts, &mut named),

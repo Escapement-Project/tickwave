@@ -83,6 +83,24 @@ pub(crate) struct InColumn {
         expect(dead_code, reason = "a channel's sheet reads them")
     )]
     pub overlaid: Vec<(String, Vec<usize>)>,
+    /// With `Graph::shares`, the rows of analog channels from the top, each by its name and its first
+    /// channel.
+    #[cfg_attr(
+        not(feature = "decode"),
+        expect(dead_code, reason = "a channel's sheet reads them")
+    )]
+    pub analog: Vec<(String, usize)>,
+}
+
+/// What the grips did in a frame.
+#[derive(Default)]
+pub(super) struct Gripped {
+    pub moved: Option<RowsMoved>,
+    pub share: Option<Share>,
+    /// Each grip's rect, whether it is lit, and whether the keys gave it the focus.
+    grips: Vec<(Rect, bool, bool)>,
+    /// The block that the one dragged joins if it is let go now.
+    onto: Option<usize>,
 }
 
 /// What a row is from frame to frame: a channel's, or a decode's by its key.
@@ -447,19 +465,19 @@ impl<'a> Graph<'a> {
 
     /// The grip of each block of rows, on its first row's cell: a drag moves the block past each
     /// neighbour whose middle the pointer passes, and with the focus ↑ and ↓ move it one place.
-    /// Escape while one drags puts it back. What moved, and each grip's rect, whether it is lit,
-    /// and whether the keys gave it the focus.
+    /// Escape while one drags puts it back. With `shares`, let go over the middle of another row it
+    /// joins that one.
     pub(super) fn row_grips(
         &self,
         ui: &mut Ui,
-        id: egui::Id,
-        layout: &Layout,
+        (id, clip): (egui::Id, Rect),
+        (layout, facts): (&Layout, &Facts),
         memory: &mut Memory,
-    ) -> (Option<RowsMoved>, Vec<(Rect, bool, bool)>) {
-        let (mut moved, mut grips) = (None, Vec::new());
+    ) -> Gripped {
+        let mut did = Gripped::default();
         // While the rows are shaped each has a grip of its own, which moves its row too.
         let Some(placed) = layout.column.as_ref().filter(|_| self.shape.is_none()) else {
-            return (moved, grips);
+            return did;
         };
         let blocks = &placed.blocks;
         let whole = ui.clip_rect();
@@ -468,7 +486,7 @@ impl<'a> Graph<'a> {
         for (at, b) in blocks.iter().enumerate() {
             let first = layout.order[b.rows.start];
             let row = layout.row(first);
-            ui.set_clip_rect(layout.seen_of(first).intersect(whole));
+            ui.set_clip_rect(layout.seen_of(first).intersect(clip));
             let rect = grip_rect(Rect::from_x_y_ranges(
                 layout.gutter.x_range(),
                 row.y_range(),
@@ -494,15 +512,18 @@ impl<'a> Graph<'a> {
                         _ => Some(at + 1),
                     };
                     let to = to.filter(|to| placed.mates(at).contains(to));
-                    moved = to.map(|to| moved_to(blocks, at, to)).or(moved);
+                    did.moved = to.map(|to| moved_to(blocks, at, to)).or(did.moved);
                 }
             }
             if g.dragged_by(PointerButton::Primary) {
                 held = true;
-                moved = self.dragged_to(ui, placed, at, memory).or(moved);
+                let to = self.dragged_to(ui, placed, at, memory);
+                did.onto = self.joins(ui, (layout, facts), at).map(|(k, _)| k);
+                // Over the middle of one it would join, the order stays as it is.
+                did.moved = to.filter(|_| did.onto.is_none()).or(did.moved);
             }
             let lit = g.hovered() || g.dragged();
-            grips.push((rect, lit, g.has_focus() && keyboard));
+            did.grips.push((rect, lit, g.has_focus() && keyboard));
             g.on_hover_and_drag_cursor(match held {
                 true => CursorIcon::Grabbing,
                 false => CursorIcon::Grab,
@@ -510,18 +531,21 @@ impl<'a> Graph<'a> {
             .on_hover_ui(|ui| grip_said(ui, &b.name));
         }
         ui.set_clip_rect(whole);
-        // egui ends a drag on Escape itself.
         if !held
             && let Some(was) = memory.column.holding.take()
-            && KEYS.take(ui.ctx(), keys::DRAG, Key::Escape)
             && let Some(at) = blocks.iter().position(|b| b.channels[0] == was.channel)
         {
-            moved = (next_to(blocks, at) != was.before).then(|| RowsMoved {
+            let released = ui.input(|i| i.pointer.button_released(PointerButton::Primary));
+            let onto = (self.joins(ui, (layout, facts), at)).filter(|_| released);
+            did.share = onto.map(|(_, share)| share);
+            // egui ends a drag on Escape itself. What joins another row goes from where it was.
+            let back = did.share.is_some() || KEYS.take(ui.ctx(), keys::DRAG, Key::Escape);
+            did.moved = (back && next_to(blocks, at) != was.before).then(|| RowsMoved {
                 channels: blocks[at].channels.clone(),
                 before: was.before,
             });
         }
-        (moved, grips)
+        did
     }
 
     /// Where the grip of block `at` of those `placed`, held by the pointer, moves it this frame.
@@ -548,11 +572,15 @@ impl<'a> Graph<'a> {
         (to != at).then(|| moved_to(blocks, at, to))
     }
 
-    /// The grips' dots, where they are drawn, and what a grip lit or focused has round it.
-    fn paint_grips(&self, ui: &Ui, layout: &Layout, grips: &[(Rect, bool, bool)]) {
+    /// The grips' dots, where they are drawn, and what a grip lit or focused has round it; and the row
+    /// that the one dragged would join.
+    fn paint_grips(&self, ui: &Ui, layout: &Layout, did: &Gripped) {
         let p = self.palette;
+        if let Some(k) = did.onto {
+            self.paint_onto(ui, layout, k);
+        }
         let blocks = layout.column.iter().flat_map(|placed| &placed.blocks);
-        for (b, &(rect, lit, ring)) in blocks.zip(grips).filter(|_| self.grips) {
+        for (b, &(rect, lit, ring)) in blocks.zip(&did.grips).filter(|_| self.grips) {
             let seen = layout.seen_of(layout.order[b.rows.start]);
             let painter = ui.painter().with_clip_rect(seen);
             grip::dots(p, &painter, rect.center(), lit || ring);
@@ -618,7 +646,7 @@ impl<'a> Graph<'a> {
         clip: Rect,
         f: &mut draw::Frame<'_>,
         hover: Option<Pos2>,
-        grips: &[(Rect, bool, bool)],
+        did: &Gripped,
     ) -> Named {
         let layout = f.layout;
         let moment = self.moment(f, hover);
@@ -638,6 +666,7 @@ impl<'a> Graph<'a> {
                         says: self.taking.map(|t| t.says),
                         buttons: self.name_buttons,
                         grips: self.grips,
+                        shares: self.shares_rows(),
                     };
                     let of = (placed, &names);
                     cells::rows(ui, f, of, moment.as_ref(), &mut lines, &mut presses);
@@ -648,7 +677,7 @@ impl<'a> Graph<'a> {
         }
         let at = moment.as_ref().map(|m| m.tick);
         let held = clipped(ui, clip, |ui| {
-            self.paint_grips(ui, layout, grips);
+            self.paint_grips(ui, layout, did);
             if let Some(Stays {
                 over: true, foot, ..
             }) = layout.stays
@@ -678,18 +707,28 @@ impl<'a> Graph<'a> {
         named
     }
 
-    pub(super) fn in_column(&self, layout: &Layout, facts: &Facts, named: &mut Named) -> InColumn {
+    pub(super) fn in_column(
+        &mut self,
+        layout: &Layout,
+        facts: &Facts,
+        named: &mut Named,
+    ) -> InColumn {
+        self.state.overlay_right.extend(named.presses.right.take());
         let overlaid = layout.overlaid.iter().filter_map(|o| {
             let row = Row::Trace(o.traces.first()?.0);
             let channel = |&(t, _): &(usize, usize)| self.trace_channels().nth(t);
             let channels = o.traces.iter().filter_map(channel).collect();
             Some((self.row_name(layout, facts, row), channels))
         });
+        let blocks = layout.column.iter().flat_map(|placed| &placed.blocks);
+        let analog = (blocks.enumerate())
+            .filter_map(|(k, b)| Some((b.name.clone(), self.joinable(layout, facts, k)?)));
         InColumn {
             held: named.held.take(),
             places: self.places(layout),
             pressed: named.presses.name.take(),
             overlaid: overlaid.collect(),
+            analog: analog.collect(),
         }
     }
 
