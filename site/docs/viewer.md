@@ -777,7 +777,7 @@ takes effect as you press it, and your browser remembers it for the next recordi
 | Setting | What you can choose |
 |---|---|
 | The wheel | whether it zooms in time over the rows, or scrolls them. A phone doesn't have this one |
-| Decoded values | hex, decimal or binary. An error keeps the words its decoder has for it, and a count or a length is always decimal |
+| Decoded values | hex, decimal or binary. An error keeps the words its decoder has for it, the bytes at the end of a transfer's line stay hex, and a count or a length is always decimal |
 | Analog rows | whether each has its whole scale at first, or always fits what's in view |
 | Memory for decoded items | how much of a long list stays decoded, from 40 MB to 2.4 GB. A megabyte is about 1,000 items |
 
