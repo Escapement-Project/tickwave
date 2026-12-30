@@ -114,7 +114,7 @@ impl Graph<'_> {
     }
 
     /// The name of the digital row `laid` of trace `k`, with how many are high under the pointer and
-    /// how many low, `counts`. The trace, where its cross was pressed.
+    /// how many low, `counts`. The trace, where its cross was pressed: a picture has none.
     fn wire_name(
         &self,
         ui: &Ui,
@@ -134,7 +134,7 @@ impl Graph<'_> {
             cross.x = right - draw::text_width(painter, p, READS, &p.figures) - CROSS / 2.0;
         }
         let name = &t.traces[k].name;
-        let several = t.traces.len() > 1;
+        let several = t.traces.len() > 1 && self.grips;
         let cell = Cell {
             rect,
             y: rect.center().y,
@@ -187,7 +187,7 @@ impl Graph<'_> {
         let top = laid.top + (laid.height - row.traces.len() as f32 * tall) / 2.0;
         let looks = row.traces.iter().map(|&k| t.traces[k].swatch);
         let from = left + looks.fold(0.0, f32::max) + KEY_GAP;
-        let several = t.traces.len() > 1;
+        let several = t.traces.len() > 1 && self.grips;
         let mut pressed = None;
         for (n, &k) in row.traces.iter().enumerate() {
             let y = top + (n as f32 + 0.5) * tall;

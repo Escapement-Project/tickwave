@@ -224,7 +224,7 @@ The × puts the box away.
 
 Save a picture of this window… gives you a PNG of the rows that the window shows, so make the window taller
 for more. Name it `.svg` for an SVG, which has them all. While you set a capture up, both have the channels
-you keep, under the names you gave them.
+you keep, under the names you gave them. In a persistence view, they say over the plot what it's of.
 
 If you know the Open page, its day and night switch is in the [settings](#settings) here. The app follows
 your desktop until you choose Day or Night.

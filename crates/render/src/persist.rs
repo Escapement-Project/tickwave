@@ -62,7 +62,7 @@ pub(crate) fn scene(
     }
     let s = ask.scale.max(0.25);
     let width = ask.width;
-    let infos = rec.channels();
+    let infos = &named(rec, ask)[..];
     let text = Text::default();
     let laid = lay(rec, p, infos, cancel)?;
     let places = places(p, |c| {
@@ -106,7 +106,7 @@ pub(crate) fn scene(
         .filter(|c| matches!(c.kind, ChannelKind::Unavailable))
         .map(|c| c.name.as_str())
         .collect();
-    let lines = p.anchors().len() + unavailable.len();
+    let lines = usize::from(ask.says.is_some()) + p.anchors().len() + unavailable.len();
     let sizes: Vec<(f64, f64)> = (laid.iter().enumerate())
         .map(|(k, row)| match row {
             Laid::Digital(_) => (0.0, plot::ROW),
@@ -140,37 +140,13 @@ pub(crate) fn scene(
     let (fold, failed) = folded(rec, p, grid, decode, cancel, progress)?;
 
     let mut items = scene::ground(ask.background, width * s, l.height * s);
-    let spanned = p.span().is_some();
-    let mut words = Vec::with_capacity(lines);
-    for (a, anchor) in p.anchors().iter().enumerate() {
-        let unreadable = match anchor {
-            Anchor::Edge { channel, .. } if is_unavailable(infos, *channel) => {
-                Some(info(infos, *channel)?.name.as_str())
-            }
-            _ => None,
-        };
-        let failed = failed.as_deref().filter(|_| needs_decode(rec, p, anchor));
-        let counted = key_words(fold.folded(a), fold.total(a), fold.complete(), spanned);
-        let said = said(unreadable, failed, counted);
-        let said = match p.anchors().len() {
-            1 => said,
-            _ => format!("{}: {said}", anchor.text(infos)),
-        };
-        let traces = (p.traces().iter().enumerate())
-            .filter(|(_, t)| t.anchor() == a && !is_unavailable(infos, t.channel()))
-            .map(|(k, _)| k)
-            .collect();
-        words.push(Line {
-            traces,
-            folded: fold.folded(a),
-            said,
-        });
-    }
-    words.extend(unavailable.iter().map(|name| Line {
-        traces: vec![],
-        folded: 0,
-        said: unavailable_words(name),
-    }));
+    let of = (&**rec, p, infos);
+    let words = key_lines(
+        of,
+        (&fold, failed.as_deref()),
+        ask.says.as_deref(),
+        &unavailable,
+    )?;
     key(&text, &l, &words, &looks, s, &mut items);
     for (row, &rect) in laid.iter().zip(&l.rows) {
         match row {
@@ -356,11 +332,78 @@ fn said(unreadable: Option<&str>, failed: Option<&str>, counted: String) -> Stri
 }
 
 /// A line of the key: the traces whose swatches lead it, the occurrences they shade over, and its
-/// words.
+/// words; or over the key, what the view is `of`.
 struct Line {
     traces: Vec<usize>,
     folded: u64,
     said: String,
+    of: bool,
+}
+
+impl Line {
+    fn plain(said: String) -> Self {
+        Self {
+            traces: vec![],
+            folded: 0,
+            said,
+            of: false,
+        }
+    }
+}
+
+/// The channels of `rec`, those called something else as `ask` names them.
+fn named(rec: &Recording, ask: &Ask) -> Vec<ChannelInfo> {
+    let mut infos = rec.channels().to_vec();
+    for (&c, name) in &ask.names {
+        if let Some(info) = infos.get_mut(c) {
+            info.name.clone_from(name);
+        }
+    }
+    infos
+}
+
+/// The lines over the rows of `p`: what the view `says` it is of, a line for each anchor as `fold` has
+/// counted it or its decode has `failed`, and one for each channel this version can't read.
+fn key_lines(
+    (rec, p, infos): (&Recording, &Persistence, &[ChannelInfo]),
+    (fold, failed): (&Fold, Option<&str>),
+    says: Option<&str>,
+    unavailable: &[&str],
+) -> Result<Vec<Line>, Error> {
+    let mut lines: Vec<Line> = (says.into_iter())
+        .map(|says| Line {
+            of: true,
+            ..Line::plain(says.to_owned())
+        })
+        .collect();
+    for (a, anchor) in p.anchors().iter().enumerate() {
+        let unreadable = match anchor {
+            Anchor::Edge { channel, .. } if is_unavailable(infos, *channel) => {
+                Some(info(infos, *channel)?.name.as_str())
+            }
+            _ => None,
+        };
+        let failed = failed.filter(|_| needs_decode(rec, p, anchor));
+        let spanned = p.span().is_some();
+        let counted = key_words(fold.folded(a), fold.total(a), fold.complete(), spanned);
+        let said = said(unreadable, failed, counted);
+        let said = match p.anchors().len() {
+            1 => said,
+            _ => format!("{}: {said}", anchor.text(infos)),
+        };
+        let traces = (p.traces().iter().enumerate())
+            .filter(|(_, t)| t.anchor() == a && !is_unavailable(infos, t.channel()))
+            .map(|(k, _)| k)
+            .collect();
+        lines.push(Line {
+            traces,
+            folded: fold.folded(a),
+            ..Line::plain(said)
+        });
+    }
+    let unread = unavailable.iter();
+    lines.extend(unread.map(|name| Line::plain(unavailable_words(name))));
+    Ok(lines)
 }
 
 /// The key over the rows, a line each from the plot's left: where its anchor folded any, a swatch
@@ -373,8 +416,12 @@ fn key(
     s: f64,
     out: &mut Vec<Item>,
 ) {
-    let measure = |t: &str| text.width(Face::Text400, LABEL_PX as f32, t);
     for (k, line) in lines.iter().enumerate() {
+        let (face, ink) = match line.of {
+            true => (Face::Text500, "ink"),
+            false => (Face::Text400, "ink-2"),
+        };
+        let measure = |t: &str| text.width(face, LABEL_PX as f32, t);
         let base = 2.0 + (k + 1) as f64 * KEY_LINE - 3.0;
         let mut x = l.left;
         if line.folded > 0 {
@@ -396,13 +443,13 @@ fn key(
             continue;
         };
         let wide = f64::from(measure(&shown));
-        text.draw(Face::Text400, &shown);
+        text.draw(face, &shown);
         out.push(Item::Text {
             x: x * s,
             y: base * s,
-            face: Face::Text400,
+            face,
             size: LABEL_PX * s,
-            paint: Paint::Role("ink-2"),
+            paint: Paint::Role(ink),
             squeeze: (wide > room).then_some(room * s),
             text: shown,
         });

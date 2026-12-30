@@ -9,7 +9,7 @@ those of every one. `--cursor 377.2ms` marks a time, and given twice, how long i
 other. A picture of one decoded item has that item's row and bits, and leaves the other decoders on
 its wires out. A wire is drawn in the look your notes give whoever drives it, with a key under its
 name. For Rust hosts, `Ask::unfold` and `Ask::cursors` are new, and so are `Ask::wires`, `Ask::names`,
-`Ask::heights`, `Ask::ranges` and `Decode::expect`, for a viewer that draws its own rows with it.
+`Ask::heights`, `Ask::ranges`, `Ask::says` and `Decode::expect`, for a viewer that draws its own rows with it.
 
 In the native viewer, a decoder's wires stand in the decoder's own order, such as SCK, CS, MOSI and MISO,
 as they do in the web viewer. They were in the order of their names.

@@ -122,6 +122,39 @@ fn a_view_is_set_up_as_the_shared_table_says() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A picture says what the line over the rows shows the reader, in one sentence.
+#[test]
+fn a_picture_says_what_a_view_is_taken_at() {
+    let holds = holds(&json!({
+        "channels": [{ "name": "D0", "shown": "SCL", "digital": true, "edges": 2 }],
+        "decoders": [],
+        "noted": [],
+    }));
+    let of = |more: Value| {
+        let mut table = json!({
+            "id": "a",
+            "anchor": { "by": "edge", "channel": "D0", "edge": "rise" },
+            "around": [0, 1],
+            "traces": [{ "channel": "D0" }],
+        });
+        table
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        holds.said(&self::table(&table))
+    };
+    assert_eq!(of(json!({})), "At every rise of SCL");
+    assert_eq!(
+        of(json!({ "label": "The eye" })),
+        "The eye, at every rise of SCL"
+    );
+    let within = json!({ "span": { "by": "annotation", "id": "nak-1" } });
+    assert_eq!(
+        of(within),
+        "At every rise of SCL, within \u{201c}nak-1\u{201d}"
+    );
+}
+
 /// The tables that `written` leaves in a file read back as the views they were written from, with the
 /// file's own words round them kept.
 #[test]

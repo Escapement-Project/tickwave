@@ -287,6 +287,18 @@ impl Holds {
         (!says.is_empty()).then(|| says.join(", "))
     }
 
+    /// What a picture says that `table`'s view is, where there is nothing to press: "At every rise of
+    /// SCL", after its label where it has one, and with what no control shows.
+    pub fn said(&self, table: &Persistence) -> String {
+        let every = self.every(&table.anchor);
+        let at = match &table.label {
+            Some(label) => format!("{label}, at {every}"),
+            None => format!("At {every}"),
+        };
+        let besides = self.besides(table).map(|says| format!(", {says}"));
+        at + &besides.unwrap_or_default()
+    }
+
     /// A view taken at `at`, as the file holds it under an id that none of `views` has. None where a
     /// file holds no more.
     pub fn made(&self, at: &Anchor, usual: Usual, views: &[&str]) -> Option<Persistence> {

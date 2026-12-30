@@ -121,6 +121,11 @@ fn wide(ui: &Ui, text: &str, font: &FontId) -> f32 {
     words.size().x
 }
 
+/// The room the key takes at the end of its line.
+fn key_wide(ui: &Ui, p: &Palette) -> f32 {
+    2.0 * GAP + 2.0 * wide(ui, "0,000,000", &p.figures) + SHADES + KEY_END
+}
+
 /// How tall the line over the rows is, over a plot `across` wide.
 pub(super) fn height(ui: &Ui, p: &Palette, lays: &Lays, across: f32) -> f32 {
     let Some(words) = Words::of(lays) else {
@@ -137,8 +142,7 @@ pub(super) fn height(ui: &Ui, p: &Palette, lays: &Lays, across: f32) -> f32 {
         takes += pick::width(ui, &edges) + GAP + label("of");
     }
     takes += button_height(ui) + words.besides.map_or(0.0, |b| label(&b));
-    let key = 2.0 * wide(ui, "0,000,000", &p.figures) + SHADES + KEY_END;
-    match SIDE + takes + 2.0 * GAP + key <= across {
+    match SIDE + takes + key_wide(ui, p) <= across {
         true => LINE,
         false => MOST,
     }
@@ -150,6 +154,25 @@ fn said(ui: &mut Ui, over: &Over<'_>, words: impl Into<WidgetText>) -> Response 
     let said = ui.label(words);
     ui.painter().set(under, over.ground(said.rect));
     said
+}
+
+/// The sentence of a picture, with nothing in it to press.
+pub(super) fn plain(ui: &Ui, over: &Over<'_>, lays: &Lays) {
+    let (p, line) = (over.p, over.line);
+    let Some(says) = lays.said() else { return };
+    let key = match line.height() > LINE {
+        true => SIDE,
+        false => key_wide(ui, p),
+    };
+    let room = line.width() - SIDE - key;
+    let (words, _) = cells::cut(ui.painter(), &says, &p.labels, p.ink, room);
+    let at = pos2(
+        line.left() + SIDE,
+        line.top() + (LINE - words.size().y) / 2.0,
+    );
+    ui.painter()
+        .add(over.ground(Rect::from_min_size(at, words.size())));
+    ui.painter().galley(at, words, p.ink);
 }
 
 /// The sentence in the line `over` the rows: what the reader asked by it.

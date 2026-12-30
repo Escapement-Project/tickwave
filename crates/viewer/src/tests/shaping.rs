@@ -19,10 +19,14 @@ const SCISSORS: &str = "Keep only A to B of every channel";
 
 /// swd50-cut dropped on the window and converted.
 fn shaped() -> (Context, App) {
+    shaped_from("swd50-cut")
+}
+
+fn shaped_from(name: &str) -> (Context, App) {
     let ctx = desktop_context();
     let mut app = app(None);
-    dropping(&mut app, &ctx, &[data().join("saleae/swd50-cut")]);
-    settled(&mut app, &ctx, "swd50-cut");
+    dropping(&mut app, &ctx, &[data().join("saleae").join(name)]);
+    settled(&mut app, &ctx, name);
     assert!(
         app.tab
             .capture
@@ -564,6 +568,37 @@ fn a_picture_has_every_line_of_a_persistence_view() {
     assert!(!window.is_empty());
     let (out, _) = pictured(&mut app, &ctx);
     assert_eq!(drawn(out), window);
+}
+
+/// A picture of a persistence view says in words what the window has controls for, under the names
+/// typed, with the key to its shades, and an SVG the same.
+#[test]
+fn a_picture_says_what_a_persistence_view_is_of() {
+    let (ctx, mut app) = shaped_from("identify-swd");
+    type_into(&mut app, &ctx, "Name for digital_3_0", "CLK");
+    press(&mut app, &ctx, "persistence");
+    until(&mut app, &ctx, "the fold", |app| {
+        (app.tab.capture.as_ref().unwrap().folded()).is_some_and(|f| f.complete)
+    });
+    let is = "At every rise of CLK";
+    let window = written(frame(&mut app, &ctx, vec![], false, None));
+    let says = |all: &[(String, i32)], words: &str| all.iter().any(|(t, _)| t == words);
+    assert!(says(&window, "every rise") && says(&window, "+ Row") && !says(&window, is));
+    let (out, taken) = pictured(&mut app, &ctx);
+    let picture = written(out);
+    assert!(says(&picture, is) && says(&picture, "CLK"), "{picture:?}");
+    assert!(!says(&picture, "every rise") && !says(&picture, "+ Row"));
+    let count = |all: &[(String, i32)]| {
+        let one = all
+            .iter()
+            .position(|(t, _)| t == "1")
+            .unwrap_or_else(|| panic!("{all:?}"));
+        [one - 1, one].map(|k| all[k].clone())
+    };
+    assert_eq!(count(&picture), count(&window), "the key as it was");
+    let svg = taken.figure.unwrap().svg().unwrap();
+    assert!(svg.contains(&format!(">{is}<")) && svg.contains(">CLK<"));
+    assert!(svg.contains("share of ") && !svg.contains(">digital_3_0<"));
 }
 
 /// An SVG of a capture not yet saved has the rows that Save writes: the names typed, and no row for a

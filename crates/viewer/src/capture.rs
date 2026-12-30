@@ -1523,9 +1523,7 @@ impl Capture {
                 shown,
                 (plot.inner_rect, plot.state.clamped_offset().y),
             );
-            if shown.persistence.is_none() {
-                drawn = shown.picture;
-            }
+            drawn = shown.picture;
         }
         // As far as the window shows them.
         let drawn = drawn.intersect(plot.inner_rect);
@@ -1682,11 +1680,12 @@ impl Capture {
             return None;
         }
         let open = self.decoding.opener(&self.source, &self.annotating.viewed);
-        let shows = match self.folding.lays.table() {
-            Some(table) => Shows::Persistence(Box::new(table.clone())),
+        let shaping = self.stage.shaping();
+        let names = shaping.map(Shaping::names).unwrap_or_default();
+        let lays = &self.folding.lays;
+        let shows = match lays.table().zip(lays.said()) {
+            Some((table, says)) => Shows::Persistence(Box::new(table.clone()), says, names),
             None => {
-                let shaping = self.stage.shaping();
-                let names = shaping.map(Shaping::names).unwrap_or_default();
                 let away = self.left_out();
                 let (drawn, _) = self.rows.drawn();
                 let shows = |c: &usize| self.rows.shows(*c) && self.saves(*c) && !away.contains(c);

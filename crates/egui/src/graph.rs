@@ -636,7 +636,7 @@ impl<'a> Graph<'a> {
     /// `shaping`, a decoder's place among its siblings; and the buttons beside `overview`'s strip. On by
     /// default; a host taking a picture of the graph turns it off for that frame, and each still takes
     /// the pointer. The rows of `taking` then have their names in place of the host's fields, and those
-    /// not taken go, the rest as tall as they were.
+    /// not taken go, the rest as tall as they were; one of `lays` says in words what it is of.
     pub fn grips(mut self, on: bool) -> Self {
         self.grips = on;
         self
@@ -953,7 +953,7 @@ pub struct Shown {
     pub traces: Vec<(usize, (f64, f64))>,
     /// The graph's part a picture of it holds: without the grips of `Graph::shaping` at its left
     /// and the bars past its end, and without the cursors' strip where none is placed or a lane
-    /// of notes that shows none in the window.
+    /// of notes that shows none in the window. One of `Graph::lays` ends with its rows.
     pub picture: Rect,
     /// What the capture is drawn on: the lane of notes, the rows and the time axis, right of the
     /// names and under the cursors' strip, as far as the host shows them.

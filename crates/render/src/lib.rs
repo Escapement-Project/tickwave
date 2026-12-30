@@ -175,6 +175,7 @@ pub struct Ask {
     as_window: bool,
     cursors: [Option<i64>; 2],
     names: BTreeMap<usize, String>,
+    says: Option<String>,
     heights: BTreeMap<usize, f64>,
     ranges: BTreeMap<usize, ValueRange>,
 }
@@ -202,6 +203,7 @@ impl Ask {
             as_window: false,
             cursors: [None, None],
             names: BTreeMap::new(),
+            says: None,
             heights: BTreeMap::new(),
             ranges: BTreeMap::new(),
         }
@@ -332,6 +334,14 @@ impl Ask {
     #[must_use]
     pub fn names(mut self, names: impl IntoIterator<Item = (usize, String)>) -> Self {
         self.names = names.into_iter().collect();
+        self
+    }
+
+    /// What stands over a persistence view's key (`Ask::fold`), in a line of its own: what the view is
+    /// of. Nothing unless given.
+    #[must_use]
+    pub fn says(mut self, words: impl Into<String>) -> Self {
+        self.says = Some(words.into());
         self
     }
 
