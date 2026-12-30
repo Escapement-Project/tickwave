@@ -113,7 +113,8 @@ export interface Editor {
    * `recording`, which with `opens` then opens so. */
   bundled(text: string, written: string, recording: string, opens: Opens | null): void;
   /** Resolves once every change the reader has made, of the notes, of the view's decoders or of the
-   * persistence views, is in the file or refused. The first waits for the file to be read, and for the worker that edits it. */
+   * persistence views, is in the file or refused, and a file being read is read. The first waits for
+   * the worker that edits it. */
   settled(): Promise<void>;
   /** Saves the hand-written file: back where `tickwave open` serves it, else as a download. With
    * `opens`, the recording opens so from then on. */
@@ -251,10 +252,15 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     taking.add(taken);
     return taken;
   }
-  const settled = async () => {
+  /** The changes on their way, in the file or refused, and the file read where that is under way. */
+  const arrived = async () => {
     // A change of the view's decoders comes here once the view has made it.
     await view[CHANGING]();
+    await starting;
     await Promise.all(taking);
+  };
+  const settled = async () => {
+    await arrived();
     if (views.unsaved && (await read())) await layIn();
   };
   /** Settles once the last edit asked for is made or refused. */
@@ -631,8 +637,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** The file as last saved, or an empty one, and with it the decoders and persistence views that
    * the view has. */
   async function discard(): Promise<void> {
-    await view[CHANGING]();
-    await Promise.all(taking);
+    await arrived();
     if (text === null) return views.discard();
     const next = await worker.run(saved ?? (await begun()), null);
     has(next, await readSidecar(sidecar.src, next.text, sidecar.annotations));

@@ -906,6 +906,29 @@ test("a note taken while Save writes the file is in the next one", async ({ page
   expect(await bundledIn(page, second, LABEL)).toEqual(["First", "Second"]);
 });
 
+test("Save pressed just after Shape again, with the notes kept from the last Save still being read, has them", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  await noteAtA(page, "First");
+  const first = page.waitForEvent("download", { timeout: 30_000 });
+  await page.locator("#save").click();
+  expect(await bundledIn(page, first, LABEL)).toEqual(["First"]);
+  // The worker that reads the notes comes only once Save is pressed.
+  let come = () => {};
+  const held = new Promise<void>((resolve) => (come = resolve));
+  await page.route("**/tickwave-convert-worker.js", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await fromName(page, "Shape again");
+  await expect(page.locator("#stage tickwave-view")).toHaveAttribute("shaping", "");
+  const second = page.waitForEvent("download", { timeout: 30_000 });
+  await page.locator("#save").click();
+  come();
+  expect(await bundledIn(page, second, LABEL)).toEqual(["First"]);
+});
+
 test("a note on a capture keeps the figure it states and the role it paints with through Save", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
