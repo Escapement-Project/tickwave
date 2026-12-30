@@ -12,6 +12,7 @@ mod read;
 mod rows;
 mod spread;
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use egui::Ui;
@@ -25,8 +26,8 @@ pub(super) use self::draw::On;
 pub(super) use self::go::Does;
 use self::go::Going;
 use self::read::{Ask, Part, Run, Walk};
-use self::rows::Order;
 pub(super) use self::rows::{Alone, Listing, One};
+use self::rows::{Order, Side};
 use super::rows::Key;
 use super::table::is_wire;
 use super::trace::Traces;
@@ -174,6 +175,7 @@ impl Reading {
 struct Before {
     ends: [PairEnd; 2],
     limit: Option<Limit>,
+    side: Side,
 }
 
 /// What a thread reads for rows that the answer doesn't hold, and once it has, that.
@@ -209,9 +211,9 @@ impl<K: PartialEq, T: Send + 'static> Held<K, T> {
 /// A thread that looks for the edges at two cursors.
 type Finds = Thread<Option<[PairEnd; 2]>>;
 
-/// What a listing is of: the answer's number, the ticks its pairs are over where it has only those,
-/// their order, what it is narrowed to, and whether the limit is being dragged.
-type Listed = (u64, Option<i64>, Order, Option<Alone>, bool);
+/// What a listing is of: the answer's number, the ticks its pairs last where it has only those on one side
+/// of the limit, their order, what it is narrowed to, and whether the limit is being dragged.
+type Listed = (u64, Option<Range<i64>>, Order, Option<Alone>, bool);
 
 #[derive(Default)]
 pub(super) struct Pairs {
@@ -227,6 +229,8 @@ pub(super) struct Pairs {
     /// The end that takes both its wire's edges at a press, and the kind it was of.
     widened: Option<(usize, EdgeKind)>,
     limit: Option<Limit>,
+    /// The side of it that pairs aren't to be on: the one whose count the reader pressed last.
+    side: Side,
     /// The reader drags the limit.
     dragged: bool,
     order: Order,
@@ -245,9 +249,9 @@ pub(super) struct Pairs {
     wants: bool,
     /// Those edges, while they are looked for.
     finds: Option<([i64; 2], Finds)>,
-    /// The pairs over the limit, where the answer doesn't hold all of them, by its ticks and the
-    /// order; and which end each of the edges that may have a partner is of.
-    late: Option<Held<(u64, i64, Order), Vec<Pair>>>,
+    /// The pairs on one side of the limit, where the answer doesn't hold all of them, by the ticks they
+    /// last and the order; and which end each of the edges that may have a partner is of.
+    past: Option<Held<(u64, Range<i64>, Order), Vec<Pair>>>,
     sides: Option<Held<u64, Vec<usize>>>,
     listing: Option<Listing>,
     listed: Option<Listed>,
@@ -271,6 +275,7 @@ impl Pairs {
         Self {
             ends: was.ends,
             limit: was.limit.clone(),
+            side: was.side,
             order: was.order,
             wire: was.wire,
             ..Self::default()
@@ -334,11 +339,12 @@ impl Pairs {
         Some((now.ask.ends, now.pairs.as_ref()?.unit))
     }
 
-    /// The limit where `pair` is over it.
-    pub fn late(&self, pair: &Pair, timebase: Ratio) -> Option<&Limit> {
+    /// What `pair` is past, where it is on the wrong side of the limit: "over 10 µs".
+    pub fn past(&self, pair: &Pair, timebase: Ratio) -> Option<String> {
         let (_, unit) = self.read()?;
         let limit = self.limit.as_ref()?;
-        (pair.ticks > unit.limit(&limit.time, timebase).floor).then_some(limit)
+        let ticks = self.side.ticks(unit.limit(&limit.time, timebase));
+        (ticks.contains(&pair.ticks)).then(|| format!("{} {}", self.side.word(), limit.says))
     }
 
     /// Takes in what was read, and what the graph shows: before any of a frame is drawn. Whether
@@ -424,7 +430,7 @@ impl Pairs {
     fn asks(&mut self, ends: [PairEnd; 2]) {
         let wires = |ends: [PairEnd; 2]| ends.map(|end| end.channel);
         if self.ends.is_some_and(|was| wires(was) != wires(ends)) {
-            self.limit = None;
+            (self.limit, self.side) = (None, Side::default());
         }
         self.ends = Some(ends);
     }
@@ -480,6 +486,7 @@ impl Pairs {
         let before = self.ends.filter(|_| open).map(|ends| Before {
             ends,
             limit: self.limit.clone(),
+            side: self.side,
         });
         self.changes(ends);
         (self.before, self.cursors) = (before, Some(at));
@@ -493,7 +500,7 @@ impl Pairs {
             return false;
         };
         self.changes(before.ends);
-        self.limit = before.limit;
+        (self.limit, self.side) = (before.limit, before.side);
         true
     }
 
@@ -566,8 +573,8 @@ impl Pairs {
         if read {
             self.stamp += 1;
         }
-        let late = Held::take(&mut self.late);
-        if Held::take(&mut self.sides) || late {
+        let past = Held::take(&mut self.past);
+        if Held::take(&mut self.sides) || past {
             self.listed = None;
         }
         if self
@@ -602,14 +609,20 @@ impl Pairs {
             return;
         };
         let cut = (self.limit.as_ref()).map(|l| pairs.unit.limit(&l.time, timebase));
-        let over = cut.filter(|_| self.alone == Some(Alone::Over));
-        let floor = over.map(|cut| cut.floor);
-        let dragged = self.dragged && over.is_some();
-        let of = (self.stamp, floor, self.order, self.alone, dragged);
-        if self.listed == Some(of) {
-            // Which of them are over the limit is asked as they are drawn.
-            if let Some(listing) = self.listing.as_mut().filter(|l| l.limit != self.limit) {
-                listing.limit.clone_from(&self.limit);
+        let past = match self.alone {
+            Some(Alone::Past(side)) => cut.map(|cut| (side, cut)),
+            _ => None,
+        };
+        let ticks = past.map(|(side, cut)| side.ticks(cut));
+        let dragged = self.dragged && past.is_some();
+        let of = (self.stamp, ticks.clone(), self.order, self.alone, dragged);
+        if self.listed.as_ref() == Some(&of) {
+            // Which of them are past the limit is asked as they are drawn.
+            if let Some(listing) = &mut self.listing {
+                listing.side = self.side;
+                if listing.limit != self.limit {
+                    listing.limit.clone_from(&self.limit);
+                }
             }
             return;
         }
@@ -626,23 +639,23 @@ impl Pairs {
                 let side = |k: usize| sides.and_then(|s| s.get(k)).copied().unwrap_or(0);
                 rows::edges(&pairs.unsure.first, side, false)
             }
-            None | Some(Alone::Over) => {
-                let held = rows::listed((pairs, &now.first), self.order, over);
+            None | Some(Alone::Past(_)) => {
+                let held = rows::listed((pairs, &now.first), self.order, past);
                 let found = held.or_else(|| {
-                    let cut = over.filter(|_| pairs.done && !self.dragged)?;
+                    let ticks = ticks.clone().filter(|_| pairs.done && !self.dragged)?;
                     let (ask, order) = (now.ask.clone(), self.order);
-                    let least = (cut.floor.saturating_add(1), i64::MAX);
+                    let key = (self.stamp, ticks.clone(), order);
                     let start = || {
                         from.viewer.alone(move |recording, cancel, give| {
                             let by = (order, rows::most(order));
-                            give(ask.within(least, by, recording, cancel).ok());
+                            give(ask.within(&ticks, by, recording, cancel).ok());
                         })
                     };
-                    Held::of(&mut self.late, (self.stamp, cut.floor, order), start).cloned()
+                    Held::of(&mut self.past, key, start).cloned()
                 });
                 let first = || {
-                    let late = |p: &&Pair| over.is_none_or(|cut| p.ticks > cut.floor);
-                    let mut of: Vec<Pair> = now.first.iter().filter(late).copied().collect();
+                    let there = |p: &&Pair| ticks.as_ref().is_none_or(|t| t.contains(&p.ticks));
+                    let mut of: Vec<Pair> = now.first.iter().filter(there).copied().collect();
                     self.order.sort(&mut of);
                     of
                 };
@@ -672,6 +685,7 @@ impl Pairs {
             ends: now.ask.ends,
             unit: pairs.unit,
             limit: self.limit.clone(),
+            side: self.side,
         });
         self.listed = Some(of);
     }
@@ -685,10 +699,10 @@ impl Pairs {
             None => pairs.count,
             Some(Alone::End(k)) => pairs.alone[k].count,
             Some(Alone::Unsure) => pairs.unsure.count,
-            Some(Alone::Over) => {
+            Some(Alone::Past(side)) => {
                 let limit = (self.limit.as_ref()).map(|l| pairs.unit.limit(&l.time, timebase));
                 let past = limit.and_then(|limit| pairs.past(limit));
-                past.map_or(0, |past| past.over)
+                past.map_or(0, |past| side.count(past))
             }
         };
         (count, pairs.count)
@@ -697,8 +711,11 @@ impl Pairs {
     /// The limit is `to` now, which the reader still drags where `dragged`.
     fn limits(&mut self, to: Option<Limit>, dragged: bool) {
         (self.limit, self.dragged) = (to, dragged);
-        if self.limit.is_none() && self.alone == Some(Alone::Over) {
-            self.alone = None;
+        if self.limit.is_none() {
+            self.alone = self.alone.filter(|alone| !matches!(alone, Alone::Past(_)));
+            if !dragged {
+                self.side = Side::default();
+            }
         }
     }
 }

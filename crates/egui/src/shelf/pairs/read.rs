@@ -134,11 +134,10 @@ impl Ask {
         }
     }
 
-    /// The pairs that last from `least` ticks to less than `end`: the first `most` of them in time,
-    /// or the shortest.
+    /// The pairs that last as many as `ticks`: the first `most` of them by the order `by`.
     pub fn within(
         &self,
-        (least, end): (i64, i64),
+        ticks: &Range<i64>,
         (by, most): (Order, usize),
         recording: &Recording,
         cancel: &AtomicBool,
@@ -147,7 +146,7 @@ impl Ask {
         let mut found: Vec<Pair> = Vec::new();
         loop {
             let ended = walk.on(cancel, &mut |pair, _| {
-                if (least..end).contains(&pair.ticks) && (by != Order::Time || found.len() < most) {
+                if ticks.contains(&pair.ticks) && (by != Order::Time || found.len() < most) {
                     found.push(pair);
                     // Those there is no room for go now and then, not one at a time.
                     if found.len() > most + LISTED {

@@ -508,3 +508,47 @@ fn a_long_count_keeps_off_the_arrows_beside_it() {
     ];
     assert!(clear.iter().all(|&by| by > 7.0), "{clear:?}");
 }
+
+/// How many are on either side of the limit stand by it, and a press on one lists those alone and has that
+/// side be the wrong one, till the other is pressed: a time can be too short as well as too long.
+#[test]
+fn a_limit_has_two_sides_and_the_one_pressed_is_wrong() {
+    let some = [(10, 10_500), (5, 3), (20, 1500)];
+    let periods = some
+        .into_iter()
+        .flat_map(|(t, n)| std::iter::repeat_n(t, n));
+    let (mut h, gate) = timed(clock(periods));
+    h.get_by_label(TIMING).click();
+    waits(&mut h, "all of them", |h| {
+        tally(h) == "the first 10,000 of 12,003"
+    });
+    limit(&mut h, "8");
+    let wrong = |h: &H, side: &str| rows(h).iter().filter(|r| r.contains(side)).count();
+    assert_eq!(wrong(&h, "over 8"), rows(&h).len());
+    let press = |h: &mut H, chip: &str| {
+        h.get_by_label_contains(chip).click();
+        h.run_steps(3);
+    };
+    press(&mut h, "3 under 8");
+    assert_eq!(tally(&h), "3 of 12,003");
+    let three = rows(&h);
+    assert_eq!((three.len(), wrong(&h, "under 8")), (3, 3), "{three:?}");
+    press(&mut h, "3 under 8");
+    assert_eq!(tally(&h), "the first 10,000 of 12,003");
+    assert_eq!((wrong(&h, "over 8"), wrong(&h, "under 8")), (0, 0));
+
+    // More than the shortest that are held are under it: they are read for.
+    limit(&mut h, "15");
+    gate.0.close();
+    press(&mut h, "10,503 under 15");
+    gate.0.open();
+    waits(&mut h, "those under it", |h| {
+        tally(h) == "the first 10,000 of 10,503"
+    });
+    order(&mut h, "In order of time", "Shortest first");
+    assert_eq!(wrong(&h, "under 15"), rows(&h).len());
+    assert!(rows(&h)[0].contains("5 µs"), "{:?}", rows(&h));
+    press(&mut h, "1,500 over 15");
+    waits(&mut h, "those over it", |h| tally(h).ends_with(" of 1,500"));
+    assert_eq!(wrong(&h, "over 15"), rows(&h).len());
+}

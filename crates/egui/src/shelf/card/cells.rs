@@ -553,7 +553,7 @@ impl Cells<'_> {
             .collect();
         r.widget_info(|| WidgetInfo::labeled(Role::Button, true, said.join(", ")));
         let painter = on.ui.painter().with_clip_rect(rect.intersect(on.clip));
-        let ground = match c.wrong() || c.late {
+        let ground = match c.wrong() || c.past {
             true => mix(p.fault_fill, p.raised, 0.12),
             false => p.raised,
         };
@@ -572,7 +572,7 @@ impl Cells<'_> {
             let at = rect.left_top() + vec2(0.0, pen.width() / 2.0 + 1.0);
             swatch(&painter, at, rect.width(), &pen);
         }
-        let (ink, quiet) = match c.wrong() || c.late {
+        let (ink, quiet) = match c.wrong() || c.past {
             true => (p.fault_ink, p.fault_ink),
             false => (p.ink, p.ink_2),
         };

@@ -696,7 +696,7 @@ impl Boxed<'_> {
             (Some(value), _) => format!("{}  {value}", w.row.line()),
             (None, _) => w.row.line(),
         };
-        let named = match &w.late {
+        let named = match &w.past {
             Some(over) => format!("{named}, {over}"),
             None => named,
         };
@@ -711,7 +711,7 @@ impl Boxed<'_> {
         let y = rect.center().y;
         let x = |dx: f32| pos2(rect.left() + dx, y);
         let (figures, labels) = (p.figures.clone(), p.labels.clone());
-        let mark = if w.mark == icons::Mark::Error || w.late.is_some() {
+        let mark = if w.mark == icons::Mark::Error || w.past.is_some() {
             ink.fault
         } else {
             ink.quiet
@@ -735,7 +735,7 @@ impl Boxed<'_> {
             let mark = painter.text(pos2(ends, y), at, "!", labels.clone(), ink.mark);
             ends = mark.left() - GAP;
         }
-        let words = match (w.waits, &w.late) {
+        let words = match (w.waits, &w.past) {
             (true, _) => ink.quiet,
             (_, Some(_)) => ink.fault,
             _ => ink.words,

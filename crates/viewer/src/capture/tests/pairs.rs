@@ -624,12 +624,12 @@ fn a_limit_parts_the_pairs_as_it_is_typed() {
     // A number alone is in the unit shown. 35 are at it, neither under it nor over.
     let says = limits(&mut scene, "10");
     assert_eq!(says.limit, "10 µs");
-    assert_eq!(says.chips[0], "2 over 10 µs");
+    assert_eq!(says.chips[..2], ["1 under 10 µs", "2 over 10 µs"]);
     let wider = "39 with both edges of REQ, the shortest 3 µs, 1 under 10 µs";
     assert_eq!(says.chips.last().unwrap(), wider);
     scene.press("2 over 10 µs");
     let says = until(&mut scene, "2 of 38");
-    assert_eq!(says.chips[0], "*2 over 10 µs");
+    assert_eq!(says.chips[..2], ["1 under 10 µs", "*2 over 10 µs"]);
     let late = [
         "12.000 ms  300 µs, over 10 µs",
         "20.000 ms  45 µs, over 10 µs",
@@ -644,6 +644,12 @@ fn a_limit_parts_the_pairs_as_it_is_typed() {
     let line = egui::pos2(along(10.0), at.bottom() - 24.0);
     scene.whole(vec![egui::Event::PointerMoved(line)]);
     scene.drawn("2 pairs over 10\u{a0}µs, 1 under it");
+    // Pressed, those take the look of a fault, and one at the limit is on neither side.
+    scene.press("1 under 10 µs");
+    let says = until(&mut scene, "1 of 38");
+    assert_eq!(says.rows, ["7.000 ms  3 µs, under 10 µs"]);
+    scene.press("2 over 10 µs");
+    until(&mut scene, "2 of 38");
 
     // What isn't a time isn't taken, and Escape puts back what stood there.
     let says = limits(&mut scene, "soon");
@@ -657,7 +663,7 @@ fn a_limit_parts_the_pairs_as_it_is_typed() {
     let says = limits(&mut scene, "0.3 ms");
     assert_eq!(says.rows, Vec::<String>::new());
     // Still there to press, which lists them all again.
-    assert_eq!(says.chips[0], "*0 over 0.3 ms");
+    assert_eq!(says.chips[..2], ["37 under 0.3 ms", "*0 over 0.3 ms"]);
     scene.drawn("None over 0.3\u{a0}ms.");
     assert_eq!(card(&mut scene)[1], "to the next, 300 µs");
     let says = limits(&mut scene, "");
@@ -665,11 +671,17 @@ fn a_limit_parts_the_pairs_as_it_is_typed() {
 
     // It stays with another kind of edge. Of other wires it says nothing.
     limits(&mut scene, "20");
+    for _ in 0..2 {
+        scene.press("36 under 20 µs");
+    }
     takes(&mut scene, "From which of its edges: rises", "edges");
     assert_eq!(until(&mut scene, "all 39").limit, "20 µs");
     takes(&mut scene, "From wire: REQ", "ACK");
     let says = waits(&mut scene, "ACK's", |says| says.tally.starts_with("all "));
     assert_eq!(says.limit, "");
+    // Nor is it known which side of the next is wrong: a time is too long until the reader says.
+    let says = limits(&mut scene, "1");
+    assert!(says.rows[0].ends_with(", over 1 µs"), "{says:#?}");
 }
 
 /// Dragged over the bars it is as round as its place on the screen, and no bar moves while it is in
@@ -719,7 +731,8 @@ fn the_limit_is_dragged_over_the_bars() {
     };
     let limit = read(&says);
     // Between request 20's and request 12's.
-    assert_eq!(says.chips[0], format!("1 over {limit} µs"));
+    let sides = ["37 under", "1 over"].map(|n| format!("{n} {limit} µs"));
+    assert_eq!(says.chips[..2], sides);
     assert_eq!(limit % 5, 0);
     assert!((along(limit as f64) - to(0.6).x).abs() < 6.0, "{limit}");
 
@@ -861,7 +874,7 @@ fn tab_goes_through_the_list_as_it_reads() {
         nodes.iter().find(|n| n.focused).map(|n| n.label.clone())
     };
     scene.focus_on(pressed(Key::Tab), "From wire: REQ");
-    let stops: Vec<_> = (0..16).map_while(|_| named(&mut scene)).collect();
+    let stops: Vec<_> = (0..17).map_while(|_| named(&mut scene)).collect();
     assert_eq!(
         stops,
         [
@@ -871,6 +884,7 @@ fn tab_goes_through_the_list_as_it_reads() {
             "Order: In order of time",
             "Copy what it shows",
             "Shut the list",
+            "36 under 20 µs",
             "2 over 20 µs",
             LIMIT,
             "shortest 3 µs",

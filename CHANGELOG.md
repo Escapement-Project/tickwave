@@ -628,9 +628,10 @@ For Rust hosts, a `Shelf` opens and shuts that list itself when Measure is press
 
 In the native viewer, Every pair, or E, opens a list of the pairs of edges like A and B's, where a panel beside
 the plot had their figures. It has what the web viewer's list has: how long each pair lasts, a small trace of
-both wires, and bars that show how those times spread, with a line you drag over them for a limit. Press a pair
-and it's lit on the plot and has a card, which can start a note on it or put A and B there. "Time between two
-wires" at the foot opens the list without cursors, on any two wires or on one, for a clock's periods.
+both wires, and bars that show how those times spread, with a line you drag over them for a limit. How many
+are under the limit and how many over it stand beside the line. Press either to list those, and they turn red.
+Press a pair and it's lit on the plot and has a card, which can start a note on it or put A and B there. "Time
+between two wires" at the foot opens the list without cursors, on any two wires or on one, for a clock's periods.
 
 For Rust hosts, the shelf has that list as `List::Pairs` and opens it itself. `ShelfState::every_pair` is for
 `CursorTools::pairs`, `ShelfState::pair` says which pair is on the card, and `Shelf::shaped` takes the moves and

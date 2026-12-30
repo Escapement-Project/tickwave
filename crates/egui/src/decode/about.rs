@@ -67,8 +67,8 @@ pub(crate) struct Cell {
     pub at: Range<i64>,
     pub driver: Option<String>,
     pub fault: Option<Fault>,
-    /// It lasts longer than the reader allows.
-    pub late: bool,
+    /// It lasts as the reader's limit doesn't allow.
+    pub past: bool,
     /// Its sequence's elements, each by its name or number, its value and its time; and how many more it
     /// has.
     pub elements: Vec<(String, String, String)>,
@@ -303,7 +303,7 @@ impl Cell {
             at: an.map.axis_saturating(cell.span.start)..an.map.axis_saturating(cell.span.end),
             driver: (cell.driver).map(|d| an.schema.roles[usize::from(d.0)].to_string()),
             fault: part.and_then(|i| Fault::of(r, a, an.items, i)),
-            late: false,
+            past: false,
             elements,
             rest,
             cell,

@@ -101,7 +101,7 @@ impl Pairs {
         }
         let ask = now.ask.clone();
         let thread = from.viewer.alone(move |recording, cancel, give| {
-            let found = ask.within((least, end), (Order::Time, 1), recording, cancel);
+            let found = ask.within(&(least..end), (Order::Time, 1), recording, cancel);
             give(found.ok().and_then(|found| found.first().copied()));
         });
         self.going.sought = Some((by, thread));

@@ -12,7 +12,7 @@ use escapement_tickwave_view::pairs::{EdgeKind, Pair, PairEnd, Pairs as Counted}
 use escapement_tickwave_view::readouts::format_count;
 
 use super::go::{By, Does};
-use super::rows::{Alone, Order, most, tally};
+use super::rows::{Alone, Order, Side, most, tally};
 use super::spread::{self, Asked, TALL, WIDE};
 use super::{Pairs, Source, on_axis};
 use crate::controls::menu_item;
@@ -176,7 +176,9 @@ impl Pairs {
     fn empty(&self) -> Option<String> {
         let now = self.now.as_ref()?;
         Some(match (&self.limit, self.alone) {
-            (Some(limit), Some(Alone::Over)) => format!("None over {}.", limit.says),
+            (Some(limit), Some(Alone::Past(side))) => {
+                format!("None {} {}.", side.word(), limit.says)
+            }
             _ if now.pairs.as_ref().is_none_or(|p| !p.done) => "None so far.".to_owned(),
             _ => "No pairs of these edges.".to_owned(),
         })
@@ -338,7 +340,11 @@ impl Pairs {
             timebase: on.scene.timebase,
             stamp: self.stamp,
             limit: self.limit.as_ref(),
-            alone: self.alone == Some(Alone::Over),
+            side: self.side,
+            alone: self.alone.and_then(|alone| match alone {
+                Alone::Past(side) => Some(side),
+                _ => None,
+            }),
             selected: self.selected.and_then(|one| match one {
                 super::One::Pair(pair) => Some(pair.ticks),
                 super::One::Edge { .. } => None,
@@ -353,7 +359,10 @@ impl Pairs {
                 self.limits(to, dragged);
                 ui.ctx().request_repaint();
             }
-            Some(Asked::Over) => self.narrow(Alone::Over, did),
+            Some(Asked::Side(side)) => {
+                self.side = side;
+                self.narrow(Alone::Past(side), did);
+            }
             None => {}
         }
     }
@@ -440,8 +449,9 @@ impl Pairs {
             let held = most(order).min(all as usize);
             laid((held, all, all), (None, order, true))
         });
-        let over = laid((0, all, all), (Some(Alone::Over), order, true));
-        for galley in orders.iter().chain([&over, &galley]) {
+        let past = Some(Alone::Past(Side::default()));
+        let past = laid((0, all, all), (past, order, true));
+        for galley in orders.iter().chain([&past, &galley]) {
             self.room.tally = self.room.tally.max(galley.size().x.ceil());
         }
         let size = vec2(self.room.tally + 8.0, CHIP);

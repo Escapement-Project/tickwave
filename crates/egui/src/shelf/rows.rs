@@ -74,8 +74,8 @@ pub(super) struct Written {
     pub waits: bool,
     /// What it says is a figure.
     pub figure: bool,
-    /// What it is over, where it lasts longer than the reader allows.
-    pub late: Option<String>,
+    /// What it is under or over, where it lasts as the reader's limit doesn't allow.
+    pub past: Option<String>,
 }
 
 impl Rows<'_> {
@@ -320,7 +320,7 @@ impl Scene<'_> {
             lights: Some((item.start, item.end.unwrap_or(item.start))),
             waits: false,
             figure: false,
-            late: None,
+            past: None,
         }
     }
 
@@ -341,7 +341,7 @@ impl Scene<'_> {
             lights: Some((line.start, last.max(line.start))),
             waits: false,
             figure: false,
-            late: None,
+            past: None,
         }
     }
 
@@ -366,7 +366,7 @@ impl Scene<'_> {
                     lights: Some((m.start, m.end.unwrap_or(m.start))),
                     waits: false,
                     figure: false,
-                    late: None,
+                    past: None,
                 }
             }
             Found::Note(n) => {
@@ -419,7 +419,7 @@ impl Scene<'_> {
             row,
             waits: matches!(key, Key::Note(_)) && at.is_none(),
             figure: false,
-            late: None,
+            past: None,
             span: at.unwrap_or_default(),
             lights: None,
         }

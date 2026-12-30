@@ -1,10 +1,12 @@
 //! The rows of the time between two wires: which pairs are listed and in what order, or which edges
 //! in none, and what they are as text.
 
+use std::ops::Range;
+
 use escapement_tickwave_present::Row;
 use escapement_tickwave_present::pairs::{Limit, alone};
 use escapement_tickwave_view::format::model::Ratio;
-use escapement_tickwave_view::pairs::{LISTED, Limit as Cut, Pair, PairEnd, PairUnit, Pairs};
+use escapement_tickwave_view::pairs::{LISTED, Limit as Cut, Pair, PairEnd, PairUnit, Pairs, Past};
 use escapement_tickwave_view::readouts::{format_count, format_interval, plain_interval};
 
 use super::read::IN_TIME;
@@ -33,11 +35,45 @@ impl Order {
     }
 }
 
+/// A side of the limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::shelf) enum Side {
+    Under,
+    #[default]
+    Over,
+}
+
+impl Side {
+    pub const BOTH: [Self; 2] = [Self::Under, Self::Over];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Under => "under",
+            Self::Over => "over",
+        }
+    }
+
+    pub fn count(self, past: Past) -> u64 {
+        match self {
+            Self::Under => past.under,
+            Self::Over => past.over,
+        }
+    }
+
+    /// The ticks that a pair on this side of `cut` lasts: one at the limit is on neither.
+    pub fn ticks(self, cut: Cut) -> Range<i64> {
+        match self {
+            Self::Under => 0..cut.ceil,
+            Self::Over => cut.floor.saturating_add(1)..i64::MAX,
+        }
+    }
+}
+
 /// What the list is narrowed to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::shelf) enum Alone {
-    /// The pairs over the limit.
-    Over,
+    /// The pairs on this side of the limit.
+    Past(Side),
     /// The edges of this end that are in no pair.
     End(usize),
     /// Those whose partner may lie where nothing was recorded.
@@ -92,6 +128,8 @@ pub(in crate::shelf) struct Listing {
     pub ends: [PairEnd; 2],
     pub unit: PairUnit,
     pub limit: Option<Limit>,
+    /// The side of it that pairs aren't to be on.
+    pub side: Side,
 }
 
 impl Listing {
@@ -115,9 +153,10 @@ impl Listing {
             .collect()
     }
 
-    pub fn is_late(&self, pair: &Pair, timebase: Ratio) -> bool {
+    /// Whether `pair` is on the wrong side of the limit.
+    pub fn is_past(&self, pair: &Pair, timebase: Ratio) -> bool {
         let cut = (self.limit.as_ref()).map(|l| self.unit.limit(&l.time, timebase));
-        cut.is_some_and(|cut| pair.ticks > cut.floor)
+        cut.is_some_and(|cut| self.side.ticks(cut).contains(&pair.ticks))
     }
 
     pub fn place(&self, key: Key) -> Option<usize> {
@@ -153,7 +192,7 @@ impl Listing {
     /// How row `one` reads.
     pub fn written(&self, one: &One, of: &Scene<'_>) -> Written {
         let (at, step) = (one.span(), of.facts.step);
-        let late = matches!(one, One::Pair(p) if self.is_late(p, of.timebase));
+        let past = matches!(one, One::Pair(p) if self.is_past(p, of.timebase));
         let label = match one {
             One::Pair(p) => self.unit.format(p.ticks, of.timebase),
             One::Edge { end, sure, .. } => {
@@ -175,7 +214,8 @@ impl Listing {
             lights: None,
             waits: false,
             figure: matches!(one, One::Pair(_)),
-            late: (self.limit.as_ref().filter(|_| late)).map(|l| format!("over {}", l.says)),
+            past: (self.limit.as_ref().filter(|_| past))
+                .map(|l| format!("{} {}", self.side.word(), l.says)),
         }
     }
 
@@ -185,7 +225,8 @@ impl Listing {
             let end = self.ends[k];
             format!("{} {}", of.channel(end.channel), end.kind.word())
         };
-        let late = (self.limit.as_ref()).map(|l| format!("over {}", l.says.replace('\u{a0}', " ")));
+        let past = (self.limit.as_ref())
+            .map(|l| format!("{} {}", self.side.word(), l.says.replace('\u{a0}', " ")));
         let pairs = !self.of_edges();
         let mut heads = match pairs {
             true => vec![
@@ -195,7 +236,7 @@ impl Listing {
             ],
             false => vec!["time (ms)".to_owned(), "edge".to_owned()],
         };
-        heads.extend(late.filter(|_| pairs));
+        heads.extend(past.filter(|_| pairs));
         let mut lines = vec![heads.join("\t")];
         for one in &self.rows {
             lines.push(match one {
@@ -203,8 +244,8 @@ impl Listing {
                     let long = plain_ms(&self.unit.format(p.ticks, of.timebase));
                     let mut cells = vec![ms(p.from, of), ms(p.to, of), long];
                     if self.limit.is_some() {
-                        let late = self.is_late(p, of.timebase);
-                        cells.push(if late { "yes" } else { "" }.to_owned());
+                        let past = self.is_past(p, of.timebase);
+                        cells.push(if past { "yes" } else { "" }.to_owned());
                     }
                     cells.join("\t")
                 }
@@ -229,7 +270,7 @@ pub(super) fn tally(
     (alone, order, done): (Option<Alone>, Order, bool),
 ) -> (&'static str, String, String) {
     let figure = |n: u64| format_count(n as i64);
-    let in_time = order == Order::Time || !matches!(alone, None | Some(Alone::Over));
+    let in_time = order == Order::Time || !matches!(alone, None | Some(Alone::Past(_)));
     if held > 0 && (held as u64) < count && done {
         let lead = match order {
             _ if in_time => "the first ",
@@ -238,7 +279,7 @@ pub(super) fn tally(
         };
         return (lead, figure(held as u64), format!(" of {}", figure(count)));
     }
-    if alone == Some(Alone::Over) {
+    if let Some(Alone::Past(_)) = alone {
         return ("", figure(count), format!(" of {}", figure(all)));
     }
     let lead = if alone.is_none() && done { "all " } else { "" };
@@ -246,38 +287,42 @@ pub(super) fn tally(
     (lead, figure(count), tail.to_owned())
 }
 
-/// The pairs to list in this order, all or those over a limit; or None where neither the first of
-/// all nor the shortest and the longest hold them.
+/// The pairs to list in this order, all or those on one side of a limit; or None where neither the first
+/// of all nor the shortest and the longest hold them.
 pub(super) fn listed(
     (pairs, first): (&Pairs, &[Pair]),
     order: Order,
-    over: Option<Cut>,
+    past: Option<(Side, Cut)>,
 ) -> Option<Vec<Pair>> {
-    let late = |of: &[Pair]| -> Vec<Pair> {
-        let late = |p: &&Pair| over.is_none_or(|cut| p.ticks > cut.floor);
-        of.iter().filter(late).copied().collect()
+    let there = |of: &[Pair]| -> Vec<Pair> {
+        let ticks = past.map(|(side, cut)| side.ticks(cut));
+        let there = |p: &&Pair| ticks.as_ref().is_none_or(|t| t.contains(&p.ticks));
+        of.iter().filter(there).copied().collect()
     };
     let sorted = |mut of: Vec<Pair>| {
         order.sort(&mut of);
         Some(of)
     };
     if first.len() as u64 == pairs.count {
-        return sorted(late(first));
+        return sorted(there(first));
     }
-    let Some(_) = over else {
+    let Some((side, _)) = past else {
         return Some(match order {
             Order::Time => first.to_vec(),
             Order::Longest => pairs.longest.clone(),
             Order::Shortest => pairs.shortest.clone(),
         });
     };
-    let longest = late(&pairs.longest);
-    match order {
-        // Fewer than are held are all there are.
-        _ if longest.len() < pairs.longest.len() => sorted(longest),
-        Order::Longest => Some(longest),
-        _ => None,
+    let (furthest, own) = match side {
+        Side::Under => (&pairs.shortest, Order::Shortest),
+        Side::Over => (&pairs.longest, Order::Longest),
+    };
+    let held = there(furthest);
+    // Fewer than are held are all there are.
+    if held.len() < furthest.len() {
+        return sorted(held);
     }
+    (order == own).then_some(held)
 }
 
 /// As many as are listed in this order at most.
