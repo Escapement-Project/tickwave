@@ -116,6 +116,9 @@ export abstract class Lists implements ListSource {
   get chips(): readonly Chip[] {
     return [];
   }
+  get grouped(): boolean {
+    return false;
+  }
   get count(): number | null {
     return null;
   }
@@ -257,6 +260,10 @@ abstract class Search extends Lists {
 
   get groups(): FoundPage["groups"] {
     return this.page?.groups ?? [];
+  }
+
+  override get grouped(): boolean {
+    return true;
   }
 
   override get chips(): readonly Chip[] {
