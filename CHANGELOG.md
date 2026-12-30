@@ -1112,6 +1112,9 @@ In the native viewer, a recording whose digital channels go on after its analog 
 samples did, and nothing after that could be reached. It goes on to the end now, as on the web. For Rust
 hosts, `Recording::extent` reaches there too, in a finished recording.
 
+A wire with no edge between two gaps, or up to the end, reads "high at least 4.000 ms". It read "high the
+whole capture, 4.000 ms", also where the capture was longer.
+
 In the native viewer and in `tickwave render`, a recording whose bundled annotations are empty keeps
 no empty strip over its rows, as on a page.
 

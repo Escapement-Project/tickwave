@@ -164,11 +164,8 @@ export function pulseFigures(p: Pulse, timebase: Ratio, known: Known, m: Ratio):
   const level = p.level ? "high" : "low";
   const [s, e, n] = [p.start, p.end, p.next].map((t) => t?.source ?? null);
   const interval = (ticks: number) => formatSourceInterval(ticks, timebase, m);
-  let width: string;
-  if (s !== null && e !== null) width = interval(e - s);
-  // A channel known from the capture's start spans it; one moved or trimmed spans what it records.
-  else if (s === null && e === null) width = `${known.start.axis === 0 ? "the whole capture" : "all it records"}, ${interval(known.end.source - known.start.source)}`;
-  else width = `at least ${interval(e === null ? known.end.source - s! : e - known.start.source)}`;
+  const lasts = interval((e ?? known.end.source) - (s ?? known.start.source));
+  const width = s !== null && e !== null ? lasts : `at least ${lasts}`;
   const inverseWidth = s !== null && e !== null ? formatSourceRate(1, e - s, timebase, 1, m) : null;
   if (s === null || e === null || n === null) return { level, width, inverseWidth, period: null, frequency: null, duty: null };
   const period = n - s;
