@@ -122,6 +122,7 @@ fn frame(
             .push(std::sync::Arc::new(Dropped(path.to_owned())));
     }
     let mut eframe = eframe::Frame::_new_kittest();
+    eframe::App::raw_input_hook(app, ctx, &mut input);
     crate::testing::as_frame(|| {
         if let Some(capture) = &mut app.tab.capture {
             capture.poll_navigation();

@@ -118,6 +118,15 @@ pub fn nodes_of(output: &egui::FullOutput) -> Vec<Node> {
     nodes
 }
 
+/// Whom the window gives what it paints after the frame of `output`, if that asked.
+pub fn asks_for_picture(output: &egui::FullOutput) -> Option<egui::ScreenshotCallback> {
+    let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+    commands.iter().rev().find_map(|c| match c {
+        egui::ViewportCommand::Screenshot(callback) => Some(callback.clone()),
+        _ => None,
+    })
+}
+
 /// A click at `at`, a frame's events each: the move there, the press, the release.
 pub fn click(at: egui::Pos2) -> Vec<Vec<egui::Event>> {
     let button = |pressed| egui::Event::PointerButton {

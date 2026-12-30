@@ -6,6 +6,7 @@ use escapement_tickwave_egui::Expected;
 use super::*;
 use crate::figure::Figure;
 use crate::picture::{Taken, png};
+use crate::testing::asks_for_picture;
 
 /// A window whose every pixel says where it is.
 fn mapped([w, h]: [usize; 2]) -> ColorImage {
@@ -40,54 +41,51 @@ fn grips(scene: &Scene, out: &egui::FullOutput) -> usize {
         .count()
 }
 
-/// The sheet's entry taken with the pointer on it, over the plot, and the frame it asked the window for.
+/// The sheet's entry taken with the pointer on it, over the plot, and the frame the window gives:
+/// the one it paints after that which asked.
 pub(super) fn taken(scene: &mut Scene) -> Pictured {
     let name = scene.capture.name();
     scene.press(name.strip_suffix(".tickwave").unwrap_or(&name));
     scene.focus_on(pressed(Key::Tab), "Save a picture of this window…");
     let over = scene.size.to_pos2() * 0.6;
     scene.whole(vec![egui::Event::PointerMoved(over)]);
-    scene.whole(vec![pressed(Key::Enter)]);
+    let out = scene.whole_output(vec![pressed(Key::Enter)]);
+    let asked = asks_for_picture(&out);
+    out.drop_without_applying_deltas();
+    let callback = asked.expect("a picture asked for");
     assert!(scene.ctx.pointer_hover_pos().is_some());
-    for _ in 0..5 {
-        let out = scene.whole_output(vec![]);
-        let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
-        let asked = commands.iter().find_map(|c| match c {
-            egui::ViewportCommand::Screenshot(callback) => Some(callback.clone()),
+
+    let out = scene.whole_output(vec![]);
+    let texts = (out.shapes.iter())
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().replace('\u{a0}', " "),
+                t.visual_bounding_rect(),
+            )),
             _ => None,
-        });
-        let texts = (out.shapes.iter())
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Text(t) => Some((
-                    t.galley.text().replace('\u{a0}', " "),
-                    t.visual_bounding_rect(),
-                )),
-                _ => None,
-            })
-            .collect();
-        let grips = grips(scene, &out);
-        out.drop_without_applying_deltas();
-        let Some(callback) = asked else { continue };
-        assert_eq!(scene.ctx.pointer_hover_pos(), None, "the pointer is gone");
-        assert!(scene.picture.take().is_none(), "the window hasn't answered");
-        let size = [scene.size.x, scene.size.y].map(|n| n as usize);
-        callback.complete(Arc::new(mapped(size)));
-        let Taken {
-            image: picture,
-            figure,
-        } = scene.picture.take().expect("a picture");
-        assert!(scene.picture.take().is_none(), "one picture an ask");
-        let ends = [picture.pixels[0], *picture.pixels.last().unwrap()].map(place);
-        let of = egui::Rect::from_min_max(ends[0], ends[1] + egui::vec2(1.0, 1.0));
-        assert_eq!([of.width(), of.height()], picture.size.map(|n| n as f32));
-        return Pictured {
-            of,
-            texts,
-            grips,
-            figure,
-        };
+        })
+        .collect();
+    let grips = grips(scene, &out);
+    out.drop_without_applying_deltas();
+    assert_eq!(scene.ctx.pointer_hover_pos(), None, "the pointer is gone");
+    scene.whole(vec![]);
+    assert!(scene.picture.take().is_none(), "the window hasn't answered");
+    let size = [scene.size.x, scene.size.y].map(|n| n as usize);
+    callback.complete(Arc::new(mapped(size)));
+    let Taken {
+        image: picture,
+        figure,
+    } = scene.picture.take().expect("a picture");
+    assert!(scene.picture.take().is_none(), "one picture an ask");
+    let ends = [picture.pixels[0], *picture.pixels.last().unwrap()].map(place);
+    let of = egui::Rect::from_min_max(ends[0], ends[1] + egui::vec2(1.0, 1.0));
+    assert_eq!([of.width(), of.height()], picture.size.map(|n| n as f32));
+    Pictured {
+        of,
+        texts,
+        grips,
+        figure,
     }
-    panic!("no picture asked for");
 }
 
 impl Pictured {
@@ -139,6 +137,29 @@ fn a_picture_has_no_grips() {
     assert!(before >= 2, "{before} grips, two rows' heights");
     assert_eq!(taken(&mut scene).grips, 0);
     assert_eq!(shown(&mut scene), before);
+}
+
+/// Where another tab is drawn in the frame that the window gives, it's asked again for the next.
+#[test]
+fn a_picture_is_of_its_own_capture() {
+    let recording = fixture("identify-swd.tickwave");
+    let mut scene = Scene::open(recording, None, egui::vec2(1200.0, 700.0));
+    scene.quiet();
+    // The frame it is asked for in, and the other tab's.
+    scene.capture.picture.ask(&scene.ctx);
+    for _ in 0..2 {
+        let out = scene.ctx.run_ui(egui::RawInput::default(), |_| {});
+        out.drop_without_applying_deltas();
+    }
+    let mut asks = |takes: bool| {
+        let out = scene.whole_output(vec![]);
+        let (asks, grips) = (asks_for_picture(&out).is_some(), grips(&scene, &out));
+        out.drop_without_applying_deltas();
+        assert_eq!(grips == 0, takes);
+        asks
+    };
+    assert!(asks(false));
+    assert!(!asks(true));
 }
 
 #[test]

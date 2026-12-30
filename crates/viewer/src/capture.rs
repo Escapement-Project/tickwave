@@ -1589,9 +1589,10 @@ impl Capture {
         if let Some(shaping) = self.stage.shaping_mut() {
             // Each channel's own row, whatever its recording lays over another.
             graph = graph.overlays(Some(&[]));
+            // A picture of the rows is no table, and its plot is as wide as the window's.
+            graph = graph.gutter(taking::NAMES + wider);
             if let Some((taken, says)) = &table {
-                let taking = shaping.taking(ui.ctx(), taken, says);
-                graph = graph.taking(taking).gutter(taking::NAMES + wider);
+                graph = graph.taking(shaping.taking(ui.ctx(), taken, says));
             }
             graph = graph.shaping(&mut shaping.shape).names(&names);
         } else {

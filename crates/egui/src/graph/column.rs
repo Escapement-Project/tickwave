@@ -416,9 +416,10 @@ impl<'a> Graph<'a> {
     }
 
     /// Slides the rows of `layout` from where the last frame drew them to where they lie now, where
-    /// their order is another, unless the graph's motion is off.
+    /// their order is another, unless the graph's motion is off. In a picture they are there at
+    /// once, and in the frame after it back.
     fn slide(&self, ui: &Ui, layout: &mut Layout, memory: &mut Memory, time: f64) {
-        if layout.column.is_none() {
+        if layout.column.is_none() || !self.grips {
             return;
         }
         let top = layout.rect.top();

@@ -252,7 +252,7 @@ impl Scene {
         };
         let (capture, over, ctx) = (&mut self.capture, &mut self.over, &self.ctx);
         let tall = &mut self.tall;
-        capture.picture.before(&mut input);
+        capture.picture.before(ctx, &mut input);
         crate::testing::as_frame(|| {
             capture.keep_following(ctx, false);
             capture.poll_navigation();

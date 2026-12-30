@@ -18,11 +18,19 @@ const GROWING: &str =
 pub enum Picture {
     #[default]
     None,
-    /// The reader asked for one.
-    Asked,
-    /// The next frame is the one to take: its pointer is gone.
-    Next,
-    Taking(Receiver<ColorImage>, Option<Box<Figure>>),
+    /// The window was asked in this frame for what it paints in the next.
+    Asked(u64, Receiver<Arc<ColorImage>>),
+    /// The frame being drawn is the one to take: its pointer is gone.
+    Next(Receiver<Arc<ColorImage>>, Option<Plot>),
+    Taking(Receiver<Arc<ColorImage>>, Plot),
+}
+
+/// The plot as the frame to take has it: where, in points of `pixels` each, and what an SVG of it is
+/// drawn from.
+pub struct Plot {
+    at: egui::Rect,
+    pixels: f32,
+    figure: Option<Box<Figure>>,
 }
 
 /// The plot as a frame showed it.
@@ -33,51 +41,62 @@ pub struct Taken {
 }
 
 impl Picture {
-    /// Before a frame: where one was asked for, takes the pointer out of `raw`.
-    pub fn before(&mut self, raw: &mut egui::RawInput) {
-        if let Picture::Asked = self {
-            raw.events.push(egui::Event::PointerGone);
-            *self = Picture::Next;
-        }
+    /// Asks the window for a picture. It gives what it paints after the frame that asks.
+    pub fn ask(&mut self, ctx: &egui::Context) {
+        let (send, window) = channel();
+        let again = ctx.clone();
+        ctx.request_screenshot(move |window| {
+            let _ = send.send(window);
+            again.request_repaint();
+        });
+        *self = Picture::Asked(ctx.cumulative_frame_nr(), window);
+    }
+
+    /// Before every frame: takes the pointer out of `raw` for the one the window gives.
+    pub fn before(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        *self = match std::mem::take(self) {
+            Picture::Asked(asked, window) if ctx.cumulative_frame_nr() == asked + 1 => {
+                raw.events.push(egui::Event::PointerGone);
+                Picture::Next(window, None)
+            }
+            // Another tab was drawn in the frame it gave.
+            Picture::Asked(..) => return self.ask(ctx),
+            Picture::Next(window, plot) => {
+                plot.map_or(Picture::None, |plot| Picture::Taking(window, plot))
+            }
+            same => same,
+        };
     }
 
     /// Whether the frame being drawn is the one to take, which leaves out what only the pointer
     /// needs.
     pub fn next(&self) -> bool {
-        matches!(self, Picture::Next)
+        matches!(self, Picture::Next(..))
     }
 
-    /// Once the frame has drawn the plot at `rect`: asks the window for what it paints there, to go
-    /// with the `figure` of that frame.
-    pub fn drawn(&mut self, ctx: &egui::Context, rect: egui::Rect, figure: Option<Figure>) {
-        match self {
-            Picture::Asked => ctx.request_repaint(),
-            Picture::Next => {
-                let (send, picture) = channel();
-                let again = ctx.clone();
-                let pixels = ctx.pixels_per_point();
-                let take = move |window: Arc<ColorImage>| {
-                    let _ = send.send(cut(&window, rect, pixels));
-                    again.request_repaint();
-                };
-                ctx.request_screenshot(take);
-                *self = Picture::Taking(picture, figure.map(Box::new));
-            }
-            Picture::None | Picture::Taking(..) => {}
+    /// Once the frame to take has drawn the plot at `at`, with the `figure` of it.
+    pub fn drawn(&mut self, ctx: &egui::Context, at: egui::Rect, figure: Option<Figure>) {
+        if let Picture::Next(_, plot) = self {
+            *plot = Some(Plot {
+                at,
+                pixels: ctx.pixels_per_point(),
+                figure: figure.map(Box::new),
+            });
         }
     }
 
     /// The picture, once the window has given it.
     pub fn take(&mut self) -> Option<Taken> {
-        let Picture::Taking(picture, figure) = self else {
+        let Picture::Taking(window, plot) = self else {
             return None;
         };
-        let (image, figure) = (
-            picture.try_recv().ok()?,
-            figure.take().map(|figure| *figure),
-        );
+        let window = window.try_recv().ok()?;
+        let taken = Taken {
+            image: cut(&window, plot.at, plot.pixels),
+            figure: plot.figure.take().map(|figure| *figure),
+        };
         *self = Picture::None;
-        Some(Taken { image, figure })
+        Some(taken)
     }
 }
 

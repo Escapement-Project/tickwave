@@ -423,9 +423,9 @@ impl Drop for App {
 }
 
 impl eframe::App for App {
-    fn raw_input_hook(&mut self, _: &Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
         if let Some(capture) = &mut self.tab.capture {
-            capture.picture.before(raw);
+            capture.picture.before(ctx, raw);
         }
     }
 
