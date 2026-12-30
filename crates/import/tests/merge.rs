@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::sync::Arc;
 
+use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::decode::{BlockChannel, Footer, Index, from_memory};
 use escapement_tickwave_format::encode::{Options, encode};
 use escapement_tickwave_format::header::{ChannelKind, DerivedHeader, Header, Kept};
@@ -17,7 +18,8 @@ use escapement_tickwave_format::model::{
 use escapement_tickwave_format::verify::verify;
 use escapement_tickwave_import::convert::{Pass, Progress, Step};
 use escapement_tickwave_import::merge::{
-    Anchor, Error, Input, InputSettings, Merged, Note, Settings, expected, merge, merged_timebase,
+    Anchor, Error, Input, InputSettings, Merged, Note, Place, Settings, expected, merge,
+    merged_timebase,
 };
 use escapement_tickwave_import::recording::read;
 
@@ -2431,6 +2433,60 @@ fn an_annotation_across_sources_holds_the_edges_it_held_of_each() {
             (406, Some(408)),
         ]
     );
+}
+
+/// Whoever carries more into a merge, such as an input's hand-written notes, learns where its times and
+/// what it cites of a decoder went.
+#[test]
+fn a_merge_says_where_the_times_of_each_input_went() {
+    let inputs = [
+        (file(analyser()), "analyser", None),
+        (file(probe()), "probe", None),
+    ];
+    // The probe 500 merged ticks earlier, its CLK alone taken, and that 10 of its own ticks later.
+    let s = Settings {
+        offsets: vec![("P".into(), "10".into())],
+        keeps: vec![("P".into(), Some("20".into()), None)],
+        ..settings(vec![
+            InputSettings::default(),
+            InputSettings {
+                channels: vec![("CLK".into(), Some("P".into()))],
+                ..aligned("-500")
+            },
+        ])
+    };
+    let (out, merged) = run(&inputs, &s).unwrap();
+    assert_eq!(items(&out).1.0, [vec![2_400, 4_800], vec![3_250, 4_500]]);
+    let [Some(analyser), Some(probe)] = &merged.places[..] else {
+        panic!("both have a clock");
+    };
+    let on = |name: &'static str| std::iter::once(name);
+    let falls = analyser.at(on("CLK"), None, (100, Some(200)));
+    assert_eq!(falls, Place::At(2_400, Some(4_800)));
+    // On its last edge.
+    assert_eq!(
+        probe.at(on("CLK"), None, (30, None)),
+        Place::At(4_500, None)
+    );
+    let every = std::iter::empty();
+    assert_eq!(probe.at(every, None, (30, None)), Place::At(4_500, None));
+    assert_eq!(probe.at(on("I"), None, (30, None)), Place::NoChannel);
+    assert_eq!(analyser.at(on("CLK"), None, (1_600, None)), Place::After);
+
+    let recipe = "[[decode]]\nid = \"ticks\"\ndecoder = \"clock\"\nversion = 1\n\
+                  inputs = { clock = \"CLK\" }\n\n\
+                  [[decode]]\nid = \"left\"\ndecoder = \"clock\"\nversion = 1\n\
+                  inputs = { clock = \"I\" }\n";
+    let analyses = annotations::recipe(recipe).unwrap();
+    let cites = |cited| probe.cites(&analyses, cited);
+    assert_eq!(cites("ticks/period/20"), Some(true));
+    assert_eq!(cites("ticks/period/19"), Some(false), "before what P keeps");
+    assert_eq!(
+        cites("left/period/20"),
+        Some(false),
+        "of a channel left out"
+    );
+    assert_eq!(cites("agent/odd"), None);
 }
 
 #[test]

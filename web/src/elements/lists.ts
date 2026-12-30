@@ -3,7 +3,7 @@
 
 import { noteText, type Annotation } from "../annotations.ts";
 import { typed } from "../decode/client.ts";
-import type { AnalysisInfo, FoundPage, FoundRow, GroupKey, ItemAt, Listed, ListNear, ListRow, RowsOf, Selected, TextPage, TraceStretch } from "../decode/protocol.ts";
+import type { AnalysisInfo, FoundPage, FoundRow, GroupKey, ItemAt, Listed, ListNear, ListRow, Selected, TextPage, TraceStretch } from "../decode/protocol.ts";
 import type { ViewDecode } from "../decode/tracks.ts";
 import { sameKey } from "../render/decoded.ts";
 import { stretchOf } from "../render/small.ts";
@@ -234,16 +234,24 @@ const same = (a: GroupKey | null, b: GroupKey | null) => JSON.stringify(a) === J
 /** The rows a search has found, errors or a find's: read alike. */
 abstract class Search extends Lists {
   abstract readonly errors: boolean;
-  /** What its rows are narrowed to. */
+  /** The group chosen of what it finds. */
   group: GroupKey | null = null;
+  /** The group its rows are narrowed to: the one chosen, until the search is over without any of it. */
+  protected narrowed: GroupKey | null = null;
   page: FoundPage | null = null;
   #seen = "";
 
   /** Where it stands, as the decode last said. */
   abstract at(): { readonly found: number; readonly at: number; readonly over: boolean } | null;
+  /** What it says where the search found nothing. */
+  protected abstract readonly none: string;
   /** The notes among its rows. */
   notes(): readonly Annotation[] {
     return [];
+  }
+
+  override get empty(): string {
+    return this.done === null ? this.none : "None so far.";
   }
 
   get groups(): FoundPage["groups"] {
@@ -257,6 +265,8 @@ abstract class Search extends Lists {
     // The group narrowed to stays in sight as others grow past it.
     const on = groups.find((g) => same(g.of, this.group));
     if (on && !shown.includes(on)) shown.push(on);
+    // So does it until the first of it is found.
+    if (this.narrowed && !all.some((g) => same(g.of, this.narrowed))) shown.push({ of: this.narrowed, count: 0, expected: false });
     return [...shown, ...all.filter((g) => g.expected)].map(({ of, count, expected }) => ({
       says: this.#groupSays(of),
       count,
@@ -288,21 +298,22 @@ abstract class Search extends Lists {
     return this.page?.says ?? "";
   }
 
-  #of(): RowsOf {
-    return { found: { errors: this.errors, narrowed: { group: this.group } } };
-  }
-
   async read(): Promise<Float64Array | null> {
     const d = this.host.decode();
     if (!d) return null;
     this.#seen = JSON.stringify(this.at(), ["n", "found", "at", "over"]);
-    const [spans, page] = await Promise.all([d.spans(this.#of()), d.found(this.errors, { group: this.group }, [0, 0], null)]);
-    if (!this.took(page)) return spans;
-    this.page = page;
-    // Errors that the reader expects now have no rows to narrow it to.
-    if (this.group === null || !page?.groups.some((g) => g.expected && same(g.of, this.group))) return spans;
-    this.group = null;
-    return this.read();
+    const read = (group: GroupKey | null) => Promise.all([d.spans({ found: { errors: this.errors, narrowed: { group } } }), d.found(this.errors, { group }, [0, 0], null)]);
+    let narrowed = this.group;
+    let [spans, page] = await read(narrowed);
+    if (narrowed !== null && page) {
+      const of = page.groups.find((g) => same(g.of, narrowed));
+      // Errors that the reader expects now have no rows to narrow it to.
+      if (of?.expected && same(this.group, narrowed)) this.group = null;
+      if (of ? of.expected : page.over) [spans, page] = await read((narrowed = null));
+    }
+    this.narrowed = narrowed;
+    if (this.took(page)) this.page = page;
+    return spans;
   }
 
   /** Whether what it says is of `page` from now on. */
@@ -315,7 +326,7 @@ abstract class Search extends Lists {
   }
 
   override async rows(from: number, to: number): ReturnType<ListSource["rows"]> {
-    const page = await this.host.decode()?.found(this.errors, { group: this.group }, [from, to], null);
+    const page = await this.host.decode()?.found(this.errors, { group: this.narrowed }, [from, to], null);
     if (!page) return null;
     const [all, notes] = [this.host.decode()?.analyses?.analyses ?? [], this.notes()];
     const mark = (r: { analysis: number }) => (this.errors ? "errors" : markOf(all[r.analysis]));
@@ -326,12 +337,12 @@ abstract class Search extends Lists {
   override async selected(): Promise<number | null> {
     const s = this.host.selected();
     if (!s) return null;
-    const page = await this.host.decode()?.found(this.errors, { group: this.group }, [0, 0], { ...s.key, analysis: s.analysis });
+    const page = await this.host.decode()?.found(this.errors, { group: this.narrowed }, [0, 0], { ...s.key, analysis: s.analysis });
     return page?.row ?? null;
   }
 
   override async copied(from: number, to: number): ReturnType<ListSource["copied"]> {
-    const page = await this.host.decode()?.found(this.errors, { group: this.group }, [from, to], null);
+    const page = await this.host.decode()?.found(this.errors, { group: this.narrowed }, [from, to], null);
     if (!page || page.header === null) return null;
     const notes = this.notes();
     return copiedRows([page.header, ...page.rows.map((r) => ("note" in r ? noteTabbed(this.host, notes[r.note]) : r.tabbed))]);
@@ -342,7 +353,7 @@ export class ErrorsList extends Search {
   readonly icon = "errors";
   readonly name = "errors";
   readonly errors = true;
-  override get empty(): string {
+  protected get none(): string {
     const expected = this.at()?.expected ?? 0;
     return expected === 0 ? "No errors." : `None but the ${expected.toLocaleString("en-US")} you expect.`;
   }
@@ -389,9 +400,7 @@ export class FindList extends Search {
   readonly name = "find";
   readonly errors = false;
   override readonly field = el("input", "find");
-  override get empty(): string {
-    return "Nothing has that on it.";
-  }
+  protected readonly none = "Nothing has that on it.";
   readonly #tries = el("div", "none");
   /** What the decode was last asked for, and the answers to what was typed: later ones win. */
   #asked: string | null = null;
@@ -410,14 +419,12 @@ export class FindList extends Search {
     f.setAttribute("part", "list-find");
     f.addEventListener("input", () => {
       this.#again = false;
-      this.group = null;
       host.changed();
     });
     f.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || f.value === "") return;
       e.preventDefault();
       f.value = "";
-      this.group = null;
       host.changed();
     });
   }
@@ -439,7 +446,7 @@ export class FindList extends Search {
   }
 
   override get fixed(): readonly Row[] {
-    return this.windowed && this.group === null ? this.#fixed : [];
+    return this.windowed && this.narrowed === null ? this.#fixed : [];
   }
 
   /** How to write what is looked for in the items, unless it was a time, a channel or a note's
@@ -479,7 +486,11 @@ export class FindList extends Search {
   override async read(): Promise<Float64Array | null> {
     const text = this.field.value.trim();
     if (text !== this.#asked) await this.#ask(text);
-    if (text === "") return null;
+    if (text === "") {
+      // Nor does it say anything of the find that was still running.
+      [this.page, this.narrowed] = [null, null];
+      return null;
+    }
     if (this.host.decode()) return super.read();
     this.page = null;
     const n = this.#notes.length;
@@ -540,9 +551,9 @@ export class FindList extends Search {
   /** The notes changed, whose words it looks through too: it looks again, through items that are as
    * they were, and says what it came to until that is over. */
   renoted(): void {
-    const again = this.#again || this.page?.over === true;
+    const [again, { group }] = [this.#again || this.page?.over === true, this];
     this.stale();
-    this.#again = again;
+    [this.#again, this.group] = [again, group];
   }
 
   protected override took(page: FoundPage | null): boolean {
@@ -675,7 +686,8 @@ export class DecoderList extends Lists {
   }
 
   override get empty(): string {
-    return this.#listed?.state === "too many" ? "What it decodes there is too much to list." : "Nothing here.";
+    if (this.#listed?.state === "too many") return "What it decodes there is too much to list.";
+    return this.done === null ? "Nothing here." : "None so far.";
   }
 
   override get wire(): string | null {
@@ -890,8 +902,9 @@ export class NotesList extends Lists {
     const counts = new Map<string, number>();
     for (const a of this.#all) if (a.kind !== null) counts.set(a.kind, (counts.get(a.kind) ?? 0) + 1);
     if (counts.size < 2) return [];
-    const by = [...counts].sort((a, b) => b[1] - a[1]).slice(0, CHIPS);
-    return by.map(([kind, count]) => ({ says: kind, count, on: kind === this.#kind, press: () => (this.#kind = kind === this.#kind ? null : kind) }));
+    const kinds = [...counts].sort((a, b) => b[1] - a[1]);
+    const shown = kinds.filter(([kind], i) => i < CHIPS || kind === this.#kind);
+    return shown.map(([kind, count]) => ({ says: kind, count, on: kind === this.#kind, press: () => (this.#kind = kind === this.#kind ? null : kind) }));
   }
 
   override get count(): number {
@@ -901,7 +914,8 @@ export class NotesList extends Lists {
   async read(): Promise<Float64Array> {
     await this.host.readNotes();
     this.#all = [...this.host.notes()].sort((a, b) => a.start - b.start);
-    const l = (this.#listed = this.#kind === null ? this.#all : this.#all.filter((a) => a.kind === this.#kind));
+    // A kind that has no chip now has none pressed: all are listed until it's back.
+    const l = (this.#listed = this.chips.some((c) => c.on) ? this.#all.filter((a) => a.kind === this.#kind) : this.#all);
     return Float64Array.from({ length: 2 * l.length }, (_, i) => (i < l.length ? l[i].start : (l[i - l.length].end ?? l[i - l.length].start)));
   }
 

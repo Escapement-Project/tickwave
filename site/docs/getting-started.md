@@ -47,7 +47,7 @@ SWD on its own gives you the transfers on the wire. The stack goes further: ADIv
 register each transfer read or wrote, and MEM-AP which memory accesses they add up to. Choose the
 stack, and check that each input is on the right channel:
 
-![The stack's form. SWD has SWCLK and SWDIO on the channels of the same names, a small trace beside each, and its settings, each at its default. ADIv5 reads SWD, and MEM-AP reads ADIv5. At the foot are Put it on and Another one](img/getting-started/form-day.webp)
+![The stack's form. SWD has SWCLK and SWDIO on the channels of the same names, a small trace beside each, and its settings, each at its default. ADIv5 reads SWD, and MEM-AP reads ADIv5. In its head is an arrow back to the list, and at the foot Put it on](img/getting-started/form-day.webp)
 
 Beside each is a small trace of its channel, and the list to choose from says how many edges each one
 has, so you'd notice a clock that's on the wrong one. The example's settings are right as they are. A UART

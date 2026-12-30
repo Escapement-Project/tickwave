@@ -26,23 +26,23 @@ const KINDS: Readonly<Record<EdgeKind, { readonly mark: string; readonly one: st
 };
 
 export const PAIRS_CSS = `
-.list .ask { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; }
-.list .ask select { min-width: 0; max-width: 11em; font-weight: 600; }
-.list .ask .kind { flex: none; font-weight: 400; }
-.list .ask span { flex: none; color: var(--ink-2, GrayText); }
+.list .pairing { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; }
+.list .pairing select { min-width: 0; max-width: 11em; font-weight: 600; text-overflow: ellipsis; }
+.list .pairing .kind { flex: none; font-weight: 400; }
+.list .pairing span { flex: none; color: var(--ink-2, GrayText); }
 .list .apart { display: flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 14px 4px; box-sizing: border-box; flex: none; overflow: auto hidden; scrollbar-width: none; font-size: 13px; }
 .list .apart .chip { flex: none; max-width: none; cursor: pointer; }
 .list .apart .chip b { order: -1; }
-.narrow .list .l1:has(.ask) { height: auto; align-items: flex-start; padding-top: 6px; }
-.narrow .list .what:has(.ask) { flex: 1; }
-.narrow .list .what:has(.ask) ~ .gap { display: none; }
-.narrow .list .ask { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 5px 6px; flex: 1; padding-bottom: 3px; }
-.narrow .list .ask select { width: 100%; max-width: none; }
+.narrow .list .l1:has(.pairing) { height: auto; align-items: flex-start; padding-top: 6px; }
+.narrow .list .what:has(.pairing) { flex: 1; }
+.narrow .list .what:has(.pairing) ~ .gap { display: none; }
+.narrow .list .pairing { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 5px 6px; flex: 1; padding-bottom: 13px; }
+.narrow .list .pairing select { width: 100%; max-width: none; }
 /* The three figures stand in boxes of a width, each under its name, and all three fit at 320 px. */
-.narrow .list .l1:has(.ask) ~ .l2 .chips { box-sizing: border-box; gap: min(5px, 1vw); padding-right: min(10px, 1.2vw); }
-.narrow .list .l1:has(.ask) ~ .l2 .chip { flex: 1 0 0; min-width: max-content; display: grid; justify-items: start; align-content: center; gap: 0; height: 42px; padding: 0 clamp(2px, 6vw - 17px, 8px); border-radius: 6px; line-height: 16px; }
-.narrow .list .l1:has(.ask) ~ .l2 .chip span { font-size: 11.5px; line-height: 13px; }
-.narrow .list .l1:has(.ask) ~ .l2 .chip b { font-size: min(12px, 3.4vw); }
+.narrow .list .l1:has(.pairing) ~ .l2 .chips { box-sizing: border-box; gap: min(5px, 1vw); padding-right: min(10px, 1.2vw); }
+.narrow .list .l1:has(.pairing) ~ .l2 .chip { flex: 1 0 0; min-width: max-content; display: grid; justify-items: start; align-content: center; gap: 0; height: 42px; padding: 0 clamp(2px, 6vw - 17px, 8px); border-radius: 6px; line-height: 16px; }
+.narrow .list .l1:has(.pairing) ~ .l2 .chip span { font-size: 11.5px; line-height: 13px; }
+.narrow .list .l1:has(.pairing) ~ .l2 .chip b { font-size: min(12px, 3.4vw); }
 `;
 
 /** A pair of edges, or an edge in none, as it is selected: on the plot, in the list and on the
@@ -130,7 +130,7 @@ export class PairsList extends Lists {
   readonly name = "time between two wires";
   readonly #pairs: PairsHost;
   readonly #shelf: PairsShelf;
-  readonly #ask = el("div", "ask");
+  readonly #ask = el("div", "pairing");
   readonly #wires: readonly [HTMLSelectElement, HTMLSelectElement];
   readonly #kinds: readonly [HTMLSelectElement, HTMLSelectElement];
   readonly #spread: SpreadView;

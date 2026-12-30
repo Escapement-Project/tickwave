@@ -6,7 +6,7 @@
 //! the merged recording's start, and its stretch. The header states all of it, so `expected`
 //! rebuilds the merge from the header and its inputs alone.
 
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::ops::Range;
@@ -19,7 +19,7 @@ use escapement_tickwave_format::annotations::overlays::{
 use escapement_tickwave_format::annotations::persistence::{Edge, edge_anchor};
 use escapement_tickwave_format::annotations::roles::DASH_AT_MOST;
 use escapement_tickwave_format::annotations::{
-    self, Annotation, Carried, ExactTicks, Included, LinesOf,
+    self, Analysis, Annotation, Carried, Citation, ExactTicks, Included, LinesOf,
 };
 use escapement_tickwave_format::decode::{BlockRef, DecodeError};
 use escapement_tickwave_format::encode::{
@@ -712,6 +712,8 @@ pub struct Merged {
     /// The merged recording's whole sidecar where it bundles none, to go beside it: each file's
     /// name and text, the hand-written file first. Only `Settings::overlay` gives one.
     pub sidecar: Option<Vec<(String, String)>>,
+    /// Where what lies on each input's axis went; None for one whose sources the axis can't place.
+    pub places: Vec<Option<Places>>,
 }
 
 pub(crate) fn gcd(mut a: u128, mut b: u128) -> u128 {
@@ -1027,8 +1029,8 @@ impl Landing {
 /// moves it, else its channels' source, moved where the merge moves them all alike. Else each of
 /// their sources, unmoved, since no span is right for two channels moved apart. No channel named is
 /// every one taken. Empty where the merge takes none of them.
-fn carriers<'a>(
-    taken: &BTreeMap<&str, (usize, i64)>,
+fn carriers<'a, Name: Borrow<str> + Ord>(
+    taken: &BTreeMap<Name, (usize, i64)>,
     channels: impl Iterator<Item = &'a str>,
     measure: Option<&str>,
 ) -> Vec<(usize, i64)> {
@@ -2515,11 +2517,14 @@ fn held<'l>(
     Ok((fields, a, unknown))
 }
 
-/// Where a merge puts the annotations of one of its inputs.
-struct Places<'a> {
+/// Where a merge puts the annotations of one of its inputs: each by its source's own ticks, so it
+/// keeps the edges it marks.
+pub struct Places {
     /// The input's channels that the merge takes, derived ones included, by their names in it: each
     /// one's source, and the ticks of that the merge moves it by.
-    taken: BTreeMap<&'a str, (usize, i64)>,
+    taken: BTreeMap<String, (usize, i64)>,
+    /// What the merge keeps of each stored one, in its source's ticks.
+    kept: BTreeMap<String, Range<i64>>,
     /// By source.
     landings: Vec<Landing>,
     length: i64,
@@ -2527,7 +2532,7 @@ struct Places<'a> {
 
 /// An annotation's place in a merge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Place {
+pub enum Place {
     /// None of its channels is taken.
     NoChannel,
     /// Before the merged recording's start, or past its end.
@@ -2537,12 +2542,12 @@ enum Place {
     At(i64, Option<i64>),
 }
 
-impl<'a> Places<'a> {
+impl Places {
     /// Of `input`, the `j`th; `derived` as `Plan` has it.
     fn of(
-        (j, input): (usize, &'a Input),
+        (j, input): (usize, &Input),
         layout: &Layout,
-        derived: &'a [(usize, String, String)],
+        derived: &[(usize, String, String)],
     ) -> Result<Self, Error> {
         let map = layout.inputs[j];
         let r = &input.recording;
@@ -2553,15 +2558,14 @@ impl<'a> Places<'a> {
                 input: j + 1,
                 stretch: stretched(map.stretch),
             })?;
-        let mut taken: BTreeMap<&str, (usize, i64)> = (layout.channels.iter())
-            .filter(|c| c.input == j)
-            .map(|c| {
-                let own = &r.channels[c.channel];
-                let ticks = |s: &Shaping| s.offset.as_ref().map_or(0, |o| o.ticks);
-                let moved = ticks(&c.shaping) - ticks(&own.shaping);
-                (own.name.as_str(), (own.source as usize, moved))
-            })
-            .collect();
+        let (mut taken, mut kept) = (BTreeMap::new(), BTreeMap::new());
+        for c in layout.channels.iter().filter(|c| c.input == j) {
+            let own = &r.channels[c.channel];
+            let ticks = |s: &Shaping| s.offset.as_ref().map_or(0, |o| o.ticks);
+            let moved = ticks(&c.shaping) - ticks(&own.shaping);
+            taken.insert(own.name.clone(), (own.source as usize, moved));
+            kept.insert(own.name.clone(), c.from..c.to);
+        }
         // A derived channel's samples lie where its operands' do, which the merge moves alike.
         for (_, own, _) in derived.iter().filter(|(i, ..)| *i == j) {
             let operands = r
@@ -2573,18 +2577,29 @@ impl<'a> Places<'a> {
                 .into_iter()
                 .flatten()
                 .find_map(|o| taken.get(o.as_str()).copied());
-            taken.extend(of.map(|of| (own.as_str(), of)));
+            taken.extend(of.map(|of| (own.clone(), of)));
         }
         Ok(Self {
             taken,
+            kept,
             landings,
             length: layout.length,
         })
     }
 
+    /// Whether the merge keeps the decoded item that `named` cites, of one of `analyses`, by the tick
+    /// it's anchored at: those stay a source's own. None where it cites no item of theirs. `analyses`
+    /// read the channels by their names in the input.
+    pub fn cites(&self, analyses: &[Analysis], named: &str) -> Option<bool> {
+        let cited = Citation::parse(named).ok()?;
+        analyses.iter().find(|a| a.id == cited.analysis)?;
+        let kept = wire(analyses, cited.analysis).and_then(|wire| self.kept.get(wire));
+        Some(kept.is_some_and(|kept| kept.contains(&cited.anchor)))
+    }
+
     /// Of an annotation from `start` to `end` on the input's axis, on `channels`, which measures
     /// `measure`.
-    fn at<'c>(
+    pub fn at<'c>(
         &self,
         channels: impl Iterator<Item = &'c str>,
         measure: Option<&str>,
@@ -2608,6 +2623,20 @@ impl<'a> Places<'a> {
             return Place::After;
         }
         Place::At(first.max(0) as i64, last.map(|e| e.min(length) as i64))
+    }
+}
+
+/// A channel that analysis `id` of `analyses` reads, by itself or through those it reads.
+fn wire<'a>(analyses: &'a [Analysis], id: &str) -> Option<&'a str> {
+    let mut at = analyses.iter().find(|a| a.id == id)?;
+    // The tables that read hold no cycle.
+    loop {
+        match at.inputs.values().next()? {
+            annotations::Input::Channel(name) => return Some(name),
+            annotations::Input::Analysis { analysis } => {
+                at = analyses.iter().find(|a| a.id == *analysis)?;
+            }
+        }
     }
 }
 
@@ -2881,6 +2910,9 @@ pub fn merge<F: Write + Seek>(
         overlays,
     } = plan(&inputs, settings)?;
     let (annotations, roles, heads) = carried(&inputs, &layout, &derived, &mut notes)?;
+    let places = (inputs.iter().enumerate())
+        .map(|input| Places::of(input, &layout, &derived).ok())
+        .collect();
     // One name declared differently by two inputs' generators would leave the merged sidecar
     // refused by every reader.
     let problems =
@@ -2913,6 +2945,7 @@ pub fn merge<F: Write + Seek>(
         header,
         notes,
         sidecar,
+        places,
     })
 }
 

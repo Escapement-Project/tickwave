@@ -1754,9 +1754,9 @@ a bar at its top to drag: up to the whole, down to the half, and off. Under 420 
 A list opens at what's selected, or else where the window starts, and doesn't move by itself after
 that. A press on a row takes the plot there and selects it. Beside each row is a trace of what one
 channel did around it. Every row's trace has the same length and the same scale, and the row's own
-time is in the same place in each, washed. After it comes the channel's value there. The channel is
-the first analog one, or else the first the decoder reads, and a dropdown in the list's head takes
-another. Only the rows in sight are read.
+time is in the same place in each, washed. Before it stands the channel's value as the row's item
+starts, under "as it starts". The channel is the first analog one, or else the first the decoder
+reads, and a dropdown in the list's head takes another. Only the rows in sight are read.
 
 "This window" in the head keeps to the rows that meet the window, follows it as it moves, and says
 how many of all those are, as "12 of 239". The strip marks where the open list's rows are along its
@@ -1908,7 +1908,7 @@ and under More. A preset's form has a section for each decoder. A form for one d
 which goes in its table as `label`. A form starts each port on the channel of its name. A decoder's
 clock (SWCLK, TCK, TCKC, SCL, SCK or clock) that no channel is named for starts on the channel with
 clearly the most edges, at least twice any other's. Put it on adds it, and so does Enter in a field,
-but it waits for every port that needs a channel. Another one goes back to the list. Over a run of
+but it waits for every port that needs a channel. The arrow in the form's head goes back to the list. Over a run of
 lines that comes in several counts, such as SPI's data lines, a dropdown chooses how many. The ports
 past that aren't shown and give up their channels, and a line under the rest says which of them still
 needs one. One added that's there already, the same decoder on the same inputs, is refused, saying

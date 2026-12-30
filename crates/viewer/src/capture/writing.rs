@@ -24,6 +24,8 @@ use crate::question;
 
 /// Where in the window a note begins that has nothing to be about, in percent of it.
 const MIDDLE: [i64; 2] = [42, 58];
+const UNFINISHED_STAYS: &str = "The note you're writing isn't finished, so it can't come along. Add \
+                                another recording and lose it?";
 
 /// What the reader asked to have written.
 pub(super) enum About {
@@ -346,7 +348,7 @@ impl Capture {
         self.annotating.editing.ask(ctx, palette);
         let yes = match &self.annotating.asking {
             None => return,
-            Some(Question::Drop(_)) => self.ask_to_drop(ctx, palette),
+            Some(Question::Drop(_)) => self.ask_to_drop(ctx, palette, None),
             Some(Question::Remove(_)) => {
                 let answers = ["Remove it", "Keep it"];
                 let answer = question::ask(ctx, palette, "Remove this note?", &answers, 1);
@@ -381,21 +383,31 @@ impl Capture {
     }
 
     /// The same for the window, which is to close or show another recording: nothing else that
-    /// waited for the note to go is to come.
-    pub fn ask_to_leave(&mut self, ctx: &egui::Context, palette: &Palette) -> Option<bool> {
+    /// waited for the note to go is to come. `adding` where that is a merge with this one.
+    pub fn ask_to_leave(
+        &mut self,
+        ctx: &egui::Context,
+        palette: &Palette,
+        adding: bool,
+    ) -> Option<bool> {
         self.annotating.asking = None;
         self.shelf.stay();
-        self.ask_to_drop(ctx, palette)
+        self.ask_to_drop(ctx, palette, adding.then_some(UNFINISHED_STAYS))
     }
 
     /// Asks before what is written goes: once the reader has answered, whether they let it go. They
     /// go on writing where they were otherwise.
-    fn ask_to_drop(&mut self, ctx: &egui::Context, palette: &Palette) -> Option<bool> {
+    fn ask_to_drop(
+        &mut self,
+        ctx: &egui::Context,
+        palette: &Palette,
+        words: Option<&str>,
+    ) -> Option<bool> {
         let writing = self.annotating.writing.as_mut()?;
-        let words = match writing.of.is_some() {
+        let words = words.unwrap_or(match writing.of.is_some() {
             true => "Drop your changes to the note?",
             false => "Drop the note you're writing?",
-        };
+        });
         let drops = question::ask(ctx, palette, words, &["Drop it", "Keep writing"], 1)? == 0;
         match drops {
             true => self.drop_form(),

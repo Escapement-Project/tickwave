@@ -23,7 +23,7 @@ use crate::annotation_bundle;
 use crate::carry::{self, Opens};
 use crate::folders::filename;
 use crate::question;
-use crate::sidecar::Sidecar;
+use crate::sidecar::{Sidecar, declares};
 use crate::source::Source;
 
 mod brought;
@@ -619,7 +619,7 @@ impl Document {
             }
         };
         let role = role.map(|role| Op::Role {
-            fields: note::declares(role),
+            fields: declares(role),
         });
         self.start(ctx, After::Note, move |hand, _, _| {
             let with = role.map(|role| edit::edit(hand, &role)).transpose();

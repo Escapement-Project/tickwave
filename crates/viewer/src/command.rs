@@ -27,8 +27,6 @@ pub enum Command {
     List,
     /// Stop repair, while a copy is written.
     StopRepair,
-    /// Remove, on a merge's recording at this place.
-    Remove(usize),
     /// The merge shown to be made again, as the clocks of its recordings are held.
     MergeAgain,
     /// Add, on the form for a channel worked out from a capture's.
@@ -65,6 +63,8 @@ pub enum Next {
     Add {
         folder: bool,
     },
+    /// The merge shown without this recording of it, by its place there.
+    Remove(usize),
     /// A recording by its address, with its sidecar's: an address or a path.
     Address {
         recording: String,

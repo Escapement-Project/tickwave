@@ -116,7 +116,7 @@ export class Strip {
 
     const { recording, marks, shown } = this.#layers;
     const [digital, analog] = this.#tiles(whole);
-    if (digital) this.#draw(recording, [...face, analog?.level, analog?.range.lo, analog?.range.hi, ...digital], h, (ctx) => drawWhole(ctx, p, whole, w, h, digital, analog));
+    if (digital) this.#draw(recording, [...face, analog?.tile, analog?.range.lo, analog?.range.hi, ...digital], h, (ctx) => drawWhole(ctx, p, whole, w, h, digital, analog));
     const m = this.#host.marks();
     this.#draw(marks, [...face, m.errors, m.searched, m.listed, m.laid, m.picked, m.cursors.a, m.cursors.b, ...m.pins], h, (ctx) =>
       drawStripMarks(ctx, p, m, whole, w, h));
@@ -136,8 +136,8 @@ export class Strip {
     return (this.#tiles(this.#host.whole())[0] ?? []).flatMap((t) => (t.kind === "edges" ? [t.data.ticks] : []));
   }
 
-  /** The digital channels' tiles and the first analog one's overview: null until every channel has
-   * one, so the columns don't grow as they land. */
+  /** The digital channels' tiles and the first analog one's: null until every channel has one, so the
+   * columns don't grow as they land. */
   #tiles(whole: Window): [DigitalTile[] | null, Line | null] {
     const { plot } = this.#host;
     const per = (whole.end - whole.start) / plot.columns;
@@ -159,7 +159,7 @@ export class Strip {
       landed &&= tile !== null || t.baseSettled;
       if (tile?.kind === "edges" || tile?.kind === "digital-overview") digital.push(tile);
       const range = t.wholeRange();
-      if (tile?.kind === "analog-overview" && range) analog = { level: tile.data, range };
+      if (t.channel.kind === "analog" && (tile?.kind === "samples" || tile?.kind === "analog-overview") && range) analog = { channel: t.channel, tile, range };
     }
     return [landed ? digital : null, analog];
   }

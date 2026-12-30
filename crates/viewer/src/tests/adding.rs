@@ -406,10 +406,9 @@ fn a_cancelled_add_leaves_what_was_shown() {
 }
 
 /// Add a recording to this one… is off on a recording read by its address, on for one from this
-/// computer; off while Save converts a capture. With annotations not saved, it asks first in Open's
-/// words, and Keep editing adds nothing.
+/// computer; off while Save converts a capture.
 #[test]
-fn a_recording_is_added_to_one_of_this_computer_and_asks_where_it_loses_notes() {
+fn a_recording_is_added_to_one_of_this_computer() {
     let ctx = desktop_context();
     let off = |app: &mut App| {
         press(app, &ctx, "+ Row");
@@ -470,23 +469,6 @@ fn a_recording_is_added_to_one_of_this_computer_and_asks_where_it_loses_notes() 
     press(&mut shaped, &ctx, "Cancel");
     gate.open();
     assert_eq!(off(&mut shaped), [None, None], "once Save is cancelled");
-
-    let (_dir, ctx, mut app) = shown(true);
-    press(&mut app, &ctx, "+ Row");
-    press(&mut app, &ctx, "Add a recording to this one…");
-    assert!(matches!(
-        app.tab.leaving,
-        Some(Leave::Open(Next::Add { folder: false }))
-    ));
-    let said = quiet(&mut app, &ctx);
-    assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
-    assert!(
-        said.iter().any(|(l, _)| l == "Add without saving"),
-        "{said:?}"
-    );
-    assert!(app.tab.dialog.is_none(), "no file dialog");
-    press(&mut app, &ctx, "Keep editing");
-    assert!(app.tab.leaving.is_none() && app.tab.dialog.is_none() && app.tab.opening.is_none());
 }
 
 /// A zip added is unzipped first and its files added as they would be: a recording it stores,

@@ -1,5 +1,6 @@
 mod add_row;
 mod annotating;
+mod begun;
 mod beside;
 pub mod body;
 mod channel;
@@ -54,6 +55,7 @@ use escapement_tickwave_present::trail::Trail;
 use escapement_tickwave_render::{Ask, Unfold};
 
 use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
+use self::begun::Begun;
 use self::beside::Beside;
 use self::channel::AtNames;
 use self::decoding::Decoding;
@@ -152,6 +154,8 @@ pub struct Capture {
     decoding: Decoding,
     navigating: Navigating,
     folding: Folding,
+    /// What a merge goes on with of what was shown before it.
+    begun: Begun,
     /// How it opens as it was saved.
     stored: Stored,
     /// Where the file of where the reader left off has it, as this window last read or wrote that.
@@ -430,10 +434,8 @@ impl Capture {
             let steps = (0..r.channels().len())
                 .map(|c| r.mapping(c).map_or(Ratio::ONE, |m| m.m()))
                 .collect();
-            let step = facts::finest(
-                timebase,
-                r.sources().iter().map(|s| (s.stretch, s.timebase)),
-            );
+            let sources = r.sources().iter().map(|s| (s.stretch, s.timebase));
+            let step = facts::finest(timebase, sources);
             (r.length(), timebase, step, steps)
         });
         let mut capture = Self {
@@ -470,6 +472,7 @@ impl Capture {
             decoding: Decoding::new(tables, decode_problem, expected, stored.hidden.clone()),
             navigating: Navigating::default(),
             folding: Folding::default(),
+            begun: Begun::default(),
             lengths: Lengths::default(),
             stored,
             had: Some(Left::default()),
@@ -726,6 +729,9 @@ impl Capture {
     }
 
     fn notes_changed(&self) -> bool {
+        if self.stage.merging().is_some() {
+            return self.merge_changed();
+        }
         let document = match self.annotating.editing.document() {
             Some(d) if d.held() => d.notes() > 0 || !self.decoding.recipe.analyses.is_empty(),
             Some(d) => d.changed(),
@@ -1176,6 +1182,9 @@ impl Capture {
         };
         if let Some(saved) = saved {
             saved.again.remove_spools();
+        }
+        if let Some(first) = &self.begun.first {
+            first.capture.remove_spools();
         }
     }
 

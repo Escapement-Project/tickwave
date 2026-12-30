@@ -74,7 +74,7 @@ export const DECODER_FORM_CSS = `
 .decoder-dialog summary { cursor: pointer; }
 .decoder-dialog dl { display: grid; gap: 2px; margin: 0; }
 .decoder-dialog dd { margin: 0 0 4px; }
-.decoder-dialog .puts { display: flex; gap: 8px; }
+.decoder-dialog .puts { display: flex; }
 .decoder-dialog .puts .primary { background: var(--ink, CanvasText); border-color: var(--ink, CanvasText); color: var(--page, Canvas); }
 .decoder-dialog .puts .primary[aria-disabled=true] { opacity: .45; cursor: default; }
 @media (max-width: 640px) {
@@ -139,7 +139,6 @@ export class DecoderForm {
   readonly #add: Addable | null;
   readonly id: string | null;
   readonly #done: () => void;
-  readonly #back: () => void;
   readonly #held: Held[];
   /** How many of a run of lines the form shows, by its table and name: at first as many as take in the
    * channels given, then as many as the reader chooses, so that taking a channel away hides no row. */
@@ -160,10 +159,10 @@ export class DecoderForm {
   readonly #pictures: Pictures;
   readonly #canvases = new Map<string, HTMLCanvasElement>();
 
-  /** Of `what`: something to add, or the decoder there with that id. `done` puts the sheet away, and
-   * `back` goes back to what can be added. `yours` is kept from form to form. */
-  constructor(host: DecoderFormHost, what: Addable | string, yours: Map<string, Record<string, unknown>>, done: () => void, back: () => void) {
-    [this.#host, this.#yours, this.#done, this.#back] = [host, yours, done, back];
+  /** Of `what`: something to add, or the decoder there with that id. `done` puts the sheet away.
+   * `yours` is kept from form to form. */
+  constructor(host: DecoderFormHost, what: Addable | string, yours: Map<string, Record<string, unknown>>, done: () => void) {
+    [this.#host, this.#yours, this.#done] = [host, yours, done];
     [this.#add, this.id] = typeof what === "string" ? [null, what] : [what, null];
     this.#held = (this.#add?.tables ?? [null]).map(() => ({ inputs: {}, given: {} }));
     this.#pictures = new Pictures(() => host.pictured(), (e) => host.fail(e));
@@ -513,17 +512,12 @@ export class DecoderForm {
 
   #puts(ready: boolean): HTMLElement {
     const puts = el("div", "puts");
-    const button = (words: string, key: string, press: () => void) => {
-      const b = el("button", null, words);
-      b.type = "button";
-      b.dataset.key = key;
-      b.addEventListener("click", press);
-      return b;
-    };
-    const put = button("Put it on", "form put", () => void this.#put());
-    put.classList.add("primary");
+    const put = el("button", "primary", "Put it on");
+    put.type = "button";
+    put.dataset.key = "form put";
+    put.addEventListener("click", () => void this.#put());
     if (!ready) put.setAttribute("aria-disabled", "true");
-    puts.append(put, button("Another one", "form another", this.#back));
+    puts.append(put);
     return puts;
   }
 

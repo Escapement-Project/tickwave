@@ -14,6 +14,8 @@ export interface Entry {
   readonly short?: string;
   /** What a single one is called, where that is another word. */
   readonly one?: string | null;
+  /** The first wire of a decoder, where another has its name. */
+  readonly wire?: string | null;
   /** How many there are, and the widest that may come to say. */
   readonly count: { readonly says: string; readonly widest: string; readonly grows: boolean } | null;
   /** Whether there are any errors in it, which its mark and its count then say in their colour. */
@@ -46,6 +48,8 @@ export const FOOT_CSS = `
 /* The room its count may still need lies before the button, which is as wide as what it says. */
 .foot .room { visibility: hidden; height: 0; overflow: hidden; }
 .foot .name { color: var(--ink-2, GrayText); }
+.foot .name:has(> .wire) { display: flex; align-items: baseline; gap: 6px; }
+.foot .wire { max-width: 11em; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
 .foot:not(.under) .short, .foot.under .full { display: none; }
 .foot .fault .ic, .foot .fault b { color: var(--fault-ink, var(--attention-ink, CanvasText)); }
 .foot button${PRESSED} { background: var(--ink, CanvasText); color: var(--page, Canvas); }
@@ -70,6 +74,8 @@ export const FOOT_CSS = `
 .foot.under .entry > * { min-width: 48px; padding: 0 6px; display: grid; justify-items: center; align-content: center; gap: 3px; }
 .foot.under button { height: 100%; border-radius: 0; }
 .foot.under .name { font-size: 11.5px; line-height: 14px; text-align: center; }
+.foot.under .name:has(> .wire) { gap: 4px; }
+.foot.under .wire { font-size: 11px; }
 .foot.under kbd { display: none; }
 .foot.under .halt { position: absolute; top: 4px; right: 4px; }
 .narrow > .foot { border-radius: 0; }
@@ -150,7 +156,7 @@ export class Foot {
     if (b.style.getPropertyValue("--done") !== done) b.style.setProperty("--done", done);
     if (e.count?.grows) this.#grew.add(e.key);
     const room = e.count && (e.key === "notes" || this.#grew.has(e.key)) ? e.count.widest : null;
-    const says = [e.icon, e.name, e.count?.says, e.stopped, e.more, room].join("\n");
+    const says = [e.icon, e.name, e.wire, e.count?.says, e.stopped, e.more, room].join("\n");
     if (b.dataset.says === says) return;
     b.dataset.says = says;
     const name = e.count?.says === "1" ? (e.one ?? e.name) : e.name;
@@ -160,6 +166,7 @@ export class Foot {
       counted?.prepend(mark);
       const named = el("span", "name", e.short ? "" : name);
       if (e.short) named.append(el("span", "full", name), el("span", "short", e.short));
+      if (e.wire) named.append(el("span", "wire", e.wire));
       const all: Element[] = [counted ?? mark, named];
       if (e.key === "find") all.push(el("kbd", null, "/"));
       if (e.stopped) {
@@ -177,7 +184,7 @@ export class Foot {
       held.append(...parts(room, e.name));
       b.after(held);
     }
-    const named = `${e.count ? `${e.count.says} ` : ""}${name}${e.stopped ? `: ${e.stopped}` : ""}${e.more ? `, ${e.more}` : ""}`;
+    const named = `${e.count ? `${e.count.says} ` : ""}${name}${e.wire ? ` ${e.wire}` : ""}${e.stopped ? `: ${e.stopped}` : ""}${e.more ? `, ${e.more}` : ""}`;
     b.setAttribute("aria-label", named);
     b.title = e.key === "find" ? "Find in the recording (/)" : named;
   }

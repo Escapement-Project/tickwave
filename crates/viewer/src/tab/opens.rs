@@ -335,13 +335,16 @@ impl Tab {
         }
         opened.place = shown.place.take();
         opened.works.sheet = shown.works.sheet.carried();
+        if opened.stage.merging().is_some() {
+            opened.go_on_from(ctx, shown);
+        }
         opened.take_over(ctx, shown);
-        self.place(shared, opened, false);
+        self.seat(shared, opened);
     }
 
     /// Takes recording `k` out of the merge shown, its list's fields kept: with two or more left,
-    /// merges them again as Add does; with one, shows it alone, a capture shaped again from its
-    /// first conversion, a recording with its sidecar.
+    /// merges them again as Add does; with one, shows it alone: the one the merge began with as it was
+    /// then, another capture shaped again from its first conversion, a recording with its sidecar.
     pub fn remove(&mut self, shared: &mut Shared, ctx: &Context, k: usize) {
         let Some(shown) = &self.capture else { return };
         let Some(merging) = shown.stage.merging() else {
@@ -357,6 +360,15 @@ impl Tab {
             return self.merge(shared, ctx, merge::Adding::of(inputs), fields);
         }
         let Some(last) = inputs.pop() else { return };
+        let first = self.capture.as_mut().filter(|_| k > 0);
+        if let Some(mut first) = first.and_then(Capture::take_first) {
+            if let Some(mut fields) = fields {
+                fields.add(&last.added);
+                first.restore_fields(fields);
+            }
+            (self.opening, self.error) = (None, None);
+            return self.seat(shared, first);
+        }
         let what = Opens {
             name: last.name.clone(),
             file: last.source.file().map(Path::to_path_buf),
@@ -466,20 +478,24 @@ impl Tab {
             self.kept(shared, |recent| recent.add(place));
         }
         opened.place = what.place;
-        self.place_or_ask(shared, Box::new(opened), what.over, unsaved);
+        self.place_or_ask(shared, ctx, (Box::new(opened), what.over), unsaved);
     }
 
     /// Shows `opened`, or asks first where the capture shown has changes that it didn't have as that
-    /// began to open, `unsaved`.
+    /// began to open, `unsaved`: into a merge they go along, but for a note being written.
     pub fn place_or_ask(
         &mut self,
         shared: &mut Shared,
-        opened: Box<Capture>,
-        over: bool,
+        ctx: &Context,
+        (opened, over): (Box<Capture>, bool),
         unsaved: Unsaved,
     ) {
         let kept = self.keep_left(shared);
-        match Unsaved::of(self.capture.as_ref(), kept).more_than(unsaved) {
+        let mut now = Unsaved::of(self.capture.as_ref(), kept);
+        if opened.stage.merging().is_some() {
+            (now.annotations, now.any) = (false, false);
+        }
+        match now.more_than(unsaved) {
             true => {
                 self.leaving = Some(Leave::Place {
                     opened,
@@ -487,15 +503,14 @@ impl Tab {
                     unsaved,
                 });
             }
-            false => self.place(shared, *opened, over),
+            false => self.place(shared, ctx, *opened, over),
         }
     }
 
     /// Shows `opened` in the shown capture's place: `over` where it is the same one, with another
-    /// sidecar.
-    pub fn place(&mut self, shared: &mut Shared, mut opened: Capture, over: bool) {
-        opened.heed(&shared.settings);
-        opened.works.spools.clone_from(&shared.spools);
+    /// sidecar. A merge goes on from it.
+    pub fn place(&mut self, shared: &mut Shared, ctx: &Context, mut opened: Capture, over: bool) {
+        let kept = self.keep_left(shared);
         // Another capture starts at the rows, as it opens; the same with another sidecar keeps its
         // persistence views and what is open.
         if let Some(shown) = self.capture.as_ref().filter(|_| over) {
@@ -503,7 +518,17 @@ impl Tab {
             opened.carry_view(shown);
             opened.place = opened.place.or_else(|| shown.place.clone());
         }
-        self.keep_left(shared);
+        if opened.stage.merging().is_some()
+            && let Some(shown) = self.capture.take()
+        {
+            opened.begin_from(ctx, shown, kept);
+        }
+        self.seat(shared, opened);
+    }
+
+    fn seat(&mut self, shared: &Shared, mut opened: Capture) {
+        opened.heed(&shared.settings);
+        opened.works.spools.clone_from(&shared.spools);
         self.capture = Some(opened);
         if let Some(set) = &mut self.set {
             set.listed = false;

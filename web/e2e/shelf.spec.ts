@@ -86,7 +86,7 @@ test("the foot says what the recording holds: find, the errors, each decoder in 
   await settled(view);
   await expect.poll(() => entries(view)).toEqual(["find", "time between two wires"]);
   await decode(view, `${uart("second", "RX", "data = 8")}\n${FAULTY}`);
-  await expect.poll(() => entries(view), { timeout: 20_000 }).toEqual(["find", "21 errors", "UART", "UART", "time between two wires"]);
+  await expect.poll(() => entries(view), { timeout: 20_000 }).toEqual(["find", "21 errors", "UART RX", "UART TX", "time between two wires"]);
   // Its mark is in the fault's colour only where there is one.
   const fault = (key: string) => entry(view, key).evaluate((b) => getComputedStyle(b.querySelector("b, svg")!).color);
   expect(await fault("errors")).toBe("rgb(200, 0, 0)");
@@ -97,12 +97,14 @@ test("the foot says what the recording holds: find, the errors, each decoder in 
 });
 
 test("the foot stands closer, then has its names under its counts, and then scrolls, fading where there is more, an entry just opened whole in sight", async ({ page }) => {
-  await page.setViewportSize({ width: 1000, height: 900 });
-  const view = await open(page, "src=fixtures/uart.tickwave");
+  await page.setViewportSize({ width: 1900, height: 900 });
+  const view = await open(page, "src=fixtures/uart.tickwave", Array.from({ length: 12 }, (_, i) => uart(`d${i}`, i % 2 ? "RX" : "TX", "data = 8")).join("\n"));
+  await expect(entry(view, "d11")).toBeAttached();
   const foot = view.locator('[part="foot"]');
-  const stands = async (n: number) => {
-    await decode(view, Array.from({ length: n }, (_, i) => uart(`d${i}`, i % 2 ? "RX" : "TX", "data = 8")).join("\n"));
-    await expect(entry(view, `d${n - 1}`)).toBeAttached();
+  /** How it stands in a window `width` wide: each step takes less than an entry's room. */
+  const stands = async (width: number) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await settled(view);
     return foot.evaluate((f) => ({
       hint: f.querySelector("kbd")!.getClientRects().length > 0,
@@ -115,7 +117,7 @@ test("the foot stands closer, then has its names under its counts, and then scro
     }));
   };
   const seen = [];
-  for (const n of [1, 6, 7, 8, 12, 20, 40]) seen.push(JSON.stringify(await stands(n)));
+  for (let width = 1900; width >= 700; width -= 40) seen.push(JSON.stringify(await stands(width)));
   const say = (hint: boolean, names: "beside" | "under", scrolls: boolean) => JSON.stringify({ hint, names, scrolls, fades: scrolls ? ["after"] : [] });
   expect([...new Set(seen)]).toEqual([say(true, "beside", false), say(false, "beside", false), say(false, "under", false), say(false, "under", true)]);
   // The last of them, reached by the keyboard.
@@ -549,6 +551,54 @@ test("a small trace stands beside each row on one scale, and what the channel re
   await five(/^(low|high)$/);
   await expect.poll(() => traces(view)).toBe(5);
 });
+
+test("decoders of one name have their first wire after it in the foot, by the name it shows under, but not one the reader named", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const names = async (view: Locator) => (await entries(view)).filter((e) => /I2C|SWD|ADIv5|Sensors/.test(e)).map((e) => e.replace(/^[\d,]+ /, ""));
+  const i2c = (id: string, scl: string, sda: string, label = "") => `[[decode]]\nid = "${id}"\ndecoder = "i2c"\nversion = 1\n${label}inputs = { SCL = "${scl}", SDA = "${sda}" }\n`;
+  const view = await open(page, "src=fixtures/i2c.tickwave", i2c("bus", "SCL", "SDA"));
+  await expect.poll(() => names(view)).toEqual(["I2C"]);
+  await decode(view, i2c("bus", "SCL", "SDA") + i2c("other", "SDA", "SCL"));
+  await expect.poll(() => names(view)).toEqual(["I2C SCL", "I2C SDA"]);
+  await view.evaluate((v) => void ((v as unknown as { names: Record<string, string> }).names = { SCL: "clock" }));
+  await expect.poll(() => names(view)).toEqual(["I2C clock", "I2C SDA"]);
+  await decode(view, i2c("bus", "SCL", "SDA") + i2c("other", "SDA", "SCL", 'label = "Sensors"\n'));
+  await expect.poll(() => names(view)).toEqual(["I2C", "Sensors"]);
+  // One that reads another decoder has that one's wire.
+  const chain = (id: string, clk: string, dio: string) => `[[decode]]\nid = "${id}"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "${clk}", SWDIO = "${dio}" }\n[[decode]]\nid = "adi-${id}"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "${id}" } }\n`;
+  const swd = await open(page, `src=${PLAIN}`, chain("a", "SWCLK", "SWDIO") + chain("b", "SWDIO", "SWCLK"));
+  await expect.poll(async () => (await names(swd)).filter((n) => n.startsWith("ADIv5"))).toEqual(["ADIv5 SWCLK", "ADIv5 SWDIO"]);
+});
+
+for (const width of [1280, 1000, 390]) {
+  test(`at ${width}, "as it starts" stands over the figures beside the traces, right over the rows, and keeps its room where both wires have none`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const view = await open(page, "src=fixtures/i2c.tickwave", I2C);
+    const head = list(view).getByText("as it starts", { exact: true });
+    /** How far its right edge is from the first figure's; and the rows' top. */
+    const stands = () =>
+      list(view).evaluate((l) => {
+        const at = (s: string) => l.querySelector(s)!.getBoundingClientRect();
+        return { off: at(".figured").right - at(".row .value").right, over: at(".figured").bottom, rows: at(".rows").top };
+      });
+    for (const key of ["bus", "pairs"]) {
+      await openList(view, key);
+      if (key === "pairs") for (const [n, label] of ["SCL", "SDA"].entries()) await inHead(view, `wire ${n}`).selectOption({ label });
+      await expect.poll(() => traces(view)).toBeGreaterThan(0);
+      await inHead(view, "beside").selectOption({ label: "SDA" });
+      await expect(head).toBeVisible();
+      await expect(rows(view).first().locator(".value")).toHaveText(/^(low|high)$/);
+      const at = await stands();
+      expect(Math.abs(at.off)).toBeLessThanOrEqual(1);
+      expect(at.rows - at.over).toBeLessThanOrEqual(10);
+      expect(at.over).toBeLessThanOrEqual(at.rows + 1);
+      if (key === "bus") continue;
+      await inHead(view, "beside").selectOption({ label: "both wires" });
+      await expect(head).toBeHidden();
+      expect((await stands()).rows).toBe(at.rows);
+    }
+  });
+}
 
 test("with no analog channel the small trace is of a wire the decoder reads, but not of its clock", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });

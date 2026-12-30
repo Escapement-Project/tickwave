@@ -5,6 +5,7 @@
 import { ADD_LIST_CSS, AddList, type AddListHost } from "./add-list.ts";
 import { DECODER_FORM_CSS, DecoderForm, citedLines, type DecoderFormHost } from "./decoder-form.ts";
 import { el } from "./dom.ts";
+import { icon } from "./icons.ts";
 import { Sheet } from "./sheet.ts";
 
 export interface DecodersHost extends Omit<AddListHost, "analyses">, DecoderFormHost {
@@ -20,12 +21,18 @@ export const DECODERS_CSS = `
 .pop input[type=checkbox] { width: 16px; height: 16px; margin: 4px 0; accent-color: var(--ink, CanvasText); }
 .pop input[aria-invalid=true] { border-color: var(--fault-ink, CanvasText); }
 .pop :focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: 1px; }
+.decoder-dialog .top { justify-content: flex-start; gap: 4px; }
+.decoder-dialog .top h2 { flex: 1; min-width: 0; }
+/* Its arrow, not its ground, stands on the sheet's edge. */
+.decoder-dialog .back { margin-left: -6px; }
+.decoder-dialog .back[hidden] { display: none; }
 .decoder-dialog .body, .decoder-dialog .form-of { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .decoder-dialog .setting input { font-family: var(--font-figures, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
 .decoder-dialog .status { color: var(--ink, CanvasText); overflow-wrap: anywhere; }
 .decoder-dialog .status:empty { display: none; }
 .decoder-dialog .entries { margin-top: -2px; }
 @media (max-width: 640px) {
+  .decoder-dialog .back { margin-left: -12px; }
   .pop :is(input[type=text], select) { height: 42px; }
   .pop input[type=checkbox] { width: 22px; height: 22px; }
 }
@@ -36,6 +43,8 @@ export class DecoderSheet {
   readonly #host: DecodersHost;
   readonly #sheet: Sheet;
   readonly #title = el("h2", null);
+  /** From the form of what is being added to the list it was picked in. */
+  readonly #back = Object.assign(el("button", "close back"), { type: "button", title: "Back to the list", ariaLabel: "Back to the list", hidden: true });
   readonly #body = el("div", "body");
   /** Makes a change: answered once it is made or refused. */
   readonly change: DecodersHost["change"];
@@ -52,10 +61,12 @@ export class DecoderSheet {
     for (const [name, value] of Object.entries(said)) this.el.setAttribute(name, value);
     this.el.hidden = true;
     const top = el("div", "top");
-    top.append(this.#title);
+    this.#back.append(icon("back"));
+    this.#back.addEventListener("click", () => this.#adding());
+    top.append(this.#back, this.#title);
     this.el.append(top, this.#body);
     this.el.addEventListener("pointerdown", (e) => (e.target as Element).closest("button") && this.#form?.hold());
-    this.#list = new AddList({ ...host, analyses: () => host.decoding().analyses }, (add) => this.#put(new DecoderForm(host, add, new Map(), () => this.close(), () => this.#adding())), () => this.close());
+    this.#list = new AddList({ ...host, analyses: () => host.decoding().analyses }, (add) => this.#put(new DecoderForm(host, add, new Map(), () => this.close())), () => this.close());
     this.#sheet = new Sheet(this.el, () => this.#opener(), () => this.#opener(), "right-start", () => {}, {
       first: () => (this.#form ? (this.#form.id === null ? this.#form.first : null) : this.#list.field),
       onEscape: () => this.#form?.letGo(),
@@ -86,7 +97,7 @@ export class DecoderSheet {
     if (!info) return;
     if (this.open && this.#form?.id === info.id) return this.close();
     this.#moveTo(opener);
-    this.#put(new DecoderForm(this.#host, info.id, this.#kept(), () => this.close(), () => {}));
+    this.#put(new DecoderForm(this.#host, info.id, this.#kept(), () => this.close()));
     this.#sheet.show();
   }
 
@@ -131,6 +142,7 @@ export class DecoderSheet {
     this.#form?.leave();
     this.#form = null;
     this.#title.textContent = "Add a row";
+    this.#back.hidden = true;
     this.el.setAttribute("aria-label", "Add a row");
     this.#orphans();
     this.#body.replaceChildren(this.#list.el, this.#cited);
@@ -155,6 +167,7 @@ export class DecoderSheet {
 
   #put(form: DecoderForm): void {
     this.#form = form;
+    this.#back.hidden = form.id !== null;
     this.#entitle(form);
     this.#body.replaceChildren(form.el);
     this.el.scrollTop = 0;
