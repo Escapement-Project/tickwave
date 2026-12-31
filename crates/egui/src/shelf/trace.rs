@@ -45,7 +45,8 @@ pub(super) struct Traces {
     whole: Option<Option<(f64, f64)>>,
     /// That range rounded, as the channel's own row on the plot has it.
     scale: Option<Rounded>,
-    read: HashMap<i64, Read>,
+    /// With each, what the channel was where its item starts.
+    read: HashMap<i64, (Read, Option<Value>)>,
     /// What those drawn were drawn as.
     look: Option<Look>,
     /// In how many columns.
@@ -136,17 +137,17 @@ impl Traces {
         );
         painter.rect_filled(item, 0.0, p.wash);
         if Look::takes(&mut self.look, ui, rect, (self.scale, p)) {
-            self.read.values_mut().for_each(|read| read.drawn = None);
+            (self.read.values_mut()).for_each(|(read, _)| read.drawn = None);
         }
         self.sight.push(at.start);
-        if let (Some(read), Some(look)) = (self.read.get_mut(&at.start), &self.look) {
+        if let (Some((read, _)), Some(look)) = (self.read.get_mut(&at.start), &self.look) {
             painter.extend(read.shapes(ui, rect, look, scene.timebase));
         }
     }
 
     /// What the channel was where the item that starts at `at` does.
     pub fn value(&self, at: i64, scene: &Scene<'_>) -> Option<String> {
-        self.says(self.read.get(&at)?.small.value?, scene)
+        self.says(self.read.get(&at)?.1?, scene)
     }
 
     fn says(&self, value: Value, scene: &Scene<'_>) -> Option<String> {
@@ -192,7 +193,7 @@ impl Traces {
                 self.whole = self.whole.or(read.whole);
                 let rows = read.rows.into_iter();
                 self.read
-                    .extend(rows.map(|(at, small)| (at, Read::from(small))));
+                    .extend(rows.map(|(at, small)| (at, (Read::of(small.answer), small.value))));
             }
         }
         let (Some(channel), Some(stretch)) = (self.channel, self.stretch) else {

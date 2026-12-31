@@ -1,4 +1,4 @@
-//! Small traces beside a form's fields: each of one channel, over a stretch of the recording.
+//! Small traces of an open recording, as beside the fields of a form: each of one channel, over a stretch.
 
 use std::collections::HashMap;
 use std::ops::Range;

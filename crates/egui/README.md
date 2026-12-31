@@ -454,6 +454,11 @@ first tick to its last. Read one from an open `Recording`, in about two columns 
 wide, and paint it in a rect of any size. `read` takes the first channels, and `of` those you name. `to_bytes` and `from_bytes` let you keep it, so that a list shows
 its recordings without opening them.
 
+`Pictures` draws small traces of an open recording, such as one beside each field of a form: what one
+channel did over a stretch, in a rect of yours, and for an analog channel its least and greatest value
+there. Keep one while the form is open. The viewer's thread reads them, so the first frame has none,
+and a trace whose stretch changes stays until the new one is read.
+
 ## A recording being written
 
 What you do for a viewer of a recording that its writer is still writing:
@@ -1378,11 +1383,6 @@ The filtered list is yours to use behind a button of your own, from `pick`: `pic
 the button a `Pick` describes and, while it is open, the field and the `Choice`s that match what is
 typed, each a checkbox where the list takes several at once. It gives the place of the choice taken
 that frame. With `Pick::current` the list opens with the choice the button says lit and in sight.
-
-`Pictures` draws small traces beside the fields of a form, such as the wire each dropdown is set to: what
-one channel did over a stretch, in a rect of yours, and for an analog channel its least and greatest
-value there. Keep one while the form is open. The viewer's thread reads them, so the first frame has
-none, and a trace whose stretch changes stays until the new one is read.
 
 A decoder's name opens its analysis's form. At the top is what it's called, with its decoder's own name where
 you haven't given it another. Under that is what it has decoded, or while it has decoded nothing, why where

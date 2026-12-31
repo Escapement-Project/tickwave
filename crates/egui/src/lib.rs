@@ -48,14 +48,12 @@ mod notes;
 mod palette;
 #[cfg(feature = "decode")]
 pub mod pick;
-#[cfg(feature = "decode")]
 mod pictures;
 mod probe;
 mod rows;
 pub mod sheet;
 #[cfg(feature = "decode")]
 pub mod shelf;
-#[cfg(feature = "decode")]
 mod small;
 mod small_recording;
 mod state;
@@ -106,7 +104,6 @@ pub use met::{EdgeOf, Met};
 pub use note_moves::NoteMoves;
 pub use notes::{ClickedNote, WrittenNote};
 pub use palette::Palette;
-#[cfg(feature = "decode")]
 pub use pictures::Pictures;
 pub use probe::{Flag, Reading};
 pub use small_recording::SmallRecording;
