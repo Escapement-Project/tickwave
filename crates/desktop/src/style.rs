@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use egui::epaint::text::{FontData, FontDefinitions, FontFamily};
 use egui::{
-    Color32, Context, CornerRadius, FontId, RichText, Shadow, Stroke, TextStyle, Theme, Visuals,
+    Color32, Context, CornerRadius, FontId, RichText, Shadow, Stroke, Style, TextStyle, Theme,
+    Visuals,
 };
 
 use crate::tokens::{DAY, FOCUS_WIDTH, Face, NIGHT, WASH};
@@ -15,6 +16,15 @@ pub fn face(ctx: &Context) -> &'static Face {
     match ctx.theme() {
         Theme::Light => &DAY,
         Theme::Dark => &NIGHT,
+    }
+}
+
+/// The face that `style` is of, for what draws with a style alone.
+#[must_use]
+pub fn worn(style: &Style) -> &'static Face {
+    match style.visuals.dark_mode {
+        true => &NIGHT,
+        false => &DAY,
     }
 }
 

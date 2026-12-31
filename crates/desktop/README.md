@@ -27,6 +27,10 @@ Call `install` once with the window's egui context. It sets the fonts, a text st
 night. `face(ctx)` gives the colours of the face on show, and `text(role, words)` sets words in a
 role.
 
+With the `buttons` feature, `raise_buttons` has the window's buttons stand up off their ground, as those of
+tickwave's viewer do. Call it after `install`. Give the button that does what a window is for the class
+`PRIMARY`, and it's filled with ink. The feature turns on egui's `experimental`, which has the hook for it.
+
 `follow_desktop_face` and `follow_desktop_motion` follow the desktop's settings for as long as the
 window runs. winit reports no system theme on Linux, so there the first reads the XDG portal's
 colour scheme; elsewhere egui follows the system's theme itself. A `KeptFace` wears what the user
