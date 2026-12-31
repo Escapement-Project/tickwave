@@ -30,6 +30,8 @@
 
 - N and P pass over an error you've just said to expect.
 - A view in an article has Open in tickwave before it's opened, too, beside Open.
+- Dragging and zooming a recording with a hundred channels or more goes smoother, and the line over a view
+  counts them where it named every one.
 - Leaving the page while a change is still going into the sidecar asks first.
 
 ### The native viewer
