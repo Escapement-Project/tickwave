@@ -216,7 +216,8 @@ fn terms(r: Ratio) -> bool {
 
 /// What a declaration states, which the footer's header repeats: FORMAT.md's rules on its sources,
 /// codings, derived channels and kept spans, checked before anything relies on them. Its own
-/// fields first, then each source, channel and derived channel in turn, then the kept spans.
+/// fields first, then each source, channel and derived channel in turn, then the levels and the
+/// kept spans.
 pub(crate) fn check_declaration(d: &Declaration) -> Result<(), DecodeError> {
     // This version defines no feature a recording can require.
     if !d.requires.is_empty() {
@@ -262,6 +263,7 @@ pub(crate) fn check_declaration(d: &Declaration) -> Result<(), DecodeError> {
     for i in 0..d.derived.len() {
         check_derived(d, i)?;
     }
+    check_levels(d)?;
     check_kept(d)
 }
 
@@ -511,6 +513,33 @@ fn check_derived(d: &Declaration, i: usize) -> Result<(), DecodeError> {
              different periods, phases or moves",
             a.name, b.name
         )));
+    }
+    Ok(())
+}
+
+/// The levels a channel states: two decimals, the low one at most the high one, of a channel there
+/// that isn't digital. One of a kind this version doesn't know may have readings.
+fn check_levels(d: &Declaration) -> Result<(), DecodeError> {
+    let read = |c: &DeclaredChannel| !matches!(c.data, DeclaredKind::Digital { .. });
+    for c in &d.channels {
+        let Some(levels) = &c.shaping.levels else {
+            continue;
+        };
+        let (name, of) = (&c.name, &levels.of);
+        if !d.derived.iter().any(|o| o.name == *of)
+            && !d.channels.iter().any(|o| o.name == *of && read(o))
+        {
+            return Err(corrupt(format!(
+                "channel {name}'s levels are of {of}, no analog or derived channel here"
+            )));
+        }
+        if levels.figures().is_none() {
+            return Err(corrupt(format!(
+                "channel {name}'s levels run from {} to {}: each is a decimal, the first at most \
+                 the second",
+                levels.low, levels.high
+            )));
+        }
     }
     Ok(())
 }

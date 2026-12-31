@@ -1,8 +1,9 @@
-//! Channels a conversion adds, worked out from the capture's own (FORMAT.md, "Derived channels"):
-//! a sensor's reading from its output, power, or the difference of two channels.
+//! Channels a conversion adds, worked out from the capture's own: a sensor's reading from its
+//! output, power, or the difference of two channels (FORMAT.md, "Derived channels"), and a digital
+//! channel from an analog one's readings.
 
 use escapement_tickwave_format::header::{Derived, Exact, Op, Scale};
-use escapement_tickwave_format::model::{ChannelData, Recording};
+use escapement_tickwave_format::model::{ChannelData, Levels, Recording};
 use escapement_tickwave_format::units;
 use serde::Deserialize;
 
@@ -33,6 +34,14 @@ pub enum Rule {
     Power { from: [String; 2] },
     /// The first less the second.
     Difference { from: [String; 2] },
+    /// A digital channel: high from the reading of `from` at or over `high` until one at or under
+    /// `low`. `from` may be worked out too, and a figure may leave out its unit, which is then
+    /// `from`'s.
+    Levels {
+        from: String,
+        low: String,
+        high: String,
+    },
 }
 
 /// Why a channel can't be worked out as asked.
@@ -63,7 +72,7 @@ struct Given<'a> {
 }
 
 /// The derived channels `asked` for, over `channels` and, for a power, the sensors' readings among
-/// `has`, which are derived already, in the order asked.
+/// `has`, which are derived already, in the order asked. `levels` gives the digital ones.
 pub fn resolve(
     channels: &[Offered<'_>],
     has: &[Derived],
@@ -85,19 +94,80 @@ pub fn resolve(
         has,
         asked,
     };
-    (asked.iter()).map(|d| d.over(with)).collect()
+    (asked.iter())
+        .filter_map(|d| d.over(with).transpose())
+        .collect()
+}
+
+/// The digital channels `asked` for, by name, each of one of `channels` or of `derived`, all those
+/// worked out from them.
+pub fn levels(
+    channels: &[Offered<'_>],
+    derived: &[Derived],
+    asked: &[Derive],
+) -> Result<Vec<(String, Levels)>, Error> {
+    let mut channels = channels.to_vec();
+    channels.extend(derived.iter().map(|d| (&*d.name, Some(&*d.unit))));
+    let with = Given {
+        channels: &channels,
+        has: &[],
+        asked,
+    };
+    (asked.iter())
+        .filter_map(|d| Some(d.levels(with)?.map(|levels| (d.name.clone(), levels))))
+        .collect()
+}
+
+fn offered(recording: &Recording) -> Vec<Offered<'_>> {
+    (recording.channels.iter())
+        .map(|c| match &c.data {
+            ChannelData::Digital(_) => (c.name.as_str(), None),
+            ChannelData::Analog(a) => (c.name.as_str(), Some(a.unit.as_str())),
+        })
+        .collect()
+}
+
+/// The digital channels `asked` for over `recording`, by name, and the derived channel each is of
+/// where it isn't of a stored one.
+pub(crate) fn digital(
+    recording: &Recording,
+    asked: &[Derive],
+) -> Result<Vec<(String, Levels, Option<Derived>)>, Error> {
+    let channels = offered(recording);
+    let mut derived = resolve(&channels, &recording.derived, asked)?;
+    derived.extend(recording.derived.iter().cloned());
+    (levels(&channels, &derived, asked)?.into_iter())
+        .map(|(name, levels)| {
+            let of = derived.iter().find(|d| d.name == levels.of);
+            if let Some(d) = of {
+                in_step(recording, d)?;
+                if !d.known() {
+                    return Err(Error {
+                        why: format!("this version can't work out {}", d.name),
+                        name,
+                        no_channel: false,
+                    });
+                }
+            }
+            Ok((name, levels, of.cloned()))
+        })
+        .collect()
 }
 
 /// The derived channels `asked` for, over `recording`'s channels and those derived from them, whose
 /// operands must hold a sample each at the same times.
 pub(crate) fn of_recording(recording: &Recording, asked: &[Derive]) -> Result<Vec<Derived>, Error> {
-    let channels: Vec<Offered<'_>> = (recording.channels.iter())
-        .map(|c| match &c.data {
-            ChannelData::Digital(_) => (c.name.as_str(), None),
-            ChannelData::Analog(a) => (c.name.as_str(), Some(a.unit.as_str())),
-        })
-        .collect();
-    let derived = resolve(&channels, &recording.derived, asked)?;
+    let mut asked = asked.to_vec();
+    asked.retain(|d| !d.is_digital());
+    let derived = resolve(&offered(recording), &recording.derived, &asked)?;
+    for d in &derived {
+        in_step(recording, d)?;
+    }
+    Ok(derived)
+}
+
+/// Refuses `d` where its operands in `recording` don't hold a sample each at the same times.
+fn in_step(recording: &Recording, d: &Derived) -> Result<(), Error> {
     let times = |name: &str| {
         let c = recording.channels.iter().find(|c| c.name == name)?;
         let ChannelData::Analog(a) = &c.data else {
@@ -106,18 +176,14 @@ pub(crate) fn of_recording(recording: &Recording, asked: &[Derive]) -> Result<Ve
         let grid = (a.first, a.phase, a.period, a.count, &a.breaks);
         Some((grid, &c.shaping))
     };
-    for d in &derived {
-        if let Some([a, b]) = d.pair()
-            && times(a) != times(b)
-        {
-            return Err(Error {
-                name: d.name.clone(),
-                why: format!("{a} and {b} weren't sampled at the same times"),
-                no_channel: false,
-            });
-        }
+    match d.pair() {
+        Some([a, b]) if times(a) != times(b) => Err(Error {
+            name: d.name.clone(),
+            why: format!("{a} and {b} weren't sampled at the same times"),
+            no_channel: false,
+        }),
+        _ => Ok(()),
     }
-    Ok(derived)
 }
 
 impl Derive {
@@ -138,13 +204,25 @@ impl Derive {
             }
             Rule::Power { from: [a, b] } => format!("from {a} × {b}"),
             Rule::Difference { from: [a, b] } => format!("from {a} − {b}"),
+            Rule::Levels { from, low, high } => {
+                let (low, high) = (spaced(low), spaced(high));
+                match low == high {
+                    true => format!("from {from}: high from {high}, low below it"),
+                    false => format!("from {from}: high from {high}, low from {low}"),
+                }
+            }
         }
+    }
+
+    /// Whether it's a digital channel, which a recording stores.
+    pub(crate) fn is_digital(&self) -> bool {
+        matches!(self.rule, Rule::Levels { .. })
     }
 
     /// The channels it's worked out from.
     pub fn operands(&self) -> &[String] {
         match &self.rule {
-            Rule::Sensor { from, .. } => std::slice::from_ref(from),
+            Rule::Sensor { from, .. } | Rule::Levels { from, .. } => std::slice::from_ref(from),
             Rule::Power { from } | Rule::Difference { from } => from,
         }
     }
@@ -153,7 +231,7 @@ impl Derive {
     pub fn renamed(&self, name: &str, of: impl Fn(&str) -> String) -> Self {
         let mut rule = self.rule.clone();
         match &mut rule {
-            Rule::Sensor { from, .. } => *from = of(from),
+            Rule::Sensor { from, .. } | Rule::Levels { from, .. } => *from = of(from),
             Rule::Power { from } | Rule::Difference { from } => {
                 *from = from.each_ref().map(|c| of(c));
             }
@@ -172,12 +250,14 @@ impl Derive {
         }
     }
 
-    fn over(&self, with: Given<'_>) -> Result<Derived, Error> {
+    /// The derived channel it is; None for a digital one.
+    fn over(&self, with: Given<'_>) -> Result<Option<Derived>, Error> {
         let name = &self.name;
-        match &self.rule {
+        Ok(Some(match &self.rule {
+            Rule::Levels { .. } => return Ok(None),
             Rule::Sensor { from, .. } => {
                 let (unit, scale) = self.sensor(with)?;
-                Ok(Derived::scale(name, unit, from, scale))
+                Derived::scale(name, unit, from, scale)
             }
             Rule::Difference { from: [a, b] } => {
                 let of = |from| self.unit(from, with);
@@ -188,7 +268,7 @@ impl Derive {
                          in {other:?}"
                     )));
                 }
-                Ok(Derived::subtract(name, its, a, b))
+                Derived::subtract(name, its, a, b)
             }
             Rule::Power { from: [a, b] } => {
                 let (its, a_is) = self.factor(a, with)?;
@@ -203,19 +283,72 @@ impl Derive {
                 };
                 let unit = format!("{prefix}W");
                 match (a_is, b_is) {
-                    (None, None) => Ok(Derived::multiply(name, &unit, a, b)),
+                    (None, None) => Derived::multiply(name, &unit, a, b),
                     (None, Some((of, scale))) => {
-                        Ok(Derived::multiply_scaled(name, &unit, a, of, scale))
+                        Derived::multiply_scaled(name, &unit, a, of, scale)
                     }
                     (Some((of, scale)), None) => {
-                        Ok(Derived::multiply_scaled(name, &unit, b, of, scale))
+                        Derived::multiply_scaled(name, &unit, b, of, scale)
                     }
-                    (Some(_), Some(_)) => Err(self.refused(format!(
-                        "{a} and {b} are both worked out, and power takes one such channel"
-                    ))),
+                    (Some(_), Some(_)) => {
+                        return Err(self.refused(format!(
+                            "{a} and {b} are both worked out, and power takes one such channel"
+                        )));
+                    }
                 }
             }
+        }))
+    }
+
+    /// Its levels in the unit of the channel they are of; None where it isn't a digital one.
+    fn levels(&self, with: Given<'_>) -> Option<Result<Levels, Error>> {
+        let Rule::Levels { from, low, high } = &self.rule else {
+            return None;
+        };
+        let level = |text| {
+            let not = || self.refused(format!("{text:?} isn't a level, such as 0.8 V or 0.8"));
+            let (value, its) = figure(text).ok_or_else(not)?;
+            Ok(decimal(match its {
+                "" => value,
+                _ => self.in_unit(value, its, text, from, self.unit(from, with)?)?,
+            }))
+        };
+        Some((self.unit(from, with)).and_then(|_| {
+            let levels = Levels {
+                of: from.clone(),
+                low: level(low)?,
+                high: level(high)?,
+            };
+            match levels.figures() {
+                Some(_) => Ok(levels),
+                None => {
+                    Err(self.refused(format!("its low level, {low}, is over its high, {high}")))
+                }
+            }
+        }))
+    }
+
+    /// `value`, which `text` gives in unit `its`, in `unit`, which channel `from` is in.
+    fn in_unit(
+        &self,
+        value: (i128, i128),
+        its: &str,
+        text: &str,
+        from: &str,
+        unit: &str,
+    ) -> Result<(i128, i128), Error> {
+        if unit.is_empty() {
+            return Err(self.refused(format!("{from} states no unit; give it one first")));
         }
+        let ((e, base), (has, unit_base)) = (units::split(its), units::split(unit));
+        if base != unit_base {
+            return Err(self.refused(format!("{text:?} isn't in {unit}, as {from} is")));
+        }
+        tens(value, e - has).ok_or_else(|| self.past_2_53())
+    }
+
+    fn past_2_53(&self) -> Error {
+        self.refused("its figures come to a ratio with a term past 2^53")
     }
 
     fn factor<'a>(&self, of: &str, with: Given<'a>) -> Result<Factor<'a>, Error> {
@@ -240,6 +373,9 @@ impl Derive {
         let why = match with.channels.iter().find(|(c, _)| *c == of) {
             Some((_, Some(unit))) => return Ok(unit),
             Some((_, None)) => format!("{of} is digital"),
+            None if with.asked.iter().any(|d| d.name == of && d.is_digital()) => {
+                format!("{of} is digital")
+            }
             None if derived.any(|name| name == of) => format!(
                 "{of} is worked out too, and only power takes such a channel, one that is a \
                  sensor's"
@@ -270,26 +406,19 @@ impl Derive {
             unreachable!("asked of a sensor's rule")
         };
         let unit = self.unit(from, with)?;
-        if unit.is_empty() {
-            return Err(self.refused(format!("{from} states no unit; give it one first")));
-        }
-        let digits = || self.refused("its figures come to a ratio with a term past 2^53");
+        let digits = || self.past_2_53();
         let figure = |text: &'a str| {
             let not = || {
                 self.refused(format!(
                     "{text:?} isn't a number with a unit, such as 100 mV"
                 ))
             };
-            figure(text).ok_or_else(not)
+            (figure(text).filter(|(_, unit)| !unit.is_empty())).ok_or_else(not)
         };
         // A figure of the sensor's output, in the channel's unit.
         let out = |text| {
             let (value, its) = figure(text)?;
-            let ((e, base), (has, unit_base)) = (units::split(its), units::split(unit));
-            if base != unit_base {
-                return Err(self.refused(format!("{text:?} isn't in {unit}, as {from} is")));
-            }
-            tens(value, e - has).ok_or_else(digits)
+            self.in_unit(value, its, text, from, unit)
         };
         let not_zero = |value: (i128, i128), text: &str| match value {
             (0, _) => Err(self.refused(format!(
@@ -313,26 +442,27 @@ impl Derive {
     }
 }
 
-/// `100mV` as `100 mV`.
+/// `100mV` as `100 mV`, and `100` as it is.
 fn spaced(figure: &str) -> String {
     let figure = figure.trim();
     let sign = figure.strip_prefix(['-', '+', '−']).unwrap_or(figure);
     let unit = sign.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
     let number = &figure[..figure.len() - unit.len()];
-    match number.is_empty() {
-        true => unit.to_owned(),
-        false => format!("{number} {}", unit.trim_start()),
+    match (number, unit) {
+        ("", only) | (only, "") => only.to_owned(),
+        _ => format!("{number} {}", unit.trim_start()),
     }
 }
 
-/// `100mV`, `-1.5 A` or `.5 °C`: a decimal, and a unit after it.
+/// `100mV`, `-1.5 A` or `.5 °C`: a decimal, and the unit after it, empty where there is none.
 fn figure(text: &str) -> Option<((i128, i128), &str)> {
     let text = text.trim();
     let (sign, rest) = match text.strip_prefix(['-', '−']) {
         Some(rest) => (-1, rest),
         None => (1, text.strip_prefix('+').unwrap_or(text)),
     };
-    let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.')?;
+    let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.');
+    let end = end.unwrap_or(rest.len());
     let (number, unit) = (&rest[..end], rest[end..].trim_start());
     let (whole, part) = number.split_once('.').unwrap_or((number, ""));
     if whole.is_empty() && part.is_empty() || unit.contains(char::is_whitespace) {
@@ -354,4 +484,16 @@ fn tens((n, d): (i128, i128), e: i32) -> Option<(i128, i128)> {
         ..0 => (n, d.checked_mul(by)?),
         _ => (n.checked_mul(by)?, d),
     })
+}
+
+/// `n / d`, a whole number of tenths, hundredths or the like, written out.
+fn decimal((n, d): (i128, i128)) -> String {
+    let places = d.ilog10() as usize;
+    let digits = format!("{:0>1$}", n.unsigned_abs(), places + 1);
+    let (whole, part) = digits.split_at(digits.len() - places);
+    let sign = if n < 0 { "-" } else { "" };
+    match part.trim_end_matches('0') {
+        "" => format!("{sign}{whole}"),
+        part => format!("{sign}{whole}.{part}"),
+    }
 }

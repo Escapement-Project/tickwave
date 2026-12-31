@@ -423,7 +423,7 @@ fn a_shaped_conversion_checks_against_the_source_moved_and_cut() {
     let err = verify(&out.file[..], source()).expect_err("the source as it is differs");
     assert!(
         err.to_string()
-            .contains("the offset or the kept span differs"),
+            .contains("the offset, the kept span or the levels differ"),
         "{err}"
     );
     // A plan that cuts elsewhere differs too.

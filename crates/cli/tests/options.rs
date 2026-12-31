@@ -122,7 +122,7 @@ fn a_channel_that_is_not_there_exits_with_5_in_every_command() {
     let merge = ["merge", swd, energy, "-o", &*out, "--align", "2=0"];
     let anchored = ["merge", swd, energy, "-o", &*out];
     let picture = ["render", swd, "-o", &*svg];
-    let cases: [(&[&str], &[&str]); 21] = [
+    let cases: [(&[&str], &[&str]); 22] = [
         (&["look", swd, "NOPE"], &[]),
         (&["edges", swd, "NOPE"], &[]),
         (&["measure", swd, "NOPE"], &[]),
@@ -137,6 +137,7 @@ fn a_channel_that_is_not_there_exits_with_5_in_every_command() {
         (&convert, &["--offset", "NOPE=1ns"]),
         (&convert, &["--keep", "NOPE=1ns..2ns"]),
         (&convert, &["--sensor", "I=NOPE:1V=1A"]),
+        (&convert, &["--digital", "RX=NOPE:1V"]),
         (&merge, &["--channel", "1:NOPE=x"]),
         (&merge, &["--unit", "NOPE=V"]),
         (&merge, &["--offset", "NOPE=1ns"]),

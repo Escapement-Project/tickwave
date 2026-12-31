@@ -60,6 +60,7 @@ covers one pattern that has cost a round of measurement on full-size captures:
   jittered clock and an analog channel ringing at its edges around 10,000 of its rises, cold and
   warm; each alone, the clock's level lines across many columns, the channel's line through its
   samples and its samples many to a column; and the decode worker's image of the fold;
+- the edges of an analog channel's 1 M noisy samples, at one level and between two;
 - what a recording holds, told in statements: over a short SWD session, over a jittered clock's
   million edges with a pass that only reads them beside it, and over a clock with an analog channel.
 

@@ -1831,8 +1831,8 @@ impl Writer {
                 json.len()
             )));
         }
-        let mut out = Vec::new();
-        out.extend_from_slice(&Preamble::stating(&declaration.derived).to_bytes());
+        let version = Preamble::stating(&declaration.channels, &declaration.derived);
+        let mut out = version.to_bytes().to_vec();
         record::write(&mut out, Kind::Declaration, &[&json]);
         let lines = crate::annotations::Lines::declared(&declaration);
         Ok(Self {
@@ -4234,7 +4234,7 @@ impl Writer {
             self.options.level,
         )?;
         let taken = self.taken;
-        let version = Preamble::stating(&self.declaration.derived);
+        let version = Preamble::stating(&self.declaration.channels, &self.declaration.derived);
         record::write_footer(&mut self.out, taken, &footer, version);
         Ok(Finished {
             header,
