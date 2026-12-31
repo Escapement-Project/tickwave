@@ -28,6 +28,9 @@
 - **A recording you add brings its notes, decoders and persistence views along,** as `merge` does, with the
   changes you haven't saved. You see them while you line the recordings up. Once you've saved, a line says
   what came from which file.
+- A unit you type later shows at once in the currents, powers and differences worked out from that channel.
+- A worked-out channel that you removed from a capture doesn't come back through a merge.
+- Save says which channel is missing for one that's worked out from it.
 
 ### On the web
 
@@ -35,6 +38,8 @@
 - A view in an article has Open in tickwave before it's opened, too, beside Open.
 - The Open page doesn't hang on a recording with hundreds of thousands of notes.
 - Leaving the page while a change is still going into the sidecar asks first.
+- Taking a merge apart keeps Save for a channel that you worked out on a finished recording.
+- A recording's only note stays out of a merge once you've taken it out.
 
 ### The native viewer
 
@@ -50,6 +55,7 @@
 - A merge that is made again keeps the rows of channels worked out from others.
 - A channel worked out from others moves with the first of them, and so does a note on it.
 - Saving a merge or a stretch shows how far it is, and Cancel stops it.
+- Save a merge while it's being made again with another stretch, and Shape again has that stretch.
 
 ### Decoders
 
