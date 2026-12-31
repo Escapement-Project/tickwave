@@ -107,6 +107,31 @@ export interface ShapingHost {
   fail(e: unknown): void;
 }
 
+/** The channels an annotation is on, none for every one, and the one it measures. */
+interface On {
+  readonly channels: readonly string[];
+  readonly measure: string | undefined;
+}
+
+/** What the annotations `list` are on, each once, and the place among those of each one's. */
+interface Pairings {
+  readonly list: readonly Annotation[];
+  readonly ons: readonly On[];
+  readonly at: readonly number[];
+}
+
+function pairingsOf(list: readonly Annotation[]): Pairings {
+  const [ons, known]: [On[], Map<string, number>] = [[], new Map()];
+  const at = list.map((a) => {
+    const on = { channels: a.channels ?? a.of ?? [], measure: a.measure?.channel };
+    const key = `${on.measure ?? ""}\n${on.channels.join("\n")}`;
+    let k = known.get(key);
+    if (k === undefined) known.set(key, (k = ons.push(on) - 1));
+    return k;
+  });
+  return { list, ons, at };
+}
+
 export class ShapingEditor {
   readonly #host: ShapingHost;
   /** The recording as loaded, which `wrap` moves by its offsets while the view shapes it. */
@@ -150,6 +175,9 @@ export class ShapingEditor {
   /** The one of them held or with the focus, and what is said beside it: what its channel keeps. */
   #trimming: HTMLElement | null = null;
   readonly #keeps = Object.assign(document.createElement("div"), { className: "align-says" });
+  #taken: ReadonlySet<string> | null = null;
+  /** Of the annotations as loaded, so that a drag looks none of them up again. */
+  #pairings: Pairings | null = null;
   /** While a key that changes the shape is held: what stops listening for its release. */
   #held: AbortController | null = null;
 
@@ -463,31 +491,60 @@ export class ShapingEditor {
     return this.#moved(annotations);
   }
 
+  /** The channels that the page takes, null for every one: what is on others too goes by these. */
+  set taken(names: ReadonlySet<string> | null) {
+    const was = this.#taken;
+    if (names === was || (names && was && names.size === was.size && [...names].every((n) => was.has(n)))) return;
+    this.#taken = names;
+    const drawn = this.#host.loaded()?.annotations;
+    this.#moveNotes();
+    if (this.#host.loaded()?.annotations !== drawn) this.#host.shapeSettled();
+  }
+
   /** The ticks an annotation on `channels` that measures `measure` is drawn moved by. */
   movedBy(channels: readonly string[], measure?: string): number {
-    return movedWith(channels, measure, this.#moves());
+    return this.#goes({ channels, measure }).lie.align;
   }
 
-  /** Each channel's move, by its offset and its group's alignment; none where none is moved. */
-  #moves(): ReadonlyMap<string, number> {
-    const offsets = this.#on ? (this.#shaped?.offsets ?? []) : [];
-    if (offsets.every((by) => by === 0)) return new Map();
-    return new Map(this.#asLoaded!.info.channels.map((c, i) => [c.name, offsets[i] ?? 0]));
+  /** Where an annotation lies, and the channel it goes by, as the merge of the channels taken has it:
+   * with the group they are of, and by their own moves where those are alike. One on none of those
+   * taken goes as if they were. */
+  #goes({ channels, measure }: On): { readonly lie: Lie; readonly by: number } {
+    const every = this.#asLoaded?.info.channels ?? [];
+    const those = [...every.keys()].filter((i) => channels.length === 0 || channels.includes(every[i].name) || every[i].name === measure);
+    const taken = those.filter((i) => this.#taken?.has(every[i].name) ?? true);
+    const on = taken.length > 0 ? taken : those;
+    const by = on.find((i) => every[i].name === measure) ?? on[0] ?? 0;
+    const go = (move: (i: number) => number) => movedWith([], measure, new Map(on.map((i) => [every[i].name, move(i)])));
+    const group = this.#groupOf.get(by);
+    if (group === undefined || on.some((i) => this.#groupOf.get(i) !== group)) return { lie: { align: go((i) => this.#shaped?.offsets[i] ?? 0), stretch: ALIKE }, by };
+    const lie = this.#lie(group);
+    return { lie: { ...lie, align: lie.align + go((i) => this.#own(i)) }, by };
   }
 
-  /** `annotations` as the view draws them while it shapes: each moved with its channels where they all
-   * move alike, the rest where they are. */
+  /** `annotations` as the view draws them while it shapes. */
   #moved(annotations: Resolved): Resolved {
-    const moves = this.#moves();
-    if (moves.size === 0) return annotations;
-    const by = (a: Annotation) => movedWith(a.channels ?? [], a.measure?.channel, moves);
-    if (annotations.list.every((a) => by(a) === 0)) return annotations;
-    const list = annotations.list.map((a) => {
-      const d = by(a);
-      return d === 0 ? a : { ...a, start: a.start + d, end: a.end === null ? null : a.end + d };
+    if (!this.#on || !this.#shaped) return annotations;
+    if (this.#pairings?.list !== annotations.list) this.#pairings = pairingsOf(annotations.list);
+    const { ons, at } = this.#pairings;
+    const { channels } = this.#asLoaded!.info;
+    const places = ons.map((on) => {
+      const { lie, by } = this.#goes(on);
+      return placing(channels[by], lie);
+    });
+    if (places.every((p) => p.still)) return annotations;
+    const list = annotations.list.map((a, i) => {
+      const { still, place } = places[at[i]];
+      return still ? a : { ...a, start: place(a.start), end: a.end === null ? null : place(a.end) };
     });
     const r = annotations;
     return indexAnnotations(list, r.errors, r.partial, r.declared, r.notes, r.decode);
+  }
+
+  /** The annotations go where their channels lie by now. */
+  #moveNotes(): void {
+    const [raw, l] = [this.#asLoaded?.annotations, this.#host.loaded()];
+    if (raw && l) this.#host.setLoaded({ ...l, annotations: this.#moved(raw) });
   }
 
   /** `l`, moved by its offsets while the view shapes it. Another recording starts unmoved. */
@@ -595,8 +652,6 @@ export class ShapingEditor {
       this.#host.plot.layChannel(s.shapedInfo, j, from, this.#placing(j));
       this.#showKeep(j);
     }
-    const raw = this.#asLoaded?.annotations;
-    if (raw) this.#host.setLoaded({ ...this.#host.loaded()!, annotations: this.#moved(raw) });
   }
 
   /** Moves channel `i` to `to` ticks of its own from where the recording has it, landed on whole
@@ -605,6 +660,7 @@ export class ShapingEditor {
     const info = this.#asLoaded?.info;
     if (!this.#shaped || !info || !Number.isFinite(to) || this.#derived(i)) return;
     this.#shift(i, onSourceTicks(Math.round(to), readingStep(info, [i])) - this.#own(i));
+    this.#moveNotes();
   }
 
   /** Aligns group `name` at `to` ticks from where the recording has it: every channel in it moves. */
@@ -617,6 +673,7 @@ export class ShapingEditor {
     const by = align - (this.#aligns.get(name) ?? 0);
     this.#aligns.set(name, align);
     for (const [i, g] of this.#groupOf) if (g === name && !this.#derived(i)) this.#shift(i, by, stretch);
+    this.#moveNotes();
   }
 
   /** Has group `name`, which lay at `from`, stretch about its pin so that its tick `at` comes to `to`:

@@ -97,8 +97,8 @@ test("a recording added merges with the one shown, each under its head, lined up
   const generated = ["identify-swd+energy.swd.jsonl", "identify-swd+energy.verge.jsonl"];
   expect(JSON.parse(bundled(copy))).toEqual([hand, ...generated]);
   for (const name of generated) expect(bundled(copy, name), name).toBe(bundled(out, name));
-  // So did what is written by hand on the recording shown, with nothing of it said to be left out.
-  await expect(page.locator("#found")).toHaveText(/^Input 1 \(identify-swd\): \d+ generated annotations carried\. Input 2 \(energy\): 5 generated annotations carried\. The recording holds 8 notes from identify-swd\.tickwave\.$/);
+  // So did what is written by hand, with nothing of it said to be left out.
+  await expect(page.locator("#found")).toHaveText(/^Input 1 \(identify-swd\): \d+ generated annotations, 8 hand-written annotations carried\. Input 2 \(energy\): 5 generated annotations carried\.$/);
   // The merged recording opens as saved, and Shape again goes back to the merge as it was.
   await expect(view).not.toHaveAttribute("shaping");
   await factsSay(page, "Written", "merged in");

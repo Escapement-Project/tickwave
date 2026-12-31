@@ -17,7 +17,9 @@ use escapement_tickwave_format::model::{
     SourceFormat,
 };
 use escapement_tickwave_import::convert::{Pass, Progress, Step};
-use escapement_tickwave_import::merge::{Input, InputSettings, Merged, Note, Settings, merge};
+use escapement_tickwave_import::merge::{
+    Input, InputSettings, Merged, Note, Settings, alongside, merge,
+};
 
 struct Quiet;
 
@@ -308,6 +310,47 @@ fn a_hand_written_file_comes_along_on_the_merges_axis_under_its_names() {
     );
     let hand = hand(&out);
     assert_eq!(hand, head + &expect, "{hand}");
+}
+
+/// Before the merge: its notes as it has them, and nothing that takes the channels' data.
+#[test]
+fn the_notes_alone_are_the_merges() {
+    let file = recording();
+    let id = header(&file).content_id.to_string();
+    let loose = "[[annotation]]\nid = \"all\"\nstart = 9000\n";
+    let hand = HAND.to_owned() + loose;
+    let beside = Some(sidecar(&id, &hand, &generated()));
+    let inputs = [("a", beside.clone(), file.clone()), ("b", beside, file)];
+    let settings = Settings {
+        inputs: vec![
+            taking(&[("CLK", "CLK"), ("D", "D"), ("V", "V"), ("I", "I")]),
+            taking(&[("CLK", "SCL"), ("D", "SDA")]),
+        ],
+        ..Settings::default()
+    };
+    let (out, merged) = run(&inputs, &settings);
+    let whole = read(&bundled(&out), &merged.header);
+
+    let open = |(stem, beside, file): &(&str, Option<Files>, Vec<u8>)| {
+        let mut input = Input::read(Arc::new(file.clone()), *stem).unwrap();
+        input.beside = beside.clone();
+        input
+    };
+    let mut out = Cursor::new(Vec::new());
+    let opened: Vec<Input> = inputs.iter().map(open).collect();
+    let before = alongside(&opened, &settings, &Quiet, &mut out).unwrap();
+    let alone = read(&bundled(out.get_ref()), &before.header);
+
+    assert_eq!(alone.annotations, whole.annotations);
+    assert_eq!(alone.roles, whole.roles);
+    assert_eq!(before.header.length, merged.header.length);
+    assert_eq!((alone.analyses.len(), alone.pending.len()), (0, 0));
+    assert_eq!((alone.overlays.len(), alone.views.len()), (0, 0));
+    assert_eq!((whole.analyses.len(), whole.pending.len()), (4, 2));
+    assert_eq!(before.notes, merged.notes);
+    for merged in [&before, &merged] {
+        assert_eq!(merged.loose, [["all"], ["b-all"]]);
+    }
 }
 
 /// The same sidecar twice: the first's names stay, and the second's take its recording's before them,

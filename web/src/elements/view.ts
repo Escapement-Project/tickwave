@@ -1315,7 +1315,8 @@ export class TickwaveView extends TickwaveElement {
           // that holds a decode record, whose bundle's `[[decode]]` tables lay out its tracks from
           // the first frame. A page that gives a sidecar, channels or a window draws from the footer
           // at once, as ever, and a stored view in its sidecar applies when the sidecar lands.
-          const bundleFirst = head.info.bundled === true && text === null && annotations === null;
+          // Nor does a merge's preview wait, whose notes are read from its recordings.
+          const bundleFirst = head.info.bundled === true && text === null && annotations === null && !isMergePreview(head.src);
           const holds =
             !at && bundleFirst && (head.info.decodeRecorded !== undefined || (!this.hasAttribute("channels") && !this.hasAttribute("window")));
           let early: Resolved | null = null;

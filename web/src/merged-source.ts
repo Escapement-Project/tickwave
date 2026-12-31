@@ -128,14 +128,15 @@ export class MergedSource implements Source {
   readonly #timebase: Ratio;
   readonly #info: RecordingInfo;
 
-  constructor(inputs: readonly MergeInput[]) {
+  /** `noted` where notes come along, for a view to keep them room. */
+  constructor(inputs: readonly MergeInput[], noted = false) {
     if (inputs.length === 0) throw new RangeError("a merge needs an input");
     this.#inputs = inputs;
     this.#origins = inputs.flatMap((input, i) => input.info.channels.map((_, c) => ({ input: i, channel: c })));
     this.#names = uniqueNames(inputs);
     this.#timebase = mergeAxis(inputs.map((i) => i.info));
     this.#ratios = inputs.map((i) => quotient(this.#timebase, i.info.timebase));
-    this.#info = this.#merged();
+    this.#info = { ...this.#merged(), ...(noted && { bundled: true }) };
   }
 
   /** Merged ticks one tick of each input spans: a whole number at the least common multiple. */

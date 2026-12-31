@@ -2,7 +2,7 @@
 // web/scripts/site.ts; "tickwave" is the tickwave.js beside this script. The project's face.js and
 // header.js run the header.
 
-import { bundledSidecar, previewMerge, readSidecar, recordingInfo, registerFile, type ChannelShape, type GroupClock, type MergedSource, type RecordingInfo, type TickwaveView } from "tickwave";
+import { bundledSidecar, previewMerge, readSidecar, recordingInfo, registerFile, type ChannelShape, type GroupClock, type MergedSource, type PreviewNotes, type RecordingInfo, type TickwaveView } from "tickwave";
 import { channelsText, parseCursors, parseWindow, unreadCursors } from "../web/src/attributes.ts";
 import { CAPTURE, type CaptureOwn, type CaptureView } from "../web/src/elements/capture.ts";
 import type { ViewStands } from "../web/src/elements/corner.ts";
@@ -10,7 +10,7 @@ import { fileNameOf } from "../web/src/names.ts";
 import { channelStart, readingStep } from "../web/src/source.ts";
 import { toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
-import { MERGE_NOT_READY, addedUnopened, badTime, besideFacts, captureFacts, captureName, channelAbout, comingAlong, failed, inputName, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, notesIn, passCount, passLabel, recordingAbout, settingTime, skippedIn, stored, takenProblem, took, trimmed, unread, unreadToAdd } from "./capture.ts";
+import { MERGE_NOT_READY, addedUnopened, badTime, besideFacts, captureFacts, captureName, channelAbout, failed, inputName, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, notesIn, passCount, passLabel, recordingAbout, settingTime, skippedIn, stored, takenProblem, took, trimmed, unread, unreadToAdd } from "./capture.ts";
 import { ChannelSheet } from "./channel-sheet.ts";
 import { copyOf, mended, upTo, type Mended } from "./cut-off.ts";
 import { explanation, failureOf } from "./explain.ts";
@@ -23,10 +23,10 @@ import { ALIKE, placeOf } from "../web/src/two-clocks.ts";
 import { mergeSettings as mergeChoice, type MergingRow } from "./merge-settings.ts";
 import { Taking, read as ticksIn, type Fields, type Head, type Row, type Taken } from "./taking.ts";
 import type { Analysis, DeclaredOverlay, DeclaredPersistence } from "../web/src/annotations.ts";
-import { axisOf, carriedRows, carriedText, carry, opening, type Kept, type Note, type Standing } from "./carry.ts";
-import { landed, type Landed } from "./landing.ts";
+import { axisOf, carriedRows, carriedText, carry, opening, type Axis, type Kept, type Note, type Standing } from "./carry.ts";
 import { takeSetup, type Setup } from "./setup.ts";
 import { converter } from "./converter.ts";
+import { converting } from "../web/src/convert/job.ts";
 import type { Bundle } from "./decoded.ts";
 import { operands, renamed } from "./derive.ts";
 import { leaving } from "./alone.ts";
@@ -126,25 +126,15 @@ function openPage(): void {
      * doesn't take under their own names, as the table had them. */
     added: [string, string | null][];
   }
-  /** What a hand-written file has that goes along into the recording Save writes. */
-  interface Holding {
-    notes: readonly Note[];
-    tables: readonly Analysis[];
-    laid: readonly DeclaredPersistence[];
-    roles: readonly Role[];
-    overlays: readonly DeclaredOverlay[];
-    expected: Editor["expected"];
-    /** The agents' notes that the reader took out. */
-    gone: readonly string[];
-  }
-  const holding = (e: Editor): Holding => ({ notes: e.notes(), tables: e.tables(), laid: e.laid(), roles: e.roles(), overlays: e.overlays(), expected: e.expected, gone: e.agents.gone });
-  /** What was on a recording as others were added to it: the merge takes it along, and the recording
-   * has it again where it's left alone. */
-  interface Held extends Holding {
-    /** The hand-written file. */
+  /** What was on a recording as others were added to it, which it has again where it's left alone. */
+  interface Held {
+    /** The hand-written file, and the agents' notes that the reader took out. */
     text: string;
+    gone: readonly string[];
     /** The decoders hidden. */
     hidden: readonly string[];
+    /** Its sidecar with all of that, for the merge. */
+    files: File[];
     unsaved: Editor["unsaved"];
     /** Whether the file is another than came with the recording, saved or not. */
     altered: boolean;
@@ -170,6 +160,8 @@ function openPage(): void {
   let inputs: Input[] = [];
   /** Their preview, which the view shapes. */
   let merged: MergedSource | null = null;
+  /** Ends the read of what comes along with them. */
+  let along = new AbortController();
 
   /** Why nothing takes the recording's place while a note is half written, which would go with it. */
   const WRITING = "Add the note you're writing first, or drop it.";
@@ -286,7 +278,7 @@ function openPage(): void {
     at: string | null = null,
     span: string | null = null,
     hand: File | null = null,
-    extra: Pick<Sidecar, "moves" | "held" | "written" | "again"> = {},
+    extra: Pick<Sidecar, "movedBy" | "held" | "written" | "again"> = {},
     persistence: string | null = null,
     marks: string | null = null,
   ): Promise<void> {
@@ -1061,8 +1053,8 @@ function openPage(): void {
     onStage = { name: kind === "saleae" ? stem : files[0].name, file: c.file, sidecar: [], from: { kind, files, described: lastDescribed!, converted: c, added: [] } };
     const notes = captureNotes;
     // Notes on the capture go into the recording saved, each moved with its channels.
-    const moves = () => new Map((captureInfo?.channels ?? []).map((c) => [c.name, moveOf(c.name)]));
-    const held = { held: true, written: notes !== null, moves };
+    const movedBy: Sidecar["movedBy"] = (channels, measure) => shapedRows?.movedBy(channels, measure) ?? 0;
+    const held = { held: true, written: notes !== null, movedBy };
     void open(registerFile(c.file, notes ? [notes] : []), null, c.file.name, false, (view) => {
       shapedView = view;
       view.shaping = true;
@@ -1093,12 +1085,17 @@ function openPage(): void {
     return (v.shape[name]?.offset ?? 0) + (group ? (v.aligns[group.name] ?? 0) : 0);
   }
 
-  /** What goes along into the recording Save writes. */
-  interface Carrying extends Holding {
-    /** What had it, as Save says it. */
-    of: string;
-    /** It on the axis of the recording written, `saved`. */
-    lands(saved: RecordingInfo): Landed;
+  /** What the capture's hand-written file has that goes along into the recording Save writes: by each
+   * channel Save keeps, its new name, its move and its kept span, on the capture's axis. */
+  interface Carrying {
+    notes: readonly Note[];
+    tables: readonly Analysis[];
+    laid: readonly DeclaredPersistence[];
+    roles: readonly Role[];
+    overlays: readonly DeclaredOverlay[];
+    expected: Editor["expected"];
+    channels: ReadonlyMap<string, Kept>;
+    from: Axis;
   }
   let carrying: Carrying | null = null;
 
@@ -1121,8 +1118,7 @@ function openPage(): void {
     return { window, from: { ...from, origin: placeOf(lie, from.origin) }, hidden: corner.hiddenDecoders };
   }
 
-  /** What the saved recording carries of what the capture's sidecar holds, as Save starts, by each
-   * channel Save keeps: its new name, its move and its kept span, in the capture's ticks. Null where
+  /** What the saved recording carries of what the capture's sidecar holds, as Save starts. Null where
    * it holds nothing. */
   function carryingAt(chosen: Settings): Carrying | null {
     const text = editor?.text ?? null;
@@ -1145,20 +1141,8 @@ function openPage(): void {
       const on = channels.get(stored(key));
       if (on) channels.set(key, { ...on, name: taking.nameOf(key) });
     }
-    const holds = holding(editor);
-    return { ...holds, of: "the capture", lands: () => ({ notes: holds.notes, laid: holds.laid, channels, from: axisOf(info) }) };
-  }
-
-  /** What the merge `chosen` carries of what was on one of its recordings; null for nothing. */
-  function carryingInto(chosen: MergeInput[]): Carrying | null {
-    const k = inputs.findIndex((i) => i.held);
-    if (k < 0) return null;
-    const { name, info, held } = inputs[k];
-    // A channel worked out from others comes along under its own name, but where the merge has another.
-    const derived = info.channels.flatMap((c): [string, string | null][] => (c.kind === "analog" && c.derived ? [[c.name, c.name]] : []));
-    const named = new Map([...derived, ...chosen[k].derived, ...chosen[k].channels].flatMap(([own, now]) => (now === null ? [] : [[own, now]])));
-    for (const [own, now] of chosen[k].derived) if (now === null) named.delete(own);
-    return { ...held!, of: name, lands: (saved) => landed(held!, info, saved, named) };
+    const e = editor;
+    return { notes: e.notes(), tables: e.tables(), laid: e.laid(), roles: e.roles(), overlays: e.overlays(), expected: e.expected, channels, from: axisOf(info) };
   }
 
   /** What the page has on the recording shown, for a merge to take along: null for nothing, and
@@ -1171,8 +1155,12 @@ function openPage(): void {
     if (e.text === null && (onStage.sidecar.length > 0 || corner.info?.bundled === true)) await e.read();
     if (token !== opened) return undefined;
     if (onStage.from) captureNotes = e.holds ? new File([e.text!], `${stem}.annotations.toml`) : null;
-    if (e.text === null || (!e.holds && e.agents.gone.length === 0)) return null;
-    return { ...holding(e), text: e.text, hidden: corner.hiddenDecoders, unsaved: e.unsaved, altered: e.altered, reworked };
+    const { text, unsaved, altered } = e;
+    const [gone, hidden] = [[...e.agents.gone], corner.hiddenDecoders];
+    if (text === null || (!e.holds && gone.length === 0)) return null;
+    const hand = hidden.length === 0 && !text.includes("hidden_decoders") ? text : await edited(text, { op: "view", hidden_decoders: hidden });
+    const files = [new File([hand], e.name), ...(await insideWith(text, gone))];
+    return token === opened ? { text, gone, hidden, files, unsaved, altered, reworked } : undefined;
   }
 
   /** Saves the recording `written` with the notes and decoders `from` in it, and shows it as a
@@ -1195,7 +1183,7 @@ function openPage(): void {
     // The persistence view that shows goes on showing, where the recording has it.
     const shown = shapedView?.getAttribute("persistence");
     if (hand) {
-      const whole = await bundled(made, { [hand.name]: hand.text }, from?.gone);
+      const whole = await bundled(made, { [hand.name]: hand.text });
       if (whole === null || token !== opened) return;
       file = whole;
     }
@@ -1212,43 +1200,39 @@ function openPage(): void {
     }, null, null, null, {}, holds.laid.includes(shown ?? "") ? shown : null);
   }
 
-  /** The hand-written file for the sidecar of `made`, the recording Save wrote, with what goes along,
-   * `from`, and opening it as the view stood; none where it holds none of that. What Save says of them,
-   * and the ids of its persistence views. */
+  /** The hand-written file for the sidecar of `made`, the recording Save wrote, with what goes along
+   * from a capture, `from`, and opening it as the view stood; none where that adds nothing. What Save
+   * says of them, and the ids of its persistence views. */
   async function savedWith(made: File, from: Carrying | null): Promise<{ hand: { name: string; text: string } | null; said: string | null; laid: readonly string[] }> {
     const [at, hides] = [standing, hiding];
     const src = registerFile(made, []);
     const info = await recordingInfo(src);
     const id = info.contentId;
     if (!id) throw new Error("the recording states no content id for a sidecar to pin");
-    // A merge bundles its recordings' generated notes already, which its own file includes.
+    // A merge bundles what came along with its recordings already.
     const own = info.bundled === true ? await bundledSidecar(src) : null;
-    const has = own && from ? await readSidecar(src, own.text, null) : null;
-    const there = new Set(has?.annotations.map((a) => a.id));
     const to = axisOf(info);
-    const lands = from?.lands(info);
-    const c = lands && carry(lands.notes, from!.tables, { ...lands, to, holds: (ref, decode) => there.has(ref) || lands.holds?.(ref, decode) === true });
-    const named = (channel: string) => lands?.channels.get(channel)?.name;
-    const rows = carriedRows(from?.overlays ?? [], named);
+    const c = from && carry(from.notes, from.tables, { ...from, to });
+    const rows = carriedRows(from?.overlays ?? [], (channel) => from?.channels.get(channel)?.name);
     const names = info.channels.map((ch) => ch.name);
-    const hidden = at?.hidden.filter((id) => c?.decode.some((d) => d.id === id)) ?? [];
+    const hidden = own ? ((await readSidecar(src, own.text, null)).view?.hidden_decoders ?? []) : (at?.hidden.filter((id) => c?.decode.some((d) => d.id === id)) ?? []);
     const opens = opening({ window: null, from: to, ...at, shown: names.filter((n) => !hides.includes(n)), hidden }, to, names);
     const expects = from !== null && Object.values(from.expected).some((list) => list.length > 0);
-    const said = [c && carriedText(c, from!.of), opens.said, expects && "It keeps which errors you expect."].filter(Boolean).join(" ") || null;
-    const views = lands?.laid ?? [];
-    const noted = (c?.fields.length ?? 0) + (c?.decode.length ?? 0) + rows.length + (from?.gone.length ?? 0) > 0;
+    const said = [c && carriedText(c), opens.said, expects && "It keeps which errors you expect."].filter(Boolean).join(" ") || null;
+    const views = from?.laid ?? [];
+    const noted = (c?.fields.length ?? 0) + (c?.decode.length ?? 0) + rows.length > 0;
     if (!noted && !opens.view && !expects && views.length === 0) return { hand: null, said, laid: [] };
     const name = own?.name ?? `${made.name.replace(/\.tickwave$/i, "")}.annotations.toml`;
     const edits: Edit[] = own ? [] : [{ op: "start", recording: made.name, recording_id: id }];
-    if (from) edits.push(...from.roles.filter((r) => !has?.roles.some((h) => h.name === r.name)).map(declaring));
+    if (from) edits.push(...from.roles.map(declaring));
     if (c) edits.push(...c.fields.map((fields, index): Edit => ({ op: "insert", index, fields })));
     if (c && c.decode.length > 0) edits.push({ op: "decode", tables: c.decode });
     edits.push(...rows.map((row): Edit => ({ op: "overlay", ...row })));
     if (opens.view || expects) edits.push({ op: "view", ...opens.view, ...(expects && from.expected) });
     const hand = await edited(own?.text ?? "", ...edits);
-    if (!lands || views.length === 0) return { hand: { name, text: hand }, said, laid: [] };
-    const notes = new Set([...there, ...c!.fields.map((n) => n.id)]);
-    const kept = await laidInto(src, hand, views, { channels: new Map([...lands.channels].map(([was, { name }]) => [was, name])), decoders: c!.decode.map((d) => d.id), notes, from: lands.from, to });
+    if (!from || views.length === 0) return { hand: { name, text: hand }, said, laid: [] };
+    const notes = new Set(c!.fields.map((n) => n.id));
+    const kept = await laidInto(src, hand, views, { channels: new Map([...from.channels].map(([was, { name }]) => [was, name])), decoders: c!.decode.map((d) => d.id), notes, from: from.from, to });
     const holds = noted || opens.view !== null || expects || kept.laid.length > 0;
     return { hand: holds ? { name, text: kept.text } : null, said: [said, kept.said].filter(Boolean).join(" "), laid: kept.laid };
   }
@@ -1399,15 +1383,15 @@ function openPage(): void {
       return;
     }
     clear();
-    const held = inputs.length === 0 ? await heldHere() : null;
-    if (held === undefined) return;
-    const saved = taking.fields(recordingTimebase);
     const before = inputs;
     const giveUp = (lead: string) => {
       inputs = before;
       say(lead);
     };
     try {
+      const held = inputs.length === 0 ? await heldHere() : null;
+      if (held === undefined) return;
+      const saved = taking.fields(recordingTimebase);
       if (inputs.length === 0) {
         if (!onStage) return;
         const added = taking.rows.flatMap(({ derive, take }): FromCapture["added"] => {
@@ -1476,12 +1460,37 @@ function openPage(): void {
   /** The merged recording's name, without .tickwave. */
   const mergedStem = () => mergedName(inputs.map((i) => i.stem));
 
+  /** Recording `i` as a merge takes it, whole and where it lies. */
+  const wholly = (i: Input): MergeInput => ({ file: i.file, stem: i.stem, align: null, stretch: null, channels: [], derived: [], sidecar: i.held?.files ?? i.sidecar });
+
+  /** The notes that come along with the recordings, for the preview to show, while the page says what
+   * all comes. Null where none of them has a sidecar. */
+  function comingAlong(): Promise<PreviewNotes | null> | null {
+    along.abort();
+    const { signal } = (along = new AbortController());
+    mergeNote.textContent = "";
+    const takes = inputs.map(wholly);
+    if (!inputs.some((i, k) => i.info.bundled === true || takes[k].sidecar.length > 0)) return null;
+    mergeNote.textContent = "Reading what comes along.";
+    const settings: MergeSettings = { stem: mergedStem(), title: null, meta: [], level: 1, blockKib: DEFAULTS.blockKib, units: [], offsets: [], keeps: [] };
+    return converting("tickwave notes", signal, (ask) => ask({ op: "alongside", inputs: takes, settings, names: inputs.map((i) => i.name) }, "alongside")).then(
+      ({ file, says, loose }) => {
+        mergeNote.textContent = says;
+        return says === "" ? null : { src: registerFile(new File([file], "notes.tickwave"), []), loose };
+      },
+      (e) => {
+        if (!signal.aborted) mergeNote.textContent = `What comes along couldn't be read: ${e instanceof Error ? e.message : e}.`;
+        return null;
+      },
+    );
+  }
+
   /** The recordings being merged, on one time axis in the view, which shapes them, and the table
    * that follows it. Where they can't share an axis, the page goes back to `before`. */
   async function showMerge(saved = taking.fields(recordingTimebase), before: Input[] = inputs): Promise<void> {
     let preview: { src: string; merged: MergedSource };
     try {
-      preview = await previewMerge(inputs.map((i) => ({ src: i.src, stem: i.stem })));
+      preview = await previewMerge(inputs.map((i) => ({ src: i.src, stem: i.stem })), comingAlong());
     } catch (e) {
       inputs = before;
       say(notMerged(e instanceof Error ? e.message : String(e)));
@@ -1527,7 +1536,6 @@ function openPage(): void {
   function mergeTable(info: RecordingInfo, m: MergedSource): void {
     merging(true);
     saySetup("");
-    mergeNote.textContent = comingAlong(inputs.flatMap(({ name, held }) => (held ? [{ name, ...held }] : []))[0] ?? null);
     sourceFacts.textContent = `${mergingHeading(inputs.length)}. ${mergingFacts(inputs.map((i) => ({ name: i.name, timebase: i.info.timebase, step: readingStep(i.info) })))}`;
     const skipped = inputs.flatMap((i) => skippedIn(i.from?.described.skipped.map((s) => [s.name, s.reason] as const) ?? [], i.name));
     sayBeside(skipped, inputs.flatMap((i) => notesIn(i.from?.described.notes ?? [], i.name)));
@@ -1628,17 +1636,16 @@ function openPage(): void {
     if (typeof meta === "string") return meta;
     if (typeof blockKib === "string") return blockKib;
     const title = byId<HTMLInputElement>("title").value.trim() || null;
-    const out: MergeInput[] = inputs.map((i, k) => ({ file: i.file, stem: i.stem, ...chosen.inputs[k], derived: i.from?.added ?? [], sidecar: i.sidecar, along: i.held !== null }));
+    const out: MergeInput[] = inputs.map((i, k) => ({ ...wholly(i), ...chosen.inputs[k], derived: i.from?.added ?? [] }));
     const { units, offsets, keeps } = chosen;
     return { inputs: out, settings: { stem: corner.named, title, meta, level: byId<HTMLInputElement>("level").valueAsNumber, blockKib, units, offsets, keeps } };
   }
 
   /** Merges the inputs as `chosen` says, and saves the merge. */
   function runMerge(chosen: { inputs: MergeInput[]; settings: MergeSettings }): void {
-    const from = carryingInto(chosen.inputs);
     work({ op: "merge", ...chosen }, (done) => {
       if (done.op !== "merged") return;
-      void still(showSaved(new File([done.file], `${corner.named}.tickwave`), [], done.seconds, done.report, from));
+      void still(showSaved(new File([done.file], `${corner.named}.tickwave`), [], done.seconds, done.report));
     });
   }
 
@@ -1750,10 +1757,10 @@ function openPage(): void {
     return files;
   }
 
-  /** The files that `hand`, the text of the sidecar in the recording shown, includes, without the
-   * notes that stay out. */
-  async function insideWith(hand: string): Promise<File[]> {
-    const gone = new Set(without());
+  /** The files that `hand`, the text of the sidecar of the recording shown, includes, without the
+   * notes that stay out, `out`. */
+  async function insideWith(hand: string, out: readonly string[] = without()): Promise<File[]> {
+    const gone = new Set(out);
     const files = await corner.included(editor!.name, hand);
     return Promise.all(files.map(async (f) => new File([leaving(await f.text(), gone)], f.name)));
   }
@@ -1848,7 +1855,7 @@ function openPage(): void {
       }
       return;
     }
-    [standing, hiding] = [now && inputs.length >= 2 ? { ...now, hidden: heldNow().flatMap((h) => h.hidden) } : now, []];
+    [standing, hiding] = [now, []];
     if (inputs.length >= 2) {
       const chosen = mergeSettings();
       if (typeof chosen === "string") refuse(chosen);

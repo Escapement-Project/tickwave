@@ -1,6 +1,6 @@
-// What is on the recording shown as another is added to it goes along into the merge, saved or not,
-// with nothing asked: its notes, decoders, overlays, persistence views and roles, each where its
-// recording lies by then. Taken out again, the other leaves it as it was.
+// What is on the recordings of a merge goes along into it, with nothing asked, what isn't saved of the
+// first too: their notes, decoders, overlays, persistence views and roles, each where its recording
+// lies by then. Taken out again, the other leaves the first as it was.
 
 import { test, expect, type Locator, type Page, type Route } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -8,11 +8,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { addFrom, fromPageMenu, openTimes } from "./menus.ts";
 import { addNote, asks, channel, label, noteButton, put } from "./note.ts";
-import { details, noted } from "./shelf.ts";
+import { details, noted, openList, rows } from "./shelf.ts";
 
 const FIXTURES = new URL("../fixtures/", import.meta.url).pathname;
 const DATA = new URL("../../testdata/", import.meta.url).pathname;
-const OTHERS = "Of a recording you add, the notes a program wrote come along. Those written by hand don't, and nor do its decoders.";
+const ENERGY = "blake3:d9a38a24d16a4cdb984ed2a901f89973b02a8c44d80cf3a5deed33b489148326";
 
 type View = HTMLElement & { settled(): Promise<void>; show(id: string): Promise<void>; selection: { start: number; end: number }; decoders: { id: string; hidden?: boolean }[]; hiddenDecoders?: readonly string[] };
 const viewOf = (page: Page) => page.locator("#stage tickwave-view");
@@ -91,23 +91,67 @@ test("notes, decoders and persistence views go along, one not saved too, and lie
   const { view, asked } = await opened(page, SWD);
   await noteUnsaved(view);
   await add(page, "energy.tickwave");
-  await expect(page.locator("#merge-note")).toHaveText(`The 3 notes, 1 decoder and 6 persistence views on identify-swd.tickwave come along, and show again once you've saved. ${OTHERS}`);
+  await expect(page.locator("#merge-note")).toHaveText("What comes along: 3 notes, 1 decoder and 6 persistence views on identify-swd.tickwave; 5 notes on energy.tickwave. The decoder and persistence views show once you've saved.");
   await align(page, "identify-swd.tickwave", "1 ms");
   const { hand } = await save(page);
-  await expect(page.locator("#found")).toContainText("The recording holds 3 notes and 1 decoder from identify-swd.tickwave. It keeps your persistence views.");
-  expect(table(hand, "annotation", 'label = "Not saved yet"')).toMatch(/\nstart = "379\.20+ ms"\nend = "379\.2010+ ms"\n/);
-  expect(table(hand, "annotation", 'id = "span"')).toMatch(/\nstart = "378\.050+ ms"\nend = "378\.120+ ms"\n/);
+  await expect(page.locator("#found")).toContainText("Input 1 (identify-swd): 3 hand-written annotations, 1 decoder, 6 persistence views carried.");
+  expect(table(hand, "annotation", 'label = "Not saved yet"')).toMatch(/\nstart = "379\.20* ms"\nend = "379\.2010* ms"\n/);
+  expect(table(hand, "annotation", 'id = "span"')).toMatch(/\nstart = "378\.050* ms"\nend = "378\.120* ms"\n/);
   // A name for a decoded item cites it by its wire's own clock, which the merge leaves as it is.
   expect(table(hand, "annotation", 'id = "read"')).toContain('ref = "swd/transfer/377095057"');
   expect(table(hand, "decode", 'id = "swd"')).toContain('inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }');
   expect(hand.match(/^\[\[persistence\]\]$/gm)).toHaveLength(6);
-  expect(table(hand, "persistence", 'id = "times"')).toMatch(/\nspan = "378\.050+ms\.\.378\.120+ms"\n/);
+  expect(table(hand, "persistence", 'id = "times"')).toMatch(/\nspan = "378\.050* ?ms\.\.378\.120* ?ms"\n/);
   // They show again, and nothing is left to save.
   await expect(view).not.toHaveAttribute("shaping");
   await expect(page.locator("#edit-state")).toHaveText("Saved");
   await view.evaluate((v) => (v as View).show("read"));
   await expect(details(view)).toContainText("Read DP 0x00: OK, 0x6BA02477");
   expect(asked).toEqual([]);
+});
+
+/** The notes listed, each with its time. */
+async function listed(view: Locator): Promise<string[]> {
+  await openList(view, "notes");
+  return rows(view).allInnerTexts();
+}
+
+test("the notes of both recordings are drawn where Save writes them, by the names it gives them, as one is aligned, stretched, moved and has a channel left out", async ({ page }) => {
+  const sidecar = (file: string, id: string, ...notes: string[]) => ({ name: file, text: [`format = "tickwave-annotations/1"\nrecording_id = "${id}"`, ...notes].join("\n\n[[annotation]]\n") });
+  const { view } = await opened(page, [
+    "identify-swd.tickwave",
+    sidecar("identify-swd.annotations.toml", "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697", 'id = "whole"\nstart = "2 ms"'),
+  ]);
+  const its = sidecar(
+    "energy.annotations.toml",
+    ENERGY,
+    'id = "whole"\nstart = "1 ms"\nend = "3 ms"',
+    'id = "moved"\nstart = "1.5 ms"\nchannels = ["DIO0"]',
+    'id = "apart"\nstart = "2 ms"\nchannels = ["DIO0", "range"]',
+    'id = "with-one-left-out"\nstart = "2.5 ms"\nchannels = ["DIO0", "under_range"]',
+  );
+  await page.locator("#add-files").setInputFiles([
+    { name: "energy.tickwave", mimeType: "", buffer: readFileSync(join(FIXTURES, "energy.tickwave")) },
+    { name: its.name, mimeType: "", buffer: Buffer.from(its.text) },
+  ]);
+  await expect(page.locator(".take-head")).toHaveCount(2, { timeout: 30_000 });
+  await expect(page.locator("#merge-note")).toHaveText("What comes along: 1 note on identify-swd.tickwave; 4 notes on energy.tickwave.");
+  await expect(noted(view)).toHaveText("5");
+  await align(page, "energy.tickwave", "10 ms");
+  await view.evaluate((v) => void ((v as unknown as { clocks: unknown }).clocks = { "energy.tickwave": { stretch: { num: 21, den: 20 }, pins: [0] } }));
+  await openTimes(page, "DIO0");
+  await page.getByLabel("Move DIO0 by").fill("2.8 ms");
+  await page.getByLabel("Move DIO0 by").press("Tab");
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Take under_range").uncheck();
+  const times = async () => (await listed(view)).map((row) => row.split(/\s/).slice(0, 3).join(" "));
+  // 10 ms and 21/20 of its own time on; with DIO0, whose own move is 2.8 ms, where no channel taken stays.
+  await expect.poll(times).toEqual(["2.000000 ms whole", "11.050000 ms energy-whole", "12.100000 ms apart", "14.375000 ms moved", "15.425000 ms with-one-left-out"]);
+  const drawn = await listed(view);
+  await save(page);
+  await expect(view).not.toHaveAttribute("shaping");
+  await expect(noted(view)).toHaveText("5");
+  await expect.poll(() => listed(view)).toEqual(drawn);
 });
 
 test("a capture's go along as well, by its channels' new names, a note on a channel that's moved with it", async ({ page }) => {
@@ -133,10 +177,10 @@ test("a capture's go along as well, by its channels' new names, a note on a chan
   await move.fill("5 us");
   await move.press("Tab");
   const { hand } = await save(page);
-  expect(table(hand, "annotation", 'label = "On all"')).toMatch(/\nstart = "10\.0+ µs"\nend = "20\.0+ µs"\nlabel/);
-  expect(table(hand, "annotation", 'label = "On one"')).toMatch(/\nstart = "15\.0+ µs"\nend = "25\.0+ µs"\nchannels = \["CK"\]\n/);
+  expect(table(hand, "annotation", 'label = "On all"')).toMatch(/\nstart = "10 us"\nend = "20 us"\nlabel/);
+  expect(table(hand, "annotation", 'label = "On one"')).toMatch(/\nstart = "15 us"\nend = "25 us"\nchannels = \["CK"\]\n/);
   expect(table(hand, "decode", 'decoder = "clock"')).toMatch(/\ninputs = { \w+ = "CK" }/);
-  await expect(page.locator("#found")).toContainText("The recording holds 2 notes and 1 decoder from demo-logic.vcd.");
+  await expect(page.locator("#found")).toContainText("Input 1 (demo-logic): 2 hand-written annotations, 1 decoder carried.");
 });
 
 test("what reads a channel left out of the merge stays behind, and Save says so", async ({ page }) => {
@@ -144,7 +188,7 @@ test("what reads a channel left out of the merge stays behind, and Save says so"
   await add(page, "energy.tickwave");
   await page.getByLabel("Take SWCLK").uncheck();
   const { hand } = await save(page);
-  await expect(page.locator("#found")).toContainText("The recording holds 1 note from identify-swd.tickwave. Left out: 1 note naming a decoded item, 1 decoder on channels not kept. Left out: 6 persistence views of what isn't kept.");
+  await expect(page.locator("#found")).toContainText(/1 hand-written annotation carried\..* 1 decoder left out: .* 1 hand-written annotation left out: what they name doesn't come along\..* 5 persistence views left out: .* 1 persistence view left out: /);
   expect(hand).not.toMatch(/\[\[(decode|persistence)\]\]/);
   expect(table(hand, "annotation", 'id = "span"')).toBeDefined();
 });
@@ -157,12 +201,12 @@ test("overlays and roles go along, and a channel left out leaves its overlay", a
   const rails = (await save(page)).hand;
   expect(rails.match(/^\[\[overlay\]\]$/gm)).toHaveLength(1);
   expect(table(rails, "overlay", 'label = "Rails"')).toBe('label = "Rails"\nscale = "shared"\ntraces = [{ channel = "V5" }, { channel = "V1" }]');
-  await expect(page.locator("#found")).toContainText("Left out: 1 note on channels not kept.");
+  await expect(page.locator("#found")).toContainText("1 hand-written annotation left out: none of their channels is taken.");
 
   await opened(page, ["roles.bundle.tickwave"]);
   await add(page, "energy.tickwave");
   const { hand, notes } = await save(page);
-  expect(table(hand, "role", 'name = "neither"')).toBe('name = "neither"\nlabel = "neither drives"\ncolour = ["#8a8a8a", "#5c5c5c"]\ndash = [2, 1]');
+  expect(table(hand, "role", 'name = "neither"')).toContain('name = "neither"\nlabel = "neither drives"\ncolour = ["#8a8a8a", "#5c5c5c"]\ndash = [2, 1]');
   expect(table(hand, "annotation", 'id = "read-request-turnaround"')).toContain('paint = "neither"');
   // The decoder's notes are the merge's own to bring, once.
   expect(new Set(notes).size).toBe(notes.length);

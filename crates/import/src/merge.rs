@@ -37,10 +37,12 @@ use crate::shape::{
 };
 
 mod along;
+mod alongside;
 pub mod trim;
 pub mod worked;
 
-use self::along::along;
+use self::along::{Along, along};
+pub use self::alongside::{alongside, coming_along};
 use self::trim::{Output, bundle};
 
 #[derive(Debug, thiserror::Error)]
@@ -769,6 +771,9 @@ pub struct Merged {
     pub sidecar: Option<Vec<(String, String)>>,
     /// Where what lies on each input's axis went; None for one whose sources the axis can't place.
     pub places: Vec<Option<Places>>,
+    /// By input, the ids of its annotations on no channel. They're about all of its recording, which
+    /// the merged one no longer says.
+    pub loose: Vec<Vec<String>>,
 }
 
 pub(crate) fn gcd(mut a: u128, mut b: u128) -> u128 {
@@ -2567,7 +2572,7 @@ pub fn merge<F: Output>(
         mut notes,
         overlays,
     } = plan(&inputs, settings)?;
-    let sidecar = along(
+    let Along { sidecar, loose } = along(
         &inputs,
         (&layout, &derived),
         settings,
@@ -2597,6 +2602,7 @@ pub fn merge<F: Output>(
         notes,
         sidecar,
         places,
+        loose,
     })
 }
 

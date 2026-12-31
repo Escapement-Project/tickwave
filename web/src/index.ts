@@ -13,7 +13,7 @@ export { bundledSidecar, readSidecar, recordingInfo, resolveSidecar } from "./re
 export type { Colour, Role } from "./roles.ts";
 export { loadDecoders } from "./decode/client.ts";
 export { configure, registerFile } from "./wasm/client.ts";
-export { previewMerge } from "./merge-preview.ts";
+export { previewMerge, type PreviewNotes } from "./merge-preview.ts";
 export type { MergedSource } from "./merged-source.ts";
 export type { Annotation, Declared, RawAnnotation, Measure, Sidecar, StoredView } from "./annotations.ts";
 export type * from "./source.ts";

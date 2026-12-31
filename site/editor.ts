@@ -17,7 +17,6 @@ import { expectedAs } from "../web/src/expected.ts";
 import { fileNameOf } from "../web/src/names.ts";
 import { formatInterval } from "../web/src/readouts.ts";
 import type { Role } from "../web/src/roles.ts";
-import { movedWith } from "../web/src/shape-rules.ts";
 import { readingStep } from "../web/src/source.ts";
 import { startWorker, type StartedWorker } from "../web/src/wasm/start.ts";
 import { CHANGING } from "../web/src/elements/changing.ts";
@@ -39,9 +38,9 @@ export interface Sidecar {
   file: File | null;
   /** Where `tickwave open` takes the file back, or null: the page downloads it. */
   save: string | null;
-  /** While the view shapes: each channel's move. A note is written where it is drawn, moved with its
-   * channels; the file holds it unmoved. */
-  moves?: () => ReadonlyMap<string, number>;
+  /** While the view shapes: the ticks a note on `channels` that measures `measure` is drawn moved by. It
+   * is written where it is drawn, and the file holds it unmoved. */
+  movedBy?: (channels: readonly string[], measure?: string) => number;
   /** The notes go into the recording Save writes, not into a file of their own. */
   held?: boolean;
   /** Save writes the recording with every file of the sidecar in it, not the hand-written one alone:
@@ -291,7 +290,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (unsaved()) e.preventDefault();
   };
   /** The ticks a note is drawn moved by. */
-  const moved = (n: Pick<WrittenNote, "channels" | "measure"> | Annotation, moves = sidecar.moves?.() ?? new Map<string, number>()) => movedWith(n.channels ?? [], n.measure?.channel, moves);
+  const moved = (n: Pick<WrittenNote, "channels" | "measure"> | Annotation) => sidecar.movedBy?.(n.channels ?? [], n.measure?.channel) ?? 0;
   on(window, "beforeunload" as keyof HTMLElementEventMap, warnOnLeave as (e: Event) => void);
 
   /** Why the file couldn't be read, once that was tried. */
@@ -436,14 +435,13 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** Each annotation, in sidecar order: the hand-written file's, then each generator's. */
   function renderList(): void {
     const handIds = hand.map((h) => h.id);
-    const moves = sidecar.moves?.();
     // The first that names it.
     const naming = new Map(resolved.toReversed().map((a) => [a.ref, a.id]));
     const items = resolved.filter((a) => !gone.includes(a.id)).map((a) => {
       const li = document.createElement("li");
       const index = a.source === null ? handIds.indexOf(a.id) : -1;
       const pick = Object.assign(document.createElement("button"), { type: "button", className: "pick" });
-      const d = moved(a, moves);
+      const d = moved(a);
       const at = (tick: number) => formatInterval(tick + d, tb, readingStep(info));
       const when = a.end === null ? at(a.start) : `${at(a.start)} to ${at(a.end)}`;
       pick.append(

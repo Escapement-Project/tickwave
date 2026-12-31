@@ -380,11 +380,11 @@ the first event and press Hold it here in the capture's line. Then find an event
 you can, and drag the line again. This time the capture stretches from the place you held, and the line
 says how far its clock is off, such as 38.0 ppm slow. Press that to let go.
 
-Save then [merges](#merging-recordings) them. The notes, decoders, overlays and persistence views on the
-recording you started from go along, even those you haven't saved, and the notes lie where you lined it
-up. You don't see them while you line things up, but they're back once you've saved. From a recording
-that you add, only the notes a program wrote come along, so start from the one with your notes on it. If
-you want a new decoder on the result, save first.
+Save then [merges](#merging-recordings) them. [The same things come along](#what-comes-along) as with
+the command, even notes you haven't saved. You see the notes of every recording while you line things
+up, and each moves with its recording. The decoders, overlays and persistence views show once you've
+saved. The line under the rows says how many there are. If you want a new decoder on the result, save
+first.
 
 ### Large captures
 

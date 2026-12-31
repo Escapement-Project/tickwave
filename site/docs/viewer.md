@@ -591,8 +591,9 @@ To open another, press the recording's name and choose Open another…. The one 
 the next one opens. If it came from a list, you get the list again.
 
 To put a second capture on the same time axis as one from your computer, drop it on the view, or
-choose Add a recording to this one… at the name. Then line them up by hand. If you opened a recording
-without its sidecar, choose Open annotations from a file… there.
+choose Add a recording to this one… at the name. Its notes and decoders come with it. Then [line them
+up by hand](converter.md#adding-another-capture). If you opened a recording without its sidecar, choose
+Open annotations from a file… there.
 
 ## Sending a recording to somebody
 
