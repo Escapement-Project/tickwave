@@ -196,7 +196,7 @@ fn pulse_lines(
     } else {
         tr!("low")
     };
-    let mut lines = vec![format!("{level} {}", f.width)];
+    let mut lines = vec![format!("{level} {}", f.width_said())];
     if let Some(period) = &f.period {
         lines.push(tr!("period {period}", period));
         lines.push(tr!("duty {duty}", duty = f.duty.as_deref().unwrap_or("–")));

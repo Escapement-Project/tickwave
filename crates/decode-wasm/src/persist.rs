@@ -16,6 +16,7 @@ use escapement_tickwave_view::persistence::{
 };
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{Bytes, Cache, ChannelKind, Recording};
+use escapement_tickwave_words::of;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use std::ops::Range;
@@ -196,7 +197,7 @@ impl Persist {
             self.feed = Some(Feed::new(&self.table, self.span.clone(), g.roles));
         }
         if !g.decode && waits {
-            self.refused = Some(NO_DECODE.into());
+            self.refused = Some(of(NO_DECODE).into());
         }
         if !g.decode
             && let Some(SpanOf::Annotation { id }) = self.table.span()
@@ -205,7 +206,7 @@ impl Persist {
             self.refused = Some(format!("span names no annotation {id:?}"));
         }
         if g.shaped {
-            self.refused = Some(SHAPED.into());
+            self.refused = Some(of(SHAPED).into());
         }
         (given.through, given.done) = match waits && g.decode {
             true => (i64::MIN, false),

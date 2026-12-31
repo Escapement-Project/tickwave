@@ -39,6 +39,8 @@
 
 - **New: `words`.** The viewers' texts can be said in another language. A program that shows `egui`'s
   widgets hands a language to `escapement_tickwave_words::speak`. There is none beside English yet.
+- **`view`.** `PulseFigures::width` is the time alone. `at_least` says whether the pulse may last longer,
+  and `width_said` gives both in words. `persistence::SHAPED` and `NO_DECODE` are `Marked`, not strings.
 - **`egui`.** `Pictures` doesn't need the `decode` feature. Its `draw` takes a scale, so that two traces can
   be compared, and one `Pictures` can draw from several viewers.
 

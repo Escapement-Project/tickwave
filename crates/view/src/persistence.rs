@@ -16,6 +16,7 @@ use std::ops::Range;
 pub use escapement_tickwave_format::annotations::persistence::{Edge, SpanOf};
 use escapement_tickwave_format::annotations::{self, Colour, OverlayScale};
 use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_words::{Marked, tr, tr_mark, tr_n};
 
 use crate::ChannelInfo;
 use crate::probe::percent;
@@ -404,37 +405,37 @@ pub fn shades(counts: &[u32], folded: u64, columns: usize, dash: &[f64], out: &m
 pub fn key_words(folded: u64, total: Option<u64>, complete: bool, spanned: bool) -> String {
     if folded == 0 && (complete || total == Some(0)) {
         return match spanned {
-            true => "no occurrence in its span".into(),
-            false => "no occurrence in the recording".into(),
+            true => tr!("no occurrence in its span").into(),
+            false => tr!("no occurrence in the recording").into(),
         };
     }
     match (complete, total) {
-        (true, _) => format!("share of {}", occurrences(folded)),
-        (false, Some(total)) => {
-            format!("share of {} so far, of {}", grouped(folded), grouped(total))
-        }
-        (false, None) => format!("share of {} so far", grouped(folded)),
+        (true, _) => tr!("share of {occurrences}", occurrences = occurrences(folded)),
+        (false, Some(total)) => tr_n!(
+            folded,
+            "share of {n} so far, of {total}",
+            n = grouped(folded),
+            total = grouped(total)
+        ),
+        (false, None) => tr_n!(folded, "share of {n} so far", n = grouped(folded)),
     }
 }
 
 /// The key's words for an anchor on a channel this version can't read, `name` as the view shows
 /// it: it can have no occurrence.
 pub fn unreadable_words(name: &str) -> String {
-    format!("no occurrence: {name} is unavailable to this version")
+    tr!("no occurrence: {name} is unavailable to this version", name)
 }
 
 /// The key's line for a trace on a channel this version can't read, `name` as the view shows it,
 /// which draws nothing.
 pub fn unavailable_words(name: &str) -> String {
-    format!("{name} unavailable to this version")
+    tr!("{name} unavailable to this version", name)
 }
 
 /// `n` occurrences, grouped in threes, one in the singular.
 fn occurrences(n: u64) -> String {
-    match n {
-        1 => "1 occurrence".into(),
-        n => format!("{} occurrences", grouped(n)),
-    }
+    tr_n!(n, "{n} occurrence", "{n} occurrences", n = grouped(n))
 }
 
 /// The pointer readout's words for one trace: `from_anchor` ticks from the anchor at the source's
@@ -449,7 +450,11 @@ pub fn reading_words(
     folded: u64,
 ) -> String {
     let at = from_the_anchor(from_anchor, timebase, step);
-    let of = format!("{} of {}", grouped(count.into()), occurrences(folded));
+    let of = tr!(
+        "{n} of {all}",
+        n = grouped(count.into()),
+        all = occurrences(folded)
+    );
     match folded {
         0 => format!("{at} \u{b7} {of}"),
         n => format!("{at} \u{b7} {of}, {}", percent(f64::from(count) / n as f64)),
@@ -460,10 +465,8 @@ pub fn reading_words(
 /// after the anchor, and the minus sign `format_interval` gives a time before it.
 fn from_the_anchor(ticks: i64, timebase: Ratio, step: Ratio) -> String {
     let sign = if ticks > 0 { "+" } else { "" };
-    format!(
-        "{sign}{} from the anchor",
-        format_interval(ticks, timebase, step)
-    )
+    let time = format!("{sign}{}", format_interval(ticks, timebase, step));
+    tr!("{time} from the anchor", time)
 }
 
 /// The most pixels a fold counts, over all its traces' rows: 64 MiB of counts.
@@ -594,20 +597,21 @@ pub fn waiting_words(needs: &Needs, decode: Option<&str>) -> Option<String> {
         return None;
     }
     Some(match (decode, needs.decoded) {
-        (Some(words), _) => format!("waiting for the decode: {words}"),
-        (None, true) => "waiting for the decode".into(),
-        (None, false) => "reading the annotations".into(),
+        (Some(words), _) => tr!("waiting for the decode: {words}", words),
+        (None, true) => tr!("waiting for the decode").into(),
+        (None, false) => tr!("reading the annotations").into(),
     })
 }
 
 /// Why a fold refuses while its view shows a channel moved or trimmed, as a shaped capture does: it
 /// reads the recording as converted.
-pub const SHAPED: &str =
-    "it folds the capture as converted: Save the capture to fold its channels moved or trimmed";
+pub const SHAPED: Marked = tr_mark!(
+    "it folds the capture as converted: Save the capture to fold its channels moved or trimmed"
+);
 
 /// Why a fold refuses a table that needs decoded items or paint where its view's decode didn't
 /// bind, or it has none.
-pub const NO_DECODE: &str = "it needs the decoders, and the view's decode didn't bind";
+pub const NO_DECODE: Marked = tr_mark!("it needs the decoders, and the view's decode didn't bind");
 
 /// Why decoded anchor `analysis/kind` can't fold: no analysis of that name binds. Each host that
 /// binds the decoders says it in these words.

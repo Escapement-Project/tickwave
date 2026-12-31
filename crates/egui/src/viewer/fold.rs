@@ -18,6 +18,7 @@ use escapement_tickwave_view::persistence::{
 };
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{ChannelKind, Drawn, Error, Oversample, Recording};
+use escapement_tickwave_words::of;
 
 use super::{RETRY, Shared, Slot, Viewer, finite_range, passes};
 use crate::sync::cancel;
@@ -887,7 +888,7 @@ fn start(
         .reduce(|a, b| if b.less_than(a) { b } else { a });
     job.table = Some(table.clone());
     if shaped {
-        job.state.refused = Some(SHAPED.into());
+        job.state.refused = Some(of(SHAPED).into());
         return (job, read);
     }
     let decodes = match table.decodes(rec) {
@@ -898,7 +899,7 @@ fn start(
         }
     };
     if decodes && !job.ask.fed {
-        job.state.refused = Some(NO_DECODE.into());
+        job.state.refused = Some(of(NO_DECODE).into());
         return (job, read);
     }
     let span = match span_of(rec, &table) {
@@ -1215,7 +1216,7 @@ mod tests {
         };
         let missing = "the sidecar has no [[persistence]] table \"nothing\"";
         assert_eq!(refused("nothing").as_deref(), Some(missing));
-        assert_eq!(refused("t").as_deref(), Some(NO_DECODE));
+        assert_eq!(refused("t").as_deref(), Some(NO_DECODE.english()));
         assert_eq!(refused("d"), None);
     }
 
@@ -1343,7 +1344,7 @@ mod tests {
         until(&viewer, |v| v.folding().state.refused.is_some());
         settle(&viewer);
         let f = viewer.folding();
-        assert_eq!(f.state.refused.as_deref(), Some(SHAPED));
+        assert_eq!(f.state.refused.as_deref(), Some(SHAPED.english()));
         assert!(f.image.is_none(), "no fold's counts under the refusal");
         assert_eq!(
             viewer.fold_counts().tables_read,
@@ -1386,7 +1387,11 @@ mod tests {
             viewer.trims(true);
             settle(&viewer);
             let f = viewer.folding();
-            assert_eq!(f.state.refused.as_deref(), Some(SHAPED), "round {round}");
+            assert_eq!(
+                f.state.refused.as_deref(),
+                Some(SHAPED.english()),
+                "round {round}"
+            );
             assert!(f.image.is_none(), "round {round}");
             viewer.trims(false);
         }
