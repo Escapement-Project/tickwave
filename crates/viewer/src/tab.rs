@@ -92,6 +92,8 @@ impl Tab {
         if self.leaving.is_none()
             && !self.exporting()
             && !busy
+            // Its tables may name the decoders of one that came with it.
+            && !shared.loading()
             && let Some((opening, done)) = landed(&mut self.opening, |o| &o.result)
         {
             self.land(shared, ctx, opening, done);

@@ -530,6 +530,7 @@ fn the_command_line_is_handed_over_whole() {
         "--cursor",
         "-1us",
         "--persistence=p",
+        "--module=m.wasm",
     ]);
     let expected = Request {
         recording: whole("x.tickwave"),
@@ -538,6 +539,7 @@ fn the_command_line_is_handed_over_whole() {
         window: Some("1us..2us".into()),
         cursors: vec!["2us".into(), "-1us".into()],
         persistence: Some("p".into()),
+        modules: vec![whole("m.wasm")],
     };
     assert_eq!(given, Some(expected));
     let address = "HTTPS://e.org/a/../r.tickwave?v=1";

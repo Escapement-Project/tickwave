@@ -90,6 +90,7 @@ impl Elsewhere {
                 window: Some(format!("{}..{}", at.window.start, at.window.end)),
                 cursors: at.cursors.iter().flatten().map(i64::to_string).collect(),
                 persistence: None,
+                modules: Vec::new(),
             };
             app::start(program, recording, sidecar, &place, false)
         });

@@ -178,16 +178,20 @@ pub fn run(args: OpenArgs) -> Result<()> {
         window,
         cursors,
         persistence,
+        modules,
         ..
     } = args;
     if cursors.len() > 2 {
         bail!("--cursor marks one time or two, A and B");
     }
+    // Said here rather than in what opens, which loads them itself.
+    modules.registry()?;
     let at = At {
         annotation: at,
         window,
         cursors,
         persistence,
+        modules: modules.files(),
         new_window,
     };
     let address = is_address(&recording);
@@ -207,7 +211,7 @@ pub fn run(args: OpenArgs) -> Result<()> {
 }
 
 /// Where the viewer opens a recording: at an annotation or a decoded citation, over a window, on
-/// a persistence view.
+/// a persistence view. And with which decoders.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct At {
     pub annotation: Option<String>,
@@ -217,6 +221,8 @@ pub struct At {
     pub cursors: Vec<String>,
     /// The id of the sidecar's persistence view to show in place of the plot.
     pub persistence: Option<String>,
+    /// WASM modules of decoders to load.
+    pub modules: Vec<PathBuf>,
     /// In a window of its own, where it's the app that opens it.
     pub new_window: bool,
 }
@@ -230,6 +236,7 @@ impl At {
             window: window.map(|(start, end)| format!("{start}..{end}")),
             cursors: self.cursors.clone(),
             persistence: self.persistence.clone(),
+            modules: self.modules.clone(),
         }
     }
 }
@@ -270,10 +277,11 @@ pub struct Sidecar {
     pub check: Option<Check>,
 }
 
-/// What the viewer opens: a recording, and its sidecar.
+/// What the viewer opens: a recording, its sidecar, and the modules of decoders to read it with.
 pub struct Files {
     pub recording: Named,
     pub sidecar: Option<Sidecar>,
+    pub modules: Vec<Named>,
 }
 
 /// The most the page may save, in bytes.
@@ -349,6 +357,9 @@ impl Served {
                 page += &format!("&save={}", at(&sidecar.hand.name));
             }
         }
+        for module in &files.modules {
+            page += &format!("&module={}", at(&module.name));
+        }
         page += "&local";
         let pages = Arc::new(Pages::new(&files.recording.path, &files.recording.name));
         let (hand, save, named) = match files.sidecar {
@@ -368,11 +379,12 @@ impl Served {
             None => (None, None, Vec::new()),
         };
         let mut by_name = HashMap::new();
-        for named in [files.recording].into_iter().chain(named) {
+        let recording = [files.recording].into_iter();
+        for named in recording.chain(named).chain(files.modules) {
             if by_name.contains_key(&named.name) {
                 bail!(
-                    "two files named {} to serve: the recording, its sidecar and the files it \
-                     includes need names of their own",
+                    "two files named {} to serve: the recording, its sidecar, the files that \
+                     includes and the modules need names of their own",
                     named.name
                 );
             }
@@ -830,12 +842,14 @@ fn open_file(
 ) -> Result<()> {
     let (mut file, _, head) = read_footer(recording)?;
     let inside = || Ok(bundled(recording, &mut file, &head)?.map(|(_, files)| files));
+    let named = |path: &Path| {
+        let (name, path) = (file_name(path)?, path.to_owned());
+        anyhow::Ok(Named { name, path })
+    };
     let files = Files {
-        recording: Named {
-            name: file_name(recording)?,
-            path: recording.to_owned(),
-        },
+        recording: named(recording)?,
         sidecar: sidecar_for(&head.header, recording, sidecar, inside)?,
+        modules: (at.modules.iter().map(|m| named(m))).collect::<Result<_>>()?,
     };
     serve(site, files, at, port, browser)
 }
@@ -1039,6 +1053,7 @@ mod tests {
                 exists: true,
                 check: None,
             }),
+            modules: vec![write(dir.path(), "one wire.wasm", b"module")],
         };
         write(dir.path(), "secret.txt", b"secret");
         let served = Served::new(Box::new(Fake), TOKEN, LAUNCH.into(), files, port).unwrap();
@@ -1100,6 +1115,7 @@ mod tests {
                 exists,
                 check: Some(check),
             }),
+            modules: Vec::new(),
         };
         router(Served::new(Box::new(Fake), TOKEN, LAUNCH.into(), files, PORT).unwrap())
     }
@@ -1184,7 +1200,8 @@ mod tests {
                 page,
                 format!(
                     "/open.html?src={TOKEN}/rec%25201.tickwave\
-                     &annotations={TOKEN}/rec%25201.annotations.toml&local"
+                     &annotations={TOKEN}/rec%25201.annotations.toml\
+                     &module={TOKEN}/one%2520wire.wasm&local"
                 )
             );
         });
@@ -1255,6 +1272,7 @@ mod tests {
                 get(&router, &at("rec%201.swd.jsonl"), &[]).await.2,
                 b"generated"
             );
+            assert_eq!(get(&router, &at("one%20wire.wasm"), &[]).await.2, b"module");
             assert_eq!(
                 get(&router, &at("secret.txt"), &[]).await.0,
                 StatusCode::NOT_FOUND
@@ -1296,6 +1314,7 @@ mod tests {
         let files = || Files {
             recording: write(dir.path(), "rec 1.tickwave", b"rec"),
             sidecar: None,
+            modules: Vec::new(),
         };
         let page = |at: &At| {
             let mut served =
@@ -1402,6 +1421,13 @@ mod tests {
                 exists: true,
                 check: None,
             }),
+            modules: vec![],
+        };
+        assert!(Served::new(Box::new(Fake), TOKEN, LAUNCH.into(), files, PORT).is_err());
+        let files = Files {
+            recording: named("rec.tickwave"),
+            sidecar: None,
+            modules: vec![named("rec.tickwave")],
         };
         assert!(Served::new(Box::new(Fake), TOKEN, LAUNCH.into(), files, PORT).is_err());
     }

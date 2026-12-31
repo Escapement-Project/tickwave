@@ -848,6 +848,8 @@ struct OpenArgs {
     /// place of the plot.
     #[arg(long, value_name = "ID")]
     persistence: Option<String>,
+    #[command(flatten)]
+    modules: Modules,
     /// The page's port. Without it, the system chooses one.
     #[arg(long)]
     port: Option<u16>,

@@ -94,7 +94,7 @@ use navigation::{OpenAt, parse_cursor, parse_window};
 use recent::Recent;
 use reopened::{Reopened, TABS};
 use settings::{Settings, settings_path, settings_problem};
-use shared::Shared;
+use shared::{Loaded, Shared};
 use tab::Tab;
 
 #[cfg(not(test))]
@@ -137,6 +137,11 @@ struct Args {
     /// place of the plot. With an ID the sidecar lacks, the plot shows, and the window says so.
     #[arg(long, requires = "capture", value_name = "ID")]
     persistence: Option<String>,
+    /// A WASM module of decoders that may be named beside those built in, each as
+    /// `<whose>/<decoder>`. Give it again for more modules. Its code reaches nothing but the lines
+    /// and items it decodes.
+    #[arg(long = "module", requires = "capture", value_name = "FILE")]
+    modules: Vec<PathBuf>,
     /// Open a window of its own. Without it, the window that has the recording open comes to the
     /// front, else what's given gets a tab in a window that's there.
     #[arg(long)]
@@ -240,11 +245,27 @@ impl App {
         match args.capture {
             Some(capture) => {
                 (app.tab).open_given(&mut app.shared, ctx, capture, args.sidecar, target);
+                app.load_given(ctx, args.modules);
             }
             None if !args.new_window => app.reopen(),
             None => {}
         }
         app
+    }
+
+    /// Gives each capture open the decoders of the modules that have loaded.
+    fn take_modules(&mut self) {
+        while let Some(Loaded { file, given, gave }) = self.shared.poll_module() {
+            if let (true, Err(why)) = (given, &gave) {
+                self.tab.error = Some(format!("Couldn't load {file}: {why}"));
+            }
+            for tab in self.behind.row_mut(&mut self.tab) {
+                if let Some(capture) = &mut tab.capture {
+                    capture.take_registry(&self.shared.registry);
+                    capture.module_loaded(&file, gave.clone());
+                }
+            }
+        }
     }
 
     /// Does what the reader asked for.
@@ -440,18 +461,12 @@ impl eframe::App for App {
         self.take_handed(ctx, frame);
         self.face.wear(ctx);
         self.sized(ctx);
-        let loaded = self.shared.poll_module();
+        self.take_modules();
         if let Some(problem) = self.shared.poll_served() {
             self.tab.error = Some(problem);
         }
         self.tab.wake(&mut self.shared, ctx);
         for tab in self.behind.row_mut(&mut self.tab) {
-            if let Some((name, gave)) = &loaded
-                && let Some(capture) = &mut tab.capture
-            {
-                capture.take_registry(&self.shared.registry);
-                capture.module_loaded(name, gave.clone());
-            }
             tab.go_on(&mut self.shared, ctx);
         }
         self.open_asked(ctx);

@@ -1828,6 +1828,7 @@ mod keys;
 mod left;
 mod merging;
 mod met;
+mod modules;
 mod naming;
 mod preferences;
 mod recent;

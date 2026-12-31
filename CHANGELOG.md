@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Both viewers
+
+- **Open with somebody else's decoders.** `tickwave open capture.tickwave --module one_wire.wasm` loads them
+  with the recording, in the app or the browser. Give `--module` again for another file. `tickwave-viewer`
+  takes it too.
+
 ## v0.5.0
 
 ### Both viewers

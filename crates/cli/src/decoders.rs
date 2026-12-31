@@ -33,6 +33,11 @@ impl Modules {
         self.modules.iter().map(flag).collect()
     }
 
+    /// Their files, as given.
+    pub fn files(self) -> Vec<PathBuf> {
+        self.modules
+    }
+
     pub fn registry(&self) -> Result<Registry> {
         let mut registry = escapement_tickwave_decoders::recipe::registry();
         for module in &self.modules {
