@@ -1,12 +1,13 @@
 // The persistence views of a recording as its reader has them, in the converter's module, which the
 // Open page has anyway: crates/convert-wasm/src/persistences.rs has the calls.
 
-import init, { Persistences, renamedPersistences } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import init, { Persistences, renamedPersistences, speak } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import type { DeclaredPersistence, PersistenceAnchor } from "../annotations.ts";
 import type { Usual } from "../decode/protocol.ts";
 import type { Ask, Holds, Kept, Setup, Stand } from "../elements/laying.ts";
 import type { Ticks } from "../elements/showing.ts";
 import { moduleAt } from "../module.ts";
+import { spoken } from "../tr.ts";
 import type { Ratio } from "../source.ts";
 import type { LaidTable } from "./protocol.ts";
 
@@ -70,7 +71,12 @@ export function renamed(tables: readonly DeclaredPersistence[], channels: Readon
 
 const module = moduleAt(new URL("./tickwave-convert.wasm", import.meta.url));
 
+let speaks = false;
+
 /** Loads the module, once. */
 export async function loadLaid(): Promise<void> {
   await init({ module_or_path: await module() });
+  const language = speaks ? null : spoken();
+  if (language) speak(JSON.stringify(language));
+  speaks = true;
 }

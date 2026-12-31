@@ -3,6 +3,7 @@
 // the rest are (crates/look/src/dot_row.rs). This draws them in the page's colours.
 
 import type { Palette } from "../palette.ts";
+import { tr, trMark } from "../tr.ts";
 
 /** What dots are asked for, in CSS pixels but for `ratio`, the device's to one of them. */
 export interface DotsAsk {
@@ -82,7 +83,7 @@ export interface LengthRow {
 }
 
 /** What the row's name says. */
-export const LENGTHS_NAME = "how long each lasts";
+export const LENGTHS_NAME = trMark("how long each lasts");
 /** A row's height, and the least and the most a reader gives it, in CSS pixels. */
 export const LENGTHS_PX = 76;
 export const LENGTHS_LIMITS = [48, 400] as const;
@@ -179,5 +180,5 @@ export function drawLengths(d: DrawLengths): void {
 /** What the marks of `row`'s scale say in one line, the shortest first: "10 µs to 1 ms". */
 export function lengthsLine(row: LengthRow | undefined): string {
   const marks = [...(row?.dots?.marks ?? [])].sort((a, b) => b.y - a.y);
-  return marks.length < 2 ? (marks[0]?.says ?? "") : `${marks[0].says} to ${marks.at(-1)!.says}`;
+  return marks.length < 2 ? (marks[0]?.says ?? "") : tr("{first} to {second}", { first: marks[0].says, second: marks.at(-1)!.says });
 }

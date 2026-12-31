@@ -3,6 +3,7 @@
 
 import { formatBrief, formatBytes } from "./readouts.ts";
 import { channelExtent, readingStep, type RecordingInfo } from "./source.ts";
+import { trN } from "./tr.ts";
 
 /**
  * The first tick a view of `shown` channels spans: the capture's start, or earlier where a channel's
@@ -36,7 +37,7 @@ export function summaryFacts(info: RecordingInfo, shown?: readonly number[], nam
   const indices = shown && shown.length > 0 ? [...new Set(shown)] : all;
   const names = indices.map((i) => named?.get(info.channels[i].name) ?? info.channels[i].name);
   const n = info.channels.length;
-  const count = indices.length === n ? `${n} channel${n === 1 ? "" : "s"}` : `${indices.length} of ${n} channels`;
+  const count = indices.length === n ? trN(n, "{n} channel", "{n} channels", { n }) : trN(n, "{shown} of {n} channels", { shown: indices.length, n });
   const facts: [string, string][] = [
     ["fact-length", formatBrief(shownExtent(info, indices), info.timebase, readingStep(info))],
     ["fact-channels", names.length > NAMED_MOST ? count : `${count}: ${names.join(", ")}`],

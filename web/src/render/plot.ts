@@ -52,6 +52,7 @@ import { NAME_PX, TRACE_PX, drawNames, keyWidth, linesIn, nameEnd, nameMiddle, N
 import { AXIS_HEIGHT, drawMarks, flagsOf, heldAt, washMarked, type Flag } from "./marks.ts";
 import { drawTrace, lostIn, shadeLost, type Stretch, type TraceFrame, type TraceLook } from "./row-trace.ts";
 import { EDGES_AT_MOST, shareOf, Track, type Tile } from "./track.ts";
+import { of, tr, trMark } from "../tr.ts";
 
 /** Added to a role's name where a decode's paint from a provisional window gives it. */
 const PROVISIONAL = "\u0001provisional";
@@ -156,7 +157,7 @@ const SWATCH_GAP = 7;
 const SPLIT_PX = 22;
 const MARKS_GAP = 10;
 /** What the row of a channel this version can't read says. */
-export const UNAVAILABLE = "unavailable to this version";
+export const UNAVAILABLE = trMark("unavailable to this version");
 /** A zoom step's ease, in milliseconds, in a view and an inset. */
 export const EASE_MS = 150;
 /** Opacity of what the reader is moving, at the place it would land. */
@@ -175,7 +176,7 @@ const REST_MS = 400;
 
 /** A failed read as the reader meets it: data that did not load. The name stays, for a page to tell the cause. */
 function notLoaded(e: unknown): Error {
-  const out = named(e instanceof Error ? e.name : "Error", `Data did not load: ${e instanceof Error ? e.message : String(e)}`);
+  const out = named(e instanceof Error ? e.name : "Error", tr("Data did not load: {why}", { why: e instanceof Error ? e.message : String(e) }));
   out.cause = e;
   return out;
 }
@@ -636,7 +637,7 @@ export class Plot {
   /** What the lane says for itself: `emptyLane` where no annotation, drawn in the lane or painting
    * a row, falls on a shown channel, nor one is being written; else nothing. */
   laneSays(): string | null {
-    const say = this.emptyLane;
+    const say = this.emptyLane === null ? null : of(this.emptyLane);
     const l = this.layout;
     if (say === null || this.draft !== null || !l || l.laneHeight === 0) return null;
     // Asked at every draw; the list is walked again only for other annotations or other channels.
@@ -1346,7 +1347,7 @@ export class Plot {
     // In the line over the row they stand beside the reading, not over it.
     const gap = this.#titled ? MARKS_GAP : 4;
     const wide = (text: string) => this.measure(text, this.#font(AXIS_PX)) + gap;
-    if (row.kind === "lengths") return wide(this.#titled ? `${WIDEST_LENGTH} to ${WIDEST_LENGTH}` : WIDEST_LENGTH);
+    if (row.kind === "lengths") return wide(this.#titled ? tr("{first} to {second}", { first: WIDEST_LENGTH, second: WIDEST_LENGTH }) : WIDEST_LENGTH);
     const scale = r?.range ? this.scaleWidth(r) : 0;
     return scale === 0 ? 0 : scale + gap;
   }
@@ -1880,7 +1881,7 @@ export class Plot {
     if (c.kind === "unavailable") {
       ctx.font = nameFont;
       ctx.fillStyle = p.ink2;
-      ctx.fillText(UNAVAILABLE, l.plotLeft + 6, r.top + r.height / 2 + 4, l.plotRight - l.plotLeft - 12);
+      ctx.fillText(of(UNAVAILABLE), l.plotLeft + 6, r.top + r.height / 2 + 4, l.plotRight - l.plotLeft - 12);
       return;
     }
     this.#drawTrace(r, r.track, r.range, null, grid, revealX);
