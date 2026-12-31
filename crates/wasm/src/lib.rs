@@ -29,9 +29,18 @@ use escapement_tickwave_look::{Tails, names};
 #[cfg(feature = "annotations")]
 use escapement_tickwave_present::persistence::{Anchor, By, Channel, Holds};
 use escapement_tickwave_view as view;
+use escapement_tickwave_words::Language;
 #[cfg(feature = "annotations")]
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
+
+/// Has the module say its texts in the language whose file is `json`.
+#[wasm_bindgen]
+pub fn speak(json: &str) -> Result<(), JsError> {
+    let language = Language::read(json).map_err(|why| JsError::new(&why))?;
+    escapement_tickwave_words::speak(Some(language));
+    Ok(())
+}
 
 /// About the most a recording's annotation parts take once read: they are kept for as long as it is
 /// open, whatever the page's bound. A part of 4 MiB takes a few hundred bytes of a file, so a small

@@ -438,7 +438,7 @@ export class FindList extends Search {
   constructor(host: ListsHost) {
     super(host);
     const f = this.field;
-    Object.assign(f, { type: "text", placeholder: "0x02, nack, IRQ, 260.3 ms", spellcheck: false, autocomplete: "off" });
+    Object.assign(f, { type: "text", placeholder: tr("0x02, nack, IRQ, 260.3 ms"), spellcheck: false, autocomplete: "off" });
     f.dataset.key = "find";
     f.title = tr('Items side by side that hold these words, such as 0x1A 0x20. "Text" in quotes is its bytes.');
     f.setAttribute("aria-label", tr("Find"));

@@ -11,6 +11,7 @@ escapement-tickwave-format = { version = "0.5.0", path = "../format", default-fe
 escapement-tickwave-look = { version = "0.5.0", path = "../look" }
 escapement-tickwave-present = { version = "0.5.0", path = "../present" }
 escapement-tickwave-view = { version = "0.5.0", path = "../view", default-features = false }
+escapement-tickwave-words = { version = "0.5.0", path = "../words" }
 js-sys = "0.3.107"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

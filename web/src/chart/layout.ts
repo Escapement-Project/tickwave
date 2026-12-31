@@ -4,6 +4,7 @@
 import { scaleLinear, scaleLog } from "d3-scale";
 import type { ChartData, Point, Series } from "./data.ts";
 import { grouped, toNumber } from "./decimal.ts";
+import { tr } from "../tr.ts";
 
 /** The plot's margins, as the landing page's Figure 1 has them; the left one grows for wider y labels. */
 const LEFT = 52;
@@ -133,7 +134,7 @@ export function layout(
     .forEach((s, row) =>
       s.points.forEach((p, i) => {
         if (p && p.value == null && (p.failed || p.partial)) {
-          fails.push({ index: i, x: xs[i], y: bottom - 10 - 16 * row, point: p, text: `${s.short} failed`, series: s.id });
+          fails.push({ index: i, x: xs[i], y: bottom - 10 - 16 * row, point: p, text: tr("{name} failed", { name: s.short }), series: s.id });
         }
       }),
     );

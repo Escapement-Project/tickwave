@@ -1173,7 +1173,7 @@ export class TickwaveView extends TickwaveElement {
 
   /** `l`, the recording shown, has `annotations` now: the note in focus stays. */
   #reannotated(l: Loaded, annotations: Resolved): void {
-    this.#plot.emptyLane = this.#tools && annotations.errors.length === 0 ? of(EMPTY_LANE) : null;
+    this.#plot.emptyLane = this.#tools && annotations.errors.length === 0 ? EMPTY_LANE : null;
     this.#loaded = { ...l, annotations: this.#asShown(annotations) };
     this.reportSidecar(annotations);
     this.#apply();
@@ -1354,7 +1354,7 @@ export class TickwaveView extends TickwaveElement {
           this.#keepLane(list);
           this.#settleStored(this.#storedKey(head.src), list.declared.view);
           if (!at && this.#textSeq !== seq) return this.#loaded;
-          this.#plot.emptyLane = this.#tools && list.errors.length === 0 ? of(EMPTY_LANE) : null;
+          this.#plot.emptyLane = this.#tools && list.errors.length === 0 ? EMPTY_LANE : null;
           if (at) first({ ...head, annotations: list });
           else {
             this.#loaded = { ...this.#loaded!, annotations: this.#asShown(list) };
