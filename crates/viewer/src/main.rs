@@ -193,7 +193,7 @@ struct App {
 impl App {
     fn new(ctx: &Context, mut args: Args) -> Self {
         desktop::install(ctx);
-        look::install(ctx);
+        desktop::raise_buttons(ctx);
         desktop::follow_desktop_face(ctx);
         desktop::follow_desktop_motion(ctx);
         // Spool files a run that stopped left behind, off the window's thread.

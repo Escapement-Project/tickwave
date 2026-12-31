@@ -43,6 +43,13 @@ test("a one-channel recording says one channel; one without a size leaves it out
   assert.deepEqual(summaryFacts(CJTAG, [0, 2], new Map([["TCKC", "clock"]]))[1], ["fact-channels", "2 of 3 channels: clock, SWO"]);
 });
 
+test("more channels than a line has room for are counted, not named", () => {
+  const wires = (n: number): RecordingInfo => ({ ...CJTAG, channels: Array.from({ length: n }, (_, k) => digital(`W${k}`, 1_000_000)) });
+  assert.match(summaryFacts(wires(16))[1][1], /^16 channels: W0, .*, W15$/);
+  assert.equal(summaryFacts(wires(200))[1][1], "200 channels");
+  assert.match(summaryFacts(wires(200), [0, 1])[1][1], /^2 of 200 channels: W0, W1$/);
+});
+
 test("the span a view of some channels covers reaches over the samples an analog one lost after its last", () => {
   // V samples every 1,000 ticks from 0 to 500,000; three lost after its last reach 503,000.
   const v = { kind: "analog" as const, name: "V", end: 500_000, unit: "V", first: 0, period: { num: 1000, den: 1 }, count: 500, resolution: null, min: 0, max: 1 };

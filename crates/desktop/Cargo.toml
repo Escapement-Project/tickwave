@@ -7,6 +7,10 @@ license = "(MIT OR Apache-2.0) AND OFL-1.1"
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# `raise_buttons`. egui calls the styles that a widget gives its classes experimental.
+buttons = ["egui/experimental"]
+
 [dependencies]
 egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
 escapement-tickwave-files = { version = "0.4.0", path = "../files" }

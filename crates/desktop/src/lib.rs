@@ -16,6 +16,8 @@
 // `design/build.py --check` can compare it.
 pub mod tokens;
 
+#[cfg(feature = "buttons")]
+mod buttons;
 mod face;
 mod motion;
 mod pending;
@@ -27,12 +29,14 @@ mod switch;
 mod tests;
 mod turn;
 
+#[cfg(feature = "buttons")]
+pub use buttons::{PRIMARY, raise_buttons};
 pub use face::{FaceChoice, KeptFace, desktop_face, follow_desktop_face, set_desktop_face};
 pub use motion::{follow_desktop_motion, motion, set_motion};
 pub use pending::{Pending, Stopped};
 pub use rfd;
 pub use settings::{change, change_spare, keep, kept};
-pub use style::{FONT_LICENCES, RADIUS, Role, face, focus_ring, space, text};
+pub use style::{FONT_LICENCES, RADIUS, Role, face, focus_ring, space, text, worn};
 pub use tokens::{DAY, FOCUS_WIDTH, Face, NIGHT, WASH};
 
 /// Fonts, text styles and both faces' visuals for the window. The theme picks the face:

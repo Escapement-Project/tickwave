@@ -37,6 +37,8 @@
 
 - N and P pass over an error you've just said to expect.
 - A view in an article has Open in tickwave before it's opened, too, beside Open.
+- Dragging and zooming a recording with a hundred channels or more goes smoother, and the line over a view
+  counts them where it named every one.
 - The Open page doesn't hang on a recording with hundreds of thousands of notes.
 - Leaving the page while a change is still going into the sidecar asks first.
 - Taking a merge apart keeps Save for a channel that you worked out on a finished recording.
@@ -90,17 +92,19 @@
   `FormAsk` has `Unplace`, which asks you to take your cursors away. `Palette::from(&Face)` gives the face's
   text font for `labels`, so your rows' names take another width, and a line of notes is 18 px high.
   A graph shows a simulator's wires by short names where `Graph::names` gives none. `Viewer::names` has them
-  for words of your own, and `ChannelRow::of` takes them.
+  for words of your own, and `ChannelRow::of` takes them. `SmallRecording::of` draws the channels you name.
   For an Undo of your own, `Lays` has `kept` and `put_back` in place of `undo`, and `Decode` has
   `take_recipe` and `row_of`.
   `Graph::two_levels` shows the form for a digital channel, and `TwoLevels` holds it. `RowWay` has `Digital`
   and `Levels`, and `ShapeState::set_follows` has one channel move with another.
+- **`desktop`.** With the `buttons` feature, `raise_buttons` gives a window the buttons that tickwave's own
+  viewer has.
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
 - `format`'s `bundle::bundled_tail_on` takes the threads to compress on, and says after each part of the
   annotations how many are done.
 - **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
   `derive::resolve` leaves those out, and `derive::levels` checks them. `merge::worked` can make one again at
-  other levels while a note or a decoder names it. `merge` takes an `Output`, which it can read back, and
+  other levels while a note or a decoder names it. `merge` takes an `Output`, which it can read back.
   `Input` has the sidecar `beside` a recording. `Settings::preview` gives a merge's notes before there is
   one, and `came_along` says what came. `Note` has other variants.
 - **`look`.** `Crossings` reads what a digital channel made from an analog one would show, without making

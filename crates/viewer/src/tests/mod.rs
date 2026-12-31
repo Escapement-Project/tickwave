@@ -489,7 +489,7 @@ fn dropping(app: &mut App, ctx: &Context, paths: &[PathBuf]) {
 /// Puts `ctx` in the face and the look the app wears.
 fn dressed(ctx: &Context) {
     desktop::install(ctx);
-    look::install(ctx);
+    escapement_tickwave_desktop::raise_buttons(ctx);
 }
 
 /// A context with AccessKit on, in what the app wears.

@@ -25,7 +25,7 @@ const GAP: f32 = 4.0;
 /// about two for each point.
 const LINE: f64 = 2.0;
 
-/// The first channels of a recording under one another, each from the recording's first tick to its
+/// Some channels of a recording under one another, each from the recording's first tick to its
 /// last: how far each reaches in each column. It draws at any size without the recording, and a host
 /// can keep it (`to_bytes`), so that listing recordings reads none.
 #[derive(Clone, Debug)]
@@ -44,20 +44,34 @@ const HIGH: Column = [0, 0, u8::MAX];
 const LOW: Column = [u8::MAX, u8::MAX, u8::MAX];
 
 impl SmallRecording {
-    /// Reads `recording` in `columns` columns, about two for each point it will be wide. None where
-    /// no channel of it can be read.
+    /// Reads the first channels of `recording` in `columns` columns, about two for each point it will
+    /// be wide. None where no channel of it can be read.
     pub fn read(
         recording: &Recording,
         columns: u16,
         cancel: &AtomicBool,
     ) -> Result<Option<Self>, Error> {
+        let all: Vec<usize> = (0..recording.channels().len()).collect();
+        Self::of(recording, &all, columns, cancel)
+    }
+
+    /// As `read`, but of these `channels`, by their places in the recording and in this order: the
+    /// first six that can be read.
+    pub fn of(
+        recording: &Recording,
+        channels: &[usize],
+        columns: u16,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Self>, Error> {
         let whole = 0..recording.length();
         let mut query = Query::new(whole.clone(), columns.into());
-        query.channels = (recording.channels().iter().enumerate())
-            .filter(|(_, c)| c.kind != ChannelKind::Unavailable)
-            .map(|(k, _)| k)
-            .take(LANES)
-            .collect();
+        for &c in channels {
+            let channel = recording.channels().get(c);
+            let reads = channel.is_some_and(|c| c.kind != ChannelKind::Unavailable);
+            if reads && !query.channels.contains(&c) && query.channels.len() < LANES {
+                query.channels.push(c);
+            }
+        }
         if query.channels.is_empty() || columns == 0 || whole.is_empty() {
             return Ok(None);
         }
