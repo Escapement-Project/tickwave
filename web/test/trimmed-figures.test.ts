@@ -8,11 +8,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openTickwave } from "../scripts/node-wasm.ts";
-import { samplePlace, valueAt } from "../src/elements/measured.ts";
+import { between, cyclesOver, edgesIn, periodPlace, pulseAt, samplePlace, valueAt, type Read } from "../src/elements/measured.ts";
+import { digitalCells, noteOf } from "../src/elements/measure-rows.ts";
 import { MergedSource } from "../src/merged-source.ts";
 import type { PairsAsk, TotalsAsk, TotalsRead } from "../src/pairs.ts";
 import { ShapedSource } from "../src/shaped-source.ts";
-import type { RecordingInfo, Source } from "../src/source.ts";
+import type { DigitalChannel, RecordingInfo, Source } from "../src/source.ts";
 import { tickwaveCommand } from "./cli.ts";
 
 const OUT = mkdtempSync(join(tmpdir(), "tickwave-kept-"));
@@ -107,6 +108,72 @@ test("pairs come to what they do in the file, moved and trimmed", async () => {
   for (const tick of [1101, 1102, 5104, 5105]) assert.equal(await valueAt(l, I, tick), await valueAt({ info: file.info, source: asSource(file) }, I, tick), `${tick}`);
   assert.deepEqual([await valueAt(l, I, 1101), await valueAt(l, I, 5105)], [null, null]);
 });
+
+/** What the list A to B says of wire `name` over each of `spans`, from either edge, and where it takes
+ * the view for its shortest period and its longest. */
+async function does({ info, source }: Read, name: string, spans: readonly (readonly [number, number])[]) {
+  const i = named(info, name);
+  const c = info.channels[i] as DigitalChannel;
+  const over = async ([start, end]: readonly [number, number], from: "rise" | "fall") => {
+    const read = await between({ info, source }, i, { start, end }, from);
+    // Those a selection's event has are counted by themselves.
+    assert.equal(await edgesIn({ info, source }, i, { start, end }), read?.edges ?? 0);
+    assert.equal((await cyclesOver({ info, source }, i, { start, end }, from)).starts, read?.cycles.starts ?? 0);
+    const says = digitalCells(c, read, from, info.timebase).map((cell) => cell.says.replaceAll("\u00a0", " "));
+    const places = read && [periodPlace(c, read.cycles, "shortest"), periodPlace(c, read.cycles, "longest")];
+    return { says: [...says, noteOf(c, read?.gaps ?? 0)].join(" | "), places };
+  };
+  return Promise.all(spans.flatMap((s) => [over(s, "rise"), over(s, "fall")]));
+}
+const NOTHING = "– | – | – | – | – | – | ";
+
+test("a wire does from A to B what it does in the file, moved and cut on an edge at either end", async () => {
+  // It rises at 100 µs and every 200 from there, for 100. The file starts with E.
+  const csv = join(OUT, "clock.csv");
+  writeFileSync(csv, `Time [s],D,E\n${Array.from({ length: 1200 }, (_, i) => `${(i / 1e6).toFixed(6)},${Math.floor(i / 100) % 2},${Number(i > 5)}`).join("\n")}\n`);
+  const [r, saved] = [await written("convert", "csv", csv), await written("convert", "csv", csv, "--offset", "D=30us", "--keep", "D=300us..900us")];
+  const page = new ShapedSource(asSource(r), r.info);
+  page.setOffset(0, 30);
+  page.keep(keeping(r.info, { D: [300, 900] }));
+  const [shown, file] = [{ info: page.shapedInfo, source: page }, { info: saved.info, source: asSource(saved) }];
+  // Over it all, to the cut's end, from inside to past it, inside, over its end, before it and after.
+  const spans = [[0, 1200], [100, 930], [500, 1000], [440, 480], [929, 931], [0, 330], [930, 1100]] as const;
+  const says = await does(shown, "D", spans);
+  assert.deepEqual(says, await does(file, "D", spans));
+  assert.equal(says[0].says, "6 | 3 | 200 µs | 200 µs | 200 µs | 5.00 kHz | ");
+  assert.equal(says[6].says, "stays low | ");
+  assert.deepEqual(says.slice(10).map((s) => s.says), Array(4).fill(NOTHING));
+  for (const tick of [329, 330, 929, 930]) assert.equal((await pulseAt(shown, 0, tick)) === null, (await pulseAt(file, 0, tick)) === null, `${tick}`);
+  assert.deepEqual([await pulseAt(shown, 0, 329), await pulseAt(shown, 0, 930)], [null, null]);
+});
+
+for (const { path, name, keeps, gaps } of [
+  { path: "fixtures/energy.tickwave", name: "DIO0", keeps: [["2ms", "10200us"], ["10200us", "20ms"], ["10100us", "10400us"]], gaps: [[10_000, 10_500]] },
+  // Its gaps are in pages.
+  { path: "fixtures/paged-gaps.tickwave", name: "A", keeps: [["13us", "101us"], ["101us", "300us"], ["12600ns", "13400ns"]], gaps: [[12.5, 13.5], [100.5, 101.5]] },
+]) {
+  test(`${name} cut in a gap does what it does in the merged file, which doesn't have that gap`, async () => {
+    const inputs = ["fixtures/identify-swd.tickwave", path] as const;
+    const [swd, r] = await Promise.all(inputs.map((p) => openTickwave(p)));
+    const merged = new MergedSource([{ source: asSource(swd), info: swd.info, stem: "swd" }, { source: asSource(r), info: r.info, stem: "other" }]);
+    const info = merged.mergedInfo;
+    const us = info.timebase.num / info.timebase.den / 1e6;
+    const page = new ShapedSource(merged, info);
+    // Up to each gap, in it, from it on, over it, and over everything.
+    const spans = [...gaps.flatMap(([a, b]) => [[a - 9, a], [a + 0.1, a + 0.3], [b, b + 9], [a - 9, b + 9]]), [0, 1e6]].map(([a, b]) => [Math.round(a * us), Math.round(b * us)] as const);
+    const nothing: number[] = [];
+    for (const [from, to] of keeps) {
+      const ticks = [from, to].map((s) => Number.parseFloat(s) * us * (s.endsWith("ms") ? 1000 : s.endsWith("ns") ? 0.001 : 1)) as [number, number];
+      page.keep(keeping(info, { [name]: ticks }));
+      const says = await does({ info: page.shapedInfo, source: page }, name, spans);
+      const saved = await written("merge", ...inputs, "--keep", `${name}=${from}..${to}`);
+      if (named(saved.info, name) >= 0) assert.deepEqual(says, await does({ info: saved.info, source: asSource(saved) }, name, spans), `${from}..${to}`);
+      nothing.push(says.filter((s) => s.says === NOTHING).length);
+    }
+    assert.ok(nothing[0] > 0 && nothing[0] < 2 * spans.length && nothing[1] > 0 && nothing[1] < 2 * spans.length);
+    assert.equal(nothing[2], 2 * spans.length, "a gap is all that is left");
+  });
+}
 
 test("the place of a figure is among the samples kept", async () => {
   const csv = join(OUT, "twice.csv");

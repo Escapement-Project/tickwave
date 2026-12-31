@@ -6,10 +6,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { between, gapsIn, periodPlace, samplePlace, selectedPeriods, valueAt, type Span } from "../src/elements/measured.ts";
+import { between, periodPlace, samplePlace, selectedPeriods, valueAt, type Read, type Span } from "../src/elements/measured.ts";
 import type { Cycles } from "../src/readouts.ts";
 import { axisTick, channelSampleTick, mapOf, sampleHolding, spanned, type AnalogChannel, type DigitalChannel, type RecordingInfo, type Source } from "../src/source.ts";
 import { openTickwave } from "../scripts/node-wasm.ts";
+
+const gapsIn = async (l: Read, index: number, start: number, end: number) => (await between(l, index, { start, end }, "rise"))!.gaps;
 
 // paged-gaps' A rises at 4 j µs for j from 1 to 249 and falls 2 µs later, and is not known from
 // 0.5 to 1.5 µs into each odd cycle j up to 199: 100 gaps, 4,500 to 5,500 ticks, 12,500 to 13,500,
@@ -159,7 +161,7 @@ test("a wire stays at a level only where it is known all through, from its start
     const r = await openTickwave(path);
     return { info: r.info, source: r as unknown as Source };
   };
-  const stays = async (at: Awaited<ReturnType<typeof l>>, index: number, start: number, end: number) => (await between(at, index, { start, end }, "rise")).stays;
+  const stays = async (at: Awaited<ReturnType<typeof l>>, index: number, start: number, end: number) => (await between(at, index, { start, end }, "rise"))?.stays;
   // crates/format/examples/gaps.rs: middle-gap's B is high from 100 to 200 µs, and its A isn't
   // known from 600 to 700.
   const middle = await l("fixtures/middle-gap.tickwave");
@@ -170,4 +172,9 @@ test("a wire stays at a level only where it is known all through, from its start
   const { end } = middle.info.channels[1] as DigitalChannel;
   assert.equal(await stays(middle, 1, 900_000, end), 0);
   assert.equal(await stays(middle, 1, 900_000, end + 1), null, "past what it records");
+  assert.equal(await between(middle, 1, { start: end, end: end + 10 }, "rise"), null, "after it");
+  // leading-gap's A isn't known before 300 µs, and rises at 400.
+  const leading = await l("fixtures/leading-gap.tickwave");
+  assert.equal(await between(leading, 0, { start: 0, end: 300_000 }, "rise"), null, "before it");
+  assert.equal((await between(leading, 0, { start: 0, end: 300_001 }, "rise"))?.stays, null);
 });

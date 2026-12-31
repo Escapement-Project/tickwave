@@ -9,6 +9,7 @@ use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::pairs::Pair;
 use escapement_tickwave_view::runs::{Runs, index_at_or_after};
 use escapement_tickwave_view::shape::ChannelShape;
+use escapement_tickwave_view::spans::known_spans;
 use escapement_tickwave_view::{ChannelKind, Error, Recording, statistics_names};
 
 /// What the figure is called that a channel reads where the row starts.
@@ -80,8 +81,9 @@ impl Figure {
 
 /// Where on `rec`'s axis channel `c` has what the recording holds of it that Save writes with the
 /// channels shaped as `shape` has them: a figure over what of a stretch lies there is that recording's,
-/// a sample placed between two ticks to within one. Nowhere for a channel worked out from two that aren't
-/// moved and trimmed alike, which that recording doesn't have.
+/// a sample placed between two ticks to within one. A wire cut in a gap is known from the gap's end,
+/// or up to its start. Nowhere for a channel worked out from two that aren't moved and trimmed alike,
+/// which that recording doesn't have.
 pub fn kept(rec: &Recording, shape: &[ChannelShape], c: usize) -> Result<Range<i64>, Error> {
     const ALL: Range<i64> = i64::MIN..i64::MAX;
     if shape.is_empty() {
@@ -103,7 +105,9 @@ pub fn kept(rec: &Recording, shape: &[ChannelShape], c: usize) -> Result<Range<i
     let map = rec.mapping(c)?;
     let to = map.axis_saturating(trim.end);
     if matches!(kind, ChannelKind::Digital) {
-        return Ok(map.axis_saturating(trim.start)..to);
+        let known = known_spans(&rec.known(c)?, map.axis_saturating(trim.start), to);
+        let ends = known.first().zip(known.last());
+        return Ok(ends.map_or(0..0, |(first, last)| first.start..last.end));
     }
     // The sample before the first kept is cut whole, though its time reaches past the cut.
     let runs = rec.runs(c)?;
@@ -199,7 +203,7 @@ mod tests {
         AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, Exact, IntCoding,
         SourceFormat, SourceHeader,
     };
-    use escapement_tickwave_format::model::Ratio;
+    use escapement_tickwave_format::model::{Gap, Ratio};
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
     use escapement_tickwave_view::Cache;
 
@@ -234,7 +238,8 @@ mod tests {
         Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap()
     }
 
-    /// V, I and their product P, 1 to 8 every two and a half ticks from 0, and a wire D.
+    /// V, I and their product P, 1 to 8 every two and a half ticks from 0, and a wire D, which isn't
+    /// known from 9 to 12.
     fn power() -> Recording {
         let timebase = Ratio::integer(1000).unwrap();
         let every = Ratio::new(5, 2).unwrap();
@@ -255,6 +260,8 @@ mod tests {
                 w.sample(c, v).unwrap();
             }
         }
+        let (from, to, level) = (9, 12, false);
+        w.gap(2, Gap { from, to, level }).unwrap();
         file.extend(w.take_output());
         file.extend(w.finish(20, &[20], Finish::default()).unwrap().tail);
         Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap()
@@ -276,6 +283,9 @@ mod tests {
             ("another", vec![shape(v, 0, cut.clone())], i, ALL),
             ("no sample", vec![shape(v, 0, Some(18..20))], v, 0..0),
             ("a wire", vec![shape(d, 0, cut.clone())], d, 6..18),
+            ("up to a gap", vec![shape(d, 5, Some(6..10))], d, 6..9),
+            ("from a gap", vec![shape(d, 0, Some(10..18))], d, 12..18),
+            ("a gap", vec![shape(d, 0, Some(9..12))], d, 0..0),
             ("one factor", vec![shape(i, 0, cut.clone())], p, 0..0),
             ("one moved", vec![shape(i, 3, None)], p, 0..0),
             (

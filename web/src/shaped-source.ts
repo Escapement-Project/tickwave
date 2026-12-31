@@ -10,7 +10,7 @@ import type { TotalsAsk, TotalsReading } from "./pairs.ts";
 import type { Grid } from "./render/columns.ts";
 import type { Pulse, PulseAsk } from "./render/lengths.ts";
 import type { Span } from "./shape-rules.ts";
-import { axisTick, cyclesIn, firstAt, firstLeft, listedOnAxis, mapOf, placed, placedTrace, product, spanned, spansBy, type AnalogChannel, type Channel, type Crossing, type CrossingTrace, type Edges, type Level, type Overview, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "./source.ts";
+import { axisTick, cyclesIn, firstAt, firstLeft, knownSpans, listedOnAxis, mapOf, placed, placedTrace, product, spanned, spansBy, type AnalogChannel, type Channel, type Crossing, type CrossingTrace, type DigitalChannel, type Edges, type Level, type Overview, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "./source.ts";
 import { ALIKE, placeOf, tickAt, type Lie } from "./two-clocks.ts";
 
 export class ShapedSource implements Source {
@@ -88,10 +88,20 @@ export class ShapedSource implements Source {
     const map = mapOf(c);
     const [first, end] = [firstAt(map, keep.from), firstAt(map, keep.to)];
     const to = axisTick(map, end);
-    if (c.kind === "digital") return { from: axisTick(map, first), to };
+    if (c.kind === "digital") return this.#known(channel, c, axisTick(map, first), to);
     const near = c.paged ? spanned(c, (await this.#inner.samples(channel, keep.from, keep.from + 1)).listed) : c;
     const from = firstLeft(near as AnalogChannel, first);
     return from === null ? NOTHING : { from, to };
+  }
+
+  /** What of ticks `[from, to)` wire `channel` is known over, from the first to the last: Save writes
+   * no gap a cut falls in. */
+  async #known(channel: number, c: DigitalChannel, from: number, to: number): Promise<Span> {
+    // A channel whose gaps are in pages has those around a tick from an answer there.
+    const around = async (tick: number) => (c.paged ? spanned(c, (await this.#inner.edges(channel, tick, tick + 1)).listed) : c);
+    const first = knownSpans(await around(from), from, to).at(0);
+    const last = knownSpans(await around(Math.max(from, to - 1)), from, to).at(-1);
+    return first && last ? { from: first[0], to: last[1] } : NOTHING;
   }
 
   #placing(channel: number): Placing {
@@ -133,11 +143,16 @@ export class ShapedSource implements Source {
     return (await this.#inner.edges(channel, s, e, signal)).ticks.length;
   }
 
-  /** A moved channel's cycles are its source's: a move changes none of its source's ticks. */
-  cycles(channel: number, ask: CyclesAsk, signal?: AbortSignal): Promise<Cycles> {
+  /** A moved channel's cycles are its source's: a move changes none of its source's ticks. Those of one
+   * with no map are the axis's, which it moves on. */
+  async cycles(channel: number, ask: CyclesAsk, signal?: AbortSignal): Promise<Cycles> {
     const [start, end] = this.#span(channel, ask.start, ask.end);
     const [, closing] = this.#span(channel, ask.start, ask.closing);
-    return cyclesIn(this.#inner, channel, this.#base.channels[channel], { ...ask, start, end, closing }, signal);
+    const got = await cyclesIn(this.#inner, channel, this.#base.channels[channel], { ...ask, start, end, closing }, signal);
+    const c = this.#info.channels[channel];
+    const by = "map" in c && c.map ? 0 : this.#lies[channel].align;
+    const moved = (at: number | null) => (at === null ? null : at + by);
+    return { ...got, shortestAt: moved(got.shortestAt), longestAt: moved(got.longestAt) };
   }
 
   /** The capture's, which are asked for with its moves. */

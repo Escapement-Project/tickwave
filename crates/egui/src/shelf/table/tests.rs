@@ -1,6 +1,7 @@
 //! What the rows say of what is read of their channels, the room their columns hold for it, and the
 //! table a copy takes: the cases of web/test/measure-rows.test.ts.
 
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -17,6 +18,7 @@ use super::cycles::{Between, between};
 use super::read::{at_cursors, first_at, totals};
 
 static GO: AtomicBool = AtomicBool::new(false);
+const ALL: Range<i64> = i64::MIN..i64::MAX;
 
 fn open(name: &str) -> Recording {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -46,7 +48,7 @@ fn rows(name: &str, a: i64, b: Option<i64>) -> Vec<String> {
     let mut channels: Vec<_> = recording.channels().iter().enumerate().collect();
     channels.sort_by_key(|(_, c)| is_wire(c));
     let row = |(n, c): (usize, &ChannelInfo)| {
-        let read = at_cursors(&recording, n, (a, b), false, &GO).unwrap();
+        let read = at_cursors(&recording, n, ((a, b), &ALL), false, &GO).unwrap();
         let of = b
             .filter(|_| !is_wire(c))
             .map(|b| totals(&recording, n, &(a..b), &GO).map_err(|e| e.to_string()));
@@ -107,6 +109,32 @@ fn the_rows_say_what_the_page_says_over_the_same_stretches() {
             "B: 2 | fewer than two rising edges",
         ]
     );
+}
+
+/// At one cursor, what is cut there reads as nothing recorded does, and what is kept as it did.
+#[test]
+fn a_cursor_reads_nothing_where_the_channel_is_cut() {
+    let recording = open("energy.tickwave");
+    let read = |c, tick, kept| {
+        let read = at_cursors(&recording, c, ((tick, None), &kept), false, &GO).unwrap();
+        says(&cells(
+            &recording.channels()[c],
+            (Some(&read), None),
+            (false, false),
+            recording.timebase(),
+        ))
+    };
+    for (c, nothing) in [(0, "–"), (4, "not recorded here")] {
+        let whole = read(c, 500_000, ALL);
+        assert_ne!(whole, nothing);
+        for (kept, want) in [
+            (500_000..600_000, &*whole),
+            (400_000..500_000, nothing),
+            (500_001..600_000, nothing),
+        ] {
+            assert_eq!(read(c, 500_000, kept.clone()), want, "{c}, {kept:?}");
+        }
+    }
 }
 
 const TB: Ratio = match Ratio::integer(1_000_000_000) {
@@ -183,14 +211,14 @@ fn a_cell_still_to_come_has_its_place_and_one_there_is_none_of_says_so() {
 
 fn did(edges: u64, starts: u64, periods: Option<PeriodStats>) -> Read {
     let recording = open("middle-gap.tickwave");
-    let read = between(&recording, 0, &(0..1), false, &GO).unwrap();
-    Read::Between(Between {
+    let read = between(&recording, 0, (&(0..1), &ALL), false, &GO).unwrap();
+    Read::Between(Some(Between {
         edges,
         starts,
         periods,
         stays: None,
-        ..read
-    })
+        ..read.unwrap()
+    }))
 }
 
 #[test]
@@ -351,13 +379,13 @@ fn a_copy_of_the_wires_has_counts_without_separators_and_words_in_the_note() {
     let mut d = wire();
     d.name = "a\tb".into();
     let moving = cells(&d, (Some(&read), None), (true, true), TB);
-    let Read::Between(read) = did(0, 0, None) else {
+    let Read::Between(Some(read)) = did(0, 0, None) else {
         unreachable!()
     };
-    let still = Read::Between(Between {
+    let still = Read::Between(Some(Between {
         stays: Some(true),
         ..read
-    });
+    }));
     let still_wire = wire();
     let still = cells(&still_wire, (Some(&still), None), (true, true), TB);
     let rows = [
