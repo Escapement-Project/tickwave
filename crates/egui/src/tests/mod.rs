@@ -62,6 +62,8 @@ mod strip;
 mod tail;
 mod taking;
 mod tools;
+#[cfg(feature = "decode")]
+mod two_levels;
 mod unanswered;
 mod viewer;
 
@@ -662,6 +664,9 @@ pub struct Host {
     /// The sheet at the names, where a test asks for it (`Graph::name_buttons`).
     #[cfg(feature = "decode")]
     pub sheeted: Option<channel_sheet::Sheeted>,
+    /// The form for a digital channel from an analog one, where a test asks for it.
+    #[cfg(feature = "decode")]
+    pub two_levels: Option<crate::TwoLevels>,
     /// The rows a grip or its keys moved, in order (`Shown::rows_moved`).
     pub rows_moved: Vec<crate::RowsMoved>,
     /// Whether the names have a column of their own (`Graph::names_column`).
@@ -811,6 +816,8 @@ pub fn harness_sized(
         kept: None,
         #[cfg(feature = "decode")]
         sheeted: None,
+        #[cfg(feature = "decode")]
+        two_levels: None,
         rows_moved: Vec::new(),
         column: false,
         over: None,
@@ -976,6 +983,10 @@ pub fn harness_sized(
                     band: taken.band,
                     pressed: taken.pressed,
                 });
+            }
+            #[cfg(feature = "decode")]
+            if let Some(form) = &mut host.two_levels {
+                graph = graph.two_levels(form);
             }
             #[cfg(feature = "decode")]
             if let Some(item) = host.frame.take() {

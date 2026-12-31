@@ -109,6 +109,7 @@ enum Same {
     Channel(usize),
     Held(egui::Id),
     Under(usize),
+    Made,
 }
 
 /// A grip held: the channel that stands for its block, and the one the block stood before when the
@@ -323,15 +324,15 @@ impl<'a> Graph<'a> {
         let mut insets = Vec::new();
         for (place, &r) in layout.order.iter().enumerate() {
             // It goes where the lane over it does.
-            if let (Row::Under(_), Some((_, over))) = (r, blocks.last_mut()) {
+            if let (Row::Under(_) | Row::Made(None), Some((_, over))) = (r, blocks.last_mut()) {
                 (over.rows.end, over.span.max) = (place + 1, layout.row(r).bottom());
                 insets.push(insets[place - 1]);
                 continue;
             }
             let channels: Vec<usize> = match r {
                 Row::Trace(i) => layout.row_traces(i).map(|t| traces[t]).collect(),
-                Row::Lane(k) | Row::Under(k) => vec![self.lanes[k]],
-                Row::Held(_) => Vec::new(),
+                Row::Lane(k) | Row::Under(k) | Row::Made(Some(k)) => vec![self.lanes[k]],
+                Row::Held(_) | Row::Made(None) => Vec::new(),
             };
             let listed = listing.and_then(|l| match r {
                 Row::Held(k) => l.held(k).map(|h| h.0),
@@ -430,6 +431,7 @@ impl<'a> Graph<'a> {
                     Row::Trace(i) => Same::Channel(traces[i]),
                     Row::Lane(k) => Same::Channel(self.lanes[k]),
                     Row::Under(k) => Same::Under(self.lanes[k]),
+                    Row::Made(_) => Same::Made,
                     Row::Held(k) => (self.listing().and_then(|l| l.held(k)))
                         .map_or(Same::Channel(usize::MAX), |h| Same::Held(h.2)),
                 };
@@ -489,7 +491,7 @@ impl<'a> Graph<'a> {
         let mut held = false;
         for (at, b) in blocks.iter().enumerate() {
             let first = layout.order[b.rows.start];
-            let row = layout.row(first);
+            let row = named_at(layout, first);
             ui.set_clip_rect(layout.seen_of(first).intersect(clip));
             let rect = grip_rect(Rect::from_x_y_ranges(
                 layout.gutter.x_range(),
@@ -614,8 +616,8 @@ impl<'a> Graph<'a> {
                 ListedRow::Channel(c) => (layout.order.iter())
                     .position(|r| match *r {
                         Row::Trace(i) => traces[i] == c,
-                        Row::Lane(k) => self.lanes[k] == c,
-                        Row::Held(_) | Row::Under(_) => false,
+                        Row::Lane(k) | Row::Made(Some(k)) => self.lanes[k] == c,
+                        Row::Held(_) | Row::Under(_) | Row::Made(None) => false,
                     })
                     .map_or((Rect::NOTHING, None), |place| {
                         let at = across(Rangef::point(lines[place]));
@@ -829,6 +831,15 @@ impl<'a> Graph<'a> {
             });
         }
         keys
+    }
+}
+
+/// Where the name of row `r` stands, which its grip is beside: of a digital channel being made, its field.
+fn named_at(layout: &Layout, r: Row) -> Rect {
+    match r {
+        #[cfg(feature = "decode")]
+        Row::Made(_) => super::two_levels::trace_of(layout.made),
+        _ => layout.row(r),
     }
 }
 

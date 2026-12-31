@@ -47,6 +47,8 @@ pub const TABLE: Place = Place("The list A to B");
 pub const LIMIT: Place = Place("The limit on the times between two wires");
 /// The fields of the two levels an analog channel's rises and falls are timed between.
 pub const LEVEL: Place = Place("A level of a rise or a fall");
+/// The flags and the fields of the levels that a digital channel is made at (`Graph::two_levels`).
+pub const MADE: Place = Place("A level of a new digital channel");
 pub const FIND: Place = Place("The find's field");
 pub const NOTES: Place = Place("The list of notes");
 /// What the item selected holds, on its card.
@@ -477,6 +479,10 @@ pub static KEYS: Table = Table(&[
     keys(LIMIT, ESCAPE, "undo what is typed"),
     keys(LEVEL, ENTER, "time rises and falls to and from it"),
     keys(LEVEL, ESCAPE, "undo what is typed"),
+    keys(MADE, UP_DOWN, "move it a step"),
+    keys(MADE, PAGES, "move it ten steps"),
+    keys(MADE, ENTER, "take what is typed"),
+    keys(MADE, ESCAPE, "undo what is typed, or put the form away"),
     keys(SHELF, ESCAPE, "go back to the plot"),
     keys(
         SHELF_EDGE,

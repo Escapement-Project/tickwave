@@ -86,6 +86,8 @@ pub enum Mark {
     Join,
     /// A channel worked out from others.
     Worked,
+    /// A digital channel from an analog one, by two levels.
+    Levels,
     /// Moved along the time.
     Move,
     /// To what came before.
@@ -438,6 +440,22 @@ const JOIN: &[&[[f32; 2]]] = &[
     &[[8.0, 8.5], [8.0, 15.5]],
 ];
 
+/// Steps, and the dashes of the level that they cross.
+const LEVELS: &[&[[f32; 2]]] = &[
+    &[
+        [1.0, 12.0],
+        [5.0, 12.0],
+        [5.0, 4.0],
+        [10.0, 4.0],
+        [10.0, 12.0],
+        [15.0, 12.0],
+    ],
+    &[[1.0, 8.0], [3.0, 8.0]],
+    &[[5.0, 8.0], [7.0, 8.0]],
+    &[[9.0, 8.0], [11.0, 8.0]],
+    &[[13.0, 8.0], [15.0, 8.0]],
+];
+
 const WORKED: &[&[[f32; 2]]] = &[
     &[[2.0, 4.5], [6.0, 4.5]],
     &[[4.0, 2.5], [4.0, 6.5]],
@@ -623,6 +641,7 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
         Mark::Apart => APART,
         Mark::Join => JOIN,
         Mark::Worked => WORKED,
+        Mark::Levels => LEVELS,
         Mark::Move => MOVE,
         Mark::Back => BACK,
         Mark::Reset => RESET,

@@ -37,6 +37,9 @@ pub(crate) fn lane_levels(rect: Rect) -> (f32, f32) {
     (rect.top() + LANE_PAD, rect.bottom() - LANE_FOOT)
 }
 const DOT_RADIUS: f32 = 2.5;
+/// How wide the line of a digital channel being made is.
+#[cfg(feature = "decode")]
+const MADE_WEIGHT: f32 = 2.0;
 /// Single samples get a dot each once they stand this many points apart.
 const DOT_SPACING: f32 = 6.0;
 pub(crate) const AXIS_GAP: f64 = 16.0;
@@ -386,6 +389,9 @@ pub(crate) struct Frame<'a> {
     /// The span of the item selected, which the column reads at, washed as the stretch between the
     /// cursors is.
     pub item: Option<&'a Range<i64>>,
+    /// The row, by the first of its traces, that has the flags of a digital channel's levels at its
+    /// scale, and where those begin: its readings keep clear of them.
+    pub flags: Option<(usize, f32)>,
 }
 
 impl Frame<'_> {
@@ -1497,7 +1503,8 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
     };
     if let Some(notes) = &f.notes {
         let own = l.traces.iter().chain(&l.lanes).chain(&l.held);
-        let foot = own.chain(&l.under).map(|r| r.bottom());
+        let own = own.chain(&l.under).chain([&l.made]);
+        let foot = own.map(|r| r.bottom());
         notes.under_rows(ui, p, foot.fold(f32::MIN, f32::max));
     }
     let pens = Pens::of(f);
@@ -2656,6 +2663,25 @@ pub(crate) fn driven_trace(
         }
     }
     out
+}
+
+/// The digital `trace` over the columns of `grid` that two levels give, across `rect` as `view` maps it,
+/// in the colour `ink`: shaded where its level isn't known.
+#[cfg(feature = "decode")]
+pub(crate) fn made_trace(
+    ui: &Ui,
+    (view, rect): (&View, Rect),
+    (grid, trace): (&Grid, &escapement_tickwave_look::Trace),
+    timebase: Ratio,
+    (ink, p): (Color32, &Palette),
+) -> Vec<Shape> {
+    let px = 1.0 / ui.ctx().pixels_per_point();
+    let mut shapes = lost_bands(view, rect, trace.unknown.iter().cloned(), px, p);
+    let pen = Pen::plain(ink, MADE_WEIGHT);
+    let run = Run::whole(grid, &trace.columns);
+    let ink = lane_ink(timebase, view, &[run], rect, px, pen.width);
+    shapes.extend(whole(ui, &ink, &pen, rect));
+    shapes
 }
 
 /// The strip: the trace's columns over the extent, stretched across `rect`, with its lost spans
