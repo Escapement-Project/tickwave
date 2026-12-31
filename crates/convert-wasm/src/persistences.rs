@@ -182,7 +182,7 @@ impl Persistences {
             Ask::Stand => {}
             Ask::Show(id) => return views.show(id.as_deref()),
             Ask::Lay(at, within) => return views.lay(holds, &at, within),
-            Ask::TakeAway => return views.take_away().is_some(),
+            Ask::TakeAway => return views.take_away(),
             Ask::PutBack(then, left) => views.put_back(then, &left),
             Ask::TakeAt(at) => views.take_at(holds, &at),
             Ask::WithRow(channel) => views.change(|t| holds.with_row(t, &channel)),

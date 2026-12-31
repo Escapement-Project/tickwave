@@ -336,6 +336,7 @@ impl Capture {
             (_, None) => self.decoding = opened.decoding,
         }
         self.decoding.carry_hidden(&hidden.0, &hidden.1);
+        self.undoing.refiled();
         self.read_list(ctx);
     }
 

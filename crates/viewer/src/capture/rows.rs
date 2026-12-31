@@ -4,6 +4,7 @@ use escapement_tickwave_egui::view::ChannelInfo;
 use escapement_tickwave_egui::{TraceState, Y};
 
 use super::analog;
+use crate::undo::RowsStand;
 
 pub(super) struct Rows {
     /// Every channel, in the stored view's order and then the recording's: the graph's rows keep
@@ -117,6 +118,18 @@ impl Rows {
         self.traces.extend(away.traces);
         self.traces.sort_by_key(|t| place(t.channel));
         self.lanes.extend(away.lanes);
+        self.lanes.sort_by_key(|&c| place(c));
+    }
+
+    /// Has the rows be as `stand` has them.
+    pub fn arrange(&mut self, stand: &RowsStand) {
+        self.order.clone_from(&stand.order);
+        self.kept.clone_from(&stand.kept);
+        for &channel in &stand.order {
+            self.set(channel, !stand.hidden.contains(&channel));
+        }
+        let place = |c: usize| self.order.iter().position(|&o| o == c);
+        self.traces.sort_by_key(|t| place(t.channel));
         self.lanes.sort_by_key(|&c| place(c));
     }
 

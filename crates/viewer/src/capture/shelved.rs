@@ -28,6 +28,8 @@ const ARROW: f32 = 16.0;
 pub(super) enum Reveal {
     /// Those of these channels, or of as many of them as there is room for, the first above all.
     Channels(Vec<usize>),
+    /// The first of the decoder of this id.
+    Decoder(String),
     /// That of the decoded item selected.
     Item,
     /// The rows as they were before the last `Channels`.
@@ -251,6 +253,9 @@ impl Capture {
                     .into_iter()
                     .collect()
             }
+            Some(Reveal::Decoder(id)) => (self.decoding.decode.iter())
+                .filter_map(|(decode, state)| decode.row_of(state, id))
+                .collect(),
             Some(Reveal::Back) | None => vec![],
         };
         // Those kept at the top are in sight already.

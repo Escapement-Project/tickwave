@@ -57,8 +57,6 @@ pub struct Views {
     /// By its id, as is `last`, the one that showed before.
     shown: Option<String>,
     last: Option<String>,
-    /// The one taken away last, and the place it had.
-    gone: Option<(usize, View)>,
     filed: Vec<Persistence>,
 }
 
@@ -177,8 +175,7 @@ impl Views {
         let id = match there {
             Some(view) => view.table.id.clone(),
             None => {
-                let gone = self.gone.iter().map(|(_, v)| &v.table);
-                let all = self.list.iter().map(|v| &v.table).chain(gone);
+                let all = self.list.iter().map(|v| &v.table);
                 let taken: Vec<&str> = all.chain(&self.filed).map(|t| t.id.as_str()).collect();
                 let room = self.list.len() < super::PERSISTENCES_AT_MOST;
                 let Some(mut table) = holds.made(at, Usual::Between(1), &taken).filter(|_| room)
@@ -194,24 +191,14 @@ impl Views {
         self.show(Some(&id))
     }
 
-    /// Takes the view that shows away, for the timeline. It, until `undo` or the next one goes.
-    pub fn take_away(&mut self) -> Option<&View> {
-        let place = self.place(self.shown.as_deref()?)?;
-        let view = self.list.remove(place);
-        (self.shown, self.last) = (None, None);
-        Some(&self.gone.insert((place, view)).1)
-    }
-
-    /// Puts the view taken away last back in its place, and shows it.
-    pub fn undo(&mut self) {
-        let Some((place, view)) = self.gone.take() else {
-            return;
-        };
-        let id = view.table.id.clone();
-        if self.place(&id).is_none() {
-            self.list.insert(place.min(self.list.len()), view);
+    /// Takes the view that shows away, for the timeline. Whether one did.
+    pub fn take_away(&mut self) -> bool {
+        let shown = self.shown.as_deref().and_then(|id| self.place(id));
+        if let Some(place) = shown {
+            self.list.remove(place);
+            (self.shown, self.last) = (None, None);
         }
-        self.show(Some(&id));
+        shown.is_some()
     }
 
     /// Has the views that a change left be as they were before it, `then`: `left` are the ids of those it
@@ -400,22 +387,6 @@ mod tests {
             views.look(to);
             assert_eq!(views.shown().unwrap().table.around, expect, "{to:?}");
         }
-    }
-
-    /// One taken away comes back whole, where it was; and is something to save where the file has it.
-    #[test]
-    fn undo_puts_a_view_back() {
-        let mut views = Views::default();
-        views.read(vec![table("C"), table("D"), table("E")]);
-        views.show(Some("D-rises"));
-        views.look((-3, 9));
-        let was = views.shown().unwrap().clone();
-        assert_eq!(views.take_away(), Some(&was));
-        assert!(views.shown().is_none() && views.unsaved());
-        assert_eq!(views.written(), [table("C"), table("E")]);
-        views.undo();
-        assert_eq!(views.shown(), Some(&was));
-        assert_eq!(ids(&views), ["C-rises", "D-rises", "E-rises"]);
     }
 
     /// A change taken back, and made again: the view it was of is as it was, with the home it had, in its

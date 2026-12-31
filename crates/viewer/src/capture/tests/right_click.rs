@@ -150,7 +150,7 @@ impl Scene {
     }
 
     /// Shuts the shelf, which lies over the rows.
-    fn shuts(&mut self) {
+    pub(super) fn shuts(&mut self) {
         self.press("Shut what's selected");
         self.quiet();
         assert!(!self.shelf.shows());

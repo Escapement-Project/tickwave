@@ -339,9 +339,9 @@ were.
 
 `Lays::read` takes in the tables of the recording's file, and `written` gives back what a save is to
 write: the file's own, and those the reader changed. A view that was only opened isn't among them. Once
-you've saved, `saved` says so. `resume` and `open` go on from what an earlier run left. `take_said` gives
-what to tell the reader, such as a view that was taken away, which `undo` brings back. You draw those
-words yourself.
+you've saved, `saved` says so. `resume` and `open` go on from what an earlier run left. For an Undo of
+yours, `kept` gives every view as it stands, and `put_back` has those that a change left be as they were
+before it. `take_said` says when the file holds no more views, for you to tell the reader.
 
 ### How long each pulse lasts
 

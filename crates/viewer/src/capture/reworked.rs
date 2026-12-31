@@ -13,6 +13,7 @@ use crate::annotation_bundle::Filed;
 use crate::annotation_edit::{Document, Editing, Makes};
 use crate::explain::Failure;
 use crate::merge::stem_of;
+use crate::sidecar::Agents;
 use crate::source::{Hand, Source};
 use crate::{facts, left, recent};
 
@@ -82,8 +83,8 @@ pub struct Reopens {
 #[derive(PartialEq)]
 pub struct Standing {
     hand: String,
-    /// The notes of agents that the reader has taken out.
-    gone: Vec<String>,
+    /// The notes of agents that the reader has taken out or put back.
+    agents: Agents,
     laid: Vec<Persistence>,
 }
 
@@ -175,10 +176,10 @@ impl Capture {
 
     /// None while the notes aren't read, or change.
     pub fn standing(&self) -> Option<Standing> {
-        let (hand, gone) = self.annotating.editing.document()?.stands()?;
+        let (hand, agents) = self.annotating.editing.document()?.stands()?;
         Some(Standing {
             hand: hand.to_owned(),
-            gone: gone.to_vec(),
+            agents: agents.clone(),
             laid: self.folding.lays.written(),
         })
     }

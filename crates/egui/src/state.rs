@@ -378,7 +378,7 @@ impl ShapeState {
     }
 
     /// Where the ticks of channel `channel`, each as long as its own clock says, lie on the axis.
-    pub(crate) fn placing(&self, channel: usize) -> Lie {
+    pub fn placing(&self, channel: usize) -> Lie {
         let group = self.group_of(channel);
         Lie {
             align: self.moved(channel),

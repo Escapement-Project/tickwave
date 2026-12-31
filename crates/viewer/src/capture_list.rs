@@ -10,6 +10,7 @@ mod heads;
 mod met;
 mod rows;
 mod sheet;
+mod stand;
 mod storing;
 mod worked_out;
 
@@ -29,7 +30,6 @@ use escapement_tickwave_egui::view::shape::{ChannelShape, held_keep};
 use escapement_tickwave_egui::{Clock, Palette, ShapeChange, ShapeState, Shown};
 use escapement_tickwave_format::annotations::Analysis;
 use escapement_tickwave_import::capture::Described;
-use escapement_tickwave_import::convert::Settings;
 use escapement_tickwave_import::derive::{self, Derive};
 use escapement_tickwave_import::merge;
 
@@ -45,6 +45,7 @@ use crate::merge::{Merging, stem_of};
 use crate::merge_settings::{Landing, MergingInput, MergingRow, merge_settings};
 use crate::save::{CapturePlan, Carry, Chosen};
 use crate::setup::{self, Given, Setup};
+use crate::setup_stand::Rest;
 
 /// The most a block aims for, in KiB, as the command line's `--block-kib` takes, and the zstd
 /// levels it takes.
@@ -256,27 +257,6 @@ pub enum Asked {
 pub enum Storing {
     Rate,
     Meta,
-}
-
-/// The title, the encoding and the metadata, as typed.
-#[derive(Clone)]
-struct Rest {
-    title: String,
-    level: i32,
-    block_kib: u32,
-    meta: String,
-}
-
-impl Default for Rest {
-    fn default() -> Self {
-        let defaults = Settings::default();
-        Self {
-            title: String::new(),
-            level: defaults.level,
-            block_kib: defaults.block_kib,
-            meta: String::new(),
-        }
-    }
 }
 
 /// `typed` without the space around it, where that leaves any.
@@ -1012,7 +992,6 @@ impl Shaping {
         }
     }
 
-    #[cfg(test)]
     pub fn reading_setup(&self) -> bool {
         self.setup.is_some()
     }

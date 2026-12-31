@@ -10,6 +10,7 @@ use escapement_tickwave_egui::{RowsMoved, Share};
 use super::Capture;
 use crate::annotation_edit::{Change, Document, Editing, Sharing};
 use crate::left::Changed;
+use crate::undo;
 
 impl Capture {
     /// Whether the reader can have channels share a row: in a recording, which has its sidecar.
@@ -19,20 +20,18 @@ impl Capture {
 
     pub(super) fn share(&mut self, ctx: &Context, share: Share) {
         let name = |c: usize| self.channels[c].name.clone();
-        let sharing = match share {
-            Share::Join { from, onto } => Sharing::Join {
-                from: name(from),
-                onto: name(onto),
-            },
-            Share::Split(channel) => Sharing::Split(name(channel)),
+        let (from, onto) = match share {
+            Share::Join { from, onto } => (from, Some(name(onto))),
+            Share::Split(channel) => (channel, None),
             _ => return,
         };
-        self.change_rows(ctx, sharing);
-    }
-
-    pub(super) fn change_rows(&mut self, ctx: &Context, sharing: Sharing) {
-        self.open_document(ctx);
-        (self.annotating.editing).take(ctx, Change::Rows(sharing));
+        let said = undo::shared((from, &name(from)), onto.as_deref());
+        let from = name(from);
+        let sharing = match onto {
+            Some(onto) => Sharing::Join { from, onto },
+            None => Sharing::Split(from),
+        };
+        self.change_document(ctx, Change::Rows(sharing, said));
     }
 
     /// Moves rows as `moved` says, with all the channels that share one of them, hidden ones too: one
