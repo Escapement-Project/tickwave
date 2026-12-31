@@ -64,6 +64,7 @@
 - Saving a merge or a stretch shows how far it is, and Cancel stops it.
 - Save a merge while it's being made again with another stretch, and Shape again has that stretch.
 - An option in a list of choices can be pressed anywhere on its row.
+- The small traces beside your notes reach as far as the notes are long, as on the page.
 
 ### Decoders
 

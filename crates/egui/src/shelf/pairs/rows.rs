@@ -231,6 +231,7 @@ impl Listing {
             },
             short,
             span: at,
+            open: false,
             lights: None,
             waits: false,
             figure: matches!(one, One::Pair(_)),

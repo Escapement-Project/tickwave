@@ -282,6 +282,64 @@ fn a_notes_arrows_go_through_those_of_its_kind() {
     assert_eq!(heading(&h), "Stood for");
 }
 
+/// The small traces beside the rows, from the first, each from its own corner.
+fn traces(h: &H) -> Vec<Vec<egui::Pos2>> {
+    let shapes = super::super::flat(&h.output().shapes);
+    let mut rows: Vec<_> = h.query_all_by_role(Role::ListBoxOption).collect();
+    rows.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+    let trace = |at: egui::Rect| {
+        (shapes.iter())
+            .filter(|s| at.contains_rect(s.clip_rect) && s.clip_rect.height() > 4.0)
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Mesh(m) => Some((s.clip_rect.min, m)),
+                _ => None,
+            })
+            .flat_map(|(from, m)| m.vertices.iter().map(move |v| (v.pos - from).to_pos2()))
+            .map(|p| egui::pos2((p.x * 8.0).round(), (p.y * 8.0).round()))
+            .collect()
+    };
+    rows.into_iter().map(|row| trace(row.rect())).collect()
+}
+
+/// As much of the recording around each as around decoded items that last as long.
+#[test]
+fn the_notes_small_traces_reach_as_far_as_the_notes_are_long() {
+    let mut h = noted(egui::vec2(1000.0, 1100.0));
+    let transfers = items("swd")
+        .into_iter()
+        .filter(|i| i.id.kind == swd::TRANSFER);
+    h.state_mut().rows = (transfers.take(100))
+        .map(|i| Note {
+            words: "One".into(),
+            at: Some(i.start..i.end.unwrap()),
+            ..Note::default()
+        })
+        .collect();
+    let read = |h: &mut H| {
+        let t = Instant::now();
+        loop {
+            h.step();
+            let all = traces(h);
+            if all.len() > 5 && all[..5].iter().all(|t| t.len() > 8) {
+                return all[..5].to_vec();
+            }
+            assert!(t.elapsed() < Duration::from_secs(20), "{all:?}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    h.state_mut().shelf.open(Some(List::Notes));
+    let notes = read(&mut h);
+    h.get_by_label("Channel: SWCLK");
+    h.state_mut().shelf.open(Some(List::Decoder("swd".into())));
+    read(&mut h);
+    h.get_by_label("Channel: SWDIO").click();
+    h.run_steps(2);
+    h.get_all_by_label("SWCLK").last().unwrap().click();
+    h.run_steps(3);
+    h.get_by_label("Channel: SWCLK");
+    assert_eq!(notes, read(&mut h));
+}
+
 /// Its words, its figure and what else there is to know of it, and what the reader can do with it:
 /// one a program wrote is written about, not changed, and an agent's can go.
 #[test]

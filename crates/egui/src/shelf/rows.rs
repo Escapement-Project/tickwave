@@ -71,6 +71,8 @@ pub(super) struct Written {
     pub short: Option<String>,
     /// Where it lies on the axis.
     pub span: Range<i64>,
+    /// The end of that isn't known, which has its start instead.
+    pub open: bool,
     /// Its item's span on the item's own timeline, which lights on the tracks.
     pub lights: Option<(Tick, Tick)>,
     /// The note waits for a decoder to say where it is.
@@ -230,10 +232,7 @@ impl Rows<'_> {
     /// How long rows `range` last, None where the end of one isn't known.
     pub fn lengths(&self, range: Range<usize>, of: &Scene<'_>) -> Vec<Option<i64>> {
         (self.written(range, of, false).into_iter())
-            .map(|(_, w)| {
-                w.lights
-                    .map_or(Some(0), |_| Some(w.span.end - w.span.start))
-            })
+            .map(|(_, w)| (!w.open).then(|| w.span.end - w.span.start))
             .collect()
     }
 
@@ -359,6 +358,7 @@ impl Scene<'_> {
                 kinds,
             ),
             span: an.on_axis(item.start, item.end),
+            open: item.end.is_none(),
             lights: Some((item.start, item.end.unwrap_or(item.start))),
             short: None,
             waits: false,
@@ -392,6 +392,7 @@ impl Scene<'_> {
                 ..self.timed(at, an.map.m())
             },
             span,
+            open: false,
             lights: Some(lights),
             short: None,
             waits: false,
@@ -418,6 +419,7 @@ impl Scene<'_> {
                         ..m.row(an.schema, &an.map, self.timebase, false)
                     },
                     span: an.on_axis(m.start, m.end),
+                    open: m.end.is_none(),
                     lights: Some((m.start, m.end.unwrap_or(m.start))),
                     short: None,
                     waits: false,
@@ -482,6 +484,7 @@ impl Scene<'_> {
             figure: false,
             past: None,
             span: at.unwrap_or_default(),
+            open: false,
             lights: None,
         }
     }
