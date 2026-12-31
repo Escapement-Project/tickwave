@@ -548,6 +548,7 @@ export class TickwaveView extends TickwaveElement {
       onRange: () => this.#layout(true),
       onRecovered: (m) => this.forgetProblem(m),
       onStall: (ms) => this.waiting(ms),
+      sight: () => this.#seenOf(),
       onDraw: () => {
         this.#followFit();
         this.#over.follow();
@@ -1933,8 +1934,19 @@ export class TickwaveView extends TickwaveElement {
       this.#scrolledFrame = 0;
       this.#head.place();
       this.#sayFurther();
+      this.#plot.scrolled();
     });
   };
+
+  /** Where what is on screen of the canvas begins and ends, from its top down. */
+  #seenOf(): readonly [number, number] {
+    const { top, height } = this.#plot.canvas.getBoundingClientRect();
+    const box = this.#scroll.getBoundingClientRect();
+    // A page can show the view larger or smaller than it is laid out.
+    const per = this.#plot.layout!.height / (height || 1);
+    const [from, to] = [Math.max(0, box.top), Math.min(innerHeight, box.bottom)];
+    return [(from - top) * per, (Math.max(from, to) - top) * per];
+  }
 
   /** Whether the view is for reading, as in a page's article: it hasn't the full tools. */
   get #article(): boolean {
