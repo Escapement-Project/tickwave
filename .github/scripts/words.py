@@ -83,21 +83,21 @@ def read_markup(text):
     m = Markup()
     m.feed(text)
     m.close()
-    return [t for t in (re.sub(r"\s+", " ", t).strip() for t in m.texts) if words(t) and "${" not in t]
+    return [t for t in (re.sub(r"\s+", " ", t).strip() for t in m.texts) if words(t)]
 
 
 def rust_tokens(code):
-    """(start, end, text) of each literal in Rust, text None for a comment."""
+    """([(start, end)…], text) of each literal in Rust, text None for a comment."""
     for m in TOKEN.finditer(code):
         if m["comment"]:
-            yield m.start(), m.end(), None
+            yield [m.span()], None
         elif m["char"] is None:
-            yield m.start(), m.end(), m["raw"] if m["raw"] is not None else plain(m["text"])
+            yield [m.span()], m["raw"] if m["raw"] is not None else plain(m["text"])
 
 
 def ts_tokens(code, at=0, until=None):
     """The same in TypeScript, from `at`, in an expression that a template holds `until` its brace shuts.
-    A template's own text has `${}` for each expression, whose literals come before it."""
+    A template's own text has `${}` for each expression, which is in none of its spans."""
     level, before = 0, ""
     while at < len(code):
         c = code[at]
@@ -107,7 +107,7 @@ def ts_tokens(code, at=0, until=None):
         if code.startswith(("//", "/*"), at):
             end = code.find("\n", at) if code[at + 1] == "/" else code.find("*/", at) + 2
             end = len(code) if end < at else end
-            yield at, end, None
+            yield [(at, end)], None
             at = end
             continue
         if c == "/" and before in "(,=:[!&|?{};>\n":
@@ -118,23 +118,24 @@ def ts_tokens(code, at=0, until=None):
         if c in "\"'":
             shut = re.compile(rf"{c}((?:[^{c}\\\n]|\\.)*){c}", re.S).match(code, at)
             if shut:
-                yield at, shut.end(), plain(shut[1])
+                yield [(at, shut.end())], plain(shut[1])
                 at, before = shut.end(), c
                 continue
         if c == "`":
-            start, text = at, ""
+            start, text, spans = at, "", []
             at += 1
             while at < len(code) and code[at] != "`":
                 if code.startswith("${", at):
+                    spans.append((start, at + 2))
                     inner = list(ts_tokens(code, at + 2, True))
-                    end = inner.pop()[1]
+                    start = inner.pop()[0][0][0]
                     yield from inner
-                    text, at = text + "${}", end + 1
+                    text, at = text + "${}", start + 1
                     continue
                 step = 2 if code[at] == "\\" else 1
                 text, at = text + code[at : at + step], at + step
             at += 1
-            yield start, at, plain(text)
+            yield [*spans, (start, at)], plain(text)
             before = c
             continue
         if not c.isspace():
@@ -143,7 +144,7 @@ def ts_tokens(code, at=0, until=None):
             before = "\n"
         at += 1
     if until:
-        yield at, at, None
+        yield [(at, at)], None
 
 
 def one_argument(code):
@@ -165,19 +166,19 @@ def texts_of(path):
     # Tests at the end of a file say texts too, as they expect them.
     if rust and (tests := re.search(r"#\[cfg\(test\)\]\s*(pub(\(\w+\))? )?mod \w+ \{", code)):
         code = code[: tests.start()]
-    tokens = sorted((rust_tokens if rust else ts_tokens)(code), key=lambda t: (t[0], -t[1]))
-    blank = bytearray(code.encode("utf-32-le"))
-    for start, end, text in tokens:
-        with_what = " " if text is None else "\x01"
-        blank[4 * start : 4 * end] = (with_what * (end - start)).encode("utf-32-le")
-    blank = blank.decode("utf-32-le")
-    literals = [t for t in tokens if t[2] is not None]
+    tokens = sorted((rust_tokens if rust else ts_tokens)(code))
+    blank = list(code)
+    for spans, text in tokens:
+        for start, end in spans:
+            blank[start:end] = (" " if text is None else "\x01") * (end - start)
+    blank = "".join(blank)
+    literals = [(spans[0][0], text) for spans, text in tokens if text is not None]
     said, others, skip = [], [], 0
-    for n, (start, end, text) in enumerate(literals):
+    for n, (start, text) in enumerate(literals):
         if n < skip:
             continue
         line = code.count("\n", 0, start) + 1
-        after = literals[n + 1][2] if n + 1 < len(literals) else ""
+        after = literals[n + 1][1] if n + 1 < len(literals) else ""
         before = blank[max(0, start - 400) : start]
         counts = [c for c in re.finditer(r"\b(?:tr_n!|trN)\s*\(", before) if one_argument(before[c.end() :])]
         if call := CALL.search(before):
@@ -188,7 +189,9 @@ def texts_of(path):
             said.append((after, True, line))
             skip = n + 2
         elif not rust and re.search(r"<[a-z][\w-]*[ >]", text):
-            said += [(t, False, line) for t in read_markup(text)]
+            # Words with something put in among them are said by no one.
+            said += [(t, False, line) for t in read_markup(text) if "${" not in t]
+            others += [(line, t) for t in read_markup(text) if "${" in t]
         else:
             others.append((line, text))
     return said, others
@@ -199,7 +202,7 @@ def files(paths, *suffixes):
         path = ROOT / path
         for file in [path] if path.is_file() else sorted(path.rglob("*")):
             parts = file.relative_to(ROOT).parts
-            if file.suffix in suffixes and file.stem != "tests" and not {"tests", "dist", "fonts"} & set(parts):
+            if file.suffix in suffixes and file.stem != "tests" and not {"tests", "dist", "how-it-works"} & set(parts):
                 yield file
 
 
