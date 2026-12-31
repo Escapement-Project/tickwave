@@ -1,6 +1,6 @@
 [package]
 name = "escapement-tickwave-viewer"
-version = "0.4.0"
+version = "0.5.0"
 edition.workspace = true
 license = "(MIT OR Apache-2.0) AND CC-BY-4.0 AND OFL-1.1 AND Ubuntu-font-1.0"
 repository.workspace = true
@@ -15,17 +15,17 @@ base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive"] }
 eframe = "0.37"
 egui = { version = "0.37", default-features = false, features = ["experimental"] }
-escapement-tickwave-decode = { version = "0.4.0", path = "../decode", default-features = false, features = ["recipe"] }
-escapement-tickwave-decoders = { version = "0.4.0", path = "../decoders", features = ["recipe"] }
-escapement-tickwave-desktop = { version = "0.4.0", path = "../desktop", features = ["buttons"] }
-escapement-tickwave-egui = { path = "../egui", default-features = false, version = "0.4.0", features = ["decode", "face", "live"] }
-escapement-tickwave-external = { version = "0.4.0", path = "../external" }
-escapement-tickwave-files = { version = "0.4.0", path = "../files" }
-escapement-tickwave-format = { version = "0.4.0", path = "../format", default-features = false, features = ["edit", "encode"] }
-escapement-tickwave-import = { version = "0.4.0", path = "../import" }
-escapement-tickwave-present = { version = "0.4.0", path = "../present" }
-escapement-tickwave-render = { version = "0.4.0", path = "../render" }
-escapement-tickwave-viewing = { version = "0.4.0", path = "../viewing" }
+escapement-tickwave-decode = { version = "0.5.0", path = "../decode", default-features = false, features = ["recipe"] }
+escapement-tickwave-decoders = { version = "0.5.0", path = "../decoders", features = ["recipe"] }
+escapement-tickwave-desktop = { version = "0.5.0", path = "../desktop", features = ["buttons"] }
+escapement-tickwave-egui = { path = "../egui", default-features = false, version = "0.5.0", features = ["decode", "face", "live"] }
+escapement-tickwave-external = { version = "0.5.0", path = "../external" }
+escapement-tickwave-files = { version = "0.5.0", path = "../files" }
+escapement-tickwave-format = { version = "0.5.0", path = "../format", default-features = false, features = ["edit", "encode"] }
+escapement-tickwave-import = { version = "0.5.0", path = "../import" }
+escapement-tickwave-present = { version = "0.5.0", path = "../present" }
+escapement-tickwave-render = { version = "0.5.0", path = "../render" }
+escapement-tickwave-viewing = { version = "0.5.0", path = "../viewing" }
 etcetera = "0.11.0"
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 percent-encoding = "2.3.2"

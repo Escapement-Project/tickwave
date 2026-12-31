@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "escapement-tickwave-decode"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "foldhash",
  "serde",
@@ -15,7 +15,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-kit"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "escapement-tickwave-decode",
  "serde",
