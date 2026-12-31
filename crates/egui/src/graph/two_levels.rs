@@ -8,7 +8,7 @@ use egui::{Align2, FontSelection, Frame as Around, Id, Margin, Popup, Shape, Tex
 use escapement_tickwave_look::Edge;
 use escapement_tickwave_present::worked::End;
 use escapement_tickwave_view::readouts::{format_count, format_value};
-use escapement_tickwave_words::{of, tr, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 
 use super::flags::put_over;
 use super::*;
@@ -18,11 +18,11 @@ use crate::modal;
 use crate::two_levels::{ENDS, Steps};
 use crate::{TwoLevels, cells};
 
-const ADD: &str = tr_mark!("Add the row");
-const CHANGE: &str = tr_mark!("Change the row");
-const SHUT: &str = tr_mark!("Shut");
+const ADD: Marked = tr_mark!("Add the row");
+const CHANGE: Marked = tr_mark!("Change the row");
+const SHUT: Marked = tr_mark!("Shut");
 /// Why what is typed is no level: a share isn't one here.
-const NO_LEVEL: &str = tr_mark!("Not a level, such as 0.8 V");
+const NO_LEVEL: Marked = tr_mark!("Not a level, such as 0.8 V");
 const WAITS: &str = "\u{2026}";
 
 /// The line's distance from the row's top, how tall its controls are, and how far apart its parts are.
@@ -288,7 +288,7 @@ struct Line {
     shut: Rect,
 }
 
-const WORDS: [&str; 2] = [tr_mark!("High from"), tr_mark!("and low from")];
+const WORDS: [Marked; 2] = [tr_mark!("High from"), tr_mark!("and low from")];
 
 impl On<'_> {
     /// Where a level is on the trace's row: at its end, where it lies past the scale.

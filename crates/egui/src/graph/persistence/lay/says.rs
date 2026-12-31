@@ -5,7 +5,7 @@ use egui::{Align, FontId, Rect, Response, RichText, Shape, Ui, UiBuilder, Widget
 use escapement_tickwave_decode::grouped;
 use escapement_tickwave_present::persistence::{Anchor, By, every};
 use escapement_tickwave_view::format::annotations::persistence::Edge;
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::super::{line_words, swatch};
 use super::Drawing;
@@ -31,10 +31,10 @@ const KEY_END: f32 = 13.0;
 const SHADES: f32 = 110.0;
 
 const EDGES: [Edge; 3] = [Edge::Rise, Edge::Fall, Edge::Either];
-const WIRES: &str = tr_mark!("Wires");
-const KINDS: &str = tr_mark!("What was decoded or noted");
+const WIRES: Marked = tr_mark!("Wires");
+const KINDS: Marked = tr_mark!("What was decoded or noted");
 /// The bin's name.
-const AWAY: &str = tr_mark!("Take this view away");
+const AWAY: Marked = tr_mark!("Take this view away");
 
 /// Where it is said: the line over the rows, and what the wash between the cursors takes of the plot.
 pub(super) struct Over<'p> {
@@ -150,7 +150,7 @@ pub(super) fn height(ui: &Ui, p: &Palette, lays: &Lays, across: f32) -> f32 {
     let mut takes = which.map_or(0.0, |(all, at)| pick::width(ui, &all[*at][..1]) + 2.0 * GAP);
     takes += label(tr!("At")) + pick::width(ui, &words.of[..1]) + GAP;
     if words.edge.is_some() {
-        takes += pick::width(ui, &edges) + GAP + label("of");
+        takes += pick::width(ui, &edges) + GAP + label(tr!("of"));
     }
     takes += button_height(ui) + words.besides.map_or(0.0, |[b, _]| label(&b));
     match SIDE + takes + key_wide(ui, p) <= across {

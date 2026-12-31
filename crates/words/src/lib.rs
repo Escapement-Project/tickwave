@@ -166,9 +166,44 @@ fn spoken() -> Option<&'static Language> {
     }
 }
 
+/// English that [`tr_mark!`] marked and [`of`] has yet to say. It's no text for the screen, so that one
+/// that nothing says doesn't build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Marked(&'static str);
+
+impl Marked {
+    #[doc(hidden)]
+    pub const fn new(english: &'static str) -> Self {
+        Self(english)
+    }
+
+    /// As it stands in the code, for what isn't said to the reader.
+    pub const fn english(self) -> &'static str {
+        self.0
+    }
+}
+
+/// What [`of`] says.
+pub trait English<'a> {
+    fn english(self) -> &'a str;
+}
+
+impl<'a> English<'a> for &'a str {
+    fn english(self) -> &'a str {
+        self
+    }
+}
+
+impl English<'static> for Marked {
+    fn english(self) -> &'static str {
+        self.0
+    }
+}
+
 /// The words for a text whose English is only known as the program runs, such as one that another
 /// crate states or that [`tr_mark!`] marked.
-pub fn of(english: &str) -> &str {
+pub fn of<'a>(english: impl English<'a>) -> &'a str {
+    let english = english.english();
     spoken().and_then(|l| l.of(english)).unwrap_or(english)
 }
 
@@ -184,6 +219,15 @@ pub fn in_sense<'a>(sense: &str, english: &'a str) -> &'a str {
 pub fn of_count(n: u64, one: &'static str, other: &'static str) -> &'static str {
     let said = spoken().and_then(|l| l.of_count(n, other));
     said.unwrap_or(if n == 1 { one } else { other })
+}
+
+/// Every word `of_count` may give for `one` and `other`, for a view that keeps the widest's room.
+pub fn count_forms(one: &'static str, other: &'static str) -> Vec<&'static str> {
+    match spoken().and_then(|l| l.texts.get(other)) {
+        Some(Words::Always(says)) => vec![says.as_str()],
+        Some(Words::ByCount(forms)) => forms.iter().map(|(_, says)| says.as_str()).collect(),
+        None => vec![one, other],
+    }
 }
 
 /// What a text is made of.
@@ -359,11 +403,11 @@ macro_rules! tr_n {
     }};
 }
 
-/// Marks English that is said later, by `of`, as a constant's or a table's: it is as it stands.
+/// Marks English that is said later, by `of`, as a constant's or a table's: a [`Marked`].
 #[macro_export]
 macro_rules! tr_mark {
     ($english:literal) => {
-        $english
+        $crate::Marked::new($english)
     };
 }
 

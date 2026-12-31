@@ -506,7 +506,7 @@ impl Recording {
             let words = Figure::ALL.map(|f| f.word(&c.unit));
             (words, order_names(&c.unit))
         });
-        let figures = [STARTS].into_iter().chain(words);
+        let figures = [STARTS.english()].into_iter().chain(words);
         let list = |all: &mut dyn Iterator<Item = JsValue>| all.collect::<Array>().into();
         object([
             ("names", list(&mut names.into_iter().map(JsValue::from))),

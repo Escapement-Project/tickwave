@@ -291,15 +291,23 @@ fn what_cant_be_added_says_why() {
     ticking(&short, 3_000_000_000, 10);
     let fixture = crate::testing::fixture("identify-swd.tickwave");
     for (shown, add, says) in [
-        (&fixture, vec![notes], files::NOTHING_TO_ADD.to_owned()),
-        (&fixture, vec![sidecar], files::NOTHING_TO_ADD.to_owned()),
+        (
+            &fixture,
+            vec![notes],
+            files::NOTHING_TO_ADD.english().to_owned(),
+        ),
+        (
+            &fixture,
+            vec![sidecar],
+            files::NOTHING_TO_ADD.english().to_owned(),
+        ),
         (
             &fixture,
             vec![
                 data().join("import/demo-logic.vcd"),
                 data().join("import/demo-mixed.sr"),
             ],
-            files::ONE_CAPTURE_TO_ADD.to_owned(),
+            files::ONE_CAPTURE_TO_ADD.english().to_owned(),
         ),
         (
             &fixture,
@@ -432,7 +440,7 @@ fn a_recording_is_added_to_one_of_this_computer() {
     settled(&mut linked, &ctx, "the address");
     assert_eq!(
         off(&mut linked),
-        [why(BY_ADDRESS), why(BY_ADDRESS)],
+        [why(BY_ADDRESS.english()), why(BY_ADDRESS.english())],
         "an address"
     );
 
@@ -451,7 +459,7 @@ fn a_recording_is_added_to_one_of_this_computer() {
     });
     assert_eq!(
         off(&mut shaped),
-        [why(SAVING), why(SAVING)],
+        [why(SAVING.english()), why(SAVING.english())],
         "while Save runs"
     );
     comes(&mut shaped, &ctx, "Cancel");

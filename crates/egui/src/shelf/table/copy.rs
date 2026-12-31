@@ -82,7 +82,7 @@ pub(super) fn table(ends: &Ends, (rows, falls): (&[Row<'_>], bool), swings: &[Ro
         let heads = analog_heads([of[0].channel], both);
         let mut columns: Vec<Column<'_>> = (heads.into_iter().enumerate())
             .map(|(n, head)| Column {
-                head,
+                head: head.english().to_owned(),
                 units: Some(match n {
                     5 => (&totals[..], largest(&totals, &of, 5..6)),
                     _ => value,
@@ -120,7 +120,10 @@ pub(super) fn table(ends: &Ends, (rows, falls): (&[Row<'_>], bool), swings: &[Ro
         };
         let columns: Vec<Column<'_>> = (heads.into_iter().zip(units))
             .map(|(head, units)| Column {
-                head: if head == "duty" { "duty (%)" } else { head }.into(),
+                head: match head.english() {
+                    "duty" => "duty (%)".into(),
+                    head => head.into(),
+                },
                 units,
             })
             .collect();
@@ -138,7 +141,7 @@ fn named<'u>(units: &'u [Unit], name: &str) -> &'u Unit {
 fn largest<'u>(units: &'u [Unit], rows: &[&Row<'_>], of: std::ops::Range<usize>) -> &'u Unit {
     let cells = rows.iter().flat_map(|row| row.cells.iter().enumerate());
     let there = cells.filter(|(n, cell)| of.contains(n) && cell.wide == 1);
-    largest_in(units, there.map(|(_, cell)| &*cell.says))
+    largest_in(units, there.map(|(_, cell)| cell.says.english()))
 }
 
 /// The largest of `units` among `figures`.
@@ -245,10 +248,10 @@ fn block(columns: &[Column<'_>], last: Option<&str>, rows: &[&Row<'_>]) -> Vec<S
             };
             let (figure, words) = match (&column.head[..], cell.wide) {
                 // A level is a word in a column of its own, and so is which way one goes.
-                ("level" | "goes", 1) => (cell.says.clone(), String::new()),
+                ("level" | "goes", 1) => (cell.says.english().to_owned(), String::new()),
                 // "at least 1.2 ms" is the one figure that has the room of others.
-                ("width", _) | (_, 1) => plain(&cell.says, column.units),
-                _ => (String::new(), cell.says.clone()),
+                ("width", _) | (_, 1) => plain(cell.says.english(), column.units),
+                _ => (String::new(), cell.says.english().to_owned()),
             };
             figures.push(figure);
             figures.resize(figures.len() + cell.wide - 1, String::new());

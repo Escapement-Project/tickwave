@@ -4,7 +4,7 @@ use super::*;
 use crate::capture::off::Saves;
 use crate::left::Left;
 
-const NOTHING: Result<Saves, &str> = Err(annotation_edit::NOTHING_TO_SAVE);
+const NOTHING: Result<Saves, Marked> = Err(annotation_edit::NOTHING_TO_SAVE);
 const READ: &str = "wire/transfer/377095057";
 /// The rows where SWD has its own: on both channels, it is open by itself.
 const OPEN: [&str; 3] = ["SWD", "SWCLK", "SWDIO"];

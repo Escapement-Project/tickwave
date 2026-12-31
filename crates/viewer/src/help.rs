@@ -8,8 +8,9 @@ use eframe::egui::{self, ComboBox, Context, EventFilter, Id, Key, Label, LayerId
 use eframe::egui::{Popup, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, accesskit};
 use escapement_tickwave_desktop::{FONT_LICENCES, Role, text};
 use escapement_tickwave_egui::keys::{Keys, Place};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
+use crate::facts::Name;
 use crate::keys::{self, ANYWHERE, APP, VIEWS};
 
 pub const DOCUMENTATION: &str = "https://escapement-project.github.io/tickwave/docs/";
@@ -17,7 +18,7 @@ pub const DOCUMENTATION: &str = "https://escapement-project.github.io/tickwave/d
 /// What a release has beside the program: the crates it is built from and their licences, listed as
 /// it is packed (release.yml).
 const LIST: &str = "THIRD-PARTY-LICENSES.md";
-const NO_LIST: &str = tr_mark!(
+const NO_LIST: Marked = tr_mark!(
     "The list of the crates tickwave is built from isn't beside this program. A \
      release has it in the folder you unpacked, as THIRD-PARTY-LICENSES.md. A \
      program built from source has none."
@@ -46,7 +47,7 @@ pub struct Help {
     whole: f32,
     shown: f32,
     /// Each licence About has, after what is under it, and the one shown.
-    licences: Vec<(&'static str, String)>,
+    licences: Vec<(Name, String)>,
     chosen: usize,
     /// The one shown in lines, and how many characters a line takes.
     lines: Vec<String>,
@@ -74,9 +75,9 @@ impl Help {
             let crates = crates(program.as_deref().and_then(Path::parent));
             let fonts = FONT_LICENCES
                 .iter()
-                .map(|&(font, says)| (font, says.into()));
+                .map(|&(font, says)| (Name::Key(font.into()), says.into()));
             self.licences
-                .push((tr_mark!("The crates it's built from"), crates));
+                .push((Name::Ours(tr_mark!("The crates it's built from")), crates));
             self.licences.extend(fonts);
         }
     }
@@ -202,7 +203,7 @@ impl Help {
             let button = ui.text_style_height(&egui::TextStyle::Button);
             ui.set_min_height(button + 2.0 * ui.spacing().button_padding.y);
             let label = ui.label(tr!("The licence of"));
-            let offers = |k: usize| of(self.licences[k].0);
+            let offers = |k: usize| self.licences[k].0.said();
             ComboBox::from_id_salt("help licence")
                 .width(330.0_f32.min(ui.available_width()))
                 .show_index(ui, &mut self.chosen, self.licences.len(), offers)
@@ -297,7 +298,7 @@ mod tests {
     #[test]
     fn the_crates_are_listed_from_beside_the_program() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(crates(Some(dir.path())), NO_LIST);
+        assert_eq!(crates(Some(dir.path())), NO_LIST.english());
         std::fs::write(dir.path().join(LIST), "- a crate 1.0.0\n").unwrap();
         assert_eq!(crates(Some(dir.path())), "- a crate 1.0.0\n");
         std::fs::write(dir.path().join(LIST), [0xff]).unwrap();

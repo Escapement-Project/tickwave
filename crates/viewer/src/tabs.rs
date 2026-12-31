@@ -7,7 +7,7 @@ use eframe::egui::{
     Ui, WidgetInfo, WidgetText, pos2, vec2,
 };
 use escapement_tickwave_desktop::{self as desktop, Face};
-use escapement_tickwave_words::tr;
+use escapement_tickwave_words::{Marked, tr};
 
 use crate::keys::{self, APP};
 use crate::look;
@@ -87,7 +87,7 @@ pub fn keyed(ctx: &egui::Context, at: usize, count: usize) -> Vec<Do> {
 }
 
 /// The row of `tabs`, the one at `at` in front. Where `off` says why, it takes nothing.
-pub fn row(ui: &mut Ui, tabs: &[Shown], at: usize, off: Option<&'static str>) -> Vec<Do> {
+pub fn row(ui: &mut Ui, tabs: &[Shown], at: usize, off: Option<Marked>) -> Vec<Do> {
     let face = look::face(ui.style());
     let frame = egui::Frame::new().fill(face.sunken);
     let row = egui::Panel::top("tabs")
@@ -123,12 +123,7 @@ fn widths(needs: &[f32], room: f32) -> Vec<f32> {
     needs.iter().map(|w| w.min(most)).collect()
 }
 
-fn draw(
-    ui: &mut Ui,
-    face: &Face,
-    tabs: &[Shown],
-    (at, off): (usize, Option<&'static str>),
-) -> Vec<Do> {
+fn draw(ui: &mut Ui, face: &Face, tabs: &[Shown], (at, off): (usize, Option<Marked>)) -> Vec<Do> {
     let mut does = Vec::new();
     let all = ui.max_rect();
     let room = all.width() - START - 2.0 * END - SQUARE;
@@ -221,7 +216,7 @@ fn one(
     ui: &mut Ui,
     face: &Face,
     (tab, slot): (&Shown, Rect),
-    (front, off): (bool, Option<&'static str>),
+    (front, off): (bool, Option<Marked>),
 ) -> (Response, Response) {
     let id = id(tab.id);
     let sense = match (off, front) {

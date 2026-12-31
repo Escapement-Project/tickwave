@@ -12,7 +12,7 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::notes::{self, NoteIn, NoteOut};
 use escapement_tickwave_view::readouts::{format_count, format_interval};
 use escapement_tickwave_view::{MarkerCursor, Page};
-use escapement_tickwave_words::{of, tr, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 
 use crate::layout::View;
 use crate::palette::{PROVISIONAL_DASH, Palette};
@@ -24,7 +24,7 @@ const REACH: f32 = 3.0;
 /// The notes' lane holds this many sub-lanes, each a label's row and its bracket under it.
 pub(crate) const NOTE_LANES: usize = 3;
 /// What the pointer over the count of the notes left out says.
-pub(crate) const LEFT_OUT: &str = tr_mark!("Zoom in or use the list");
+pub(crate) const LEFT_OUT: Marked = tr_mark!("Zoom in or use the list");
 
 /// A sidecar's alias of a decoded item as a decode resolves it (ANNOTATIONS.md, "Decoded items"):
 /// the annotation it stands for, resolved while current, else its own fields at its anchor; the

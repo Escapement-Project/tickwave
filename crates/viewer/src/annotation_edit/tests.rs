@@ -1172,7 +1172,7 @@ fn a_note_put_changes_only_what_the_reader_did() {
     assert_eq!(document.take_wrote(), Some(Ok(())));
     assert_eq!(document.hand, longer);
     document.remove(&ctx, "two");
-    assert_eq!(document.take_wrote(), Some(Err(GONE.into())));
+    assert_eq!(document.take_wrote(), Some(Err(GONE.english().into())));
     document.put(&ctx, Some(&note), note.clone(), None);
     finish(&mut document);
     assert_eq!(document.take_wrote(), Some(Ok(())));

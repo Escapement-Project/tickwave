@@ -5,7 +5,7 @@ use eframe::egui::{
     Align, Id, Label, Layout, Popup, PopupCloseBehavior, Rect, RichText, Ui, UiBuilder,
 };
 use escapement_tickwave_egui::Palette;
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::decoded;
 use crate::annotation_edit::Elsewhere;
@@ -16,7 +16,7 @@ use crate::row::entry;
 use crate::split::Size;
 use crate::{keys, lines};
 
-/// The width of its place, which a recording keeps for it whatever stands there.
+/// The least width of its place, which a recording keeps for it whatever stands there.
 const WIDE: f32 = 68.0;
 const SAVE: Size = Size {
     tall: 28.0,
@@ -28,11 +28,11 @@ const SAVE: Size = Size {
 };
 /// The room right of what became of it.
 const AFTER: f32 = 6.0;
-const WAYS: &str = tr_mark!("More ways to save, and to discard");
-const ALONE: &str = tr_mark!("In a sidecar's file, with how the recording opens");
+const WAYS: Marked = tr_mark!("More ways to save, and to discard");
+const ALONE: Marked = tr_mark!("In a sidecar's file, with how the recording opens");
 /// The tick for the notes of agents in what is written elsewhere, here and on Send's sheet.
-pub const AGENTS_TOO: &str = tr_mark!("Agents' notes too");
-const KEPT: &str = tr_mark!("In what these two write: Save itself always keeps them");
+pub const AGENTS_TOO: Marked = tr_mark!("Agents' notes too");
+const KEPT: Marked = tr_mark!("In what these two write: Save itself always keeps them");
 
 /// What stands in its place.
 pub enum Stands {
@@ -41,7 +41,7 @@ pub enum Stands {
     Save {
         changes: bool,
         says: String,
-        off: Option<&'static str>,
+        off: Option<Marked>,
     },
     /// What the last one wrote.
     Saved(String),
@@ -49,7 +49,7 @@ pub enum Stands {
 
 impl Stands {
     /// What stands there for `capture`; `asked` is why nothing can be asked of the reader now.
-    pub fn of(capture: &Capture, asked: Option<&'static str>) -> Self {
+    pub fn of(capture: &Capture, asked: Option<Marked>) -> Self {
         let making = capture.stage.shaping();
         if making.is_none() && !capture.editing_changed() {
             return capture.saved().map_or(Self::Nothing, Self::Saved);
@@ -74,10 +74,12 @@ impl Stands {
 
     /// How much of the corner's right end it has: what isn't a recording yet has no other ways to
     /// save.
-    pub fn wide(&self) -> f32 {
+    pub fn wide(&self, ui: &Ui) -> f32 {
+        let said = SAVE.wide(ui, tr!("Saved")) - 2.0 * SAVE.pad + AFTER;
+        let wide = WIDE.max(SAVE.wide(ui, tr!("Save")) + SAVE.more).max(said);
         match self {
-            Self::Save { changes: false, .. } => WIDE - SAVE.more,
-            _ => WIDE,
+            Self::Save { changes: false, .. } => wide - SAVE.more,
+            _ => wide,
         }
     }
 
@@ -93,7 +95,7 @@ pub fn show(
     ui: &mut Ui,
     p: &Palette,
     at: Rect,
-    (capture, stands, asked): (&mut Capture, &Stands, Option<&'static str>),
+    (capture, stands, asked): (&mut Capture, &Stands, Option<Marked>),
     pressed: &mut Vec<Command>,
 ) -> bool {
     let ids = ["save", "more ways to save"].map(|salt| ui.scope_id().with(salt));
@@ -125,7 +127,7 @@ pub fn show(
             left.min.x = left.right() - SAVE.wide(ui, tr!("Save"));
             let save = SAVE.button(ui, p, (ids[0], left), tr!("Save"), *changes);
             let keyed = format!("{says} ({})", keys::SAVE.text(ui.ctx()));
-            let told = off.map_or(says.as_str(), of);
+            let told = off.map_or(says.as_str(), |why| of(why));
             ui.ctx()
                 .accesskit_node_builder(save.id, |n| n.set_description(told));
             let save = save.on_hover_text(keyed).on_disabled_hover_text(told);
@@ -143,7 +145,7 @@ fn ways(
     ui: &mut Ui,
     p: &Palette,
     (id, at): (Id, Rect),
-    (capture, asked): (&mut Capture, Option<&'static str>),
+    (capture, asked): (&mut Capture, Option<Marked>),
     pressed: &mut Vec<Command>,
 ) {
     let more = SAVE.arrow(ui, p, (id, at), of(WAYS));
@@ -160,12 +162,12 @@ fn ways(
 }
 
 /// What the menu holds, and the one chosen. The ticks leave the menu open.
-fn way(ui: &mut Ui, capture: &mut Capture, asked: Option<&'static str>) -> Option<Command> {
+fn way(ui: &mut Ui, capture: &mut Capture, asked: Option<Marked>) -> Option<Command> {
     // What discards them and what saves them elsewhere need them read.
     capture.read_notes(ui.ctx());
     let mut chosen = None;
     let off = capture.off(Offer::Discard).or(asked);
-    if entry(ui, tr!("Discard the changes"), None, None, off) {
+    if entry(ui, tr!("Discard the changes"), None, None, off.map(of)) {
         chosen = Some(Command::Discard);
     }
     let off = capture.off(Offer::CopyNotes).or(asked);
@@ -184,7 +186,7 @@ fn way(ui: &mut Ui, capture: &mut Capture, asked: Option<&'static str>) -> Optio
     // A sidecar goes beside a recording's file, and no file has this one.
     let alone = usize::from(capture.stage.reworked().is_some());
     for (words, says, to) in ways.into_iter().skip(alone) {
-        if entry(ui, words, None, says, off) {
+        if entry(ui, words, None, says, off.map(of)) {
             chosen = Some(Command::Save(Some(to)));
         }
     }

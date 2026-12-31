@@ -144,7 +144,7 @@ pub fn linked(ui: &mut Ui, p: &Palette, at: Rect, way: Way) -> Option<Command> {
 
 /// What a sidecar's problems come to, and each of them.
 fn lay_listed(ui: &mut Ui, p: &Palette, listed: &Listed<'_>) {
-    let lead = ui.add(worded(p, listed.lead));
+    let lead = ui.add(worded(p, of(listed.lead)));
     lines::live(ui, lead.id);
     lead.on_hover_text(&listed.at);
     ui.spacing_mut().item_spacing.y = 4.0;

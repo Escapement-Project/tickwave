@@ -48,7 +48,10 @@ fn logic_2s_own_says_how_it_is_written_out() {
     assert_eq!(names(&app), ["identify-swd.tickwave", "session.sal"]);
     assert_eq!(app.behind.place(), 1);
     assert!(app.behind.row(&app.tab).next().unwrap().error.is_none());
-    for words in ["session.sal", LOGIC2_OWN].into_iter().chain(STEPS) {
+    for words in ["session.sal", LOGIC2_OWN.english()]
+        .into_iter()
+        .chain(STEPS)
+    {
         assert!(says(&nodes, words), "{words} in {:?}", labels(&nodes));
     }
     let steps = STEPS.map(|step| nodes.iter().find(|n| n.value == step).unwrap().rect);
@@ -81,7 +84,7 @@ fn what_nothing_reads_has_a_tab_by_its_name() {
         (nodes.iter()).any(|n| n.role == Role::Heading && (n.label == words || n.value == words))
     };
     assert!(heads(&nodes, "letter.pdf"));
-    assert!(says(&nodes, NOTHING_HERE));
+    assert!(says(&nodes, NOTHING_HERE.english()));
     for step in STEPS {
         assert!(!says(&nodes, step), "{step}");
     }
@@ -114,7 +117,7 @@ fn what_nothing_reads_has_a_tab_by_its_name() {
     dropped(&mut app, &ctx, &two, b"");
     let beside = |app: &App| {
         assert_eq!((app.behind.count(), app.behind.place()), (3, 0));
-        assert_eq!(app.tab.error.as_deref(), Some(SIDECAR_ALONE));
+        assert_eq!(app.tab.error.as_deref(), Some(SIDECAR_ALONE.english()));
     };
     beside(&app);
     app.tab.error = None;

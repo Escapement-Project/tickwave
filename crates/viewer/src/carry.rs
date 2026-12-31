@@ -13,7 +13,7 @@ use escapement_tickwave_format::edit::{self, Fields, MeasureField, Op};
 use escapement_tickwave_format::header::{Header, SourceHeader};
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::times::Time;
-use escapement_tickwave_words::{of, tr, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 
 use crate::capture_words::exact_time;
 
@@ -210,7 +210,7 @@ fn same(a: &[String], b: &[String]) -> bool {
 }
 
 /// What Save says where it keeps the errors a reader expects.
-const EXPECTED: &str = tr_mark!("It keeps which errors you expect.");
+const EXPECTED: Marked = tr_mark!("It keeps which errors you expect.");
 
 /// The errors that `view`, as a sidecar stores it, says are expected.
 pub fn expected_in(view: Option<&View>) -> Vec<Expected> {
@@ -832,7 +832,7 @@ mod tests {
         let bytes = include_bytes!("../../../web/fixtures/identify-swd.tickwave").to_vec();
         let header = crate::annotation_bundle::footer(&bytes).unwrap().header;
         let (op, said) = opens.stored(&header, &View::default()).unwrap();
-        assert_eq!(said, EXPECTED);
+        assert_eq!(said, EXPECTED.english());
         let id = &header.content_id;
         let new = format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n");
         let hand = edit::edit(&new, &op).unwrap();

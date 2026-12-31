@@ -7,6 +7,8 @@ use escapement_tickwave_words::tr;
 use super::Tab;
 use crate::capture::Capture;
 use crate::command::Command;
+use crate::empty::Unopened;
+use crate::files::Refusal;
 use crate::said::{Said, Way};
 use crate::shared::Shared;
 use crate::told::{self, Told};
@@ -28,15 +30,19 @@ impl Tab {
     }
 
     /// Says `why` what goes by `name` doesn't open.
-    pub fn unopen(&mut self, name: String, why: String) {
-        self.unopened = Some((name, why.clone()));
-        self.error = Some(why);
+    pub fn unopen(&mut self, name: String, why: impl Into<Refusal>) {
+        let why = why.into();
+        self.error = Some(why.says.to_string());
+        self.unopened = Some((name, why));
     }
 
-    /// The name of what didn't open, while that is what is wrong.
-    pub fn unopened(&self) -> Option<&str> {
+    /// What didn't open, while that is what is wrong.
+    pub fn unopened(&self) -> Option<Unopened> {
         let (name, why) = self.unopened.as_ref()?;
-        (self.error.as_ref() == Some(why)).then_some(name)
+        (self.error.as_deref() == Some(&why.says)).then(|| Unopened {
+            name: name.clone(),
+            logic2: why.logic2,
+        })
     }
 
     /// What it says in this frame, and what the reader can do about that.

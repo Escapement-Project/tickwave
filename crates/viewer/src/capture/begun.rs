@@ -10,9 +10,8 @@ use escapement_tickwave_egui::{Expected, NoteMoves};
 use escapement_tickwave_present::persistence::renamed;
 use escapement_tickwave_words::tr;
 
-use super::Capture;
+use super::{Capture, Lost};
 use crate::carry::{self, Axis, Decoders, Laid, On, Opens, Redone};
-use crate::leaving::Lost;
 use crate::merge::Input;
 
 #[derive(Default)]

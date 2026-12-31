@@ -366,7 +366,7 @@ impl Capture {
     pub fn details(&self) -> Vec<(String, String)> {
         crate::facts::rows(&self.described)
             .into_iter()
-            .map(|(label, value)| (label.into_owned(), value))
+            .map(|(label, value)| (label.said().to_owned(), value))
             .collect()
     }
 

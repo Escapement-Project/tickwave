@@ -7,6 +7,7 @@ use super::following::Window;
 use super::*;
 use crate::capture::Saves;
 use crate::testing::{Node, nodes_of};
+use escapement_tickwave_words::Marked;
 
 const DROP: &str = "Drop the note you're writing?";
 
@@ -65,7 +66,7 @@ fn closing_the_window_asks_about_the_note_and_then_the_unsaved_ones() {
         assert!(closes(&mut app, &ctx, "Drop it"), "it goes on closing");
         // Which is asked for again, as the reader's was.
         assert_eq!(close(&mut app, &ctx).contains(&stays), unsaved);
-        assert_eq!(asks(&mut app, &ctx, LOSE_ON_CLOSE), unsaved);
+        assert_eq!(asks(&mut app, &ctx, LOSE_ON_CLOSE.english()), unsaved);
         assert_eq!(written(&mut app, &ctx), None);
     }
 }
@@ -136,7 +137,8 @@ fn save_waits_for_the_note() {
     assert_eq!(capture(&mut app).to_save(), Ok(Saves::Notes));
     write_a_note(&mut app, &ctx);
     let why = "Add the note you're writing first, or drop it";
-    assert_eq!(capture(&mut app).to_save(), Err(why));
+    let save = capture(&mut app).to_save().map_err(Marked::english);
+    assert_eq!(save, Err(why));
     let said = nodes(&mut app, &ctx);
     let save = said.iter().find(|n| n.label == "Save").unwrap();
     assert!(save.off);

@@ -16,7 +16,7 @@ use escapement_tickwave_view::scale::{
     Marks, Rounded, ScaleLimits, ValueRange, edge_place, range_marks, rounded, scale_limits,
 };
 use escapement_tickwave_view::{ChannelKind, MarkerCursor, MarkerQuery, NoteLane, Resolution};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use crate::column::{self as names, Column};
 use crate::cursors::{self, Cursors, Hold, Step, Stepped, apart};
@@ -87,15 +87,15 @@ const KEYS_SHOWN: f64 = 5.0;
 pub(crate) const HINT_SHOWN: f64 = 2.0;
 /// What the time axis says as the pointer comes onto it or clicks it, until a drag along one has
 /// set the cursors (`axis_dragged`), as the web view's `AXIS_SETS`.
-const AXIS_SETS: &str =
+const AXIS_SETS: Marked =
     tr_mark!("Drag along the time axis, or Shift-drag on the plot, to set A and B");
 /// What the plot says after a drag that moved neither the window nor a trace's values, as the web
 /// view's `SHIFT_SETS`.
-const SHIFT_SETS: &str = tr_mark!("Shift-drag to set A and B");
+const SHIFT_SETS: Marked = tr_mark!("Shift-drag to set A and B");
 /// What the axis says instead with `Graph::drag_sets_cursors`.
-const DRAG_SETS: &str = tr_mark!("Drag along the time axis or on the plot to set A and B");
+const DRAG_SETS: Marked = tr_mark!("Drag along the time axis or on the plot to set A and B");
 /// What the plot says of a step where no digital channel shows, as the web view does.
-const NO_DIGITAL: &str = tr_mark!("No digital channel to step along");
+const NO_DIGITAL: Marked = tr_mark!("No digital channel to step along");
 /// The closest zoom: this many points a tick.
 const MAX_POINTS_PER_TICK: f64 = 40.0;
 const MAX_TICKS: f64 = (1u64 << 62) as f64;
@@ -108,7 +108,7 @@ const MADE: f32 = 122.0;
 /// A zoom step's ease, in seconds: a decode view's tracks slide and fade over it too.
 pub(crate) const EASE: f64 = 0.15;
 /// The Live toggle's word, and the room around it.
-const LIVE: &str = tr_mark!("Live");
+const LIVE: Marked = tr_mark!("Live");
 const LIVE_PAD: Vec2 = vec2(7.0, 2.0);
 
 /// What a host adds to the graph's query for its own panel. A host builds one with `default` and
@@ -4157,6 +4157,7 @@ impl Graph<'_> {
         {
             let level = if r.level { tr!("high") } else { tr!("low") };
             (p.reading.lines, p.reading.measuring) = (vec![level.into()], false);
+            p.reading.level = Some(r.level);
         }
         if r.ask.is_some() {
             return;

@@ -84,7 +84,7 @@ impl Tab {
                 }
                 _ => {
                     if let Some(why) = files::unread_own(&[filename(&capture)]) {
-                        return self.unopen(filename(&capture), why.into());
+                        return self.unopen(filename(&capture), why);
                     }
                 }
             }
@@ -469,7 +469,7 @@ impl Tab {
                 message: tr!(
                     "Could not open {name}: {why}",
                     name = what.name,
-                    why = "The file reader stopped"
+                    why = tr!("The file reader stopped")
                 ),
             })
         });

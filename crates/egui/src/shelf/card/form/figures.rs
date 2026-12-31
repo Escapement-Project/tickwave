@@ -2,7 +2,7 @@
 
 use egui::accesskit::Invalid;
 use egui::{Align2, Id, Response, RichText, TextEdit, Ui, vec2};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::One;
 use crate::shelf::Did;
@@ -11,8 +11,8 @@ use crate::shelf::writing::{At, Line, Part};
 
 const TALL: f32 = 30.0;
 const BETWEEN: f32 = 5.0;
-const NAMES: &str = tr_mark!("Lower-case letters, digits and _, starting with a letter");
-const FIGURES: &str = tr_mark!("A number, then a space and its unit where it has one");
+const NAMES: Marked = tr_mark!("Lower-case letters, digits and _, starting with a letter");
+const FIGURES: Marked = tr_mark!("A number, then a space and its unit where it has one");
 
 /// What the reader did in one line.
 #[derive(Default)]

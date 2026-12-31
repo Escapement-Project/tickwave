@@ -581,7 +581,7 @@ fn one_can_go_after_another_was_cancelled() {
     s.press("+ Row");
     let entries = s.entries("P");
     assert!(node(&entries, TAKE_OUT).off);
-    assert_eq!(node(&entries, TAKE_OUT).says, OPENING);
+    assert_eq!(node(&entries, TAKE_OUT).says, OPENING.english());
     s.press("Cancel");
     gate.open();
     quiet(&mut s.app, &s.ctx);
@@ -923,7 +923,7 @@ fn it_is_offered_of_a_finished_recording_with_analog_channels() {
 
     let mut growing = super::following::Window::new();
     let why = offered(&mut growing.app, &growing.ctx);
-    assert_eq!(why, Some(Some(UNFINISHED.to_owned())));
+    assert_eq!(why, Some(Some(UNFINISHED.english().to_owned())));
 
     let bytes = crate::testing::fixture_bytes("energy.tickwave");
     let server = site(vec![("energy.tickwave".into(), bytes)]);
@@ -950,7 +950,7 @@ fn what_takes_its_file_waits_for_save() {
         s.press(by);
         let off = |entry: &&str| {
             let node = nodes.iter().find(|n| n.label == *entry).expect(entry);
-            node.off && node.says == UNSAVED
+            node.off && node.says == UNSAVED.english()
         };
         entries.iter().map(off).collect::<Vec<_>>()
     };

@@ -25,10 +25,10 @@ use crate::text::label_targets;
 use escapement_tickwave_decode::{Id, Item, KindId, StoppedAt, Store, grouped};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::readouts::format_interval;
-use escapement_tickwave_words::{of, tr, tr_in, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, of, tr, tr_in, tr_mark, tr_n};
 
 /// What to type, where a find has found nothing.
-const FIND_HOW: &str = tr_mark!(
+const FIND_HOW: Marked = tr_mark!(
     "Type what a row says. 0x1A 0x20 finds one after the other, and \"login\", in quotes, finds text."
 );
 
@@ -1987,7 +1987,7 @@ settings = { baud = 10000000, parity = "even" }
             said("gone", 0..9_000).last().unwrap(),
             "None found in the span"
         );
-        assert_eq!(r.search_short(Find).as_deref(), Some(FIND_HOW));
+        assert_eq!(r.search_short(Find).as_deref(), Some(FIND_HOW.english()));
         r.find_matches(query("read"), Some(0), all, vec![]);
         found(&mut r, |r| {
             let none = finding(r).count() == 0;

@@ -45,7 +45,7 @@ use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::roles::Driven;
 use escapement_tickwave_view::{self as view, Recording};
-use escapement_tickwave_words::{tr, tr_mark};
+use escapement_tickwave_words::{Marked, tr, tr_mark};
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1359,7 +1359,7 @@ enum Reselect {
 }
 
 /// What the plot says where Enter finds no decoded item, without cursors and with them.
-const NO_ITEM: [&str; 2] = [
+const NO_ITEM: [Marked; 2] = [
     tr_mark!("No decoded item in the middle"),
     tr_mark!("No decoded item at cursor A"),
 ];

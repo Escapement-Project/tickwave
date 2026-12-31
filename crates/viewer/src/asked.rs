@@ -7,14 +7,14 @@ use std::time::SystemTime;
 
 use eframe::egui;
 use escapement_tickwave_viewing::{ANSWERED_WITHIN, Listener, Places, Reply, now};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, in_english, of, tr, tr_mark};
 
 use crate::behind::Behind;
 use crate::capture::Showing;
 use crate::tab::Tab;
 
 /// What the eye by the recording's name says, before the time.
-pub const READ: &str = tr_mark!("A program on this computer has read what this viewer shows");
+pub const READ: Marked = tr_mark!("A program on this computer has read what this viewer shows");
 
 /// What the reader is told of the programs that read what the window shows.
 #[derive(Default)]
@@ -95,10 +95,11 @@ impl Asking {
                 let capture = tab.capture.as_ref()?;
                 Some(capture.showing(at, tab.used, tab.id != front.id))
             };
-            let shown = Shown {
+            // It is for a program.
+            let shown = in_english(|| Shown {
                 tabs: behind.row(front).filter_map(shows).collect(),
                 empty: front.capture.is_none(),
-            };
+            });
             if told.send(shown).is_ok() {
                 self.last = Some(now());
             }

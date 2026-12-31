@@ -12,6 +12,7 @@ use escapement_tickwave_desktop::{self as desktop, Pending};
 use escapement_tickwave_egui::SmallRecording;
 use serde::{Deserialize, Serialize};
 
+use crate::facts::Brief;
 use crate::jobs::landed;
 use crate::sketch::Sketch;
 use crate::source::Source;
@@ -28,8 +29,8 @@ struct File {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Entry {
-    facts: String,
+pub(super) struct Entry {
+    brief: Brief,
     /// What `SmallRecording::to_bytes` gives, in base64.
     picture: Option<String>,
 }
@@ -44,7 +45,8 @@ impl Sketches {
     /// Reads those kept beside the settings' file.
     pub fn read(&mut self, settings: &Path) {
         let kept: File = desktop::kept(&settings.with_file_name(FILE)).unwrap_or_default();
-        let sketch = |(place, Entry { facts, picture })| {
+        let sketch = |(place, Entry { brief, picture })| {
+            let facts = brief.says();
             let bytes = picture.and_then(|text: String| STANDARD.decode(text).ok());
             let small = bytes.and_then(|bytes| SmallRecording::from_bytes(&bytes));
             (place, Sketch { facts, small })
@@ -66,12 +68,15 @@ impl Sketches {
     pub fn draw(&mut self, ctx: &Context, place: &str, source: Source, settings: Option<PathBuf>) {
         let at = place.to_owned();
         let drawing = Pending::cancellable(ctx, "tickwave small", move |stop| {
-            let sketch = Sketch::read(&source, COLUMNS, stop).ok()?;
+            let (brief, small) = Sketch::parts(&source, COLUMNS, stop).ok()?;
+            let facts = brief.says();
             if let Some(settings) = settings {
+                let encoded = |small: &SmallRecording| STANDARD.encode(small.to_bytes());
+                let picture = small.as_ref().map(encoded);
                 // Without it, it is drawn again at the next open.
-                let _ = keep(&settings, Some((&at, &sketch)));
+                let _ = keep(&settings, Some((at, Entry { brief, picture })));
             }
-            Some(sketch)
+            Some(Sketch { facts, small })
         });
         self.drawing = drawing.ok().map(|drawing| (place.to_owned(), drawing));
     }
@@ -85,19 +90,13 @@ impl Sketches {
 }
 
 /// Keeps `drawn`, and none that the list in the `settings`' file has let go.
-pub fn keep(settings: &Path, drawn: Option<(&str, &Sketch)>) -> io::Result<()> {
+pub(super) fn keep(settings: &Path, drawn: Option<(String, Entry)>) -> io::Result<()> {
     desktop::change_spare(&settings.with_file_name(FILE), |file: &mut File| {
-        let entry = drawn.map(|(place, Sketch { facts, small })| {
-            let picture = small
-                .as_ref()
-                .map(|small| STANDARD.encode(small.to_bytes()));
-            let facts = facts.clone();
-            (place.to_owned(), Entry { facts, picture })
-        });
         let had = file.sketches.len();
-        file.sketches.extend(entry);
+        let more = drawn.is_some();
+        file.sketches.extend(drawn);
         let listed = desktop::kept::<super::Kept>(settings)?.recent;
         file.sketches.retain(|place, _| listed.contains(place));
-        Ok(drawn.is_some() || file.sketches.len() < had)
+        Ok(more || file.sketches.len() < had)
     })
 }

@@ -12,7 +12,7 @@ use escapement_tickwave_present::levels::Level;
 use escapement_tickwave_view::scale::rounded;
 use escapement_tickwave_words::{of, tr};
 
-use super::cells::{COLUMNS, Cell, Goes, Read, said};
+use super::cells::{COLUMNS, Cell, Goes, Read, Unsaid, said};
 use super::columns::{AFTER, ARROW, Fonts, PAD, width};
 use super::go::Place;
 use super::read::stretch;
@@ -307,20 +307,20 @@ impl Table {
     }
 
     /// Draws a row of `heads`. Whether the reader pressed the one that turns the wires' periods.
-    fn head(&self, ui: &Ui, paint: &Paint<'_>, row: Rect, heads: &[String]) -> bool {
+    fn head(&self, ui: &Ui, paint: &Paint<'_>, row: Rect, heads: &[Unsaid]) -> bool {
         let (p, font) = (paint.p, &paint.fonts.heads);
         paint.line(ui, row);
         let mut turned = false;
         for (k, head) in heads.iter().enumerate() {
             let right = paint.all.left() + self.columns.start(k + 1) - AFTER;
             let at = pos2(right, row.center().y);
-            let turns = matches!(&**head, "rises" | "falls") && self.both();
+            let turns = matches!(head.english(), "rises" | "falls") && self.both();
             if !turns {
                 let text = Align2::RIGHT_CENTER;
-                (paint.rest).text(at, text, of(head), font.clone(), p.ink_2);
+                (paint.rest).text(at, text, head.said(), font.clone(), p.ink_2);
                 continue;
             }
-            let wide = width(ui.painter(), of(head), font) + ARROW + 4.0;
+            let wide = width(ui.painter(), head.said(), font) + ARROW + 4.0;
             let (says, press) = if self.falls {
                 (
                     tr!("falls, the periods from fall to fall"),
@@ -336,7 +336,7 @@ impl Table {
             let arrow = pos2(right - wide + ARROW / 2.0, row.center().y);
             let mark = if self.falls { Mark::Fall } else { Mark::Up };
             icons::sized(&paint.rest, (mark, ARROW), arrow, p.ink_2);
-            (paint.rest).text(at, Align2::RIGHT_CENTER, of(head), font.clone(), p.ink_2);
+            (paint.rest).text(at, Align2::RIGHT_CENTER, head.said(), font.clone(), p.ink_2);
             r.widget_info(|| WidgetInfo::labeled(Role::Button, true, says));
             turned = r.clicked();
             r.on_hover_text(press);
@@ -573,13 +573,13 @@ impl<'p> Paint<'p> {
         let mut title = cell.title.as_deref();
         if cell.wide > 1 {
             let style = (&self.fonts.names, self.p.ink_2);
-            if self.cut(ui, of(&cell.says), style, at) {
-                title = title.or(Some(of(&cell.says)));
+            if self.cut(ui, cell.says.said(), style, at) {
+                title = title.or(Some(cell.says.said()));
             }
         } else {
             let font = self.fonts.figures.clone();
             let text = Align2::RIGHT_CENTER;
-            (self.rest).text(at.right_center(), text, of(&cell.says), font, self.p.ink);
+            (self.rest).text(at.right_center(), text, cell.says.said(), font, self.p.ink);
         }
         if let Some(title) = title {
             let at = Rect::from_center_size(at.center(), vec2(at.width(), PRESSED));
@@ -624,11 +624,11 @@ impl<'p> Paint<'p> {
         (at, id): (Rect, (Id, usize)),
         (cell, goes, on): (&Cell, Goes, bool),
     ) -> bool {
-        let wide = width(ui.painter(), of(&cell.says), &self.fonts.figures);
+        let wide = width(ui.painter(), cell.says.said(), &self.fonts.figures);
         let r = self.button(ui, (at.right_center(), wide), id, on);
         let font = self.fonts.figures.clone();
         let text = Align2::RIGHT_CENTER;
-        let says = (self.rest).text(at.right_center(), text, of(&cell.says), font, self.p.ink);
+        let says = (self.rest).text(at.right_center(), text, cell.says.said(), font, self.p.ink);
         let under = if on { self.p.ink } else { self.p.rule };
         let y = says.bottom() - 1.0;
         (self.rest).hline(says.x_range(), y, Stroke::new(1.0, under));
@@ -636,7 +636,7 @@ impl<'p> Paint<'p> {
         r.widget_info(|| {
             let says = tr!(
                 "{figure}, the {what}",
-                figure = of(&cell.says),
+                figure = cell.says.said(),
                 what = of(what)
             );
             WidgetInfo::selected(Role::Button, true, on, says)

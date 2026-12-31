@@ -12,7 +12,7 @@ use escapement_tickwave_present::spread::{Spread, height};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::pairs::{Limit as Cut, Pairs};
 use escapement_tickwave_view::readouts::format_count;
-use escapement_tickwave_words::{tr, tr_mark};
+use escapement_tickwave_words::{Marked, tr, tr_mark};
 
 use crate::graph::{says_wrong, select_all};
 use crate::keys::{self, KEYS};
@@ -39,9 +39,9 @@ const FIELD: f32 = 84.0;
 const CONTROL: f32 = 22.0;
 const GAP: f32 = 8.0;
 const LEAST: f32 = 2.0;
-const HINT: &str = tr_mark!("a limit");
-const TIP: &str = tr_mark!("Drag it over the bars, or type a time");
-const MANY: &str = tr_mark!("Too many different times to draw");
+const HINT: Marked = tr_mark!("a limit");
+const TIP: Marked = tr_mark!("Drag it over the bars, or type a time");
+const MANY: Marked = tr_mark!("Too many different times to draw");
 
 /// What it is drawn of.
 pub(super) struct Of<'s> {

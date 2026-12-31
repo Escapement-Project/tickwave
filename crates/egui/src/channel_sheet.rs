@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use egui::{Align, Context, FontId, Label, Layout, Response, RichText, Sense, Ui, UiBuilder, vec2};
 use escapement_tickwave_view::ChannelKind;
 use escapement_tickwave_view::readouts::format_count;
-use escapement_tickwave_words::{of, tr, tr_in, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, of, tr, tr_in, tr_mark, tr_n};
 
 use crate::graph::{Place, Placing, Share, Shown};
 use crate::icons::Mark;
@@ -26,9 +26,9 @@ const FIGURE: f32 = 12.0;
 /// Between a channel's name and its picture.
 const UNDER: f32 = 2.0;
 
-const HIDES: &str = tr_mark!("+ Row brings it back");
-const ONLY: &str = tr_mark!("the only row");
-const TAKES_OUT: &str = tr_mark!("It's worked out from other channels, which stay as they are");
+const HIDES: Marked = tr_mark!("+ Row brings it back");
+const ONLY: Marked = tr_mark!("the only row");
+const TAKES_OUT: Marked = tr_mark!("It's worked out from other channels, which stay as they are");
 
 /// A row of a graph as its sheet and a host's menu have it: where it is and what it shows from
 /// `ChannelRow::of`, and the rest as the host says, whose own that is.

@@ -705,7 +705,8 @@ fn idle(scene: &mut Scene, keys: &Keys, press: Press) -> Option<String> {
     }
     Some(format!(
         "{press:?} at {:?} did nothing, which the table says does this: {}",
-        keys.place.0, keys.does
+        keys.place.0.english(),
+        keys.does.english()
     ))
 }
 

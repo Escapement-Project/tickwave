@@ -26,7 +26,7 @@ use egui::{
 use escapement_tickwave_decode::{Id as ItemId, grouped};
 use escapement_tickwave_present as present;
 use escapement_tickwave_present::selected::span_of;
-use escapement_tickwave_words::{of, tr, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 
 pub(super) use beam::Beam;
 pub(super) use form::FormOn;
@@ -45,7 +45,7 @@ use sheet::{APART, BEAM, Inks, LEFT, Parts, Sheet, link, underlined};
 /// How large a heading is set, by the figures.
 const HEADING: f32 = 1.25;
 /// What a press on when it starts does.
-const ZOOM: &str = tr_mark!("Zoom to it");
+const ZOOM: Marked = tr_mark!("Zoom to it");
 /// The room between the heading and what stands beside it.
 const CLEAR: f32 = 8.0;
 /// As many notes on an item are named, and then how many more there are.
@@ -53,9 +53,9 @@ const NOTES: usize = 3;
 
 /// What the shelf says where a change of the decoders, or of the moves the recording is read with,
 /// leaves no item where the one selected was.
-const GONE: &str = tr_mark!("The change leaves no such item here.");
-const NOT_HERE: &str = tr_mark!("The item selected is not decoded here.");
-const READING: &str = tr_mark!("Reading the notes\u{2026}");
+const GONE: Marked = tr_mark!("The change leaves no such item here.");
+const NOT_HERE: Marked = tr_mark!("The item selected is not decoded here.");
+const READING: Marked = tr_mark!("Reading the notes\u{2026}");
 
 /// How a card was last drawn.
 #[derive(Default)]

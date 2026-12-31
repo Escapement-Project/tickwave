@@ -9,7 +9,7 @@ use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::view::Error;
 use escapement_tickwave_format::bundle::bundle;
 use escapement_tickwave_format::writer::WriteOptions;
-use escapement_tickwave_words::tr_mark;
+use escapement_tickwave_words::{Marked, tr_mark};
 
 use crate::annotation_bundle;
 use crate::sketch::Sketch;
@@ -17,7 +17,7 @@ use crate::source::{Converted, Source};
 use crate::spool;
 
 pub struct Example {
-    pub says: &'static str,
+    pub says: Marked,
     /// The start of its files' names.
     stem: &'static str,
     recording: &'static [u8],

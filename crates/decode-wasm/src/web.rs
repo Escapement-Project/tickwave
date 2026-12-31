@@ -64,8 +64,6 @@ fn err(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
 }
 
-/// A recording's bytes in the worker: those it fetched ahead, and its synchronous read for the
-/// rest; and the blocks and index pages decoded from them, which its sessions share.
 /// Has the module say its texts in the language whose file is `json`.
 #[wasm_bindgen]
 pub fn speak(json: &str) -> Result<(), JsError> {
@@ -74,6 +72,8 @@ pub fn speak(json: &str) -> Result<(), JsError> {
     Ok(())
 }
 
+/// A recording's bytes in the worker: those it fetched ahead, and its synchronous read for the
+/// rest; and the blocks and index pages decoded from them, which its sessions share.
 #[wasm_bindgen]
 pub struct DecodeFile {
     held: Arc<Held>,

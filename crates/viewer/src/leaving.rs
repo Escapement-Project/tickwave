@@ -1,42 +1,34 @@
 //! What the reader asked for that would lose changes, which waits while the window asks.
 
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
-use crate::capture::Capture;
+use crate::capture::{Capture, Lost};
 use crate::command::Next;
 
 /// The asks' words: the web's before another recording opens (site/site.ts `leaveEdits`), and the
 /// same for the window's close.
-pub const LOSE_ON_CLOSE: &str =
+pub const LOSE_ON_CLOSE: Marked =
     tr_mark!("The annotations have changes that aren't saved. Close the window and lose them?");
-pub const LOSE_ON_OPEN: &str = tr_mark!(
+pub const LOSE_ON_OPEN: Marked = tr_mark!(
     "The annotations have changes that aren't saved. Open another recording and lose them?"
 );
 /// The same before Shape again puts away the recording Save wrote, and its notes with it.
-pub const LOSE_ON_SHAPE_AGAIN: &str =
+pub const LOSE_ON_SHAPE_AGAIN: Marked =
     tr_mark!("The annotations have changes that aren't saved. Shape again and lose them?");
 /// The same where they were saved: the capture still has them as they were.
-pub const LEAVE_ON_SHAPE_AGAIN: &str =
+pub const LEAVE_ON_SHAPE_AGAIN: Marked =
     tr_mark!("The annotations saved since aren't on the capture. Shape again without them?");
 /// The asks' words where a capture shaped isn't saved as it stands.
-pub const LOSE_CAPTURE_ON_CLOSE: &str = tr_mark!(
+pub const LOSE_CAPTURE_ON_CLOSE: Marked = tr_mark!(
     "The capture isn't saved: its channels' settings, moves, trims, \
      notes, decoders and persistence views go with it. Close the \
      window and lose them?"
 );
-pub const LOSE_CAPTURE_ON_OPEN: &str = tr_mark!(
+pub const LOSE_CAPTURE_ON_OPEN: Marked = tr_mark!(
     "The capture isn't saved: its channels' settings, moves, trims, \
      notes, decoders and persistence views go with it. Open another \
      and lose them?"
 );
-
-/// What of a recording has changes that aren't saved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lost {
-    Annotations,
-    Channels,
-    Both,
-}
 
 /// What the reader asked for that loses the annotations' unsaved changes: the ask waits on them.
 pub enum Leave {

@@ -7,12 +7,12 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui::{self, ColorImage};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use crate::figure::Figure;
 
 /// Why a recording being written has no SVG.
-const GROWING: &str =
+const GROWING: Marked =
     tr_mark!("an SVG can be saved once the recording is finished. Until then, name it .png");
 
 #[derive(Default)]

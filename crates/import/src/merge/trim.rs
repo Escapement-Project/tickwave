@@ -17,6 +17,7 @@ use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::{ContentId, Header};
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Threads, bundled_head, generator_file_name};
+use escapement_tickwave_words::Marked;
 use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value};
 
 use super::along::own::{Own, Program};
@@ -323,7 +324,7 @@ impl<'a> Hand<'a> {
     }
 
     /// Moves the annotation `table`, or says why it isn't there.
-    pub fn annotation(&self, table: &mut Table) -> Result<(), &'static str> {
+    pub fn annotation(&self, table: &mut Table) -> Result<(), Marked> {
         if let Some(named) = text(table, "ref") {
             return self.named(named).then_some(()).ok_or(UNNAMED);
         }

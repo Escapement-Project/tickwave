@@ -3,7 +3,7 @@
 use super::*;
 use crate::capture::off::Saves;
 
-const NOTHING: Result<Saves, &str> = Err(annotation_edit::NOTHING_TO_SAVE);
+const NOTHING: Result<Saves, Marked> = Err(annotation_edit::NOTHING_TO_SAVE);
 const PART: std::ops::Range<i64> = 376_900_000..377_300_000;
 
 fn open(recording: &Path) -> Scene {

@@ -661,7 +661,11 @@ fn more_markers_than_the_lane_has_room_for_says_how_many_beside_it() {
     for _ in 0..60 {
         h.step();
     }
-    assert!(texts(&h).iter().any(|(t, _)| t == crate::notes::LEFT_OUT));
+    assert!(
+        texts(&h)
+            .iter()
+            .any(|(t, _)| t == crate::notes::LEFT_OUT.english())
+    );
     // Fifty, a tick each.
     let window = 0..SECOND / 2;
     h.state_mut().state.window = Window::At(window.clone());

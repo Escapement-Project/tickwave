@@ -5,7 +5,7 @@
 use egui::{Color32, FontId, Painter};
 use escapement_tickwave_words::of;
 
-use super::cells::COLUMNS;
+use super::cells::{COLUMNS, Unsaid};
 
 /// The room between two columns, and how much of it is after a figure, for the button it may be.
 pub(super) const PAD: f32 = 14.0;
@@ -45,7 +45,7 @@ pub(super) fn width(painter: &Painter, text: &str, font: &FontId) -> f32 {
 /// recording and over as many digits as A to B has.
 pub(super) struct Holds<'t> {
     pub names: Vec<&'t str>,
-    pub heads: [Vec<String>; 2],
+    pub heads: [Vec<Unsaid>; 2],
     pub whole: Vec<Vec<String>>,
     pub near: &'t dyn Fn() -> Vec<Vec<String>>,
 }
@@ -68,11 +68,11 @@ impl Columns {
         let names = names.fold(*NAMES.start(), f32::max).min(most);
         self.names = self.names.max(names.ceil() + PAD);
         for (k, head) in holds.heads.iter().flat_map(|row| row.iter().enumerate()) {
-            let turns = matches!(&**head, "rises" | "falls");
+            let turns = matches!(head.english(), "rises" | "falls");
             let (head, more) = if turns {
                 ("falls", TURN)
             } else {
-                (&**head, 0.0)
+                (head.english(), 0.0)
             };
             let column = &mut self.figures[k];
             *column = column.max((width(painter, of(head), &fonts.heads) + more + PAD).ceil());

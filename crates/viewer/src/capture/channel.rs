@@ -81,7 +81,10 @@ impl Capture {
             let every = |by| lays.every(&edge, by);
             is.every = (lays.offers(&edge)).then(|| [By::Shown, By::Whole].map(every));
         }
-        let can = self.works.off.map_or(Ok(()), Err);
+        let can = self
+            .works
+            .off
+            .map_or(Ok(()), |why| Err(escapement_tickwave_words::of(why)));
         is.digital = (is.channels.iter().all(|(c, _)| self.is_analog(*c))).then_some(can);
         if self.stage.merging().is_none() {
             is.levels = self.levels_say(channel).map(|says| (says.into(), can));

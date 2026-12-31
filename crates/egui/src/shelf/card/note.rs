@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use egui::text::LayoutJob;
 use egui::{FontId, Label, Rect, Response, Ui};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::sheet::{Parts, Sheet};
 use super::{Beam, Focus, HEADING, How, View, ZOOM, note_on};
@@ -15,8 +15,8 @@ use crate::shelf::act::Act;
 use crate::shelf::icons::{self, Mark};
 use crate::shelf::rows::Key as RowKey;
 use crate::shelf::{By, Did, NoteCard, Scene, Writes};
-const ABOUT: &str = tr_mark!("Write one of your own about it");
-const AGAIN: &str =
+const ABOUT: Marked = tr_mark!("Write one of your own about it");
+const AGAIN: Marked =
     tr_mark!("Write one of your own about it: its program writes this one again each time it runs");
 
 /// The card of note `n`, which says `note`.

@@ -8,7 +8,7 @@ use eframe::egui::{
 use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::icons::{self, Mark};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use crate::command::{Command, Next};
 use crate::row::entry;
@@ -30,7 +30,7 @@ const CHOOSE_ELSE: Size = Size {
     ..CHOOSE
 };
 pub const TALL: f32 = CHOOSE.tall;
-const FILES: &str = tr_mark!("Choose files");
+const FILES: Marked = tr_mark!("Choose files");
 /// Between two that stand side by side, or one over the other.
 const BESIDE: f32 = 10.0;
 /// The way back: how tall it is, the room at its sides, its words and what is drawn before them.

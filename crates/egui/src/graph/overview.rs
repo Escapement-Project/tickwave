@@ -8,7 +8,7 @@ use std::time::Duration;
 use egui::epaint::CubicBezierShape;
 use egui::{Color32, EventFilter, Mesh, Rangef, Shape};
 use escapement_tickwave_view::{Answer, Drawn, StripAnswer};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked as MarkedText, of, tr, tr_mark};
 
 use super::*;
 use crate::palette::mix;
@@ -57,10 +57,10 @@ const UNSEARCHED: f32 = 8.0;
 /// A button left of the strip.
 const BUTTON: Vec2 = vec2(28.0, 26.0);
 /// The names of those buttons, and their keys.
-const BACK: &str = tr_mark!("Back to what was shown before");
-const FORWARD: &str = tr_mark!("Forward again");
-const WHOLE: &str = tr_mark!("The whole capture");
-const SHOW_WHOLE: &str = tr_mark!("Show the whole capture");
+const BACK: MarkedText = tr_mark!("Back to what was shown before");
+const FORWARD: MarkedText = tr_mark!("Forward again");
+const WHOLE: MarkedText = tr_mark!("The whole capture");
+const SHOW_WHOLE: MarkedText = tr_mark!("Show the whole capture");
 
 /// Where the `k`th of them starts, or for 3, where the room past them does.
 pub(super) fn button_left(layout: &Layout, k: usize) -> f32 {

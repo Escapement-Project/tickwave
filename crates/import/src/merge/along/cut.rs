@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use escapement_tickwave_format::annotations::overlays::LABEL_BYTES;
 use escapement_tickwave_format::annotations::persistence::Anchor;
 use escapement_tickwave_format::annotations::{self, Analysis};
-use escapement_tickwave_words::tr_mark;
+use escapement_tickwave_words::{Marked, tr_mark};
 use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value, value};
 
 use super::super::trim::{Hand, put, tables, text};
@@ -144,7 +144,7 @@ impl Cut<'_> {
         });
     }
 
-    fn persistence(&self, table: &mut Table) -> Result<(), &'static str> {
+    fn persistence(&self, table: &mut Table) -> Result<(), Marked> {
         if !self.hand.span(table) {
             return Err(tr_mark!("their span is outside the merged recording"));
         }
@@ -234,7 +234,7 @@ impl Own<'_> {
     }
 
     /// `table`'s channels as the merge calls them, less those it leaves out; or why it's on none.
-    fn on(&self, table: &mut Table) -> Result<(), &'static str> {
+    fn on(&self, table: &mut Table) -> Result<(), Marked> {
         let channels = table.get("channels").and_then(Item::as_array);
         let own: Vec<&str> = channels
             .into_iter()

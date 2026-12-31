@@ -66,7 +66,7 @@ fn the_words_are_the_tables() {
     )))
     .unwrap();
     let words = WORDS.map(|what| Word {
-        what: what.says.to_owned(),
+        what: what.says.english().to_owned(),
         away: what.to(&["{}", "{}"]).away,
     });
     assert_eq!(words[..], table.words[..]);
@@ -95,7 +95,14 @@ fn table(id: &str, label: Option<&str>) -> Analysis {
 type Parts<'a> = (&'a str, Option<&'a str>, Option<Sight>, Option<Sight>);
 
 fn parts(said: Option<&Said>) -> Option<Parts<'_>> {
-    said.map(|s| (s.says, s.away.as_deref(), s.back.clone(), s.forth.clone()))
+    said.map(|s| {
+        (
+            s.says.english(),
+            s.away.as_deref(),
+            s.back.clone(),
+            s.forth.clone(),
+        )
+    })
 }
 
 fn noted(id: &str) -> Option<Sight> {
@@ -237,10 +244,10 @@ fn setup_became(was: &SetupStand, change: impl FnOnce(&mut SetupStand)) -> Optio
 #[test]
 fn a_captures_setup_is_said_by_what_was_done_to_it() {
     let was = setup();
-    let says = |change: fn(&mut SetupStand)| setup_became(&was, change).unwrap().says;
+    let says = |change: fn(&mut SetupStand)| setup_became(&was, change).unwrap().says.english();
     assert_eq!(setup_became(&was, |_| {}), None);
     let renamed = setup_became(&was, |s| s.rows[1].name = "SCL".to_owned()).unwrap();
-    assert_eq!(renamed.says, "channel renamed");
+    assert_eq!(renamed.says.english(), "channel renamed");
     assert_eq!(renamed.back, Some(Sight::Channel(1)));
     assert_eq!(says(|s| s.rows[0].unit = "V".to_owned()), "unit changed");
     assert_eq!(says(|s| s.rows[0].offset = 5), "channel moved");
@@ -293,7 +300,7 @@ fn a_recordings_clock_is_said_by_what_was_done_to_it() {
     let stretched = with(Some(clock(1_000_001, &[5, 9])));
     let says = |was: &SetupStand, is: &SetupStand| {
         let said = setup_said(was, is, (|_| String::new(), |_, own| own));
-        said.unwrap().says
+        said.unwrap().says.english()
     };
     assert_eq!(says(&free, &held), "recording held");
     assert_eq!(says(&held, &stretched), "recording stretched");
@@ -322,6 +329,6 @@ fn a_trim_says_what_is_gone_and_shows_the_cut_where_the_channel_lies() {
         s.rows.iter_mut().for_each(|r| r.keep = Some(10..90));
     });
     let both = both.unwrap();
-    assert_eq!(both.says, "channels trimmed");
+    assert_eq!(both.says.english(), "channels trimmed");
     assert_eq!(both.away.as_deref(), Some("Trimmed: 2 channels"));
 }

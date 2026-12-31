@@ -210,7 +210,11 @@ fn a_picture_doesnt_say_that_the_lane_holds_no_notes() {
     });
     let said = |scene: &mut Scene| {
         scene.whole(vec![]);
-        scene.seen().1.iter().any(|(w, _)| w == EMPTY_LANE)
+        scene
+            .seen()
+            .1
+            .iter()
+            .any(|(w, _)| w == EMPTY_LANE.english())
     };
     let t = Instant::now();
     while !said(&mut scene) {
@@ -218,7 +222,7 @@ fn a_picture_doesnt_say_that_the_lane_holds_no_notes() {
         std::thread::sleep(Duration::from_millis(2));
     }
     let t = taken(&mut scene);
-    assert_eq!(t.holds(EMPTY_LANE), None, "{:?}", t.of);
+    assert_eq!(t.holds(EMPTY_LANE.english()), None, "{:?}", t.of);
     assert!(said(&mut scene), "again in the next frame");
     assert_eq!(t.holds("SWCLK"), Some(true), "{:?}", t.of);
 }

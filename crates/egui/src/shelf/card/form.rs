@@ -8,7 +8,7 @@ use egui::{
     StrokeKind, TextEdit, TextWrapMode, Ui, UiBuilder, WidgetInfo, WidgetText, pos2, vec2,
 };
 use escapement_tickwave_view::readouts::format_interval;
-use escapement_tickwave_words::{of, tr, tr_in, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_in, tr_mark};
 
 use super::sheet::{APART, Parts, Sheet, UNDER};
 use super::{Beam, How, View};
@@ -43,13 +43,13 @@ const PAD: f32 = 9.0;
 const FIGURE: f32 = 178.0;
 const BLANK: &str = "\u{2013}";
 
-const HERE: &str = tr_mark!("What happens here");
-const MORE: &str = tr_mark!("More, if it needs more");
-const ENDS: &str = tr_mark!("Its ends are A and B: drag them, or type a time in their flags");
+const HERE: Marked = tr_mark!("What happens here");
+const MORE: Marked = tr_mark!("More, if it needs more");
+const ENDS: Marked = tr_mark!("Its ends are A and B: drag them, or type a time in their flags");
 /// In place of its time while it has no place.
-const NOWHERE: &str = tr_mark!("click where it happens");
-const HELD: &str = tr_mark!("Its id, what it names, who drives a wire, a figure it measures");
-const CITED: &str = tr_mark!("What a page cites it by: no spaces or /");
+const NOWHERE: Marked = tr_mark!("click where it happens");
+const HELD: Marked = tr_mark!("Its id, what it names, who drives a wire, a figure it measures");
+const CITED: Marked = tr_mark!("What a page cites it by: no spaces or /");
 
 /// The form of the note being written.
 pub(in crate::shelf) struct FormOn<'s> {
@@ -610,7 +610,7 @@ impl One<'_, '_> {
                 let chip = Chip {
                     figure,
                     can: on || figure != BLANK,
-                    ..Chip::new(of(what), on)
+                    ..Chip::new(of(what.as_str()), on)
                 };
                 let from = ui.cursor().left();
                 let r = self.chip(ui, chip);

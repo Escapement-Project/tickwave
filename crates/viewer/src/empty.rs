@@ -15,7 +15,7 @@ use eframe::egui::{
     Ui, UiBuilder, vec2,
 };
 use escapement_tickwave_egui::Palette;
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use self::ones::One;
 use self::place::Place;
@@ -53,10 +53,10 @@ const OPEN: f32 = 68.0;
 const FOLD: f32 = 15.0;
 /// How tall its foot is, and what stands there before the links.
 const FOOT: f32 = 32.0;
-const SETTINGS: &str = tr_mark!("Settings…");
-const KEYS: &str = tr_mark!("Keys");
-const CLEAR: &str = tr_mark!("Clear the list");
-const CLEARS: &str = tr_mark!("Also forgets where you left off in each recording");
+const SETTINGS: Marked = tr_mark!("Settings…");
+const KEYS: Marked = tr_mark!("Keys");
+const CLEAR: Marked = tr_mark!("Clear the list");
+const CLEARS: Marked = tr_mark!("Also forgets where you left off in each recording");
 
 /// What one of them keeps from frame to frame.
 #[derive(Default)]
@@ -71,14 +71,21 @@ pub struct Start {
     seen: bool,
 }
 
+/// What didn't open.
+pub struct Unopened {
+    pub name: String,
+    /// It is Logic 2's own capture.
+    pub logic2: bool,
+}
+
 pub struct On<'a> {
     pub start: &'a mut Start,
     /// The recordings to choose from, where the tab has a set of them.
     pub several: Option<Several<'a>>,
     /// What there is to say, and what the reader can do about it.
     pub said: Option<(Said, Option<Way>)>,
-    /// What that calls what didn't open.
-    pub unopened: Option<String>,
+    /// What that is of, where something didn't open.
+    pub unopened: Option<Unopened>,
     /// Where to say what is wrong with an address.
     pub problem: &'a mut Option<String>,
     pub recent: &'a mut Recent,
@@ -128,7 +135,7 @@ fn what_opens(ui: &mut Ui, p: &Palette, on: On<'_>, pressed: &mut Vec<Command>) 
         ui.spacing_mut().item_spacing.y = 0.0;
         let place = Place {
             said: on.said.as_ref(),
-            unopened: on.unopened.as_deref(),
+            unopened: on.unopened.as_ref(),
             idle: on.idle,
             several: on.several,
         };
@@ -145,7 +152,7 @@ fn what_opens(ui: &mut Ui, p: &Palette, on: On<'_>, pressed: &mut Vec<Command>) 
             ui.add_space(PARTS);
         }
         if let Err(why) = address(ui, p, on.start, pressed) {
-            *on.problem = Some(why.into());
+            *on.problem = Some(of(why).into());
         }
         if !on.recent.is_empty() {
             ui.add_space(PARTS);
@@ -162,7 +169,7 @@ fn address(
     p: &Palette,
     start: &mut Start,
     pressed: &mut Vec<Command>,
-) -> Result<(), &'static str> {
+) -> Result<(), Marked> {
     let quiet = |words: &str| RichText::new(words).color(p.ink_2);
     let said = ui.label(quiet(tr!("From an address")));
     ui.add_space(6.0);

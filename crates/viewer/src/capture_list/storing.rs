@@ -2,7 +2,7 @@
 //! capture says none, its encoding and its metadata. They stand in the sheet its name drops down.
 
 use eframe::egui::{CollapsingHeader, DragValue, Key, Label, Response, TextEdit, Ui};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::{LEVELS, MOST_BLOCK_KIB, Shaping, Storing};
 use crate::capture_words::meta_of;
@@ -10,17 +10,17 @@ use crate::keys::{self, VIEWS};
 use crate::lines::named;
 use crate::look;
 
-const RATE: &str = tr_mark!("Sample rate");
+const RATE: Marked = tr_mark!("Sample rate");
 /// Why it is asked for, and what it takes.
-pub const RATE_MISSING: &str =
+pub const RATE_MISSING: Marked =
     tr_mark!("This export doesn't record its digital channels' sample rate.");
-const RATE_TAKES: &str = tr_mark!(
+const RATE_TAKES: Marked = tr_mark!(
     "Leave it empty to infer it from the edges, or give the rate the capture ran at, such as 50M."
 );
-const TITLE: &str = tr_mark!("Title");
-const LEVEL: &str = tr_mark!("zstd level");
-const BLOCK: &str = tr_mark!("Block size, in KiB");
-const META: &str = tr_mark!("Metadata, one key = value a line");
+const TITLE: Marked = tr_mark!("Title");
+const LEVEL: Marked = tr_mark!("zstd level");
+const BLOCK: Marked = tr_mark!("Block size, in KiB");
+const META: Marked = tr_mark!("Metadata, one key = value a line");
 
 impl Shaping {
     /// Whether the reader is to be put in one of the fields.

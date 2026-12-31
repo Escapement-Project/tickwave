@@ -2,22 +2,23 @@
 
 use eframe::egui::{Label, RichText, Ui};
 use escapement_tickwave_egui::Palette;
-use escapement_tickwave_words::tr_mark;
+use escapement_tickwave_words::{Marked, tr_mark};
 
 use super::steps::Steps;
 use super::ways::{self, First};
 use super::words::{WIDE, heads, quiet, set, title};
 use crate::command::Command;
-use crate::files::LOGIC2_OWN;
 use crate::lines;
 use crate::said::Way;
 
-const STAYS: &str = tr_mark!("This file stays as it is.");
+const STAYS: Marked = tr_mark!("This file stays as it is.");
 
 pub struct Refused<'a> {
     /// What it is called, where what is wrong is about one.
     pub name: Option<&'a str>,
     pub why: &'a str,
+    /// Draws how to have Logic 2 write its capture out.
+    pub logic2: bool,
     pub way: Option<Way>,
 }
 
@@ -36,7 +37,7 @@ pub fn show(
         .size(17.0)
         .color(p.ink);
     let why = set(ui, why, wide.min(WIDE));
-    let steps = (of.why == LOGIC2_OWN).then(|| Steps::new(ui, p, wide));
+    let steps = of.logic2.then(|| Steps::new(ui, p, wide));
     let first = match (&steps, of.way) {
         (Some(_), _) => Some(First::Folder),
         (None, way) => way.map(First::Way),

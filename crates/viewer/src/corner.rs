@@ -113,7 +113,7 @@ impl Corner {
         // Right of all that stands in it, which stays in sight.
         let stands = at.name.with_max_x(at.name.right() - CLEAR);
         let saving = save::Stands::of(of.capture, of.off.asked);
-        let save_at = stands.with_min_x(stands.right() - saving.wide());
+        let save_at = stands.with_min_x(stands.right() - saving.wide(ui));
         let eye_at = save_at.left() - GAP - SQUARE;
         if of.capture.stage.shaping().is_some_and(Shaping::stores) {
             self.open = Some(Dropped::About);
@@ -180,7 +180,7 @@ impl Corner {
         (lane, of): (Rect, Of<'_>),
         pressed: &mut Vec<Command>,
     ) {
-        of.capture.leaves_lane(lane::Stands::of(lane).wide);
+        of.capture.leaves_lane(lane::Stands::of(ui, lane).wide);
         let mut open = self.open == Some(Dropped::Send);
         let Some(send) = lane::show(ui, palette, lane, (of.capture, open)) else {
             return self.keep(Dropped::Send, false);

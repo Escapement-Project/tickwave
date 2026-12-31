@@ -13,20 +13,19 @@ use escapement_tickwave_egui::view::readouts::Measure;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
 use escapement_tickwave_egui::{Cursors, NoteMoves, Palette, SelectedItem, WrittenNote};
 use escapement_tickwave_format::edit::Fields;
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
-use super::Capture;
 use super::measures::{Ask, Measures};
 use super::reworked::Rework;
 use super::right_click::read_by;
+use super::{Capture, Lost};
 use crate::annotation_edit::{Document, Editing, GONE, goes_by, id_from, role_name};
-use crate::leaving::Lost;
 use crate::navigation;
 use crate::question;
 
 /// Where in the window the form has a note whose place its file doesn't give, in percent of it.
 const MIDDLE: [i64; 2] = [42, 58];
-const UNFINISHED_STAYS: &str = tr_mark!(
+const UNFINISHED_STAYS: Marked = tr_mark!(
     "The note you're writing isn't finished, so it can't come along. Add \
      another recording and lose it?"
 );
@@ -419,7 +418,7 @@ impl Capture {
         &mut self,
         ctx: &egui::Context,
         palette: &Palette,
-        words: Option<&str>,
+        words: Option<Marked>,
     ) -> Option<bool> {
         let writing = self.annotating.writing.as_mut()?;
         let words = words.map(of).unwrap_or(match writing.of.is_some() {
@@ -478,7 +477,7 @@ impl Capture {
         }
         match self.beginning(about) {
             Some((form, of, stays)) => self.write_in(form, of, stays),
-            None => self.navigating.problem = Some(GONE.to_owned()),
+            None => self.navigating.problem = Some(of(GONE).to_owned()),
         }
         ctx.request_repaint();
     }

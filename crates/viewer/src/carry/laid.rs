@@ -5,11 +5,11 @@ use escapement_tickwave_format::annotations::{self, Included};
 use escapement_tickwave_format::edit::{self, Op};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_present::persistence::{Filed, written};
-use escapement_tickwave_words::{of, tr, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 
 use super::{Axis, Opens, rescale, window_in};
 
-const KEPT: &str = tr_mark!("It keeps your persistence views.");
+const KEPT: Marked = tr_mark!("It keeps your persistence views.");
 
 /// Every view the sidecar is to have, by the names in the file Save writes.
 #[derive(Clone, Debug, PartialEq)]

@@ -13,7 +13,7 @@ use escapement_tickwave_present::pairs::{arrow, edges};
 use escapement_tickwave_present::stretch::Stretch;
 use escapement_tickwave_view::pairs::{EdgeKind, Pair, PairEnd, Pairs as Counted};
 use escapement_tickwave_view::readouts::format_count;
-use escapement_tickwave_words::{either_side, in_english, of, tr, tr_mark, tr_n, tr_parts};
+use escapement_tickwave_words::{Marked, either_side, in_english, of, tr, tr_mark, tr_n, tr_parts};
 
 use super::go::{By, Does};
 use super::rows::{Alone, Order, Side, most, tally};
@@ -38,14 +38,14 @@ const PAD: f32 = 4.0;
 const CHIP: f32 = 24.0;
 const BETWEEN: f32 = 6.0;
 const KINDS: [EdgeKind; 3] = [EdgeKind::Rise, EdgeKind::Fall, EdgeKind::Edge];
-const ORDERS: [(Order, &str); 3] = [
+const ORDERS: [(Order, Marked); 3] = [
     (Order::Time, tr_mark!("In order of time")),
     (Order::Longest, tr_mark!("Longest first")),
     (Order::Shortest, tr_mark!("Shortest first")),
 ];
 /// How many seconds a reading takes that says how far it is.
 const SLOW: f64 = 0.3;
-const BOTH_WIRES: &str = tr_mark!("both wires");
+const BOTH_WIRES: Marked = tr_mark!("both wires");
 /// The name a file of them is offered under.
 const FILE: &str = "pairs.tsv";
 

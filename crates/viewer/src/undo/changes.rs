@@ -7,7 +7,7 @@ use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_format::annotations::{Analysis, View as Opens};
 use escapement_tickwave_format::edit::Fields;
 use escapement_tickwave_present::persistence::View;
-use escapement_tickwave_words::{tr, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, tr, tr_mark, tr_n};
 
 use super::{Said, Sight};
 use crate::setup_stand::{RowStand, SetupStand};
@@ -17,17 +17,17 @@ use crate::sidecar::Agents;
 /// together.
 #[derive(Clone, Copy, Debug)]
 pub struct What {
-    says: &'static str,
+    says: Marked,
     away: Option<Away>,
 }
 
 type Away = fn(&[&str]) -> String;
 
-const fn quiet(says: &'static str) -> What {
+const fn quiet(says: Marked) -> What {
     What { says, away: None }
 }
 
-const fn aloud(says: &'static str, away: Away) -> What {
+const fn aloud(says: Marked, away: Away) -> What {
     What {
         says,
         away: Some(away),

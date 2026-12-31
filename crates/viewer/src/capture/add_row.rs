@@ -6,7 +6,7 @@ use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::icons::Mark;
 use escapement_tickwave_egui::sheet::Entry;
 use escapement_tickwave_egui::{OtherRows, Palette, RowAsk};
-use escapement_tickwave_words::{of, tr, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 
 use super::shelved::Reveal;
 use super::{Capture, Offer};
@@ -17,9 +17,9 @@ use crate::look;
 pub(super) const TALL: f32 = 28.0;
 /// Over the words beside it, so that the first line is level with its own.
 const BESIDE: f32 = 6.0;
-const WORKED_OUT: &str = tr_mark!("A current, a power, a difference or a digital channel");
-const JOINS: &str = tr_mark!("On one time axis. You can drop it on the recording too");
-const JOINS_EXPORT: &str =
+const WORKED_OUT: Marked = tr_mark!("A current, a power, a difference or a digital channel");
+const JOINS: Marked = tr_mark!("On one time axis. You can drop it on the recording too");
+const JOINS_EXPORT: Marked =
     tr_mark!("Its folder, on one time axis. You can drop it on the recording too");
 
 /// A way to a row besides those of the decoders and the channels hidden.
@@ -146,7 +146,7 @@ impl Capture {
     }
 
     /// Whether another recording can be opened to join this one, or why not now.
-    pub fn enable_joins(&mut self, off: Option<&'static str>) {
+    pub fn enable_joins(&mut self, off: Option<Marked>) {
         self.joins_off = off;
     }
 

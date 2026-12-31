@@ -10,7 +10,7 @@ use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::icons::{self, Mark, SQUARE};
 use escapement_tickwave_egui::two_clocks::drift_text;
 use escapement_tickwave_egui::{Clock, Palette, Rooms};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::{Asked, Head, Shaping, met, say_unreadable, take_whole};
 use crate::capture_words::{align_label, hold_label, remove_label};
@@ -37,7 +37,7 @@ const HELD: f32 = 12.5;
 const HOLD_PAD: f32 = 8.0;
 const HOLD_GAP: f32 = 5.0;
 const ROOMY: f32 = 460.0;
-const HOLDS: [&str; 2] = [tr_mark!("Hold it here"), tr_mark!("Held here")];
+const HOLDS: [Marked; 2] = [tr_mark!("Hold it here"), tr_mark!("Held here")];
 
 /// The parts of a head that stand on its band, by their ids in its own (`head_id`).
 const ALIGN: &str = "align";

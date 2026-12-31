@@ -13,7 +13,7 @@ use escapement_tickwave_present::decoding::{Common, Group};
 use escapement_tickwave_present::text_file;
 use escapement_tickwave_view::readouts::format_marks;
 use escapement_tickwave_view::scale::Rounded;
-use escapement_tickwave_words::{in_english, of, tr, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, in_english, of, tr, tr_mark, tr_n};
 
 use super::act::Act;
 use super::figured::{Figures, Of};
@@ -63,8 +63,8 @@ const MARKED: f32 = 27.0;
 /// What the find takes, as its field and its tip say.
 /// In how many columns of the recording the counts say whether a long list has a row.
 const COUNTED: i64 = 1 << 10;
-const FIND_HINT: &str = tr_mark!("Find anything, or a time: 260.3 ms");
-const FIND_TAKES: &str = tr_mark!(
+const FIND_HINT: Marked = tr_mark!("Find anything, or a time: 260.3 ms");
+const FIND_TAKES: Marked = tr_mark!(
     "Words of an item, a note or a channel. Values side by side, such as \
      0x1A 0x20. \"Text\" in quotes is its bytes. A time with its unit."
 );

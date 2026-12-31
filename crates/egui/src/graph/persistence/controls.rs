@@ -533,7 +533,7 @@ impl Graph<'_> {
         p: Pos2,
         a: &Areas,
     ) {
-        let galleys = probe::lay_out(ui, said.1, self.palette, false, true);
+        let galleys = probe::lay_out(ui, (said.1, None), self.palette, false, true);
         let size = probe::size_of(&galleys, said.2, false);
         let right = p.x + READING_GAP;
         let x = match right + size.x > a.plot.right() {

@@ -419,7 +419,7 @@ fn a_recording_being_written_says_why_not() {
     quiet(&mut growing.app, &growing.ctx);
     let nodes = nodes(&mut growing.app, &growing.ctx);
     let entry = node(&nodes, "Digital from V…");
-    assert_eq!((entry.off, &*entry.says), (true, UNFINISHED));
+    assert_eq!((entry.off, &*entry.says), (true, UNFINISHED.english()));
 }
 
 /// A table with a column of voltages, 0.2 V and 3 V by turns for 20 rows of a microsecond each, and one

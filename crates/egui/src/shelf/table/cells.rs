@@ -12,7 +12,7 @@ use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{
     ChannelInfo, ChannelKind, ChannelStatistics, statistics_names, total_name,
 };
-use escapement_tickwave_words::{of, tr, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 
 use super::cycles::Between;
 use super::slopes::Which;
@@ -33,7 +33,7 @@ pub(super) enum Goes {
 }
 
 impl Goes {
-    pub fn what(self) -> &'static str {
+    pub fn what(self) -> Marked {
         match self {
             Self::Least => tr_mark!("least value"),
             Self::Greatest => tr_mark!("greatest value"),
@@ -75,9 +75,65 @@ impl Goes {
     }
 }
 
+/// What a cell or a head says, in English: a figure, or words still to be said. A copy takes it as it
+/// stands, and the screen says it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Unsaid(String);
+
+impl Unsaid {
+    /// For the screen.
+    pub fn said(&self) -> &str {
+        of(self.0.as_str())
+    }
+
+    pub fn english(&self) -> &str {
+        &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl From<Marked> for Unsaid {
+    fn from(marked: Marked) -> Self {
+        Self(marked.english().to_owned())
+    }
+}
+
+impl From<String> for Unsaid {
+    fn from(english: String) -> Self {
+        Self(english)
+    }
+}
+
+impl From<&str> for Unsaid {
+    fn from(english: &str) -> Self {
+        Self(english.to_owned())
+    }
+}
+
+impl From<&String> for Unsaid {
+    fn from(english: &String) -> Self {
+        Self(english.clone())
+    }
+}
+
+impl PartialEq<str> for Unsaid {
+    fn eq(&self, english: &str) -> bool {
+        self.0 == english
+    }
+}
+
+impl PartialEq<&str> for Unsaid {
+    fn eq(&self, english: &&str) -> bool {
+        self.0 == *english
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Cell {
-    pub says: String,
+    pub says: Unsaid,
     /// How many columns it takes: more than one where words stand in the place of figures.
     pub wide: usize,
     pub title: Option<String>,
@@ -92,7 +148,7 @@ pub(super) const COLUMNS: usize = 6;
 pub(in crate::shelf) const WAITS: &str = "\u{2026}";
 pub(in crate::shelf) const NONE: &str = "\u{2013}";
 
-pub(super) const PULSE_HEADS: [&str; COLUMNS] = [
+pub(super) const PULSE_HEADS: [Marked; COLUMNS] = [
     tr_mark!("level"),
     tr_mark!("width"),
     tr_mark!("1/width"),
@@ -143,7 +199,7 @@ pub(super) enum Read {
     Failed(String),
 }
 
-pub(super) fn cell(says: impl Into<String>) -> Cell {
+pub(super) fn cell(says: impl Into<Unsaid>) -> Cell {
     Cell {
         says: says.into(),
         wide: 1,
@@ -152,7 +208,7 @@ pub(super) fn cell(says: impl Into<String>) -> Cell {
     }
 }
 
-fn wide(says: impl Into<String>, wide: usize) -> Cell {
+fn wide(says: impl Into<Unsaid>, wide: usize) -> Cell {
     Cell { wide, ..cell(says) }
 }
 
@@ -164,7 +220,7 @@ pub(in crate::shelf) fn is_wire(c: &ChannelInfo) -> bool {
 pub(super) fn analog_heads<'c>(
     of: impl IntoIterator<Item = &'c ChannelInfo>,
     both: bool,
-) -> Vec<String> {
+) -> Vec<Unsaid> {
     if !both {
         return vec![tr_mark!("at A").into()];
     }
@@ -181,12 +237,12 @@ pub(super) fn analog_heads<'c>(
         tr_mark!("greatest"),
         tr_mark!("mean"),
     ];
-    let mut heads: Vec<String> = heads.map(Into::into).into();
-    heads.push(totals.join(", "));
+    let mut heads: Vec<Unsaid> = heads.map(Into::into).into();
+    heads.push(totals.join(", ").into());
     heads
 }
 
-pub(super) fn digital_heads(falls: bool) -> [&'static str; COLUMNS] {
+pub(super) fn digital_heads(falls: bool) -> [Marked; COLUMNS] {
     let turns = if falls {
         tr_mark!("falls")
     } else {
@@ -386,7 +442,7 @@ pub(super) fn said(
     (cells, note): (&[Cell], &str),
     (both, falls): (bool, bool),
 ) -> String {
-    let heads: Vec<String> = match (is_wire(c), both) {
+    let heads: Vec<Unsaid> = match (is_wire(c), both) {
         (false, both) => analog_heads([c], both),
         (true, true) => digital_heads(falls).map(Into::into).into(),
         (true, false) => PULSE_HEADS.map(Into::into).into(),
@@ -400,8 +456,8 @@ pub(super) fn said(
             continue;
         }
         parts.push(match head {
-            Some(head) => format!("{} {}", of(head), of(&cell.says)),
-            None => of(&cell.says).to_owned(),
+            Some(head) => format!("{} {}", head.said(), cell.says.said()),
+            None => cell.says.said().to_owned(),
         });
         parts.extend(cell.title.clone());
     }

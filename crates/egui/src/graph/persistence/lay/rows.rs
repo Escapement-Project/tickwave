@@ -30,7 +30,7 @@ use crate::{Lays, Window};
 const CROSS: f32 = 24.0;
 const EDGE: f32 = 8.0;
 /// What a row reads at its widest.
-const READS: &str = "0,000,000 high";
+const READS: &str = "0,000,000";
 /// "+ Row": from the column's edge and from the rows, and how tall it is.
 const LEFT: f32 = 12.0;
 const UNDER: f32 = 4.0;
@@ -136,7 +136,9 @@ impl Graph<'_> {
         // Between what a tall row reads, before what a low one does.
         let mut cross = pos2(gutter.max - EDGE - CROSS / 2.0, rect.center().y);
         if laid.height < CROSS + 2.0 * t.figure_row {
-            cross.x = right - draw::text_width(painter, p, READS, &p.figures) - CROSS / 2.0;
+            let reads = [tr!("high"), tr!("low")]
+                .map(|level| draw::text_width(painter, p, &format!("{READS} {level}"), &p.figures));
+            cross.x = right - reads[0].max(reads[1]) - CROSS / 2.0;
         }
         let TableTrace { name, said, .. } = &t.traces[k];
         let several = t.traces.len() > 1 && self.grips;
@@ -162,8 +164,8 @@ impl Graph<'_> {
         if let Some([high, low]) = counts {
             let (top, bottom) = laid.inside();
             for (y, align, n, level) in [
-                (top, Align2::RIGHT_TOP, high, "high"),
-                (bottom, Align2::RIGHT_BOTTOM, low, "low"),
+                (top, Align2::RIGHT_TOP, high, tr!("high")),
+                (bottom, Align2::RIGHT_BOTTOM, low, tr!("low")),
             ] {
                 let job = p.counted(&format!("{} {level}", grouped(n.into())), p.ink_2);
                 let words = painter.layout_job(job);

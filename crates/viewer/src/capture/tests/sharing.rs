@@ -6,7 +6,7 @@ use crate::capture::off::Saves;
 use crate::left::{From, Memory};
 use escapement_tickwave_egui::{Progress, Share};
 
-const NOTHING: Result<Saves, &str> = Err(annotation_edit::NOTHING_TO_SAVE);
+const NOTHING: Result<Saves, Marked> = Err(annotation_edit::NOTHING_TO_SAVE);
 const ALL: [&str; 6] = ["V5", "V3", "V1", "I", "EN", "P"];
 const RAILS: &str = "[[overlay]]\nscale = \"shared\"\n\
                      traces = [{ channel = \"V5\" }, { channel = \"V3\" }, { channel = \"V1\" }]\n";

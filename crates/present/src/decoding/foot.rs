@@ -10,7 +10,7 @@ use crate::Density;
 use crate::find::FOUND_AT_MOST;
 use escapement_tickwave_decode::recipe::Input;
 use escapement_tickwave_decode::{Id, Item, grouped};
-use escapement_tickwave_words::{tr, tr_n};
+use escapement_tickwave_words::{count_forms, tr, tr_n};
 
 /// What an entry of the foot opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +30,8 @@ pub struct Entry {
     /// What a single one is called, where that is another word. A view keeps the room of `name`
     /// for it, so that nothing beside it moves.
     pub one: Option<&'static str>,
+    /// The words its count may take, where that changes the word: a view keeps the widest's room.
+    pub forms: Vec<&'static str>,
     /// None where nobody counts them: the find's, and the errors' until a host asks for them
     /// (`Running::find_errors`).
     pub count: Option<Count>,
@@ -78,6 +80,11 @@ pub fn foot(r: Option<&mut Running>, notes: usize, may_write: bool) -> Vec<Entry
             Opens::Errors => Some(tr_n!(1, "error", "errors")),
             Opens::Notes => Some(tr_n!(1, "note", "notes")),
             Opens::Find | Opens::Decoder(_) => None,
+        },
+        forms: match opens {
+            Opens::Errors => count_forms("error", "errors"),
+            Opens::Notes => count_forms("note", "notes"),
+            Opens::Find | Opens::Decoder(_) => Vec::new(),
         },
         count,
         text: false,

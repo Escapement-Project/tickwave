@@ -8,7 +8,7 @@ use escapement_tickwave_format::annotations::{self, Annotation, Carried, Include
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::model::ChannelData;
 use escapement_tickwave_format::parts::line_span;
-use escapement_tickwave_words::tr;
+use escapement_tickwave_words::{Marked, tr};
 use serde_json::Value;
 
 use super::super::{Error, Held, Input, Layout, Note, Places};
@@ -210,7 +210,7 @@ impl<'a> Own<'a> {
 
     /// `line`, which reads as `a`, as the merge has it, on `every` channel where it names none; or why
     /// it stays behind.
-    fn placed(&self, line: &mut Map, a: &Annotation, every: &[Value]) -> Result<(), &'static str> {
+    fn placed(&self, line: &mut Map, a: &Annotation, every: &[Value]) -> Result<(), Marked> {
         let measure = line.get("measure").and_then(|m| m["channel"].as_str());
         let on = a.channels.iter().map(String::as_str);
         let (start, end) = self.places.at(on, measure, (a.start, a.end)).there()?;

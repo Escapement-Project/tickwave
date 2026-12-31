@@ -9,7 +9,7 @@ use escapement_tickwave_egui::shelf::List;
 use escapement_tickwave_egui::view::format::annotations::{Analysis, View};
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Recording};
 use escapement_tickwave_egui::{Expected, Window, Y};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::off::Offer;
 use super::rows::Rows;
@@ -17,7 +17,7 @@ use super::{Capture, Document, Stage, bundled_hand};
 use crate::carry;
 use crate::left::{Changed, Errors, Leaving, Left, Lists};
 
-const AS_SAVED: &str = tr_mark!("Reset the view to how it was saved");
+const AS_SAVED: Marked = tr_mark!("Reset the view to how it was saved");
 
 /// What the recording's stored view says of the rows and the stretch, by the recording it is of.
 #[derive(Clone, Debug, Default, PartialEq)]

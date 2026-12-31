@@ -8,7 +8,7 @@ use egui::{
 use escapement_tickwave_decode::{grouped, recipe::Recipe};
 use escapement_tickwave_present::decoding::{Count, Entry, Opens, Running, SearchFor};
 use escapement_tickwave_present::find::FOUND_AT_MOST;
-use escapement_tickwave_words::{of, tr, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 use std::sync::Arc;
 
 use super::act::Act;
@@ -34,7 +34,7 @@ const BAR: f32 = 100.0;
 /// How wide the wire after a decoder's name may be.
 const WIRE: f32 = 132.0;
 /// What the time between two wires is called, where there is room for the names and where not.
-const PAIRS: [&str; 2] = [tr_mark!("time between two wires"), tr_mark!("timing")];
+const PAIRS: [Marked; 2] = [tr_mark!("time between two wires"), tr_mark!("timing")];
 
 /// What each of `entries` opens.
 pub(super) fn ids(entries: &[Entry], r: Option<&Running>) -> Vec<List> {
@@ -122,7 +122,12 @@ impl Laid {
                 None if most > 0.0 => Some((lay("", &p.figures), most)),
                 None => None,
             },
-            name: (lay(e.named(), &p.labels), lay(&e.name, &p.labels).size().x),
+            name: (lay(e.named(), &p.labels), {
+                let words = e.forms.iter().copied().chain([e.name.as_str()]);
+                words.fold(0.0, |wide: f32, word| {
+                    wide.max(lay(word, &p.labels).size().x)
+                })
+            }),
             wire: wire.map(|wire| {
                 let ink = Color32::PLACEHOLDER;
                 let (words, cut) = cut_name(ui.painter(), wire.shown, &p.small(), ink, WIRE);
@@ -291,7 +296,7 @@ pub(super) struct LaysEntry {
 }
 
 /// What it is called while there is no view.
-const LAYS: &str = tr_mark!("persistence");
+const LAYS: Marked = tr_mark!("persistence");
 
 impl LaysEntry {
     fn name(&self) -> &str {

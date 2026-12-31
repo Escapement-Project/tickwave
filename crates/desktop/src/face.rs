@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use egui::{Color32, Context, Id, Response, Role, Sense, Theme, ThemePreference, Ui, WidgetInfo};
-use escapement_tickwave_words::{tr, tr_mark};
+use escapement_tickwave_words::{Marked, tr, tr_mark};
 use serde::{Deserialize, Serialize};
 
 use crate::turn::{Turn, turn, turning};
@@ -21,7 +21,7 @@ pub enum FaceChoice {
 
 impl FaceChoice {
     /// Each choice and its words, in the order a control shows them.
-    pub const ALL: [(FaceChoice, &'static str); 3] = [
+    pub const ALL: [(FaceChoice, Marked); 3] = [
         (FaceChoice::Desktop, tr_mark!("Desktop")),
         (FaceChoice::Day, tr_mark!("Day")),
         (FaceChoice::Night, tr_mark!("Night")),

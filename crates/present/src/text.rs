@@ -10,7 +10,7 @@ use escapement_tickwave_decode::{
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{format_interval, format_source_interval, plain_interval};
-use escapement_tickwave_words::{of, tr, tr_in, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_in, tr_mark};
 
 use crate::condition;
 
@@ -185,7 +185,7 @@ pub fn cut_label(cut: escapement_tickwave_decode::CutBy) -> &'static str {
 }
 
 /// What a reader is told where an exact window leaves an item's end unresolved.
-pub const END_UNKNOWN: &str = tr_mark!("end not yet known");
+pub const END_UNKNOWN: Marked = tr_mark!("end not yet known");
 
 /// Whether to mark the end as unknown. A later SWD request can close a WAIT run before the view.
 #[inline]

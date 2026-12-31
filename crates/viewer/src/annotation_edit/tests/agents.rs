@@ -101,7 +101,10 @@ fn an_agents_note_goes_from_its_file_with_a_save() {
     let on = noted("");
     let (hand, was) = (on.read(HAND), on.read(AGENTS));
     let mut document = on.open();
-    assert_eq!(on.remove(&mut document, "events/ready"), Err(GONE.into()));
+    assert_eq!(
+        on.remove(&mut document, "events/ready"),
+        Err(GONE.english().into())
+    );
     assert!(!document.changed());
 
     on.remove(&mut document, "agent/one").unwrap();
@@ -171,7 +174,10 @@ fn an_agents_note_that_something_names_stays() {
         on.remove(&mut document, "agent/one"),
         Err("Your note mine is about this one. Remove yours first.".into())
     );
-    assert_eq!(on.remove(&mut document, "agent/two"), Err(LAID_OVER.into()));
+    assert_eq!(
+        on.remove(&mut document, "agent/two"),
+        Err(LAID_OVER.english().into())
+    );
     assert!(!document.changed());
 }
 

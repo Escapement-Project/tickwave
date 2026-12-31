@@ -18,7 +18,7 @@ use escapement_tickwave_format::edit::{self, Fields, Op};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::record::MAX_BUNDLE;
 use escapement_tickwave_import::sidecar;
-use escapement_tickwave_words::{tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use crate::annotation_bundle;
 use crate::carry::{self, Opens};
@@ -48,13 +48,13 @@ pub use sharing::Sharing;
 pub use undoing::Made;
 
 /// Why the notes of a capture shaped go into no file of their own: the page's words.
-pub const HELD: &str = tr_mark!("Save puts the notes in the recording it writes.");
+pub const HELD: Marked = tr_mark!("Save puts the notes in the recording it writes.");
 
 /// Why Save, or another way to save the notes, does nothing.
-pub const NOTHING_TO_SAVE: &str = tr_mark!("There's nothing to save");
-const UNDER_WAY: &str = tr_mark!("The notes' last change is still under way");
-pub const GONE: &str = tr_mark!("The note is no longer in the file");
-const LAID_OVER: &str = tr_mark!("A persistence view lies over it, in the sidecar.");
+pub const NOTHING_TO_SAVE: Marked = tr_mark!("There's nothing to save");
+const UNDER_WAY: Marked = tr_mark!("The notes' last change is still under way");
+pub const GONE: Marked = tr_mark!("The note is no longer in the file");
+const LAID_OVER: Marked = tr_mark!("A persistence view lies over it, in the sidecar.");
 
 /// The sidecar document, from the first time the reader writes a note or changes the decoders.
 #[derive(Default)]
@@ -303,7 +303,7 @@ impl Editing {
                     Self::Ready(Box::new(doc))
                 }
                 Ok(Err(error)) => Self::Failed(error),
-                Err(Stopped) => Self::Failed("The annotation reader stopped.".into()),
+                Err(Stopped) => Self::Failed(tr!("The annotation reader stopped.").into()),
             };
         }
         match self {
@@ -548,12 +548,12 @@ impl Document {
     }
 
     /// Why no note can be written now, nor any saved, where they can't.
-    pub fn occupied(&self) -> Option<&'static str> {
+    pub fn occupied(&self) -> Option<Marked> {
         (!self.idle()).then_some(UNDER_WAY)
     }
 
     /// Why Save writes nothing now, where it doesn't.
-    pub fn unsaved(&self) -> Option<&'static str> {
+    pub fn unsaved(&self) -> Option<Marked> {
         (self.occupied()).or((!self.changed()).then_some(NOTHING_TO_SAVE))
     }
 
@@ -667,7 +667,7 @@ impl Document {
         match self.place(id) {
             Some((index, _)) => self.edit(ctx, Op::Remove { index }, After::Note),
             None if self.generated(id).is_some_and(List::is_agents) => self.take_out(ctx, id),
-            None => self.wrote = Some(Err(GONE.into())),
+            None => self.wrote = Some(Err(of(GONE).into())),
         }
     }
 
@@ -691,7 +691,7 @@ impl Document {
             let (laid, _) = annotations::persistences(&was.hand, &included, &was.header);
             let over = |span: &SpanOf| matches!(span, SpanOf::Annotation { id: of } if *of == id);
             if laid.iter().any(|view| view.span.as_ref().is_some_and(over)) {
-                return Err(LAID_OVER.into());
+                return Err(of(LAID_OVER).into());
             }
             was.without(&id, called, all)
         });
@@ -956,7 +956,7 @@ impl Document {
                 });
             }
             Ok(Err(why)) => self.failed(after, why),
-            Err(Stopped) => self.failed(after, "The annotation writer stopped.".into()),
+            Err(Stopped) => self.failed(after, tr!("The annotation writer stopped.").into()),
         }
         None
     }

@@ -161,7 +161,7 @@ impl Tab {
         if let Next::Dropped(paths, folder) = &next
             && let Some((name, say)) = self.refused(paths, folder.as_deref())
         {
-            return self.unopen(name, say.into());
+            return self.unopen(name, say);
         }
         let shown = |of: fn(&Capture) -> bool| self.capture.as_ref().is_some_and(of);
         let loses = match &next {

@@ -345,7 +345,11 @@ label = "s{k}"
     );
     h.event(egui::Event::PointerMoved(at.center()));
     h.run_steps(60);
-    assert!(texts(&h).iter().any(|(t, _)| t == crate::notes::LEFT_OUT));
+    assert!(
+        texts(&h)
+            .iter()
+            .any(|(t, _)| t == crate::notes::LEFT_OUT.english())
+    );
 }
 
 /// `n` notes over the same second in the desktop face, each with letters that reach up and down.
