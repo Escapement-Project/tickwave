@@ -86,7 +86,7 @@ It's all on one line. Here it's laid out, and a line with `…` says what was cu
 ```json
 {
   "format": "tickwave-answer/1",
-  "tickwave": "0.5.0",
+  "tickwave": "0.6.0",
   "command": "look",
   "recording": {
     "name": "relay.tickwave",
@@ -647,7 +647,7 @@ tickwave edges web/fixtures/middle-gap.tickwave A:rise --window 580us..720us --j
 ```
 
 ```json
-{"format":"tickwave-answer/1","tickwave":"0.5.0","command":"edges","recording":{"name":"middle-gap.tickwave","content_id":"blake3:c043f9a31f4718829df1ad844fb546ca4a5a365edc136bd80b4aa1f5e10ec3b8","ticks_per_second":[1000000000,1],"length":1000000},"asked":{"channels":["A"],"edges":["rise"],"span":[580000,720000],"level_of":[]}}
+{"format":"tickwave-answer/1","tickwave":"0.6.0","command":"edges","recording":{"name":"middle-gap.tickwave","content_id":"blake3:c043f9a31f4718829df1ad844fb546ca4a5a365edc136bd80b4aa1f5e10ec3b8","ticks_per_second":[1000000000,1],"length":1000000},"asked":{"channels":["A"],"edges":["rise"],"span":[580000,720000],"level_of":[]}}
 {"channel":"A","tick":580000,"level":true,"since":5000}
 {"channel":"A","tick":590000,"level":true,"since":5000}
 {"channel":"A","tick":600000,"level":null,"since":5000,"edge":false}
@@ -699,7 +699,7 @@ tickwave measure testdata/look/relay.tickwave LOG --after RELAY:edge --json
 ```
 
 ```json
-{"format":"tickwave-answer/1","tickwave":"0.5.0","command":"measure","recording":{"name":"relay.tickwave","content_id":"blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6","ticks_per_second":[1000000000,1],"length":142894399},"asked":{"channel":"LOG","edge":"edge","after":{"channel":"RELAY","edge":"edge"},"between":null,"level_of":null,"span":[0,142894399]}}
+{"format":"tickwave-answer/1","tickwave":"0.6.0","command":"measure","recording":{"name":"relay.tickwave","content_id":"blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6","ticks_per_second":[1000000000,1],"length":142894399},"asked":{"channel":"LOG","edge":"edge","after":{"channel":"RELAY","edge":"edge"},"between":null,"level_of":null,"span":[0,142894399]}}
 {"count":8,"least":700,"p5":700,"median":700,"p95":700,"most":700,"mean":700,"mixed":false,"exact":true,"lengths":[{"count":8,"least":700,"most":700,"median":700,"total":5600,"first":10714461}]}
 {"closing":{"rows":1,"of":1,"left_out":{"no_partner":6567,"not_followed":0,"cut_off":1},"two_sources":false,"channels":[{"name":"LOG","edge":"edge","edges":6576,"known":[0,142894399],"unknown":{"count":0,"ticks":0,"samples":0,"first":[]}},{"name":"RELAY","edge":"edge","edges":8,"known":[0,142894399],"unknown":{"count":0,"ticks":0,"samples":0,"first":[]}}]}}
 ```
