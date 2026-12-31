@@ -1,7 +1,6 @@
 //! The list as it stands, taken for a step of Undo and put back from one.
 
 use std::collections::BTreeMap;
-use std::ops::Range;
 
 use super::{Head, Row, Shaping, kept_own};
 use crate::setup_stand::{HeadStand, RowStand, SetupStand};
@@ -9,12 +8,20 @@ use crate::setup_stand::{HeadStand, RowStand, SetupStand};
 impl Shaping {
     pub fn stand(&self) -> SetupStand {
         let row = |row: &Row| {
-            let (unit, offset, keep) = self.its(row);
+            // One worked out from others has these from them.
+            let (unit, offset, keep) = match row.derived {
+                Some(_) => (String::new(), 0, None),
+                None => (
+                    row.unit.clone(),
+                    self.shape.offset(row.channel),
+                    kept_own(&self.shape, row.channel),
+                ),
+            };
             RowStand {
                 channel: row.channel,
                 take: row.take,
                 name: row.name.clone(),
-                unit: unit.to_owned(),
+                unit,
                 offset,
                 keep,
             }
@@ -32,39 +39,6 @@ impl Shaping {
             rate: self.rate.clone(),
             taken: self.taken.clone(),
         }
-    }
-
-    /// The unit of the channel of `row`, how far it's moved, and what it keeps, on its own ticks: none for
-    /// one worked out from others, which has these from them.
-    fn its<'a>(&self, row: &'a Row) -> (&'a str, i64, Option<Range<i64>>) {
-        match row.derived {
-            Some(_) => ("", 0, None),
-            None => (
-                &row.unit,
-                self.shape.offset(row.channel),
-                kept_own(&self.shape, row.channel),
-            ),
-        }
-    }
-
-    /// Whether it stands as `stand`, asked in every frame.
-    pub fn stands_as(&self, stand: &SetupStand) -> bool {
-        let row = |(is, row): (&Row, &RowStand)| {
-            is.channel == row.channel
-                && (is.take, &is.name) == (row.take, &row.name)
-                && self.its(is) == (&row.unit, row.offset, row.keep.clone())
-        };
-        let head = |(g, head): (usize, &HeadStand)| {
-            self.shape.align(g) == head.align
-                && self.shape.clock(g) == head.clock.as_ref()
-                && self.shape.met(g) == head.met.as_ref()
-        };
-        self.rows.len() == stand.rows.len()
-            && self.rows.iter().zip(&stand.rows).all(row)
-            && stand.heads.iter().enumerate().all(head)
-            && (&self.save_as, &self.rate, &self.taken)
-                == (&stand.save_as, &stand.rate, &stand.taken)
-            && self.rest == stand.rest
     }
 
     /// Stands as `stand`, which was taken of it or of the merge that it was made again from.

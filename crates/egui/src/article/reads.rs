@@ -14,18 +14,17 @@ use crate::Decode;
 use crate::decode::Phase;
 use crate::decode::aside::{self, Known, Row, stands};
 use crate::viewer::{
-    FigureAsk, FigureChannels, FigureFailed, FigureOf, FigureRead, Pending, Viewer, stretch_of,
+    FigureAsk, FigureChannels, FigureFailed, FigureOf, FigureRead, Pending, ReadAs, Viewer,
+    stretch_of,
 };
 
-/// The recording and the moves that something was read with (`Viewer::read_as`).
-type Of = (u64, u64, Vec<(usize, i64)>);
 /// A citation, and how many columns its channels are read in: none for the words alone.
 type Asked = (String, Option<u32>);
 type Answers = Vec<Result<Option<FigureRead>, FigureFailed>>;
 
 #[derive(Default)]
 pub(crate) struct Reads {
-    of: Option<Of>,
+    of: Option<ReadAs>,
     /// The run of the decode (`Inner::run`) that its items were read of.
     run: u64,
     cited: HashMap<String, Cited>,

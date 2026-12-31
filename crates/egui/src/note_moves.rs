@@ -26,31 +26,27 @@ struct Channel {
 impl ShapeState {
     /// Where the notes of the recording shown lie, whose channels are `channels`.
     pub fn note_moves(&self, channels: &[ChannelInfo]) -> NoteMoves {
-        NoteMoves::of_shape(self, channels)
+        if self.moves().is_empty() && self.is_read() {
+            return NoteMoves::default();
+        }
+        let of = |(c, info): (usize, &ChannelInfo)| Channel {
+            name: info.name.clone(),
+            own: self.offset(c),
+            whole: self.moved(c),
+            group: self.group_of(c),
+            left_out: self.is_left_out(c),
+        };
+        let groups = 0..self.groups().len();
+        NoteMoves {
+            channels: channels.iter().enumerate().map(of).collect(),
+            groups: groups
+                .map(|g| (self.align(g), self.longer_by(Some(g))))
+                .collect(),
+        }
     }
 }
 
 impl NoteMoves {
-    fn of_shape(shape: &ShapeState, channels: &[ChannelInfo]) -> Self {
-        if shape.moves().is_empty() && shape.is_read() {
-            return Self::default();
-        }
-        let of = |(c, info): (usize, &ChannelInfo)| Channel {
-            name: info.name.clone(),
-            own: shape.offset(c),
-            whole: shape.moved(c),
-            group: shape.group_of(c),
-            left_out: shape.is_left_out(c),
-        };
-        let groups = 0..shape.groups().len();
-        Self {
-            channels: channels.iter().enumerate().map(of).collect(),
-            groups: groups
-                .map(|g| (shape.align(g), shape.longer_by(Some(g))))
-                .collect(),
-        }
-    }
-
     pub(crate) fn is_empty(&self) -> bool {
         self.channels.is_empty()
     }

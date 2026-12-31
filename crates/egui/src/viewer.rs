@@ -45,7 +45,7 @@ mod picture;
 mod small;
 
 #[cfg(feature = "decode")]
-pub(crate) use alone::{Alone, Stage, insist};
+pub(crate) use alone::{Alone, STOPPED, Stage, again, insist};
 #[cfg(feature = "decode")]
 pub(crate) use around::{Ask as AroundAsk, Did as ChannelDid, Read as AroundRead};
 #[cfg(feature = "decode")]
@@ -74,6 +74,11 @@ const CACHE_BYTES: usize = 256 << 20;
 /// it again, as the web's tracks wait `RETRY_MS`; a decode makes a failed read again as long after
 /// it, and a persistence view's fold starts again.
 pub(crate) const RETRY: f64 = 3.0;
+
+/// What a recording was read as (`Viewer::read_as`): the viewer, which of its recordings, and the
+/// moves of that one's channels.
+#[cfg(feature = "decode")]
+pub(crate) type ReadAs = (u64, u64, Vec<(usize, i64)>);
 
 /// How a viewer reads its recording. A host builds one with `default` and sets its fields:
 ///
@@ -1301,7 +1306,7 @@ impl Viewer {
     /// What tells the recording read now from one with its channels moved otherwise, or another in
     /// its place: what was read of one says nothing of the other.
     #[cfg(feature = "decode")]
-    pub(crate) fn read_as(&self) -> (u64, u64, Vec<(usize, i64)>) {
+    pub(crate) fn read_as(&self) -> ReadAs {
         let slot = self.shared.slot();
         (self.id, slot.replaced, slot.moves.to_vec())
     }

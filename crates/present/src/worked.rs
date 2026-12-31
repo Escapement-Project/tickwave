@@ -3,6 +3,8 @@
 //! a shunt's resistance times its amplifier's gain, and the two levels of a digital channel as they are
 //! dragged.
 
+use crate::free_name;
+
 /// What can be worked out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Make {
@@ -26,23 +28,19 @@ impl Make {
             Self::Power => "P",
             Self::Difference => "Difference",
         };
-        numbered(own.to_owned(), taken)
+        numbered(own, taken)
     }
 }
 
 /// What a digital channel made from the one called `of` is called while nobody says.
 pub fn digital_name<'a>(of: &str, taken: impl Iterator<Item = &'a str> + Clone) -> String {
-    numbered(format!("{of} digital"), taken)
+    numbered(&format!("{of} digital"), taken)
 }
 
 /// `own`, or where one of `taken` is that, with the first number after it that none has.
-fn numbered<'a>(own: String, taken: impl Iterator<Item = &'a str> + Clone) -> String {
-    let free = |name: &String| !taken.clone().any(|t| t == name);
-    let mut more = (2..).map(|n| format!("{own} {n}"));
-    match free(&own) {
-        true => own,
-        false => more.find(free).unwrap_or_default(),
-    }
+fn numbered<'a>(own: &str, taken: impl Iterator<Item = &'a str> + Clone) -> String {
+    let taken = |name: &str| taken.clone().any(|t| t == name);
+    free_name(own, |n| format!("{own} {n}"), taken)
 }
 
 /// One of the two levels that a digital channel is made at.

@@ -12,10 +12,10 @@ use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::pairs::Pair;
 use escapement_tickwave_view::{Error, Recording};
 
-use super::{Grown, Shape, again, kept, within};
+use super::{Grown, Shape, kept, within};
 use crate::shelf::Narrow;
 use crate::shelf::pairs::{Ask, EVERY, Walk};
-use crate::viewer::{Stage, Viewer, insist};
+use crate::viewer::{Stage, Viewer, again, insist};
 
 /// Which rows are added up.
 #[derive(Clone, PartialEq)]
@@ -267,6 +267,6 @@ impl Sum {
     fn is(&mut self, totals: Option<Totals>, now: f64) {
         (self.totals, self.stage) = (Some(totals), Stage::Ended);
         (self.stamp, self.unread) = (self.stamp + 1, None);
-        self.again = again(self.since, now);
+        self.again = again(self.since, now, false);
     }
 }

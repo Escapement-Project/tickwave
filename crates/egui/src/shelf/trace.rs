@@ -19,7 +19,7 @@ use super::Scene;
 use super::rows::Rows;
 use super::table::{is_wire, widest_total};
 use crate::small::{Look, Read};
-use crate::viewer::{Pending, SmallAsk, Smalls, Value, Viewer, valued};
+use crate::viewer::{Pending, ReadAs, SmallAsk, Smalls, Value, Viewer, valued};
 
 /// How wide a trace is, where its list has the room, and at most.
 pub(super) const WIDE: f32 = 240.0;
@@ -32,16 +32,13 @@ const PAD: f32 = 4.0;
 /// With more traces read than this, those of the rows out of sight go before others are asked for.
 const KEPT: usize = 512;
 
-/// The recording and the moves traces were read with (`Viewer::read_as`).
-type Of = (u64, u64, Vec<(usize, i64)>);
-
 /// The traces of the open list.
 #[derive(Default)]
 pub(super) struct Traces {
     /// The channel they are of.
     channel: Option<usize>,
-    /// The recording they were read of, the moves it was read with, and how the host shapes it.
-    of: Option<Of>,
+    /// What they were read as, and how the host shapes that.
+    of: Option<ReadAs>,
     shape: Arc<[ChannelShape]>,
     stretch: Option<Stretch>,
     /// The least and greatest value the channel takes, once read; None in it where it takes none.

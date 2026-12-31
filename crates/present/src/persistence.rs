@@ -13,6 +13,8 @@ use escapement_tickwave_view::readouts::format_interval;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::free_name;
+
 mod views;
 
 pub use escapement_tickwave_view::format::annotations::persistence::Anchor;
@@ -457,10 +459,7 @@ fn id_of(at: &Anchor, taken: &[&str]) -> String {
         }
     };
     let id: String = words.chars().map(plain).take(40).collect();
-    let numbered = (2..).map(|n| format!("{id}-{n}"));
-    (std::iter::once(id.clone()).chain(numbered))
-        .find(|id| !taken.contains(&id.as_str()))
-        .unwrap_or(id)
+    free_name(&id, |n| format!("{id}-{n}"), |id| taken.contains(&id))
 }
 
 /// The tables of a recording's own file: every id there, in its order, and the tables a reader

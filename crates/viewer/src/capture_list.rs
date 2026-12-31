@@ -38,9 +38,9 @@ use escapement_tickwave_import::derive::{self, Derive};
 use escapement_tickwave_import::merge;
 
 use crate::capture_words::{
-    Trimmed, Unreadable, bad_time, beside_facts, capture_facts, channel_about, merging_facts,
-    merging_heading, meta_of, not_merged, notes_in, recording_about, setting_time, skipped_in,
-    stored, taken_problem, ticks_of, time_of, took, trimmed,
+    Trimmed, Unreadable, bad_time, beside_facts, capture_facts, channel_about, input_name,
+    merging_facts, merging_heading, meta_of, not_merged, notes_in, recording_about, setting_time,
+    skipped_in, stored, taken_problem, ticks_of, time_of, took, trimmed,
 };
 use crate::carry::Kept;
 use crate::convert::{Adding, First};
@@ -740,12 +740,8 @@ impl Shaping {
         let analog = derive::resolve(&offered, &[], &named).map_err(|e| e.to_string())?;
         derive::levels(&offered, &analog, &named).map_err(|e| e.to_string())?;
         // Its name in the conversion, which no other channel has there.
-        let mut key = instead.unwrap_or(&asked.name).to_owned();
-        let mut n = 2;
-        while instead.is_none() && self.rows.iter().any(|r| r.source == key) {
-            key = format!("{} ({n})", asked.name);
-            n += 1;
-        }
+        let sources: Vec<&str> = self.rows.iter().map(|r| &*r.source).collect();
+        let key = instead.map_or_else(|| input_name(&asked.name, &sources), str::to_owned);
         // In the rows' order, where its own stands under the first channel it's from.
         let asked = Derive { name: key, ..asked };
         let from = asked.operands().first().cloned();
@@ -1025,11 +1021,7 @@ impl Shaping {
     /// The row of the capture's own channel that `row` is worked out from first; `row`, where it's one.
     fn first_from<'a>(&'a self, row: &'a Row) -> &'a Row {
         let mut on = row;
-        while let Some(d) = &on.derived {
-            let from = d.operands().first();
-            let Some(next) = self.rows.iter().find(|r| Some(&r.source) == from) else {
-                break;
-            };
+        while let Some(next) = self.from(on).next() {
             on = next;
         }
         on
