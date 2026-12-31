@@ -148,7 +148,7 @@ struct One<'s> {
 }
 
 impl Parts for One<'_> {
-    fn who(&mut self, ui: &mut Ui, room: Rect, view: &mut View, did: &mut Did) {
+    fn who(&mut self, ui: &mut Ui, room: Rect, did: &mut Did) {
         let (s, of) = (self.sheet, self.of);
         let (p, at) = (s.inks.p, of.one.span());
         s.row(ui, room, &mut |ui| {
@@ -177,9 +177,7 @@ impl Parts for One<'_> {
             Of::Edge { .. } => "edge",
         };
         let place = s.how.listed.map(|(k, n)| (k as u64 + 1, n as u64));
-        s.row(ui, room, &mut |ui| {
-            s.steps(ui, (place, of.steps, called), view)
-        });
+        s.row(ui, room, &mut |ui| s.steps(ui, (place, of.steps, called)));
         s.row(ui, room, &mut |ui| {
             ui.horizontal(|ui| {
                 if let Some(may) = of.scene.notes.may_write {

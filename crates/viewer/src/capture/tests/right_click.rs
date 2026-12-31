@@ -149,6 +149,15 @@ impl Scene {
         copied
     }
 
+    /// Where the card of what is selected names the note "ack".
+    fn note_on_the_card(&mut self) -> Option<egui::Pos2> {
+        let nodes = self.seen().0;
+        let shelf = (nodes.iter().find(|n| n.label == "Height of the shelf")).expect("a shelf");
+        let mut below = nodes.iter().filter(|n| n.rect.top() > shelf.rect.bottom());
+        let note = below.find(|n| n.label == "The <ack> & what follows");
+        note.map(|n| n.rect.center())
+    }
+
     /// Shuts the shelf, which lies over the rows.
     pub(super) fn shuts(&mut self) {
         self.press("Shut what's selected");
@@ -255,24 +264,37 @@ fn a_card_names_the_notes_on_its_item() {
     let on = scene.on_track("SWD");
     scene.click(on);
     scene.quiet();
-    let named = |scene: &mut Scene| {
-        let nodes = scene.seen().0;
-        let shelf = (nodes.iter().find(|n| n.label == "Height of the shelf")).expect("a shelf");
-        let mut below = nodes.iter().filter(|n| n.rect.top() > shelf.rect.bottom());
-        below
-            .find(|n| n.label == "The <ack> & what follows")
-            .map(|n| n.rect.center())
-    };
-    let note = named(&mut scene).expect("its note");
+    let note = scene.note_on_the_card().expect("its note");
     scene.press("Next transfer");
     scene.quiet();
-    assert_eq!(named(&mut scene), None);
+    assert_eq!(scene.note_on_the_card(), None);
     scene.press("Previous transfer");
     scene.quiet();
     scene.click(note);
     scene.quiet();
     let selected = scene.navigating.navigation.selected_id();
     assert_eq!(selected.as_deref(), Some("ack"));
+}
+
+/// A card's arrows stand in one place whatever is counted between them, so a count that comes in
+/// later moves neither.
+#[test]
+fn a_cards_arrows_stand_whatever_is_counted() {
+    let (_dir, mut scene) = decoded();
+    let next = |s: &mut Scene, of: &str| {
+        let label = format!("Next {of}");
+        let nodes = s.seen().0;
+        let node = nodes.iter().find(|n| n.label == label);
+        node.unwrap_or_else(|| panic!("{label}")).rect.x_range()
+    };
+    let on = scene.on_track("SWD");
+    scene.click(on);
+    scene.heard_until("its count", |said| said.contains(&"1 of 175".into()));
+    let counted = next(&mut scene, "transfer");
+    let note = scene.note_on_the_card().expect("its note");
+    scene.click(note);
+    scene.quiet();
+    assert_eq!(next(&mut scene, "note"), counted);
 }
 
 /// Note this… on a decoded item reads the sidecar, then opens the form on a new note over the item,

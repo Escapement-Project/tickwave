@@ -8,6 +8,10 @@
   with the recording, in the app or the browser. Give `--module` again for another file. `tickwave-viewer`
   takes it too.
 
+### The native viewer
+
+- The arrows beside "2 of 175" on a card stay where they are when the count comes in.
+
 ### On the web
 
 - A find that you type while the recording is still loading says "all" only once it has looked everywhere. It

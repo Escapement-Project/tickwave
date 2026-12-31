@@ -36,8 +36,9 @@ pub(super) const LEFT: f32 = 14.0;
 const RIGHT: f32 = 10.0;
 pub(super) const UNDER: f32 = 6.0;
 pub(super) const APART: f32 = 9.0;
-/// The room of a place among its like, which four figures fit in.
-const PLACE: f32 = 88.0;
+/// The room of a place among its like, which four figures fit in: the same whatever it says, as a count
+/// that comes in later would move the arrow after it.
+const PLACE: f32 = 124.0;
 /// How far it stays from the arrows beside it, where it is in two lines.
 const CLEAR: f32 = 8.0;
 
@@ -136,7 +137,7 @@ fn column(shown: &Shown, at: Rect) -> f32 {
 /// The two parts of a card, each drawn from the cursor of its `Ui` down.
 pub(super) trait Parts {
     /// What it is, when, and what can be done with it, across `room`.
-    fn who(&mut self, ui: &mut Ui, room: Rect, view: &mut View, did: &mut Did);
+    fn who(&mut self, ui: &mut Ui, room: Rect, did: &mut Did);
 
     /// What it holds, across `room`, of which what lies above `foot` is in sight. How tall all of
     /// it is, and what joins it to the plot.
@@ -226,7 +227,7 @@ impl<'s> Sheet<'s> {
             let room = Rect::from_min_size(from, vec2(at.width(), f32::INFINITY));
             ui.add_space(BEAM - EDGE + 2.0);
             // Clear of what shuts it.
-            parts.who(ui, room.shrink2(vec2(LEFT, 0.0)), view, did);
+            parts.who(ui, room.shrink2(vec2(LEFT, 0.0)), did);
             ui.add_space(APART);
             let room = room.with_min_x(from.x + LEFT).with_max_x(at.right() - LEFT);
             let (needs, _) = parts.what(ui, (room, from.y + at.height()), view, did);
@@ -256,7 +257,7 @@ impl<'s> Sheet<'s> {
             let from = ui.cursor().min;
             ui.add_space(BEAM - EDGE + 2.0);
             let room = Rect::from_min_max(from + vec2(LEFT, 0.0), pos2(x - RIGHT, f32::INFINITY));
-            parts.who(ui, room, view, did);
+            parts.who(ui, room, did);
             let needs = ui.cursor().top() - from.y;
             parts.still(ui, room);
             needs
@@ -447,12 +448,7 @@ impl<'s> Sheet<'s> {
     /// The one before, its place, and the next, what each is `called`: the arrows stand still
     /// whatever the place says. They go through the open list where it has a place there, and else
     /// as `can` says.
-    pub fn steps(
-        &self,
-        ui: &mut Ui,
-        (place, can, called): (Option<(u64, u64)>, [bool; 2], &str),
-        view: &mut View,
-    ) {
+    pub fn steps(&self, ui: &mut Ui, (place, can, called): (Option<(u64, u64)>, [bool; 2], &str)) {
         let (p, how) = (self.inks.p, &self.how);
         let can = match how.listed {
             Some((k, n)) => [k > 0, k + 1 < n],
@@ -465,11 +461,10 @@ impl<'s> Sheet<'s> {
             let galley = (ui.painter()).layout_no_wrap(t.to_owned(), font.clone(), p.ink);
             galley.size().x.ceil()
         };
-        if let Some((_, n)) = place {
+        let most = place.map_or(0.0, |(_, n)| {
             let n = grouped(n);
-            view.place = view.place.max(wide(&format!("{n} of {n}")) + 12.0);
-        }
-        view.place = view.place.max(PLACE);
+            wide(&format!("{n} of {n}")) + 12.0
+        });
         let names = ["Previous", "Next"].map(|way| format!("{way} {called}"));
         let tall = crate::modal::button_height(ui);
         let button = |ui: &mut Ui, k: usize| {
@@ -484,10 +479,10 @@ impl<'s> Sheet<'s> {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             button(ui, 0);
-            let room = view.place.min(ui.available_width() - icons::KEYED);
+            let room = PLACE.min(ui.available_width() - icons::KEYED);
             let (at, r) = ui.allocate_exact_size(vec2(room, tall), Sense::hover());
             if let Some((k, n)) = says {
-                self.place(ui, at, (&k, &n), view.place > room);
+                self.place(ui, at, (&k, &n), most > room);
                 r.widget_info(|| WidgetInfo::labeled(Is::Label, true, format!("{k}{n}")));
             }
             button(ui, 1);

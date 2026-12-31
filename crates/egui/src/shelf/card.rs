@@ -63,8 +63,6 @@ pub(super) struct View {
     pub of: Option<(usize, ItemId)>,
     cells: cells::View,
     pub moment: moment::View,
-    /// The most room a place took, so that a step moves no arrow.
-    place: f32,
     /// The heading last told to a reader that doesn't see it.
     told: String,
 }
@@ -172,12 +170,12 @@ struct One<'s> {
 
 impl Parts for One<'_> {
     /// What it is part of stands under what can be done with it.
-    fn who(&mut self, ui: &mut Ui, room: Rect, view: &mut View, did: &mut Did) {
+    fn who(&mut self, ui: &mut Ui, room: Rect, did: &mut Did) {
         let s = self.sheet;
         s.row(ui, room, &mut |ui| self.heading(ui, did));
         s.row(ui, room, &mut |ui| self.when(ui, did));
         if !s.how.kept && !s.how.alone {
-            s.row(ui, room, &mut |ui| self.steps(ui, view));
+            s.row(ui, room, &mut |ui| self.steps(ui));
         }
         if !s.how.alone {
             s.row(ui, room, &mut |ui| self.acts(ui, did));
@@ -380,13 +378,13 @@ impl One<'_> {
         }
     }
 
-    fn steps(&self, ui: &mut Ui, view: &mut View) {
+    fn steps(&self, ui: &mut Ui) {
         let (how, scene) = (&self.sheet.how, self.scene());
         let listed = how.listed.filter(|_| how.counted);
         let place = listed.map(|(k, n)| (k as u64 + 1, n as u64));
         let place = place.or(self.kept.about.nth);
         let steps = (place, scene.steps, &*scene.called);
-        self.sheet.steps(ui, steps, view);
+        self.sheet.steps(ui, steps);
     }
 
     /// A note about it, the cursors on its ends, and keeping it beside the next one.

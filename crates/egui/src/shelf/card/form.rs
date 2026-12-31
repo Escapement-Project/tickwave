@@ -126,7 +126,7 @@ impl<'c> Chip<'c> {
 }
 
 impl Parts for One<'_, '_> {
-    fn who(&mut self, ui: &mut Ui, room: Rect, _: &mut View, did: &mut Did) {
+    fn who(&mut self, ui: &mut Ui, room: Rect, did: &mut Did) {
         let s = self.sheet;
         s.row(ui, room, &mut |ui| self.heading(ui));
         s.row(ui, room, &mut |ui| self.ends(ui));
