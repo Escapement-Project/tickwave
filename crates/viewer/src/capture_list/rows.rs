@@ -67,10 +67,8 @@ impl Shaping {
     }
 
     fn own_width(&self, ui: &Ui, p: &Palette) -> f32 {
-        // The names are in a font whose characters are all as wide.
-        let longest = self.rows.iter().max_by_key(|r| r.own.chars().count());
-        let wide = longest.map_or(0.0, |r| text_width(ui, &r.own, &p.labels).ceil());
-        OWN.clamp(wide)
+        let wide = |r: &Row| text_width(ui, &r.own, &p.labels).ceil();
+        OWN.clamp(self.rows.iter().map(wide).fold(0.0, f32::max))
     }
 
     /// What the graph's rows are to be the table of, `channels` those taken and `says` what

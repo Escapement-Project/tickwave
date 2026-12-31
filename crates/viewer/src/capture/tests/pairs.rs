@@ -761,6 +761,31 @@ fn a_bar_goes_to_the_first_of_its_pairs() {
     assert_eq!(lit(&mut scene), []);
 }
 
+/// In the desktop face, where a chip's words are taller than its figures.
+#[test]
+fn the_counts_past_a_limit_are_as_tall_as_its_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    limits(&mut scene, "10");
+    let palette = Palette::from(&escapement_tickwave_desktop::DAY);
+    let out = scene.whole_in(&palette, vec![]);
+    let nodes = nodes_of(&out);
+    let within = limit_field(&nodes).rect.center();
+    let boxes = (out.shapes.iter()).filter_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.fill == palette.surface => Some(r.rect),
+        _ => None,
+    });
+    let field = boxes
+        .filter(|r| r.contains(within))
+        .min_by(|a, b| a.area().total_cmp(&b.area()));
+    let field = field.expect("the field's box").y_range();
+    out.drop_without_applying_deltas();
+    for chip in ["1 under 10 µs", "2 over 10 µs"] {
+        let chip = nodes.iter().find(|n| n.label == chip).expect(chip);
+        assert_eq!(chip.rect.y_range(), field, "{}", chip.label);
+    }
+}
+
 #[test]
 fn a_limit_parts_the_pairs_as_it_is_typed() {
     let dir = tempfile::tempdir().unwrap();
