@@ -204,6 +204,31 @@ pub fn parts(text: &str) -> impl Iterator<Item = Part<'_>> {
     })
 }
 
+/// What `parts` say before the part `name` and after it, each other one as `with` has it: for a figure
+/// that is drawn in a look of its own.
+pub fn either_side<'a>(
+    parts: impl Iterator<Item = Part<'a>>,
+    name: &str,
+    with: &[(&str, &dyn Display)],
+) -> (String, String) {
+    let (mut before, mut after) = (String::new(), None::<String>);
+    for part in parts {
+        let to = after.as_mut().unwrap_or(&mut before);
+        match part {
+            Part::Text(text) => to.push_str(text),
+            Part::Name(has) if has == name => {
+                after.get_or_insert_default();
+            }
+            Part::Name(has) => {
+                if let Some((_, value)) = with.iter().find(|(name, _)| *name == has) {
+                    _ = write!(to, "{value}");
+                }
+            }
+        }
+    }
+    (before, after.unwrap_or_default())
+}
+
 fn names(text: &str) -> impl Iterator<Item = &str> {
     parts(text).filter_map(|part| match part {
         Part::Name(name) => Some(name),
