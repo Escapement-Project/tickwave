@@ -1325,14 +1325,13 @@ fn a_setting_that_differs_from_the_recordings_gives_the_recordings_value() {
     s.change(&json!({"settings": {"analysis": "swd", "values": {"turnaround": 2}}}))
         .unwrap();
     assert_eq!(recorded(&s, 0), [("turnaround".to_owned(), json!("1"))]);
-    // A flag in the words its toggles use.
     s.change(&json!({"settings": {"analysis": "swd", "values": {"orundetect": true}}}))
         .unwrap();
     assert_eq!(
         recorded(&s, 0),
         [
             ("turnaround".to_owned(), json!("1")),
-            ("orundetect".to_owned(), json!("off"))
+            ("orundetect".to_owned(), json!(false))
         ]
     );
     s.change(&json!({"settings": {"analysis": "sessions", "values": {"pause": "30 ms"}}}))

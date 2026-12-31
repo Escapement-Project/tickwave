@@ -388,12 +388,12 @@ export interface SettingInfo {
   /** The value as the tab shows it: a whole number in its notation, a list's rows so, a time as
    * it reads, a flag or a name as it is. */
   readonly text: unknown;
-  /** The value the recording's tables set, in words ("off", "20 ms", "1, 2"), where this differs
-   * from it; null where it doesn't, or the recording's tables hold no analysis of its id. */
-  readonly recorded: string | null;
-  /** Where the recording's tables hold no analysis of its id, its decoder's default in words, where
-   * this differs from it; null otherwise. */
-  readonly byDefault: string | null;
+  /** The value the recording's tables set, as `text` has it, where this differs from it; null where
+   * it doesn't, or the recording's tables hold no analysis of its id. */
+  readonly recorded: unknown;
+  /** Where the recording's tables hold no analysis of its id, its decoder's default so, where this
+   * differs from it; null otherwise. */
+  readonly byDefault: unknown;
   /** What it takes, as a sentence, as a refused value is told. */
   readonly takes: string;
   readonly type: "flag" | "int" | "choice" | "list" | "time" | "decimal" | "other";

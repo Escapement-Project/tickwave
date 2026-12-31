@@ -526,16 +526,16 @@ impl Session {
             .filter(|d| d.applies_to(bound.input()))
             .map(|d| {
                 let held = values.get(d.name.as_ref());
-                // The recording's value in words, where this differs from it.
-                let differs = |w: &String| held.map(|v| settings::said(d, v)).as_ref() != Some(w);
+                // The recording's value, where this differs from it.
+                let differs = |w: &Json| held.map(|v| setting_text(d, v)).as_ref() != Some(w);
                 let was = (recorded.get(d.name.as_ref()))
-                    .map(|v| settings::said(d, v))
+                    .map(|v| setting_text(d, v))
                     .filter(differs);
-                // Where the tables don't name this analysis, its decoder's default, in words.
+                // Where the tables don't name this analysis, its decoder's default.
                 let by_default = (!in_tables)
                     .then(|| settings::default_of(d))
                     .flatten()
-                    .map(|v| settings::said(d, &v))
+                    .map(|v| setting_text(d, &v))
                     .filter(differs);
                 setting_info(d, held, was, by_default)
             })
@@ -2059,13 +2059,13 @@ fn setting_json(v: &Setting) -> Json {
 }
 
 /// Setting `d` as the decoder dialog shows it: its label, its type's bounds, its default, the value
-/// `held`, and, where it differs from them, the recording's value in words (`recorded`) or, where
+/// `held`, and, where it differs from them, the recording's value (`recorded`) or, where
 /// the recording names no analysis of its id, its decoder's default (`by_default`).
 fn setting_info(
     d: &SettingDecl,
     held: Option<&Setting>,
-    recorded: Option<String>,
-    by_default: Option<String>,
+    recorded: Option<Json>,
+    by_default: Option<Json>,
 ) -> Json {
     // A whole number's least and greatest in its notation: what its value is set as wide as.
     let bounds = |min: i64, max: i64| {

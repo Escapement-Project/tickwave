@@ -14,7 +14,7 @@ import { covering, lacking } from "./lines.ts";
 import { passLine } from "./pass-line.ts";
 import { Pictures, type Pictured } from "./pictures.ts";
 import { hides, placeEntries, type RowPlace } from "./row-place.ts";
-import { settingField, settingFrom, settingText, settingWords } from "./setting-field.ts";
+import { settingField, settingText, settingWords } from "./setting-field.ts";
 import { putEntries } from "./sheet.ts";
 import { whyNone } from "./why-none.ts";
 import { tr, trN } from "../tr.ts";
@@ -343,7 +343,7 @@ export class DecoderForm {
     either.append(
       way(tr("the recording's"), "form theirs", differing.length === 0, false, () => {
         this.#yours.set(info.id, Object.fromEntries(differing.map((s) => [s.name, settingText(s)])));
-        this.#give(Object.fromEntries(differing.map((s) => [s.name, settingFrom(s, s.recorded!)])));
+        this.#give(Object.fromEntries(differing.map((s) => [s.name, s.recorded])));
       }),
       way(tr("yours"), "form yours", differing.length > 0, differing.length === 0 && !kept, () => {
         this.#yours.delete(info.id);
@@ -459,7 +459,7 @@ export class DecoderForm {
     });
     cell.append(label, field, el("span", "default", tr("default {value}", { value: settingWords(s.defaultText ?? s.default) })));
     // Where the analysis as bound differs from the recording's tables, their value.
-    if (s.recorded !== null && s.recorded !== undefined) cell.append(el("span", "default recorded", tr("recording's: {value}", { value: String(s.recorded) })));
+    if (s.recorded !== null && s.recorded !== undefined) cell.append(el("span", "default recorded", tr("recording's: {value}", { value: settingWords(s.recorded) })));
     return cell;
   }
 

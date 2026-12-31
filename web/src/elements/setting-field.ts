@@ -32,9 +32,6 @@ export function settingWords(v: unknown): string {
   return v === null || v === undefined ? "" : String(v);
 }
 
-/** What a control takes for the value `words` says of setting `s`. */
-export const settingFrom = (s: SettingInfo, words: string): unknown => (s.type === "flag" ? words === "on" : s.type === "list" ? (words === "none" ? [] : words.split(", ")) : words);
-
 export function settingField(s: SettingInfo, at: SettingAt): HTMLElement {
   const named = s.label ?? s.name;
   const widest = Math.max(4, ...(s.bounds ?? []).map((b) => b.length)) + 1;
