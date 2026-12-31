@@ -20,6 +20,9 @@
   again (Cmd on a Mac). Both are under the recording's name.
 - Take a note, a decoder or a row away, or trim a channel, and a line says so for 8 seconds with Undo beside
   it.
+- **A digital channel from an analog one.** Right-click the trace, or press + Row, and set two levels on it.
+  The row under it shows the edges they give as you drag. Point at an edge, and you see the sample that
+  made it. **Change its levels…** in the channel's menu opens the levels again.
 
 ### On the web
 
@@ -64,9 +67,12 @@
   A graph shows a simulator's wires by short names where `Graph::names` gives none. `Viewer::names` has them
   for words of your own, and `ChannelRow::of` takes them.
   For an Undo of your own, `Lays` has `kept` and `put_back`, and `Decode` has `take_recipe` and `row_of`.
+  `Graph::two_levels` shows the form for a digital channel, and `TwoLevels` holds it. `RowWay` has `Digital`
+  and `Levels`, and `ShapeState::set_follows` has one channel move with another.
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
 - **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
-  `derive::resolve` leaves those out, and `derive::levels` checks them.
+  `derive::resolve` leaves those out, and `derive::levels` checks them. `merge::worked` can make one again at
+  other levels while a note or a decoder names it.
 - **`look`.** `Crossings` reads what a digital channel made from an analog one would show, without making
   it: its trace over some columns, its edges, and how many it has. `rests` gives the two values that the
   analog channel rests at, for the levels to lie between. `names` says what the channels of a recording
