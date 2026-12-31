@@ -289,6 +289,11 @@ export class RecordingCorner {
     this.#view?.stand(to);
   }
 
+  /** Opens the form for a digital channel on `name`: an analog one, or a digital one made so. */
+  digital(name: string): void {
+    this.#view?.digital(name);
+  }
+
   get pictures(): CapturePictures | null {
     return this.#view?.pictures ?? null;
   }

@@ -2,6 +2,8 @@
 // (escapement-tickwave-import's `derive`, which says whether the figures make one).
 
 import type { Derive } from "../web/src/convert/protocol.ts";
+import type { Channel } from "../web/src/source.ts";
+import { levelsAbout } from "../web/src/two-levels.ts";
 
 /** `d` with each channel it's worked out from by the name `of` gives it, and its own from `name`. */
 export function renamed(d: Derive, name: string, of: (channel: string) => string): Derive {
@@ -10,6 +12,9 @@ export function renamed(d: Derive, name: string, of: (channel: string) => string
 
 /** The channels `d` is worked out from. */
 export const operands = (d: Derive): readonly string[] => (typeof d.from === "string" ? [d.from] : d.from);
+
+/** Whether channel `c` of a recording is worked out from others of it. */
+export const workedFrom = (c: Channel): boolean => (c.kind === "analog" && c.derived !== undefined) || (c.kind === "digital" && c.levels !== undefined);
 
 /** `100mV` as `100 mV`. */
 const spaced = (figure: string) => figure.trim().replace(/^([-+−]?[\d.]+)\s*/, "$1 ");
@@ -23,18 +28,16 @@ export function derivedAbout(d: Derive): string {
       return `from ${d.from[0]} × ${d.from[1]}`;
     case "difference":
       return `from ${d.from[0]} − ${d.from[1]}`;
-    case "levels": {
-      const [low, high] = [spaced(d.low), spaced(d.high)];
-      return `from ${d.from}: high from ${high}, low ${low === high ? "below it" : `from ${low}`}`;
-    }
+    case "levels":
+      return levelsAbout(d.from, spaced(d.high), spaced(d.low));
   }
 }
 
 /** What the sheet at `+ Row` draws a button for (worked-out.ts). */
-export type Make = "current" | "power" | "difference";
+export type Make = "current" | "power" | "difference" | "digital";
 
 /** An analog channel to work from: its row's key, the name and the unit typed for it, and whether it
- * is a sensor's reading added here, which only power takes. */
+ * is worked out itself: only power takes a sensor's reading, and a digital one takes any. */
 export interface Choice {
   readonly key: string;
   readonly name: string;
@@ -54,6 +57,8 @@ export function inputsOf(make: Make, all: readonly Choice[]): readonly { readonl
       return [{ word: "Voltage", of: inUnit("V") }, { word: "Current", of: inUnit("A") }];
     case "difference":
       return [{ word: "This", of: stored }, { word: "less", of: stored }];
+    case "digital":
+      return [{ word: "From", of: all }];
   }
 }
 

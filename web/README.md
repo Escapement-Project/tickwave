@@ -968,6 +968,8 @@ give it.
 - **A view's decoders**: `track-name`, a decoder's `row-name`, with its `track-grip` and
   `track-name-button`; `decoder-dialog`, `decoder-dialog-find` and `decoder-dialog-options`; and
   `channel-dialog`, what a channel's name opens.
+- **What makes a digital channel from an analog one**, on the Open page: `level`, a level's line on the trace
+  with its flag, and also `level-high` or `level-low`; and `levels-row`, the form under the trace.
 - **A persistence view**: `persistence-select`, the dropdown over the plot where the sidecar has
   several, and `key`, what its shades stand for. On the Open page: `persistence-which`,
   `persistence-edge` and `persistence-what`, the dropdowns of its sentence, `lay-row`, the button under

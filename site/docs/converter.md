@@ -251,6 +251,9 @@ so it can have a gap at the start, and after a pause in the capture.
 It works on a channel from `--sensor`, `--power` or `--difference` too. For a differential line, that's
 `--difference D=VP,VN --digital RX=D:-0.2V..0.2V`.
 
+To find the levels by eye, set them [on the trace itself](viewer.md#a-digital-channel-from-an-analog-one)
+in the viewer, where you see the edges they give.
+
 ## Keeping only a part
 
 `--keep` keeps a stretch of the capture and drops the rest:
@@ -317,6 +320,9 @@ last row's name, and choose A channel worked out from others….
 5. Give it a name, and press Add the row.
 
 It takes a row like any other. To change it, press Remove at its name and work it out again.
+
+The fourth one there, Digital, asks for its levels
+[on the trace itself](viewer.md#a-digital-channel-from-an-analog-one).
 
 A recording you've already saved can have one too, if there's a voltage or a current in it. It's the
 same form, under the same + Row. Your window, cursors, notes and decoders stay as they are, and Save

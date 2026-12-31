@@ -93,6 +93,8 @@ export interface RowsHost {
   hidden(): ReadonlySet<string>;
   /** The rows of how long each pulse lasts. */
   lengths(): LengthRows;
+  /** Where the form that makes a digital channel stands, while there is one. */
+  levels(): Listing["levels"];
   /** Which analog channels share a row. */
   readonly sharing: Sharing;
   /** What stays in sight over the rows. */
@@ -221,6 +223,7 @@ export class RowsList {
       order: this.#moving?.order ?? this.#order,
       kept: this.#keeps ? this.#kept : new Set(),
       lengths: this.#host.lengths().channels,
+      levels: this.#host.levels(),
       shut: this.#host.capture()?.shut ?? new Set(),
       open: this.#open,
       opened: new Set(this.opened),
@@ -514,7 +517,7 @@ export class RowsList {
     if (own && given) box.dataset.given = this.#host.info()!.channels[row.channel].kind;
     else delete box.dataset.given;
     if (grip) {
-      grip.hidden = !first || (own && this.#host.shaping());
+      grip.hidden = !first || row.kind === "levels" || (own && this.#host.shaping());
       if (this.#movable(line.of)) grip.removeAttribute("aria-disabled");
       else grip.setAttribute("aria-disabled", "true");
       grip.setAttribute("aria-label", `Move ${line.name}`);
@@ -843,12 +846,14 @@ export class RowsList {
   #says({ row, place, height }: ListLine, tick: number, pixel: readonly [number, number], key: ItemKey | null): string | null {
     const { plot } = this.#host;
     if (row.kind === "channel" || row.kind === "wire") {
+      // The levels' flags have its place.
+      if (plot.list!.band === 0 && this.#host.levels()?.of === row.channel) return null;
       const r = plot.layout!.rows.find((r) => r.track.index === row.channel);
       const reads = r && !r.overlay ? readAt(r.track, tick, pixel) : null;
       if (!reads || reads.length === 1) return reads?.[0] ?? null;
       return plot.list!.band > 0 || plot.given.has(row.channel) ? reads.join(" to ") : height >= TWO_AT ? `${reads[1]}\n${reads[0]}` : null;
     }
-    if (row.kind === "more" || row.kind === "lengths") return null;
+    if (row.kind === "more" || row.kind === "lengths" || row.kind === "levels") return null;
     const items = plot.decoded.answers[row.analysis]?.lane.items ?? [];
     if (row.kind === "bits") {
       for (const item of items) for (const part of item.start <= tick && tick < item.end ? item.parts : []) if (part.start <= tick && tick < part.end) return part.texts[0] || null;

@@ -52,6 +52,7 @@ const listing = (over: Partial<Listing> = {}): Listing => ({
   hidden: new Set(),
   kept: new Set(),
   lengths: new Set(),
+  levels: null,
   shut: new Set(),
   cited: null,
   wires: false,
@@ -71,6 +72,17 @@ test("a row of how long each pulse lasts stands under its channel's, and goes wh
   // Folded, SPI has no rows for its wires.
   const alone = { ...analyses, analyses: analyses.analyses.slice(0, 1), order: [0] };
   assert.deepEqual(said(listing({ analyses: alone, lengths: new Set([CLK]) })), ["SPI: CLK OUT IN", "lamp"]);
+});
+
+test("the form for a digital channel stands under its trace, or in the place of the one it changes", () => {
+  const LED = 1;
+  const made = (levels: Listing["levels"]) => listOf(listing({ levels })).list.rows.map((r) => (r.row.kind === "levels" ? `form of ${r.row.of}` : r.name));
+  const rows = ["CLK", "OUT", "IN", "SPI", "FLASH", "CLOCK", "lamp"];
+  assert.deepEqual(made({ of: LED, under: LED, instead: null }), [...rows, "form of 1"]);
+  // OUT is a wire of SPI's here, whose own row the form takes.
+  assert.deepEqual(made({ of: LED, under: LED, instead: 2 }), ["CLK", "form of 1", ...rows.slice(2)]);
+  const without = listing({ channels: channels(0, 1, 3), analyses: null, levels: { of: LED, under: LED, instead: 2 } });
+  assert.deepEqual(listOf(without).list.rows.map((r) => r.row.kind), ["channel", "channel", "levels", "channel"], "one with no row has the form under the trace");
 });
 
 test("decoders that share a wire stand under one set of wires, each with what it reads", () => {

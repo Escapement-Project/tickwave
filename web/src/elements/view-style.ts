@@ -12,6 +12,7 @@ import { FILE_FORM_CSS } from "./file-form.ts";
 import { FINGER_CSS } from "./finger.ts";
 import { FOLDS_CSS } from "./folds.ts";
 import { KEYS_CSS } from "./keys-list.ts";
+import { LEVELS_FORM_CSS } from "./levels-form.ts";
 import { LAY_OFFER_CSS } from "./lay-offer.ts";
 import { LAYS_LINE_CSS } from "./lays-line.ts";
 import { LAYS_ROWS_CSS } from "./lays-rows.ts";
@@ -153,4 +154,4 @@ ${LAYS_LINE_CSS}${LAYS_ROWS_CSS}${LAY_OFFER_CSS}${ROW_HANDLES_CSS}.grip { positi
 .trim:hover::after, .trim:focus-visible::after, .trim.dragging::after { opacity: 1; }
 .trim:focus-visible { outline: none; }
 ${STRIP_CSS}${ENDS_CSS}${CAPTURE_CSS}${CORNER_CSS}${SHELF_CSS}
-${DIALOG_CSS}${FILE_FORM_CSS}${KEYS_CSS}${SHEET_CSS}${DECODERS_CSS}${CHANNEL_FORM_CSS}`;
+${DIALOG_CSS}${FILE_FORM_CSS}${KEYS_CSS}${SHEET_CSS}${DECODERS_CSS}${CHANNEL_FORM_CSS}${LEVELS_FORM_CSS}`;

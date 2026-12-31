@@ -46,6 +46,7 @@ export const MENU_CSS = `
 .menu-list [role=menuitem][aria-disabled=true] { cursor: default; }
 .menu-list [role=menuitem][aria-disabled=true] > :not(.why) { opacity: .45; }
 .menu-list .lit { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+.menu-list [role=menuitem] > svg { flex: none; align-self: center; }
 .menu-list input { flex: none; align-self: center; width: 14px; height: 14px; margin: 0; pointer-events: none; accent-color: var(--ink, CanvasText); }
 .menu-list .keys, .menu-list .why { color: var(--ink-2, GrayText); }
 .menu-list .says { flex: none; width: 9.5em; margin-left: auto; overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--ink-2, GrayText); font-variant-numeric: tabular-nums; }

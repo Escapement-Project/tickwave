@@ -56,7 +56,11 @@ const PATHS = {
   join: "M2 3.5h12M2 6.8h12M4.5 12h7M8 8.5v7",
   worked: "M2 4.5h4M4 2.5v4M10 4.5h4M2.5 10.1l3 3M5.5 10.1l-3 3M10 10.4h4M10 12.8h4",
   keyboard: "M1.8 4h12.4v8H1.8zM4.6 6.8h.01M8 6.8h.01M11.4 6.8h.01M5.2 9.5h5.6",
+  levels: "M1 12h4V4h5v8h5",
 } as const;
+
+/** A finer line, dashed, across one. */
+const DASHED: Partial<Record<keyof typeof PATHS, string>> = { levels: "M1 8h14" };
 
 export type IconName = keyof typeof PATHS;
 
@@ -70,9 +74,18 @@ export function icon(name: IconName): SVGSVGElement {
   svg.setAttribute("viewBox", "0 0 16 16");
   svg.setAttribute("aria-hidden", "true");
   svg.classList.add("ic");
-  const path = document.createElementNS(SVG, "path");
-  path.setAttribute("d", PATHS[name]);
-  svg.append(path);
+  const path = (d: string) => {
+    const p = document.createElementNS(SVG, "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+    return p;
+  };
+  path(PATHS[name]);
+  const dashed = DASHED[name];
+  if (dashed) {
+    const line = path(dashed);
+    for (const [of, is] of [["stroke-dasharray", "2 2"], ["stroke-width", "1"], ["stroke-linecap", "butt"]]) line.setAttribute(of, is);
+  }
   return svg;
 }
 

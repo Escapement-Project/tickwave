@@ -779,6 +779,32 @@ scale moves them all, and a double click fits each to what's in view.
 Save keeps your rows in the sidecar. [Overlays](../../ANNOTATIONS.md#overlays) says how to write one
 by hand, with a name for the row and a look for each line.
 
+### A digital channel from an analog one
+
+A decoder takes digital channels, and so does a list of edges. If you recorded a line as an analog
+channel only, you can make a digital one from it. You set two levels: the new channel goes high when the
+trace gets up to one, and low when it gets down to the other. Noise between the two changes nothing. On
+the Open page and in the [native viewer](native-viewer.md):
+
+1. Right-click the trace, and choose Digital from V…, where V is your channel. On a touch screen it's in
+   the sheet that the row's name opens. You can also press + Row, then A channel worked out from others…,
+   and choose Digital.
+2. The two levels are now on the trace, a third and two thirds of the way between its low voltage and its
+   high one. Drag them, or type them in the fields under the trace. The row there is what you get, and it
+   says how many edges that makes in the whole recording. If noise or a small pulse gives you edges you
+   don't want, move the levels further apart.
+3. Point at an edge for the sample that made it, with its time and its value.
+4. Type a name over the one that's there, and press Add the row. To leave it all as it was, press Escape.
+
+If you want one level alone, drag the two together. Drag up from there to take the high one away again,
+or down for the low one.
+
+The new channel is one like any other: put a decoder on it, measure it, list its pulses. Your analog
+channel stays as it was recorded. Press the new one's name to see the levels it was made at. There, Change
+its levels… brings them back on the trace, and Take it out removes the channel. In a capture that you
+haven't saved yet, that's Remove. The converter can [make one too](converter.md#a-digital-channel-from-an-analog-one),
+and its docs say how exact the edges are.
+
 ## Settings
 
 On the Open page, press Ctrl+, or choose Settings… under the recording's name. What you change there
@@ -823,6 +849,8 @@ Ctrl+, on the Open page.
 | A row's lower edge | Home, End | the least height, the greatest |
 | A row's lower edge | Enter | the usual height |
 | A row's lower edge | . , > < | take a cursor along that row's edges |
+| A level of a new digital channel | ↑ ↓, Page Up, Page Down | move the level, ten times as far with Page Up and Page Down |
+| A level of a new digital channel | Escape | put the levels away, and add nothing |
 | An analog scale | ↑ ↓, + − | move the values, faster with Shift; zoom them |
 | An analog scale | Enter, Home | fit what's in view; show the whole range |
 | A decoder's name | Enter | open its settings |

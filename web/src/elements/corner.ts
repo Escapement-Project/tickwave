@@ -96,6 +96,9 @@ export interface CornerView {
   /** Takes up `to`, from the first it draws where its recording isn't in yet. */
   stand(to: ViewStands): void;
   readonly pictures: CapturePictures;
+  /** Opens the form that makes a digital channel (`PageRows.digital`): on the analog channel `name`, or for
+   * one made so, as it was made. */
+  digital(name: string): void;
 }
 
 export interface ViewStands {

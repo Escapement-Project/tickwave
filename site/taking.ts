@@ -12,6 +12,7 @@ import { closeButton } from "../web/src/elements/sheet.ts";
 import { wayOf, type EdgeOf, type Met } from "../web/src/shape-rules.ts";
 import type { Ratio } from "../web/src/source.ts";
 import { driftText } from "../web/src/two-clocks.ts";
+import { levelAlone } from "../web/src/two-levels.ts";
 import { alignLabel, channelAbout, count, edgesSaid, foldLabel, holdLabel, keptSaid, movedSaid, removeLabel, ticksOf, timeOf } from "./capture.ts";
 import { rescale } from "./carry.ts";
 import { derivedAbout, operands, renamed } from "./derive.ts";
@@ -161,12 +162,20 @@ export class Taking {
     this.#count();
   }
 
-  /** A row for `d`, a channel worked out here, under the first it's worked out from. */
-  add(d: Derive, unit: string): Row {
-    const row = this.#row({ key: d.name, own: d.name, input: 0, analog: true, unit, about: "" }, d);
+  /** A row for `d`, a channel worked out here, under the first it's worked out from; `unit` is null for a
+   * digital one. */
+  add(d: Derive, unit: string | null): Row {
+    const row = this.#row({ key: d.name, own: d.name, input: 0, analog: unit !== null, unit, about: "" }, d);
     this.#rows.splice(this.#rows.findIndex((r) => r.key === operands(d)[0]) + 1 || this.#rows.length, 0, row);
     this.#count();
     return row;
+  }
+
+  /** `row` in the place of `was`, taken as that is. */
+  swap(was: Row, row: Row): void {
+    row.take.checked = was.take.checked;
+    this.#rows = this.#rows.filter((r) => r !== row).map((r) => (r === was ? row : r));
+    this.#count();
   }
 
   drop(row: Row): void {
@@ -176,9 +185,17 @@ export class Taking {
 
   /** What `row`'s channel is: for one worked out here from what, by the names typed. */
   about({ derive, analog, key, about }: Row): string {
-    if (derive) return derivedAbout(renamed(derive, derive.name, this.nameOf));
+    if (derive) return derivedAbout(renamed(this.#inUnits(derive), derive.name, this.nameOf));
     const n = this.#edges.get(key);
     return n === undefined ? about : channelAbout(analog, n);
+  }
+
+  /** `d` with its two levels in the unit its channel has now. */
+  #inUnits(d: Derive): Derive {
+    if (d.rule !== "levels") return d;
+    const from = this.row(d.from);
+    const says = (level: string) => levelAlone(Number(level), from?.typedUnit?.value.trim() ?? from?.unit ?? "");
+    return { ...d, low: says(d.low), high: says(d.high) };
   }
 
   /** Takes every channel, or none where every one is taken. */
@@ -388,7 +405,7 @@ export class Taking {
     const row: Row = { ...c, el, take, opens, name, typedUnit, says, times: derive ? null : this.#times(c.key), derive };
     const box = make("label", "tick-box");
     box.append(take);
-    el.append(box, opens, name, ...(typedUnit ? [typedUnit] : derive ? [make("span", "unit", { textContent: c.unit ?? "" })] : []), says);
+    el.append(box, opens, name, ...(typedUnit ? [typedUnit] : c.analog ? [make("span", "unit", { textContent: c.unit ?? "" })] : []), says);
     take.addEventListener("change", () => this.#took());
     opens.addEventListener("click", () => this.#host.open(row));
     name.addEventListener("input", () => {
