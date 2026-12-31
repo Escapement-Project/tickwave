@@ -89,7 +89,7 @@ test("a zip added to a recording with a note that isn't saved takes the note alo
   await expect(page.locator("#notes li", { hasText: "added" })).toBeVisible();
   await page.locator("#add-files").setInputFiles(join(ZIPS, "stored.zip"));
   await expect(page.locator(".take-head")).toHaveCount(2);
-  await expect(page.locator("#merge-note")).toContainText("The note on energy.tickwave comes along, and shows again once you've saved.");
+  await expect(page.locator("#merge-note")).toHaveText("What comes along: 6 notes on energy.tickwave; 1 note on identify-swd.tickwave.");
   expect(asked).toEqual([]);
 });
 
