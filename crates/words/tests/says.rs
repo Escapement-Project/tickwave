@@ -1,7 +1,7 @@
 //! What is said in a language, in one test: `speak` has the whole program speak it.
 
 use escapement_tickwave_words::{
-    Language, Part, of, speak, takes, tr, tr_in, tr_mark, tr_n, tr_parts,
+    Language, Part, in_english, of, speak, takes, tr, tr_in, tr_mark, tr_n, tr_parts,
 };
 
 const LATER: &str = tr_mark!("Close the window");
@@ -14,7 +14,9 @@ const RUSSIAN: &str = r#"{
         "{file}: {why}": "{why} ({file})",
         "With {shift} it zooms": "Масштаб с {shift}",
         "{n} edges": {"one": "{n} фронт", "few": "{n} фронта", "many": "{n} фронтов"},
-        "{n} rows": {"one": "{n} строка", "other": "{n} строк"}
+        "{n} rows": {"one": "{n} строка", "other": "{n} строк"},
+        "{n} hidden": {"one": "скрыта {n}", "few": "скрыто {n}", "many": "скрыто {n}"},
+        "edges": {"one": "фронт", "few": "фронта", "many": "фронтов"}
     }
 }"#;
 
@@ -41,6 +43,15 @@ fn a_text_is_said_in_the_language_or_in_english_where_that_has_none() {
         [0, 1, 2, 21].map(edges),
         ["0 фронтов", "1 фронт", "2 фронта", "21 фронт"]
     );
+    // A noun whose figure stands apart, and a text that is the same in English for any count.
+    let nouns = [1, 2, 5].map(|n| tr_n!(n, "edge", "edges"));
+    assert_eq!(nouns, ["фронт", "фронта", "фронтов"]);
+    let hidden = |n: u32| tr_n!(n, "{n} hidden", n);
+    assert_eq!([1, 2].map(hidden), ["скрыта 1", "скрыто 2"]);
+    // What goes into a file, and after it the screen again.
+    let filed = in_english(|| (of(LATER), edges(2), in_english(|| of(LATER))));
+    assert_eq!(filed, (LATER, "2 edges".into(), LATER));
+    assert_eq!(of(LATER), "Закрыть окно");
     // A form that is missing.
     assert_eq!(tr_n!(3, "{n} row", "{n} rows", n = 3), "3 строк");
     let parts: Vec<Part<'_>> = tr_parts!("With {shift} it zooms").collect();

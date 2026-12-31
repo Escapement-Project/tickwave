@@ -172,22 +172,23 @@ def texts_of(path):
         for start, end in spans:
             blank[start:end] = (" " if text is None else "\x01") * (end - start)
     blank = "".join(blank)
-    literals = [(spans[0][0], text) for spans, text in tokens if text is not None]
+    literals = [(spans[0][0], spans[-1][1], text) for spans, text in tokens if text is not None]
     said, others, skip = [], [], 0
-    for n, (start, text) in enumerate(literals):
+    for n, (start, end, text) in enumerate(literals):
         if n < skip:
             continue
         line = code.count("\n", 0, start) + 1
-        after = literals[n + 1][1] if n + 1 < len(literals) else ""
+        after = literals[n + 1] if n + 1 < len(literals) else None
+        after = after[2] if after and re.fullmatch(r"\s*,\s*", blank[end : after[0]]) else None
         before = blank[max(0, start - 400) : start]
         counts = [c for c in re.finditer(r"\b(?:tr_n!|trN)\s*\(", before) if one_argument(before[c.end() :])]
         if call := CALL.search(before):
             sensed = call[1] in ("tr_in", "trIn")
-            said.append((f"{text}|{after}" if sensed else text, False, line))
+            said.append((f"{text}|{after or ''}" if sensed else text, False, line))
             skip = n + 1 + sensed
         elif counts:
-            said.append((after, True, line))
-            skip = n + 2
+            said.append((text if after is None else after, True, line))
+            skip = n + 1 + (after is not None)
         elif not rust and re.search(r"<[a-z][\w-]*[ >]", text):
             # Words with something put in among them are said by no one.
             said += [(t, False, line) for t in read_markup(text) if "${" not in t]

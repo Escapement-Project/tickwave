@@ -42,6 +42,7 @@ A language is one JSON file for both viewers. It has its words under each text's
 - Give the same text the same names of its parts in both viewers. `words.py list` says where they differ.
 - Where one English word has two senses, such as "Open" on a button and "open" for a file that is, use `tr_in!("a file's state",
   "open")`.
-- What goes into a file, a link or a citation stays English, and so do the decoders' labels.
+- What goes into a file, a link or a citation stays English, and so do the decoders' labels. Where the same code words
+  the screen, write the file inside `in_english(|| …)`, on the page `inEnglish(() => …)`.
 - `words.py marked` writes a language that puts ⟦brackets⟧ around every text. What a viewer then shows without them isn't
   said through `tr!`.

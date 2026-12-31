@@ -20,6 +20,18 @@ const kept = globalThis as { [KEPT]?: Language };
 /** The language the page says its texts in; null for English. */
 export const spoken = (): Language | null => kept[KEPT] ?? null;
 
+/** What `f` gives, with all that it says in English: for what goes into a file, which others read. `f`
+ * says it before it returns: what it starts and lets go on is said as ever. */
+export function inEnglish<T>(f: () => T extends PromiseLike<unknown> ? never : T): T {
+  const was = kept[KEPT];
+  delete kept[KEPT];
+  try {
+    return f();
+  } finally {
+    if (was) kept[KEPT] = was;
+  }
+}
+
 /** What a page posts to each worker it starts, before anything else. */
 export interface Speak {
   readonly op: "speak";
@@ -73,8 +85,12 @@ export function trIn<S extends string>(sense: Literal<S>, english: string): stri
 let rules: readonly [Language, Intl.PluralRules] | null = null;
 
 /** As `tr`, for a text that counts `n`, with its English for one and for any other number, which is what a
- * language has it under: `trN(n, "{n} note", "{n} notes", { n: grouped(n) })`. */
-export function trN<S extends string>(n: number, one: string, other: Literal<S>, ...[given]: Given<S>): string {
+ * language has it under: `trN(n, "{n} note", "{n} notes", { n: grouped(n) })`. Once where English has it the
+ * same for both, `trN(n, "{n} hidden", { n })`. */
+export function trN<S extends string>(n: number, both: Literal<S>, given: With<S>): string;
+export function trN<S extends string>(n: number, one: string, other: Literal<S>, ...[given]: Given<S>): string;
+export function trN(n: number, one: string, second: string | Readonly<Record<string, string | number>>, third?: Readonly<Record<string, string | number>>): string {
+  const [other, given] = typeof second === "string" ? [second, third] : [one, second];
   const words = wordsFor(other);
   if (words === undefined) return filled(n === 1 ? one : other, given);
   if (typeof words === "string") return filled(words, given);

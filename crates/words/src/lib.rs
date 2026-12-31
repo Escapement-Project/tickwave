@@ -21,6 +21,7 @@
 //! # Ok::<(), String>(())
 //! ```
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt::{Display, Write};
 use std::sync::{PoisonError, RwLock};
@@ -133,8 +134,27 @@ pub fn speak(language: Option<Language>) {
     *SPOKEN.write().unwrap_or_else(PoisonError::into_inner) = language;
 }
 
+thread_local! {
+    static IN_ENGLISH: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Has all that `f` says on this thread be in English: for what goes into a file, which others read.
+pub fn in_english<T>(f: impl FnOnce() -> T) -> T {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            IN_ENGLISH.set(self.0);
+        }
+    }
+    let _back = Back(IN_ENGLISH.replace(true));
+    f()
+}
+
 fn spoken() -> Option<&'static Language> {
-    *SPOKEN.read().unwrap_or_else(PoisonError::into_inner)
+    match IN_ENGLISH.get() {
+        true => None,
+        false => *SPOKEN.read().unwrap_or_else(PoisonError::into_inner),
+    }
 }
 
 /// The words for a text whose English is only known as the program runs, such as one that another
@@ -279,9 +299,23 @@ macro_rules! tr_in {
 }
 
 /// As `tr!`, for a text that counts, with its English for one and for any other number:
-/// `tr_n!(notes, "{n} note", "{n} notes", n = grouped(notes))`.
+/// `tr_n!(notes, "{n} note", "{n} notes", n = grouped(notes))`. Once where English has it the same for
+/// both, `tr_n!(rows, "{n} hidden", n = rows)`. Without parts, a `&'static str`, for a noun whose figure
+/// stands apart: `tr_n!(notes, "note", "notes")`.
 #[macro_export]
 macro_rules! tr_n {
+    ($n:expr, $one:literal, $other:literal $(,)?) => {{
+        const {
+            ::core::assert!(
+                $crate::takes($one, &[]) && $crate::takes($other, &[]),
+                "a part that nothing is given for"
+            )
+        };
+        $crate::of_count($n as u64, $one, $other)
+    }};
+    ($n:expr, $both:literal, $($name:ident $(= $value:expr)?),+ $(,)?) => {
+        $crate::tr_n!($n, $both, $both, $($name $(= $value)?),+)
+    };
     ($n:expr, $one:literal, $other:literal, $($name:ident $(= $value:expr)?),+ $(,)?) => {{
         const { $crate::check!($other, $($name)+) };
         $crate::filled(
