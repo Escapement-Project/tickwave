@@ -567,6 +567,26 @@ decoding done.
 
 To have one file from a link too, press Send it and Download the file.
 
+## Undo and redo
+
+On the Open page, Ctrl+Z takes back the last change you made, and Ctrl+Shift+Z makes it again. On a Mac,
+it's Cmd. Both are under the recording's name too, where Undo says what it would take back. That's
+the way to them on a phone.
+
+When you take a note, a decoder or a row away, or trim a channel, a line over the plot says so for 8
+seconds, with Undo beside it. If what comes back lies outside the window, the view goes there.
+
+Undo covers what Save would write: your notes, the decoders and their settings, the errors you expect,
+the rows and the persistence views. On a capture, that's also the channels' names and units, which of them
+you keep, and how they're moved and trimmed. It leaves alone where you look, the cursors and the
+[settings](#settings).
+
+- **One drag is one step**, and so is a run of presses on an arrow key.
+- **You can go back past a Save**, to how the recording was when you opened it. When you save a capture
+  or a merge, the page goes on with the recording it made, and Undo starts over. It also does when you add
+  a recording, or a channel worked out from others.
+- **In a field, the keys take back what you typed there.** A note you're writing counts once you add it.
+
 ## Opening a recording
 
 [The Open page](https://escapement-project.github.io/tickwave/open.html) takes an address, or files
@@ -799,7 +819,7 @@ the list stays decoded, and the line under it says how much of it.
 
 For the plot's keys, click in the plot first, or press Tab until you get to it. With Tab, it shows
 the main ones for a few seconds. The browser keeps any key you press with Alt, Ctrl or Cmd, except
-Ctrl+, on the Open page.
+Ctrl+, and the two for [undo and redo](#undo-and-redo) on the Open page.
 
 | In | Key | What it does |
 |---|---|---|
@@ -830,6 +850,7 @@ Ctrl+, on the Open page.
 | Anywhere in the view | M | show what each channel does from A to B, or reads at A alone, or put the list away |
 | Anywhere in the view | E | show every pair of edges like A and B's, or put them away |
 | Anywhere in the view | / | open the find |
+| Anywhere on the Open page but a field | Ctrl+Z, Ctrl+Shift+Z | take back the last change, or make it again |
 | Anywhere on the Open page | Ctrl+, | open the [settings](#settings), or shut them |
 | Anywhere in the view | N, P | go to the next row of the open list, or the one before. Without a list, to the item, note or pair after the one selected |
 | A list | ↑ ↓, Page Up, Page Down, Home, End | go through the rows |

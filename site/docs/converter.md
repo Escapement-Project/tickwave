@@ -318,7 +318,7 @@ file, or a page that names its id, won't fit the new one. Your notes are inside 
   whichever way it sets off.
 - **Trim the capture** by dragging the thick bar at either end of the strip. It catches on edges, and
   Alt stops that too. What goes is hatched on the strip, and nothing is gone until you save. Escape
-  takes back the last trim.
+  takes back the last trim, and [Ctrl+Z](viewer.md#undo-and-redo) the changes before it too.
 - **Trim to A and B** by putting [the two cursors](viewer.md#between-two-points) around what you want
   to keep, then pressing the scissors between their flags. Press them again to put back what was
   there.
