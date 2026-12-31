@@ -438,11 +438,64 @@ fn the_buttons_beside_the_strip_ask_the_host_or_show_it_all() {
     assert!(find(&h, whole).1);
 }
 
-/// The strip of a recording still being written leaves room at its end, which says how it stands; it
-/// is drawn smaller only once the recording has filled what there is, and a press there or End
-/// follows it again.
+/// The end of one still being written goes on across the strip by what comes, however the reader zooms,
+/// till it has as long as the window first showed. There it rests.
 #[test]
-fn a_live_strip_grows_into_its_room_and_follows_again() {
+fn a_live_strips_end_goes_on_until_it_rests() {
+    let mut live = Live::new(Capture::new(1000, 60_000, noisy));
+    let snapshot = live.write(2_000);
+    let mut h = harness(ViewState {
+        window: Window::Follow { span: 10 * SECOND },
+        ..ViewState::default()
+    });
+    h.state_mut().over = Some(Over::default());
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    stepped(&mut h, "an answer", |h| viewer(h).answer().is_some());
+    let mut ends = Vec::new();
+    for (to, span) in [
+        (2_500, 10),
+        (5_000, 4),
+        (9_000, 3600),
+        (10_000, 10),
+        (12_000, 10),
+        (40_000, 1),
+    ] {
+        h.state_mut().state.window = Window::Follow {
+            span: span * SECOND,
+        };
+        grown(&mut h, &mut live, to);
+        ends.push(lens(&h).max - strip(&h).left());
+    }
+    let rests = h.get_by_label("Follow").rect().left() - strip(&h).left();
+    let [a, b, c, rest, on, last] = ends[..] else {
+        unreachable!()
+    };
+    for (end, share) in [(a, 0.25), (b, 0.5), (c, 0.9)] {
+        assert!(
+            (end - share * rest).abs() < 1.0,
+            "{end} of {rest}: {ends:?}"
+        );
+    }
+    assert!(
+        rest < rests && on == rest && last == rest,
+        "{ends:?} before {rests}"
+    );
+}
+
+/// Has `live` written to its sample `to`, and the graph draw that.
+fn grown(h: &mut Harness<'_, Host>, live: &mut Live, to: u64) {
+    viewer(h).update(live.write(to));
+    let end = live.cap.tick(to);
+    stepped(h, "the snapshot's answer", |h| {
+        viewer(h).answer().unwrap().extent == Some(0..end)
+    });
+    h.run_steps(2);
+}
+
+/// The strip of a recording still being written leaves room at its end, which says how it stands, and
+/// a press there or End follows it again.
+#[test]
+fn a_live_strip_follows_again() {
     let mut live = Live::new(Capture::new(1000, 60_000, noisy));
     let snapshot = live.write(10_000);
     let mut h = harness(ViewState {
@@ -452,19 +505,7 @@ fn a_live_strip_grows_into_its_room_and_follows_again() {
     h.state_mut().over = Some(Over::default());
     h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
     answered(&mut h, SECOND..2 * SECOND);
-    let wide = lens(&h).span();
-    let grown = |h: &mut Harness<'_, Host>, live: &mut Live, to: u64| {
-        viewer(h).update(live.write(to));
-        let end = live.cap.tick(to);
-        stepped(h, "the snapshot's answer", |h| {
-            viewer(h).answer().unwrap().extent == Some(0..end)
-        });
-        h.run_steps(2);
-        lens(h).span()
-    };
-    assert_eq!(grown(&mut h, &mut live, 11_000), wide, "it has room");
-    let smaller = grown(&mut h, &mut live, 20_000);
-    assert!(smaller < 0.7 * wide, "{smaller} of {wide}");
+    grown(&mut h, &mut live, 20_000);
     let follow = h.get_by_label("Follow").rect();
     h.get_by_label("Follow").hover();
     h.run_steps(60);
@@ -592,9 +633,8 @@ fn the_strips_end_says_how_long_nothing_has_come() {
 fn a_narrow_strips_end_keeps_off_the_recording() {
     let mut h = harness_sized(ViewState::default(), vec2(330.0, 500.0), 1.0, false);
     let _live = written(&mut h, Over::default());
-    // With what it has to grow into.
     let share = lens(&h).span() / strip(&h).width();
-    assert!((0.4..0.5).contains(&share), "{share}");
+    assert_eq!(share, 0.5);
     for quiet in [None, Some(15), Some(720)].map(|q| q.map(Duration::from_secs)) {
         for wide in [430.0, 560.0, 900.0] {
             let over = Over {
@@ -603,12 +643,7 @@ fn a_narrow_strips_end_keeps_off_the_recording() {
             };
             let size = vec2(wide, 500.0);
             let mut h = harness_sized(ViewState::default(), size, 1.0, false);
-            let (mut live, _) = written(&mut h, over);
-            // Up to just short of the room the first drawing of it left.
-            viewer(&h).update(live.write(11_600));
-            let all = 0..live.cap.tick(11_600);
-            h.state_mut().state.window = Window::At(all.clone());
-            answered(&mut h, all);
+            let _live = written(&mut h, over);
             h.run_steps(30);
             let (end, strip) = (lens(&h).max, strip(&h));
             let at = match quiet {

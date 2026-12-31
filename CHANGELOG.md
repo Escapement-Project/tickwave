@@ -20,6 +20,7 @@
 - What you select opens at its full height, and so does the list of the time between two wires. What you're
   about to press stays where it is while they are read.
 - A note on a decoded item doesn't lose its place while the notes are read again.
+- The strip over a recording that's still being written no longer jumps as it fills up.
 
 ### Decoders
 

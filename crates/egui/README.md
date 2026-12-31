@@ -212,10 +212,11 @@ and `lane`, under it past the three buttons. A viewer can put the recording's na
 done with it. The graph stays out of as much of the lane's right end as `Overview::keeps` says.
 
 A recording still being written leaves room ahead of it at the strip's right end, with a dot where it has
-got to and Follow, which keeps the window at the end or lets it go. The dot breathes unless
-`Graph::motion` is off. When nothing has come for a while, say so with `Overview::quiet`: the strip counts it
-there in place of Follow, and `Corner::quiet` is the line under the count, for a way out such as the native
-viewer's "Repair a copy".
+got to and Follow, which keeps the window at the end or lets it go. The strip spans at least the time that
+`Window::Follow` first shows, so the recording's end goes on across it until it has that much. Then the end
+rests, and what came before draws together. The dot breathes unless `Graph::motion` is off. When nothing has
+come for a while, say so with `Overview::quiet`: the strip counts it there in place of Follow, and
+`Corner::quiet` is the line under the count, for a way out such as the native viewer's "Repair a copy".
 
 `Graph::lanes_fill` gives the lanes a height to grow into. Those the reader hasn't sized share what
 the rows leave of it, as much each as an unset trace, up to 84 points. A handle moved then keeps the
