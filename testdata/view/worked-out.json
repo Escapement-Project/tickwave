@@ -1,5 +1,5 @@
 {
-  "about": "What a channel worked out from others takes, on the sheet the Open page's + Row opens: for a current, a power or a difference, the word at each input and the channels it can be, by their keys in the capture's order; and a shunt's resistance times its amplifier's gain, as exact as they are typed.",
+  "about": "What a channel worked out from others takes, on the sheet the Open page's + Row opens: for a current, a power or a difference, the word at each input and the channels it can be, by their keys in the capture's order; a shunt's resistance times its amplifier's gain, as exact as they are typed; what a digital channel is called; and its two levels, the low one first, as the reader takes the one held somewhere.",
   "source": "site/derive.ts",
   "tests": [
     {
@@ -24,6 +24,25 @@
         {"fn": "product", "args": {"a": "", "b": "50"}, "expect": null, "note": "Nothing typed."},
         {"fn": "product", "args": {"a": "-1", "b": "50"}, "expect": null, "note": "Not below 0."},
         {"fn": "product", "args": {"a": "0.1 Ω", "b": "50"}, "expect": null, "note": "The figure alone."}
+      ]
+    },
+    {
+      "name": "digital_name: what a digital channel made from another is called while nobody says",
+      "rows": [
+        {"fn": "digital_name", "args": {"of": "V", "taken": ["V", "I"]}, "expect": "V digital"},
+        {"fn": "digital_name", "args": {"of": "V", "taken": ["V", "V digital", "V digital 2"]}, "expect": "V digital 3", "note": "The first number that no channel has."}
+      ]
+    },
+    {
+      "name": "dragged: which level is held, and where the two are",
+      "rows": [
+        {"fn": "dragged", "args": {"at": [1.1, 2.2], "held": "high", "to": 2.5}, "expect": ["high", [1.1, 2.5]]},
+        {"fn": "dragged", "args": {"at": [1.1, 2.2], "held": "low", "to": -0.5}, "expect": ["low", [-0.5, 2.2]]},
+        {"fn": "dragged", "args": {"at": [1.1, 2.2], "held": "high", "to": 0.3}, "expect": ["high", [1.1, 1.1]], "note": "They stop at each other."},
+        {"fn": "dragged", "args": {"at": [1.1, 2.2], "held": "low", "to": 3}, "expect": ["low", [2.2, 2.2]]},
+        {"fn": "dragged", "args": {"at": [1.1, 1.1], "held": "high", "to": 0.9}, "expect": ["low", [0.9, 1.1]], "note": "Where they are one, the way it goes says which."},
+        {"fn": "dragged", "args": {"at": [1.1, 1.1], "held": "low", "to": 1.3}, "expect": ["high", [1.1, 1.3]]},
+        {"fn": "dragged", "args": {"at": [1.1, 1.1], "held": "low", "to": 1.1}, "expect": ["low", [1.1, 1.1]], "note": "Until it goes."}
       ]
     }
   ]

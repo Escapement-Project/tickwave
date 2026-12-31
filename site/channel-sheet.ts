@@ -1,6 +1,6 @@
 // What a channel's own name drops down on the Open page, at its row: how far the channel is moved,
-// the span kept of it and its unit; or for one worked out here, from what, and its Remove. While it
-// is open the channel has ends of its own to drag in the view.
+// the span kept of it and its unit; or for one worked out here, from what, what sets the levels of a
+// digital one, and its Remove. While it is open the channel has ends of its own to drag in the view.
 
 import { Sheet } from "../web/src/elements/sheet.ts";
 import type { Name } from "../web/src/render/names.ts";
@@ -13,6 +13,8 @@ export interface ChannelSheetHost {
   own(row: Row): Name;
   /** What the channel is, and its unit now. */
   about(row: Row): string;
+  /** Has the reader set the levels of a digital channel made here. */
+  change(row: Row): void;
   /** Takes away a channel worked out here, unless another is worked out from it. */
   remove(row: Row): void;
 }
@@ -62,13 +64,19 @@ export class ChannelSheet {
     this.#about.replaceChildren(...(shown === whole ? [] : [whole, document.createElement("br")]), this.#host.about(row));
     if (row.times) this.#fields.replaceChildren(row.times.el, ...(row.typedUnit ? [unitOf(row.typedUnit)] : []));
     else {
-      const remove = Object.assign(document.createElement("button"), { type: "button", className: "button", textContent: "Remove", ariaLabel: `Remove ${row.key}` });
-      remove.addEventListener("click", () => {
-        this.#sheet.shut(false);
-        this.#host.remove(row);
-      });
-      this.#fields.replaceChildren(remove);
+      const change = row.derive?.rule === "levels" ? [this.#does("Change its levels…", `Change the levels of ${row.key}`, () => this.#host.change(row))] : [];
+      this.#fields.replaceChildren(...change, this.#does("Remove", `Remove ${row.key}`, () => this.#host.remove(row)));
     }
+  }
+
+  /** A button that puts the sheet away and then does `what`. */
+  #does(says: string, ariaLabel: string, what: () => void): HTMLElement {
+    const b = Object.assign(document.createElement("button"), { type: "button", className: "button", textContent: says, ariaLabel });
+    b.addEventListener("click", () => {
+      this.#sheet.shut(false);
+      what();
+    });
+    return b;
   }
 }
 

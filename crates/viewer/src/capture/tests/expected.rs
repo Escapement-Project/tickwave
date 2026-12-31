@@ -48,7 +48,7 @@ fn bus() -> PathBuf {
 }
 
 /// Whole frames until the foot says `foot` of the errors.
-fn says(scene: &mut Scene, foot: &str) {
+pub(super) fn says(scene: &mut Scene, foot: &str) {
     let t = Instant::now();
     while !entry(scene).contains(&foot.to_owned()) {
         assert!(t.elapsed() < HANGS, "{foot}: {:?}", entry(scene));
@@ -194,7 +194,7 @@ fn a_capture_in_anothers_place_expects_the_same() {
 
 /// The recording of `bus` in a folder of its own, and a sidecar beside it with its decoder that
 /// says `view` of how it opens.
-fn beside(view: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+pub(super) fn beside(view: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let recording = dir.path().join("bus.tickwave");
     fs::copy(bus(), &recording).unwrap();
@@ -210,7 +210,7 @@ fn beside(view: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
 }
 
 /// `recording` with the decoders it comes with, its errors listed: `found` of them.
-fn again(recording: &Path, found: &str) -> Scene {
+pub(super) fn again(recording: &Path, found: &str) -> Scene {
     let mut scene = Scene::open(recording.to_owned(), None, egui::vec2(1440.0, 900.0));
     scene.capture.shelf.open(Some(List::Errors));
     says(&mut scene, found);

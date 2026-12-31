@@ -53,7 +53,7 @@ fn span(app: &App, name: &str) -> std::ops::Range<i64> {
 }
 
 /// The energy capture's band, held, dragged by `by` from `at` of the way along it.
-fn drag_band(app: &mut App, ctx: &Context, at: f32, by: f32) {
+pub(super) fn drag_band(app: &mut App, ctx: &Context, at: f32, by: f32) {
     let all = nodes(app, ctx);
     let band = (all.iter())
         .find(|n| n.label.starts_with("Stretch energy.tickwave, held"))

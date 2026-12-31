@@ -56,6 +56,12 @@ pub struct ChannelRow<'r> {
     /// For a channel worked out from others: whether it can be taken out of the recording, or why not
     /// now. None for one that is recorded.
     pub out: Option<Result<(), &'r str>>,
+    /// For a row of analog channels: whether a digital one can be made from each
+    /// (`Graph::two_levels`), or why not now. None where the host makes none.
+    pub digital: Option<Result<(), &'r str>>,
+    /// For a digital channel made so: what from and at which levels, in words, and whether these can
+    /// change, or why not now.
+    pub levels: Option<(Cow<'r, str>, Result<(), &'r str>)>,
 }
 
 /// What the reader has done with a row, by its sheet or its menu, for the host to do.
@@ -72,6 +78,10 @@ pub enum RowWay {
     Lay,
     Place(Placing),
     Hide,
+    /// A digital channel made from this analog one (`TwoLevels::new`).
+    Digital(usize),
+    /// Other levels for a digital channel made so (`TwoLevels::changes`).
+    Levels,
     /// A channel out of the recording, or a decoder with every one that reads it.
     TakeOut,
     /// A decoder's settings (`DecodeState::set_up`).
@@ -139,6 +149,8 @@ impl<'r> ChannelRow<'r> {
             lengths: None,
             every: None,
             out: None,
+            digital: None,
+            levels: None,
         })
     }
 
@@ -170,20 +182,37 @@ impl<'r> ChannelRow<'r> {
             off: self.only.then_some(ONLY),
             ..hides()
         };
-        let out = self.out.map(|out| RowEntry {
-            says: Some(TAKES_OUT.into()),
-            way: out.is_ok().then_some(RowWay::TakeOut),
-            off: out.err(),
-            ..RowEntry::new(Mark::Bin, "Take it out", RowWay::TakeOut)
+        let may = |entry: RowEntry<'r>, can: Result<(), &'r str>| RowEntry {
+            way: entry.way.filter(|_| can.is_ok()),
+            off: can.err(),
+            ..entry
+        };
+        let change = self.levels.as_ref().map(|&(_, can)| {
+            let entry = RowEntry::new(Mark::Levels, "Change its levels\u{2026}", RowWay::Levels);
+            may(entry, can)
         });
-        let rest = placed(self.place).chain([hide]).chain(out).collect();
+        let out = self.out.map(|can| {
+            let entry = RowEntry::new(Mark::Bin, "Take it out", RowWay::TakeOut);
+            let says = Some(TAKES_OUT.into());
+            may(RowEntry { says, ..entry }, can)
+        });
+        let rest = placed(self.place).chain([hide]).chain(change).chain(out);
+        let digital = self.digital.map(|can| {
+            let of = |&(channel, Name { shown, whole }): &(usize, Name<'_>)| {
+                let words = [shown, whole].map(|name| format!("Digital from {name}\u{2026}"));
+                let entry = RowEntry::naming(Mark::Levels, words, RowWay::Digital(channel));
+                may(entry, can)
+            };
+            self.channels.iter().map(of).collect()
+        });
         let alone = |entry: Option<RowEntry<'r>>| entry.into_iter().collect::<Vec<_>>();
         let groups = [
             alone(fit),
             self.shares.clone(),
             alone(lengths),
             alone(lay),
-            rest,
+            rest.collect(),
+            digital.unwrap_or_default(),
         ];
         groups
             .into_iter()
@@ -382,6 +411,9 @@ impl Open {
             if !said.is_empty() {
                 let said = RichText::new(said.join(", ")).color(p.ink_2);
                 ui.add(Label::new(said).wrap());
+            }
+            if let Some((levels, _)) = &row.levels {
+                ui.add(Label::new(RichText::new(&**levels).color(p.ink_2)).wrap());
             }
             let size = vec2(ui.available_width(), TALL);
             let (rect, trace) = ui.allocate_exact_size(size, Sense::hover());

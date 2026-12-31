@@ -6,6 +6,7 @@
 import type { Pairs, PulseLengths, Recording as WasmRecording, Totals } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
 import type { PairsAsk, PairsPast, PairsRead, TotalsAsk, TotalsRead } from "../pairs.ts";
 import { DISTINCT_AT_MOST, formatValue, PIECE_EDGES, type Cycles, type CyclesAsk } from "../readouts.ts";
+import type { Grid } from "../render/columns.ts";
 import type { DotsAsk, DotsDrawn, Pulse, PulseAsk } from "../render/lengths.ts";
 import {
   aborted,
@@ -19,18 +20,24 @@ import {
   type AnalogOverview,
   type Break,
   type Channel,
+  type ChannelLevels,
   type ContentId,
+  type Crossing,
+  type CrossingTrace,
   type DigitalOverview,
   type Edges,
   type Gap,
+  type Level,
   type Listed,
   type Mapping,
   mOf,
   type RecordingInfo,
+  type Rests,
   type Samples,
   type SourceHeader,
   type SpanStatistics,
   type Swings,
+  type Thresholds,
   workedOut,
 } from "../source.ts";
 import type { Analysis, Called, CoreAnnotation, DeclaredOverlay, DeclaredPersistence, StoredView, Waiting } from "../annotations.ts";
@@ -78,6 +85,7 @@ interface HeaderDigital extends HeaderShaped, HeaderTables, HeaderNeeds {
   gaps?: [number, number, boolean][];
   /** How many gaps the list pages hold, where they are in pages. */
   gap_count?: number;
+  levels?: ChannelLevels;
 }
 
 /** How an analog channel's samples are stored (FORMAT.md, "Codings"). */
@@ -474,6 +482,7 @@ export class Opened implements Tenant {
           ...(gaps.length > 0 && { gaps }),
           ...(paged && { paged: true }),
           ...(!plain(map) && { map }),
+          ...(c.levels && { levels: c.levels }),
           ...(shares(map) && { sourceTicks: [own, c.end] as const }),
         };
       }
@@ -997,8 +1006,40 @@ export class Opened implements Tenant {
     return this.#ask(() => this.#rec.swings(channel, a, b, start, end, atMost, says), signal);
   }
 
-  level(channel: number, text: string, shown: string): string | null {
+  level(channel: number, text: string, shown: string): Level | null {
     return this.#rec.level(channel, text, shown) ?? null;
+  }
+
+  rests(channel: number, apart: number, signal?: AbortSignal): Promise<Rests | null> {
+    return this.#ask((rec) => rec.rests(channel, apart), signal);
+  }
+
+  crossingTrace(channel: number, { low, high }: Thresholds, { x0, per, count, skip = 0 }: Grid, signal?: AbortSignal): Promise<CrossingTrace> {
+    return this.#ask((rec) => rec.crossingTrace(channel, low, high, x0 + skip * per, per, count), signal);
+  }
+
+  crossingNear(channel: number, { low, high }: Thresholds, tick: number, within: number, signal?: AbortSignal): Promise<Crossing | null> {
+    return this.#ask((rec) => rec.crossingNear(channel, low, high, tick, within), signal);
+  }
+
+  /** Counted over `samples` samples at a time, a few stretches' bytes asked for at once, and other requests
+   * have their turn between. */
+  async crossingCount(channel: number, { low, high }: Thresholds, signal?: AbortSignal, samples = 2 ** 17): Promise<number> {
+    const { count } = this.info.channels[channel] as AnalogChannel;
+    let [edges, next, turn] = [0, 0, performance.now()];
+    const some = async () => {
+      while (next < count) {
+        const from = next;
+        next += samples;
+        const more = await this.#ask((rec) => rec.crossingCount(channel, low, high, from, from + samples), signal);
+        edges += more;
+        if (performance.now() - turn < TURN_MS) continue;
+        await new Promise((go) => setTimeout(go));
+        turn = performance.now();
+      }
+    };
+    await Promise.all(Array.from({ length: 4 }, some));
+    return edges;
   }
 
   /** How many of digital channel `channel`'s edges lie in `[start, end)`, from the index: each

@@ -27,6 +27,7 @@ mod rising;
 mod sharing;
 mod shelved;
 mod showing;
+mod undoing;
 mod viewing;
 mod writing;
 
@@ -143,6 +144,7 @@ fn window(
     capture.body(ui, palette, tall, false);
     capture.home(&ctx);
     capture.back(&ctx);
+    capture.undo_by_key(&ctx);
     for command in pressed {
         match command {
             Command::Save(to) => capture.save_notes(&ctx, None, to),

@@ -2,10 +2,9 @@
 //! volts, I in amps, P in watts, and EN is digital.
 
 use super::*;
-use crate::annotation_edit::Sharing;
 use crate::capture::off::Saves;
 use crate::left::{From, Memory};
-use escapement_tickwave_egui::Progress;
+use escapement_tickwave_egui::{Progress, Share};
 
 const NOTHING: Result<Saves, &str> = Err(annotation_edit::NOTHING_TO_SAVE);
 const ALL: [&str; 6] = ["V5", "V3", "V1", "I", "EN", "P"];
@@ -13,7 +12,7 @@ const RAILS: &str = "[[overlay]]\nscale = \"shared\"\n\
                      traces = [{ channel = \"V5\" }, { channel = \"V3\" }, { channel = \"V1\" }]\n";
 
 /// A copy of the overlaid fixture without its sidecar, or with one of `tables`.
-fn copy(tables: &str) -> (tempfile::TempDir, PathBuf) {
+pub(super) fn copy(tables: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let recording = dir.path().join("overlaid.tickwave");
     fs::copy(fixture("overlaid.tickwave"), &recording).unwrap();
@@ -26,7 +25,7 @@ fn copy(tables: &str) -> (tempfile::TempDir, PathBuf) {
     (dir, recording)
 }
 
-fn open(recording: &Path) -> Scene {
+pub(super) fn open(recording: &Path) -> Scene {
     let mut scene = Scene::open(recording.to_owned(), None, egui::vec2(1400.0, 900.0));
     scene.catalogued();
     scene.quiet();
@@ -43,7 +42,7 @@ fn rows(scene: &mut Scene) -> Vec<String> {
 
 /// Frames until the rows are those of `names`.
 #[track_caller]
-fn rows_are(scene: &mut Scene, names: &[&str]) {
+pub(super) fn rows_are(scene: &mut Scene, names: &[&str]) {
     let t = Instant::now();
     loop {
         let now = rows(scene);
@@ -58,14 +57,14 @@ fn rows_are(scene: &mut Scene, names: &[&str]) {
 }
 
 /// The tables of channels in one row, as the notes' text has them, each on one line.
-fn tables(scene: &Scene) -> Vec<String> {
+pub(super) fn tables(scene: &Scene) -> Vec<String> {
     let text = scene.annotating.editing.document().map(|d| d.text());
     let tables = text.unwrap_or_default().split("\n[");
     let tables = tables.filter_map(|t| t.strip_prefix("[overlay]]\n"));
     tables.map(|t| t.trim().replace('\n', " ")).collect()
 }
 
-fn table(scale: &str, channels: &[&str]) -> String {
+pub(super) fn table(scale: &str, channels: &[&str]) -> String {
     let traces: Vec<_> = (channels.iter())
         .map(|c| format!("{{ channel = \"{c}\" }}"))
         .collect();
@@ -73,7 +72,7 @@ fn table(scale: &str, channels: &[&str]) -> String {
 }
 
 /// Takes row `name` by its grip to `over` points over the middle of row `onto`, and lets it go there.
-fn drag(scene: &mut Scene, name: &str, onto: &str, over: f32) {
+pub(super) fn drag(scene: &mut Scene, name: &str, onto: &str, over: f32) {
     let nodes = scene.eased(vec![]);
     let [grip, to] = [name, onto].map(|n| at(&nodes, &format!("Move {n}")).center());
     let to = to - egui::vec2(0.0, over);
@@ -105,7 +104,7 @@ fn put(scene: &mut Scene, from: &str, onto: &str) {
 }
 
 /// Takes `entry` from the menu of the row that has `name`.
-fn by_menu(scene: &mut Scene, name: &str, entry: &str) {
+pub(super) fn by_menu(scene: &mut Scene, name: &str, entry: &str) {
     scene.eased(vec![]);
     let at = scene.name_at(name).rect.center();
     let menu = scene.right_clicked(at);
@@ -187,12 +186,12 @@ fn changes_that_wait_are_all_made() {
     let (_dir, recording) = copy("");
     let mut scene = open(&recording);
     let ctx = scene.ctx.clone();
-    let join = |from: &str, onto: &str| Sharing::Join {
-        from: from.into(),
-        onto: onto.into(),
-    };
-    for sharing in [join("V3", "V5"), join("V1", "V5")] {
-        scene.change_rows(&ctx, sharing);
+    let [v5, v3, v1] = ["V5", "V3", "V1"].map(|name| {
+        let mut channels = scene.channels.iter();
+        channels.position(|c| c.name == name).unwrap()
+    });
+    for from in [v3, v1] {
+        scene.share(&ctx, Share::Join { from, onto: v5 });
     }
     rows_are(&mut scene, &["V5 / V3 / V1", "I", "EN", "P"]);
     take_out(&mut scene, "V3");
@@ -253,30 +252,6 @@ fn a_rows_height_stays_as_another_is_taken_apart() {
     take_out(&mut scene, "V3");
     rows_are(&mut scene, &["V5", "V3", "V1", "I / P", "EN"]);
     assert_eq!(height(&mut scene), was);
-}
-
-/// Undo leaves the sidecar as it is where something else in it has changed since, and says so.
-#[test]
-fn undo_leaves_what_has_changed_since() {
-    let (_dir, recording) = copy("");
-    let mut scene = open(&recording);
-    put(&mut scene, "V3", "V5");
-    rows_are(&mut scene, &["V5 / V3", "V1", "I", "EN", "P"]);
-    scene.annotations();
-    scene.cursors.place_a_at(1_000);
-    scene.add_note("The load comes on");
-    scene.press("Undo");
-    let says = "That can't be undone: the sidecar has changed since.";
-    scene.until("refused", |s| s.line().as_deref() == Some(says));
-    let text = scene
-        .annotating
-        .editing
-        .document()
-        .unwrap()
-        .text()
-        .to_owned();
-    assert!(text.contains("The load comes on"), "{text}");
-    assert_eq!(tables(&scene), [table("shared", &["V5", "V3"])]);
 }
 
 /// A table that can't be read keeps the sidecar as it is, and the plot says why.

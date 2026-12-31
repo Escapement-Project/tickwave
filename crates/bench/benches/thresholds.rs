@@ -5,7 +5,8 @@
 use std::hint::black_box;
 
 use escapement_tickwave_format::model::{Analog, Ratio, Samples};
-use escapement_tickwave_import::thresholds::{Crossings, Thresholds};
+use escapement_tickwave_import::thresholds::Crossings;
+use escapement_tickwave_look::thresholds::Thresholds;
 use gungraun::prelude::*;
 use gungraun::{Callgrind, FlamegraphConfig};
 

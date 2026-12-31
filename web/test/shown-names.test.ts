@@ -47,3 +47,10 @@ test("the facts name the channels as they show", () => {
   const info = { timebase: { num: 1, den: 1e6 }, length: 1000, channels: channels.map((c) => ({ ...c, end: 1000 })), shown } as unknown as Parameters<typeof summaryFacts>[0];
   assert.equal(summaryFacts(info, [], new Names(info).shown)[1][1], "2 channels: scl, sda");
 });
+
+test("a digital channel made from one of the wires leaves them short", () => {
+  const wires = ["top.scl", "top.sda"].map((name) => ({ name, kind: "digital" }));
+  const channels = [...wires, { name: "scl digital", kind: "digital", levels: { of: "top.scl", low: "1", high: "2" } }] as unknown as Channel[];
+  const shown = wasm()().shownNames(channels.map((c) => c.name), Uint32Array.from(workedOut(channels)));
+  assert.deepEqual(shown, ["scl", "sda", "scl digital"]);
+});

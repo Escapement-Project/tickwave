@@ -13,6 +13,7 @@ import { wayOf, type EdgeOf, type Met } from "../web/src/shape-rules.ts";
 import { Names, type Name } from "../web/src/render/names.ts";
 import type { Ratio, RecordingInfo } from "../web/src/source.ts";
 import { driftText } from "../web/src/two-clocks.ts";
+import { levelAlone } from "../web/src/two-levels.ts";
 import { alignLabel, channelAbout, count, edgesSaid, foldLabel, holdLabel, keptSaid, movedSaid, removeLabel, ticksOf, timeOf } from "./capture.ts";
 import { rescale } from "./carry.ts";
 import { derivedAbout, operands, renamed } from "./derive.ts";
@@ -69,6 +70,8 @@ export interface TakingHost {
   /** Which channels are taken changed, or a name. */
   taken(): void;
   named(): void;
+  /** The reader is done with a field at a row: a tick, a name or a unit. */
+  changed(): void;
   /** A channel's times, or a recording's alignment, were typed. */
   shaped(row: Row): void;
   aligned(head: Head): void;
@@ -132,6 +135,7 @@ export class Taking {
     [this.#under, this.#host] = [under, host];
     this.#all.append(this.#every, this.#kept);
     this.#every.addEventListener("change", () => this.every());
+    this.#all.addEventListener("change", () => this.#host.changed());
   }
 
   /** In the order Save stores them. */
@@ -172,12 +176,20 @@ export class Taking {
     this.#count();
   }
 
-  /** A row for `d`, a channel worked out here, under the first it's worked out from. */
-  add(d: Derive, unit: string): Row {
-    const row = this.#row({ key: d.name, own: d.name, input: 0, analog: true, unit, about: "" }, d);
+  /** A row for `d`, a channel worked out here, under the first it's worked out from; `unit` is null for a
+   * digital one. */
+  add(d: Derive, unit: string | null): Row {
+    const row = this.#row({ key: d.name, own: d.name, input: 0, analog: unit !== null, unit, about: "" }, d);
     this.#rows.splice(this.#rows.findIndex((r) => r.key === operands(d)[0]) + 1 || this.#rows.length, 0, row);
     this.#count();
     return row;
+  }
+
+  /** `row` in the place of `was`, taken as that is. */
+  swap(was: Row, row: Row): void {
+    row.take.checked = was.take.checked;
+    this.#rows = this.#rows.filter((r) => r !== row).map((r) => (r === was ? row : r));
+    this.#count();
   }
 
   drop(row: Row): void {
@@ -187,9 +199,17 @@ export class Taking {
 
   /** What `row`'s channel is: for one worked out here from what, by the names typed. */
   about({ derive, analog, key, about }: Row): string {
-    if (derive) return derivedAbout(renamed(derive, derive.name, (key) => this.called(key).shown));
+    if (derive) return derivedAbout(renamed(this.#inUnits(derive), derive.name, (key) => this.called(key).shown));
     const n = this.#edges.get(key);
     return n === undefined ? about : channelAbout(analog, n);
+  }
+
+  /** `d` with its two levels in the unit its channel has now. */
+  #inUnits(d: Derive): Derive {
+    if (d.rule !== "levels") return d;
+    const from = this.row(d.from);
+    const says = (level: string) => levelAlone(Number(level), from?.typedUnit?.value.trim() ?? from?.unit ?? "");
+    return { ...d, low: says(d.low), high: says(d.high) };
   }
 
   /** Takes every channel, or none where every one is taken. */
@@ -365,11 +385,12 @@ export class Taking {
       const f = saved.rows.get(r.key);
       if (!f) continue;
       r.take.checked = f.take;
-      r.name.value = f.name;
+      r.name.value = r.name.title = f.name;
       if (r.typedUnit) r.typedUnit.value = f.unit;
       if (r.times) for (const [i, el] of timesOf(r.times).entries()) el.value = f.times[i] ?? "";
     }
     for (const h of this.#heads) aligned(h.align, saved.aligns.get(h.name) ?? "");
+    this.#sayMets();
     this.#count();
   }
 
@@ -426,8 +447,9 @@ export class Taking {
     const row: Row = { ...c, el, take, opens, name, typedUnit, says, times: derive ? null : this.#times(c.key), derive };
     const box = make("label", "tick-box");
     box.append(take);
-    el.append(box, opens, name, ...(typedUnit ? [typedUnit] : derive ? [make("span", "unit", { textContent: c.unit ?? "" })] : []), says);
+    el.append(box, opens, name, ...(typedUnit ? [typedUnit] : c.analog ? [make("span", "unit", { textContent: c.unit ?? "" })] : []), says);
     take.addEventListener("change", () => this.#took());
+    el.addEventListener("change", () => this.#host.changed());
     opens.addEventListener("click", () => this.#host.open(row));
     name.addEventListener("input", () => {
       name.title = name.value;

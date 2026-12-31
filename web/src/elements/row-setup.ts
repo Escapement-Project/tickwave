@@ -4,7 +4,7 @@
 
 import { loadDecoders, rank } from "../decode/client.ts";
 import type { Plot } from "../render/plot.ts";
-import type { Channel } from "../source.ts";
+import type { Track } from "../render/track.ts";
 import type { Loaded } from "./base.ts";
 import { ChannelForm, TAKE_OUT, fitWords, lengthsWords, type ChannelRow } from "./channel-form.ts";
 import { takesOff } from "./decoder-form.ts";
@@ -14,6 +14,7 @@ import { el } from "./dom.ts";
 import { byFinger } from "./finger.ts";
 import type { Hidden } from "./hidden.ts";
 import { icon } from "./icons.ts";
+import type { DigitalRows, LevelsForm } from "./levels-form.ts";
 import type { LengthRows } from "./length-rows.ts";
 import type { MenuItem } from "./menu.ts";
 import { hides, placeEntries } from "./row-place.ts";
@@ -30,6 +31,7 @@ export interface RowSetupHost {
   readonly hiddenDecoders: Hidden;
   readonly lengths: LengthRows;
   readonly sharing: Sharing;
+  levels(): LevelsForm | null;
   readonly decoding: Decoding;
   loaded(): Loaded | null;
   /** What has the reader name channel `c`, where the page writes the names; else null. */
@@ -58,8 +60,9 @@ export interface PageRows {
   shut(): boolean;
   /** Takes channel `name` out, which is worked out from others; null for any other. */
   remove(name: string): (() => void) | null;
+  /** What makes digital channels from analog ones; null where the page makes none. */
+  digital(): DigitalRows | null;
 }
-
 
 export class RowSetup {
   readonly addRow = el("button", "add-row", "Row");
@@ -112,6 +115,7 @@ export class RowSetup {
     this.#channel = new ChannelForm({
       row: (c) => this.#rowOf(c),
       wholeName: (c) => plot.wholeName(c),
+      shownName: (c) => plot.shownName(c),
       edges: async (c) => {
         const l = host.loaded()!;
         return (await l.source.edgeCount?.(l.info.channels.indexOf(c), ...host.whole())) ?? null;
@@ -146,16 +150,27 @@ export class RowSetup {
     return this.#host.plot.layout?.rows.findIndex((r) => r.track.index === c || r.overlay?.traces.some((t) => t.track.index === c)) ?? -1;
   }
 
-  #channelsOf(row: number): readonly Channel[] {
+  #tracksOf(row: number): readonly Track[] {
     const r = this.#host.plot.layout!.rows[row];
-    return r.overlay ? r.overlay.traces.map((t) => t.track.channel) : [r.track.channel];
+    return r.overlay ? r.overlay.traces.map((t) => t.track) : [r.track];
+  }
+
+  /** What opens the form of two levels on `track`'s channel; none for one it isn't for. */
+  #levelsOf({ index, channel }: Track): ChannelRow["levels"] {
+    const levels = this.#host.levels();
+    if (!levels?.can(index)) return [];
+    const run = () => levels.open(index);
+    if (channel.kind !== "analog") return [{ label: "Change its levels…", run }];
+    const { shown, whole } = this.#host.plot.names.of(channel.name);
+    return [{ label: `Digital from ${shown}…`, whole: `Digital from ${whole}…`, run }];
   }
 
   #rowOf(c: number): ChannelRow | null {
     const at = this.#rowAt(c);
     if (at < 0) return null;
     const { plot, rows, hidden, lengths, sharing } = this.#host;
-    const channels = this.#channelsOf(at);
+    const tracks = this.#tracksOf(at);
+    const channels = tracks.map((t) => t.channel);
     const row = plot.layout!.rows[at];
     return {
       name: plot.rowName(row),
@@ -166,6 +181,7 @@ export class RowSetup {
       place: rows.placeOf({ channel: row.track.index }),
       size: byFinger() ? { taller: this.#host.sizes(at, 1), shorter: this.#host.sizes(at, -1) } : null,
       shares: sharing.offers(at),
+      levels: tracks.flatMap((t) => this.#levelsOf(t)),
       lay: this.#host.lay(c, null),
       hide: channels.length < plot.tracks.length ? () => hidden.hide(...channels.map((x) => x.name)) : null,
       // The overlay of a row that several share names each.
@@ -206,6 +222,7 @@ export class RowSetup {
     if (r.zoomed !== null) items.push({ label: fitWords(r.zoomed), run: () => r.fit(!r.zoomed) });
     const { lengths } = r;
     if (lengths) items.push({ label: lengthsWords(lengths.on), run: () => lengths.show(!lengths.on) });
+    items.push(...r.levels.map((l) => ({ ...l, made: (e: HTMLElement) => e.append(icon("levels")) })));
     items.push(...r.shares.map(({ label, whole, run }) => ({ label, whole, run })));
     const lay = this.#host.lay(index, x);
     if (lay) items.push(lay);

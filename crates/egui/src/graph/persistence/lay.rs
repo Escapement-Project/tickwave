@@ -265,6 +265,7 @@ impl Graph<'_> {
             lanes: Vec::new(),
             held: Vec::new(),
             under: Vec::new(),
+            made: Rect::NOTHING,
             order: Vec::new(),
             overlaid: Vec::new(),
             heads: Vec::new(),

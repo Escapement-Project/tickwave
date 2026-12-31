@@ -405,20 +405,20 @@ impl Graph<'_> {
             .filter_map(|&r| match r {
                 Row::Trace(i) => Some(traces[i]),
                 Row::Lane(k) => Some(self.lanes[k]),
-                Row::Held(_) | Row::Under(_) => None,
+                Row::Held(_) | Row::Under(_) | Row::Made(_) => None,
             })
             .collect()
     }
 
-    /// The rows of channels, a decode's and those of pulse lengths left out, each with its place in
-    /// the order.
+    /// The rows of channels, a decode's, those of pulse lengths and one being made left out, each with
+    /// its place in the order.
     pub(super) fn own_rows(layout: &Layout) -> impl Iterator<Item = (usize, Row)> {
         (layout.order.iter().copied().enumerate())
-            .filter(|(_, r)| !matches!(r, Row::Held(_) | Row::Under(_)))
+            .filter(|(_, r)| !matches!(r, Row::Held(_) | Row::Under(_) | Row::Made(_)))
     }
 
-    /// The rows a grip and bars shape: neither an overlaid row, nor a derived channel's, which
-    /// moves with its first operand, nor one this version can't read.
+    /// The rows a grip and bars shape: neither an overlaid row, nor a derived channel's or one led,
+    /// which moves with another, nor one this version can't read.
     fn shaped_rows(&self, layout: &Layout, facts: &Facts) -> Vec<Shaped> {
         let channels = self.row_channels(layout);
         Self::own_rows(layout)
@@ -427,7 +427,8 @@ impl Graph<'_> {
             .filter_map(|(nth, (place, r))| {
                 let channel = channels[nth];
                 let kind = &facts.channels.get(channel)?.kind;
-                own_kind(kind).then(|| Shaped {
+                let led = self.shape.as_deref().is_some_and(|s| s.is_led(channel));
+                (own_kind(kind) && !led).then(|| Shaped {
                     place,
                     nth,
                     channel,

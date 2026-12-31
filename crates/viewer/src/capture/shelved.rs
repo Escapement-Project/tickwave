@@ -28,8 +28,12 @@ const ARROW: f32 = 16.0;
 pub(super) enum Reveal {
     /// Those of these channels, or of as many of them as there is room for, the first above all.
     Channels(Vec<usize>),
+    /// The first of the decoder of this id.
+    Decoder(String),
     /// That of the decoded item selected.
     Item,
+    /// That of the form for a digital channel, and the one it's on.
+    Form,
     /// The rows as they were before the last `Channels`.
     Back,
 }
@@ -251,6 +255,15 @@ impl Capture {
                     .into_iter()
                     .collect()
             }
+            Some(Reveal::Form) => {
+                let form = self.works.form.as_ref();
+                let of = form.and_then(|form| shown.row_of(form.levels.channel()));
+                // Once it is drawn.
+                (shown.made).map_or_else(Vec::new, |made| of.into_iter().chain([made]).collect())
+            }
+            Some(Reveal::Decoder(id)) => (self.decoding.decode.iter())
+                .filter_map(|(decode, state)| decode.row_of(state, id))
+                .collect(),
             Some(Reveal::Back) | None => vec![],
         };
         // Those kept at the top are in sight already.

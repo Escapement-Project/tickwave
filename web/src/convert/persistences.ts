@@ -4,7 +4,7 @@
 import init, { Persistences, renamedPersistences } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import type { DeclaredPersistence, PersistenceAnchor } from "../annotations.ts";
 import type { Usual } from "../decode/protocol.ts";
-import type { Ask, Holds, Setup, Stand } from "../elements/laying.ts";
+import type { Ask, Holds, Kept, Setup, Stand } from "../elements/laying.ts";
 import type { Ticks } from "../elements/showing.ts";
 import { moduleAt } from "../module.ts";
 import type { Ratio } from "../source.ts";
@@ -16,6 +16,11 @@ export class Laid implements Setup {
 
   ask(asked: Ask): Stand {
     return JSON.parse(this.#views.ask(JSON.stringify(asked)));
+  }
+
+  /** The views, each to be kept for `putBack`. */
+  kept(): readonly Kept[] {
+    return JSON.parse(this.#views.kept());
   }
 
   rows(at: PersistenceAnchor): readonly string[] {

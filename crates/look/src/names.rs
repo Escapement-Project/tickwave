@@ -53,9 +53,10 @@ pub fn shown<'n>(channels: &[(&'n str, bool)]) -> Vec<&'n str> {
 /// `shown`, of the channels of `recording`.
 pub fn of(recording: &Recording) -> Vec<String> {
     let channels = recording.channels().iter().enumerate();
-    // A channel worked out from others has no shaping of its own.
+    // A channel worked out from others has no shaping of its own, or one that says at which levels.
+    let worked = |c| (recording.shaping(c)).is_none_or(|shaping| shaping.levels.is_some());
     let channels: Vec<(&str, bool)> = channels
-        .map(|(c, info)| (info.name.as_str(), recording.shaping(c).is_none()))
+        .map(|(c, info)| (info.name.as_str(), worked(c)))
         .collect();
     shown(&channels).into_iter().map(str::to_owned).collect()
 }

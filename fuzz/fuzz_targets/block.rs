@@ -1,7 +1,8 @@
 //! `decode_block` and `decode_overview` on every block and overview row the index of a footer that
 //! parses lists, its derived channels and strips, the importer's `recording::read` with every item
 //! it gives, the VCD and the session files it writes of the recording and of its middle half, and
-//! what `look` and `beside` tell of the recording.
+//! what `look` and `beside` tell of the recording, with the digital channel two levels give of each
+//! analog one.
 #![no_main]
 
 use std::ops::ControlFlow;

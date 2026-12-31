@@ -253,6 +253,9 @@ so it can have a gap at the start, and after a pause in the capture.
 It works on a channel from `--sensor`, `--power` or `--difference` too. For a differential line, that's
 `--difference D=VP,VN --digital RX=D:-0.2V..0.2V`.
 
+To find the levels by eye, set them [on the trace itself](viewer.md#a-digital-channel-from-an-analog-one)
+in the viewer, where you see the edges they give.
+
 ## Keeping only a part
 
 `--keep` keeps a stretch of the capture and drops the rest:
@@ -320,6 +323,9 @@ last row's name, and choose A channel worked out from others….
 
 It takes a row like any other. To change it, press Remove at its name and work it out again.
 
+The fourth one there, Digital, asks for its levels
+[on the trace itself](viewer.md#a-digital-channel-from-an-analog-one).
+
 A recording you've already saved can have one too, if there's a voltage or a current in it. It's the
 same form, under the same + Row. Your window, cursors, notes and decoders stay as they are, and Save
 gives you the recording with the new channel and all of that in it. The channels you captured aren't
@@ -340,7 +346,7 @@ file, or a page that names its id, won't fit the new one. Your notes are inside 
   whichever way it sets off.
 - **Trim the capture** by dragging the thick bar at either end of the strip. It catches on edges, and
   Alt stops that too. What goes is hatched on the strip, and nothing is gone until you save. Escape
-  takes back the last trim.
+  takes back the last trim, and [Ctrl+Z](viewer.md#undo-and-redo) the changes before it too.
 - **Trim to A and B** by putting [the two cursors](viewer.md#between-two-points) around what you want
   to keep, then pressing the scissors between their flags. Press them again to put back what was
   there.

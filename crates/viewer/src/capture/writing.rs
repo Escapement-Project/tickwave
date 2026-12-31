@@ -39,8 +39,8 @@ pub(super) enum About {
     Named(String),
     /// The reader's own note of this id, to say something else.
     Change(String),
-    /// That one gone.
-    Remove(String),
+    /// That one gone, which the reader said with this press.
+    Remove(String, u64),
 }
 
 /// What comes once the note being written is let go.
@@ -90,6 +90,8 @@ pub(super) struct Writing {
     /// The ticks its channels are drawn moved by.
     moved: i64,
     put: Put,
+    /// The press that has it go into the file.
+    press: u64,
     /// The id it gets where the reader types none.
     id: String,
     /// The figures last read, and the wire they are of.
@@ -376,7 +378,7 @@ impl Capture {
             (Question::Drop(_), false) => self.shelf.stay(),
             (Question::Remove(id), true) => {
                 self.open_document(ctx);
-                self.annotating.wants = Some(About::Remove(id));
+                self.annotating.wants = Some(About::Remove(id, self.undoing.press()));
             }
             (Question::Remove(_), false) => self.shelf.focus_remove(),
             (Question::Channels, true) => self.works.asked = Some(Rework::Back),
@@ -453,8 +455,9 @@ impl Capture {
         let Some(about) = self.annotating.wants.take() else {
             return;
         };
-        if let About::Remove(id) = &about {
+        if let About::Remove(id, press) = &about {
             if let Some(document) = self.annotating.editing.document_mut() {
+                document.pressed(*press);
                 document.remove(ctx, id);
             }
             return;
@@ -520,7 +523,7 @@ impl Capture {
                     false,
                 )
             }
-            About::Remove(_) => return None,
+            About::Remove(..) => return None,
         })
     }
 
@@ -588,6 +591,7 @@ impl Capture {
             sent: [None; 2],
             moved: document.map_or(0, |d| d.moved(&note.channels)),
             put: Put::Not,
+            press: 0,
             id: String::new(),
             figures: Default::default(),
         });
@@ -669,6 +673,7 @@ impl Capture {
         };
         let was = writing.form.was().zip(writing.of.as_ref());
         writing.put = Put::Waits(Box::new((document.filed(&note, id, was), role)));
+        writing.press = self.undoing.press();
         writing.sent = self.cursors.ticks();
         writing.form.put();
     }
@@ -714,6 +719,7 @@ impl Capture {
         {
             let (note, role) = &**waits;
             let id = note.id.clone().unwrap_or_default();
+            document.pressed(writing.press);
             document.put(ctx, writing.of.as_ref(), note.clone(), role.as_ref());
             writing.put = Put::Sent(id);
         }

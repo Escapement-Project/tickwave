@@ -16,6 +16,13 @@ pub(crate) enum Row {
         expect(dead_code, reason = "`Graph::lengths` makes it")
     )]
     Under(usize),
+    /// The digital channel being made from an analog one (`Graph::two_levels`): under that one's
+    /// row, or in place of the lane it changes.
+    #[cfg_attr(
+        not(any(feature = "decode", test)),
+        expect(dead_code, reason = "`Graph::two_levels` makes it")
+    )]
+    Made(Option<usize>),
 }
 
 /// The heights a reader can give a row, in points, as the web view's `ROW_LIMITS`: a digital or

@@ -97,12 +97,13 @@
   "crates/egui/src/graph.rs Graph::cursor_input": 90,
   "crates/egui/src/graph.rs Graph::handles": 128,
   "crates/egui/src/graph.rs Graph::scale_gestures": 84,
-  "crates/egui/src/graph.rs Widget for Graph::ui": 254,
+  "crates/egui/src/graph.rs Widget for Graph::ui": 271,
   "crates/egui/src/graph/persistence.rs Graph::persistence_ui": 142,
   "crates/egui/src/graph/persistence/controls.rs Graph::persist_input": 118,
   "crates/egui/src/graph/persistence/controls.rs Graph::persist_scale": 94,
   "crates/egui/src/graph/shaping.rs Graph::row_bar": 97,
-  "crates/egui/src/probe.rs place": 101,
+  "crates/egui/src/icons.rs strokes": 81,
+  "crates/egui/src/probe.rs place": 103,
   "crates/egui/src/probe.rs read": 84,
   "crates/egui/src/probe.rs read_lane": 152,
   "crates/egui/src/track.rs Track::density_bins": 94,
@@ -190,6 +191,8 @@
   "crates/view/src/recording.rs Recording::live": 102,
   "crates/view/src/recording.rs Recording::read_since": 116,
   "crates/view/src/shade.rs looks": 87,
-  "crates/viewer/src/capture.rs Capture::open_source": 111
+  "crates/viewer/src/capture.rs Capture::graph": 83,
+  "crates/viewer/src/capture.rs Capture::open_source": 111,
+  "crates/viewer/src/capture/shelved.rs Capture::covered": 83
  }
 }

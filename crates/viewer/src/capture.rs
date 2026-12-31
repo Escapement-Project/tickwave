@@ -6,6 +6,7 @@ pub mod body;
 mod channel;
 mod decoder;
 mod decoding;
+mod digital;
 mod folding;
 mod followed;
 mod going;
@@ -30,6 +31,7 @@ mod stage;
 mod tabbing;
 mod taken_over;
 mod taking;
+mod undoing;
 mod worked_out;
 mod writing;
 
@@ -66,9 +68,9 @@ use self::made::Again;
 use self::navigating::Navigating;
 #[cfg(test)]
 pub use self::off::{
-    BY_ADDRESS, CAPTURE_SIDECAR, MERGE_UNEDITED, SAVING, UNFINISHED, UNFINISHED_SIDECAR, UNSAVED,
+    BY_ADDRESS, CAPTURE_SIDECAR, MERGE_UNEDITED, UNFINISHED, UNFINISHED_SIDECAR, UNSAVED,
 };
-pub use self::off::{NO_SETUP, OPENING, Offer, Saves, UNREAD};
+pub use self::off::{NO_SETUP, OPENING, Offer, SAVING, Saves, UNREAD};
 pub use self::reworked::{Refused, Rework, Reworking};
 use self::right_click::RightClick;
 use self::rows::Rows;
@@ -77,9 +79,10 @@ use self::shelved::{Reveal, Revealed};
 pub use self::showing::Showing;
 pub use self::stage::{Saved, Stage};
 pub use self::taken_over::places;
+use self::undoing::Undoing;
 use self::worked_out::Works;
 use self::writing::{About, Then, Writing};
-use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed, SavedNotes};
+use crate::annotation_edit::{self, Change, Document, Editing, Elsewhere, Landed, SavedNotes};
 use crate::capture_list::{Shaping, TableFields, TakenSetup};
 use crate::carry;
 use crate::convert::{Adding, First};
@@ -99,6 +102,7 @@ use crate::said::{Listed, Said};
 use crate::settings::Settings;
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
+use crate::undo::{NO_PRESS, SETUP_TAKEN};
 
 /// Seconds of input time an open, or the plot's data, may take before the window says it is
 /// still loading: the web's `STALL_MS`.
@@ -157,6 +161,7 @@ pub struct Capture {
     decoding: Decoding,
     navigating: Navigating,
     folding: Folding,
+    undoing: Undoing,
     /// What a merge goes on with of what was shown before it.
     begun: Begun,
     /// How it opens as it was saved.
@@ -426,9 +431,6 @@ impl Capture {
         let mut order = visible.clone();
         order.extend((0..channels.len()).filter(|index| !visible.contains(index)));
         let rows = Rows::new(&channels, order, visible, Y::Whole);
-        let mut state = ViewState::default();
-        state.window = stored.window();
-
         let (tables, recipe, decode_problem) = viewer.recording(decoders_of);
         let name = opened.source.name();
         let described = viewer.recording(|r| facts::describe(r, &name, opened.size));
@@ -450,7 +452,7 @@ impl Capture {
             busy_since: None,
             viewer: Arc::new(viewer),
             room: None,
-            state,
+            state: ViewState::default(),
             trail: Trail::default(),
             cursors: Cursors::default(),
             under_rows: add_row::TALL,
@@ -476,6 +478,7 @@ impl Capture {
             decoding: Decoding::new(tables, decode_problem, expected, stored.hidden.clone()),
             navigating: Navigating::default(),
             folding: Folding::default(),
+            undoing: Undoing::default(),
             begun: Begun::default(),
             lengths: Lengths::default(),
             stored,
@@ -492,6 +495,7 @@ impl Capture {
             #[cfg(feature = "figures")]
             drawn: String::new(),
         };
+        capture.state.window = capture.stored.window();
         capture.begin(ctx, recipe);
         capture
     }
@@ -564,13 +568,15 @@ impl Capture {
     /// the reader changed them go into the document, read first where it isn't. Called every frame,
     /// whatever is open.
     pub(super) fn follow_document(&mut self, ctx: &egui::Context) {
-        self.take_recipe(ctx);
-        self.take_expected(ctx);
+        self.heed_presses(ctx);
         let chosen = self.navigating.navigation.selected_id();
         // One that only the list has, as its writer's on a recording followed, goes with none.
         let chosen =
             chosen.filter(|id| (self.annotating.editing.document()).is_some_and(|d| d.has(id)));
         let landed = (self.annotating.editing).poll(ctx, &self.decoding.registry());
+        if let Some(document) = self.annotating.editing.document_mut() {
+            document.pressed(self.undoing.press());
+        }
         // After the poll: a document read in this frame doesn't know the shape yet.
         if let Some(shaping) = self.stage.shaping() {
             let moves: Vec<_> = (shaping.shape.moves().into_iter())
@@ -579,25 +585,37 @@ impl Capture {
             self.shape_notes(moves);
         }
         match landed {
-            Some(Landed::Shown { aliases }) => {
+            Some(Landed::Shown { aliases, made }) => {
                 if self.take_notes(ctx) && aliases {
                     self.decoding.restart();
                 }
+                if let Some(made) = made {
+                    self.note_made(made);
+                }
             }
-            Some(Landed::Discarded { aliases, tables }) => {
+            Some(Landed::Back {
+                aliases,
+                tables,
+                expected,
+                made,
+            }) => {
                 let aliases = self.take_notes(ctx) && aliases;
                 self.decoding.take_back(
                     ctx,
                     &self.source,
                     &self.annotating.viewed,
                     aliases,
-                    &tables,
+                    (&tables, expected),
                 );
-                self.folding.stand(None);
+                if let Some(made) = made {
+                    self.folding.stand(None);
+                    self.note_discarded(made);
+                }
             }
             Some(Landed::Saved(saved)) => self.take_saved(*saved),
             None => {}
         }
+        self.take_turns(ctx);
         let navigation = &mut self.navigating.navigation;
         // One deleted goes from the shelf at once, not once the catalog is read again.
         if let (Some(document), Some(id)) = (self.annotating.editing.document(), chosen)
@@ -616,8 +634,12 @@ impl Capture {
             view,
             tables,
             laid,
+            rewritten,
         } = saved;
-        self.folding.lays.saved(laid);
+        if let Some([was, is]) = rewritten {
+            self.undoing.rewritten(&was, &is);
+        }
+        self.laid_saved(laid);
         self.stored = (self.viewer).recording(|r| Stored::of(r, view.as_ref()));
         self.decoding.saved = Arc::new(tables);
         self.decoding.expect_saved = carry::expected_in(view.as_ref());
@@ -651,10 +673,11 @@ impl Capture {
             return;
         }
         let text = annotations::recipe_text(&recipe.to_tables());
+        self.open_document(ctx);
         self.decoding.recipe = recipe;
         // It was of the tables that these take the place of.
         self.decoding.problem = None;
-        self.write_recipe(ctx, text);
+        self.change_document(ctx, Change::Decoders(text));
     }
 
     /// The errors the reader expects into the document, where they are others than it has.
@@ -663,23 +686,22 @@ impl Capture {
             return;
         }
         let expected = self.decoding.expected().to_vec();
-        self.decoding.expect_written = expected.clone();
         self.open_document(ctx);
-        let change = annotation_edit::Change::Expected(expected);
-        self.annotating.editing.take(ctx, change);
+        self.decoding.expect_written = expected.clone();
+        self.change_document(ctx, Change::Expected(expected));
+    }
+
+    /// Has `change`, which comes of the reader's last press, go into the document, the sidecar read
+    /// first where it isn't.
+    fn change_document(&mut self, ctx: &egui::Context, change: Change) {
+        self.open_document(ctx);
+        let press = self.undoing.press();
+        self.annotating.editing.take(ctx, press, change);
     }
 
     /// Decodes with `recipe` in place of the decoders running.
     fn decode(&mut self, ctx: &egui::Context, recipe: Recipe) {
         (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
-    }
-
-    /// The decoders' tables' TOML into the document, or why they can't be written, which the
-    /// state line then says: the sidecar read first where it isn't.
-    fn write_recipe(&mut self, ctx: &egui::Context, text: Result<String, String>) {
-        self.open_document(ctx);
-        let change = annotation_edit::Change::Decoders(text);
-        self.annotating.editing.take(ctx, change);
     }
 
     fn editing_mode(&self) -> annotation_edit::Mode {
@@ -703,6 +725,20 @@ impl Capture {
                 ),
                 Err(why) => Editing::Failed(why),
             };
+            self.begin_document(ctx);
+        }
+    }
+
+    /// Has a merge's document say what came with the recording it began with, which is in no file of the
+    /// merge's: Undo goes back to there.
+    fn begin_document(&mut self, ctx: &egui::Context) {
+        if self.stage.merging().is_none() {
+            return;
+        }
+        let decoders = annotations::recipe_text(&self.decoding.recipe.to_tables());
+        let expected = self.decoding.expect_written.clone();
+        for change in [Change::Decoders(decoders), Change::Expected(expected)] {
+            self.annotating.editing.take(ctx, NO_PRESS, change);
         }
     }
 
@@ -717,9 +753,11 @@ impl Capture {
             }
     }
 
-    /// Whether the reader has changed a note in a way the document doesn't say yet.
+    /// Whether the reader has changed a note in a way the document doesn't say yet, or asked for Undo or
+    /// Redo, which may.
     fn notes_landing(&self) -> bool {
-        matches!(self.annotating.wants, Some(About::Remove(_)))
+        matches!(self.annotating.wants, Some(About::Remove(..)))
+            || self.undoing.under_way()
             || (self.annotating.editing.document()).is_some_and(Document::notes_landing)
     }
 
@@ -1041,8 +1079,7 @@ impl Capture {
         let opens = self.opens();
         if to.is_none() && self.annotating.editing.document().is_none() {
             // Only the view has changed, and nothing has read the notes yet.
-            self.open_document(ctx);
-            return (self.annotating.editing).take(ctx, annotation_edit::Change::Save(opens));
+            return self.change_document(ctx, Change::Save(opens));
         }
         self.annotating.editing.save(ctx, frame, to, opens);
     }
@@ -1223,13 +1260,26 @@ impl Capture {
     /// Stands as `shown` does, the same capture this was converted again from to add a channel, or the
     /// same merge made again: its list and shape too.
     pub fn take_over(&mut self, ctx: &egui::Context, shown: &mut Capture) {
+        shown.note_changed();
         let (Some(shaping), Some(was)) = (self.stage.shaping_mut(), shown.stage.shaping_mut())
         else {
             return;
         };
         shaping.take_over(was);
+        let form = shown.works.form.as_ref();
+        if let Some((name, levels)) = form.and_then(|f| Some((f.adds.as_ref()?, &f.levels)))
+            && let Some(made) = levels.changed()
+        {
+            shaping.call(&shown.channels[made].name, name);
+        }
         let listed = shaping.order();
         self.stand_as(ctx, shown, &listed);
+        // A merge made again: its steps are of the same channels. One with a channel added begins anew.
+        if shown.own_names() == self.own_names() {
+            self.take_expected(ctx);
+            self.undoing = std::mem::take(&mut shown.undoing);
+            self.undoing.refiled();
+        }
     }
 
     /// Takes the names, order and decoders of the recording at `path`, once they're read.
@@ -1246,15 +1296,23 @@ impl Capture {
         if self.saving() {
             return;
         }
+        if !(self.stage.shaping()).is_some_and(Shaping::reading_setup) {
+            return;
+        }
+        // Before the list takes it.
+        self.note_changed();
         let taken = self.stage.shaping_mut().and_then(Shaping::poll_setup);
-        let Some(TakenSetup {
+        if let Some(taken) = taken {
+            self.as_one(SETUP_TAKEN, |capture| capture.take_setup(ctx, taken));
+        }
+    }
+
+    fn take_setup(&mut self, ctx: &egui::Context, taken: TakenSetup) {
+        let TakenSetup {
             rows,
             decoders,
             hidden,
-        }) = taken
-        else {
-            return;
-        };
+        } = taken;
         self.rows.put_first(rows.iter().map(|&(c, _)| c).collect());
         for (channel, shown) in rows {
             if let Some(shown) = shown {
@@ -1268,7 +1326,8 @@ impl Capture {
             Ok(recipe) => {
                 self.decoding.hide(hidden);
                 self.decode(ctx, recipe);
-                self.write_recipe(ctx, annotations::recipe_text(&decoders));
+                let text = annotations::recipe_text(&decoders);
+                self.change_document(ctx, Change::Decoders(text));
             }
             Err(why) => self.decoding.problem = Some(why.to_string()),
         }
@@ -1641,6 +1700,10 @@ impl Capture {
             }
         }
         graph = graph.writing(written);
+        // A picture has the rows there are.
+        if let Some(form) = self.works.form.as_mut().filter(|_| !self.picture.next()) {
+            graph = graph.two_levels(&mut form.levels);
+        }
         let response = if let Some((decode, state)) = &mut self.decoding.decode {
             ui.add(graph.decoded(decode, state).shelved())
         } else {
@@ -1667,6 +1730,7 @@ impl Capture {
                 self.drawn = figures_of(shown, response.rect);
             }
         }
+        self.follow_form(ui.ctx());
         shown
     }
 
@@ -1753,6 +1817,10 @@ impl Capture {
         let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
         let typed: Vec<_> = typed.iter().map(|(c, name)| (*c, name.as_str())).collect();
         self.viewer.names(&typed)
+    }
+
+    fn shown_as(&self, channel: usize) -> String {
+        self.names().of(channel).shown.to_string()
     }
 }
 

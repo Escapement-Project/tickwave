@@ -211,12 +211,16 @@ it found.
 To see several analog channels against each other, [put them in one row](viewer.md#channels-in-one-row):
 take a row by its grip and let it go over the middle of another, which has a dashed line round it while
 you're there. Each has its name on a line of its own, with a × after it that gives the channel its row back.
-A channel's name and its menu have both as well. If it wasn't what you wanted, press Undo over the foot in
-the next few seconds. In a merge, or a capture you haven't saved yet, save it first.
+A channel's name and its menu have both as well. If it wasn't what you wanted, press Undo over the foot, or
+Ctrl+Z. In a merge, or a capture you haven't saved yet, save it first.
 
 The decoders and your notes are at the foot, under the plot. Press one for its list. What you click there,
 or on the plot, shows on a card beside the list. If the window is too narrow for both, the card takes the
 list's place, and the arrow at its top brings the list back. Drag the bar over them to give them more room.
+
+[Undo and redo](viewer.md#undo-and-redo) are as on the page, with the same keys, and each tab has its own.
+On a recording that's still being written, you can take back what you did to it too. Once it's finished,
+the notes and decoders you added stay, and Undo goes on with your rows and persistence views.
 
 What the app has to say stands in a box beside the name, over the plot: what's still loading, what went
 wrong, where a copy went. If there's something you can do about it, the button for that is in the box.
@@ -240,7 +244,7 @@ F1, and the app lists every key it has.
 | something decoded, on its row or in its list | Copy its value, Copy its citation, Note this…, Copy for a page, Lay every … over the others |
 | a note, over the plot or in the list of notes | Edit…, Copy its id, Move up in the file, Move down in the file, Copy for a page, Lay every … over the others |
 | what's from A to B | Zoom to it, Note this…, Save A to B as a recording…, Copy for a page, Open in the browser |
-| a channel, on its row or its name | Move up, Move down, Keep it at the top and Hide it, for an analog one Fit its values to the window, Put it in one row with the one over or under it and Give … a row of its own, and for a digital one A row of how long each pulse lasts and Lay every … over the others. One that was worked out from others has Take it out. Its name opens the same entries. A capture you haven't saved yet has more, such as Rename… |
+| a channel, on its row or its name | Move up, Move down, Keep it at the top and Hide it, for an analog one Fit its values to the window, Put it in one row with the one over or under it, Give … a row of its own and Digital from …, and for a digital one A row of how long each pulse lasts and Lay every … over the others. One that was worked out from others has Take it out, and a digital one made from an analog one also Change its levels…. Its name opens the same entries. A capture you haven't saved yet has more, such as Rename… |
 | a decoder, on its name or on its row where nothing is decoded | Settings…, Show its wires and rows, List what it found, Move up, Move down, Keep it at the top, Hide it and Take it off, which takes off every decoder that reads it too |
 
 In the lists and at a decoder's name, the Menu key and Shift+F10 open it too.
@@ -405,7 +409,13 @@ For a current from a shunt, a power or a difference, press + Row and choose A ch
 others…. You fill it in [as on the page](converter.md#working-out-a-current-in-the-view), and see the
 result over the whole capture before you add it.
 
-A recording you've already saved can have one too, if there's a voltage or a current in it. No file has the
+If you recorded a UART line, or any other digital one, as an analog channel V, right-click its trace and
+choose Digital from V…. Two levels then lie on the trace. Drag them to where the line should turn [high
+and low](converter.md#a-digital-channel-from-an-analog-one), and the new row under it follows. Point at
+one of its edges to see the sample that made it. Once they're right, press Add the row. For other levels
+later, press the new channel's name and choose Change its levels….
+
+A recording you've already saved can have one too, if there's an analog channel in it. No file has the
 new channel until you press Save, which asks for a name and leaves the recording you opened as it is. Your
 notes and decoders are in the new file as well, and Save writes that one from then on. To go back instead,
 press the arrow on Save and choose Discard the changes. For a recording at an address, the app first

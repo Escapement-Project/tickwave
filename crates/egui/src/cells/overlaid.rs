@@ -49,7 +49,8 @@ pub(super) fn paint(
     let lines = channels.len() + usize::from(overlay.label().is_some());
     let line = LINE.max(f.layout.label_row);
     let middle = |k: usize| rect.center().y + (k as f32 - (lines - 1) as f32 / 2.0) * line;
-    let (left, scale) = (rect.left() + NAME_AT, placed.marks - 4.0);
+    let left = rect.left() + NAME_AT;
+    let (scale, moment) = beside_scale(f, placed, o.traces[0].0, moment);
     if let Some(label) = overlay.label() {
         let (galley, _) = cut(painter, label, &p.labels, ink, scale - left);
         let at = Align2::LEFT_CENTER.anchor_size(pos2(left, middle(0)), galley.size());

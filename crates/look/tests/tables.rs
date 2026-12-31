@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use escapement_tickwave_format::writer::WriteOptions;
 use escapement_tickwave_look::{
     Analog, Back, Beside, Channel, Class, Counted, Digital, Dots, Grid, Lasts, Lengths, Look,
-    Place, Spot, Unseen, beside, look, pulses, swings,
+    Place, Spot, Unseen, beside, look, pulses, rests, swings, thresholds::Thresholds,
 };
 use escapement_tickwave_view::{Bytes, Cache, Recording};
 use serde_json::{Map, Value, json};
@@ -244,6 +244,18 @@ fn rises_and_falls_between_two_values() {
             "low_and_back": back(&s.low_and_back), "high_and_back": back(&s.high_and_back),
             "open": s.open, "across": s.across, "samples": s.samples, "range": s.range,
         })
+    });
+}
+
+#[test]
+fn the_values_an_analog_channel_rests_at() {
+    check("rests", |test, rec| {
+        let rests = rests(rec, 0, &AtomicBool::new(false)).unwrap();
+        let between = rests.map(|r| {
+            let at = Thresholds::between(r, test["apart"].as_f64().unwrap());
+            [at.low, at.high]
+        });
+        json!({"rests": rests, "between": between})
     });
 }
 

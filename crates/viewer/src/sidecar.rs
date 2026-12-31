@@ -1,6 +1,8 @@
 //! A recording's sidecar as the viewer holds it, the hand-written file and those it includes, and
 //! how it is read and written on disk.
 
+mod agents;
+
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -16,6 +18,8 @@ use escapement_tickwave_import::sidecar;
 use serde_json::{Map, Value, json};
 
 use crate::folders::filename;
+
+pub use self::agents::Agents;
 
 /// How long a save starts over for where a program writes to its own notes meanwhile.
 const WITHIN: Duration = Duration::from_secs(10);
@@ -88,11 +92,9 @@ impl Sidecar {
         Ok(())
     }
 
-    /// This one with the notes `gone`, by their ids, out of the files it includes.
-    pub fn without(mut self, gone: &[String]) -> Self {
-        for id in gone {
-            sidecar::take_note(&mut self.files, id);
-        }
+    /// This one with the reader's changes to the notes of `agents` in the files it includes.
+    pub fn with(mut self, agents: &Agents) -> Self {
+        agents.in_files(&mut self.files);
         self
     }
 
@@ -103,18 +105,18 @@ impl Sidecar {
     }
 
     /// Writes `hand` over the hand-written file this was read from, if that is still as it was read
-    /// and `check` takes the sidecar that comes of it, then the notes `gone` out of its includes. Those
-    /// are the ones on disk by then: a program may have written to them since.
+    /// and `check` takes the sidecar that comes of it, then the changes to the notes of `agents` into its
+    /// includes. Those are the ones on disk by then: a program may have written to them since.
     pub fn replace(
         &self,
         hand: &str,
-        gone: &[String],
+        agents: &Agents,
         check: impl Fn(&Self) -> Result<(), String>,
     ) -> Result<(), String> {
         let now = Self::including(self.path.clone(), hand.to_owned());
-        let less = now.clone().without(gone);
-        let changed: Vec<PathBuf> = (now.files.iter().zip(&less.files))
-            .filter(|(was, less)| was != less)
+        let with = now.clone().with(agents);
+        let changed: Vec<PathBuf> = (now.files.iter().zip(&with.files))
+            .filter(|(was, is)| was != is)
             .map(|((name, _), _)| self.path.with_file_name(name))
             .collect();
         let could_not =
@@ -132,7 +134,7 @@ impl Sidecar {
                 if ![&self.hand, hand].iter().any(|h| there == h.as_bytes()) {
                     return Ok(false);
                 }
-                let new = Self::including(self.path.clone(), hand.to_owned()).without(gone);
+                let new = Self::including(self.path.clone(), hand.to_owned()).with(agents);
                 check(&new).map_err(io::Error::other).map(|()| true)
             })?;
             match placed {
@@ -145,7 +147,7 @@ impl Sidecar {
         };
         write().map_err(|e| could_not(&self.path, e))?;
         for path in &changed {
-            take_out(path, gone).map_err(|e| could_not(path, e))?;
+            change_notes(path, agents).map_err(|e| could_not(path, e))?;
         }
         Ok(())
     }
@@ -224,18 +226,17 @@ pub fn declares(role: &Role) -> Map<String, Value> {
     fields
 }
 
-/// Takes the notes `gone` out of the generator's file at `path`, as its program has it by then.
-fn take_out(path: &Path, gone: &[String]) -> io::Result<()> {
+/// Makes the changes to the notes of `agents` in the generator's file at `path`, as its program has it by
+/// then.
+fn change_notes(path: &Path, agents: &Agents) -> io::Result<()> {
     let until = Instant::now() + WITHIN;
     while let Some(was) = held(path)? {
         let text = String::from_utf8(was.clone()).map_err(io::Error::other)?;
-        let mut files = [(String::new(), text)];
-        for id in gone {
-            sidecar::take_note(&mut files, id);
-        }
-        let less = files[0].1.as_bytes();
+        let mut files = [(filename(path), text)];
+        agents.in_files(&mut files);
+        let now = files[0].1.as_bytes();
         let still = || Ok(held(path)?.as_ref() == Some(&was));
-        if less == was || Update::new(path, true, less)?.place_if(still)? {
+        if now == was || Update::new(path, true, now)?.place_if(still)? {
             break;
         }
         if Instant::now() > until {
@@ -291,23 +292,25 @@ mod tests {
             assert_eq!((&new.hand, &*new.files[0].1), (&updated, "changed\n"));
             Err("no such note".to_owned())
         };
-        let why = baseline.replace(&updated, &[], check).unwrap_err();
+        let why = baseline
+            .replace(&updated, &Agents::default(), check)
+            .unwrap_err();
         assert!(why.contains("no such note"), "{why}");
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
         let any = |_: &Sidecar| Ok(());
-        baseline.replace(&updated, &[], any).unwrap();
+        baseline.replace(&updated, &Agents::default(), any).unwrap();
         assert_eq!(fs::read_to_string(&include).unwrap(), "changed\n");
         fs::write(&include, "original\n").unwrap();
 
         fs::write(&path, format!("{text}# Concurrent\n")).unwrap();
         assert!(
             baseline
-                .replace(&updated, &[], any)
+                .replace(&updated, &Agents::default(), any)
                 .unwrap_err()
                 .contains("changed")
         );
         fs::write(&path, text).unwrap();
-        baseline.replace(&updated, &[], any).unwrap();
+        baseline.replace(&updated, &Agents::default(), any).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), updated);
         assert!(baseline.copy_to(&path, text, false).is_err());
 
@@ -372,7 +375,7 @@ mod tests {
         fs::write(&include, of(&["a", "b"])).unwrap();
         let sidecar = Sidecar::load(path.clone()).unwrap().0;
         fs::write(&include, of(&["a", "b", "c"])).unwrap();
-        let gone = ["agent/a".to_owned()];
+        let gone = Agents::taken(&mut sidecar.files.clone(), "agent/a").unwrap();
         let checked = |new: &Sidecar| match new.files[0].1 == of(&["b", "c"]) {
             true => Ok(()),
             false => Err(new.files[0].1.clone()),
@@ -407,7 +410,7 @@ mod tests {
         fs::set_permissions(&real, fs::Permissions::from_mode(0o640)).unwrap();
         std::os::unix::fs::symlink("real.toml", &link).unwrap();
         let sidecar = Sidecar::load(link.clone()).unwrap().0;
-        sidecar.replace("# New\n", &[], |_| Ok(())).unwrap();
+        (sidecar.replace("# New\n", &Agents::default(), |_| Ok(()))).unwrap();
         assert!(link.is_symlink());
         assert_eq!(fs::read_to_string(&real).unwrap(), "# New\n");
         let mode = fs::metadata(&real).unwrap().permissions().mode() & 0o7777;

@@ -54,6 +54,7 @@ mod said;
 mod save;
 mod settings;
 mod setup;
+mod setup_stand;
 mod shared;
 mod sidecar;
 mod sketch;
@@ -66,6 +67,7 @@ mod tabs;
 #[cfg(test)]
 mod testing;
 mod told;
+mod undo;
 mod unzipping;
 mod window;
 mod worked_out;

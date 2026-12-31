@@ -245,7 +245,7 @@ impl Tab {
         pressed: &mut Vec<Command>,
         theme: usize,
     ) -> Option<(Response, Rect)> {
-        let idle = self.busy(shared).is_none();
+        let (idle, asked) = (self.busy(shared).is_none(), self.asked(shared).is_some());
         let can_export = self.saving.is_none() && self.opening.is_none() && self.dialog.is_none();
         // A merge made again takes over what is changed meanwhile, and comes unasked: its rows stay on.
         let merges = (self.capture.as_ref()).is_some_and(|c| c.stage.merging().is_some());
@@ -284,6 +284,9 @@ impl Tab {
             capture.home(ui.ctx());
             capture.end(ui.ctx());
             capture.back(ui.ctx());
+            if !asked && !converting {
+                capture.undo_by_key(ui.ctx());
+            }
             pressed.extend(body.asked.map(|asked| match asked {
                 Asked::Remove(input) => Command::Open(Next::Remove(input)),
                 Asked::Add(adding) => Command::Derive(adding),

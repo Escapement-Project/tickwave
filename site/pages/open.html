@@ -86,6 +86,7 @@
     <button type="button" data-make="current" aria-pressed="true"><svg viewBox="0 0 84 40" class="drawn" aria-hidden="true"><path d="M2 24h20l3-7 6 14 6-14 6 14 3-7h30"/><path d="M27 17V8M41 17V8" class="less"/><path d="M58 24h20M72 18l7 6-7 6"/></svg>Current</button>
     <button type="button" data-make="power" aria-pressed="false"><svg viewBox="0 0 84 40" class="drawn" aria-hidden="true"><path d="M4 12h12l4-5 5 9 5-6h10"/><path d="M4 32h14v-8h10v8h12"/><path d="M50 18l8 8M58 18l-8 8" class="less"/><path d="M66 32h4V14h8v18h4"/></svg>Power</button>
     <button type="button" data-make="difference" aria-pressed="false"><svg viewBox="0 0 84 40" class="drawn" aria-hidden="true"><path d="M4 10h26l4 5h12l4-5h28"/><path d="M4 32h26l4-5h12l4 5h28"/><path d="M14 14v14M11 17l3-3 3 3M11 25l3 3 3-3M66 14v14M63 17l3-3 3 3M63 25l3 3 3-3" class="less"/></svg>Difference</button>
+    <button type="button" data-make="digital" aria-pressed="false"><svg viewBox="0 0 84 40" class="drawn" aria-hidden="true"><path d="M4 18h12c6 0 6-14 12-14h12c6 0 6 14 12 14h8c6 0 6-14 12-14h8"/><path d="M4 8h76M4 14h76" stroke-dasharray="3 3" class="less"/><path d="M4 37h18V26h27v11h18V26h13"/></svg>Digital</button>
   </div>
   <div class="ins">
     <div class="in"><label for="derive-a">Sensor</label><select id="derive-a"></select><canvas aria-hidden="true"></canvas></div>
@@ -109,7 +110,7 @@
     <button type="button" class="link" data-field="by">By what its output stands for</button>
   </div>
   <div class="out" data-field="out"><canvas data-field="result" aria-hidden="true"></canvas><div class="reach" data-field="reach"></div><p data-field="problem" class="problem" role="alert" hidden></p></div>
-  <div class="end"><label>Name<input data-field="name" type="text" spellcheck="false" autocomplete="off"></label><button data-field="add" type="button" class="button primary">Add the row</button></div>
+  <div class="end"><label data-field="called">Name<input data-field="name" type="text" spellcheck="false" autocomplete="off"></label><button data-field="add" type="button" class="button primary">Add the row</button></div>
 </div>
 <div id="channel" class="pop" role="dialog" aria-labelledby="channel-name" tabindex="-1" hidden>
   <div class="top"><h2 id="channel-name"></h2></div>

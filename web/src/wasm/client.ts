@@ -5,11 +5,12 @@ import { declaredFromCore, fromCore, NONE_DECLARED, type Analysis, type Called, 
 import { fileNameOf } from "../names.ts";
 import type { Role } from "../roles.ts";
 import type { PairsAsk, PairsPast, PairsRead, PairsReading, TotalsAsk, TotalsRead, TotalsReading } from "../pairs.ts";
+import type { Grid } from "../render/columns.ts";
 import type { DotsAsk, LengthDots, Pulse, PulseAsk } from "../render/lengths.ts";
 import type { Cycles, CyclesAsk } from "../readouts.ts";
 import { insist, type Insisting } from "../insist.ts";
 import type { BundledRead, Loader } from "../registry.ts";
-import { aborted, workedOut, type Channel, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "../source.ts";
+import { aborted, workedOut, type Channel, type Crossing, type CrossingTrace, type Edges, type Level, type Overview, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "../source.ts";
 import type { Version } from "./bytes.ts";
 import type { AnnotationsRead } from "./opened.ts";
 import { FIRST_READ, MAX_DECODED, type Reply, type Request } from "./protocol.ts";
@@ -235,9 +236,29 @@ export class WasmSource implements Source {
     return this.#call<Swings>({ op: "swings", key: this.#key, channel, levels, start, end, atMost }, signal);
   }
 
-  async level(channel: number, text: string, shown: string): Promise<string | null> {
+  async level(channel: number, text: string, shown: string): Promise<Level | null> {
     await this.#open();
-    return this.#call<string | null>({ op: "level", key: this.#key, channel, text, shown });
+    return this.#call<Level | null>({ op: "level", key: this.#key, channel, text, shown });
+  }
+
+  async rests(channel: number, apart: number, signal?: AbortSignal): Promise<Rests | null> {
+    await this.#open();
+    return this.#call<Rests | null>({ op: "rests", key: this.#key, channel, apart }, signal);
+  }
+
+  async crossingTrace(channel: number, at: Thresholds, grid: Grid, signal?: AbortSignal): Promise<CrossingTrace> {
+    await this.#open();
+    return this.#call<CrossingTrace>({ op: "crossingTrace", key: this.#key, channel, at, grid }, signal);
+  }
+
+  async crossingNear(channel: number, at: Thresholds, tick: number, within: number, signal?: AbortSignal): Promise<Crossing | null> {
+    await this.#open();
+    return this.#call<Crossing | null>({ op: "crossingNear", key: this.#key, channel, at, tick, within }, signal);
+  }
+
+  async crossingCount(channel: number, at: Thresholds, signal?: AbortSignal): Promise<number> {
+    await this.#open();
+    return this.#call<number>({ op: "crossingCount", key: this.#key, channel, at }, signal);
   }
 
   async samples(channel: number, start: number, end: number, signal?: AbortSignal): Promise<Samples> {

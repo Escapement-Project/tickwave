@@ -5,10 +5,14 @@
 //! of edges, so its memory doesn't grow with the recording. [`beside`] then tells whose edges a set of
 //! places lies beside. [`names`] says what a view calls the channels.
 //!
+//! [`Crossings`] reads the digital channel that two levels give of an analog one, by the rule in
+//! [`thresholds`].
+//!
 //! A rule that can't tell says nothing: an `Option` is None, or a list leaves the case out. No length is
 //! measured across lost samples, nor before a channel's first edge or after its last.
 
 mod beside;
+mod crossings;
 mod dot_row;
 mod edges;
 mod extra;
@@ -18,13 +22,17 @@ mod lengths;
 mod levels;
 pub mod names;
 mod pieces;
+mod rests;
 mod room;
 mod side_by_side;
 mod stretches;
 mod swings;
+pub mod thresholds;
+mod trace;
 mod unit;
 
 pub use beside::{Beside, Place, beside};
+pub use crossings::{Crossing, Crossings, Edge, Tails};
 pub use dot_row::{DotRow, LengthLabel};
 pub use edges::{Edges, Unseen};
 pub use extra::ExtraEdge;
@@ -33,10 +41,12 @@ pub use lasts::{Counted, Dots, Grid, Lasts, Scale, Spot};
 pub use lengths::{Class, Figures, Lengths};
 pub use levels::{Analog, Between, Burst, Bursts, Level};
 pub use pieces::{Piece, pieces, pulses};
+pub use rests::rests;
 pub use room::{Room, Sizes};
 pub use side_by_side::side_by_side;
 pub use stretches::{Stretch, Stretches};
 pub use swings::{Back, Swings, swings};
+pub use trace::Trace;
 pub use unit::Unit;
 
 use std::ops::Range;

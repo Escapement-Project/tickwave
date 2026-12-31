@@ -20,7 +20,7 @@ use super::*;
 use crate::testing::Gate;
 
 /// session50-cut converted, its analog channels named VDD and VI, Save writing to `to`.
-fn shaped(to: &Path) -> (Context, App) {
+pub(super) fn shaped(to: &Path) -> (Context, App) {
     let ctx = desktop_context();
     let mut app = app(None);
     crate::testing::set_save_to(&ctx, to.to_owned());
@@ -45,7 +45,7 @@ fn enter_typed(app: &mut App, ctx: &Context, label: &str, text: &str) {
     enter(app, ctx, label);
 }
 
-fn list(app: &mut App) -> &mut crate::capture_list::Shaping {
+pub(super) fn list(app: &mut App) -> &mut crate::capture_list::Shaping {
     app.tab
         .capture
         .as_mut()
@@ -56,7 +56,7 @@ fn list(app: &mut App) -> &mut crate::capture_list::Shaping {
 }
 
 /// The names of the channels taken, as the reader sees them, in the order of the rows.
-fn rows(app: &App) -> Vec<String> {
+pub(super) fn rows(app: &App) -> Vec<String> {
     let capture = app.tab.capture.as_ref().unwrap();
     let list = capture.stage.shaping().unwrap();
     let typed = list.names();
@@ -68,7 +68,7 @@ fn rows(app: &App) -> Vec<String> {
 }
 
 /// The conversion that adds a channel landed.
-fn added(app: &mut App, ctx: &Context) {
+pub(super) fn added(app: &mut App, ctx: &Context) {
     until(app, ctx, "the conversion begun", |app| {
         app.tab.opening.is_some()
     });
