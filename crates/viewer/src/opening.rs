@@ -38,6 +38,8 @@ pub struct Opens {
     /// The shown capture converted again to add a channel, with the notes and decoders on it as
     /// that began.
     pub again: Option<Option<String>>,
+    /// That, or the merge made again, unasked: the reader goes on meanwhile, and what they change stays.
+    pub goes_on: bool,
     /// The recording shown with other channels worked out from its own.
     pub rework: Option<Reworking>,
     /// The one left of the merge shown, whose list it goes on with: the channels that were worked out
@@ -46,9 +48,10 @@ pub struct Opens {
 }
 
 impl Opens {
-    /// Whether it is what is shown, made anew: what makes it takes nothing more meanwhile.
+    /// Whether it is what is shown, made anew as the reader asked: what makes it takes nothing more
+    /// meanwhile.
     pub fn remakes(&self) -> bool {
-        self.again.is_some() || self.rework.is_some()
+        self.again.is_some() && !self.goes_on || self.rework.is_some()
     }
 
     /// The recording `source` holds, as it is.

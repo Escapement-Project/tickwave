@@ -9,11 +9,13 @@ mod sum;
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use egui::Ui;
-use escapement_tickwave_present::figures::{Figure, SAMPLES_AT_MOST, STARTS, Totals};
+use escapement_tickwave_present::figures::{self, Figure, SAMPLES_AT_MOST, STARTS, Totals};
+use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{Error, Recording, statistics_names};
 
 pub(super) use self::sum::Of;
@@ -22,26 +24,17 @@ use super::pairs::EVERY;
 use super::table::{NONE, WAITS, is_wire, shown, shown_total, with_column};
 use super::whole::To;
 use super::{Export, Scene};
-use crate::viewer::{Alone, Facts, Viewer, insist};
+use crate::viewer::{Alone, Facts, ReadAs, Viewer, again, insist};
 
 /// With more rows read than this, those out of sight go before others are asked for.
 const KEPT: usize = 512;
 /// How many seconds the sum takes that says how far it is.
 const SLOW: f64 = 1.0;
-/// Of a recording still written, what was read is read again after this many seconds, or this many
-/// times as long as that took.
-const AGAIN: f64 = 1.0;
-const AGAIN_TIMES: f64 = 4.0;
 
 /// How long the recording was when something was read of it.
 type Grown = i64;
-/// The recording and the moves figures were read with (`Viewer::read_as`).
-type ReadAs = (u64, u64, Vec<(usize, i64)>);
-
-/// The next time to read again what took from `since` to `now`.
-fn again(since: f64, now: f64) -> f64 {
-    now + (AGAIN_TIMES * (now - since)).max(AGAIN)
-}
+/// How the host moves and trims the channels.
+type Shape = Arc<[ChannelShape]>;
 
 /// The figures of the rows in sight, by where those lie.
 #[derive(Default)]
@@ -56,10 +49,11 @@ struct Rows {
 
 /// Rows being read.
 struct Reads {
-    rows: Vec<Range<i64>>,
+    /// Those not read yet.
+    rows: std::vec::IntoIter<Range<i64>>,
     grown: Grown,
     since: f64,
-    parts: Alone<(Range<i64>, Option<f64>)>,
+    parts: Alone<Vec<Option<f64>>>,
 }
 
 /// The figure as the last column of a file of the rows, being read.
@@ -74,16 +68,16 @@ struct Column {
 impl Rows {
     fn take(&mut self, now: f64) {
         self.sight.clear();
-        let Some(reads) = &self.reads else { return };
+        let Some(reads) = &mut self.reads else { return };
         let (read, ended) = reads.parts.take();
-        let read = read.into_iter().map(|(at, v)| (at, (reads.grown, v)));
-        self.read.extend(read);
+        let read = read.into_iter().flatten().zip(&mut reads.rows);
+        self.read.extend(read.map(|(v, at)| (at, (reads.grown, v))));
         if ended {
-            for at in &reads.rows {
+            for at in &mut reads.rows {
                 // One that ended early can't read those left.
-                (self.read.entry(at.clone())).or_insert((reads.grown, None));
+                self.read.entry(at).or_insert((reads.grown, None));
             }
-            self.again = again(reads.since, now);
+            self.again = again(reads.since, now, false);
             self.reads = None;
         }
     }
@@ -92,21 +86,14 @@ impl Rows {
     /// this says, where that is later.
     fn ask(
         &mut self,
-        viewer: &Viewer,
-        (figure, channel): (Figure, usize),
+        from: (&Viewer, &Shape),
+        of: (Figure, usize),
         (grown, now): (Grown, f64),
     ) -> Option<f64> {
         let read = |at: &Range<i64>, by: Grown| self.read.get(at).map(|(read, _)| *read == by);
-        if let Some(reads) = &self.reads {
-            let left = |at: &&Range<i64>| read(at, reads.grown) != Some(true);
-            if reads
-                .rows
-                .iter()
-                .filter(left)
-                .any(|at| self.sight.contains(at))
-            {
-                return None;
-            }
+        let mut left = self.reads.iter().flat_map(|reads| reads.rows.as_slice());
+        if left.any(|at| self.sight.contains(at)) {
+            return None;
         }
         self.reads = None;
         let due = now >= self.again;
@@ -121,20 +108,11 @@ impl Rows {
         if self.read.len() > KEPT {
             self.read.retain(|at, _| self.sight.contains(at));
         }
-        let all = rows.clone();
-        let parts = viewer.alone(move |recording, cancel, give| {
-            for at in all {
-                match over(figure, (recording, channel), &at, cancel) {
-                    Some(v) => give((at, v)),
-                    None => return,
-                }
-            }
-        });
         self.reads = Some(Reads {
-            rows,
+            rows: rows.clone().into_iter(),
             grown,
             since: now,
-            parts,
+            parts: read_over(from, of, rows, Duration::ZERO),
         });
         None
     }
@@ -151,37 +129,64 @@ impl Column {
         }
     }
 
-    fn ask(&mut self, viewer: &Viewer, (figure, channel): (Figure, usize)) {
-        if self.parts.is_some() {
-            return;
+    fn ask(&mut self, from: (&Viewer, &Shape), of: (Figure, usize)) {
+        if self.parts.is_none() {
+            self.parts = Some(read_over(from, of, self.rows.clone(), EVERY));
         }
-        let rows = self.rows.clone();
-        self.parts = Some(viewer.alone(move |recording, cancel, give| {
-            let (mut read, mut said) = (Vec::new(), Instant::now());
-            for at in rows {
-                match over(figure, (recording, channel), &at, cancel) {
-                    Some(v) => read.push(v),
-                    None => return,
-                }
-                if said.elapsed() >= EVERY {
-                    give(std::mem::take(&mut read));
-                    said = Instant::now();
-                }
-            }
-            give(read);
-        }));
     }
 }
 
-/// `figure` of a channel over a row, none where there is none or it can't be read: outer None once
+/// Has a thread read `figure` of a channel over each of `rows`, and give what it has `every` so often.
+fn read_over(
+    (viewer, shape): (&Viewer, &Shape),
+    (figure, channel): (Figure, usize),
+    rows: Vec<Range<i64>>,
+    every: Duration,
+) -> Alone<Vec<Option<f64>>> {
+    let shape = Arc::clone(shape);
+    viewer.alone(move |recording, cancel, give| {
+        let Ok(kept) = kept(recording, (&shape, channel), cancel, &|_| {}) else {
+            return;
+        };
+        let (mut read, mut said) = (Vec::new(), Instant::now());
+        for at in rows {
+            match over(figure, (recording, channel), within(&at, &kept), cancel) {
+                Some(v) => read.push(v),
+                None => return,
+            }
+            if said.elapsed() >= every {
+                give(std::mem::take(&mut read));
+                said = Instant::now();
+            }
+        }
+        give(read);
+    })
+}
+
+/// `figures::kept`, where `failed` is told of each read made again.
+fn kept(
+    recording: &Recording,
+    (shape, channel): (&Shape, usize),
+    cancel: &AtomicBool,
+    failed: &dyn Fn(&Error),
+) -> Result<Range<i64>, Error> {
+    insist(cancel, failed, || figures::kept(recording, shape, channel))
+}
+
+/// What of the stretch `at` is kept.
+pub(super) fn within(at: &Range<i64>, kept: &Range<i64>) -> Range<i64> {
+    at.start.max(kept.start)..at.end.min(kept.end)
+}
+
+/// `figure` of a channel over `span`, none where there is none or it can't be read: outer None once
 /// it is cancelled.
 fn over(
     figure: Figure,
     (recording, channel): (&Recording, usize),
-    at: &Range<i64>,
+    span: Range<i64>,
     cancel: &AtomicBool,
 ) -> Option<Option<f64>> {
-    let read = || figure.over(recording, channel, at.clone(), SAMPLES_AT_MOST, cancel);
+    let read = || figure.over(recording, channel, span.clone(), SAMPLES_AT_MOST, cancel);
     match insist(cancel, &|_| {}, read) {
         Err(Error::Cancelled) => None,
         read => Some(read.ok().flatten()),
@@ -208,6 +213,7 @@ pub(super) struct Figures {
     /// That of the open list's channel, where it has figures. All below is of it.
     on: Option<(Figure, usize)>,
     read_as: Option<ReadAs>,
+    shape: Shape,
     grown: Grown,
     now: f64,
     rows: Rows,
@@ -239,11 +245,11 @@ impl Figures {
     }
 
     /// Takes in what was read since the last frame, before any of this one is drawn.
-    pub fn follow(&mut self, viewer: &Viewer, now: f64) {
+    pub fn follow(&mut self, viewer: &Viewer, shape: &[ChannelShape], now: f64) {
         let read_as = viewer.read_as();
-        if self.read_as.as_ref() != Some(&read_as) {
+        if self.read_as.as_ref() != Some(&read_as) || *self.shape != *shape {
             self.let_go();
-            self.read_as = Some(read_as);
+            (self.read_as, self.shape) = (Some(read_as), shape.into());
         }
         (self.grown, self.now, self.adds) = (viewer.facts().length, now, false);
         self.rows.take(now);
@@ -262,6 +268,7 @@ impl Figures {
             *self = Self {
                 on,
                 read_as: self.read_as.take(),
+                shape: std::mem::take(&mut self.shape),
                 grown: self.grown,
                 now: self.now,
                 ..self.opening()
@@ -436,11 +443,11 @@ impl Figures {
             (self.of, self.sum) = (None, None);
         }
         let Some(on) = self.on else { return };
-        let now = (self.grown, self.now);
-        let mut next = self.rows.ask(viewer, on, now);
+        let (from, now) = ((viewer, &self.shape), (self.grown, self.now));
+        let mut next = self.rows.ask(from, on, now);
         if let Some(sum) = &mut self.sum {
             let turn = self.rows.reads.is_none();
-            let again = sum.goes(viewer, (self.stopped, turn), now);
+            let again = sum.goes(from, (self.stopped, turn), now);
             let slow = (sum.waits() && !self.stopped).then_some(sum.since + SLOW - self.now);
             next = next
                 .into_iter()
@@ -451,7 +458,7 @@ impl Figures {
             next = Some(0.0);
         }
         if let Some(column) = &mut self.column {
-            column.ask(viewer, on);
+            column.ask(from, on);
         }
         if let Some(next) = next {
             ui.ctx().request_repaint_after_secs(next as f32);

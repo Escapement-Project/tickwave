@@ -1438,11 +1438,11 @@ fn stretches<'p>(
         on(&note.channels).then(|| (column(note.start), column(end), role))
     });
     let changes = f.written.and_then(|w| w.changes);
-    // A paint moves with its channels, as `Recording::moved` moves it.
+    // A paint moves with its channels, as a note does.
     let sidecar: Vec<(i64, i64, &str)> = (f.paints.iter())
         .filter(|q| on(&q.channels) && changes != Some(q.arrival))
         .map(|q| {
-            let d = f.shifts.of_named(&q.channels, None, f.facts);
+            let d = f.shifts.of_named(&q.channels, None);
             let at = |t: i64| column(d.on(t));
             (at(q.span.start), at(q.span.end), q.role.as_str())
         })

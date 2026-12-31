@@ -5,11 +5,12 @@ import { browserKey } from "../keys.ts";
 import { formatCount } from "../readouts.ts";
 import type { ListLine } from "../render/listed.ts";
 import type { Row, RowRange } from "../render/plot.ts";
+import { PADDING } from "../render/row-trace.ts";
 import { isAbort, type Thresholds } from "../source.ts";
-import { digitalName, levelSays, levelScale, onStep, type End, type LevelScale } from "../two-levels.ts";
+import { digitalName, levelSays, levelScale, levelTo, onStep, type End, type LevelScale } from "../two-levels.ts";
 import { el, held } from "./dom.ts";
 import { byFinger } from "./finger.ts";
-import { LEVEL_LINES_CSS, LevelLines } from "./level-lines.ts";
+import { LEVEL_LINES_CSS, LevelLines, placeIn } from "./level-lines.ts";
 import { LEVELS_TRACE_CSS, LevelsEdge, LevelsTrace, type EdgePlace, type LevelsTraceHost, type TraceOf } from "./levels-trace.ts";
 import type { Point } from "./menu.ts";
 import { closeButton } from "./sheet.ts";
@@ -245,7 +246,7 @@ export class LevelsForm {
     Object.assign(this.#trace.el.style, { left: `${left}px`, width: `${right - left}px`, top: `${this.#traceTop}px`, height: `${this.#traceHigh}px` });
     const c = this.#host.loaded()!.info.channels[on.channel];
     if (!range || c.kind !== "analog") return this.#lines.show(null);
-    this.#scale = levelScale(range, row.height - 12, c.unit);
+    this.#scale = levelScale(range, row.height - 2 * PADDING, c.unit);
     if (!on.asked) void this.#starts(on, this.#scale);
     this.#show();
     // The fields can take another width on another scale.
@@ -295,8 +296,8 @@ export class LevelsForm {
   #edgePlace(): EdgePlace | null {
     const s = this.#on && this.#stands();
     if (!s?.range) return null;
-    const { lo, hi } = s.range;
-    const y = (value: number) => s.row.top + s.slid.row + 6 + ((hi - value) / (hi - lo)) * (s.row.height - 12);
+    const { range } = s;
+    const y = (value: number) => s.row.top + s.slid.row + placeIn(value, range, s.row.height);
     return { y, trace: { top: s.line.top + s.slid.line + this.#traceTop, height: this.#traceHigh } };
   }
 
@@ -415,8 +416,7 @@ export class LevelsForm {
     const to = level?.value ?? null;
     if (to === null) return field.setAttribute("aria-invalid", "true");
     field.removeAttribute("aria-invalid");
-    const { low, high } = on.at;
-    this.#to(end === "high" ? { low, high: Math.max(to, low) } : { low: Math.min(to, high), high });
+    this.#to(levelTo(on.at, end, to));
   }
 
   /** The field says the level as it is. */

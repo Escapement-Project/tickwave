@@ -90,6 +90,7 @@ export class KeptHead {
     const fits = foot - l.rowsTop <= MOST * Math.min(scroll.clientHeight || innerHeight, innerHeight);
     [this.#kept, this.#foot] = fits ? [kept, foot] : [0, l.rowsTop];
     scroll.style.setProperty("--strip", `${this.#foot}px`);
+    this.#canvas.style.backgroundColor = getComputedStyle(this.#host.viewer).backgroundColor;
     // As high as the copy, so that both stop at the plot's end together.
     this.rows.style.height = `${this.#foot}px`;
     this.place();
@@ -113,7 +114,6 @@ export class KeptHead {
 
   /** Copies it off the plot, whose frame has just drawn it. */
   draw(): void {
-    const { viewer } = this.#host;
     const plot = this.#host.plot();
     const l = plot.layout;
     if (this.#layer.hidden || !l) return;
@@ -123,7 +123,7 @@ export class KeptHead {
     const height = Math.round(this.#foot * scale);
     if (to.width !== from.width || to.height !== height) {
       Object.assign(to, { width: from.width, height });
-      Object.assign(to.style, { width: `${l.width}px`, height: `${this.#foot}px`, backgroundColor: getComputedStyle(viewer).backgroundColor });
+      Object.assign(to.style, { width: `${l.width}px`, height: `${this.#foot}px` });
     } else to.getContext("2d")!.clearRect(0, 0, to.width, to.height);
     if (height > 0 && from.width > 0) to.getContext("2d")!.drawImage(from, 0, 0, from.width, height, 0, 0, from.width, height);
   }

@@ -9,7 +9,8 @@ import { holdCounts } from "./held.ts";
 import { openMeasure, saidOf } from "./measures.ts";
 import { find, inHead, list, openList, rows, says, traces } from "./shelf.ts";
 
-type View = HTMLElement & { settled(): Promise<void>; selection: { start: number; end: number } | null; decoders: readonly unknown[] };
+type Shape = Record<string, { offset: number; keep: { from: number; to: number } | null }>;
+type View = HTMLElement & { settled(): Promise<void>; selection: { start: number; end: number } | null; decoders: readonly unknown[]; shape: Shape };
 
 const CLI = "../target/release/tickwave";
 /** How long each wake is in ms, its current in mA, and its charge in µC. */
@@ -51,8 +52,9 @@ channels = ["I"]
 label = "The long one"
 `;
 
-/** A view of it, WAKE's rises to its falls listed with the current beside them. */
-async function open(page: Page, info: TestInfo, notes = ""): Promise<Locator> {
+/** A view of it, WAKE's rises to its falls listed with the current beside them: one that shapes, or of
+ * the recording that `shape` has the command line write. */
+async function open(page: Page, info: TestInfo, notes = "", { shaping = false, shape = [] as string[] } = {}): Promise<Locator> {
   const [csv, file] = ["csv", "tickwave"].map((ext) => info.outputPath(`wakes.${ext}`));
   const wake = new Uint8Array(10_000);
   const tx = new Uint8Array(10_000).fill(1);
@@ -67,19 +69,19 @@ async function open(page: Page, info: TestInfo, notes = ""): Promise<Locator> {
     for (const [b, bit] of [0, ...data, parity].entries()) tx.fill(bit, from + b * PER_MS, from + (b + 1) * PER_MS);
   }
   writeFileSync(csv, ["Time [s],WAKE,TX,I [A]", ...Array.from(mA, (v, i) => `${(i / 1e4).toFixed(4)},${wake[i]},${tx[i]},${(v / 1e3).toFixed(4)}`), ""].join("\n"));
-  execFileSync(CLI, ["convert", "csv", csv, "-o", file], { stdio: "ignore" });
+  execFileSync(CLI, ["convert", "csv", csv, ...shape, "-o", file], { stdio: "ignore" });
   await page.route("**/fixtures/wakes.tickwave", (r) => r.fulfill({ body: readFileSync(file) }));
   if (notes) {
     const id = /blake3:\w+/.exec(execFileSync(CLI, ["info", file], { encoding: "utf8" }))![0];
     await page.route("**/fixtures/wakes.toml", (r) => r.fulfill({ contentType: "text/plain", body: `format = "tickwave-annotations/1.1"\nrecording_id = "${id}"\n${notes}` }));
   }
-  await page.goto(`/e2e/pages/view.html?open&editor&src=fixtures/wakes.tickwave${notes && "&annotations=fixtures/wakes.toml"}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=fixtures/wakes.tickwave${notes && "&annotations=fixtures/wakes.toml"}${shaping ? "&shaping" : ""}`);
   const view = page.locator("#v");
   await settled(view);
   await openList(view, "pairs");
   await inHead(view, "kind 1").selectOption("fall");
   await beside(view, "I");
-  await expect(rows(view).first().locator(".value")).toHaveText("10.0\u00a0mA");
+  await expect(rows(view).first().locator(".value")).toHaveText(shape.length > 0 ? "\u2013" : "10.0\u00a0mA");
   return view;
 }
 
@@ -271,6 +273,79 @@ test("every list has the choice, which stays from one to the next", async ({ pag
   await openList(view, "errors");
   await inHead(view, "copy").click();
   await expect.poll(async () => (await page.evaluate(() => navigator.clipboard.readText())).split("\n").map((l) => l.split("\t").at(-1))).toEqual(["I charge (µC)", "44.10", "11.10", ""]);
+});
+
+const reshape = (view: Locator, s: Shape) => view.evaluate((v, s) => void ((v as View).shape = s), s);
+/** The current 3 ms later, and only from 4 ms into the first wake to 3 ms into the long one. */
+const LATER: Shape = { I: { offset: 30, keep: { from: 1040, to: 7030 } } };
+const SAVED = ["--offset", "I=3ms", "--keep", "I=104ms..703ms"];
+
+test("while the view moves and trims a channel, its figures, their sum and the list A to B are what the saved recording says", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  /** Every figure as the rows have it, then what A to B says over the first wake and the long one. */
+  const everything = async (view: Locator) => {
+    const all: Record<string, unknown> = {};
+    // A row that reads otherwise than under the figure before.
+    for (const [word, row, reads] of [["charge", 1, "35.60"], ["mean", 1, "1.8"], ["most", 1, "3.0"], ["least", 1, "500"], ["as it starts", 0, "\u2013"]] as const) {
+      await figure(view).selectOption(word);
+      await expect(rows(view).nth(row).locator(".value")).toHaveText(new RegExp(`^${reads}`));
+      await expect.poll(async () => (await values(view)).every((v) => v !== "")).toBe(true);
+      all[word] = await values(view);
+    }
+    for (const k of [0, 6]) {
+      await view.evaluate((v, [start, end]) => void ((v as View).selection = { start, end }), [startOf(k), startOf(k) + WAKES[k][0] * PER_MS]);
+      await openMeasure(view);
+      await expect.poll(saidOf(view, "I")).toMatch(new RegExp(`^[^\u2026]*${["50.00", "10.60"][k / 6]} µC$`));
+      all[k] = await saidOf(view, "I")();
+    }
+    await openList(view, "pairs");
+    return all;
+  };
+  const saved = await everything(await open(page, info, "", { shape: SAVED }));
+  expect(saved.charge).toEqual([...["50.00", "35.60", "37.60", "28.60", "261.6", "10.60", "10.60"].map((c) => `${c}\u00a0µC`), "\u2013"]);
+  const view = await open(page, info, "", { shaping: true });
+  await reshape(view, LATER);
+  await expect(rows(view).first().locator(".value")).toHaveText("\u2013");
+  expect(await everything(view)).toEqual(saved);
+  await figure(view).selectOption("charge");
+  await expect.poll(() => says(view)).toBe("all 8, 434.6 µC");
+  await reshape(view, { I: { offset: 0, keep: null } });
+  await expect.poll(() => values(view)).toEqual(charges(...EVERY));
+  await expect.poll(() => says(view)).toBe("all 8, 816.8 µC");
+});
+
+test("what a trim cuts of a wire is in no count from A to B, nor in what the page hears of it", async ({ page }, info) => {
+  const view = await open(page, info, "", { shaping: true });
+  const over = (start: number, end: number) =>
+    view.evaluate((v, at) => {
+      const heard = new Promise((done) => v.addEventListener("tickwave-select", (e) => done((e as CustomEvent<{ edges: Record<string, number> }>).detail.edges.WAKE), { once: true }));
+      (v as View).selection = at;
+      return heard;
+    }, { start, end });
+  expect(await over(0, 10_000)).toBe(16);
+  await openMeasure(view);
+  await expect.poll(saidOf(view, "WAKE")).toMatch(/^16 \| 8 \| /);
+  // From inside the first wake to inside the third, 2 ms later.
+  await reshape(view, { WAKE: { offset: 20, keep: { from: 1050, to: 3050 } } });
+  await expect.poll(saidOf(view, "WAKE")).toBe("4 | 2 | 100.0 ms | 100.0 ms | 100.0 ms | 10.00 Hz");
+  expect(await over(3000, 9000)).toBe(1);
+  await expect.poll(saidOf(view, "WAKE")).toBe("1 | 1 | fewer than two rising edges");
+  expect(await over(5000, 9000)).toBe(0);
+  await expect.poll(saidOf(view, "WAKE")).toBe("\u2013 | \u2013 | \u2013 | \u2013 | \u2013 | \u2013");
+  // As the page hears it with the list closed.
+  await openList(view, "pairs");
+  expect(await over(3000, 9001)).toBe(1);
+});
+
+test("a trim changes the figures beside a list of notes, too", async ({ page }, info) => {
+  // Without the decoder, which starts again with every shape and has all the lists read again.
+  const view = await open(page, info, NOTES.slice(NOTES.indexOf("[[annotation]]")), { shaping: true });
+  await figure(view).selectOption("charge");
+  await openList(view, "notes");
+  await expect.poll(() => says(view)).toBe("all 3, 270.2 µC");
+  await reshape(view, { I: { offset: 0, keep: { from: 1050, to: 7300 } } });
+  await expect.poll(() => values(view)).toEqual(["70.00\u00a0µC", "\u2013", "90.10\u00a0µC"]);
+  await expect.poll(() => says(view)).toBe("all 3, 160.1 µC");
 });
 
 test("what takes long to add up says how far it is, stops at Escape or Stop, and goes on from there", async ({ page }, info) => {

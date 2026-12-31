@@ -16,7 +16,7 @@ export interface SelectingHost {
 }
 
 /** Nothing the list A to B has read of a stretch. */
-const NONE_READ: ReadonlyMap<number, Promise<Between>> = new Map();
+const NONE_READ: ReadonlyMap<number, Promise<Between | null>> = new Map();
 
 export class Selecting {
   readonly #host: SelectingHost;
@@ -94,7 +94,7 @@ export class Selecting {
     const [counts, cycles] = await Promise.all([
       Promise.all(digital.map(async (t) => (await read.get(t.index))?.edges ?? edgesIn(l, t.index, span))),
       // The event gives the first's periods, from rise to rise however the list counts them.
-      first && (fromRise && read.has(first.index) ? read.get(first.index)!.then((r) => r.cycles) : cyclesOver(l, first.index, span, "rise")),
+      first && (fromRise && read.has(first.index) ? read.get(first.index)!.then((r) => r?.cycles) : cyclesOver(l, first.index, span, "rise")),
     ]);
     const tb = l.info.timebase;
     const stats = cycles?.periods;

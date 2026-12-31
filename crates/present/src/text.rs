@@ -36,6 +36,16 @@ impl Labels {
     }
 }
 
+/// The first of `first`, and it as `numbered` from 2 on, that isn't `taken`.
+pub fn free_name(
+    first: &str,
+    numbered: impl Fn(u32) -> String,
+    taken: impl Fn(&str) -> bool,
+) -> String {
+    let mut all = std::iter::once(first.to_owned()).chain((2..).map(numbered));
+    all.find(|name| !taken(name)).unwrap_or_default()
+}
+
 /// The kinds that the labels of `schema`'s kinds `of` takes read a field of through a link.
 pub(crate) fn label_targets(schema: &Schema, of: impl Fn(KindId) -> bool) -> Vec<KindId> {
     let mut out = vec![];

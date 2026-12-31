@@ -4,14 +4,15 @@
 use std::ops::Range;
 
 use egui::{Pos2, Rect};
+use escapement_tickwave_view::ChannelInfo;
 use escapement_tickwave_view::format::annotations::Annotation;
 use escapement_tickwave_view::overlay::Overlay;
-use escapement_tickwave_view::{alike, moved_with};
 
 use crate::column::Placed;
+use crate::note_moves::NoteMoves;
 use crate::rows::Row;
 use crate::state::{Kept, ShapeState};
-use crate::viewer::{Facts, Viewer};
+use crate::viewer::{Facts, Moves, Viewer};
 
 pub(crate) const AXIS_HEIGHT: f32 = 24.0;
 /// Room above and below the key's labels.
@@ -472,64 +473,50 @@ impl Shift {
     }
 }
 
-/// How each channel's row draws the answer held moved since that answer was read, by index; empty
-/// where none does.
+/// How the rows and the notes draw the answer held, as they have moved since that answer was read.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Shifts(Vec<Shift>);
+pub(crate) struct Shifts {
+    /// Each channel's row, by index.
+    channels: Vec<Shift>,
+    /// Where the notes were as the answer was read, and where they lie.
+    notes: [NoteMoves; 2],
+}
 
 impl Shifts {
-    /// Each of `channels` as `shape` has it, against `held`'s moves of those moved then.
-    pub(crate) fn since(shape: &ShapeState, channels: usize, held: &[(usize, i64)]) -> Self {
+    /// Those of `channels` as `shape` has them, against `held`'s moves of those moved then.
+    pub(crate) fn since(shape: &ShapeState, channels: &[ChannelInfo], held: &Moves) -> Self {
         let moved = |c: usize| held.iter().find(|m| m.0 == c).map_or(0, |m| m.1);
-        let shifts = (0..channels).map(|c| Shift {
+        let shifts = (0..channels.len()).map(|c| Shift {
             from: moved(c),
             to: shape.moved(c),
             longer: shape.longer(c),
         });
-        let mut shifts: Vec<Shift> = shifts.collect();
-        if shifts.iter().all(|shift| shift.is_none()) {
-            shifts.clear();
+        Self {
+            channels: shifts.collect(),
+            notes: [(*held.notes).clone(), shape.note_moves(channels)],
         }
-        Self(shifts)
     }
 
     /// Channel `c`'s.
     pub(crate) fn of(&self, c: usize) -> Shift {
-        self.0.get(c).copied().unwrap_or_default()
+        self.channels.get(c).copied().unwrap_or_default()
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    /// Whether the notes lie where they were read.
+    pub(crate) fn no_notes(&self) -> bool {
+        self.notes.iter().all(NoteMoves::is_empty)
     }
 
     /// The ticks note `a` is drawn from where the answer held has it.
-    pub(crate) fn of_note(&self, a: &Annotation, facts: &Facts) -> i64 {
+    pub(crate) fn of_note(&self, a: &Annotation) -> i64 {
         let measured = a.measure.as_ref().map(|m| m.channel.as_str());
-        let shift = self.of_named(&a.channels, measured, facts);
+        let shift = self.of_named(&a.channels, measured);
         shift.on(a.start).saturating_sub(a.start)
     }
 
-    /// An annotation's on `channels` that measures `measure`, by name, as `Recording::moved` moves it:
-    /// where its channels moved alike as the answer was read, and where they do now.
-    pub(crate) fn of_named(
-        &self,
-        channels: &[String],
-        measure: Option<&str>,
-        facts: &Facts,
-    ) -> Shift {
-        if self.is_empty() {
-            return Shift::default();
-        }
-        let by = |of: fn(Shift) -> (i64, f64)| {
-            let named = |name: &str| {
-                let c = facts.channels.iter().position(|c| c.name == name)?;
-                Some(of(self.of(c)))
-            };
-            let every = alike(self.0.iter().map(|&shift| of(shift)));
-            moved_with(channels, measure, named, every).unwrap_or_default()
-        };
-        let (from, _) = by(|shift| (shift.from, 0.0));
-        let (to, longer) = by(|shift| (shift.to, shift.longer));
+    /// An annotation's on `channels` that measures `measure`.
+    pub(crate) fn of_named(&self, channels: &[String], measure: Option<&str>) -> Shift {
+        let [(from, _), (to, longer)] = self.notes.each_ref().map(|n| n.goes(channels, measure));
         Shift { from, to, longer }
     }
 }

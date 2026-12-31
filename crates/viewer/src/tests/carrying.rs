@@ -95,7 +95,7 @@ pub(super) fn bundled(app: &mut App) -> std::collections::BTreeMap<String, Strin
 }
 
 /// Frames until the list shows note `id` at tick `at`, and where that row is.
-fn listed(app: &mut App, ctx: &Context, id: &str, at: i64) -> egui::Pos2 {
+pub(super) fn listed(app: &mut App, ctx: &Context, id: &str, at: i64) -> egui::Pos2 {
     let tb = capture(app).viewer().recording(|r| r.timebase());
     let at = escapement_tickwave_egui::view::readouts::format_interval(at, tb, Ratio::ONE);
     let words = format!("{at}  {id}").replace('\u{a0}', " ");

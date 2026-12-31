@@ -25,6 +25,13 @@
   made it. **Change its levels…** in the channel's menu opens the levels again.
 - **A note goes with its channels.** While you're shaping a capture, a note on several channels moves once
   you've moved them all by the same time.
+- **A recording you add brings its notes, decoders and persistence views along,** as `merge` does, with the
+  changes you haven't saved. You see them while you line the recordings up. Once you've saved, a line says
+  what came from which file.
+- A unit you type later shows at once in the currents, powers and differences worked out from that channel.
+- A worked-out channel that you removed from a capture doesn't come back through a merge.
+- The list A to B counts only what a trim keeps, as the saved recording will.
+- Save says which channel is missing for one that's worked out from it.
 
 ### On the web
 
@@ -32,7 +39,16 @@
 - A view in an article has Open in tickwave before it's opened, too, beside Open.
 - Dragging and zooming a recording with a hundred channels or more goes smoother, and the line over a view
   counts them where it named every one.
+- The Open page doesn't hang on a recording with hundreds of thousands of notes.
 - Leaving the page while a change is still going into the sidecar asks first.
+- Taking a merge apart keeps Save for a channel that you worked out on a finished recording.
+- A recording's only note stays out of a merge once you've taken it out.
+- Pressing a moved channel's shortest or longest period goes to where it is.
+- The time axis over scrolled rows turns dark with the rest of the view.
+- While a recording's notes are still being read, **time between two wires** waits for them. It moved aside
+  as their count came in.
+- In Firefox, Ctrl+Z in a note you're writing also takes back what you typed before you gave the note its
+  place.
 
 ### The native viewer
 
@@ -46,6 +62,11 @@
 - A note on a decoded item doesn't lose its place while the notes are read again.
 - The strip over a recording that's still being written no longer jumps as it fills up.
 - A merge that is made again keeps the rows of channels worked out from others.
+- A channel worked out from others moves with the first of them, and so does a note on it.
+- Saving a merge or a stretch shows how far it is, and Cancel stops it.
+- Save a merge while it's being made again with another stretch, and Shape again has that stretch.
+- An option in a list of choices can be pressed anywhere on its row.
+- The small traces beside your notes reach as far as the notes are long, as on the page.
 
 ### Decoders
 
@@ -77,25 +98,27 @@
   text font for `labels`, so your rows' names take another width, and a line of notes is 18 px high.
   A graph shows a simulator's wires by short names where `Graph::names` gives none. `Viewer::names` has them
   for words of your own, and `ChannelRow::of` takes them. `SmallRecording::of` draws the channels you name.
-- **`desktop`.** With the `buttons` feature, `raise_buttons` gives a window the buttons that tickwave's own
-  viewer has.
-  for words of your own, and `ChannelRow::of` takes them.
-  For an Undo of your own, `Lays` has `kept` and `put_back`, and `Decode` has `take_recipe` and `row_of`.
+  For an Undo of your own, `Lays` has `kept` and `put_back` in place of `undo`, and `Decode` has
+  `take_recipe` and `row_of`.
   `Graph::two_levels` shows the form for a digital channel, and `TwoLevels` holds it. `RowWay` has `Digital`
   and `Levels`, and `ShapeState::set_follows` has one channel move with another.
+- **`desktop`.** With the `buttons` feature, `raise_buttons` gives a window the buttons that tickwave's own
+  viewer has.
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
 - `format`'s `bundle::bundled_tail_on` takes the threads to compress on, and says after each part of the
   annotations how many are done.
 - **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
   `derive::resolve` leaves those out, and `derive::levels` checks them. `merge::worked` can make one again at
-  other levels while a note or a decoder names it. `merge` takes an `Output`, which it can read back, and
-  `Input` has the sidecar `beside` a recording. `Note` has other variants.
+  other levels while a note or a decoder names it. `merge` takes an `Output`, which it can read back.
+  `Input` has the sidecar `beside` a recording. `Settings::preview` gives a merge's notes before there is
+  one, and `came_along` says what came. `Note` has other variants.
 - **`look`.** `Crossings` reads what a digital channel made from an analog one would show, without making
   it: its trace over some columns, its edges, and how many it has. `rests` gives the two values that the
   analog channel rests at, for the levels to lie between. `names` says what the channels of a recording
   show under.
 - **`present`.** What a persistence view is called takes a `By`, for the name shown or the whole one.
-- **`view`.** `moved_with` and `alike` say how far a note goes where its channels are moved.
+- **`view`.** `moved_with` and `alike` say how far a note goes where its channels are moved. With
+  `Recording::with_annotations_moved` you say it yourself.
 
 ## v0.4.0
 

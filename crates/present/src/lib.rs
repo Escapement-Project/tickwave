@@ -79,8 +79,8 @@ pub use layout::{Driven, Kept, Lanes, driver_paint, every_cell, painted, spans};
 pub use rank::rank;
 pub use text::{
     END_UNKNOWN, Labels, Row, candidates, cut_label, field_name, first_fitting, flat_fields,
-    heading, hover, label, link_role, part_texts, part_title, status, time, unknown_end, unknowns,
-    when,
+    free_name, heading, hover, label, link_role, part_texts, part_title, status, time, unknown_end,
+    unknowns, when,
 };
 
 /// Whether an item is a condition: closed incomplete, or holding a value it could not know.

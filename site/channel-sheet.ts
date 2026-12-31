@@ -57,6 +57,11 @@ export class ChannelSheet {
     this.#sheet.shut(false);
   }
 
+  /** Where it's open, says what the row has now: Undo put something back. */
+  again(): void {
+    if (this.#row) this.#fill();
+  }
+
   #fill(): void {
     const row = this.#row!;
     const { shown, whole } = this.#host.own(row);
@@ -85,6 +90,7 @@ function unitOf(of: HTMLInputElement): HTMLElement {
   const label = document.createElement("label");
   const f = Object.assign(document.createElement("input"), { type: "text", value: of.value, spellcheck: false, autocomplete: "off", placeholder: "none" });
   f.addEventListener("input", () => (of.value = f.value));
+  f.addEventListener("change", () => of.dispatchEvent(new Event("change", { bubbles: true })));
   label.append("Unit", f);
   return label;
 }

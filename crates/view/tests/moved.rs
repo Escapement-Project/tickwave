@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use common::{FIXTURES, fixture, open, tabled};
 use escapement_tickwave_bench::digital_declaration;
+use escapement_tickwave_format::annotations::Annotation;
 use escapement_tickwave_format::encode::{Options, encode};
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
@@ -958,6 +959,21 @@ fn a_marker_on_several_channels_or_none_moves_where_they_all_move_alike() {
         [1_000, 2_200, 3_000, 3_700],
         "the two apart, one of them measured"
     );
+    // Where whoever shows it says how far each goes, the channels' moves don't.
+    let moved = rec.moved(&[(clk, 700)]).unwrap();
+    let by = |a: &Annotation| if a.channels.is_empty() { -2_500 } else { 40 };
+    let moved = moved.with_annotations_moved(by).unwrap();
+    let page = moved.markers(i64::MIN..i64::MAX, None, 10);
+    let at: Vec<_> = (page.entries.iter())
+        .map(|m| (&*m.annotation.id, m.annotation.start))
+        .collect();
+    let now = [
+        ("every", 500),
+        ("both", 1_040),
+        ("one", 1_540),
+        ("measured", 4_040),
+    ];
+    assert_eq!(at, now, "in their order there");
 }
 
 #[test]

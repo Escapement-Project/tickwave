@@ -85,8 +85,8 @@ export function analogCells(c: AnalogChannel, { at, statistics: s }: AnalogRead,
 }
 
 /** A digital channel's cells from A to B, its cycles counted from its rises or its falls. */
-export function digitalCells(c: DigitalChannel, read: Between | undefined, from: CyclesAsk["from"], timebase: Ratio): Cell[] {
-  if (!read) return some(WAITS, COLUMNS);
+export function digitalCells(c: DigitalChannel, read: Between | null | undefined, from: CyclesAsk["from"], timebase: Ratio): Cell[] {
+  if (!read) return some(read === null ? NONE : WAITS, COLUMNS);
   if (read.stays !== null) return [{ says: `stays ${read.stays ? "high" : "low"}`, wide: COLUMNS }];
   const { starts, periods } = read.cycles;
   const counts = [{ says: formatCount(read.edges) }, { says: formatCount(starts) }];

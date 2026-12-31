@@ -138,8 +138,8 @@ fn the_list_heads_each_recordings_rows() {
         .map(|n| node(&all, &format!("Align {n} by")).rect)
         .to_vec();
     assert_eq!(aligns[0].x_range(), aligns[1].x_range());
-    let along = "Those written by hand don't, and nor do its decoders.";
-    assert!(all.iter().any(|n| n.value.ends_with(along)), "{along}");
+    let along = "What comes along: 5 notes on energy.tickwave.";
+    assert!(all.iter().any(|n| n.value == along), "{all:?}");
     let save = node(&all, "Save");
     assert!(!save.off && save.says == "Save identify-swd+energy.tickwave");
     let groups: Vec<(String, Vec<usize>)> = shape(&app).groups().to_vec();
@@ -570,7 +570,7 @@ fn remove_merges_whats_left_or_shows_the_one_left() {
 }
 
 /// The channels of the recording shown, by name, in its order.
-fn channels_of(app: &App) -> Vec<String> {
+pub(super) fn channels_of(app: &App) -> Vec<String> {
     let capture = app.tab.capture.as_ref().unwrap();
     (capture.viewer()).recording(|r| r.channels().iter().map(|c| c.name.clone()).collect())
 }
@@ -765,16 +765,9 @@ fn save_writes_the_merge_the_cli_writes() {
     let saved = shown.stage.saved().unwrap();
     let (took, report) = (saved.written.took.clone(), saved.written.stored.clone());
     assert!(took.contains(", merged in "), "{took}");
-    let programs = "Input 1 (identify-swd): 687 generated annotations carried. Input 2 (energy): ";
-    assert!(
-        report.starts_with(programs),
-        "what the merge carried, each note a sentence: {report}"
-    );
-    let along = saved.written.carried.clone().unwrap_or_default();
-    assert_eq!(
-        along,
-        "The recording holds 8 notes from identify-swd.tickwave."
-    );
+    let along = "What came along: 695 notes on identify-swd.tickwave; 5 notes on energy.tickwave.";
+    assert_eq!(report, along);
+    assert_eq!(saved.written.carried, None);
     quiet(&mut app, &ctx);
     let said = quiet(&mut app, &ctx);
     assert!(said.iter().any(|(l, _)| l.contains(&took)), "{said:?}");
@@ -969,8 +962,7 @@ fn save_takes_each_time_on_its_own_ticks() {
     let plan = crate::save::MergePlan {
         inputs: list.merged().unwrap().inputs.clone(),
         settings,
-        first: None,
-        decoders: Default::default(),
+        decoders: None,
         opens: crate::carry::Opens::default(),
         destination: dir.path().join("moved.tickwave"),
     };
@@ -1143,8 +1135,7 @@ fn a_merges_save_cancelled_at_its_end_places_nothing() {
     let plan = crate::save::MergePlan {
         inputs: merging.inputs.clone(),
         settings,
-        first: None,
-        decoders: Default::default(),
+        decoders: None,
         opens: crate::carry::Opens::default(),
         destination: to.clone(),
     };

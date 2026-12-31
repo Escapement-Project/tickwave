@@ -242,6 +242,10 @@ test("what is kept in sight has the viewer's background, as a page sets it, and 
   await expect(kept).toHaveCSS("box-shadow", /rgb\(200, 0, 0\)/);
   await expect(kept).toHaveCSS("background-color", "rgb(10, 20, 30)");
   await expect(view.locator(".over")).toHaveCSS("background-color", "rgb(10, 20, 30)");
+  // As day turns to night, too, while it stands there.
+  await page.addStyleTag({ content: "@media (prefers-color-scheme: dark) { :root { color-scheme: dark; } #v::part(viewer) { background: rgb(40, 50, 60); } }" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(kept).toHaveCSS("background-color", "rgb(40, 50, 60)");
   await scrollPage(page, -5000);
   await expect(kept).toHaveCount(0);
 });

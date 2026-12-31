@@ -34,6 +34,8 @@ export interface Taken {
 export interface Row extends Taken {
   readonly el: HTMLElement;
   readonly take: HTMLInputElement;
+  /** Of one worked out here, as the recording shown has it. */
+  unit: string | null;
   /** Its own name, which opens its sheet. */
   readonly opens: HTMLButtonElement;
   /** The name it gets, empty while that is the one it has. */
@@ -117,6 +119,8 @@ export class Taking {
   readonly #kept = make("span", "");
   readonly #under: HTMLElement;
   #rows: Row[] = [];
+  /** Those the reader removed, which `stand` can bring back. */
+  #off: Row[] = [];
   #heads: Head[] = [];
   /** By a row's key: its edges, and its move in words. */
   readonly #edges = new Map<string, number>();
@@ -160,7 +164,8 @@ export class Taking {
 
   /** That, and as it's shown until Save gives it. */
   called = (key: string): Name => {
-    const [row, whole] = [this.row(key), this.nameOf(key)];
+    const row = this.row(key) ?? this.#off.find((r) => r.key === key);
+    const whole = row?.name.value.trim() || key;
     return { shown: row && whole === row.own ? this.ownOf(row).shown : whole, whole };
   };
 
@@ -169,6 +174,7 @@ export class Taking {
     this.#edges.clear();
     this.#moved.clear();
     this.#rows = channels.map((c) => this.#row(c, null));
+    this.#off = [];
     for (const name of this.folded) if (!heads.includes(name)) this.folded.delete(name);
     this.#heads = heads.map((name, k) => this.#head(name, k));
     this.fillClocks({});
@@ -195,6 +201,23 @@ export class Taking {
   drop(row: Row): void {
     this.#rows = this.#rows.filter((r) => r !== row);
     this.#count();
+  }
+
+  /** Takes the channel of `row` away, for `stand` to bring back. */
+  remove(row: Row): void {
+    this.#off = [...this.#off.filter((r) => r.key !== row.key), row];
+    this.drop(row);
+  }
+
+  /** Has the rows `keys` and no other, in that order; whether those are others than it had. */
+  stand(keys: readonly string[]): boolean {
+    const all = new Map([...this.#off, ...this.#rows].map((r) => [r.key, r]));
+    const rows = keys.flatMap((key) => all.get(key) ?? []);
+    const others = rows.length !== this.#rows.length || rows.some((r) => !this.#rows.includes(r));
+    this.#rows = rows;
+    this.#off = [...all.values()].filter((r) => !rows.includes(r));
+    this.#count();
+    return others;
   }
 
   /** What `row`'s channel is: for one worked out here from what, by the names typed. */
@@ -245,7 +268,7 @@ export class Taking {
   #sayNames(): void {
     const taken = new Map(this.#rows.flatMap((r) => [[r.own, r], [r.name.value.trim(), r]]));
     this.#short.clear();
-    for (const r of this.#rows) {
+    for (const r of [...this.#rows, ...this.#off]) {
       const { shown } = this.#recorded.of(r.key);
       if (r.key === r.own && shown !== r.own && (taken.get(shown) ?? r) === r) this.#short.set(r.key, shown);
       const says = this.ownOf(r).shown;
@@ -258,6 +281,11 @@ export class Taking {
   /** What of it the view takes that shows the recording `info`. */
   own(info: RecordingInfo): CaptureOwn {
     this.#recorded = new Names(info);
+    // The unit of one worked out here follows from those it's worked out from.
+    for (const c of info.channels) {
+      const row = this.row(c.name);
+      if (c.kind === "analog" && row?.derive) row.el.querySelector(".unit")!.textContent = row.unit = c.unit;
+    }
     this.#sayNames();
     const shown = new Set(info.channels.map((c) => c.name));
     const rows = this.#rows.filter((r) => shown.has(r.key));
@@ -328,13 +356,13 @@ export class Taking {
   }
 
   /** Those of `saved` whose recordings are still here, in ticks of `tb`. */
-  clocks({ clocks, timebase }: Fields, tb: Ratio): Record<string, GroupClock> {
+  clocks({ clocks, timebase }: Pick<Fields, "clocks" | "timebase">, tb: Ratio): Record<string, GroupClock> {
     const here = this.#heads.flatMap(({ name }) => (clocks[name] ? [[name, clocks[name]] as const] : []));
     return Object.fromEntries(here.map(([name, c]) => [name, { ...c, pins: c.pins.map((t) => rescale(t, timebase ?? tb, tb)) }]));
   }
 
   /** The edges that met in `saved`, of recordings and channels still here, in ticks of `tb`. */
-  fillMets({ mets, timebase }: Fields, tb: Ratio): void {
+  fillMets({ mets, timebase }: Pick<Fields, "mets" | "timebase">, tb: Ratio): void {
     const edge = (e: EdgeOf): EdgeOf => ({ ...e, tick: rescale(e.tick, timebase ?? tb, tb) });
     for (const [name, { moved, onto }] of mets) {
       if (this.#heads.some((h) => h.name === name) && this.row(moved.channel) && this.row(onto.channel)) this.#meet(name, { moved: edge(moved), onto: edge(onto) });
@@ -380,7 +408,7 @@ export class Taking {
     };
   }
 
-  restore(saved: Fields): void {
+  restore(saved: Pick<Fields, "rows" | "aligns">): void {
     for (const r of this.#rows) {
       const f = saved.rows.get(r.key);
       if (!f) continue;
@@ -390,6 +418,7 @@ export class Taking {
       if (r.times) for (const [i, el] of timesOf(r.times).entries()) el.value = f.times[i] ?? "";
     }
     for (const h of this.#heads) aligned(h.align, saved.aligns.get(h.name) ?? "");
+    this.#sayNames();
     this.#sayMets();
     this.#count();
   }

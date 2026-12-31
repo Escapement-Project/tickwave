@@ -5,10 +5,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Column, Totals, type Figured } from "../src/elements/figured.ts";
 import type { TotalsRead } from "../src/pairs.ts";
-import type { AnalogChannel, Source } from "../src/source.ts";
+import type { AnalogChannel, RecordingInfo, Source } from "../src/source.ts";
 
 const channel = { kind: "analog", name: "I", unit: "A", resolution: 1e-6, significant: 4, statistics: { unit: "C" } } as unknown as AnalogChannel;
-const figured = (source: Partial<Source>, total = true): Figured => ({ source: source as Source, index: 0, channel, name: "I", word: total ? "charge" : "most", orders: total ? ["most charge", "least charge"] : null });
+const figured = (source: Partial<Source>, total = true): Figured => ({ source: source as Source, info: {} as RecordingInfo, index: 0, channel, name: "I", word: total ? "charge" : "most", orders: total ? ["most charge", "least charge"] : null });
 const signal = new AbortController().signal;
 
 /** Each stretch's figure is a millionth of its length, two of them a turn. */

@@ -591,7 +591,7 @@ On the Open page and in the [native viewer](native-viewer.md), Ctrl+Z takes back
 and Ctrl+Shift+Z makes it again. On a Mac, it's Cmd. Both are under the recording's name too, where Undo
 says what it would take back. That's the way to them on a phone.
 
-When you take a note, a decoder or a row away, or trim a channel, a line says so for 8
+When you take a note, a decoder, a row or a channel away, or trim a channel, a line says so for 8
 seconds, with Undo beside it. If what comes back lies outside the window, the view goes there.
 
 Undo covers what Save would write: your notes, the decoders and their settings, the errors you expect,
@@ -602,7 +602,7 @@ you keep, and how they're moved and trimmed. It leaves alone where you look, the
 - **One drag is one step**, and so is a run of presses on an arrow key.
 - **You can go back past a Save**, to how the recording was when you opened it. When you save a capture
   or a merge, you go on with the recording that Save made, and Undo starts over. It also does when you add
-  a recording, or a channel worked out from others.
+  a recording, and when you add or change a channel worked out from others.
 - **In a field, the keys take back what you typed there.** A note you're writing counts once you add it.
 
 ## Opening a recording
@@ -629,8 +629,9 @@ To open another, press the recording's name and choose Open another…. The one 
 the next one opens. If it came from a list, you get the list again.
 
 To put a second capture on the same time axis as one from your computer, drop it on the view, or
-choose Add a recording to this one… at the name. Then line them up by hand. If you opened a recording
-without its sidecar, choose Open annotations from a file… there.
+choose Add a recording to this one… at the name. Its notes and decoders come with it. Then [line them
+up by hand](converter.md#adding-another-capture). If you opened a recording without its sidecar, choose
+Open annotations from a file… there.
 
 ## Sending a recording to somebody
 

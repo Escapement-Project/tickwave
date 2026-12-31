@@ -638,6 +638,11 @@ export class List {
     this.render();
   }
 
+  /** The view shapes the recording otherwise: what stands beside the rows is read again. */
+  reshaped(): void {
+    if (this.#source) this.#later();
+  }
+
   /** What the rows say changed with the decode: all are read again, wherever they stand. */
   changed(): void {
     this.#afresh = this.#seq + 1;
@@ -1747,7 +1752,7 @@ export class List {
     if (!source || reading?.to === to) return;
     const name = source.file;
     const save = (text: BlobPart[]) => {
-      download(this.el, name!, new Blob(text, { type: "text/plain" }));
+      download(name!, new Blob(text, { type: "text/plain" }));
       this.#say(`Saved ${name}`);
     };
     const column = this.#figured && name?.endsWith(".tsv") ? new Column(this.#figured) : null;

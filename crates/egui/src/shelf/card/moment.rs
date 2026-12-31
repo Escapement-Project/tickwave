@@ -26,7 +26,7 @@ use crate::shelf::act::Act;
 use crate::shelf::rows::Key as RowKey;
 use crate::shelf::trace::step;
 use crate::shelf::{Scene, icons};
-use crate::viewer::{AroundAsk, AroundRead, ChannelDid, Pending, Viewer, valued};
+use crate::viewer::{AroundAsk, AroundRead, ChannelDid, Pending, ReadAs, Viewer, valued};
 
 /// How tall a row is, by the room there is, and how few of them it has at least.
 const LEAST: f32 = 24.0;
@@ -45,17 +45,14 @@ const SPARE: f32 = 3.0;
 /// An analog channel that changes by less than this share of its row's scale says one figure.
 const STEADY: f64 = 1.0 / 32.0;
 
-/// The recording and the moves channels were read with (`Viewer::read_as`).
-type Of = (u64, u64, Vec<(usize, i64)>);
-
 /// How a card's moment was last drawn.
 #[derive(Default)]
 pub(in crate::shelf) struct View {
     /// All its rows show.
     whole: bool,
     /// What the channels did, and what was asked for it.
-    read: Option<(Of, AroundAsk, AroundRead)>,
-    pending: Option<(Of, AroundAsk, Pending<AroundRead>)>,
+    read: Option<(ReadAs, AroundAsk, AroundRead)>,
+    pending: Option<(ReadAs, AroundAsk, Pending<AroundRead>)>,
     /// How many times they were read.
     reads: u64,
     /// What the last frame drew needs of them.
@@ -92,8 +89,8 @@ impl View {
             // Drawn in this frame yet, for which it came too late.
             ctx.request_discard("what the channels did was read");
         }
-        let same = |(was, asked): (&Of, &AroundAsk)| *was == of && *asked == ask;
-        let has = |(o, a, read): &(Of, AroundAsk, AroundRead)| same((o, a)) && !read.unread;
+        let same = |(was, asked): (&ReadAs, &AroundAsk)| *was == of && *asked == ask;
+        let has = |(o, a, read): &(ReadAs, AroundAsk, AroundRead)| same((o, a)) && !read.unread;
         let has = self.read.as_ref().is_some_and(has);
         let waits = self.pending.as_ref().is_some_and(|(o, a, _)| same((o, a)));
         if !has && !waits {

@@ -1,6 +1,7 @@
 use super::*;
 use crate::annotation_bundle::Filed;
 use crate::carry;
+use crate::testing::moves;
 use escapement_tickwave_egui::shelf::Written;
 use escapement_tickwave_format::annotations::Time;
 use std::fs;
@@ -986,9 +987,9 @@ fn a_held_document_shows_its_notes_moved_and_keeps_them_unmoved() {
     assert_eq!(document.last_saved(true), None);
     assert_eq!(document.notes(), 2);
     let shape = |document: &mut Document, (clk, dio)| {
-        let moves = || vec![("SWCLK".into(), clk), ("SWDIO".into(), dio)];
-        assert!(document.shaped(moves()));
-        assert!(!document.shaped(moves()), "as it was");
+        let moves = moves(&document.viewer, &[clk, dio]);
+        assert!(document.shaped(moves.clone()));
+        assert!(!document.shaped(moves), "as it was");
     };
     let ends = |document: &Document, id: &str| {
         let (note, _) = document.written(document.entry(id).unwrap(), None, 0..0);
@@ -1063,12 +1064,13 @@ fn a_name_given_or_let_go_changes_the_times_with_it() {
     });
     let named = "\n[[annotation]]\nid = \"own\"\nref = \"gen/read\"\n";
     assert_eq!(text, [&head, named, alias].concat());
-    document.shaped(vec![("SWCLK".into(), 100), ("SWDIO".into(), 500)]);
+    let moved = moves(&document.viewer, &[100, 500]);
+    document.shaped(moved);
     let (note, named_by) = document.written(document.entry("alias").unwrap(), None, 0..0);
     assert_eq!((note.start, note.end), (Some(5500), Some(6500)));
     assert_eq!(note.channels, ["SWDIO"]);
     assert_eq!(named_by.map(|n| (n.start, n.end)), Some((5500, Some(6500))));
-    document.shaped(Vec::new());
+    document.shaped(NoteMoves::default());
     let text = change(&mut document, "alias", |note| note.names = None);
     let timed = "\n[[annotation]]\nid = \"alias\"\nstart = \"5.000 µs\"\nend = \"6.000 µs\"\n\
                  channels = [\"SWDIO\"]\n";

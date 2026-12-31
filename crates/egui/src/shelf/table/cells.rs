@@ -109,7 +109,8 @@ impl Totals {
 pub(super) enum Read {
     /// An analog channel's value at A, and at B where that is placed.
     Values(Vec<Option<f64>>),
-    Between(Between),
+    /// None where a wire has nothing there.
+    Between(Option<Between>),
     /// The pulse of a wire that A lies in; None where nothing is recorded.
     Pulse(Option<Box<PulseFigures>>),
     Failed(String),
@@ -167,7 +168,8 @@ pub(super) fn cells(
 ) -> Vec<Cell> {
     match read {
         Some(Read::Failed(why)) => vec![wide(why, COLUMNS)],
-        Some(Read::Between(read)) => between_cells(read, falls, timebase),
+        Some(Read::Between(None)) => vec![cell(NONE); COLUMNS],
+        Some(Read::Between(Some(read))) => between_cells(read, falls, timebase),
         Some(Read::Pulse(read)) => pulse_cells(read.as_deref()),
         Some(Read::Values(at)) => analog_cells(c, Some(at), totals, both),
         None if is_wire(c) => vec![cell(WAITS); COLUMNS],
@@ -313,7 +315,7 @@ fn pulse_cells(p: Option<&PulseFigures>) -> Vec<Cell> {
 /// meets, so that neither its edges nor its periods read as whole.
 pub(super) fn note(c: &ChannelInfo, read: Option<&Read>) -> String {
     match read {
-        Some(Read::Between(Between { gaps, .. })) if *gaps > 0 => {
+        Some(Read::Between(Some(Between { gaps, .. }))) if *gaps > 0 => {
             let n = *gaps as u64;
             format!("{} gap{} in span", format_count(n as i64), plural(n))
         }
@@ -360,7 +362,7 @@ pub(super) fn counted(
     totals: Option<&Result<Totals, String>>,
 ) -> (Option<u64>, Option<String>) {
     match (read, totals) {
-        (Some(Read::Between(Between { periods, .. })), _) => {
+        (Some(Read::Between(Some(Between { periods, .. }))), _) => {
             let note = periods.filter(|p| p.used != p.count);
             (periods.map(|p| p.count), note.map(|p| clock_note(&p)))
         }

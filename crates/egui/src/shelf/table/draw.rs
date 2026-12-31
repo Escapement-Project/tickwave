@@ -146,7 +146,7 @@ impl Table {
             Goes::Shortest | Goes::Longest => {
                 let of = self.wanted(line)?;
                 let got = line.read.as_ref().filter(|got| got.of == of)?;
-                let Read::Between(between) = &got.is else {
+                let Read::Between(Some(between)) = &got.is else {
                     return None;
                 };
                 let place = match goes {

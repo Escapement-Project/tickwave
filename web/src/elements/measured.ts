@@ -21,21 +21,36 @@ export interface Span {
  * overview keeps no sums needs every sample of the span. */
 export const SAMPLES_AT_MOST = 4_000_000;
 
-/** How many of digital channel `index`'s gaps meet ticks [from, to): those its info states, or for
- * a channel whose gaps are in pages, those an answer over the span carries: an overview's, which
- * brings no edge, or where the source gives none, its edges'. */
-export async function gapsIn(l: Read, index: number, from: number, to: number): Promise<number> {
-  const c = l.info.channels[index];
-  if (c.kind !== "digital") return 0;
-  if (!c.paged) return gapsMeeting(c.gaps, from, to);
-  const listed = (await l.source.overview(index, from, to, Number.MAX_SAFE_INTEGER))?.listed ?? (await l.source.edges(index, from, to)).listed;
-  const s = spanned(c, listed);
-  return s.kind === "digital" ? gapsMeeting(s.gaps, from, to) : 0;
+/** Digital channel `index` with its gaps in a span: those its info states, or for a channel whose
+ * gaps are in pages, those an answer over the span carries: an overview's, which brings no edge, or
+ * where the source gives none, its edges'. */
+async function withGaps(l: Read, index: number, { start, end }: Span): Promise<DigitalChannel> {
+  const c = l.info.channels[index] as DigitalChannel;
+  if (!c.paged) return c;
+  const listed = (await l.source.overview(index, start, end, Number.MAX_SAFE_INTEGER))?.listed ?? (await l.source.edges(index, start, end)).listed;
+  return spanned(c, listed) as DigitalChannel;
+}
+
+/** Whether channel `index` keeps what it has at `tick`, as a view that shapes trims it. */
+export async function keeps(l: Read, index: number, tick: number): Promise<boolean> {
+  const kept = await l.source.kept?.(index);
+  return !kept || (tick >= kept.from && tick < kept.to);
+}
+
+/** What of a span channel `index` keeps, and up to where an edge ends a period in it: the one on the
+ * span's end does, though it is none of its edges, but not one on the cut, which is cut. */
+async function left(l: Read, index: number, { start, end }: Span): Promise<Span & { readonly closing: number }> {
+  const kept = await l.source.kept?.(index);
+  if (!kept) return { start, end, closing: end + 1 };
+  const from = Math.max(start, kept.from);
+  const to = Math.max(from, Math.min(end, kept.to));
+  return { start: from, end: to, closing: Math.max(to, Math.min(end + 1, kept.to)) };
 }
 
 /** The value of analog channel `index` a cursor at `tick` reads: the sample's whose time holds it,
- * the last where several share a tick; null where none does. */
+ * the last where several share a tick; null where none does, or what it has there is cut. */
 export async function valueAt(l: Read, index: number, tick: number): Promise<number | null> {
+  if (!(await keeps(l, index, tick))) return null;
   const c = l.info.channels[index];
   // A channel whose breaks are in pages is placed by those an answer at the tick carries.
   const cc = c.kind === "analog" && c.paged ? spanned(c, (await l.source.samples(index, tick, tick + 1)).listed) : c;
@@ -48,8 +63,9 @@ export async function valueAt(l: Read, index: number, tick: number): Promise<num
 }
 
 /** The pulse of digital channel `index` that `tick` lies in, as the label at the pointer gives it;
- * null where the channel records nothing there. */
+ * null where the channel records nothing there, or what it has there is cut. */
 export async function pulseAt(l: Read, index: number, tick: number): Promise<PulseFigures | null> {
+  if (!(await keeps(l, index, tick))) return null;
   const c = l.info.channels[index];
   if (c.kind !== "digital" || (!c.paged && !inChannel(c, tick))) return null;
   const e = await l.source.edges(index, tick, tick + 1);
@@ -70,25 +86,26 @@ export interface Between {
   readonly cycles: Cycles;
 }
 
-/** A period that ends on the span's end is one of its cycles, though the edge there is none of its
- * edges. */
-const cyclesAsk = (from: CyclesAsk["from"], { start, end }: Span): CyclesAsk => ({ from, start, end, closing: end + 1 });
-
-/** The edges of digital channel `index` over a span, counted from the source's index where it keeps
- * one. */
-export async function edgesIn(l: Read, index: number, { start, end }: Span): Promise<number> {
+/** The edges of digital channel `index` over what it keeps of a span, counted from the source's
+ * index where it keeps one. */
+export async function edgesIn(l: Read, index: number, span: Span): Promise<number> {
+  const { start, end } = await left(l, index, span);
   return (await l.source.edgeCount?.(index, start, end)) ?? countEdges((await l.source.edges(index, start, end)).ticks, start, end);
 }
 
-export function cyclesOver(l: Read, index: number, span: Span, from: CyclesAsk["from"]): Promise<Cycles> {
-  return cyclesIn(l.source, index, l.info.channels[index], cyclesAsk(from, span));
+/** Its cycles there. */
+export async function cyclesOver(l: Read, index: number, span: Span, from: CyclesAsk["from"]): Promise<Cycles> {
+  return cyclesIn(l.source, index, l.info.channels[index], { from, ...(await left(l, index, span)) });
 }
 
-export async function between(l: Read, index: number, span: Span, from: CyclesAsk["from"]): Promise<Between> {
-  const c = l.info.channels[index] as DigitalChannel;
-  const { start, end } = span;
-  const [edges, gaps, cycles] = await Promise.all([edgesIn(l, index, span), gapsIn(l, index, start, end), cyclesOver(l, index, span, from)]);
-  const still = edges === 0 && gaps === 0 && start >= channelStart(c) && end <= c.end;
+/** What digital channel `index` does over what it keeps of a span; null where that is nothing. */
+export async function between(l: Read, index: number, span: Span, from: CyclesAsk["from"]): Promise<Between | null> {
+  const { start, end } = await left(l, index, span);
+  const [c, edges, cycles] = await Promise.all([withGaps(l, index, { start, end }), edgesIn(l, index, span), cyclesOver(l, index, span, from)]);
+  const known = { start: Math.max(start, channelStart(c)), end: Math.min(end, c.end) };
+  if (known.start >= known.end) return null;
+  const gaps = gapsMeeting(c.gaps, start, end);
+  const still = edges === 0 && gaps === 0 && known.start === span.start && known.end === span.end;
   return { edges, gaps, cycles, stays: still ? (await l.source.edges(index, start, start + 1)).level : null };
 }
 
@@ -108,9 +125,10 @@ const PARTS = 256;
 /** The tick of the first sample of analog channel `index` over a span that reads `value`, its
  * statistics' `min` or `max` there; null where none is found. The overview tells which parts of the
  * span may hold it, so only a few of its samples are read. */
-export async function samplePlace(l: Read, index: number, { start, end }: Span, value: number): Promise<number | null> {
+export async function samplePlace(l: Read, index: number, span: Span, value: number): Promise<number | null> {
   const c = l.info.channels[index];
   if (c.kind !== "analog") return null;
+  const { start, end } = await left(l, index, span);
   // The sample whose time only reaches into the span counts in its statistics.
   const at = c.paged ? spanned(c, (await l.source.samples(index, start, start + 1)).listed) : c;
   const first = at.kind === "analog" ? sampleHolding(at, start) : null;

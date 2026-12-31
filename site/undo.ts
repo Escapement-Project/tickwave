@@ -2,7 +2,7 @@
 // the page's other parts: the persistence views, the rows, and a capture's setup. A part tells that it
 // changes, and once the press is over it's held against how it was. steps.ts keeps the steps.
 
-import type { RowsStand, Sight } from "../web/src/elements/corner.ts";
+import type { CornerView, RowsStand } from "../web/src/elements/corner.ts";
 import type { Kept } from "../web/src/elements/laying.ts";
 import { fileSaid, laidSaid, rowsSaid, setupSaid, type Filed, type SetupStand } from "./changes.ts";
 import type { Editor, Made } from "./editor.ts";
@@ -21,21 +21,16 @@ const PARTS = ["laid", "setup", "rows"] as const satisfies readonly PartName[];
 export interface UndoHost {
   /** The editor of the recording shown; null where it takes no notes. */
   editor(): Editor | null;
-  /** How the rows and the setup are, null for what isn't there, and as they were. */
-  rows(): RowsStand | null;
+  /** The view that has the rows; null where none does. */
+  view(): CornerView | null;
+  /** How the setup is, null where there is none, and as it was. */
   setup(): SetupStand | null;
-  arrange(to: RowsStand): void;
   setUp(to: SetupStand): void;
-  /** Resolves once the view shows the file's notes as they are. */
-  landed(): Promise<void>;
   /** How far a capture's channel lies from its own ticks. */
   movedBy(channel: string): number;
   /** What a channel and a decoder are called. */
   channel(name: string): string;
   decoder(table: Filed["tables"][number]): string;
-  see(what: Sight): void;
-  /** Says what was taken away, with an Undo beside it; with null, no more. */
-  took(said: { readonly text: string; undo(): void } | null): void;
   refused(why: string): void;
   /** What can be undone, or made again, is another. */
   changed(): void;
@@ -53,6 +48,7 @@ export class Undo {
   #timer = 0;
   /** How often the reader changed the rows. */
   #arranged = 0;
+  #goesOn = false;
 
   constructor(host: UndoHost) {
     this.#host = host;
@@ -67,9 +63,15 @@ export class Undo {
     return this.#steps.forth?.said.says ?? null;
   }
 
+  /** What opens next is what is open, made again: its steps stay. */
+  goesOn(): void {
+    this.#goesOn = true;
+  }
+
   /** Something else is open. */
   forget(): void {
-    this.#steps.forget();
+    if (!this.#goesOn) this.#steps.forget();
+    this.#goesOn = false;
     this.#last.clear();
     this.#due.clear();
     this.#whole = null;
@@ -129,7 +131,7 @@ export class Undo {
 
   /** Takes the last step back, or with `forth` makes the one last taken back again. */
   async turn(forth = false): Promise<void> {
-    this.#host.took(null);
+    this.#host.view()?.took(null);
     const turn = () => this.#turn(forth);
     await (this.#host.editor()?.inTurn(turn) ?? turn());
   }
@@ -140,7 +142,7 @@ export class Undo {
     if (!step) return;
     this.#steps.turn(forth);
     const [to, from] = forth ? ([1, 0] as const) : ([0, 1] as const);
-    const [host, arranged, rows] = [this.#host, this.#arranged, step.file && this.#host.rows()];
+    const [host, arranged, rows] = [this.#host, this.#arranged, step.file && this.#rows];
     this.#put(step, to, from);
     try {
       if (step.file || step.parts.gone) await this.#putFile(step, to);
@@ -151,12 +153,12 @@ export class Undo {
       host.changed();
       return;
     }
-    if (step.file) await host.landed();
+    if (step.file) await host.view()?.landed();
     // The file's stored view may be another than it was, which the rows then follow.
     if (this.#arranged === arranged) this.#putRows(step.parts.rows ? JSON.parse(step.parts.rows[to]) : rows);
     host.changed();
     const at = forth ? step.said.forth : step.said.back;
-    if (at) host.see(at);
+    if (at) host.view()?.see(at);
   }
 
   async #putFile({ file, parts: { gone } }: Step, to: 0 | 1): Promise<void> {
@@ -172,9 +174,13 @@ export class Undo {
   }
 
   #putRows(to: RowsStand | null): void {
-    if (!to || JSON.stringify(to) === JSON.stringify(this.#host.rows())) return;
-    this.#host.arrange(to);
+    if (!to || JSON.stringify(to) === JSON.stringify(this.#rows)) return;
+    this.#host.view()?.arrange(to);
     this.begins("rows");
+  }
+
+  get #rows(): RowsStand | null {
+    return this.#host.view()?.arranged() ?? null;
   }
 
   get #press(): number {
@@ -183,7 +189,7 @@ export class Undo {
 
   #now(name: PartName): Parts[PartName] | null {
     if (name === "laid") return this.#host.editor()?.views.kept() ?? null;
-    return name === "rows" ? this.#host.rows() : this.#host.setup();
+    return name === "rows" ? this.#rows : this.#host.setup();
   }
 
   #remember(name: PartName): void {
@@ -228,7 +234,7 @@ export class Undo {
   #note(press: number, said: Said, changed: Changed): void {
     this.#steps.note(press, said, changed);
     const { back } = this.#steps;
-    this.#host.took(back?.press === press && back.said.away !== null ? { text: back.said.away, undo: () => void this.turn() } : null);
+    this.#host.view()?.took(back?.press === press && back.said.away !== null ? { text: back.said.away, undo: () => void this.turn() } : null);
     this.#host.changed();
   }
 }

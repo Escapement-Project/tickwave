@@ -209,7 +209,7 @@ fn other_decoders_have_it_made_again_as_it_is_saved() {
     on.shut();
     document.save(&on.ctx, None);
     on.until(&mut document, |_| on.decodes() == 1);
-    assert_eq!(document.decodes().as_deref(), Some("Decoding"));
+    assert_eq!(document.write_line().as_deref(), Some("Decoding"));
     assert_eq!(document.occupied(), Some(UNDER_WAY));
     assert!(on.record(WIRE) == Some(command("wire")));
     document.take(&on.ctx, 0, Change::Decoders(Ok(table("last"))));
@@ -277,7 +277,7 @@ fn a_save_that_waits_can_be_cancelled_or_go_without() {
             true => document.cancel_write(),
             false => document.set_decoded_too(&on.ctx, false, &recipe("wire")),
         }
-        assert!(far.stop.load(Ordering::Relaxed) && document.decodes().is_none());
+        assert!(far.stop.load(Ordering::Relaxed) && document.write_line().is_none());
         on.gate.open();
         on.finish(&mut document);
         assert_eq!(document.changed(), cancel);

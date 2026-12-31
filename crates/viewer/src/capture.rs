@@ -578,16 +578,12 @@ impl Capture {
             document.pressed(self.undoing.press());
         }
         // After the poll: a document read in this frame doesn't know the shape yet.
-        if let Some(shaping) = self.stage.shaping() {
-            let moves = shaping.shape.moves();
-            let by = |c: usize| moves.iter().find(|m| m.0 == c).map_or(0, |m| m.1);
-            let channels = self.channels.iter().enumerate();
-            let moves = match moves.is_empty() {
-                true => Vec::new(),
-                false => channels
-                    .map(|(c, info)| (info.name.clone(), by(c)))
-                    .collect(),
-            };
+        let left_out = (0..self.channels.len()).filter(|&c| !self.saves(c));
+        let left_out = left_out.collect();
+        if let Some(shaping) = self.stage.shaping_mut() {
+            shaping.shape.set_left_out(left_out);
+            let moves = shaping.shape.note_moves(&self.channels);
+            self.move_views(&moves);
             self.shape_notes(moves);
         }
         match landed {
@@ -756,6 +752,17 @@ impl Capture {
             || match kept {
                 true => (self.annotating.editing.document()).is_some_and(Document::notes_changed),
                 false => self.editing_changed(),
+            }
+    }
+
+    /// Whether a change to what is on it is on its way into the text.
+    pub fn changing(&self) -> bool {
+        let decode = self.decoding.decode.as_ref();
+        decode.is_some_and(|(decode, _)| decode.recipe() != self.decoding.recipe)
+            || match &self.annotating.editing {
+                Editing::Loading { changes, .. } => !changes.is_empty(),
+                Editing::Ready(document) => document.changing(),
+                Editing::Idle | Editing::Failed(_) => false,
             }
     }
 
@@ -994,7 +1001,7 @@ impl Capture {
         let notes = self.annotating.editing.document();
         let under_way = [
             self.save_line(),
-            notes.and_then(Document::decodes),
+            notes.and_then(Document::write_line),
             (self.stalled(now)).then(|| STILL_LOADING.to_owned()),
             self.navigating.status(),
             self.unread(),
@@ -1105,6 +1112,7 @@ impl Capture {
             (None, _) => None,
         };
         let mut input = Input::named(name, stem_of(&file), self.source.clone(), hand, &[]);
+        input.on = Some(self.on());
         if let Some(shaping) = self.stage.shaping() {
             input.capture = shaping.first().cloned();
             input.added = shaping.added_as();
@@ -1264,14 +1272,14 @@ impl Capture {
     }
 
     /// Stands as `shown` does, the same capture this was converted again from to add a channel, or the
-    /// same merge made again: its list and shape too.
-    pub fn take_over(&mut self, ctx: &egui::Context, shown: &mut Capture) {
+    /// same capture or merge made again to go `on` as it is: its list and shape too.
+    pub fn take_over(&mut self, ctx: &egui::Context, shown: &mut Capture, on: bool) {
         shown.note_changed();
         let (Some(shaping), Some(was)) = (self.stage.shaping_mut(), shown.stage.shaping_mut())
         else {
             return;
         };
-        shaping.take_over(was);
+        shaping.take_over(was, on);
         let form = shown.works.form.as_ref();
         if let Some((name, levels)) = form.and_then(|f| Some((f.adds.as_ref()?, &f.levels)))
             && let Some(made) = levels.changed()
@@ -1280,8 +1288,8 @@ impl Capture {
         }
         let listed = shaping.order();
         self.stand_as(ctx, shown, &listed);
-        // A merge made again: its steps are of the same channels. One with a channel added begins anew.
-        if shown.own_names() == self.own_names() {
+        // Its steps are of the same channels. One with a channel added begins anew.
+        if on {
             self.take_expected(ctx);
             self.undoing = std::mem::take(&mut shown.undoing);
             self.undoing.refiled();
@@ -1317,7 +1325,7 @@ impl Capture {
         let TakenSetup {
             rows,
             decoders,
-            hidden,
+            mut hidden,
         } = taken;
         self.rows.put_first(rows.iter().map(|&(c, _)| c).collect());
         for (channel, shown) in rows {
@@ -1330,6 +1338,9 @@ impl Capture {
         }
         match Recipe::from_tables(&decoders) {
             Ok(recipe) => {
+                // Those hidden that go now stay so for Undo, which brings them back.
+                let goes = |id: &&String| !decoders.iter().any(|d| d.id == **id);
+                hidden.extend(self.decoding.hidden().iter().filter(goes).cloned());
                 self.decoding.hide(hidden);
                 self.decode(ctx, recipe);
                 let text = annotations::recipe_text(&decoders);

@@ -3,9 +3,6 @@
 
 use eframe::egui::Context;
 use escapement_tickwave_egui::view::ChannelKind;
-use escapement_tickwave_egui::view::readouts::{
-    NBSP, format_scaled, prefixed_units, rational, unit_for,
-};
 use escapement_tickwave_egui::{LevelsAsked, TwoLevels};
 use escapement_tickwave_import::derive::{Derive, Rule};
 use escapement_tickwave_import::merge::worked::Change;
@@ -13,6 +10,7 @@ use escapement_tickwave_present::worked::{Choice, digital_name};
 
 use super::Capture;
 use super::shelved::Reveal;
+use crate::capture_list::in_unit;
 
 /// The form while it is open.
 pub struct Form {
@@ -83,22 +81,13 @@ impl Capture {
     pub(super) fn levels_say(&self, made: usize) -> Option<String> {
         let (of, levels) = self.levels_of(made)?;
         let from = self.shown_as(of);
-        Some(self.made_at("", from, (of, levels)).about())
+        Some(in_unit(made_at("", from, levels), self.unit(of)).about())
     }
 
     /// The unit of `channel`: the one typed for it, else its own.
     fn unit(&self, channel: usize) -> &str {
         let typed = self.stage.shaping().and_then(|s| s.unit_of(channel));
         typed.unwrap_or(&self.channels[channel].unit)
-    }
-
-    /// The channel `name` made at `levels` from the channel `of`, which goes by `from`.
-    fn made_at(&self, name: &str, from: String, (of, levels): (usize, [f64; 2])) -> Derive {
-        let [low, high] = read(levels, self.unit(of));
-        Derive {
-            name: name.to_owned(),
-            rule: Rule::Levels { from, low, high },
-        }
     }
 
     /// Opens the form for a digital channel from `of`, which gets a row where it has none.
@@ -137,7 +126,7 @@ impl Capture {
         };
         let own = |c: usize| self.channels[c].name.clone();
         let (of, made) = (form.levels.channel(), form.levels.changed().map(own));
-        let asked = self.made_at(&name, own(of), (of, levels));
+        let asked = made_at(&name, own(of), levels);
         let asks = match self.stage.shaping_mut() {
             Some(shaping) => shaping.add(asked, made.as_deref()),
             None => {
@@ -160,42 +149,12 @@ impl Capture {
     }
 }
 
-/// `levels` of a channel in `unit`, both under the prefix that suits the larger.
-fn read(levels: [f64; 2], unit: &str) -> [String; 2] {
-    if unit.is_empty() {
-        return levels.map(|level| level.to_string());
-    }
-    // Its digits as a whole number, without the zeros at its end, and the place of the last.
-    let digits = |level: f64| {
-        let (mut n, d) = rational(level).unwrap_or((0, 1));
-        let mut place = -(d.ilog10() as i32);
-        while n != 0 && n % 10 == 0 {
-            (n, place) = (n / 10, place + 1);
-        }
-        (n, place)
-    };
-    let units = prefixed_units(unit);
-    let [low, high] = levels;
-    let (n, place) = digits(if low.abs() > high.abs() { low } else { high });
-    let under = unit_for(n, place, &units);
-    levels.map(|level| {
-        let (n, place) = digits(level);
-        format_scaled(n, place, &units, Some(under)).replace(NBSP, " ")
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn both_levels_read_in_the_larger_ones_unit() {
-        let says = |levels, unit| read(levels, unit).join(", ");
-        assert_eq!(says([1.1, 2.2], "V"), "1.1 V, 2.2 V");
-        assert_eq!(says([0.9, 2.2], "V"), "0.9 V, 2.2 V");
-        assert_eq!(says([0.05, 0.25], "V"), "50 mV, 250 mV");
-        assert_eq!(says([900.0, 2200.0], "mV"), "0.9 V, 2.2 V");
-        assert_eq!(says([-0.000_004, 0.0], "A"), "\u{2212}4 \u{b5}A, 0 \u{b5}A");
-        assert_eq!(says([0.25, 1000.0], ""), "0.25, 1000");
+/// The channel `name` made at `levels` from the channel `from`: as plain numbers, which stay as they are
+/// where that one's unit is typed later.
+fn made_at(name: &str, from: String, levels: [f64; 2]) -> Derive {
+    let [low, high] = levels.map(|level| level.to_string());
+    Derive {
+        name: name.to_owned(),
+        rule: Rule::Levels { from, low, high },
     }
 }

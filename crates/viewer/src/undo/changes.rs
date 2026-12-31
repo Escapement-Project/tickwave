@@ -58,6 +58,7 @@ const CHANNELS_TRIMMED: What = aloud("channels trimmed", "Trimmed: {} channels")
 const CHANNEL_MOVED: What = quiet("channel moved");
 const CHANNEL_TAKEN: What = quiet("channel taken");
 const CHANNEL_LEFT_OUT: What = quiet("channel left out");
+const CHANNEL_REMOVED: What = aloud("channel removed", "Removed: {}");
 const RECORDING_MOVED: What = quiet("recording moved");
 const RECORDING_HELD: What = quiet("recording held");
 const RECORDING_LET_GO: What = quiet("recording let go");
@@ -117,25 +118,25 @@ impl Said {
     }
 }
 
-/// What became of a list: those that went, or the first that came or is another, or that their order is.
-enum Became<'a, T> {
-    Went(Vec<&'a T>),
-    Came(&'a T),
-    Changed(&'a T, &'a T),
-    Moved(&'a T),
-}
-
-fn became<'a, T: PartialEq>(
-    was: &'a [T],
-    is: &'a [T],
-    id: impl Fn(&T) -> &str,
-) -> Option<Became<'a, T>> {
+/// What a list went through, each of it by its `id`, `at` that in sight and as `called`: all that went,
+/// or the first that came or is another, or that their order is. None where it is as it was.
+fn list_said<'a, T: PartialEq>(
+    (was, is): (&'a [T], &'a [T]),
+    (id, at): (impl Fn(&T) -> &str, fn(String) -> Sight),
+    called: impl Fn(&T) -> String,
+    [added, taken, changed, moved]: [What; 4],
+) -> Option<Said> {
     let other = was.iter().zip(is).find(|(a, b)| a != b);
     if other.is_none() && was.len() == is.len() {
         return None;
     }
     let ids = |of: &'a [T]| -> HashSet<&'a str> { of.iter().map(&id).collect() };
     let (had, has) = (ids(was), ids(is));
+    let at = |of: &T| at(id(of).to_owned());
+    let changes = |(a, b): (&T, &T)| Said {
+        back: Some(at(a)),
+        ..changed.at(at(b))
+    };
     let went: Vec<_> = (was.iter().enumerate())
         .filter(|(_, t)| !has.contains(id(t)))
         .collect();
@@ -145,18 +146,18 @@ fn became<'a, T: PartialEq>(
     if let ([(i, a)], Some((k, b)), None) = (&went[..], first, more)
         && *i == k
     {
-        return Some(Became::Changed(a, b));
+        return Some(changes((a, b)));
     }
-    if !went.is_empty() {
-        return Some(Became::Went(went.into_iter().map(|(_, t)| t).collect()));
+    if let Some((_, first)) = went.first() {
+        let names: Vec<String> = went.iter().map(|(_, t)| called(t)).collect();
+        return Some(taken.to(&[&names.join(", ")]).back_at(at(first)));
     }
     if let Some((_, came)) = first {
-        return Some(Became::Came(came));
+        return Some(added.at(at(came)));
     }
-    let moved = was.iter().zip(is).find(|(a, b)| id(a) != id(b));
-    match (moved, other) {
-        (Some((a, _)), _) => Some(Became::Moved(a)),
-        (None, other) => other.map(|(a, b)| Became::Changed(a, b)),
+    match was.iter().zip(is).find(|(a, b)| id(a) != id(b)) {
+        Some((a, _)) => Some(moved.at(at(a))),
+        None => other.map(changes),
     }
 }
 
@@ -166,20 +167,9 @@ pub fn notes_said(was: &[Fields], is: &[Fields]) -> Option<Said> {
         note.id.as_deref().unwrap_or_default()
     }
     let label = |note: &Fields| note.label.clone().filter(|label| !label.is_empty());
-    let called = |note: &&Fields| label(note).unwrap_or_else(|| id(note).to_owned());
-    let at = |note: &Fields| Sight::Note(id(note).to_owned());
-    Some(match became(was, is, id)? {
-        Became::Went(went) => {
-            let names: Vec<String> = went.iter().map(called).collect();
-            NOTE_TAKEN_OUT.to(&[&names.join(", ")]).back_at(at(went[0]))
-        }
-        Became::Came(note) => NOTE_ADDED.at(at(note)),
-        Became::Moved(note) => NOTE_MOVED.at(at(note)),
-        Became::Changed(a, b) => Said {
-            back: Some(at(a)),
-            ..NOTE_CHANGED.at(at(b))
-        },
-    })
+    let called = |note: &Fields| label(note).unwrap_or_else(|| id(note).to_owned());
+    let whats = [NOTE_ADDED, NOTE_TAKEN_OUT, NOTE_CHANGED, NOTE_MOVED];
+    list_said((was, is), (id, Sight::Note), called, whats)
 }
 
 /// The notes of agents that `agents` takes out, each as `called`; None where there is none.
@@ -203,19 +193,9 @@ pub fn decoders_said(
     is: &[Analysis],
     called: impl Fn(&Analysis) -> String,
 ) -> Option<Said> {
-    let at = |table: &Analysis| Sight::Decoder(table.id.clone());
-    Some(match became(was, is, |table| &table.id)? {
-        Became::Went(went) => {
-            let names: Vec<String> = went.iter().map(|table| called(table)).collect();
-            (DECODER_TAKEN_OFF.to(&[&names.join(", ")])).back_at(at(went[0]))
-        }
-        Became::Came(table) => DECODER_ADDED.at(at(table)),
-        Became::Moved(a) => DECODER_CHANGED.at(at(a)),
-        Became::Changed(a, b) => Said {
-            back: Some(at(a)),
-            ..DECODER_CHANGED.at(at(b))
-        },
-    })
+    let changed = DECODER_CHANGED;
+    let whats = [DECODER_ADDED, DECODER_TAKEN_OFF, changed, changed];
+    list_said((was, is), (|t| &t.id, Sight::Decoder), called, whats)
 }
 
 /// What else of the sidecar's text is another, by how it says the recording opens.
@@ -348,6 +328,15 @@ pub fn setup_said(
         others.next().map(|first| (first, others.count() + 1))
     };
     let at = |row: &RowStand| Sight::Channel(row.channel);
+    let stays = |row: &RowStand| pairs.iter().any(|(was, _)| was.channel == row.channel);
+    if let Some(gone) = was.rows.iter().find(|row| !stays(row)) {
+        // The list has no name typed for it any more.
+        let name = match gone.name.trim() {
+            "" => called(gone.channel),
+            typed => typed.to_owned(),
+        };
+        return Some(CHANNEL_REMOVED.to(&[&name]).back_at(at(gone)));
+    }
     if let Some(((_, now), _)) = other(|a, b| a.name == b.name) {
         return Some(CHANNEL_RENAMED.at(at(now)));
     }

@@ -9,7 +9,7 @@ use eframe::egui;
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::Error;
-use escapement_tickwave_egui::{Expected, Palette, Viewer};
+use escapement_tickwave_egui::{Expected, NoteMoves, Palette, Viewer};
 use escapement_tickwave_format::annotations::{
     self, Analysis, Annotation, Checked, Included, Overlay, Persistence, Role, View,
     persistence::SpanOf,
@@ -21,8 +21,8 @@ use escapement_tickwave_import::sidecar;
 
 use crate::annotation_bundle;
 use crate::carry::{self, Opens};
+use crate::convert::Progress;
 use crate::folders::filename;
-use crate::moves::{GoesBy, moved_by};
 use crate::question;
 use crate::sidecar::{Agents, Sidecar, declares};
 use crate::source::Source;
@@ -39,7 +39,7 @@ mod undoing;
 pub use decoded::Too;
 use decoded::{Decoded, Held, Waits};
 use list::List;
-pub use note::{goes_by, id_from, role_name};
+pub use note::{GoesBy, goes_by, id_from, role_name};
 pub use saving::{Elsewhere, Makes};
 use saving::{Has, Home, Output};
 use sharing::Shared;
@@ -156,6 +156,8 @@ pub struct Document {
     decoded: Decoded,
     /// What is written once that is.
     waits: Option<Waits>,
+    /// How far the stretch is that is being written as a recording of its own.
+    cutting: Option<Arc<Progress>>,
     home: Home,
     /// The recording is in no file, until it's saved.
     makes: Option<Makes>,
@@ -163,8 +165,8 @@ pub struct Document {
     /// file of its own, and each note is drawn moved with its one channel, while the file holds it
     /// unmoved.
     held: bool,
-    /// Each moved channel's move, by its name, while the capture is shaped.
-    moves: Vec<(String, i64)>,
+    /// Where the capture's shape has the notes, while it's shaped.
+    moves: NoteMoves,
     /// How the view stands, for a copy of the capture to open so.
     opens: Opens,
     hand: String,
@@ -415,10 +417,11 @@ impl Document {
             agents_too: true,
             decoded: Decoded::new(held_in),
             waits: None,
+            cutting: None,
             home,
             makes,
             held,
-            moves: Vec::new(),
+            moves: NoteMoves::default(),
             opens: Opens::default(),
             hand,
             saved_entries: Arc::clone(&entries),
@@ -453,6 +456,12 @@ impl Document {
     /// Whether a change to the notes is still on its way into the text.
     pub fn notes_landing(&self) -> bool {
         matches!(self.pending, Some((_, After::Note | After::Order)))
+    }
+
+    /// Whether a change of any kind is on its way into the text.
+    pub fn changing(&self) -> bool {
+        let pending = self.pending.as_ref();
+        !self.queued.is_empty() || pending.is_some_and(|(_, after)| !matches!(after, After::Other))
     }
 
     /// How many notes of agents the reader has taken out that Save hasn't.
@@ -511,13 +520,12 @@ impl Document {
     }
 
     /// The ticks a note that goes by `on` is drawn moved by.
-    pub fn moved(&self, on: GoesBy<'_>) -> i64 {
-        moved_by(&self.moves, on)
+    pub fn moved(&self, (channels, measure): GoesBy<'_>) -> i64 {
+        self.moves.of(channels, measure)
     }
 
-    /// The capture's shape changed: every channel's move, by its name, or none where none is moved.
-    /// Whether they are others.
-    pub fn shaped(&mut self, moves: Vec<(String, i64)>) -> bool {
+    /// The capture's shape changed. Whether the notes lie elsewhere.
+    pub fn shaped(&mut self, moves: NoteMoves) -> bool {
         let others = self.moves != moves;
         self.moves = moves;
         others
@@ -850,7 +858,7 @@ impl Document {
         let (pending, after) = self.pending.as_ref()?;
         let outcome = pending.poll()?;
         let after = *after;
-        self.pending = None;
+        (self.pending, self.cutting) = (None, None);
         self.landed(outcome, after)
     }
 

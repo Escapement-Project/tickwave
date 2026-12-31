@@ -2,12 +2,10 @@
 //! shown, or the merge shown, then each recording added in the set's order with its sidecar, then a
 //! capture added, converted whole first. Each is named in the merge as the page names it, and they
 //! are merged on one time axis into a spool file on a worker with each pass's progress, at zstd
-//! level 1 with no annotations, copying blocks where they can be copied. Cancel stops the merge at
+//! level 1 with what is on them, copying blocks where they can be copied. Cancel stops the merge at
 //! its next channel or run of items, and the spool goes with the worker's end. Remove merges what
-//! is left the same way. Save merges them again with their sidecars and the list's settings
-//! (crate::save::save_merge).
+//! is left the same way. Save merges them again with the list's settings (crate::save::save_merge).
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -15,12 +13,14 @@ use std::sync::atomic::AtomicBool;
 use escapement_tickwave_egui::view::format::header::Header;
 use escapement_tickwave_egui::view::format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_egui::view::format::model::Ratio;
-use escapement_tickwave_import::merge;
+use escapement_tickwave_import::merge::{self, Files};
+use tempfile::NamedTempFile;
 
 use crate::capture_words::{
     added_unopened, capture_name, failed, input_name, merged_name, not_added, not_merged,
     unread_to_add,
 };
+use crate::carry::On;
 use crate::convert::{self, First, Progress};
 use crate::facts::finest;
 use crate::files::{CaptureFiles, beside_capture, sidecar};
@@ -30,6 +30,9 @@ use crate::spool;
 /// The preview's zstd level: its encoding barely moves a merge's cost, and Save writes at the
 /// level the list gives.
 const PREVIEW_LEVEL: i32 = 1;
+
+/// Of decoders, the rows that channels share and persistence views, those the preview doesn't show.
+const WAITS: [bool; 3] = [false, true, false];
 
 /// A recording a merge takes.
 #[derive(Clone)]
@@ -41,11 +44,14 @@ pub struct Input {
     pub source: Source,
     /// Its sidecar's hand-written file, chosen with it; without one, the one beside it.
     pub hand: Option<Hand>,
+    /// What is on it as the reader had it as the merge began, in place of its sidecar.
+    pub on: Option<On>,
     /// A capture's first conversion, which shapes the capture alone again where a Remove leaves
     /// it the only one.
     pub capture: Option<First>,
     /// The channels worked out on that capture that the merge doesn't take under their own names,
-    /// by those names, as its list had them: each's new name, None for one not taken.
+    /// by those names, as its list had them: each's new name, None for one not taken. A digital one has
+    /// a row in the merge to say so, unless it was removed.
     pub added: Vec<(String, Option<String>)>,
     /// Its ticks a second, and the ticks of it one tick of its finest source spans, once read.
     pub timebase: Ratio,
@@ -70,6 +76,7 @@ impl Input {
             stem,
             source,
             hand,
+            on: None,
             capture: None,
             added: Vec::new(),
             timebase: Ratio::ONE,
@@ -78,29 +85,27 @@ impl Input {
         }
     }
 
-    /// The recording, as the merge reads it, with no annotations.
+    /// The recording, as the merge reads it, with nothing of what is on it.
     fn read(&self) -> Result<merge::Input, merge::Error> {
-        let mut input = self.carrying(None)?;
+        let mut input = self.with(None)?;
         input.bundled = None;
         Ok(input)
     }
 
-    /// The recording, as the merge reads it, with the sidecar it bundles, else `sidecar`.
-    pub fn carrying(
-        &self,
-        sidecar: Option<BTreeMap<String, String>>,
-    ) -> Result<merge::Input, merge::Error> {
+    /// The recording, as the merge reads it, with `sidecar`, else the one it bundles.
+    pub fn with(&self, sidecar: Option<Files>) -> Result<merge::Input, merge::Error> {
         let bytes = (self.source.input()).map_err(|e| merge::Error::Io(self.name.clone(), e))?;
         let mut input = merge::Input::read(bytes, self.stem.clone())?;
-        if input.bundled.is_none() {
-            input.bundled = sidecar;
-        }
+        input.beside = sidecar;
         Ok(input)
     }
 
-    /// Its sidecar's files by name, as the viewer would open it with the recording: the one
-    /// chosen with it, else the one beside it; None where it has none.
-    pub fn sidecar(&self) -> Result<Option<BTreeMap<String, String>>, String> {
+    /// The files of the sidecar that the viewer shows on it, None for the one it bundles: as the
+    /// reader has it, else the one chosen with it, else the one beside it.
+    pub fn sidecar(&self) -> Result<Option<Files>, String> {
+        if let Some(on) = &self.on {
+            return on.files(&self.source);
+        }
         let loaded = Hand::load(self.hand.clone(), &self.source);
         // The merge would leave out an include's lines without a word.
         if !loaded.unread.is_empty() {
@@ -164,14 +169,16 @@ pub struct Channel {
 pub struct Merging {
     pub inputs: Vec<Input>,
     pub channels: Vec<Channel>,
+    /// What comes along of what is on them, in words.
+    pub along: String,
 }
 
 impl Merging {
     /// What the merge takes `channel` as in place of its own name, where it was worked out on a
-    /// capture: its new name, or None where it wasn't taken there.
+    /// capture: its new name, or None where it wasn't taken there or was removed.
     pub fn added(&self, channel: &Channel) -> Option<&Option<String>> {
         let added = &self.inputs.get(channel.input)?.added;
-        let (_, to) = (added.iter()).find(|(own, _)| channel.derived && *own == channel.own)?;
+        let (_, to) = (added.iter()).find(|(own, _)| *own == channel.own)?;
         Some(to)
     }
 }
@@ -315,14 +322,11 @@ pub fn add(
         level: PREVIEW_LEVEL,
         stem: name.clone(),
         inputs: inputs.iter().map(Input::stretched).collect(),
-        hand_written: false,
+        preview: true,
         ..merge::Settings::default()
     };
-    let open = || inputs.iter().map(Input::read).collect();
-    let mut spool = spool::create(spools).map_err(|e| failed(&e.to_string(), true))?;
     progress.merging();
-    let merged = merge::merge(&open, &settings, progress, spool.as_file_mut())
-        .map_err(|e| not_merged(&e.to_string()))?;
+    let (spool, merged, along) = with_what_is_on(&inputs, &settings, spools, progress)?;
     let beside = (inputs.first())
         .and_then(|i| i.source.path().parent().map(Path::to_path_buf))
         .unwrap_or_default();
@@ -332,7 +336,52 @@ pub fn add(
         beside,
     }));
     let channels = channels(&inputs, &read, &merged.header);
-    Ok((source, Merging { inputs, channels }))
+    let merging = Merging {
+        inputs,
+        channels,
+        along,
+    };
+    Ok((source, merging))
+}
+
+/// `inputs` merged into a spool file in `spools` with what is on them, and what comes along of that in
+/// words; or without, where that can't be read, and why.
+fn with_what_is_on(
+    inputs: &[Input],
+    settings: &merge::Settings,
+    spools: &Path,
+    progress: &Progress,
+) -> Result<(NamedTempFile, merge::Merged, String), String> {
+    type Read<'a> = &'a dyn Fn() -> Result<Vec<merge::Input>, merge::Error>;
+    let made = |open: Read<'_>| {
+        let mut spool = spool::create(spools).map_err(|e| failed(&e.to_string(), true))?;
+        let merged = merge::merge(open, settings, progress, spool.as_file_mut());
+        Ok::<_, String>((spool, merged))
+    };
+    let sidecars: Result<Vec<_>, _> = inputs.iter().map(Input::sidecar).collect();
+    let why = match sidecars {
+        Ok(sidecars) => {
+            let each = || inputs.iter().zip(&sidecars);
+            let (spool, merged) = made(&|| each().map(|(i, s)| i.with(s.clone())).collect())?;
+            match merged {
+                Ok(merged) => {
+                    let names: Vec<&str> = inputs.iter().map(|i| i.name.as_str()).collect();
+                    let along = merge::coming_along(&merged.notes, &names, WAITS);
+                    return Ok((spool, merged, along));
+                }
+                Err(why @ merge::Error::Stopped) => return Err(not_merged(&why.to_string())),
+                Err(why) => why.to_string(),
+            }
+        }
+        Err(why) => why,
+    };
+    let (spool, merged) = made(&|| inputs.iter().map(Input::read).collect())?;
+    let merged = merged.map_err(|e| not_merged(&e.to_string()))?;
+    Ok((
+        spool,
+        merged,
+        format!("What comes along couldn't be read: {why}."),
+    ))
 }
 
 #[cfg(test)]
@@ -531,6 +580,7 @@ mod tests {
                 let merging = Merging {
                     inputs: inputs.clone(),
                     channels: channels.clone(),
+                    along: String::new(),
                 };
                 let mut list = Shaping::merging(merging, "m", infos, known.clone(), &mappings, tb);
                 let of = |g: usize| (0..n).filter(|&c| channels[c].input == g).collect();

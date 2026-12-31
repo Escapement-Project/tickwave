@@ -18,22 +18,26 @@ pub(super) fn stretch((a, b): Cursors) -> Option<Range<i64>> {
     b.map(|b| a.min(b)..a.max(b))
 }
 
-/// What `channel` reads at the cursors, or a wire between them, its periods from fall to fall where
-/// `falls`.
+/// What `channel`, of which `kept` is left, reads at the cursors, or a wire between them, its periods
+/// from fall to fall where `falls`.
 pub(super) fn at_cursors(
     recording: &Recording,
     channel: usize,
-    at: Cursors,
+    (at, kept): (Cursors, &Range<i64>),
     falls: bool,
     cancel: &AtomicBool,
 ) -> Result<Read, Error> {
     if !recording.channels().get(channel).is_some_and(is_wire) {
         let ends = [Some(at.0), at.1].into_iter().flatten();
-        let values = ends.map(|tick| value_at(recording, channel, tick, cancel));
+        let values = ends.map(|tick| match kept.contains(&tick) {
+            true => value_at(recording, channel, tick, cancel),
+            false => Ok(None),
+        });
         return Ok(Read::Values(values.collect::<Result<_, _>>()?));
     }
     Ok(match stretch(at) {
-        Some(span) => Read::Between(between(recording, channel, &span, falls, cancel)?),
+        Some(span) => Read::Between(between(recording, channel, (&span, kept), falls, cancel)?),
+        None if !kept.contains(&at.0) => Read::Pulse(None),
         None => Read::Pulse(pulse_at(recording, channel, at.0, cancel)?.map(Box::new)),
     })
 }

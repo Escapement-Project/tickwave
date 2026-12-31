@@ -727,6 +727,23 @@ fn a_row_that_follows_another_lies_as_that_one_does_and_has_no_grip() {
     assert_eq!((shape.offset(DIO3), shape.keep(DIO3)), (0, None));
 }
 
+/// One that follows a channel which follows another lies as the last of them does.
+#[test]
+fn a_row_may_follow_one_that_follows() {
+    let mut shape = ShapeState::default();
+    shape.set_follows([(2, 1), (1, 0)]);
+    shape.set_offset(0, 7);
+    shape.set_keep(0, Some(3..9));
+    assert_eq!(shape.moves(), [(0, 7), (1, 7), (2, 7)]);
+    assert_eq!(shape.keep(2), Some(3..9));
+    shape.set_follows([(2, 1), (1, 2)]);
+    assert_eq!(
+        (shape.offset(1), shape.offset(2)),
+        (0, 0),
+        "round and round"
+    );
+}
+
 #[test]
 fn a_derived_or_overlaid_row_and_one_this_version_cant_read_have_no_grip_or_bars() {
     let (mut h, _gate) = shaped(pulsed().write(), true);

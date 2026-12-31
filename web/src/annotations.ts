@@ -182,6 +182,8 @@ export interface Annotation {
   readonly end: number | null;
   /** Null: every channel. */
   readonly channels: readonly string[] | null;
+  /** In a merge's preview, the channels of its recording, by which it goes, where that is on none. */
+  readonly of?: readonly string[];
   readonly label: string | null;
   readonly kind: string | null;
   /** Longer text, for an inset's caption. */

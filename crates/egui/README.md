@@ -896,7 +896,7 @@ and a bar shows at full ink while it is pointed at, dragged or focused. While it
 focused, a bar says beside it what the channel keeps, as "1.200 ms to 3.400 ms". AccessKit reads a
 grip as a group named for what it moves and where that lies now, and a bar as a slider at its end's
 time. A derived channel's row, an overlaid row and the row of a channel this version can't read have
-neither.
+neither, nor has one that follows another (`ShapeState::set_follows`), which moves and is trimmed with it.
 
 The graph changes the host's `ShapeState` itself and says what a frame changed in
 `Shown::shape_change`: `ShapeChange::Moved`, `Trimmed`, `TrimmedAll`, `Reordered` or `Aligned`, one a frame. A
@@ -916,6 +916,13 @@ move the group about a point's worth, ten with Shift. It comes before its rows' 
 order, and reports `ShapeChange::Aligned`. `ShapeState::moves` gives every channel moved with its
 whole move, its own and its group's alignment, and `clear` puts every channel back where the
 recording has it, keeping the groups.
+
+Annotations are drawn where Save has them. One goes with its group's alignment and stretch, and with its
+channels' own moves where those are alike, or with the move of the channel it measures. One on no
+channel counts as on all of them. `ShapeState::set_left_out` has the channels that Save leaves out, which
+don't count beside others. `ShapeState::note_moves` gives all of this as a `NoteMoves`, for a list of
+annotations or a form of yours: `NoteMoves::of` is how far an annotation goes, by its channels and what it
+measures.
 
 `ShapeState::met` has the two edges of a group let go of, for as long as they lie on each other: once
 the channel or the group of either is moved they're gone, and a move of yours doesn't bring them.

@@ -853,7 +853,7 @@ test("the next capture takes the last one's setup: its names, order, hidden chan
   await expect(page.locator("#setup-said")).toBeHidden();
   const merged = join(dir, "merged.tickwave");
   writeFileSync(merged, await save(page));
-  await expect(page.locator("#found")).toContainText("The recording holds 1 decoder from identify-swd.tickwave. It opens with 1 decoder hidden.");
+  await expect(page.locator("#found")).toContainText("What came along: 1 decoder on identify-swd.tickwave; 5 notes on energy.tickwave. It opens with 1 decoder hidden.");
   expect(execFileSync(process.execPath, ["scripts/bundled.ts", merged, "identify-swd+energy.annotations.toml"], { encoding: "utf8" })).toContain('[view]\nhidden_decoders = ["swd"]\n');
 });
 

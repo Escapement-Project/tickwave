@@ -15,6 +15,7 @@ import { findEdge, knownSpan } from "../probe.ts";
 import { Prober } from "../prober.ts";
 import { lowerBound } from "../search.ts";
 import { channelIndex, channelIndices, EASE_MS, Plot, type Hit, type Row, type RowRange } from "../render/plot.ts";
+import { PADDING } from "../render/row-trace.ts";
 import { Names } from "../render/names.ts";
 import type { Track } from "../render/track.ts";
 import type { ValueRange } from "../render/scale.ts";
@@ -145,8 +146,6 @@ const SHELF_SHARE = { of: 0.42, least: 246, most: 420, phone: 0.48 } as const;
 const UNDER = { width: 1000, height: 420 } as const;
 /** The most time between the two presses of a double click, ms. */
 const DOUBLE_MS = 500;
-/** How far inside an analog row its values run, CSS pixels. */
-const SCALE_INSET = 6;
 interface Drag {
   readonly id: number;
   readonly x: number;
@@ -751,7 +750,7 @@ export class TickwaveView extends TickwaveElement {
         this.#decoding.shapeSettled();
         this.#persistence.shapeSettled();
         this.#flags.follow();
-        this.#tools?.shelf.pairsChanged();
+        this.#tools?.shelf.reshaped();
         const note = this.#under.noted ? this.#noteAt(this.#plot.focus) : null;
         if (note) this.#under.setNote(this.#noteShown(note));
         void this.#marks.render();
@@ -1159,12 +1158,16 @@ export class TickwaveView extends TickwaveElement {
     while (last !== this.#annotating);
   }
 
+  /** Whether the recording's load says that some notes come, or a page has given a text. */
+  get #expectsNotes(): boolean {
+    return this.#laneKept || this.#annotationsText !== null;
+  }
+
   /** The notes' lane keeps its room with none on the channels shown: until they are `read`, where the
    * recording's load expects some or a page has given a text, and from then on where there are any at all,
    * but in a view for reading. */
   #keepLane(read: Resolved | null): void {
-    const expected = this.#laneKept || this.#annotationsText !== null;
-    this.#plot.keepLane = read === null ? expected : !this.#article && (read.partial === true || read.byTime.length > 0);
+    this.#plot.keepLane = read === null ? this.#expectsNotes : !this.#article && (read.partial === true || read.byTime.length > 0);
   }
 
   /** `l`, the recording shown, has `annotations` now: the note in focus stays. */
@@ -1327,7 +1330,8 @@ export class TickwaveView extends TickwaveElement {
           // that holds a decode record, whose bundle's `[[decode]]` tables lay out its tracks from
           // the first frame. A page that gives a sidecar, channels or a window draws from the footer
           // at once, as ever, and a stored view in its sidecar applies when the sidecar lands.
-          const bundleFirst = head.info.bundled === true && text === null && annotations === null;
+          // Nor does a merge's preview wait, whose notes are read from its recordings.
+          const bundleFirst = head.info.bundled === true && text === null && annotations === null && !isMergePreview(head.src);
           const holds =
             !at && bundleFirst && (head.info.decodeRecorded !== undefined || (!this.hasAttribute("channels") && !this.hasAttribute("window")));
           let early: Resolved | null = null;
@@ -2011,18 +2015,26 @@ export class TickwaveView extends TickwaveElement {
     canvas.style.height = "0px";
     this.#scroll.style.maxHeight = "";
     this.#scroll.classList.remove("capped");
-    // What stands under the rows takes its room from them, and they are laid out as without it.
-    const { style } = this.#under.el;
-    style.position = "absolute";
-    // Whole pixels, and none past the box, which the canvas would stretch.
-    const box = Math.floor(this.#scroll.getBoundingClientRect().height);
-    style.position = "";
+    // Whole pixels, and none past the box, which the canvas would stretch. The browser rounds what
+    // gives the room back to a 60th.
+    const box = Math.floor(this.#withoutUnder(() => this.#scroll.getBoundingClientRect().height) + 0.02);
     canvas.style.height = height;
     this.#scroll.style.maxHeight = maxHeight;
     this.#scroll.classList.toggle("capped", capped);
     this.#scroll.scrollTop = within;
     if (page && page.scrollTop !== at) page.scrollTop = at;
     return box > this.#underRows + 1 ? box : null;
+  }
+
+  /** What `read` gives where what stands under the rows takes no room from them. A margin gives that back:
+   * out of the flow, its fields would lose in Firefox what they can undo. */
+  #withoutUnder(read: () => number): number {
+    const { el } = this.#under;
+    const { height, marginTop } = getComputedStyle(el);
+    el.style.marginBottom = `${-(parseFloat(height) + parseFloat(marginTop)) || 0}px`;
+    const gave = read();
+    el.style.marginBottom = "";
+    return gave;
   }
 
   #layout(force: boolean): void {
@@ -2075,9 +2087,7 @@ export class TickwaveView extends TickwaveElement {
     const was = classList.contains("capped");
     classList.remove("capped");
     Object.assign(style, { maxHeight: "", minHeight: "" });
-    under.el.style.position = "absolute";
-    const box = this.#scroll.clientHeight;
-    under.el.style.position = "";
+    const box = this.#withoutUnder(() => this.#scroll.clientHeight);
     const held = box < height - 1;
     const rows = held ? box : height;
     let most = rows;
@@ -2250,7 +2260,7 @@ export class TickwaveView extends TickwaveElement {
     const press = () => (this.#zoomedIn(row) ? this.#setRanges(row, null) : this.#fitScale(row));
     return valueScale({
       place: () => this.#plot.layout?.rows[row] ?? null,
-      inset: SCALE_INSET,
+      inset: PADDING,
       traces: () => {
         const traces = this.#plot.rowTraces(row);
         return traces && { ranges: traces.map((t) => t.range), limits: traces.map((t) => t.limits) };
@@ -2916,7 +2926,7 @@ export class TickwaveView extends TickwaveElement {
     const name = `${this.#fileStem(src)}.png`;
     const png = await new Promise<Blob | null>((made) => picture.toBlob(made));
     if (!png) return this.fail(new Error(`the picture, ${picture.width} by ${picture.height} pixels, is larger than this browser saves`));
-    download(this.root, name, png);
+    download(name, png);
     this.#say(`Saved ${name}`);
   }
 
@@ -3229,6 +3239,7 @@ export class TickwaveView extends TickwaveElement {
       notes: () => (this.#loaded ? this.#decoding.annotationsOf(this.#loaded).list : []),
       readNotes: () => this.#readNotes(),
       partial: () => this.#loaded?.annotations.partial === true,
+      awaitsNotes: () => !this.#annotated && this.#expectsNotes,
       lays: () => this.#lays.entry(),
       pressLays: () => void this.#lays.press(),
       mayWrite: () => this.#tools?.writer.can === true,
@@ -4029,7 +4040,7 @@ export class TickwaveView extends TickwaveElement {
     const [on, other] = [a, b].map((p) => this.#plot.hit(p.x, p.y));
     if (this.#valuesFit || on.area !== "row" || other.area !== "row" || on.row !== other.row || Math.abs(a.y - b.y) <= Math.abs(a.x - b.x)) return null;
     const traces = this.#plot.rowTraces(on.row);
-    return traces && { row: on.row, to: valuePinch(this.#plot.layout!.rows[on.row], SCALE_INSET, [a.y, b.y], traces.map((t) => t.range)) };
+    return traces && { row: on.row, to: valuePinch(this.#plot.layout!.rows[on.row], PADDING, [a.y, b.y], traces.map((t) => t.range)) };
   }
 
   #hintTimer = 0;

@@ -496,6 +496,22 @@ fn a_paint_or_a_note_moves_with_its_channel_and_one_on_channels_apart_stays() {
     check(&h, "drawn from the moved recording's");
 }
 
+/// A note goes with its recording as that is aligned, whatever moves one of its channels has: it's
+/// there in a window that is nowhere near where the file has it.
+#[test]
+fn a_note_is_read_where_its_recordings_alignment_has_it() {
+    let (mut h, _gate) = shaped(bundled(&fixture(), "1", PAINTED), false);
+    let all = viewer(&h).recording(|r| (0..r.channels().len()).collect());
+    let shape = shape(&mut h);
+    shape.set_groups(vec![("one".into(), all)]);
+    shape.set_align(0, SECOND);
+    shape.set_offset(DIO3, PER);
+    h.state_mut().state.window = Window::At(1_250 * MS..1_350 * MS);
+    landed_moved(&mut h);
+    let off = left_of(&h, "every channel") - x_of(&h, 1_300 * MS);
+    assert!((0.0..20.0).contains(&off), "{off} from where it lies");
+}
+
 /// The answer held was read with DIO3 moved alone: a paint on DIO3 and DIO2 goes with them once DIO2
 /// has come after, and the note on every channel once they all have.
 #[test]
@@ -539,6 +555,54 @@ fn a_paint_or_a_note_on_several_channels_goes_with_them_once_they_lie_alike() {
             &h,
             (d, note),
             &format!("{when}, from the moved recording's"),
+        );
+    }
+}
+
+/// A note goes with the recording that its channels are of, and by their own moves where those are
+/// alike; of its channels, by those that Save takes, where it takes any.
+#[test]
+fn a_note_goes_with_its_recording_and_by_the_channels_taken() {
+    let (h, _gate) = shaped(fixture().write(), false);
+    let channels = viewer(&h).recording(|r| r.channels().to_vec());
+    let named =
+        |on: &[usize]| -> Vec<String> { on.iter().map(|&c| channels[c].name.clone()).collect() };
+    let mut shape = ShapeState::default();
+    let goes = |shape: &ShapeState, on: &[usize], measure: Option<usize>| {
+        let measure = measure.map(|c| &*channels[c].name);
+        shape.note_moves(&channels).of(&named(on), measure)
+    };
+    assert_eq!(goes(&shape, &[1], None), 0);
+    let two = vec![("one".into(), vec![0, 1]), ("two".into(), vec![2, 3])];
+    shape.set_groups(two);
+    shape.set_align(1, 1000);
+    shape.set_offset(0, 10);
+    shape.set_offset(3, 30);
+    for (on, measure, by) in [
+        (&[0][..], None, 10),
+        (&[0, 1], None, 0),
+        (&[0, 1], Some(0), 10),
+        (&[2], None, 1000),
+        (&[3], None, 1030),
+        (&[2, 3], None, 1000),
+        (&[2, 3], Some(3), 1030),
+        (&[1, 2], None, 0),
+        (&[1, 2], Some(2), 1000),
+        (&[], None, 0),
+    ] {
+        assert_eq!(goes(&shape, on, measure), by, "{on:?} by {measure:?}");
+    }
+    shape.set_left_out(vec![2]);
+    for (on, measure, by) in [
+        (&[2, 3][..], None, 1030),
+        (&[2, 3], Some(2), 1030),
+        (&[1, 2], None, 0),
+        (&[2], None, 1000),
+    ] {
+        assert_eq!(
+            goes(&shape, on, measure),
+            by,
+            "{on:?} by {measure:?}, 2 left out"
         );
     }
 }

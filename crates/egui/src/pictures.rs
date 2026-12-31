@@ -8,10 +8,7 @@ use escapement_tickwave_view::Drawn;
 
 use crate::palette::Palette;
 use crate::small::{Look, Read};
-use crate::viewer::{Pending, PictureAsk, PictureOf, PictureRead, Viewer};
-
-/// The recording and the moves traces were read with (`Viewer::read_as`).
-type ReadAs = (u64, u64, Vec<(usize, i64)>);
+use crate::viewer::{Pending, PictureAsk, PictureOf, PictureRead, ReadAs, Viewer};
 
 /// The traces of one form, which its host keeps while the form is open. The viewer's own thread
 /// reads them, all of a frame's in one go: one that isn't read yet has its room, and one whose

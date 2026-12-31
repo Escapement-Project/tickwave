@@ -142,6 +142,7 @@ impl Capture {
         let (gone_to, menu) = (asks.note.and_then(id), asks.note_menu);
         let menu = menu.and_then(|(row, at)| Some((id(row)?, at)));
         let moves = asks.note_moves.and_then(|(row, up)| Some((id(row)?, up)));
+        let moves = moves.filter(|(id, _)| self.unedited(id).is_none());
         if let Some(ask) = asks.form {
             self.asked_of_form(ask);
         }

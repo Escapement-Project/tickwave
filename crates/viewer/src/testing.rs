@@ -8,7 +8,7 @@ use std::thread::ThreadId;
 
 use eframe::egui;
 use egui::accesskit;
-use escapement_tickwave_egui::Viewer;
+use escapement_tickwave_egui::{NoteMoves, ShapeState, Viewer};
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
     SourceHeader,
@@ -18,6 +18,15 @@ use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 
 /// Where no server answers. A port let go of again can be another test's server a moment later.
 pub const NOBODY: &str = "http://127.0.0.1:1";
+
+/// Where a shape that moves the first of `viewer`'s channels by `by` has its notes.
+pub fn moves(viewer: &Viewer, by: &[i64]) -> NoteMoves {
+    let mut shape = ShapeState::default();
+    for (channel, &by) in by.iter().enumerate() {
+        shape.set_offset(channel, by);
+    }
+    viewer.recording(|r| shape.note_moves(r.channels()))
+}
 
 /// How long a test waits before it calls a wait a hang. A runner can stand still for half a minute.
 pub const HANGS: std::time::Duration = std::time::Duration::from_secs(120);

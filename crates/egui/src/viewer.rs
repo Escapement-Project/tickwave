@@ -25,6 +25,7 @@ use escapement_tickwave_view::{
     Query, Recording, StripAnswer, notes,
 };
 
+use crate::note_moves::NoteMoves;
 use crate::state::Window;
 use crate::sync::{cancel, unpoisoned};
 
@@ -44,7 +45,7 @@ mod picture;
 mod small;
 
 #[cfg(feature = "decode")]
-pub(crate) use alone::{Alone, Stage, insist};
+pub(crate) use alone::{Alone, STOPPED, Stage, again, insist};
 #[cfg(feature = "decode")]
 pub(crate) use around::{Ask as AroundAsk, Did as ChannelDid, Read as AroundRead};
 #[cfg(feature = "decode")]
@@ -73,6 +74,11 @@ const CACHE_BYTES: usize = 256 << 20;
 /// it again, as the web's tracks wait `RETRY_MS`; a decode makes a failed read again as long after
 /// it, and a persistence view's fold starts again.
 pub(crate) const RETRY: f64 = 3.0;
+
+/// What a recording was read as (`Viewer::read_as`): the viewer, which of its recordings, and the
+/// moves of that one's channels.
+#[cfg(feature = "decode")]
+pub(crate) type ReadAs = (u64, u64, Vec<(usize, i64)>);
 
 /// How a viewer reads its recording. A host builds one with `default` and sets its fields:
 ///
@@ -140,8 +146,48 @@ impl Request {
     }
 }
 
-/// Channels moved along the axis, each by index with its ticks (`Recording::moved`).
-pub(crate) type Moves = Arc<[(usize, i64)]>;
+/// Channels moved along the axis, each by index with its ticks (`Recording::moved`), and where the
+/// notes then lie; those go with their channels where nothing says.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Moves {
+    channels: Arc<[(usize, i64)]>,
+    pub notes: Arc<NoteMoves>,
+}
+
+impl Moves {
+    pub(crate) fn new(channels: Vec<(usize, i64)>, notes: NoteMoves) -> Self {
+        Self {
+            channels: channels.into(),
+            notes: Arc::new(notes),
+        }
+    }
+
+    /// `recording` read with them.
+    fn of(&self, recording: &Recording) -> Result<Recording, Error> {
+        let moved = recording.moved(self)?;
+        if self.notes.is_empty() {
+            return Ok(moved);
+        }
+        moved.with_annotations_moved(|a| {
+            let measured = a.measure.as_ref().map(|m| m.channel.as_str());
+            self.notes.of(&a.channels, measured)
+        })
+    }
+}
+
+impl From<Vec<(usize, i64)>> for Moves {
+    fn from(channels: Vec<(usize, i64)>) -> Self {
+        Self::new(channels, NoteMoves::default())
+    }
+}
+
+impl std::ops::Deref for Moves {
+    type Target = [(usize, i64)];
+
+    fn deref(&self) -> &Self::Target {
+        &self.channels
+    }
+}
 
 /// The latest answer, the request it answers, and the query it was made for.
 #[derive(Clone, Debug)]
@@ -580,7 +626,7 @@ impl Slot {
                 self.held = Some(Held {
                     wholes: wholes(&job.request, &answer),
                     request: job.request,
-                    moves: Arc::clone(&self.moves),
+                    moves: self.moves.clone(),
                     #[cfg(feature = "live")]
                     generation: job.generation,
                     query: Arc::new(query),
@@ -828,7 +874,7 @@ impl Viewer {
                 replace: None,
                 asked: None,
                 moving: None,
-                moves: Arc::new([]),
+                moves: Moves::default(),
                 replaces: 0,
                 replaced: 0,
                 facts: Facts::of(&recording, None, live, None),
@@ -1100,10 +1146,10 @@ impl Viewer {
     /// Has the query thread read the recording with each of `moves`' channels moved, in place of
     /// the moves it had (`Recording::moved`), before the next query. Cancels what runs, an edge
     /// search and a measurement too, and has the graph ask again. It doesn't wait.
-    pub(crate) fn shape(&self, moves: Vec<(usize, i64)>) {
+    pub(crate) fn shape(&self, moves: impl Into<Moves>) {
         let mut slot = self.shared.slot();
-        let moves: Moves = moves.into();
-        slot.asked = Some(Arc::clone(&moves));
+        let moves = moves.into();
+        slot.asked = Some(moves.clone());
         slot.moving = Some(moves);
         slot.seeks.cancel();
         #[cfg(feature = "decode")]
@@ -1260,7 +1306,7 @@ impl Viewer {
     /// What tells the recording read now from one with its channels moved otherwise, or another in
     /// its place: what was read of one says nothing of the other.
     #[cfg(feature = "decode")]
-    pub(crate) fn read_as(&self) -> (u64, u64, Vec<(usize, i64)>) {
+    pub(crate) fn read_as(&self) -> ReadAs {
         let slot = self.shared.slot();
         (self.id, slot.replaced, slot.moves.to_vec())
     }
@@ -1505,12 +1551,12 @@ fn replace_job<'s>(
     number: u64,
     recording: Recording,
 ) -> MutexGuard<'s, Slot> {
-    let moves = Arc::clone(&slot.moves);
+    let moves = slot.moves.clone();
     let shaped = slot.asked.is_some();
     drop(slot);
     let (recording, moved) = match moves.is_empty() {
         true => (recording, true),
-        false => match recording.moved(&moves) {
+        false => match moves.of(&recording) {
             Ok(r) => (r, true),
             Err(_) => (recording, false),
         },
@@ -1523,7 +1569,7 @@ fn replace_job<'s>(
     *shared.write() = recording;
     slot = shared.slot();
     if !moved {
-        (slot.moves, slot.asked) = (Arc::new([]), Some(Arc::new([]) as Moves));
+        (slot.moves, slot.asked) = (Moves::default(), Some(Moves::default()));
     }
     slot.facts = facts;
     slot.update_failure = None;
@@ -1544,7 +1590,7 @@ fn shape_job<'s>(
     drop(slot);
     let moved = {
         let _span = tracing::debug_span!("shape job").entered();
-        let recording = shared.read().moved(&moves);
+        let recording = moves.of(&shared.read());
         recording.map(|r| {
             let facts = Facts::of(&r, notes.as_deref(), live, Some(&moves[..]));
             *shared.write() = r;
@@ -1612,7 +1658,7 @@ fn snapshot_job<'s>(
     slot.notes.1 = false;
     let notes = slot.noted();
     let newer = snapshot.is_some();
-    let moves = slot.asked.is_some().then(|| Arc::clone(&slot.moves));
+    let moves = slot.asked.is_some().then(|| slot.moves.clone());
     drop(slot);
     let updated = {
         let _span = tracing::debug_span!("snapshot").entered();
@@ -1768,7 +1814,7 @@ fn sketch(shared: &Shared, job: &Job, live: bool) {
         maps: vec![Mapping::IDENTITY; job.request.channels.len()].into(),
         wholes: wholes(&job.request, &answer),
         request: Arc::clone(&job.request),
-        moves: Arc::clone(&slot.moves),
+        moves: slot.moves.clone(),
         #[cfg(feature = "live")]
         generation: job.generation,
         query: Arc::new(query),
@@ -1791,7 +1837,7 @@ mod tests {
     use escapement_tickwave_view::format::model::Ratio;
     use escapement_tickwave_view::{Cache, MarkerQuery, Recording};
 
-    use super::{Facts, Held, Job, Request, Seeks, Slot};
+    use super::{Facts, Held, Job, Moves, Request, Seeks, Slot};
     use crate::Window;
 
     fn slot(issued: u64, held: Option<Held>) -> Slot {
@@ -1818,7 +1864,7 @@ mod tests {
             replace: None,
             asked: None,
             moving: None,
-            moves: Arc::new([]),
+            moves: Moves::default(),
             replaces: 0,
             replaced: 0,
             facts: Facts {
@@ -1896,7 +1942,7 @@ mod tests {
         let (a, q) = answer(&follow);
         let held = Held {
             request: Arc::clone(&follow),
-            moves: Arc::new([]),
+            moves: Moves::default(),
             generation: 1,
             query: Arc::new(q.clone()),
             wholes: super::wholes(&follow, &a),
@@ -1960,7 +2006,7 @@ mod wholes {
         let held = Held {
             wholes: wholes(&request, &answer),
             request: Arc::new(request),
-            moves: Arc::new([]),
+            moves: Moves::default(),
             #[cfg(feature = "live")]
             generation: 1,
             query: Arc::new(query),

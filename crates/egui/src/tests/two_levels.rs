@@ -198,6 +198,26 @@ fn a_dragged_level_stops_at_the_other_and_one_level_goes_the_way_a_drag_sets_off
     }
 }
 
+/// The flags of two close levels keep off each other, and each still takes its own.
+#[test]
+fn two_close_levels_can_both_be_read_and_dragged() {
+    let (mut h, _) = form_of(&clock());
+    settled(&mut h);
+    let (high, _) = level(&h, "high");
+    let near = y_of(&h, high) + 3.0;
+    let from = place(&h, "low").center();
+    drag(&mut h, from, vec2(0.0, near - from.y), 10);
+    h.run_steps(2);
+    let (low, _) = level(&h, "low");
+    assert!(low < high && (y_of(&h, low) - near).abs() < 2.0, "{low}");
+    let [above, under] = ["high", "low"].map(|name| place(&h, name));
+    assert!(above.bottom() <= under.top(), "{above:?} {under:?}");
+    drag(&mut h, above.center(), vec2(0.0, -40.0), 10);
+    h.run_steps(2);
+    assert!(level(&h, "high").0 > high);
+    assert_eq!(level(&h, "low").0, low);
+}
+
 #[test]
 fn a_level_is_dragged_by_its_line_too() {
     let (mut h, _gate) = form_of(&clock());

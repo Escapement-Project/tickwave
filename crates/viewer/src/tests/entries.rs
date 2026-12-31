@@ -346,23 +346,47 @@ fn it_says_what_became_of_a_copy() {
     }
 }
 
+/// A to B set about the note, which is somewhere about the middle, as the plot lies in the window, and
+/// to be saved at `to` by a right click between them.
+fn save_a_to_b(app: &mut App, ctx: &Context, to: &Path) {
+    let capture = app.tab.capture.as_mut().unwrap();
+    capture.place_cursors([100_000_000, 400_000_000]);
+    crate::testing::set_save_to(ctx, to.to_owned());
+    let nodes = quiet(app, ctx);
+    let plot = nodes.iter().find(|(l, _)| l.starts_with("Plot.")).unwrap();
+    for events in crate::testing::right_click(plot.1.center()) {
+        frame(app, ctx, events, false, None).drop_without_applying_deltas();
+    }
+    quiet(app, ctx);
+    press(app, ctx, "Save A to B as a recording…");
+}
+
+/// While a stretch is saved the foot says how far it is, and has a way to call it off, which leaves
+/// nothing behind and says nothing.
+#[test]
+fn a_stretch_being_saved_can_be_called_off() {
+    let (dir, ctx, mut app) = shown(true);
+    let to = dir.path().join("part.tickwave");
+    let gate = crate::testing::Gate::shut();
+    crate::testing::hold_passes(&ctx, Some(std::sync::Arc::clone(&gate)));
+    save_a_to_b(&mut app, &ctx, &to);
+    comes(&mut app, &ctx, "Encoding");
+    press(&mut app, &ctx, "Cancel");
+    gate.open();
+    run_until(&mut app, &ctx, SIZE, "none of it", |app| {
+        let left = std::fs::read_dir(dir.path()).unwrap().count();
+        capture_of(app).document().unwrap().idle() && left == 1
+    });
+    assert_eq!(capture_of(&app).failure(), None);
+}
+
 /// A to B is saved with its notes, unsaved ones too, by a right click between them, and the one shown
 /// stays. It says where it went.
 #[test]
 fn a_to_b_is_saved_as_a_recording() {
     let (dir, ctx, mut app) = shown(true);
-    let capture = app.tab.capture.as_mut().unwrap();
-    // The note is somewhere about the middle, as the plot lies in the window.
-    capture.place_cursors([100_000_000, 400_000_000]);
     let to = dir.path().join("part.tickwave");
-    crate::testing::set_save_to(&ctx, to.clone());
-    let nodes = quiet(&mut app, &ctx);
-    let plot = nodes.iter().find(|(l, _)| l.starts_with("Plot.")).unwrap();
-    for events in crate::testing::right_click(plot.1.center()) {
-        frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
-    }
-    quiet(&mut app, &ctx);
-    press(&mut app, &ctx, "Save A to B as a recording…");
+    save_a_to_b(&mut app, &ctx, &to);
     run_until(&mut app, &ctx, SIZE, "the stretch", |app| {
         capture_of(app).document().unwrap().idle()
     });

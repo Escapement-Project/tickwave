@@ -13,7 +13,7 @@ pub const CAPTURE_SIDECAR: &str = "A capture takes no sidecar: notes on it go in
                                    Save carries them into the recording.";
 /// The page hides its editor's control for one.
 pub const MERGE_UNEDITED: &str =
-    "A merge being made has no annotations to edit: Save it, then edit the recording Save writes.";
+    "A merge being made has its notes as they are: Save it, then edit the recording Save writes.";
 pub const NO_SETUP: &str = "A capture you've just opened takes one, before you save it";
 const NOTHING_DIFFERS: &str = "Nothing differs from how it was saved";
 const TRIM_FIRST: &str = "Before you save it, the scissors beside A and B do this";

@@ -13,6 +13,15 @@ use super::{RETRY, Viewer, passes};
 
 /// How often a thread that waits to read again looks at whether it is still to.
 const LOOKS: Duration = Duration::from_millis(50);
+/// What is said of a reading that ended without anything.
+pub(crate) const STOPPED: &str = "The reader stopped.";
+
+/// When what was read from `since` to `now` of a recording still written is read again: in as long
+/// as four such readings take, and a second at least, or `RETRY` where some of it is `unread`.
+pub(crate) fn again(since: f64, now: f64, unread: bool) -> f64 {
+    let least = if unread { RETRY } else { 1.0 };
+    now + (4.0 * (now - since)).max(least)
+}
 
 /// What is read in parts: dropped, it is read no further.
 pub(crate) struct Alone<T> {

@@ -28,6 +28,7 @@
     {"what": "channel moved", "away": null},
     {"what": "channel taken", "away": null},
     {"what": "channel left out", "away": null},
+    {"what": "channel removed", "away": "Removed: {}"},
     {"what": "recording moved", "away": null},
     {"what": "recording held", "away": null},
     {"what": "recording let go", "away": null},

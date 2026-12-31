@@ -8,11 +8,11 @@ use escapement_tickwave_egui::{Aliased, Look};
 use escapement_tickwave_format::annotations::{Annotation, Citation, Time};
 use escapement_tickwave_format::edit::{Fields, MeasureField};
 use escapement_tickwave_format::parts;
+use escapement_tickwave_present::free_name;
 use icu_normalizer::DecomposingNormalizerBorrowed;
 
 use super::Document;
 use crate::carry;
-use crate::moves::GoesBy;
 
 /// How long an id made from a note's words gets, and how long a role's name can be.
 const LONG: usize = 40;
@@ -38,12 +38,6 @@ fn plain(text: &str, by: char) -> String {
     plain
 }
 
-/// The first of `first`, and it as `numbered` from 2 on, that isn't `taken`.
-fn free(first: &str, numbered: impl Fn(u32) -> String, taken: impl Fn(&str) -> bool) -> String {
-    let mut all = std::iter::once(first.to_owned()).chain((2..).map(numbered));
-    all.find(|one| !taken(one)).expect("one of them is free")
-}
-
 /// An id made from a note's `words`, unlike every one that is `taken`: the page's rule.
 pub fn id_from(words: &str, taken: impl Fn(&str) -> bool) -> String {
     let words = plain(words, '-');
@@ -51,7 +45,7 @@ pub fn id_from(words: &str, taken: impl Fn(&str) -> bool) -> String {
         "" => "annotation",
         id => id,
     };
-    free(id, |n| format!("{id}-{n}"), taken)
+    free_name(id, |n| format!("{id}-{n}"), taken)
 }
 
 /// The name of a role that is called `label`, unlike every one that is `taken`: the page's rule.
@@ -67,7 +61,7 @@ pub fn role_name(label: &str, taken: impl Fn(&str) -> bool) -> String {
         let n = format!("_{n}");
         format!("{}{n}", cut(name, NAME - n.len(), '_'))
     };
-    free(name, numbered, taken)
+    free_name(name, numbered, taken)
 }
 
 /// The first `long` letters of `plain`, less a `by` they would end in.
@@ -93,6 +87,9 @@ where
         _ => Some(new(now)),
     }
 }
+
+/// The channels a note is on, and the one it measures.
+pub type GoesBy<'a> = (&'a [String], Option<&'a str>);
 
 /// What a note goes by where the capture's channels are moved.
 pub fn goes_by(note: &Written) -> GoesBy<'_> {

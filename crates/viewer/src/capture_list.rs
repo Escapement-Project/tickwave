@@ -15,6 +15,7 @@ mod storing;
 mod worked_out;
 
 pub use sheet::AtSheet;
+pub use worked_out::in_unit;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -31,14 +32,15 @@ use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::shape::{ChannelShape, held_keep};
 use escapement_tickwave_egui::{Clock, Names, Palette, ShapeChange, ShapeState, Shown};
 use escapement_tickwave_format::annotations::Analysis;
+use escapement_tickwave_format::header::Derived;
 use escapement_tickwave_import::capture::Described;
 use escapement_tickwave_import::derive::{self, Derive};
 use escapement_tickwave_import::merge;
 
 use crate::capture_words::{
-    Trimmed, Unreadable, bad_time, beside_facts, capture_facts, channel_about, merging_facts,
-    merging_heading, meta_of, not_merged, notes_in, recording_about, setting_time, skipped_in,
-    stored, taken_problem, ticks_of, time_of, took, trimmed,
+    Trimmed, Unreadable, bad_time, beside_facts, capture_facts, channel_about, input_name,
+    merging_facts, merging_heading, meta_of, not_merged, notes_in, recording_about, setting_time,
+    skipped_in, stored, taken_problem, ticks_of, time_of, took, trimmed,
 };
 use crate::carry::Kept;
 use crate::convert::{Adding, First};
@@ -128,6 +130,11 @@ impl Row {
         !given.hidden
     }
 
+    /// The unit that Save gives it.
+    fn saved_unit(&self) -> &str {
+        self.typed_unit().unwrap_or(&self.own_unit)
+    }
+
     /// The unit typed for it, where that isn't the one the capture gives it.
     fn typed_unit(&self) -> Option<&str> {
         let typed = self.unit.trim();
@@ -157,6 +164,8 @@ pub struct Shaping {
     /// The setup being read, of the recording chosen last.
     setup: Option<Pending<Result<Setup, String>>>,
     rows: Vec<Row>,
+    /// Those that the reader took away, for Undo to bring back.
+    removed: Vec<Row>,
     /// What the reader left out, and why, and what else its notes say; empty where it's nothing.
     beside_facts: String,
     /// A Saleae export of version 0 records no sample rate: the list offers a field for it.
@@ -207,8 +216,9 @@ pub struct Shaping {
     held: Option<usize>,
     /// The recording whose Hold it here was pressed, for the graph to hold it as it's next drawn.
     holds: Option<usize>,
-    /// The stretches that the merge was last to be made again with.
+    /// The stretches that the merge was last to be made again with, or the units that the capture was.
     merged_for: Option<Vec<Ratio>>,
+    converted_for: Option<Vec<(String, String)>>,
 }
 
 /// What the fields at the rows asked for in a frame, besides what they changed in the list.
@@ -465,7 +475,7 @@ impl Shaping {
             .map(|i| (i.name.as_str(), i.timebase, i.step))
             .collect();
         let rows = (merging.channels.iter())
-            .filter(|c| !c.derived)
+            .filter(|c| !c.derived && merging.added(c).is_none())
             .filter_map(|c| {
                 let channel = channels.iter().position(|i| i.name == c.name)?;
                 let info = &channels[channel];
@@ -492,7 +502,7 @@ impl Shaping {
             .filter_map(|i| Some((i, i.capture.as_ref()?)))
             .flat_map(|(i, first)| notes_in(&notes(&first.described), &i.name))
             .collect();
-        Self {
+        let mut list = Self {
             name: merging_heading(inputs.len()),
             facts: merging_facts(&facts),
             beside_facts: beside_facts(&skipped, &notes),
@@ -507,7 +517,10 @@ impl Shaping {
                 spans,
                 timebase,
             )
-        }
+        };
+        let follows = list.derived_in.iter().map(|d| (d.channel, d.operands[0]));
+        list.shape.set_follows(follows.collect::<Vec<_>>());
+        list
     }
 
     /// Takes how the merge has its recordings stretched, and each channel's step without that, of
@@ -539,6 +552,7 @@ impl Shaping {
             taken: String::new(),
             setup: None,
             rows,
+            removed: Vec::new(),
             beside_facts: String::new(),
             rate_missing: false,
             rate: String::new(),
@@ -567,6 +581,7 @@ impl Shaping {
             held: None,
             holds: None,
             merged_for: None,
+            converted_for: None,
         }
     }
 
@@ -600,8 +615,10 @@ impl Shaping {
         }
     }
 
-    /// Takes where a Save has just written, whose name it goes by from here.
+    /// Takes where a Save has just written, whose name it goes by from here. What was being made again
+    /// comes to nothing with that, so it's asked for again once this is shown again.
     pub fn saved_to(&mut self, destination: PathBuf) {
+        (self.merged_for, self.converted_for) = (None, None);
         self.stem = stem_of(&filename(&destination));
         self.save_as.clone_from(&self.stem);
         self.last = Some(destination);
@@ -637,11 +654,17 @@ impl Shaping {
             (self.rows.iter().filter(|r| r.take)).partition(|r| r.derived.is_some());
         let named = |r: &&Row| (r.source.clone(), r.called().to_owned());
         let channels: Vec<(String, String)> = taken.iter().map(named).collect();
-        // A channel worked out from others is of no use alone.
-        let mut every = channels.clone();
-        if !every.is_empty() {
-            every.extend(added.iter().map(named));
+        for row in &added {
+            if let Some(without) = self.from(row).find(|r| !r.take) {
+                let (row, its) = (self.shown(row), self.shown(without));
+                return Err(format!("{row} is worked out from {its}: take {its} too."));
+            }
         }
+        let every: Vec<_> = channels
+            .iter()
+            .cloned()
+            .chain(added.iter().map(named))
+            .collect();
         if let Some(problem) = taken_problem(&every) {
             return Err(problem);
         }
@@ -689,6 +712,12 @@ impl Shaping {
         })
     }
 
+    /// The rows that `row` is worked out from; none for one of the capture's own.
+    fn from<'a>(&'a self, row: &'a Row) -> impl Iterator<Item = &'a Row> {
+        let from = row.derived.iter().flat_map(Derive::operands);
+        from.filter_map(|of| self.rows.iter().find(|r| r.source == *of))
+    }
+
     /// The name typed for the row of `source`, or its own where none is.
     fn named(&self, source: &str) -> String {
         let row = self.rows.iter().find(|r| r.source == source);
@@ -711,12 +740,8 @@ impl Shaping {
         let analog = derive::resolve(&offered, &[], &named).map_err(|e| e.to_string())?;
         derive::levels(&offered, &analog, &named).map_err(|e| e.to_string())?;
         // Its name in the conversion, which no other channel has there.
-        let mut key = instead.unwrap_or(&asked.name).to_owned();
-        let mut n = 2;
-        while instead.is_none() && self.rows.iter().any(|r| r.source == key) {
-            key = format!("{} ({n})", asked.name);
-            n += 1;
-        }
+        let sources: Vec<&str> = self.rows.iter().map(|r| &*r.source).collect();
+        let key = instead.map_or_else(|| input_name(&asked.name, &sources), str::to_owned);
         // In the rows' order, where its own stands under the first channel it's from.
         let asked = Derive { name: key, ..asked };
         let from = asked.operands().first().cloned();
@@ -731,17 +756,53 @@ impl Shaping {
                 derived.push(asked.clone());
             }
         }
-        let units = (self.rows.iter())
-            .filter(|r| r.derived.is_none() && r.analog)
-            .filter_map(|r| Some((r.source.clone(), r.typed_unit()?.to_owned())))
-            .collect();
+        let units = self.units();
         Ok(Adding { units, derived })
     }
 
+    /// The units typed for the capture's own channels, each by its row's `source`.
+    fn units(&self) -> Vec<(String, String)> {
+        (self.rows.iter())
+            .filter(|r| r.derived.is_none() && r.analog)
+            .filter_map(|r| Some((r.source.clone(), r.typed_unit()?.to_owned())))
+            .collect()
+    }
+
+    /// The conversion that has the capture's channels in the units typed, and whether those are all it
+    /// has. One removed stays in it for Undo, without a row, unless it can't be worked out in them.
+    pub fn in_units(&self) -> Option<(Adding, bool)> {
+        let units = self.units();
+        let mut derived = self.first()?.added.derived.clone();
+        let every = self.come_out(&units, &derived).is_ok();
+        if !every {
+            derived.retain(|d| self.rows.iter().any(|r| r.source == d.name));
+        }
+        Some((Adding { units, derived }, every))
+    }
+
+    /// The analog ones of `derived`, worked out from the capture's own channels, as they come out in
+    /// `units`, or why one can't be.
+    fn come_out(
+        &self,
+        units: &[(String, String)],
+        derived: &[Derive],
+    ) -> Result<Vec<Derived>, String> {
+        let own = self.rows.iter().filter(|r| r.derived.is_none());
+        let own: Vec<(&str, Option<&str>)> = own
+            .map(|r| {
+                let typed = units.iter().find(|(of, _)| *of == r.source);
+                let unit = typed.map_or(&r.own_unit, |(_, unit)| unit);
+                (&*r.source, r.analog.then_some(&**unit))
+            })
+            .collect();
+        derive::resolve(&own, &[], derived).map_err(|e| e.to_string())
+    }
+
     /// This list as `shown`'s stands, which it was converted again from to add a channel: each
-    /// row's fields, its place, move and trim, and the rest of the list; or whose merge was made again.
-    pub fn take_over(&mut self, shown: &mut Self) {
-        if self.merged().is_some() {
+    /// row's fields, its place, move and trim, and the rest of the list; or which was made again to
+    /// go `on` as it is.
+    pub fn take_over(&mut self, shown: &mut Self, on: bool) {
+        if on {
             return self.go_on_as(shown);
         }
         self.restore_fields(&shown.table_fields());
@@ -769,8 +830,8 @@ impl Shaping {
         self.save_as.clone_from(&shown.save_as);
     }
 
-    /// Is `shown`, the list of the merge that this one's was made again from, but of the recording this
-    /// one is of: that comes unasked, so what the reader has open or types in stays so.
+    /// Is `shown`, the list of the capture or the merge that this one's was made again from, but of the
+    /// recording this one is of: that comes unasked, so what the reader has open or types in stays so.
     fn go_on_as(&mut self, shown: &mut Self) {
         std::mem::swap(self, shown);
         let kept = |r: &Row| (r.channel, self.kept_own(r.channel));
@@ -778,6 +839,15 @@ impl Shaping {
         std::mem::swap(&mut self.of, &mut shown.of);
         std::mem::swap(&mut self.spans, &mut shown.spans);
         std::mem::swap(&mut self.landings, &mut shown.landings);
+        std::mem::swap(&mut self.edges, &mut shown.edges);
+        std::mem::swap(&mut self.took, &mut shown.took);
+        std::mem::swap(&mut self.stored, &mut shown.stored);
+        let every = self.rows.iter_mut().chain(&mut self.removed);
+        for row in every.filter(|r| r.derived.is_some()) {
+            if let Some(new) = shown.rows.iter().find(|r| r.source == row.source) {
+                (row.unit, row.own_unit) = (new.unit.clone(), new.own_unit.clone());
+            }
+        }
         self.set_read();
         for (c, keep) in kept {
             let read = self.shape.read(c);
@@ -801,8 +871,20 @@ impl Shaping {
     }
 
     /// Whether the merge is to be made again, as the clocks of its recordings aren't what it has them
-    /// at. Says so once for the same clocks, so that a merge that fails isn't asked for again.
+    /// at, or the capture, as a channel worked out from others comes out otherwise in the units typed.
+    /// Says so once for the same clocks or units, so that what fails isn't asked for again.
     pub fn is_stale(&mut self) -> bool {
+        if let Of::Capture { from, .. } = &self.of {
+            let (had, units) = (&from.added.units, self.units());
+            if units == *self.converted_for.as_ref().unwrap_or(had) {
+                return false;
+            }
+            let listed: Vec<_> = self.rows.iter().filter_map(|r| r.derived.clone()).collect();
+            let (was, now) = (self.come_out(had, &listed), self.come_out(&units, &listed));
+            self.converted_for = Some(units);
+            self.problem = now.as_ref().err().cloned();
+            return now.is_ok() && now != was;
+        }
         let of = |g| self.shape.lie(g).stretch;
         let clocks: Vec<Ratio> = (0..self.heads.len()).map(of).collect();
         let stale = !self.shape.is_read() && self.merged_for.as_ref() != Some(&clocks);
@@ -889,8 +971,12 @@ impl Shaping {
         let chosen = merge_settings(&inputs, tb, &rows)?;
         let meta = meta_of(&self.rest.meta)?;
         let mut settings = chosen.settings();
-        for (s, input) in settings.inputs.iter_mut().zip(&merging.inputs) {
-            s.derived.clone_from(&input.added);
+        let derived = merging.channels.iter().filter(|c| c.derived);
+        for c in derived {
+            if let Some(to) = merging.added(c) {
+                let of = &mut settings.inputs[c.input].derived;
+                of.push((c.own.clone(), to.clone()));
+            }
         }
         Ok(merge::Settings {
             title: given(&self.rest.title),
@@ -935,11 +1021,7 @@ impl Shaping {
     /// The row of the capture's own channel that `row` is worked out from first; `row`, where it's one.
     fn first_from<'a>(&'a self, row: &'a Row) -> &'a Row {
         let mut on = row;
-        while let Some(d) = &on.derived {
-            let from = d.operands().first();
-            let Some(next) = self.rows.iter().find(|r| Some(&r.source) == from) else {
-                break;
-            };
+        while let Some(next) = self.from(on).next() {
             on = next;
         }
         on
@@ -1005,13 +1087,15 @@ impl Shaping {
         self.rows.iter().map(|r| r.channel).collect()
     }
 
-    /// The channels worked out here that a merge doesn't take under their own names: each by its
-    /// own name with the one typed, None where it isn't taken.
+    /// The channels worked out here that a merge has no rows for and doesn't take under their own
+    /// names: each by its own name with the one typed, None where it isn't taken or was removed.
     pub fn added_as(&self) -> Vec<(String, Option<String>)> {
+        let removed = self.removed.iter().map(|r| (r.source.clone(), None));
         (self.rows.iter())
-            .filter(|r| r.derived.is_some())
+            .filter(|r| r.derived.is_some() && r.analog)
             .map(|r| (r.source.clone(), r.take.then(|| self.named(&r.source))))
             .filter(|(own, to)| to.as_ref() != Some(own))
+            .chain(removed)
             .collect()
     }
 
@@ -1354,7 +1438,10 @@ impl Shaping {
             return None;
         }
         self.problem = None;
-        Some(self.rows.remove(r).channel)
+        let row = self.rows.remove(r);
+        let channel = row.channel;
+        self.removed.push(row);
+        Some(channel)
     }
 
     /// Lays the list's fields out in the room that the graph `shown` has for them, over which they are

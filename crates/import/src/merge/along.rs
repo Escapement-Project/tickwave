@@ -3,7 +3,7 @@
 //! (`cut`). What two of them would call alike is told apart, with all that names it (`names`), and
 //! the rest is one sidecar. Start reading at `along`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use escapement_tickwave_format::annotations::overlays::{
     LABEL_BYTES, OVERLAYS_AT_MOST, UNDASHED_AT_MOST,
@@ -19,7 +19,7 @@ use self::cut::{Cut, list, named, rows};
 use self::names::Names;
 use self::own::{Own, Program};
 use super::trim::{Hand, Sidecar, put, tables, text};
-use super::{Error, Input, Layout, Note, Place, Settings, Shared};
+use super::{Error, Input, Layout, Note, Place, Shared};
 
 mod cut;
 mod names;
@@ -35,11 +35,11 @@ const LISTS: [&str; 3] = ["expected", "expected_kinds", "hidden_decoders"];
 const BARE: &str = "format = \"tickwave-annotations/1\"\n";
 
 /// What a note says one of them is.
-const GENERATED: &str = "generated annotation";
-const WRITTEN: &str = "hand-written annotation";
-const DECODER: &str = "decoder";
-const OVERLAY: &str = "overlay";
-const VIEW: &str = "persistence view";
+pub(super) const GENERATED: &str = "generated annotation";
+pub(super) const WRITTEN: &str = "hand-written annotation";
+pub(super) const DECODER: &str = "decoder";
+pub(super) const OVERLAY: &str = "overlay";
+pub(super) const VIEW: &str = "persistence view";
 
 /// Why they stay behind.
 const NO_CHANNEL: &str = "none of their channels is taken";
@@ -107,15 +107,14 @@ struct Part {
 }
 
 impl Part {
-    /// Of `own`, onto an axis that ticks at `timebase`; without the hand-written file's own but its
-    /// roles where `whole` is false.
-    fn of(mut own: Own<'_>, timebase: Ratio, whole: bool, room: &mut Room) -> Result<Self, Error> {
+    /// Of `own`, onto an axis that ticks at `timebase`.
+    fn of(mut own: Own<'_>, timebase: Ratio, room: &mut Room) -> Result<Self, Error> {
         let (mut left, mut notes, mut broken) = (Left::default(), Vec::new(), Vec::new());
         let mut programs = own.generated(&mut left, &mut broken);
         // One that no annotation of comes along may still declare a role that others paint with.
         programs.retain(|p| !p.lines.is_empty() || p.head.contains_key("role"));
         let (input, heads) = (own.input, own.heads());
-        let mut text = own.hand.replace("\r\n", "\n");
+        let text = own.hand.replace("\r\n", "\n");
         let (roles, problems) = annotations::roles(&text, &heads);
         if !problems.is_empty() {
             let (number, stem) = (own.number, &input.stem);
@@ -135,10 +134,6 @@ impl Part {
             says,
             gone: gone.clone(),
         }));
-        if !whole {
-            notes.extend(left_to_the_viewer(&own, &mut hand));
-            text = hand.to_string();
-        }
         let mut cut = Cut {
             hand: Hand::of(&own, &text, timebase),
             own: &own,
@@ -251,6 +246,20 @@ impl Part {
         }
     }
 
+    /// The ids of its annotations on no channel. A generated one is on every channel by now, and an alias
+    /// on its item's.
+    fn loose(&self) -> Vec<String> {
+        let on_none = |table: &&Table| {
+            let on = table.get("channels").and_then(Item::as_array);
+            on.is_none_or(Array::is_empty) && !table.contains_key("ref")
+        };
+        let ids = self
+            .written()
+            .filter(on_none)
+            .filter_map(|table| text(table, "id"));
+        ids.map(str::to_owned).collect()
+    }
+
     /// How many of each come along.
     fn carried(&self) -> Vec<(usize, &'static str)> {
         let lines = self.programs.iter().map(|p| p.lines.len()).sum();
@@ -288,45 +297,6 @@ fn kind_of(table: &dyn TableLike) -> Option<String> {
     }
 }
 
-/// Takes out of `hand`, `own`'s hand-written file, what a viewer puts in the merge itself, and says so.
-// Goes, with `Settings::hand_written`, once both viewers leave that to the merge.
-fn left_to_the_viewer(own: &Own<'_>, hand: &mut DocumentMut) -> Vec<Note> {
-    let mut count = |key: &str| {
-        let mut count = 0;
-        tables(hand, key, |_| {
-            count += 1;
-            false
-        });
-        count
-    };
-    let written = count("annotation");
-    let counts = [
-        ("decode", DECODER),
-        ("overlay", OVERLAY),
-        ("persistence", VIEW),
-    ];
-    let mut counts = Vec::from(counts.map(|(key, what)| (count(key), what)));
-    counts.retain(|(count, _)| *count > 0);
-    hand.remove("view");
-    let (input, stem) = (own.number, own.input.stem.clone());
-    let mut notes = Vec::new();
-    if written > 0 {
-        notes.push(Note::HandWrittenLeftOut {
-            input,
-            stem: stem.clone(),
-            count: written,
-        });
-    }
-    if !counts.is_empty() {
-        notes.push(Note::TablesLeftOut {
-            input,
-            stem,
-            counts,
-        });
-    }
-    notes
-}
-
 /// Leaves behind what would be false of `parts` together: a persistence view taken around each
 /// annotation of a kind that another of them has too, and an expected error that another's decoders
 /// may give as news.
@@ -353,6 +323,8 @@ struct Whole {
     hand: DocumentMut,
     generators: Vec<(String, Map, String)>,
     names: Names,
+    /// By the input's number.
+    loose: BTreeMap<usize, Vec<String>>,
 }
 
 impl Whole {
@@ -367,6 +339,7 @@ impl Whole {
             hand: text.parse().expect("its own TOML reads"),
             generators: Vec::new(),
             names: Names::default(),
+            loose: BTreeMap::new(),
         }
     }
 
@@ -375,6 +348,7 @@ impl Whole {
         let (input, stem) = (part.number, part.stem.clone());
         notes.append(&mut part.notes);
         self.names.apart(&mut part, notes);
+        self.loose.insert(input, part.loose());
         notes.extend(part.programs.iter().filter_map(|p| p.says(input, &stem)));
         let counts = part.carried();
         if !counts.is_empty() {
@@ -506,15 +480,22 @@ fn overlay(shared: &Shared) -> String {
     text + "]\n"
 }
 
+/// What comes along of the inputs' sidecars.
+pub(super) struct Along {
+    /// None where that's nothing.
+    pub sidecar: Option<Sidecar>,
+    /// `Merged::loose`.
+    pub loose: Vec<Vec<String>>,
+}
+
 /// What comes along of the sidecars of `inputs`, with the overlays `shared` that the merge writes
-/// itself: None where that's nothing.
+/// itself.
 pub(super) fn along(
     inputs: &[Input],
     (layout, derived): (&Layout, &[(usize, String, String)]),
-    settings: &Settings,
     shared: &[Shared],
     notes: &mut Vec<Note>,
-) -> Result<Option<Sidecar>, Error> {
+) -> Result<Along, Error> {
     let mut room = Room {
         decoders: AT_MOST,
         overlays: OVERLAYS_AT_MOST - shared.len(),
@@ -524,12 +505,7 @@ pub(super) fn along(
     let mut parts = Vec::new();
     for input in inputs.iter().enumerate() {
         if let Some(own) = Own::of(input, layout, derived, notes)? {
-            parts.push(Part::of(
-                own,
-                layout.timebase,
-                settings.hand_written,
-                &mut room,
-            )?);
+            parts.push(Part::of(own, layout.timebase, &mut room)?);
         }
     }
     leave_false(&mut parts);
@@ -537,5 +513,9 @@ pub(super) fn along(
     for part in parts {
         whole.take(part, notes);
     }
-    whole.sidecar()
+    let loose = (1..=inputs.len()).map(|number| whole.loose.remove(&number).unwrap_or_default());
+    Ok(Along {
+        loose: loose.collect(),
+        sidecar: whole.sidecar()?,
+    })
 }

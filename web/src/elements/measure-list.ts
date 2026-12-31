@@ -106,7 +106,7 @@ interface Line {
   cells: readonly Cell[];
   at: Of<readonly (number | null)[]> | null;
   statistics: Of<SpanStatistics> | null;
-  between: Of<Between> | null;
+  between: Of<Between | null> | null;
   pulse: Of<PulseFigures | null> | null;
 }
 
@@ -260,7 +260,7 @@ export class MeasureList {
     const failed = (e: unknown) => {
       if (seq === this.#seq && !isAbort(e)) this.#host.fail(e);
     };
-    const betweens = new Map<number, Promise<Between>>();
+    const betweens = new Map<number, Promise<Between | null>>();
     const from = this.#from;
     if (shown) {
       this.#stand(l, span !== null);
@@ -273,7 +273,7 @@ export class MeasureList {
   }
 
   /** Reads every row's figures and writes each as it comes. */
-  async #read(l: Loaded, ticks: readonly number[], span: Span | null, measured: Measured | null, betweens: Map<number, Promise<Between>>): Promise<void> {
+  async #read(l: Loaded, ticks: readonly number[], span: Span | null, measured: Measured | null, betweens: Map<number, Promise<Between | null>>): Promise<void> {
     const [of, seq] = [this.#of, this.#seq];
     this.#atMost = measured?.atMost ?? this.#atMost;
     const swingsAtMost = Math.floor(SAMPLES_AT_MOST / this.#lines.filter((line) => line.under).length);
@@ -637,7 +637,7 @@ export class MeasureList {
     const was = line.cells;
     const now = this.#cellsOf(line);
     line.cells = now;
-    const note = noteOf(line.c, line.between?.is.gaps ?? 0);
+    const note = noteOf(line.c, line.between?.is?.gaps ?? 0);
     if (line.note && line.note.textContent !== note) line.note.textContent = note;
     if (was.length === now.length && now.every((c, i) => c.says === was[i].says && c.title === was[i].title && c.goes === was[i].goes && c.wide === was[i].wide)) return;
     // A count past a million, say.
@@ -699,7 +699,7 @@ export class MeasureList {
   }
 
   async #placeOf(line: Line, goes: Goes): Promise<Span | null> {
-    if (goes === "shortest" || goes === "longest") return line.between && periodPlace(line.c as DigitalChannel, line.between.is.cycles, goes);
+    if (goes === "shortest" || goes === "longest") return line.between?.is ? periodPlace(line.c as DigitalChannel, line.between.is.cycles, goes) : null;
     if (goes !== "least" && goes !== "greatest") return line.under?.place(goes) ?? null;
     const l = this.#host.loaded();
     const { a, b } = this.#host.plot().cursors;
@@ -776,13 +776,13 @@ export class MeasureList {
     if (!l || a === null || this.#lines.length === 0) return null;
     const { from, to, length, rate } = this.#ends(l, a, b);
     const rows = this.#lines.map((line) => {
-      const periods = line.between?.is.cycles.periods ?? null;
+      const periods = line.between?.is?.cycles.periods ?? null;
       const whole = !periods || periods.used === periods.count;
       return {
         name: this.#host.plot().wholeName(line.c),
         channel: line.c,
         cells: line.cells,
-        note: [noteOf(line.c, line.between?.is.gaps ?? 0), ...(whole ? [] : [clockNote(periods)])].filter((s) => s !== "").join("; "),
+        note: [noteOf(line.c, line.between?.is?.gaps ?? 0), ...(whole ? [] : [clockNote(periods)])].filter((s) => s !== "").join("; "),
         of: line.c.kind === "analog" ? (line.statistics?.is.samples ?? null) : (periods?.count ?? null),
       };
     });

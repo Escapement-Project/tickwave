@@ -53,6 +53,7 @@ impl Progress for Stopping {
             Pass::Check => "check",
             Pass::Codes(_) => "codes",
             Pass::Encode => "encode",
+            Pass::Bundle => "bundle",
             Pass::Verify => "verify",
         };
         if self.at == Some(name) {
@@ -434,6 +435,29 @@ fn a_stop_ends_a_merges_encoding() {
     // A run from each of the four channels: of their twelve.
     let taken = progress.taken("encode").unwrap();
     assert!(taken <= 4 * RUN, "{taken} items encoded");
+}
+
+/// A stop as the inputs' notes go in the merge ends it too.
+#[test]
+fn a_stop_ends_a_merges_bundling() {
+    let bytes = recording();
+    let open = || {
+        let mut inputs = inputs(&bytes, &Arc::default())?;
+        let hand = format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{}\"\n\
+             [[annotation]]\nid = \"a\"\nstart = 5\n",
+            inputs[0].content_id()
+        );
+        inputs[0].beside = Some([("a.annotations.toml".into(), hand)].into());
+        Ok(inputs)
+    };
+    for (at, stops) in [(None, false), (Some("bundle"), true)] {
+        let progress = Stopping::at(at);
+        let mut out = Cursor::new(Vec::new());
+        let merged = merge::merge(&open, &merge_settings(), &progress, &mut out);
+        assert!(progress.taken("bundle").is_some());
+        assert_eq!(matches!(merged, Err(merge::Error::Stopped)), stops);
+    }
 }
 
 /// Sets the stop flag once the encoding pass has heard of an item, keeping how many bytes of the

@@ -4,16 +4,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui;
+use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::Window;
 use escapement_tickwave_egui::view::ChannelKind;
-use escapement_tickwave_egui::view::format::annotations::Persistence;
+use escapement_tickwave_egui::view::format::annotations::{Analysis, Persistence};
 use escapement_tickwave_present::persistence::renamed;
 
 use super::Capture;
 use super::off::WRITING;
 use crate::capture_list::Shaping;
-use crate::carry::{self, Axis, Carried, Laid, Opens};
+use crate::carry::{self, Axis, Laid, Opens};
 use crate::convert::{Converting, Progress};
 use crate::folders::filename;
 use crate::merge::stem_of;
@@ -125,8 +126,7 @@ impl Capture {
                 Plan::Merge(MergePlan {
                     inputs: merging.inputs.clone(),
                     settings,
-                    first: self.on_first(),
-                    decoders: self.merge_decoders(),
+                    decoders: self.redone(),
                     opens: self.opens(),
                     destination,
                 })
@@ -182,9 +182,9 @@ impl Capture {
         self.saving.is_some()
     }
 
-    /// Something waits to be written until the recording is decoded for it.
-    pub fn decodes_to_save(&self) -> bool {
-        (self.annotating.editing.document()).is_some_and(|d| d.decodes().is_some())
+    /// A stretch is being written, or something waits for that until the recording is decoded for it.
+    pub fn writes(&self) -> bool {
+        (self.annotating.editing.document()).is_some_and(|d| d.write_line().is_some())
     }
 
     /// Cancel: a Save under way stops.
@@ -257,7 +257,7 @@ impl Capture {
     fn saved_hidden(&self) -> Vec<String> {
         let mut hidden = self.hidden_decoders();
         if self.stage.shaping().is_some() && !hidden.is_empty() {
-            let decoders = self.decoders_by_saved_name().decode;
+            let decoders = self.by_saved_channels(&self.decoding.recipe);
             hidden.retain(|id| decoders.iter().any(|d| d.id == *id));
         }
         hidden
@@ -287,7 +287,7 @@ impl Capture {
             let c = self.channels.iter().position(|c| c.name == name)?;
             self.saves(c).then(|| names[c].clone())
         };
-        let decoders = self.decoders_by_saved_name().decode;
+        let decoders = self.by_saved_channels(&self.decoding.recipe);
         let decoder = |id: &str| decoders.iter().any(|d| d.id == id);
         (tables.iter())
             .filter_map(|table| renamed(table, channel, decoder))
@@ -335,21 +335,15 @@ impl Capture {
         names
     }
 
-    /// The decoders running, reading the channels Save writes by the names it gives them, and how
-    /// many of them read one it leaves out.
-    pub(super) fn decoders_by_saved_name(&self) -> Carried {
-        let tables = self.decoding.recipe.to_tables();
+    /// Those of the decoders `recipe` that read what Save writes alone, by the names it gives the
+    /// channels.
+    pub(super) fn by_saved_channels(&self, recipe: &Recipe) -> Vec<Analysis> {
         let names = self.saved_names();
         let named = |name: &str| {
             let c = self.channels.iter().position(|c| c.name == name)?;
             self.saves(c).then(|| names[c].clone())
         };
-        let decode = carry::decoders(&tables, named);
-        Carried {
-            decoders: tables.len() - decode.len(),
-            decode,
-            ..Default::default()
-        }
+        carry::decoders(&recipe.to_tables(), named)
     }
 
     /// Whether Save writes channel `c`: one whose row the list takes, or a merge's derived one, which

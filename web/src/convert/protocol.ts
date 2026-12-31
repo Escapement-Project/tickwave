@@ -68,12 +68,9 @@ export interface MergeInput {
   /** `[name, new name]`, null for one left out: its derived channels that don't come along under
    * their own names. */
   derived: [string, string | null][];
-  /** Its sidecar's files, read where the recording bundles none: the hand-written .toml and the
-   * files it includes. */
+  /** Its sidecar's files, which come before those the recording bundles: the hand-written .toml and
+   * the files it includes. */
   sidecar: File[];
-  /** Whether the page takes along what its hand-written file holds, which the report then doesn't
-   * count as left out. */
-  along: boolean;
 }
 
 /** What `tickwave merge` takes beyond its inputs. */
@@ -112,7 +109,7 @@ export interface Described {
   rateMissing: boolean;
 }
 
-export type Pass = "check" | "codes" | "encode" | "read" | "decode";
+export type Pass = "check" | "codes" | "encode" | "bundle" | "read" | "decode";
 
 /** What `tickwave export` writes a recording as: a VCD or a sigrok session file. */
 export type ExportFormat = "vcd" | "sr";
@@ -232,7 +229,10 @@ export type HandAnnotation = Fields & Record<string, unknown>;
 export type ToWorker =
   | { op: "describe"; kind: SourceKind; files: File[] }
   | { op: "convert"; kind: SourceKind; files: File[]; settings: Settings }
-  | { op: "merge"; inputs: MergeInput[]; settings: MergeSettings }
+  /** `names` is what the page calls each input. */
+  | { op: "merge"; inputs: MergeInput[]; settings: MergeSettings; names: string[] }
+  /** The notes that this merge brings along, in a recording of its channels with nothing in them. */
+  | { op: "alongside"; inputs: MergeInput[]; settings: MergeSettings; names: string[] }
   /** A stretch of `file`; `sidecar` is the files of the one the view has, as `TrimAsk.annotations`,
    * none for the one the recording bundles. */
   | { op: "trim"; file: File; sidecar: File[]; ask: Omit<TrimAsk, "annotations"> }
@@ -272,8 +272,11 @@ export type FromWorker =
   | { op: "start"; pass: Pass; channel: string; total: number }
   | { op: "step"; n: number }
   | { op: "converted"; file: ArrayBuffer; codes: [string, number | null][]; seconds: number }
-  /** `report`: what the merge left out or renamed, a sentence each. */
+  /** `report`: what came along, then what the merge left out or renamed, a sentence each. */
   | { op: "merged"; file: ArrayBuffer; report: string[]; seconds: number }
+  /** `says`: what comes along, empty for nothing. `loose`: by input, the ids of its notes on no
+   * channel. */
+  | { op: "alongside"; file: ArrayBuffer; says: string; loose: string[][] }
   | { op: "trimmed"; file: Blob; trimmed: Trimmed }
   | { op: "worked-out"; file: Blob }
   | { op: "failed"; message: string };

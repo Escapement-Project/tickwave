@@ -36,6 +36,8 @@ const ROUND: f32 = 6.0;
 const TRACE: Range<f32> = 37.0..117.0;
 
 const FLAG: f32 = 21.0;
+/// How far apart the middles of two flags stay.
+const FLAGS_APART: f32 = 22.0;
 const PAD: f32 = 7.0;
 /// A field's text in its rect.
 const WITHIN: Margin = Margin::symmetric(8, 0);
@@ -191,20 +193,24 @@ pub(super) fn trace_of(made: Rect) -> Rect {
 struct On<'a> {
     f: &'a draw::Frame<'a>,
     of: &'a draw::TraceRow<'a>,
+    /// The first trace of the row it's in.
+    first: usize,
     steps: Steps,
     unit: &'a str,
     id: Id,
 }
 
 impl<'a> On<'a> {
-    /// Trace `i` of `f`; none where its scale can't be stepped along.
-    fn new(id: Id, f: &'a draw::Frame<'a>, i: usize) -> Option<Self> {
+    /// `form`'s trace in `f`; none where it has none, or its scale can't be stepped along.
+    fn new(id: Id, f: &'a draw::Frame<'a>, form: &TwoLevels) -> Option<Self> {
+        let i = (f.traces.iter()).position(|t| t.channel == form.channel())?;
         let of = &f.traces[i];
         let unit = f.facts.unit(of.channel);
         let steps = Steps::new(of.y, of.rect.height(), unit)?;
         Some(Self {
             f,
             of,
+            first: f.layout.overlaid_of(i).map_or(i, |o| o.traces[0].0),
             steps,
             unit,
             id,
@@ -212,18 +218,12 @@ impl<'a> On<'a> {
     }
 }
 
-/// The first trace of the row that `form`'s trace `i` is drawn in.
-fn first_of(layout: &Layout, i: usize) -> usize {
-    layout.overlaid_of(i).map_or(i, |o| o.traces[0].0)
-}
-
 /// The row the levels' flags stand at the scale of, and the left of the wider one.
 fn flags(ui: &Ui, id: Id, form: &TwoLevels, f: &draw::Frame<'_>) -> Option<(usize, f32)> {
     form.values()?;
-    let i = f.traces.iter().position(|t| t.channel == form.channel())?;
-    let on = On::new(id, f, i)?;
+    let on = On::new(id, f, form)?;
     let left = ENDS.map(|end| on.grabs(ui, form, end)[0].left());
-    Some((first_of(f.layout, i), left[0].min(left[1])))
+    Some((on.first, left[0].min(left[1])))
 }
 
 /// Draws the form and takes what is done to it, in the graph whose plot is `plot`.
@@ -234,23 +234,16 @@ pub(super) fn show(
     viewer: &Viewer,
     f: &draw::Frame<'_>,
 ) {
-    let Some(i) = f.traces.iter().position(|t| t.channel == form.channel()) else {
-        return;
-    };
     if !f.layout.made.is_positive() {
         return;
     }
-    let Some(on) = On::new(id, f, i) else {
+    let Some(on) = On::new(id, f, form) else {
         return;
     };
     form.read(ui.ctx(), viewer, f.held.map(|h| h.answer.grid), &on.steps);
     let whole = ui.clip_rect();
-    let (over, under) = (
-        f.layout
-            .seen_of(Row::Trace(first_of(f.layout, i)))
-            .intersect(whole),
-        f.layout.seen_of(made_row(f.layout)).intersect(whole),
-    );
+    let seen = |row| f.layout.seen_of(row).intersect(whole);
+    let (over, under) = (seen(Row::Trace(on.first)), seen(made_row(f.layout)));
     if form.values().is_some() {
         clipped(ui, over, |ui| on.levels(ui, form));
     }
@@ -314,12 +307,14 @@ impl On<'_> {
     /// drawn where they are.
     fn levels(&self, ui: &Ui, form: &mut TwoLevels) {
         let mut held = [false; 2];
+        let mut drags = false;
         let mut moves: Option<End> = None;
         for (i, end) in ENDS.into_iter().enumerate() {
             let id = flag_id(self.id, end);
             let parts = [id, id.with("line")];
             // One that is hidden under the other goes on taking the drag that brought it there.
             let dragged = parts.iter().any(|&id| ui.ctx().is_being_dragged(id));
+            drags |= dragged;
             if end == End::Low && form.is_one() && !dragged {
                 continue;
             }
@@ -354,10 +349,7 @@ impl On<'_> {
             }
             held[i] = both.hovered() || both.dragged();
         }
-        if !ENDS.iter().any(|&end| {
-            let id = flag_id(self.id, end);
-            ui.ctx().is_being_dragged(id) || ui.ctx().is_being_dragged(id.with("line"))
-        }) {
+        if !drags {
             form.grab = None;
         }
         if let Some(end) = moves {
@@ -391,13 +383,29 @@ impl On<'_> {
     /// Where the pointer takes level `end`: its flag, and a band about its line.
     fn grabs(&self, ui: &Ui, form: &TwoLevels, end: End) -> [Rect; 2] {
         let y = self.y(form.value(end));
+        let [high, low] = self.middles(form);
+        let middle = if end == End::High { high } else { low };
         let plot = self.f.layout.plot;
         let across = plot.x_range();
         let line = Rect::from_x_y_ranges(across, y - GRABS..=y + GRABS);
         let right = plot.left() - POINT;
         let size = vec2(self.flag_width(ui, form, end), FLAG);
-        let flag = Rect::from_min_size(pos2(right - size.x, y - FLAG / 2.0), size);
+        let flag = Rect::from_min_size(pos2(right - size.x, middle - FLAG / 2.0), size);
         [flag, line]
+    }
+
+    /// Where the middles of the flags are, the high level's first: at their lines, and apart in the
+    /// row where those are close.
+    fn middles(&self, form: &TwoLevels) -> [f32; 2] {
+        let [high, low] = ENDS.map(|end| self.y(form.value(end)));
+        let row = self.of.rect.shrink2(vec2(0.0, FLAG / 2.0));
+        let apart = FLAGS_APART.min(row.height());
+        if form.is_one() || low - high >= apart {
+            return [high, low];
+        }
+        let first = ((high + low - apart) / 2.0).min(row.bottom() - apart);
+        let first = first.max(row.top());
+        [first, first + apart]
     }
 
     fn word(form: &TwoLevels, end: End) -> &'static str {
@@ -478,11 +486,11 @@ impl On<'_> {
             if end == End::Low && form.is_one() {
                 continue;
             }
-            let y = [high, low][i];
             let [flag, _] = self.grabs(ui, form, end);
             painter.rect_filled(flag, 4.0, p.ink);
             let point = [vec2(0.0, -POINT), vec2(POINT, 0.0), vec2(0.0, POINT)];
-            let point = point.map(|by| pos2(flag.right() - 0.5, y) + by).to_vec();
+            let point = point.map(|by| flag.right_center() - vec2(0.5, 0.0) + by);
+            let point = point.to_vec();
             painter.add(Shape::convex_polygon(point, p.ink, Stroke::NONE));
             if focused[i] {
                 let ring = Stroke::new(2.0, p.ink);

@@ -3,9 +3,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Annotation, Resolved } from "../src/annotations.ts";
+import { indexAnnotations, type Annotation, type Resolved } from "../src/annotations.ts";
 import { Plot, type Layout } from "../src/render/plot.ts";
 import type { Track } from "../src/render/track.ts";
+import { drawn, INK2, palette } from "./overlay-fixture.ts";
 import { host } from "./plot-stub.ts";
 
 /** Annotations whose list counts the walks over it. */
@@ -75,4 +76,24 @@ test("a note's text is its number, then its label, an empty label as none", () =
     notes.map((n) => n.label),
     ["3 Reset", "4", "Attach", null],
   );
+});
+
+test("of the brackets that lie on the same pixels of a lane, one is drawn", async (t) => {
+  // Four to a tick, and a pixel or two to a tick.
+  const list = Array.from({ length: 200 }, (_, i) => ({ id: `n${i}`, start: 100 + i / 4, end: 100 + i / 4, label: null, values: null, paint: null, channels: ["V5"] })) as unknown as Annotation[];
+  const { plot, d } = await drawn(t, [0], (p) => {
+    Object.assign(p.config, { lanes: 1 });
+    p.annotate(indexAnnotations(list));
+  }, []);
+  const inLane = (ink = INK2) => d.strokes.filter((s) => s.style === ink && s.width === 1).length;
+  const pixels = new Set(plot.notes.map((n) => Math.round(n.x0))).size;
+  assert.deepEqual([plot.notes.length, pixels < 100, inLane()], [200, true, pixels]);
+  // One with the focus is drawn over the others there, and stays in sight.
+  const before = inLane(palette.ink);
+  const { id } = plot.notes.find((n, i) => i > 0 && Math.round(plot.notes[i - 1].x0) === Math.round(n.x0))!;
+  d.strokes.length = 0;
+  plot.focus = id;
+  plot.drawNow();
+  // Its rule over the rows and its bracket.
+  assert.deepEqual([inLane(), inLane(palette.ink)], [pixels, before + 2]);
 });

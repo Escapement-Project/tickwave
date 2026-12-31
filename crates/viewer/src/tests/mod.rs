@@ -1821,6 +1821,7 @@ mod decoded;
 mod deriving;
 mod entries;
 mod exporting;
+mod figured;
 mod following;
 mod handed;
 mod keys;

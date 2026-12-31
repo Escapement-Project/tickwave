@@ -23,8 +23,9 @@ const AHEAD_SAMPLES: u64 = 4_000_000;
 /// What the stretches are measured by.
 struct Measured {
     channel: usize,
-    /// How far the page moved the channel, in ticks.
+    /// How far the page moved the channel, in ticks, and which of its own it is measured over.
     by: i64,
+    kept: Range<i64>,
     figure: Figure,
     at_most: u64,
 }
@@ -38,9 +39,10 @@ impl Measured {
         (self.figure).over(v, self.channel, self.own(span), self.at_most, &NEVER)
     }
 
-    /// `span` where the channel has it.
+    /// What is kept of `span` where the channel has it.
     fn own(&self, span: &Range<i64>) -> Range<i64> {
-        span.start.saturating_sub(self.by)..span.end.saturating_sub(self.by)
+        let [from, to] = [span.start, span.end].map(|t| t.saturating_sub(self.by));
+        from.max(self.kept.start)..to.min(self.kept.end)
     }
 
     /// The figures of the first of `spans`, as many as a turn has time for. Where the bytes of the
@@ -124,6 +126,7 @@ impl Recording {
         let of = Measured {
             channel,
             by: 0,
+            kept: i64::MIN..i64::MAX,
             figure,
             at_most: at_most as u64,
         };
@@ -134,20 +137,24 @@ impl Recording {
     }
 
     /// Starts on what `channel`, moved by `by` ticks, comes to over each of `spans`, two ticks each,
-    /// or over each of `pairs` that lasts so long.
+    /// or over each of `pairs` that lasts so long: of its own ticks from the first of `kept` to the
+    /// second alone, where that isn't empty.
     pub fn totals(
         &self,
         channel: usize,
         by: f64,
+        kept: &[f64],
         at_most: f64,
         spans: &[f64],
         pairs: Option<Pairs>,
     ) -> Totals {
         let spans = spans.as_chunks::<2>().0.iter();
+        let end = |k: usize, all| kept.get(k).map_or(all, |&t| t as i64);
         Totals {
             of: Measured {
                 channel,
                 by: by as i64,
+                kept: end(0, i64::MIN)..end(1, i64::MAX),
                 figure: Figure::Total,
                 at_most: at_most as u64,
             },

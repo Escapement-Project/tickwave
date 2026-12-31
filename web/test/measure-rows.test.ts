@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { analogCells, analogHeads, copiedTable, digitalCells, digitalHeads, mayNote, noteOf, pulseCells, widestAnalog, widestDigital, widestPulse, type Cell, type Copied } from "../src/elements/measure-rows.ts";
-import { between, gapsIn, pulseAt, valueAt } from "../src/elements/measured.ts";
+import { between, pulseAt, valueAt } from "../src/elements/measured.ts";
 import { pulseFigures } from "../src/probe.ts";
 import type { AnalogChannel, DigitalChannel, Source, SpanStatistics } from "../src/source.ts";
 import { openTickwave } from "../scripts/node-wasm.ts";
@@ -36,8 +36,9 @@ async function rows(path: string, start: number, end: number): Promise<{ both: R
       both[c.name] = `${says(cells)}, ${cells[4].title}`;
       one[c.name] = says(analogCells(c, { at: at.slice(0, 1), statistics: undefined }, ANY));
     } else if (c.kind === "digital") {
-      const [edges, , ...rest] = digitalCells(c, await between(l, i, { start, end }, "rise"), "rise", r.info.timebase);
-      both[c.name] = [says([edges, ...rest]), noteOf(c, await gapsIn(l, i, start, end))].filter((s) => s !== "").join(", ");
+      const read = await between(l, i, { start, end }, "rise");
+      const [edges, , ...rest] = digitalCells(c, read, "rise", r.info.timebase);
+      both[c.name] = [says([edges, ...rest]), noteOf(c, read?.gaps ?? 0)].filter((s) => s !== "").join(", ");
       one[c.name] = says(pulseCells(await pulseAt(l, i, start)));
     }
   }

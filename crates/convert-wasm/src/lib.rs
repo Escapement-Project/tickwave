@@ -13,6 +13,7 @@ use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{Keep, Pass, Progress, Settings, Step};
 use escapement_tickwave_import::derive::{self, Derive, Offered};
 use escapement_tickwave_import::input::Input;
+use escapement_tickwave_import::merge;
 use escapement_tickwave_import::saleae::SampleRate;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -259,6 +260,7 @@ impl Progress for Report {
             Pass::Check => start("check", "", total as f64),
             Pass::Codes(channel) => start("codes", channel, total as f64),
             Pass::Encode => start("encode", "", total as f64),
+            Pass::Bundle => start("bundle", "", total as f64),
             // `tickwave verify`'s pass: neither a conversion nor a merge checks what it writes.
             Pass::Verify => start("verify", "", total as f64),
         }
@@ -406,13 +408,17 @@ struct MergeInput {
     /// null for one left out.
     #[serde(default)]
     derived: Vec<(String, Option<String>)>,
-    /// The sidecar beside the file, name to text, for a recording that bundles none.
+    /// The sidecar beside the file, name to text, which comes before one that the recording bundles.
     #[serde(default)]
     annotations: Option<std::collections::BTreeMap<String, String>>,
-    /// Whether the page takes along what its hand-written file holds: the report doesn't count that
-    /// as left out.
-    #[serde(default)]
-    along: bool,
+}
+
+impl MergeInput {
+    fn read(&self) -> Result<merge::Input, merge::Error> {
+        let mut input = merge::Input::read(self.file.input(), self.stem.clone())?;
+        input.beside = self.annotations.clone();
+        Ok(input)
+    }
 }
 
 #[derive(Deserialize)]
@@ -433,10 +439,34 @@ struct MergeRequest {
     /// The merged file's name without its extension, which names the generator files it bundles.
     #[serde(default)]
     stem: Option<String>,
-    /// Whether the page puts what a hand-written file holds in the merge itself, and the module none.
-    // Goes once the page leaves that to the merge.
-    #[serde(default)]
-    by_page: bool,
+}
+
+impl MergeRequest {
+    /// Its inputs, and the rest.
+    fn settings(self) -> (Vec<MergeInput>, merge::Settings) {
+        let of = |i: &MergeInput| merge::InputSettings {
+            align: i.align.clone().filter(|a| !a.is_empty()),
+            stretch: i.stretch.clone().filter(|s| !s.is_empty()),
+            channels: i.channels.clone(),
+            derived: i.derived.clone(),
+            anchor: None,
+        };
+        let settings = merge::Settings {
+            inputs: self.inputs.iter().map(of).collect(),
+            offsets: self.offsets,
+            keeps: self.keeps,
+            keep_all: Default::default(),
+            units: self.units,
+            title: self.title.filter(|t| !t.is_empty()),
+            meta: self.meta.into_iter().collect(),
+            level: self.level,
+            block_kib: self.block_kib,
+            stem: self.stem.unwrap_or_else(|| "merged".into()),
+            overlay: false,
+            preview: false,
+        };
+        (self.inputs, settings)
+    }
 }
 
 /// A merged, trimmed or repaired recording, and what was done that wasn't asked, in words.
@@ -454,8 +484,8 @@ impl MergedFile {
         self.file.clone()
     }
 
-    /// The report, as JSON. A merge's is an array of strings: derived channels and annotations left
-    /// out, and generators renamed.
+    /// The report, as JSON. A merge's is an array of strings: what came along of its inputs, then what
+    /// was left out or renamed.
     #[wasm_bindgen(getter)]
     pub fn report(&self) -> String {
         self.report.clone()
@@ -464,64 +494,53 @@ impl MergedFile {
 
 /// Merges .tickwave recordings as `tickwave merge` does, with the same defaults and checks. It
 /// decodes only the channels the merge takes.
-/// `request` is `{inputs: [{file, stem, align, stretch, channels, derived, annotations, along}], offsets, keeps,
-/// units, title, meta, level, blockKib, stem, byPage}`, as JSON.
+/// `request` is `{inputs: [{file, stem, align, stretch, channels, derived, annotations}], offsets, keeps,
+/// units, title, meta, level, blockKib, stem}`, as JSON, and `names` what the page calls each input.
 #[wasm_bindgen]
-pub fn merge(request: &str) -> Result<MergedFile, JsError> {
-    use escapement_tickwave_import::merge::{self, Input, InputSettings, Note, Settings};
+pub fn merge(request: &str, names: &str) -> Result<MergedFile, JsError> {
     hook();
     let r: MergeRequest = serde_json::from_str(request).map_err(js)?;
-    let settings = Settings {
-        inputs: r
-            .inputs
-            .iter()
-            .map(|i| InputSettings {
-                align: i.align.clone().filter(|a| !a.is_empty()),
-                stretch: i.stretch.clone().filter(|s| !s.is_empty()),
-                channels: i.channels.clone(),
-                derived: i.derived.clone(),
-                anchor: None,
-            })
-            .collect(),
-        offsets: r.offsets,
-        keeps: r.keeps,
-        keep_all: Default::default(),
-        units: r.units,
-        title: r.title.filter(|t| !t.is_empty()),
-        meta: r.meta.into_iter().collect(),
-        level: r.level,
-        block_kib: r.block_kib,
-        stem: r.stem.unwrap_or_else(|| "merged".into()),
-        overlay: false,
-        hand_written: !r.by_page,
-    };
-    let open = || -> Result<Vec<Input>, merge::Error> {
-        r.inputs
-            .iter()
-            .map(|i| {
-                let mut input = Input::read(i.file.input(), i.stem.clone())?;
-                if input.bundled.is_none() {
-                    input.bundled = i.annotations.clone();
-                }
-                Ok(input)
-            })
-            .collect()
-    };
+    let names: Vec<String> = serde_json::from_str(names).map_err(js)?;
+    let (inputs, settings) = r.settings();
+    let open = || inputs.iter().map(MergeInput::read).collect();
     // It comes to about what its inputs are. Grown as it is written, it would move to twice its size
     // each time, in a memory that never shrinks. Without that much room it may still get there.
     let mut out = Vec::new();
-    _ = out.try_reserve_exact(r.inputs.iter().map(|i| i.file.size as usize).sum());
+    _ = out.try_reserve_exact(inputs.iter().map(|i| i.file.size as usize).sum());
     let mut out = std::io::Cursor::new(out);
     let merged = merge::merge(&open, &settings, &Report, &mut out).map_err(js)?;
-    let along = |n: &&Note| match n {
-        Note::HandWrittenLeftOut { input, .. } | Note::TablesLeftOut { input, .. } => {
-            r.inputs[input - 1].along
-        }
-        _ => false,
+    let report = merge::came_along(&merged.notes, &names);
+    Ok(MergedFile {
+        report: serde_json::to_string(&report).map_err(js)?,
+        file: out.into_inner(),
+    })
+}
+
+#[derive(Serialize)]
+struct AlongsideReport {
+    /// What comes along, in words; empty for nothing.
+    says: String,
+    /// By input, the ids of its notes on no channel.
+    loose: Vec<Vec<String>>,
+}
+
+/// The notes that merging the inputs of `request`, which `merge` takes, brings along, in a recording of
+/// the merge's channels with nothing in them (`merge::alongside`). `names` is what the page calls each
+/// input, as JSON, and the report is `{says, loose}`.
+#[wasm_bindgen]
+pub fn alongside(request: &str, names: &str) -> Result<MergedFile, JsError> {
+    hook();
+    let r: MergeRequest = serde_json::from_str(request).map_err(js)?;
+    let names: Vec<String> = serde_json::from_str(names).map_err(js)?;
+    let (inputs, settings) = r.settings();
+    let inputs: Result<Vec<_>, _> = inputs.iter().map(MergeInput::read).collect();
+    let mut out = std::io::Cursor::new(Vec::new());
+    let merged =
+        merge::alongside(&inputs.map_err(js)?, &settings, &Report, &mut out).map_err(js)?;
+    let report = AlongsideReport {
+        says: merge::coming_along(&merged.notes, &names, [true; 3]),
+        loose: merged.loose,
     };
-    let report: Vec<String> = (merged.notes.iter().filter(|n| !along(n)))
-        .map(|n| n.to_string())
-        .collect();
     Ok(MergedFile {
         report: serde_json::to_string(&report).map_err(js)?,
         file: out.into_inner(),

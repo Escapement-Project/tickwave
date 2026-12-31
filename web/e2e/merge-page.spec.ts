@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { about, entry as inName, factsSay, fromName } from "./corner.ts";
 import { addingRow, openTimes } from "./menus.ts";
-import { list, openList, says, tool } from "./shelf.ts";
+import { entry, list, openList, says, tool } from "./shelf.ts";
 import { addNote } from "./note.ts";
 import { tickwaveCommand } from "../test/cli.ts";
 
@@ -43,8 +43,8 @@ async function drawn(view: Locator): Promise<void> {
 }
 
 /** identify-swd opened with its sidecar, and the energy fixture added to it. */
-async function merging(page: Page): Promise<Locator> {
-  await page.goto("/dist/site/open.html");
+async function merging(page: Page, goes = true): Promise<Locator> {
+  if (goes) await page.goto("/dist/site/open.html");
   await page.locator("#files").setInputFiles(["identify-swd.tickwave", "identify-swd.annotations.toml", "identify-swd.swd.jsonl"].map((f) => join(FIXTURES, f)));
   await expect(page.locator("#name")).toBeVisible();
   await page.locator("#add-files").setInputFiles(join(FIXTURES, "energy.tickwave"));
@@ -97,8 +97,8 @@ test("a recording added merges with the one shown, each under its head, lined up
   const generated = ["identify-swd+energy.swd.jsonl", "identify-swd+energy.verge.jsonl"];
   expect(JSON.parse(bundled(copy))).toEqual([hand, ...generated]);
   for (const name of generated) expect(bundled(copy, name), name).toBe(bundled(out, name));
-  // So did what is written by hand on the recording shown, with nothing of it said to be left out.
-  await expect(page.locator("#found")).toHaveText(/^Input 1 \(identify-swd\): \d+ generated annotations carried\. Input 2 \(energy\): 5 generated annotations carried\. The recording holds 8 notes from identify-swd\.tickwave\.$/);
+  // So did what is written by hand, with nothing of it said to be left out.
+  await expect(page.locator("#found")).toHaveText(/^What came along: \d+ notes on identify-swd\.tickwave; 5 notes on energy\.tickwave\.$/);
   // The merged recording opens as saved, and Shape again goes back to the merge as it was.
   await expect(view).not.toHaveAttribute("shaping");
   await factsSay(page, "Written", "merged in");
@@ -144,6 +144,25 @@ test("a merge says that it decodes and pairs its edges once saved, and the recor
   await expect.poll(() => says(view)).toMatch(/^all [\d,]+$/);
   await expect((await addingRow(view)).getByRole("option").first()).toBeVisible();
   await expect(rows.locator(".options")).not.toContainText("save the merge first");
+});
+
+test("what stands after a merge's notes in the foot comes once they are counted, and stays where it came", async ({ page }) => {
+  await page.goto("/dist/site/open.html");
+  await page.evaluate(() => {
+    const places = new Set<number>();
+    Object.assign(globalThis, { places });
+    requestAnimationFrame(function look() {
+      const pairs = document.querySelector("tickwave-view[shaping]")?.shadowRoot!.querySelector('[data-key="pairs"]');
+      if (pairs) places.add(pairs.getBoundingClientRect().left);
+      requestAnimationFrame(look);
+    });
+  });
+  const view = await merging(page, false);
+  await expect(entry(view, "notes")).toHaveText(/700/);
+  await expect(entry(view, "pairs")).toBeVisible();
+  const places = () => page.evaluate(() => (globalThis as unknown as { places: Set<number> }).places.size);
+  await expect.poll(places).toBeGreaterThan(0);
+  expect(await places()).toBe(1);
 });
 
 test("an alignment that doesn't read marks its field aria-invalid=\"true\"; put right, \"false\"", async ({ page }) => {

@@ -32,7 +32,7 @@ use crate::palette::Palette;
 use crate::probe::{self, Flag, Probed, REST, Reading};
 use crate::rows::{self, Row, Sized};
 use crate::state::{Kept, ShapeState, ViewState, Window, Y};
-use crate::viewer::{Facts, Held, Landed, Measure, Measured, Request, Viewer, raw_whole};
+use crate::viewer::{Facts, Held, Landed, Measure, Measured, Moves, Request, Viewer, raw_whole};
 
 mod ahead;
 mod clocks;
@@ -3044,7 +3044,7 @@ impl<'a> Graph<'a> {
         let (Some(shape), Some(held)) = (self.shape.as_deref(), held) else {
             return Shifts::default();
         };
-        Shifts::since(shape, facts.channels.len(), &held.moves)
+        Shifts::since(shape, &facts.channels, &held.moves)
     }
 
     /// The shape's moves, given to the viewer where they differ from those it reads with and nothing
@@ -3060,7 +3060,8 @@ impl<'a> Graph<'a> {
         self.viewer.trims(shape.trims());
         let mut live = shape.moves();
         live.retain(|&(c, _)| c < facts.channels.len());
-        if self.viewer.asked().as_deref() != Some(&live[..]) {
+        let live = Moves::new(live, shape.note_moves(&facts.channels));
+        if self.viewer.asked().as_ref() != Some(&live) {
             self.viewer.shape(live);
             (memory.rest, memory.measured) = (None, None);
         }
@@ -3412,9 +3413,9 @@ impl Widget for Graph<'_> {
         // The lane's width in whole points, the scale its page is asked and laid out at.
         let lane_width = layout.plot.width().round().max(1.0) as u32;
         let moved_notes = (held.as_ref())
-            .filter(|_| layout.notes.is_some() && !shifts.is_empty())
+            .filter(|_| layout.notes.is_some() && !shifts.no_notes())
             .map_or_else(Vec::new, |h| {
-                notes::moved(&h.answer.markers.window, |a| shifts.of_note(a, &facts))
+                notes::moved(&h.answer.markers.window, |a| shifts.of_note(a))
             });
         let lane = (&names[..], lane_width, &moved_notes[..]);
         let notes = self.lay_notes(ui, (&layout, &view), held.as_ref(), lane);

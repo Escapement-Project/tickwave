@@ -18,10 +18,10 @@ import { fileNameOf } from "../web/src/names.ts";
 import { Names } from "../web/src/render/names.ts";
 import { formatInterval } from "../web/src/readouts.ts";
 import type { Role } from "../web/src/roles.ts";
-import { movedWith } from "../web/src/shape-rules.ts";
 import { readingStep } from "../web/src/source.ts";
 import { startWorker, type StartedWorker } from "../web/src/wasm/start.ts";
 import { CHANGING } from "../web/src/elements/changing.ts";
+import { download as offer } from "../web/src/elements/dom.ts";
 import { WRITING, type WrittenNote } from "../web/src/elements/writing.ts";
 import type { Note, Opening } from "./carry.ts";
 import { shared, type FileStand } from "./changes.ts";
@@ -42,9 +42,9 @@ export interface Sidecar {
   file: File | null;
   /** Where `tickwave open` takes the file back, or null: the page downloads it. */
   save: string | null;
-  /** While the view shapes: each channel's move. A note is written where it is drawn, moved with its
-   * channels; the file holds it unmoved. */
-  moves?: () => ReadonlyMap<string, number>;
+  /** While the view shapes: the ticks a note on `channels` that measures `measure` is drawn moved by. It
+   * is written where it is drawn, and the file holds it unmoved. */
+  movedBy?: (channels: readonly string[], measure?: string) => number;
   /** The notes go into the recording Save writes, not into a file of their own. */
   held?: boolean;
   /** Save writes the recording with every file of the sidecar in it, not the hand-written one alone:
@@ -269,6 +269,11 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     [text, hand, opens, resolved, decodeTables] = [next.text, next.hand, wholeView(next.view), whole.annotations, whole.analyses ?? []];
     [overlays, laid, roles] = [whole.overlays, whole.persistences, whole.roles];
   }
+  /** Reads the text `from`, and holds what that says. */
+  async function takes(from: string): Promise<void> {
+    const next = await worker.run(from, null);
+    has(next, await readSidecar(sidecar.src, next.text, sidecar.annotations));
+  }
   const views = new LaidViews(view, { unsaved: () => tell.changed(), others: () => tell.laid() });
   /** What it holds, for one to say what a change of it was. */
   const stand = (): FileStand => ({ text: text ?? "", notes: hand, tables: decodeTables, opens, gone: gone.map((id) => ({ id, label: resolved.find((a) => a.id === id)?.label ?? undefined })) });
@@ -314,7 +319,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (unsaved()) e.preventDefault();
   };
   /** The ticks a note is drawn moved by. */
-  const moved = (n: Pick<WrittenNote, "channels" | "measure"> | Annotation, moves = sidecar.moves?.() ?? new Map<string, number>()) => movedWith(n.channels ?? [], n.measure?.channel, moves);
+  const moved = (n: Pick<WrittenNote, "channels" | "measure"> | Annotation) => sidecar.movedBy?.(n.channels ?? [], n.measure?.channel) ?? 0;
   on(window, "beforeunload" as keyof HTMLElementEventMap, warnOnLeave as (e: Event) => void);
 
   /** Why the file couldn't be read, once that was tried. */
@@ -342,17 +347,14 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       // A recording that carries its sidecar: its hand-written file, whose includes it carries too.
       const bundled = from === null && info.bundled === true ? await bundledSidecar(sidecar.src) : null;
       if (bundled) from = bundled.text;
-      from ??= await begun();
-      const read = await worker.run(from, null);
-      has(read, await readSidecar(sidecar.src, read.text, sidecar.annotations));
+      await takes(from ?? (await begun()));
       // A new file is a change until it is saved; one read from its place or the bundle is not.
-      saved = (sidecar.annotations || sidecar.file || bundled) && !sidecar.written ? read.text : null;
+      saved = (sidecar.annotations || sidecar.file || bundled) && !sidecar.written ? text : null;
       savedHolds = saved === null ? nothing : holds();
       came = { text: saved, ...savedHolds };
       const { again } = sidecar;
       if (again) {
-        const made = await worker.run(again.text, null);
-        has(made, await readSidecar(sidecar.src, made.text, sidecar.annotations));
+        await takes(again.text);
         // One saved without them has none to take out.
         without(again.gone.filter((id) => resolved.some((a) => a.id === id)));
       }
@@ -452,8 +454,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
 
   async function putBack(turn: ((text: string) => string) | null, out: readonly string[] | null): Promise<void> {
     if (turn) {
-      const next = await worker.run(turn(text!), null);
-      has(next, await readSidecar(sidecar.src, next.text, sidecar.annotations));
+      await takes(turn(text!));
       views.saved(laid);
       view.annotationsText = text;
     }
@@ -478,20 +479,21 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** Each annotation, in sidecar order: the hand-written file's, then each generator's. */
   function renderList(): void {
     const handIds = hand.map((h) => h.id);
-    const moves = sidecar.moves?.();
+    // The first that names it.
+    const naming = new Map(resolved.toReversed().map((a) => [a.ref, a.id]));
     const items = resolved.filter((a) => !gone.includes(a.id)).map((a) => {
       const li = document.createElement("li");
       const index = a.source === null ? handIds.indexOf(a.id) : -1;
       const pick = Object.assign(document.createElement("button"), { type: "button", className: "pick" });
-      const d = moved(a, moves);
+      const d = moved(a);
       const at = (tick: number) => formatInterval(tick + d, tb, readingStep(info));
       const when = a.end === null ? at(a.start) : `${at(a.start)} to ${at(a.end)}`;
       pick.append(
         Object.assign(document.createElement("span"), { className: "what", textContent: [a.id, a.kind, a.label].filter(Boolean).join(" · ") }),
         Object.assign(document.createElement("span"), { className: "when", textContent: when }),
       );
-      const named = a.source === null ? null : resolved.find((x) => x.ref === a.id);
-      const from = a.source === null ? (a.ref ? `names ${a.ref}` : null) : `from ${a.source}${named ? `, named ${named.id}` : ""}`;
+      const named = a.source === null ? undefined : naming.get(a.id);
+      const from = a.source === null ? (a.ref ? `names ${a.ref}` : null) : `from ${a.source}${named === undefined ? "" : `, named ${named}`}`;
       if (from) pick.append(Object.assign(document.createElement("span"), { className: "from", textContent: from }));
       pick.addEventListener("click", () => writing.read(a.id));
       li.append(pick);
@@ -516,7 +518,10 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       }
       return li;
     });
-    list.replaceChildren(...items);
+    // One by one: a call takes only so many.
+    const all = new DocumentFragment();
+    for (const li of items) all.append(li);
+    list.replaceChildren(all);
   }
 
   /** Takes agent's note `id` out, once the changes before are made: null, else why it stays. */
@@ -645,11 +650,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     const w = await writes(so);
     if (!w) return;
     const beside = (await sidecar.inside?.(w.body)) ?? [];
-    for (const f of [new File([w.body], ownName, { type: "application/toml" }), ...beside]) {
-      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(f), download: f.name });
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 0);
-    }
+    offer(ownName, new Blob([w.body], { type: "application/toml" }));
+    for (const f of beside) offer(f.name, f);
     // Where it has a place beside the recording, a copy elsewhere leaves that as it was. What went
     // from an agent's file isn't in this one.
     if (!sidecar.save && !sidecar.held) kept(w.from, w.body, { ...w.holds, gone: savedHolds.gone }, `Downloaded ${[ownName, ...beside.map((f) => f.name)].join(", ")}`, so);

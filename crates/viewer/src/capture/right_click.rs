@@ -356,7 +356,8 @@ impl Capture {
         if entry(ui, "Copy its id", None, None, None) {
             ui.ctx().copy_text(id.to_owned());
         }
-        if let Some(document) = self.annotating.editing.document_mut()
+        let fixed = self.off(Offer::Annotate).is_some();
+        if let Some(document) = self.annotating.editing.document_mut().filter(|_| !fixed)
             && let Some((at, of)) = document.place(id)
         {
             for (words, press, end) in [

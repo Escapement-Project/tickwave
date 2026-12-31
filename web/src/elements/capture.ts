@@ -38,8 +38,11 @@ export interface CaptureOwn {
 }
 
 export interface CaptureView {
-  /** The channels taken: the others are drawn pale, and what is kept is what these keep. */
+  /** The channels taken: the others are drawn pale, what is kept is what these keep, and a note goes
+   * by these. */
   take(names: ReadonlySet<string>): void;
+  /** The ticks a note on `channels`, none for every one, that measures `measure` is drawn moved by. */
+  movedBy(channels: readonly string[], measure?: string): number;
   /** The groups whose rows are put away under their heads. */
   fold(names: ReadonlySet<string>): void;
   /** The channel whose own ends stand in its row, null for none. */
@@ -180,6 +183,7 @@ export class Capture implements CaptureView {
     this.#heads.clear();
     this.#host.editor.cut = own ? null : undefined;
     if (!own) {
+      this.#host.editor.taken = null;
       scroll.append(addRow);
       this.#foot.remove();
       this.#past.remove();
@@ -219,8 +223,12 @@ export class Capture implements CaptureView {
   }
 
   take(names: ReadonlySet<string>): void {
-    this.#taken = names;
+    this.#taken = this.#host.editor.taken = names;
     this.#paled();
+  }
+
+  movedBy(channels: readonly string[], measure?: string): number {
+    return this.#host.editor.movedBy(channels, measure);
   }
 
   fold(names: ReadonlySet<string>): void {

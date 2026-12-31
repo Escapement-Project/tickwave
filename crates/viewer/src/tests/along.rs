@@ -1,9 +1,10 @@
-//! What is on the recording shown as another is added to it goes along into the merge, saved or not,
-//! with nothing asked, each where its recording lies by then. Taken out again, the other leaves it as
-//! it was. The page's own of these are web/e2e/merge-along.spec.ts.
+//! What is on each recording of a merge goes along into it, that of the one shown saved or not, with
+//! nothing asked, each where its recording lies by then. Taken out again, the other leaves the one
+//! shown as it was. The page's own of these are web/e2e/merge-along.spec.ts.
 
 use escapement_tickwave_decode::recipe::Recipe;
-use escapement_tickwave_egui::view::format::annotations::persistence::Edge;
+use escapement_tickwave_egui::view::format::annotations::Persistence;
+use escapement_tickwave_egui::view::format::annotations::persistence::{Edge, SpanOf};
 use escapement_tickwave_format::model::Ratio;
 
 use super::adding::{merged, showing};
@@ -11,10 +12,11 @@ use super::carrying::{bundled, capture, counted, edit, lay, note, saved, says, s
 use super::converting::{data, settled};
 use super::merging::typed;
 use super::sending::{INCLUDE, agents, with};
+use super::shaping::{key, nodes};
 use super::*;
 
-const OTHERS: &str = "Of a recording you add, the notes a program wrote come along. Those written by \
-                      hand don't, and nor do its decoders.";
+const ALONG: &str = "3 notes, 1 decoder and 6 persistence views on identify-swd.tickwave; 5 notes on \
+                     energy.tickwave.";
 /// identify-swd with two notes, a decoder and six persistence views in the sidecar beside it.
 const SWD: [(&str, &str); 3] = [
     ("identify-swd.tickwave", "identify-swd.tickwave"),
@@ -24,6 +26,11 @@ const SWD: [(&str, &str); 3] = [
     ),
     ("energy.tickwave", "energy.tickwave"),
 ];
+/// Its decoder, and one more.
+const CLOCK_TOO: &str = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+    inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n\n\
+    [[decode]]\nid = \"ticks\"\ndecoder = \"clock\"\nversion = 1\n\
+    inputs = { clock = \"SWCLK\" }\n";
 const TIMES: (i64, i64) = (378_200_000, 378_201_000);
 
 /// `path` added to what is shown, and merged with it.
@@ -53,6 +60,45 @@ fn save(app: &mut App, ctx: &Context, dir: &tempfile::TempDir) -> String {
     files.remove("both.annotations.toml").expect("its own file")
 }
 
+/// With a decoder set up on a merge its sidecar is read to be written, and still none of the notes
+/// in it is changed: Save has them as they are on their recordings.
+#[test]
+fn a_merges_notes_are_not_changed() {
+    let (_dir, ctx, mut app) = swd_and_energy();
+    capture(&mut app).decode_with(&ctx, Recipe::parse(CLOCK_TOO).unwrap());
+    annotations(&mut app, &ctx);
+    let text = |app: &mut App| capture(app).document().unwrap().text().to_owned();
+    run_until(&mut app, &ctx, SIZE, "the decoder", |app| {
+        let document = app.tab.capture.as_ref().unwrap().document().unwrap();
+        document.idle() && document.text().contains("ticks")
+    });
+    let written = text(&mut app);
+    let row = |app: &mut App| {
+        let list = nodes(app, &ctx);
+        let row = list.iter().find(|n| n.label.contains("  mine"));
+        row.expect("the note in the list").rect.center()
+    };
+    for events in crate::testing::click(row(&mut app)) {
+        frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
+    }
+    let mut down = key(egui::Key::ArrowDown);
+    if let egui::Event::Key { modifiers, .. } = &mut down {
+        *modifiers = egui::Modifiers::ALT;
+    }
+    frame(&mut app, &ctx, vec![down], false, None).drop_without_applying_deltas();
+    settled(&mut app, &ctx, "the key");
+    assert_eq!(text(&mut app), written);
+    for events in crate::testing::right_click(row(&mut app)) {
+        frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
+    }
+    let menu = quiet(&mut app, &ctx);
+    let has = |entry: &str| menu.iter().any(|(l, _)| l.starts_with(entry));
+    assert!(
+        has("Copy its id") && !has("Move down in the file"),
+        "{menu:?}"
+    );
+}
+
 /// The table of `kind` in `hand` that has the line `has`.
 fn table<'a>(hand: &'a str, kind: &str, has: &str) -> &'a str {
     let head = format!("[[{kind}]]\n");
@@ -66,10 +112,11 @@ fn has(table: &str, line: &str) {
     assert!(table.lines().any(|l| l == line), "{line} in {table}");
 }
 
-/// What Save said it did.
-fn carried(app: &mut App) -> String {
-    let saved = capture(app).stage.saved().unwrap();
-    saved.written.carried.clone().unwrap_or_default()
+/// What Save said came along, with the rest of the merge's report, and then what it said of what the
+/// reader changed on the merge.
+fn report(app: &mut App) -> (String, Option<String>) {
+    let written = &capture(app).stage.saved().unwrap().written;
+    (written.stored.clone(), written.carried.clone())
 }
 
 fn decoders(app: &mut App) -> Vec<String> {
@@ -78,30 +125,27 @@ fn decoders(app: &mut App) -> Vec<String> {
     analyses.into_iter().map(|a| a.id).collect()
 }
 
-/// The decoder reads the merge at once, and the notes and the persistence views wait for Save, which
-/// has each lie where its recording was aligned.
+/// The preview has them all, and Save writes each where its recording was aligned.
 #[test]
 fn notes_decoders_and_views_go_along_and_lie_where_their_recording_is_aligned() {
     let (dir, ctx, mut app) = swd_and_energy();
-    let words = format!(
-        "The 3 notes and 6 persistence views on identify-swd.tickwave come along, and show again \
-         once you've saved. {OTHERS}"
-    );
-    assert!(says(&mut app, &ctx, &words), "{:?}", quiet(&mut app, &ctx));
+    let along = format!("What comes along: {ALONG}");
+    assert!(says(&mut app, &ctx, &along), "{:?}", quiet(&mut app, &ctx));
     assert_eq!(decoders(&mut app), ["swd"]);
+    assert_eq!(capture(&mut app).lays().filed().len(), 6);
     typed(&mut app, &ctx, "Align identify-swd.tickwave by", "1 ms");
     let hand = save(&mut app, &ctx, &dir);
     assert_eq!(
-        carried(&mut app),
-        "The recording holds 3 notes and 1 decoder from identify-swd.tickwave. It keeps your \
-         persistence views."
+        report(&mut app),
+        (format!("What came along: {ALONG}"), None)
     );
     let mine = table(&hand, "annotation", "id = \"mine\"");
-    has(mine, "start = \"379.20000000 ms\"");
-    has(mine, "end = \"379.20100000 ms\"");
+    // On the merge's ticks, 12 to a nanosecond.
+    has(mine, "start = 4550400000");
+    has(mine, "end = 4550412000");
     let span = table(&hand, "annotation", "id = \"span\"");
-    has(span, "start = \"378.05000000 ms\"");
-    has(span, "end = \"378.12000000 ms\"");
+    has(span, "start = \"378.05 ms\"");
+    has(span, "end = \"378.12 ms\"");
     // A name for a decoded item cites it by its wire's own clock, which the merge leaves as it is.
     let read = table(&hand, "annotation", "id = \"read\"");
     has(read, "ref = \"swd/transfer/377095057\"");
@@ -109,9 +153,164 @@ fn notes_decoders_and_views_go_along_and_lie_where_their_recording_is_aligned() 
     has(swd, "inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }");
     assert_eq!(hand.matches("[[persistence]]").count(), 6);
     let times = table(&hand, "persistence", "id = \"times\"");
-    has(times, "span = \"378.05000000ms..378.12000000ms\"");
+    has(times, "span = \"378.05 ms..378.12 ms\"");
     assert_eq!(decoders(&mut app), ["swd"], "and it decodes on");
     assert!(!capture(&mut app).unsaved(), "nothing is left to save");
+}
+
+/// A note on no channel, one on each and two on both, for identify-swd.
+const PLACED: &str = "[[annotation]]\nid = \"none\"\nstart = 1_000_000\n\n\
+    [[annotation]]\nid = \"clk\"\nstart = 2_000_000\nchannels = [\"SWCLK\"]\n\n\
+    [[annotation]]\nid = \"dio\"\nstart = 3_000_000\nchannels = [\"SWDIO\"]\n\n\
+    [[annotation]]\nid = \"both\"\nstart = 4_000_000\nchannels = [\"SWCLK\", \"SWDIO\"]\n\n\
+    [[annotation]]\nid = \"low\"\nstart = 5_000_000\nend = 5_001_000\nchannels = [\"SWCLK\", \"SWDIO\"]\n\
+    measure = { channel = \"SWDIO\", what = \"rate\" }\n";
+
+/// The notes in the list, each with the time it's at, in milliseconds.
+fn rows(app: &mut App, ctx: &Context) -> Vec<String> {
+    let nodes = nodes(app, ctx);
+    let rows = (nodes.iter()).filter(|n| n.role == egui::accesskit::Role::ListBoxOption);
+    let first = |n: &crate::testing::Node| {
+        let mut parts = n.label.split("  ");
+        let (at, id) = (parts.next().unwrap(), parts.next().unwrap());
+        let ms = at.trim_end_matches("ms").trim_end();
+        format!("{ms} {id}")
+    };
+    rows.map(first).collect()
+}
+
+/// The preview has each note under the name and at the time that Save writes: of two recordings with
+/// notes of the same names, one aligned later, each with a channel moved, and one left out.
+#[test]
+fn the_preview_has_each_note_as_save_writes_it() {
+    let (dirs, ctx) = (
+        [(); 2].map(|()| tempfile::tempdir().unwrap()),
+        desktop_context(),
+    );
+    let [one, other] = dirs.each_ref().map(|dir| with(dir.path(), PLACED));
+    let named = dirs[1].path().join("other.tickwave");
+    std::fs::rename(&other, &named).unwrap();
+    let beside = |of: &std::path::Path| of.with_extension("annotations.toml");
+    std::fs::rename(beside(&other), beside(&named)).unwrap();
+    let mut app = showing(&ctx, &one);
+    add(&mut app, &ctx, named);
+    typed(&mut app, &ctx, "Align other.tickwave by", "1 ms");
+    let rate = capture(&mut app).viewer().recording(|r| r.timebase());
+    let us = |t: i64| crate::carry::rescale(t, Ratio::integer(1_000_000).unwrap(), rate);
+    press(&mut app, &ctx, "Take other/SWDIO");
+    let shape = &mut capture(&mut app).stage.shaping_mut().unwrap().shape;
+    for (channel, by) in [(0, 10), (2, 30), (3, 500)] {
+        shape.set_offset(channel, us(by));
+    }
+    open_list(&mut app, List::Notes);
+    until(&mut app, &ctx, "the notes", |app| {
+        !app.tab.capture.as_ref().unwrap().reading_notes()
+    });
+    let mut shown = rows(&mut app, &ctx);
+    let want = "1.000000 none, 2.010000 clk, 2.030000 other-none, 3.000000 dio, 3.030000 other-clk, \
+                4.000000 both, 4.500000 other-dio, 5.000000 low, 5.030000 other-both, 6.030000 \
+                other-low";
+    assert_eq!(shown.join(", "), want);
+    save(&mut app, &ctx, &dirs[0]);
+    shown.retain(|row| !row.ends_with("other-dio"));
+    assert_eq!(rows(&mut app, &ctx), shown);
+}
+
+/// A note on a channel worked out goes where what that is from is moved, as Save writes it.
+#[test]
+fn a_note_on_a_channel_worked_out_goes_with_it() {
+    let (dir, ctx) = (copies(&[SWD[0], SWD[2]]), desktop_context());
+    let recording = std::fs::File::open(dir.path().join("energy.tickwave")).unwrap();
+    let id = (crate::annotation_bundle::footer(&recording).unwrap())
+        .header
+        .content_id;
+    let hand = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n[[annotation]]\n\
+         id = \"power\"\nstart = 960_000\nchannels = [\"P\"]\n"
+    );
+    std::fs::write(dir.path().join("energy.annotations.toml"), hand).unwrap();
+    let mut app = showing(&ctx, &dir.path().join("identify-swd.tickwave"));
+    add(&mut app, &ctx, dir.path().join("energy.tickwave"));
+    open_list(&mut app, List::Notes);
+    until(&mut app, &ctx, "the notes", |app| {
+        !app.tab.capture.as_ref().unwrap().reading_notes()
+    });
+    assert_eq!(rows(&mut app, &ctx), ["10.000000 power"]);
+    let rate = capture(&mut app).viewer().recording(|r| r.timebase());
+    let by = crate::carry::rescale(3, Ratio::integer(1000).unwrap(), rate);
+    for name in ["V", "I"] {
+        let list = capture(&mut app).stage.shaping_mut().unwrap();
+        let (c, _) = list.channel_named(name).unwrap();
+        list.shape.set_offset(c, by);
+    }
+    quiet(&mut app, &ctx);
+    assert_eq!(rows(&mut app, &ctx), ["13.000000 power"]);
+    save(&mut app, &ctx, &dir);
+    assert_eq!(rows(&mut app, &ctx), ["13.000000 power"]);
+}
+
+/// The persistence views that came along look at the same part of their recording as that is aligned,
+/// one changed on the merge too, and Save writes them so.
+#[test]
+fn views_go_with_their_recording_as_it_is_aligned() {
+    let (dir, ctx, mut app) = swd_and_energy();
+    capture(&mut app).lays().show(Some("times"));
+    quiet(&mut app, &ctx);
+    let count = counted(&mut app, &ctx);
+    let before = capture(&mut app).lays().written();
+    capture(&mut app).press = Some(egui::Key::ArrowUp);
+    quiet(&mut app, &ctx);
+    capture(&mut app).lays().show(None);
+    typed(&mut app, &ctx, "Align identify-swd.tickwave by", "1 ms");
+    let shown = capture(&mut app).lays().written();
+    let (was, now) = (table_of(&before, "times"), table_of(&shown, "times"));
+    let by = 12 * 1_000_000;
+    let Some(SpanOf::Ticks { start, end }) = was.span else {
+        panic!("{:?}", was.span)
+    };
+    let (start, end) = (start + by, end + by);
+    assert_eq!(now.span, Some(SpanOf::Ticks { start, end }));
+    save(&mut app, &ctx, &dir);
+    assert_eq!(capture(&mut app).lays().filed(), shown);
+    capture(&mut app).lays().show(Some("times"));
+    assert_eq!(counted(&mut app, &ctx), count, "over the same part");
+}
+
+fn table_of<'a>(views: &'a [Persistence], id: &str) -> &'a Persistence {
+    views.iter().find(|view| view.id == id).unwrap()
+}
+
+/// What doesn't read is said as its recording is added. Save refuses what it would leave out unsaid.
+#[test]
+fn what_does_not_read_is_said() {
+    let (dir, ctx) = (copies(&SWD), desktop_context());
+    let beside = dir.path().join("energy.annotations.toml");
+    std::fs::write(&beside, "annotation = 3").unwrap();
+    let mut app = showing(&ctx, &dir.path().join("identify-swd.tickwave"));
+    add(&mut app, &ctx, dir.path().join("energy.tickwave"));
+    let words = "What comes along: 2 notes, 1 decoder and 6 persistence views on \
+                 identify-swd.tickwave; 5 notes on energy.tickwave. Nothing of \
+                 energy.annotations.toml comes along: it doesn't read.";
+    assert!(says(&mut app, &ctx, words), "{:?}", quiet(&mut app, &ctx));
+
+    // An agent's file that can't be read is no part of a sidecar: Save would leave its notes out
+    // without a word.
+    let (dir, ctx) = (tempfile::tempdir().unwrap(), desktop_context());
+    let swd = with(dir.path(), INCLUDE);
+    std::fs::write(dir.path().join("identify-swd.agent.jsonl"), [0xff]).unwrap();
+    let mut app = showing(&ctx, &crate::testing::fixture("energy.tickwave"));
+    add(&mut app, &ctx, swd);
+    let words = "What comes along couldn't be read: Could not read the included \
+                 identify-swd.agent.jsonl: ";
+    assert!(says(&mut app, &ctx, words), "{:?}", quiet(&mut app, &ctx));
+    crate::testing::set_save_to(&ctx, dir.path().join("both.tickwave"));
+    press(&mut app, &ctx, "Save");
+    run_until(&mut app, &ctx, SIZE, "the save", |app| {
+        super::saving::problem(app).is_some()
+    });
+    let refused = super::saving::problem(&app).unwrap();
+    let words = "The merge failed: Could not read the included identify-swd.agent.jsonl: ";
+    assert!(refused.starts_with(words), "{refused}");
 }
 
 /// A capture's go along by the new names of its channels, a note on one that is moved with it.
@@ -139,12 +338,9 @@ fn a_captures_go_along_by_its_channels_new_names() {
     let list = capture(&mut app).stage.shaping_mut().unwrap();
     list.shape.set_offset(c, by);
     let hand = save(&mut app, &ctx, &dir);
-    let words = "The recording holds 2 notes and 1 decoder from demo-logic.vcd.";
-    assert!(
-        carried(&mut app).starts_with(words),
-        "{}",
-        carried(&mut app)
-    );
+    let words = "What came along: 2 notes and 1 decoder on demo-logic.vcd";
+    let said = report(&mut app);
+    assert!(said.0.starts_with(words), "{said:?}");
     let mut ticks = |id: &str| {
         let marked = capture(&mut app).viewer().recording(|r| {
             let page = r.markers(i64::MIN..i64::MAX, None, 100);
@@ -174,11 +370,13 @@ fn what_reads_a_channel_left_out_stays_behind() {
     add(&mut app, &ctx, dir.path().join("energy.tickwave"));
     press(&mut app, &ctx, "Take SWCLK");
     let hand = save(&mut app, &ctx, &dir);
-    assert_eq!(
-        carried(&mut app),
-        "The recording holds 1 note from identify-swd.tickwave. Left out: 1 note naming a decoded \
-         item, 1 decoder on channels not kept. Left out: 6 persistence views of what isn't kept."
-    );
+    let words = "What came along: 1 note on identify-swd.tickwave; 5 notes on energy.tickwave. \
+                 Input 1 (identify-swd): 1 decoder left out: what they read isn't all taken. \
+                 Input 1 (identify-swd): 1 hand-written annotation left out: what they name doesn't \
+                 come along. Input 1 (identify-swd): 5 persistence views left out: what they're taken \
+                 around doesn't come along. Input 1 (identify-swd): 1 persistence view left out: what \
+                 they name doesn't come along.";
+    assert_eq!(report(&mut app), (words.into(), None));
     assert!(
         !hand.contains("[[decode]]") && !hand.contains("[[persistence]]"),
         "{hand}"
@@ -207,7 +405,11 @@ fn shared_rows_go_along() {
         rails,
         "traces = [{ channel = \"V5\" }, { channel = \"V1\" }]",
     );
-    assert!(carried(&mut app).contains("Left out: 1 note on channels not kept."));
+    let words = "What came along: 1 shared row on overlaid.tickwave. Input 1 (overlaid): derived \
+                 channel P left out: its operand I is not taken. Input 1 (overlaid): 1 hand-written \
+                 annotation left out: none of their channels is taken. Input 1 (overlaid): 1 overlay \
+                 left out: fewer than two channels are left for them.";
+    assert_eq!(report(&mut app).0, words);
 }
 
 /// So do the roles that notes paint with. What a program wrote is the merge's own to bring, once.
@@ -253,7 +455,7 @@ fn a_view_set_up_on_both_is_kept_of_each() {
     lay((&mut app, &ctx), ("SWCLK", Edge::Rise), later, true);
     let hand = save(&mut app, &ctx, &dir);
     let own = table(&hand, "persistence", "id = \"SWCLK-rises\"");
-    has(own, "span = \"377.05000000ms..377.12000000ms\"");
+    has(own, "span = \"377.05 ms..377.12 ms\"");
     let merges = table(&hand, "persistence", "id = \"SWCLK-rises-2\"");
     has(merges, "span = \"378.05000000ms..378.12000000ms\"");
 }
@@ -345,8 +547,8 @@ fn a_note_being_written_is_asked_about_alone() {
     press(&mut app, &ctx, "Drop it");
     settled(&mut app, &ctx, "the merge placed");
     assert_eq!(merged(&app).len(), 2);
-    let since = "The 3 notes and 6 persistence views on identify-swd.tickwave come along";
-    assert!(says(&mut app, &ctx, since), "{:?}", quiet(&mut app, &ctx));
+    let since = format!("What comes along: {ALONG}");
+    assert!(says(&mut app, &ctx, &since), "{:?}", quiet(&mut app, &ctx));
 }
 
 /// What comes along and isn't saved is asked about before its recording is taken out, or the tab goes.
@@ -382,14 +584,10 @@ fn what_comes_along_is_asked_about_before_its_recording_goes() {
 #[test]
 fn what_is_set_up_on_a_merge_stays_as_others_join_and_leave() {
     let (dir, ctx, mut app) = swd_and_energy();
-    let clock = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
-                 inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n\n\
-                 [[decode]]\nid = \"ticks\"\ndecoder = \"clock\"\nversion = 1\n\
-                 inputs = { clock = \"SWCLK\" }\n";
-    capture(&mut app).decode_with(&ctx, Recipe::parse(clock).unwrap());
+    capture(&mut app).decode_with(&ctx, Recipe::parse(CLOCK_TOO).unwrap());
     let part = Some(377_050_000..377_120_000);
     let rises = lay((&mut app, &ctx), ("SWCLK", Edge::Rise), part, true);
-    let written = capture(&mut app).lays().written();
+    let shown = capture(&mut app).lays().shown().unwrap().to_owned();
     let third = copies(&[("middle-gap.tickwave", "middle-gap.tickwave")]);
     add(&mut app, &ctx, third.path().join("middle-gap.tickwave"));
     assert_eq!(merged(&app).len(), 3);
@@ -397,16 +595,16 @@ fn what_is_set_up_on_a_merge_stays_as_others_join_and_leave() {
     let both = ["swd", "ticks"];
     let stays = |app: &mut App| {
         assert_eq!(decoders(app), both);
-        assert_eq!(capture(app).lays().written().len(), 1);
-        assert_eq!(capture(app).lays().shown(), Some(&*written[0].id));
+        assert_eq!(capture(app).lays().written().len(), 7);
+        assert_eq!(capture(app).lays().shown(), Some(&*shown));
         assert_eq!(counted(app, &ctx), rises, "over the same part");
         capture(app).lays().show(None);
         quiet(app, &ctx);
     };
     stays(&mut app);
-    let on = "The 3 notes and 6 persistence views on identify-swd.tickwave come along";
-    assert!(says(&mut app, &ctx, on), "the first is held on");
-    capture(&mut app).lays().show(Some(&written[0].id));
+    let on = format!("What comes along: {}", &ALONG[..ALONG.len() - 1]);
+    assert!(says(&mut app, &ctx, &on), "what is on the first");
+    capture(&mut app).lays().show(Some(&shown));
     app.tab.remove(&mut app.shared, &ctx, 2);
     settled(&mut app, &ctx, "two left");
     stays(&mut app);
@@ -416,8 +614,9 @@ fn what_is_set_up_on_a_merge_stays_as_others_join_and_leave() {
     comes(&mut app, &ctx, ask);
     press(&mut app, &ctx, "Keep editing");
     let hand = save(&mut app, &ctx, &dir);
-    let said = carried(&mut app);
-    let words = "The recording holds 3 notes and 2 decoders from the merge.";
-    assert!(said.starts_with(words), "{said}");
+    // What the reader changed on the merge is counted apart.
+    let came = "What came along: 3 notes on identify-swd.tickwave; 5 notes on energy.tickwave.";
+    let changed = "The recording holds 2 decoders from the merge. It keeps your persistence views.";
+    assert_eq!(report(&mut app), (came.into(), Some(changed.into())));
     assert_eq!(hand.matches("[[persistence]]").count(), 7);
 }

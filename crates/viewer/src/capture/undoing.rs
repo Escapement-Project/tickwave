@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use eframe::egui::{Context, Event, Id, Key};
+use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_format::annotations::Persistence;
 use escapement_tickwave_present::decoding;
 use escapement_tickwave_present::persistence::View;
@@ -53,6 +54,8 @@ pub(super) struct Undoing {
 struct Stood {
     laid: Arc<Vec<View>>,
     rows: Arc<RowsStand>,
+    /// The decoders there were.
+    ran: Recipe,
     setup: Option<Arc<SetupStand>>,
 }
 
@@ -164,7 +167,7 @@ impl Capture {
         let (Some(mut typed), Some(shaping)) = (typed, self.stage.shaping()) else {
             return;
         };
-        if !left && shaping.stands_as(&typed) {
+        if !left && shaping.stand() == typed {
             return;
         }
         let stood = self.undoing.stood.as_ref();
@@ -208,6 +211,7 @@ impl Capture {
         self.undoing.stood = Some(Stood {
             laid: laid.or(had).unwrap_or_default(),
             rows: Arc::new(self.rows_stand()),
+            ran: self.decoding.running(),
             setup: self.stage.shaping().map(|s| Arc::new(s.stand())),
         });
     }
@@ -270,23 +274,23 @@ impl Capture {
         let was = std::mem::replace(&mut stood.laid, Arc::clone(&is));
         let ways = (|v: &View| lays.called(v), |v: &View| lays.changed(v));
         if let Some(said) = laid_said(&was, &is, ways) {
-            let laid = Some([was, is]);
-            self.step(
-                press,
-                said,
-                Changed {
-                    laid,
-                    ..Changed::default()
-                },
-            );
+            let changed = Changed {
+                laid: Some([was, is]),
+                ..Changed::default()
+            };
+            self.step(press, said, changed);
         }
     }
 
+    /// The setup stands as it was last noted: nothing in it is typed by half.
+    pub(super) fn setup_noted(&self) -> bool {
+        let noted = self.undoing.stood.as_ref().and_then(|s| s.setup.as_deref());
+        noted.is_some_and(|noted| self.stage.shaping().is_some_and(|is| is.stand() == *noted))
+    }
+
     fn note_setup(&mut self) {
-        let was = (self.undoing.stood.as_ref()).and_then(|stood| stood.setup.as_ref());
-        let is = self.stage.shaping();
-        if let Some(is) = is.filter(|is| !was.is_some_and(|was| is.stands_as(was))) {
-            self.note_stand(is.stand());
+        if let Some(is) = self.stage.shaping().map(Shaping::stand) {
+            self.note_stand(is);
         }
     }
 
@@ -295,6 +299,9 @@ impl Capture {
         let (Some(stood), Some(shaping)) = (&mut self.undoing.stood, self.stage.shaping()) else {
             return false;
         };
+        if stood.setup.as_deref() == Some(&is) {
+            return false;
+        }
         let is = Arc::new(is);
         let was = stood.setup.replace(Arc::clone(&is));
         let on_axis = |c: usize, own: i64| shaping.shape.placing(c).place(own);
@@ -303,33 +310,32 @@ impl Capture {
         let Some((said, was)) = said else {
             return false;
         };
-        let setup = Some([was, is]);
-        self.step(
-            self.undoing.press(),
-            said,
-            Changed {
-                setup,
-                ..Changed::default()
-            },
-        );
+        let changed = Changed {
+            setup: Some([was, is]),
+            ..Changed::default()
+        };
+        self.step(self.undoing.press(), said, changed);
         true
     }
 
     fn note_rows(&mut self) {
         let is = self.rows_stand();
-        let running = self.decoding.running().analyses;
         let Some(stood) = &mut self.undoing.stood else {
             return;
         };
+        let ran = std::mem::replace(&mut stood.ran, self.decoding.running());
         if *stood.rows == is {
             return;
         }
-        let is = Arc::new(is);
+        let mut is = Arc::new(is);
         let mut was = std::mem::replace(&mut stood.rows, Arc::clone(&is));
-        // One taken off hasn't been brought back.
-        let runs = |id: &String| running.iter().any(|a| a.id == *id);
-        if !was.decoders.iter().all(runs) {
-            Arc::make_mut(&mut was).decoders.retain(runs);
+        // A hidden decoder that goes hasn't been brought back, nor has one that comes been hidden.
+        let runs = |of: &Recipe, id: &String| of.analyses.iter().any(|a| a.id == *id);
+        let stays = |id: &String| runs(&ran, id) && runs(&stood.ran, id);
+        for rows in [&mut was, &mut is] {
+            if !rows.decoders.iter().all(stays) {
+                Arc::make_mut(rows).decoders.retain(stays);
+            }
         }
         let registry = self.decoding.registry();
         let decoder = |id: &str| {
@@ -338,15 +344,11 @@ impl Capture {
             table.map_or_else(|| id.to_owned(), |table| decoder_called(table, &registry))
         };
         if let Some(said) = rows_said(&was, &is, (|c: usize| self.shown_as(c), decoder)) {
-            let rows = Some([was, is]);
-            self.step(
-                self.undoing.press(),
-                said,
-                Changed {
-                    rows,
-                    ..Changed::default()
-                },
-            );
+            let changed = Changed {
+                rows: Some([was, is]),
+                ..Changed::default()
+            };
+            self.step(self.undoing.press(), said, changed);
         }
     }
 

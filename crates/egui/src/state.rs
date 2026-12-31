@@ -174,6 +174,8 @@ pub struct ShapeState {
     read: Keyed<Ratio>,
     /// Each channel's step, by index: the axis ticks one tick of its source spans.
     steps: Vec<Ratio>,
+    /// The channels that Save leaves out.
+    left_out: Vec<usize>,
     /// The edges that met as each group was let go of, and how far apart its stretch's rounding left
     /// them.
     mets: Keyed<(Met, i64)>,
@@ -233,19 +235,35 @@ impl<T> Keyed<T> {
 }
 
 impl ShapeState {
-    /// Channel `channel`'s move, in ticks; 0 where it has none.
+    /// Channel `channel`'s move, in ticks; 0 where it has none. One that follows another has that one's
+    /// (`set_follows`).
     pub fn offset(&self, channel: usize) -> i64 {
         self.offsets.get(self.led(channel)).copied().unwrap_or(0)
     }
 
-    /// Has channels move with others and keep the same span, each given with the one it follows: a
-    /// digital channel made from an analog one lies as that does. Such a channel has no grip, and
-    /// `set_offset` and `set_keep` leave it as it is.
+    /// Has channels move with others and keep the same span, each given with the one it follows, which
+    /// may follow another in its turn: a channel worked out from others lies as the first of them
+    /// does. Such a channel has no grip, and `set_offset` and `set_keep` leave it as it is.
     pub fn set_follows(&mut self, follows: impl IntoIterator<Item = (usize, usize)>) {
+        let follows: BTreeMap<usize, usize> = follows.into_iter().collect();
         self.follows = Keyed::default();
-        for (channel, led) in follows {
-            self.follows.insert(channel, led);
+        for &channel in follows.keys() {
+            // As many steps as there are channels that follow, should they follow each other round.
+            let led =
+                (0..follows.len()).fold(channel, |c, _| follows.get(&c).copied().unwrap_or(c));
+            if led != channel {
+                self.follows.insert(channel, led);
+            }
         }
+    }
+
+    /// The channels that Save leaves out: a note that is on others too goes by those.
+    pub fn set_left_out(&mut self, channels: Vec<usize>) {
+        self.left_out = channels;
+    }
+
+    pub(crate) fn is_left_out(&self, channel: usize) -> bool {
+        self.left_out.contains(&channel)
     }
 
     pub(crate) fn is_led(&self, channel: usize) -> bool {
@@ -465,7 +483,12 @@ impl ShapeState {
     /// By how much longer channel `channel`'s ticks are to be than the recording shown has them: 0
     /// where it has them right.
     pub(crate) fn longer(&self, channel: usize) -> f64 {
-        let Some((held, read)) = self.apart(self.group_of(channel)) else {
+        self.longer_by(self.group_of(channel))
+    }
+
+    /// `longer` of the channels of `group`.
+    pub(crate) fn longer_by(&self, group: Option<usize>) -> f64 {
+        let Some((held, read)) = self.apart(group) else {
             return 0.0;
         };
         let of = |a: u64, b: u64| i128::from(a) * i128::from(b);

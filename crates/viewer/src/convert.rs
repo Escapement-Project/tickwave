@@ -92,6 +92,10 @@ impl Progress {
         self.stop.store(true, Ordering::Relaxed);
     }
 
+    pub fn cancelled(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
     /// What is said of it: the pass under way and, once it has taken items, how many of
     /// how many; "Starting" before the first pass.
     pub fn line(&self) -> String {

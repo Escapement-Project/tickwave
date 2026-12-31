@@ -4,10 +4,10 @@
 // page keeps for editing a sidecar's hand-written file takes only edits, which read no
 // files.
 
-import init, { bundle, convert, derive, describe, editAnnotations, exportAs, merge, repair, trim, unzip, worked } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import init, { alongside, bundle, convert, derive, describe, editAnnotations, exportAs, merge, repair, trim, unzip, worked, type MergedFile } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import { moduleAt } from "../module.ts";
 import { handJson } from "../wasm/hand.ts";
-import { DEFAULTS, request, type Exported, type FromWorker, type HandAnnotation, type Pass, type ToWorker, type Trimmed, type ViewTable } from "./protocol.ts";
+import { DEFAULTS, request, type Exported, type FromWorker, type HandAnnotation, type MergeInput, type MergeSettings, type Pass, type ToWorker, type Trimmed, type ViewTable } from "./protocol.ts";
 
 // A worker's own globals, which the page's DOM types leave out.
 declare const FileReaderSync: { new (): { readAsArrayBuffer(blob: Blob): ArrayBuffer; readAsText(blob: Blob): string } };
@@ -107,25 +107,15 @@ async function answer(m: ToWorker): Promise<void> {
       return;
     }
     if (m.op === "merge") {
-      files = m.inputs.map((i) => i.file);
-      const inputs = m.inputs.map((i, id) => ({
-        file: { id, name: i.file.name, size: i.file.size },
-        stem: i.stem,
-        align: i.align,
-        stretch: i.stretch,
-        channels: i.channels,
-        derived: i.derived,
-        annotations: texts(i.sidecar),
-        along: i.along,
-      }));
+      const asked = merging(m);
       const started = performance.now();
-      // `site/landing.ts` puts what the open recording's hand-written file holds in the merge.
-      const out = merge(JSON.stringify({ inputs, ...m.settings, byPage: true }));
-      const file = out.file;
-      const report = JSON.parse(out.report) as string[];
-      out.free();
-      const buffer = file.buffer as ArrayBuffer;
-      post({ op: "merged", file: buffer, report, seconds: (performance.now() - started) / 1000 }, [buffer]);
+      const { file, report } = made<string[]>(merge(asked, JSON.stringify(m.names)));
+      post({ op: "merged", file, report, seconds: (performance.now() - started) / 1000 }, [file]);
+      return;
+    }
+    if (m.op === "alongside") {
+      const { file, report } = made<{ says: string; loose: string[][] }>(alongside(merging(m), JSON.stringify(m.names)));
+      post({ op: "alongside", file, ...report }, [file]);
       return;
     }
     if (m.op === "trim") {
@@ -156,6 +146,20 @@ async function answer(m: ToWorker): Promise<void> {
   } catch (err) {
     post({ op: "failed", message: panic ?? (err instanceof Error ? err.message : String(err)) });
   }
+}
+
+/** The module's request for a merge, whose recordings it then reads. */
+function merging({ inputs, settings }: { inputs: MergeInput[]; settings: MergeSettings }): string {
+  files = inputs.map((i) => i.file);
+  const asked = inputs.map(({ file, sidecar, ...rest }, id) => ({ ...rest, file: { id, name: file.name, size: file.size }, annotations: texts(sidecar) }));
+  return JSON.stringify({ inputs: asked, ...settings });
+}
+
+/** The recording a merge made, and its report. */
+function made<T>(out: MergedFile): { file: ArrayBuffer; report: T } {
+  const [file, report] = [out.file.buffer as ArrayBuffer, JSON.parse(out.report) as T];
+  out.free();
+  return { file, report };
 }
 
 /** A sidecar's files by name; null for none. */

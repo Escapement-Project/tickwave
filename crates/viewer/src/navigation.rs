@@ -10,10 +10,8 @@ use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::notes::text;
 use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::view::time::{TimeSpec, parse_span, parse_time, to_ticks};
-use escapement_tickwave_egui::{Aliased, Decode, Look, Viewer};
+use escapement_tickwave_egui::{Aliased, Decode, Look, NoteMoves, Viewer};
 use escapement_tickwave_import::sidecar::is_agents;
-
-use crate::moves::moved_by;
 
 #[derive(Clone, Debug, Default)]
 pub struct OpenAt {
@@ -407,10 +405,10 @@ impl Catalog {
     }
 
     /// A note is drawn moved with its channels.
-    fn take_moves(&mut self, moves: &[(String, i64)]) {
+    fn take_moves(&mut self, moves: &NoteMoves) {
         for entry in &mut self.entries {
             let measured = entry.measure.as_ref().map(|(m, _)| m.channel.as_str());
-            entry.moved = moved_by(moves, (&entry.channels, measured));
+            entry.moved = moves.of(&entry.channels, measured);
         }
         self.sorted = false;
     }
@@ -492,8 +490,8 @@ pub struct Navigation {
     /// One selected that the catalog hasn't yet: selected as it lands.
     awaited: Option<String>,
     decoder_active: bool,
-    /// Each moved channel's move, by its name.
-    moves: Vec<(String, i64)>,
+    /// Where the capture's shape has them.
+    moves: NoteMoves,
 }
 
 impl Navigation {
@@ -575,7 +573,7 @@ impl Navigation {
 
     fn landed(&mut self) {
         if let List::Ready(catalog) = &mut self.list
-            && !self.moves.is_empty()
+            && self.moves != NoteMoves::default()
         {
             catalog.take_moves(&self.moves);
         }
@@ -644,13 +642,12 @@ impl Navigation {
         self.catalog()?.entries.iter().position(|e| e.id == id)
     }
 
-    /// The capture's shape changed: every channel's move, by its name, or none where none is moved.
-    /// The list says where the notes are now drawn, and goes there.
-    pub fn shaped(&mut self, moves: &[(String, i64)]) {
-        if self.moves == moves {
+    /// The capture's shape changed: the list says where the notes are now drawn, and goes there.
+    pub fn shaped(&mut self, moves: &NoteMoves) {
+        if self.moves == *moves {
             return;
         }
-        self.moves = moves.to_vec();
+        self.moves = moves.clone();
         if let List::Ready(catalog) = &mut self.list {
             catalog.take_moves(moves);
             self.changed();
@@ -850,8 +847,11 @@ mod tests {
     fn a_moved_notes_figure_is_read_where_it_is_drawn() {
         use escapement_tickwave_egui::view::format::annotations::MeasureKind;
 
+        let ctx = egui::Context::default();
+        let viewer = crate::testing::fixture("identify-swd.tickwave");
+        let viewer = Viewer::open(&ctx, &viewer).unwrap();
         let measure = Measure {
-            channel: "CLK".into(),
+            channel: "SWCLK".into(),
             what: MeasureKind::Rate,
         };
         let mut catalog = Catalog::default();
@@ -861,14 +861,14 @@ mod tests {
             kind: None,
             place: 0,
             target: EntryTarget::Marker(10..30),
-            channels: vec!["CLK".into(), "DIO".into()],
+            channels: vec!["SWCLK".into(), "SWDIO".into()],
             moved: 0,
             about: Vec::new(),
             text: None,
             measure: Some((measure, 10..30)),
             values: None,
         });
-        catalog.take_moves(&[("CLK".into(), 100), ("DIO".into(), 0)]);
+        catalog.take_moves(&crate::testing::moves(&viewer, &[100, 0]));
         let entry = &catalog.entries[0];
         assert_eq!(
             entry.drawn(),

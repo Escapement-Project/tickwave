@@ -4,6 +4,7 @@
 
 mod digital;
 mod linked;
+mod undone;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

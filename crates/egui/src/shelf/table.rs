@@ -19,11 +19,13 @@ mod slopes;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use egui::{Rect, Ui};
 use escapement_tickwave_present::levels::Value;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{format_interval, format_rate};
+use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{ChannelInfo, ChannelKind};
 
 use self::ask::{Ask, Given, Of, Part, Whole};
@@ -42,18 +44,12 @@ use super::{Did, Export, Scene};
 use crate::graph::Shown;
 use crate::palette::Palette;
 use crate::small::{self, Look};
-use crate::viewer::{Alone, RETRY, Viewer};
+use crate::viewer::{Alone, STOPPED, Viewer, again};
 
 /// How much of A to B a trace shows on either side of it.
 const AROUND: f64 = 0.12;
 /// Seconds the last figures stand for after the cursors moved: most of the new ones are in by then.
 const LATE: f64 = 0.12;
-/// Of a recording still written, the figures are read again after this many seconds, or this many
-/// times as long as the last reading took.
-const AGAIN: f64 = 1.0;
-const AGAIN_TIMES: f64 = 4.0;
-/// What a figure says whose reading ended without it.
-const STOPPED: &str = "The reader stopped.";
 
 /// What was read of something, and which of a growing recording's lengths it was read at: None where
 /// that failed and is to be read again.
@@ -141,6 +137,8 @@ enum Wants {
 pub(super) struct Table {
     /// The recording read, and how its channels are moved: nothing read of another stands.
     of: Option<(u64, Vec<(usize, i64)>)>,
+    /// How the host moves and trims them: no figure read with another shape stands.
+    shape: Arc<[ChannelShape]>,
     /// How far it had come, and how many times it has grown.
     grown: ((u64, i64), u64),
     at: Option<Cursors>,
@@ -190,6 +188,7 @@ pub(super) struct On<'t> {
     pub scene: &'t Scene<'t>,
     pub shown: &'t Shown,
     pub viewer: &'t Viewer,
+    pub shape: &'t [ChannelShape],
 }
 
 impl On<'_> {
@@ -258,6 +257,16 @@ impl Table {
                 view,
                 ..Self::default()
             };
+        }
+        if *self.shape != *on.shape {
+            self.shape = on.shape.into();
+            for line in &mut self.lines {
+                (line.read, line.totals, line.swings) = (None, None, None);
+            }
+            (self.quick, self.totals, self.slopes) = (None, None, None);
+            self.stopped = false;
+            self.going.let_go();
+            self.stale();
         }
         let grown = (replaced, on.scene.facts.length);
         if self.grown.0 != grown {
@@ -437,11 +446,7 @@ impl Table {
                 );
             }
         }
-        let least = match self.lines.iter().any(Line::unread) {
-            true => RETRY,
-            false => AGAIN,
-        };
-        self.again = now + (AGAIN_TIMES * (now - job.since)).max(least);
+        self.again = again(job.since, now, self.lines.iter().any(Line::unread));
     }
 
     /// Works out what each row says where that changed, and how wide the columns are.
@@ -562,6 +567,7 @@ impl Table {
         let lacks = |has: bool, was: bool| !has && !(was && rests);
         let mut quick = Ask {
             of,
+            shape: Arc::clone(&self.shape),
             ..Ask::default()
         };
         let mut totals = quick.clone();

@@ -43,6 +43,7 @@ mod lays;
 mod lengths;
 mod met;
 pub mod modal;
+mod note_moves;
 mod notes;
 mod palette;
 #[cfg(feature = "decode")]
@@ -102,6 +103,7 @@ pub use lays::{LaySaid, Lays};
 #[cfg(feature = "decode")]
 pub use lengths::Lengths;
 pub use met::{EdgeOf, Met};
+pub use note_moves::NoteMoves;
 pub use notes::{ClickedNote, WrittenNote};
 pub use palette::Palette;
 #[cfg(feature = "decode")]

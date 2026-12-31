@@ -101,7 +101,7 @@ pub fn worked<F: Output>(
     let header = encoded(recording, copied, options, progress, out)?;
     if let Some(sidecar) = sidecar {
         let files = sidecar.files(name, stem, header.content_id);
-        bundle(out, files, level)?;
+        bundle(out, files, level, progress)?;
     }
     Ok(header)
 }
