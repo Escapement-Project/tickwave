@@ -53,10 +53,6 @@ const LISTED: Vec2 = vec2(1.5, 6.0);
 const SELECTED: Vec2 = vec2(3.0, 13.0);
 const UNSEARCHED: f32 = 8.0;
 
-/// How much of the strip but the room at its end a recording still being written fills as it is drawn
-/// smaller to go on.
-const FILLS: f64 = 0.86;
-
 /// A button left of the strip.
 const BUTTON: Vec2 = vec2(28.0, 26.0);
 /// The names of those buttons, and their keys.
@@ -151,8 +147,9 @@ struct Holding {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Kept {
     holding: Option<Holding>,
-    /// The ticks the strip has room for, while the recording grows.
-    spans: i64,
+    /// The span that first followed a recording as it grew, which the strip has room for: the reader's
+    /// zoom changes nothing in it.
+    room: Option<i64>,
     picture: Option<Picture>,
     marks: Option<Marked>,
 }
@@ -292,7 +289,8 @@ impl<'a> Graph<'a> {
     }
 
     /// The strip over `extent`, the recording's; None before that is known. One still being written
-    /// has room left to grow in, and is drawn smaller only once it has filled that.
+    /// has room for as long as the window that follows it shows at first, where that isn't all of it.
+    /// Once it has filled that, its end rests, and what came before draws together.
     pub(super) fn lies(
         &self,
         layout: &Layout,
@@ -306,10 +304,12 @@ impl<'a> Graph<'a> {
         let (mut across, mut spans) = (rect, length);
         if live {
             across.max.x -= self.end_room(layout)?.width();
-            if length > kept.spans || length < kept.spans / 2 {
-                kept.spans = (length as f64 / FILLS) as i64;
+            if let Window::Follow { span } = self.state.window
+                && span < i64::MAX
+            {
+                kept.room.get_or_insert(span);
             }
-            spans = kept.spans;
+            spans = length.max(kept.room.unwrap_or(0));
         }
         let ticks = extent.start..extent.start.saturating_add(spans.max(1));
         Some(Lies {

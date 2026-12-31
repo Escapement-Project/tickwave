@@ -25,7 +25,6 @@
   made it. **Change its levels…** in the channel's menu opens the levels again.
 - **A note goes with its channels.** While you're shaping a capture, a note on several channels moves once
   you've moved them all by the same time.
-
 - **A recording you add brings its notes, decoders and persistence views along,** as `merge` does, with the
   changes you haven't saved. You see them while you line the recordings up. Once you've saved, a line says
   what came from which file.
@@ -33,6 +32,7 @@
 ### On the web
 
 - N and P pass over an error you've just said to expect.
+- A view in an article has Open in tickwave before it's opened, too, beside Open.
 - The Open page doesn't hang on a recording with hundreds of thousands of notes.
 - Leaving the page while a change is still going into the sidecar asks first.
 
@@ -46,6 +46,7 @@
 - What you select opens at its full height, and so does the list of the time between two wires. What you're
   about to press stays where it is while they are read.
 - A note on a decoded item doesn't lose its place while the notes are read again.
+- The strip over a recording that's still being written no longer jumps as it fills up.
 - A merge that is made again keeps the rows of channels worked out from others.
 - A channel worked out from others moves with the first of them, and so does a note on it.
 - Saving a merge or a stretch shows how far it is, and Cancel stops it.

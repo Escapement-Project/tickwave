@@ -602,10 +602,10 @@ A recording on a third site needs that one in `connect-src` too.
 
 ### `<tickwave-view>`
 
-The whole recording. Closed, it has a title, a line of facts and an Open button. Open, your readers
-can look around in it, read it at the pointer, time it from A to B, and press an item or a note for
-what it was. For the rest, such as the lists, the find and writing notes, Open in tickwave opens the
-same stretch, with the same cursors and the same item selected, on [the Open
+The whole recording. Closed, it has a title, a line of facts, an Open button and Open in tickwave.
+Open, your readers can look around in it, read it at the pointer, time it from A to B, and press an
+item or a note for what it was. For the rest, such as the lists, the find and writing notes, Open in
+tickwave opens the same stretch, with the same cursors and the same item selected, on [the Open
 page](https://escapement-project.github.io/tickwave/open.html). [The
 viewer](../site/docs/viewer.md#in-an-article) says which is where.
 
@@ -948,7 +948,7 @@ give it.
 
 - **A closed view**: `summary`, `title`, `facts` (each fact in it is a `fact`, and also
   `fact-length`, `fact-channels` or `fact-size`, with a `fact-separator` between two),
-  `open-button`, `open-page-button` (Open in tickwave, on an open one), `download-button`,
+  `open-button`, `open-page-button` (Open in tickwave), `download-button`,
   `download-menu-button`, `download-menu`, `download-link` and `download-note`.
 - **An open view**: `viewer`, `corner` (the buttons at the time axis's left) and in it
   `errors-button`, `cursor-flag` and in it `cursor-time` (the field with its time), `cursor-tools`
@@ -1201,10 +1201,11 @@ tell a match from a view whose footer never came.
 A view in a page is for reading. The rest of this part describes the view the Open page has, with
 all its tools, and a view with `shaping` is the same. One in a page has these of them:
 
-- **Beside its name**, Open in tickwave while it's open. The link takes the recording and its
-  sidecar to the Open page, with the span on screen, the cursors, the item or the note
-  selected and the persistence view shown, as they are when it's pressed or takes the focus. It isn't
-  there for a file of the reader's own, nor for an address the Open page can't read.
+- **Beside its name**, Open in tickwave, whether the view is open or not. The link takes the recording
+  and its sidecar to the Open page, with the span on screen, the cursors, the item or the note
+  selected and the persistence view shown, as they are when it's pressed or takes the focus. From a
+  view nobody has opened, it takes the page's `window` and `persistence`. It isn't there for a file of
+  the reader's own, nor for an address the Open page can't read.
 - **At the time axis's left**, back, forward and the whole recording, and how many errors its
   decoders found, which goes to the first of them. In a view under 640 px wide they're a line over
   the axis, which comes with the first of them that has anywhere to go. If that's as the window

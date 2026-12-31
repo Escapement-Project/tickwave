@@ -1555,11 +1555,13 @@ export class TickwaveView extends TickwaveElement {
     show(file, on && !files ? src : null, `Download ${title}`);
     const recording = on ? { name: src.protocol === "blob:" ? (registeredName(src) ?? title) : fileNameOf(src), href: src.href } : null;
     this.#files.set(files, title, recording);
-    this.#openLink.show(this.open && this.#article ? src : null, title);
+    this.#openLink.show(this.#article ? src : null, title);
   }
 
-  /** What the Open page takes to show the same: the stretch on screen, A and B, and what is selected. */
+  /** What the Open page takes to show the same: the stretch on screen, A and B, and what is selected,
+   * or what the view opens with, where nobody has opened it. */
   #onScreen(): Linked {
+    if (!this.#loaded) return { ...this.#filesNamed(), window: this.getAttribute("window"), persistence: this.getAttribute("persistence") };
     return {
       ...this.#filesNamed(),
       annotation: this.#under.noted ? this.#plot.focus : this.selectedItem?.citation,

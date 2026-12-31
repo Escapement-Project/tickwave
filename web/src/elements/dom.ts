@@ -72,6 +72,7 @@ function fitChosen(s: HTMLSelectElement): void {
   const [last, all] = chosen.get(s) ?? [];
   // Whole for as long as it is measured, as its field may be as wide as its words.
   if (last) last.text = all!;
+  Object.assign(s.style, { width: "", maxWidth: "" });
   const own = s.selectedOptions[0] as HTMLOptionElement | undefined;
   const words = own?.text ?? "";
   chosen.set(s, [own, words]);
@@ -83,7 +84,13 @@ function fitChosen(s: HTMLSelectElement): void {
   // A field as wide as its words says its width in whole pixels.
   const cut = wide(words) < room + 1 ? words : elideName(words, room, wide, 1);
   if (!own || cut === null || cut === words) return;
+  const was = s.offsetWidth;
+  s.style.width = "max-content";
+  const whole = s.offsetWidth;
+  s.style.width = "";
   own.text = cut;
+  // A field as wide as its words goes on by the whole ones, or it would leave the room they had.
+  if (s.offsetWidth !== was) Object.assign(s.style, { width: `${whole}px`, maxWidth: "100%" });
   own.title ||= words;
   own.ariaLabel ||= words;
   s.title = own.title;
