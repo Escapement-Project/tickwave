@@ -254,12 +254,14 @@ test("in a field the keys take back what is typed there, and a note half written
   await addNote(view, "The second");
   const added = await file(view);
   await noteButton(view).click();
+  await label(view).pressSequentially("Ha");
+  // The view is laid out again as the note gets its place.
   await spread(view);
-  // Laid out first: as a view is, Firefox drops what its fields could take back.
   await view.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  await label(view).pressSequentially("Half");
-  await undo(page);
-  await expect(label(view)).not.toHaveValue("Half");
+  await label(view).pressSequentially("lf");
+  // Chromium takes back a letter at a time.
+  for (const _ of "Half") await undo(page);
+  await expect(label(view)).toHaveValue("");
   expect(await file(view)).toBe(added);
   await expect(form(view)).toBeVisible();
   expect((await offered(page))[0]).toBe("Undo: note added");

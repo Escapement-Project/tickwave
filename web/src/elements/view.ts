@@ -2012,18 +2012,26 @@ export class TickwaveView extends TickwaveElement {
     canvas.style.height = "0px";
     this.#scroll.style.maxHeight = "";
     this.#scroll.classList.remove("capped");
-    // What stands under the rows takes its room from them, and they are laid out as without it.
-    const { style } = this.#under.el;
-    style.position = "absolute";
-    // Whole pixels, and none past the box, which the canvas would stretch.
-    const box = Math.floor(this.#scroll.getBoundingClientRect().height);
-    style.position = "";
+    // Whole pixels, and none past the box, which the canvas would stretch. The browser rounds what
+    // gives the room back to a 60th.
+    const box = Math.floor(this.#withoutUnder(() => this.#scroll.getBoundingClientRect().height) + 0.02);
     canvas.style.height = height;
     this.#scroll.style.maxHeight = maxHeight;
     this.#scroll.classList.toggle("capped", capped);
     this.#scroll.scrollTop = within;
     if (page && page.scrollTop !== at) page.scrollTop = at;
     return box > this.#underRows + 1 ? box : null;
+  }
+
+  /** What `read` gives where what stands under the rows takes no room from them. A margin gives that back:
+   * out of the flow, its fields would lose in Firefox what they can undo. */
+  #withoutUnder(read: () => number): number {
+    const { el } = this.#under;
+    const { height, marginTop } = getComputedStyle(el);
+    el.style.marginBottom = `${-(parseFloat(height) + parseFloat(marginTop)) || 0}px`;
+    const gave = read();
+    el.style.marginBottom = "";
+    return gave;
   }
 
   #layout(force: boolean): void {
@@ -2076,9 +2084,7 @@ export class TickwaveView extends TickwaveElement {
     const was = classList.contains("capped");
     classList.remove("capped");
     Object.assign(style, { maxHeight: "", minHeight: "" });
-    under.el.style.position = "absolute";
-    const box = this.#scroll.clientHeight;
-    under.el.style.position = "";
+    const box = this.#withoutUnder(() => this.#scroll.clientHeight);
     const held = box < height - 1;
     const rows = held ? box : height;
     let most = rows;
