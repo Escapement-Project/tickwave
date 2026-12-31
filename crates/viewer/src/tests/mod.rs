@@ -124,12 +124,7 @@ fn frame(
     }
     let mut eframe = eframe::Frame::_new_kittest();
     eframe::App::raw_input_hook(app, ctx, &mut input);
-    crate::testing::as_frame(|| {
-        if let Some(capture) = &mut app.tab.capture {
-            capture.poll_navigation();
-        }
-        ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut eframe))
-    })
+    crate::testing::as_frame(|| ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut eframe)))
 }
 
 fn quiet(app: &mut App, ctx: &Context) -> Vec<(String, egui::Rect)> {
