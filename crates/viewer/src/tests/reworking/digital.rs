@@ -355,6 +355,36 @@ fn the_form_stays_on_its_trace_as_another_channel_joins() {
     }
 }
 
+/// Under another name it keeps what its row had: its place at the top, its height and the row of how
+/// long its pulses last.
+#[test]
+fn another_name_leaves_its_row_as_it_was() {
+    let mut s = Shown::new("energy.tickwave", "never.tickwave");
+    s.digital("Up", "1.6 mA", "1.2 mA");
+    s.entries("Up");
+    s.press("Keep it at the top");
+    s.entries("Up");
+    s.press("A row of how long each pulse lasts");
+    let at = |s: &mut Shown, name: &str| {
+        let channel = |r: &escapement_tickwave_egui::view::Recording| r.channel(name).unwrap();
+        s.capture().viewer().recording(channel)
+    };
+    let up = at(&mut s, "Up");
+    s.capture().rows_mut().0.insert(up, 91.5);
+    s.form_after_change("Up");
+    s.types("Name", "Down");
+    s.makes("Change the row");
+    let down = at(&mut s, "Down");
+    assert_eq!(s.capture().rows_mut().0.get(&down), Some(&91.5));
+    let entries = s.entries("Down");
+    for words in [
+        "Let it scroll with the rest",
+        "Take away the row of how long each pulse lasts",
+    ] {
+        assert!(entries.iter().any(|n| n.label == words), "{words}");
+    }
+}
+
 /// A note on it stays on it as its levels change; its name can't change while the note has it.
 #[test]
 fn a_note_on_it_keeps_its_name() {
