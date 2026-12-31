@@ -4,7 +4,7 @@
 import type { PersistenceAnchor } from "../annotations.ts";
 import type { Source } from "../source.ts";
 import { isAbort } from "../source.ts";
-import { el } from "./dom.ts";
+import { el, sayWhole } from "./dom.ts";
 import type { LayPictures } from "./lay-pictures.ts";
 import type { Lays } from "./lays.ts";
 import type { MenuItem } from "./menu.ts";
@@ -42,9 +42,10 @@ export class LayOffer {
     canvas.setAttribute("aria-hidden", "true");
     let now = at;
     // Before what sets views up is loaded, there are no words for it.
-    const words = () => `Lay ${lays.every(now) || "every one"}\nover the others`;
+    const words = (whole = false) => `Lay ${lays.every(now, whole) || "every one"}\nover the others`;
     return {
       label: words(),
+      whole: words(true),
       made: (e) => {
         e.classList.add("laid");
         e.prepend(canvas);
@@ -52,6 +53,7 @@ export class LayOffer {
         void Promise.all([find(), lays.load()]).then(([found]) => {
           now = found;
           label.textContent = words();
+          sayWhole(e, words(), words(true));
           return this.#draw(canvas, found);
         }).catch((e: unknown) => isAbort(e) || this.#host.fail(e));
       },

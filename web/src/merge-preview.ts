@@ -2,6 +2,7 @@
 
 import { MergedSource } from "./merged-source.ts";
 import { absolute, registerLoader, sourceFor, type Loader } from "./registry.ts";
+import { shownNames } from "./wasm/client.ts";
 
 const previews = new Map<string, MergedSource>();
 let made = 0;
@@ -27,6 +28,7 @@ export async function previewMerge(inputs: readonly { readonly src: string; read
     }),
   );
   const merged = new MergedSource(opened);
+  merged.shown = await shownNames(merged.mergedInfo.channels);
   if (made === 0) registerLoader(loader);
   const src = `tickwave-merge:${++made}`;
   previews.set(src, merged);

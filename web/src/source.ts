@@ -214,6 +214,10 @@ export interface Sourced {
 
 export type Channel = (DigitalChannel | AnalogChannel | UnavailableChannel) & Shaped & Sourced;
 
+/** The places in `channels` of those worked out from others: what can't be read has no source then. */
+export const workedOut = (channels: readonly Channel[]): number[] =>
+  channels.flatMap((c, i) => ((c.kind === "analog" && c.derived) || (c.kind === "unavailable" && c.source === undefined) ? [i] : []));
+
 /** A channel's mapping to the axis. */
 export function mapOf(c: { readonly map?: Mapping }): Mapping {
   return c.map ?? IDENTITY;
@@ -813,6 +817,9 @@ export interface RecordingInfo {
   /** The capture covers ticks [0, length). */
   readonly length: number;
   readonly channels: readonly Channel[];
+  /** The name each channel shows under where nobody gave it one: without the scopes of a simulator that
+   * all share. Absent: its own. */
+  readonly shown?: readonly string[];
   /** The recording's download size in bytes, where the source knows it. */
   readonly bytes?: number;
   /** What a .tickwave header states: its content id, where its channels came from, and free

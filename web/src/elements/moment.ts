@@ -6,6 +6,7 @@
 import type { ItemAt, MomentAnswer } from "../decode/protocol.ts";
 import { formatValue } from "../readouts.ts";
 import { canvasRatio } from "../render/canvas.ts";
+import type { Name } from "../render/names.ts";
 import { drawTracks, type TrackAnswer, type TrackRow } from "../render/decoded.ts";
 import type { Plot } from "../render/plot.ts";
 import { drawTrace, type TraceFrame } from "../render/row-trace.ts";
@@ -13,7 +14,7 @@ import { Track } from "../render/track.ts";
 import { swatch } from "../roles.ts";
 import { isAbort, type AnalogChannel, type SpanStatistics } from "../source.ts";
 import type { Loaded } from "./base.ts";
-import { el, sayName } from "./dom.ts";
+import { el, named, sayName } from "./dom.ts";
 import { byFinger, FINGER_PX } from "./finger.ts";
 import { icon } from "./icons.ts";
 import { valueAt } from "./measured.ts";
@@ -92,7 +93,7 @@ type Kind = "wire" | "analog" | "decoder";
 interface MomentRow {
   readonly kind: Kind;
   readonly key: string;
-  readonly name: string;
+  readonly name: Name;
   /** The channel a trace is of, by its place; -1 for a decoder's row. */
   readonly channel: number;
   /** The wire's or the decoder's place in the answer. */
@@ -218,14 +219,14 @@ export class Moment {
     const plot = this.#host.plot();
     const wires = m.wires.flatMap((w, at): MomentRow[] => {
       const channel = channels.findIndex((c) => c.name === w.channel);
-      return channel < 0 ? [] : [{ kind: "wire", key: `wire ${w.channel}`, name: plot.shownName(channels[channel]), channel, at }];
+      return channel < 0 ? [] : [{ kind: "wire", key: `wire ${w.channel}`, name: plot.names.of(w.channel), channel, at }];
     });
     const analog = plot.tracks.flatMap((t): MomentRow[] =>
-      t.channel.kind === "analog" ? [{ kind: "analog", key: `analog ${t.channel.name}`, name: plot.shownName(t.channel), channel: t.index, at: -1 }] : [],
+      t.channel.kind === "analog" ? [{ kind: "analog", key: `analog ${t.channel.name}`, name: plot.names.of(t.channel.name), channel: t.index, at: -1 }] : [],
     );
     const decoders = (which: (b: MomentAnswer["beside"][number]) => boolean) =>
       m.beside.flatMap((b, at): MomentRow[] =>
-        which(b) ? [{ kind: "decoder", key: `decoder ${b.analysis}`, name: this.#host.analysis(b.analysis).name, channel: -1, at }] : [],
+        which(b) ? [{ kind: "decoder", key: `decoder ${b.analysis}`, name: named(this.#host.analysis(b.analysis).name), channel: -1, at }] : [],
       );
     const found = [...decoders((b) => b.at !== null), ...decoders(counted)];
     const nothing = decoders((b) => b.at === null && !counted(b));
@@ -248,7 +249,7 @@ export class Moment {
     this.#more.textContent = this.#all ? "Fewer" : left;
     this.#more.setAttribute("aria-expanded", String(this.#all));
     const rows = this.#list.slice(0, shown);
-    const names = Math.min(narrow ? 64 : 110, Math.ceil(Math.max(0, ...this.#list.map((r) => this.#host.plot().measure(r.name, `600 13px ${p.fontText}`)))) + 10);
+    const names = Math.min(narrow ? 64 : 110, Math.ceil(Math.max(0, ...this.#list.map((r) => this.#host.plot().measure(r.name.shown, `600 13px ${p.fontText}`)))) + 10);
     this.#draw(m, rows, each, names);
     const plotted = Math.max(1, Math.floor(width - names - this.#beside - 10));
     for (const part of [this.#ground, this.#canvas]) {
@@ -268,9 +269,11 @@ export class Moment {
       row.style.height = `${each}px`;
       row.dataset.key = r.key;
       const name = el("span", "name");
-      sayName(name, r.name);
+      sayName(name, r.name.shown);
       name.style.width = `${names - 6}px`;
-      name.title = r.name;
+      name.title = r.name.whole;
+      // A plain span takes no name of its own.
+      if (r.name.whole !== r.name.shown) [name.role, name.ariaLabel] = ["img", r.name.whole];
       const words = el("span", "words");
       row.append(name, words);
       if (beside) {

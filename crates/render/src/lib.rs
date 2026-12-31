@@ -329,8 +329,7 @@ impl Ask {
         self
     }
 
-    /// What channels are called in place of their names, by index: those a reader has typed for a
-    /// capture not yet saved.
+    /// What channels are called in place of their names, by index: as a viewer's window shows them.
     #[must_use]
     pub fn names(mut self, names: impl IntoIterator<Item = (usize, String)>) -> Self {
         self.names = names.into_iter().collect();

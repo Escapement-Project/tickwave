@@ -9,7 +9,7 @@ import type { DotsAsk, LengthDots, Pulse, PulseAsk } from "../render/lengths.ts"
 import type { Cycles, CyclesAsk } from "../readouts.ts";
 import { insist, type Insisting } from "../insist.ts";
 import type { BundledRead, Loader } from "../registry.ts";
-import { aborted, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "../source.ts";
+import { aborted, workedOut, type Channel, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "../source.ts";
 import type { Version } from "./bytes.ts";
 import type { AnnotationsRead } from "./opened.ts";
 import { FIRST_READ, MAX_DECODED, type Reply, type Request } from "./protocol.ts";
@@ -387,6 +387,11 @@ export function includesOf(from: { url: URL } | { text: string; where: string })
   return "url" in from
     ? call<string[]>({ op: "includes", url: from.url.href, hand: null, where: "" })
     : call<string[]>({ op: "includes", url: null, hand: from.text, where: from.where });
+}
+
+/** The names `channels` show under as one recording's (`RecordingInfo.shown`). */
+export function shownNames(channels: readonly Channel[]): Promise<string[]> {
+  return call<string[]>({ op: "shownNames", names: channels.map((c) => c.name), workedOut: workedOut(channels) });
 }
 
 /** Reads `.tickwave` URLs, in any case, and local files. Not every URL: a page may register a loader

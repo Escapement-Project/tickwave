@@ -2,7 +2,7 @@
 // the window's foot. The same control shuts it, as do its ×, Escape, and a press or the focus going
 // elsewhere. One with no control of its own is opened by a key or from a menu.
 
-import { deepActiveElement, el, keep } from "./dom.ts";
+import { deepActiveElement, el, keep, sayWhole } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 import { keepBy, type Placement } from "./keep-by.ts";
 import type { MenuItem } from "./menu.ts";
@@ -184,6 +184,7 @@ function button(e: Entry): HTMLButtonElement {
   const b = Object.assign(el("button", null), { type: "button", id: e.id ?? "", title: e.title ?? "" });
   const more = e.disabled ? e.why : (e.shows ?? e.keys);
   b.append(icon(e.icon), el("span", null, e.label));
+  sayWhole(b, e.label, e.whole);
   if (more) b.append(el(e.disabled ? "span" : "kbd", "more", more));
   if (e.on !== undefined) b.setAttribute("aria-expanded", String(e.on));
   if (e.disabled) b.setAttribute("aria-disabled", "true");

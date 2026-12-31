@@ -9,7 +9,7 @@ use escapement_tickwave_present::decoding::Offer;
 use super::{Stack, cited, cited_id};
 use crate::graph::Placing;
 use crate::icons::{self, Mark};
-use crate::layout::shown_name;
+use crate::layout::Name;
 use crate::palette::Palette;
 use crate::pick::{self, Choice, Pick};
 use crate::sheet::{self, Entry};
@@ -130,6 +130,8 @@ pub(super) enum Taken {
 /// A choice in the list.
 struct Can {
     says: String,
+    /// The whole of a channel's name, where a shorter one shows.
+    whole: Option<String>,
     hint: Option<String>,
     mark: Mark,
     gives: Gives,
@@ -198,7 +200,7 @@ impl List {
     /// `offers`.
     fn choices(
         &self,
-        hidden: &[(usize, &str)],
+        hidden: &[(usize, Name<'_>)],
         stack: Option<&Stack<'_>>,
         offers: &[Offer],
     ) -> Vec<Can> {
@@ -207,13 +209,15 @@ impl List {
         if hidden.len() > 1 {
             all.push(Can {
                 says: format!("All {} hidden channels", hidden.len()),
+                whole: None,
                 hint: None,
                 mark: Mark::Channel,
                 gives: Gives::Hidden(hidden.iter().map(|(c, _)| *c).collect()),
             });
         }
         all.extend(hidden.iter().map(|&(c, name)| Can {
-            says: name.to_owned(),
+            says: name.shown.to_owned(),
+            whole: name.is_short().then(|| name.whole.to_owned()),
             hint: now(),
             mark: Mark::Channel,
             gives: Gives::Hidden(vec![c]),
@@ -221,6 +225,7 @@ impl List {
         let decoders = stack.into_iter().flat_map(Stack::hidden);
         all.extend(decoders.map(|(k, a)| Can {
             says: a.label.to_owned(),
+            whole: None,
             hint: now(),
             mark: icons::decoder(&a.definition.name, a.reads.is_some()),
             gives: Gives::Decoder(k),
@@ -232,6 +237,7 @@ impl List {
             let o = &offers[k];
             Can {
                 says: o.says.clone(),
+                whole: None,
                 hint: o.hint.clone(),
                 mark: mark(&o.tables.analyses),
                 gives: Gives::Offer(k),
@@ -252,8 +258,8 @@ impl List {
         others: &OtherRows<'_>,
     ) -> Option<Taken> {
         let facts = viewer.facts();
-        let hidden: Vec<(usize, &str)> = (others.hidden.iter())
-            .map(|&c| (c, shown_name(others.names, &facts, c)))
+        let hidden: Vec<(usize, Name<'_>)> = (others.hidden.iter())
+            .map(|&c| (c, Name::of(others.names, &facts, c)))
             .collect();
         let offers = match decoders {
             Decoders::Some(stack) => stack.offers(),
@@ -316,6 +322,7 @@ impl List {
     ) -> (Option<usize>, Option<(usize, bool)>) {
         let choices: Vec<Choice<'_>> = (can.iter())
             .map(|c| Choice {
+                whole: c.whole.as_deref(),
                 hint: c.hint.as_deref(),
                 by_hint: !matches!(c.gives, Gives::Offer(_)),
                 mark: Some(c.mark),

@@ -2,6 +2,7 @@
 // (escapement-tickwave-import's `derive`, which says whether the figures make one).
 
 import type { Derive } from "../web/src/convert/protocol.ts";
+import type { Name } from "../web/src/render/names.ts";
 
 /** `d` with each channel it's worked out from by the name `of` gives it, and its own from `name`. */
 export function renamed(d: Derive, name: string, of: (channel: string) => string): Derive {
@@ -33,7 +34,7 @@ export type Make = "current" | "power" | "difference";
  * is a sensor's reading added here, which only power takes. */
 export interface Choice {
   readonly key: string;
-  readonly name: string;
+  readonly name: Name;
   readonly unit: string;
   readonly added: boolean;
 }

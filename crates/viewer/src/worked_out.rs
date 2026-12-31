@@ -348,7 +348,7 @@ impl WorkedOut {
     /// by its name a sensor's for a sensor alone.
     fn settle(&mut self, wants: &[(&'static str, Vec<&Choice>)]) {
         let sensor = |c: &Choice| {
-            let name = c.name.to_lowercase();
+            let name = c.shown.to_lowercase();
             name.contains("sens") || name.contains("shunt")
         };
         for (i, (word, of)) in wants.iter().enumerate() {
@@ -542,19 +542,27 @@ fn tile(ui: &mut Ui, p: &Palette, (make, on): (Make, bool), wide: f32) -> Respon
 
 /// The dropdown for the channel at the input `word`, `wide`, of those it can be.
 fn chooser(ui: &mut Ui, (word, wide): (&str, f32), of: &[&Choice], key: &mut String) -> Response {
-    let shown = of.iter().find(|c| c.key == *key);
-    let shown = shown.map_or("", |c| c.name.as_str());
+    let now = of.iter().find(|c| c.key == *key);
+    let whole = |r: Response, c: &Choice| match c.shown == c.name {
+        true => r,
+        false => r.on_hover_text(&c.name),
+    };
     let chooser = ComboBox::from_id_salt(("worked out from", word))
         .width(wide)
         .truncate()
-        .selected_text(shown)
+        .selected_text(now.map_or("", |c| c.shown.as_str()))
         .show_ui(ui, |ui| {
             for c in of {
-                ui.selectable_value(key, c.key.clone(), &c.name);
+                let r = ui.selectable_value(key, c.key.clone(), &c.shown);
+                r.widget_info(|| WidgetInfo::selected(Role::Button, true, *key == c.key, &c.name));
+                whole(r, c);
             }
         });
     named(ui, &chooser.response, word);
-    chooser.response
+    match now {
+        Some(c) => whole(chooser.response, c),
+        None => chooser.response,
+    }
 }
 
 /// The room for what it comes to, under a line, and for its greatest value over its least. Or `why`
