@@ -250,6 +250,8 @@ test("in a field the keys take back what is typed there, and a note half written
   const added = await file(view);
   await noteButton(view).click();
   await spread(view);
+  // Laid out first: as a view is, Firefox drops what its fields could take back.
+  await view.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await label(view).pressSequentially("Half");
   await undo(page);
   await expect(label(view)).not.toHaveValue("Half");
